@@ -3,12 +3,12 @@ import type { HarnessTranscriptMessage } from "../../shared/harness-conversation
 /**
  * Which stored messages one run wrote. The transcript carries no run id, so a run owns the assistant messages
  * stored at or after it started and before the next run the view saw start. Both times come from the host's
- * clock: `turn-started.at` and pi's entry timestamps. A run the view never saw start (it opened mid-run)
- * starts at its prompt, the newest user message.
+ * clock (`turn-started.at`, pi's entry timestamps); a clock stepped back between two runs would blur them. A run
+ * the view first met mid-run starts at the newest user message of that first read, frozen by the caller.
  */
 export type RunStarts = ReadonlyMap<string, string>;
 
-function lastUserAt(messages: readonly HarnessTranscriptMessage[]): string {
+export function lastUserAt(messages: readonly HarnessTranscriptMessage[]): string {
 	for (let index = messages.length - 1; index >= 0; index--) if (messages[index].role === "user") return messages[index].at;
 	return "";
 }

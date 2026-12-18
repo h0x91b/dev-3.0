@@ -70,7 +70,8 @@ already hosts the artifact and agent-output panels in the same place, with tabs,
   A live tab whose call never got stored (the turn failed or stopped first) says "No result" after the next
   transcript read, unless its run still runs (`settleLiveItemTabs`). The transcript has no run ids, so a run owns
   the assistant messages stored from its `turn-started.at` up to the next run's start (`run-scope.ts`, both host
-  clock); a run seen only mid-run starts at the newest user message. That bounds the live-row dedup, so a call id an
+  clock); a run first seen mid-run starts at the newest user message of that first read, frozen, and a settled tab
+  never moves. That bounds the live-row dedup, so a call id an
   earlier turn used still shows while it runs, and the carry, so a tab never lands on another run's row. A tab on a
   row an edit replaced keeps the old branch's content, like any removed row. Two calls with one id inside one turn still share a tab, as the live tool state does. A subagent card is an item too, keyed the same way by the parent's call id, which
   exists before the child starts. Never by `subagentId`, which old sessions repeat and which is unknown until the

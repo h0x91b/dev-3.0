@@ -4,7 +4,7 @@ import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { useLastSeenMarker } from "../harness/last-seen";
-import { runCallMessages } from "../harness/run-scope";
+import { lastUserAt, runCallMessages } from "../harness/run-scope";
 import { carryLiveItemTabs, ItemScopeContext, liveItemScope, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
@@ -540,7 +540,8 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const [editing, setEditing] = useState<HarnessEdit | null>(null);
 	// When each run the view saw began: how stored messages are told apart by run (`run-scope.ts`).
 	const runStarts = useRef(new Map<string, string>()).current;
-	if (live?.startedAt && !runStarts.has(live.runId)) runStarts.set(live.runId, live.startedAt);
+	// A run met mid-run starts at the prompt of that first read: a later read's newest prompt may be the next run's.
+	if (live && !runStarts.has(live.runId)) runStarts.set(live.runId, live.startedAt ?? lastUserAt(messages));
 	// pi stores a message with its tool calls at its end, before the first starts: a view that opened in between
 	// already shows those calls from the transcript, so their live starts add nothing (review 2571 W1). Only this
 	// run's messages count: a provider may repeat a call id from an earlier turn (review 2687 W2).

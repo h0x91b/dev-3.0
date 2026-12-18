@@ -55,6 +55,8 @@ const itemListeners = new Set<() => void>();
 /** Registers the dock panel for one item; returns its removal. Set by the task-panels built-in while it runs. */
 let registrar: ((panelId: string) => () => void) | null = null;
 const registered = new Map<string, () => void>();
+/** Live tabs settled as "No result": their run ended without storing the call, so no later row is theirs. */
+const settled = new Set<string>();
 let unsubscribeDocks: (() => void) | null = null;
 
 function subscribeItems(listener: () => void): () => void {
@@ -101,6 +103,7 @@ function prune(): void {
 		if (open.has(panelId)) continue;
 		registered.delete(panelId);
 		items.delete(panelId);
+		settled.delete(panelId);
 		dispose();
 	}
 }
@@ -118,6 +121,7 @@ export function setHarnessItemRegistrar(next: ((panelId: string) => () => void) 
 	const disposers = [...registered.values()];
 	registered.clear();
 	items.clear();
+	settled.clear();
 	for (const dispose of disposers) dispose();
 	notifyItems();
 }
@@ -180,7 +184,7 @@ export function carryLiveItemTabs(taskId: string, storedMessageOf: StoredMessage
 	if (!registrar) return;
 	const prefix = itemPanelId(taskId, "");
 	for (const panelId of getTaskDock(taskId).open) {
-		const itemId = panelId.startsWith(prefix) ? storedItemIdOf(panelId.slice(prefix.length), storedMessageOf) : null;
+		const itemId = panelId.startsWith(prefix) && !settled.has(panelId) ? storedItemIdOf(panelId.slice(prefix.length), storedMessageOf) : null;
 		const item = items.get(panelId);
 		if (!itemId || !item) continue;
 		const to = itemPanelId(taskId, itemId);
@@ -207,6 +211,7 @@ export function settleLiveItemTabs(taskId: string, runningRunId: string | null):
 		const run = panelId.startsWith(prefix) ? LIVE_ITEM.exec(panelId.slice(prefix.length))?.[2] : undefined;
 		if (!item || item.state !== "running" || !run || run === runningRunId) continue;
 		items.set(panelId, { ...item, state: "unfinished" });
+		settled.add(panelId);
 		changed = true;
 	}
 	if (changed) notifyItems();

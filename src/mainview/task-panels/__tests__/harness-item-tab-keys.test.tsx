@@ -350,4 +350,63 @@ describe("item tabs and rows by run (review 2687 W2 and delta W1)", () => {
 		await waitFor(() => expect(getTaskDock("t1").active).toBe(itemPanelId("t1", "m:a1/b")));
 		expect(getTaskDock("t1").open).not.toContain(itemPanelId("t1", "m:a0/b"));
 	});
+
+	it("keeps a run first met mid-run at its own start, so a queued run's row never takes its failed tab (review 2689 W1)", async () => {
+		request.getHarnessConversation.mockResolvedValue(running({ runningRunId: "run-A" }, [user("u1", "first", 0)]));
+		renderScreen();
+		await waitFor(() => expect(request.getHarnessConversation).toHaveBeenCalled());
+		push({ runId: "run-A", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "echo A" } });
+		fireEvent.click(row("echo A"));
+		const tabA = itemPanelId("t1", "run:run-A/b");
+
+		request.getHarnessConversation.mockResolvedValue(running({ runningRunId: "run-B" }, [user("u1", "first", 0), user("u2", "second", 5)]));
+		push({ runId: "run-A", kind: "turn-ended", outcome: "failed", error: "boom" });
+		push({ runId: "run-B", kind: "turn-started", prompt: "second", at: T(5) });
+		await waitFor(() => expect(panelText().join("")).toContain("No result"));
+
+		push({ runId: "run-B", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "echo B" } });
+		request.getHarnessConversation.mockResolvedValue(conversation([user("u1", "first", 0), user("u2", "second", 5), stamped("aB", 6, [bash("b", "echo B", "B OUTPUT")])]));
+		push({ runId: "run-B", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(screen.getAllByTestId("harness-tool-card").some((card) => card.textContent?.includes("echo B"))).toBe(true));
+		await act(async () => {});
+		expect(getTaskDock("t1").open).toContain(tabA);
+		expect(getTaskDock("t1").open).not.toContain(itemPanelId("t1", "m:aB/b"));
+		expect(panelText().join(" | ")).not.toContain("B OUTPUT");
+	});
+
+	it("carries a tab of a run first met mid-run into that run's message, not a queued run's later one", async () => {
+		request.getHarnessConversation.mockResolvedValue(running({ runningRunId: "run-A" }, [user("u1", "first", 0)]));
+		renderScreen();
+		await waitFor(() => expect(request.getHarnessConversation).toHaveBeenCalled());
+		push({ runId: "run-A", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "echo A" } });
+		fireEvent.click(row("echo A"));
+
+		push({ runId: "run-B", kind: "turn-started", prompt: "second", at: T(5) });
+		request.getHarnessConversation.mockResolvedValue(
+			running({ runningRunId: "run-B" }, [user("u1", "first", 0), stamped("aA", 1, [bash("b", "echo A", "A OUTPUT")]), user("u2", "second", 5), stamped("aB", 6, [bash("b", "echo B", "B OUTPUT")])]),
+		);
+		push({ runId: "run-A", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(getTaskDock("t1").open).toContain(itemPanelId("t1", "m:aA/b")));
+		expect(getTaskDock("t1").open).not.toContain(itemPanelId("t1", "m:aB/b"));
+	});
+
+	it("never carries a settled tab, even when a clock stepped back blurs the run windows", async () => {
+		renderScreen();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		push({ runId: "run-A", kind: "turn-started", prompt: "first", at: T(5) });
+		push({ runId: "run-A", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "echo A" } });
+		fireEvent.click(row("echo A"));
+		const tabA = itemPanelId("t1", "run:run-A/b");
+		request.getHarnessConversation.mockResolvedValue(running({ runningRunId: "run-B" }, [user("uA", "first", 5), user("uB", "second", 3)]));
+		push({ runId: "run-A", kind: "turn-ended", outcome: "failed", error: "boom" });
+		push({ runId: "run-B", kind: "turn-started", prompt: "second", at: T(3) });
+		await waitFor(() => expect(panelText().join("")).toContain("No result"));
+
+		request.getHarnessConversation.mockResolvedValue(conversation([user("uA", "first", 5), user("uB", "second", 3), stamped("aB", 6, [bash("b", "echo B", "B OUTPUT")])]));
+		push({ runId: "run-B", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(screen.getAllByTestId("harness-tool-card").some((card) => card.textContent?.includes("echo B"))).toBe(true));
+		await act(async () => {});
+		expect(getTaskDock("t1").open).toContain(tabA);
+		expect(panelText().join(" | ")).not.toContain("B OUTPUT");
+	});
 });
