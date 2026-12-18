@@ -1,7 +1,7 @@
 /**
  * `restartTmuxServer` brings back what it ends: every task whose agent ran on the
- * stopped server is resumed through the Resume Session path, nothing else is
- * touched, and one failure is reported without stopping the others.
+ * stopped server is hibernated first, then woken through the resume path once the
+ * server is gone. Nothing else is touched, and one failure never stops the others.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../../shared/types";
@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 	stopServer: vi.fn(),
 	loadTasks: vi.fn(),
 	resumeTaskSession: vi.fn(),
+	hibernateTask: vi.fn(),
 	pushCliToast: vi.fn(),
 	calls: [] as string[],
 }));
@@ -33,6 +34,7 @@ vi.mock("../../data", () => ({
 }));
 
 vi.mock("../tmux-pty/resume", () => ({ resumeTaskSession: mocks.resumeTaskSession }));
+vi.mock("../task-lifecycle", () => ({ hibernateTask: mocks.hibernateTask }));
 
 vi.mock("../shared", () => ({
 	extractConfigFromParams: () => ({}),
@@ -73,6 +75,10 @@ beforeEach(() => {
 	mocks.stopServer.mockImplementation(async () => {
 		mocks.calls.push("stop");
 	});
+	mocks.hibernateTask.mockImplementation(async ({ taskId }: { taskId: string }) => {
+		mocks.calls.push(`hibernate:${taskId}`);
+		return { task: { id: taskId }, freedRssBytes: null };
+	});
 	mocks.resumeTaskSession.mockImplementation(async (taskId: string) => {
 		mocks.calls.push(`resume:${taskId}`);
 		if (taskId === failing.id) throw new Error("The task has no saved agent session.");
@@ -81,12 +87,14 @@ beforeEach(() => {
 });
 
 describe("restartTmuxServer", () => {
-	it("resumes every task whose agent was live, leaves hibernated and draft ones alone, and reports one failure without stopping the rest", async () => {
+	it("hibernates every live task, restarts, then wakes them; leaves already-hibernated and draft ones alone and reports one failure without stopping the rest", async () => {
 		await expect(restart()).resolves.toEqual({ ok: true, restoring: 3 });
 		// Three sessions, two at a time: the third waits out one stagger pause.
 		await vi.waitFor(() => expect(mocks.pushCliToast).toHaveBeenCalledTimes(1), { timeout: 5_000 });
 
-		expect(mocks.calls.slice(0, 2)).toEqual(["list", "stop"]);
+		const liveIds = [live.id, failing.id, alsoLive.id];
+		expect(mocks.calls.slice(0, 5)).toEqual(["list", ...liveIds.map((id) => `hibernate:${id}`), "stop"]);
+		for (const [params] of mocks.hibernateTask.mock.calls) expect(params.projectId).toBe("p1");
 		const resumedIds = mocks.resumeTaskSession.mock.calls.map(([id]) => id);
 		expect(resumedIds.sort()).toEqual([live.id, failing.id, alsoLive.id].sort());
 		for (const [, opts] of mocks.resumeTaskSession.mock.calls) expect(opts).toEqual({ refuseLive: true, refuseFresh: true });
@@ -103,6 +111,26 @@ describe("restartTmuxServer", () => {
 		await restart();
 		await vi.waitFor(() => expect(mocks.pushCliToast).toHaveBeenCalledTimes(1));
 		expect(mocks.pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ level: "success", messageKey: "terminal.restoreDone", messageParams: { resumed: 2, total: 2 } }));
+	});
+
+	it("still stops the server and wakes every task when one refuses to hibernate", async () => {
+		mocks.loadTasks.mockResolvedValue([live, alsoLive]);
+		mocks.hibernateTask.mockImplementation(async ({ taskId }: { taskId: string }) => {
+			if (taskId === live.id) throw new Error("Task is busy");
+			return { task: { id: taskId }, freedRssBytes: null };
+		});
+		await expect(restart()).resolves.toEqual({ ok: true, restoring: 2 });
+		await vi.waitFor(() => expect(mocks.pushCliToast).toHaveBeenCalledTimes(1));
+		expect(mocks.stopServer).toHaveBeenCalledTimes(1);
+		expect(mocks.resumeTaskSession.mock.calls.map(([id]) => id).sort()).toEqual([live.id, alsoLive.id].sort());
+	});
+
+	it("hibernates and resumes nothing when no agent was running", async () => {
+		mocks.loadTasks.mockResolvedValue([hibernated, draft]);
+		await expect(restart()).resolves.toEqual({ ok: true, restoring: 0 });
+		expect(mocks.stopServer).toHaveBeenCalledTimes(1);
+		expect(mocks.hibernateTask).not.toHaveBeenCalled();
+		expect(mocks.resumeTaskSession).not.toHaveBeenCalled();
 	});
 
 	it("resumes nothing when the server could not be stopped", async () => {

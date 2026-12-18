@@ -341,7 +341,7 @@ const terminal = {
 	"terminal.staleTmuxServerIncompatible": "Терминалы задач работают на сервере tmux другой версии, с которой эта копия dev-3.0 не умеет работать, поэтому новые терминалы могут не открыться. Перезапустите терминалы, когда ни один агент не будет посреди хода.",
 	"terminal.restartTerminals": "Перезапустить терминалы",
 	"terminal.restartTerminalsTitle": "Перезапустить все терминалы задач?",
-	"terminal.restartTerminalsMessage": "Сервер tmux, общий для всех открытых копий dev-3.0, будет остановлен. Работавшие агенты затем возобновятся сами, по паре за раз.",
+	"terminal.restartTerminalsMessage": "Сервер tmux, общий для всех открытых копий dev-3.0, будет остановлен. Работающие агенты сначала уйдут в спячку, а затем проснутся сами, по паре за раз.",
 	"terminal.restartTerminalsDone": "Терминалы перезапущены.",
 	"terminal.restartTerminalsRestoring_one": "Терминалы перезапущены. В фоне возобновляется {count} сессия агента…",
 	"terminal.restartTerminalsRestoring_few": "Терминалы перезапущены. В фоне возобновляются {count} сессии агентов…",

@@ -323,7 +323,7 @@ const terminal = {
 	"terminal.staleTmuxServerIncompatible": "Task terminals run on a tmux server from a tmux version this dev-3.0 can't drive, so new terminals may fail to open. Restart terminals once no agent is mid-turn.",
 	"terminal.restartTerminals": "Restart terminals",
 	"terminal.restartTerminalsTitle": "Restart all task terminals?",
-	"terminal.restartTerminalsMessage": "This stops the tmux server shared by every open dev-3.0 copy. Agents that were running resume on their own afterwards, a couple at a time.",
+	"terminal.restartTerminalsMessage": "This stops the tmux server shared by every open dev-3.0 copy. Running agents are hibernated first and woken again afterwards, a couple at a time.",
 	"terminal.restartTerminalsDone": "Terminals restarted.",
 	"terminal.restartTerminalsRestoring_one": "Terminals restarted. Resuming {count} agent session in the background…",
 	"terminal.restartTerminalsRestoring_other": "Terminals restarted. Resuming {count} agent sessions in the background…",

@@ -914,10 +914,24 @@ async function liveTasksOnTmuxServer(): Promise<RestoreTarget[]> {
 	}
 }
 
-// Loaded on first use: the resume module pulls the whole terminal stack into this file's graph.
+// Loaded on first use: both pull the whole terminal and lifecycle stack into this file's graph.
 let resumeModule: Promise<typeof import("./tmux-pty/resume")> | null = null;
+let lifecycleModule: Promise<typeof import("./task-lifecycle")> | null = null;
 
-/** The Resume Session path without a dialog: never replaces a live terminal, never re-runs a task brief. */
+/**
+ * Park every target the way the Hibernate button does, all at once: the agent gets its graceful
+ * exit, and a task the restore never reaches stays Hibernated with its Wake button. A task that
+ * refuses is still resumed afterwards: kill-server ends its terminal either way.
+ */
+async function hibernateForRestart(targets: RestoreTarget[]): Promise<void> {
+	const { hibernateTask } = await (lifecycleModule ??= import("./task-lifecycle"));
+	const results = await Promise.allSettled(targets.map((t) => hibernateTask({ taskId: t.taskId, projectId: t.projectId })));
+	results.forEach((result, i) => {
+		if (result.status === "rejected") log.warn("Could not hibernate a task before the tmux restart", { taskId: targets[i].taskId.slice(0, 8), error: String(result.reason) });
+	});
+}
+
+/** Wake --resume without a dialog: never replaces a live terminal, never re-runs a task brief. */
 async function resumeAfterRestart(target: RestoreTarget): Promise<RestoreOutcome> {
 	const { resumeTaskSession } = await (resumeModule ??= import("./tmux-pty/resume"));
 	const outcome = await resumeTaskSession(target.taskId, { refuseLive: true, refuseFresh: true });
@@ -944,12 +958,13 @@ async function restoreAfterRestart(targets: RestoreTarget[]): Promise<void> {
 }
 
 /**
- * Stop the default tmux server, then bring back every task whose agent was running on it,
- * a few at a time in the background. The next terminal open starts a fresh server from this bundle.
+ * Hibernate every task whose agent runs on the default server, stop the server, then wake
+ * them again a few at a time in the background. The next terminal starts from this bundle.
  */
 async function restartTmuxServer(): Promise<{ ok: true; restoring: number }> {
 	log.warn("Restarting the tmux server at the user's request");
 	const targets = await liveTasksOnTmuxServer();
+	if (targets.length) await hibernateForRestart(targets);
 	try {
 		await tmux.stopServer();
 	} finally {

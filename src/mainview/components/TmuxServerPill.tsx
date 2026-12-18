@@ -21,7 +21,7 @@ function noticeMessage({ staleBinary, predatesLaunchd }: TmuxServerNotice): Tran
 /**
  * Header warning while the tmux server has lost, or can lose, folder access for every task
  * terminal. A state, not an event: re-checked on a timer and after a reconnect, gone once the
- * check clears. Never restarts on its own; a restart resumes the agents it ends.
+ * check clears. Never restarts on its own; a restart hibernates the live agents, then wakes them.
  * Icon-only at every width: it is rare, and the tooltip carries the words.
  * See decisions/2026/12/18/tmux-restart-restores-live-sessions.md.
  */

@@ -73,7 +73,7 @@ describe("TmuxServerPill", () => {
 		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
 		const options = vi.mocked(confirm).mock.lastCall![0];
 		expect(options).toMatchObject({ title: "Restart all task terminals?", danger: true, focusCancel: true, cancelLabel: "Restart later" });
-		expect(options.message).toMatch(/deleted or replaced[\s\S]*\n\nThis stops the tmux server[\s\S]*resume on their own/);
+		expect(options.message).toMatch(/deleted or replaced[\s\S]*\n\nThis stops the tmux server[\s\S]*hibernated first and woken again/);
 		expect(options.deferred?.gateConfirm).toBe(true);
 		await expect(options.deferred?.promise).resolves.toBe(
 			"3 task terminals close.\nThis agent is mid-turn and gets cut off:\n• #1801 Coordinate the board · dev-3.0",

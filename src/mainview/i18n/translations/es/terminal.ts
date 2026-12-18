@@ -324,7 +324,7 @@ const terminal = {
 	"terminal.staleTmuxServerIncompatible": "Las terminales de las tareas usan un servidor tmux de una versión que este dev-3.0 no puede controlar, así que es posible que no se abran terminales nuevas. Reinicia las terminales cuando ningún agente esté a mitad de un turno.",
 	"terminal.restartTerminals": "Reiniciar terminales",
 	"terminal.restartTerminalsTitle": "¿Reiniciar todas las terminales de tareas?",
-	"terminal.restartTerminalsMessage": "Esto detiene el servidor tmux que comparten todas las copias abiertas de dev-3.0. Después, los agentes que estaban en marcha se reanudan solos, de dos en dos.",
+	"terminal.restartTerminalsMessage": "Esto detiene el servidor tmux que comparten todas las copias abiertas de dev-3.0. Los agentes en marcha se hibernan antes y se despiertan solos después, de dos en dos.",
 	"terminal.restartTerminalsDone": "Terminales reiniciadas.",
 	"terminal.restartTerminalsRestoring_one": "Terminales reiniciadas. Reanudando {count} sesión de agente en segundo plano…",
 	"terminal.restartTerminalsRestoring_other": "Terminales reiniciadas. Reanudando {count} sesiones de agentes en segundo plano…",
