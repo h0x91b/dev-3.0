@@ -45,6 +45,8 @@ const harness = {
 	"harness.approvalTooLarge": "Es demasiado largo para mostrarlo aquí completo, así que no se puede ejecutar desde esta tarjeta.",
 	"harness.approvalWriteDeclines": "Escribir al agente en su lugar cuenta como «No ejecutar».",
 	"harness.approvalLiveWaits": "El agente espera tu respuesta hasta las {time}; después se detiene y esta tarjeta sigue aquí.",
+	"harness.approvalFromSubagent": "Lo pide el subagente «{label}»",
+	"harness.approvalSubagentLiveWaits": "El subagente espera tu respuesta hasta las {time}; después estas llamadas no se ejecutan y el subagente se detiene; se avisa a su agente.",
 	"harness.approvalArgsLabel": "Llamada {tool} completa",
 	"harness.approvalLines_one": "{count} línea",
 	"harness.approvalLines_many": "{count} líneas",

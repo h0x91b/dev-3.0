@@ -9,7 +9,7 @@ import { join, relative } from "node:path";
 import { callSummary, SUBAGENT_EXTENSION } from "./approvals";
 
 export { SUBAGENT_EXTENSION };
-import type { HarnessEvent, HarnessSubagentRole, HarnessTurnUsage, HarnessTurnOutcome, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmSubagent, type HarnessEvent, type HarnessSubagentRole, type HarnessTurnUsage, type HarnessTurnOutcome, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import type { ExtensionFactory, HarnessTurnHandle } from "./turn";
 
 export const SUBAGENT_TOOL = "subagent";
@@ -97,7 +97,7 @@ export interface SubagentDetails {
 export const NO_USAGE: HarnessTurnUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" };
 
 /** Starts a child turn: `startHarnessTurn` with the parent's pi and agent dir, passed in so this file never imports it. */
-export type StartChildTurn = (request: HarnessTurnRequest, onEvent: (event: HarnessEvent) => void) => HarnessTurnHandle;
+export type StartChildTurn = (request: HarnessTurnRequest, onEvent: (event: HarnessEvent) => void, source: HarnessConfirmSubagent) => HarnessTurnHandle;
 
 /**
  * pi's session id for one spawn: unique per parent run and spawn, never derived from the tool call id alone, which
@@ -145,8 +145,8 @@ export function subagentRequest(
 		...(parent.trustedExtensions ? { trustedExtensions: parent.trustedExtensions } : {}),
 		appendSystemPrompt: [SUBAGENT_PREAMBLE],
 		...(parent.defaultTools ? { defaultTools: parent.defaultTools } : {}),
-		// A child never waits live for the user yet: its gated batch parks, which for a one-shot child means not run.
-		...(parent.approvals ? { approvals: true } : {}),
+		// A child asks live through the parent's card; unanswered, its batch parks, which for a one-shot child means not run.
+		...(parent.approvals ? { approvals: true, ...(parent.liveConfirmMs ? { liveConfirmMs: parent.liveConfirmMs } : {}) } : {}),
 		subagent: {
 			role: params.role ?? "worker",
 			...(parentSessionFile ? { parentSession: relative(sessionDir, parentSessionFile) } : {}),
@@ -213,6 +213,12 @@ export class SubagentPool {
 		return this.live.size;
 	}
 
+	/** Hands the user's answer to the live child waiting on that confirm; false when none is. */
+	answerConfirm(answer: HarnessConfirmAnswer): boolean {
+		for (const handle of this.live) if (handle.answerConfirm(answer)) return true;
+		return false;
+	}
+
 	/** The parent stops: every live child is stopped and every waiting call gives up. */
 	async stopAll(graceMs: number): Promise<void> {
 		this.stopped = true;
@@ -244,6 +250,8 @@ function clipTail(text: string, limit: number): { text: string; truncated: boole
 
 /** Dollars only for what the account pays per token: a subscription's list price is not the user's bill. */
 function formatCost(usage: HarnessTurnUsage): string {
+	// Nothing spent: a child that never reached its model has no price to show (review 2665 D5).
+	if (usage.input + usage.output + usage.cacheRead + usage.cacheWrite === 0) return "";
 	if (usage.billing === "subscription") return ", on a subscription";
 	if (!usage.priced) return ", unpriced";
 	return `, $${usage.cost.toFixed(4)}`;
@@ -321,6 +329,7 @@ export async function runSubagent(
 	const startedAt = performance.now();
 	const request = subagentRequest(host.parent, spawn, { ...params, role }, model, host.parentSessionFile());
 	let toolsRunning = 0;
+	let waitingForUser = false;
 	let stopCause: SubagentDetails["stopCause"];
 	let idleTimer: ReturnType<typeof setTimeout> | null = null;
 	const progress: string[] = [];
@@ -331,9 +340,10 @@ export async function runSubagent(
 	};
 	const armIdle = () => {
 		if (idleTimer) clearTimeout(idleTimer);
-		idleTimer = toolsRunning > 0 ? null : setTimeout(() => stop("idle-deadline"), limits.idleMs);
+		idleTimer = toolsRunning > 0 || waitingForUser ? null : setTimeout(() => stop("idle-deadline"), limits.idleMs);
 	};
 	const onEvent = (event: HarnessEvent) => {
+		if (event.type === SUBAGENT_CONFIRM_WAIT) waitingForUser = event.waiting === true;
 		if (event.type === "tool_execution_start") toolsRunning += 1;
 		else if (event.type === "tool_execution_end") toolsRunning = Math.max(0, toolsRunning - 1);
 		armIdle();
@@ -349,7 +359,7 @@ export async function runSubagent(
 	let untrack: () => void = () => {};
 	const wallTimer = setTimeout(() => stop("wall-deadline"), subagentWallMs(params.timeoutMinutes, limits));
 	try {
-		handle = host.startChild(request, onEvent);
+		handle = host.startChild(request, onEvent, { subagentId: base.subagentId, label });
 		untrack = host.pool.track(handle);
 		signal?.addEventListener("abort", onAbort, { once: true });
 		if (signal?.aborted) onAbort();

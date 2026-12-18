@@ -70,6 +70,7 @@ const SCENARIOS = [
 	"approvals",
 	"live-approvals",
 	"subagents",
+	"subagent-confirms",
 	"memory",
 	"memory-leak",
 	"sign-in",
@@ -961,6 +962,8 @@ describe("one-shot subagents (H9)", () => {
 		expect(ask.childToolTexts.join("\n")).not.toContain("ran-before-the-answer");
 		expect(ask.ghost).toBe(false);
 		expect(ask.stored[0].details.notRun).toEqual(expect.arrayContaining([{ name: "bash", summary: "bash: echo ran-before-the-answer", gated: true }]));
+		// A child has no ask_user: in Ask mode its own call to one is an unknown tool, gated like any other, so it parks too (review 2665 D4).
+		expect(ask.stored[0].details.notRun).toEqual(expect.arrayContaining([{ name: "ask_user", summary: "ask_user", gated: true }]));
 	});
 
 	it("refuses a child model the account is not signed in to, before any request (review 2665 W2)", () => {
@@ -968,6 +971,8 @@ describe("one-shot subagents (H9)", () => {
 		expect(unsigned.stored[0].isError).toBe(true);
 		expect(unsigned.stored[0].details.error).toBe("model google/gemini-4-argon is not signed in for this account");
 		expect(unsigned.childRequests).toBe(0);
+		// Refused before the child's session file or extensions exist (review 2665 D2).
+		expect(unsigned.stored[0].details.sessionFile).toBeUndefined();
 		expect(unsigned.strays).toEqual([]);
 	});
 
@@ -977,6 +982,43 @@ describe("one-shot subagents (H9)", () => {
 		// The fake serves no Codex turns: a request reaching it proves the child resolved the model and called it.
 		expect(catalog.strays).toContain("/backend-api/codex/responses");
 		expect(catalog.stored[0].details.usage).toMatchObject({ billing: "subscription" });
+	});
+});
+
+describe("subagent live confirms (H9 slice 2)", () => {
+	interface Live {
+		outcome: string;
+		asked: { label: string | null; calls: string[] }[];
+		closed: string[];
+		overlapped: number;
+		ran: number;
+		ghost: boolean;
+	}
+	const out = () => output<{ answered: Live; stopped: Live }>("subagent-confirms");
+
+	it("asks through the parent's confirm, labelled with the subagent, one card at a time", () => {
+		const { answered } = out();
+		expect(answered.outcome).toBe("settled");
+		expect(answered.overlapped).toBe(0);
+		expect(answered.asked).toHaveLength(4);
+		expect(answered.asked.every((ask) => ask.label === "child 0" || ask.label === "child 1")).toBe(true);
+		expect(answered.closed).toEqual(["child 0:deny", "child 0:run", "child 1:deny", "child 1:deny"]);
+	});
+
+	it("runs exactly what the user approved for that subagent, and nothing it declined", () => {
+		const { answered } = out();
+		expect(answered.ran).toBe(1);
+		expect(answered.ghost).toBe(false);
+	});
+
+	it("parks what is open when the parent stops, and never shows the confirm that waited behind it", () => {
+		const { stopped } = out();
+		expect(stopped.outcome).toBe("aborted");
+		expect(stopped.asked).toHaveLength(1);
+		// The two children race to the card: whichever asked first is the one parked.
+		expect(stopped.asked[0].label).toMatch(/^child [01]$/);
+		expect(stopped.closed).toEqual([`${stopped.asked[0].label}:parked`]);
+		expect(stopped.ran).toBe(0);
 	});
 });
 
