@@ -412,7 +412,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 		if (block.name === SUBAGENT_TOOL) {
 			endStep();
 			shown.push(card);
-		} else step.push({ id: block.id, state, node: card });
+		} else step.push({ id: block.id, state, summarized: !dropped && !!result?.contextReplacement, node: card });
 	});
 	endStep();
 	return (
