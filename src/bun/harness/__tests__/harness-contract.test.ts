@@ -76,6 +76,8 @@ const SCENARIOS = [
 	"sign-in",
 	"account-models",
 	"shell-credentials",
+	"meter-edges",
+	"meter-subscription",
 	"composer-commands",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
@@ -181,6 +183,36 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		const calls = turns.flatMap((t) => t.requests.map((r) => r.raw));
 		expect(calls.length).toBeGreaterThanOrEqual(6);
 		expect(extendsPrevious(calls).every(Boolean)).toBe(true);
+	});
+
+	it("keeps requests append-only through a retried priced failure and a compaction, and knows no context right after one (review 2662 D1, D2)", () => {
+		type Calls = { outcome: string; requests: { raw: string[]; meter: string }[] };
+		const out = output<{ retried: Calls; compacted: Calls; after: Calls; contextEdits: number; compactions: number }>("meter-edges");
+		expect(out.contextEdits).toBe(1);
+		expect(out.compactions).toBe(2);
+		// Up to its fresh meter, every call starts with the whole call before it.
+		const extend = (calls: { raw: string[] }[]) => calls.slice(1).map((call, index) => calls[index].raw.slice(0, -1).every((message, at) => call.raw[at] === message));
+		expect(out.retried.outcome).toBe("settled");
+		expect(extend(out.retried.requests)).toEqual([true, true]);
+		// The failed attempt cost $0.015 at the fake's price: the retry counts it, the call that made it does not yet.
+		expect(out.retried.requests.map((r) => r.meter)).toEqual([
+			"[dev3 meter] message 1 · call 1 · context unknown of 128k tokens",
+			"[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%) · cost so far $0.015",
+			"[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%) · cost so far $0.030",
+		]);
+		// pi compacts before turn three and again after it: the replies it keeps measured the old context.
+		expect(out.compacted.requests.map((r) => r.meter)).toEqual(["[dev3 meter] message 3 · call 1 · context unknown of 128k tokens · cost so far $0.055"]);
+		expect(extend(out.after.requests)).toEqual([true]);
+		expect(out.after.requests.map((r) => r.meter)).toEqual([
+			"[dev3 meter] message 4 · call 1 · context unknown of 128k tokens · cost so far $0.055",
+			"[dev3 meter] message 4 · call 2 · context 15 of 128k tokens (0%) · cost so far $0.055",
+		]);
+	});
+
+	it("shows a priced model's cost on an API key and none on a subscription sign-in (review 2662 N-d)", () => {
+		const out = output<{ subscription: { outcome: string; meters: string[] }; apiKey: { outcome: string; meters: string[] } }>("meter-subscription");
+		expect(out.subscription).toEqual({ outcome: "settled", meters: ["[dev3 meter] message 1 · call 1 · context unknown of 128k tokens", "[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%)"] });
+		expect(out.apiKey.meters[1]).toBe("[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%) · cost so far $0.015");
 	});
 
 	it("expands /skill:name from ~/.agents/skills and shows it as typed; /compact summarizes with the instructions and shrinks the next request (H8 item 6)", () => {

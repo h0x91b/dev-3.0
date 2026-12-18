@@ -369,7 +369,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 										tabIndex={-1}
 										aria-selected={index === active}
 										className={index === active ? "!bg-accent/15" : undefined}
-										onMouseEnter={() => setActiveIndex(index)}
+										onMouseMove={() => setActiveIndex(index)}
 										// Keeps the caret in the message box.
 										onMouseDown={(e) => e.preventDefault()}
 										onClick={() => accept(suggestion)}

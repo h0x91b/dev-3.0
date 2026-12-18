@@ -326,6 +326,54 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return turn;
 	},
 
+	/**
+	 * Review 2662 D1/D2: a priced reply that fails after streaming is retried (pi omits it with a context_edit), and a
+	 * later turn starts with a compaction. Each request must still extend the one before.
+	 */
+	async "meter-edges"() {
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: { baseDelayMs: 1 } }));
+		const worker = spawnWorker();
+		const turn = (prompt: string, model = "fake-text") => observe(worker, request({ sessionId: "edges", prompt, model: { provider: "fake", id: model } }));
+		const retried = await turn("one", "fake-flaky");
+		await turn("two");
+		// The next turn compacts before its prompt: the threshold sits below what the last reply reported.
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: { baseDelayMs: 1 }, compaction: { reserveTokens: 127_990, keepRecentTokens: 1 } }));
+		// The summary is asked of the session's model: fake-text answers it with text.
+		const compacted = await turn("three");
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: { baseDelayMs: 1 } }));
+		const after = await turn("four", "fake-bash");
+		await worker.terminate();
+		// Summary calls carry no meter: only the turn's own calls are compared.
+		const calls = (observed: TurnObservation) => ({ outcome: observed.result.outcome, requests: observed.requests.filter((r) => r.meters.length > 0).map((r) => ({ raw: r.raw, meter: r.meters[r.meters.length - 1] })) });
+		const branch = readdirSync(sessionDir).filter((name) => name.endsWith("_edges.jsonl")).map((name) => readFileSync(join(sessionDir, name), "utf8")).join("\n");
+		return {
+			retried: calls(retried),
+			compacted: calls(compacted),
+			after: calls(after),
+			contextEdits: branch.split("\n").filter((line) => line.includes('"type":"context_edit"')).length,
+			compactions: branch.split("\n").filter((line) => line.includes('"type":"compaction"')).length,
+		};
+	},
+
+	/** Review 2662 N-d: the same priced model shows no cost on a subscription sign-in, and shows it on an API key. */
+	async "meter-subscription"() {
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.anthropic = { baseUrl: fake.baseUrl, api: "openai-completions", models: [{ id: "fake-bash", contextWindow: 128_000, cost: { input: 1000, output: 1000, cacheRead: 0, cacheWrite: 0 } }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const meters = async (credential: object) => {
+			writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ anthropic: credential }));
+			const worker = spawnWorker();
+			const observed = await observe(worker, request({ model: { provider: "anthropic", id: "fake-bash" } }));
+			await worker.terminate();
+			return { outcome: observed.result.outcome, error: observed.result.error, meters: observed.requests.map((r) => r.meters[r.meters.length - 1]) };
+		};
+		const subscription = await meters({ type: "oauth", access: "sk-ant-oat-fake", refresh: "r", expires: Date.now() + 86_400_000 });
+		const apiKey = await meters({ type: "api_key", key: "sk-ant-api-fake" });
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(agentDir, "auth.json"), "{}");
+		return { subscription, apiKey };
+	},
+
 	async resume() {
 		const worker = spawnWorker();
 		const turns: TurnObservation[] = [];

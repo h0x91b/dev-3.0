@@ -1631,5 +1631,12 @@ describe("composer commands (H8 item 6)", () => {
 			const keyed = service({ signIns: () => [{ provider: "anthropic", type: "api_key" }] }).conversations;
 			expect(await keyed.usage(project, task)).toMatchObject({ costUsd: 2, subscription: false });
 		});
+
+		it("shows what an API-key subagent spent under a subscription parent (review 2669 S3)", async () => {
+			const subagent = { type: "message", id: "r1", parentId: "a1", timestamp: "t", message: { role: "toolResult", toolCallId: "c", toolName: "subagent", content: [], details: { usage: { input: 1, output: 1, cost: 0.25, priced: true, billing: "api" } } } };
+			writeSession([...entries.slice(0, 2), subagent, { ...reply("a2", "r1", "anthropic", 3) }]);
+			const subscribed = service({ signIns: () => [{ provider: "anthropic", type: "oauth" }] }).conversations;
+			expect(await subscribed.usage(project, task)).toMatchObject({ costUsd: 0.25, subscription: true });
+		});
 	});
 });
