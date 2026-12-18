@@ -182,7 +182,7 @@ function subagentSummary(value: unknown, entryId: string | undefined): HarnessSu
 		cardId: unique ? subagentId : `entry:${entry}`,
 		label: clipMiddle(visibleSummary(clipMiddle(typeof label === "string" && label ? label : "subagent", 80)), 200),
 		role: subagentRole(details.role),
-		model: typeof model === "string" && model ? clipMiddle(model, 200) : null,
+		model: typeof model === "string" && model ? clipMiddle(visibleSummary(clipMiddle(model, 200)), 200) : null,
 		outcome: turnOutcome(details.outcome),
 		usage: subagentUsage(details.usage),
 		durationMs: wireCount(details.durationMs),

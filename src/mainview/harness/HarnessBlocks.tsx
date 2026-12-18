@@ -5,7 +5,7 @@ import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
 import { useT } from "../i18n";
 import { visibleApprovalText, visibleBidi } from "../../shared/visible-text";
 import { copyTextToClipboard } from "../utils/clipboard";
-import { itemPanelId, openHarnessItem, publishHarnessItem, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
+import { InlineToolsContext, itemPanelId, openHarnessItem, publishHarnessItem, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
 
 /** Lines of a running tool's output shown under its header while it runs. */
 export const RUNNING_TAIL_LINES = 8;
@@ -212,7 +212,8 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 	const shared = useContext(OpenToolsContext);
 	const [ownOpen, setOwnOpen] = useState(false);
 	const panelId = itemPanelId(taskId, id);
-	const asTab = useItemTabsAvailable(taskId);
+	const inTab = useContext(InlineToolsContext);
+	const asTab = useItemTabsAvailable(taskId) && !inTab;
 	const tabOpen = useItemTabOpen(taskId, panelId);
 	const selected = useItemInFront(taskId, panelId) && asTab;
 	const open = !asTab && (shared ? shared.open.has(id) : ownOpen);
