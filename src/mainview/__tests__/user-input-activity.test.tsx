@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AgentRequestDialogScope from "../components/AgentRequestDialogScope";
-import { HELD_KEY_MAX_MS, keyHeldAsWork, msUntilQuiet, noteAgentRequestInput, resetUserInputActivity, userInput } from "../user-input-activity";
+import { HELD_KEY_MAX_MS, isWorkKeyHeld, msUntilQuiet, noteAgentRequestInput, resetUserInputActivity, userInput } from "../user-input-activity";
 import { artifactActivity, resetArtifactActivity } from "../artifact-activity";
 import { UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 
@@ -57,7 +57,7 @@ describe("a key held down counts as the user working", () => {
 		render(<Probe id="a" />);
 		advance(UNSOLICITED_DIALOG_IDLE_MS * 2);
 		expect(screen.queryByRole("dialog")).toBeNull();
-		expect(keyHeldAsWork(Date.now())).toBe(true);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
 	});
 
 	it("restarts the window from dictated input that arrives after the release", () => {
@@ -98,17 +98,17 @@ describe("a key held down counts as the user working", () => {
 		expect(userInput.lastInputAt).toBe(0);
 	});
 
-	it("ignores the repeats of a key and counts only its first press", () => {
+	it("starts no hold from a lone repeat", () => {
+		down("KeyA", { repeat: true });
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
+	});
+
+	it("does not refresh the age of a hold on a repeat", () => {
 		down("KeyA");
-		advance(1_000);
-		up("KeyA");
-		const released = userInput.lastWorkInputAt;
-		down("KeyB");
-		advance(500);
-		down("KeyB", { repeat: true });
-		up("KeyB");
-		expect(userInput.lastWorkInputAt).toBeGreaterThan(released);
-		expect(keyHeldAsWork(Date.now())).toBe(false);
+		advance(HELD_KEY_MAX_MS - 1_000);
+		down("KeyA", { repeat: true });
+		advance(2_000);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
 	});
 });
 
@@ -116,47 +116,47 @@ describe("a key whose release never arrives", () => {
 	it("is forgotten when the window loses focus", () => {
 		down("AltLeft", { altKey: true });
 		act(() => { window.dispatchEvent(new Event("blur")); });
-		expect(keyHeldAsWork(Date.now())).toBe(false);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
 	});
 
 	it("is forgotten when the page becomes hidden", () => {
 		down("AltLeft", { altKey: true });
 		setVisibility("hidden");
 		act(() => { document.dispatchEvent(new Event("visibilitychange")); });
-		expect(keyHeldAsWork(Date.now())).toBe(false);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
 	});
 
 	it("keeps the hold on a visibilitychange that leaves the page visible", () => {
 		down("AltLeft", { altKey: true });
 		act(() => { document.dispatchEvent(new Event("visibilitychange")); });
-		expect(keyHeldAsWork(Date.now())).toBe(true);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
 	});
 
 	it("drops a stuck modifier when a later pointer event shows its flag is off", () => {
 		down("AltLeft", { altKey: true });
 		act(() => { document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, altKey: false })); });
-		expect(keyHeldAsWork(Date.now())).toBe(false);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
 	});
 
 	it("keeps a modifier whose flag is still on", () => {
 		down("AltLeft", { altKey: true });
 		act(() => { document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, altKey: true })); });
-		expect(keyHeldAsWork(Date.now())).toBe(true);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
 	});
 
 	it("forgets every key after Cmd is released, since macOS sends no keyup for keys pressed under it", () => {
 		down("MetaLeft", { metaKey: true });
 		down("KeyK", { metaKey: true });
 		up("MetaLeft");
-		expect(keyHeldAsWork(Date.now())).toBe(false);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
 	});
 
 	it("stops counting once it is older than the cap", () => {
 		down("KeyA");
 		advance(HELD_KEY_MAX_MS - 1_000);
-		expect(keyHeldAsWork(Date.now())).toBe(true);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
 		advance(2_000);
-		expect(keyHeldAsWork(Date.now())).toBe(false);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
 	});
 
 	it("lets a dialog through once a stuck key passes the cap", () => {
@@ -172,18 +172,18 @@ describe("a key whose release never arrives", () => {
 describe("keys that are not held work", () => {
 	it("never holds on CapsLock, which WebKit reports as a toggle", () => {
 		down("CapsLock");
-		expect(keyHeldAsWork(Date.now())).toBe(false);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
 	});
 
 	it("never holds on a key without a code", () => {
 		down("");
-		expect(keyHeldAsWork(Date.now())).toBe(false);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
 	});
 
 	it("does not start a hold from a key typed inside an agent-request dialog", () => {
 		render(<AgentRequestDialogScope><button type="button">Approve</button></AgentRequestDialogScope>);
 		keyEvent("keydown", { code: "Enter", key: "Enter" }, screen.getByRole("button", { name: "Approve" }));
-		expect(keyHeldAsWork(Date.now())).toBe(false);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
 		expect(userInput.lastWorkInputAt).toBe(0);
 	});
 });
@@ -192,11 +192,11 @@ describe("a held key's age and release", () => {
 	it("starts a fresh press from now even when a lost keyup left an expired entry behind", () => {
 		down("KeyA");
 		advance(HELD_KEY_MAX_MS + 1_000);
-		expect(keyHeldAsWork(Date.now())).toBe(false);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
 		down("KeyA");
-		expect(keyHeldAsWork(Date.now())).toBe(true);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
 		advance(HELD_KEY_MAX_MS - 1_000);
-		expect(keyHeldAsWork(Date.now())).toBe(true);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
 	});
 
 	it("counts a modifier cleared by a later event as a release: the quiet window restarts from it", () => {
@@ -204,7 +204,7 @@ describe("a held key's age and release", () => {
 		render(<Probe id="a" />);
 		advance(20_000);
 		act(() => { window.dispatchEvent(new MouseEvent("pointermove", { screenX: 7, screenY: 7, altKey: false })); });
-		expect(keyHeldAsWork(Date.now())).toBe(false);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
 		expect(userInput.lastWorkInputAt).toBe(Date.now());
 		advance(UNSOLICITED_DIALOG_IDLE_MS - 100);
 		expect(screen.queryByRole("dialog")).toBeNull();
@@ -214,9 +214,9 @@ describe("a held key's age and release", () => {
 
 	it("does not start a hold for a key pressed with Cmd down, but holds Cmd itself", () => {
 		down("KeyK", { metaKey: true });
-		expect(keyHeldAsWork(Date.now())).toBe(false);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
 		down("MetaLeft", { metaKey: true });
-		expect(keyHeldAsWork(Date.now())).toBe(true);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
 	});
 
 	it("takes back only the hold of the event it reclaims from an agent-request dialog", () => {
@@ -225,16 +225,16 @@ describe("a held key's age and release", () => {
 		act(() => { document.body.dispatchEvent(answer); });
 		act(() => { noteAgentRequestInput(answer); });
 		up("KeyB");
-		expect(keyHeldAsWork(Date.now())).toBe(false);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
 		expect(userInput.lastWorkInputAt).toBe(Date.now());
 	});
 
 	it("leaves no hold, and the work clock where it was, for a lone key reclaimed from an agent-request dialog", () => {
 		const answer = new KeyboardEvent("keydown", { code: "KeyA", key: "a", bubbles: true });
 		act(() => { document.body.dispatchEvent(answer); });
-		expect(keyHeldAsWork(Date.now())).toBe(true);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
 		act(() => { noteAgentRequestInput(answer); });
-		expect(keyHeldAsWork(Date.now())).toBe(false);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
 		expect(userInput.lastWorkInputAt).toBe(0);
 	});
 });
@@ -278,5 +278,47 @@ describe("msUntilQuiet", () => {
 		down("AltLeft", { altKey: true });
 		userInput.lastDeliberateInputAt = pressedAt - 120_000;
 		expect(msUntilQuiet(30_000, pressedAt + 60_000, { includeAnswers: true })).toBe(30_000);
+	});
+});
+
+describe("late and spurious releases", () => {
+	it("does not count the keyup of a hold that already expired", () => {
+		down("KeyA");
+		const pressedAt = userInput.lastWorkInputAt;
+		advance(HELD_KEY_MAX_MS + 1_000);
+		up("KeyA");
+		expect(userInput.lastWorkInputAt).toBe(pressedAt);
+	});
+
+	it("does not count a Cmd keyup that only clears expired holds, in a dialog or out of one", () => {
+		down("KeyA");
+		const pressedAt = userInput.lastWorkInputAt;
+		advance(HELD_KEY_MAX_MS + 1_000);
+		up("MetaLeft");
+		expect(userInput.lastWorkInputAt).toBe(pressedAt);
+
+		down("KeyB");
+		const second = userInput.lastWorkInputAt;
+		advance(HELD_KEY_MAX_MS + 1_000);
+		render(<AgentRequestDialogScope><button type="button">Approve</button></AgentRequestDialogScope>);
+		keyEvent("keyup", { code: "MetaRight", key: "Meta" }, screen.getByRole("button", { name: "Approve" }));
+		expect(userInput.lastWorkInputAt).toBe(second);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
+	});
+
+	it("counts a Cmd keyup that clears a live hold, and keeps the input clocks in order", () => {
+		down("KeyA");
+		advance(1_000);
+		up("MetaLeft");
+		expect(userInput.lastWorkInputAt).toBe(Date.now());
+		expect(userInput.lastInputAt).toBeGreaterThanOrEqual(userInput.lastDeliberateInputAt);
+		expect(userInput.lastDeliberateInputAt).toBeGreaterThanOrEqual(userInput.lastWorkInputAt);
+	});
+
+	it("keeps a hold when a pointermove fires over a still cursor, which content scrolling causes", () => {
+		down("AltLeft", { altKey: true });
+		act(() => { window.dispatchEvent(new MouseEvent("pointermove", { screenX: 3, screenY: 3, altKey: true })); });
+		act(() => { window.dispatchEvent(new MouseEvent("pointermove", { screenX: 3, screenY: 3, altKey: false })); });
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
 	});
 });

@@ -11,7 +11,7 @@ A lost `keyup` must never hold dialogs for good, so a hold is dropped on window 
 `msUntilQuiet` is the one idle rule: `msUntilUserIdle` calls it with the 15 s window, and the update auto-restart countdown (`GlobalHeader.tsx`) with 30 s, counting answers to agent dialogs as activity. Each tick sets the countdown to `max(prev - 1, quiet seconds)`, and at 0 the quiet window is checked once more before restarting (the restart context can resolve late). A floor rather than a pause keeps the number on screen the real time left, and the restart is never sooner than 30 s after the last input.
 
 ## Risks
-A key held for a long time (a game, a stuck key) holds dialogs up to 3 min; the CLI's own wait (10 min) still outlasts that. A hold the page never hears about (focus in another app) is cleared by blur only if the window loses focus. Input inside an artifact frame arrives as a throttled generic signal with no `keyup`, so a key held in an artifact frame is not tracked (deferred).
+A key held for a long time (a game, a stuck key) holds dialogs up to 3 min; the CLI's own wait (10 min) still outlasts that. A `keyup` lost after focus leaves the page is covered by the blur clear. Input inside an artifact frame arrives as a throttled generic signal with no `keyup`, so a key held in an artifact frame is not tracked (deferred).
 
 ## Alternatives considered
 Option only: any key is covered at no extra cost. A host probe of the modifier state (`CGEventSourceFlagsState`): needed only if a dictation tool swallows the key before the page sees it; not needed now.

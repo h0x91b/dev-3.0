@@ -66,19 +66,25 @@ function insideAgentRequestDialog(target: EventTarget | null): boolean {
 
 /** A release restarts the quiet window, so dictation that ends here does not open a dialog at once. */
 function stampRelease(now: number): void {
+	userInput.lastInputAt = now;
 	userInput.lastDeliberateInputAt = now;
 	userInput.lastWorkInputAt = now;
 }
 
 function releaseKey(e: KeyboardEvent): void {
+	const now = Date.now();
+	// An expired hold was already given up on: its late release is not activity.
 	if (e.code === "MetaLeft" || e.code === "MetaRight") {
 		// macOS delivers no keyup for other keys while Cmd is down.
-		if (heldKeys.size === 0) return;
+		const live = isWorkKeyHeld(now);
 		heldKeys.clear();
-		stampRelease(Date.now());
-	} else if (heldKeys.delete(e.code)) {
-		stampRelease(Date.now());
+		if (live) stampRelease(now);
+		return;
 	}
+	const since = heldKeys.get(e.code);
+	if (since === undefined) return;
+	heldKeys.delete(e.code);
+	if (now - since < HELD_KEY_MAX_MS) stampRelease(now);
 }
 
 /** An event whose modifier flag is off proves that modifier is up, whatever happened to its `keyup`: that is a release too. */
@@ -99,7 +105,6 @@ function onInput(e: Event): void {
 		dropReleasedModifiers(e);
 		return;
 	}
-	dropReleasedModifiers(e);
 	if (e.type === "pointermove") {
 		// Browsers also fire it when content scrolls under a still cursor — terminal output does that all day.
 		const { screenX, screenY } = e as PointerEvent;
@@ -107,6 +112,7 @@ function onInput(e: Event): void {
 		pointerX = screenX;
 		pointerY = screenY;
 	}
+	dropReleasedModifiers(e);
 	const now = Date.now();
 	userInput.lastInputAt = now;
 	if (!DELIBERATE_EVENTS.has(e.type)) return;
@@ -129,7 +135,7 @@ function holdKey(e: KeyboardEvent, now: number): void {
 }
 
 /** Whether a key pressed as work is still down, so the user is typing, dictating or shortcutting right now. */
-export function keyHeldAsWork(now: number): boolean {
+export function isWorkKeyHeld(now: number): boolean {
 	for (const since of heldKeys.values()) if (now - since < HELD_KEY_MAX_MS) return true;
 	return false;
 }
@@ -140,7 +146,7 @@ export function keyHeldAsWork(now: number): boolean {
  * so do keys and clicks answering an agent's dialog.
  */
 export function msUntilQuiet(windowMs: number, now: number, { includeAnswers }: { includeAnswers: boolean }): number {
-	if (keyHeldAsWork(now)) return windowMs;
+	if (isWorkKeyHeld(now)) return windowMs;
 	const own = includeAnswers ? userInput.lastDeliberateInputAt : userInput.lastWorkInputAt;
 	const last = Math.max(own, artifactActivity.lastInputAt);
 	return last === 0 ? 0 : Math.max(0, last + windowMs - now);
