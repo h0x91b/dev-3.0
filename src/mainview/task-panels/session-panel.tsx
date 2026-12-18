@@ -9,6 +9,7 @@ import { branchStatusCacheKey, readLatestTaskBranchStatus, subscribeBranchStatus
 import { BRANCH_STATUS_POLL_TIMEOUT_MS, getDefaultTaskCompareRef, requestBranchStatus } from "../components/task-info-panel/branchStatusRequest";
 import { taskHasGitBar } from "../task-header/builtin-git";
 import type { TaskPanelProps } from "./registry";
+import { APPROVAL_DECISION, focusDecisionCard, questionDecision, showDecision } from "../harness/DecisionDock";
 
 export const SESSION_PANEL_ID = "builtin:session-panel";
 
@@ -19,9 +20,6 @@ export const SINCE_MAX_ROWS = 5;
 
 /** Only one approval is pending at a time; question cards stay as records, so a question is found by its call. */
 type Decision = { kind: "approval" } | { kind: "question"; toolCallId: string };
-
-/** Lets a card focused from the keyboard keep its ring, which `tabindex="-1"` otherwise drops. */
-const REVEAL_FOCUS_ATTR = "data-reveal-focus";
 
 /** The pending decision's card in this task's conversation, so a row can bring it into view. */
 function decisionCard(taskId: string, decision: Decision): HTMLElement | null {
@@ -34,18 +32,11 @@ function decisionCard(taskId: string, decision: Decision): HTMLElement | null {
 	return matches && matches.length > 0 ? matches[matches.length - 1] : null;
 }
 
-/**
- * Brings the card into view and focuses the card itself, never one of its actions: a stray Space or
- * Enter after the click must not run a gated call or pick an answer.
- */
+/** Brings the card to the front of the decision dock, or into view where no dock shows it, and focuses the card itself. */
 export function revealDecision(taskId: string, decision: Decision): void {
+	if (showDecision(taskId, decision.kind === "approval" ? APPROVAL_DECISION : questionDecision(decision.toolCallId))) return;
 	const card = decisionCard(taskId, decision);
-	if (!card) return;
-	const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-	card.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
-	if (!card.hasAttribute("tabindex")) card.tabIndex = -1;
-	card.setAttribute(REVEAL_FOCUS_ATTR, "");
-	card.focus({ preventScroll: true });
+	if (card) focusDecisionCard(card);
 }
 
 /**

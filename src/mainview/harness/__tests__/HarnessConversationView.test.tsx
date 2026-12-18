@@ -1126,7 +1126,9 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		expect(within(asked).getByTestId("harness-approval-write")).toHaveTextContent("Writing to the agent instead counts as Don't run.");
 		expect(within(asked).getByTestId("harness-approval-write").className).toContain("text-fg-3");
 		expect(within(asked).getByTestId("harness-approval-deny")).toHaveClass("ghost");
-		expect(screen.getByTestId("harness-agent-message").nextElementSibling).toBe(asked);
+		// The card waits in the dock above the composer; the stream marks where it was asked.
+		expect(screen.getByTestId("harness-agent-message").nextElementSibling).toBe(screen.getByTestId("harness-decision-marker"));
+		expect(screen.getByTestId("harness-decision-dock")).toContainElement(asked);
 		expect(document.activeElement).not.toBe(within(asked).getByRole("button", { name: "Run" }));
 		expect(input().placeholder).toBe("Or write instead: a message declines these calls");
 		await waitFor(() => expect(document.querySelector("[aria-live]")).toHaveTextContent("The agent waits for your approval: bash: rm -rf build"));
@@ -2098,5 +2100,121 @@ describe("since you left across a task switch (review 2685 delta B1)", () => {
 		view.rerender(screenFor("tA"));
 		await waitFor(() => expect(screen.getByTestId("visit-tA").textContent).toBe("a2..a2"));
 		expect(readLastSeen("tB")?.id).toBe("b3");
+	});
+});
+
+describe("HarnessConversationView decision dock (slice 3a)", () => {
+	const question = { toolCallId: "ask-2", question: "Which database?", options: ["Postgres", "SQLite"] };
+	const calls = [{ toolCallId: "c-bash", name: "bash", argsHash: "h1", gated: true, summary: "bash: rm -rf build", detail: "rm -rf build" }];
+	const approval = { calls, parkedAt: "2026-12-12T00:00:00.000Z", expired: null, reviewable: true };
+	const stored = [
+		{ id: "u1", role: "user" as const, text: "set it up", at: "" },
+		{ id: "a-ask-1", role: "assistant" as const, at: "", blocks: [{ kind: "tool" as const, id: "ask-1", name: "ask_user", args: { question: "Which port?", options: ["3000", "8080"] }, result: { text: "shown", isError: false } }] },
+		{ id: "u2", role: "user" as const, text: "3000", at: "" },
+		{
+			id: "a-ask-2",
+			role: "assistant" as const,
+			at: "",
+			blocks: [
+				{ kind: "tool" as const, id: "c-bash", name: "bash", args: { command: "rm -rf build" }, result: { text: "waits", isError: true, notRun: true as const } },
+				{ kind: "tool" as const, id: "ask-2", name: "ask_user", args: { question: "Which database?", options: ["Postgres", "SQLite"] }, result: { text: "shown", isError: false } },
+			],
+		},
+	];
+	const dock = () => screen.queryByTestId("harness-decision-dock");
+
+	it("docks the waiting question above the composer and marks where it was asked", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		const docked = await screen.findByTestId("harness-decision-dock");
+		expect(within(docked).getAllByRole("heading")[0]).toHaveTextContent("Needs you");
+		expect(within(docked).queryByRole("tablist")).toBeNull();
+		expect(within(docked).getByTestId("harness-question")).toHaveTextContent("Which database?");
+		// The answered question stays in the stream as a record, outside the dock.
+		const [older] = screen.getAllByTestId("harness-question");
+		expect(older).toHaveTextContent("Which port?");
+		expect(docked.contains(older)).toBe(false);
+		const marker = screen.getByTestId("harness-decision-marker");
+		expect(marker.getAttribute("data-decision")).toBe("question:ask-2");
+		expect(marker).toHaveTextContent("Waiting on you · answer above the message box");
+		expect(docked.compareDocumentPosition(input()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		// Never focused on its own: the reader keeps their place.
+		expect(docked.contains(document.activeElement)).toBe(false);
+	});
+
+	it("keeps an expired batch inline as a record, with no dock and no marker", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: { ...approval, expired: "head" } }));
+		renderView();
+		await screen.findByTestId("harness-approval");
+		expect(dock()).toBeNull();
+		expect(screen.queryByTestId("harness-decision-marker")).toBeNull();
+	});
+
+	it("gives two waiting decisions a tab each, approval first, and switches them with the arrow keys", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
+		renderView();
+		const docked = await screen.findByTestId("harness-decision-dock");
+		expect(within(docked).getAllByRole("heading")[0]).toHaveTextContent("Needs you · 2");
+		const tabs = within(docked).getAllByRole("tab");
+		expect(tabs.map((tab) => tab.textContent)).toEqual(["Run the calls?", "Which database?"]);
+		expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+		expect(within(docked).getByRole("tabpanel")).toContainElement(within(docked).getByTestId("harness-approval"));
+		expect(screen.getAllByTestId("harness-decision-marker").map((marker) => marker.getAttribute("data-decision"))).toEqual(["question:ask-2", "approval"]);
+
+		tabs[0].focus();
+		fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
+		expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+		expect(document.activeElement).toBe(tabs[1]);
+		expect(within(docked).getByRole("tabpanel")).toContainElement(within(docked).getByTestId("harness-question"));
+		fireEvent.keyDown(tabs[1], { key: "ArrowRight" });
+		expect(document.activeElement).toBe(tabs[0]);
+	});
+
+	it("fronts a decision from its marker and focuses the card, never an action", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
+		renderView();
+		await screen.findByTestId("harness-decision-dock");
+		const marker = screen.getAllByTestId("harness-decision-marker").find((node) => node.getAttribute("data-decision") === "question:ask-2") as HTMLElement;
+		fireEvent.click(within(marker).getByRole("button"));
+		expect(screen.getByRole("tab", { name: "Which database?" }).getAttribute("aria-selected")).toBe("true");
+		expect((document.activeElement as HTMLElement).dataset.testid).toBe("harness-question");
+		expect(document.activeElement?.tagName).not.toBe("BUTTON");
+	});
+
+	it("moves focus to the next decision once one is decided, then to the composer", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
+		renderView();
+		const docked = await screen.findByTestId("harness-decision-dock");
+		const run = within(docked).getByRole("button", { name: "Run" });
+		run.focus();
+		fireEvent.click(run);
+		await waitFor(() => expect(request.decideHarnessApproval).toHaveBeenCalled());
+		push({ runId: "", kind: "approval", approval: null } as EventBody);
+		await waitFor(() => expect(within(docked).queryByRole("tablist")).toBeNull());
+		await waitFor(() => expect((document.activeElement as HTMLElement).dataset.testid).toBe("harness-question"));
+
+		const option = within(docked).getByRole("button", { name: "Postgres" });
+		option.focus();
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored }));
+		fireEvent.click(option);
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalled());
+		push({ runId: "run-2", kind: "turn-started", prompt: "Postgres", at: "" });
+		await waitFor(() => expect(dock()).toBeNull());
+		expect(document.activeElement).toBe(input());
+	});
+
+	it("leaves focus where it is when a decision is decided from elsewhere", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		await screen.findByTestId("harness-decision-dock");
+		const older = screen.getByText("set it up");
+		const outside = document.createElement("button");
+		document.body.append(outside);
+		outside.focus();
+		push({ runId: "run-2", kind: "turn-started", prompt: "Postgres", at: "" });
+		await waitFor(() => expect(dock()).toBeNull());
+		expect(document.activeElement).toBe(outside);
+		expect(older).toBeTruthy();
+		outside.remove();
 	});
 });

@@ -4,6 +4,8 @@ import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { useLastSeenMarker } from "../harness/last-seen";
+import { visibleApprovalText } from "../../shared/visible-text";
+import { APPROVAL_DECISION, DecisionDock, DecisionMarker, type DockedDecision, questionDecision } from "../harness/DecisionDock";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useT } from "../i18n";
@@ -329,11 +331,8 @@ export interface AgentMessageProps {
 	streaming?: boolean;
 	error?: string;
 	stopped?: boolean;
-	/** The `ask_user` question the conversation waits on, as the host recorded it: it alone takes an answer. */
+	/** The `ask_user` question the conversation waits on: the decision dock shows it, this message marks where. */
 	pendingQuestion?: HarnessQuestion | null;
-	onAnswer?: (toolCallId: string, option: number) => Promise<void>;
-	/** Focuses the composer, where a waiting question takes an answer in the user's own words (H8 item 7). */
-	onWriteAnswer?: () => void;
 	/** How the user answered this message's question, when they did (H8 item 9). */
 	questionAnswer?: string;
 }
@@ -345,7 +344,7 @@ export function sameOwnTools(prev: AgentMessageProps, next: AgentMessageProps): 
 	return next.blocks.every((block) => block.kind !== "tool" || prev.tools[block.id] === next.tools[block.id]);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, streaming = false, error, stopped = false, pendingQuestion = null, onAnswer, onWriteAnswer, questionAnswer }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, streaming = false, error, stopped = false, pendingQuestion = null, questionAnswer }: AgentMessageProps) {
 	const t = useT();
 	const answeredId = questionAnswer === undefined ? null : lastQuestionId(blocks);
 	return (
@@ -359,18 +358,9 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 				const result = shownResult(("result" in block ? block.result : undefined) ?? live?.result, heldIds?.has(block.id) === true);
 				const question = result?.isError ? null : askedQuestion(block);
 				if (question) {
-					const pending = pendingQuestion?.toolCallId === block.id ? pendingQuestion : null;
-					return (
-						<QuestionCard
-							key={block.id}
-							question={pending ?? question}
-							onAnswer={pending ? onAnswer : undefined}
-							onWriteAnswer={pending ? onWriteAnswer : undefined}
-							answer={answeredId === block.id ? questionAnswer : undefined}
-							projectId={projectId}
-							taskId={taskId}
-						/>
-					);
+					// The question it waits on sits in the decision dock; the stream marks where it was asked.
+					if (pendingQuestion?.toolCallId === block.id) return <DecisionMarker key={block.id} taskId={taskId} decisionKey={questionDecision(block.id)} />;
+					return <QuestionCard key={block.id} question={question} answer={answeredId === block.id ? questionAnswer : undefined} projectId={projectId} taskId={taskId} />;
 				}
 				return (
 					<ToolCardChain
@@ -697,6 +687,17 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const startEdit = editable ? () => setEditing({ entryId: editable.id, text: editable.text }) : undefined;
 	// Only while its message can still be edited: a turn that started meanwhile ends the edit (W3).
 	const activeEdit = editing && editing.entryId === editable?.id ? editing : null;
+	const dockedApproval = [pendingApproval, liveApproval].find((approval) => approval && !approval.expired) ?? null;
+	const decisions: DockedDecision[] = [
+		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t("harness.dockApproval"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} /> }] : []),
+		...(pendingQuestion
+			? [{
+					key: questionDecision(pendingQuestion.toolCallId),
+					label: visibleApprovalText(pendingQuestion.question),
+					card: <QuestionCard question={pendingQuestion} onAnswer={answerQuestion} onWriteAnswer={writeAnswer} projectId={projectId} taskId={taskId} />,
+				}]
+			: []),
+	];
 
 	return (
 		<section data-testid="harness-conversation-view" aria-label={t("harness.conversationLabel")} className="relative flex h-full w-full min-h-0 flex-col bg-base">
@@ -742,14 +743,12 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 										error={message.error}
 										stopped={message.stopped}
 										pendingQuestion={pendingQuestion}
-										onAnswer={answerQuestion}
-										onWriteAnswer={writeAnswer}
 										questionAnswer={answers.get(index)}
 										projectId={projectId}
 										taskId={taskId}
 									/>
 									{pendingApproval && message.blocks.some((block) => block.kind === "tool" && block.id === pendingApproval.calls[0]?.toolCallId) && (
-										<ApprovalCard approval={pendingApproval} onDecide={decideApproval} />
+										pendingApproval.expired ? <ApprovalCard approval={pendingApproval} onDecide={decideApproval} /> : <DecisionMarker taskId={taskId} decisionKey={APPROVAL_DECISION} />
 									)}
 									</Fragment>
 								),
@@ -758,7 +757,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 							{liveTurn && liveTurn.blocks.length > 0 && (
 								<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun heldIds={heldIds} projectId={projectId} taskId={taskId} streaming={liveTurn.open} />
 							)}
-							{liveApproval && <ApprovalCard approval={liveApproval} onDecide={decideApproval} />}
+							{liveApproval && (liveApproval.expired ? <ApprovalCard approval={liveApproval} onDecide={decideApproval} /> : <DecisionMarker taskId={taskId} decisionKey={APPROVAL_DECISION} />)}
 							{activity && !liveApproval && (
 								<p className="dev3-ui" data-testid="harness-working">
 									<span className="status text-xs">
@@ -793,6 +792,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>
+			<DecisionDock taskId={taskId} decisions={decisions} onEmpty={writeAnswer} />
 			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} onThinkingLevel={setThinkingLevel} navigate={navigate} editing={activeEdit} onEditLast={startEdit} onEditEnd={() => setEditing(null)} />
 		</section>
 	);
