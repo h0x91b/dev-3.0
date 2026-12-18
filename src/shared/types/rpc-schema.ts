@@ -32,6 +32,7 @@ import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./ch
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
+import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
 import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessUsage } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
@@ -882,6 +883,16 @@ export type AppRPCSchema = {
 			setDefaultHarnessAccount: {
 				params: { accountId: string };
 				response: HarnessAccountsState;
+			};
+			/** One account's context limits (H10c) and the reserveTokens its own pi settings set, which win. */
+			getHarnessContextLimits: {
+				params: { accountId: string };
+				response: HarnessContextLimitsState;
+			};
+			/** Stores the limits cleaned; tasks read them as their next turn starts. */
+			setHarnessContextLimits: {
+				params: { accountId: string; setting: HarnessContextLimitsSetting };
+				response: HarnessContextLimitsState;
 			};
 			removeHarnessAccount: {
 				params: { accountId: string };

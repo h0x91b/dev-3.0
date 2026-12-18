@@ -64,7 +64,8 @@ function blocksOf(content: unknown): Block[] {
 }
 
 /** A rough count, chars / 4: it ranks entries and sizes savings, and is never billed. */
-function tokensOf(content: unknown): number {
+/** A rough token count of message content, the one the tools and the Session usage both report. */
+export function tokensOf(content: unknown): number {
 	let chars = 0;
 	for (const block of blocksOf(content)) {
 		if (typeof block.text === "string") chars += block.text.length;

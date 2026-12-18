@@ -299,7 +299,7 @@ export interface MeterOptions {
 	/** The providers the account reaches through a subscription, read on each call. */
 	subscriptions: () => ReadonlySet<string>;
 	/** The soft limit for the model in use (`provider/id`); null: no words (a subagent has no context tools). */
-	limits?: ((modelKey: string | null) => SoftLimit) | null;
+	limits?: ((modelKey: string | null, contextWindow: number | null) => SoftLimit) | null;
 }
 
 /**
@@ -318,7 +318,7 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 				subagentTool: subagent?.sourceInfo?.path === `<inline:${SUBAGENT_EXTENSION}>` ? SUBAGENT_TOOL : null,
 			};
 			const hidden = meterHidden(ctx.sessionManager.getBranch() as unknown as BranchEntry[], context, pricing);
-			return { messages: withMeters(context, hidden, window, pricing, options.limits?.(ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null) ?? null) as unknown as typeof event.messages };
+			return { messages: withMeters(context, hidden, window, pricing, options.limits?.(ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null, window) ?? null) as unknown as typeof event.messages };
 		});
 	};
 }

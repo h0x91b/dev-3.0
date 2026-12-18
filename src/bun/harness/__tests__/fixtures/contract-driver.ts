@@ -513,7 +513,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const plain = await turn("plain", "one", small("fake-bash"));
 		const plainAgain = await turn("plain", "two", small("fake-bash"));
 		// Hard limit at 15 %: pi compacts once the context passes it; under the defaults it does not.
-		const hardTurns = [await turn("hard", "one", small("fake-text"), { soft: 0.1, hard: 0.15 }), await turn("hard", "two", small("fake-text"), { soft: 0.1, hard: 0.15 })];
+		const hardTurns = [await turn("hard", "one", small("fake-text"), { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.1, hard: 0.15 } } }), await turn("hard", "two", small("fake-text"), { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.1, hard: 0.15 } } })];
 		const undersized = [await turn("roomy", "one", small("fake-text")), await turn("roomy", "two", small("fake-text"))];
 		// The model's own compact: queued once, refused the second time, run once the turn settles.
 		const before = fake.requests.length;
@@ -570,6 +570,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const turn = (prompt: string, model = "fake-text") => observe(worker, request({ sessionId: "edges", prompt, model: { provider: "fake", id: model } }));
 		const retried = await turn("one", "fake-flaky");
 		await turn("two");
+		// Review 2691 W1: pi's omission of the failed attempt is not the agent's edit.
+		const recovery = {
+			dropped: (await readHarnessTranscript(sessionDir, "edges")).messages.filter((m) => m.role === "assistant" && m.dropped === true).length,
+			failed: (await readHarnessTranscript(sessionDir, "edges")).messages.filter((m) => m.role === "assistant" && m.error !== undefined).length,
+			freedTokens: (await readHarnessUsage(sessionDir, "edges")).freedTokens,
+		};
 		// The next turn compacts before its prompt: the threshold sits below what the last reply reported.
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: { baseDelayMs: 1 }, compaction: { reserveTokens: 127_990, keepRecentTokens: 1 } }));
 		// The summary is asked of the session's model: fake-text answers it with text.
@@ -582,6 +588,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const branch = readdirSync(sessionDir).filter((name) => name.endsWith("_edges.jsonl")).map((name) => readFileSync(join(sessionDir, name), "utf8")).join("\n");
 		return {
 			retried: calls(retried),
+			recovery,
 			compacted: calls(compacted),
 			after: calls(after),
 			contextEdits: branch.split("\n").filter((line) => line.includes('"type":"context_edit"')).length,

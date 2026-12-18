@@ -341,6 +341,8 @@ export interface AgentMessageProps {
 	streaming?: boolean;
 	error?: string;
 	stopped?: boolean;
+	/** The agent dropped this reply from its own context (H10a). */
+	dropped?: boolean;
 	/** The `ask_user` question the conversation waits on: the decision dock shows it, this message marks where. */
 	pendingQuestion?: HarnessQuestion | null;
 	/** How the user answered this message's question, when they did (H8 item 9). */
@@ -358,7 +360,7 @@ export function sameOwnTools(prev: AgentMessageProps, next: AgentMessageProps): 
 	return next.blocks.every((block) => block.kind !== "tool" || prev.tools[block.id] === next.tools[block.id]);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, streaming = false, error, stopped = false, pendingQuestion = null, questionAnswer, at = null, day = false, glyph = null }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, streaming = false, error, stopped = false, dropped = false, pendingQuestion = null, questionAnswer, at = null, day = false, glyph = null }: AgentMessageProps) {
 	const t = useT();
 	const answeredId = questionAnswer === undefined ? null : lastQuestionId(blocks);
 	const shown: ReactNode[] = [];
@@ -402,6 +404,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 				tail={live?.tail}
 				state={state}
 				shortened={"shortened" in block && block.shortened}
+				dropped={dropped}
 				projectId={projectId}
 				taskId={taskId}
 			/>
@@ -419,6 +422,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 				{shown}
 				{error && <p className="text-xs text-danger">{t("harness.replyFailed", { error })}</p>}
 				{stopped && <p className="text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
+				{dropped && <p className="text-xs text-fg-muted" data-testid="harness-dropped">{t("harness.droppedFromContext")}</p>}
 			</article>
 		</StreamRow>
 	);
@@ -809,6 +813,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 					heldIds={heldIds}
 					error={message.error}
 					stopped={message.stopped}
+					dropped={message.dropped}
 					pendingQuestion={pendingQuestion}
 					questionAnswer={answers.get(index)}
 					{...timeOf(message.at)}

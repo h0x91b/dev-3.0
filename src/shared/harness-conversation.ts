@@ -14,6 +14,8 @@ export interface HarnessToolResult {
 	notRun?: true;
 	/** A `subagent` call's child, as its stored result recorded it (H9). */
 	subagent?: HarnessSubagentSummary;
+	/** The agent shortened this result in its own context (H10a): it reads this instead of the text here. */
+	contextReplacement?: string;
 }
 
 /** dev3's own tool that starts a subagent: the host and the renderer name it from here. */
@@ -95,6 +97,8 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				error?: string;
 				/** Set when the user stopped it: whatever it has is all it wrote. */
 				stopped?: true;
+				/** The agent dropped this reply, with its tool results, from its own context (H10a); it stays here. */
+				dropped?: true;
 		  }
 		| {
 				/** What came of a parked batch (H4b-2a), as dev3's extension recorded it in the session. */
@@ -196,6 +200,8 @@ export interface HarnessUsage {
 	/** Some replies ran on a subscription sign-in, so their cost is left out. */
 	subscription: boolean;
 	replies: number;
+	/** Roughly what the agent's own context edits took out of its context (H10a), over the whole active branch. */
+	freedTokens: number;
 }
 
 export interface HarnessComposerAccount {
