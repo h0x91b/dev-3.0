@@ -22,6 +22,8 @@ import { readStdin } from "./stdin";
 
 interface RowScope {
 	batch: ApprovalBatch | null;
+	/** Shared by every row of one call, asking or not: the app chimes once for the call. */
+	soundBatchId: string;
 	stdout: string[];
 	stderr: string[];
 }
@@ -39,6 +41,12 @@ class RowExit extends Error {
 export function currentApprovalBatch(): { batch?: ApprovalBatch } {
 	const batch = rowScope.getStore()?.batch;
 	return batch ? { batch } : {};
+}
+
+/** The sound batch a single move path sends; empty outside a bulk call. */
+export function currentSoundBatch(): { soundBatchId?: string } {
+	const soundBatchId = rowScope.getStore()?.soundBatchId;
+	return soundBatchId ? { soundBatchId } : {};
 }
 
 /** True while a bulk command runs a task: single paths use it to refuse what only works once per call. */
@@ -257,6 +265,7 @@ export async function runBulkRows(opts: BulkOptions, rowRun: (ref: string, index
 	const { refs } = opts;
 	const results: BulkRowResult[] = new Array(refs.length);
 	const batchId = opts.approval ? crypto.randomUUID() : null;
+	const soundBatchId = batchId ?? crypto.randomUUID();
 	const restore = captureRows();
 	let answered = 0;
 	const heartbeat = opts.approval
@@ -266,6 +275,7 @@ export async function runBulkRows(opts: BulkOptions, rowRun: (ref: string, index
 		await runPool(refs, opts.approval ? refs.length : (opts.concurrency ?? DEFAULT_CONCURRENCY), async (ref, index) => {
 			const scope: RowScope = {
 				batch: batchId ? { id: batchId, size: refs.length, index } : null,
+				soundBatchId,
 				stdout: [],
 				stderr: [],
 			};

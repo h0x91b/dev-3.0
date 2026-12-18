@@ -99,6 +99,8 @@ export type LifecycleEvent =
 		/** The attached repo the user's dialog checked; a close removes a worktree in the task folder only if it is this one. */
 		approvedAttachedRepo?: string | null;
 		clientPlayedSound?: boolean;
+		/** The batch id of the bulk approval this move answers: the whole batch chimes once. */
+		soundBatchId?: string;
 		/** The move raises no questions badge: the caller raises its own, or the user just acted. */
 		skipQuestionsBadge?: boolean;
 		usageLimit?: Task["usageLimit"];
@@ -124,7 +126,12 @@ export type LifecycleEvent =
 	 */
 	| { type: "resetRequested"; consent: TaskResetConsent }
 	| { type: "resetFailed"; error: string }
-	| { type: "hibernateRequested"; inactivity?: { lastActivityAt: number; timeoutMinutes: number } }
+	| {
+		type: "hibernateRequested";
+		inactivity?: { lastActivityAt: number; timeoutMinutes: number };
+		/** Restart terminals parks the task around a tmux restart: only its tmux children may die. */
+		forTerminalRestart?: true;
+	}
 	| { type: "wakeRequested" }
 	| {
 		type: "preparationStageChanged";

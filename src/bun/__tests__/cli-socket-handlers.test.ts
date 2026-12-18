@@ -4019,6 +4019,17 @@ describe("task.move", () => {
 		expect(pty.destroySession).not.toHaveBeenCalled();
 	});
 
+	it("hands a bulk row's sound batch to the move, so a bulk move into Your Review chimes once", async () => {
+		const task = makeTask({ status: "in-progress" });
+		wire(task);
+		await handleRequest(makeRequest("task.move", { taskId: task.id, projectId: "proj-1", newStatus: "review-by-user", soundBatchId: "sound-12345678" }));
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "review-by-user", soundBatchId: "sound-12345678" }));
+
+		vi.mocked(moveTask).mockClear();
+		await handleRequest(makeRequest("task.move", { taskId: task.id, projectId: "proj-1", newStatus: "review-by-user", soundBatchId: "bad id!" }));
+		expect(vi.mocked(moveTask).mock.calls[0]?.[0]).not.toHaveProperty("soundBatchId");
+	});
+
 	it("passes --if-status-not through, returning the task unchanged when the guard blocks", async () => {
 		const task = makeTask({ status: "todo", worktreePath: null, branchName: null });
 		wire(task);
