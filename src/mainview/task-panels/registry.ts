@@ -47,6 +47,8 @@ export interface TaskPanelDef extends SlotItem {
 	openable?: (task: Task | undefined) => boolean;
 	/** On a dock wide enough for two columns, keeps a column of its own beside the tab in front (Session). */
 	pinned?: boolean;
+	/** A built-in tab that still folds into More when the strip is full, like an extension's (a conversation item). */
+	foldable?: boolean;
 }
 
 export class TaskPanelsRegistry extends SlotRegistry<TaskPanelDef> {
