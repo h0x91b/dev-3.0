@@ -1,10 +1,12 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Label, TaskPriority } from "../shared/types";
 import TaskDialogSubjectCard from "./components/TaskDialogSubjectCard";
 import { useTaskPriorityEditor } from "./hooks/useTaskPriorityEditor";
 import { useT } from "./i18n";
 import { useProjectPrivacy } from "./sensitive-projects";
 import { UNSOLICITED_DIALOG_QUIET_MS, isTextField, useDialogKeyboardGuard } from "./utils/dialog-keyboard-guard";
+import AgentRequestDialogScope from "./components/AgentRequestDialogScope";
+import { noteWorkInput } from "./user-input-activity";
 import { useFocusTrap } from "./utils/useFocusTrap";
 import { matchesShortcut, shortcutById, shortcutKeysFor } from "./keymap";
 import { useUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
@@ -138,6 +140,13 @@ export interface ConfirmOptions {
 	 * Ignored when the element is no longer on screen.
 	 */
 	anchor?: HTMLElement | null;
+	/**
+	 * Runs when the dialog reaches the screen, not when it joins the queue; the
+	 * function it returns runs when the dialog leaves the screen.
+	 */
+	onShown?: () => (() => void) | void;
+	/** Runs when the user presses the cancel button with a pointer; never on Enter or Space, Esc, a backdrop click or an abort. */
+	onCancelClick?: () => void;
 }
 
 interface PendingConfirm extends ConfirmOptions {
@@ -298,14 +307,19 @@ export function ConfirmHost({ onBusyChange }: { onBusyChange?: (busy: boolean) =
 	// lets useFocusTrap capture the right trigger element and restore focus when the
 	// dialog closes. A stack of agent requests is one dialog for as long as it lasts.
 	return (
-		<ConfirmDialog
-			key={inStack && stack ? `stack:${stack.start}:${stack.round}` : pending.id}
-			pending={pending}
-			close={close}
-			pager={pager}
-			width={stackWidth}
-			onSubjectOpened={inStack ? () => setStack((current) => current && { ...current, round: current.round + 1 }) : undefined}
-		/>
+		<AgentRequestDialogScope active={isUnsolicited(pending)}>
+			<ConfirmDialog
+				key={inStack && stack ? `stack:${stack.start}:${stack.round}` : pending.id}
+				pending={pending}
+				close={close}
+				pager={pager}
+				width={stackWidth}
+				onSubjectOpened={inStack ? () => {
+					noteWorkInput();
+					setStack((current) => current && { ...current, round: current.round + 1 });
+				} : undefined}
+			/>
+		</AgentRequestDialogScope>
 	);
 }
 
@@ -478,6 +492,7 @@ function ConfirmDialog({ pending, close, pager, width, onSubjectOpened }: Confir
 				aria-labelledby="confirm-dialog-title"
 				tabIndex={-1}
 				data-tour-anchor="confirm.dialog"
+				data-confirm-panel
 				data-anchored={anchored || undefined}
 				style={anchored ? { top: popoverPos?.top ?? 0, left: popoverPos?.left ?? 0, visibility: popoverPos ? undefined : "hidden" } : undefined}
 				className={`bg-overlay border shadow-2xl max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] overflow-y-auto outline-none ${
@@ -564,6 +579,20 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 	// Re-prioritising the subject is a side edit, never an answer: the dialog stays open.
 	const [subjectPriority, changeSubjectPriority] = useTaskPriorityEditor(subjectTask, pending.info?.priority);
 
+	const { onShown } = pending;
+	useEffect(() => onShown?.(), [onShown]);
+	// Only a press that started on Cancel picks it; Enter or Space on the autofocused button just answers.
+	const cancelPressed = useRef(false);
+	const clearPress = () => { cancelPressed.current = false; };
+	const cancelPress = { onPointerDown: () => { cancelPressed.current = true; }, onPointerLeave: clearPress, onPointerCancel: clearPress, onBlur: clearPress, onKeyDown: clearPress };
+	const cancelByButton = () => {
+		const pressed = cancelPressed.current;
+		cancelPressed.current = false;
+		if (!canAnswer()) return;
+		if (pressed) pending.onCancelClick?.();
+		answer(false);
+	};
+
 	const confirmLabel = pending.confirmLabel;
 	const cancelLabel = pending.cancelLabel ?? t("confirmDialog.cancel");
 	const deferredState = useDeferredBlock(pending.deferred);
@@ -591,7 +620,7 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 			if (e.key !== "Enter" || e.metaKey || e.ctrlKey || e.altKey || gateActive) return;
 			// Enter on a focused button is that button's. Someone who tabbed to Cancel
 			// and pressed it must get Cancel, not the destructive default.
-			if (document.activeElement?.tagName === "BUTTON") return;
+			if (document.activeElement?.closest('button, [role="button"]')) return;
 			e.preventDefault();
 			e.stopPropagation();
 			answer(true);
@@ -692,7 +721,8 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 						icon="↻"
 						label={cancelLabel}
 						description={pending.outcomeCards.cancelDescription}
-						onClick={() => answer(false)}
+						{...cancelPress}
+						onClick={cancelByButton}
 					/>
 					<OutcomeAction
 						id={`confirm-${pending.id}-manual`}
@@ -708,7 +738,8 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 						type="button"
 						autoFocus={pending.agentInitiated || pending.focusCancel || anchored}
 						data-confirm-cancel
-						onClick={() => answer(false)}
+						{...cancelPress}
+						onClick={cancelByButton}
 						className={`${anchored ? "px-3 py-1.5 text-xs" : "px-4 py-2 text-sm"} whitespace-nowrap rounded-lg text-fg-2 hover:text-fg hover:bg-overlay-hover transition-colors`}
 					>
 						{cancelLabel}
@@ -791,6 +822,11 @@ function OutcomeAction({
 	description,
 	primary = false,
 	onClick,
+	onPointerDown,
+	onPointerLeave,
+	onPointerCancel,
+	onBlur,
+	onKeyDown,
 }: {
 	id: string;
 	icon: string;
@@ -798,11 +834,21 @@ function OutcomeAction({
 	description: string;
 	primary?: boolean;
 	onClick: () => void;
+	onPointerDown?: () => void;
+	onPointerLeave?: () => void;
+	onPointerCancel?: () => void;
+	onBlur?: () => void;
+	onKeyDown?: () => void;
 }) {
 	return (
 		<button
 			type="button"
 			onClick={onClick}
+			onPointerDown={onPointerDown}
+			onPointerLeave={onPointerLeave}
+			onPointerCancel={onPointerCancel}
+			onBlur={onBlur}
+			onKeyDown={onKeyDown}
 			aria-labelledby={`${id}-label`}
 			aria-describedby={`${id}-description`}
 			className={`group flex w-full items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-colors ${

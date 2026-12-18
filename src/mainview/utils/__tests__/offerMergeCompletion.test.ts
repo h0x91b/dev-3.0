@@ -214,7 +214,7 @@ describe("offerMergeCompletion", () => {
 		});
 
 		expect(outcome).toBe("notified");
-		expect(toast.info).toHaveBeenCalledWith(expect.stringContaining("app.branchMergedToast"), { taskId: "t1" });
+		expect(toast.info).toHaveBeenCalledWith(expect.stringContaining("app.branchMergedToast"), { taskId: "t1", projectId: "p1" });
 		expect(mockedConfirm).not.toHaveBeenCalled();
 	});
 
@@ -299,7 +299,7 @@ describe("offerMergeCompletion", () => {
 		});
 
 		expect(outcome).toBe("notified");
-		expect(toast.info).toHaveBeenCalledWith(expect.stringContaining("app.branchMergedToast"), { taskId: "t1" });
+		expect(toast.info).toHaveBeenCalledWith(expect.stringContaining("app.branchMergedToast"), { taskId: "t1", projectId: "p1" });
 	});
 
 	it("dismisses with the server fingerprint returned by prepare (reserve path)", async () => {

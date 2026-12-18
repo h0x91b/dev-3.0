@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { _resetCompletionOffersForTests, keepTaskOpen, moveOffersToTask, RETRY_WINDOW_MS, offerAsksInDialog, offerCompletion, pickCompletionOffer, setCompletionOfferStyle, useCompletionOffers } from "../completion-offers";
+import { _resetCompletionOffersForTests, completionHandOffFocused, completionHandOffWantsFocus, isCompletionHandOffTarget, forgetCompletionHandOffUnlessOn, keepTaskOpen, startCompletionHandOff, takeCompletionReturnRoute, moveOffersToTask, RETRY_WINDOW_MS, offerAsksInDialog, offerCompletion, pickCompletionOffer, setCompletionOfferStyle, useCompletionOffers } from "../completion-offers";
 import { renderHook, act } from "@testing-library/react";
 
 afterEach(() => _resetCompletionOffersForTests());
@@ -151,5 +151,46 @@ describe("completion offers", () => {
 		const { result } = renderHook(() => useCompletionOffers());
 		expect(result.current.map((o) => o.taskId)).toEqual(["t2"]);
 		void other;
+	});
+
+	describe("the dialog hand-off", () => {
+		const fromB = { screen: "project" as const, projectId: "p1", activeTaskId: "tB", openUnresolvedComments: true };
+		const open = () => true;
+
+		it("returns to the task the user came from, once, without replaying its arrival request", () => {
+			startCompletionHandOff("tA", fromB);
+			expect(takeCompletionReturnRoute("tA", open)).toEqual({ screen: "project", projectId: "p1", activeTaskId: "tB" });
+			expect(takeCompletionReturnRoute("tA", open)).toBeNull();
+		});
+
+		it("falls back when the task the user came from is gone or finished", () => {
+			const isOpen = vi.fn(() => false);
+			startCompletionHandOff("tA", { screen: "task", projectId: "p2", taskId: "tB" });
+			expect(takeCompletionReturnRoute("tA", isOpen)).toBeNull();
+			expect(isOpen).toHaveBeenCalledWith("tB", "p2");
+		});
+
+		it("keeps the terminal off first focus for as long as the user stays on the task, after the bar took it", () => {
+			startCompletionHandOff("tA", fromB);
+			completionHandOffFocused("tA");
+			expect(completionHandOffWantsFocus("tA")).toBe(false);
+			expect(isCompletionHandOffTarget("tA")).toBe(true);
+			expect(isCompletionHandOffTarget("tB")).toBe(false);
+			forgetCompletionHandOffUnlessOn("tB");
+			expect(isCompletionHandOffTarget("tA")).toBe(false);
+		});
+
+		it("returns nowhere for another task, a hand-off with no origin, or one the user left", () => {
+			startCompletionHandOff("tA", fromB);
+			expect(takeCompletionReturnRoute("tC", open)).toBeNull();
+			startCompletionHandOff("tA", null);
+			expect(takeCompletionReturnRoute("tA", open)).toBeNull();
+			startCompletionHandOff("tA", fromB);
+			forgetCompletionHandOffUnlessOn("tA");
+			expect(completionHandOffWantsFocus("tA")).toBe(true);
+			forgetCompletionHandOffUnlessOn("tC");
+			expect(completionHandOffWantsFocus("tA")).toBe(false);
+			expect(takeCompletionReturnRoute("tA", open)).toBeNull();
+		});
 	});
 });

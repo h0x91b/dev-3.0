@@ -82,7 +82,7 @@ describe("handleAgyHook", () => {
 		expect(mockSend.mock.calls[0]![2]).not.toHaveProperty("sessionId");
 	});
 
-	it("PreInvocation reports activity and captures the conversation id", async () => {
+	it("PreInvocation reports activity and captures the conversation id, but no prompt text to prove a delivery by", async () => {
 		await handleAgyHook("PreInvocation", JSON.stringify({ conversationId: "conv-2" }), SOCKET, CONTEXT);
 
 		expect(mockSend.mock.calls[0]![2]).toMatchObject({ harness: "agy", event: "UserPromptSubmit", sessionId: "conv-2" });

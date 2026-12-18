@@ -23,7 +23,7 @@ The [pull request template](.github/pull_request_template.md) is the checklist; 
 - **Full verification, not partial.** Before the PR: `bun run lint` clean and `bun run test:full` green. Sibling test files assert against the same components, so running only the file you edited is not sufficient — and the plain `bun run test` excludes slow e2e suites that CI does run, so a green fast run is not a green CI. Re-run after any rebase.
 - **Rebase on `main` first.** `git fetch origin main && git rebase origin/main` before pushing — PRs are squash-merged and reviewed against current `main`.
 - **English only in the repo.** Commit messages, comments, changelog entries, decision records, PR text.
-- **i18n and design tokens.** User-facing strings go through `t()` with keys in all three locales (`en`/`ru`/`es`); colors come from the semantic token classes, never hardcoded hex/rgb.
+- **i18n and design tokens.** User-facing strings go through `t()` with keys in every locale (`en`/`ru`/`es`/`pt-BR`); colors come from the semantic token classes, never hardcoded hex/rgb.
 - **No native dialogs.** The app also runs headless in a browser (`dev3 remote`) — use the in-app `confirm()` service, toasts, or a React modal.
 - **Registries stay in lockstep with features.** New surface or action → `docs/ux/`; new shortcut → `src/mainview/keymap.ts`; new search token → the search help strings in `i18n/translations/*/help.ts`; non-obvious capability → consider `ask-dev3` / tips (sparingly — see AGENTS.md).
 - **Pin new dependencies to an exact version.** Maintainer builds resolve packages through a mirror that can lag the npm registry, so a freshly published patch version may not install. An exact pin makes the failure visible and fixable instead of environment-dependent.

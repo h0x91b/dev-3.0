@@ -2,6 +2,8 @@
 
 > Superseded on 2026-10-27 by `decisions/2026/10/27/show-media-replaces-show-video.md`: the route is now `/shared-media/` (`src/bun/shared-media-stream.ts`, RPC `getSharedMediaUrl`) and also streams `dev3 show-media` audio. The Range design below is unchanged.
 
+> Superseded in part on 2026-12-16 by `decisions/2026/12/16/shared-media-tokens-live-with-the-clip.md`: tokens are no longer capped at 256; one lives as long as its clip exists.
+>
 > Superseded in part on 2026-11-08 by `decisions/2026/11/08/pty-server-loopback-and-token.md`: the PTY server no longer listens on all interfaces. It binds `127.0.0.1`, and the loopback check now sits in front of every route instead of inside this one.
 
 ## Context

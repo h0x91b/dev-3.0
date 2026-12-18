@@ -45,6 +45,7 @@ vi.mock("../rpc", () => ({
 			// variant count; null = no pressure, so the banner renders nothing.
 			getSystemMemory: vi.fn(() => Promise.resolve(null)),
 			setTaskPriority: vi.fn(() => Promise.resolve([])),
+			resolveTaskPrRef: vi.fn(() => Promise.resolve({ kind: "task", taskId: "task-1", projectId: "proj-1", projectName: "dev-3.0", seq: 7, title: "Fix the parser", status: "todo" })),
 		},
 	},
 }));
@@ -115,6 +116,15 @@ function renderModal(request = makeRequest()) {
 
 describe("AgentLaunchRequestModal", () => {
 	beforeEach(() => vi.clearAllMocks());
+
+	it("opens the task to launch from its title behind the dialog, without answering", async () => {
+		const user = userEvent.setup();
+		const { onRespond } = renderModal();
+		await user.click(await screen.findByRole("button", { name: "Open task: Fix the parser" }));
+		expect(api.request.resolveTaskPrRef).toHaveBeenCalledWith({ ref: "seq:7", contextProjectId: "proj-1", taskId: "task-1" });
+		expect(onRespond).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "Open task: Fix the parser" })).toBeInTheDocument();
+	});
 
 	it("lets an extra-agent request re-prioritise the running task in place, outside the answer", async () => {
 		const user = userEvent.setup();
@@ -381,15 +391,18 @@ describe("AgentLaunchRequestModal", () => {
 		expect(screen.getByText("dev-3.0")).toBeInTheDocument();
 	});
 
-	it("links the asking task's number only when its board is known", async () => {
+	it("links the asking task's number and title only when its board is known", async () => {
 		const { unmount } = renderModal(makeRequest({ requesterProjectId: "asker-board" }));
-		const asker = (await screen.findByText(askedByTask3)).querySelector("[data-task-seq-link='3']");
-		expect(asker).toHaveTextContent("#3");
+		const line = await screen.findByText(askedByTask3);
+		expect(line.querySelector("[data-task-seq-link='3']:not([data-task-title-link])")).toHaveTextContent("#3");
+		// The asker's title opens it too, the same way.
+		expect(line.querySelector("[data-task-seq-link='3'][data-task-title-link]")).toHaveTextContent("Asking task");
 		unmount();
 
 		// No board: `#3` on the target's board is a different task, so it stays plain text.
 		renderModal(makeRequest({ requesterProjectId: undefined }));
 		expect((await screen.findByText(askedByTask3)).querySelector("[data-task-seq-link]")).toBeNull();
+		expect(screen.getByText(askedByTask3)).toHaveTextContent("Asked by task #3 — Asking task");
 	});
 
 	it("names an external sender instead of a task when one asked", async () => {
@@ -814,7 +827,7 @@ describe("AgentLaunchRequestModal — variants", () => {
 			expect((await screen.findByText("Secret reason")).className).toContain("streamer-private");
 			expect(screen.getByText("Secret prompt").className).toContain("streamer-private");
 			expect(screen.getByText("Opens in a separate tab: Secret tab").className).toContain("streamer-private");
-			expect(screen.getByText(/Asking task/).className).toContain("streamer-private");
+			expect(screen.getByText(/Asking task/).closest("p")?.className).toContain("streamer-private");
 		} finally {
 			setStreamerMode(false);
 			setSensitiveProjectIds([], true);
@@ -828,7 +841,7 @@ describe("AgentLaunchRequestModal — variants", () => {
 			const choice = { agentId: "builtin-claude", configId: "claude-plan", accountId: null };
 			renderModal(makeRequest({ requesterProjectId: "asker-board", reason: { text: "Asker reason" }, spawn: { choice, prompt: "Target prompt", handoff: false } }));
 			expect((await screen.findByText("Asker reason")).className).toContain("streamer-private");
-			expect(screen.getByText(/Asking task/).className).toContain("streamer-private");
+			expect(screen.getByText(/Asking task/).closest("p")?.className).toContain("streamer-private");
 			expect(screen.getByText("Target prompt").className).not.toContain("streamer-private");
 		} finally {
 			setStreamerMode(false);
@@ -844,7 +857,7 @@ describe("AgentLaunchRequestModal — variants", () => {
 			renderModal(makeRequest({ reason: { text: "Open reason" }, spawn: { choice, prompt: "Open prompt", handoff: false } }));
 			expect((await screen.findByText("Open reason")).className).not.toContain("streamer-private");
 			expect(screen.getByText("Open prompt").className).not.toContain("streamer-private");
-			expect(screen.getByText(/Asking task/).className).not.toContain("streamer-private");
+			expect(screen.getByText(/Asking task/).closest("p")?.className).not.toContain("streamer-private");
 		} finally {
 			setStreamerMode(false);
 			setSensitiveProjectIds([], true);

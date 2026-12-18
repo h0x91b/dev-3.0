@@ -1,5 +1,5 @@
 import type { TaskSoundStatus } from "../../shared/task-sound-statuses";
-import type { AppRPCSchema, CompletedDiffStats, TaskResetConsent, TaskStatus } from "../../shared/types";
+import type { AppRPCSchema, CompletedDiffStats, Task, TaskResetConsent, TaskStatus } from "../../shared/types";
 import type { LifecycleColumn, LifecycleEvent, LifecycleRuntime, LifecycleTaskPatch, PreparationLaunch } from "./events";
 
 type BunMessagePayload<Name extends keyof AppRPCSchema["bun"]["messages"]> =
@@ -109,6 +109,7 @@ export type LifecycleEffect =
 	| ({ type: "deleteTaskRecord" } & EffectPolicy)
 	| ({
 		type: "persistColumn";
+		usageLimit?: Task["usageLimit"];
 		column: LifecycleColumn;
 		patch: "status" | "statusOnly" | "custom" | "activation" | "preparation";
 		guards?: { ifStatus?: string; ifStatusNot?: string };

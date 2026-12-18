@@ -109,6 +109,9 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 	);
 }
 
+/** The kit's verdict pill per tool state that carries a word. */
+const TOOL_STATE_PILL: Record<ToolState, string> = { running: "accent", failed: "danger", unfinished: "warning", "not-run": "warning", done: "" };
+
 function StatusGlyph({ state }: { state: ToolState }) {
 	if (state === "running") return <span aria-hidden="true" className="size-3 shrink-0 rounded-full border-2 border-fg-3 border-t-transparent motion-safe:animate-spin" />;
 	const glyph = state === "done" ? "✓" : state === "failed" ? "✕" : "–";
@@ -146,7 +149,7 @@ export const ToolCard = memo(function ToolCard({ id, name, args, result, tail, s
 				className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-raised-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
 			>
 				<StatusGlyph state={state} />
-				{word && <span className={`shrink-0 text-xs ${state === "failed" ? "text-danger" : "text-fg-3"}`}>{word}</span>}
+				{word && <span className="dev3-ui shrink-0"><span className={`pill ${TOOL_STATE_PILL[state]}`}>{word}</span></span>}
 				<span className="shrink-0 font-mono text-xs text-fg-3">{name}</span>
 				<span className="min-w-0 flex-1 truncate font-mono text-xs text-fg-2">{summary}</span>
 				{stat && (

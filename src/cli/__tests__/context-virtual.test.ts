@@ -2,6 +2,10 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 
 import { detectContext, expandShortId, expandShortProjectId, readProjectDirect, readTaskDirect } from "../context";
+import { requireTestSandbox } from "../../../test-isolation";
+
+// The hooks below rewrite and delete virtual-projects.json under HOME, so HOME must be a sandbox.
+requireTestSandbox();
 
 const HOME = process.env.HOME || "/tmp";
 const DEV3_HOME = `${HOME}/.dev3.0`;
