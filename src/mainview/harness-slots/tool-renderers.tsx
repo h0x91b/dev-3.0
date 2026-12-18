@@ -1,6 +1,7 @@
 import { memo, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { useLocale } from "../i18n";
 import { ToolCard, type ToolCardProps } from "../harness/HarnessBlocks";
+import { SubagentCard } from "../harness/SubagentCard";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
 import type { SlotEntry } from "../plugins/slot-registry";
@@ -11,12 +12,17 @@ const SLOT = "harnessToolRenderers";
 
 type Chain = readonly SlotEntry<HarnessToolRendererDef>[];
 
+/** dev3's own card for a call: the end of every chain. A `subagent` call gets its child's card (H9). */
+function HostCard(props: ToolCardProps) {
+	return props.name === "subagent" ? <SubagentCard {...props} /> : <ToolCard {...props} />;
+}
+
 /**
  * One renderer of the chain. A throw, a nullish result or a render crash hands the call to `next()`: an
  * extension can wrap or replace dev3's card, never make a call vanish.
  */
 function ChainStep({ chain, from, call, host }: { chain: Chain; from: number; call: HarnessToolCall; host: ToolCardProps }): ReactNode {
-	if (from >= chain.length) return <ToolCard {...host} />;
+	if (from >= chain.length) return <HostCard {...host} />;
 	const entry = chain[from];
 	const next = () => <ChainStep chain={chain} from={from + 1} call={call} host={host} />;
 	let drawn: unknown;
@@ -55,6 +61,6 @@ export const ToolCardChain = memo(function ToolCardChain(props: ToolCardProps) {
 		tail: tail ?? null,
 		scope: Object.freeze({ projectId, taskId, locale }),
 	}), [frozenArgs, id, name, state, result, tail, projectId, taskId, locale]);
-	if (!call) return <ToolCard {...props} />;
+	if (!call) return <HostCard {...props} />;
 	return <ChainStep chain={chain} from={0} call={call} host={props} />;
 });

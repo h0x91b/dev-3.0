@@ -1,0 +1,224 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { HarnessConversationEvent, HarnessSubagentSummary, HarnessToolResult } from "../../../shared/harness-conversation";
+import { I18nProvider } from "../../i18n";
+import { ToolCardChain } from "../../harness-slots/tool-renderers";
+import { SubagentCard, subagentAnswer } from "../SubagentCard";
+import { _resetSubagentLive, applySubagentEvent, MAX_LIVE_TOOLS, subagentFor } from "../subagent-live";
+import { HARNESS_EVENT } from "../useHarnessConversation";
+import type { ToolCardProps } from "../HarnessBlocks";
+
+const request = vi.hoisted(() => ({ getHarnessSubagentTranscript: vi.fn() }));
+vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
+
+const ids = { projectId: "p1", taskId: "t1" };
+const usage = { input: 1200, output: 340, cacheRead: 0, cacheWrite: 0, cost: 0.5, priced: true, billing: "api" as const };
+const summary: HarnessSubagentSummary = { subagentId: "run-1:sub:1", label: "scan logs", role: "worker", model: "fake/m", outcome: "settled", usage, durationMs: 2400, notRun: 0 };
+const props: ToolCardProps = { id: "call_1", name: "subagent", args: { task: "find the bug", label: "scan logs" }, state: "running", ...ids };
+
+type Push = HarnessConversationEvent extends infer E ? (E extends { kind: infer K } ? Omit<Extract<HarnessConversationEvent, { kind: K }>, "projectId" | "taskId" | "runId"> & { runId?: string } : never) : never;
+const push = (event: Push) => applySubagentEvent({ ...ids, runId: "run-1", ...event } as HarnessConversationEvent);
+const started = (subagentId = "run-1:sub:1", toolCallId = "call_1", runId = "run-1") =>
+	push({ kind: "subagent-started", subagentId, toolCallId, label: "scan logs", role: "scout", model: "fake/m", task: "find the bug", startedAt: "2026-12-18T00:00:00.000Z", runId });
+
+const card = (over: Partial<ToolCardProps> = {}) => (
+	<I18nProvider>
+		<SubagentCard {...props} {...over} />
+	</I18nProvider>
+);
+
+beforeEach(() => {
+	localStorage.setItem("dev3-locale", "en");
+	_resetSubagentLive();
+	request.getHarnessSubagentTranscript.mockReset().mockResolvedValue({ messages: [], truncated: false });
+});
+
+describe("subagent-live store (H9 slice 4)", () => {
+	it("follows one child from its start through its tools to its end", () => {
+		started();
+		push({ kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "c1", name: "bash", args: { command: "ls" } });
+		push({ kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "c1", name: "bash", args: { command: "ls" } });
+		push({ kind: "subagent-tool-progress", subagentId: "run-1:sub:1", toolCallId: "c1", tail: "a b" });
+		push({ kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "a b", isError: false } });
+		push({ kind: "subagent-ended", subagentId: "run-1:sub:1", outcome: "settled", usage, durationMs: 2400 });
+		expect(subagentFor("p1", "t1", "call_1")).toMatchObject({ subagentId: "run-1:sub:1", role: "scout", tools: [{ id: "c1", name: "bash", tail: "a b", result: { text: "a b" } }], end: { outcome: "settled", usage, durationMs: 2400 } });
+		expect(subagentFor("p1", "t1", "call_1")?.tools).toHaveLength(1);
+		expect(subagentFor("p1", "t2", "call_1")).toBeNull();
+		// Events for a child it never saw start change nothing.
+		push({ kind: "subagent-tool-started", subagentId: "run-1:sub:9", toolCallId: "c1", name: "bash", args: {} });
+		expect(subagentFor("p1", "t1", "x", "run-1:sub:9")).toBeNull();
+	});
+
+	it("tells two children that share a repeated call id apart by their own id (review 2676 W1)", () => {
+		started("run-1:sub:1", "call_1");
+		started("run-1:sub:2", "call_1");
+		expect(subagentFor("p1", "t1", "call_1")?.subagentId).toBe("run-1:sub:2");
+		expect(subagentFor("p1", "t1", "call_1", "run-1:sub:1")?.subagentId).toBe("run-1:sub:1");
+	});
+
+	it("closes a child its turn ended without its end, keeps only the newest turn's, and forgets a restarted task", () => {
+		started();
+		push({ kind: "turn-ended", outcome: "aborted" } as Push);
+		expect(subagentFor("p1", "t1", "call_1")?.end).toEqual({ outcome: "aborted" });
+		push({ kind: "turn-started", runId: "run-2", prompt: "next" } as Push);
+		expect(subagentFor("p1", "t1", "call_1")).toBeNull();
+		started("run-2:sub:1", "call_1", "run-2");
+		push({ kind: "turn-ended", runId: "run-2", outcome: "settled" } as Push);
+		// A settled turn whose child never said how it ended: that child was cut off.
+		expect(subagentFor("p1", "t1", "call_1")?.end).toEqual({ outcome: "interrupted" });
+		push({ kind: "restarted" } as Push);
+		expect(subagentFor("p1", "t1", "call_1")).toBeNull();
+	});
+
+	it("keeps a bounded number of tool calls per child", () => {
+		started();
+		for (let index = 0; index < MAX_LIVE_TOOLS + 5; index++) push({ kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: `c${index}`, name: "read", args: {} });
+		const tools = subagentFor("p1", "t1", "call_1")?.tools ?? [];
+		expect(tools).toHaveLength(MAX_LIVE_TOOLS);
+		expect(tools[tools.length - 1].id).toBe(`c${MAX_LIVE_TOOLS + 4}`);
+	});
+
+	it("is fed by the conversation pushes on the window, even before any card mounts", () => {
+		window.dispatchEvent(new CustomEvent(HARNESS_EVENT, { detail: { ...ids, runId: "run-1", kind: "subagent-started", subagentId: "run-1:sub:1", toolCallId: "call_1", label: "l", role: "worker", model: null, task: "t", startedAt: "x" } }));
+		expect(subagentFor("p1", "t1", "call_1")?.label).toBe("l");
+	});
+});
+
+describe("SubagentCard (H9 slice 4)", () => {
+	const stored = (over: Partial<HarnessSubagentSummary> = {}): HarnessToolResult => ({ text: "the bug is in x.ts", isError: false, subagent: { ...summary, ...over } });
+
+	it("shows a stored child collapsed: verdict, label, usage and its id for the inspector, and reads its steps only when opened", async () => {
+		request.getHarnessSubagentTranscript.mockResolvedValue({
+			truncated: false,
+			messages: [
+				{ id: "u", at: "x", role: "user", text: "find the bug" },
+				{ id: "a", at: "x", role: "assistant", blocks: [{ kind: "text", text: "looking" }, { kind: "tool", id: "c1", name: "bash", args: { command: "grep -r bug" }, result: { text: "x.ts:3", isError: false } }] },
+			],
+		});
+		render(card({ result: stored(), state: "done" }));
+		const root = screen.getByTestId("harness-subagent");
+		expect(root).toHaveAttribute("data-subagent-id", "run-1:sub:1");
+		expect(root).toHaveAttribute("data-state", "done");
+		expect(within(root).getByText("Done")).toBeInTheDocument();
+		expect(screen.getByTestId("harness-subagent-label")).toHaveTextContent("scan logs");
+		expect(screen.getByTestId("harness-subagent-usage")).toHaveTextContent("1.2k in · 340 out · $0.50 · 2 s");
+		expect(request.getHarnessSubagentTranscript).not.toHaveBeenCalled();
+		const header = screen.getByRole("button", { name: /scan logs/ });
+		expect(header).toHaveAttribute("aria-expanded", "false");
+		fireEvent.click(header);
+		expect(header).toHaveAttribute("aria-expanded", "true");
+		await waitFor(() => expect(screen.getAllByTestId("harness-tool-card")).toHaveLength(1));
+		expect(request.getHarnessSubagentTranscript).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", subagentId: "run-1:sub:1" });
+		expect(screen.getByTestId("harness-tool-card")).toHaveAttribute("data-state", "done");
+		expect(screen.getByTestId("harness-subagent-task")).toHaveTextContent("find the bug");
+		expect(screen.getByTestId("harness-subagent-answer")).toHaveTextContent("the bug is in x.ts");
+	});
+
+	it("names how it ended, and never shows dollars for a subscription or an unpriced model", () => {
+		const { rerender } = render(card({ result: stored({ outcome: "aborted", usage: { ...usage, billing: "subscription" } }), state: "done" }));
+		expect(screen.getByText("Stopped")).toBeInTheDocument();
+		expect(screen.getByTestId("harness-subagent-usage")).toHaveTextContent("1.2k in · 340 out · on a subscription · 2 s");
+		rerender(card({ result: stored({ outcome: "error", usage: { ...usage, priced: false } }), state: "done" }));
+		expect(screen.getByText("Failed")).toBeInTheDocument();
+		expect(screen.getByTestId("harness-subagent-usage").textContent).not.toContain("$");
+		rerender(card({ result: undefined, state: "unfinished" }));
+		expect(screen.getByText("No result")).toBeInTheDocument();
+	});
+
+	it("says how many of its calls never ran, and marks a scout read-only", () => {
+		render(card({ result: stored({ notRun: 2, role: "scout" }), state: "done" }));
+		expect(screen.getByText("Read-only")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: /scan logs/ }));
+		expect(screen.getByTestId("harness-subagent-not-run")).toHaveTextContent("2 calls not run");
+	});
+
+	it("follows a running child live from the pushes, without reading its file", async () => {
+		render(card());
+		expect(screen.getByText("Running")).toBeInTheDocument();
+		act(() => {
+			started();
+			push({ kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "c1", name: "bash", args: { command: "make" } });
+			push({ kind: "subagent-tool-progress", subagentId: "run-1:sub:1", toolCallId: "c1", tail: "building" });
+		});
+		expect(screen.getByTestId("harness-subagent")).toHaveAttribute("data-subagent-id", "run-1:sub:1");
+		expect(screen.getByText("1 tool call")).toBeInTheDocument();
+		expect(screen.getByText("Read-only")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: /scan logs/ }));
+		expect(screen.getByTestId("harness-tool-card")).toHaveAttribute("data-state", "running");
+		expect(screen.getByTestId("harness-tool-tail")).toHaveTextContent("building");
+		act(() => {
+			push({ kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "ok", isError: false } });
+			push({ kind: "subagent-ended", subagentId: "run-1:sub:1", outcome: "settled", usage, durationMs: 2400 });
+		});
+		expect(screen.getByText("Done")).toBeInTheDocument();
+		expect(screen.getByTestId("harness-tool-card")).toHaveAttribute("data-state", "done");
+		expect(screen.getByTestId("harness-subagent-usage")).toHaveTextContent("$0.50");
+		expect(request.getHarnessSubagentTranscript).not.toHaveBeenCalled();
+	});
+
+	it("stops showing a child as running once its turn ended without its end (review 2676 N2)", () => {
+		render(card());
+		act(() => {
+			started();
+			push({ kind: "turn-ended", outcome: "error" } as Push);
+		});
+		expect(screen.getByTestId("harness-subagent")).toHaveAttribute("data-state", "failed");
+	});
+
+	it("never shows a newer child of the same repeated call id on an older stored card (review 2676 W1)", async () => {
+		act(() => {
+			started("run-2:sub:1", "call_1", "run-2");
+			push({ kind: "subagent-tool-started", subagentId: "run-2:sub:1", toolCallId: "c9", name: "write", args: { path: "other.ts" }, runId: "run-2" });
+		});
+		render(card({ result: stored(), state: "done" }));
+		expect(screen.getByTestId("harness-subagent")).toHaveAttribute("data-subagent-id", "run-1:sub:1");
+		expect(screen.queryByText("Read-only")).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: /scan logs/ }));
+		// Its steps come from its own session, not from the newer child's pushes.
+		await waitFor(() => expect(request.getHarnessSubagentTranscript).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", subagentId: "run-1:sub:1" }));
+		expect(screen.queryByText("other.ts")).not.toBeInTheDocument();
+	});
+
+	it("draws each card from its own block's result when old sessions repeat an id (review 2676 R1)", () => {
+		render(
+			<I18nProvider>
+				<SubagentCard {...props} id="call_a" result={stored({ subagentId: "subagent-1", label: "second" })} state="done" />
+				<SubagentCard {...props} id="call_b" result={stored({ subagentId: "subagent-1", label: "third", outcome: "aborted" })} state="done" />
+			</I18nProvider>,
+		);
+		const cards = screen.getAllByTestId("harness-subagent");
+		expect(cards.map((card) => [card.getAttribute("data-tool-call-id"), card.getAttribute("data-subagent-id"), within(card).getByTestId("harness-subagent-label").textContent, card.getAttribute("data-state")])).toEqual([
+			["call_a", "subagent-1", "second", "done"],
+			["call_b", "subagent-1", "third", "stopped"],
+		]);
+	});
+
+	it("shows the answer without the usage line the model gets, and no answer when only that line is left", async () => {
+		expect(subagentAnswer('found it\n\nThe subagent did not finish (aborted).\n\n[subagent "x" · aborted · 3 s · 1 in / 1 out tokens]')).toBe("found it\n\nThe subagent did not finish (aborted).");
+		expect(subagentAnswer('\n\n[subagent "x" · settled · 3 s]')).toBe("");
+		expect(subagentAnswer("an answer that mentions [subagent \"x\"] mid-line\nand goes on")).toBe("an answer that mentions [subagent \"x\"] mid-line\nand goes on");
+		request.getHarnessSubagentTranscript.mockResolvedValue(null);
+		render(card({ result: { ...stored(), text: '\n\n[subagent "scan logs" · settled · 2 s]' }, state: "done" }));
+		fireEvent.click(screen.getByRole("button", { name: /scan logs/ }));
+		// A child stopped before it wrote its file ran nothing: that is not a failure.
+		expect(await screen.findByText("No steps were recorded.")).toBeInTheDocument();
+		expect(screen.queryByTestId("harness-subagent-answer")).not.toBeInTheDocument();
+	});
+
+	it("says so when its steps cannot be read", async () => {
+		request.getHarnessSubagentTranscript.mockRejectedValue(new Error("boom"));
+		render(card({ result: stored(), state: "done" }));
+		fireEvent.click(screen.getByRole("button", { name: /scan logs/ }));
+		expect(await screen.findByText("Couldn’t load its steps: boom")).toBeInTheDocument();
+	});
+
+	it("is dev3's own card for a subagent call at the end of the renderer chain", () => {
+		render(
+			<I18nProvider>
+				<ToolCardChain {...props} result={stored()} state="done" />
+				<ToolCardChain {...props} id="b1" name="bash" args={{ command: "ls" }} state="done" />
+			</I18nProvider>,
+		);
+		expect(screen.getAllByTestId("harness-subagent")).toHaveLength(1);
+		expect(screen.getAllByTestId("harness-tool-card")).toHaveLength(1);
+	});
+});

@@ -22,6 +22,7 @@ interface SessionEntry {
 		role?: string;
 		content?: unknown;
 		toolCallId?: string;
+		toolName?: string;
 		details?: unknown;
 		isError?: boolean;
 		provider?: string;
@@ -211,7 +212,7 @@ function toApproval(entry: SessionEntry): HarnessTranscriptMessage | null {
 		role: "approval",
 		decision: details.decision,
 		parked: Array.isArray(details.parked) ? details.parked.filter((id): id is string => typeof id === "string") : [],
-		blocks: ran.map((run) => ({ kind: "tool" as const, id: String(run.id), name: String(run.name), args: clipToolArgs(String(run.name), run.args), result: toolResultView(run.result, run.isError === true) })),
+		blocks: ran.map((run) => ({ kind: "tool" as const, id: String(run.id), name: String(run.name), args: clipToolArgs(String(run.name), run.args), result: toolResultView(run.result, run.isError === true, String(run.name)) })),
 	};
 }
 
@@ -267,7 +268,7 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 		if (head.type === "message" && head.role === "toolResult") {
 			const entry = parsed ?? parseLine(line, true);
 			const result = entry?.message;
-			if (typeof result?.toolCallId === "string") results.set(result.toolCallId, toolResultView(result, result.isError === true));
+			if (typeof result?.toolCallId === "string") results.set(result.toolCallId, toolResultView(result, result.isError === true, typeof result.toolName === "string" ? result.toolName : undefined));
 		} else if (head.type === "message" && (head.role === undefined || head.role === "user" || head.role === "assistant")) {
 			const entry = parsed ?? parseLine(line);
 			const message = entry ? toMessage(entry, results) : null;
