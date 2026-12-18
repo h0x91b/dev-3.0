@@ -2,11 +2,12 @@
  * Reads a harness task's conversation from pi's session file on the main thread, without pi.
  * The session is a tree; the conversation is the path from the newest entry back to the root.
  */
-import { readdirSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
+import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
 import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, toolResultView } from "./tool-view";
 
 interface SessionEntry {
@@ -246,7 +247,11 @@ export async function readHarnessTranscript(
 	limit = TRANSCRIPT_MESSAGE_LIMIT,
 ): Promise<{ messages: HarnessTranscriptMessage[]; truncated: boolean }> {
 	const file = findHarnessSessionFile(dir, sessionId);
-	if (!file) return { messages: [], truncated: false };
+	return file ? readHarnessTranscriptFile(file, limit) : { messages: [], truncated: false };
+}
+
+/** {@link readHarnessTranscript} of one session file: a subagent's, found by {@link findSubagentSessionFile}. */
+export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT_MESSAGE_LIMIT): Promise<{ messages: HarnessTranscriptMessage[]; truncated: boolean }> {
 	const newestFirst: HarnessTranscriptMessage[] = [];
 	const page = (truncated: boolean) => ({ messages: fitTranscriptBudget(withoutQuestionCuts(newestFirst.reverse())), truncated });
 	// A tool's result is written after the call it answers, so the backward walk meets it first.
@@ -351,7 +356,7 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 			// A codemode call stores its model's usage on the result, on the session's own sign-in.
 			calledCost += costOf(message?.usage?.cost);
 			// A subagent stores its run's in `details`; only dev3's subagent tool is read (review 2665 D7).
-			const child = message?.toolName === "subagent" ? (message.details as { usage?: SubagentUsageRecord } | undefined)?.usage : undefined;
+			const child = message?.toolName === SUBAGENT_TOOL ? (message.details as { usage?: SubagentUsageRecord } | undefined)?.usage : undefined;
 			if (child) {
 				addTokens(usage, child);
 				if (child.billing === "subscription") usage.subagentOnSubscription = true;
@@ -381,6 +386,45 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 		if (wanted === null) break;
 	}
 	return usage;
+}
+
+/**
+ * A subagent's session file, from the newest `subagent` result in the parent's session naming `subagentId`. Its
+ * `details.sessionFile` must name a plain file directly in the task's subagent folder: anything else is null.
+ */
+export async function findSubagentSessionFile(dir: string, sessionId: string, subagentId: string): Promise<string | null> {
+	const file = findHarnessSessionFile(dir, sessionId);
+	if (!file) return null;
+	for await (const line of linesFromEnd(file)) {
+		const { head, parsed } = headOf(line);
+		if (head?.type !== "message" || head.role !== "toolResult") continue;
+		const message = (parsed ?? parseLine(line, true))?.message as (SessionEntry["message"] & { toolName?: string }) | undefined;
+		const details = (message?.details ?? {}) as { subagentId?: unknown; sessionFile?: unknown };
+		if (message?.toolName !== SUBAGENT_TOOL || details.subagentId !== subagentId) continue;
+		return typeof details.sessionFile === "string" ? subagentFileIn(dir, details.sessionFile) : null;
+	}
+	return null;
+}
+
+/** A live subagent's session file by its pi session id, under the same containment as a stored one. */
+export function liveSubagentSessionFile(dir: string, sessionId: string): string | null {
+	const found = findHarnessSessionFile(join(dir, SUBAGENT_DIR), sessionId);
+	return found ? subagentFileIn(dir, join(SUBAGENT_DIR, basename(found))) : null;
+}
+
+/**
+ * `relativeFile` resolved against the task folder when it is a plain `.jsonl` file directly in its subagent folder,
+ * that folder a real directory: lstat refuses a symlink at either level, so nothing leads out of the task folder.
+ */
+export function subagentFileIn(dir: string, relativeFile: string): string | null {
+	const folder = resolve(dir, SUBAGENT_DIR);
+	const file = resolve(dir, relativeFile);
+	if (dirname(file) !== folder || !file.endsWith(".jsonl")) return null;
+	try {
+		return lstatSync(folder).isDirectory() && lstatSync(file).isFile() ? file : null;
+	} catch {
+		return null;
+	}
 }
 
 /** A tool call exactly as the session stored it: the arguments an approved call would run with. */

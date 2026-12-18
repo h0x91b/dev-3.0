@@ -243,6 +243,36 @@ interface HarnessConversationEventBase {
 	runId: string;
 }
 
+/** How a harness turn ended, a subagent's included. */
+export type HarnessTurnOutcome =
+	/** `prompt()` resolved: the run settled, or an extension handled the input. */
+	| "settled"
+	/** Aborted on request and `abort()` returned. */
+	| "aborted"
+	/** `abort()` never returned (a hung extension); the session was dropped without waiting. */
+	| "interrupted"
+	/** Setup or the run failed; `error` says why. */
+	| "error"
+	/** Never started: the session or its ledger was written by a newer pi (D2 version refusal). */
+	| "refused";
+
+/** A subagent's token use and cost (H9); `cost` is the user's bill only when `priced` and billed per token. */
+export interface HarnessSubagentUsage {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	cost: number;
+	priced: boolean;
+	billing: "subscription" | "api";
+}
+
+/** A subagent's own transcript, read from its session file by `subagentId`; the renderer never sees the path. */
+export interface HarnessSubagentTranscript {
+	messages: HarnessTranscriptMessage[];
+	truncated: boolean;
+}
+
 export type HarnessConversationEvent = HarnessConversationEventBase &
 	(
 		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; compact?: true }
@@ -266,4 +296,14 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "restarted" }
 		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
 		| { kind: "approval"; approval: HarnessApproval | null }
+		/**
+		 * One of the turn's subagents (H9) started, as the parent's `subagent` call `toolCallId`. `subagentId` names it
+		 * in the events below and in `getHarnessSubagentTranscript`; `task` is clipped, the transcript has it whole.
+		 */
+		| { kind: "subagent-started"; subagentId: string; toolCallId: string; label: string; role: "worker" | "scout"; model: string | null; task: string; startedAt: string }
+		/** A subagent's own tool calls, shaped like the turn's own `tool-*` events. */
+		| { kind: "subagent-tool-started"; subagentId: string; toolCallId: string; name: string; args: Record<string, unknown> }
+		| { kind: "subagent-tool-progress"; subagentId: string; toolCallId: string; tail: string }
+		| { kind: "subagent-tool-ended"; subagentId: string; toolCallId: string; result: HarnessToolResult }
+		| { kind: "subagent-ended"; subagentId: string; outcome: HarnessTurnOutcome; usage: HarnessSubagentUsage; durationMs: number }
 	);

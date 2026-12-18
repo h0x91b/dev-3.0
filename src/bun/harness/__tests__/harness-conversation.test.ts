@@ -629,6 +629,65 @@ describe("harness conversations", () => {
 		expect(pushes[5]).toEqual({ ...ids, kind: "tool-ended", toolCallId: "t1", result: { text: "Wrote a.txt", isError: false, patch: "+x" } });
 	});
 
+	it("pushes a subagent's start, its own tool calls and its end, each field checked, and reads its transcript live and once stored (H9 slice 3)", async () => {
+		const child = (event: HarnessEvent, subagentId = "run-1:sub:1"): HarnessEvent => ({ type: "subagent_event", subagentId, event });
+		const usage = { input: 3, output: 2, cacheRead: 0, cacheWrite: 0, cost: 0.5, priced: true, billing: "api" };
+		const { conversations } = service({}, undefined, null, {
+			deltas: [],
+			events: [
+				{ type: "subagent_start", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan\u202Elogs", role: "admin", model: "fake/m", task: "find\u202Eit\n  then report", startedAt: "2026-12-18T00:00:00.000Z", sessionId: "dev3-t-sub-1" },
+				child({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "child text" } }),
+				child({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "ls" } }),
+				child({ type: "tool_execution_update", toolCallId: "c1", toolName: "bash", partialResult: { content: [{ type: "text", text: "a b" }] } }),
+				child({ type: "tool_execution_start", toolCallId: "c1/1", parentToolCallId: "c1", toolName: "read", args: {} }),
+				child({ type: "tool_execution_end", toolCallId: "c1", toolName: "bash", isError: false, result: { content: [{ type: "text", text: "a b" }] } }),
+				{ type: "subagent_event", event: { type: "tool_execution_start", toolCallId: "x" } },
+				{ type: "subagent_end", subagentId: "run-1:sub:1", outcome: "settled", usage: { ...usage, cost: -1, billing: "card" }, durationMs: 1200 },
+				// The provider repeats its call id; the second child still has its own id.
+				{ type: "subagent_start", subagentId: "run-1:sub:2", toolCallId: "call_s", label: "two", role: "scout", task: "t", startedAt: "2026-12-18T00:00:01.000Z", sessionId: "dev3-t-sub-2" },
+				child({ type: "tool_execution_start", toolCallId: "c2", toolName: "bash", args: { command: "make" } }, "run-1:sub:2"),
+				child({ type: "tool_execution_update", toolCallId: "c2", toolName: "bash", partialResult: { content: [{ type: "text", text: "1" }] } }, "run-1:sub:2"),
+				child({ type: "tool_execution_update", toolCallId: "c2", toolName: "bash", partialResult: { content: [{ type: "text", text: "1 2" }] } }, "run-1:sub:2"),
+				{ type: "subagent_end", subagentId: "run-1:sub:2", outcome: "exploded", usage, durationMs: 5 },
+			],
+		});
+		const { runId } = await conversations.send(project, task, "go");
+		await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "subagent-ended")).toHaveLength(2));
+		// A tail still throttled when its child ended never follows the end (review 2676 N2).
+		await new Promise((resolve) => setTimeout(resolve, TOOL_PROGRESS_MS * 2));
+		const ids = { projectId: project.id, taskId: task.id, runId };
+		expect(pushes.filter((push) => push.kind.startsWith("subagent-"))).toEqual([
+			// The task keeps its lines; only what would hide or reorder text is made visible (review 2676 N4).
+			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan⟨U+202E⟩logs", role: "worker", model: "fake/m", task: "find⟨U+202E⟩it\n  then report", startedAt: "2026-12-18T00:00:00.000Z" },
+			{ ...ids, kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "c1", name: "bash", args: { command: "ls" } },
+			{ ...ids, kind: "subagent-tool-progress", subagentId: "run-1:sub:1", toolCallId: "c1", tail: "a b" },
+			{ ...ids, kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "a b", isError: false } },
+			{ ...ids, kind: "subagent-ended", subagentId: "run-1:sub:1", outcome: "settled", usage: { ...usage, cost: 0, billing: "api" }, durationMs: 1200 },
+			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:2", toolCallId: "call_s", label: "two", role: "scout", model: null, task: "t", startedAt: "2026-12-18T00:00:01.000Z" },
+			{ ...ids, kind: "subagent-tool-started", subagentId: "run-1:sub:2", toolCallId: "c2", name: "bash", args: { command: "make" } },
+			{ ...ids, kind: "subagent-tool-progress", subagentId: "run-1:sub:2", toolCallId: "c2", tail: "1" },
+			// An outcome outside the closed set reads as an error (review 2676 N3).
+			{ ...ids, kind: "subagent-ended", subagentId: "run-1:sub:2", outcome: "error", usage, durationMs: 5 },
+		]);
+		// Live: the child's session is found by the id its start event named, before the parent's result exists.
+		const header = JSON.stringify({ type: "session", version: 3, id: "s", timestamp: "2026-12-18T00:00:00.000Z", cwd: "/wt" });
+		const line = (id: string, parentId: string | null, role: string, content: unknown, extra: object = {}) =>
+			JSON.stringify({ type: "message", id, parentId, timestamp: "2026-12-18T00:00:01.000Z", message: { role, content, ...extra } });
+		mkdirSync(join(taskDir(), "subagents"), { recursive: true });
+		writeFileSync(join(taskDir(), "subagents", "2026-12-18T00-00-00-000Z_dev3-t-sub-1.jsonl"), `${[header, line("u", null, "user", "find it")].join("\n")}\n`);
+		expect((await conversations.subagentTranscript(project, task, "run-1:sub:1"))?.messages.map((message) => message.role === "user" && message.text)).toEqual(["find it"]);
+		expect(await conversations.subagentTranscript(project, task, "call_unknown")).toBeNull();
+		release();
+		await settledPushes();
+		// Stored: the turn is over, so the parent's `subagent` result names the file.
+		const parent = harnessSessionId(task.id, readLedger(taskDir()));
+		writeFileSync(
+			join(taskDir(), `2026-12-18T00-00-00-000Z_${parent}.jsonl`),
+			`${[header, line("p", null, "user", "go"), line("r", "p", "toolResult", [], { toolCallId: "call_s", toolName: "subagent", details: { subagentId: "run-1:sub:1", toolCallId: "call_s", sessionFile: "subagents/2026-12-18T00-00-00-000Z_dev3-t-sub-1.jsonl" } })].join("\n")}\n`,
+		);
+		expect((await conversations.subagentTranscript(project, task, "run-1:sub:1"))?.messages).toHaveLength(1);
+	});
+
 	it("pushes a running tool's output at most every TOOL_PROGRESS_MS, the newest tail last, and none after it ended", async () => {
 		const update = (text: string): HarnessEvent => ({ type: "tool_execution_update", toolCallId: "b", toolName: "bash", partialResult: { content: [{ type: "text", text }] } });
 		const { conversations } = service({}, undefined, null, {

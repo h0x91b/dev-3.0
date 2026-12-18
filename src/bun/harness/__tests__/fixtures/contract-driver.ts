@@ -17,7 +17,7 @@ import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPoli
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
-import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnRequest, HarnessTurnResult, HarnessWorkerStats } from "../../protocol";
+import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, SUBAGENT_CONFIRM_WAIT } from "../../protocol";
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
 import { argsHash } from "../../approvals";
@@ -98,6 +98,8 @@ interface TurnObservation {
 	result: HarnessTurnResult;
 	events: Record<string, number>;
 	toolResults: string[];
+	/** The subagent events of the parent's run, whole (H9 slice 3). */
+	subagentEvents: HarnessEvent[];
 	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[]; raw: string[] }[];
 }
 
@@ -120,8 +122,10 @@ async function observe(
 	const before = fake.requests.length;
 	const events: Record<string, number> = {};
 	const toolResults: string[] = [];
+	const subagentEvents: HarnessEvent[] = [];
 	const onEvent = (event: HarnessEvent) => {
 		events[event.type] = (events[event.type] ?? 0) + 1;
+		if (event.type.startsWith("subagent_")) subagentEvents.push(event);
 		if (event.type === "tool_execution_end") {
 			const content = ((event.result as { content?: { type: string; text?: string }[] })?.content ?? [])
 				.map((c) => (c.type === "text" ? c.text : `[${c.type}]`))
@@ -140,7 +144,7 @@ async function observe(
 		meters: r.meters,
 		raw: r.raw,
 	}));
-	return { result, events, toolResults, requests };
+	return { result, events, toolResults, subagentEvents, requests };
 }
 
 function writePng(path: string, size: number): void {
@@ -1338,9 +1342,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			return readFileSync(file, "utf8")
 				.split("\n")
 				.filter(Boolean)
-				.map((line) => JSON.parse(line) as { type: string; message?: { role?: string; toolName?: string; isError?: boolean; details?: Record<string, unknown> } })
+				.map((line) => JSON.parse(line) as { type: string; message?: { role?: string; toolCallId?: string; toolName?: string; isError?: boolean; details?: Record<string, unknown> } })
 				.filter((entry) => entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolName === "subagent")
-				.map((entry) => ({ isError: entry.message?.isError === true, details: entry.message?.details ?? {} }));
+				.map((entry) => ({ isError: entry.message?.isError === true, toolCallId: entry.message?.toolCallId, details: entry.message?.details ?? {} }));
 		};
 		const childHeader = (relativeFile: unknown) => {
 			if (typeof relativeFile !== "string") return null;
@@ -1372,6 +1376,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			childHeader: childHeader(basicStored[0]?.details.sessionFile),
 			childToolTexts: childToolTexts(basicStored[0]?.details.sessionFile),
 			parentFile: basename(findHarnessSessionFile(sessionDir, "sub-basic") ?? ""),
+			subagentEvents: basic.subagentEvents.map((event) => ({ ...event, ...(event.type === "subagent_event" ? { event: { type: (event.event as HarnessEvent).type, toolName: (event.event as HarnessEvent).toolName } } : {}) })),
 			childFiles: existsSync(childDir) ? readdirSync(childDir) : [],
 			topLevelFiles: readdirSync(sessionDir).filter((name) => name.endsWith(".jsonl")),
 		};
@@ -1492,7 +1497,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				const run = answers[label ?? ""]?.[index] ?? false;
 				worker.answerConfirm(req.runId, { confirmId: message.confirmId, argsHashes: message.calls.map((call) => call.argsHash), run });
 			});
-			return { outcome: observed.result.outcome, asked, closed: closed.sort(), overlapped, ran: ran(), ghost: existsSync(ghostPath), toolResults: observed.toolResults };
+			// Each child's own waits for the user, as its turn emits them (review 2674 D1).
+			const waits = observed.subagentEvents.flatMap((event) => {
+				const inner = event.event as HarnessEvent | undefined;
+				return inner?.type === SUBAGENT_CONFIRM_WAIT ? [`${String(event.subagentId)}:${inner.waiting === true ? "waiting" : "done"}`] : [];
+			});
+			return { outcome: observed.result.outcome, asked, closed: closed.sort(), overlapped, ran: ran(), ghost: existsSync(ghostPath), toolResults: observed.toolResults, waits };
 		};
 		const out = {
 			answered: await live("sub-confirm", { "child 0": [true, false], "child 1": [false, false] }),
