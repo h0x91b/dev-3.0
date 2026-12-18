@@ -362,7 +362,8 @@ describe("runSubagent", () => {
 		const { details, answer } = await running;
 		expect(answer).toBe("the answer");
 		expect(details).toMatchObject({
-			subagentId: "call_1",
+			subagentId: "run-1:sub:1",
+			toolCallId: "call_1",
 			label: "probe",
 			role: "worker",
 			model: "fake/parent-model",
@@ -387,6 +388,33 @@ describe("runSubagent", () => {
 		children[0].finish({});
 		children[1].finish({});
 		expect([(await first).details.subagentId, (await second).details.subagentId]).toEqual(["run-1:sub:1", "run-1:sub:2"]);
+	});
+
+	it("never takes its id from the tool call id: a repeated one, in one turn or the next, still names two children (review 2676 W1)", async () => {
+		const children: FakeChild[] = [];
+		const host = hostWith(children);
+		const nextTurn = hostWith(children, { parent: { ...PARENT, runId: "run-2" } });
+		const runs = [runSubagent(host, "call_1", { task: "a" }, undefined, undefined), runSubagent(host, "call_1", { task: "b" }, undefined, undefined), runSubagent(nextTurn, "call_1", { task: "c" }, undefined, undefined)];
+		await vi.waitFor(() => expect(children).toHaveLength(3));
+		for (const child of children) child.finish({});
+		const details = (await Promise.all(runs)).map((run) => run.details);
+		expect(details.map((d) => d.subagentId)).toEqual(["run-1:sub:1", "run-1:sub:2", "run-2:sub:1"]);
+		expect(details.map((d) => d.toolCallId)).toEqual(["call_1", "call_1", "call_1"]);
+	});
+
+	it("ends every start it emitted, even when the child fails to start, and releases the pool (review 2676 N1)", async () => {
+		const emitted: HarnessEvent[] = [];
+		const host = hostWith([], {
+			pool: new SubagentPool(1),
+			emit: (event) => emitted.push(event),
+			startChild: () => {
+				throw new Error("worker gone");
+			},
+		});
+		await expect(runSubagent(host, "call_1", { task: "a" }, undefined, undefined)).rejects.toThrow("worker gone");
+		expect(emitted.map((event) => event.type)).toEqual(["subagent_start", "subagent_end"]);
+		expect(emitted[1]).toMatchObject({ subagentId: "run-1:sub:1", outcome: "error" });
+		expect(await Promise.race([host.pool.acquire(), new Promise((resolve) => setTimeout(() => resolve("still held"), 50))])).toBe(true);
 	});
 
 	it("marks the pool hung when a child was dropped as interrupted (review 2665 W3)", async () => {
@@ -480,7 +508,7 @@ describe("runSubagent", () => {
 		const running = runSubagent(hostWith(children, { emit: (event) => emitted.push(event) }), "call_1", { task: "find the bug", label: "probe", role: "scout" }, PARENT.model, undefined);
 		await vi.waitFor(() => expect(children).toHaveLength(1));
 		expect(emitted).toEqual([
-			{ type: "subagent_start", subagentId: "call_1", toolCallId: "call_1", label: "probe", role: "scout", model: "fake/parent-model", task: "find the bug", startedAt: expect.any(String), sessionId: children[0].request.sessionId },
+			{ type: "subagent_start", subagentId: "run-1:sub:1", toolCallId: "call_1", label: "probe", role: "scout", model: "fake/parent-model", task: "find the bug", startedAt: expect.any(String), sessionId: children[0].request.sessionId },
 		]);
 		const start = { type: "tool_execution_start", toolCallId: "c1", toolName: "read", args: { path: "a" } };
 		children[0].onEvent({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "secret thoughts" } });
@@ -490,10 +518,10 @@ describe("runSubagent", () => {
 		children[0].finish({ usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" } });
 		const { details } = await running;
 		expect(emitted.slice(1)).toEqual([
-			{ type: "subagent_event", subagentId: "call_1", event: start },
-			{ type: "subagent_event", subagentId: "call_1", event: { type: SUBAGENT_CONFIRM_WAIT, waiting: true } },
-			{ type: "subagent_event", subagentId: "call_1", event: expect.objectContaining({ type: "tool_execution_end" }) },
-			{ type: "subagent_end", subagentId: "call_1", outcome: "settled", usage: details.usage, durationMs: details.durationMs },
+			{ type: "subagent_event", subagentId: "run-1:sub:1", event: start },
+			{ type: "subagent_event", subagentId: "run-1:sub:1", event: { type: SUBAGENT_CONFIRM_WAIT, waiting: true } },
+			{ type: "subagent_event", subagentId: "run-1:sub:1", event: expect.objectContaining({ type: "tool_execution_end" }) },
+			{ type: "subagent_end", subagentId: "run-1:sub:1", outcome: "settled", usage: details.usage, durationMs: details.durationMs },
 		]);
 	});
 
@@ -521,7 +549,7 @@ describe("runSubagent", () => {
 });
 
 describe("subagentToolResult", () => {
-	const details: SubagentDetails = { subagentId: "c", label: "probe", role: "worker", outcome: "settled", usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: 0.0123, priced: true, billing: "api" }, durationMs: 2_400, queuedMs: 0, notRun: [] };
+	const details: SubagentDetails = { subagentId: "run-1:sub:1", toolCallId: "c", label: "probe", role: "worker", outcome: "settled", usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: 0.0123, priced: true, billing: "api" }, durationMs: 2_400, queuedMs: 0, notRun: [] };
 
 	it("gives the model the answer and a usage line", () => {
 		const result = subagentToolResult(details, "found it");

@@ -9,10 +9,9 @@ import { join, relative } from "node:path";
 import { callSummary, SUBAGENT_EXTENSION } from "./approvals";
 
 export { SUBAGENT_EXTENSION };
-import { type HarnessConfirmAnswer, type HarnessConfirmSubagent, type HarnessEvent, type HarnessSubagentEvent, type HarnessSubagentRole, type HarnessTurnUsage, type HarnessTurnOutcome, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmSubagent, type HarnessEvent, type HarnessSubagentEvent, type HarnessSubagentRole, type HarnessTurnUsage, type HarnessTurnOutcome, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, SUBAGENT_EVENT_TASK_CHARS, SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory, HarnessTurnHandle } from "./turn";
 
-export const SUBAGENT_TOOL = "subagent";
 /** Children's session files, inside the task's conversation folder: older builds read that folder non-recursively. */
 export const SUBAGENT_ROLES: readonly HarnessSubagentRole[] = ["worker", "scout"];
 /** The scout's whole tool list: it reads, so it never waits for an approval. */
@@ -72,8 +71,13 @@ export interface SubagentNotRun {
 
 /** The tool result's details: what the parent transcript records of a child, and what the meter adds. */
 export interface SubagentDetails {
-	/** The parent's tool call id: stable across reloads, the inspector's tab id. */
+	/**
+	 * The child's run id, `<parent run>:sub:<spawn>`: unique in the task and stored, so stable across reloads (the
+	 * inspector's tab id). Never the tool call id, which providers may repeat or leave empty (review 2676 W1).
+	 */
 	subagentId: string;
+	/** The parent's `subagent` call this child answers. */
+	toolCallId: string;
 	label: string;
 	role: HarnessSubagentRole;
 	model?: string;
@@ -317,9 +321,9 @@ export async function runSubagent(
 	const model = resolveSubagentModel(params.model, parentModel);
 	const modelName = model ? `${model.provider}/${model.id}` : undefined;
 	const spawn = host.pool.nextSpawn();
-	// A provider may send an empty tool call id: the child's own run id is unique across the task's turns.
 	const base = {
-		subagentId: toolCallId || `${host.parent.runId}:sub:${spawn}`,
+		subagentId: `${host.parent.runId}:sub:${spawn}`,
+		toolCallId,
 		label,
 		role,
 		...(modelName ? { model: modelName } : {}),
@@ -330,7 +334,6 @@ export async function runSubagent(
 		return { details: { ...base, outcome: "aborted", stopCause: "cancelled", usage: NO_USAGE, durationMs: 0, queuedMs: Math.round(performance.now() - queuedAt), notRun: [] }, answer: "" };
 	}
 	const startedAt = performance.now();
-	const request = subagentRequest(host.parent, spawn, { ...params, role }, model, host.parentSessionFile());
 	let toolsRunning = 0;
 	let waitingForUser = false;
 	let stopCause: SubagentDetails["stopCause"];
@@ -362,21 +365,31 @@ export async function runSubagent(
 	let result: HarnessTurnResult;
 	let untrack: () => void = () => {};
 	const wallTimer = setTimeout(() => stop("wall-deadline"), subagentWallMs(params.timeoutMinutes, limits));
-	host.emit?.({
-		type: "subagent_start",
-		...base,
-		toolCallId,
-		task: params.task.length > SUBAGENT_EVENT_TASK_CHARS ? `${params.task.slice(0, SUBAGENT_EVENT_TASK_CHARS - 1)}…` : params.task,
-		startedAt: new Date().toISOString(),
-		sessionId: request.sessionId,
-	});
+	let started = false;
 	try {
+		const request = subagentRequest(host.parent, spawn, { ...params, role }, model, host.parentSessionFile());
+		host.emit?.({
+			type: "subagent_start",
+			subagentId: base.subagentId,
+			toolCallId,
+			label,
+			role,
+			...(modelName ? { model: modelName } : {}),
+			task: params.task.length > SUBAGENT_EVENT_TASK_CHARS ? `${params.task.slice(0, SUBAGENT_EVENT_TASK_CHARS - 1)}…` : params.task,
+			startedAt: new Date().toISOString(),
+			sessionId: request.sessionId,
+		});
+		started = true;
 		handle = host.startChild(request, onEvent, { subagentId: base.subagentId, label });
 		untrack = host.pool.track(handle);
 		signal?.addEventListener("abort", onAbort, { once: true });
 		if (signal?.aborted) onAbort();
 		armIdle();
 		result = await handle.done;
+	} catch (error) {
+		// Every start the host saw gets its end, even one whose child failed to run at all (review 2676 N1).
+		if (started) host.emit?.({ type: "subagent_end", subagentId: base.subagentId, outcome: "error", usage: NO_USAGE, durationMs: Math.round(performance.now() - startedAt) });
+		throw error;
 	} finally {
 		clearTimeout(wallTimer);
 		if (idleTimer) clearTimeout(idleTimer);

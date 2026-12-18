@@ -231,6 +231,19 @@ interface HarnessConversationEventBase {
 	runId: string;
 }
 
+/** How a harness turn ended, a subagent's included. */
+export type HarnessTurnOutcome =
+	/** `prompt()` resolved: the run settled, or an extension handled the input. */
+	| "settled"
+	/** Aborted on request and `abort()` returned. */
+	| "aborted"
+	/** `abort()` never returned (a hung extension); the session was dropped without waiting. */
+	| "interrupted"
+	/** Setup or the run failed; `error` says why. */
+	| "error"
+	/** Never started: the session or its ledger was written by a newer pi (D2 version refusal). */
+	| "refused";
+
 /** A subagent's token use and cost (H9); `cost` is the user's bill only when `priced` and billed per token. */
 export interface HarnessSubagentUsage {
 	input: number;
@@ -280,5 +293,5 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "subagent-tool-started"; subagentId: string; toolCallId: string; name: string; args: Record<string, unknown> }
 		| { kind: "subagent-tool-progress"; subagentId: string; toolCallId: string; tail: string }
 		| { kind: "subagent-tool-ended"; subagentId: string; toolCallId: string; result: HarnessToolResult }
-		| { kind: "subagent-ended"; subagentId: string; outcome: string; usage: HarnessSubagentUsage; durationMs: number }
+		| { kind: "subagent-ended"; subagentId: string; outcome: HarnessTurnOutcome; usage: HarnessSubagentUsage; durationMs: number }
 	);

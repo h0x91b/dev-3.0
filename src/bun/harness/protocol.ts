@@ -4,7 +4,7 @@
  * Design: `decisions/2026/12/09/own-harness-design.md`, D1.
  */
 import type { TrustedExtensionRef } from "./trusted-extensions";
-import type { HarnessApprovalDecision, HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
+import type { HarnessApprovalDecision, HarnessParkedCall, HarnessQuestion, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 
 /** One harness turn: one user message, run to settle, then everything task-specific is dropped. */
@@ -54,6 +54,8 @@ export type HarnessSubagentRole = "worker" | "scout";
 /** A subagent's own event, to its runner only: it waits for the user (queued or asked), or stopped waiting. */
 export const SUBAGENT_CONFIRM_WAIT = "dev3_confirm_wait";
 
+/** dev3's own tool that starts a subagent. */
+export const SUBAGENT_TOOL = "subagent";
 /** A task's subagent sessions live in this folder inside its conversation folder. */
 export const SUBAGENT_DIR = "subagents";
 /** How much of the task the start event carries: enough for a card, never the whole brief. */
@@ -133,17 +135,7 @@ export interface HarnessTurnDecision {
 	calls: HarnessParkedCall[];
 }
 
-export type HarnessTurnOutcome =
-	/** `prompt()` resolved: the run settled, or an extension handled the input. */
-	| "settled"
-	/** Aborted on request and `abort()` returned. */
-	| "aborted"
-	/** `abort()` never returned (a hung extension); the session was dropped without waiting. */
-	| "interrupted"
-	/** Setup or the run failed; `error` says why. */
-	| "error"
-	/** Never started: the session or its ledger was written by a newer pi (D2 version refusal). */
-	| "refused";
+export type { HarnessTurnOutcome } from "../../shared/harness-conversation";
 
 /** Why a turn ended early, when the host or a deadline ended it. */
 export type HarnessStopCause = "wall-deadline" | "idle-deadline" | "unresponsive-worker" | "worker-stopped";

@@ -1321,9 +1321,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			return readFileSync(file, "utf8")
 				.split("\n")
 				.filter(Boolean)
-				.map((line) => JSON.parse(line) as { type: string; message?: { role?: string; toolName?: string; isError?: boolean; details?: Record<string, unknown> } })
+				.map((line) => JSON.parse(line) as { type: string; message?: { role?: string; toolCallId?: string; toolName?: string; isError?: boolean; details?: Record<string, unknown> } })
 				.filter((entry) => entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolName === "subagent")
-				.map((entry) => ({ isError: entry.message?.isError === true, details: entry.message?.details ?? {} }));
+				.map((entry) => ({ isError: entry.message?.isError === true, toolCallId: entry.message?.toolCallId, details: entry.message?.details ?? {} }));
 		};
 		const childHeader = (relativeFile: unknown) => {
 			if (typeof relativeFile !== "string") return null;

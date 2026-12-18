@@ -861,7 +861,7 @@ describe("a conversation a newer pi continued (H3b)", () => {
 });
 
 describe("one-shot subagents (H9)", () => {
-	type Stored = { isError: boolean; details: Record<string, unknown> & { usage: Record<string, number> } };
+	type Stored = { isError: boolean; toolCallId?: string; details: Record<string, unknown> & { usage: Record<string, number> } };
 	type Req = { model: string; tools: string[]; system: boolean };
 	interface Out {
 		basic: { outcome: string; lastText: string; requests: Req[]; stored: Stored[]; childHeader: { id?: string; parentSession?: string } | null; childToolTexts: string[]; parentFile: string; childFiles: string[]; topLevelFiles: string[]; subagentEvents: ({ type: string } & Record<string, unknown>)[] };
@@ -917,7 +917,11 @@ describe("one-shot subagents (H9)", () => {
 		const { basic } = out();
 		const [child] = basic.stored;
 		const events = basic.subagentEvents;
-		expect(events[0]).toMatchObject({ type: "subagent_start", subagentId: child.details.subagentId, toolCallId: child.details.subagentId, label: "child 0", role: "worker", model: "fake/fake-env", task: "child task 0", startedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
+		// The id is the child's run, never the provider's call id, which the call carries alongside (review 2676 W1).
+		expect(child.details.subagentId).toMatch(/:sub:1$/);
+		expect(child.details.toolCallId).toBe(child.toolCallId);
+		expect(child.details.subagentId).not.toBe(child.toolCallId);
+		expect(events[0]).toMatchObject({ type: "subagent_start", subagentId: child.details.subagentId, toolCallId: child.toolCallId, label: "child 0", role: "worker", model: "fake/fake-env", task: "child task 0", startedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
 		// The session id the host keeps to read the child's transcript while it runs.
 		expect(child.details.sessionFile).toContain(`_${events[0].sessionId}.jsonl`);
 		expect(events.slice(1, -1).map((event) => (event.event as { type: string }).type)).toEqual(expect.arrayContaining(["tool_execution_start", "tool_execution_end"]));
