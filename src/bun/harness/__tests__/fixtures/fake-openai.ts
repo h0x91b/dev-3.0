@@ -30,6 +30,8 @@ export interface FakeOpenAI {
 	requests: FakeRequestLog[];
 	/** Every `GET …/codex/models` (the ChatGPT model list), with the headers the account sent. */
 	codexModelRequests: { url: string; authorization: string; accountId: string }[];
+	/** Paths of every request that is neither a chat completion nor the ChatGPT model list: answered 404. */
+	strayRequests: string[];
 	stop(): void;
 }
 
@@ -62,6 +64,7 @@ export const FAKE_MODELS = [
 	"fake-slow",
 	"fake-batch",
 	"fake-env",
+	"fake-shell-env",
 	"fake-sleep",
 	"fake-stream",
 	"fake-ask",
@@ -120,6 +123,7 @@ function messageText(message: ChatMessage | undefined): string {
 export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 	const requests: FakeRequestLog[] = [];
 	const codexModelRequests: FakeOpenAI["codexModelRequests"] = [];
+	const strayRequests: string[] = [];
 	const encoder = new TextEncoder();
 	const server = Bun.serve({
 		port: 0,
@@ -132,6 +136,10 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 					accountId: req.headers.get("chatgpt-account-id") ?? "",
 				});
 				return Response.json(FAKE_CODEX_MODELS);
+			}
+			if (!new URL(req.url).pathname.endsWith("/chat/completions")) {
+				strayRequests.push(new URL(req.url).pathname);
+				return new Response("not found", { status: 404 });
 			}
 			const body = (await req.json()) as {
 				model: string;
@@ -274,6 +282,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = toolCalls([{ name: "bash", args: { command: "for i in $(seq 1 12); do echo build step $i; sleep 0.5; done" } }]);
 			} else if (body.model === "fake-sleep") {
 				parts = toolCalls([{ name: "bash", args: { command: "sleep 5; echo slept" } }]);
+			} else if (body.model === "fake-shell-env") {
+				parts = toolCalls([{ name: "bash", args: { command: "echo GEMINI_API_KEY=$GEMINI_API_KEY" } }]);
 			} else if (body.model === "fake-env") {
 				const vars = ["PI_CODING_AGENT_DIR", "ACCOUNT_ONLY", "TASK_ONLY", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY"];
 				parts = toolCalls([{ name: "bash", args: { command: `echo ${vars.map((v) => `${v}=$${v}`).join(" ")}` } }]);
@@ -303,6 +313,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 	return {
 		baseUrl: `http://127.0.0.1:${server.port}/v1`,
 		codexModelRequests,
+		strayRequests,
 		requests,
 		stop: () => server.stop(true),
 	};

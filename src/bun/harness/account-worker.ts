@@ -77,6 +77,8 @@ export interface HarnessAccountWorkerOptions {
 	baseEnv?: NodeJS.ProcessEnv;
 	policy?: Partial<HarnessWorkerPolicy>;
 	onStrayError?: (error: string) => void;
+	/** The ChatGPT model list could not be read; `reason` is already redacted (an HTTP status or an error class). */
+	onCatalogError?: (reason: string) => void;
 }
 
 /** The bundled pi's version, from the package.json the chunk build writes beside it; empty when unreadable. */
@@ -208,6 +210,7 @@ export class HarnessAccountWorker {
 			else if (message.type === "stats") for (const waiter of this.statsWaiters.splice(0)) waiter(message.stats);
 			else if (message.type === "models") this.settleModels(message.requestId, message.models, message.error);
 			else if (message.type === "stray-error") options.onStrayError?.(message.error);
+			else if (message.type === "catalog-error") options.onCatalogError?.(message.reason);
 			else if (message.type === "loading-code") this.codeLoads = message.depth;
 			else if (message.type === "sign-in-providers" || message.type === "sign-out") this.settleRequest(message.requestId, message);
 			else if (message.type === "sign-in-prompt") this.signIns.get(message.loginId)?.handlers.onPrompt(message.prompt);

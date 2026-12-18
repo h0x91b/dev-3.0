@@ -73,6 +73,7 @@ const SCENARIOS = [
 	"memory-leak",
 	"sign-in",
 	"account-models",
+	"shell-credentials",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -653,6 +654,36 @@ describe("H2a storage (design D2): version refusal, ledger, lock", () => {
 		expect(ends.filter((r) => r.outcome === "settled" && r.runId !== "future").every((r) => r.piVersion === "1.7.0")).toBe(true);
 		expect(ends[ends.length - 1]).toMatchObject({ outcome: "refused", piVersion: "", promptSent: false });
 		expect(ends.filter((r) => r.outcome === "settled").every((r) => r.promptSent === undefined)).toBe(true);
+	});
+});
+
+describe("shell credentials on a real board (review 2661 S2)", () => {
+	type ShellCredentials = {
+		models: string[];
+		bashOutput: string[];
+		googleOutcome: string;
+		googleError?: string;
+		googleRequests: number;
+		strayRequests: string[];
+	};
+
+	it("hands the shell's provider key to the turn's commands only", () => {
+		const { bashOutput } = output<ShellCredentials>("shell-credentials");
+		expect(bashOutput.join("\n")).toContain("GEMINI_API_KEY=g-from-the-shell");
+	});
+
+	it("never lists the provider that key is for", () => {
+		const { models } = output<ShellCredentials>("shell-credentials");
+		expect(models).toContain("fake/fake-text");
+		expect(models.filter((model) => model.startsWith("google/"))).toEqual([]);
+	});
+
+	it("refuses a turn on that provider with pi's own no-key error, before any request", () => {
+		const { googleOutcome, googleError, googleRequests, strayRequests } = output<ShellCredentials>("shell-credentials");
+		expect(googleOutcome).toBe("error");
+		expect(googleError).toMatch(/No API key/i);
+		expect(googleRequests).toBe(0);
+		expect(strayRequests).toEqual([]);
 	});
 });
 

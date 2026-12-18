@@ -16,8 +16,14 @@ Gemini family first. Second, pi's catalog is the pi-ai data it shipped with: the
   The user's `PI_*` settings are never handed back. This supersedes "Provider keys from the shell" in
   `decisions/2026/12/09/own-harness-design.md`.
 - **Listing.** `signedInModels` (`account-dir.ts`) keeps only providers whose credential pi found in the account itself
-  (`getProviderAuthStatus` source `stored`, `runtime`, `models_json_key` or `models_json_command`). That also drops
-  ambient logins that are not env variables, such as a cloud SDK's default credential file.
+  (`getProviderAuthStatus` source `stored`, `runtime`, `models_json_key` or `models_json_command`). It drops
+  `environment` (an env key; Vertex ADC and Bedrock profiles report this too, since they hang on env variables) and
+  `fallback`, which in pi 1.7.0 is an `apiKey` an extension registered for a provider (`provider-composer.js`), not
+  the account's own credential.
+- **Default model.** A turn whose task names no model runs the head of `dev3ModelOrder` (`agent-live-models.ts`):
+  the account's startup model, else the newest. It is the list the Launch dialog preselects from, so the two agree;
+  pi's own per-provider default (`defaultModelPerProvider`) can be an older model. A list that cannot be read leaves
+  the choice to pi.
 - **ChatGPT list.** `codex-catalog.ts` asks `GET <baseUrl>/codex/models?client_version=…` with the account's own token
   and `chatgpt-account-id`. This is the request the Codex CLI makes (codex-rs `codex-api/src/endpoint/models.rs`), and
   it goes to the same host as the turns. Only `visibility: "list"` models are kept, in the backend's order, and they

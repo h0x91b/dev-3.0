@@ -62,11 +62,13 @@ const quickjs = join(dirname(chunkPath), "quickjs.wasm");
 function spawnWorker(
 	accountEnv: Record<string, string> = {},
 	policy: Partial<HarnessWorkerPolicy> = {},
+	baseEnv?: NodeJS.ProcessEnv,
 ): HarnessAccountWorker {
 	return new HarnessAccountWorker({
 		accountId: "contract",
 		agentDir,
 		accountEnv,
+		baseEnv,
 		workerPath: WORKER_PATH,
 		chunkPath,
 		quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
@@ -252,6 +254,33 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			codexRequests: fake.codexModelRequests.map((entry) => ({ ...entry, url: entry.url.replace(origin, "") })),
 			access,
 			hiddenError: hidden.result.error,
+		};
+	},
+
+	/**
+	 * A real board (no VITEST, no QA scope) where the user's shell holds a provider key (review 2661 S2): only the
+	 * turn's commands get it back. pi neither lists its provider nor runs a turn on it, and sends nothing for one.
+	 */
+	async "shell-credentials"() {
+		const { VITEST: _vitest, DEV3_QA_SCOPE: _scope, ...shell } = process.env;
+		const baseEnv = { ...shell, GEMINI_API_KEY: "g-from-the-shell" };
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		// Were pi to send a google request anyway, it would land on the fake and be counted.
+		models.providers.google = { baseUrl: `${new URL(fake.baseUrl).origin}/google` };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const worker = spawnWorker({}, {}, baseEnv);
+		const listed = await worker.models();
+		const bash = await observe(worker, request({ model: { provider: "fake", id: "fake-shell-env" } }));
+		const google = await observe(worker, request({ model: { provider: "google", id: "gemini-4-argon" } }));
+		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		return {
+			models: listed.map((model) => `${model.provider}/${model.id}`),
+			bashOutput: bash.toolResults,
+			googleOutcome: google.result.outcome,
+			googleError: google.result.error,
+			googleRequests: google.requests.length,
+			strayRequests: fake.strayRequests,
 		};
 	},
 
