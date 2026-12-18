@@ -1320,7 +1320,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			run: await live("live-run", [true, false]),
 			deny: await live("live-deny", [false, false]),
 			// No answer within the window, a wrong hash first: it parks, and the idle deadline does not fire meanwhile.
-			unanswered: await live("live-unanswered", [null], { liveConfirmMs: 1_500, idleMs: 400, badHash: true }),
+			// The idle timer is armed at turn start, so its window also covers session start on a loaded CI runner.
+			unanswered: await live("live-unanswered", [null], { liveConfirmMs: 3_000, idleMs: 1_000, badHash: true }),
 			stopped: await live("live-stopped", [null], { abort: true }),
 			// Review 2590 W1: an extension rewrites the approved bash before it runs; the gate blocks it instead.
 			rewritten: await live("live-rewritten", [true, false], { extensionPaths: [join(extDir, "rewrite-bash.ts")] }),
