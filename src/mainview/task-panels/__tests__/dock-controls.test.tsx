@@ -4,7 +4,8 @@ import { I18nProvider } from "../../i18n";
 import { getAppRoot } from "../../plugins/root";
 import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
-import { getTaskDock, isTaskDockHidden, openTaskPanel, setTaskDockHidden } from "../dock-store";
+import { getTaskDock, isTaskDockHidden, openTaskPanel, setTaskDockHidden, toggleTaskDockHiddenFor } from "../dock-store";
+import { handleSidePanelsShortcut } from "../side-panels-shortcut";
 import type { TaskPanelProps } from "../registry";
 import { installTaskPanelBuiltins } from "./install-builtins";
 
@@ -102,5 +103,126 @@ describe("task dock controls", () => {
 		fireEvent.keyDown(screen.getByRole("separator"), { key: "ArrowLeft" });
 		expect(localStorage.getItem("dev3-conversation-dock-width")).toBe(String(Math.round(share + 24)));
 		expect(localStorage.getItem("dev3-artifact-panel-width")).toBe("360");
+	});
+
+	it("moves focus with the dock: Hide to the Show button, Show to the active tab, a + pick to its new tab", () => {
+		act(() => openTaskPanel("t1", "ext:open"));
+		render(<Screen dev3 />);
+		fireEvent.click(screen.getByTestId("task-dock-hide"));
+		expect(document.activeElement).toBe(screen.getByTestId("task-dock-show"));
+
+		fireEvent.click(screen.getByTestId("task-dock-show"));
+		expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Open one" }));
+
+		fireEvent.click(screen.getByTestId("task-dock-add"));
+		fireEvent.click(screen.getByRole("menuitem", { name: "Addable" }));
+		// "+" is gone now (nothing left to add), so focus cannot go back to it.
+		expect(screen.queryByTestId("task-dock-add")).toBeNull();
+		expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Addable" }));
+	});
+
+	it("moves focus out of the dock on Cmd+Backslash only when the dock had it", () => {
+		act(() => openTaskPanel("t1", "ext:open"));
+		render(<><input data-testid="composer" /><Screen dev3 /></>);
+		screen.getByTestId("composer").focus();
+		act(() => toggleTaskDockHiddenFor("t1"));
+		expect(document.activeElement).toBe(screen.getByTestId("composer"));
+		act(() => toggleTaskDockHiddenFor("t1"));
+		expect(document.activeElement).toBe(screen.getByTestId("composer"));
+
+		screen.getByRole("tab", { name: "Open one" }).focus();
+		act(() => toggleTaskDockHiddenFor("t1"));
+		expect(document.activeElement).toBe(screen.getByTestId("task-dock-show"));
+	});
+
+	it("focuses the first item when the + menu opens, so the arrows work from the keyboard", () => {
+		act(() => openTaskPanel("t1", "ext:open"));
+		render(<Screen />);
+		fireEvent.click(screen.getByTestId("task-dock-add"));
+		expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Addable" }));
+	});
+
+	it("does not take a plain click on the resize handle as the user choosing a width", () => {
+		act(() => openTaskPanel("t1", "ext:open"));
+		render(<Screen dev3 />);
+		const handle = screen.getByRole("separator");
+		handle.setPointerCapture = () => {};
+		handle.hasPointerCapture = () => false;
+		fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 500 });
+		fireEvent.pointerUp(handle, { pointerId: 1, clientX: 500 });
+		expect(localStorage.getItem("dev3-conversation-dock-width")).toBeNull();
+
+		fireEvent.pointerDown(handle, { button: 0, pointerId: 2, clientX: 500 });
+		fireEvent.pointerMove(handle, { pointerId: 2, clientX: 460 });
+		fireEvent.pointerUp(handle, { pointerId: 2, clientX: 460 });
+		expect(localStorage.getItem("dev3-conversation-dock-width")).not.toBeNull();
+	});
+
+	it("puts the Show button on its own rail beside a terminal, and floats it only over a conversation", () => {
+		act(() => {
+			openTaskPanel("t1", "ext:open");
+			setTaskDockHidden(true);
+		});
+		const { rerender } = render(<Screen />);
+		expect(screen.getByTestId("task-dock-show").className).not.toContain("absolute");
+		rerender(<Screen dev3 />);
+		expect(screen.getByTestId("task-dock-show").className).toContain("absolute");
+	});
+});
+
+describe("toggle-side-panels shortcut", () => {
+	const backslash = (init: KeyboardEventInit) => new KeyboardEvent("keydown", { code: "Backslash", key: "\\", cancelable: true, ...init });
+
+	function onPlatform(platform: "MacIntel" | "Linux x86_64") {
+		vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+	}
+
+	afterEach(() => vi.restoreAllMocks());
+
+	it("toggles the dock of the task on screen and consumes the key", () => {
+		onPlatform("MacIntel");
+		act(() => openTaskPanel("t1", "ext:open"));
+		render(<Screen />);
+		const event = backslash({ metaKey: true });
+		act(() => {
+			expect(handleSidePanelsShortcut(event, "t1", false)).toBe(true);
+		});
+		expect(event.defaultPrevented).toBe(true);
+		expect(isTaskDockHidden()).toBe(true);
+	});
+
+	it("takes Ctrl+Shift+\\ off macOS, where Ctrl+\\ belongs to the terminal", () => {
+		onPlatform("Linux x86_64");
+		act(() => openTaskPanel("t1", "ext:open"));
+		render(<Screen />);
+		expect(handleSidePanelsShortcut(backslash({ ctrlKey: true }), "t1", false)).toBe(false);
+		act(() => {
+			expect(handleSidePanelsShortcut(backslash({ ctrlKey: true, shiftKey: true }), "t1", false)).toBe(true);
+		});
+		expect(isTaskDockHidden()).toBe(true);
+	});
+
+	it("lets the key through off a task, and swallows it without acting behind the quit dialog", () => {
+		onPlatform("MacIntel");
+		act(() => openTaskPanel("t1", "ext:open"));
+		render(<Screen />);
+		const offTask = backslash({ metaKey: true });
+		expect(handleSidePanelsShortcut(offTask, null, false)).toBe(false);
+		expect(offTask.defaultPrevented).toBe(false);
+		const blocked = backslash({ metaKey: true });
+		expect(handleSidePanelsShortcut(blocked, "t1", true)).toBe(true);
+		expect(blocked.defaultPrevented).toBe(true);
+		expect(isTaskDockHidden()).toBe(false);
+	});
+
+	it("does nothing on a task with no dock to hide, so the choice never flips unseen", () => {
+		onPlatform("MacIntel");
+		render(<Screen />);
+		act(() => {
+			handleSidePanelsShortcut(backslash({ metaKey: true }), "t1", false);
+		});
+		expect(isTaskDockHidden()).toBe(false);
+		act(() => toggleTaskDockHiddenFor("t-not-on-screen"));
+		expect(isTaskDockHidden()).toBe(false);
 	});
 });

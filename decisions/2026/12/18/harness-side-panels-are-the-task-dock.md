@@ -12,15 +12,24 @@ already hosts the artifact and agent-output panels in the same place, with tabs,
   the strip's `+` menu (`panelOpenable` in `registry.ts`; absent means no, so extension panels stay palette-only, as
   `harness-ui-plugin-slots` ruled). A Hide button and the `toggle-side-panels` shortcut (⌘\ on macOS, Ctrl+Shift+\
   elsewhere, because Ctrl+\ is the terminal's SIGQUIT) set one app-wide flag (`dev3-task-dock-hidden` in
-  localStorage, `dock-store.ts`). While it is set, docked panels render offscreen (still mounted) and a Show pill
-  replaces them; bringing a panel to the front clears it, opening one behind does not.
-- **Session** (`session-panel.tsx`, `builtin:session`) opens behind on every dev3 task (`TaskWorkspacePane`), first and
-  unclosable. It is read-only: what waits on the user (a row scrolls to and focuses the approval or question card),
-  whether a turn runs, queued messages, and the branch's changed files (first 8, then a count). It loads only while it
-  is the tab on screen.
+  localStorage, `dock-store.ts`). While it is set, docked panels render offscreen (still mounted) and a Show button
+  replaces them: a pill floating over a conversation's empty margin, a thin rail of its own beside a terminal, never
+  over terminal cells. ⌘\ is a no-op on a task that shows no dock (narrow, nothing open), so the flag never flips
+  unseen. Focus moves only when the dock had it or its own button was used: to Show after a hide, to the active tab
+  after a show, to the new tab after a `+` pick; from the composer it stays put.
+- Bringing a panel to the front clears the flag, opening one behind does not. That includes the agent's
+  `dev3 show-artifact` on the task in view: a fresh artifact asks to be seen, even though the user did not ask.
+- **Session** (`session-panel.tsx`, `builtin:session-panel`) opens behind on every dev3 task (`TaskWorkspacePane`), first and
+  unclosable. It is read-only: what waits on the user, whether a turn runs, queued messages, and the
+  branch's changed files (first 8, then a count; the file name kept, the folder cut first). A waiting row scrolls to
+  the approval or question card and focuses the card itself, never Run or an option: one stray Space after the click
+  must not run a gated call. Its files are what the task header last read (`branchStatusCache`, any compare ref), so
+  the two agree and nothing polls twice; with nothing read yet it asks once, the header's way
+  (`branchStatusRequest.ts`). It loads only while it is the tab on screen.
 - A dev3 task's dock follows the pane at 42 % (min 420 px) until the user sizes it. That width is kept under its own key
-  (`dev3-conversation-dock-width`), written only by a drag or the keyboard: the artifact dock's key is written on every
-  change, so nearly every install already has one and the 42 % would never apply.
+  (`dev3-conversation-dock-width`), written only by a drag that moved or by the keyboard; a double-click restores the
+  42 %. The artifact dock's key is written on every change, so nearly every install already has one and the 42 % would
+  never apply.
 - The copy says "Panels" / "side panels", never "Inspector": the UX bible already uses that word for the task info
   panel.
 

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
-import type { Task } from "../../shared/types";
+import type { Project, Task } from "../../shared/types";
 import { useT } from "../i18n";
 import { createPortal } from "react-dom";
 import { CordisContext } from "../plugins/react";
@@ -17,9 +17,10 @@ function presentationOf(taskId: string, panelId: string, active: string | null, 
 	return { presentation: active === panelId ? "docked" : "inactive", seat };
 }
 
-function PanelInstance({ taskId, task, entry, presentation, seat, parking }: {
+function PanelInstance({ taskId, task, project, entry, presentation, seat, parking }: {
 	taskId: string;
 	task: Task | undefined;
+	project: Project | undefined;
 	entry: SlotEntry<TaskPanelDef>;
 	presentation: TaskPanelPresentation;
 	seat: HTMLElement | null;
@@ -47,7 +48,7 @@ function PanelInstance({ taskId, task, entry, presentation, seat, parking }: {
 	return createPortal(
 		<SlotErrorBoundary slot="taskPanels" resetKey={panelId} fallback={() => (isBuiltinItem(panelId) ? <PanelCrashed onClose={() => closeTaskPanel(taskId, panelId)} /> : <DropPanel taskId={taskId} panelId={panelId} />)}>
 			<CordisContext.Provider value={entry.ctx}>
-				<Component ctx={entry.ctx} taskId={taskId} task={task} presentation={presentation} close={() => closeTaskPanel(taskId, panelId)} />
+				<Component ctx={entry.ctx} taskId={taskId} task={task} project={project} presentation={presentation} close={() => closeTaskPanel(taskId, panelId)} />
 			</CordisContext.Provider>
 		</SlotErrorBoundary>,
 		host,
@@ -84,7 +85,7 @@ function DropPanel({ taskId, panelId }: { taskId: string; panelId: string }) {
  * workspace pane only offers a seat (`TaskDock`); a panel whose task has no seat
  * waits hidden in the parking lot, still mounted.
  */
-export default function TaskPanelInstances({ tasks }: { tasks: readonly Task[] }) {
+export default function TaskPanelInstances({ tasks, projects = [] }: { tasks: readonly Task[]; projects?: readonly Project[] }) {
 	const registry = getTaskPanelsRegistry();
 	const entries = useSyncExternalStore(registry.subscribe, registry.list);
 	const docks = useSyncExternalStore(subscribeTaskDocks, getTaskDocks);
@@ -104,12 +105,13 @@ export default function TaskPanelInstances({ tasks }: { tasks: readonly Task[] }
 	for (const [taskId, dock] of docks) {
 		const active = resolveActiveTab(taskId, dockedPanelIds(dock).filter((id) => byId.has(id)), dock.active);
 		const task = tasks.find((candidate) => candidate.id === taskId);
+		const project = task ? projects.find((candidate) => candidate.id === task.projectId) : undefined;
 		for (const panelId of dock.open) {
 			const entry = byId.get(panelId);
 			if (!entry) continue;
 			const { presentation, seat } = presentationOf(taskId, panelId, active, dock.floating.includes(panelId));
 			instances.push(
-				<PanelInstance key={`${taskId}\u0000${panelId}`} taskId={taskId} task={task} entry={entry} presentation={presentation} seat={seat} parking={parking} />,
+				<PanelInstance key={`${taskId}\u0000${panelId}`} taskId={taskId} task={task} project={project} entry={entry} presentation={presentation} seat={seat} parking={parking} />,
 			);
 		}
 	}

@@ -4,7 +4,7 @@ import { getCommandsRegistry } from "../registry";
 import { applyBuiltinPlugins } from "../../plugins/runtime";
 import { OPEN_AGENT_TRAFFIC_LOG_EVENT } from "../../agent-traffic-events";
 import { getFileExplorerPrefs, setFileExplorerMode } from "../../file-explorer-prefs";
-import { isTaskDockHidden, resetTaskDocksForTests } from "../../task-panels/dock-store";
+import { isTaskDockHidden, openTaskPanel, resetTaskDocksForTests, setTaskDockSeat } from "../../task-panels/dock-store";
 import type { AppActionContext } from "../../app-actions";
 import type { AppState } from "../../state";
 
@@ -107,6 +107,14 @@ const EXPECTED: Record<string, Effect[]> = {
 	"view-toggle-side-panels": [{ check: () => expect(isTaskDockHidden()).toBe(true) }],
 };
 
+/** State a command needs before it can act: ⌘\ only toggles a dock the task shows. */
+const SETUP: Record<string, () => void> = {
+	"view-toggle-side-panels": () => {
+		openTaskPanel("t1", "builtin:output");
+		setTaskDockSeat("t1", {}, document.createElement("div"));
+	},
+};
+
 const registered = () => getCommandsRegistry().list().map((entry) => entry.def);
 
 describe("built-in palette commands", () => {
@@ -138,6 +146,7 @@ describe("built-in palette commands", () => {
 		for (const n of eventNames) window.addEventListener(n, listen);
 		try {
 			if (command!.origin !== "builtin") throw new Error("not a built-in");
+			SETUP[name]?.();
 			await command!.run(ctx);
 		} finally {
 			for (const n of eventNames) window.removeEventListener(n, listen);

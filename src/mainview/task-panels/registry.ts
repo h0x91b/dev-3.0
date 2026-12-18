@@ -1,6 +1,6 @@
 import type { Context } from "cordis";
 import type { ComponentType } from "react";
-import type { Task } from "../../shared/types";
+import type { Project, Task } from "../../shared/types";
 import type { TFunction } from "../i18n";
 import { defineAppSlot } from "../plugins/root";
 import { SlotRegistry, type SlotItem } from "../plugins/slot-registry";
@@ -30,6 +30,8 @@ export interface TaskPanelProps {
 	taskId: string;
 	/** The task's record when it is in the loaded project, for panels that read it (review, live artifact, worktree). */
 	task: Task | undefined;
+	/** The task's project, when it is loaded. */
+	project: Project | undefined;
 	presentation: TaskPanelPresentation;
 	/** Closes this panel's tab for this task. */
 	close: () => void;

@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { BranchStatus } from "../../shared/types";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranch } from "../../shared/types";
 import type { HarnessConversation } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
-import { api } from "../rpc";
 import { runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
+import { branchStatusCacheKey, readLatestTaskBranchStatus, subscribeBranchStatusCache, writeCachedBranchStatus } from "../components/task-info-panel/branchStatusCache";
+import { BRANCH_STATUS_POLL_TIMEOUT_MS, getDefaultTaskCompareRef, requestBranchStatus } from "../components/task-info-panel/branchStatusRequest";
 import type { TaskPanelProps } from "./registry";
 
-export const SESSION_PANEL_ID = "builtin:session";
+export const SESSION_PANEL_ID = "builtin:session-panel";
 
 /** How many changed files the panel lists before it says how many more there are. */
 export const SESSION_MAX_FILES = 8;
@@ -19,29 +20,34 @@ function decisionCard(taskId: string, kind: Decision): HTMLElement | null {
 	return pane?.querySelector<HTMLElement>(`[data-testid="harness-${kind}"]`) ?? null;
 }
 
+/**
+ * Brings the card into view and focuses the card itself, never one of its actions: a stray Space or
+ * Enter after the click must not run a gated call or pick an answer.
+ */
 export function revealDecision(taskId: string, kind: Decision): void {
 	const card = decisionCard(taskId, kind);
 	if (!card) return;
-	card.scrollIntoView({ block: "center", behavior: "smooth" });
-	card.querySelector<HTMLElement>("button:not([disabled]), textarea, input")?.focus({ preventScroll: true });
+	const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+	card.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+	if (!card.hasAttribute("tabindex")) card.tabIndex = -1;
+	card.focus({ preventScroll: true });
 }
 
 /**
  * A dev3 task's Session tab: what needs the user, whether the agent is busy, and what the
  * branch changed. Read-only. It loads only while it is the tab on screen.
  */
-export function SessionPanel({ taskId, task, presentation }: TaskPanelProps) {
-	const projectId = task?.projectId;
-	if (presentation !== "docked" || !projectId) return null;
-	return <SessionBody projectId={projectId} taskId={taskId} />;
+export function SessionPanel({ task, project, presentation }: TaskPanelProps) {
+	if (presentation !== "docked" || !task) return null;
+	return <SessionBody task={task} project={project} />;
 }
 
-function SessionBody({ projectId, taskId }: { projectId: string; taskId: string }) {
+function SessionBody({ task, project }: { task: Task; project: Project | undefined }) {
 	const t = useT();
-	const { state, live, reload } = useHarnessConversation(projectId, taskId);
+	const { state, live, reload } = useHarnessConversation(task.projectId, task.id);
 	const conversation = state.status === "ready" ? state.conversation : null;
 	const running = !!conversation && runningRunIdOf(conversation, live) !== null;
-	const files = useBranchFiles(projectId, taskId, running);
+	const files = useBranchFiles(task, project);
 
 	return (
 		<div className="h-full min-h-0 overflow-y-auto p-3" data-testid="session-panel">
@@ -49,7 +55,7 @@ function SessionBody({ projectId, taskId }: { projectId: string; taskId: string 
 				{state.status === "failed" ? (
 					<FailedLine message={t("sessionPanel.loadFailed")} onRetry={() => void reload()} />
 				) : (
-					<WaitingSection taskId={taskId} conversation={conversation} running={running} />
+					<WaitingSection taskId={task.id} conversation={conversation} running={running} />
 				)}
 				<FilesSection files={files} />
 			</div>
@@ -129,30 +135,46 @@ function WaitingSection({ taskId, conversation, running }: { taskId: string; con
 
 type BranchFiles = { status: "loading" } | { status: "failed"; retry: () => void } | { status: "ready"; branch: BranchStatus };
 
-/** The branch's changed files against its base: loaded on show and again whenever a turn ends. */
-function useBranchFiles(projectId: string, taskId: string, running: boolean): BranchFiles {
-	const [files, setFiles] = useState<BranchFiles>({ status: "loading" });
+/**
+ * The branch's changes as the task header last read them (same compare ref, same poll), so the two
+ * never disagree and nothing polls twice. Only with nothing read yet does it ask once, the header's way.
+ */
+function useBranchFiles(task: Task, project: Project | undefined): BranchFiles {
+	const cached = useSyncExternalStore(subscribeBranchStatusCache, () => readLatestTaskBranchStatus(task.id));
+	const [failed, setFailed] = useState(false);
+	const [attempt, setAttempt] = useState(0);
 	const generation = useRef(0);
-	const load = useCallback(() => {
+	const needsFetch = !cached && !!project && !!task.worktreePath;
+	useEffect(() => {
+		if (!needsFetch || !project) return;
 		const mine = ++generation.current;
-		api.request.getBranchStatus({ projectId, taskId }).then(
-			(branch) => mine === generation.current && setFiles({ status: "ready", branch }),
-			() => mine === generation.current && setFiles({ status: "failed", retry: load }),
+		setFailed(false);
+		const compareRef = getDefaultTaskCompareRef(resolveTaskCompareBaseBranch(task, project), project);
+		requestBranchStatus({ projectId: task.projectId, taskId: task.id, compareRef: compareRef || undefined }, BRANCH_STATUS_POLL_TIMEOUT_MS).then(
+			(status) => mine === generation.current && writeCachedBranchStatus(branchStatusCacheKey(task.id, compareRef), status),
+			() => mine === generation.current && setFailed(true),
 		);
-	}, [projectId, taskId]);
-	const wasRunning = useRef(running);
-	useEffect(() => {
-		if (wasRunning.current && !running) load();
-		wasRunning.current = running;
-	}, [running, load]);
-	useEffect(() => {
-		setFiles({ status: "loading" });
-		load();
 		return () => {
 			generation.current++;
 		};
-	}, [load]);
-	return files;
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- one ask per task, project and retry
+	}, [needsFetch, task.id, project?.id, attempt]);
+	const retry = useCallback(() => setAttempt((n) => n + 1), []);
+	if (cached) return { status: "ready", branch: cached };
+	return failed ? { status: "failed", retry } : { status: "loading" };
+}
+
+/** A path as its file name, with the folder before it muted and cut first when the row is short. */
+function FilePath({ path }: { path: string }) {
+	const slash = path.lastIndexOf("/");
+	const dir = slash >= 0 ? path.slice(0, slash + 1) : "";
+	const name = path.slice(slash + 1);
+	return (
+		<span className="flex min-w-0 flex-1 font-mono text-xs" title={path}>
+			{dir && <span className="min-w-0 truncate text-fg-3" style={{ flexShrink: 100 }}>{dir}</span>}
+			<span className="min-w-0 truncate text-fg">{name}</span>
+		</span>
+	);
 }
 
 function Delta({ insertions, deletions }: { insertions: number; deletions: number }) {
@@ -187,7 +209,7 @@ function FilesSection({ files }: { files: BranchFiles }) {
 			{shown.length === 0 && <p className="py-1 text-fg-3">{t("sessionPanel.noFiles")}</p>}
 			{shown.map((file) => (
 				<p key={file.path} className="flex min-w-0 items-center gap-2 py-0.5" data-testid="session-file">
-					<span className="min-w-0 flex-1 truncate font-mono text-xs" title={file.path}>{file.path}</span>
+					<FilePath path={file.path} />
 					<Delta insertions={file.insertions} deletions={file.deletions} />
 				</p>
 			))}

@@ -148,8 +148,24 @@ export function isTaskDockHidden(): boolean {
 	return hidden;
 }
 
-export function setTaskDockHidden(next: boolean): void {
+/** Marks the dock, its resize handle and the Show button: focus inside them moves with a hide or show. */
+export const DOCK_REGION_ATTR = "data-task-dock-region";
+
+type DockFocus = { target: "show" } | { target: "tab"; taskId?: string; panelId?: string };
+let pendingFocus: DockFocus | null = null;
+
+function focusIsInDock(): boolean {
+	const el = typeof document === "undefined" ? null : document.activeElement;
+	return !!el?.closest?.(`[${DOCK_REGION_ATTR}]`);
+}
+
+/**
+ * `moveFocus`: the dock's own controls pass true; otherwise focus moves only when it is inside the
+ * dock, which hiding would strand offscreen. Focus elsewhere (the composer) stays put.
+ */
+export function setTaskDockHidden(next: boolean, { moveFocus }: { moveFocus?: boolean } = {}): void {
 	if (hidden === next) return;
+	if (moveFocus ?? focusIsInDock()) pendingFocus = next ? { target: "show" } : { target: "tab" };
 	hidden = next;
 	try {
 		if (next) localStorage.setItem(HIDDEN_KEY, "1");
@@ -159,8 +175,23 @@ export function setTaskDockHidden(next: boolean): void {
 	for (const listener of listeners) listener();
 }
 
-export function toggleTaskDockHidden(): void {
+/** ⌘\ and its palette command: a no-op unless the task shows a dock, so the choice never flips unseen. */
+export function toggleTaskDockHiddenFor(taskId: string | null): void {
+	if (!taskId || !taskCanDock(taskId) || dockedPanelIds(getTaskDock(taskId)).length === 0) return;
 	setTaskDockHidden(!hidden);
+}
+
+/** Asks the task's dock to focus a tab once it is drawn: a "+" pick, whose trigger may be gone by then. */
+export function requestTaskDockTabFocus(taskId: string, panelId: string): void {
+	pendingFocus = { target: "tab", taskId, panelId };
+}
+
+export function peekTaskDockFocus(): DockFocus | null {
+	return pendingFocus;
+}
+
+export function clearTaskDockFocus(): void {
+	pendingFocus = null;
 }
 
 export function useTaskDockHidden(): boolean {
@@ -213,5 +244,6 @@ export function resetTaskDocksForTests(): void {
 	seats.clear();
 	seatsVersion = 0;
 	hidden = false;
+	pendingFocus = null;
 	changed();
 }

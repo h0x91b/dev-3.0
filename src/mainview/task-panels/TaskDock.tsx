@@ -7,7 +7,8 @@ import { paletteShortcutKeys } from "../keymap";
 import { useKeymapVersion } from "../keymap-store";
 import { isMac, isRemote } from "../utils/platform";
 import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
-import { activateTaskPanel, closeTaskPanel, dockedPanelIds, openTaskPanel, resolveActiveTab, setTaskDockHidden, setTaskDockSeat, useTaskDock, useTaskDockHidden } from "./dock-store";
+import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_REGION_ATTR, dockedPanelIds, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, resolveActiveTab, setTaskDockHidden, setTaskDockSeat, useTaskDock, useTaskDockHidden } from "./dock-store";
+import { TOGGLE_DOCK_SHORTCUT } from "./side-panels-shortcut";
 import { getTaskPanelsRegistry, panelOpenable, panelTitle, type TaskPanelDef } from "./registry";
 
 const DEFAULT_WIDTH = 560;
@@ -15,7 +16,6 @@ const MIN_WIDTH = 360;
 /** A dev3 task's dock starts at this share of the pane, never under 420 px, until the user drags it. */
 const DEV3_DEFAULT_RATIO = 0.42;
 const DEV3_MIN_DEFAULT = 420;
-export const TOGGLE_DOCK_SHORTCUT = "toggle-side-panels";
 const MAX_RATIO = 0.8;
 /** Predates the dock (it was the artifact panel's), kept so nobody's width resets. */
 const WIDTH_KEY = "dev3-artifact-panel-width";
@@ -30,6 +30,8 @@ interface ResizeSession {
 	startWidth: number;
 	lastWidth: number;
 	target: HTMLDivElement;
+	/** The pointer moved: a plain click on the handle is not the user choosing a width. */
+	moved: boolean;
 	previousCursor: string;
 	previousUserSelect: string;
 	rafId: number | null;
@@ -127,13 +129,27 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false 
 		return Math.min(total * MAX_RATIO, Math.max(MIN_WIDTH, next));
 	}, []);
 
+	/** Double-click on the handle: the default width back, and for a dev3 task the 42 % that follows the pane. */
+	const resetWidth = useCallback(() => {
+		if (!dev3) {
+			setWidth(clampWidth(DEFAULT_WIDTH));
+			return;
+		}
+		userSized.current = false;
+		try { localStorage.removeItem(DEV3_WIDTH_KEY); } catch { /* ignore */ }
+		const total = columnRef.current?.parentElement?.clientWidth || window.innerWidth;
+		setWidth(clampWidth(Math.max(DEV3_MIN_DEFAULT, total * DEV3_DEFAULT_RATIO)));
+	}, [dev3, clampWidth]);
+
 	const finishResize = useCallback((releaseCapture: boolean) => {
 		const session = sessionRef.current;
 		if (!session) return;
 		sessionRef.current = null;
 		if (session.rafId !== null) cancelAnimationFrame(session.rafId);
-		userSized.current = true;
-		setWidth(session.lastWidth);
+		if (session.moved) {
+			userSized.current = true;
+			setWidth(session.lastWidth);
+		}
 		setResizing(false);
 		document.body.style.cursor = session.previousCursor;
 		document.body.style.userSelect = session.previousUserSelect;
@@ -153,6 +169,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false 
 			startWidth,
 			lastWidth: startWidth,
 			target: event.currentTarget,
+			moved: false,
 			previousCursor: document.body.style.cursor,
 			previousUserSelect: document.body.style.userSelect,
 			rafId: null,
@@ -168,6 +185,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false 
 	const onResizeMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
 		const session = sessionRef.current;
 		if (!session || session.pointerId !== event.pointerId) return;
+		if (event.clientX !== session.startX) session.moved = true;
 		session.lastWidth = clampWidth(session.startWidth - (event.clientX - session.startX));
 		if (session.rafId !== null) return;
 		session.rafId = requestAnimationFrame(() => {
@@ -206,6 +224,25 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false 
 		document.body.style.userSelect = session.previousUserSelect;
 	}, []);
 
+	// A hide or show moves focus only when the dock had it (or its own button asked): to the Show
+	// button after a hide, to the active tab after a show, to a tab "+" just opened.
+	const showRef = useRef<HTMLButtonElement>(null);
+	useLayoutEffect(() => {
+		const want = peekTaskDockFocus();
+		if (!want) return;
+		if (want.target === "show") {
+			if (!showRef.current) return;
+			clearTaskDockFocus();
+			showRef.current.focus();
+			return;
+		}
+		if (!show || (want.taskId && want.taskId !== taskId)) return;
+		clearTaskDockFocus();
+		const id = want.panelId ?? active;
+		const tab = id ? document.getElementById(tabDomId(taskId, id)) : null;
+		(tab ?? columnRef.current?.querySelector<HTMLElement>('[data-testid="task-dock-hide"]'))?.focus();
+	});
+
 	useEffect(() => {
 		if (!show) return;
 		const container = columnRef.current?.parentElement;
@@ -228,7 +265,8 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false 
 	}, [show, autoWidth]);
 
 	if (!show) {
-		return !covered && canDock && tabs.length > 0 && hidden ? <ShowDockButton /> : null;
+		if (covered || !canDock || tabs.length === 0 || !hidden) return null;
+		return <ShowDockButton buttonRef={showRef} floating={dev3} />;
 	}
 	return (
 		<>
@@ -244,12 +282,13 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false 
 				onPointerUp={() => finishResize(true)}
 				onPointerCancel={() => finishResize(true)}
 				onLostPointerCapture={() => finishResize(false)}
-				onDoubleClick={() => setWidth(clampWidth(DEFAULT_WIDTH))}
+				onDoubleClick={resetWidth}
 				onKeyDown={(event) => {
 					if (event.key === "ArrowLeft") { event.preventDefault(); userSized.current = true; setWidth((current) => clampWidth(current + 24)); }
 					else if (event.key === "ArrowRight") { event.preventDefault(); userSized.current = true; setWidth((current) => clampWidth(current - 24)); }
 				}}
 				role="separator"
+				{...{ [DOCK_REGION_ATTR]: "" }}
 				tabIndex={0}
 				aria-orientation="vertical"
 				aria-label={t("taskDock.resize")}
@@ -262,6 +301,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false 
 			<div
 				ref={columnRef}
 				data-testid="task-dock"
+				{...{ [DOCK_REGION_ATTR]: "" }}
 				className="min-h-0 min-w-0 flex-shrink-0 overflow-hidden flex flex-col"
 				style={{ width }}
 			>
@@ -386,24 +426,41 @@ function HideDockButton() {
 	const keys = useToggleKeys();
 	const label = t("taskDock.hide");
 	return (
-		<button type="button" onClick={() => setTaskDockHidden(true)} aria-label={label} title={withKeys(label, keys)} data-testid="task-dock-hide" className={STRIP_ICON_BUTTON}>
+		<button type="button" onClick={() => setTaskDockHidden(true, { moveFocus: true })} aria-label={label} title={withKeys(label, keys)} data-testid="task-dock-hide" className={STRIP_ICON_BUTTON}>
 			<PanelGlyph />
 		</button>
 	);
 }
 
-/** While the user has the dock hidden: the one way back besides the shortcut, top right of the workspace. */
-function ShowDockButton() {
+/**
+ * While the user has the dock hidden, the one way back besides the shortcut. Over a conversation it
+ * floats top right in the empty margin; beside a terminal it takes a thin rail of its own, so it never
+ * covers terminal cells.
+ */
+function ShowDockButton({ buttonRef, floating }: { buttonRef: React.RefObject<HTMLButtonElement | null>; floating: boolean }) {
 	const t = useT();
 	const keys = useToggleKeys();
+	const label = withKeys(t("taskDock.show"), keys);
+	const show = () => setTaskDockHidden(false, { moveFocus: true });
+	if (!floating) {
+		return (
+			<div className="flex w-9 flex-shrink-0 justify-center border-l border-edge pt-1.5">
+				<button ref={buttonRef} type="button" onClick={show} aria-label={t("taskDock.show")} title={label} data-testid="task-dock-show" {...{ [DOCK_REGION_ATTR]: "" }} className={STRIP_ICON_BUTTON}>
+					<PanelGlyph />
+				</button>
+			</div>
+		);
+	}
 	return (
 		<button
+			ref={buttonRef}
 			type="button"
-			onClick={() => setTaskDockHidden(false)}
+			onClick={show}
 			aria-label={t("taskDock.show")}
-			title={withKeys(t("taskDock.show"), keys)}
+			title={label}
 			data-testid="task-dock-show"
-			className="absolute right-3 top-2 z-20 flex items-center gap-1.5 whitespace-nowrap rounded-full border border-edge bg-raised px-2.5 py-1 text-xs text-fg-2 shadow-md transition-[color,border-color,transform] duration-150 ease-out hover:border-edge-active hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-safe:active:scale-[0.96]"
+			{...{ [DOCK_REGION_ATTR]: "" }}
+			className="absolute right-3 top-2 z-20 flex items-center gap-1.5 whitespace-nowrap rounded-full bg-raised px-2.5 py-1 text-xs text-fg-2 shadow-[0_0_0_1px_rgb(var(--border-default)),0_4px_12px_-4px_rgb(0_0_0/0.35)] transition-[color,box-shadow,transform] duration-150 ease-out hover:text-fg hover:shadow-[0_0_0_1px_rgb(var(--border-active)),0_6px_16px_-4px_rgb(0_0_0/0.4)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-safe:active:scale-[0.96]"
 		>
 			<PanelGlyph />
 			{t("taskDock.showShort")}
@@ -442,7 +499,10 @@ function AddPanel({ taskId, panels }: { taskId: string; panels: readonly SlotEnt
 					items={panels}
 					triggerRef={triggerRef}
 					onDismiss={() => setOpen(false)}
-					onPick={(id) => openTaskPanel(taskId, id)}
+					onPick={(id) => {
+						openTaskPanel(taskId, id);
+						requestTaskDockTabFocus(taskId, id);
+					}}
 				/>
 			)}
 		</div>
@@ -475,7 +535,10 @@ function MoreTabs({ taskId, tabs }: { taskId: string; tabs: readonly SlotEntry<T
 			>
 				<OverflowDotsIcon className="h-4 w-4" />
 			</button>
-			{open && <PanelMenu items={tabs} triggerRef={triggerRef} onDismiss={() => setOpen(false)} onPick={(id) => activateTaskPanel(taskId, id)} />}
+			{open && <PanelMenu items={tabs} triggerRef={triggerRef} onDismiss={() => setOpen(false)} onPick={(id) => {
+				activateTaskPanel(taskId, id);
+				requestTaskDockTabFocus(taskId, id);
+			}} />}
 		</div>
 	);
 }
@@ -517,11 +580,12 @@ function PanelMenu({ items, triggerRef, onDismiss, onPick }: {
 	}
 	return (
 		<div ref={menuRef} role="menu" onKeyDown={onKeyDown} className="absolute right-0 top-full z-50 mt-1 min-w-44 rounded-xl border border-edge bg-overlay py-1 shadow-2xl">
-			{items.map((tab) => (
+			{items.map((tab, index) => (
 				<button
 					key={tab.def.id}
 					type="button"
 					role="menuitem"
+					data-overlay-autofocus={index === 0 ? "" : undefined}
 					onClick={() => {
 						onPick(tab.def.id);
 						onDismiss();

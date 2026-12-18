@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Context } from "cordis";
-import type { BranchStatus, Task } from "../../../shared/types";
-import type { HarnessConversation } from "../../../shared/harness-conversation";
+import type { BranchStatus, Project, Task } from "../../../shared/types";
+import type { HarnessApproval, HarnessConversation } from "../../../shared/harness-conversation";
 import { I18nProvider } from "../../i18n";
+import { ApprovalCard } from "../../harness/HarnessApproval";
+import { branchStatusCacheKey, clearBranchStatusCache, writeCachedBranchStatus } from "../../components/task-info-panel/branchStatusCache";
 import { SESSION_MAX_FILES, SessionPanel } from "../session-panel";
 import type { TaskPanelPresentation } from "../registry";
 
@@ -13,6 +15,13 @@ const { request } = vi.hoisted(() => ({
 	},
 }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
+
+const APPROVAL = {
+	calls: [{ toolCallId: "c1", name: "bash", argsHash: "h", gated: true, summary: "taskkill /F /IM conpty.exe", detail: null }],
+	parkedAt: "now",
+	expired: null,
+	reviewable: true,
+} as unknown as HarnessApproval;
 
 function conversation(overrides: Partial<HarnessConversation> = {}): HarnessConversation {
 	return {
@@ -39,36 +48,35 @@ function branch(paths: string[]): BranchStatus {
 	} as unknown as BranchStatus;
 }
 
-const TASK = { id: "t1", projectId: "p1" } as Task;
+const TASK = { id: "t1", projectId: "p1", worktreePath: "/wt/t1", baseBranch: "main" } as Task;
+const PROJECT = { id: "p1", defaultBaseBranch: "main", defaultCompareRef: "origin/develop" } as Project;
 
-function renderPanel(presentation: TaskPanelPresentation = "docked") {
+function renderPanel({ presentation = "docked", withApproval = false }: { presentation?: TaskPanelPresentation; withApproval?: boolean } = {}) {
 	return render(
 		<I18nProvider>
-			<div data-task-workspace="t1">
-				<section data-testid="harness-approval"><button type="button">Deny</button></section>
-			</div>
-			<SessionPanel ctx={{} as Context} taskId="t1" task={TASK} presentation={presentation} close={() => {}} />
+			<div data-task-workspace="t1">{withApproval && <ApprovalCard approval={APPROVAL} onDecide={async () => {}} />}</div>
+			<SessionPanel ctx={{} as Context} taskId="t1" task={TASK} project={PROJECT} presentation={presentation} close={() => {}} />
 		</I18nProvider>,
 	);
 }
 
 beforeEach(() => {
-	localStorage.clear();
+	clearBranchStatusCache();
 	request.getHarnessConversation.mockReset();
 	request.getBranchStatus.mockReset();
 	Element.prototype.scrollIntoView = vi.fn();
 });
 
 describe("Session panel", () => {
-	it("lists what waits on the user and brings the approval card into focus", async () => {
+	it("lists what waits on the user and brings the approval card into focus without arming Run", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({
-			approval: { calls: [{ toolCallId: "c1", name: "bash", argsHash: "h", gated: true, summary: "taskkill /F /IM conpty.exe", detail: null }], parkedAt: "now", expired: null, reviewable: true },
-			question: { toolCallId: "q1", question: "Which fix should I ship?", options: [] },
+			approval: APPROVAL,
+			question: { toolCallId: "q1", question: "Which fix should I ship?", options: [] } as unknown as HarnessConversation["question"],
 			queued: 2,
 			runningRunId: "r1",
 		}));
 		request.getBranchStatus.mockResolvedValue(branch(["src/a.ts"]));
-		renderPanel();
+		renderPanel({ withApproval: true });
 
 		expect(await screen.findByText("Approve or deny taskkill /F /IM conpty.exe")).toBeTruthy();
 		expect(screen.getByText("Answer: Which fix should I ship?")).toBeTruthy();
@@ -78,19 +86,9 @@ describe("Session panel", () => {
 		expect(screen.queryByTestId("session-running")).toBeNull();
 
 		fireEvent.click(screen.getByTestId("session-approval"));
-		expect(document.activeElement?.textContent).toBe("Deny");
-	});
-
-	it("says nothing waits when the agent is idle, and caps the file list with a count of the rest", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation());
-		const paths = Array.from({ length: SESSION_MAX_FILES + 3 }, (_, i) => `src/file-${i}.ts`);
-		request.getBranchStatus.mockResolvedValue(branch(paths));
-		renderPanel();
-
-		expect(await screen.findByTestId("session-idle")).toBeTruthy();
-		await waitFor(() => expect(screen.getAllByTestId("session-file")).toHaveLength(SESSION_MAX_FILES));
-		expect(screen.getByText("+3 more files")).toBeTruthy();
-		expect(screen.getByText(`Files changed · ${SESSION_MAX_FILES + 3}`)).toBeTruthy();
+		// The card itself takes focus: a stray Space or Enter now must not run the gated call.
+		expect(document.activeElement).toBe(screen.getByTestId("harness-approval"));
+		expect(document.activeElement?.tagName).not.toBe("BUTTON");
 	});
 
 	it("says the agent is working while a turn runs and nothing waits", async () => {
@@ -100,6 +98,36 @@ describe("Session panel", () => {
 
 		expect(await screen.findByTestId("session-running")).toBeTruthy();
 		expect(screen.queryByTestId("session-idle")).toBeNull();
+	});
+
+	it("shows what the task header last read, without a request of its own", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		const paths = Array.from({ length: SESSION_MAX_FILES + 3 }, (_, i) => `src/deep/folder/file-${i}.ts`);
+		writeCachedBranchStatus(branchStatusCacheKey("t1", "origin/release"), branch(paths));
+		renderPanel();
+
+		expect(await screen.findByTestId("session-idle")).toBeTruthy();
+		expect(screen.getAllByTestId("session-file")).toHaveLength(SESSION_MAX_FILES);
+		expect(screen.getByText("+3 more files")).toBeTruthy();
+		expect(screen.getByText(`Files changed · ${SESSION_MAX_FILES + 3}`)).toBeTruthy();
+		// The file name is its own element, so a short row cuts the folder, never the name.
+		expect(screen.getByText("file-0.ts")).toBeTruthy();
+		expect(screen.getAllByText("src/deep/folder/")).toHaveLength(SESSION_MAX_FILES);
+		expect(request.getBranchStatus).not.toHaveBeenCalled();
+
+		// A later header poll shows up here as it lands.
+		writeCachedBranchStatus(branchStatusCacheKey("t1", "origin/release"), branch(["only.ts"]));
+		await waitFor(() => expect(screen.getAllByTestId("session-file")).toHaveLength(1));
+	});
+
+	it("with nothing read yet, asks once against the header's compare ref", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		request.getBranchStatus.mockResolvedValue(branch(["a.ts"]));
+		renderPanel();
+
+		await waitFor(() => expect(screen.getAllByTestId("session-file")).toHaveLength(1));
+		expect(request.getBranchStatus).toHaveBeenCalledTimes(1);
+		expect(request.getBranchStatus).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", compareRef: "origin/develop" });
 	});
 
 	it("offers Retry when the branch cannot be read", async () => {
@@ -112,7 +140,7 @@ describe("Session panel", () => {
 	});
 
 	it("loads nothing while it is not the tab on screen", () => {
-		renderPanel("inactive");
+		renderPanel({ presentation: "inactive" });
 		expect(screen.queryByTestId("session-panel")).toBeNull();
 		expect(request.getHarnessConversation).not.toHaveBeenCalled();
 		expect(request.getBranchStatus).not.toHaveBeenCalled();
