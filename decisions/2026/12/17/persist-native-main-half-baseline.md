@@ -6,9 +6,9 @@
 
 ## Decision
 
-The coordinator record is the only source of truth. In memory, `NativeMultipaneRecord.mainHalf` holds a decoded `NativeMainHalfBaseline`. Only `record.ts` converts it to and from the optional on-disk field in `coordinator.json` with kinds `applied` (serialized layout, grid and reported size), `manual` or `pending`. The schema version stays the same and missing, malformed or unknown values read as absent.
+The coordinator record is the only source of truth for the main-half baseline. When publishing a change, the coordinator combines its in-memory tree with the baseline read under the file lock unless the change supplies a new baseline. In memory, `NativeMultipaneRecord.mainHalf` holds a decoded `NativeMainHalfBaseline`. Only `record.ts` converts it to and from the optional on-disk field in `coordinator.json` with kinds `applied` (serialized layout, grid and reported size), `manual` or `pending`. The schema version stays the same and missing, malformed or unknown values read as absent.
 
-`nativeTaskPaneWindow` recovers the tree, live panes and baseline together. The coordinator carries the baseline from the record under the file lock through each mutation and reconciliation. A user split or geometry change writes the manual marker atomically with the new tree. Automatic geometry and baseline writes respect a manual marker under the same lock, and a reset clears only a marker on a lone main pane. A new epoch starts without a baseline and teardown removes the record.
+`nativeTaskPaneWindow` recovers the tree, live panes and baseline together. A zero dimension means the pane size is unknown. The planner uses the last applied grid or the default terminal size and stores a null reported size. A user split or geometry change writes the manual marker atomically with the new tree. Automatic geometry and baseline writes respect a manual marker under the same lock, and a reset clears only a marker on a lone main pane. A new epoch starts without a baseline and teardown removes the record.
 
 ## Risks
 

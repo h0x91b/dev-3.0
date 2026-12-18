@@ -249,6 +249,11 @@ const mockNativePanes = {
 	...(() => {
 		const baselines = new Map<string, any>();
 		return {
+			storedNativeTaskPaneLayout: async (taskId: string) => {
+				const tree = await mockNativePanes.nativeTaskPaneLayout(taskId);
+				return tree ? { tree, mainHalf: baselines.get(taskId) } : null;
+			},
+			publishNativeTaskPaneLayout: (...args: any[]) => mockNativePanes.setNativeTaskPaneLayout(...args),
 			nativeTaskPaneWindow: async (taskId: string) => {
 				const tree = await mockNativePanes.nativeTaskPaneLayout(taskId);
 				return tree ? { tree, panes: (await mockNativePanes.nativeTaskPanesState())?.panes ?? [], mainHalf: baselines.get(taskId) } : null;

@@ -47,14 +47,18 @@ vi.mock("../task-aux-panes", () => ({ splitTaskPaneRaw: mocks.splitTaskPaneRaw }
 vi.mock("../data", () => ({ getProject: mocks.getProject, getTask: mocks.getTask }));
 vi.mock("../native-task-panes", () => ({
 	nativeTaskPaneLayout: mocks.nativeTaskPaneLayout,
+	storedNativeTaskPaneLayout: async (taskId: string) => {
+		const tree = await mocks.nativeTaskPaneLayout(taskId);
+		return tree ? { tree, mainHalf: mocks.baselines.get(taskId) } : null;
+	},
 	nativeTaskPaneWindow: async (taskId: string) => {
 		const tree = await mocks.nativeTaskPaneLayout(taskId);
 		return tree ? { tree, panes: (await mocks.nativeTaskPanesState(taskId))?.panes ?? [], mainHalf: mocks.baselines.get(taskId) } : null;
 	},
 	nativeTaskPanesState: mocks.nativeTaskPanesState,
-	setNativeTaskPaneLayout: async (taskId: string, tree: unknown, opts?: { mainHalf?: unknown }) => {
-		if (opts?.mainHalf) mocks.baselines.set(taskId, opts.mainHalf);
-		return mocks.setNativeTaskPaneLayout(taskId, tree, opts);
+	publishNativeTaskPaneLayout: async (taskId: string, tree: unknown, options?: { mainHalf?: unknown }) => {
+		if (options?.mainHalf) mocks.baselines.set(taskId, options.mainHalf);
+		return mocks.setNativeTaskPaneLayout(taskId, tree, options);
 	},
 	setNativeMainHalf: async (taskId: string, baseline: unknown) => void (baseline === undefined ? mocks.baselines.delete(taskId) : mocks.baselines.set(taskId, baseline)),
 }));

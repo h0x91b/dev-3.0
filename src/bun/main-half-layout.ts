@@ -10,7 +10,7 @@ import { buildMainHalfTree } from "../shared/split-tree-layouts";
 import { NATIVE_FIRST_PANE_ID, getPaneRects, listPaneIds, windowCellsFromPane } from "../shared/split-tree";
 import { DEFAULT_PTY_SIZE } from "../shared/terminal-size";
 import * as data from "./data";
-import { nativeTaskPaneWindow, setNativeMainHalf, setNativeTaskPaneLayout } from "./native-task-panes";
+import { nativeTaskPaneWindow, publishNativeTaskPaneLayout, setNativeMainHalf, storedNativeTaskPaneLayout } from "./native-task-panes";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { MAIN_HALF_LAYOUT_FORMAT, TMUX_MAIN_HALF_LAYOUT_OPTION, taskSessionName, tmux } from "./tmux";
 import { createLogger } from "./logger";
@@ -137,7 +137,7 @@ async function inspectNative(task: Task): Promise<MainHalfWindow> {
 	const ids = tree ? listPaneIds(tree) : [];
 	if (!tree || !ids.includes(NATIVE_FIRST_PANE_ID)) return UNKNOWN_WINDOW;
 	const mainPane = stored.panes.find((pane) => pane.paneId === NATIVE_FIRST_PANE_ID);
-	const reported = mainPane ? { cols: mainPane.cols, rows: mainPane.rows } : null;
+	const reported = mainPane && mainPane.cols > 0 && mainPane.rows > 0 ? { cols: mainPane.cols, rows: mainPane.rows } : null;
 	const rects = getPaneRects(tree);
 	let baseline = stored.mainHalf;
 	// A lone main drops the manual and pending markers; a remembered cut keeps its grid for a quick reopen.
@@ -150,7 +150,7 @@ async function inspectNative(task: Task): Promise<MainHalfWindow> {
 	const cutSizeHolds = !!applied && (!reported || (applied.reported?.cols === reported.cols && applied.reported?.rows === reported.rows));
 	// A zoomed main pane fills the window, so its reported size is the window and not its share of the tree.
 	const share = tree.zoomedPaneId === NATIVE_FIRST_PANE_ID ? WHOLE_WINDOW : rects.get(NATIVE_FIRST_PANE_ID)!;
-	const measured = mainPane ? windowCellsFromPane(mainPane, share) : DEFAULT_PTY_SIZE;
+	const measured = reported ? windowCellsFromPane(reported, share) : DEFAULT_PTY_SIZE;
 	const grid = cutSizeHolds ? applied!.grid : { cols: Math.round(measured.cols), rows: Math.round(measured.rows) };
 	const others = ids
 		.filter((paneId) => paneId !== NATIVE_FIRST_PANE_ID)
@@ -206,14 +206,14 @@ async function applyTmux(task: Task, socket: string, options: MainHalfOptions, a
 }
 
 async function applyNative(task: Task, native: NonNullable<MainHalfWindow["native"]>): Promise<void> {
-	const stored = await nativeTaskPaneWindow(task.id);
+	const stored = await storedNativeTaskPaneLayout(task.id);
 	const tree = stored?.tree;
 	if (!tree || stored.mainHalf === MAIN_HALF_MANUAL || !listPaneIds(tree).includes(NATIVE_FIRST_PANE_ID)) return;
 	const next = tree.zoomedPaneId === null ? buildMainHalfTree(tree, NATIVE_FIRST_PANE_ID, native.grid) : null;
 	if (!next) return setNativeMainHalf(task.id, MAIN_HALF_PENDING);
 	const baseline = { tree: next, ...native };
 	if (sameSplitShape(next, tree)) await setNativeMainHalf(task.id, baseline);
-	else await setNativeTaskPaneLayout(task.id, next, { mainHalf: baseline });
+	else await publishNativeTaskPaneLayout(task.id, next, { mainHalf: baseline });
 }
 
 async function apply(task: Task, socket: string, options: MainHalfOptions, window: MainHalfWindow, added?: string): Promise<void> {

@@ -235,6 +235,11 @@ export async function nativeTaskPaneWindow(taskId: string): Promise<{
 	return set ? { tree: set.layout, panes: set.panes, mainHalf: set.mainHalf } : null;
 }
 
+/** For automatic layout after the pane set has already been reconciled. */
+export function storedNativeTaskPaneLayout(taskId: string): ReturnType<NativeTerminalBackend["storedPaneLayout"]> {
+	return getBackend().storedPaneLayout(coordinatorId(taskId));
+}
+
 /** Writes only the main-half baseline in the pane set's record; `undefined` clears a marker only on a lone main pane. */
 export function setNativeMainHalf(taskId: string, baseline: NativeMainHalfBaseline | undefined): Promise<void> {
 	return getBackend().setPaneMainHalf(coordinatorId(taskId), baseline);
@@ -294,7 +299,7 @@ export async function splitNativeTaskPane(
 		};
 	}
 
-	const second = await backend.splitView(coordId, fromPaneId, { ...viewSpec, mainHalf: spec.mainHalf });
+	const second = await backend.splitView(coordId, fromPaneId, viewSpec, { mainHalf: spec.mainHalf });
 	return { paneId: second.id, state: await requireState(taskId, "split") };
 }
 
@@ -314,10 +319,12 @@ export async function closeNativeTaskPane(
 }
 
 /** Publish a geometry-only layout change (same pane set, new ratios/shape); `mainHalf` sets the baseline in the same write. */
+export function publishNativeTaskPaneLayout(taskId: string, tree: SplitTree, options: { mainHalf?: NativeMainHalfBaseline }): Promise<void> {
+	return getBackend().publishPaneGeometry(coordinatorId(taskId), tree, options);
+}
+
 export async function setNativeTaskPaneLayout(taskId: string, tree: SplitTree, options: { mainHalf?: NativeMainHalfBaseline } = {}): Promise<NativeTaskPanesState> {
-	const backend = getBackend();
-	const coordId = coordinatorId(taskId);
-	await backend.publishPaneGeometry(coordId, tree, options);
+	await publishNativeTaskPaneLayout(taskId, tree, options);
 	return requireState(taskId, "setLayout");
 }
 

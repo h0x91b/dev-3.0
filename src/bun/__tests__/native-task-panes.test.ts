@@ -495,6 +495,28 @@ async function cutWindowThenRestart(others = 2): Promise<string[]> {
 	return opened;
 }
 
+describe("automatic main-half layout ownership checks", () => {
+	it.each(["horizontal", "vertical"] as const)("reuses the ownership check after a %s split", async (orientation) => {
+		await start();
+		await withMainHalfLayout(TASK, SOCKET, async () => {
+			const result = await splitNativeTaskPane(TASK_ID, MAIN, orientation, { cwd: "/work", env: {} });
+			classifyCalls.length = 0;
+			return result;
+		});
+		expect(classifyCalls).toHaveLength(0);
+		expect(await isCut()).toBe(true);
+		expect(await mainHalfOf(TASK_ID)).toMatchObject({ grid: GRID });
+	});
+
+	it("reconciles once when reapplying a recovered window", async () => {
+		await cutWindowThenRestart(2);
+		classifyCalls.length = 0;
+		await reapplyMainHalfLayout(TASK, SOCKET);
+		expect(classifyCalls).toHaveLength(3);
+		expect(new Set(classifyCalls).size).toBe(3);
+	});
+});
+
 describe("the main-half baseline survives an app restart", () => {
 	it("a window dev3 cut is cut again when a pane opens after the restart", async () => {
 		await cutWindowThenRestart();
@@ -502,6 +524,15 @@ describe("the main-half baseline survives an app restart", () => {
 		expect(await isCut()).toBe(true);
 		expect(getPaneRects((await paneWindow()).tree).get(MAIN)).toMatchObject({ x: 0, width: 0.5, height: 1 });
 		expect(await mainHalfOf(TASK_ID)).toMatchObject({ grid: GRID });
+	});
+
+	it.each(["cols", "rows"] as const)("keeps the previous grid when the main pane reports zero %s", async (axis) => {
+		await cutWindowThenRestart();
+		paneRecords.get(`dev3-task-${TASK_ID}-${MAIN}`)!.record[axis] = 0;
+		await openPane();
+		restart();
+		expect(await mainHalfOf(TASK_ID)).toMatchObject({ grid: GRID, reported: null });
+		expect((await readMainHalfWindow(TASK, SOCKET)).managed).toBe(true);
 	});
 
 	it("is cut again when a pane closes after the restart", async () => {
