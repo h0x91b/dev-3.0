@@ -1,0 +1,1 @@
+The dev3 harness meter now stays append-only when pi retries a failed reply, says the context is unknown right after a compaction instead of repeating the size from before it, counts what codemode tools and compactions spend, shows OpenRouter's pay-as-you-go cost, and never fails a turn when the account's credentials cannot be read.

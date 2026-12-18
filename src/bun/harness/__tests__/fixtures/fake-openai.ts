@@ -74,12 +74,18 @@ export const FAKE_MODELS = [
 	"fake-park-unknown",
 	"fake-park-length",
 	"fake-park-stop",
+	"fake-flaky",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
 export function fakeModelsJson(baseUrl: string, apiKey = "fake"): string {
 	const models = FAKE_MODELS.map((id) =>
-		id === "fake-image" ? { id, contextWindow: 128_000, input: ["text", "image"] } : { id, contextWindow: 128_000 },
+		id === "fake-image"
+			? { id, contextWindow: 128_000, input: ["text", "image"] }
+			: id === "fake-flaky"
+				? // Priced, so the attempt pi retries carries a cost (review 2662 D1): $1000 per million tokens.
+					{ id, contextWindow: 128_000, cost: { input: 1000, output: 1000, cacheRead: 0, cacheWrite: 0 } }
+				: { id, contextWindow: 128_000 },
 	);
 	return JSON.stringify({ providers: { fake: { baseUrl, api: "openai-completions", apiKey, models } } }, null, 2);
 }
@@ -125,6 +131,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 	const codexModelRequests: FakeOpenAI["codexModelRequests"] = [];
 	const strayRequests: string[] = [];
 	const encoder = new TextEncoder();
+	// `fake-flaky` fails its second call once, after streaming and reporting usage, as a dropped stream does.
+	let flakyFailed = false;
 	const server = Bun.serve({
 		port: 0,
 		hostname: "127.0.0.1",
@@ -206,7 +214,18 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const reasoning = (...chunks: string[]) =>
 				chunks.map((reasoning_content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", reasoning_content }, finish_reason: null }] }));
 			let parts: Uint8Array[];
-			if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
+			if (body.model === "fake-flaky") {
+				const calls = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
+				parts =
+					calls === 0
+						? toolCalls([{ name: "bash", args: { command: "echo flaky" } }])
+						: !flakyFailed && calls === 1
+							? (flakyFailed = true, [
+									sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "half" }, finish_reason: null }] }),
+									sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "error" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
+								])
+							: text("done after a retry");
+			} else if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
 				// Review 2577 W1: calls in a message cut at the token limit (pi fails them), or under a plain `stop` (pi runs them).
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
 				parts =
