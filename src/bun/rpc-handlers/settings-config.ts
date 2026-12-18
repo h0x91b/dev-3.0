@@ -932,9 +932,9 @@ async function hibernateForRestart(targets: RestoreTarget[]): Promise<void> {
 }
 
 /**
- * Hibernation parked a working card in Has Questions; put it back once its agent runs again.
- * Guarded on Has Questions so a hook that already moved it wins. Re-entering AI Review restarts
- * its review agent, which a resume does not bring back.
+ * Hibernation parked an AI Review card in Has Questions; put it back once its agent runs again,
+ * which restarts the review agent a resume does not bring back. Guarded on Has Questions so a
+ * hook that already moved it wins.
  */
 async function returnToColumn(target: RestoreTarget): Promise<void> {
 	if (!target.returnTo) return;
@@ -973,16 +973,26 @@ async function restoreAfterRestart(targets: RestoreTarget[]): Promise<void> {
 	});
 }
 
-/** Set from the first hibernation until the last wake-up: a second restart would kill agents mid-boot. */
-let restartInFlight = false;
+/**
+ * Held from the first hibernation until the last wake-up: a second restart would kill agents
+ * mid-boot. A wake-up that never settles must not lock Restart terminals until the app restarts.
+ */
+export const RESTART_GUARD_MS = 10 * 60_000;
+let restartInFlight: { startedAt: number } | null = null;
 
 /**
  * Hibernate every task whose agent runs on the default server, stop the server, then wake
  * them again a few at a time in the background. The next terminal starts from this bundle.
  */
 async function restartTmuxServer(): Promise<{ ok: true; restoring: number }> {
-	if (restartInFlight) throw new Error("Terminals are already restarting. Wait for the resume summary.");
-	restartInFlight = true;
+	if (restartInFlight && Date.now() - restartInFlight.startedAt < RESTART_GUARD_MS) {
+		throw new Error("Terminals are already restarting. Wait for the resume summary.");
+	}
+	const run = { startedAt: Date.now() };
+	restartInFlight = run;
+	const release = () => {
+		if (restartInFlight === run) restartInFlight = null;
+	};
 	let restoring: Promise<void> | null = null;
 	try {
 		log.warn("Restarting the tmux server at the user's request");
@@ -1004,8 +1014,8 @@ async function restartTmuxServer(): Promise<{ ok: true; restoring: number }> {
 		return { ok: true, restoring: targets.length };
 	} finally {
 		const pending = restoring as Promise<void> | null;
-		if (pending) void pending.finally(() => { restartInFlight = false; });
-		else restartInFlight = false;
+		if (pending) void pending.finally(release);
+		else release();
 	}
 }
 

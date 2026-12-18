@@ -26,11 +26,13 @@ or shutting down are left alone. It hibernates all of them at once with `hiberna
 hand-started dev server survives, as with a plain kill-server), stops the server, then wakes them
 in the background through `resumeTaskSession` with `refuseLive` + `refuseFresh`
 (`dev3 task wake --resume` without a dialog: the click on Restart is the consent), two at a time
-with a 1.5 s pause, coordinators first. A woken card that hibernation parked in Has Questions goes
-back to In Progress or AI Review (`moveTask` guarded on Has Questions; re-entering AI Review
-restarts its review agent, which a resume does not bring back). If `kill-server` fails, the parked
+with a 1.5 s pause, coordinators first. A woken AI Review card that hibernation parked in Has
+Questions goes back (`moveTask` guarded on Has Questions), which restarts its review agent: a resume
+never brings column-agent panes back. An In Progress card stays in Has Questions: its agent wakes
+idle at a prompt with its turn cut off, and "Agent is Working" would be a lie. If `kill-server` fails, the parked
 tasks are woken on the old server and the error still reaches the user. One restart runs at a time
-until its last wake-up, and the button is busy meanwhile. One `cliToast` reports "N of M" and names
+until its last wake-up (10 minutes at most, so a hung wake-up cannot lock the button for good),
+and the button is busy meanwhile. One `cliToast` reports "N of M" and names
 every task that did not come back and why; a failure never stops the rest.
 
 Hibernating first was the user's call: each agent gets its graceful exit instead of dying with the
@@ -43,7 +45,7 @@ no button explains. `TmuxServerPill` is icon-only at every width; the tooltip ke
 - Hibernation releases the task's ports, so a woken agent may get other `DEV3_PORT*` values than
   its conversation remembers; dev servers are not restarted (they were not before either).
 - All targets hibernate at once, as asked; only the wake-ups are throttled.
-- A woken In Progress card goes back to its column with an idle agent: its turn was cut off.
+- A woken In Progress card waits in Has Questions until the user (or a coordinator) prompts it.
 - Liveness is the board's `agentExitedAt` marker, not a process probe: a stale marker can skip a
   task, which then needs the usual Resume Session.
 - Failure reasons in the summary toast are the backend's English messages in every locale.

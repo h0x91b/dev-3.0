@@ -26,16 +26,16 @@ describe("tasksToRestore", () => {
 		const all = [working, waiting, hibernated, draft, exited, noPanes, done, preparing, shuttingDown];
 		const targets = tasksToRestore([...all.map(session), "dev3-pt-99999999", "scratch"], board([...all, noTerminal]));
 		expect(targets.map((t) => t.taskId)).toEqual([working.id, waiting.id]);
-		expect(targets[0]).toEqual({ taskId: working.id, projectId: "p1", seqLabel: "17", returnTo: "in-progress" });
+		expect(targets[0]).toEqual({ taskId: working.id, projectId: "p1", seqLabel: "17", returnTo: null });
 	});
 
-	it("remembers the working column hibernation parks, and nothing else", () => {
+	it("sends only AI Review back: an In Progress agent wakes idle, so Has Questions is honest", () => {
 		const working = task("11111111-a");
 		const reviewing = task("22222222-b", "review-by-ai");
 		const waiting = task("33333333-c", "user-questions");
 		const custom = task("44444444-d", "in-progress", { customColumnId: "col1" });
 		const targets = tasksToRestore([working, reviewing, waiting, custom].map(session), board([working, reviewing, waiting, custom]));
-		expect(targets.map((t) => t.returnTo)).toEqual(["in-progress", "review-by-ai", null, null]);
+		expect(targets.map((t) => t.returnTo)).toEqual([null, "review-by-ai", null, null]);
 	});
 
 	it("brings coordinators back first", () => {

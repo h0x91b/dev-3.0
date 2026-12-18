@@ -82,7 +82,7 @@ function board(tasks: Task[]) {
 
 /** The wake-ups run in the background; the next restart is refused until they finish. */
 async function restoreFinished() {
-	await vi.waitFor(() => expect(mocks.pushCliToast).toHaveBeenCalledTimes(1), { timeout: 5_000 });
+	await vi.waitFor(() => expect(mocks.pushCliToast).toHaveBeenCalledTimes(1), { timeout: 2_000 });
 	await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
@@ -132,21 +132,19 @@ describe("restartTmuxServer", () => {
 		for (const [params] of mocks.hibernateTask.mock.calls) expect(params).toEqual({ taskId: expect.any(String), projectId: "p1", forTerminalRestart: true });
 	});
 
-	it("puts a woken working card back in its column, and leaves the rest where they are", async () => {
+	it("puts a woken AI Review card back, restarting its reviewer, and leaves an interrupted In Progress agent in Has Questions", async () => {
 		board([live, alsoLive, reviewing]);
 		await restart();
 		await restoreFinished();
-		const moves = mocks.moveTask.mock.calls.map(([params]) => params);
-		expect(moves).toHaveLength(2);
-		expect(moves).toEqual(expect.arrayContaining([
-			{ taskId: live.id, projectId: "p1", newStatus: "in-progress", customColumnId: null, ifStatus: "user-questions", skipQuestionsBadge: true },
-			// Re-entering AI Review restarts the review agent a resume does not bring back.
+		// Re-entering AI Review restarts the review agent a resume does not bring back. The In Progress
+		// agent wakes idle at a prompt: moving it back would show "Agent is Working" for an agent that is not.
+		expect(mocks.moveTask.mock.calls.map(([params]) => params)).toEqual([
 			{ taskId: reviewing.id, projectId: "p1", newStatus: "review-by-ai", customColumnId: null, ifStatus: "user-questions", skipQuestionsBadge: true },
-		]));
+		]);
 	});
 
 	it("leaves the column of a task whose wake failed: it stays parked, Hibernated, with its Wake button", async () => {
-		board([failing]);
+		board([{ ...failing, status: "review-by-ai" } as Task]);
 		await restart();
 		await restoreFinished();
 		expect(mocks.moveTask).not.toHaveBeenCalled();
@@ -202,5 +200,23 @@ describe("restartTmuxServer", () => {
 		await restoreFinished();
 		board([]);
 		await expect(restart()).resolves.toEqual({ ok: true, restoring: 0 });
+	});
+
+	it("lets the next restart through once a hung wake-up outlives the guard", async () => {
+		board([live]);
+		mocks.resumeTaskSession.mockImplementationOnce(() => new Promise(() => {}));
+		await expect(restart()).resolves.toEqual({ ok: true, restoring: 1 });
+		await vi.waitFor(() => expect(mocks.resumeTaskSession).toHaveBeenCalledTimes(1));
+		await expect(restart()).rejects.toThrow(/already restarting/);
+
+		const { RESTART_GUARD_MS } = await import("../settings-config");
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now + RESTART_GUARD_MS + 1);
+		try {
+			board([]);
+			await expect(restart()).resolves.toEqual({ ok: true, restoring: 0 });
+		} finally {
+			clock.mockRestore();
+		}
 	});
 });

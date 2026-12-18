@@ -10,14 +10,16 @@ export interface RestoreTarget {
 	taskId: string;
 	projectId: string;
 	seqLabel: string;
-	/** The working column hibernation parks in Has Questions; the wake puts the card back there. */
+	/** The column the wake puts a card back in after hibernation parked it in Has Questions. */
 	returnTo: TaskStatus | null;
 }
 
-/** Hibernation parks exactly these (machine.ts `parkedColumn`): a working status outside a custom column. */
+/**
+ * Only AI Review goes back: re-entering it restarts the review agent a resume does not bring back.
+ * An In Progress agent wakes idle, its turn cut off, so Has Questions is the honest column for it.
+ */
 function parkedFrom(task: Task): TaskStatus | null {
-	const working = task.status === "in-progress" || task.status === "review-by-ai";
-	return working && !task.customColumnId ? task.status : null;
+	return task.status === "review-by-ai" && !task.customColumnId ? task.status : null;
 }
 
 export type RestoreOutcome = { kind: "resumed" } | { kind: "already-running" } | { kind: "partial"; detail: string };
