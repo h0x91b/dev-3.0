@@ -78,6 +78,12 @@ already hosts the artifact and agent-output panels in the same place, with tabs,
   exists before the child starts. Never by `subagentId`, which old sessions repeat and which is unknown until the
   child starts. Its tab reads the child's steps itself and opens them in place (`InlineToolsContext`), so a step
   never spawns a tab of its own.
+- **Decision dock.** A waiting `ask_user` question and a non-expired parked batch leave the stream for a section above
+  the composer (`src/mainview/harness/DecisionDock.tsx`), not for the task dock: an answer belongs next to the box it
+  is typed in, and a drawer closed on a 13-inch pane would hide it. One shows at a time, a tab each when two wait; the
+  stream keeps a one-line marker that fronts it. It never takes focus on its own; deciding one moves focus to the
+  next, or to the composer. Session's waiting rows front it through `showDecision`, with the DOM lookup as a fallback.
+  Answered questions and expired batches stay inline as records.
 - The copy says "Panels" / "side panels", never "Inspector": the UX bible already uses that word for the task info
   panel.
 

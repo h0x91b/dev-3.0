@@ -8,6 +8,7 @@ import { ApprovalCard } from "../../harness/HarnessApproval";
 import { QuestionCard } from "../../components/HarnessConversationView";
 import { branchStatusCacheKey, clearBranchStatusCache, writeCachedBranchStatus } from "../../components/task-info-panel/branchStatusCache";
 import { SESSION_MAX_FILES, SessionPanel } from "../session-panel";
+import { APPROVAL_DECISION, DecisionDock, questionDecision } from "../../harness/DecisionDock";
 import { markSeen, resetLastSeenForTests, useLastSeenMarker } from "../../harness/last-seen";
 import type { TaskPanelPresentation } from "../registry";
 
@@ -103,6 +104,14 @@ describe("Session panel", () => {
 		expect(screen.getByTestId("harness-approval").hasAttribute("data-reveal-focus")).toBe(true);
 	});
 
+	it("does not list an expired batch as waiting: it has no Run left (review 2688 W1)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ approval: { ...APPROVAL, expired: "head" } as HarnessApproval }));
+		request.getBranchStatus.mockResolvedValue(branch([]));
+		renderPanel({ withApproval: true });
+		expect(await screen.findByTestId("session-idle")).toBeTruthy();
+		expect(screen.queryByTestId("session-approval")).toBeNull();
+	});
+
 	it("names the subagent that asks, as the card and the board do (review 2674 D3)", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ approval: { ...APPROVAL, subagent: { id: "call_1", label: "scan logs" } }, runningRunId: "r1" }));
 		request.getBranchStatus.mockResolvedValue(branch([]));
@@ -129,6 +138,25 @@ describe("Session panel", () => {
 		expect(focused.dataset.testid).toBe("harness-question");
 		expect(focused.textContent).toContain("Which fix should I ship?");
 		expect(focused.textContent).not.toContain("Old question?");
+	});
+
+	it("fronts the waiting question's tab in the decision dock and focuses its card", async () => {
+		const waiting: HarnessQuestion = { toolCallId: "q-new", question: "Which fix should I ship?", options: ["A", "B"] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ question: waiting }));
+		request.getBranchStatus.mockResolvedValue(branch([]));
+		const decisions = [
+			{ key: APPROVAL_DECISION, label: "Run the calls?", card: <ApprovalCard approval={APPROVAL as HarnessApproval} onDecide={async () => {}} /> },
+			{ key: questionDecision("q-new"), label: "Which fix?", card: <QuestionCard question={waiting} onAnswer={async () => {}} projectId="p1" taskId="t1" /> },
+		];
+		renderPanel({ cards: <DecisionDock taskId="t1" decisions={decisions} onEmpty={() => {}} /> });
+		expect(screen.getByRole("tab", { name: "Run the calls?" }).getAttribute("aria-selected")).toBe("true");
+
+		fireEvent.click(await screen.findByTestId("session-question"));
+		expect(screen.getByRole("tab", { name: "Which fix?" }).getAttribute("aria-selected")).toBe("true");
+		const focused = document.activeElement as HTMLElement;
+		expect(focused.dataset.testid).toBe("harness-question");
+		expect(focused.textContent).toContain("Which fix should I ship?");
+		expect(focused.hasAttribute("data-reveal-focus")).toBe(true);
 	});
 
 	it("takes the newest card when a provider reused the waiting question's call id", async () => {
