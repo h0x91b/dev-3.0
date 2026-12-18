@@ -636,7 +636,7 @@ describe("harness conversations", () => {
 		const { conversations } = service({}, undefined, null, {
 			deltas: [],
 			events: [
-				{ type: "subagent_start", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan\u202Elogs", role: "admin", model: "fake/m", task: "find\u202Eit\n  then report", startedAt: "2026-12-18T00:00:00.000Z", sessionId: "dev3-t-sub-1" },
+				{ type: "subagent_start", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan\u202Elogs", role: "admin", model: "fake\u202E/m", task: "find\u202Eit\n  then report", startedAt: "2026-12-18T00:00:00.000Z", sessionId: "dev3-t-sub-1" },
 				child({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "child text" } }),
 				child({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "ls" } }),
 				child({ type: "tool_execution_update", toolCallId: "c1", toolName: "bash", partialResult: { content: [{ type: "text", text: "a b" }] } }),
@@ -659,7 +659,7 @@ describe("harness conversations", () => {
 		const ids = { projectId: project.id, taskId: task.id, runId };
 		expect(pushes.filter((push) => push.kind.startsWith("subagent-"))).toEqual([
 			// The task keeps its lines; only what would hide or reorder text is made visible (review 2676 N4).
-			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan⟨U+202E⟩logs", role: "worker", model: "fake/m", task: "find⟨U+202E⟩it\n  then report", startedAt: "2026-12-18T00:00:00.000Z" },
+			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan⟨U+202E⟩logs", role: "worker", model: "fake⟨U+202E⟩/m", task: "find⟨U+202E⟩it\n  then report", startedAt: "2026-12-18T00:00:00.000Z" },
 			{ ...ids, kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "c1", name: "bash", args: { command: "ls" } },
 			{ ...ids, kind: "subagent-tool-progress", subagentId: "run-1:sub:1", toolCallId: "c1", tail: "a b" },
 			{ ...ids, kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "a b", isError: false } },

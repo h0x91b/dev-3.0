@@ -50,14 +50,14 @@ beforeEach(async () => {
 });
 
 describe("a subagent card as a dock tab", () => {
-	it("opens as a tab keyed by its card key, reads its steps there, and opens its steps in place", async () => {
+	it("opens as a tab keyed by its call, reads its steps there, and opens its steps in place", async () => {
 		request.getHarnessSubagentTranscript.mockResolvedValue({
 			truncated: false,
 			messages: [{ id: "a", at: "x", role: "assistant", blocks: [{ kind: "tool", id: "c1", name: "bash", args: { command: "grep -r bug" }, result: { text: "x.ts:3", isError: false } }] }],
 		});
 		render(<Screen cards={[{ ...props, result: stored() }]} />);
 		fireEvent.click(header("scan logs"));
-		const panelId = itemPanelId("t1", subagentItemId("run-1:sub:1"));
+		const panelId = itemPanelId("t1", subagentItemId("call_1"));
 		expect(getTaskDock("t1").active).toBe(panelId);
 		expect(header("scan logs").getAttribute("aria-current")).toBe("true");
 		expect(header("scan logs").hasAttribute("aria-expanded")).toBe(false);
@@ -76,7 +76,8 @@ describe("a subagent card as a dock tab", () => {
 			messages: [{ id: "a", at: "x", role: "assistant", blocks: [{ kind: "tool", id: "k1", name: "bash", args: { command: `echo FROM-${entryId}` }, result: { text: "", isError: false } }] }],
 		}));
 		const old = (entryId: string, label: string) => stored({ subagentId: "subagent-1", entryId, cardId: `entry:${entryId}`, label }, `answer of ${label}`);
-		render(<Screen cards={[{ ...props, id: "", result: old("r2", "child A") }, { ...props, id: "", result: old("r3", "child B") }]} />);
+		// Old sessions may repeat the parent's call id too: the entry is the only name that tells them apart.
+		render(<Screen cards={[{ ...props, id: "call_1", result: old("r2", "child A") }, { ...props, id: "call_1", result: old("r3", "child B") }]} />);
 		fireEvent.click(header("child A"));
 		fireEvent.click(header("child B"));
 		expect(getTaskDock("t1").open).toEqual([itemPanelId("t1", subagentItemId("entry:r2")), itemPanelId("t1", subagentItemId("entry:r3"))]);
@@ -88,11 +89,39 @@ describe("a subagent card as a dock tab", () => {
 		expect(await within(front!).findByText(/FROM-r3/)).toBeInTheDocument();
 	});
 
+	it("keeps one tab when the card is opened before its child starts (review 2684 W1)", () => {
+		render(<Screen cards={[{ ...props, state: "running" }]} />);
+		fireEvent.click(header("scan logs"));
+		const panelId = itemPanelId("t1", subagentItemId("call_1"));
+		expect(getTaskDock("t1").active).toBe(panelId);
+		act(() => applySubagentEvent({ ...ids, runId: "run-1", kind: "subagent-started", subagentId: "run-1:sub:1", toolCallId: "call_1", label: "scan logs", role: "worker", model: null, task: "find the bug", startedAt: "2026-12-18T00:00:00.000Z" } as HarnessConversationEvent));
+		expect(header("scan logs").getAttribute("aria-current")).toBe("true");
+		fireEvent.click(header("scan logs"));
+		expect(getTaskDock("t1").open).toEqual([panelId]);
+	});
+
+	it("follows the stored result into its open tab when the child finishes (review 2684 W2)", () => {
+		const view = render(<Screen cards={[{ ...props, state: "running" }]} />);
+		fireEvent.click(header("scan logs"));
+		expect(screen.queryByTestId("harness-subagent-answer")).toBeNull();
+		view.rerender(<Screen cards={[{ ...props, state: "done", result: stored({ notRun: 2 }, "the bug is in x.ts") }]} />);
+		const panel = screen.getByTestId("harness-item-panel");
+		expect(within(panel).getByTestId("harness-subagent-answer").textContent).toBe("the bug is in x.ts");
+		expect(within(panel).getByTestId("harness-subagent-usage").textContent).toContain("1.2k in");
+		expect(within(panel).getByTestId("harness-subagent-not-run")).toBeTruthy();
+	});
+
+	it("shows a bidi override in its label as an escape in the tab title (review 2684 N1)", () => {
+		render(<Screen cards={[{ ...props, result: stored({ label: "scan\u202Elogs" }) }]} />);
+		fireEvent.click(header("scan"));
+		expect(screen.getByRole("tab").textContent).toBe("Subagent · scan⟨U+202E⟩logs");
+	});
+
 	it("follows a running child live in its tab", () => {
 		render(<Screen cards={[{ ...props, state: "running" }]} />);
 		act(() => applySubagentEvent({ ...ids, runId: "run-1", kind: "subagent-started", subagentId: "run-1:sub:1", toolCallId: "call_1", label: "scan logs", role: "worker", model: null, task: "find the bug", startedAt: "2026-12-18T00:00:00.000Z" } as HarnessConversationEvent));
 		fireEvent.click(header("scan logs"));
-		expect(getTaskDock("t1").active).toBe(itemPanelId("t1", subagentItemId("run-1:sub:1")));
+		expect(getTaskDock("t1").active).toBe(itemPanelId("t1", subagentItemId("call_1")));
 		act(() => applySubagentEvent({ ...ids, runId: "run-1", kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "k9", name: "read", args: { path: "a.ts" } } as HarnessConversationEvent));
 		const panel = screen.getByTestId("harness-item-panel");
 		expect(within(panel).getByTestId("harness-tool-card").getAttribute("data-tool")).toBe("read");

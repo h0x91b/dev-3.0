@@ -84,8 +84,10 @@ function useSubagentView({ id, args, result, state, projectId, taskId }: ToolCar
 	// Only a running call looks its child up by call id: a stored one with no summary must not borrow a newer child (review 2679 N2).
 	const live = useSubagentLive(projectId, taskId, state === "running" ? id : null, summary?.subagentId);
 	const subagentId = summary?.subagentId ?? live?.subagentId;
-	// One name for the card across the live and the stored render, unique even where an old session repeats ids (review 2679 W1).
-	const cardKey = summary?.cardId ?? subagentId ?? id;
+	// One name for the card from its first render on: the parent's call id, known before the child starts (review 2684 W1).
+	// Only an old result whose ids repeat is named by its entry instead (review 2679 W1).
+	const byEntry = summary && summary.cardId !== summary.subagentId;
+	const cardKey = byEntry ? summary.cardId : id || summary?.cardId || subagentId || id;
 	const outcome = summary?.outcome ?? live?.end?.outcome;
 	const verdict = verdictOf(outcome, state);
 	const stored = useStoredSteps(projectId, taskId, subagentId, summary?.entryId, wantSteps(cardKey) && !live);
