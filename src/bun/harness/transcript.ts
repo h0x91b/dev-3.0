@@ -292,10 +292,15 @@ export interface SessionUsage {
 	contextTokens: number | null;
 	model: { provider: string; id: string } | null;
 	costByProvider: Record<string, number>;
+	/** What subagents billed to an API key spent: real money, whichever sign-in the session's own replies use (H9). */
+	apiCost: number;
+	/** A subagent ran on a subscription, so its list-price cost is left out. */
+	subagentOnSubscription: boolean;
 	replies: number;
 }
 
 type UsageRecord = { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; totalTokens?: unknown; cost?: unknown };
+type SubagentUsageRecord = UsageRecord & { priced?: unknown; billing?: unknown };
 
 const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
 
@@ -304,12 +309,23 @@ function costOf(cost: unknown): number {
 	return typeof cost === "number" ? count(cost) : cost && typeof cost === "object" ? count((cost as { total?: unknown }).total) : 0;
 }
 
+function addTokens(usage: SessionUsage, record: UsageRecord): void {
+	usage.tokens.input += count(record.input);
+	usage.tokens.output += count(record.output);
+	usage.tokens.cacheRead += count(record.cacheRead);
+	usage.tokens.cacheWrite += count(record.cacheWrite);
+}
+
+/** Entries that record a model call of their own: a compaction's summary and a branch summary (review 2669 S1). */
+const SUMMARY_ENTRIES = new Set(["compaction", "branch_summary"]);
+
 /**
- * Sums every reply on the active branch, compacted ones included; a subagent's cost goes to the reply that called it.
+ * Sums every reply on the active branch, compacted ones included. What a codemode call, a compaction or a branch
+ * summary spent goes to the reply before it, on that reply's provider; a subagent's follows its own `billing`.
  * The context is the newest answered reply's request, unknown when a compaction is newer than it.
  */
 export async function readHarnessUsage(dir: string, sessionId: string): Promise<SessionUsage> {
-	const usage: SessionUsage = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, replies: 0 };
+	const usage: SessionUsage = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, apiCost: 0, subagentOnSubscription: false, replies: 0 };
 	const file = findHarnessSessionFile(dir, sessionId);
 	if (!file) return usage;
 	let wanted: string | null | undefined;
@@ -322,18 +338,31 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 		if (wanted !== undefined && head.id !== wanted) continue;
 		wanted = head.parentId;
 		if (head.type === "compaction" && !contextFound) compactedSince = true;
-		else if (head.type === "message" && head.role === "toolResult" && line.whole().includes('"usage"')) {
-			// A codemode call stores its model's usage on the result; a subagent stores its run's in `details`.
-			const message = parseLine(line, true)?.message as (SessionEntry["message"] & { usage?: UsageRecord }) | undefined;
-			calledCost += costOf(message?.usage?.cost) + costOf((message?.details as { usage?: UsageRecord } | undefined)?.usage?.cost);
+		if (SUMMARY_ENTRIES.has(head.type) && line.whole().includes('"usage"')) {
+			const entry = parseLine(line) as (SessionEntry & { usage?: UsageRecord }) | null;
+			if (entry?.usage) {
+				addTokens(usage, entry.usage);
+				calledCost += costOf(entry.usage.cost);
+			}
+		} else if (head.type === "message" && head.role === "toolResult" && line.whole().includes('"usage"')) {
+			const message = parseLine(line, true)?.message as (SessionEntry["message"] & { usage?: UsageRecord; toolName?: string }) | undefined;
+			// A codemode call stores its model's usage on the result, on the session's own sign-in.
+			calledCost += costOf(message?.usage?.cost);
+			// A subagent stores its run's in `details`; only dev3's subagent tool is read (review 2665 D7).
+			const child = message?.toolName === "subagent" ? (message.details as { usage?: SubagentUsageRecord } | undefined)?.usage : undefined;
+			if (child) {
+				addTokens(usage, child);
+				if (child.billing === "subscription") usage.subagentOnSubscription = true;
+				else if (child.priced === false) {
+					// No prices for its model: nothing to show.
+				} else if (child.billing === "api") usage.apiCost += costOf(child.cost);
+				else calledCost += costOf(child.cost);
+			}
 		} else if (head.type === "message" && (head.role === undefined || head.role === "assistant")) {
 			const message = parseLine(line)?.message as (SessionEntry["message"] & { usage?: UsageRecord }) | undefined;
 			if (message?.role === "assistant" && message.usage) {
 				const { input, output, cacheRead, cacheWrite, totalTokens, cost } = message.usage;
-				usage.tokens.input += count(input);
-				usage.tokens.output += count(output);
-				usage.tokens.cacheRead += count(cacheRead);
-				usage.tokens.cacheWrite += count(cacheWrite);
+				addTokens(usage, message.usage);
 				const provider = message.provider ?? "";
 				usage.costByProvider[provider] = (usage.costByProvider[provider] ?? 0) + costOf(cost) + calledCost;
 				calledCost = 0;

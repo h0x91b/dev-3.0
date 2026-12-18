@@ -1624,6 +1624,19 @@ describe("composer commands and skills (H8 item 6)", () => {
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 	});
 
+	it("moves the active row on pointer movement only, so a list opening under a resting pointer keeps the first row (review 2669 N1)", async () => {
+		renderView();
+		await screen.findByTestId("harness-composer");
+		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalled());
+		type("/");
+		await waitFor(() => expect(listbox()).not.toBeNull());
+		const rows = within(listbox() as HTMLElement).getAllByRole("option");
+		fireEvent.mouseEnter(rows[3]);
+		expect(rows[0]).toHaveAttribute("aria-selected", "true");
+		fireEvent.mouseMove(rows[3]);
+		expect(rows[3]).toHaveAttribute("aria-selected", "true");
+	});
+
 	it("offers nothing after a / that does not start the message, which pi would not expand", async () => {
 		renderView();
 		await screen.findByTestId("harness-composer");
