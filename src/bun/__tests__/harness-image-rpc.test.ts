@@ -81,6 +81,20 @@ describe("getHarnessSubagentTranscript (review 2676 W3)", () => {
 		read.mockRestore();
 	});
 
+	it("passes on a stored result's entry id only when it is a plain id too (review 2679 W1)", async () => {
+		const read = vi.spyOn(HarnessConversations.prototype, "subagentTranscript").mockResolvedValue({ messages: [], truncated: false });
+		const askEntry = (entryId: unknown) => harnessConversationHandlers.getHarnessSubagentTranscript({ projectId: "p1", taskId: "t1", subagentId: "subagent-1", entryId } as never);
+		for (const bad of [7, "", "x".repeat(201), null]) expect(await askEntry(bad)).toBeNull();
+		expect(read).not.toHaveBeenCalled();
+		await askEntry("r2");
+		await askEntry(undefined);
+		expect(read.mock.calls.map((call) => [call[2], call[3]])).toEqual([
+			["subagent-1", "r2"],
+			["subagent-1", undefined],
+		]);
+		read.mockRestore();
+	});
+
 	it("refuses a task that is not a harness task, and reads nothing while the setting is off", async () => {
 		const read = vi.spyOn(HarnessConversations.prototype, "subagentTranscript");
 		vi.mocked(data.getTask).mockResolvedValueOnce({ id: "t1", worktreePath: worktree } as never);

@@ -2,8 +2,9 @@
  * What of a pi tool call reaches the renderer (H3a): clipped text, never pi's raw payloads. A tool's output and
  * a write's content can run to megabytes, and every push goes to every connected renderer.
  */
-import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
-import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON, visibleApprovalText, visibleSummary } from "./approvals";
+import { SUBAGENT_TOOL } from "./protocol";
+import type { HarnessBlock, HarnessSubagentSummary, HarnessSubagentUsage, HarnessToolResult, HarnessTranscriptMessage, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "./turn";
 
 /** Results dev3's own extensions give a call they held back. */
@@ -55,7 +56,9 @@ export function clipToolArgs(name: string, args: unknown, limit = TOOL_TEXT_LIMI
 	const clipped: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(args as Record<string, unknown>)) {
 		if (shown && !shown.includes(key)) continue;
-		if (typeof value === "string") clipped[key] = clipMiddle(value, limit);
+		// A subagent's task and label are model-written prose its card shows as text: nothing in them may hide or reorder it (review 2679 W2).
+		if (typeof value === "string" && name === SUBAGENT_TOOL) clipped[key] = visibleClip(value, limit);
+		else if (typeof value === "string") clipped[key] = clipMiddle(value, limit);
 		else {
 			const json = JSON.stringify(value) ?? "";
 			clipped[key] = json.length > limit ? clipMiddle(json, limit) : value;
@@ -116,12 +119,74 @@ function contentText(content: unknown): string {
 }
 
 /** A tool's result as a card shows it, from `tool_execution_end` or a stored `toolResult` message. */
-export function toolResultView(result: unknown, isError: boolean): HarnessToolResult {
+/** Clipped, made visible, and clipped again: each invisible character grows about tenfold once shown. */
+function visibleClip(text: string, limit: number): string {
+	return clipMiddle(visibleApprovalText(clipMiddle(text, limit)), limit);
+}
+
+/** `entryId`: the stored result's pi entry id, which names it even where an old subagent id repeats. */
+export function toolResultView(result: unknown, isError: boolean, toolName?: string, entryId?: string): HarnessToolResult {
 	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown } };
 	const patch = typeof details?.patch === "string" && details.patch ? clipMiddle(details.patch, TOOL_PATCH_LIMIT) : undefined;
 	const text = contentText(content);
 	const notRun = isError && NOT_RUN_REASONS.has(text);
-	return { text: clipMiddle(text, TOOL_TEXT_LIMIT), isError, ...(patch ? { patch } : {}), ...(notRun ? { notRun: true as const } : {}) };
+	const isSubagent = toolName === SUBAGENT_TOOL;
+	const subagent = isSubagent ? subagentSummary(details, entryId) : undefined;
+	return { text: isSubagent ? visibleClip(text, TOOL_TEXT_LIMIT) : clipMiddle(text, TOOL_TEXT_LIMIT), isError, ...(patch ? { patch } : {}), ...(notRun ? { notRun: true as const } : {}), ...(subagent ? { subagent } : {}) };
+}
+
+const SUBAGENT_ROLE_NAMES: ReadonlySet<string> = new Set(["worker", "scout"]);
+/** A record, not a list: an outcome added to the union and left out here fails to compile (review 2676 R2). */
+const TURN_OUTCOMES: Record<HarnessTurnOutcome, true> = { settled: true, aborted: true, interrupted: true, error: true, refused: true };
+
+/** A finite count that is not negative, else 0: a number from the worker or a stored session, unchecked until here. */
+export function wireCount(value: unknown): number {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+export function subagentRole(value: unknown): "worker" | "scout" {
+	return SUBAGENT_ROLE_NAMES.has(value as string) ? (value as "worker" | "scout") : "worker";
+}
+
+/** An outcome outside the closed set reads as an error (review 2676 N3). */
+export function turnOutcome(value: unknown): HarnessTurnOutcome {
+	return typeof value === "string" && Object.prototype.hasOwnProperty.call(TURN_OUTCOMES, value) ? (value as HarnessTurnOutcome) : "error";
+}
+
+/** A subagent's usage from the worker or its stored result, every field checked: it goes to the renderer as is. */
+export function subagentUsage(value: unknown): HarnessSubagentUsage {
+	const usage = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+	return {
+		input: wireCount(usage.input),
+		output: wireCount(usage.output),
+		cacheRead: wireCount(usage.cacheRead),
+		cacheWrite: wireCount(usage.cacheWrite),
+		cost: wireCount(usage.cost),
+		priced: usage.priced === true,
+		billing: usage.billing === "subscription" ? "subscription" : "api",
+	};
+}
+
+/** A stored `subagent` result's details as its card shows them, or nothing when they name no subagent. */
+function subagentSummary(value: unknown, entryId: string | undefined): HarnessSubagentSummary | undefined {
+	const details = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+	const { subagentId, label, model } = details;
+	if (typeof subagentId !== "string" || subagentId === "" || subagentId.length > 200) return undefined;
+	const entry = typeof entryId === "string" && entryId !== "" && entryId.length <= 200 ? entryId : undefined;
+	// Only results stored before v1.67 lack `toolCallId`: their ids may repeat, so their card is named by its entry (review 2679 W1).
+	const unique = typeof details.toolCallId === "string" || !entry;
+	return {
+		subagentId,
+		...(entry ? { entryId: entry } : {}),
+		cardId: unique ? subagentId : `entry:${entry}`,
+		label: clipMiddle(visibleSummary(clipMiddle(typeof label === "string" && label ? label : "subagent", 80)), 200),
+		role: subagentRole(details.role),
+		model: typeof model === "string" && model ? clipMiddle(model, 200) : null,
+		outcome: turnOutcome(details.outcome),
+		usage: subagentUsage(details.usage),
+		durationMs: wireCount(details.durationMs),
+		notRun: Array.isArray(details.notRun) ? details.notRun.length : 0,
+	};
 }
 
 /** The end of a running tool's output, from a `tool_execution_update`'s partial result. */

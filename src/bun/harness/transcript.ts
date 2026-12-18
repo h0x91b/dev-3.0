@@ -22,6 +22,7 @@ interface SessionEntry {
 		role?: string;
 		content?: unknown;
 		toolCallId?: string;
+		toolName?: string;
 		details?: unknown;
 		isError?: boolean;
 		provider?: string;
@@ -211,7 +212,7 @@ function toApproval(entry: SessionEntry): HarnessTranscriptMessage | null {
 		role: "approval",
 		decision: details.decision,
 		parked: Array.isArray(details.parked) ? details.parked.filter((id): id is string => typeof id === "string") : [],
-		blocks: ran.map((run) => ({ kind: "tool" as const, id: String(run.id), name: String(run.name), args: clipToolArgs(String(run.name), run.args), result: toolResultView(run.result, run.isError === true) })),
+		blocks: ran.map((run) => ({ kind: "tool" as const, id: String(run.id), name: String(run.name), args: clipToolArgs(String(run.name), run.args), result: toolResultView(run.result, run.isError === true, String(run.name)) })),
 	};
 }
 
@@ -267,7 +268,7 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 		if (head.type === "message" && head.role === "toolResult") {
 			const entry = parsed ?? parseLine(line, true);
 			const result = entry?.message;
-			if (typeof result?.toolCallId === "string") results.set(result.toolCallId, toolResultView(result, result.isError === true));
+			if (typeof result?.toolCallId === "string") results.set(result.toolCallId, toolResultView(result, result.isError === true, typeof result.toolName === "string" ? result.toolName : undefined, head.id));
 		} else if (head.type === "message" && (head.role === undefined || head.role === "user" || head.role === "assistant")) {
 			const entry = parsed ?? parseLine(line);
 			const message = entry ? toMessage(entry, results) : null;
@@ -389,15 +390,16 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 }
 
 /**
- * A subagent's session file, from the newest `subagent` result in the parent's session naming `subagentId`. Its
- * `details.sessionFile` must name a plain file directly in the task's subagent folder: anything else is null.
+ * A subagent's session file, from the newest `subagent` result in the parent's session naming `subagentId`, or
+ * exactly the result stored as `entryId` (an old session may repeat a subagent id). Its `details.sessionFile` must
+ * name a plain file directly in the task's subagent folder: anything else is null.
  */
-export async function findSubagentSessionFile(dir: string, sessionId: string, subagentId: string): Promise<string | null> {
+export async function findSubagentSessionFile(dir: string, sessionId: string, subagentId: string, entryId?: string): Promise<string | null> {
 	const file = findHarnessSessionFile(dir, sessionId);
 	if (!file) return null;
 	for await (const line of linesFromEnd(file)) {
 		const { head, parsed } = headOf(line);
-		if (head?.type !== "message" || head.role !== "toolResult") continue;
+		if (head?.type !== "message" || head.role !== "toolResult" || (entryId !== undefined && head.id !== entryId)) continue;
 		const message = (parsed ?? parseLine(line, true))?.message as (SessionEntry["message"] & { toolName?: string }) | undefined;
 		const details = (message?.details ?? {}) as { subagentId?: unknown; sessionFile?: unknown };
 		if (message?.toolName !== SUBAGENT_TOOL || details.subagentId !== subagentId) continue;

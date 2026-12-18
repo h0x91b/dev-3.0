@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessTranscriptMessage } from "../../../shared/harness-conversation";
-import { fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
+import { clipToolArgs, fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "../turn";
 import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON } from "../approvals";
 import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, subagentFileIn, withoutQuestionCuts } from "../transcript";
@@ -460,6 +460,105 @@ describe("readHarnessUsage (/usage)", () => {
 	});
 });
 
+describe("toolResultView: a subagent's summary (H9 slice 4)", () => {
+	const details = { subagentId: "run-1:sub:2", toolCallId: "call_1", label: "scan\u202Elogs", role: "scout", model: "fake/m", outcome: "settled", usage: { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, cost: 0.5, priced: true, billing: "api" }, durationMs: 1200, queuedMs: 0, notRun: [{ name: "bash" }, { name: "edit" }], sessionFile: "subagents/x.jsonl" };
+	const result = (over: object = {}) => ({ content: [{ type: "text", text: "answer" }], details: { ...details, ...over } });
+
+	it("carries the child's card from a subagent result, every field checked and no path", () => {
+		expect(toolResultView(result(), false, "subagent", "r9").subagent).toEqual({
+			subagentId: "run-1:sub:2",
+			entryId: "r9",
+			cardId: "run-1:sub:2",
+			label: "scan⟨U+202E⟩logs",
+			role: "scout",
+			model: "fake/m",
+			outcome: "settled",
+			usage: details.usage,
+			durationMs: 1200,
+			notRun: 2,
+		});
+		expect(toolResultView(result({ role: "root", outcome: "won", model: 7, label: "", durationMs: -4, notRun: "x", usage: { input: "9", cost: Number.NaN, billing: "card" } }), false, "subagent").subagent).toEqual({
+			subagentId: "run-1:sub:2",
+			cardId: "run-1:sub:2",
+			label: "subagent",
+			role: "worker",
+			model: null,
+			outcome: "error",
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" },
+			durationMs: 0,
+			notRun: 0,
+		});
+	});
+
+	it("reads an outcome only from the closed set, never from the prototype (review 2676 R2)", () => {
+		for (const outcome of ["toString", "constructor", "__proto__", "won"]) expect(toolResultView(result({ outcome }), false, "subagent").subagent?.outcome).toBe("error");
+		for (const outcome of ["settled", "aborted", "interrupted", "error", "refused"]) expect(toolResultView(result({ outcome }), false, "subagent").subagent?.outcome).toBe(outcome);
+	});
+
+	it("pairs a result stored before v1.67 with its own block: no toolCallId in it, and ids that repeat (review 2676 R1)", async () => {
+		const old = (label: string, subagentId: string) => ({ subagentId, label, role: "worker", outcome: "settled", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0 }, durationMs: 5, queuedMs: 0, notRun: [] });
+		const call = (id: string, parentId: string, callId: string) => assistant(id, parentId, [{ type: "toolCall", id: callId, name: "subagent", arguments: { task: "t" } }]);
+		const stored = (id: string, parentId: string, callId: string, details: object) =>
+			JSON.stringify({ type: "message", id, parentId, timestamp: at(3), message: { role: "toolResult", toolCallId: callId, toolName: "subagent", content: [{ type: "text", text: "a" }], details } });
+		const dir = session([
+			header,
+			user("u1", null, "one"),
+			call("a1", "u1", "call_1"),
+			stored("r1", "a1", "call_1", old("first", "call_1")),
+			user("u2", "r1", "two"),
+			call("a2", "u2", ""),
+			stored("r2", "a2", "", old("second", "subagent-1")),
+			user("u3", "r2", "three"),
+			call("a3", "u3", ""),
+			stored("r3", "a3", "", old("third", "subagent-1")),
+		]);
+		const { messages } = await readPage(dir, SESSION);
+		const cards = messages.flatMap((message) => (message.role === "assistant" ? message.blocks : [])).flatMap((block) => (block.kind === "tool" ? [block.result?.subagent] : []));
+		expect(cards.map((card) => [card?.subagentId, card?.label, card?.entryId, card?.cardId])).toEqual([
+			["call_1", "first", "r1", "entry:r1"],
+			["subagent-1", "second", "r2", "entry:r2"],
+			["subagent-1", "third", "r3", "entry:r3"],
+		]);
+		expect(cards[0]?.usage).toEqual({ input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" });
+	});
+
+	it("shows a subagent's answer, task and label with nothing hidden or reordered (review 2679 W2)", async () => {
+		const spoof = "Find the race \u202Eexe.dab\u202C then report";
+		expect(toolResultView({ content: [{ type: "text", text: `lock.ts:42 \u202Eecar\u202C` }], details }, false, "subagent").text).toBe("lock.ts:42 ⟨U+202E⟩ecar⟨U+202C⟩");
+		expect(toolResultView({ content: [{ type: "text", text: "a\u202Eb" }] }, false, "bash").text).toBe("a\u202Eb");
+		expect(clipToolArgs("subagent", { task: spoof, label: "x\u202Ey", role: "scout" })).toEqual({ task: "Find the race ⟨U+202E⟩exe.dab⟨U+202C⟩ then report", label: "x⟨U+202E⟩y", role: "scout" });
+		// Clipped again once visible: the limit plus clipMiddle's own marker, never the tenfold growth.
+		expect((clipToolArgs("subagent", { task: "\u202E".repeat(TOOL_TEXT_LIMIT) }).task as string).length).toBeLessThan(TOOL_TEXT_LIMIT + 64);
+		const dir = session([
+			header,
+			user("u1", null, "go"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "call_1", name: "subagent", arguments: { task: spoof, label: "l" } }]),
+			JSON.stringify({ type: "message", id: "r1", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "call_1", toolName: "subagent", content: [{ type: "text", text: "\u202Eecar" }], details } }),
+		]);
+		const { messages } = await readPage(dir, SESSION);
+		const block = messages.flatMap((message) => (message.role === "assistant" ? message.blocks : [])).find((b) => b.kind === "tool");
+		expect(block).toMatchObject({ args: { task: "Find the race ⟨U+202E⟩exe.dab⟨U+202C⟩ then report" }, result: { text: "⟨U+202E⟩ecar" } });
+	});
+
+	it("carries none for another tool's result, or one that names no subagent", () => {
+		expect(toolResultView(result(), false, "bash").subagent).toBeUndefined();
+		expect(toolResultView(result(), false).subagent).toBeUndefined();
+		for (const subagentId of [undefined, "", 7, "x".repeat(201)]) expect(toolResultView(result({ subagentId }), false, "subagent").subagent).toBeUndefined();
+	});
+
+	it("reaches the stored transcript's tool block", async () => {
+		const dir = session([
+			header,
+			user("u1", null, "go"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "call_1", name: "subagent", arguments: { task: "t" } }]),
+			JSON.stringify({ type: "message", id: "r1", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "call_1", toolName: "subagent", content: [{ type: "text", text: "answer" }], details } }),
+		]);
+		const { messages } = await readPage(dir, SESSION);
+		const block = messages.flatMap((message) => (message.role === "assistant" ? message.blocks : [])).find((b) => b.kind === "tool");
+		expect(block).toMatchObject({ kind: "tool", id: "call_1", name: "subagent", result: { text: "answer", subagent: { subagentId: "run-1:sub:2", notRun: 2 } } });
+	});
+});
+
 describe("findSubagentSessionFile (H9 slice 3)", () => {
 	const result = (id: string, parentId: string, details: object, toolName = "subagent") =>
 		JSON.stringify({ type: "message", id, parentId, timestamp: at(3), message: { role: "toolResult", toolCallId: id, toolName, content: [{ type: "text", text: "answer" }], details } });
@@ -483,6 +582,23 @@ describe("findSubagentSessionFile (H9 slice 3)", () => {
 		expect(file).toBe(join(dir, SUBAGENT_DIR, childName));
 		const { messages } = await readHarnessTranscriptFile(file as string);
 		expect(messages.map(plain)).toEqual(["child task", "child answer"]);
+	});
+
+	it("reads exactly the result its entry id names, where an old session repeats the subagent id (review 2679 W1)", async () => {
+		const other = "2026-12-12T00-00-02-000Z_dev3-t1-sub-def.jsonl";
+		const dir = withChild([
+			header,
+			user("u1", null, "go"),
+			result("r-a", "u1", { subagentId: "subagent-1", sessionFile: `${SUBAGENT_DIR}/${childName}` }),
+			result("r-b", "r-a", { subagentId: "subagent-1", sessionFile: `${SUBAGENT_DIR}/${other}` }),
+		]);
+		writeFileSync(join(dir, SUBAGENT_DIR, other), `${header}\n`);
+		expect(await findSubagentSessionFile(dir, SESSION, "subagent-1")).toBe(join(dir, SUBAGENT_DIR, other));
+		expect(await findSubagentSessionFile(dir, SESSION, "subagent-1", "r-a")).toBe(join(dir, SUBAGENT_DIR, childName));
+		expect(await findSubagentSessionFile(dir, SESSION, "subagent-1", "r-b")).toBe(join(dir, SUBAGENT_DIR, other));
+		// The entry must still name this subagent.
+		expect(await findSubagentSessionFile(dir, SESSION, "subagent-2", "r-a")).toBeNull();
+		expect(await findSubagentSessionFile(dir, SESSION, "subagent-1", "u1")).toBeNull();
 	});
 
 	it("is null for an unknown id, or one only another tool's result names", async () => {
