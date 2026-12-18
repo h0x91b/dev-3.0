@@ -304,6 +304,21 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.afterNext).toEqual([{ text: "one", edited: false }, { text: "two, deeper", edited: true }, { text: "three", edited: false }]);
 	});
 
+	it("runs a subagent at the effort its call asked for, else at the task's, and refuses one its model does not take (H9)", () => {
+		const { subagents } = output<{ subagents: { outcome: string; childEfforts: string[]; toolResults: string[]; started: string[]; childFiles: number } }>("thinking-level");
+		expect(subagents.outcome).toBe("settled");
+		// Only the two runnable children reach the provider: the task's "low" by default, "high" when asked.
+		expect(subagents.childEfforts).toEqual(["fake-reasoning:high", "fake-reasoning:low"]);
+		expect(subagents.toolResults.filter((line) => line.startsWith("subagent (error)"))).toEqual([
+			'subagent (error): thinkingLevel "max" is not available on fake/fake-reasoning; supported levels: off, minimal, low, medium, high',
+			'subagent (error): thinkingLevel "high" is not available on fake/fake-text; supported levels: off',
+		]);
+		expect(subagents.toolResults.filter((line) => line.startsWith("subagent: done"))).toHaveLength(2);
+		// A refused call takes no spawn number, starts nothing and writes no session (review 2682 N1).
+		expect(subagents.started).toEqual([":sub:1", ":sub:2"]);
+		expect(subagents.childFiles).toBe(2);
+	});
+
 	it("resolves a prompt an extension command handles with no run and no model request", () => {
 		const turn = output<Turn>("handled-prompt");
 		expect(turn.result.outcome).toBe("settled");
