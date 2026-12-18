@@ -782,6 +782,7 @@ describe("RateLimitIndicator project scope", () => {
 	it("shows only the pinned login's usage inside a project that pins one", async () => {
 		renderIn("app-id");
 		expect(await screen.findByRole("button", { name: /91% used/ })).toBeTruthy();
+		expect(request.getProjectClaudeLogin).toHaveBeenCalledWith({ projectId: "app-id", purpose: "usage" });
 		await userEvent.click(getIndicator());
 		expect(await screen.findByText("Project login (…/app/.claude)")).toBeTruthy();
 		expect(screen.queryByText("Project login (…/other/.claude)")).toBeNull();

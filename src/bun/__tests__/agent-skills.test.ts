@@ -362,6 +362,44 @@ describe("Claude SKILL.md (short variant — protocol lives in the system prompt
 		expect(getGenericSkillContent()).toContain("task move --status in-progress");
 	});
 
+	describe("generic lifecycle routing", () => {
+		it("pins Cursor, Copilot, OpenCode and Gemini to the manual rules by name", () => {
+			const skill = getGenericSkillContent();
+
+			expect(skill).toContain("Cursor, Copilot, OpenCode, Gemini, any other agent: manual rules below");
+			expect(skill).toContain("even with safety-net hooks");
+			expect(skill).toContain("**Start of every turn**");
+			expect(skill).toContain("**End of every turn** — before your final response");
+			expect(skill).toContain("**`user-questions`**");
+			expect(skill).toContain("**`review-by-user`**");
+			expect(skill).toContain('UI: "Has Questions"');
+			expect(skill).toContain('UI: "Your Review"');
+		});
+
+		it("lets a launch-injected hook-owned protocol win without asking the agent to infer it", () => {
+			const skill = getGenericSkillContent();
+
+			expect(skill).toContain("A launch-injected protocol saying hooks own status (Claude Code, Codex, omp, pi, agy) wins");
+			expect(skill).not.toContain("Follow an injected protocol whose hooks own normal transitions");
+			expect(skill).not.toContain("PROTOCOL.md` beside this `SKILL.md`");
+		});
+
+		it("begins work without duplicating a hook-owned startup transition", () => {
+			const skill = getGenericSkillContent();
+
+			expect(skill).toContain("Then begin working. Set `in-progress` only under the manual status protocol; never duplicate a hook-owned transition.");
+			expect(skill).not.toContain("Then set `in-progress` and begin working.");
+		});
+
+		it("keeps Codex's native-hook lifecycle and session-start wording unchanged", () => {
+			const skill = getCodexSkillContent();
+
+			expect(skill).toContain("dev3 injects trusted native hooks into every Codex pane");
+			expect(skill).toContain("Then begin working. Do not move the task status on session start; the injected `SessionStart` hook already owns that transition.");
+			expect(skill).not.toContain("manual rules below");
+		});
+	});
+
 });
 
 describe("dev3-tmux skill content", () => {

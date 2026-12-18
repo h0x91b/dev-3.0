@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -215,6 +215,38 @@ describe("installAgentSkills", () => {
 
 		expect(existsSync(join(tempHome, ".claude/skills/dev3/SKILL.md"))).toBe(true);
 		expect(existsSync(join(tempHome, ".claude/skills/dev3/PROTOCOL.md"))).toBe(true);
+	});
+
+	it.each([
+		["off", undefined],
+		["on", "1"],
+	])("leaves Claude's skill intact when .agents/skills/dev3 aliases it (compact %s)", async (_label, flag) => {
+		vi.stubEnv("DEV3_COMPACT_AGENT_SKILLS", flag);
+		const claudeSkillDir = join(tempHome, ".claude/skills/dev3");
+		mkdirSync(claudeSkillDir, { recursive: true });
+		mkdirSync(join(tempHome, ".agents/skills"), { recursive: true });
+		symlinkSync(claudeSkillDir, join(tempHome, ".agents/skills/dev3"), "junction");
+
+		const mod = await loadModule();
+		await mod.installAgentSkills();
+
+		expect(readFileSync(join(claudeSkillDir, "SKILL.md"), "utf-8")).toBe(mod.getClaudeSkillContent());
+		expect(readFileSync(join(claudeSkillDir, "PROTOCOL.md"), "utf-8")).toBe(mod.CLAUDE_SKILL_BODY);
+		expect(readFileSync(join(tempHome, ".cursor/skills/dev3/SKILL.md"), "utf-8")).toBe(
+			mod.buildGenericSkillContent(undefined, flag === "1"),
+		);
+	});
+
+	it("leaves Codex's skill intact when a generic skill dir aliases it", async () => {
+		const codexSkillDir = join(tempHome, ".codex/skills/dev3");
+		mkdirSync(codexSkillDir, { recursive: true });
+		mkdirSync(join(tempHome, ".agents/skills"), { recursive: true });
+		symlinkSync(codexSkillDir, join(tempHome, ".agents/skills/dev3"), "junction");
+
+		const mod = await loadModule();
+		await mod.installAgentSkills();
+
+		expect(readFileSync(join(codexSkillDir, "SKILL.md"), "utf-8")).toBe(mod.buildCodexSkillContent());
 	});
 
 	it("keeps shared AGENTS.md neutral about hook-owned versus manual lifecycle", async () => {

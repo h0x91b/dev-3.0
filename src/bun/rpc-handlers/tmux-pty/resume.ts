@@ -27,7 +27,7 @@ import type { ResumePaneMode, ResumePaneReport, ResumeUnavailableReason, TaskRes
 import { WAKE_SHELL_NOTICE } from "../../../shared/task-hibernate";
 import { mainAgentNeverStarted } from "../../../shared/agent-launch-failure";
 import { forgetAgyTask } from "../../agy-session-state";
-import { forgetTaskExitState } from "../../extra-agent-exit-state";
+import { forgetTaskExitState, notePaneStartedIdle } from "../../extra-agent-exit-state";
 import { prepareOpenCodeLaunch, stopOpenCodeServer, stopOpenCodeServers, writeOpenCodeLaunchScript } from "../../opencode-server";
 import { getPushMessage, buildCmdScript, generatedScriptLaunch, log, writeLaunchScript } from "../shared-pure";
 import { agentLiveFlag } from "../../agent-live-flag";
@@ -577,6 +577,8 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					if (newPaneId) {
 						spawned = true;
 						paneIdUpdates.push({ index: i, paneId: newPaneId, accountId, sessionId: resumedSessionId, projectLogin, openCodeSessionId, reservationKey });
+						// Only an agent with turn hooks ever reports the prompt that ends this idle; a hookless one would stay "idle" through its turns.
+						if (getAgentAdapter(resumeBaseCmd, resumeAgentFamily).hooksSpec()) notePaneStartedIdle(task.id, newPaneId);
 					}
 					if (reports) reports[i] = { ...reports[i], status: "resumed", paneId: newPaneId ?? null, accountId: accountId ?? null, sessionId: resumedSessionId };
 					log.info("Resumed extra pane", { taskId: task.id.slice(0, 8), paneIndex: i, paneId: newPaneId, command: resumeCmd.slice(0, 100) });

@@ -23,17 +23,18 @@ vi.mock("../rpc-handlers/task-panes", () => ({ taskPanesHandlers: { taskPaneActi
 import {
 	EXTRA_AGENT_EXIT_DEADLINE_MS,
 	EXTRA_AGENT_EXIT_SETTLE_MS,
+	extraAgentExitDeadlineMs,
 	_afterRunForTests,
 	_resetExtraAgentExitForTests,
 	captureExitBinding,
 	exitBindingRefusal,
 	extraAgentLabel,
-	isExtraAgentExitScheduled,
 	recordAgentTurnEvent,
 	scheduleExtraAgentExit,
+	scheduledExtraAgentExitWait,
 } from "../extra-agent-exit";
 import * as data from "../data";
-import { forgetPaneExitState, forgetTaskExitState, pending } from "../extra-agent-exit-state";
+import { forgetPaneExitState, forgetTaskExitState, notePaneStartedIdle, pending } from "../extra-agent-exit-state";
 import { addressedAgentRefusal } from "../agent-message-target";
 import { readPaneAgentIdentity } from "../scheduled-message-author";
 import { agentPidsUnder, readAgentProcessEvidence, resolveAgentExitTargets, waitForPanesToEmpty } from "../agent-graceful-exit";
@@ -59,7 +60,7 @@ const replaceAgent = (refusal: string) => {
 	vi.mocked(addressedAgentRefusal).mockResolvedValue(refusal);
 	vi.mocked(readPaneAgentIdentity).mockResolvedValue({ ok: true, author: replacement });
 };
-const schedule = (paneId = PANE, self = true, extra: { requestedAt?: number } = {}) => scheduleExtraAgentExit(task, paneId, { self, binding, ...extra });
+const schedule = (paneId = PANE, self = true, extra: { requestedAt?: number; now?: boolean } = {}) => scheduleExtraAgentExit(task, paneId, { self, binding, ...extra });
 const report = (event: "Stop" | "UserPromptSubmit", paneId = PANE, sessionId: string | null = SESSION) => recordAgentTurnEvent(task, paneId, event, sessionId);
 
 async function advance(ms: number) {
@@ -92,7 +93,7 @@ afterEach(() => {
 
 describe("extra agent exit scheduling", () => {
 	it("self: keeps the pane alone while the turn runs, then types the quit command a moment after the Stop", async () => {
-		expect(schedule(PANE, true)).toEqual({ scheduled: true, already: false });
+		expect(schedule(PANE, true)).toEqual({ scheduled: true, already: false, wait: "turn-end" });
 		await advance(60_000);
 		expect(deliverPaneInput).not.toHaveBeenCalled();
 		expect(taskPanesHandlers.taskPaneAction).not.toHaveBeenCalled();
@@ -105,7 +106,7 @@ describe("extra agent exit scheduling", () => {
 		expect(deliverPaneInput).toHaveBeenCalledWith(task, { deliveryId: "delivery-1", incarnation: INCARNATION, stages: expect.any(Array), attempt: 1 });
 		expect(waitForPanesToEmpty).toHaveBeenCalledWith([target]);
 		expect(taskPanesHandlers.taskPaneAction).toHaveBeenCalledWith({ taskId: task.id, action: { kind: "close", paneId: PANE } });
-		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(false);
+		expect(scheduledExtraAgentExitWait(task.id, PANE) !== null).toBe(false);
 	});
 
 	it("self: a Stop recorded before the call is not its turn's end", async () => {
@@ -151,13 +152,77 @@ describe("extra agent exit scheduling", () => {
 	});
 
 	it("a second schedule for the same pane changes nothing and runs the exit once", async () => {
-		expect(schedule(PANE, true)).toEqual({ scheduled: true, already: false });
-		expect(schedule(PANE, false)).toEqual({ scheduled: true, already: true });
-		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(true);
+		expect(schedule(PANE, true)).toEqual({ scheduled: true, already: false, wait: "turn-end" });
+		expect(schedule(PANE, false)).toEqual({ scheduled: true, already: true, wait: "turn-end" });
+		expect(scheduledExtraAgentExitWait(task.id, PANE) !== null).toBe(true);
 		await report("Stop", PANE);
 		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
 		expect(deliverPaneInput).toHaveBeenCalledTimes(1);
 		expect(taskPanesHandlers.taskPaneAction).toHaveBeenCalledTimes(1);
+	});
+
+	it("an agent with no turn report says so, instead of claiming a turn is running", async () => {
+		expect(schedule(PANE, false)).toEqual({ scheduled: true, already: false, wait: "unknown" });
+		await advance(30_000);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+	});
+
+	it("a pane resumed with no prompt counts as idle: another agent's exit closes it at once (regression)", async () => {
+		notePaneStartedIdle(task.id, PANE);
+		expect(schedule(PANE, false)).toEqual({ scheduled: true, already: false, wait: "now" });
+		await advance(0);
+		expect(deliverPaneInput).toHaveBeenCalledTimes(1);
+		expect(taskPanesHandlers.taskPaneAction).toHaveBeenCalledTimes(1);
+	});
+
+	it("the resume mark never hides a turn the pane already reported", async () => {
+		await report("UserPromptSubmit", PANE);
+		notePaneStartedIdle(task.id, PANE);
+		expect(schedule(PANE, false)).toEqual({ scheduled: true, already: false, wait: "turn-end" });
+		await advance(30_000);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+	});
+
+	it("--now types the quit command at once into an agent that reported nothing", async () => {
+		expect(schedule(PANE, false, { now: true })).toEqual({ scheduled: true, already: false, wait: "now" });
+		await advance(0);
+		expect(deliverPaneInput).toHaveBeenCalledTimes(1);
+		expect(waitForPanesToEmpty).toHaveBeenCalledWith([target]);
+		expect(taskPanesHandlers.taskPaneAction).toHaveBeenCalledTimes(1);
+	});
+
+	it("--now never cuts a reported turn: the user approved a close after it", async () => {
+		await report("UserPromptSubmit", PANE);
+		expect(schedule(PANE, false, { now: true })).toEqual({ scheduled: true, already: false, wait: "turn-end" });
+		expect(scheduledExtraAgentExitWait(task.id, PANE, { now: true })).toBe("turn-end");
+		await advance(0);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+		expect(taskPanesHandlers.taskPaneAction).not.toHaveBeenCalled();
+
+		await report("Stop", PANE);
+		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
+		expect(deliverPaneInput).toHaveBeenCalledTimes(1);
+		expect(taskPanesHandlers.taskPaneAction).toHaveBeenCalledTimes(1);
+	});
+
+	it("counts down the time left before the hard close", async () => {
+		expect(extraAgentExitDeadlineMs(task.id, PANE)).toBe(EXTRA_AGENT_EXIT_DEADLINE_MS);
+		schedule(PANE, false);
+		await advance(60_000);
+		expect(extraAgentExitDeadlineMs(task.id, PANE)).toBe(EXTRA_AGENT_EXIT_DEADLINE_MS - 60_000);
+	});
+
+	it("--now hurries an exit that was already waiting, and never a self exit", async () => {
+		schedule(PANE, false);
+		expect(scheduledExtraAgentExitWait(task.id, PANE)).toBe("unknown");
+		expect(scheduledExtraAgentExitWait(task.id, PANE, { now: true })).toBe("now");
+		await advance(0);
+		expect(taskPanesHandlers.taskPaneAction).toHaveBeenCalledTimes(1);
+
+		schedule("%6", true);
+		expect(schedule("%6", true, { now: true })).toEqual({ scheduled: true, already: true, wait: "turn-end" });
+		expect(scheduledExtraAgentExitWait(task.id, "%6", { now: true })).toBe("turn-end");
+		expect(scheduledExtraAgentExitWait(task.id, "%7")).toBeNull();
 	});
 
 	it("a Stop after the exit started does not start it twice", async () => {
@@ -227,7 +292,7 @@ describe("running the exit", () => {
 		await runSelfExit();
 		expect(addNote).toHaveBeenCalledTimes(1);
 		expect(vi.mocked(addNote).mock.calls[0]![3]).toContain("Could not close");
-		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(false);
+		expect(scheduledExtraAgentExitWait(task.id, PANE) !== null).toBe(false);
 	});
 
 	it("still writes the note when the agent took its pane along when it quit", async () => {
@@ -279,7 +344,7 @@ describe("running the exit", () => {
 		await runSelfExit();
 		expect(deliverPaneInput).not.toHaveBeenCalled();
 		expect(taskPanesHandlers.taskPaneAction).not.toHaveBeenCalled();
-		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(false);
+		expect(scheduledExtraAgentExitWait(task.id, PANE) !== null).toBe(false);
 	});
 
 	it("survives a failing step and frees the schedule", async () => {
@@ -287,7 +352,7 @@ describe("running the exit", () => {
 		await runSelfExit();
 		expect(vi.mocked(addNote).mock.calls[0]![3]).toContain("tmux gone");
 		expect(addNote).toHaveBeenCalledTimes(1);
-		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(false);
+		expect(scheduledExtraAgentExitWait(task.id, PANE) !== null).toBe(false);
 	});
 });
 
@@ -322,7 +387,7 @@ describe("a new turn inside the settle window (C)", () => {
 		await advance(EXTRA_AGENT_EXIT_SETTLE_MS * 3);
 		expect(deliverPaneInput).not.toHaveBeenCalled();
 		expect(taskPanesHandlers.taskPaneAction).not.toHaveBeenCalled();
-		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(true);
+		expect(scheduledExtraAgentExitWait(task.id, PANE) !== null).toBe(true);
 		await report("Stop");
 		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
 		expect(deliverPaneInput).toHaveBeenCalledTimes(1);
@@ -338,7 +403,7 @@ describe("a new turn inside the settle window (C)", () => {
 		});
 		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
 		expect(deliverPaneInput).not.toHaveBeenCalled();
-		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(true);
+		expect(scheduledExtraAgentExitWait(task.id, PANE) !== null).toBe(true);
 		await advance(EXTRA_AGENT_EXIT_DEADLINE_MS - EXTRA_AGENT_EXIT_SETTLE_MS);
 		expect(deliverPaneInput).not.toHaveBeenCalled();
 		expect(taskPanesHandlers.taskPaneAction).toHaveBeenCalledTimes(1);
@@ -471,7 +536,7 @@ describe("the exit belongs to the agent it was asked for (B)", () => {
 		await report("Stop");
 		schedule(PANE, true);
 		forgetPaneExitState(task.id, PANE);
-		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(false);
+		expect(scheduledExtraAgentExitWait(task.id, PANE) !== null).toBe(false);
 		schedule(PANE, false);
 		await advance(10_000);
 		expect(deliverPaneInput).not.toHaveBeenCalled();
@@ -479,7 +544,7 @@ describe("the exit belongs to the agent it was asked for (B)", () => {
 		await report("Stop", "%6");
 		schedule("%7", true);
 		forgetTaskExitState(task.id);
-		expect(isExtraAgentExitScheduled(task.id, "%7")).toBe(false);
+		expect(scheduledExtraAgentExitWait(task.id, "%7") !== null).toBe(false);
 		schedule("%6", false);
 		await advance(EXTRA_AGENT_EXIT_SETTLE_MS * 3);
 		expect(deliverPaneInput).not.toHaveBeenCalled();
@@ -527,7 +592,7 @@ describe("a prompt of another conversation (R)", () => {
 		schedule(PANE, false);
 		await advance(10_000);
 		expect(deliverPaneInput).not.toHaveBeenCalled();
-		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(true);
+		expect(scheduledExtraAgentExitWait(task.id, PANE) !== null).toBe(true);
 	});
 });
 
@@ -577,7 +642,7 @@ describe("the turn is re-read right before acting (S)", () => {
 		release();
 		await advance(0);
 		expect(deliverPaneInput).not.toHaveBeenCalled();
-		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(true);
+		expect(scheduledExtraAgentExitWait(task.id, PANE) !== null).toBe(true);
 		await advance(EXTRA_AGENT_EXIT_DEADLINE_MS);
 		expect(taskPanesHandlers.taskPaneAction).toHaveBeenCalledTimes(1);
 	});
@@ -592,7 +657,7 @@ describe("the turn is re-read right before acting (S)", () => {
 		await report("Stop");
 		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
 		expect(taskPanesHandlers.taskPaneAction).not.toHaveBeenCalled();
-		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(true);
+		expect(scheduledExtraAgentExitWait(task.id, PANE) !== null).toBe(true);
 		await advance(EXTRA_AGENT_EXIT_DEADLINE_MS);
 		expect(taskPanesHandlers.taskPaneAction).toHaveBeenCalledTimes(1);
 	});
@@ -608,7 +673,7 @@ describe("the turn is re-read right before acting (S)", () => {
 		pinned();
 		await advance(0);
 		expect(deliverPaneInput).not.toHaveBeenCalled();
-		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(true);
+		expect(scheduledExtraAgentExitWait(task.id, PANE) !== null).toBe(true);
 		vi.mocked(pinTaskPane).mockResolvedValue({ ok: true, incarnation: INCARNATION } as never);
 		await advance(EXTRA_AGENT_EXIT_DEADLINE_MS);
 		expect(taskPanesHandlers.taskPaneAction).toHaveBeenCalledTimes(1);
@@ -619,7 +684,7 @@ describe("the turn is re-read right before acting (S)", () => {
 		schedule(PANE, true);
 		await report("Stop");
 		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
-		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(false);
+		expect(scheduledExtraAgentExitWait(task.id, PANE) !== null).toBe(false);
 		expect(vi.getTimerCount()).toBe(0);
 	});
 });

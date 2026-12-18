@@ -15,6 +15,7 @@ import { AUTO_ACCOUNT_ID, type ProjectClaudeBackend, agentAccountKind, codexWork
 import { agyQuotaFamily, exclusionKey, narrowAgySnapshot, type AgyQuotaFamily } from "../../shared/account-routing";
 import { autoCandidateTotal, autoReasonText, useAutoAccountPreview } from "./auto-account-ui";
 import type { CodingAgent } from "../../shared/types";
+import { findAgentConfig } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignInState, dev3FallbackAccount, harnessProviderName } from "../../shared/harness-accounts";
 import HarnessSignInModal from "./global-settings/HarnessSignInModal";
@@ -66,6 +67,14 @@ export function leaveLaunchForAccountSettings(close: () => void, notice: string)
 	toast.info(notice, { source: "settings" });
 }
 
+/** The registry a launch of `agent` with `configId` draws from: the config's command override,
+ *  then the declared family — the same resolution `validateChoice` applies on the bun side. */
+export function agentAccountKindFor(agent: CodingAgent | null | undefined, configId?: string | null): AgentAccountKind | null {
+	if (!agent) return null;
+	const override = configId ? findAgentConfig(agent, configId)?.baseCommandOverride : undefined;
+	return agentAccountKind(override || agent.baseCommand, agent.agentFamily);
+}
+
 export function useAgentAccountsState(enabled: boolean): AgentAccountsState | null {
 	const [state, setState] = useState<AgentAccountsState | null>(null);
 	const reload = useCallback(() => {
@@ -94,7 +103,7 @@ function useProjectClaudeLogin(projectId: string | undefined, enabled: boolean):
 		}
 		let cancelled = false;
 		api.request
-			.getProjectClaudeLogin({ projectId })
+			.getProjectClaudeLogin({ projectId, purpose: "launch" })
 			.then((res) => {
 				if (!cancelled) setLogin(res.configDir ? res : null);
 			})
@@ -160,7 +169,7 @@ export function useClaudeLoginScope(
 		if (!projectId) return;
 		let cancelled = false;
 		Promise.resolve()
-			.then(() => api.request.getProjectClaudeLogin({ projectId }))
+			.then(() => api.request.getProjectClaudeLogin({ projectId, purpose: "usage" }))
 			.then((res) => {
 				if (!cancelled) setPin({ projectId, configDir: res?.configDir ?? null });
 			})
@@ -756,6 +765,7 @@ export default function AgentAccountIndicator(props: Parameters<typeof TerminalA
  */
 function TerminalAgentAccountIndicator({
 	agent,
+	configId,
 	value,
 	onSelect,
 	onAddAccount,
@@ -766,6 +776,8 @@ function TerminalAgentAccountIndicator({
 	model,
 }: {
 	agent: CodingAgent | undefined | null;
+	/** The selected preset: its command override can point the launch at another registry. */
+	configId?: string | null;
 	/** Per-launch selection: `undefined` → the registry default (the preselect);
 	 *  `null` → the system login; a string → that managed account. Local mode only. */
 	value?: string | null;
@@ -791,7 +803,7 @@ function TerminalAgentAccountIndicator({
 	model?: string | null;
 }) {
 	const t = useT();
-	const kind = agent ? agentAccountKind(agent.baseCommand, agent.agentFamily) : null;
+	const kind = agentAccountKindFor(agent, configId);
 	const state = useAgentAccountsState(kind !== null);
 	const projectLogin = useProjectClaudeLogin(projectId, kind === "claude");
 	const isLocal = !!onSelect;
