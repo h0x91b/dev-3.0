@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { isInProjectTaskPath } from "../shared/project-storage";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -788,20 +788,36 @@ export function resetCodexHelpProbe(): void {
 	codexHelpProbe = undefined;
 }
 
-const codexVersionProbes = new Map<string, Promise<string | null>>();
+const codexVersionProbes = new Map<string, { fingerprint: string; probe: Promise<string | null> }>();
 
 export function resetCodexVersionProbe(): void {
 	codexVersionProbes.clear();
 }
 
-/** `<binary> --version`, probed once per binary: the launch gate and the model
- *  picker must read the same answer for the binary a launch actually runs. */
-export function detectCodexVersion(binary = "codex"): Promise<string | null> {
-	let probe = codexVersionProbes.get(binary);
-	if (!probe) {
-		probe = probeCodex("--version", binary);
-		codexVersionProbes.set(binary, probe);
+/** What the name resolves to on disk right now. An upgrade keeps the path but
+ *  changes this: Homebrew re-points its symlink into a new versioned dir, npm
+ *  rewrites the file in place (new inode, size or mtime). */
+function binaryFingerprint(binary: string): string {
+	try {
+		const resolved = /[\\/]/.test(binary) ? binary : Bun.which(binary);
+		if (!resolved) return "missing";
+		const real = realpathSync(resolved);
+		const st = statSync(real);
+		return `${real}|${st.ino}|${st.size}|${st.mtimeMs}`;
+	} catch {
+		return "unreadable";
 	}
+}
+
+/** `<binary> --version`, probed once per binary on disk: the launch gate and the
+ *  model picker must read the same answer for the binary a launch actually runs.
+ *  `fresh` re-runs the probe even when the binary looks unchanged. */
+export function detectCodexVersion(binary = "codex", opts: { fresh?: boolean } = {}): Promise<string | null> {
+	const fingerprint = binaryFingerprint(binary);
+	const hit = codexVersionProbes.get(binary);
+	if (!opts.fresh && hit?.fingerprint === fingerprint) return hit.probe;
+	const probe = probeCodex("--version", binary);
+	codexVersionProbes.set(binary, { fingerprint, probe });
 	return probe;
 }
 

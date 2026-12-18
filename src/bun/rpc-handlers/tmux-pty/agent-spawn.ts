@@ -24,8 +24,8 @@ import { handoffPrompt, prepareTaskHandoff, previewTaskHandoff } from "../../con
 import type { HandoffPreview, SpawnAgentResult } from "../../../shared/conversation-handoff-model";
 import { mainPaneEntry, withSoleAgentAsMain } from "../../../shared/main-pane-entry";
 import { hasStablePaneIdentity, openTaskPaneInNamedWindow, AuxPaneUnavailableError, type AuxPaneHandle } from "../../task-aux-panes";
-import { splitAgentColumnPane } from "../../agent-column";
-import { NATIVE_AGENT_PANE_ID } from "../../agent-prompt-native";
+import { splitExtraAgentPane } from "../../extra-agent-split";
+import { NATIVE_FIRST_PANE_ID } from "../../../shared/split-tree";
 import { getPushMessage, AGENT_ENV_DEFAULTS, buildAgentEnv, buildCmdScript, generatedScriptLaunch, generatedScriptName, log, writeLaunchScript } from "../shared-pure";
 import { agentLiveFlag } from "../../agent-live-flag";
 import { applyAgentHooksToCommand, applyModelVersionNotice, discardOpenCodePane, ensureAgentTrust, notifyBedrockProfileMissing, openCodeServerEnv } from "./task-launch";
@@ -205,8 +205,8 @@ export async function spawnAgentInTask(params: {
 		// A surviving session may not have been reattached since the app restarted: re-point its hooks first.
 		if (params.window && taskTerminalBackendIdentity(task) === "tmux") {
 			const session = pty.getSessionTmuxName(task.id);
-			await pty.installPaneExitedHooks(session, socket);
-			await pty.refreshStalePaneExitedHooks(socket, session);
+			await pty.installPaneHooks(session, socket);
+			await pty.refreshStalePaneHooks(socket, session);
 		}
 		if (params.window) {
 			handle = await openTaskPaneInNamedWindow({
@@ -226,10 +226,10 @@ export async function spawnAgentInTask(params: {
 			// A main agent that left takes its entry with it: a lone survivor anchors as main, several extras have none.
 			const registered = withSoleAgentAsMain((await data.getTask(project, task.id)).sessionState?.panes ?? []);
 			const main = mainPaneEntry(registered);
-			handle = await splitAgentColumnPane({
+			handle = await splitExtraAgentPane({
 				task,
-				mainPaneId: native ? NATIVE_AGENT_PANE_ID : main?.paneId ?? null,
-				columnPaneIds: native
+				mainPaneId: native ? NATIVE_FIRST_PANE_ID : main?.paneId ?? null,
+				extraPaneIds: native
 					? (await listNativeTaskAgents(task)).map((agent) => agent.paneId)
 					: registered.filter((pane) => pane !== main).flatMap((pane) => (pane.paneId ? [pane.paneId] : [])),
 				cwd: task.worktreePath,
