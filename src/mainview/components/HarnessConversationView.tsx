@@ -3,6 +3,7 @@ import type { HarnessAgentMessagePart, HarnessApprovalBinding, HarnessBlock, Har
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
+import { useLastSeenMarker } from "../harness/last-seen";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useT } from "../i18n";
@@ -465,6 +466,7 @@ function messageKey(message: HarnessTranscriptMessage, index: number): string {
 function HarnessConversationView({ projectId, taskId, navigate, hibernated = false, onWake }: HarnessConversationViewProps) {
 	const t = useT();
 	const { state, live, tools, ended, reload, setModel, setThinkingLevel } = useHarnessConversation(projectId, taskId);
+	useLastSeenMarker(taskId);
 	const decideApproval = useCallback(
 		async (binding: HarnessApprovalBinding, run: boolean) => {
 			const { decided } = await api.request.decideHarnessApproval({ projectId, taskId, ...binding, run });

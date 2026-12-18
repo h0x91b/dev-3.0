@@ -8,6 +8,7 @@ import { ApprovalCard } from "../../harness/HarnessApproval";
 import { QuestionCard } from "../../components/HarnessConversationView";
 import { branchStatusCacheKey, clearBranchStatusCache, writeCachedBranchStatus } from "../../components/task-info-panel/branchStatusCache";
 import { SESSION_MAX_FILES, SessionPanel } from "../session-panel";
+import { markSeen, resetLastSeenForTests, useLastSeenMarker } from "../../harness/last-seen";
 import type { TaskPanelPresentation } from "../registry";
 
 const { request } = vi.hoisted(() => ({
@@ -209,6 +210,38 @@ describe("Session panel", () => {
 		expect(await screen.findByTestId("session-idle")).toBeTruthy();
 		expect(screen.queryByTestId("session-files")).toBeNull();
 		expect(request.getBranchStatus).not.toHaveBeenCalled();
+	});
+
+	it("opens with what the agent did since the user left, and says nothing on a first visit", async () => {
+		function Conversation() {
+			useLastSeenMarker("t1");
+			return null;
+		}
+		localStorage.clear();
+		resetLastSeenForTests();
+		const left = new Date(Date.now() - 14 * 60_000);
+		const after = new Date(left.getTime() + 60_000).toISOString();
+		request.getHarnessConversation.mockResolvedValue(conversation({
+			messages: [
+				{ id: "a1", at: after, role: "assistant", blocks: [
+					{ kind: "tool", id: "e1", name: "edit", args: { path: "src/worktree-cleanup.ts" }, result: { text: "", isError: false } },
+					{ kind: "text", text: "Found the cause: the terminal still holds the folder." },
+				] },
+			],
+		}));
+		request.getBranchStatus.mockResolvedValue(branch([]));
+		const first = renderPanel({ cards: <Conversation /> });
+		await screen.findByTestId("session-waiting");
+		expect(screen.queryByTestId("session-since")).toBeNull();
+		first.unmount();
+
+		markSeen("t1", left);
+		renderPanel({ cards: <Conversation /> });
+		const since = await screen.findByTestId("session-since");
+		expect(since.querySelector("h3")?.textContent).toBe("Since you left · 14 min");
+		expect(screen.getByTestId("session-since-reply").textContent).toBe("Found the cause: the terminal still holds the folder.");
+		expect(since.textContent).toContain("1 reply · 1 file changed");
+		expect(screen.getByTestId("session-since-file").textContent).toBe("src/worktree-cleanup.ts");
 	});
 
 	it("loads nothing while it is not the tab on screen", () => {

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranch } from "../../shared/types";
 import type { HarnessConversation } from "../../shared/harness-conversation";
-import { useT } from "../i18n";
+import { useLocale, useT } from "../i18n";
+import { useReturnedFrom } from "../harness/last-seen";
+import { formatAway, sinceYouLeft } from "../harness/since-you-left";
 import { runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { branchStatusCacheKey, readLatestTaskBranchStatus, subscribeBranchStatusCache, writeCachedBranchStatus } from "../components/task-info-panel/branchStatusCache";
 import { BRANCH_STATUS_POLL_TIMEOUT_MS, getDefaultTaskCompareRef, requestBranchStatus } from "../components/task-info-panel/branchStatusRequest";
@@ -12,6 +14,8 @@ export const SESSION_PANEL_ID = "builtin:session-panel";
 
 /** How many changed files the panel lists before it says how many more there are. */
 export const SESSION_MAX_FILES = 8;
+/** How many files and subagents "Since you left" names before it only counts the rest. */
+export const SINCE_MAX_ROWS = 5;
 
 /** Only one approval is pending at a time; question cards stay as records, so a question is found by its call. */
 type Decision = { kind: "approval" } | { kind: "question"; toolCallId: string };
@@ -64,6 +68,7 @@ function SessionBody({ task, project }: { task: Task; project: Project | undefin
 	return (
 		<div className="h-full min-h-0 overflow-y-auto p-3" data-testid="session-panel">
 			<div className="flex flex-col gap-3">
+				{conversation && <SinceSection taskId={task.id} conversation={conversation} />}
 				{state.status === "failed" ? (
 					<FailedLine message={t("sessionPanel.loadFailed")} onRetry={() => void reload()} />
 				) : (
@@ -106,6 +111,37 @@ function RowLink({ onClick, testId, children }: { onClick: () => void; testId: s
 		>
 			{children}
 		</button>
+	);
+}
+
+/** What the agent did while the user was away from this conversation; absent on a first visit or when nothing came. */
+function SinceSection({ taskId, conversation }: { taskId: string; conversation: HarnessConversation }) {
+	const t = useT();
+	const [locale] = useLocale();
+	const since = useReturnedFrom(taskId);
+	if (!since) return null;
+	const summary = sinceYouLeft(conversation.messages, since);
+	if (!summary) return null;
+	const { replies, files, subagents, lastReply } = summary;
+	const away = formatAway(Date.now() - Date.parse(since), locale);
+	const moreFiles = Math.max(0, files.length - SINCE_MAX_ROWS);
+	return (
+		<Section title={t("sessionPanel.sinceYouLeft", { duration: away })} testId="session-since">
+			{lastReply && <p className="line-clamp-2 py-0.5 text-fg" data-testid="session-since-reply">{lastReply}</p>}
+			<p className="py-0.5 text-fg-3">
+				{t.plural("sessionPanel.sinceReplies", replies)}
+				{files.length > 0 && <> · {t.plural("sessionPanel.sinceFiles", files.length)}</>}
+			</p>
+			{files.slice(0, SINCE_MAX_ROWS).map((path) => (
+				<p key={path} className="flex min-w-0 items-center gap-2 py-0.5" data-testid="session-since-file">
+					<FilePath path={path} />
+				</p>
+			))}
+			{moreFiles > 0 && <p className="text-xs text-fg-3">{t.plural("sessionPanel.moreFiles", moreFiles)}</p>}
+			{subagents.slice(0, SINCE_MAX_ROWS).map((label, index) => (
+				<p key={index} className="min-w-0 truncate py-0.5" data-testid="session-since-subagent">{t("sessionPanel.sinceSubagent", { label })}</p>
+			))}
+		</Section>
 	);
 }
 

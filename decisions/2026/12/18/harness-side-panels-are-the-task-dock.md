@@ -43,6 +43,11 @@ already hosts the artifact and agent-output panels in the same place, with tabs,
   width) a `pinned` panel, Session, gets a 380 px column of its own: a second seat for the same live instance, and the
   strip carries the other tabs. Terminal tasks keep the side dock as it was: an artifact beside a TUI is not drawn
   over.
+- **Since you left.** The Session tab opens with what the agent did while the user was away: its replies, the files it
+  changed, the subagents it ran and the first line of its last reply. The marker is renderer-only
+  (`src/mainview/harness/last-seen.ts`, localStorage `dev3-harness-last-seen`, 200 tasks at most): the conversation
+  view writes it when it unmounts or the page is hidden, and snapshots the previous value on arrival, so the summary
+  stays for the whole visit. Nothing goes to `~/.dev3.0`, and a second window or the browser keep their own marker.
 - **Conversation items as tabs.** Where the task has a dock, a tool row (bash, read, a change with its diff) opens as a
   tab of its own instead of expanding in place (`openHarnessItem`, `src/mainview/harness/item-tabs.ts`); without a dock
   it still expands inline. Each item is a task panel registered on demand by the task-panels built-in
@@ -61,6 +66,8 @@ already hosts the artifact and agent-output panels in the same place, with tabs,
 
 - The hidden flag is global, like the file explorer's mode: hiding on one task hides every task's dock.
 - The drawer has no scrim and no focus trap: the chat stays live under its edge, and Tab can leave it (which closes it).
+- The away marker is per browser profile: the desktop app and a remote browser each count from their own last visit,
+  and a crash that skips `pagehide` leaves the older marker, so the summary covers a longer stretch.
 - An item tab lives only as long as the page: a reload closes it, like every open dock tab.
 - ⌘\ is claimed on every task route, terminal tasks included, where it also hides the artifact panel.
 
