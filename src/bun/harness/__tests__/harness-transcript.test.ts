@@ -728,8 +728,9 @@ describe("the agent's own context edits (H10c)", () => {
 		expect((await readHarnessUsage(edited(), SESSION)).freedTokens).toBe(200);
 	});
 
-	// Review 2691 W1: pi omits a failed attempt and its results with the same context_edit before it retries.
-	const recovered = (stopReason: "error" | "aborted") =>
+	// Review 2691 W1: pi omits a failed attempt and its results with the same null edit, right after them, before it retries:
+	// on an error, and on a `length` stop in overflow recovery. The agent's edit comes after the newer reply that asked for it.
+	const omittedByPi = (stopReason: string) =>
 		session([
 			header,
 			user("u1", null, "Go"),
@@ -738,17 +739,33 @@ describe("the agent's own context edits (H10c)", () => {
 			edit("e1", "r1", "a1", null),
 			edit("e2", "e1", "r1", null),
 			assistant("a2", "e2", [{ type: "text", text: "done after a retry" }]),
-			edit("e3", "a2", "a2", null),
-			user("u2", "e3", "More"),
+			user("u2", "a2", "More"),
 		]);
+	const droppedByAgent = (stopReason: string) =>
+		session([
+			header,
+			user("u1", null, "Go"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "c1", name: "read", arguments: {} }], { stopReason, errorMessage: "stopped" }),
+			result("r1", "a1", "c1", big),
+			user("u2", "r1", "Tidy up"),
+			assistant("a2", "u2", [{ type: "toolCall", id: "c2", name: "context_edit", arguments: {} }]),
+			edit("e1", "a2", "a1", null),
+			edit("e2", "e1", "r1", null),
+			user("u3", "e2", "More"),
+		]);
+	const markedAndFreed = async (file: string) => {
+		const a1 = (await readHarnessTranscript(file, SESSION)).find((message) => message.id === "a1") as { dropped?: true };
+		return { dropped: a1.dropped === true, freed: (await readHarnessUsage(file, SESSION)).freedTokens };
+	};
 
-	it.each(["error", "aborted"] as const)("leaves pi's own omission of a %s attempt unmarked and uncounted", async (stopReason) => {
-		const byId = new Map((await readHarnessTranscript(recovered(stopReason), SESSION)).map((message) => [message.id, message]));
-		expect((byId.get("a1") as { dropped?: true }).dropped).toBeUndefined();
-		// The agent's own drop of a finished reply is still its edit.
-		expect((byId.get("a2") as { dropped?: true }).dropped).toBe(true);
-		// a2's "done after a retry" text, not the omitted 100-token result.
-		expect((await readHarnessUsage(recovered(stopReason), SESSION)).freedTokens).toBeLessThan(10);
-		expect((await readHarnessUsage(recovered(stopReason), SESSION)).freedTokens).toBeGreaterThan(0);
+	it.each(["error", "length"])("leaves pi's own omission of a %s attempt unmarked and uncounted", async (stopReason) => {
+		expect(await markedAndFreed(omittedByPi(stopReason))).toEqual({ dropped: false, freed: 0 });
+	});
+
+	it.each(["aborted", "error", "stop"])("marks and counts the agent's own drop of a reply that ended with %s", async (stopReason) => {
+		const { dropped, freed } = await markedAndFreed(droppedByAgent(stopReason));
+		expect(dropped).toBe(true);
+		// The 100-token result goes with its reply.
+		expect(freed).toBeGreaterThanOrEqual(100);
 	});
 });

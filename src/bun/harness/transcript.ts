@@ -116,19 +116,31 @@ class Line {
 	}
 }
 
-/** The id fields from the line's first bytes, so a tool result megabytes long is never parsed to be skipped. */
 /**
- * pi drops a failed or stopped attempt from the context itself before it retries (`_omitRecoveryAttempt`), with the
- * same context_edit the agent writes. Those omissions are pi's, not the agent's: no marker, nothing freed (review 2691 W1).
+ * The newest context edit of each entry, read backwards, and whether the agent wrote it. pi omits a failed attempt and
+ * its results with the same null edit right after them (`_omitRecoveryAttempt`), while an agent's edit is committed after
+ * the newer reply that asked for it. A drop with no reply between its target and itself is pi's (review 2691 W1).
  */
-function isRecoveryOmission(message: { stopReason?: unknown } | undefined): boolean {
-	return message?.stopReason === "error" || message?.stopReason === "aborted";
+class ContextEdits<T> {
+	private readonly edits = new Map<string, { replacement: T | null; repliesAfter: number }>();
+	private replies = 0;
+
+	edit(targetId: string, replacement: T | null): void {
+		if (!this.edits.has(targetId)) this.edits.set(targetId, { replacement, repliesAfter: this.replies });
+	}
+
+	/** Called once per assistant reply, after its own edit was looked up. */
+	passReply(): void {
+		this.replies++;
+	}
+
+	agentEdit(id: string): { replacement: T | null } | undefined {
+		const found = this.edits.get(id);
+		return found && (found.replacement !== null || this.replies > found.repliesAfter) ? found : undefined;
+	}
 }
 
-function toolCallIdsOf(content: unknown): string[] {
-	return Array.isArray(content) ? content.flatMap((block) => (block?.type === "toolCall" && typeof block.id === "string" ? [block.id] : [])) : [];
-}
-
+/** The id fields from the line's first bytes, so a tool result megabytes long is never parsed to be skipped. */
 function headOf(line: Line): { head: EntryHead | null; parsed?: SessionEntry } {
 	const prefix = line.prefix(PREFIX_BYTES).toString("utf8");
 	const match = ENTRY_PREFIX.exec(prefix);
@@ -281,7 +293,7 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 	// A full page that ends on a user message waits for the entry before it, which says whether it was edited (N1).
 	let fullPage: boolean | null = null;
 	// The agent's context edits by target (H10a). An edit is written after its target, and the newest one wins.
-	const contextEdits = new Map<string, string | null>();
+	const contextEdits = new ContextEdits<string>();
 	for await (const line of linesFromEnd(file)) {
 		const { head, parsed } = headOf(line);
 		// The session header is the tree's root, never a leaf; pi's own index skips it too.
@@ -300,9 +312,7 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 		if (fullPage !== null) return page(fullPage);
 		if (head.type === "context_edit") {
 			const entry = parsed ?? parseLine(line, true);
-			if (typeof entry?.targetId === "string" && !contextEdits.has(entry.targetId)) {
-				contextEdits.set(entry.targetId, entry.replacement ? clipMiddle(textOf(entry.replacement.content), TOOL_TEXT_LIMIT) : null);
-			}
+			if (typeof entry?.targetId === "string") contextEdits.edit(entry.targetId, entry.replacement ? clipMiddle(textOf(entry.replacement.content), TOOL_TEXT_LIMIT) : null);
 		} else if (head.type === "custom") {
 			// Edit markers and other custom entries carry no message.
 		} else if (head.type === "message" && head.role === "toolResult") {
@@ -310,13 +320,14 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 			const result = entry?.message;
 			if (typeof result?.toolCallId === "string") {
 				const view = toolResultView(result, result.isError === true, typeof result.toolName === "string" ? result.toolName : undefined, head.id);
-				const replacement = contextEdits.get(head.id);
+				const replacement = contextEdits.agentEdit(head.id)?.replacement;
 				results.set(result.toolCallId, typeof replacement === "string" ? { ...view, contextReplacement: replacement } : view);
 			}
 		} else if (head.type === "message" && (head.role === undefined || head.role === "user" || head.role === "assistant")) {
 			const entry = parsed ?? parseLine(line);
 			const message = entry ? toMessage(entry, results) : null;
-			if (message?.role === "assistant" && contextEdits.get(head.id) === null && !isRecoveryOmission(entry?.message)) message.dropped = true;
+			if (message?.role === "assistant" && contextEdits.agentEdit(head.id)?.replacement === null) message.dropped = true;
+			if (entry?.message?.role === "assistant") contextEdits.passReply();
 			if (message) newestFirst.push(message);
 			if (message?.role === "user") childUser = message;
 			if (newestFirst.length >= limit) {
@@ -390,9 +401,7 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 	let contextFound = false;
 	let calledCost = 0;
 	// Context edits by target, newest first, as the transcript reads them: the target comes later in this walk.
-	const contextEdits = new Map<string, unknown>();
-	// What an edited tool result freed, until its reply says whether pi omitted the pair as a failed attempt.
-	const pendingFreed = new Map<string, number>();
+	const contextEdits = new ContextEdits<unknown>();
 	for await (const line of linesFromEnd(file)) {
 		const { head } = headOf(line);
 		if (!head || head.type === "session") continue;
@@ -401,20 +410,11 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 		if (head.type === "compaction" && !contextFound) compactedSince = true;
 		if (head.type === "context_edit") {
 			const entry = parseLine(line, true);
-			if (typeof entry?.targetId === "string" && !contextEdits.has(entry.targetId)) contextEdits.set(entry.targetId, entry.replacement ? entry.replacement.content : null);
-		} else if (contextEdits.has(head.id) || (pendingFreed.size > 0 && head.type === "message" && head.role === "assistant")) {
-			const message = parseLine(line)?.message as (SessionEntry["message"] & { stopReason?: unknown; toolCallId?: unknown }) | undefined;
-			const replacement = contextEdits.get(head.id);
-			const freed = contextEdits.has(head.id) ? Math.max(0, tokensOf(message?.content) - (replacement == null ? 0 : tokensOf(replacement))) : 0;
-			if (message?.role === "toolResult" && typeof message.toolCallId === "string") pendingFreed.set(message.toolCallId, freed);
-			else if (message?.role === "assistant") {
-				const recovery = isRecoveryOmission(message);
-				for (const id of toolCallIdsOf(message.content)) {
-					if (!recovery) usage.freedTokens += pendingFreed.get(id) ?? 0;
-					pendingFreed.delete(id);
-				}
-				if (!recovery) usage.freedTokens += freed;
-			} else usage.freedTokens += freed;
+			if (typeof entry?.targetId === "string") contextEdits.edit(entry.targetId, entry.replacement ? entry.replacement.content : null);
+		} else {
+			const edit = contextEdits.agentEdit(head.id);
+			if (edit) usage.freedTokens += Math.max(0, tokensOf(parseLine(line)?.message?.content) - (edit.replacement === null ? 0 : tokensOf(edit.replacement)));
+			if (head.type === "message" && head.role === "assistant") contextEdits.passReply();
 		}
 		if (SPENDING_ENTRIES.has(head.type) && line.whole().includes('"usage"')) {
 			const entry = parseLine(line) as (SessionEntry & { usage?: UsageRecord; provider?: unknown }) | null;
@@ -458,7 +458,6 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 		}
 		if (wanted === null) break;
 	}
-	for (const freed of pendingFreed.values()) usage.freedTokens += freed;
 	return usage;
 }
 
