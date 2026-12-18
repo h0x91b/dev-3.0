@@ -19,8 +19,10 @@ export interface FakeRequestLog {
 	authorization: string;
 	/** The system prompt, which carries the context files pi loaded. */
 	system: string;
-	/** The dev3 meter lines the call carried (`meter.ts`). */
+	/** The dev3 meter lines the call carried (`meter.ts`), in order. */
 	meters: string[];
+	/** Every message exactly as sent, meters included: shows whether each request extends the one before it. */
+	raw: string[];
 }
 
 export interface FakeOpenAI {
@@ -136,7 +138,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				messages?: ChatMessage[];
 				tools?: { function?: { name?: string } }[];
 			};
-			// dev3's meter rides on every call as a trailing user message: logged, then set aside so the scripts below see the
+			// dev3's meters ride on every call as user messages: logged, then set aside so the scripts below see the
 			// conversation as a model would read it.
 			const meters = (body.messages ?? []).filter(isMeter).map(messageText);
 			const messages = (body.messages ?? []).filter((m) => !isMeter(m));
@@ -149,6 +151,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				tools: (body.tools ?? []).map((t) => t.function?.name ?? ""),
 				authorization: req.headers.get("authorization") ?? "",
 				meters,
+				raw: (body.messages ?? []).map((message) => JSON.stringify(message)),
 				system: messages
 					.filter((m) => m.role === "system" || m.role === "developer")
 					.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))

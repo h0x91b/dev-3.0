@@ -30,7 +30,7 @@ interface Turn {
 	result: HarnessTurnResult;
 	events: Record<string, number>;
 	toolResults: string[];
-	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[] }[];
+	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[]; raw: string[] }[];
 }
 
 const SCENARIOS = [
@@ -153,16 +153,30 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(sessionFiles[0]).toMatch(/_resumed\.jsonl$/);
 	});
 
-	it("shows the model a meter on every call, never stored: one line per call, its turn counted from the session", () => {
+	it("shows the model a meter on every call, never stored: the fresh one last, its message and call counted", () => {
 		const one = output<Turn>("one-turn");
-		expect(one.requests.map((r) => r.meters.length)).toEqual([1, 1]);
-		expect(one.requests[0]?.meters[0]).toMatch(/^\[dev3 meter\] turn 1 · context (unknown|\S+) of 128k tokens/);
+		const fresh = one.requests.map((r) => r.meters[r.meters.length - 1]);
+		expect(fresh[0]).toBe("[dev3 meter] message 1 · call 1 · context unknown of 128k tokens");
+		// The second call reads the first reply's usage (the fake reports 15 tokens).
+		expect(fresh[1]).toBe("[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%)");
+		for (const r of one.requests) expect(r.raw[r.raw.length - 1]).toContain("[dev3 meter]");
 		const { turns } = output<{ turns: Turn[] }>("resume");
-		expect(turns.map((t) => t.requests[0]?.meters)).toEqual([
-			[expect.stringMatching(/^\[dev3 meter\] turn 1 /)],
-			[expect.stringMatching(/^\[dev3 meter\] turn 2 /)],
-			[expect.stringMatching(/^\[dev3 meter\] turn 3 /)],
+		expect(turns.map((t) => t.requests[0]?.meters[t.requests[0].meters.length - 1])).toEqual([
+			expect.stringMatching(/^\[dev3 meter\] message 1 · call 1 /),
+			expect.stringMatching(/^\[dev3 meter\] message 2 · call 1 /),
+			expect.stringMatching(/^\[dev3 meter\] message 3 · call 1 /),
 		]);
+	});
+
+	it("sends an append-only message list: each call extends the one before, within a run and across resumed turns (review 2662 W4)", () => {
+		const extendsPrevious = (calls: string[][]) =>
+			calls.slice(1).map((call, index) => call.length > calls[index].length && calls[index].every((message, at) => call[at] === message));
+		const one = output<Turn>("one-turn");
+		expect(extendsPrevious(one.requests.map((r) => r.raw))).toEqual([true]);
+		const { turns } = output<{ turns: Turn[] }>("resume");
+		const calls = turns.flatMap((t) => t.requests.map((r) => r.raw));
+		expect(calls.length).toBeGreaterThanOrEqual(6);
+		expect(extendsPrevious(calls).every(Boolean)).toBe(true);
 	});
 
 	it("resolves a prompt an extension command handles with no run and no model request", () => {

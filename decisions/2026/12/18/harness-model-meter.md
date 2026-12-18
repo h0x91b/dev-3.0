@@ -1,32 +1,46 @@
-# The dev3 harness shows the model a meter as a trailing, unstored message
+# The dev3 harness shows the model a meter, re-created append-only on every call
 
 ## Context
 
 The own-harness design note (§7, FreeHand lessons) asks to give the model a meter: turn, context and cost. Before this
-change no turn carried one. The next stage will let the model manage its own context through pi's `context_edit`
+change no turn carried one. The next stage (H10) lets the model manage its own context through pi's `context_edit`
 entries, so the numbers need one owner that both the meter and that stage read.
+
+## Investigation
+
+A first version appended one line from a `context` handler and let it vanish on the next call (review 2662). To a
+provider that is a history edit on every call: Anthropic puts its conversation cache breakpoint on the last user block
+(`pi-ai` `anthropic-messages.js`), so every tool step re-wrote the whole history and dropped earlier thinking blocks;
+the Codex websocket transport lost its delta continuation the same way. Returning a changed list from `context` also
+makes pi fold mid-conversation system patches (task notes) into a rebuilt head.
 
 ## Decision
 
-`src/bun/harness/meter.ts`:
-- `readMeter(ctx)` is the seam. It counts the user messages on the session's active branch (turn), takes
-  `ctx.getContextUsage()` (context tokens and window), and sums the branch's assistant `usage.cost.total` (cost; null
-  when no reply is priced).
-- `formatMeter` writes one line in fixed words, such as `[dev3 meter] turn 4 · context 42.1k of 400k tokens (11%) ·
-  cost so far $0.123`.
-- `meterExtension` registers a `context` handler on every turn (`turn.ts`, `dev3-meter`). The handler appends that line
-  as a `custom` message with `display: false`. pi applies a `context` result to that one model call only, so the session
-  file, the transcript and later turns never contain it. The contract suite checks this: the message counts the model
-  sees stay 2 → 6 → 10 across resumed turns, each call carries exactly one meter, and its turn number grows.
+`src/bun/harness/meter.ts`, registered last in `turn.ts`'s `extensionFactories`:
+- `context_with_system` handler, so pi's system messages stay where they are, and every `context` handler (H10's
+  pruning included) has already run.
+- `withMeters` inserts, before every assistant message, the meter that call saw, and appends the fresh one. Each line is
+  a pure function of the messages before it (`meterAt`) plus `meterBase` (what compaction took out of view, matched by
+  role and timestamp, constant until the next compaction). Its timestamp is the previous message's. Same input, same
+  bytes, so each request is a prefix of the next. Nothing is stored: pi applies the result to that call only.
+- Fixed words: `[dev3 meter] message 4 · call 12 · context 42.1k of 400k tokens (11%) · cost so far $0.123`. Context is
+  the last good reply's reported usage; cost sums replies and a subagent's `details.usage.cost` (H9).
+- No cost segment for a provider the account reaches through a subscription (`isSubscriptionSignIn`): pi's catalog
+  carries API list prices the user does not pay. API-key accounts keep it.
+- `meterAt` is the seam H10 reads soft and hard limits from.
 
 ## Risks
 
-- pi sends a custom message as a user message. After a tool result, that puts a short user message last, which some
-  providers might weigh. It is plainly labelled, and it is the only placement that does not break the prompt cache.
-- Cost covers the active branch, compacted entries included. It is not an invoice, and a subscription model has no cost.
+- The window is the current model's for every line. Switching models changes past lines, but a model switch starts a
+  fresh cache anyway. A catalog refresh that changes a window mid-session breaks the cache once.
+- pi sends a custom message as a user message, so a short user message follows each tool result.
+- The contract suite pins the property: each call's raw message list extends the previous one, within a run and across
+  resumed turns, and ends with the meter.
 
 ## Alternatives considered
 
-- **System prompt (`before_agent_start` or `context_with_system`).** Rejected: a changing system prompt invalidates the
-  prompt cache on every call, and `before_agent_start` runs once per run, so the numbers go stale over a long run.
-- **A tool the model calls (`get_meter`).** Rejected: the model has to remember to ask, and it costs a round trip.
+- **Persist the meter** as a hidden entry per call: cache-safe, but kept forever and visible to the transcript.
+- **A turn-scoped system message** (`clear_at`): a beta on some models only, not exposed by pi.
+- **Keep the deletion and move the cache breakpoint** in `before_provider_request`: one provider only, and thinking
+  blocks are still dropped.
+- **A tool the model calls (`get_meter`)**: the model has to remember to ask, and it costs a round trip.
