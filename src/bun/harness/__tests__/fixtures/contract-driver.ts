@@ -850,7 +850,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			// The fixtures run on a fixed account; nothing is stored.
 			saveAccount: async () => {},
 			dev3Home: join(workDir, "conversation-home"),
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -887,7 +887,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			// The fixtures run on a fixed account; nothing is stored.
 			saveAccount: async () => {},
 			dev3Home: join(workDir, "tools-home"),
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-think" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -917,7 +917,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			// The fixtures run on a fixed account; nothing is stored.
 			saveAccount: async () => {},
 			dev3Home,
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -954,7 +954,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			// The fixtures run on a fixed account; nothing is stored.
 			saveAccount: async () => {},
 			dev3Home,
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-ask" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,

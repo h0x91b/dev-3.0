@@ -58,7 +58,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		approval: null,
 		extensionFailure: null,
 		unsentTurn: null,
-		composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice },
+		composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice },
 		...over,
 	};
 }
@@ -237,6 +237,14 @@ describe("HarnessReplyMarkdown images", () => {
 });
 
 describe("HarnessConversationView", () => {
+	it("names the account with its sign-in's email inside the streamer mask", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ composer: { account: { id: "acc-1", label: "ChatGPT", email: "me@example.com", signedIn: true, status: "ready" }, choice } }),
+		);
+		renderView();
+		await waitFor(() => expect(screen.getByTestId("harness-account").querySelector(".streamer-private")).toHaveTextContent("ChatGPT · me@example.com"));
+	});
+
 	it("shows a load failure with a retry that reads the conversation again", async () => {
 		request.getHarnessConversation.mockRejectedValueOnce(new Error("The own harness is off"));
 		renderView();
@@ -540,7 +548,7 @@ describe("HarnessConversationView", () => {
 
 	it.each([
 		["no account at all", null, "No dev3 harness account is signed in."],
-		["its account signed out", { id: "acc-1", label: "Work", signedIn: false, status: "signed-out" as const }, "Signed out. Sign this account in again to continue."],
+		["its account signed out", { id: "acc-1", label: "Work", email: null, signedIn: false, status: "signed-out" as const }, "Signed out. Sign this account in again to continue."],
 	])("disables the composer with %s and points to Settings → Accounts", async (_case, account, notice) => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account, choice: null } }));
 		const navigate = renderView();
@@ -554,8 +562,8 @@ describe("HarnessConversationView", () => {
 	});
 
 	it.each([
-		["its account removed, still named", { id: "acc-1", label: "Work", signedIn: false, status: "removed" as const }, "This task's account was removed. Start a new variant on another account to continue.", "Work"],
-		["a terminal agent's account", { id: "pi-7", label: null, signedIn: false, status: "not-harness" as const }, "This task ran on a terminal agent's account, not a dev3 harness account. Start a new variant on a dev3 harness account to continue.", null],
+		["its account removed, still named", { id: "acc-1", label: "Work", email: null, signedIn: false, status: "removed" as const }, "This task's account was removed. Start a new variant on another account to continue.", "Work"],
+		["a terminal agent's account", { id: "pi-7", label: null, email: null, signedIn: false, status: "not-harness" as const }, "This task ran on a terminal agent's account, not a dev3 harness account. Start a new variant on a dev3 harness account to continue.", null],
 	])("disables the composer with %s, offering no Settings link that cannot bring it back", async (_case, account, notice, label) => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account, choice: null } }));
 		renderView();
@@ -644,7 +652,7 @@ describe("HarnessConversationView model switching (choice on the task)", () => {
 			{ provider: "fake", id: "fake-text", name: "Fake text" },
 			{ provider: "fake", id: "fake-markdown", name: "Fake markdown" },
 		]);
-		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", signedIn: true }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake-text" } } });
+		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", email: null, signedIn: true }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake-text" } } });
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
 		fireEvent.click(screen.getByRole("button", { name: "Model" }));

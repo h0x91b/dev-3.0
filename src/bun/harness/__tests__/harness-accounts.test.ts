@@ -129,6 +129,23 @@ describe("the registry", () => {
 		]);
 		expect(parseHarnessSignIns(null)).toEqual([]);
 	});
+
+	it("reads a sign-in's email from a field pi stored or from the OAuth token's claims, never from an API key", () => {
+		const jwt = (claims: unknown) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+		expect(
+			parseHarnessSignIns({
+				"openai-codex": { type: "oauth", access: jwt({ "https://api.openai.com/profile": { email: "me@example.com" } }) },
+				other: { type: "oauth", access: "opaque", email: "you@example.com" },
+				plain: { type: "oauth", access: jwt({ email: "not-an-email" }) },
+				google: { type: "api_key", key: "y", email: "key@example.com" },
+			}),
+		).toEqual([
+			{ provider: "openai-codex", type: "oauth", email: "me@example.com" },
+			{ provider: "other", type: "oauth", email: "you@example.com" },
+			{ provider: "plain", type: "oauth" },
+			{ provider: "google", type: "api_key" },
+		]);
+	});
 });
 
 describe("isolation from terminal agents' accounts", () => {
@@ -155,8 +172,8 @@ describe("isolation from terminal agents' accounts", () => {
 		registerHarnessAccount(unsigned, "Empty", root);
 		expect(harnessComposerAccounts(root)).toEqual({
 			accounts: [
-				{ id, label: "Claude", signedIn: true },
-				{ id: unsigned, label: "Empty", signedIn: false },
+				{ id, label: "Claude", email: null, signedIn: true },
+				{ id: unsigned, label: "Empty", email: null, signedIn: false },
 			],
 			activeId: id,
 		});

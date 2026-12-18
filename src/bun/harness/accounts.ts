@@ -8,7 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type HarnessAccountInfo, type HarnessAccountsState, parseHarnessSignIns, type HarnessSignIn } from "../../shared/harness-accounts";
+import { harnessAccountEmail, type HarnessAccountInfo, type HarnessAccountsState, parseHarnessSignIns, type HarnessSignIn } from "../../shared/harness-accounts";
 import { DEV3_HOME } from "../paths";
 import type { HarnessAccount } from "./runner";
 
@@ -195,7 +195,12 @@ export async function harnessAccount(accountId: string, root: string = defaultHa
 export function harnessComposerAccounts(root: string = defaultHarnessAccountsRoot()) {
 	const { accounts, defaultId } = listHarnessAccounts(root);
 	return {
-		accounts: accounts.map((account) => ({ id: account.id, label: account.label, signedIn: account.signIns.length > 0 })),
+		accounts: accounts.map((account) => ({
+			id: account.id,
+			label: account.label,
+			email: harnessAccountEmail(account),
+			signedIn: account.signIns.length > 0,
+		})),
 		activeId: defaultId,
 	};
 }

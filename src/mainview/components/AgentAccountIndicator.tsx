@@ -17,7 +17,7 @@ import { autoCandidateTotal, autoReasonText, useAutoAccountPreview } from "./aut
 import type { CodingAgent } from "../../shared/types";
 import { findAgentConfig } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
-import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignInState, dev3FallbackAccount, harnessProviderName } from "../../shared/harness-accounts";
+import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignInState, dev3FallbackAccount, harnessAccountEmail, harnessProviderName } from "../../shared/harness-accounts";
 import HarnessSignInModal from "./global-settings/HarnessSignInModal";
 import type {
 	AgentRateLimitSnapshot,
@@ -679,7 +679,10 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 	const rows: PopoverRow[] = (state?.accounts ?? []).map((account) => ({
 		key: account.id,
 		label: account.label,
-		sub: account.signIns.length > 0 ? account.signIns.map((signIn) => harnessProviderName(signIn.provider)).join(" · ") : t("harnessAccounts.notSignedIn"),
+		sub:
+			account.signIns.length > 0
+				? account.signIns.map((signIn) => (signIn.email ? `${harnessProviderName(signIn.provider)} (${signIn.email})` : harnessProviderName(signIn.provider))).join(" · ")
+				: t("harnessAccounts.notSignedIn"),
 		planLabel: null,
 		workspaceLabel: null,
 		isApi: false,
@@ -688,6 +691,7 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 		onSelect: () => void select(account),
 	}));
 	const label = active?.label ?? t("launch.dev3NoAccount");
+	const email = active ? harnessAccountEmail(active) : null;
 
 	return (
 		<>
@@ -704,8 +708,9 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 				<span aria-hidden className="text-xs leading-none shrink-0" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
 					{"\u{F0004}"}
 				</span>
-				<span title={label} className={`truncate ${active ? "streamer-private" : ""}`}>
+				<span title={email ? undefined : label} className={`truncate ${active ? "streamer-private" : ""}`} data-testid="dev3-account-label">
 					{label}
+					{email && email !== label && <span className="text-fg-muted"> · {email}</span>}
 				</span>
 				<span aria-hidden className="text-micro leading-none shrink-0 text-fg-muted" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
 					{"\u{F0140}"}

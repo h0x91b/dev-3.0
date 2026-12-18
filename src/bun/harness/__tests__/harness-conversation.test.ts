@@ -117,7 +117,7 @@ let savedAccounts: Array<{ taskId: string; accountId: string; accountLabel: stri
 
 function service(
 	over: Partial<ConversationDeps> = {},
-	accounts: HarnessComposerAccount[] = [{ id: "acc-1", label: "Work", signedIn: true }],
+	accounts: HarnessComposerAccount[] = [{ id: "acc-1", label: "Work", email: null, signedIn: true }],
 	activeId: string | null = null,
 	script: FakeScript = {},
 ) {
@@ -244,14 +244,14 @@ describe("harness conversations", () => {
 
 	it("runs the variant's own account and model, and keeps a model change on the task with its mode", async () => {
 		const accounts = [
-			{ id: "acc-1", label: "One", signedIn: true },
-			{ id: "acc-2", label: "Two", signedIn: true },
+			{ id: "acc-1", label: "One", email: null, signedIn: true },
+			{ id: "acc-2", label: "Two", email: null, signedIn: true },
 		];
 		const saved: string[] = [];
 		const { conversations } = service({ saveConfigId: async (_ids, configId) => void saved.push(configId) }, accounts, "acc-1");
 		const variant = { ...task, accountId: "acc-2", configId: "dev3-ask-changes" };
 		expect(await conversations.composer(variant)).toEqual({
-			account: { id: "acc-2", label: "Two", signedIn: true, status: "ready" },
+			account: { id: "acc-2", label: "Two", email: null, signedIn: true, status: "ready" },
 			choice: { accountId: "acc-2", model: { provider: "default", id: "model-of-acc-2" } },
 		});
 		const picked = { provider: "openrouter", id: "vendor/model-x" };
@@ -269,9 +269,9 @@ describe("harness conversations", () => {
 
 	it("gives a variant launched without an account the one a launch picks: the default, else the first signed in; a fixed one never falls back", async () => {
 		const accounts = [
-			{ id: "signed-out", label: "Out", signedIn: false },
-			{ id: "acc-1", label: "One", signedIn: true },
-			{ id: "acc-2", label: "Two", signedIn: true },
+			{ id: "signed-out", label: "Out", email: null, signedIn: false },
+			{ id: "acc-1", label: "One", email: null, signedIn: true },
+			{ id: "acc-2", label: "Two", email: null, signedIn: true },
 		];
 		const launchedOnDefault = { ...task, accountId: null };
 		expect((await service({}, accounts, "acc-2").conversations.composer(launchedOnDefault)).choice).toEqual({
@@ -279,7 +279,7 @@ describe("harness conversations", () => {
 			model: { provider: "default", id: "model-of-acc-2" },
 		});
 		const signedOut = service({}, accounts, "acc-1").conversations;
-		expect(await signedOut.composer({ ...task, accountId: "signed-out" })).toEqual({ account: { id: "signed-out", label: "Out", signedIn: false, status: "signed-out" }, choice: null });
+		expect(await signedOut.composer({ ...task, accountId: "signed-out" })).toEqual({ account: { id: "signed-out", label: "Out", email: null, signedIn: false, status: "signed-out" }, choice: null });
 		await expect(signedOut.send(project, { ...task, accountId: "signed-out" }, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
 		// No default: the first signed-in account, as `dev3FallbackAccount` picks at launch (review 2582 N5).
 		expect((await service({}, accounts, null).conversations.composer(launchedOnDefault)).account).toMatchObject({ id: "acc-1", status: "ready" });
@@ -290,13 +290,13 @@ describe("harness conversations", () => {
 	});
 
 	it("names a removed account by the label stored with it, and calls an id dev3 never fixed a terminal agent's", async () => {
-		const { conversations } = service({}, [{ id: "acc-1", label: "One", signedIn: true }], "acc-1");
+		const { conversations } = service({}, [{ id: "acc-1", label: "One", email: null, signedIn: true }], "acc-1");
 		expect(await conversations.composer({ ...task, accountId: "gone", accountLabel: "Old work" })).toEqual({
-			account: { id: "gone", label: "Old work", signedIn: false, status: "removed" },
+			account: { id: "gone", label: "Old work", email: null, signedIn: false, status: "removed" },
 			choice: null,
 		});
 		expect(await conversations.composer({ ...task, accountId: "pi-account" })).toEqual({
-			account: { id: "pi-account", label: null, signedIn: false, status: "not-harness" },
+			account: { id: "pi-account", label: null, email: null, signedIn: false, status: "not-harness" },
 			choice: null,
 		});
 		await expect(conversations.send(project, { ...task, accountId: "pi-account" }, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
@@ -305,8 +305,8 @@ describe("harness conversations", () => {
 
 	it("fixes an unfixed variant on its first turn's account: a later default change or removal never moves it (review 2582 B1)", async () => {
 		const accounts = [
-			{ id: "acc-1", label: "One", signedIn: true },
-			{ id: "acc-2", label: "Two", signedIn: true },
+			{ id: "acc-1", label: "One", email: null, signedIn: true },
+			{ id: "acc-2", label: "Two", email: null, signedIn: true },
 		];
 		let activeId = "acc-1";
 		const variant: { id: string; worktreePath: string | null; accountId?: string | null; accountLabel?: string | null } = { ...task, accountId: null };
@@ -330,7 +330,7 @@ describe("harness conversations", () => {
 		await settledPushes();
 		expect(savedAccounts).toHaveLength(1);
 		accounts.splice(0, 1);
-		expect(await conversations.composer(fixed)).toEqual({ account: { id: "acc-1", label: "One", signedIn: false, status: "removed" }, choice: null });
+		expect(await conversations.composer(fixed)).toEqual({ account: { id: "acc-1", label: "One", email: null, signedIn: false, status: "removed" }, choice: null });
 		await expect(conversations.send(project, fixed, "third")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
 		expect(requests).toHaveLength(2);
 	});
@@ -972,7 +972,7 @@ describe("harness conversations", () => {
 			const { conversations } = service({}, accounts);
 			conversations.enqueue(project, task, "anyone there?");
 			await vi.waitFor(() => expect(boardChanges).toHaveLength(1));
-			accounts.push({ id: "acc-1", label: "Work", signedIn: true });
+			accounts.push({ id: "acc-1", label: "Work", email: null, signedIn: true });
 			await conversations.conversation(project, task);
 			await vi.waitFor(() => expect(requests).toHaveLength(1));
 			expect(requests[0].prompt).toBe("anyone there?");

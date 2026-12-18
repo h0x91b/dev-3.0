@@ -19,6 +19,7 @@ function SignInChip({ signIn, onSignOut, t }: { signIn: HarnessSignIn; onSignOut
 		<span className="inline-flex items-center gap-1 text-fg-2 text-xs pl-2 pr-0.5 py-0.5 bg-raised rounded" data-testid={`harness-sign-in-chip-${signIn.provider}`}>
 			<span>{name}</span>
 			{signIn.type === "api_key" ? <span className="text-fg-muted">· {t("harnessAccounts.apiKey")}</span> : null}
+			{signIn.email ? <span className="streamer-private text-fg-muted">· {signIn.email}</span> : null}
 			<button
 				type="button"
 				onClick={(event) => {
