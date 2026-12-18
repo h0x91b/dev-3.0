@@ -25,7 +25,9 @@ function decisionCard(taskId: string, decision: Decision): HTMLElement | null {
 	const selector = decision.kind === "approval"
 		? `[data-testid="harness-approval"]`
 		: `[data-testid="harness-question"][data-tool-call-id="${CSS.escape(decision.toolCallId)}"]`;
-	return pane?.querySelector<HTMLElement>(selector) ?? null;
+	// The newest match: a provider that reuses a call id in a later turn must not send focus to the old card.
+	const matches = pane?.querySelectorAll<HTMLElement>(selector);
+	return matches && matches.length > 0 ? matches[matches.length - 1] : null;
 }
 
 /**

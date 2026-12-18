@@ -45,6 +45,8 @@ export interface TaskPanelDef extends SlotItem {
 	closable?: boolean;
 	/** True when the dock's "+" menu may open this panel for the task. Absent: only its own trigger opens it. */
 	openable?: (task: Task | undefined) => boolean;
+	/** On a dock wide enough for two columns, keeps a column of its own beside the tab in front (Session). */
+	pinned?: boolean;
 }
 
 export class TaskPanelsRegistry extends SlotRegistry<TaskPanelDef> {

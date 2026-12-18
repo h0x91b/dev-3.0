@@ -26,16 +26,26 @@ already hosts the artifact and agent-output panels in the same place, with tabs,
   must not run a gated call. Its files are what the task header last read (`branchStatusCache`, any compare ref), so
   the two agree and nothing polls twice; with nothing read yet it asks once, the header's way
   (`branchStatusRequest.ts`). It loads only while it is the tab on screen.
-- A dev3 task's dock follows the pane at 42 % (min 420 px) until the user sizes it. That width is kept under its own key
+- A dev3 task's dock follows the pane at max(420 px, 42 %, pane − 1000 px) until the user sizes it, so from about
+  1724 px the chat stops at 1000 px and the dock takes the rest. The formula has no step, unlike a 1900 px breakpoint. That width is kept under its own key
   (`dev3-conversation-dock-width`), written only by a drag that moved or by the keyboard; a double-click restores the
   42 %. The artifact dock's key is written on every change, so nearly every install already has one and the 42 % would
   never apply.
+- **Narrow and wide panes (dev3 conversations only).** Under 1180 px the dock is a drawer over the chat,
+  min(520 px, 62 %), with no resize handle. It starts closed and its open state lives in memory per task
+  (`setTaskDockDrawerOpen`), apart from the Hide flag, so crossing 1180 px never flips the wide-screen choice. Show,
+  ⌘\ and a panel brought to the front open it; Escape inside it, a pointer down or focus elsewhere in the pane close it
+  (so a Session row that focuses a card in the chat also uncovers it). From 900 px of dock (1900 px of pane at the auto
+  width) a `pinned` panel, Session, gets a 380 px column of its own: a second seat for the same live instance, and the
+  strip carries the other tabs. Terminal tasks keep the side dock as it was: an artifact beside a TUI is not drawn
+  over.
 - The copy says "Panels" / "side panels", never "Inspector": the UX bible already uses that word for the task info
   panel.
 
 ## Risks
 
 - The hidden flag is global, like the file explorer's mode: hiding on one task hides every task's dock.
+- The drawer has no scrim and no focus trap: the chat stays live under its edge, and Tab can leave it (which closes it).
 - ⌘\ is claimed on every task route, terminal tasks included, where it also hides the artifact panel.
 
 ## Alternatives considered

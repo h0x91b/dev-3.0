@@ -24,6 +24,7 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					component: SessionPanel,
 					closable: false,
 					openable: isDev3Variant,
+					pinned: true,
 				});
 				// The viewer closes itself (its own Close), so its tab has no ✕.
 				pluginCtx.taskPanels.register({
