@@ -39,6 +39,7 @@ import { toast } from "../toast";
 import { useT, type TranslationKey } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { useOverlayLayer } from "../utils/useOverlayLayer";
+import { useStreamerMode } from "../streamer-mode";
 import { CapturedAgeSuffix, LimitsNotReported, UsageBar, severityText, useSpendLimitDetail, useWindowLabel } from "./rate-limit-ui";
 
 /** Fired on window after any account mutation (switch from this popover,
@@ -388,6 +389,8 @@ function SwitcherPopover({
 	triggerRef: RefObject<HTMLButtonElement | null>;
 }) {
 	const t = useT();
+	// A native tooltip is not blurred: in streamer mode a row's email must not sit in one.
+	const streamer = useStreamerMode();
 	const menuRef = useRef<HTMLDivElement>(null);
 	const [pos, setPos] = useState({ top: anchor.top, left: anchor.left });
 	const [visible, setVisible] = useState(false);
@@ -512,7 +515,7 @@ function SwitcherPopover({
 										<span className="mt-1 flex flex-wrap items-center gap-1.5 min-w-0">
 											{showSub ? (
 												<span
-													title={row.sub ?? undefined}
+													title={streamer ? undefined : (row.sub ?? undefined)}
 													className="text-fg-3 text-xs font-mono truncate max-w-full streamer-private"
 												>
 													{row.sub}

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
 	applyCodexCatalog,
+	catalogFailureReason,
 	type CatalogModel,
 	type CatalogRuntime,
 	CODEX_CATALOG_RETRY_MS,
@@ -12,6 +13,7 @@ import {
 	fetchCodexModels,
 	parseCodexModels,
 } from "../codex-catalog";
+import { CODEX_MODEL_MIN_CLI_VERSION, isCliVersionAtLeast, parseCliVersion } from "../../../shared/agent-model-cli-requirements";
 
 const builtin: CatalogModel[] = [
 	{ id: "gpt-5.6-sol", name: "GPT-5.6 Sol", contextWindow: 200_000 },
@@ -156,5 +158,27 @@ describe("applyCodexCatalog", () => {
 		now += CODEX_CATALOG_RETRY_MS + 1;
 		await applyCodexCatalog(runtime, state, { refresh: false, fetch: fetchMock as never, now: () => now, onError });
 		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("CODEX_MODELS_CLIENT_VERSION (review 2661 N5)", () => {
+	it("is the newest client version any known Codex model needs, so the backend hides none of them", () => {
+		const needed = Object.values(CODEX_MODEL_MIN_CLI_VERSION)
+			.flatMap((version) => (version ? [parseCliVersion(version)] : []))
+			.filter((version) => version !== null);
+		const newest = needed.reduce((max, version) => (isCliVersionAtLeast(version, max) ? version : max));
+		const ours = parseCliVersion(CODEX_MODELS_CLIENT_VERSION);
+		expect(ours).toEqual(newest);
+	});
+});
+
+describe("catalogFailureReason (review 2661 N3)", () => {
+	it("keeps an HTTP status and known causes, and only the class of anything else", () => {
+		expect(catalogFailureReason(new Error("ChatGPT model list: HTTP 401"))).toBe("HTTP 401");
+		expect(catalogFailureReason(new Error("ChatGPT model list: no models array"))).toBe("unexpected answer");
+		expect(catalogFailureReason(new Error("ChatGPT model list: the account has no usable sign-in"))).toBe("no usable sign-in");
+		const network = new TypeError("fetch failed: https://chatgpt.com/backend-api/codex/models?token=secret");
+		expect(catalogFailureReason(network)).toBe("TypeError");
+		expect(catalogFailureReason("boom")).toBe("string");
 	});
 });
