@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { syncHiddenControlsFromGlobalSettings } from "../../hidden-controls";
 import GlobalHeader from "../GlobalHeader";
 import { I18nProvider } from "../../i18n";
+import { resetUserInputActivity } from "../../user-input-activity";
+import { resetArtifactActivity } from "../../artifact-activity";
 import type { CodingAgent, Project, Task, UpdateChangelog } from "../../../shared/types";
 import type { Route } from "../../state";
 
@@ -1008,6 +1010,8 @@ describe("GlobalHeader — update countdown", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		vi.useFakeTimers();
+		resetUserInputActivity();
+		resetArtifactActivity();
 		mockedApi.request.getTasks.mockResolvedValue([]);
 		mockedApi.request.applyUpdate.mockResolvedValue(undefined as any);
 		mockedApi.request.saveLastRoute.mockResolvedValue(undefined as any);
@@ -1276,6 +1280,61 @@ describe("GlobalHeader — update countdown", () => {
 		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
 		expect(mockedApi.request.applyUpdate).toHaveBeenCalled();
+	});
+
+	describe("while the user is active", () => {
+		function type() {
+			act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true })); });
+			act(() => { document.body.dispatchEvent(new KeyboardEvent("keyup", { key: "a", code: "KeyA", bubbles: true })); });
+		}
+
+		async function countdownAt12() {
+			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
+			act(() => { vi.advanceTimersByTime(288_000); });
+			expect(screen.getByText(/\(12s\)/)).toBeInTheDocument();
+		}
+
+		it("lifts the countdown to the 30 s left of the quiet window on typing, and again on every later input", async () => {
+			await countdownAt12();
+			type();
+			act(() => { vi.advanceTimersByTime(1000); });
+			expect(screen.getByText(/\(29s\)/)).toBeInTheDocument();
+			for (let i = 0; i < 5; i++) {
+				act(() => { vi.advanceTimersByTime(10_000); });
+				type();
+			}
+			act(() => { vi.advanceTimersByTime(1000); });
+			expect(screen.getByText(/\(29s\)/)).toBeInTheDocument();
+			expect(mockedApi.request.applyUpdate).not.toHaveBeenCalled();
+		});
+
+		it("restarts 30 s after the last input, not before", async () => {
+			await countdownAt12();
+			type();
+			await act(async () => { await vi.advanceTimersByTimeAsync(28_000); });
+			expect(mockedApi.request.applyUpdate).not.toHaveBeenCalled();
+			await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+			expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
+		});
+
+		it("holds the countdown at 30 s while a key stays down, and releases it afterwards", async () => {
+			await countdownAt12();
+			act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true, bubbles: true })); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+			expect(screen.getByText(/\(30s\)/)).toBeInTheDocument();
+			expect(mockedApi.request.applyUpdate).not.toHaveBeenCalled();
+
+			act(() => { document.body.dispatchEvent(new KeyboardEvent("keyup", { key: "Alt", code: "AltLeft", bubbles: true })); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+			expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
+		});
+
+		it("does not slow the countdown for pointer movement alone", async () => {
+			await countdownAt12();
+			act(() => { window.dispatchEvent(new MouseEvent("pointermove", { screenX: 9, screenY: 9 })); });
+			act(() => { vi.advanceTimersByTime(1000); });
+			expect(screen.getByText(/\(11s\)/)).toBeInTheDocument();
+		});
 	});
 
 	// The auto-restart gate must FAIL CLOSED. It reads the restart context over RPC;

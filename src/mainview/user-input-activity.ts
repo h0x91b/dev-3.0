@@ -5,12 +5,18 @@
  * terminal count exactly like keys typed into a form, in a desktop window and in a
  * remote browser tab alike.
  *
+ * A key held down counts as work until it is released (dictation by holding Option
+ * sends one `keydown` and no repeat), and release restarts the quiet window. Holds
+ * are dropped when the page loses focus, a modifier flag says the key is up, or after
+ * {@link HELD_KEY_MAX_MS}, so a lost `keyup` cannot hold dialogs back for good.
+ * See `decisions/2026/12/18/held-key-counts-as-activity.md`.
+ *
  * Installed when this module is imported. `dialog-keyboard-guard.ts` imports it first
  * so these listeners run before the guard can swallow a key.
  */
 
 /** User input only: `scroll` fires for terminal output too; `input` catches dictation that skips `keydown`. */
-const INPUT_EVENTS = ["keydown", "input", "pointerdown", "pointermove", "wheel"] as const;
+const INPUT_EVENTS = ["keydown", "keyup", "input", "pointerdown", "pointermove", "wheel"] as const;
 /** Typing and clicking: what a dialog appearing under the user's hands would intercept. */
 const DELIBERATE_EVENTS = new Set<string>(["keydown", "input", "pointerdown"]);
 
@@ -21,6 +27,17 @@ const DELIBERATE_EVENTS = new Set<string>(["keydown", "input", "pointerdown"]);
  * See `decisions/2026/12/16/answering-agent-requests-is-not-activity.md`.
  */
 export const AGENT_REQUEST_DIALOG_ATTR = "data-agent-request-dialog";
+
+/** A hold older than this no longer counts: its `keyup` was lost. */
+export const HELD_KEY_MAX_MS = 3 * 60_000;
+/** WebKit reports a lock key's keydown/keyup as the toggle turning on/off, not as held. */
+const LOCK_KEY_CODES = new Set(["CapsLock", "NumLock", "ScrollLock"]);
+const MODIFIER_FLAG_OF_CODE: Record<string, "shiftKey" | "ctrlKey" | "altKey" | "metaKey"> = {
+	ShiftLeft: "shiftKey", ShiftRight: "shiftKey",
+	ControlLeft: "ctrlKey", ControlRight: "ctrlKey",
+	AltLeft: "altKey", AltRight: "altKey",
+	MetaLeft: "metaKey", MetaRight: "metaKey",
+};
 
 export const userInput = {
 	/** Any input, pointer movement included, epoch ms. 0 = untouched since load, so a reload is not attention. */
@@ -36,12 +53,49 @@ let pointerY = Number.NaN;
 /** The last event that moved the work clock, and where it stood before: a dialog's portal can still claim it. */
 let lastWorkEvent: Event | null = null;
 let workInputBefore = 0;
+/** `KeyboardEvent.code` of each key pressed as work and not yet released, with its press time. */
+const heldKeys = new Map<string, number>();
+/** The code `lastWorkEvent` added to {@link heldKeys}, if any. */
+let heldByLastWorkEvent: string | null = null;
 
 function insideAgentRequestDialog(target: EventTarget | null): boolean {
 	return target instanceof Element && target.closest(`[${AGENT_REQUEST_DIALOG_ATTR}]`) !== null;
 }
 
+/** A release restarts the quiet window, so dictation that ends here does not open a dialog at once. */
+function stampRelease(now: number): void {
+	userInput.lastDeliberateInputAt = now;
+	userInput.lastWorkInputAt = now;
+}
+
+function releaseKey(e: KeyboardEvent): void {
+	if (e.code === "MetaLeft" || e.code === "MetaRight") {
+		// macOS delivers no keyup for other keys while Cmd is down.
+		if (heldKeys.size === 0) return;
+		heldKeys.clear();
+		stampRelease(Date.now());
+	} else if (heldKeys.delete(e.code)) {
+		stampRelease(Date.now());
+	}
+}
+
+/** An event whose modifier flag is off proves that modifier is up, whatever happened to its `keyup`. */
+function dropReleasedModifiers(e: Event): void {
+	const flags = e as Partial<KeyboardEvent>;
+	if (typeof flags.altKey !== "boolean") return;
+	for (const code of heldKeys.keys()) {
+		const flag = MODIFIER_FLAG_OF_CODE[code];
+		if (flag && flags[flag] === false) heldKeys.delete(code);
+	}
+}
+
 function onInput(e: Event): void {
+	if (e.type === "keyup") {
+		releaseKey(e as KeyboardEvent);
+		dropReleasedModifiers(e);
+		return;
+	}
+	dropReleasedModifiers(e);
 	if (e.type === "pointermove") {
 		// Browsers also fire it when content scrolls under a still cursor — terminal output does that all day.
 		const { screenX, screenY } = e as PointerEvent;
@@ -57,6 +111,20 @@ function onInput(e: Event): void {
 	lastWorkEvent = e;
 	workInputBefore = userInput.lastWorkInputAt;
 	userInput.lastWorkInputAt = now;
+	heldByLastWorkEvent = null;
+	if (e.type === "keydown") holdKey(e as KeyboardEvent, now);
+}
+
+function holdKey(e: KeyboardEvent, now: number): void {
+	if (e.repeat || !e.code || LOCK_KEY_CODES.has(e.code) || heldKeys.has(e.code)) return;
+	heldKeys.set(e.code, now);
+	heldByLastWorkEvent = e.code;
+}
+
+/** Whether a key pressed as work is still down, so the user is typing, dictating or shortcutting right now. */
+export function keyHeldAsWork(now: number = Date.now()): boolean {
+	for (const since of heldKeys.values()) if (now - since < HELD_KEY_MAX_MS) return true;
+	return false;
 }
 
 /**
@@ -66,7 +134,9 @@ function onInput(e: Event): void {
 export function noteAgentRequestInput(e: Event): void {
 	if (e !== lastWorkEvent) return;
 	userInput.lastWorkInputAt = workInputBefore;
+	if (heldByLastWorkEvent !== null) heldKeys.delete(heldByLastWorkEvent);
 	lastWorkEvent = null;
+	heldByLastWorkEvent = null;
 }
 
 /**
@@ -79,6 +149,10 @@ export function noteWorkInput(): void {
 
 if (typeof window !== "undefined") {
 	for (const type of INPUT_EVENTS) window.addEventListener(type, onInput, { capture: true, passive: true });
+	window.addEventListener("blur", () => heldKeys.clear());
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "hidden") heldKeys.clear();
+	});
 }
 
 /** Test seam: each suite starts from a page nobody has touched. */
@@ -88,6 +162,8 @@ export function resetUserInputActivity(): void {
 	userInput.lastWorkInputAt = 0;
 	lastWorkEvent = null;
 	workInputBefore = 0;
+	heldKeys.clear();
+	heldByLastWorkEvent = null;
 	pointerX = Number.NaN;
 	pointerY = Number.NaN;
 }

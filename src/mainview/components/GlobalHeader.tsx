@@ -19,6 +19,7 @@ import { HighlightedText } from "./PaletteShell";
 import { lastProjectForSpace } from "../utils/spaceBoardMemory";
 import { useCompact } from "../utils/useCompact";
 import { useEscapeKey } from "../hooks/useEscapeKey";
+import { secondsUntilUpdateQuiet } from "../update-restart-quiet";
 import { useUpdateDownloadProgress } from "../hooks/useUpdateDownloadProgress";
 import { api, isElectrobun } from "../rpc";
 import { digitKeyLabel, isMac, isRemote } from "../utils/platform";
@@ -259,7 +260,9 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 		}
 		setCountdown(300);
 		const id = setInterval(() => {
-			setCountdown((prev) => (prev === null ? null : Math.max(0, prev - 1)));
+			// The restart is never sooner than 30 s after the user's last input, and the number shown stays true.
+			const quiet = secondsUntilUpdateQuiet();
+			setCountdown((prev) => (prev === null ? null : Math.max(0, prev - 1, quiet)));
 		}, 1000);
 		countdownRef.current = id;
 		return () => {
