@@ -540,11 +540,12 @@ export class HarnessConversations {
 	 * A subagent's transcript by its id (H9 slice 3): a running turn's child from the session id its start event named,
 	 * otherwise from the parent's stored `subagent` result. Null when the conversation has no such subagent.
 	 */
-	async subagentTranscript(project: StorageProject & { id: string }, task: ConversationTask, subagentId: string): Promise<HarnessSubagentTranscript | null> {
+	/** `entryId` names one stored result: a stored card always passes it, so an old repeated id reads its own child. */
+	async subagentTranscript(project: StorageProject & { id: string }, task: ConversationTask, subagentId: string, entryId?: string): Promise<HarnessSubagentTranscript | null> {
 		this.assertEnabled();
 		const dir = this.dir(project, task.id);
-		const live = this.turns.get(task.id)?.subagents.get(subagentId);
-		const file = (live && liveSubagentSessionFile(dir, live)) || (await findSubagentSessionFile(dir, harnessSessionId(task.id, readLedger(dir)), subagentId));
+		const live = entryId === undefined ? this.turns.get(task.id)?.subagents.get(subagentId) : undefined;
+		const file = (live && liveSubagentSessionFile(dir, live)) || (await findSubagentSessionFile(dir, harnessSessionId(task.id, readLedger(dir)), subagentId, entryId));
 		return file ? readHarnessTranscriptFile(file) : null;
 	}
 

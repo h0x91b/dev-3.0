@@ -1,18 +1,19 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState, type ReactNode } from "react";
 import type { HarnessConversationEvent, HarnessSubagentSummary, HarnessToolResult } from "../../../shared/harness-conversation";
 import { I18nProvider } from "../../i18n";
 import { ToolCardChain } from "../../harness-slots/tool-renderers";
-import { SubagentCard, subagentAnswer } from "../SubagentCard";
+import { formatSubagentDuration, SubagentCard, subagentAnswer } from "../SubagentCard";
 import { _resetSubagentLive, applySubagentEvent, MAX_LIVE_TOOLS, subagentFor } from "../subagent-live";
 import { HARNESS_EVENT } from "../useHarnessConversation";
-import type { ToolCardProps } from "../HarnessBlocks";
+import { OpenToolsContext, type ToolCardProps } from "../HarnessBlocks";
 
 const request = vi.hoisted(() => ({ getHarnessSubagentTranscript: vi.fn() }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 
 const ids = { projectId: "p1", taskId: "t1" };
 const usage = { input: 1200, output: 340, cacheRead: 0, cacheWrite: 0, cost: 0.5, priced: true, billing: "api" as const };
-const summary: HarnessSubagentSummary = { subagentId: "run-1:sub:1", label: "scan logs", role: "worker", model: "fake/m", outcome: "settled", usage, durationMs: 2400, notRun: 0 };
+const summary: HarnessSubagentSummary = { subagentId: "run-1:sub:1", cardId: "run-1:sub:1", label: "scan logs", role: "worker", model: "fake/m", outcome: "settled", usage, durationMs: 2400, notRun: 0 };
 const props: ToolCardProps = { id: "call_1", name: "subagent", args: { task: "find the bug", label: "scan logs" }, state: "running", ...ids };
 
 type Push = HarnessConversationEvent extends infer E ? (E extends { kind: infer K } ? Omit<Extract<HarnessConversationEvent, { kind: K }>, "projectId" | "taskId" | "runId"> & { runId?: string } : never) : never;
@@ -100,7 +101,7 @@ describe("SubagentCard (H9 slice 4)", () => {
 		expect(root).toHaveAttribute("data-state", "done");
 		expect(within(root).getByText("Done")).toBeInTheDocument();
 		expect(screen.getByTestId("harness-subagent-label")).toHaveTextContent("scan logs");
-		expect(screen.getByTestId("harness-subagent-usage")).toHaveTextContent("1.2k in · 340 out · $0.50 · 2 s");
+		expect(screen.getByTestId("harness-subagent-usage")).toHaveTextContent("1.2k in · 340 out · $0.50 · 2 sec");
 		expect(request.getHarnessSubagentTranscript).not.toHaveBeenCalled();
 		const header = screen.getByRole("button", { name: /scan logs/ });
 		expect(header).toHaveAttribute("aria-expanded", "false");
@@ -116,7 +117,7 @@ describe("SubagentCard (H9 slice 4)", () => {
 	it("names how it ended, and never shows dollars for a subscription or an unpriced model", () => {
 		const { rerender } = render(card({ result: stored({ outcome: "aborted", usage: { ...usage, billing: "subscription" } }), state: "done" }));
 		expect(screen.getByText("Stopped")).toBeInTheDocument();
-		expect(screen.getByTestId("harness-subagent-usage")).toHaveTextContent("1.2k in · 340 out · on a subscription · 2 s");
+		expect(screen.getByTestId("harness-subagent-usage")).toHaveTextContent("1.2k in · 340 out · on a subscription · 2 sec");
 		rerender(card({ result: stored({ outcome: "error", usage: { ...usage, priced: false } }), state: "done" }));
 		expect(screen.getByText("Failed")).toBeInTheDocument();
 		expect(screen.getByTestId("harness-subagent-usage").textContent).not.toContain("$");
@@ -178,6 +179,53 @@ describe("SubagentCard (H9 slice 4)", () => {
 		expect(screen.queryByText("other.ts")).not.toBeInTheDocument();
 	});
 
+	it("gives old cards that share a repeated id their own open state and their own child's steps (review 2679 W1)", async () => {
+		request.getHarnessSubagentTranscript.mockImplementation(async ({ entryId }: { entryId?: string }) => ({
+			truncated: false,
+			messages: [{ id: "a", at: "x", role: "assistant", blocks: [{ kind: "tool", id: "k1", name: "bash", args: { command: `echo FROM-${entryId}` }, result: { text: "", isError: false } }] }],
+		}));
+		function SharedOpen({ children }: { children: ReactNode }) {
+			const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+			const toggle = (key: string) => setOpen((current) => (current.has(key) ? new Set([...current].filter((k) => k !== key)) : new Set([...current, key])));
+			return <OpenToolsContext.Provider value={{ open, toggle }}>{children}</OpenToolsContext.Provider>;
+		}
+		const old = (entryId: string, label: string) => stored({ subagentId: "subagent-1", entryId, cardId: `entry:${entryId}`, label });
+		render(
+			<I18nProvider>
+				<SharedOpen>
+					<SubagentCard {...props} id="" result={old("r2", "child A")} state="done" />
+					<SubagentCard {...props} id="" result={old("r3", "child B")} state="done" />
+				</SharedOpen>
+			</I18nProvider>,
+		);
+		const [a, b] = screen.getAllByTestId("harness-subagent");
+		fireEvent.click(within(a).getByRole("button", { name: /child A/ }));
+		expect(within(a).getByRole("button", { name: /child A/ })).toHaveAttribute("aria-expanded", "true");
+		expect(within(b).getByRole("button", { name: /child B/ })).toHaveAttribute("aria-expanded", "false");
+		expect(await within(a).findByText(/FROM-r2/)).toBeInTheDocument();
+		fireEvent.click(within(b).getByRole("button", { name: /child B/ }));
+		expect(await within(b).findByText(/FROM-r3/)).toBeInTheDocument();
+		expect(request.getHarnessSubagentTranscript.mock.calls.map(([params]) => params)).toEqual([
+			{ projectId: "p1", taskId: "t1", subagentId: "subagent-1", entryId: "r2" },
+			{ projectId: "p1", taskId: "t1", subagentId: "subagent-1", entryId: "r3" },
+		]);
+	});
+
+	it("never lets a stored call with no summary borrow a running child of the same call id (review 2679 N2)", () => {
+		act(() => started("run-2:sub:1", "call_1", "run-2"));
+		render(card({ result: { text: "Provider error", isError: true }, state: "failed" }));
+		expect(screen.getByTestId("harness-subagent")).not.toHaveAttribute("data-subagent-id");
+		expect(screen.queryByText("Read-only")).not.toBeInTheDocument();
+	});
+
+	it("says how long it ran in the locale's own units", () => {
+		expect(formatSubagentDuration(2400, "en")).toBe("2 sec");
+		expect(formatSubagentDuration(600_000, "en")).toBe("10 min");
+		expect(formatSubagentDuration(41_000, "ru")).toBe("41 с");
+		expect(formatSubagentDuration(600_000, "ru")).toBe("10 мин");
+		expect(formatSubagentDuration(0, "en")).toBe("0 sec");
+	});
+
 	it("draws each card from its own block's result when old sessions repeat an id (review 2676 R1)", () => {
 		render(
 			<I18nProvider>
@@ -208,7 +256,9 @@ describe("SubagentCard (H9 slice 4)", () => {
 		request.getHarnessSubagentTranscript.mockRejectedValue(new Error("boom"));
 		render(card({ result: stored(), state: "done" }));
 		fireEvent.click(screen.getByRole("button", { name: /scan logs/ }));
-		expect(await screen.findByText("Couldn’t load its steps: boom")).toBeInTheDocument();
+		expect(await screen.findByText("Couldn’t load its steps.")).toBeInTheDocument();
+		// The host's message may name a path: it goes to the log, never into the view (review 2679 N3).
+		expect(screen.queryByText(/boom/)).not.toBeInTheDocument();
 	});
 
 	it("is dev3's own card for a subagent call at the end of the renderer chain", () => {

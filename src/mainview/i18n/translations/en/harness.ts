@@ -193,9 +193,11 @@ const harness = {
 	"harnessSubagent.notRun_one": "{count} call not run",
 	"harnessSubagent.notRun_other": "{count} calls not run",
 	"harnessSubagent.tokens": "{input} in · {output} out",
+	"harnessSubagent.usage": "{tokens} · {duration}",
+	"harnessSubagent.usageWithCost": "{tokens} · {cost} · {duration}",
 	"harnessSubagent.subscription": "on a subscription",
 	"harnessSubagent.loading": "Loading its steps…",
-	"harnessSubagent.loadFailed": "Couldn’t load its steps: {error}",
+	"harnessSubagent.loadFailed": "Couldn’t load its steps.",
 	"harnessSubagent.noSteps": "No steps were recorded.",
 	"harnessSubagent.truncated": "Only its latest steps are shown.",
 } as const;

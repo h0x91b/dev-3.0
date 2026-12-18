@@ -16,10 +16,17 @@ export interface HarnessToolResult {
 	subagent?: HarnessSubagentSummary;
 }
 
+/** dev3's own tool that starts a subagent: the host and the renderer name it from here. */
+export const SUBAGENT_TOOL = "subagent";
+
 /** One subagent as its parent's stored result describes it: what its card shows once the turn is over. */
 export interface HarnessSubagentSummary {
-	/** `<parent run>:sub:<spawn>`: the transcript RPC's key and the inspector's tab id. */
+	/** `<parent run>:sub:<spawn>`: the transcript RPC's key and the inspector's tab id. Results stored before v1.67 may repeat theirs. */
 	subagentId: string;
+	/** The stored result's pi entry id; absent on a result pushed before it was stored. Names that one result even when an old id repeats. */
+	entryId?: string;
+	/** The card's identity: `subagentId`, or `entry:<entryId>` for a result stored before ids were unique. */
+	cardId: string;
 	label: string;
 	role: "worker" | "scout";
 	model: string | null;

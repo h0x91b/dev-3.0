@@ -1,6 +1,6 @@
 import { memo, useContext, useEffect, useId, useState } from "react";
 import type { HarnessSubagentTranscript, HarnessSubagentUsage, HarnessTurnOutcome } from "../../shared/harness-conversation";
-import { useT } from "../i18n";
+import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { formatTokens, formatUsd } from "./composer-commands";
 import { OpenToolsContext, ToolCard, type ToolCardProps, type ToolState } from "./HarnessBlocks";
@@ -28,35 +28,50 @@ export function subagentAnswer(text: string): string {
 	return text.replace(/(?:^|\n+)\[subagent "[^\n]*\]$/, "").trim();
 }
 
-type Steps = { status: "loading" } | { status: "failed"; error: string } | { status: "ready"; transcript: HarnessSubagentTranscript };
+type Steps = { status: "loading" } | { status: "failed" } | { status: "ready"; transcript: HarnessSubagentTranscript };
 
-/** The child's tool calls from its own session file, read once when its card opens (the host finds the file). */
-function useStoredSteps(projectId: string, taskId: string, subagentId: string | undefined, wanted: boolean): Steps | null {
+/**
+ * The child's tool calls from its own session file, read once when its card opens (the host finds the file).
+ * `entryId` names the stored result itself: an old session may give two children the same subagent id.
+ */
+function useStoredSteps(projectId: string, taskId: string, subagentId: string | undefined, entryId: string | undefined, wanted: boolean): Steps | null {
 	const [steps, setSteps] = useState<Steps | null>(null);
 	useEffect(() => {
 		if (!wanted || !subagentId) return;
 		let current = true;
 		setSteps({ status: "loading" });
 		api.request
-			.getHarnessSubagentTranscript({ projectId, taskId, subagentId })
+			.getHarnessSubagentTranscript({ projectId, taskId, subagentId, ...(entryId ? { entryId } : {}) })
 			// No file is no steps: a child stopped before it wrote one.
 			.then((transcript) => current && setSteps({ status: "ready", transcript: transcript ?? { messages: [], truncated: false } }))
-			.catch((error: unknown) => current && setSteps({ status: "failed", error: String((error as Error)?.message ?? error) }));
+			.catch((error: unknown) => {
+				// The host's message may name a path, which the view never shows (review 2679 N3).
+				console.warn("[harness] subagent steps could not be read", error);
+				if (current) setSteps({ status: "failed" });
+			});
 		return () => {
 			current = false;
 		};
-	}, [projectId, taskId, subagentId, wanted]);
+	}, [projectId, taskId, subagentId, entryId, wanted]);
 	return steps;
+}
+
+/** A run's length in the locale's own short units: seconds under a minute, whole minutes after. */
+export function formatSubagentDuration(durationMs: number, locale: string): string {
+	const seconds = Math.round(durationMs / 1000);
+	const [value, unit] = seconds < 60 ? [seconds, "second"] : [Math.round(seconds / 60), "minute"];
+	return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "short" }).format(value);
 }
 
 function UsageLine({ usage, durationMs }: { usage: HarnessSubagentUsage; durationMs: number }) {
 	const t = useT();
+	const [locale] = useLocale();
 	const cost = usage.billing === "subscription" ? t("harnessSubagent.subscription") : usage.priced ? `$${formatUsd(usage.cost)}` : null;
+	const tokens = t("harnessSubagent.tokens", { input: formatTokens(usage.input + usage.cacheRead + usage.cacheWrite), output: formatTokens(usage.output) });
+	const duration = formatSubagentDuration(durationMs, locale);
 	return (
 		<span className="shrink-0 text-xs tabular-nums text-fg-3" data-testid="harness-subagent-usage">
-			{t("harnessSubagent.tokens", { input: formatTokens(usage.input + usage.cacheRead + usage.cacheWrite), output: formatTokens(usage.output) })}
-			{cost && ` · ${cost}`}
-			{` · ${Math.max(1, Math.round(durationMs / 1000))} s`}
+			{cost ? t("harnessSubagent.usageWithCost", { tokens, cost, duration }) : t("harnessSubagent.usage", { tokens, duration })}
 		</span>
 	);
 }
@@ -70,11 +85,14 @@ export const SubagentCard = memo(function SubagentCard({ id, args, result, state
 	const bodyId = useId();
 	const shared = useContext(OpenToolsContext);
 	const [ownOpen, setOwnOpen] = useState(false);
-	const open = shared ? shared.open.has(id) : ownOpen;
-	const toggle = () => (shared ? shared.toggle(id) : setOwnOpen((value) => !value));
 	const summary = result?.subagent;
-	const live = useSubagentLive(projectId, taskId, id, summary?.subagentId);
+	// Only a running call looks its child up by call id: a stored one with no summary must not borrow a newer child (review 2679 N2).
+	const live = useSubagentLive(projectId, taskId, state === "running" ? id : null, summary?.subagentId);
 	const subagentId = summary?.subagentId ?? live?.subagentId;
+	// One name for the card across the live and the stored render, unique even where an old session repeats ids (review 2679 W1).
+	const cardKey = summary?.cardId ?? subagentId ?? id;
+	const open = shared ? shared.open.has(cardKey) : ownOpen;
+	const toggle = () => (shared ? shared.toggle(cardKey) : setOwnOpen((value) => !value));
 	const outcome = summary?.outcome ?? live?.end?.outcome;
 	const verdict = verdictOf(outcome, state);
 	const label = summary?.label ?? live?.label ?? (typeof args.label === "string" && args.label ? args.label : t("harnessSubagent.kind"));
@@ -83,7 +101,7 @@ export const SubagentCard = memo(function SubagentCard({ id, args, result, state
 	const task = live?.task ?? (typeof args.task === "string" ? args.task : "");
 	const usage = summary?.usage ?? live?.end?.usage;
 	const durationMs = summary?.durationMs ?? live?.end?.durationMs;
-	const stored = useStoredSteps(projectId, taskId, subagentId, open && !live);
+	const stored = useStoredSteps(projectId, taskId, subagentId, summary?.entryId, open && !live);
 	const word =
 		verdict === "running" ? t("harness.toolRunning") : verdict === "done" ? t("harnessSubagent.done") : verdict === "stopped" ? t("harnessSubagent.stopped") : verdict === "failed" ? t("harnessSubagent.failed") : t("harness.toolNoResult");
 	const childRunning = verdict === "running";
@@ -99,7 +117,7 @@ export const SubagentCard = memo(function SubagentCard({ id, args, result, state
 				aria-expanded={open}
 				aria-controls={bodyId}
 				onClick={toggle}
-				className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-raised-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
+				className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-raised-hover focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
 			>
 				<span className="dev3-ui shrink-0"><span className={`pill ${VERDICT_PILL[verdict]}`}>{word}</span></span>
 				<span className="shrink-0 text-xs text-fg-3">{t("harnessSubagent.kind")}</span>
@@ -128,13 +146,13 @@ export const SubagentCard = memo(function SubagentCard({ id, args, result, state
 						<div className="flex min-w-0 flex-col gap-1.5">
 							<h4 className="text-xs font-medium text-fg-3">{t("harnessSubagent.steps")}</h4>
 							{!tools && stored?.status === "loading" && <p className="text-xs text-fg-muted">{t("harnessSubagent.loading")}</p>}
-							{!tools && stored?.status === "failed" && <p className="text-xs text-danger">{t("harnessSubagent.loadFailed", { error: stored.error })}</p>}
+							{!tools && stored?.status === "failed" && <p className="text-xs text-danger">{t("harnessSubagent.loadFailed")}</p>}
 							{stored?.status === "ready" && stored.transcript.truncated && !liveTools && <p className="text-xs text-fg-muted">{t("harnessSubagent.truncated")}</p>}
 							{tools && tools.length === 0 && !childRunning && <p className="text-xs text-fg-muted">{t("harnessSubagent.noSteps")}</p>}
 							{tools?.map((tool) => (
 								<ToolCard
 									key={tool.id}
-									id={`${subagentId ?? id}/${tool.id}`}
+									id={`${cardKey}/${tool.id}`}
 									name={tool.name}
 									args={tool.args}
 									result={tool.result}

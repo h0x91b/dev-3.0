@@ -100,10 +100,11 @@ export function applySubagentEvent(event: HarnessConversationEvent): void {
  * The child a `subagent` call started: by its id once the stored result names it, else the newest one started
  * for that call id, which only the running turn's children can match.
  */
-export function subagentFor(projectId: string, taskId: string, toolCallId: string, subagentId?: string): SubagentLive | null {
+export function subagentFor(projectId: string, taskId: string, toolCallId: string | null, subagentId?: string): SubagentLive | null {
 	const children = tasks.get(taskKey(projectId, taskId));
 	if (!children) return null;
 	if (subagentId) return children.get(subagentId) ?? null;
+	if (toolCallId === null) return null;
 	let found: SubagentLive | null = null;
 	for (const child of children.values()) if (child.toolCallId === toolCallId) found = child;
 	return found;
@@ -114,7 +115,7 @@ export function subscribeSubagents(listener: () => void): () => void {
 	return () => listeners.delete(listener);
 }
 
-export function useSubagentLive(projectId: string, taskId: string, toolCallId: string, subagentId?: string): SubagentLive | null {
+export function useSubagentLive(projectId: string, taskId: string, toolCallId: string | null, subagentId?: string): SubagentLive | null {
 	return useSyncExternalStore(subscribeSubagents, () => subagentFor(projectId, taskId, toolCallId, subagentId));
 }
 

@@ -194,9 +194,11 @@ const harness = {
 	"harnessSubagent.notRun_one": "{count} llamada sin ejecutar",
 	"harnessSubagent.notRun_other": "{count} llamadas sin ejecutar",
 	"harnessSubagent.tokens": "{input} entrada · {output} salida",
+	"harnessSubagent.usage": "{tokens} · {duration}",
+	"harnessSubagent.usageWithCost": "{tokens} · {cost} · {duration}",
 	"harnessSubagent.subscription": "con suscripción",
 	"harnessSubagent.loading": "Cargando sus pasos…",
-	"harnessSubagent.loadFailed": "No se pudieron cargar sus pasos: {error}",
+	"harnessSubagent.loadFailed": "No se pudieron cargar sus pasos.",
 	"harnessSubagent.noSteps": "No se registraron pasos.",
 	"harnessSubagent.truncated": "Solo se muestran sus últimos pasos.",
 } as const;

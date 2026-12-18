@@ -2,7 +2,7 @@
  * What of a pi tool call reaches the renderer (H3a): clipped text, never pi's raw payloads. A tool's output and
  * a write's content can run to megabytes, and every push goes to every connected renderer.
  */
-import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON, visibleSummary } from "./approvals";
+import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON, visibleApprovalText, visibleSummary } from "./approvals";
 import { SUBAGENT_TOOL } from "./protocol";
 import type { HarnessBlock, HarnessSubagentSummary, HarnessSubagentUsage, HarnessToolResult, HarnessTranscriptMessage, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "./turn";
@@ -56,7 +56,9 @@ export function clipToolArgs(name: string, args: unknown, limit = TOOL_TEXT_LIMI
 	const clipped: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(args as Record<string, unknown>)) {
 		if (shown && !shown.includes(key)) continue;
-		if (typeof value === "string") clipped[key] = clipMiddle(value, limit);
+		// A subagent's task and label are model-written prose its card shows as text: nothing in them may hide or reorder it (review 2679 W2).
+		if (typeof value === "string" && name === SUBAGENT_TOOL) clipped[key] = visibleClip(value, limit);
+		else if (typeof value === "string") clipped[key] = clipMiddle(value, limit);
 		else {
 			const json = JSON.stringify(value) ?? "";
 			clipped[key] = json.length > limit ? clipMiddle(json, limit) : value;
@@ -117,13 +119,20 @@ function contentText(content: unknown): string {
 }
 
 /** A tool's result as a card shows it, from `tool_execution_end` or a stored `toolResult` message. */
-export function toolResultView(result: unknown, isError: boolean, toolName?: string): HarnessToolResult {
+/** Clipped, made visible, and clipped again: each invisible character grows about tenfold once shown. */
+function visibleClip(text: string, limit: number): string {
+	return clipMiddle(visibleApprovalText(clipMiddle(text, limit)), limit);
+}
+
+/** `entryId`: the stored result's pi entry id, which names it even where an old subagent id repeats. */
+export function toolResultView(result: unknown, isError: boolean, toolName?: string, entryId?: string): HarnessToolResult {
 	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown } };
 	const patch = typeof details?.patch === "string" && details.patch ? clipMiddle(details.patch, TOOL_PATCH_LIMIT) : undefined;
 	const text = contentText(content);
 	const notRun = isError && NOT_RUN_REASONS.has(text);
-	const subagent = toolName === SUBAGENT_TOOL ? subagentSummary(details) : undefined;
-	return { text: clipMiddle(text, TOOL_TEXT_LIMIT), isError, ...(patch ? { patch } : {}), ...(notRun ? { notRun: true as const } : {}), ...(subagent ? { subagent } : {}) };
+	const isSubagent = toolName === SUBAGENT_TOOL;
+	const subagent = isSubagent ? subagentSummary(details, entryId) : undefined;
+	return { text: isSubagent ? visibleClip(text, TOOL_TEXT_LIMIT) : clipMiddle(text, TOOL_TEXT_LIMIT), isError, ...(patch ? { patch } : {}), ...(notRun ? { notRun: true as const } : {}), ...(subagent ? { subagent } : {}) };
 }
 
 const SUBAGENT_ROLE_NAMES: ReadonlySet<string> = new Set(["worker", "scout"]);
@@ -159,12 +168,17 @@ export function subagentUsage(value: unknown): HarnessSubagentUsage {
 }
 
 /** A stored `subagent` result's details as its card shows them, or nothing when they name no subagent. */
-function subagentSummary(value: unknown): HarnessSubagentSummary | undefined {
+function subagentSummary(value: unknown, entryId: string | undefined): HarnessSubagentSummary | undefined {
 	const details = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
 	const { subagentId, label, model } = details;
 	if (typeof subagentId !== "string" || subagentId === "" || subagentId.length > 200) return undefined;
+	const entry = typeof entryId === "string" && entryId !== "" && entryId.length <= 200 ? entryId : undefined;
+	// Only results stored before v1.67 lack `toolCallId`: their ids may repeat, so their card is named by its entry (review 2679 W1).
+	const unique = typeof details.toolCallId === "string" || !entry;
 	return {
 		subagentId,
+		...(entry ? { entryId: entry } : {}),
+		cardId: unique ? subagentId : `entry:${entry}`,
 		label: clipMiddle(visibleSummary(clipMiddle(typeof label === "string" && label ? label : "subagent", 80)), 200),
 		role: subagentRole(details.role),
 		model: typeof model === "string" && model ? clipMiddle(model, 200) : null,

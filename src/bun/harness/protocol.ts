@@ -56,8 +56,7 @@ export type HarnessSubagentRole = "worker" | "scout";
 /** A subagent's own event, to its runner only: it waits for the user (queued or asked), or stopped waiting. */
 export const SUBAGENT_CONFIRM_WAIT = "dev3_confirm_wait";
 
-/** dev3's own tool that starts a subagent. */
-export const SUBAGENT_TOOL = "subagent";
+export { SUBAGENT_TOOL } from "../../shared/harness-conversation";
 /** A task's subagent sessions live in this folder inside its conversation folder. */
 export const SUBAGENT_DIR = "subagents";
 /** How much of the task the start event carries: enough for a card, never the whole brief. */

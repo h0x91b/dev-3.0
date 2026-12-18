@@ -1,4 +1,5 @@
 import { memo, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { SUBAGENT_TOOL } from "../../shared/harness-conversation";
 import { useLocale } from "../i18n";
 import { ToolCard, type ToolCardProps } from "../harness/HarnessBlocks";
 import { SubagentCard } from "../harness/SubagentCard";
@@ -14,7 +15,7 @@ type Chain = readonly SlotEntry<HarnessToolRendererDef>[];
 
 /** dev3's own card for a call: the end of every chain. A `subagent` call gets its child's card (H9). */
 function HostCard(props: ToolCardProps) {
-	return props.name === "subagent" ? <SubagentCard {...props} /> : <ToolCard {...props} />;
+	return props.name === SUBAGENT_TOOL ? <SubagentCard {...props} /> : <ToolCard {...props} />;
 }
 
 /**
