@@ -4,6 +4,7 @@ import { getCommandsRegistry } from "../registry";
 import { applyBuiltinPlugins } from "../../plugins/runtime";
 import { OPEN_AGENT_TRAFFIC_LOG_EVENT } from "../../agent-traffic-events";
 import { getFileExplorerPrefs, setFileExplorerMode } from "../../file-explorer-prefs";
+import { isTaskDockHidden, resetTaskDocksForTests } from "../../task-panels/dock-store";
 import type { AppActionContext } from "../../app-actions";
 import type { AppState } from "../../state";
 
@@ -102,6 +103,8 @@ const EXPECTED: Record<string, Effect[]> = {
 	"view-agent-traffic-log": [{ event: OPEN_AGENT_TRAFFIC_LOG_EVENT, detail: { scope: "current-project", focus: undefined } }],
 	// Pinned before each run, so the toggle on a task screen hides it.
 	"view-toggle-file-explorer": [{ check: () => expect(getFileExplorerPrefs().mode).toBe("hidden") }],
+	// The dock starts shown, so the toggle hides it.
+	"view-toggle-side-panels": [{ check: () => expect(isTaskDockHidden()).toBe(true) }],
 };
 
 const registered = () => getCommandsRegistry().list().map((entry) => entry.def);
@@ -111,7 +114,10 @@ describe("built-in palette commands", () => {
 		applyBuiltinPlugins([], [BUILTIN_COMMANDS_PLUGIN]);
 		Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn(() => Promise.resolve()) }, configurable: true });
 	});
-	beforeEach(() => setFileExplorerMode("pinned"));
+	beforeEach(() => {
+		setFileExplorerMode("pinned");
+		resetTaskDocksForTests();
+	});
 	afterEach(() => {
 		vi.clearAllMocks();
 		localStorage.clear();

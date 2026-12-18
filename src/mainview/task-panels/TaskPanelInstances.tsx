@@ -5,13 +5,14 @@ import { createPortal } from "react-dom";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
 import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
-import { closeTaskPanel, dockedPanelIds, getTaskDocks, resolveActiveTab, getTaskDockSeat, getTaskDockSeatsVersion, subscribeTaskDocks } from "./dock-store";
+import { closeTaskPanel, dockedPanelIds, getTaskDocks, resolveActiveTab, getTaskDockSeat, getTaskDockSeatsVersion, isTaskDockHidden, subscribeTaskDocks, taskCanDock } from "./dock-store";
 import { getTaskPanelsRegistry, type TaskPanelDef, type TaskPanelPresentation } from "./registry";
 
 function presentationOf(taskId: string, panelId: string, active: string | null, floating: boolean): { presentation: TaskPanelPresentation; seat: HTMLElement | null } {
 	if (floating) return { presentation: "floating", seat: null };
 	const seat = getTaskDockSeat(taskId);
-	if (seat === undefined) return { presentation: "offscreen", seat: null };
+	// A dock the user hid waits like an offscreen one: no popup takes its place.
+	if (seat === undefined || (isTaskDockHidden() && taskCanDock(taskId))) return { presentation: "offscreen", seat: null };
 	if (seat === null) return { presentation: "undocked", seat: null };
 	return { presentation: active === panelId ? "docked" : "inactive", seat };
 }
@@ -37,6 +38,8 @@ function PanelInstance({ taskId, task, entry, presentation, seat, parking }: {
 		const target = seat ?? parking;
 		if (target && host.parentElement !== target) target.appendChild(host);
 		host.hidden = presentation !== "docked";
+		// The `flex` class outranks the `[hidden]` rule, so the attribute alone leaves a background tab drawn.
+		host.style.display = host.hidden ? "none" : "";
 	}, [host, seat, parking, presentation]);
 	useLayoutEffect(() => () => host.remove(), [host]);
 	const Component = entry.def.component;

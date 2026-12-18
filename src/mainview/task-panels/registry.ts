@@ -41,6 +41,8 @@ export interface TaskPanelDef extends SlotItem {
 	component: ComponentType<TaskPanelProps>;
 	/** False: the tab has no ✕ and the panel closes itself (the artifact viewer's own Close). */
 	closable?: boolean;
+	/** True when the dock's "+" menu may open this panel for the task. Absent: only its own trigger opens it. */
+	openable?: (task: Task | undefined) => boolean;
 }
 
 export class TaskPanelsRegistry extends SlotRegistry<TaskPanelDef> {
@@ -53,6 +55,17 @@ export const getTaskPanelsRegistry = defineAppSlot((root) => new TaskPanelsRegis
 
 // Keyed on the def, so a reloaded panel with the same id reports again.
 const reportedTitleFailures = new WeakSet<TaskPanelDef>();
+
+/** Whether "+" offers the panel for this task; a throwing `openable` counts as no. */
+export function panelOpenable(def: TaskPanelDef, task: Task | undefined): boolean {
+	if (!def.openable) return false;
+	try {
+		return def.openable(task);
+	} catch (err) {
+		reportSlotItemFailure("taskPanels", def.id, "callback", "openable() threw", err);
+		return false;
+	}
+}
 
 /** A panel's tab label; a throwing `title` falls back to its id (logged once), so the tab stays closable. */
 export function panelTitle(def: TaskPanelDef, t: TFunction): string {

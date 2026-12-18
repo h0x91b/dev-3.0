@@ -124,6 +124,7 @@ import CoordinatorFinderModal from "./components/CoordinatorFinderModal";
 import OpenInPickerModal from "./components/OpenInPickerModal";
 import TaskImageViewer from "./components/TaskImageViewer";
 import TaskPanelInstances from "./task-panels/TaskPanelInstances";
+import { toggleTaskDockHidden } from "./task-panels/dock-store";
 import { isArtifactViewerShowing, setArtifactPopupPreference, showArtifactViewer } from "./task-panels/artifact-panel";
 import HintOverlay from "./components/HintOverlay";
 import HelpOverlay from "./components/HelpOverlay";
@@ -1634,6 +1635,12 @@ function App() {
 				if (showQuitDialog) return;
 				// Through the router: on a board the toggle navigates to the Repo screen.
 				handleMenuBarAction("view-toggle-file-explorer");
+			} else if (matchesShortcut(e, "toggle-side-panels") && routeTaskId(state.route) !== null) {
+				// Capture phase so a focused terminal cannot swallow it; off a task there is no dock to toggle.
+				e.preventDefault();
+				e.stopPropagation();
+				if (showQuitDialog) return;
+				toggleTaskDockHidden();
 			} else if (matchesShortcut(e, "help-mode")) {
 				// Help mode ("Explain this screen"): every data-help-id zone gets an (i)
 				// badge with a HelpCard. Sibling of the shortcuts reference overlay.

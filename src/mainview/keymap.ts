@@ -212,6 +212,11 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "agent-traffic-log", primary: [mod("KeyM", "Shift")], descKey: "keymap.shortcut.agentTrafficLog", category: "view" },
 	// VS Code's ⇧⌘E on macOS. Off macOS Ctrl+Shift+E already splits a terminal pane,
 	// so the explorer takes Ctrl+Shift+B there.
+	// The task dock's hide/show. Off macOS Ctrl+\ is the terminal's SIGQUIT, so it takes Ctrl+Shift+\ there.
+	{
+		id: "toggle-side-panels", category: "view", descKey: "keymap.shortcut.toggleSidePanels",
+		primary: [{ code: "Backslash", mods: ["Mod"], platform: "mac" }, { code: "Backslash", mods: ["Ctrl", "Shift"], platform: "other" }],
+	},
 	{
 		id: "toggle-file-explorer", category: "view", descKey: "keymap.shortcut.toggleFileExplorer",
 		primary: [{ code: "KeyE", mods: ["Mod", "Shift"], platform: "mac" }, { code: "KeyB", mods: ["Ctrl", "Shift"], platform: "other" }],

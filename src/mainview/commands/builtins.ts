@@ -24,6 +24,7 @@ import {
 	toggleFileExplorerForRoute,
 	toggleTaskWatch,
 } from "../app-actions";
+import { toggleTaskDockHidden } from "../task-panels/dock-store";
 // Defines the slot before the plugin injects it.
 import "./registry";
 import type { CommandItem } from "./registry";
@@ -130,6 +131,7 @@ const BUILTIN_COMMANDS: readonly BuiltinCommandDef[] = [
 		run: () => openAgentTrafficLog(),
 	},
 	{ name: "view-toggle-file-explorer", shortcutId: "toggle-file-explorer", labelKey: "command.toggleFileExplorer", category: "app", scope: "project", run: toggleFileExplorerForRoute },
+	{ name: "view-toggle-side-panels", shortcutId: "toggle-side-panels", labelKey: "command.toggleSidePanels", category: "app", scope: "task", run: () => toggleTaskDockHidden() },
 ];
 
 export const BUILTIN_COMMANDS_PLUGIN: BuiltinPlugin = {

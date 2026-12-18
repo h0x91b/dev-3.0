@@ -24,6 +24,7 @@ interface Seat {
 }
 
 const ACTIVE_KEY = "dev3-task-dock-active";
+const HIDDEN_KEY = "dev3-task-dock-hidden";
 const MAX_REMEMBERED = 200;
 const EMPTY: TaskDockState = { open: [], active: null, floating: [] };
 
@@ -32,6 +33,15 @@ const seats = new Map<string, Seat>();
 const listeners = new Set<() => void>();
 let docksSnapshot: ReadonlyMap<string, TaskDockState> = new Map();
 let seatsVersion = 0;
+let hidden = readHidden();
+
+function readHidden(): boolean {
+	try {
+		return localStorage.getItem(HIDDEN_KEY) === "1";
+	} catch {
+		return false;
+	}
+}
 
 function readRemembered(): Record<string, string> {
 	try {
@@ -91,6 +101,8 @@ export function getTaskDocks(): ReadonlyMap<string, TaskDockState> {
  * goes in front only when the user last picked it here, or nothing else is open.
  */
 export function openTaskPanel(taskId: string, panelId: string, { activate = true, floating = false }: { activate?: boolean; floating?: boolean } = {}): void {
+	// Bringing a panel to the front is asking to see it: a hidden dock shows again.
+	if (activate && !floating) setTaskDockHidden(false);
 	const dock = getTaskDock(taskId);
 	const open = dock.open.includes(panelId) ? dock.open : [...dock.open, panelId];
 	const wasFloating = dock.floating.includes(panelId);
@@ -126,6 +138,33 @@ export function activateTaskPanel(taskId: string, panelId: string): void {
 	if (!dock.open.includes(panelId) || dock.floating.includes(panelId)) return;
 	remember(taskId, panelId);
 	if (dock.active !== panelId) setDock(taskId, { ...dock, active: panelId });
+}
+
+/**
+ * The user's choice to hide the dock (⌘\), one for every task. A hidden dock keeps its
+ * tabs and panels; they wait offscreen until it shows again.
+ */
+export function isTaskDockHidden(): boolean {
+	return hidden;
+}
+
+export function setTaskDockHidden(next: boolean): void {
+	if (hidden === next) return;
+	hidden = next;
+	try {
+		if (next) localStorage.setItem(HIDDEN_KEY, "1");
+		else localStorage.removeItem(HIDDEN_KEY);
+	} catch { /* storage blocked: the choice only lasts this session */ }
+	seatsVersion++;
+	for (const listener of listeners) listener();
+}
+
+export function toggleTaskDockHidden(): void {
+	setTaskDockHidden(!hidden);
+}
+
+export function useTaskDockHidden(): boolean {
+	return useSyncExternalStore(subscribeTaskDocks, isTaskDockHidden);
 }
 
 /** Claims the task's seat for `owner`; `undefined` releases it, but only `owner`'s own. */
@@ -173,5 +212,6 @@ export function resetTaskDocksForTests(): void {
 	docks.clear();
 	seats.clear();
 	seatsVersion = 0;
+	hidden = false;
 	changed();
 }
