@@ -3,7 +3,8 @@ import { visibleApprovalText } from "../../shared/visible-text";
 
 const FILE_TOOLS = new Set(["edit", "write"]);
 const FENCE = /^(```|~~~)/;
-const LINE_MARKUP = /^(#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/;
+const HEADING = /^#{1,6}\s+/;
+const LINE_MARKUP = /^(>\s*|[-*+]\s+|\d+[.)]\s+)/;
 
 /** What the agent did while the user was away: its replies, the files it changed, the subagents it ran and how it last spoke. */
 export interface SinceYouLeft {
@@ -16,9 +17,10 @@ export interface SinceYouLeft {
 	partial: boolean;
 }
 
-/** A reply's first line of prose: code fences skipped, heading, quote and list markers and inline emphasis dropped. */
+/** A reply's first line of prose, a heading only when nothing else is: code fences skipped, markers and inline emphasis dropped. */
 export function firstProseLine(text: string): string | null {
 	let fenced = false;
+	let heading: string | null = null;
 	for (const raw of text.split("\n")) {
 		const line = raw.trim();
 		if (FENCE.test(line)) {
@@ -26,10 +28,13 @@ export function firstProseLine(text: string): string | null {
 			continue;
 		}
 		if (fenced) continue;
-		const plain = line.replace(LINE_MARKUP, "").replace(/\*\*|__|`/g, "").trim();
-		if (plain) return plain;
+		const isHeading = HEADING.test(line);
+		const plain = line.replace(HEADING, "").replace(LINE_MARKUP, "").replace(/\*\*|__|`/g, "").trim();
+		if (!plain) continue;
+		if (!isHeading) return plain;
+		heading ??= plain;
 	}
-	return null;
+	return heading;
 }
 
 /**

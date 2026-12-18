@@ -71,7 +71,8 @@ describe("sinceYouLeft", () => {
 
 	it("takes a reply's first line of prose, past code fences and markdown markers", () => {
 		expect(firstProseLine("```ts\nconst a = 1;\n```\nFixed the **leak** in `cleanup`.")).toBe("Fixed the leak in cleanup.");
-		expect(firstProseLine("## Summary\nbody")).toBe("Summary");
+		expect(firstProseLine("## Summary\nThe **setup** script changed.")).toBe("The setup script changed.");
+		expect(firstProseLine("## Summary")).toBe("Summary");
 		expect(firstProseLine("- first point")).toBe("first point");
 		expect(firstProseLine("```\nonly code\n```")).toBeNull();
 	});
