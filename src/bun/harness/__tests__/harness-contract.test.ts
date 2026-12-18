@@ -30,7 +30,7 @@ interface Turn {
 	result: HarnessTurnResult;
 	events: Record<string, number>;
 	toolResults: string[];
-	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean }[];
+	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[]; raw: string[] }[];
 }
 
 const SCENARIOS = [
@@ -74,6 +74,7 @@ const SCENARIOS = [
 	"memory-leak",
 	"sign-in",
 	"account-models",
+	"shell-credentials",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -152,6 +153,32 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(turns.map((t) => t.requests[0]?.messages)).toEqual([2, 6, 10]);
 		expect(sessionFiles).toHaveLength(1);
 		expect(sessionFiles[0]).toMatch(/_resumed\.jsonl$/);
+	});
+
+	it("shows the model a meter on every call, never stored: the fresh one last, its message and call counted", () => {
+		const one = output<Turn>("one-turn");
+		const fresh = one.requests.map((r) => r.meters[r.meters.length - 1]);
+		expect(fresh[0]).toBe("[dev3 meter] message 1 · call 1 · context unknown of 128k tokens");
+		// The second call reads the first reply's usage (the fake reports 15 tokens).
+		expect(fresh[1]).toBe("[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%)");
+		for (const r of one.requests) expect(r.raw[r.raw.length - 1]).toContain("[dev3 meter]");
+		const { turns } = output<{ turns: Turn[] }>("resume");
+		expect(turns.map((t) => t.requests[0]?.meters[t.requests[0].meters.length - 1])).toEqual([
+			expect.stringMatching(/^\[dev3 meter\] message 1 · call 1 /),
+			expect.stringMatching(/^\[dev3 meter\] message 2 · call 1 /),
+			expect.stringMatching(/^\[dev3 meter\] message 3 · call 1 /),
+		]);
+	});
+
+	it("sends an append-only message list: each call extends the one before, within a run and across resumed turns (review 2662 W4)", () => {
+		const extendsPrevious = (calls: string[][]) =>
+			calls.slice(1).map((call, index) => call.length > calls[index].length && calls[index].every((message, at) => call[at] === message));
+		const one = output<Turn>("one-turn");
+		expect(extendsPrevious(one.requests.map((r) => r.raw))).toEqual([true]);
+		const { turns } = output<{ turns: Turn[] }>("resume");
+		const calls = turns.flatMap((t) => t.requests.map((r) => r.raw));
+		expect(calls.length).toBeGreaterThanOrEqual(6);
+		expect(extendsPrevious(calls).every(Boolean)).toBe(true);
 	});
 
 	it("resolves a prompt an extension command handles with no run and no model request", () => {
@@ -628,6 +655,36 @@ describe("H2a storage (design D2): version refusal, ledger, lock", () => {
 		expect(ends.filter((r) => r.outcome === "settled" && r.runId !== "future").every((r) => r.piVersion === "1.7.0")).toBe(true);
 		expect(ends[ends.length - 1]).toMatchObject({ outcome: "refused", piVersion: "", promptSent: false });
 		expect(ends.filter((r) => r.outcome === "settled").every((r) => r.promptSent === undefined)).toBe(true);
+	});
+});
+
+describe("shell credentials on a real board (review 2661 S2)", () => {
+	type ShellCredentials = {
+		models: string[];
+		bashOutput: string[];
+		googleOutcome: string;
+		googleError?: string;
+		googleRequests: number;
+		strayRequests: string[];
+	};
+
+	it("hands the shell's provider key to the turn's commands only", () => {
+		const { bashOutput } = output<ShellCredentials>("shell-credentials");
+		expect(bashOutput.join("\n")).toContain("GEMINI_API_KEY=g-from-the-shell");
+	});
+
+	it("never lists the provider that key is for", () => {
+		const { models } = output<ShellCredentials>("shell-credentials");
+		expect(models).toContain("fake/fake-text");
+		expect(models.filter((model) => model.startsWith("google/"))).toEqual([]);
+	});
+
+	it("refuses a turn on that provider with pi's own no-key error, before any request", () => {
+		const { googleOutcome, googleError, googleRequests, strayRequests } = output<ShellCredentials>("shell-credentials");
+		expect(googleOutcome).toBe("error");
+		expect(googleError).toMatch(/No API key/i);
+		expect(googleRequests).toBe(0);
+		expect(strayRequests).toEqual([]);
 	});
 });
 

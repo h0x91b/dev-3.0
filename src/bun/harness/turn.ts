@@ -9,6 +9,8 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { METER_CUSTOM_TYPE, meterExtension } from "./meter";
+import { isSubscriptionSignIn } from "../../shared/harness-accounts";
 import { AccountFilesRefused, createAccountRuntime, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
@@ -436,6 +438,8 @@ export function startHarnessTurn(
 			return;
 		}
 		await prepareRuntime?.(modelRuntime);
+		// A subscription's list prices are not what the user pays: its meter shows no cost (review 2662 W3).
+		const subscriptions = new Set((await modelRuntime.listCredentials()).filter((credential) => isSubscriptionSignIn(credential.providerId, credential.type)).map((credential) => credential.providerId));
 		const existing = pi.SessionManager.findById(request.cwd, request.sessionId, request.sessionDir);
 		// Before open(): opening migrates an older header in place, and must never touch a newer one.
 		sessionHeaderVersion = existing ? readSessionHeaderVersion(existing) : undefined;
@@ -505,6 +509,8 @@ export function startHarnessTurn(
 				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
 				{ name: "mcp", factory: pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },
 				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: verifiedPartFactory(pi, part) as ExtensionFactory })),
+				// Last: it sees the context every other handler left, and nothing after it sees the meters.
+				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ showCost: (provider) => provider === undefined || !subscriptions.has(provider) }) },
 			],
 		});
 		const trusted = projectTrustFor(request);

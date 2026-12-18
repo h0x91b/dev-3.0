@@ -66,6 +66,8 @@ interface FakeScript {
 	events?: HarnessEvent[];
 	/** A live confirm the turn opens after the deltas (H4b-2b); `confirmTo` reaches the host's handler. */
 	confirm?: HarnessConfirmMessage;
+	/** What the account lists; a function may throw, as a worker that cannot list does. */
+	models?: () => Array<{ provider: string; id: string; name: string }>;
 }
 
 /** The running turn's live-confirm handler, as the host passed it to the worker. */
@@ -82,7 +84,7 @@ function fakeWorker(script: FakeScript = {}) {
 	const worker = {
 		piVersion: "1.7.0",
 		abort,
-		models: async () => [{ provider: "fake", id: "fake-text", name: "Fake text" }],
+		models: async () => (script.models ? script.models() : [{ provider: "fake", id: "fake-text", name: "Fake text" }]),
 		answerConfirm: vi.fn(),
 		runTurn: async (request: HarnessTurnRequest, onEvent?: (event: HarnessEvent) => void, _deadlines?: unknown, onConfirm?: (message: HarnessConfirmMessage) => void) => {
 			requests.push(request);
@@ -166,6 +168,31 @@ describe("harness conversations", () => {
 		expect(existsSync(taskDir())).toBe(false);
 		expect(readdirSync(dev3Home)).toEqual([]);
 		expect(pushes).toEqual([]);
+	});
+
+	it("runs a turn with no model on the head of the Launch dialog's list, not pi's provider default (review 2661 S3)", async () => {
+		const listed = [
+			{ provider: "openai-codex", id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
+			{ provider: "openai-codex", id: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
+			{ provider: "openai-codex", id: "gpt-6-luna", name: "GPT-6 Luna" },
+		];
+		const { conversations } = service({ defaultModel: () => null }, undefined, null, { models: () => listed });
+		await conversations.send(project, task, "hi");
+		release();
+		await settledPushes();
+		expect(requests[0].model).toEqual({ provider: "openai-codex", id: "gpt-6.3-astra" });
+	});
+
+	it("leaves the model to pi when the account's list cannot be read", async () => {
+		const { conversations } = service({ defaultModel: () => null }, undefined, null, {
+			models: () => {
+				throw new Error("worker down");
+			},
+		});
+		await conversations.send(project, task, "hi");
+		release();
+		await settledPushes();
+		expect(requests[0].model).toBeUndefined();
 	});
 
 	it("gives every turn the task's env and the harness protocol, read again for each turn (H4c)", async () => {

@@ -19,6 +19,10 @@ export interface FakeRequestLog {
 	authorization: string;
 	/** The system prompt, which carries the context files pi loaded. */
 	system: string;
+	/** The dev3 meter lines the call carried (`meter.ts`), in order. */
+	meters: string[];
+	/** Every message exactly as sent, meters included: shows whether each request extends the one before it. */
+	raw: string[];
 }
 
 export interface FakeOpenAI {
@@ -26,6 +30,8 @@ export interface FakeOpenAI {
 	requests: FakeRequestLog[];
 	/** Every `GET …/codex/models` (the ChatGPT model list), with the headers the account sent. */
 	codexModelRequests: { url: string; authorization: string; accountId: string }[];
+	/** Paths of every request that is neither a chat completion nor the ChatGPT model list: answered 404. */
+	strayRequests: string[];
 	stop(): void;
 }
 
@@ -58,6 +64,7 @@ export const FAKE_MODELS = [
 	"fake-slow",
 	"fake-batch",
 	"fake-env",
+	"fake-shell-env",
 	"fake-sleep",
 	"fake-stream",
 	"fake-ask",
@@ -104,6 +111,10 @@ export const FAKE_PARK_COMMAND = `echo parked-ran >> ${FAKE_PARK_FILE}`;
 
 type ChatMessage = { role: string; content: unknown };
 
+function isMeter(message: ChatMessage): boolean {
+	return message.role === "user" && messageText(message).startsWith("[dev3 meter]");
+}
+
 function messageText(message: ChatMessage | undefined): string {
 	if (!message) return "";
 	if (typeof message.content === "string") return message.content;
@@ -113,6 +124,7 @@ function messageText(message: ChatMessage | undefined): string {
 export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 	const requests: FakeRequestLog[] = [];
 	const codexModelRequests: FakeOpenAI["codexModelRequests"] = [];
+	const strayRequests: string[] = [];
 	const encoder = new TextEncoder();
 	const server = Bun.serve({
 		port: 0,
@@ -126,12 +138,19 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				});
 				return Response.json(FAKE_CODEX_MODELS);
 			}
+			if (!new URL(req.url).pathname.endsWith("/chat/completions")) {
+				strayRequests.push(new URL(req.url).pathname);
+				return new Response("not found", { status: 404 });
+			}
 			const body = (await req.json()) as {
 				model: string;
 				messages?: ChatMessage[];
 				tools?: { function?: { name?: string } }[];
 			};
-			const messages = body.messages ?? [];
+			// dev3's meters ride on every call as user messages: logged, then set aside so the scripts below see the
+			// conversation as a model would read it.
+			const meters = (body.messages ?? []).filter(isMeter).map(messageText);
+			const messages = (body.messages ?? []).filter((m) => !isMeter(m));
 			const last = messages[messages.length - 1];
 			requests.push({
 				model: body.model,
@@ -140,6 +159,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				lastText: messageText(last),
 				tools: (body.tools ?? []).map((t) => t.function?.name ?? ""),
 				authorization: req.headers.get("authorization") ?? "",
+				meters,
+				raw: (body.messages ?? []).map((message) => JSON.stringify(message)),
 				system: messages
 					.filter((m) => m.role === "system" || m.role === "developer")
 					.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
@@ -273,6 +294,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = toolCalls([{ name: "bash", args: { command: "for i in $(seq 1 12); do echo build step $i; sleep 0.5; done" } }]);
 			} else if (body.model === "fake-sleep") {
 				parts = toolCalls([{ name: "bash", args: { command: "sleep 5; echo slept" } }]);
+			} else if (body.model === "fake-shell-env") {
+				parts = toolCalls([{ name: "bash", args: { command: "echo GEMINI_API_KEY=$GEMINI_API_KEY" } }]);
 			} else if (body.model === "fake-env") {
 				const vars = ["PI_CODING_AGENT_DIR", "ACCOUNT_ONLY", "TASK_ONLY", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY", "DEV3_SUBAGENT"];
 				parts = toolCalls([{ name: "bash", args: { command: `echo ${vars.map((v) => `${v}=$${v}`).join(" ")}` } }]);
@@ -302,6 +325,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 	return {
 		baseUrl: `http://127.0.0.1:${server.port}/v1`,
 		codexModelRequests,
+		strayRequests,
 		requests,
 		stop: () => server.stop(true),
 	};

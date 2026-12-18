@@ -13,7 +13,7 @@ import { dev3FallbackAccount } from "../../shared/harness-accounts";
 import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
 import { chunkPiVersion } from "../harness/account-worker";
 import { defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts } from "../harness/accounts";
-import { sortLiveModelsNewestFirst, type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
+import { dev3ModelOrder, type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
 import { readWorktreeImage } from "../harness/worktree-image";
 import { DEV3_HOME } from "../paths";
@@ -140,10 +140,7 @@ export async function dev3LaunchModels(accountId: string | null | undefined): Pr
 			id: model.id,
 			name: model.name,
 		}));
-		const startup = deps.defaultModel(id);
-		const lead = startup ? listed.find((model) => model.provider === startup.provider && model.id === startup.id) : undefined;
-		const rest = sortLiveModelsNewestFirst(listed.filter((model) => model !== lead));
-		return { status: "resolved", models: lead ? [lead, ...rest] : rest };
+		return { status: "resolved", models: dev3ModelOrder(listed, deps.defaultModel(id)) };
 	} catch (error) {
 		log.warn("Could not list a dev3 harness account's models", { error: String(error) });
 		return { status: "unknown" };

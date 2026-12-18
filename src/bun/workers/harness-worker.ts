@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
-import { applyCodexCatalog, type CodexCatalogState } from "../harness/codex-catalog";
+import { applyCodexCatalog, catalogFailureReason, type CodexCatalogState } from "../harness/codex-catalog";
 import {
 	HEARTBEAT_INTERVAL_MS,
 	type HarnessModelInfo,
@@ -33,6 +33,7 @@ let piModule: Promise<PiModule> | null = null;
 let turnsServed = 0;
 /** This account's ChatGPT model list, shared by its listings and turns (`codex-catalog.ts`). */
 const codexCatalog: CodexCatalogState = { cache: null };
+const onCatalogError = (error: unknown) => post({ type: "catalog-error", reason: catalogFailureReason(error) });
 let sessionsCreated = 0;
 let sessionsCollected = 0;
 const sessionGone = new FinalizationRegistry<undefined>(() => {
@@ -98,7 +99,7 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 	}
 	try {
 		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
-		await applyCodexCatalog(runtime, codexCatalog, { refresh: true });
+		await applyCodexCatalog(runtime, codexCatalog, { refresh: true, onError: onCatalogError });
 		const available = await runtime.getAvailable();
 		return { models: signedInModels(available, (provider) => runtime.getProviderAuthStatus(provider)).map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id })) };
 	} catch (error) {
@@ -254,7 +255,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			},
 			whileLoadingCode,
 			onConfirm: (message) => post({ ...message, runId }),
-			prepareRuntime: (runtime) => applyCodexCatalog(runtime, codexCatalog, { refresh: false }),
+			prepareRuntime: (runtime) => applyCodexCatalog(runtime, codexCatalog, { refresh: false, onError: onCatalogError }),
 		},
 	);
 	live.set(runId, handle);

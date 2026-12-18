@@ -183,6 +183,8 @@ export type WorkerToHost =
 	| (HarnessConfirmMessage & { runId: string })
 	/** An error outside any turn (an extension's stray timer). The worker keeps running. */
 	| { type: "stray-error"; error: string }
+	/** The ChatGPT model list could not be read (`catalogFailureReason`): the listing fell back to cache or the floor. */
+	| { type: "catalog-error"; reason: string }
 	/** How many code loads (the pi chunk, a turn's extensions) are running; they block the thread. */
 	| { type: "loading-code"; depth: number }
 	/** Sent every `HEARTBEAT_INTERVAL_MS` with the worker's own clock (design n4). */

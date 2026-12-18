@@ -115,8 +115,8 @@ export type ProviderAuthSource = "stored" | "runtime" | "environment" | "fallbac
 const ACCOUNT_AUTH_SOURCES: ReadonlySet<string> = new Set(["stored", "runtime", "models_json_key", "models_json_command"]);
 
 /**
- * The account's models: only those of providers it holds a credential for itself. pi also counts a provider whose
- * credential it finds around the machine (an env key, a cloud SDK's default login file), and that is not this account.
+ * The account's models: only those of providers it holds a credential for itself. pi also counts an env key
+ * (`environment`) and an extension-registered key (`fallback`), and neither is this account's.
  */
 export function signedInModels<M extends { provider: string }>(
 	available: readonly M[],
