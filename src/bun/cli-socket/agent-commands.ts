@@ -25,6 +25,7 @@ import { codexTurnWatches, type CodexTurnFailure } from "../codex-turn-watch";
 import { approvalReasonFromParams } from "../../shared/approval-reason";
 import { normalizeWindowName } from "../../shared/window-name";
 import { applyClaudeHookStatus, scheduleClaudeBackgroundExpiry } from "./claude-hook-status";
+import { heldForOtherPane } from "./held-for-other-pane";
 import { claudeApprovals } from "../claude-approval-state";
 import { recordTaskActivity } from "../task-activity";
 import { parkFailedTurn, raiseTurnAttention } from "../turn-attention";
@@ -93,6 +94,7 @@ export const agentHandlers: Record<string, Handler> = {
 						? claudeApprovals.stopBesideBusyMain(task.id, current.status, sessionId)
 						: claudeApprovals.stopParent(task.id, current.status, sessionId, stopTarget);
 				}
+				if (target && heldForOtherPane(current, target, [sessionId], params.sessionEnded === true ? "SessionEnd" : "Stop")) target = null;
 				const keepCustomColumn = target !== null && hookMoveKeepsCustomColumn(false, target);
 				if (target && (target !== current.status || (current.customColumnId != null && !keepCustomColumn))) {
 					await moveTask({ projectId: task.projectId, taskId: task.id, newStatus: target, keepCustomColumn, ifStatus: current.status });
@@ -141,6 +143,7 @@ export const agentHandlers: Record<string, Handler> = {
 		const promptPane = exitedPane ?? agentSessionRecord(task.id, sessionId)?.paneId ?? null;
 		if (promptPane) {
 			agentPromptLedger.closePane(task.id, promptPane);
+			agentPromptLedger.forgetPaneQuestions(task.id, promptPane);
 			// A turn it left open would hold every other pane's Stop beside a main agent that is gone.
 			forgetPaneTurn(task.id, promptPane);
 		}
@@ -280,10 +283,11 @@ export const agentHandlers: Record<string, Handler> = {
 		recordTaskActivity(task.id);
 		// The prompt gate first: agy's PostToolUse branch below may return before the card logic.
 		const hookPane = typeof params.paneId === "string" && params.paneId ? params.paneId : null;
+		// With no session id, one pane's events must not close another pane's prompt.
+		const gateSessionId = sessionId ?? (hookPane ? `pane:${hookPane}` : "unknown");
 		agentPromptLedger.applyStatusHookGate({
 			taskId: task.id,
-			// With no session id, one pane's events must not close another pane's prompt.
-			sessionId: sessionId ?? (hookPane ? `pane:${hookPane}` : "unknown"),
+			sessionId: gateSessionId,
 			event,
 			harness,
 			paneId: hookPane,
@@ -355,6 +359,8 @@ export const agentHandlers: Record<string, Handler> = {
 		// A To Do card has no run to report on — not even a pending question.
 		if (task.status === "todo" || agyHold) target = null;
 		if (SELF_PARKING_HARNESSES.has(harness) && task.status === "user-questions" && event !== "UserPromptSubmit") target = null;
+		// An extra pane's Stop beside a main agent still mid-turn does not end the run.
+		if (event === "Stop" && hookPane && target !== null && target !== "user-questions" && mainAgentBusyBeside(task, hookPane)) target = null;
 		const resumeStatus = (event === "PermissionRequest" || approvalHold)
 			&& (task.status === "in-progress" || task.status === "review-by-ai")
 			? task.status
@@ -362,6 +368,10 @@ export const agentHandlers: Record<string, Handler> = {
 		const clearResumeStatus = rememberedResumeStatus !== undefined
 			&& task.status === "user-questions"
 			&& target === rememberedResumeStatus;
+		// This session's own wait may be over, but the card stays parked for the other pane's.
+		// Own keys: the ledger's session keys, plus the bare pane id an agy wait is filed under.
+		const heldByOtherPane = target !== null && heldForOtherPane(task, target, [sessionId ?? "unknown", gateSessionId, hookPane], event);
+		if (heldByOtherPane) target = null;
 		let updated = task;
 		let moveAccepted = false;
 		// agy reports every model invocation as a prompt: only the first one after the pane's Stop starts a turn.
@@ -382,7 +392,7 @@ export const agentHandlers: Record<string, Handler> = {
 		}
 		if (resumeKey && resumeStatus && moveAccepted) {
 			rememberResumeStatus(resumeKey, resumeStatus);
-		} else if (resumeKey && clearResumeStatus && moveAccepted) {
+		} else if (resumeKey && clearResumeStatus && (moveAccepted || heldByOtherPane)) {
 			forgetApprovalResumeStatus(resumeKey);
 		}
 
@@ -441,8 +451,9 @@ export const agentHandlers: Record<string, Handler> = {
 			targetStatus: target,
 			actualStatus: updated.status,
 			moveAccepted,
+			heldByOtherPane,
 		};
-		if (questionState.pending || questionState.resumeStatus || event === "SessionStart" || event === "Stop") {
+		if (questionState.pending || questionState.resumeStatus || event === "SessionStart" || event === "Stop" || event === "PermissionRequest") {
 			log.info("Codex lifecycle hook", hookTrace);
 		} else {
 			log.debug("Codex lifecycle hook", hookTrace);
