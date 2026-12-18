@@ -67,7 +67,7 @@ function usageOf(flavor: PiFlavor, entry: Record<string, unknown>): { model: str
 }
 
 /** Forks and branch extracts copy entries verbatim, so identity is the entry, not the file. */
-export function foldPiEntry(state: UsageState, flavor: PiFlavor, value: unknown, authTypes: ReadonlyMap<string, string> = new Map()): void {
+export function foldPiEntry(state: UsageState, flavor: PiFlavor, value: unknown, authTypes: ReadonlyMap<string, string> | null = null): void {
 	const entry = object(value);
 	if (!entry || typeof entry.id !== "string" || !entry.id) return;
 	const found = usageOf(flavor, entry);
@@ -79,7 +79,7 @@ export function foldPiEntry(state: UsageState, flavor: PiFlavor, value: unknown,
 	mergeUsageRecord(state, `${flavor}:${JSON.stringify([entry.id, timestamp])}`, { model: found.model, timestamp, counts, ...(billing ? { billing } : {}) });
 }
 
-function collectSessionFiles(state: UsageState, flavor: PiFlavor, dir: string, authTypes: ReadonlyMap<string, string>): void {
+function collectSessionFiles(state: UsageState, flavor: PiFlavor, dir: string, authTypes: ReadonlyMap<string, string> | null): void {
 	let entries: import("node:fs").Dirent[];
 	try { entries = readdirSync(dir, { withFileTypes: true }); }
 	catch { return; }
@@ -102,8 +102,10 @@ function collectSessionFiles(state: UsageState, flavor: PiFlavor, dir: string, a
 
 /** Read only the per-response usage of every listed agent dir's `sessions` store. */
 export function collectPiUsage(state: UsageState, flavor: PiFlavor, sessionRoots: string[]): void {
-	// `<agentDir>/sessions` sits beside that agent dir's own auth.json.
-	for (const root of new Set(sessionRoots)) collectSessionFiles(state, flavor, root, readProviderAuthTypes(join(dirname(root), "auth.json")));
+	// pi keeps logins in `<agentDir>/auth.json` beside `sessions`; omp keeps them in agent.db, unread here: no evidence.
+	for (const root of new Set(sessionRoots)) {
+		collectSessionFiles(state, flavor, root, flavor === "pi" ? readProviderAuthTypes(join(dirname(root), "auth.json")) : null);
+	}
 }
 
 /** Default, XDG and managed-account session stores; custom profiles and session-dir overrides are not read. */

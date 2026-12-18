@@ -33,7 +33,7 @@ describe("collectPiUsage (pi)", () => {
 		const state = newUsageState();
 		collectPiUsage(state, "pi", piSessionRoots("pi", home, []));
 		expect([...state.records.values()]).toEqual([{
-			model: "claude-sonnet-4-6", pricingModel: undefined, cumulativeScope: undefined, timestamp: at,
+			model: "claude-sonnet-4-6", pricingModel: undefined, cumulativeScope: undefined, timestamp: at, billing: "api",
 			counts: {
 				inputTokens: 100, outputTokens: 50, cacheReadInputTokens: 1_000, cacheCreationInputTokens: 300,
 				cacheCreation1hInputTokens: 200, cacheCreation5mInputTokens: 100,
@@ -49,6 +49,7 @@ describe("collectPiUsage (pi)", () => {
 	});
 
 	it("tags usage with its provider's billing, using the agent dir's own auth.json for ambiguous providers", () => {
+		// The default agent dir has no auth.json: no stored login, so its anthropic key came from the environment.
 		write(join(sessions(), "a.jsonl"), [
 			assistant("e1", "gpt-6-sol", usage(1, 1), { provider: "openai-codex" }),
 			assistant("e2", "claude-sonnet-4-6", usage(1, 1)),
@@ -60,7 +61,7 @@ describe("collectPiUsage (pi)", () => {
 		const state = newUsageState();
 		collectPiUsage(state, "pi", piSessionRoots("pi", home, [account]));
 		expect([...state.records.values()].map((r) => [r.model, r.billing])).toEqual([
-			["gpt-6-sol", "subscription"], ["claude-sonnet-4-6", undefined], ["llama", "api"], ["claude-sonnet-4-6", "subscription"],
+			["gpt-6-sol", "subscription"], ["claude-sonnet-4-6", "api"], ["llama", "api"], ["claude-sonnet-4-6", "subscription"],
 		]);
 	});
 
@@ -126,6 +127,20 @@ describe("collectPiUsage (omp)", () => {
 		const unnamed = newUsageState();
 		collectPiUsage(unnamed, "omp", piSessionRoots("omp", home, [], {}));
 		expect(unnamed.records.size).toBe(0);
+	});
+
+	it("leaves omp's dual-login providers unknown, since its logins live in agent.db rather than auth.json", () => {
+		write(join(ompSessions(), "a.jsonl"), [
+			assistant("e1", "claude-sonnet-4-6", usage(1, 1)),
+			assistant("e2", "gpt-5.4", usage(1, 1), { provider: "openai" }),
+			assistant("e3", "llama", usage(1, 1), { provider: "groq" }),
+		]);
+		writeFileSync(join(home, ".omp", "agent", "agent.db"), "");
+		const state = newUsageState();
+		collectPiUsage(state, "omp", piSessionRoots("omp", home, [], {}));
+		expect([...state.records.values()].map((r) => [r.model, r.billing])).toEqual([
+			["claude-sonnet-4-6", undefined], ["gpt-5.4", undefined], ["llama", "api"],
+		]);
 	});
 
 	it("deduplicates a copied response across the default, XDG and account stores", () => {

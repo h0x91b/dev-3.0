@@ -49,11 +49,21 @@ describe("tmux server check", () => {
 	});
 
 	// lsof may name the mirror, the /Applications link, or a bare /tmux once that link is gone.
-	it.each([MIRRORED, TMUX, "/tmux"])("recognises the update-proof mirror by its inode when lsof names %s", (path) => {
+	it.each([MIRRORED, TMUX, "/tmux"])("recognises the mirror by its inode when lsof names %s", (path) => {
 		const mirrorDir = `${MIRRORS}/226804386`;
-		const result = checkTmuxServer(deps({ lsof: LSOF(path, 226804386, 1), inode: (p) => (p === mirrorDir ? 5 : p === TMUX ? 226804386 : null) }));
+		const result = checkTmuxServer(deps({ lsof: LSOF(path, 226804386, 2), inode: (p) => (p === mirrorDir ? 5 : p === TMUX ? 226804386 : null) }));
 		expect(result?.status).toBe("ok");
-		expect(result?.detail).toContain(`runs its update-proof copy in ${mirrorDir}`);
+		expect(result?.detail).toContain(`runs its copy in ${mirrorDir};`);
+	});
+
+	// The mirror holding the only link: an update or reinstall replaced the bundle, and tccd stops crediting the server.
+	it("warns, with restart hints, when the mirror outlived its bundle", () => {
+		const mirrorDir = `${MIRRORS}/226804386`;
+		const result = checkTmuxServer(deps({ lsof: LSOF(MIRRORED, 226804386, 1), inode: (p) => (p === mirrorDir ? 5 : p === TMUX ? 100 : null) }));
+		expect(result?.status).toBe("warn");
+		expect(result?.detail).toContain(`runs its copy in ${mirrorDir}, whose dev-3.0 bundle was since replaced;`);
+		expect(result?.hints?.join(" ")).toContain("Restart terminals");
+		expect(checkTmuxServer(deps({ probe: "EPERM", lsof: LSOF(MIRRORED, 226804386, 1), inode: (p) => (p === mirrorDir ? 5 : null) }))?.hints?.join(" ")).toContain("Restart terminals");
 	});
 
 	it("warns, with restart hints, when the server's file has no links left but access still holds", () => {

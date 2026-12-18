@@ -25,6 +25,7 @@ import * as repoConfig from "../repo-config";
 import * as pty from "../pty-server";
 import { SESSION_OVERVIEW_FORMAT, tmux } from "../tmux";
 import { tmuxRestartImpact } from "../tmux-restart-impact";
+import { createTmuxServerNotice } from "../tmux-server-notice";
 import { setTmuxBeigeTone, setTmuxPaneDimming, setTmuxPaneTitles, tmuxThemeFor, writeTmuxConfigs, type TmuxTheme } from "../tmux/config";
 import { clampBeigeTone } from "../../shared/beige-palette";
 import { loadSettings, readSettingsFileStrict, saveSettings } from "../settings";
@@ -872,12 +873,14 @@ async function getRosettaWarning(): Promise<RosettaWarningInfo> {
 	return info;
 }
 
+const tmuxServerNotice = createTmuxServerNotice({
+	read: () => ({ predatesLaunchd: tmux.serverPredatesLaunchd(), staleBinary: tmux.serverBinaryStale() }),
+	now: Date.now,
+	warn: (message, data) => log.warn(message, data),
+});
+
 async function getTmuxServerNotice(): Promise<TmuxServerNotice> {
-	const predatesLaunchd = tmux.serverPredatesLaunchd();
-	if (predatesLaunchd) log.warn("tmux server predates the launchd start; task terminals can still lose folder access");
-	const staleBinary = tmux.serverBinaryStale();
-	if (staleBinary) log.warn("tmux server runs a tmux outside this app bundle; task terminals lose folder access once it is deleted", { staleBinary });
-	return { predatesLaunchd, staleBinary };
+	return tmuxServerNotice.get();
 }
 
 /** What stopping the default tmux server would end; null when it cannot be read. */
@@ -899,7 +902,11 @@ async function getTmuxRestartImpact(): Promise<TmuxRestartImpact | null> {
 /** Stop the default tmux server; the next terminal open starts a fresh one from this bundle. */
 async function restartTmuxServer(): Promise<{ ok: true }> {
 	log.warn("Restarting the tmux server at the user's request");
-	await tmux.stopServer();
+	try {
+		await tmux.stopServer();
+	} finally {
+		tmuxServerNotice.invalidate();
+	}
 	return { ok: true };
 }
 

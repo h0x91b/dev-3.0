@@ -103,7 +103,7 @@ function useProjectClaudeLogin(projectId: string | undefined, enabled: boolean):
 		}
 		let cancelled = false;
 		api.request
-			.getProjectClaudeLogin({ projectId })
+			.getProjectClaudeLogin({ projectId, purpose: "launch" })
 			.then((res) => {
 				if (!cancelled) setLogin(res.configDir ? res : null);
 			})
@@ -169,7 +169,7 @@ export function useClaudeLoginScope(
 		if (!projectId) return;
 		let cancelled = false;
 		Promise.resolve()
-			.then(() => api.request.getProjectClaudeLogin({ projectId }))
+			.then(() => api.request.getProjectClaudeLogin({ projectId, purpose: "usage" }))
 			.then((res) => {
 				if (!cancelled) setPin({ projectId, configDir: res?.configDir ?? null });
 			})
