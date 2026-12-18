@@ -340,8 +340,6 @@ interface VideoReviewBarProps {
 	onComment?: () => void;
 	/** Hold-to-repeat for the ±1 frame buttons; a plain step until it exists. */
 	hold?: FrameStepHold | null;
-	/** The frame-marking tool; absent where comments cannot be stored. */
-	markerTool?: { active: boolean; onToggle: () => void };
 	/** A compare loop's in/out points, drawn as a band on the timeline. */
 	loop?: { start: number; end: number } | null;
 	/** Who owns mute when the element's own `muted` is not the user's (compare silences a side with it). */
@@ -353,7 +351,7 @@ interface VideoReviewBarProps {
  * scrubber that carries the review comments as markers. It replaces the native
  * controls because a native scrubber cannot draw markers.
  */
-export default function VideoReviewBar({ video, fps, markers, activeMarkerId, onMarker, onComment, hold = null, markerTool, loop = null, mute }: VideoReviewBarProps) {
+export default function VideoReviewBar({ video, fps, markers, activeMarkerId, onMarker, onComment, hold = null, loop = null, mute }: VideoReviewBarProps) {
 	const t = useT();
 	const state = usePlaybackState(video);
 	const muted = mute ? mute.muted : state.muted;
@@ -576,20 +574,6 @@ export default function VideoReviewBar({ video, fps, markers, activeMarkerId, on
 					>
 						<span aria-hidden="true" className="text-sm leading-none" style={{ fontFamily: ICON }}>{muted ? "\uf026" : "\uf028"}</span>
 					</button>
-					{markerTool && (
-						<button
-							type="button"
-							onClick={markerTool.onToggle}
-							title={withKeys(t("imageViewer.markFrame"), "media-markers")}
-							aria-label={t("imageViewer.markFrame")}
-							aria-pressed={markerTool.active}
-							aria-keyshortcuts="m"
-							data-testid="video-markers"
-							className={`${iconBtn} ${markerTool.active ? "bg-accent/10 text-accent hover:bg-accent/15 hover:text-accent" : ""}`}
-						>
-							<span aria-hidden="true" className="text-sm leading-none" style={{ fontFamily: ICON }}>{"\uf05b"}</span>
-						</button>
-					)}
 					{onComment && (
 						<button
 							type="button"
