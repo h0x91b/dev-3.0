@@ -11,6 +11,7 @@ import { callSummary, SUBAGENT_EXTENSION } from "./approvals";
 export { SUBAGENT_EXTENSION };
 import { type HarnessConfirmAnswer, type HarnessConfirmSubagent, type HarnessEvent, type HarnessSubagentEvent, type HarnessSubagentRole, type HarnessTurnUsage, type HarnessTurnOutcome, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, SUBAGENT_EVENT_TASK_CHARS, SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory, HarnessTurnHandle } from "./turn";
+import { HARNESS_THINKING_LEVELS } from "../../shared/harness-conversation";
 
 /** Children's session files, inside the task's conversation folder: older builds read that folder non-recursively. */
 export const SUBAGENT_ROLES: readonly HarnessSubagentRole[] = ["worker", "scout"];
@@ -58,6 +59,8 @@ export interface SubagentParams {
 	label?: string;
 	role?: HarnessSubagentRole;
 	model?: string;
+	/** The child's effort, checked against its model's levels; omitted: the task's, else the account's default for the child's model. */
+	thinkingLevel?: string;
 	timeoutMinutes?: number;
 }
 
@@ -126,6 +129,23 @@ export function subagentWallMs(timeoutMinutes: number | undefined, limits: Subag
 	return Math.min(timeoutMinutes * 60_000, limits.maxWallMs);
 }
 
+/**
+ * Why the call's effort cannot run on the child's model, or null when it can. A model the account does not know is left
+ * to the child's turn, which refuses it with its own error.
+ */
+export function subagentThinkingLevelError(
+	level: string | undefined,
+	model: { provider: string; id: string } | undefined,
+	levelsOf: ((model: { provider: string; id: string }) => readonly string[] | undefined) | undefined,
+): string | null {
+	if (level === undefined) return null;
+	// pi's schema check already refuses a word outside the enum; a caller that skips it (codemode) still lands here.
+	if (!(HARNESS_THINKING_LEVELS as readonly string[]).includes(level)) return `thinkingLevel must be one of ${HARNESS_THINKING_LEVELS.join(", ")}`;
+	const levels = model && levelsOf?.(model);
+	if (!model || !levels || levels.includes(level)) return null;
+	return `thinkingLevel "${level}" is not available on ${model.provider}/${model.id}; supported levels: ${levels.join(", ")}`;
+}
+
 /** The child's turn: the parent's account, worktree, trust and approvals, with a clean context and its own session. */
 export function subagentRequest(
 	parent: HarnessTurnRequest,
@@ -143,8 +163,8 @@ export function subagentRequest(
 		sessionId: subagentSessionId(parent.sessionId, parent.runId, spawn),
 		prompt: params.task,
 		...(model ? { model } : {}),
-		// The task's effort holds for its helpers too; pi clamps it to the child's model.
-		...(parent.thinkingLevel ? { thinkingLevel: parent.thinkingLevel } : {}),
+		// The call's effort (already checked), else the task's, which pi clamps to the child's model.
+		...(params.thinkingLevel ? { thinkingLevel: params.thinkingLevel } : parent.thinkingLevel ? { thinkingLevel: parent.thinkingLevel } : {}),
 		foreignCode: parent.foreignCode,
 		...(parent.projectTrusted !== undefined ? { projectTrusted: parent.projectTrusted } : {}),
 		taskEnv: { ...parent.taskEnv, DEV3_SUBAGENT: "1" },
@@ -306,6 +326,8 @@ export interface SubagentToolHost {
 	limits?: Partial<SubagentLimits>;
 	/** The parent turn's own event stream: the host learns of each child through it. */
 	emit?: (event: HarnessSubagentEvent) => void;
+	/** A model's effort levels (pi's `getSupportedThinkingLevels`); undefined for a model the account does not know. */
+	thinkingLevels?: (model: { provider: string; id: string }) => readonly string[] | undefined;
 }
 
 /** Runs one child to its end under the wall and idle deadlines and the parent's stop. */
@@ -437,6 +459,7 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 					label: { type: "string", description: "A few words naming the task, shown to the user" },
 					role: { type: "string", enum: [...SUBAGENT_ROLES], description: "worker (default): all tools; scout: read-only" },
 					model: { type: "string", description: "provider/model id, or a model id on your provider; omit to use your own model" },
+					thinkingLevel: { type: "string", enum: [...HARNESS_THINKING_LEVELS], description: "Reasoning effort for the subagent, one its model supports; omit to use the task's effort, else that model's default (not your own effort)" },
 					timeoutMinutes: { type: "number", minimum: 1, maximum: DEFAULT_SUBAGENT_LIMITS.maxWallMs / 60_000, description: "Time limit; default 20" },
 				},
 				required: ["task"],
@@ -446,6 +469,8 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 				const task = params.task?.trim();
 				if (!task) throw new Error("subagent needs a task: it was empty");
 				const parentModel = ctx?.model ? { provider: ctx.model.provider, id: ctx.model.id } : host.parent.model;
+				const levelError = subagentThinkingLevelError(params.thinkingLevel, resolveSubagentModel(params.model, parentModel), host.thinkingLevels);
+				if (levelError) throw new Error(levelError);
 				const taskTruncated = task.length > MAX_TASK_CHARS;
 				const childTask = taskTruncated ? `${task.slice(0, MAX_TASK_CHARS)}\n\n[The task was cut here: it was longer than ${MAX_TASK_CHARS} characters.]` : task;
 				const { details, answer } = await runSubagent(host, toolCallId, { ...params, task: childTask, taskTruncated }, parentModel, signal, (text, partial) =>
