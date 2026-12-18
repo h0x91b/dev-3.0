@@ -37,3 +37,5 @@ export const TMUX_TASK_TITLE_OPTION = "@dev3_task_title";
  */
 export const TMUX_WINDOW_NAME_OPTION = "@dev3_window_name";
 
+/** Window option: the main-half layout dev3 last applied, or the manual / pending marker (shared/main-half-layout.ts). */
+export const TMUX_MAIN_HALF_LAYOUT_OPTION = "@dev3_main_half_layout";

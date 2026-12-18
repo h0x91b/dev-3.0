@@ -11,7 +11,7 @@
 import type { ScheduledMessageAuthor, Task } from "../shared/types";
 import type { PaneRunListing } from "../shared/pane-runs";
 import { encodeAgentHandle } from "../shared/agent-handle";
-import { NATIVE_AGENT_PANE_ID } from "./agent-prompt-native";
+import { NATIVE_FIRST_PANE_ID } from "../shared/split-tree";
 import { listNativeTaskAgents } from "./native-agent-attribution";
 import { nativeTaskPanesState } from "./native-task-panes";
 import { liveAgentPaneIds, readPaneAgentIdentity, resolveScheduledMessageAuthorPane } from "./scheduled-message-author";
@@ -50,7 +50,7 @@ async function livePaneIds(task: Task): Promise<string[]> {
 export async function agentPaneRoles(task: Task): Promise<Map<string, AgentPaneRole>> {
 	const roles = new Map<string, AgentPaneRole>();
 	if (taskTerminalBackendIdentity(task) === "native") {
-		roles.set(NATIVE_AGENT_PANE_ID, "main");
+		roles.set(NATIVE_FIRST_PANE_ID, "main");
 		// The sidecar also lists the main pane (an OpenCode V2 launch writes one): never demote it.
 		for (const agent of await listNativeTaskAgents(task)) if (!roles.has(agent.paneId)) roles.set(agent.paneId, "agent");
 	} else {
@@ -90,7 +90,7 @@ export async function withAgentPanes(task: Task, listing: PaneRunListing): Promi
  * id yet (Codex before its hook), uses its oldest live pane. A swap reorders the list, but tmux never reuses a `%N`.
  */
 export function mainAgentPaneId(task: Task, live: string[]): string | null {
-	if (taskTerminalBackendIdentity(task) === "native") return NATIVE_AGENT_PANE_ID;
+	if (taskTerminalBackendIdentity(task) === "native") return NATIVE_FIRST_PANE_ID;
 	const entries = task.sessionState?.panes ?? [];
 	if (entries.length === 0) return oldestTmuxPane(live);
 	const main = mainPaneEntry(entries);

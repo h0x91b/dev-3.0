@@ -11,7 +11,7 @@ import { pinTaskPane } from "./pane-input";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { collectProcessInfo } from "./port-scanner";
 import { isSameAgentProcess, readAgentProcessSignature } from "./agent-process-signature";
-import { NATIVE_AGENT_PANE_ID } from "./agent-prompt-native";
+import { NATIVE_FIRST_PANE_ID } from "../shared/split-tree";
 import { nativeTaskPaneCommandsStrict, nativeTaskPanesState } from "./native-task-panes";
 import { DEFAULT_TMUX_SOCKET, PANE_ID_PID_FORMAT, PANE_START_COMMAND_FORMAT, SERVER_IDENTITY_FORMAT, taskSessionName, tmux } from "./tmux";
 import { launchDialect } from "../shared/platform-launch";
@@ -102,13 +102,13 @@ function unproven(reason: "unsupported" | "no-agent" | "unknown", detail: string
 function entryFor(task: Task, paneId: string) {
 	const panes = task.sessionState?.panes ?? [];
 	const exact = panes.find((p) => p.paneId === paneId);
-	if (exact || taskTerminalBackendIdentity(task) !== "native" || paneId !== NATIVE_AGENT_PANE_ID) return exact;
+	if (exact || taskTerminalBackendIdentity(task) !== "native" || paneId !== NATIVE_FIRST_PANE_ID) return exact;
 	return panes[0]?.paneId || panes[0]?.parked ? undefined : panes[0];
 }
 
 /** Start signature of the native main pane's root process: a restart gets a new root, an exit into the handed-over shell keeps it. */
 async function nativeMainGeneration(task: Task, paneId: string, root: PaneRoot): Promise<string> {
-	if (taskTerminalBackendIdentity(task) !== "native" || paneId !== NATIVE_AGENT_PANE_ID) return "";
+	if (taskTerminalBackendIdentity(task) !== "native" || paneId !== NATIVE_FIRST_PANE_ID) return "";
 	return readAgentProcessSignature(root.rootPid);
 }
 
@@ -321,7 +321,7 @@ export async function liveAgentPaneIds(task: Task): Promise<string[] | null> {
 		} else candidates = recorded.map((pane) => pane.paneId as string);
 	}
 	if (process.platform === "win32") {
-		return native && candidates.length === 1 && candidates[0] === NATIVE_AGENT_PANE_ID ? candidates : null;
+		return native && candidates.length === 1 && candidates[0] === NATIVE_FIRST_PANE_ID ? candidates : null;
 	}
 	const table = await processTable();
 	const live: string[] = [];
@@ -468,14 +468,14 @@ export async function resolveScheduledMessageAuthorPane(task: Task, author: Sche
  * to the same conversation; anything recorded without a generation is dropped.
  */
 async function resolveNativeMainAuthor(task: Task, author: ScheduledMessageAuthor, gone: AuthorPaneResolution): Promise<AuthorPaneResolution> {
-	if (author.paneId !== NATIVE_AGENT_PANE_ID || !author.sessionId || !author.paneGeneration) return gone;
-	if (entryFor(task, NATIVE_AGENT_PANE_ID)?.sessionId !== author.sessionId) return gone;
-	const root = await paneRunsAgent(task, NATIVE_AGENT_PANE_ID);
+	if (author.paneId !== NATIVE_FIRST_PANE_ID || !author.sessionId || !author.paneGeneration) return gone;
+	if (entryFor(task, NATIVE_FIRST_PANE_ID)?.sessionId !== author.sessionId) return gone;
+	const root = await paneRunsAgent(task, NATIVE_FIRST_PANE_ID);
 	if (!root) return gone;
 	const current = await readAgentProcessSignature(root.rootPid);
 	// Compared by pid: a signature string alone can differ for the same process (lstart is local time).
 	const was = rootPidOf(author.paneGeneration);
-	return current && Number.isInteger(was) && rootPidOf(current) !== was ? { ok: true, paneId: NATIVE_AGENT_PANE_ID } : gone;
+	return current && Number.isInteger(was) && rootPidOf(current) !== was ? { ok: true, paneId: NATIVE_FIRST_PANE_ID } : gone;
 }
 
 const rootPidOf = (signature: string): number => Number.parseInt(signature.split("@")[0] ?? "", 10);

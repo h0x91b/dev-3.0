@@ -12,7 +12,7 @@ import Electrobun, {
 	Utils,
 } from "electrobun/bun";
 import { startDisplayWatch } from "./display-watch";
-import { handlers, setPushMessage, getPushMessage, handleBellAutoStatus, startMergeDetectionPoller, startPRDetectionPoller, routePaneExited, setAppForeground, isAppForeground, setFocusMode, getActiveContext } from "./rpc-handlers";
+import { handlers, setPushMessage, getPushMessage, handleBellAutoStatus, startMergeDetectionPoller, startPRDetectionPoller, routePaneExited, routePaneKilled, setAppForeground, isAppForeground, setFocusMode, getActiveContext } from "./rpc-handlers";
 import { applyFreezeDiagnosticsSetting, configureFreezeDiagnostics, recordFreezeDiagnostic, stopFreezeDiagnostics } from "./freeze-diagnostics";
 import { startPageMemorySampler } from "./page-memory";
 import { resolve } from "node:path";
@@ -431,7 +431,7 @@ log.info("CLI socket server ready", { path: cliSocketPath });
 }
 
 // Side-effect: starts the PTY WebSocket server (dynamic import so PATH is patched first)
-const { setOnPtyDied, setOnBell, setOnPaneExited, setOnOsc52Copy, getActiveSessionIds, getPtyPort, registerBackpressureProbe, refreshStalePaneExitedHooks } = await import("./pty-server");
+const { setOnPtyDied, setOnBell, setOnPaneExited, setOnPaneKilled, setOnOsc52Copy, getActiveSessionIds, getPtyPort, registerBackpressureProbe, refreshStalePaneHooks } = await import("./pty-server");
 const { setNativeDevServerProbe, setNativePaneRecordsReader, startPortScanPoller, stopPortScanPoller } = await import("./port-scanner");
 const { startResourceMonitor, stopResourceMonitor } = await import("./resource-monitor");
 const { startRateLimitMonitor, stopRateLimitMonitor } = await import("./rate-limit-monitor");
@@ -867,8 +867,14 @@ setOnPaneExited((taskId, paneId) => {
 	});
 });
 
+setOnPaneKilled((taskId) => {
+	routePaneKilled(taskId).catch((err) => {
+		log.error("routePaneKilled unhandled error", { error: String(err) });
+	});
+});
+
 // Task sessions outlive the app: re-point those whose pane-exited hook is missing or on a dead port.
-void refreshStalePaneExitedHooks().catch((err) => log.warn("Refreshing stale pane-exited hooks failed", { error: String(err) }));
+void refreshStalePaneHooks().catch((err) => log.warn("Refreshing stale pane-exited hooks failed", { error: String(err) }));
 
 function runGlobalQuitCleanup(): void {
 	log.info("App is quitting, running global cleanup");

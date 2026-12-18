@@ -48,9 +48,8 @@ vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(
 vi.mock("../native-task-panes", () => ({ nativeTaskPaneCommandsStrict: vi.fn(), nativeTaskPanesAlive: vi.fn(), stopNativeTaskPanes: vi.fn() }));
 vi.mock("../task-workspace-guard", () => ({ assertTaskWorkspacePresent: vi.fn() }));
 vi.mock("../scheduled-message-author", () => ({ taskMainAgentLiveness: vi.fn() }));
-vi.mock("../agent-prompt-native", () => ({ NATIVE_AGENT_PANE_ID: "agent" }));
-vi.mock("../agent-column", () => ({
-	splitAgentColumnPane: vi.fn(async () => ({ backend: "tmux", paneId: "%2" })),
+vi.mock("../extra-agent-split", () => ({
+	splitExtraAgentPane: vi.fn(async () => ({ backend: "tmux", paneId: "%2" })),
 	giveWindowRoom: vi.fn(async () => restoreWindowSizing),
 }));
 vi.mock("../rpc-handlers/shared-pure", () => ({
@@ -80,7 +79,7 @@ import { findTaskAcrossProjects } from "../rpc-handlers/tmux-pty/task-state";
 import { ResumeUnavailableError, resumeTaskSession } from "../rpc-handlers/tmux-pty/resume";
 import { resolveResumableSessionIds } from "../agent-transcripts";
 import * as pty from "../pty-server";
-import { giveWindowRoom, splitAgentColumnPane } from "../agent-column";
+import { giveWindowRoom, splitExtraAgentPane } from "../extra-agent-split";
 import * as agents from "../agents";
 
 const project = { id: "p1", name: "P", path: "/repo" } as Project;
@@ -138,26 +137,26 @@ describe("first launch ended before a conversation was created", () => {
 		const outcome = await resumeTaskSession("t1");
 
 		expect(launchOpts().freshWithTaskPrompt).toBe(true);
-		expect(splitAgentColumnPane).toHaveBeenCalledTimes(1);
-		expect(splitAgentColumnPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%1", columnPaneIds: [] }));
+		expect(splitExtraAgentPane).toHaveBeenCalledTimes(1);
+		expect(splitExtraAgentPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%1", extraPaneIds: [] }));
 		expect(sessionStateWrites().every(([, , updates]) => updates.sessionState !== null)).toBe(true);
 		expect(outcome).toMatchObject({ result: { panes: [{ mode: "fresh-session" }, { index: 1, mode: "exact", status: "resumed", sessionId: "s-codex" }] } });
 	});
 
 	it("rebuilds the extra panes as one column in saved order, each anchored on the main pane and the ones before it", async () => {
 		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane, { ...extraPane, sessionId: "s-codex-2" }] } });
-		vi.mocked(splitAgentColumnPane)
+		vi.mocked(splitExtraAgentPane)
 			.mockResolvedValueOnce({ backend: "tmux", paneId: "%2" })
 			.mockResolvedValueOnce({ backend: "tmux", paneId: "%3" });
 		await resumeTaskSession("t1");
 
-		const specs = vi.mocked(splitAgentColumnPane).mock.calls.map(([spec]) => [spec.mainPaneId, spec.columnPaneIds]);
+		const specs = vi.mocked(splitExtraAgentPane).mock.calls.map(([spec]) => [spec.mainPaneId, spec.extraPaneIds]);
 		expect(specs).toEqual([["%1", []], ["%1", ["%2"]]]);
 	});
 
 	it("reports an extra pane whose split was rejected as failed, even without a restart", async () => {
 		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane] } });
-		vi.mocked(splitAgentColumnPane).mockRejectedValueOnce(new Error("no space for a new pane"));
+		vi.mocked(splitExtraAgentPane).mockRejectedValueOnce(new Error("no space for a new pane"));
 		const outcome = await resumeTaskSession("t1");
 
 		expect(outcome).toMatchObject({ result: { panes: [{ status: "resumed" }, { index: 1, status: "failed", detail: expect.stringContaining("no space for a new pane") }] } });
@@ -165,7 +164,7 @@ describe("first launch ended before a conversation was created", () => {
 
 	it("reports an extra pane as failed when the split returns no pane id, even without a restart", async () => {
 		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane] } });
-		vi.mocked(splitAgentColumnPane).mockResolvedValueOnce({ backend: "tmux", paneId: "" });
+		vi.mocked(splitExtraAgentPane).mockResolvedValueOnce({ backend: "tmux", paneId: "" });
 		const outcome = await resumeTaskSession("t1");
 
 		expect(outcome).toMatchObject({ result: { panes: [{ status: "resumed" }, { index: 1, status: "failed", paneId: null }] } });
@@ -177,17 +176,17 @@ describe("first launch ended before a conversation was created", () => {
 		vi.mocked(pty.listPaneIds).mockResolvedValueOnce(["%10", "%3"]);
 		await resumeTaskSession("t1");
 
-		expect(splitAgentColumnPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%3" }));
+		expect(splitExtraAgentPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%3" }));
 	});
 
 	it("still restores window sizing when an extra pane's split throws", async () => {
 		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane, { ...extraPane, sessionId: "s-codex-2" }] } });
-		vi.mocked(splitAgentColumnPane)
+		vi.mocked(splitExtraAgentPane)
 			.mockRejectedValueOnce(new Error("no space for new pane"))
 			.mockResolvedValueOnce({ backend: "tmux", paneId: "%3" });
 		await resumeTaskSession("t1");
 
-		const splits = vi.mocked(splitAgentColumnPane).mock.invocationCallOrder;
+		const splits = vi.mocked(splitExtraAgentPane).mock.invocationCallOrder;
 		expect(splits).toHaveLength(2);
 		expect(restoreWindowSizing).toHaveBeenCalledTimes(1);
 		expect(restoreWindowSizing.mock.invocationCallOrder[0]).toBeGreaterThan(splits[1]);
@@ -198,7 +197,7 @@ describe("first launch ended before a conversation was created", () => {
 		await resumeTaskSession("t1");
 
 		const [room] = vi.mocked(giveWindowRoom).mock.invocationCallOrder;
-		const splits = vi.mocked(splitAgentColumnPane).mock.invocationCallOrder;
+		const splits = vi.mocked(splitExtraAgentPane).mock.invocationCallOrder;
 		const [restore] = restoreWindowSizing.mock.invocationCallOrder;
 		expect(splits).toHaveLength(2);
 		expect(room).toBeLessThan(splits[0]);
@@ -360,7 +359,7 @@ describe("conversation history that cannot be read", () => {
 			"Cannot read this task's conversation history (/home/u/.claude/projects/-wt: EACCES). The task stays bound to conversation never-cr. Restore access and resume again, or choose Start fresh for a new conversation.",
 		);
 		expect(launchTaskPty).not.toHaveBeenCalled();
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 		expect(data.updateTask).not.toHaveBeenCalled();
 	});
 });

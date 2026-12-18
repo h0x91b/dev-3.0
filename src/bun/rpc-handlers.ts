@@ -65,6 +65,7 @@ export {
 	launchColumnAgent,
 	handlePaneExited,
 	routePaneExited,
+	routePaneKilled,
 	addVirtualShellPane,
 } from "./rpc-handlers/tmux-pty";
 
