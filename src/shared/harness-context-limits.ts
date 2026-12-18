@@ -25,7 +25,14 @@ export function contextLimits(given: Partial<HarnessContextLimits> = {}): Harnes
 	return { soft, hard };
 }
 
-/** pi's `reserveTokens` that makes it compact once the context passes `hard` of `contextWindow`. */
+/** pi's own default reserve: room for the reply a full request still needs (review 2690 N3). */
+export const MIN_RESERVE_TOKENS = 16_384;
+
+/**
+ * pi's `reserveTokens` that makes it compact once the context passes `hard` of `contextWindow`, but never with less room
+ * than pi's default reserve, capped at a quarter of a small window so that one can still fill up.
+ */
 export function reserveTokensFor(contextWindow: number, hard: number): number {
-	return Math.max(1, contextWindow - Math.floor(contextWindow * hard));
+	const floor = Math.min(MIN_RESERVE_TOKENS, Math.floor(contextWindow / 4));
+	return Math.max(1, floor, contextWindow - Math.floor(contextWindow * hard));
 }

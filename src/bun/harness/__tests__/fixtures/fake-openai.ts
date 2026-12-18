@@ -127,6 +127,8 @@ export const FAKE_CONTEXT_LOOP_COMMAND = "echo loop-output-in-this-turn";
 /** `fake-compact`: what it asks the summary to keep, and the summary it writes when pi asks for one. */
 export const FAKE_COMPACT_INSTRUCTIONS = "keep the open task list";
 export const FAKE_COMPACT_SUMMARY = "Summary: the user asked twice; nothing is open.";
+/** Asked for by a prompt that says "slowly": its summary request waits `slowMs`, so a stop lands during it. */
+export const FAKE_COMPACT_SLOW_INSTRUCTIONS = "keep it slow";
 
 type ChatMessage = { role: string; content: unknown };
 
@@ -287,7 +289,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 					(body.tools ?? []).length === 0
 						? text(FAKE_COMPACT_SUMMARY)
 						: rounds < 2
-							? toolCalls([{ name: "compact", args: { instructions: FAKE_COMPACT_INSTRUCTIONS } }])
+							? toolCalls([{ name: "compact", args: { instructions: messageText(messages[promptIndex]).includes("slowly") ? FAKE_COMPACT_SLOW_INSTRUCTIONS : FAKE_COMPACT_INSTRUCTIONS } }])
 							: text("done");
 			} else if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
 				// Review 2577 W1: calls in a message cut at the token limit (pi fails them), or under a plain `stop` (pi runs them).
@@ -373,7 +375,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			} else {
 				parts = toolCalls([{ name: "bash", args: { command: "echo hello-from-tool task=$DEV3_TASK_ID" } }]);
 			}
-			const delay = body.model === "fake-slow" ? (options.slowMs ?? 5_000) : 0;
+			const slowSummary = body.model === "fake-compact" && (body.tools ?? []).length === 0 && messages.some((m) => messageText(m).includes(`Additional focus: ${FAKE_COMPACT_SLOW_INSTRUCTIONS}`));
+			const delay = body.model === "fake-slow" || slowSummary ? (options.slowMs ?? 5_000) : 0;
 			const gap = body.model === "fake-markdown" ? (options.markdownChunkMs ?? 0) : 0;
 			const stream = new ReadableStream({
 				async start(controller) {

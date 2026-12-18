@@ -493,14 +493,19 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		// pi keeps 20k recent tokens by default, which would leave nothing this small to compact.
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
 		const worker = spawnWorker();
-		const turn = (sessionId: string, prompt: string, model: { provider: string; id: string }, contextLimits?: HarnessTurnRequest["contextLimits"]) =>
-			observe(worker, request({ sessionId, prompt, model, ...(contextLimits ? { contextLimits } : {}) }));
+		const turn = (
+			sessionId: string,
+			prompt: string,
+			model: { provider: string; id: string },
+			contextLimits?: HarnessTurnRequest["contextLimits"],
+			during?: (runId: string, events: Record<string, number>) => Promise<void>,
+		) => observe(worker, request({ sessionId, prompt, model, ...(contextLimits ? { contextLimits } : {}) }), during);
 		const small = (id: string) => ({ provider: "small", id });
 		const entries = (sessionId: string) =>
 			readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8")
 				.split("\n")
 				.filter(Boolean)
-				.map((line) => JSON.parse(line) as { type: string; summary?: string });
+				.map((line) => JSON.parse(line) as { type: string; summary?: string; customType?: string; content?: unknown });
 		// Soft limit at 20 %, hard out of reach: a 15-token reading is under, a 25-token one over.
 		const soft = { soft: 0.2, hard: 0.95 };
 		const softTurns = [await turn("soft", "one", small("fake-bash"), soft), await turn("soft", "two", small("fake-bash"), soft), await turn("soft", "three", small("fake-bash"), soft)];
@@ -516,6 +521,14 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		// Read as the turn reports: it waits for the compaction it started.
 		const summaries = entries("own").filter((entry) => entry.type === "compaction").map((entry) => entry.summary ?? "");
 		const summaryAsks = fake.requests.slice(before).filter((r) => r.model === "fake-compact" && r.tools.length === 0);
+		// Review 2690 N4: a stop while that compaction runs; the next turn is told it did not happen (W1).
+		const stopFrom = fake.requests.length;
+		const stoppedCompact = await turn("own-stop", "please compact slowly", { provider: "fake", id: "fake-compact" }, undefined, async (runId) => {
+			await waitFor(() => fake.requests.slice(stopFrom).some((r) => r.model === "fake-compact" && r.tools.length === 0), "the slow summary request");
+			worker.abort(runId, 10_000);
+		});
+		const notices = entries("own-stop").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice");
+		const afterStop = await turn("own-stop", "and now?", { provider: "fake", id: "fake-text" });
 		await worker.terminate();
 		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 		writeFileSync(join(agentDir, "settings.json"), "{}");
@@ -529,7 +542,13 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				outcome: compacted.result.outcome,
 				toolResults: compacted.toolResults,
 				summaries,
-				askedWith: summaryAsks.map((r) => r.lastText.includes("keep the open task list")),
+				askedWith: summaryAsks.map((r) => r.lastText.includes("Additional focus: keep the open task list")),
+			},
+			ownStop: {
+				outcome: stoppedCompact.result.outcome,
+				compactions: entries("own-stop").filter((entry) => entry.type === "compaction").length,
+				notices: notices.map((entry) => String(entry.content)),
+				toldNext: afterStop.requests.some((r) => r.raw.some((text) => text.includes("Your compact request from the last turn was stopped"))),
 			},
 		};
 	},

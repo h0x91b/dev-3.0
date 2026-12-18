@@ -333,6 +333,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			hard: { outcomes: string[]; compactions: number };
 			roomy: { outcomes: string[]; compactions: number };
 			own: { outcome: string; toolResults: string[]; summaries: string[]; askedWith: boolean[] };
+			ownStop: { outcome: string; compactions: number; notices: string[]; toldNext: boolean };
 		};
 		const WORDS = " · over the 20% soft limit: free space with context_list and context_edit, or compact (pi compacts at 95%)";
 		const percentOf = (line: string) => Number(line.match(/\((\d+)%\)/)?.[1] ?? Number.NaN);
@@ -371,13 +372,21 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			const { own } = output<Out>("context-limits");
 			expect(own.outcome).toBe("settled");
 			expect(own.toolResults).toEqual([
-				"compact: Compaction is queued: it runs when you finish this turn, and your next turn starts from a summary of the conversation so far. To free space now, use context_edit.",
+				"compact: Compaction requested: dev3 runs it when you finish this turn, unless pi has compacted by then. Your next turn then starts from a summary of the conversation so far. To free space now, use context_edit.",
 				"compact: compact was already called in this turn; it runs once, when you finish.",
 			]);
 			expect(own.summaries).toHaveLength(1);
 			expect(own.summaries[0]).toContain("Summary: the user asked twice");
 			expect(own.askedWith.length).toBeGreaterThan(0);
 			expect(own.askedWith).not.toContain(false);
+		});
+
+		it("stops the model's compaction with the turn, and tells the next turn it did not happen (review 2690 W1, N4)", () => {
+			const { ownStop } = output<Out>("context-limits");
+			expect(ownStop.outcome).toBe("aborted");
+			expect(ownStop.compactions).toBe(0);
+			expect(ownStop.notices).toEqual(["Your compact request from the last turn was stopped before it finished, so nothing was compacted. Call compact again if you still need it."]);
+			expect(ownStop.toldNext).toBe(true);
 		});
 	});
 

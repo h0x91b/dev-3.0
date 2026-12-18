@@ -21,8 +21,9 @@ import { withoutTerminalSkills } from "./skills";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SubagentPool, subagentExtension } from "./subagents";
 import { branchForEdit, undoUnsentEdit } from "./edit";
-import { compactExtension } from "./compact-tool";
-import { contextLimits, reserveTokensFor } from "../../shared/harness-context-limits";
+import { COMPACT_NOTICE_TYPE, type CompactHandle, compactExtension } from "./compact-tool";
+import { contextLimits, type HarnessContextLimits, reserveTokensFor } from "../../shared/harness-context-limits";
+import type { SoftLimit } from "./meter";
 
 export type PiModule = typeof import("./pi-entry");
 type AgentSession = Awaited<ReturnType<PiModule["createAgentSession"]>>["session"];
@@ -39,6 +40,7 @@ export interface HarnessTurnHandle {
 
 /** The compaction settings an account's own pi settings may hold. */
 export interface OwnCompactionSettings {
+	enabled?: unknown;
 	reserveTokens?: unknown;
 	modelOverrides?: Record<string, { reserveTokens?: unknown } | undefined>;
 }
@@ -58,6 +60,18 @@ export function hardLimitOverrides(
 			.filter((model) => model.contextWindow > 0 && typeof own.modelOverrides?.[`${model.provider}/${model.id}`]?.reserveTokens !== "number")
 			.map((model) => [`${model.provider}/${model.id}`, { reserveTokens: reserveTokensFor(model.contextWindow, hard) }]),
 	);
+}
+
+/** Where pi compacts for one model: the hard limit, or null when the account's own pi settings decide (off, or their own threshold). */
+export function compactsAt(modelKey: string | null, hard: number, own: OwnCompactionSettings = {}): number | null {
+	if (own.enabled === false || typeof own.reserveTokens === "number") return null;
+	return modelKey && typeof own.modelOverrides?.[modelKey]?.reserveTokens === "number" ? null : hard;
+}
+
+/** The meter's soft limit; none for a subagent, which has no context tools to act on it. */
+export function meterLimits(request: Pick<HarnessTurnRequest, "subagent">, limits: HarnessContextLimits, own: OwnCompactionSettings = {}): ((modelKey: string | null) => SoftLimit) | null {
+	if (request.subagent) return null;
+	return (modelKey) => ({ soft: limits.soft, compactsAt: compactsAt(modelKey, limits.hard, own) });
 }
 
 /**
@@ -346,6 +360,7 @@ export function startHarnessTurn(
 	let question: HarnessQuestion | null = null;
 	// A compaction the model asked for, running after its run settled: the turn reports once it ends.
 	let compaction: Promise<void> | null = null;
+	const compact: CompactHandle | null = request.subagent ? null : compactExtension((done) => (compaction = done));
 	let parked: HarnessParkedCall[] | null = null;
 	const cancel = new AbortController();
 	// A subagent's turn starts none of its own (depth 1).
@@ -373,6 +388,15 @@ export function startHarnessTurn(
 		} catch (err) {
 			// A failed append must not leave the turn unresolved: the edit's branch simply stays.
 			error = [error, `could not restore the earlier message: ${(err as Error)?.message ?? err}`].filter(Boolean).join("; ");
+		}
+		// A compact the model asked for that never ran or failed: the next turn is told (review 2690 W1).
+		const notice = session ? compact?.notice() : null;
+		if (session && notice) {
+			try {
+				session.sessionManager.appendCustomMessageEntry(COMPACT_NOTICE_TYPE, notice, false);
+			} catch (err) {
+				error = [error, `could not store the compact notice: ${(err as Error)?.message ?? err}`].filter(Boolean).join("; ");
+			}
 		}
 		// A subagent's answer is what it said last, never a tool's output.
 		const last = session ? lastAssistantText(session, request.subagent !== undefined) : { text: "" };
@@ -541,11 +565,12 @@ export function startHarnessTurn(
 		// Built over pi's own file storage, without the settings that load or run code (`withoutCodeSettings`).
 		const settingsManager = pi.SettingsManager.fromStorage(withoutCodeSettings(new pi.FileSettingsStorage(request.cwd, agentDir)), { projectTrusted: false });
 		const limits = contextLimits(request.contextLimits);
+		const ownCompaction = (settingsManager.getGlobalSettings().compaction ?? {}) as OwnCompactionSettings;
 		pinSettingsOverrides(settingsManager, {
 			...PI_PRIVACY_SETTINGS,
 			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
 			// The hard limit: pi's auto-compaction fires past `hard` of each model's window, whichever model the turn uses.
-			compaction: { modelOverrides: hardLimitOverrides(modelRuntime.getModels(), limits.hard, settingsManager.getGlobalSettings().compaction as OwnCompactionSettings | undefined) },
+			compaction: { modelOverrides: hardLimitOverrides(modelRuntime.getModels(), limits.hard, ownCompaction) },
 		});
 		// The trusted tier: verified here again, and never on someone else's code (review 2593 W2b, W3).
 		const trustedTier = verifyTrustedExtensions(request.trustedExtensions ?? [], request.foreignCode);
@@ -607,9 +632,9 @@ export function startHarnessTurn(
 				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: verifiedPartFactory(pi, part) as ExtensionFactory })),
 				// A subagent runs one short task: it has no long history to manage.
 				...(request.subagent ? [] : [{ name: CONTEXT_EXTENSION, factory: contextExtension() }]),
-				...(request.subagent ? [] : [{ name: COMPACT_EXTENSION, factory: compactExtension((done) => (compaction = done)) }]),
+				...(compact ? [{ name: COMPACT_EXTENSION, factory: compact.factory }] : []),
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
-				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: request.subagent ? null : limits }) },
+				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterLimits(request, limits, ownCompaction) }) },
 			],
 		});
 		const trusted = projectTrustFor(request);
@@ -693,7 +718,6 @@ export function startHarnessTurn(
 			// session.abort() only stops a run that exists; a handler that never settles before
 			// that (session_start, input) would hold the turn forever. Wait for the turn itself.
 			session.abort().catch(() => {});
-			session.abortCompaction();
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			const outcome = await Promise.race([
 				stopped.then(() => "aborted" as const),

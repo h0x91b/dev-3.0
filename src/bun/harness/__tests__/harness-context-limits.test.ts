@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { contextLimits, DEFAULT_CONTEXT_LIMITS, reserveTokensFor } from "../../../shared/harness-context-limits";
+import { contextLimits, DEFAULT_CONTEXT_LIMITS, MIN_RESERVE_TOKENS, reserveTokensFor } from "../../../shared/harness-context-limits";
+import { COMPACT_REFUSED, COMPACT_REQUESTED, compactExtension } from "../compact-tool";
 import { isGatedTool } from "../approvals";
-import { formatMeter, type MeterMessage, type MeterPricing, withMeters } from "../meter";
-import { hardLimitOverrides } from "../turn";
+import { formatMeter, type MeterMessage, type MeterPricing, type SoftLimit, withMeters } from "../meter";
+import { compactsAt, hardLimitOverrides, meterLimits } from "../turn";
 
 describe("contextLimits (H10b)", () => {
 	it("defaults to 60 % soft and 85 % hard", () => {
@@ -27,6 +28,10 @@ describe("contextLimits (H10b)", () => {
 		expect(reserveTokensFor(200_000, 0.85)).toBe(30_000);
 		expect(reserveTokensFor(100, 0.15)).toBe(85);
 		expect(reserveTokensFor(3, 0.95)).toBe(1);
+		// Never less room than pi's own default reserve (review 2690 N3), but at most a quarter of a small window.
+		expect(reserveTokensFor(128_000, 0.95)).toBe(MIN_RESERVE_TOKENS);
+		expect(reserveTokensFor(1_000_000, 0.95)).toBe(50_000);
+		expect(reserveTokensFor(100, 0.95)).toBe(25);
 		expect(
 			hardLimitOverrides(
 				[
@@ -44,18 +49,18 @@ describe("contextLimits (H10b)", () => {
 			{ provider: "anthropic", id: "b", contextWindow: 1_000 },
 		];
 		expect(hardLimitOverrides(models, 0.85, { reserveTokens: 10 })).toEqual({});
-		expect(hardLimitOverrides(models, 0.85, { modelOverrides: { "anthropic/a": { reserveTokens: 10 } } })).toEqual({ "anthropic/b": { reserveTokens: 150 } });
-		expect(hardLimitOverrides(models, 0.85, { modelOverrides: { "anthropic/a": {} } })).toEqual({ "anthropic/a": { reserveTokens: 150 }, "anthropic/b": { reserveTokens: 150 } });
+		expect(hardLimitOverrides(models, 0.85, { modelOverrides: { "anthropic/a": { reserveTokens: 10 } } })).toEqual({ "anthropic/b": { reserveTokens: 250 } });
+		expect(hardLimitOverrides(models, 0.85, { modelOverrides: { "anthropic/a": {} } })).toEqual({ "anthropic/a": { reserveTokens: 250 }, "anthropic/b": { reserveTokens: 250 } });
 	});
 });
 
 describe("the soft-limit words in the meter (H10b)", () => {
 	const PRICING: MeterPricing = { subscriptions: new Set(), subagentTool: null };
-	const LIMITS = { soft: 0.6, hard: 0.85 };
+	const LIMITS = { soft: 0.6, compactsAt: 0.85 };
 	const user = (timestamp: number): MeterMessage => ({ role: "user", timestamp });
 	const reply = (timestamp: number, totalTokens: number): MeterMessage => ({ role: "assistant", timestamp, stopReason: "toolUse", provider: "fake", usage: { totalTokens } });
 	const tool = (timestamp: number): MeterMessage => ({ role: "toolResult", timestamp });
-	const lines = (context: MeterMessage[], limits = LIMITS) =>
+	const lines = (context: MeterMessage[], limits: SoftLimit = LIMITS) =>
 		withMeters(context, [], 1_000, PRICING, limits)
 			.filter((message) => message.role === "custom")
 			.map((message) => (message as { content: string }).content);
@@ -82,6 +87,90 @@ describe("the soft-limit words in the meter (H10b)", () => {
 		expect(lines(context).map(over)).toEqual([false, true, false, true]);
 		expect(withMeters(context, [], 1_000, PRICING).some((message) => message.role === "custom" && over((message as { content: string }).content))).toBe(false);
 		expect(formatMeter({ message: 1, call: 1, contextTokens: 900, contextWindow: 1_000, costUsd: null })).toBe("[dev3 meter] message 1 · call 1 · context 900 of 1.0k tokens (90%)");
+	});
+
+	it("names where pi compacts only when dev3's hard limit is what pi uses (review 2690 N2)", () => {
+		const context = [user(1), reply(2, 700), tool(3)];
+		expect(lines(context, { soft: 0.6, compactsAt: null })[1]).toBe(
+			"[dev3 meter] message 1 · call 2 · context 700 of 1.0k tokens (70%) · over the 60% soft limit: free space with context_list and context_edit, or compact",
+		);
+		expect(compactsAt("a/m", 0.85)).toBe(0.85);
+		expect(compactsAt("a/m", 0.85, { enabled: false })).toBeNull();
+		expect(compactsAt("a/m", 0.85, { reserveTokens: 4096 })).toBeNull();
+		expect(compactsAt("a/m", 0.85, { modelOverrides: { "a/m": { reserveTokens: 10 } } })).toBeNull();
+		expect(compactsAt("a/other", 0.85, { modelOverrides: { "a/m": { reserveTokens: 10 } } })).toBe(0.85);
+	});
+
+	it("gives a subagent no soft limit: it has no context tools (review 2690 N5)", () => {
+		expect(meterLimits({ subagent: { parentRunId: "p", depth: 1 } } as never, { soft: 0.6, hard: 0.85 })).toBeNull();
+		expect(meterLimits({}, { soft: 0.6, hard: 0.85 })?.("a/m")).toEqual({ soft: 0.6, compactsAt: 0.85 });
+	});
+});
+
+describe("the compact tool's request (review 2690 W1, N1)", () => {
+	type Handler = (event: unknown, ctx?: unknown) => unknown;
+	function load(pending = () => false) {
+		const handlers = new Map<string, Handler>();
+		let tool: { execute: (id: string, params: { instructions?: string }) => Promise<{ content: { text: string }[] }> } | null = null;
+		const compactions: { customInstructions?: string; onComplete: () => void; onError: (error: Error) => void }[] = [];
+		const ran: Promise<void>[] = [];
+		const handle = compactExtension((done) => ran.push(done));
+		handle.factory({ on: (event: string, fn: Handler) => handlers.set(event, fn), registerTool: (t: never) => (tool = t) } as never);
+		const ctx = { hasPendingMessages: pending, compact: (options: (typeof compactions)[number]) => compactions.push(options) };
+		return {
+			call: async (instructions?: string) => (await tool!.execute("c", { instructions })).content[0].text,
+			emit: (event: string, payload: unknown = {}) => handlers.get(event)?.(payload, ctx),
+			compactions,
+			ran,
+			notice: handle.notice,
+		};
+	}
+
+	it("is asked once, runs at settle with its instructions, and tells the next turn nothing when it ran", async () => {
+		const tool = load();
+		expect(await tool.call(" keep the plan ")).toBe(COMPACT_REQUESTED);
+		expect(await tool.call()).toBe(COMPACT_REFUSED);
+		tool.emit("agent_before_settle");
+		expect(tool.compactions.map((c) => c.customInstructions)).toEqual(["keep the plan"]);
+		tool.emit("session_compact");
+		tool.compactions[0].onComplete();
+		await tool.ran[0];
+		expect(tool.notice()).toBeNull();
+	});
+
+	it("does not run again after pi compacted on its own since the request", async () => {
+		const tool = load();
+		await tool.call();
+		tool.emit("session_compact");
+		tool.emit("agent_before_settle");
+		expect(tool.compactions).toEqual([]);
+		expect(tool.notice()).toBeNull();
+	});
+
+	it("waits while messages are pending, and the next turn hears of a request that never ran", async () => {
+		let pending = true;
+		const tool = load(() => pending);
+		await tool.call();
+		tool.emit("agent_before_settle");
+		expect(tool.compactions).toEqual([]);
+		expect(tool.notice()).toContain("did not run");
+		pending = false;
+		tool.emit("agent_before_settle");
+		expect(tool.compactions).toHaveLength(1);
+	});
+
+	it("tells the next turn when it failed or was stopped", async () => {
+		const failed = load();
+		await failed.call();
+		failed.emit("agent_before_settle");
+		failed.compactions[0].onError(new Error("Nothing to compact"));
+		await failed.ran[0];
+		expect(failed.notice()).toBe("Your compact request from the last turn failed: Nothing to compact. Nothing was compacted.");
+		const stopped = load();
+		await stopped.call();
+		stopped.emit("agent_before_settle");
+		stopped.emit("session_compact_failed", { aborted: true });
+		expect(stopped.notice()).toContain("was stopped");
 	});
 });
 

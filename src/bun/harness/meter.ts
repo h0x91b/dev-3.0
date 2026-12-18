@@ -8,7 +8,11 @@
  */
 
 import { isSubscriptionSignIn } from "../../shared/harness-accounts";
-import type { HarnessContextLimits } from "../../shared/harness-context-limits";
+/** The soft limit the meter names, and where pi compacts; null when the account's own pi settings decide that (review 2690 N2). */
+export interface SoftLimit {
+	soft: number;
+	compactsAt: number | null;
+}
 import { SUBAGENT_EXTENSION } from "./subagents";
 import { SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory } from "./turn";
@@ -219,12 +223,13 @@ const fullness = (meter: Meter) => (meter.contextTokens === null || meter.contex
 const percent = (fraction: number) => Math.round(fraction * 100);
 
 /** What the meter that first sees the context past the soft limit adds: fixed words, the same each time. */
-export function softLimitWords(limits: HarnessContextLimits): string {
-	return `over the ${percent(limits.soft)}% soft limit: free space with context_list and context_edit, or compact (pi compacts at ${percent(limits.hard)}%)`;
+export function softLimitWords(limits: SoftLimit): string {
+	const words = `over the ${percent(limits.soft)}% soft limit: free space with context_list and context_edit, or compact`;
+	return limits.compactsAt === null ? words : `${words} (pi compacts at ${percent(limits.compactsAt)}%)`;
 }
 
 /** One line, in the same words every time, so the model can rely on it. */
-export function formatMeter(meter: Meter, softLimit: HarnessContextLimits | null = null): string {
+export function formatMeter(meter: Meter, softLimit: SoftLimit | null = null): string {
 	const parts = [`message ${meter.message}`, `call ${meter.call}`];
 	if (meter.contextWindow !== null) {
 		parts.push(
@@ -257,7 +262,7 @@ export function withMeters<M extends MeterMessage>(
 	hidden: readonly MeterHidden[],
 	contextWindow: number | null,
 	pricing: MeterPricing,
-	limits: HarnessContextLimits | null = null,
+	limits: SoftLimit | null = null,
 ): (M | MeterLine)[] {
 	let before: number | null = null;
 	const line = (end: number): MeterLine => {
@@ -293,8 +298,8 @@ export async function subscriptionProviders(listCredentials: () => Promise<reado
 export interface MeterOptions {
 	/** The providers the account reaches through a subscription, read on each call. */
 	subscriptions: () => ReadonlySet<string>;
-	/** The context limits the soft-limit words name; null: no words (a subagent has no context tools). */
-	limits?: HarnessContextLimits | null;
+	/** The soft limit for the model in use (`provider/id`); null: no words (a subagent has no context tools). */
+	limits?: ((modelKey: string | null) => SoftLimit) | null;
 }
 
 /**
@@ -313,7 +318,7 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 				subagentTool: subagent?.sourceInfo?.path === `<inline:${SUBAGENT_EXTENSION}>` ? SUBAGENT_TOOL : null,
 			};
 			const hidden = meterHidden(ctx.sessionManager.getBranch() as unknown as BranchEntry[], context, pricing);
-			return { messages: withMeters(context, hidden, window, pricing, options.limits ?? null) as unknown as typeof event.messages };
+			return { messages: withMeters(context, hidden, window, pricing, options.limits?.(ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null) ?? null) as unknown as typeof event.messages };
 		});
 	};
 }

@@ -1,26 +1,71 @@
 /**
  * The model's own `compact` (H10b): it asks, and pi compacts the session once the agent is about to settle, never
- * mid-stream. At most once per dev3 turn, so a model cannot loop on it (coordinator ruling).
+ * mid-stream. At most once per dev3 turn, so a model cannot loop on it (coordinator ruling). A request that did not
+ * run, or failed, is told to the next turn through a notice the turn stores as it ends (review 2690 W1).
  */
 
 import type { ExtensionFactory } from "./turn";
 
 export const COMPACT_TOOL = "compact";
-export const COMPACT_QUEUED =
-	"Compaction is queued: it runs when you finish this turn, and your next turn starts from a summary of the conversation so far. To free space now, use context_edit.";
+export const COMPACT_REQUESTED =
+	"Compaction requested: dev3 runs it when you finish this turn, unless pi has compacted by then. Your next turn then starts from a summary of the conversation so far. To free space now, use context_edit.";
 export const COMPACT_REFUSED = "compact was already called in this turn; it runs once, when you finish.";
+/** The custom message that tells the next turn its compact did not happen. */
+export const COMPACT_NOTICE_TYPE = "dev3.compact-notice";
+
+type CompactState = { kind: "idle" | "requested" | "running" | "done" | "skipped" } | { kind: "failed"; error: string } | { kind: "stopped" };
+
+/** What the next turn is told about this turn's request, or null when there is nothing to tell. */
+export function compactNotice(state: CompactState): string | null {
+	switch (state.kind) {
+		case "requested":
+			return "Your compact request from the last turn did not run: that turn ended before you finished (an approval, a question, a stop or an error). Call compact again if you still need it.";
+		case "running":
+		case "stopped":
+			return "Your compact request from the last turn was stopped before it finished, so nothing was compacted. Call compact again if you still need it.";
+		case "failed":
+			return `Your compact request from the last turn failed: ${state.error}. Nothing was compacted.`;
+		default:
+			return null;
+	}
+}
+
+export interface CompactHandle {
+	factory: ExtensionFactory;
+	/** The notice for the next turn, read as the turn ends. */
+	notice(): string | null;
+}
 
 /** `onCompaction` gets the compaction's end, which the turn waits for before it reports. */
-export function compactExtension(onCompaction: (done: Promise<void>) => void): ExtensionFactory {
-	return (pi) => {
-		let called = false;
-		let instructions: string | null = null;
+export function compactExtension(onCompaction: (done: Promise<void>) => void): CompactHandle {
+	let state: CompactState = { kind: "idle" };
+	let instructions = "";
+	const factory: ExtensionFactory = (pi) => {
+		// pi's own compaction after the request (its hard limit, mid-run) already freed the context: ours would be redundant.
+		pi.on("session_compact", () => {
+			if (state.kind === "requested") state = { kind: "skipped" };
+			else if (state.kind === "running") state = { kind: "done" };
+		});
+		pi.on("session_compact_failed", (event) => {
+			if (state.kind === "running") state = event.aborted ? { kind: "stopped" } : { kind: "failed", error: event.errorMessage || "unknown error" };
+		});
 		pi.on("agent_before_settle", (_event, ctx) => {
-			if (instructions === null) return undefined;
-			const customInstructions = instructions || undefined;
-			instructions = null;
+			// Messages waiting for the run: compacting now would end it under them. The request waits for a later settle.
+			if (state.kind !== "requested" || ctx.hasPendingMessages()) return undefined;
+			state = { kind: "running" };
 			// ctx.compact stops the settling run first, then summarises; it reports through these callbacks only.
-			onCompaction(new Promise<void>((resolve) => ctx.compact({ customInstructions, onComplete: () => resolve(), onError: () => resolve() })));
+			onCompaction(
+				new Promise<void>((resolve) =>
+					ctx.compact({
+						customInstructions: instructions || undefined,
+						onComplete: () => resolve(),
+						onError: (error) => {
+							if (state.kind === "running") state = { kind: "failed", error: error.message };
+							resolve();
+						},
+					}),
+				),
+			);
 			return undefined;
 		});
 		pi.registerTool({
@@ -36,11 +81,12 @@ export function compactExtension(onCompaction: (done: Promise<void>) => void): E
 				additionalProperties: false,
 			} as never,
 			async execute(_toolCallId: string, params: { instructions?: string }) {
-				if (called) return { content: [{ type: "text" as const, text: COMPACT_REFUSED }], details: { queued: false } };
-				called = true;
+				if (state.kind !== "idle") return { content: [{ type: "text" as const, text: COMPACT_REFUSED }], details: { requested: false } };
+				state = { kind: "requested" };
 				instructions = (params.instructions ?? "").trim();
-				return { content: [{ type: "text" as const, text: COMPACT_QUEUED }], details: { queued: true } };
+				return { content: [{ type: "text" as const, text: COMPACT_REQUESTED }], details: { requested: true } };
 			},
 		});
 	};
+	return { factory, notice: () => compactNotice(state) };
 }
