@@ -6,16 +6,16 @@ import { useT } from "../i18n";
 import type { TranslationKey } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
-import { STALE_TMUX_SERVER_MESSAGE, describeTmuxRestartImpact } from "../tmux-restart-impact";
+import { describeTmuxRestartImpact } from "../tmux-restart-impact";
 import { TmuxServerAlertIcon } from "./HeaderIcons";
 import Tooltip from "./Tooltip";
 
 /** A remote tab stays open for days, and an update can replace the app under it at any time. */
 export const TMUX_SERVER_CHECK_MS = 5 * 60_000;
 
-function noticeMessage({ staleBinary, predatesLaunchd }: TmuxServerNotice): TranslationKey | null {
-	if (staleBinary) return STALE_TMUX_SERVER_MESSAGE[staleBinary];
-	return predatesLaunchd ? "terminal.legacyTmuxServer" : null;
+/** Only a tmux version change asks for a restart; a replaced or deleted tmux file never does. */
+function noticeMessage({ versionSkew }: TmuxServerNotice): TranslationKey | null {
+	return versionSkew ? "terminal.staleTmuxServerIncompatible" : null;
 }
 
 /**

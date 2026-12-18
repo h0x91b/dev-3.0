@@ -16,8 +16,8 @@ import { api } from "../../rpc";
 import { confirm } from "../../confirm";
 import { toast } from "../../toast";
 
-const HEALTHY: TmuxServerNotice = { predatesLaunchd: false, staleBinary: null };
-const DELETED: TmuxServerNotice = { predatesLaunchd: false, staleBinary: "deleted" };
+const HEALTHY: TmuxServerNotice = { versionSkew: null };
+const SKEWED: TmuxServerNotice = { versionSkew: { serverVersion: "3.6a", clientVersion: "3.7" } };
 const notice = vi.mocked(api.request.getTmuxServerNotice);
 const pill = () => screen.queryByTestId("tmux-server-pill");
 
@@ -44,25 +44,20 @@ describe("TmuxServerPill", () => {
 		expect(pill()).toBeNull();
 	});
 
-	it.each([
-		[DELETED, /dev-3.0 copy was deleted or replaced/],
-		[{ predatesLaunchd: false, staleBinary: "incompatible" }, /can't drive/],
-		[{ predatesLaunchd: false, staleBinary: "elsewhere" }, /from another dev-3.0 copy/],
-		[{ predatesLaunchd: true, staleBinary: null }, /from an earlier dev-3.0 run/],
-	] as const)("names why the terminals need a restart: %o", async (state, reason) => {
-		notice.mockResolvedValue(state);
+	it("names a tmux version change as the reason the terminals need a restart", async () => {
+		notice.mockResolvedValue(SKEWED);
 		renderPill();
-		expect(await screen.findByRole("button", { name: reason })).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: /can't drive/ })).toBeInTheDocument();
 	});
 
 	it.each([false, true])("is icon-only at every width, keeping the label and reason for screen readers (narrow: %s)", async (narrow) => {
-		notice.mockResolvedValue(DELETED);
+		notice.mockResolvedValue(SKEWED);
 		renderPill(narrow);
-		expect(await screen.findByRole("button", { name: /^Restart terminals: .*deleted or replaced/ })).toHaveTextContent("");
+		expect(await screen.findByRole("button", { name: /^Restart terminals: .*can't drive/ })).toHaveTextContent("");
 	});
 
 	it("asks first, with the reason and what a restart would cut off, and stays when the user cancels", async () => {
-		notice.mockResolvedValue(DELETED);
+		notice.mockResolvedValue(SKEWED);
 		vi.mocked(api.request.getTmuxRestartImpact).mockResolvedValue({
 			taskTerminals: 3,
 			otherSessions: 0,
@@ -73,7 +68,7 @@ describe("TmuxServerPill", () => {
 		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
 		const options = vi.mocked(confirm).mock.lastCall![0];
 		expect(options).toMatchObject({ title: "Restart all task terminals?", danger: true, focusCancel: true, cancelLabel: "Restart later" });
-		expect(options.message).toMatch(/deleted or replaced[\s\S]*\n\nThis stops the tmux server[\s\S]*hibernated first and woken again/);
+		expect(options.message).toMatch(/can't drive[\s\S]*\n\nThis stops the tmux server[\s\S]*hibernated first and woken again/);
 		expect(options.deferred?.gateConfirm).toBe(true);
 		await expect(options.deferred?.promise).resolves.toBe(
 			"3 task terminals close.\nThis agent is mid-turn and gets cut off:\n• #1801 Coordinate the board · dev-3.0",
@@ -83,7 +78,7 @@ describe("TmuxServerPill", () => {
 	});
 
 	it("restarts on confirm and disappears once the check clears", async () => {
-		notice.mockResolvedValueOnce(DELETED).mockResolvedValue(HEALTHY);
+		notice.mockResolvedValueOnce(SKEWED).mockResolvedValue(HEALTHY);
 		vi.mocked(confirm).mockResolvedValue(true);
 		renderPill();
 		await userEvent.click(await screen.findByTestId("tmux-server-pill"));
@@ -93,7 +88,7 @@ describe("TmuxServerPill", () => {
 	});
 
 	it("says how many agent sessions the restart is bringing back", async () => {
-		notice.mockResolvedValueOnce(DELETED).mockResolvedValue(HEALTHY);
+		notice.mockResolvedValueOnce(SKEWED).mockResolvedValue(HEALTHY);
 		vi.mocked(confirm).mockResolvedValue(true);
 		vi.mocked(api.request.restartTmuxServer).mockResolvedValueOnce({ ok: true, restoring: 3 });
 		renderPill();
@@ -103,7 +98,7 @@ describe("TmuxServerPill", () => {
 	});
 
 	it("is busy while the restart runs, so a second click cannot start another one", async () => {
-		notice.mockResolvedValue(DELETED);
+		notice.mockResolvedValue(SKEWED);
 		vi.mocked(confirm).mockResolvedValue(true);
 		let finish!: () => void;
 		vi.mocked(api.request.restartTmuxServer).mockReturnValueOnce(new Promise((resolve) => {
@@ -122,7 +117,7 @@ describe("TmuxServerPill", () => {
 	});
 
 	it("reports a failed restart and stays", async () => {
-		notice.mockResolvedValue(DELETED);
+		notice.mockResolvedValue(SKEWED);
 		vi.mocked(confirm).mockResolvedValue(true);
 		vi.mocked(api.request.restartTmuxServer).mockRejectedValueOnce(new Error("kill-server failed"));
 		renderPill();
@@ -138,7 +133,7 @@ describe("TmuxServerPill", () => {
 		try {
 			renderPill();
 			await waitFor(() => expect(notice).toHaveBeenCalledTimes(1));
-			notice.mockResolvedValue(DELETED);
+			notice.mockResolvedValue(SKEWED);
 			await act(async () => vi.advanceTimersByTime(TMUX_SERVER_CHECK_MS * 2));
 			expect(notice).toHaveBeenCalledTimes(1);
 			expect(pill()).toBeNull();
@@ -161,7 +156,7 @@ describe("TmuxServerPill", () => {
 		try {
 			renderPill();
 			await waitFor(() => expect(notice).toHaveBeenCalledTimes(1));
-			notice.mockResolvedValue(DELETED);
+			notice.mockResolvedValue(SKEWED);
 			await act(async () => vi.advanceTimersByTime(TMUX_SERVER_CHECK_MS));
 			expect(await screen.findByTestId("tmux-server-pill")).toBeInTheDocument();
 

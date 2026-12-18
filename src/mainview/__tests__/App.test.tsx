@@ -27,7 +27,7 @@ vi.mock("../rpc", () => ({
 			checkSystemRequirements: vi.fn().mockResolvedValue([]),
 			getRosettaWarning: vi.fn().mockResolvedValue(null),
 			getLaunchLocationIssue: vi.fn().mockResolvedValue(null),
-			getTmuxServerNotice: vi.fn().mockResolvedValue({ predatesLaunchd: false, staleBinary: null }),
+			getTmuxServerNotice: vi.fn().mockResolvedValue({ versionSkew: null }),
 			restartTmuxServer: vi.fn().mockResolvedValue({ ok: true }),
 			getTmuxRestartImpact: vi.fn().mockResolvedValue({ taskTerminals: 0, otherSessions: 0, working: [] }),
 			checkGhAvailable: vi.fn().mockResolvedValue({ available: true, notInstalled: false }),
