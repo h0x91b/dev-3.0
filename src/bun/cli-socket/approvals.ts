@@ -1,4 +1,4 @@
-import { type ApprovalBatch, approvalBatchField } from "../../shared/approval-batch";
+import { type ApprovalBatch, approvalBatchField, approvalBatchFromParams } from "../../shared/approval-batch";
 import type { AgentMessageSource, Project, ResetKeptBranch, Task, TaskPriority, TaskResetConsent, TaskResetResult, TaskStatus } from "../../shared/types";
 import { agentReplyCommand, seqIsShared } from "../../shared/agent-message-envelope";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../../shared/external-senders";
@@ -267,7 +267,9 @@ export async function requestDestructiveApproval(
 	// Every caller joined to this request lands here; a repeat move to the same
 	// status is a no-op in the lifecycle machine.
 	try {
-		const updated = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, approvedAttachedRepo: attachedRepo ?? null });
+		// Rows of one bulk approval are answered together: they share one chime.
+		const soundBatchId = approvalBatchFromParams(params)?.id;
+		const updated = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, approvedAttachedRepo: attachedRepo ?? null, ...(soundBatchId ? { soundBatchId } : {}) });
 		return { approved: true, task: updated };
 	} catch (err) {
 		// The lifecycle hands back only the message, so the leftover is read off disk.

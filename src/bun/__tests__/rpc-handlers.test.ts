@@ -3914,6 +3914,29 @@ describe("handlers.moveTask", () => {
 		expect(push).not.toHaveBeenCalledWith("taskSound", expect.anything());
 	});
 
+	// One bulk approval completes every row at once; N chimes back to back
+	// sounded like an alarm (five tasks approved in one dialog → five chimes).
+	it("moveTask: completions of one bulk approval batch chime once, other moves still chime each", async () => {
+		const project = makeProject();
+		const push = vi.fn();
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.getTask).mockImplementation(async (_p, taskId) => makeTask({ id: taskId, status: "in-progress", worktreePath: "/tmp/wt" }));
+		vi.mocked(data.updateTask).mockImplementation(async (_p, taskId) => makeTask({ id: taskId, status: "completed", worktreePath: null, branchName: null }));
+		vi.mocked(existsSync).mockReturnValue(true);
+		vi.mocked(loadSettingsSync).mockReturnValue({ playSoundOnTaskComplete: true } as any);
+		setPushMessage(push);
+		const sounds = () => push.mock.calls.filter((call) => call[0] === "taskSound");
+
+		await Promise.all(["batch-a1", "batch-a2", "batch-a3", "batch-a4", "batch-a5"].map((taskId) =>
+			handlers.moveTask({ taskId, projectId: "proj-1", newStatus: "completed", soundBatchId: "sound-batch-one" })));
+		expect(sounds()).toHaveLength(1);
+
+		await handlers.moveTask({ taskId: "batch-b1", projectId: "proj-1", newStatus: "cancelled", soundBatchId: "sound-batch-two" });
+		await handlers.moveTask({ taskId: "solo-1", projectId: "proj-1", newStatus: "completed" });
+		await handlers.moveTask({ taskId: "solo-2", projectId: "proj-1", newStatus: "completed" });
+		expect(sounds()).toHaveLength(4);
+	});
+
 	it("moveTask: skips the taskSound push when the client already played it (remote double-sound fix)", async () => {
 		const project = makeProject();
 		const task = makeTask({ status: "in-progress", worktreePath: "/tmp/wt" });

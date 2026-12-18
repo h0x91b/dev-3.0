@@ -375,6 +375,8 @@ export async function moveTask(params: {
 	ifStatus?: string;
 	ifStatusNot?: string;
 	clientPlayedSound?: boolean;
+	/** See the event field of the same name. */
+	soundBatchId?: string;
 	/** The attached repo the user's dialog checked — see the event field of the same name. */
 	approvedAttachedRepo?: string | null;
 	/** The move raises no questions badge: the caller raises its own, or the user just acted. */
@@ -404,6 +406,7 @@ export async function moveTask(params: {
 		force: params.force,
 		approvedAttachedRepo: params.approvedAttachedRepo,
 		clientPlayedSound: params.clientPlayedSound,
+		...(params.soundBatchId ? { soundBatchId: params.soundBatchId } : {}),
 		skipQuestionsBadge: params.skipQuestionsBadge,
 		usageLimit: params.usageLimit,
 		enforceAllowedTransition: params.enforceAllowedTransition,

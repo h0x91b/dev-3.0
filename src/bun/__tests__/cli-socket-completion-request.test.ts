@@ -198,6 +198,23 @@ describe("task.requestCompletion", () => {
 		expect(moveTask).toHaveBeenCalledWith({ taskId: task.id, projectId: "proj-1", newStatus: "completed", approvedAttachedRepo: null });
 	});
 
+	it("hands an approved bulk row's batch id to the move, so the whole batch chimes once", async () => {
+		const task = makeTask();
+		setupTask(task);
+		const pushFn = vi.fn();
+		vi.mocked(getPushMessage).mockReturnValue(pushFn);
+		vi.mocked(moveTask).mockResolvedValue({ ...task, status: "completed" });
+		const batch = { id: "batch-12345678", size: 3, index: 1 };
+
+		const respPromise = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1", batch }));
+		await vi.waitFor(() => expect(pushFn).toHaveBeenCalled());
+		const [, payload] = pushFn.mock.calls[0] as [string, { requestId: string }];
+		resolveAgentRequest(payload.requestId, { approved: true });
+
+		expect((await respPromise).ok).toBe(true);
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "completed", soundBatchId: "batch-12345678" }));
+	});
+
 	it("approves exactly the repo the dialog reports it checked, not what the task had when the request opened", async () => {
 		const task = makeTask({ worktreePath: "/ops/s/ab/work", attachedRepo: "/ops/s/ab/work/wt-a" });
 		setupTask(task);
