@@ -72,6 +72,7 @@ const SCENARIOS = [
 	"memory",
 	"memory-leak",
 	"sign-in",
+	"account-models",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -626,6 +627,37 @@ describe("H2a storage (design D2): version refusal, ledger, lock", () => {
 		expect(ends.filter((r) => r.outcome === "settled" && r.runId !== "future").every((r) => r.piVersion === "1.7.0")).toBe(true);
 		expect(ends[ends.length - 1]).toMatchObject({ outcome: "refused", piVersion: "", promptSent: false });
 		expect(ends.filter((r) => r.outcome === "settled").every((r) => r.promptSent === undefined)).toBe(true);
+	});
+});
+
+describe("account models (H8)", () => {
+	type AccountModels = {
+		models: string[];
+		names: Record<string, string>;
+		codexRequests: { url: string; authorization: string; accountId: string }[];
+		access: string;
+		hiddenError?: string;
+	};
+
+	it("lists only providers the account holds a credential for, never one found in the env", () => {
+		const { models } = output<AccountModels>("account-models");
+		expect(models).toEqual(expect.arrayContaining(["fake/fake-text", "openai-codex/gpt-6.3-astra"]));
+		expect(models.filter((model) => model.startsWith("google"))).toEqual([]);
+	});
+
+	it("takes the ChatGPT list from the backend: new models in, hidden and retired ones out", () => {
+		const { models, names, codexRequests, access } = output<AccountModels>("account-models");
+		expect(models.filter((model) => model.startsWith("openai-codex/"))).toEqual(["openai-codex/gpt-6.3-astra", "openai-codex/gpt-6.2-sol"]);
+		expect(names["gpt-6.3-astra"]).toBe("GPT-6.3 Astra");
+		expect(codexRequests[0]).toEqual({
+			url: expect.stringMatching(/^\/backend-api\/codex\/models\?client_version=\d+\.\d+\.\d+$/),
+			authorization: `Bearer ${access}`,
+			accountId: "acc-contract",
+		});
+	});
+
+	it("gives a turn the same list, so a model the backend hides is not configured", () => {
+		expect(output<AccountModels>("account-models").hiddenError).toMatch(/model openai-codex\/gpt-6-luna is not configured/);
 	});
 });
 

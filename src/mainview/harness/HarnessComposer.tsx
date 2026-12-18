@@ -246,7 +246,10 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						{account.label !== null && (
 							<span className="flex min-w-0 items-center gap-1.5 text-fg-muted" data-testid="harness-account">
 								{t("harness.account")}
-								<span className="streamer-private truncate text-fg-2">{account.label}</span>
+								<span className="streamer-private truncate text-fg-2">
+									{account.label}
+									{account.email && account.email !== account.label && <span className="text-fg-muted"> · {account.email}</span>}
+								</span>
 							</span>
 						)}
 						{choice && (

@@ -9,7 +9,8 @@ import { heapStats } from "bun:jsc";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
-import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signOutWithoutRuntime } from "../harness/account-dir";
+import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
+import { applyCodexCatalog, type CodexCatalogState } from "../harness/codex-catalog";
 import {
 	HEARTBEAT_INTERVAL_MS,
 	type HarnessModelInfo,
@@ -30,6 +31,8 @@ const loading = new Set<string>();
 const abortedWhileLoading = new Set<string>();
 let piModule: Promise<PiModule> | null = null;
 let turnsServed = 0;
+/** This account's ChatGPT model list, shared by its listings and turns (`codex-catalog.ts`). */
+const codexCatalog: CodexCatalogState = { cache: null };
 let sessionsCreated = 0;
 let sessionsCollected = 0;
 const sessionGone = new FinalizationRegistry<undefined>(() => {
@@ -95,8 +98,9 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 	}
 	try {
 		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
+		await applyCodexCatalog(runtime, codexCatalog, { refresh: true });
 		const available = await runtime.getAvailable();
-		return { models: available.map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id })) };
+		return { models: signedInModels(available, (provider) => runtime.getProviderAuthStatus(provider)).map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id })) };
 	} catch (error) {
 		return { error: String((error as Error)?.message ?? error) };
 	}
@@ -240,7 +244,8 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	const handle = startHarnessTurn(
 		pi,
 		config.agentDir,
-		request.request,
+		// The task's own env still wins over the shell credentials handed back to its commands.
+		{ ...request.request, taskEnv: { ...config.toolEnv, ...request.request.taskEnv } },
 		(event) => post({ type: "event", runId, event }),
 		{
 			onSession: (session) => {
@@ -249,6 +254,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			},
 			whileLoadingCode,
 			onConfirm: (message) => post({ ...message, runId }),
+			prepareRuntime: (runtime) => applyCodexCatalog(runtime, codexCatalog, { refresh: false }),
 		},
 	);
 	live.set(runId, handle);

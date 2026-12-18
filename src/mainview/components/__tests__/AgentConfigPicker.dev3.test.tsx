@@ -72,6 +72,19 @@ describe("AgentConfigPicker — dev3", () => {
 		expect(await screen.findByText("Home")).toBeTruthy();
 	});
 
+	it("tells two accounts of one provider apart by the sign-in's email, masked in streamer mode", async () => {
+		listHarnessAccounts.mockResolvedValue({
+			accounts: [{ id: "acct-home", label: "ChatGPT", signIns: [{ provider: "openai-codex", type: "oauth", email: "me@example.com" }], createdAt: 2 }],
+			defaultId: "acct-home",
+		});
+		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} />);
+		const label = await screen.findByTestId("dev3-account-label");
+		expect(label).toHaveTextContent("ChatGPT · me@example.com");
+		expect(label).toHaveClass("streamer-private");
+		// A tooltip is not blurred: the email must not sit in one.
+		expect(label.getAttribute("title")).toBeNull();
+	});
+
 	it("asks the chosen harness account for its models", async () => {
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} accountId="acct-work" />);
 		await waitFor(() => expect(getAgentLiveModels).toHaveBeenCalledWith({ agentId: DEV3_AGENT.id, accountId: "acct-work" }));

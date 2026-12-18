@@ -108,6 +108,26 @@ export function createAccountRuntime<R>(runtime: ModelRuntimeFactory<R>, agentDi
 	return runtime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json"), ...options });
 }
 
+/** Where pi found a provider's credential, as `ModelRuntime.getProviderAuthStatus` reports it. */
+export type ProviderAuthSource = "stored" | "runtime" | "environment" | "fallback" | "models_json_key" | "models_json_command";
+
+/** Sources that are the account's own: its auth.json, its models.json, or a key set on its runtime. */
+const ACCOUNT_AUTH_SOURCES: ReadonlySet<string> = new Set(["stored", "runtime", "models_json_key", "models_json_command"]);
+
+/**
+ * The account's models: only those of providers it holds a credential for itself. pi also counts a provider whose
+ * credential it finds around the machine (an env key, a cloud SDK's default login file), and that is not this account.
+ */
+export function signedInModels<M extends { provider: string }>(
+	available: readonly M[],
+	authStatus: (providerId: string) => { configured: boolean; source?: ProviderAuthSource },
+): M[] {
+	return available.filter((model) => {
+		const status = authStatus(model.provider);
+		return status.configured && status.source !== undefined && ACCOUNT_AUTH_SOURCES.has(status.source);
+	});
+}
+
 /**
  * Sign-out for an account `configCommandRefusal` refuses (review 2591 C-N2). pi's logout only deletes the provider's
  * entry, so this drops it from a strict-JSON auth.json directly, without the runtime that would resolve its commands.

@@ -222,6 +222,37 @@ async function unwrappedAccountControl(markers: { npmCommand: string; mcp: strin
 }
 
 const scenarios: Record<string, () => Promise<unknown>> = {
+	/** H8 items 1 and 2: only the account's own providers, and the ChatGPT list from the backend it signs in to. */
+	async "account-models"() {
+		const origin = new URL(fake.baseUrl).origin;
+		const claims = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acc-contract" } })).toString("base64url");
+		const access = `h.${claims}.s`;
+		writeFileSync(
+			join(agentDir, "auth.json"),
+			JSON.stringify({ "openai-codex": { type: "oauth", access, refresh: "r", expires: Date.now() + 86_400_000 } }),
+		);
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers["openai-codex"] = { baseUrl: `${origin}/backend-api` };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		// A key pi would find in the env is not the account's: its provider stays out of the list.
+		const lister = spawnWorker({ GEMINI_API_KEY: "g-ambient" });
+		const listed = await lister.models();
+		await lister.terminate();
+		// A fresh worker has no list yet: its turn fetches one, so a model the account may not use is not configured.
+		const runner = spawnWorker();
+		const hidden = await observe(runner, request({ model: { provider: "openai-codex", id: "gpt-6-luna" } }));
+		await runner.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(agentDir, "auth.json"), "{}");
+		return {
+			models: listed.map((model) => `${model.provider}/${model.id}`),
+			names: Object.fromEntries(listed.map((model) => [model.id, model.name])),
+			codexRequests: fake.codexModelRequests.map((entry) => ({ ...entry, url: entry.url.replace(origin, "") })),
+			access,
+			hiddenError: hidden.result.error,
+		};
+	},
+
 	async "one-turn"() {
 		const worker = spawnWorker();
 		const turn = await observe(worker, request());
@@ -819,7 +850,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			// The fixtures run on a fixed account; nothing is stored.
 			saveAccount: async () => {},
 			dev3Home: join(workDir, "conversation-home"),
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -856,7 +887,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			// The fixtures run on a fixed account; nothing is stored.
 			saveAccount: async () => {},
 			dev3Home: join(workDir, "tools-home"),
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-think" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -886,7 +917,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			// The fixtures run on a fixed account; nothing is stored.
 			saveAccount: async () => {},
 			dev3Home,
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -923,7 +954,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			// The fixtures run on a fixed account; nothing is stored.
 			saveAccount: async () => {},
 			dev3Home,
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-ask" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,

@@ -169,7 +169,7 @@ describe("waking a harness task (review 2575 W2)", () => {
 		_setHarnessConversationDeps({
 			dev3Home,
 			push: () => {},
-			harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "A", signedIn: true }], activeId: "a1" }),
+			harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "A", email: null, signedIn: true }], activeId: "a1" }),
 			account: async (id) => ({ id, agentDir: "/accounts/a1" }),
 			worker: () => worker,
 			bundledPiVersion: () => null,
@@ -200,7 +200,7 @@ describe("the Launch dialog's dev3 Model column", () => {
 		listedFor.length = 0;
 		_setHarnessConversationDeps({
 			dev3Home,
-			harnessAccounts: async () => ({ accounts: [{ id: "a0", label: "Off", signedIn: false }, { id: "a1", label: "A", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "a0", label: "Off", email: null, signedIn: false }, { id: "a1", label: "A", email: null, signedIn: true }], activeId: null }),
 			account: async (id) => ({ id, agentDir: `/accounts/${id}` }),
 			worker: (account) => ({ models: async () => { listedFor.push(account.id); return models; } }) as unknown as HarnessAccountWorker,
 			defaultModel: () => ({ provider: "anthropic", id: "claude-opus-5-5" }),
@@ -219,7 +219,7 @@ describe("the Launch dialog's dev3 Model column", () => {
 	});
 
 	it("reads the registry default with no account picked, else the first one signed in", async () => {
-		setDeps({ harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "A", signedIn: true }, { id: "a2", label: "B", signedIn: true }], activeId: "a2" }) });
+		setDeps({ harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "A", email: null, signedIn: true }, { id: "a2", label: "B", email: null, signedIn: true }], activeId: "a2" }) });
 		await dev3LaunchModels(undefined);
 		expect(listedFor).toEqual(["a2"]);
 		setDeps();
