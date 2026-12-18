@@ -19,6 +19,7 @@ import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { withoutTerminalSkills } from "./skills";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SubagentPool, subagentExtension } from "./subagents";
+import { branchForEdit, undoUnsentEdit } from "./edit";
 
 export type PiModule = typeof import("./pi-entry");
 type AgentSession = Awaited<ReturnType<PiModule["createAgentSession"]>>["session"];
@@ -314,6 +315,8 @@ export function startHarnessTurn(
 	let finished = false;
 	let aborted = false;
 	let promptSent = false;
+	/** An edit's marker: while it is still the session's leaf, the edited message never reached pi. */
+	let edit: { markerId: string; previousLeaf: string } | null = null;
 	let question: HarnessQuestion | null = null;
 	let parked: HarnessParkedCall[] | null = null;
 	const cancel = new AbortController();
@@ -335,6 +338,14 @@ export function startHarnessTurn(
 		finished = true;
 		markStopped();
 		unsubscribe?.();
+		// An edited message that never landed: the old branch is the conversation again, and a handled command did run.
+		let undone = false;
+		try {
+			undone = session && edit ? undoUnsentEdit(session, edit) : false;
+		} catch (err) {
+			// A failed append must not leave the turn unresolved: the edit's branch simply stays.
+			error = [error, `could not restore the earlier message: ${(err as Error)?.message ?? err}`].filter(Boolean).join("; ");
+		}
 		// A subagent's answer is what it said last, never a tool's output.
 		const last = session ? lastAssistantText(session, request.subagent !== undefined) : { text: "" };
 		const usage = session ? usageOf(session, subscriptions) : undefined;
@@ -351,7 +362,7 @@ export function startHarnessTurn(
 			lastText: last.text,
 			activeTools: session?.getActiveToolNames() ?? [],
 			durationMs: Math.round(performance.now() - startedAt),
-			promptSent,
+			promptSent: promptSent && !(undone && outcome !== "settled"),
 			...(question ? { question } : {}),
 			...(parked ? { parked } : {}),
 			...(usage ? { usage } : {}),
@@ -610,6 +621,14 @@ export function startHarnessTurn(
 		if (cancel.signal.aborted) {
 			finish("aborted");
 			return;
+		}
+		if (request.edit) {
+			const branched = await branchForEdit(session, request.edit.entryId);
+			if ("refused" in branched) {
+				finish("error", branched.refused);
+				return;
+			}
+			edit = branched;
 		}
 		promptSent = true;
 		if (request.compact) await session.compact(request.compact.instructions || undefined);
