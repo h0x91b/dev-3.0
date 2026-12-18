@@ -30,6 +30,7 @@ import {
 	extractCodexSnapshotFromRolloutLines,
 	hasReportedLimits,
 	isRateLimitSnapshotRecent,
+	mergeClaudeWindows,
 	mergeCodexRateLimitSnapshots,
 	parseAgyQuotaDump,
 	parseClaudeStatusLinePayload,
@@ -47,8 +48,8 @@ import { loadModelCatalog, loadProviderKeys } from "./model-catalog-store";
 import { loadProjects, loadTasks, loadVirtualProjects } from "./data";
 import { TERMINAL_STATUSES, getTaskTitle } from "../shared/types";
 import type { Project, Task, TaskStatus } from "../shared/types";
-import { claudeAccountForConfigDir, listClaudeAccountDirs, listCodexAccountDirs } from "./agent-accounts";
-import { managedClaudeAccountIdForConfigDir } from "../shared/claude-config-dir";
+import { claudeAccountDir, claudeAccountForIdentity, listClaudeAccountDirs, listCodexAccountDirs, readClaudeConfigDirIdentity } from "./agent-accounts";
+import { CLAUDE_PIN_DUMPS, claudeDumpFilePath, claudeLoginDigest, managedClaudeAccountIdForConfigDir } from "../shared/claude-config-dir";
 import { DEV3_HOME } from "./paths";
 import { createLogger } from "./logger";
 import { loadSettings } from "./settings";
@@ -66,13 +67,6 @@ const CODEX_TAIL_BYTES = 256 * 1024;
 const CODEX_DAY_DIRS_TO_SCAN = 3;
 
 export const RATE_LIMITS_DIR = join(DEV3_HOME, "data", "rate-limits");
-export const CLAUDE_RATE_LIMIT_DUMP_PATH = join(RATE_LIMITS_DIR, "claude.json");
-/** Per-managed-account Claude dumps. The legacy global dump remains the system
- * login fallback and is also written for compatibility with older builds. */
-export const CLAUDE_ACCOUNT_RATE_LIMITS_DIR = join(RATE_LIMITS_DIR, "claude");
-/** One dump per project-pinned `CLAUDE_CONFIG_DIR`, named by a hash of the dir;
- *  the dir itself is stored inside each dump. */
-export const CLAUDE_CONFIG_DIR_RATE_LIMITS_DIR = join(RATE_LIMITS_DIR, "claude-config-dirs");
 /** Per-account agy quota dumps, written by `dev3 statusline agy` and named by a hash of the email. */
 export const AGY_RATE_LIMITS_DIR = join(RATE_LIMITS_DIR, "agy");
 /** Per-task Claude session dumps, written by `dev3 statusline` inside a dev3 task. */
@@ -165,13 +159,17 @@ function listJsonFiles(dir: string): string[] {
 }
 
 /** Parse the dump written by `dev3 statusline`. Null when absent/corrupt. */
-export function readClaudeSnapshot(dumpPath: string = CLAUDE_RATE_LIMIT_DUMP_PATH, accountId?: string | null): AgentRateLimitSnapshot | null {
+export function readClaudeSnapshot(
+	dumpPath: string,
+	source: { kind: "system" } | { kind: "managed"; accountId: string } | { kind: "pinned" },
+): AgentRateLimitSnapshot | null {
 	try {
 		if (!existsSync(dumpPath)) return null;
 		const parsed = JSON.parse(readFileSync(dumpPath, "utf-8")) as {
 			capturedAt?: number;
 			accountId?: unknown;
 			configDir?: unknown;
+			loginDigest?: unknown;
 			payload?: unknown;
 		};
 		const capturedAt = typeof parsed.capturedAt === "number" ? parsed.capturedAt : statSync(dumpPath).mtimeMs;
@@ -179,10 +177,29 @@ export function readClaudeSnapshot(dumpPath: string = CLAUDE_RATE_LIMIT_DUMP_PAT
 		if (!snapshot) return null;
 		const dumpAccountId =
 			parsed.accountId === null ? null : typeof parsed.accountId === "string" && parsed.accountId.trim() ? parsed.accountId : undefined;
-		const resolvedAccountId = accountId !== undefined ? accountId : dumpAccountId;
+		// The legacy system file can carry the managed account that wrote it.
+		const resolvedAccountId = source.kind === "system" ? dumpAccountId : source.kind === "managed" ? source.accountId : null;
 		const attributed = resolvedAccountId === undefined ? snapshot : { ...snapshot, accountId: resolvedAccountId };
+		const savedDigest = typeof parsed.loginDigest === "string" ? parsed.loginDigest : undefined;
 		const configDir = typeof parsed.configDir === "string" && parsed.configDir.trim() ? parsed.configDir : null;
-		return configDir && !resolvedAccountId ? { ...attributed, configDir } : attributed;
+		if (source.kind === "pinned" && !configDir) return null;
+		if (configDir && !resolvedAccountId) {
+			// Older wrappers wrote managed folders as pins. Other pins share a quota by login.
+			const managed = managedClaudeAccountIdForConfigDir(configDir, DEV3_HOME);
+			if (managed && !savedDigest) return { ...snapshot, accountId: managed };
+			const identity = readClaudeConfigDirIdentity(configDir);
+			const currentDigest = claudeLoginDigest(identity);
+			if (savedDigest && currentDigest && savedDigest !== currentDigest) return null;
+			const owner = managed ?? claudeAccountForIdentity(identity, savedDigest);
+			return owner ? { ...snapshot, accountId: owner } : { ...attributed, configDir };
+		}
+		if (savedDigest) {
+			const dir = resolvedAccountId ? claudeAccountDir(resolvedAccountId) : homedir();
+			const currentDigest = claudeLoginDigest(readClaudeConfigDirIdentity(dir));
+			// Dropping a known limit on a failed identity read makes Auto treat the account as eligible.
+			if (currentDigest && savedDigest !== currentDigest) return null;
+		}
+		return attributed;
 	} catch {
 		return null; // torn write or corrupt file — keep whatever we knew before
 	}
@@ -241,7 +258,7 @@ export function readClaudeSessionDumps(dir: string = CLAUDE_SESSION_STATS_DIR, n
 			if (capturedAt < now - SESSION_STATS_RECENT_MS) continue;
 			const stats = parseClaudeSessionStats(parsed.payload, basename(file, ".json"), capturedAt);
 			if (!stats) continue;
-			// The envelope, not the payload, names the login that wrote it (dumpPayload in statusline.ts).
+			// The envelope identifies the login that wrote this session.
 			if (typeof parsed.accountId === "string" && parsed.accountId) stats.accountId = parsed.accountId;
 			if (typeof parsed.configDir === "string" && parsed.configDir) stats.configDir = parsed.configDir;
 			sessions.push(stats);
@@ -537,27 +554,28 @@ async function trackingEnabled(): Promise<boolean> {
 	}
 }
 
-/** A config-dir dump is a managed account's quota when the dir is that account's own
- *  (an older `dev3 statusline` wrote those as plain pins) or is signed in to it (a
- *  project folder an account's launch kept), so the account's row shows it. */
-export function attributeManagedConfigDir(
-	snapshot: AgentRateLimitSnapshot,
-	dev3Home: string = DEV3_HOME,
-	accountForDir: (configDir: string) => string | null = claudeAccountForConfigDir,
-): AgentRateLimitSnapshot {
-	const dir = snapshot.configDir;
-	const accountId = dir ? (managedClaudeAccountIdForConfigDir(dir, dev3Home) ?? accountForDir(dir)) : null;
-	if (!accountId) return snapshot;
-	const { configDir: _configDir, ...rest } = snapshot;
-	return { ...rest, accountId };
-}
-
-/** A reading with limits is never displaced by one without; otherwise the newer reading wins. */
-export function shouldReplaceSnapshot(existing: AgentRateLimitSnapshot, snapshot: AgentRateLimitSnapshot): boolean {
+/** Prefer reported limits, then recency. Claude also reconciles active windows across folders. */
+export function combineLoginSnapshots(existing: AgentRateLimitSnapshot, snapshot: AgentRateLimitSnapshot, now: number): AgentRateLimitSnapshot {
 	const hadLimits = hasReportedLimits(existing);
 	const hasLimits = hasReportedLimits(snapshot);
-	if (hadLimits !== hasLimits) return hasLimits;
-	return rateLimitActivityAt(snapshot) > rateLimitActivityAt(existing) || snapshot.capturedAt > existing.capturedAt;
+	if (hadLimits !== hasLimits) return hasLimits ? snapshot : existing;
+	const incomingIsNewer = rateLimitActivityAt(snapshot) > rateLimitActivityAt(existing) || snapshot.capturedAt > existing.capturedAt;
+	const current = incomingIsNewer ? snapshot : existing;
+	return current.source === "claude" ? mergeClaudeWindows(current, incomingIsNewer ? existing : snapshot, now).snapshot : current;
+}
+
+// An undated reading inherits the last active deadline, so apply readings in capture order.
+export function readClaudeSnapshotsInOrder(root: string, accountIds: ReadonlySet<string>): AgentRateLimitSnapshot[] {
+	// Only the dump owner distinguishes concurrent sessions. Never substitute the registry's active account.
+	const readings = [readClaudeSnapshot(claudeDumpFilePath(null, root), { kind: "system" })];
+	for (const accountId of accountIds) {
+		readings.push(readClaudeSnapshot(claudeDumpFilePath(accountId, root), { kind: "managed", accountId }));
+	}
+	const pins = join(root, CLAUDE_PIN_DUMPS);
+	for (const name of listJsonFiles(pins).sort()) {
+		readings.push(readClaudeSnapshot(join(pins, name), { kind: "pinned" }));
+	}
+	return readings.filter((reading) => reading !== null).sort((first, second) => first.capturedAt - second.capturedAt);
 }
 
 const SOURCE_ORDER: Record<AgentRateLimitSnapshot["source"], number> = { claude: 0, codex: 1, kimi: 2, agy: 3 };
@@ -575,22 +593,10 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 		snapshot = withElapsedResets(snapshot, now);
 		const key = rateLimitLoginKey(snapshot);
 		const existing = byAccount.get(key);
-		if (!existing || shouldReplaceSnapshot(existing, snapshot)) byAccount.set(key, snapshot);
+		byAccount.set(key, existing ? combineLoginSnapshots(existing, snapshot, now) : snapshot);
 	};
 
-	// Claude's statusline wrapper writes one legacy/system dump and one additive
-	// dump per managed account. The account id in the wrapper is the only source
-	// that can distinguish concurrent Claude sessions, so never collapse these to
-	// the active/default registry account.
-	addSnapshot(readClaudeSnapshot());
-	for (const dir of listClaudeAccountDirs()) {
-		const accountId = basename(dir);
-		addSnapshot(readClaudeSnapshot(join(CLAUDE_ACCOUNT_RATE_LIMITS_DIR, `${accountId}.json`), accountId));
-	}
-	for (const name of listJsonFiles(CLAUDE_CONFIG_DIR_RATE_LIMITS_DIR)) {
-		const snapshot = readClaudeSnapshot(join(CLAUDE_CONFIG_DIR_RATE_LIMITS_DIR, name), null);
-		if (snapshot?.configDir) addSnapshot(attributeManagedConfigDir(snapshot));
-	}
+	readClaudeSnapshotsInOrder(RATE_LIMITS_DIR, knownClaudeAccountIds).forEach(addSnapshot);
 
 	for (const name of listJsonFiles(AGY_RATE_LIMITS_DIR)) addSnapshot(readAgySnapshot(join(AGY_RATE_LIMITS_DIR, name)));
 

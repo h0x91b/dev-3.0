@@ -24,7 +24,7 @@ actually runs on: `<dev3Home>/agent-accounts/claude/<id>` is account `<id>`
 (`managedClaudeAccountIdForConfigDir`, `src/shared/claude-config-dir.ts`). Any other pinned dir is a
 config-dir login, and an unset dir is the system login. `DEV3_AGENT_ACCOUNT_ID` is deleted, because
 nothing can keep a tmux-inherited copy of it honest. The monitor also remaps a config-dir dump that names
-a managed account dir (`attributeManagedConfigDir`), so dumps an older CLI wrote still land on the right
+a managed account dir (`readClaudeSnapshot`), so dumps an older CLI wrote still land on the right
 account. Separately, Claude identities now carry `organizationId` (`organizationUuid`). Duplicate checks
 and routing dedupe compare it, because one person in two orgs shares `accountUuid` and email, and org
 names are not unique.
