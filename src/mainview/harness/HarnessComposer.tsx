@@ -1,9 +1,11 @@
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { HarnessAccountStatus, HarnessComposerState, HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
+import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import type { HarnessAccountStatus, HarnessComposerState, HarnessModelOption, HarnessModelRef, HarnessUsage } from "../../shared/harness-conversation";
+import type { AgentSkillInfo } from "../../shared/types";
 import { useT, type TranslationKey } from "../i18n";
 import { api } from "../rpc";
 import type { Route } from "../state";
 import { isTouchPrimary } from "../utils/platform";
+import { composerSuggestions, formatTokens, formatUsd, matchModel, parseComposerCommand, suggestionQuery, type ComposerSuggestion } from "./composer-commands";
 import HarnessModelMenu from "./HarnessModelMenu";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
 
@@ -24,9 +26,20 @@ const sent = new Map<string, { text: string; runId: string | null }>();
 export function _resetComposerMemory(): void {
 	drafts.clear();
 	sent.clear();
+	modelCache.clear();
+	skillList = null;
 }
 /** Models per account as last listed: shown at once, refreshed each time the list opens. */
 const modelCache = new Map<string, HarnessModelOption[]>();
+/** The skills a turn loads, listed once per app: they change only when the user installs one. */
+let skillList: Promise<AgentSkillInfo[]> | null = null;
+function harnessSkills(): Promise<AgentSkillInfo[]> {
+	skillList ??= Promise.resolve().then(() => api.request.listHarnessSkills({})).catch(() => {
+		skillList = null;
+		return [];
+	});
+	return skillList;
+}
 
 const MAX_INPUT_HEIGHT_PX = 200;
 /** Touch and narrow screens get a 44px target (bible §12), in px: the app scales rem down on a phone. */
@@ -64,6 +77,13 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	const [error, setError] = useState<string | null>(null);
 	const [models, setModels] = useState<HarnessModelOption[] | null>(null);
 	const [modelsFailed, setModelsFailed] = useState(false);
+	const [usage, setUsage] = useState<HarnessUsage | null>(null);
+	const [skills, setSkills] = useState<AgentSkillInfo[]>([]);
+	const [caret, setCaret] = useState(0);
+	const [activeIndex, setActiveIndex] = useState(0);
+	const [dismissedAt, setDismissedAt] = useState<string | null>(null);
+	const [modelMenuSignal, setModelMenuSignal] = useState(0);
+	const listId = useId();
 	const ownInputRef = useRef<HTMLTextAreaElement>(null);
 	const inputRef = givenInputRef ?? ownInputRef;
 	const { choice, account } = composer;
@@ -72,7 +92,16 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	useEffect(() => {
 		setText(drafts.get(taskId) ?? "");
 		setError(null);
+		setUsage(null);
 	}, [taskId]);
+
+	useEffect(() => {
+		let live = true;
+		void harnessSkills().then((list) => live && setSkills(list));
+		return () => {
+			live = false;
+		};
+	}, []);
 
 	useEffect(() => {
 		setModels(choice ? (modelCache.get(choice.accountId) ?? null) : null);
@@ -102,16 +131,34 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		updateText(typed.trim() ? `${mine.text}\n\n${typed}` : mine.text);
 	}, [lastEnd, sentRunId, taskId]);
 
-	const loadModels = () => {
-		if (!choice) return;
+	// An open usage notice follows the conversation: each turn's end reads it again.
+	const showingUsage = usage !== null;
+	useEffect(() => {
+		if (!showingUsage || !lastEnd) return;
+		let current = true;
+		api.request.getHarnessUsage({ projectId, taskId }).then(
+			(next) => current && setUsage(next),
+			() => {},
+		);
+		return () => {
+			current = false;
+		};
+	}, [lastEnd]);
+
+	const loadModels = (): Promise<HarnessModelOption[] | null> => {
+		if (!choice) return Promise.resolve(null);
 		const accountId = choice.accountId;
-		api.request.listHarnessModels({ accountId }).then(
+		return api.request.listHarnessModels({ accountId }).then(
 			(list) => {
 				modelCache.set(accountId, list);
 				setModels(list);
 				setModelsFailed(false);
+				return list;
 			},
-			() => setModelsFailed(true),
+			() => {
+				setModelsFailed(true);
+				return null;
+			},
 		);
 	};
 
@@ -134,8 +181,78 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		}
 	};
 	const canSend = writable && !running && !sending && text.trim().length > 0;
+	const command = parseComposerCommand(text);
+	// Reading usage or picking a model touches no turn, so they work while one runs.
+	const canRun = command !== null && writable && !sending && (command.name !== "compact" || !running);
+
+	const query = writable ? suggestionQuery(text, caret) : null;
+	const suggestions = query !== null && dismissedAt !== text ? composerSuggestions(query, skills) : [];
+	const suggesting = suggestions.length > 0;
+	const active = Math.min(activeIndex, suggestions.length - 1);
+
+	useEffect(() => {
+		if (suggesting) document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: "nearest" });
+	}, [suggesting, active, listId]);
+
+	const accept = (suggestion: ComposerSuggestion) => {
+		const input = inputRef.current;
+		const rest = text.slice(input?.selectionStart ?? text.length);
+		const next = suggestion.insert + rest.replace(/^\S*/, "");
+		updateText(next);
+		setActiveIndex(0);
+		requestAnimationFrame(() => {
+			if (!input) return;
+			input.focus();
+			input.setSelectionRange(suggestion.insert.length, suggestion.insert.length);
+			setCaret(suggestion.insert.length);
+		});
+	};
+
+	const runCommand = async (name: "compact" | "usage" | "model", args: string) => {
+		setSending(true);
+		setError(null);
+		try {
+			if (name === "compact") {
+				try {
+					await api.request.compactHarnessConversation({ projectId, taskId, instructions: args });
+					updateText("");
+				} catch (err) {
+					setError(t("harness.compactFailed", { error: String((err as Error)?.message ?? err) }));
+				}
+			} else if (name === "usage") {
+				try {
+					setUsage(await api.request.getHarnessUsage({ projectId, taskId }));
+					updateText("");
+					// The context window comes with the model list.
+					if (!models) void loadModels();
+				} catch (err) {
+					setError(t("harness.usageFailed", { error: String((err as Error)?.message ?? err) }));
+				}
+			} else if (!args) {
+				updateText("");
+				setModelMenuSignal((signal) => signal + 1);
+			} else {
+				const list = (await loadModels()) ?? models ?? [];
+				const match = matchModel(list, args);
+				if (match === "none") setError(t("harness.modelNoMatch", { query: args }));
+				else if (match === "many") {
+					setError(t("harness.modelManyMatch", { query: args }));
+					setModelMenuSignal((signal) => signal + 1);
+				} else {
+					updateText("");
+					chooseModel(match);
+				}
+			}
+		} finally {
+			setSending(false);
+		}
+	};
 
 	const send = async () => {
+		if (command) {
+			if (canRun) await runCommand(command.name, command.args);
+			return;
+		}
 		if (!canSend) return;
 		setSending(true);
 		setError(null);
@@ -161,6 +278,28 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	};
 
 	const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+		if (suggesting && !e.nativeEvent.isComposing) {
+			if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+				e.preventDefault();
+				const step = e.key === "ArrowDown" ? 1 : -1;
+				setActiveIndex((active + step + suggestions.length) % suggestions.length);
+				return;
+			}
+			if (e.key === "Tab" || (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.shiftKey)) {
+				const chosen = suggestions[active];
+				// A command typed in full runs on Enter instead of being offered again.
+				if (!(e.key === "Enter" && chosen.insert.trim() === text.trim() && command)) {
+					e.preventDefault();
+					accept(chosen);
+					return;
+				}
+			}
+			if (e.key === "Escape") {
+				e.preventDefault();
+				setDismissedAt(text);
+				return;
+			}
+		}
 		if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
 		const explicit = e.metaKey || e.ctrlKey;
 		// On a phone Enter is a newline; Send sends. Elsewhere Shift+Enter is the newline.
@@ -208,20 +347,60 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						)}
 					</div>
 				)}
+				{usage && <UsageNotice usage={usage} models={models} onDismiss={() => setUsage(null)} />}
 				<div className="flex items-end gap-2">
-					<textarea
-						ref={inputRef}
-						rows={1}
-						value={text}
-						disabled={!writable}
-						onChange={(e) => updateText(e.target.value)}
-						onKeyDown={onKeyDown}
-						aria-label={t("harness.composerLabel")}
-						aria-describedby={error ? "harness-send-error" : undefined}
-						placeholder={t(questionPending ? "harness.answerPlaceholder" : approvalPending ? "harness.approvalPlaceholder" : "harness.composerPlaceholder")}
-						className="min-h-[2.5rem] flex-1 resize-none text-base sm:text-sm"
-						data-testid="harness-composer-input"
-					/>
+					<div className="relative flex min-w-0 flex-1">
+						{suggesting && (
+							<div
+								id={listId}
+								role="listbox"
+								aria-label={t("harness.suggestions")}
+								data-open=""
+								className="popover"
+								style={{ position: "absolute", bottom: "calc(100% + 4px)", left: 0, right: 0, maxWidth: "none", maxHeight: "16rem" }}
+								data-testid="harness-suggestions"
+							>
+								{suggestions.map((suggestion, index) => (
+									<button
+										key={suggestion.key}
+										id={`${listId}-${index}`}
+										type="button"
+										role="option"
+										tabIndex={-1}
+										aria-selected={index === active}
+										className={index === active ? "!bg-accent/15" : undefined}
+										onMouseEnter={() => setActiveIndex(index)}
+										// Keeps the caret in the message box.
+										onMouseDown={(e) => e.preventDefault()}
+										onClick={() => accept(suggestion)}
+									>
+										<span className="shrink-0 font-medium">{suggestion.label}</span>
+										<span className="truncate text-xs text-fg-muted">{typeof suggestion.description === "string" ? suggestion.description : t(suggestion.description.key)}</span>
+									</button>
+								))}
+							</div>
+						)}
+						<textarea
+							ref={inputRef}
+							rows={1}
+							value={text}
+							disabled={!writable}
+							onChange={(e) => {
+								updateText(e.target.value);
+								setCaret(e.target.selectionStart);
+							}}
+							onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+							onKeyDown={onKeyDown}
+							aria-label={t("harness.composerLabel")}
+							aria-describedby={error ? "harness-send-error" : undefined}
+							aria-autocomplete="list"
+							aria-controls={suggesting ? listId : undefined}
+							aria-activedescendant={suggesting ? `${listId}-${active}` : undefined}
+							placeholder={t(questionPending ? "harness.answerPlaceholder" : approvalPending ? "harness.approvalPlaceholder" : "harness.composerPlaceholder")}
+							className="min-h-[2.5rem] flex-1 resize-none text-base sm:text-sm"
+							data-testid="harness-composer-input"
+						/>
+					</div>
 					{running ? (
 						<button
 							type="button"
@@ -236,7 +415,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						<button
 							type="button"
 							onClick={() => void send()}
-							disabled={!canSend}
+							disabled={!canSend && !canRun}
 							className={`primary h-10 shrink-0 text-sm ${TOUCH_TARGET}`}
 							data-testid="harness-send"
 						>
@@ -262,8 +441,9 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 									models={models}
 									failed={modelsFailed}
 									triggerClassName={TOUCH_TARGET}
-									onOpen={loadModels}
+									onOpen={() => void loadModels()}
 									onChange={chooseModel}
+									openSignal={modelMenuSignal}
 								/>
 							</div>
 						)}
@@ -276,6 +456,38 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 				)}
 			</div>
 		</div>
+	);
+}
+
+/** What `/usage` read, until dismissed: tokens, the context against the model's window, and cost. */
+function UsageNotice({ usage, models, onDismiss }: { usage: HarnessUsage; models: HarnessModelOption[] | null; onDismiss: () => void }) {
+	const t = useT();
+	const contextWindow = usage.model ? models?.find((model) => model.provider === usage.model?.provider && model.id === usage.model?.id)?.contextWindow : undefined;
+	const lines: string[] = [];
+	if (usage.replies === 0) lines.push(t("harness.usageNone"));
+	else {
+		const { input, output, cacheRead } = usage.tokens;
+		lines.push(t("harness.usageTokens", { input: formatTokens(input), output: formatTokens(output), cacheRead: formatTokens(cacheRead) }));
+		if (usage.contextTokens === null) lines.push(t("harness.usageContextUnknown"));
+		else if (contextWindow) lines.push(t("harness.usageContext", { used: formatTokens(usage.contextTokens), window: formatTokens(contextWindow), percent: String(Math.round((usage.contextTokens / contextWindow) * 100)) }));
+		else lines.push(t("harness.usageContextUsed", { used: formatTokens(usage.contextTokens) }));
+		if (usage.costUsd !== null) lines.push(t(usage.subscription ? "harness.usageCostPartial" : "harness.usageCost", { cost: formatUsd(usage.costUsd) }));
+		else if (usage.subscription) lines.push(t("harness.usageSubscription"));
+	}
+	return (
+		<section aria-label={t("harness.usageHeading")} className="flex items-start gap-3 rounded-lg border border-edge bg-raised px-3 py-2 text-xs" data-testid="harness-usage">
+			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+				<h3 className="font-medium text-fg">{t("harness.usageHeading")}</h3>
+				{lines.map((line) => (
+					<p key={line} className="tabular-nums text-fg-2">
+						{line}
+					</p>
+				))}
+			</div>
+			<button type="button" className="ghost px-2 py-0.5 text-xs" onClick={onDismiss} data-testid="harness-usage-dismiss">
+				{t("harness.dismiss")}
+			</button>
+		</section>
 	);
 }
 

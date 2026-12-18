@@ -21,6 +21,9 @@ const request = vi.hoisted(() => ({
 	readHarnessImage: vi.fn(async (_params: { projectId: string; taskId: string; src: string }): Promise<{ dataUrl: string | null }> => ({ dataUrl: null })),
 	setExtensionEnabled: vi.fn(async (_params: { id: string; enabled: boolean }) => undefined),
 	listExtensions: vi.fn(),
+	listHarnessSkills: vi.fn(),
+	compactHarnessConversation: vi.fn(),
+	getHarnessUsage: vi.fn(),
 }));
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock("../../toast", () => ({ toast: { error: toastError, info: vi.fn(), success: vi.fn() } }));
@@ -91,6 +94,8 @@ beforeEach(() => {
 	request.answerHarnessQuestion.mockResolvedValue({ answered: true });
 	request.decideHarnessApproval.mockResolvedValue({ decided: true });
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [{ id: "probe", status: "active" }] });
+	request.listHarnessSkills.mockResolvedValue([{ name: "tdd", description: "Test first", source: "agents" }]);
+	request.compactHarnessConversation.mockResolvedValue({ runId: "run-c" });
 });
 
 describe("HarnessReplyMarkdown", () => {
@@ -1592,3 +1597,121 @@ describe("a turn an agent extension failed (H5b-2)", () => {
 	});
 });
 
+
+describe("composer commands and skills (H8 item 6)", () => {
+	const listbox = () => screen.queryByRole("listbox", { name: "Commands and skills" });
+	const options = () => within(listbox() as HTMLElement).getAllByRole("option").map((option) => option.textContent);
+	const type = (value: string) => {
+		fireEvent.change(input(), { target: { value, selectionStart: value.length, selectionEnd: value.length } });
+	};
+
+	it("offers the commands and the skills a turn loads after a leading /, and narrows on skill:", async () => {
+		renderView();
+		await screen.findByTestId("harness-composer");
+		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalled());
+		type("/");
+		await waitFor(() => expect(listbox()).not.toBeNull());
+		expect(options()).toEqual([
+			expect.stringMatching(/^\/compact/),
+			expect.stringMatching(/^\/usage/),
+			expect.stringMatching(/^\/model/),
+			expect.stringMatching(/^\/skill:tddTest first/),
+		]);
+		type("/skill:t");
+		expect(options()).toEqual([expect.stringMatching(/^\/skill:tdd/)]);
+		fireEvent.keyDown(input(), { key: "Enter" });
+		expect(input().value).toBe("/skill:tdd ");
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	it("offers nothing after a / that does not start the message, which pi would not expand", async () => {
+		renderView();
+		await screen.findByTestId("harness-composer");
+		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalled());
+		type("please /co");
+		expect(listbox()).toBeNull();
+	});
+
+	it("runs /compact with its instructions instead of sending them to the model", async () => {
+		renderView();
+		await screen.findByTestId("harness-composer");
+		type("/compact keep the plan");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(request.compactHarnessConversation).toHaveBeenCalledWith({ ...ids, instructions: "keep the plan" }));
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+		await waitFor(() => expect(input().value).toBe(""));
+	});
+
+	it("keeps /compact in the box and says why when the host refuses it", async () => {
+		request.compactHarnessConversation.mockRejectedValue(new Error("Answer the agent's question before compacting"));
+		renderView();
+		await screen.findByTestId("harness-composer");
+		type("/compact");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Not compacted: Answer the agent's question before compacting");
+		expect(input().value).toBe("/compact");
+	});
+
+	it("shows a compaction turn as compacting, with no message bubble, and its result as a divider", async () => {
+		renderView();
+		await screen.findByTestId("harness-composer");
+		push({ kind: "turn-started", runId: "run-c", prompt: "", compact: true, at: "t" });
+		expect(await screen.findByTestId("harness-working")).toHaveTextContent("Compacting the conversation…");
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "c1", at: "t", role: "compaction", tokensBefore: 123_456 }] }));
+		push({ kind: "turn-ended", runId: "run-c", outcome: "settled" });
+		expect(await screen.findByTestId("harness-compaction")).toHaveTextContent("Context compacted from 123k tokens");
+	});
+
+	it("answers /usage with tokens, the context against the model's window and the cost, even while a turn runs", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9" }));
+		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000 }]);
+		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 12_000, output: 800, cacheRead: 40_000, cacheWrite: 0 }, contextTokens: 50_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.4321, subscription: false, replies: 3 });
+		renderView();
+		await screen.findByTestId("harness-stop");
+		type("/usage");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		const notice = await screen.findByTestId("harness-usage");
+		await waitFor(() => expect(notice).toHaveTextContent("Context: 50k of 200k tokens (25%)"));
+		expect(notice).toHaveTextContent("Tokens: 12k in, 800 out, 40k from cache");
+		expect(notice).toHaveTextContent("Cost so far: $0.43");
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+		// Still open when the turn ends: it reads the conversation again.
+		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 13_000, output: 900, cacheRead: 41_000, cacheWrite: 0 }, contextTokens: 60_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.5, subscription: false, replies: 4 });
+		push({ kind: "turn-ended", runId: "run-9", outcome: "settled" });
+		await waitFor(() => expect(screen.getByTestId("harness-usage")).toHaveTextContent("Context: 60k of 200k tokens (30%)"));
+		fireEvent.click(screen.getByTestId("harness-usage-dismiss"));
+		expect(screen.queryByTestId("harness-usage")).toBeNull();
+	});
+
+	it("says a subscription's cost is included instead of a list price", async () => {
+		request.listHarnessModels.mockResolvedValue([]);
+		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: true, replies: 1 });
+		renderView();
+		await screen.findByTestId("harness-composer");
+		type("/usage");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		const notice = await screen.findByTestId("harness-usage");
+		expect(notice).toHaveTextContent("Cost: included in your subscription");
+		expect(notice).toHaveTextContent("Context: known after the next reply");
+	});
+
+	it("switches the model /model names, opens the menu for a bare /model, and says when nothing matches", async () => {
+		request.listHarnessModels.mockResolvedValue([
+			{ provider: "openai-codex", id: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
+			{ provider: "anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5" },
+		]);
+		request.setHarnessModel.mockResolvedValue(conversation().composer);
+		renderView();
+		await screen.findByTestId("harness-composer");
+		type("/model opus");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(request.setHarnessModel).toHaveBeenCalledWith({ ...ids, model: { provider: "anthropic", id: "claude-opus-5-5" } }));
+		type("/model llama");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("No model matches “llama”");
+		type("/model");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(screen.getByTestId("harness-model-trigger")).toHaveAttribute("aria-expanded", "true"));
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+});

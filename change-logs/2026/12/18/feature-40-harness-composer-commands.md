@@ -1,3 +1,3 @@
-Short: Answered questions stay with their answers
+Short: Slash commands and skills in dev3 tasks
 
-A dev3 task's answered agent question now shows as one record with the chosen option marked, or with the answer the user wrote, instead of a separate message that lost the question. A waiting question also offers Other… (or Write an answer), which moves to the message box for a reply in the user's own words.
+Typing / at the start of a dev3 task's message now offers /compact, /usage, /model and the installed skills (/skill:name), and each command runs in place: /compact [instructions] summarizes the conversation for the agent and leaves a divider in the transcript, /usage shows tokens, context and cost (a subscription's cost reads as included), and /model switches to the model it names or opens the picker. An answered agent question now shows as one record with the chosen option marked, or with the answer the user wrote, and a waiting question also offers Other… for a reply in the user's own words.

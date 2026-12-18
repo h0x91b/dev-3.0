@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN, CANCELLED_TOOL_REASON, askUserExtension, cancelGuard, contextFilesFor, isInsideDir, projectSessionEvent, projectTrustFor, withoutTerminalSkills } from "../turn";
+import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN, CANCELLED_TOOL_REASON, askUserExtension, cancelGuard, contextFilesFor, isInsideDir, projectSessionEvent, projectTrustFor } from "../turn";
+import { withoutTerminalSkills } from "../skills";
 
 describe("projectTrustFor", () => {
 	it("is false by default: nobody is there to answer a trust prompt", () => {

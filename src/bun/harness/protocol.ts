@@ -19,6 +19,8 @@ export interface HarnessTurnRequest {
 	/** pi session id; the same id resumes the same session file. */
 	sessionId: string;
 	prompt: string;
+	/** Compacts the session (pi's `AgentSession.compact`) instead of sending `prompt`; the user's `/compact`. */
+	compact?: { instructions?: string };
 	/** Omitted: pi's own default from the account's settings. */
 	model?: { provider: string; id: string };
 	/** Branch code from someone else (a PR review): the project is never trusted. */
@@ -143,6 +145,7 @@ export interface HarnessModelInfo {
 	provider: string;
 	id: string;
 	name: string;
+	contextWindow?: number;
 }
 
 /** Taken after a full GC. `heapUsedMb` is informational: JIT code makes it swing by tens of MB. */

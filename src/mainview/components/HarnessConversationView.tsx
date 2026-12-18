@@ -13,6 +13,7 @@ import { TaskRefText } from "./TaskRefText";
 import type { Route } from "../state";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
 import { modelDividers } from "../harness/model-dividers";
+import { formatTokens } from "../harness/composer-commands";
 
 /** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
 const STICK_PX = 48;
@@ -444,6 +445,18 @@ function DisableExtension({ extension }: { extension: { id: string; name: string
 	);
 }
 
+/** Where pi summarized the conversation for the model: what is above stays here, the model reads the summary. */
+function CompactionDivider({ tokensBefore }: { tokensBefore: number | null }) {
+	const t = useT();
+	return (
+		<div className="flex items-center gap-3 text-xs text-fg-muted" role="separator" data-testid="harness-compaction">
+			<span aria-hidden className="h-px flex-1 bg-edge" />
+			<span className="tabular-nums">{tokensBefore !== null ? t("harness.compactedFrom", { tokens: formatTokens(tokensBefore) }) : t("harness.compacted")}</span>
+			<span aria-hidden className="h-px flex-1 bg-edge" />
+		</div>
+	);
+}
+
 function messageKey(message: HarnessTranscriptMessage, index: number): string {
 	return `${message.id}:${index}`;
 }
@@ -657,6 +670,8 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 									<UserBubble key={messageKey(message, index)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} />
 								) : message.role === "approval" ? (
 									<ApprovalRecord key={messageKey(message, index)} decision={message.decision} blocks={message.blocks} projectId={projectId} taskId={taskId} />
+								) : message.role === "compaction" ? (
+									<CompactionDivider key={messageKey(message, index)} tokensBefore={message.tokensBefore} />
 								) : (
 									<Fragment key={messageKey(message, index)}>
 									{dividers.has(index) && (
@@ -696,7 +711,7 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 								<p className="dev3-ui" data-testid="harness-working">
 									<span className="status text-xs">
 										<span aria-hidden="true" className="dot motion-safe:animate-pulse" />
-										{activity === "working" ? t("harness.working") : activity === "thinking" ? t("harness.activityThinking") : t("harness.activityTool", { tool: activity.tool })}
+										{liveTurn?.compact ? t("harness.compacting") : activity === "working" ? t("harness.working") : activity === "thinking" ? t("harness.activityThinking") : t("harness.activityTool", { tool: activity.tool })}
 									</span>
 								</p>
 							)}

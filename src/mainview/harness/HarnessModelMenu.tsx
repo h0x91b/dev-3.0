@@ -29,16 +29,21 @@ interface HarnessModelMenuProps {
 	onChange: (model: HarnessModelRef | null) => void;
 	/** Classes for the trigger, such as a larger touch target. */
 	triggerClassName?: string;
+	/** Each new value opens the menu (the composer's `/model`). */
+	openSignal?: number;
 }
 
 /** The composer's model picker: a UI kit popover menu with a filter, which also takes a typed provider/id. */
-function HarnessModelMenu({ model, models, failed, onOpen, onChange, triggerClassName = "" }: HarnessModelMenuProps) {
+function HarnessModelMenu({ model, models, failed, onOpen, onChange, triggerClassName = "", openSignal = 0 }: HarnessModelMenuProps) {
 	const t = useT();
 	const [query, setQuery] = useState("");
 	const { triggerRef, panelRef, close } = usePopover({ haspopup: "listbox", onOpen: () => { setQuery(""); onOpen(); } });
 	const listId = useId();
 	const panelId = useId();
 	const current = model ? modelValue(model) : "";
+	useEffect(() => {
+		if (openSignal > 0 && triggerRef.current?.getAttribute("aria-expanded") !== "true") triggerRef.current?.click();
+	}, [openSignal]);
 	// The list arrives after the menu opened: the kit sized the panel to what it held then.
 	useEffect(() => overlayKit().scheduleReposition(), [models, failed, query]);
 

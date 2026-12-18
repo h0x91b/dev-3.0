@@ -1504,3 +1504,61 @@ describe("the trusted tier in a turn (H5b-2)", () => {
 	});
 });
 
+
+describe("composer commands (H8 item 6)", () => {
+	it("runs /compact as a turn that compacts with the user's instructions, pushed as a compaction, not a message", async () => {
+		const { conversations } = service();
+		const { runId } = await conversations.compact(project, task, "  keep the test plan  ");
+		expect(requests[0]).toMatchObject({ runId, compact: { instructions: "keep the test plan" } });
+		expect(pushes[0]).toMatchObject({ kind: "turn-started", runId, prompt: "", compact: true });
+		expect((await conversations.conversation(project, task)).runningCompact).toBe(true);
+		release();
+		await settledPushes();
+		expect((await conversations.conversation(project, task)).runningCompact).toBeUndefined();
+	});
+
+	it("compacts with pi's own instructions when none are given, and a plain message is never a compaction", async () => {
+		const { conversations } = service();
+		await conversations.compact(project, task, "   ");
+		expect(requests[0].compact).toEqual({});
+		release();
+		await settledPushes();
+		await conversations.send(project, task, "/compact this is a message now");
+		expect(requests[1].compact).toBeUndefined();
+		release();
+		await settledPushes();
+	});
+
+	it("refuses /compact while the agent's question waits, and starts no turn", async () => {
+		mkdirSync(taskDir(), { recursive: true });
+		appendLedger(taskDir(), { type: "run-start", runId: "old", at: "x", pid: 1, instance: "gone" });
+		appendLedger(taskDir(), { type: "run-end", runId: "old", at: "x", outcome: "settled", piVersion: "1.7.0", question: { toolCallId: "q", question: "Which?", options: ["A"] } });
+		const { conversations } = service();
+		await expect(conversations.compact(project, task, "")).rejects.toThrow("question");
+		expect(requests).toEqual([]);
+	});
+
+	describe("usage", () => {
+		const reply = (id: string, parentId: string, provider: string, cost: number) =>
+			({ type: "message", id, parentId, timestamp: "t", message: { role: "assistant", content: [{ type: "text", text: "x" }], provider, model: "m", usage: { input: 10, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 11, cost: { total: cost } } } });
+		function writeSession(entries: object[]) {
+			mkdirSync(taskDir(), { recursive: true });
+			writeFileSync(join(taskDir(), `2026-12-12T00-00-00-000Z_${harnessSessionId(task.id)}.jsonl`), `${[{ type: "session", version: 3, id: "s" }, ...entries].map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+		}
+		const entries = [{ type: "message", id: "u1", parentId: null, timestamp: "t", message: { role: "user", content: "hi" } }, reply("a1", "u1", "anthropic", 2), reply("a2", "a1", "openrouter-key", 0.5)];
+
+		it("counts the list price of API-key replies only: a subscription's replies are left out and said to be", async () => {
+			writeSession(entries);
+			const { conversations } = service({ signIns: () => [{ provider: "anthropic", type: "oauth" }, { provider: "openrouter-key", type: "api_key" }] });
+			expect(await conversations.usage(project, task)).toEqual({ tokens: { input: 20, output: 2, cacheRead: 0, cacheWrite: 0 }, contextTokens: 11, model: { provider: "openrouter-key", id: "m" }, costUsd: 0.5, subscription: true, replies: 2 });
+		});
+
+		it("has no cost at all when every reply ran on a subscription, and the full cost on API keys", async () => {
+			writeSession(entries.slice(0, 2));
+			const subscribed = service({ signIns: () => [{ provider: "anthropic", type: "oauth" }] }).conversations;
+			expect(await subscribed.usage(project, task)).toMatchObject({ costUsd: null, subscription: true });
+			const keyed = service({ signIns: () => [{ provider: "anthropic", type: "api_key" }] }).conversations;
+			expect(await keyed.usage(project, task)).toMatchObject({ costUsd: 2, subscription: false });
+		});
+	});
+});

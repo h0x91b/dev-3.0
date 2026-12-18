@@ -67,7 +67,7 @@ self.onmessage = async ({ data }) => {
 		}
 		output.messages = (await conversations.conversation(project, task)).messages.map((message) => ({
 			role: message.role,
-			text: message.role === "user" ? message.text : message.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
+			text: message.role === "user" ? message.text : message.role === "compaction" ? "" : message.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
 		}));
 	} catch (error) {
 		output.error = String((error as Error)?.message ?? error);

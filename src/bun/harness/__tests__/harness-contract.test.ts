@@ -21,7 +21,7 @@ import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN } from "../turn";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
 const plain = (message: HarnessTranscriptMessage) =>
-	message.role === "user" ? message.text : message.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("");
+	message.role === "user" ? message.text : message.role === "compaction" ? "[compaction]" : message.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("");
 
 const REPO = resolve(__dirname, "../../../..");
 const DRIVER = resolve(__dirname, "fixtures/contract-driver.ts");
@@ -74,6 +74,7 @@ const SCENARIOS = [
 	"sign-in",
 	"account-models",
 	"shell-credentials",
+	"composer-commands",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -178,6 +179,29 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		const calls = turns.flatMap((t) => t.requests.map((r) => r.raw));
 		expect(calls.length).toBeGreaterThanOrEqual(6);
 		expect(extendsPrevious(calls).every(Boolean)).toBe(true);
+	});
+
+	it("expands /skill:name from ~/.agents/skills and shows it as typed; /compact summarizes with the instructions and shrinks the next request (H8 item 6)", () => {
+		const out = output<{ skillOutcome: string; skillExpanded: boolean; compactOutcome: string; compactError?: string; compactAskedWith: boolean[]; afterMessages: number; transcript: unknown[]; usage: { replies: number; contextTokens: number | null } }>("composer-commands");
+		expect(out.skillOutcome).toBe("settled");
+		expect(out.skillExpanded).toBe(true);
+		expect(out.compactError).toBeUndefined();
+		expect(out.compactOutcome).toBe("settled");
+		// pi may summarize the history and a split turn's prefix in two calls: each carries the instructions.
+		expect(out.compactAskedWith.length).toBeGreaterThan(0);
+		expect(out.compactAskedWith).not.toContain(false);
+		// Three prompts and replies before it; after it the model reads the summary and the kept tail, not all of them.
+		expect(out.afterMessages).toBeLessThan(8);
+		expect(out.transcript).toEqual([
+			{ role: "user", text: "/skill:demo-skill fix it" },
+			{ role: "assistant" },
+			{ role: "user", text: "second" },
+			{ role: "assistant" },
+			{ role: "compaction", tokensBefore: "number" },
+			{ role: "user", text: "third" },
+			{ role: "assistant" },
+		]);
+		expect(out.usage.replies).toBe(3);
 	});
 
 	it("resolves a prompt an extension command handles with no run and no model request", () => {

@@ -32,7 +32,7 @@ import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./ch
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
-import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef } from "../harness-conversation";
+import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessUsage } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -962,6 +962,21 @@ export type AppRPCSchema = {
 			readHarnessImage: {
 				params: { taskId: string; projectId: string; src: string };
 				response: { dataUrl: string | null };
+			};
+			/** The composer's `/compact [instructions]`: a turn that summarizes the conversation for the model; refused while a question or approval waits. */
+			compactHarnessConversation: {
+				params: { taskId: string; projectId: string; instructions: string };
+				response: { runId: string };
+			};
+			/** The composer's `/usage`: token and cost totals from the task's session file. */
+			getHarnessUsage: {
+				params: { taskId: string; projectId: string };
+				response: HarnessUsage;
+			};
+			/** The skills a dev3 turn loads, offered after `/skill:` in the composer. */
+			listHarnessSkills: {
+				params: Record<string, never>;
+				response: AgentSkillInfo[];
 			};
 			/** False when no turn of this task runs in this dev3. */
 			abortHarnessTurn: {
