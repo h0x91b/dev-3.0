@@ -59,7 +59,7 @@ export interface SubagentParams {
 	label?: string;
 	role?: HarnessSubagentRole;
 	model?: string;
-	/** The child's effort, checked against its model's levels; omitted: the parent turn's. */
+	/** The child's effort, checked against its model's levels; omitted: the task's, else the account's default for the child's model. */
 	thinkingLevel?: string;
 	timeoutMinutes?: number;
 }
@@ -139,10 +139,11 @@ export function subagentThinkingLevelError(
 	levelsOf: ((model: { provider: string; id: string }) => readonly string[] | undefined) | undefined,
 ): string | null {
 	if (level === undefined) return null;
+	// pi's schema check already refuses a word outside the enum; a caller that skips it (codemode) still lands here.
 	if (!(HARNESS_THINKING_LEVELS as readonly string[]).includes(level)) return `thinkingLevel must be one of ${HARNESS_THINKING_LEVELS.join(", ")}`;
 	const levels = model && levelsOf?.(model);
 	if (!model || !levels || levels.includes(level)) return null;
-	return `thinkingLevel "${level}" is not available on ${model.provider}/${model.id}: it takes ${levels.join(", ")}`;
+	return `thinkingLevel "${level}" is not available on ${model.provider}/${model.id}; supported levels: ${levels.join(", ")}`;
 }
 
 /** The child's turn: the parent's account, worktree, trust and approvals, with a clean context and its own session. */
@@ -458,7 +459,7 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 					label: { type: "string", description: "A few words naming the task, shown to the user" },
 					role: { type: "string", enum: [...SUBAGENT_ROLES], description: "worker (default): all tools; scout: read-only" },
 					model: { type: "string", description: "provider/model id, or a model id on your provider; omit to use your own model" },
-					thinkingLevel: { type: "string", enum: [...HARNESS_THINKING_LEVELS], description: "Reasoning effort for the subagent's model, one it supports; omit to use yours" },
+					thinkingLevel: { type: "string", enum: [...HARNESS_THINKING_LEVELS], description: "Reasoning effort for the subagent, one its model supports; omit to use the task's effort, else that model's default (not your own effort)" },
 					timeoutMinutes: { type: "number", minimum: 1, maximum: DEFAULT_SUBAGENT_LIMITS.maxWallMs / 60_000, description: "Time limit; default 20" },
 				},
 				required: ["task"],
@@ -469,7 +470,7 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 				if (!task) throw new Error("subagent needs a task: it was empty");
 				const parentModel = ctx?.model ? { provider: ctx.model.provider, id: ctx.model.id } : host.parent.model;
 				const levelError = subagentThinkingLevelError(params.thinkingLevel, resolveSubagentModel(params.model, parentModel), host.thinkingLevels);
-				if (levelError) throw new Error(`subagent: ${levelError}`);
+				if (levelError) throw new Error(levelError);
 				const taskTruncated = task.length > MAX_TASK_CHARS;
 				const childTask = taskTruncated ? `${task.slice(0, MAX_TASK_CHARS)}\n\n[The task was cut here: it was longer than ${MAX_TASK_CHARS} characters.]` : task;
 				const { details, answer } = await runSubagent(host, toolCallId, { ...params, task: childTask, taskTruncated }, parentModel, signal, (text, partial) =>

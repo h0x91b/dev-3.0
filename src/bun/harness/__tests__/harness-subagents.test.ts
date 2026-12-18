@@ -178,8 +178,8 @@ describe("subagentThinkingLevelError", () => {
 	});
 
 	it("refuses a level the child's model does not take, naming the ones it does", () => {
-		expect(subagentThinkingLevelError("max", reasoner, levelsOf)).toBe('thinkingLevel "max" is not available on fake/reasoner: it takes off, minimal, low, medium, high');
-		expect(subagentThinkingLevelError("high", { provider: "fake", id: "plain" }, levelsOf)).toBe('thinkingLevel "high" is not available on fake/plain: it takes off');
+		expect(subagentThinkingLevelError("max", reasoner, levelsOf)).toBe('thinkingLevel "max" is not available on fake/reasoner; supported levels: off, minimal, low, medium, high');
+		expect(subagentThinkingLevelError("high", { provider: "fake", id: "plain" }, levelsOf)).toBe('thinkingLevel "high" is not available on fake/plain; supported levels: off');
 	});
 
 	it("refuses a word that is no effort at all, even with no model to check against", () => {
