@@ -581,6 +581,25 @@ describe("TerminalView – focus-on-type", () => {
 		expect(mockFocus).toHaveBeenCalledTimes(1);
 		expect(mockInput).toHaveBeenCalledWith(" ", true);
 	});
+
+	it("feeds an Option layout character while nothing is focused", async () => {
+		fakeMacPlatform();
+		try {
+			await renderAndSetup();
+			mockFocus.mockClear();
+			mockInput.mockClear();
+
+			await act(async () => {
+				// macOS typographic layout: Option+Hyphen produces an em dash (U+2014).
+				document.dispatchEvent(new KeyboardEvent("keydown", { key: "—", code: "Minus", altKey: true, bubbles: true }));
+			});
+
+			expect(mockFocus).toHaveBeenCalledTimes(1);
+			expect(mockInput).toHaveBeenCalledWith("—", true);
+		} finally {
+			Object.defineProperty(globalThis, "navigator", { value: realNavigator, writable: true, configurable: true });
+		}
+	});
 });
 
 // ── Terminal keymap shortcuts ─────────────────────────────────────────────────
@@ -1557,6 +1576,38 @@ describe("TerminalView – tmux copy-mode focus recovery", () => {
 		expect(lastWebSocket!.send).not.toHaveBeenCalled();
 		await act(async () => { release(); });
 		expect(lastWebSocket!.send.mock.calls.map(([s]) => s)).toEqual(["a", "b"]);
+	});
+
+	it("treats an Option layout character as typed text: leaves copy-mode before the character is sent", async () => {
+		fakeMacPlatform();
+		try {
+			mockTermInstance.hasMouseTracking.mockReturnValue(true);
+			await renderAndSetup();
+			act(() => { lastWebSocket!.onmessage!({ data: "$ " } as MessageEvent); });
+			const wheel = mockTermInstance.attachCustomWheelEventHandler.mock.lastCall![0] as (e: WheelEvent) => boolean;
+			act(() => { wheel({ deltaY: -100, clientX: 20, clientY: 20 } as WheelEvent); });
+			let release!: () => void;
+			mockedExitCopyModeAllPanes.mockClear();
+			mockedExitCopyModeAllPanes.mockReturnValueOnce(new Promise((resolve) => {
+				release = () => resolve({ panesExited: 1, panesKept: 0 });
+			}));
+			const key = mockTermInstance.attachCustomKeyEventHandler.mock.lastCall![0] as (e: KeyboardEvent) => boolean;
+			const data = (mockTermInstance.onData.mock.lastCall as unknown as [(s: string) => void])[0];
+			mockInput.mockClear();
+			lastWebSocket!.send.mockClear();
+			act(() => {
+				// macOS typographic layout: Option+Hyphen produces an em dash (U+2014).
+				expect(key(new KeyboardEvent("keydown", { key: "—", code: "Minus", altKey: true }))).toBe(true);
+				data("—");
+			});
+			expect(mockInput).toHaveBeenCalledWith("—", true);
+			expect(mockedExitCopyModeAllPanes).toHaveBeenCalledWith({ taskId: "t1", typedKey: true });
+			expect(lastWebSocket!.send).not.toHaveBeenCalled();
+			await act(async () => { release(); });
+			expect(lastWebSocket!.send.mock.calls.map(([s]) => s)).toEqual(["—"]);
+		} finally {
+			Object.defineProperty(globalThis, "navigator", { value: realNavigator, writable: true, configurable: true });
+		}
 	});
 
 	it.each([

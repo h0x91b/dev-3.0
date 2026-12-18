@@ -12,12 +12,12 @@ import { recordFavoriteUsages } from "../../settings";
 import { assertLaunchAgentsInstalled } from "../../agent-launch-availability";
 import { assertTerminalAgent } from "../../../shared/dev3-agent";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
-import { taskSessionName } from "../../tmux";
 import { dev3TaskTempPath } from "../../temp-paths";
 import { writeNativeAgentAttribution } from "../../native-agent-attribution";
 import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
-import { focusNativeTaskPane, nativeTaskPanesState } from "../../native-task-panes";
-import { equalizeNativeColumn } from "../../agent-column";
+import { focusNativeTaskPane, nativeTaskPaneLayout, nativeTaskPanesState, setNativeTaskPaneLayout } from "../../native-task-panes";
+import { readMainHalfWindow } from "../../main-half-layout";
+import { setSplitRatio, splitCreatedBySplitting } from "../../../shared/split-tree";
 import { deliverAgentPrompt } from "../../agent-prompt-delivery";
 import { agentPromptMayHaveLanded, type AgentPromptDelivery } from "../../../shared/agent-prompt-delivery";
 import { closeTaskPane, hasStablePaneIdentity, splitTaskPane, type AuxPaneHandle, type AuxPanePlacement } from "../../task-aux-panes";
@@ -81,12 +81,11 @@ async function spawnSingleBugHunterPane(opts: {
 	project: Project;
 	task: Task;
 	socket: string;
-	tmuxSession: string;
 	worktreePath: string;
 	agentId: string | null;
 	configId: string | null;
 	accountId?: string | null;
-	split: { placement: AuxPanePlacement; size: string; tmuxTarget: string; nativeAnchor?: string };
+	split: { placement: AuxPanePlacement; size: string; tmuxTarget?: string; nativeAnchor?: string };
 }): Promise<{ handle: AuxPaneHandle; baseCmd: string; agentFamily: AgentFamily | undefined }> {
 	assertTaskWorkspacePresent(opts.project, opts.worktreePath, opts.task);
 	const ctx: agents.TemplateContext = {
@@ -310,6 +309,18 @@ async function deliverHunterPrompt(task: Task, paneId: string, prompt: string): 
 	}
 }
 
+/** The native tree halves every split; set the ratios of the splits this launch made so the column is even. */
+async function equalizeHunterColumn(taskId: string, anchors: string[]): Promise<void> {
+	let tree = await nativeTaskPaneLayout(taskId);
+	if (!tree) throw new Error("the native pane layout could not be read back");
+	for (const [i, anchor] of anchors.entries()) {
+		const split = splitCreatedBySplitting(tree, anchor);
+		if (!split) throw new Error(`the split opened off ${anchor} is no longer in the layout`);
+		tree = setSplitRatio(tree, split.id, 1 / (anchors.length + 1 - i));
+	}
+	await setNativeTaskPaneLayout(taskId, tree);
+}
+
 export async function spawnBugHuntersInTask(params: { taskId: string; projectId: string; agentId: string | null; configId: string | null; count: number; accountId?: string | null }): Promise<{ spawned: number }> {
 	log.info("→ spawnBugHuntersInTask", { taskId: params.taskId.slice(0, 8), count: params.count, agentId: params.agentId });
 
@@ -324,7 +335,6 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 	await assertLaunchAgentsInstalled([{ agentId: params.agentId, configId: params.configId }]);
 
 	const socket = pty.getSessionSocket(params.taskId);
-	const tmuxSession = taskSessionName(params.taskId);
 	const native = taskTerminalBackendIdentity(task) === "native";
 
 	// The pane that had focus before the hunters landed — the agent's own. Read
@@ -333,30 +343,24 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 
 	const handles: AuxPaneHandle[] = [];
 
-	// First hunter: split the task terminal horizontally, taking the right 50%.
+	// First hunter: no explicit target, so it lands last in the right half of a managed window and
+	// beside the focused pane (the agent's) in a window the user arranged.
 	const first = await spawnSingleBugHunterPane({
 		project,
 		task,
 		socket,
-		tmuxSession,
 		worktreePath: task.worktreePath,
 		agentId: params.agentId,
 		configId: params.configId,
 		accountId: params.accountId,
-		split: { placement: "right", size: "50%", tmuxTarget: tmuxSession, nativeAnchor: focusedBefore ?? undefined },
+		split: { placement: "right", size: "50%" },
 	});
 	if (first.handle.paneId) handles.push(first.handle);
 	const resolvedBaseCmd = first.baseCmd;
 	const resolvedHunterFamily = first.agentFamily;
 
-	// Subsequent hunters: split the right column vertically off the previous
-	// hunter's pane. tmux needs an explicit -p per split so the whole right column
-	// ends up equal-sized WITHOUT calling select-layout on the window (that command
-	// would also shrink the main left pane to 1/N of the window, which broke the
-	// layout in the first iteration). Formula: at split i (1-indexed, 1..N-1), the
-	// new pane takes (N-i)/(N-i+1) of the target's current size. For N=3 → 67, 50.
-	// For N=6 → 83, 80, 75, 67, 50. The native SplitTree ignores the size and always
-	// halves, which is why the native path re-publishes the column ratios below.
+	// Later hunters split the previous hunter's pane vertically. A managed window is re-cut after
+	// every split; in a manual one the sizes make tmux even and the native column is evened below.
 	const nativeAnchors: string[] = [];
 	for (let i = 1; i < requestedCount; i++) {
 		const previous = handles[handles.length - 1] ?? first.handle;
@@ -368,7 +372,6 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 				project,
 				task,
 				socket,
-				tmuxSession,
 				worktreePath: task.worktreePath,
 				agentId: params.agentId,
 				configId: params.configId,
@@ -403,26 +406,10 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 		}
 	}
 
-	// Native only: the SplitTree halves whatever it splits, so the chain above lands
-	// at 50/25/25 instead of the equal thirds the tmux path produces. Re-publish the
-	// ratios of exactly the splits this launch created — the agent's own pane and
-	// anything that was open before keep their geometry untouched.
-	if (native && nativeAnchors.length > 0) {
-		try {
-			await equalizeNativeColumn(params.taskId, nativeAnchors);
-		} catch (err) {
-			log.error("Could not even out the native bug hunter column — rolling the launch back", {
-				taskId: params.taskId.slice(0, 8),
-				error: String(err),
-			});
-			throw await rollBackHunterLaunch(
-				task,
-				handles,
-				socket,
-				focusedBefore,
-				`All ${handles.length} hunter panes opened, but the column could not be laid out evenly (${String(err)})`,
-			);
-		}
+	if (native && nativeAnchors.length > 0 && !(await readMainHalfWindow(task, socket)).managed) {
+		await equalizeHunterColumn(params.taskId, nativeAnchors).catch((err) =>
+			log.warn("Could not even out the native bug hunter column", { taskId: params.taskId.slice(0, 8), error: String(err) }),
+		);
 	}
 
 	// After the agents have had time to boot, paste the branch-scoped bug-hunter

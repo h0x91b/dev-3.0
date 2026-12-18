@@ -1,5 +1,6 @@
 import { lastTurn } from "../extra-agent-exit-state";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
+import { planMainHalfLayout } from "../../shared/main-half-layout";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { mkdir, rm } from "node:fs/promises";
 import type { GlobalSettings, Project, Task, TaskDiffResponse } from "../../shared/types";
@@ -196,8 +197,8 @@ vi.mock("../pty-server", () => ({
 	tmuxSessionExists: vi.fn(() => true),
 	listPaneIds: vi.fn(() => Promise.resolve(["%5"])),
 	listPaneWindows: vi.fn(() => Promise.resolve([])),
-	installPaneExitedHooks: vi.fn(() => Promise.resolve()),
-	refreshStalePaneExitedHooks: vi.fn(() => Promise.resolve()),
+	installPaneHooks: vi.fn(() => Promise.resolve()),
+	refreshStalePaneHooks: vi.fn(() => Promise.resolve()),
 	getPtyPort: vi.fn(() => 9999),
 	getSessionProjectId: vi.fn(() => null),
 	getSessionSocket: vi.fn(() => "dev3"),
@@ -244,13 +245,22 @@ const mockNativePanes = {
 	closeNativeTaskPane: vi.fn(async (..._args: any[]) => ({ sessionTornDown: false, state: null }) as any),
 	focusNativeTaskPane: vi.fn(async (..._args: any[]) => null as any),
 	setNativeTaskPaneLayout: vi.fn(async (..._args: any[]) => null as any),
+	// The per-task main-half baseline: a plain map, as in the real module.
+	...(() => {
+		const baselines = new Map<string, any>();
+		return {
+			nativeMainHalfBaseline: (taskId: string) => baselines.get(taskId),
+			rememberNativeMainHalf: (taskId: string, baseline: any) => void baselines.set(taskId, baseline),
+			forgetNativeMainHalf: (taskId: string) => void baselines.delete(taskId),
+		};
+	})(),
 };
 vi.mock("../native-task-panes", () => mockNativePanes);
 
 // The real column splitter drives the tmux mock in spawn tests; wake tests stub it per describe.
-vi.mock("../agent-column", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../agent-column")>();
-	return { ...actual, splitAgentColumnPane: vi.fn(actual.splitAgentColumnPane) };
+vi.mock("../extra-agent-split", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../extra-agent-split")>();
+	return { ...actual, splitExtraAgentPane: vi.fn(actual.splitExtraAgentPane) };
 });
 
 /** The native arm of the seam: its best answer is `unconfirmed`, never `delivered`. */
@@ -260,7 +270,6 @@ vi.mock("../agent-prompt-native", () => ({
 	sendPromptToNativeAgentPane: vi.fn(async () => true),
 	resolveNativeAgentPane: vi.fn(async () => null),
 	deliverNativePromptAsOwner: vi.fn(async () => true),
-	NATIVE_AGENT_PANE_ID: "pane-1",
 	NATIVE_PROMPT_DELIVERY_METHOD: "_native.deliverPrompt",
 }));
 
@@ -578,12 +587,14 @@ const {
 	portableReadKey,
 	launchTaskWithAgentChoice,
 } = await import("../rpc-handlers");
-const { splitAgentColumnPane } = await import("../agent-column");
+const { splitExtraAgentPane } = await import("../extra-agent-split");
+const { forgetNativeMainHalf } = mockNativePanes;
 const { beginSetupRestore, setupRestoreIsCurrent } = await import("../rpc-handlers/tmux-pty/setup-restore-gate");
 const {
 	cleanupTaskTmuxState,
 	handlePaneExited,
 	routePaneExited,
+	routePaneKilled,
 	launchColumnAgent,
 	tmuxAction,
 	tmuxKillPane,
@@ -11297,7 +11308,7 @@ describe("tmuxAction", () => {
 		await tmuxAction({ taskId: "abcd1234-full-id", action: "killPane" });
 
 		expect(mockSpawn).toHaveBeenCalledWith(
-			["tmux", "-L", "dev3", "kill-pane", "-t", "dev3-abcd1234"],
+			["tmux", "-L", "dev3", "kill-pane", "-t", "%2"],
 			expect.any(Object),
 		);
 	});
@@ -11935,6 +11946,45 @@ describe("addVirtualShellPane — the agent pane keeps focus", () => {
 	});
 });
 
+describe("addVirtualShellPane — the shell pane goes through the main-half layout", () => {
+	it("splits off the agent and cuts main to the left half instead of a 40% split", async () => {
+		const task = makeTask({ id: "abcdef12-0000-0000-0000-000000000000", projectId: "ops1" });
+		const project = makeProject({ id: "ops1" });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		const original = mockSpawn.getMockImplementation();
+		let split = false;
+		const row = (paneId: string, index: number, layout: string, stored = "") => ["@1", "1", index, paneId, 0, stored, layout].join("\t");
+		const single = "0000,220x50,0,0,1";
+		const pair = "0000,220x50,0,0{132x50,0,0,1,87x50,133,0,2}";
+		mockSpawn.mockImplementation((args: string[]) => {
+			if (args.includes("has-session")) return { exited: Promise.resolve(0) };
+			if (args.includes("display-message")) return { stdout: new TextEncoder().encode("%1"), stderr: "", exited: Promise.resolve(0) };
+			if (args.includes("split-window")) {
+				split = true;
+				return { stdout: new TextEncoder().encode("%2"), stderr: "", exited: Promise.resolve(0) };
+			}
+			if (args.includes("list-panes")) {
+				const text = split ? [row("%1", 0, pair), row("%2", 1, pair)] : [row("%1", 0, single)];
+				return { stdout: new TextEncoder().encode(text.join("\n")), stderr: "", exited: Promise.resolve(0) };
+			}
+			return { stdout: "", stderr: "", exited: Promise.resolve(0) };
+		});
+
+		try {
+			await addVirtualShellPane(task, "/tmp/work", "dev3", "/bin/zsh");
+
+			const argvs = mockSpawn.mock.calls.map((call) => call[0] as string[]);
+			expect(argvs.find((argv) => argv.includes("split-window"))).not.toContain("-l");
+			const expected = planMainHalfLayout({ width: 220, height: 50, paneIds: ["%1", "%2"] })!.layout;
+			expect(argvs.some((argv) => argv.includes("select-layout") && argv.includes(expected))).toBe(true);
+			expect(argvs.some((argv) => argv.includes("set-option") && argv.includes("@dev3_main_half_layout") && argv.includes(expected))).toBe(true);
+		} finally {
+			if (original) mockSpawn.mockImplementation(original);
+			else mockSpawn.mockReset();
+		}
+	});
+});
+
 describe("handlers.removeProject with project terminal", () => {
 	beforeEach(() => vi.clearAllMocks());
 
@@ -12007,16 +12057,21 @@ describe("handlers.spawnAgentInTask", () => {
 	describe("column placement", () => {
 		const reply = (stdout: string, exitCode = 0) => ({ stderr: new Response(""), stdout: new TextEncoder().encode(stdout), exited: Promise.resolve(exitCode) });
 		const paneEntry = (paneId: string) => ({ paneId, agentCmd: "claude", sessionId: null, agentId: "builtin-claude", configId: "claude-default" });
-		const rowText = (paneId: string, left: number, top: number, width: number, height: number) => ["@1", paneId, left, top, width, height, 0, 0, ""].join("\t");
+		/** One `list-panes` line: window, active, pane index, pane id, zoomed, stored layout, current layout. */
+		const rowText = (paneId: string, index: number, layout: string, stored = "") => ["@1", "1", index, paneId, 0, stored, layout].join("\t");
+		const window200 = (...cells: string[]) => `0000,200x50,0,0${cells.length > 1 ? `{${cells.join(",")}}` : cells[0]}`;
+		const mainHalf = (...ids: string[]) => planMainHalfLayout({ width: 200, height: 50, paneIds: ids })!.layout;
 
-		function arrangeSpawn(panes: string[], rows: string[]) {
+		/** `listings` are what successive `list-panes` calls answer; the last one repeats. */
+		function arrangeSpawn(panes: string[], listings: string[][]) {
 			const task = makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", sessionState: { panes: panes.map(paneEntry) } as never });
 			(data.getProject as any).mockResolvedValue(makeProject());
 			(data.getTask as any).mockResolvedValue(task);
 			(data.updateTask as any).mockResolvedValue(task);
 			(agents.resolveCommandForAgent as any).mockResolvedValue({ command: "claude", extraEnv: {} });
+			let call = 0;
 			mockSpawn.mockImplementation((args: string[]) => {
-				if (args.includes("list-panes")) return reply(rows.join("\n"));
+				if (args.includes("list-panes")) return reply(listings[Math.min(call++, listings.length - 1)].join("\n"));
 				if (args.includes("split-window")) return reply("%7");
 				return reply("");
 			});
@@ -12025,32 +12080,42 @@ describe("handlers.spawnAgentInTask", () => {
 		const spawn = () => handlers.spawnAgentInTask({ taskId: "abcd1234-full-id", projectId: "proj-1", agentId: "builtin-claude", configId: "claude-default" });
 
 		it("splits the main agent pane to the right for the first extra agent, never the focused pane", async () => {
-			arrangeSpawn(["%1"], [rowText("%1", 0, 0, 200, 50), rowText("%5", 0, 0, 10, 10).replace("@1", "@2")]);
+			arrangeSpawn(["%1"], [[rowText("%1", 0, window200("200x50,0,0,1"))], [rowText("%1", 0, mainHalf("%1", "%7")), rowText("%7", 1, mainHalf("%1", "%7"))]]);
 			await spawn();
 
 			const split = tmuxCalls("split-window");
 			expect(split).toHaveLength(1);
-			expect(split[0]).toEqual(expect.arrayContaining(["-h", "-l", "50%", "-t", "%1"]));
+			expect(split[0]).toEqual(expect.arrayContaining(["-h", "-t", "%1"]));
+			// tmux's own half split is already the main-half layout: only the remembered layout is written.
 			expect(tmuxCalls("select-layout")).toHaveLength(0);
+			expect(tmuxCalls("set-option").some((argv) => argv.includes("@dev3_main_half_layout") && argv.includes(mainHalf("%1", "%7")))).toBe(true);
 			expect(tmuxCalls("resize-pane")).toHaveLength(0);
 		});
 
-		it("splits locally, without resizing, when a pane run shares the window", async () => {
-			arrangeSpawn(["%1", "%2"], [rowText("%1", 0, 0, 99, 50), rowText("%2", 100, 0, 100, 30), rowText("%6", 100, 31, 100, 19)]);
+		it("splits locally, with no re-cut, when the user rearranged the window", async () => {
+			const dragged = window200("150x50,0,0,1", "49x50,151,0[49x30,151,0,2,49x19,151,31,6]");
+			arrangeSpawn(["%1", "%2"], [[rowText("%1", 0, dragged, mainHalf("%1", "%2", "%6")), rowText("%2", 1, dragged, mainHalf("%1", "%2", "%6")), rowText("%6", 2, dragged, mainHalf("%1", "%2", "%6"))]]);
 			await spawn();
 
 			expect(tmuxCalls("split-window")[0]).toEqual(expect.arrayContaining(["-t", "%2"]));
 			expect(tmuxCalls("split-window")[0]).not.toContain("-f");
+			expect(tmuxCalls("select-layout")).toHaveLength(0);
 			expect(tmuxCalls("resize-pane")).toHaveLength(0);
 		});
 
-		it("splits the bottom pane of the column and evens out its rows for the next one", async () => {
-			arrangeSpawn(["%1", "%2"], [rowText("%1", 0, 0, 99, 50), rowText("%2", 100, 0, 100, 50), rowText("%6", 0, 51, 99, 8).replace("@1", "@2")]);
+		it("splits the last pane of the right half and re-cuts every pane into even rows, a pane run included", async () => {
+			const before = mainHalf("%1", "%2", "%6");
+			const skewed = window200("100x50,0,0,1", "99x50,101,0[99x25,101,0,2,99x12,101,26,7,99x12,101,39,6]");
+			arrangeSpawn(["%1", "%2"], [
+				[rowText("%1", 0, before, before), rowText("%2", 1, before, before), rowText("%6", 2, before, before)],
+				[rowText("%1", 0, skewed, before), rowText("%2", 1, skewed, before), rowText("%6", 2, skewed, before), rowText("%7", 3, skewed, before)],
+			]);
 			await spawn();
 
-			expect(tmuxCalls("split-window")[0]).toEqual(expect.arrayContaining(["-v", "-t", "%2"]));
-			expect(tmuxCalls("resize-pane").map((argv) => argv.slice(-4))).toEqual([["-t", "%2", "-y", "25"]]);
-			expect(tmuxCalls("select-layout")).toHaveLength(0);
+			expect(tmuxCalls("split-window")[0]).toEqual(expect.arrayContaining(["-v", "-t", "%6"]));
+			expect(tmuxCalls("select-layout")).toHaveLength(1);
+			expect(tmuxCalls("select-layout")[0].slice(-3)).toEqual(["-t", "@1", mainHalf("%1", "%2", "%6", "%7")]);
+			expect(tmuxCalls("resize-pane")).toHaveLength(0);
 		});
 	});
 
@@ -12233,14 +12298,14 @@ describe("handlers.spawnAgentInTask", () => {
 		(data.getProject as any).mockResolvedValue(project);
 		(data.getTask as any).mockResolvedValue(task);
 		(agents.resolveCommandForAgent as any).mockResolvedValue({ command: "claude", extraEnv: {} });
-		vi.mocked(splitAgentColumnPane).mockResolvedValueOnce({ backend: "tmux", paneId: "%7" });
+		vi.mocked(splitExtraAgentPane).mockResolvedValueOnce({ backend: "tmux", paneId: "%7" });
 		try {
 			await handlers.spawnAgentInTask({ taskId: "abcd1234-full-id", projectId: "proj-1", agentId: "builtin-claude", configId: "claude-default" });
-			expect(splitAgentColumnPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%4", columnPaneIds: [] }));
+			expect(splitExtraAgentPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%4", extraPaneIds: [] }));
 			const write = (data.updateTask as any).mock.calls.find((c: any[]) => c[2]?.sessionState);
 			expect(write[2].sessionState.panes).toEqual([{ ...lone, main: true }, expect.objectContaining({ paneId: "%7", main: false })]);
 		} finally {
-			vi.mocked(splitAgentColumnPane).mockReset();
+			vi.mocked(splitExtraAgentPane).mockReset();
 		}
 	});
 });
@@ -12439,9 +12504,12 @@ describe("handlers.spawnBugHuntersInTask", () => {
 			killFails?: boolean;
 			/** The server cannot answer at all — measured live as `no server running`. */
 			listPanesFails?: boolean;
+			/** What `list-panes` answers when the main-half layout reads the main window. */
+			mainWindowRows?: string[];
 		} = {},
 	) {
 		let i = 0;
+		const splitTargets: string[] = [];
 		const enc = new TextEncoder();
 		const opened: string[] = [];
 		const killed: string[] = [];
@@ -12460,8 +12528,10 @@ describe("handlers.spawnBugHuntersInTask", () => {
 			if (args.includes("split-window")) {
 				const pane = paneIds[i++] ?? `%99`;
 				opened.push(pane);
+				splitTargets.push(args[args.indexOf("-t") + 1]);
 				return reply(pane);
 			}
+			if (args.includes("list-panes") && args.some((arg) => arg.includes("@dev3_main_half_layout"))) return reply((opts.mainWindowRows ?? []).join("\n"));
 			// The pane sighting: pane id, dead flag, server token, session name.
 			if (args.includes("list-panes") && args.some((arg) => arg.includes("@dev3_server_token"))) {
 				if (opts.listPanesFails) return reply("", 1);
@@ -12491,6 +12561,7 @@ describe("handlers.spawnBugHuntersInTask", () => {
 			sends,
 			sendsTo: (pane: string) => sends.filter((send) => send.pane === pane),
 			killed: () => killed,
+			splitTargets: () => splitTargets,
 		};
 	}
 
@@ -12523,6 +12594,24 @@ describe("handlers.spawnBugHuntersInTask", () => {
 		);
 
 		expect(vi.mocked(agents.resolveCommandForAgent).mock.calls.map((call) => call[3]?.protocolMode)).toEqual(["shared-folder"]);
+	});
+
+	it("opens the first hunter last in the right half of a window dev3 laid out, not beside the agent", async () => {
+		const project = makeProject({ path: "/tmp/wt", gitWorkflow: false });
+		const task = makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", sessionState: { panes: [{ paneId: "%1", main: true }] } } as any);
+		(data.getProject as any).mockResolvedValue(project);
+		(data.getTask as any).mockResolvedValue(task);
+		(agents.resolveCommandForAgent as any).mockResolvedValue({ command: "claude", extraEnv: {} });
+		const layout = planMainHalfLayout({ width: 200, height: 50, paneIds: ["%1", "%2", "%3"] })!.layout;
+		const rows = ["%1", "%2", "%3"].map((paneId, index) => ["@1", "1", index, paneId, 0, layout, layout].join("\t"));
+		const server = makeSplitMock(["%10"], { mainWindowRows: rows });
+
+		await runLaunch(
+			handlers.spawnBugHuntersInTask({ taskId: "abcd1234-full-id", projectId: "proj-1", agentId: "builtin-claude", configId: "claude-default", count: 1 }),
+			1,
+		);
+
+		expect(server.splitTargets()).toEqual(["%3"]);
 	});
 
 	it("uses the managed password for both OpenCode TUI variables in a hunter", async () => {
@@ -12984,6 +13073,7 @@ describe("handlers.spawnBugHuntersInTask on a native task", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		vi.useFakeTimers();
+		forgetNativeMainHalf(TASK_ID);
 		(globalThis as any).Bun.write = vi.fn().mockResolvedValue(undefined);
 		mockSendPromptToNativePane.mockResolvedValue({ status: "unconfirmed", reason: "unacknowledged" } as any);
 		mockNativePanes.focusNativeTaskPane.mockResolvedValue(null as any);
@@ -13197,66 +13287,41 @@ describe("handlers.spawnBugHuntersInTask on a native task", () => {
 		expect(set.activePaneId()).toBe("pane-1");
 	});
 
-	// Geometry is part of the result, not a nice-to-have: reporting a launched
-	// column that is actually drawn 50/25/25 is the silent wrong answer.
-	it("fails the launch when the layout cannot be read back", async () => {
+	// The layout is a courtesy around the launch: the hunters are open and prompted
+	// whether or not it could be applied.
+	it("keeps the hunters when the layout cannot be read back", async () => {
 		arrangeNativeTask();
 		const set = arrangeNativePaneSet({ layoutUnreadable: true });
 
-		await expect(launchHunters(3)).rejects.toThrow(
-			"All 3 hunter panes opened, but the column could not be laid out evenly " +
-				"(Error: the task's native pane layout could not be read back); launch rolled back.",
-		);
-
-		expect(set.paneIds()).toEqual(["pane-1"]);
-		expect(set.activePaneId()).toBe("pane-1");
+		await expect(launchHunters(3)).resolves.toEqual({ spawned: 3 });
+		expect(set.paneIds()).toHaveLength(4);
 	});
 
-	it("fails the launch when the evened-out column cannot be published", async () => {
+	it("keeps the hunters when the layout cannot be published", async () => {
 		arrangeNativeTask();
 		const set = arrangeNativePaneSet({ publishFails: true });
 
-		await expect(launchHunters(3)).rejects.toThrow(
-			/the column could not be laid out evenly \(Error: coordinator refused the geometry\); launch rolled back\./,
-		);
-
-		expect(set.paneIds()).toEqual(["pane-1"]);
-		expect(set.activePaneId()).toBe("pane-1");
+		await expect(launchHunters(3)).resolves.toEqual({ spawned: 3 });
+		expect(set.paneIds()).toHaveLength(4);
 	});
 
-	it("fails the launch when a split it made is gone from the layout", async () => {
+	it("in a window dev3 never cut, splits off the agent as before and evens only the hunters' own column", async () => {
 		arrangeNativeTask();
-		const set = arrangeNativePaneSet();
-		// The layout read-back no longer contains the hunter panes at all.
-		mockNativePanes.nativeTaskPaneLayout.mockResolvedValue(createSplitTree() as any);
-
-		await expect(launchHunters(3)).rejects.toThrow(/the split opened off pane-2 is no longer in the layout/);
-
-		expect(set.paneIds()).toEqual(["pane-1"]);
-	});
-
-	it("evens out its own column without moving a pane the task already had", async () => {
-		arrangeNativeTask();
-		// The task already runs a dev-server pane below the agent, at a ratio the user
-		// dragged to 70/30 — nothing about this launch may touch it.
+		// A dev-server pane below the agent, at a ratio nobody ever set through dev3: the window is the user's.
 		let seed = splitPane(createSplitTree(), "pane-1", "vertical");
-		const existingSplit = (seed.root as { id: string }).id;
-		seed = setSplitRatio(seed, existingSplit, 0.7);
+		seed = setSplitRatio(seed, (seed.root as { id: string }).id, 0.7);
 		seed = activatePane(seed, "pane-1");
-		const before = getPaneRects(seed).get("pane-2");
 		const set = arrangeNativePaneSet({ seed });
 
 		await launchHunters(3);
 
 		const rects = set.rects();
-		// The pre-existing pane and its split ratio are byte-identical.
-		expect(rects.get("pane-2")).toEqual(before);
-		expect((set.tree().root as { ratio: number }).ratio).toBe(0.7);
-		// …while the hunter column this launch opened is exactly equal.
-		const hunterHeights = ["pane-3", "pane-4", "pane-5"].map((id) => rects.get(id)!.height);
-		expect(hunterHeights[0]).toBeCloseTo(hunterHeights[1], 10);
-		expect(hunterHeights[1]).toBeCloseTo(hunterHeights[2], 10);
-		expect(hunterHeights[0] * 3).toBeCloseTo(0.7, 10);
+		expect(rects.get("pane-2")).toEqual({ x: 0, y: 0.7, width: 1, height: expect.closeTo(0.3, 10) });
+		const hunters = ["pane-3", "pane-4", "pane-5"].map((id) => rects.get(id)!);
+		for (const rect of hunters) {
+			expect(rect.x).toBe(0.5);
+			expect(rect.height).toBeCloseTo(0.7 / 3, 10);
+		}
 	});
 
 	it("reports honestly when the native terminal is not running", async () => {
@@ -13703,7 +13768,7 @@ describe("resumeTaskSession — the Resume Session path dev3 agent resume reuses
 		const task = arrange([LIVE, DEAD], [`${LIVE}.jsonl`, `${DEAD}.jsonl`]);
 		vi.mocked(pty.hasSession).mockReturnValue(true);
 		vi.mocked(pty.tmuxSessionExists).mockResolvedValueOnce(false).mockResolvedValueOnce(false);
-		vi.mocked(splitAgentColumnPane).mockRejectedValueOnce(new Error("split failed"));
+		vi.mocked(splitExtraAgentPane).mockRejectedValueOnce(new Error("split failed"));
 		await expect(handlers.resumeTask({ taskId: task.id, restart: true })).rejects.toThrow("some agent panes could not be restored");
 		expect(vi.mocked(data.updateTask).mock.calls.some((call) => call[2].sessionState?.panes[1]?.sessionId === DEAD)).toBe(true);
 	});
@@ -13740,11 +13805,11 @@ describe("resumeTask gives every Claude pane its own conversation (#1950)", () =
 		(pty.getPtyPort as any).mockReturnValue(9999);
 		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(true);
 		const ids = ["%2", "%3"];
-		vi.mocked(splitAgentColumnPane).mockImplementation(async () => ({ backend: "tmux", paneId: ids.shift() ?? "%9" }));
+		vi.mocked(splitExtraAgentPane).mockImplementation(async () => ({ backend: "tmux", paneId: ids.shift() ?? "%9" }));
 	});
 
 	afterEach(() => {
-		vi.mocked(splitAgentColumnPane).mockReset();
+		vi.mocked(splitExtraAgentPane).mockReset();
 		(readdirSync as any).mockImplementation(() => []);
 		(existsSync as any).mockImplementation(() => true);
 		(statSync as any).mockImplementation(() => ({ isDirectory: () => true, isFile: () => true, mode: 0o755, size: 0 }));
@@ -13930,7 +13995,7 @@ describe("resumeTask gives every Claude pane its own conversation (#1950)", () =
 				expect.objectContaining({ index: 0, status: "resumed" }),
 				expect.objectContaining({ index: 1, status: "failed", detail: expect.stringContaining("Agent not found: deleted-agent") }),
 			] } });
-			expect(splitAgentColumnPane).not.toHaveBeenCalled();
+			expect(splitExtraAgentPane).not.toHaveBeenCalled();
 		} finally {
 			resolve.mockImplementation(original);
 		}
@@ -14125,9 +14190,9 @@ describe("resume reuses the AWS profile a pane launched with", () => {
 describe("resume keeps a pane on the project folder's own login", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		vi.mocked(splitAgentColumnPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
+		vi.mocked(splitExtraAgentPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
 	});
-	afterEach(() => vi.mocked(splitAgentColumnPane).mockReset());
+	afterEach(() => vi.mocked(splitExtraAgentPane).mockReset());
 
 	it("passes the pane's mark to every resumed pane and keeps it on the panes", async () => {
 		const project = makeProject();
@@ -14156,10 +14221,10 @@ describe("resume keeps a pane on the project folder's own login", () => {
 });
 
 describe("restartTask and resume with a stored account or a refused launch", () => {
-	afterEach(() => vi.mocked(splitAgentColumnPane).mockReset());
+	afterEach(() => vi.mocked(splitExtraAgentPane).mockReset());
 	beforeEach(async () => {
 		vi.clearAllMocks();
-		vi.mocked(splitAgentColumnPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
+		vi.mocked(splitExtraAgentPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
 		(await import("../rpc-handlers/tmux-pty/task-launch")).resetStaleAccountNoticesForTests();
 	});
 	const claudePanes = [{ agentCmd: "claude", agentFamily: "claude", agentId: "builtin-claude", configId: "claude-default", sessionId: "00000000-0000-4000-8000-0000c0de2799", accountId: "removed-account" }];
@@ -14250,11 +14315,11 @@ describe("resumeTask resumes the Codex conversations the selection engine chose"
 		const original = resolve.getMockImplementation();
 		resolve.mockResolvedValue({ command: "codex", extraEnv: {}, agentFamily: "codex" } as any);
 		restoreResolve = () => resolve.mockImplementation(original!);
-		vi.mocked(splitAgentColumnPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
+		vi.mocked(splitExtraAgentPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
 	});
 	afterEach(() => {
 		restoreResolve();
-		vi.mocked(splitAgentColumnPane).mockReset();
+		vi.mocked(splitExtraAgentPane).mockReset();
 		vi.mocked(chooseTaskCodexConversations).mockReset().mockResolvedValue(new Map());
 	});
 	const sessionId = "00000000-0000-4000-8000-0000c0de2704";
@@ -14386,6 +14451,59 @@ describe("Codex conversation survives pane-exit reconciliation into a wake", () 
 		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([{ ...stalePane, paneId: null, parked: true }]);
 		await handlers.resumeTask({ taskId: task.id });
 		expect(agents.resolveCommandForAgent).toHaveBeenLastCalledWith("builtin-codex", "codex-default", expect.anything(), expect.objectContaining({ sessionId }));
+	});
+
+	it("re-cuts the main window after an extra pane exited, with the surviving panes in the right half", async () => {
+		const main = { ...stalePane, paneId: "%1", main: true };
+		const extra = { ...stalePane, paneId: "%3", sessionId: "extra-session", main: false };
+		const { task } = arrange([main, extra]);
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%1", "%3"]);
+		const stored = planMainHalfLayout({ width: 200, height: 50, paneIds: ["%1", "%2", "%3"] })!.layout;
+		const current = "0000,200x50,0,0{100x50,0,0,1,99x50,101,0,3}";
+		const original = mockSpawn.getMockImplementation();
+		mockSpawn.mockImplementation((args: string[]) => ({
+			stderr: new Response(""),
+			stdout: new TextEncoder().encode(args.includes("list-panes") ? ["@1\t1\t0\t%1\t0\t" + stored + "\t" + current, "@1\t1\t1\t%3\t0\t" + stored + "\t" + current].join("\n") : ""),
+			exited: Promise.resolve(0),
+		}));
+
+		try {
+			await handlePaneExited(task.id, "%2");
+
+			const expected = planMainHalfLayout({ width: 200, height: 50, paneIds: ["%1", "%3"] })!.layout;
+			expect(mockSpawn.mock.calls.map((call) => call[0] as string[]).some((argv) => argv.includes("set-option") && argv.includes("@dev3_main_half_layout") && argv.includes(expected))).toBe(true);
+		} finally {
+			if (original) mockSpawn.mockImplementation(original);
+			else mockSpawn.mockReset();
+		}
+	});
+
+	it("re-cuts the main window of a task whose pane was killed inside tmux, and skips a hibernated one", async () => {
+		const project = makeProject();
+		const task = makeTask({ agentId: "builtin-codex", configId: "codex-default", terminalBackend: "native", sessionState: { panes: [] } } as any);
+		mockTaskWrites(task);
+		vi.mocked(data.loadProjects).mockResolvedValue([project]);
+		vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
+		mockNativePanes.nativeTaskPaneLayout.mockClear();
+		await routePaneKilled(task.id);
+		expect(mockNativePanes.nativeTaskPaneLayout).toHaveBeenCalledWith(task.id);
+
+		mockNativePanes.nativeTaskPaneLayout.mockClear();
+		const sleeping = makeTask({ id: "sleeper", hibernated: true, terminalBackend: "native", sessionState: { panes: [] } } as any);
+		mockTaskWrites(sleeping);
+		await routePaneKilled(sleeping.id);
+		expect(mockNativePanes.nativeTaskPaneLayout).not.toHaveBeenCalled();
+	});
+
+	it("re-cuts a native task's window too after a pane exit", async () => {
+		const project = makeProject();
+		const task = makeTask({ agentId: "builtin-codex", configId: "codex-default", terminalBackend: "native", sessionState: { panes: [] } } as any);
+		mockTaskWrites(task);
+		vi.mocked(data.loadProjects).mockResolvedValue([project]);
+		vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
+		mockNativePanes.nativeTaskPaneLayout.mockClear();
+		await handlePaneExited(task.id, "pane-2");
+		expect(mockNativePanes.nativeTaskPaneLayout).toHaveBeenCalledWith(task.id);
 	});
 
 	it("makes the one agent left the main when the main pane exits, so task-addressed messages still reach it", async () => {
@@ -18574,6 +18692,7 @@ describe("triggerColumnAgentIfNeeded", () => {
 				activePaneId: "pane-1",
 			} as any);
 			mockNativePanes.nativeTaskPaneCommands.mockResolvedValue([]);
+			mockNativePanes.nativeTaskPaneLayout.mockResolvedValue(createSplitTree() as any);
 			mockNativePanes.splitNativeTaskPane.mockResolvedValue({ paneId: "pane-2", state: null } as any);
 		});
 
@@ -18582,6 +18701,7 @@ describe("triggerColumnAgentIfNeeded", () => {
 		afterEach(() => {
 			mockNativePanes.nativeTaskPanesState.mockReset();
 			mockNativePanes.nativeTaskPaneCommands.mockReset();
+			mockNativePanes.nativeTaskPaneLayout.mockReset();
 			mockNativePanes.splitNativeTaskPane.mockReset();
 			mockNativePanes.closeNativeTaskPane.mockReset();
 		});

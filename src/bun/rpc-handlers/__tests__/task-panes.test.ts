@@ -6,6 +6,8 @@ import { applySplitLayout } from "../../../shared/split-tree-layouts";
 // ── Mocks (hoisted so vi.mock factories can reference them) ──────────────────
 
 const mocks = vi.hoisted(() => ({
+	reapplyMainHalfLayout: vi.fn(),
+	markMainHalfManual: vi.fn(),
 	// data
 	loadProjects: vi.fn(),
 	loadVirtualProjects: vi.fn(),
@@ -122,6 +124,7 @@ vi.mock("../../native-task-panes", () => ({
 	setNativeTaskPaneLayout: mocks.setNativeTaskPaneLayout,
 }));
 
+vi.mock("../../main-half-layout", () => ({ reapplyMainHalfLayout: mocks.reapplyMainHalfLayout, markMainHalfManual: mocks.markMainHalfManual }));
 vi.mock("../../native-agent-attribution", () => ({ listNativeTaskAgents: mocks.listNativeTaskAgents }));
 vi.mock("../../opencode-server", () => ({
 	stopOpenCodeServer: mocks.stopOpenCodeServer,
@@ -206,6 +209,8 @@ const threeWindowPanes = [
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	// The close runs inside the re-cut, as it does in main-half-layout.
+	mocks.reapplyMainHalfLayout.mockImplementation(async (_task: unknown, _socket: string, leave?: () => Promise<unknown>) => leave?.());
 	// Default: both paths find the task
 	mocks.loadProjects.mockResolvedValue([{ id: "proj-1" }]);
 	mocks.loadVirtualProjects.mockResolvedValue([]);
@@ -391,6 +396,25 @@ describe("taskPaneAction (tmux)", () => {
 		expect(mocks.tmuxActionHelper).toHaveBeenCalledWith(expect.objectContaining({ action: "splitV" }));
 	});
 
+	it("marks the main window as the user's own after every action that reshapes it, and after no other", async () => {
+		for (const action of [{ kind: "swapStep", step: "next" }, { kind: "resize", direction: "left" }, { kind: "layoutPreset", preset: "evenH" }, { kind: "layoutCycle" }] as const) {
+			mocks.markMainHalfManual.mockClear();
+			await act(action);
+			expect(mocks.markMainHalfManual).toHaveBeenCalledTimes(1);
+		}
+		mocks.markMainHalfManual.mockClear();
+		await act({ kind: "focus", paneId: "%2" });
+		await act({ kind: "zoom" });
+		await act({ kind: "close", paneId: "%2" });
+		expect(mocks.markMainHalfManual).not.toHaveBeenCalled();
+	});
+
+	it("leaves the marking of a tmux split to tmuxAction, so the window is marked once", async () => {
+		await act({ kind: "splitH" });
+		await act({ kind: "splitV" });
+		expect(mocks.markMainHalfManual).not.toHaveBeenCalled();
+	});
+
 	it("focus, focusStep and focusDirection select the right tmux target", async () => {
 		await act({ kind: "focus", paneId: "%2" });
 		expect(mocks.tmuxSelectPane).toHaveBeenCalledWith("%2", expect.anything());
@@ -482,6 +506,26 @@ describe("taskPaneAction (native)", () => {
 		expect(mocks.splitNativeTaskPane).toHaveBeenLastCalledWith(TASK_ID, expect.any(String), "horizontal", expect.objectContaining({ cwd: "/tmp/wt" }));
 	});
 
+	it("does not mark the window when the action changed nothing: a ratio it already has, a stale split id", async () => {
+		const splitId = (restoreSplitTree(makeTwoPaneNativeState().layout)! as { root: { id: string } }).root.id;
+		await act({ kind: "setSplitRatio", splitId, ratio: 0.5 });
+		await act({ kind: "setSplitRatio", splitId: "gone", ratio: 0.3 });
+		expect(mocks.markMainHalfManual).not.toHaveBeenCalled();
+	});
+
+	it("marks the window as the user's own after a split, a resize, a ratio drag, a preset and a cycle, and not after a focus or a zoom", async () => {
+		const splitId = (restoreSplitTree(makeTwoPaneNativeState().layout)! as { root: { id: string } }).root.id;
+		for (const action of [{ kind: "splitV" }, { kind: "resize", direction: "right" }, { kind: "setSplitRatio", splitId, ratio: 0.4 }, { kind: "layoutPreset", preset: "evenH" }, { kind: "layoutCycle" }] as const) {
+			mocks.markMainHalfManual.mockClear();
+			await act(action);
+			expect(mocks.markMainHalfManual).toHaveBeenCalledTimes(1);
+		}
+		mocks.markMainHalfManual.mockClear();
+		await act({ kind: "focus", paneId: "pane-2" });
+		await act({ kind: "zoom" });
+		expect(mocks.markMainHalfManual).not.toHaveBeenCalled();
+	});
+
 	it("focus, focusStep (wrapping both ways) and focusDirection focus the right pane", async () => {
 		await act({ kind: "focus", paneId: "pane-2" });
 		expect(mocks.focusNativeTaskPane).toHaveBeenLastCalledWith(TASK_ID, "pane-2");
@@ -554,9 +598,12 @@ describe("taskPaneAction (native)", () => {
 	it("close: two panes close freely; the last pane is refused without force and torn down with it", async () => {
 		mocks.listNativeTaskAgents.mockResolvedValue([{ paneId: "pane-2", sessionId: "ses-2" }]);
 		mocks.closeNativeTaskPane.mockResolvedValue({ sessionTornDown: false, state: makeSingleNativeState() });
+		// The layout is read twice before the close (the action, then the guard inside the queue); the state is read again after the re-cut.
+		mocks.nativeTaskPanesState.mockResolvedValueOnce(makeTwoPaneNativeState()).mockResolvedValueOnce(makeTwoPaneNativeState()).mockResolvedValue(makeSingleNativeState());
 		const two = await act({ kind: "close", paneId: "pane-2" });
 		expect(mocks.closeNativeTaskPane).toHaveBeenCalledWith(TASK_ID, "pane-2");
 		expect(mocks.stopOpenCodeServer).toHaveBeenCalledWith(TASK_ID, "ses-2");
+		expect(mocks.reapplyMainHalfLayout).toHaveBeenCalledTimes(1);
 		expect(two.panes).toHaveLength(1);
 
 		mocks.closeNativeTaskPane.mockClear();
@@ -569,6 +616,28 @@ describe("taskPaneAction (native)", () => {
 		const forced = await act({ kind: "close", force: true });
 		expect(mocks.closeNativeTaskPane).toHaveBeenCalledWith(TASK_ID, "pane-1");
 		expect(forced.panes).toHaveLength(0);
+	});
+
+	it("close: two closes at once on the last two panes cannot both pass the last-pane guard, and a refusal is not a teardown", async () => {
+		let open = 2;
+		mocks.nativeTaskPanesState.mockImplementation(async () => (open === 2 ? makeTwoPaneNativeState() : makeSingleNativeState()));
+		mocks.closeNativeTaskPane.mockImplementation(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			open = 1;
+			return { sessionTornDown: false, state: makeSingleNativeState() };
+		});
+		let tail: Promise<unknown> = Promise.resolve();
+		mocks.reapplyMainHalfLayout.mockImplementation((_task: unknown, _socket: string, leave: () => Promise<unknown>) => {
+			const run = tail.then(leave);
+			tail = run.catch(() => {});
+			return run;
+		});
+		const [first, second] = await Promise.all([act({ kind: "close", paneId: "pane-2" }), act({ kind: "close", paneId: "pane-1" })]);
+		expect(mocks.closeNativeTaskPane).toHaveBeenCalledTimes(1);
+		expect(mocks.closeNativeTaskPane).toHaveBeenCalledWith(TASK_ID, "pane-2");
+		expect(first.panes).toHaveLength(1);
+		expect(second.panes).toHaveLength(1);
+		expect(mocks.stopOpenCodeServers).not.toHaveBeenCalled();
 	});
 
 	it("layoutPreset, layoutCycle and resize each write a new tree", async () => {

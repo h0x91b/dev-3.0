@@ -51,6 +51,9 @@ export function createSplitTree(): SplitTree {
 	};
 }
 
+/** The pane a native task's agent runs in: the first pane of its SplitTree. */
+export const NATIVE_FIRST_PANE_ID = createSplitTree().root.id;
+
 function paneIds(node: SplitNode, out: string[]): void {
 	if (node.type === "pane") {
 		out.push(node.id);
@@ -183,6 +186,14 @@ function collectPaneRects(
 		width: rect.width,
 		height: rect.height - firstHeight,
 	}, out);
+}
+
+/** The whole window in cells, scaled from one pane's reported size and the share of the tree it occupies. */
+export function windowCellsFromPane(pane: { cols: number; rows: number }, rect: SplitPaneRect): { cols: number; rows: number } {
+	return {
+		cols: rect.width > 0 ? pane.cols / rect.width : pane.cols,
+		rows: rect.height > 0 ? pane.rows / rect.height : pane.rows,
+	};
 }
 
 export function getPaneRects(tree: SplitTree): Map<string, SplitPaneRect> {

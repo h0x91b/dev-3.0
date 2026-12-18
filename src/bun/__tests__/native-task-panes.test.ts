@@ -145,6 +145,8 @@ import {
 	stopNativeTaskPanes,
 	nativeTaskPanesAlive,
 	nativeTaskPanesState,
+	nativeMainHalfBaseline,
+	rememberNativeMainHalf,
 	type NativeTaskPanesState,
 } from "../native-task-panes";
 import { spawn } from "../spawn";
@@ -270,6 +272,23 @@ describe("stopNativeTaskPanes always verifies (fix #3)", () => {
 	});
 });
 
+describe("startNativeTaskPanes starts from a clean main-half slate", () => {
+	it("drops the layout a dead session left behind", async () => {
+		rememberNativeMainHalf(TASK_ID, "manual");
+		await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 80, rows: 24 });
+		expect(nativeMainHalfBaseline(TASK_ID)).toBeUndefined();
+	});
+});
+
+describe("stopNativeTaskPanes forgets what the main-half layout remembered", () => {
+	it("drops the remembered tree, so a later pane set starts from a clean slate", async () => {
+		await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 80, rows: 24 });
+		rememberNativeMainHalf(TASK_ID, "manual");
+		await stopNativeTaskPanes(TASK_ID);
+		expect(nativeMainHalfBaseline(TASK_ID)).toBeUndefined();
+	});
+});
+
 describe("nativeTaskPanesAlive is read-only (fix #4)", () => {
 	it("is false for a session that never existed (registering nothing) and true for a live one", async () => {
 		expect(await nativeTaskPanesAlive("never-started-task")).toBe(false);
@@ -328,6 +347,17 @@ describe("closeNativeTaskPane teardown detection", () => {
 		const state = await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 80, rows: 24 });
 		const { sessionTornDown } = await closeNativeTaskPane(TASK_ID, state.panes[0]!.paneId);
 		expect(sessionTornDown).toBe(true);
+	});
+
+	it("forgets the remembered main-half layout when the last pane closes, and keeps it for any other close", async () => {
+		const state = await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 80, rows: 24 });
+		const first = state.panes[0]!.paneId;
+		const { paneId } = await splitNativeTaskPane(TASK_ID, first, "horizontal", { cwd: "/work", env: {} });
+		rememberNativeMainHalf(TASK_ID, "manual");
+		await closeNativeTaskPane(TASK_ID, paneId);
+		expect(nativeMainHalfBaseline(TASK_ID)).toBe("manual");
+		await closeNativeTaskPane(TASK_ID, first);
+		expect(nativeMainHalfBaseline(TASK_ID)).toBeUndefined();
 	});
 
 	it("drops `dev3 agent exit` state of the closed pane only; stopping the pane set drops the rest", async () => {

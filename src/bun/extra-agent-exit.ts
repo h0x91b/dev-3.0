@@ -20,6 +20,8 @@ import { AGENT_ACTOR } from "./board-operations/types";
 import { boardPorts } from "./board-operations/runtime";
 import * as taskNotes from "./board-operations/task-notes";
 import * as data from "./data";
+import { reapplyMainHalfLayout } from "./main-half-layout";
+import { DEFAULT_TMUX_SOCKET } from "./tmux";
 import {
 	type AgentTurnEvent,
 	type ExitBinding,
@@ -326,10 +328,10 @@ async function closePane(project: Project, exit: PendingExit): Promise<CloseOutc
 	}
 }
 
-/** The kill path cleans sessionState only when it kills; a pane that died on its own is reconciled here. tmux only: native panes keep no registry entry. */
+/** The kill path cleans sessionState only when it kills; a pane that died on its own is reconciled here. Native panes keep no registry entry, so only the window is re-cut. */
 async function reconcileClosedPane(project: Project, taskId: string, paneId: string): Promise<void> {
 	const task = await data.getTask(project, taskId);
-	if (taskTerminalBackendIdentity(task) === "native") return;
+	if (taskTerminalBackendIdentity(task) === "native") return reapplyMainHalfLayout(task, task.tmuxSocket ?? DEFAULT_TMUX_SOCKET);
 	const { handlePaneExited } = await import("./rpc-handlers/tmux-pty/task-launch");
 	await handlePaneExited(taskId, paneId);
 }

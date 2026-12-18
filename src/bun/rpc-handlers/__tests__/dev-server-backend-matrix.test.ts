@@ -56,6 +56,10 @@ const mocks = vi.hoisted(() => ({
 	tmuxSetOption: vi.fn(async () => {}),
 	tmuxListPanes: vi.fn(async () => []),
 	tmuxBinaryPath: vi.fn(() => "/opt/homebrew/bin/tmux"),
+	// main-half-layout: the window the viewer split is told about, and the re-cut after a close
+	layoutWindow: { mainAlive: true, managed: false, deferred: false, appendTarget: null as string | null, mainWindowActive: true, others: [], size: null, native: null },
+	withMainHalfLayout: vi.fn(),
+	reapplyMainHalfLayout: vi.fn(),
 }));
 
 vi.mock("../../task-workspace-guard", async (importOriginal) => ({
@@ -66,6 +70,11 @@ vi.mock("../../task-workspace-guard", async (importOriginal) => ({
 }));
 vi.mock("../../data", () => ({ getProject: mocks.getProject, getTask: mocks.getTask }));
 vi.mock("../settings-config", () => ({ resolveOperationalProjectConfig: mocks.resolveOperationalProjectConfig }));
+vi.mock("../../main-half-layout", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../main-half-layout")>()),
+	withMainHalfLayout: mocks.withMainHalfLayout,
+	reapplyMainHalfLayout: mocks.reapplyMainHalfLayout,
+}));
 vi.mock("../../task-terminal-backend", () => ({ taskTerminalBackendIdentity: mocks.taskTerminalBackendIdentity }));
 
 vi.mock("../../task-aux-panes", () => ({
@@ -212,6 +221,9 @@ beforeEach(() => {
 	mocks.tmuxHasSession.mockResolvedValue(false);
 	mocks.tmuxNewSessionDetached.mockResolvedValue({ stdout: "", stderr: "" });
 	mocks.tmuxSplitWindow.mockResolvedValue({ paneId: "%7", stdout: "", stderr: "" });
+	Object.assign(mocks.layoutWindow, { managed: false, appendTarget: null, mainWindowActive: true });
+	mocks.withMainHalfLayout.mockImplementation(async (_task: unknown, _socket: string, operation: (window: typeof mocks.layoutWindow) => Promise<unknown>) => operation(mocks.layoutWindow));
+	mocks.reapplyMainHalfLayout.mockImplementation(async (_task: unknown, _socket: string, leave?: () => Promise<unknown>) => leave?.());
 });
 
 describe("runDevServer — native backend", () => {
@@ -286,6 +298,46 @@ describe("runDevServer — tmux backend is unchanged", () => {
 
 		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id, focus: true });
 		expect(mocks.tmuxSplitWindow).toHaveBeenNthCalledWith(2, expect.objectContaining({ focus: true }));
+	});
+});
+
+describe("the tmux viewer pane and the main-half layout", () => {
+	it("opens the viewer inside the layout's queue, after the last pane of a managed window the user is looking at", async () => {
+		useBackend("tmux");
+		Object.assign(mocks.layoutWindow, { managed: true, appendTarget: "%5" });
+
+		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
+
+		expect(mocks.withMainHalfLayout).toHaveBeenCalledWith(expect.objectContaining({ id: TASK_ID }), "dev3", expect.any(Function));
+		expect(mocks.tmuxSplitWindow).toHaveBeenCalledWith(expect.objectContaining({ target: "%5" }));
+	});
+
+	it("splits the task session as before when the window is not managed", async () => {
+		useBackend("tmux");
+
+		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
+
+		expect(mocks.tmuxSplitWindow).toHaveBeenCalledWith(expect.objectContaining({ target: TASK_SESSION }));
+	});
+
+	it("closes the viewer inside the re-cut, so the layout is applied once the pane is gone", async () => {
+		useBackend("tmux");
+		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
+		const order: string[] = [];
+		mocks.reapplyMainHalfLayout.mockImplementation(async (_task: unknown, _socket: string, leave?: () => Promise<unknown>) => {
+			order.push("recut:start");
+			await leave?.();
+			order.push("recut:end");
+		});
+		mocks.tmuxKillPane.mockImplementation(async () => {
+			order.push("kill-pane");
+		});
+
+		await stopDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
+
+		expect(mocks.reapplyMainHalfLayout).toHaveBeenCalledWith(expect.objectContaining({ id: TASK_ID }), "dev3", expect.any(Function));
+		expect(mocks.tmuxKillPane).toHaveBeenCalledWith("%7", expect.objectContaining({ socket: "dev3" }));
+		expect(order).toEqual(["recut:start", "kill-pane", "recut:end"]);
 	});
 });
 
