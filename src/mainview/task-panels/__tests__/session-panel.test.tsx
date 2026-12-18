@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Context } from "cordis";
+import type { ReactNode } from "react";
 import type { BranchStatus, Project, Task } from "../../../shared/types";
-import type { HarnessApproval, HarnessConversation } from "../../../shared/harness-conversation";
+import type { HarnessApproval, HarnessConversation, HarnessQuestion } from "../../../shared/harness-conversation";
 import { I18nProvider } from "../../i18n";
 import { ApprovalCard } from "../../harness/HarnessApproval";
+import { QuestionCard } from "../../components/HarnessConversationView";
 import { branchStatusCacheKey, clearBranchStatusCache, writeCachedBranchStatus } from "../../components/task-info-panel/branchStatusCache";
 import { SESSION_MAX_FILES, SessionPanel } from "../session-panel";
 import type { TaskPanelPresentation } from "../registry";
@@ -51,10 +53,10 @@ function branch(paths: string[]): BranchStatus {
 const TASK = { id: "t1", projectId: "p1", worktreePath: "/wt/t1", baseBranch: "main" } as Task;
 const PROJECT = { id: "p1", defaultBaseBranch: "main", defaultCompareRef: "origin/develop" } as Project;
 
-function renderPanel({ presentation = "docked", withApproval = false, project = PROJECT }: { presentation?: TaskPanelPresentation; withApproval?: boolean; project?: Project } = {}) {
+function renderPanel({ presentation = "docked", withApproval = false, project = PROJECT, cards }: { presentation?: TaskPanelPresentation; withApproval?: boolean; project?: Project; cards?: ReactNode } = {}) {
 	return render(
 		<I18nProvider>
-			<div data-task-workspace="t1">{withApproval && <ApprovalCard approval={APPROVAL} onDecide={async () => {}} />}</div>
+			<div data-task-workspace="t1">{withApproval && <ApprovalCard approval={APPROVAL} onDecide={async () => {}} />}{cards}</div>
 			<SessionPanel ctx={{} as Context} taskId="t1" task={TASK} project={project} presentation={presentation} close={() => {}} />
 		</I18nProvider>,
 	);
@@ -98,6 +100,27 @@ describe("Session panel", () => {
 		request.getBranchStatus.mockResolvedValue(branch([]));
 		renderPanel({ withApproval: true });
 		expect(await screen.findByText("Subagent “scan logs” asks: approve or deny taskkill /F /IM conpty.exe")).toBeTruthy();
+	});
+
+	it("brings the waiting question into focus, not an earlier answered one", async () => {
+		const old: HarnessQuestion = { toolCallId: "q-old", question: "Old question?", options: ["Yes", "No"] };
+		const waiting: HarnessQuestion = { toolCallId: "q-new", question: "Which fix should I ship?", options: ["A", "B"] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ question: waiting }));
+		request.getBranchStatus.mockResolvedValue(branch([]));
+		renderPanel({
+			cards: (
+				<>
+					<QuestionCard question={old} answer="Yes" projectId="p1" taskId="t1" />
+					<QuestionCard question={waiting} onAnswer={async () => {}} projectId="p1" taskId="t1" />
+				</>
+			),
+		});
+
+		fireEvent.click(await screen.findByTestId("session-question"));
+		const focused = document.activeElement as HTMLElement;
+		expect(focused.dataset.testid).toBe("harness-question");
+		expect(focused.textContent).toContain("Which fix should I ship?");
+		expect(focused.textContent).not.toContain("Old question?");
 	});
 
 	it("says the agent is working while a turn runs and nothing waits", async () => {

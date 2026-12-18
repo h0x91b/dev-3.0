@@ -13,23 +13,27 @@ export const SESSION_PANEL_ID = "builtin:session-panel";
 /** How many changed files the panel lists before it says how many more there are. */
 export const SESSION_MAX_FILES = 8;
 
-type Decision = "approval" | "question";
+/** Only one approval is pending at a time; question cards stay as records, so a question is found by its call. */
+type Decision = { kind: "approval" } | { kind: "question"; toolCallId: string };
 
 /** Lets a card focused from the keyboard keep its ring, which `tabindex="-1"` otherwise drops. */
 const REVEAL_FOCUS_ATTR = "data-reveal-focus";
 
 /** The pending decision's card in this task's conversation, so a row can bring it into view. */
-function decisionCard(taskId: string, kind: Decision): HTMLElement | null {
+function decisionCard(taskId: string, decision: Decision): HTMLElement | null {
 	const pane = document.querySelector(`[data-task-workspace="${CSS.escape(taskId)}"]`);
-	return pane?.querySelector<HTMLElement>(`[data-testid="harness-${kind}"]`) ?? null;
+	const selector = decision.kind === "approval"
+		? `[data-testid="harness-approval"]`
+		: `[data-testid="harness-question"][data-tool-call-id="${CSS.escape(decision.toolCallId)}"]`;
+	return pane?.querySelector<HTMLElement>(selector) ?? null;
 }
 
 /**
  * Brings the card into view and focuses the card itself, never one of its actions: a stray Space or
  * Enter after the click must not run a gated call or pick an answer.
  */
-export function revealDecision(taskId: string, kind: Decision): void {
-	const card = decisionCard(taskId, kind);
+export function revealDecision(taskId: string, decision: Decision): void {
+	const card = decisionCard(taskId, decision);
 	if (!card) return;
 	const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 	card.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
@@ -118,14 +122,14 @@ function WaitingSection({ taskId, conversation, running }: { taskId: string; con
 	return (
 		<Section title={pending > 0 ? t("sessionPanel.waitingCount", { count: String(pending) }) : t("sessionPanel.waiting")} testId="session-waiting">
 			{approval && call && (
-				<RowLink onClick={() => revealDecision(taskId, "approval")} testId="session-approval">
+				<RowLink onClick={() => revealDecision(taskId, { kind: "approval" })} testId="session-approval">
 					<span className="min-w-0 truncate">
 						{approval.subagent ? t("sessionPanel.approvalFromSubagent", { label: approval.subagent.label, call: call.summary }) : t("sessionPanel.approval", { call: call.summary })}
 					</span>
 				</RowLink>
 			)}
 			{question && (
-				<RowLink onClick={() => revealDecision(taskId, "question")} testId="session-question">
+				<RowLink onClick={() => revealDecision(taskId, { kind: "question", toolCallId: question.toolCallId })} testId="session-question">
 					<span className="min-w-0 truncate">{t("sessionPanel.question", { question: question.question })}</span>
 				</RowLink>
 			)}
