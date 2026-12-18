@@ -51,11 +51,11 @@ function branch(paths: string[]): BranchStatus {
 const TASK = { id: "t1", projectId: "p1", worktreePath: "/wt/t1", baseBranch: "main" } as Task;
 const PROJECT = { id: "p1", defaultBaseBranch: "main", defaultCompareRef: "origin/develop" } as Project;
 
-function renderPanel({ presentation = "docked", withApproval = false }: { presentation?: TaskPanelPresentation; withApproval?: boolean } = {}) {
+function renderPanel({ presentation = "docked", withApproval = false, project = PROJECT }: { presentation?: TaskPanelPresentation; withApproval?: boolean; project?: Project } = {}) {
 	return render(
 		<I18nProvider>
 			<div data-task-workspace="t1">{withApproval && <ApprovalCard approval={APPROVAL} onDecide={async () => {}} />}</div>
-			<SessionPanel ctx={{} as Context} taskId="t1" task={TASK} project={PROJECT} presentation={presentation} close={() => {}} />
+			<SessionPanel ctx={{} as Context} taskId="t1" task={TASK} project={project} presentation={presentation} close={() => {}} />
 		</I18nProvider>,
 	);
 }
@@ -89,6 +89,8 @@ describe("Session panel", () => {
 		// The card itself takes focus: a stray Space or Enter now must not run the gated call.
 		expect(document.activeElement).toBe(screen.getByTestId("harness-approval"));
 		expect(document.activeElement?.tagName).not.toBe("BUTTON");
+		// Marked so a keyboard user still gets the ring that tabindex="-1" would otherwise drop.
+		expect(screen.getByTestId("harness-approval").hasAttribute("data-reveal-focus")).toBe(true);
 	});
 
 	it("says the agent is working while a turn runs and nothing waits", async () => {
@@ -137,6 +139,15 @@ describe("Session panel", () => {
 
 		fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
 		expect(await screen.findByText("No changes on this branch yet")).toBeTruthy();
+	});
+
+	it("leaves out Files changed for a task with no repo to read", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		renderPanel({ project: { ...PROJECT, kind: "virtual" } as Project });
+
+		expect(await screen.findByTestId("session-idle")).toBeTruthy();
+		expect(screen.queryByTestId("session-files")).toBeNull();
+		expect(request.getBranchStatus).not.toHaveBeenCalled();
 	});
 
 	it("loads nothing while it is not the tab on screen", () => {

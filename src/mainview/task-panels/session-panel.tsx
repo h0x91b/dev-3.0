@@ -5,6 +5,7 @@ import { useT } from "../i18n";
 import { runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { branchStatusCacheKey, readLatestTaskBranchStatus, subscribeBranchStatusCache, writeCachedBranchStatus } from "../components/task-info-panel/branchStatusCache";
 import { BRANCH_STATUS_POLL_TIMEOUT_MS, getDefaultTaskCompareRef, requestBranchStatus } from "../components/task-info-panel/branchStatusRequest";
+import { taskHasGitBar } from "../task-header/builtin-git";
 import type { TaskPanelProps } from "./registry";
 
 export const SESSION_PANEL_ID = "builtin:session-panel";
@@ -13,6 +14,9 @@ export const SESSION_PANEL_ID = "builtin:session-panel";
 export const SESSION_MAX_FILES = 8;
 
 type Decision = "approval" | "question";
+
+/** Lets a card focused from the keyboard keep its ring, which `tabindex="-1"` otherwise drops. */
+const REVEAL_FOCUS_ATTR = "data-reveal-focus";
 
 /** The pending decision's card in this task's conversation, so a row can bring it into view. */
 function decisionCard(taskId: string, kind: Decision): HTMLElement | null {
@@ -30,6 +34,7 @@ export function revealDecision(taskId: string, kind: Decision): void {
 	const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 	card.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
 	if (!card.hasAttribute("tabindex")) card.tabIndex = -1;
+	card.setAttribute(REVEAL_FOCUS_ATTR, "");
 	card.focus({ preventScroll: true });
 }
 
@@ -47,7 +52,8 @@ function SessionBody({ task, project }: { task: Task; project: Project | undefin
 	const { state, live, reload } = useHarnessConversation(task.projectId, task.id);
 	const conversation = state.status === "ready" ? state.conversation : null;
 	const running = !!conversation && runningRunIdOf(conversation, live) !== null;
-	const files = useBranchFiles(task, project);
+	const hasGit = !!project && taskHasGitBar(project, task);
+	const files = useBranchFiles(task, project, hasGit);
 
 	return (
 		<div className="h-full min-h-0 overflow-y-auto p-3" data-testid="session-panel">
@@ -57,7 +63,7 @@ function SessionBody({ task, project }: { task: Task; project: Project | undefin
 				) : (
 					<WaitingSection taskId={task.id} conversation={conversation} running={running} />
 				)}
-				<FilesSection files={files} />
+				{hasGit && <FilesSection files={files} />}
 			</div>
 		</div>
 	);
@@ -139,12 +145,12 @@ type BranchFiles = { status: "loading" } | { status: "failed"; retry: () => void
  * The branch's changes as the task header last read them (same compare ref, same poll), so the two
  * never disagree and nothing polls twice. Only with nothing read yet does it ask once, the header's way.
  */
-function useBranchFiles(task: Task, project: Project | undefined): BranchFiles {
+function useBranchFiles(task: Task, project: Project | undefined, hasGit: boolean): BranchFiles {
 	const cached = useSyncExternalStore(subscribeBranchStatusCache, () => readLatestTaskBranchStatus(task.id));
 	const [failed, setFailed] = useState(false);
 	const [attempt, setAttempt] = useState(0);
 	const generation = useRef(0);
-	const needsFetch = !cached && !!project && !!task.worktreePath;
+	const needsFetch = !cached && hasGit;
 	useEffect(() => {
 		if (!needsFetch || !project) return;
 		const mine = ++generation.current;
@@ -172,7 +178,7 @@ function FilePath({ path }: { path: string }) {
 	return (
 		<span className="flex min-w-0 flex-1 font-mono text-xs" title={path}>
 			{dir && <span className="min-w-0 truncate text-fg-3" style={{ flexShrink: 100 }}>{dir}</span>}
-			<span className="min-w-0 truncate text-fg">{name}</span>
+			<span className="max-w-full flex-shrink-0 truncate text-fg">{name}</span>
 		</span>
 	);
 }
