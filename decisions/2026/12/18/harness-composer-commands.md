@@ -10,9 +10,9 @@ pi 1.7.0 stores the expanded text as the user message: `<skill name="…" locati
 
 ## Decision
 
-- The composer runs `/compact`, `/usage` and `/model` itself (`harness/composer-commands.ts`, `HarnessComposer`), and suggestions open only for a `/` that starts the message, where pi expands skills. Skills are the ones a turn loads (`harness/skills.ts`).
+- The composer runs `/compact`, `/usage` and `/model` itself (`harness/composer-commands.ts`, `HarnessComposer`), and suggestions open only for a `/` that starts the message, where pi expands skills. Skills are the ones a turn loads (`harness/skills.ts`), minus any without a description, which pi skips (`loadSkillFromFile`). Both lists are ranked by the launch dialog's `filterSkills`, which also caps the menu: 3 commands and 8 skills until the user types more.
 - `/compact` is a turn: `HarnessTurnRequest.compact` makes `turn.ts` call `session.compact` instead of `session.prompt`, so the lock, ledger and board move as for any turn. `turn-started.compact` and `runningCompact` show "Compacting" instead of a message bubble, and the transcript reads pi's `compaction` entry as a divider.
-- `/usage` reads the session file (`readHarnessUsage`). It leaves out the cost of replies on a subscription sign-in (`isSubscriptionSignIn`), like the model meter. The context window comes from the model list (`HarnessModelInfo.contextWindow`).
+- `/usage` reads the session file (`readHarnessUsage`) and counts what the meter counts: replies, codemode tool results, compaction and branch-summary calls, and subagents by their own `billing` (an `api` child shows even under a subscription parent). It leaves out the cost of replies on a subscription sign-in (`isSubscriptionSignIn`). The context window comes from the model list (`HarnessModelInfo.contextWindow`).
 - The transcript collapses pi's expanded skill block back into `/skill:name args` (`collapseSkillCommand`), so the user sees what they typed.
 
 ## Risks
@@ -23,3 +23,4 @@ The collapse depends on pi's skill block format; if a pi upgrade changes it, the
 
 - Letting `/compact` travel as a prompt for an extension to catch with an `input` handler: it would bypass the composer's refusal while a question or approval waits, and it would put the command into the session.
 - Storing the unexpanded command in the ledger to show it: a second source for user text. Collapsing the stored block keeps the session file as the only source.
+- Reusing `useSkillAutocomplete` and `SkillAutocompleteDropdown`, as H8 asked: the hook opens on any `/` or `$` word anywhere in the text, inserts `/name` without `skill:`, and lists the claude, codex and project dirs. pi expands only a leading `/skill:name` from `~/.agents/skills`, so every one of those would offer a command that does nothing. The composer keeps its own token rule and listbox (Artifact kit `.popover`) and shares the ranking (`filterSkills`).

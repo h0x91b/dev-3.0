@@ -449,7 +449,7 @@ function DisableExtension({ extension }: { extension: { id: string; name: string
 function CompactionDivider({ tokensBefore }: { tokensBefore: number | null }) {
 	const t = useT();
 	return (
-		<div className="flex items-center gap-3 text-xs text-fg-muted" role="separator" data-testid="harness-compaction">
+		<div className="flex items-center gap-3 text-xs text-fg-muted" data-testid="harness-compaction">
 			<span aria-hidden className="h-px flex-1 bg-edge" />
 			<span className="tabular-nums">{tokensBefore !== null ? t("harness.compactedFrom", { tokens: formatTokens(tokensBefore) }) : t("harness.compacted")}</span>
 			<span aria-hidden className="h-px flex-1 bg-edge" />

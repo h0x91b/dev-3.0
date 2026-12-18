@@ -20,13 +20,26 @@ makes pi fold mid-conversation system patches (task notes) into a rebuilt head.
 - `context_with_system` handler, so pi's system messages stay where they are, and every `context` handler (H10's
   pruning included) has already run.
 - `withMeters` inserts, before every assistant message, the meter that call saw, and appends the fresh one. Each line is
-  a pure function of the messages before it (`meterAt`) plus `meterBase` (what compaction took out of view, matched by
-  role and timestamp, constant until the next compaction). Its timestamp is the previous message's. Same input, same
+  a pure function of the messages before it (`meterAt`) plus `meterHidden`: what the branch holds that the request
+  does not show (compacted, or omitted by a `context_edit` such as pi's retry), each placed before the shown message
+  that followed it on the branch, matched by role and timestamp. A line counts a hidden entry only from its place on,
+  so an omission changes no earlier line (review 2662 D1). Its timestamp is the previous message's. Same input, same
   bytes, so each request is a prefix of the next. Nothing is stored: pi applies the result to that call only.
 - Fixed words: `[dev3 meter] message 4 · call 12 · context 42.1k of 400k tokens (11%) · cost so far $0.123`. Context is
-  the last good reply's reported usage; cost sums replies and a subagent's `details.usage.cost` (H9).
-- No cost segment for a provider the account reaches through a subscription (`isSubscriptionSignIn`): pi's catalog
-  carries API list prices the user does not pay. API-key accounts keep it.
+  the last good reply's reported usage, unknown after a compaction until a reply newer than its summary (the kept
+  replies measured the old context, D2).
+- Cost sums what pi records as spend (D3): replies, a tool result's own `usage` (codemode `models.*`), a subagent's
+  `details.usage.cost` unless it ran on a subscription or unpriced (H9), and the `usage` of compaction, branch-summary
+  and `usage` entries. The subagent's cost is read only from dev3's own `subagent` tool, checked by pi's
+  `sourceInfo.path`, so another tool's `details` cannot inflate it (review 2665 D7). Compaction spend counts, as pi's `getUsageCostBreakdown` does; it lands in the lines after the
+  compaction, so it never upsets the prefix.
+- No cost for a provider the account reaches through a subscription (`isSubscriptionSignIn`, `subscriptionProviders`):
+  pi's catalog carries API list prices the user does not pay. API-key accounts keep it, and so does OpenRouter, whose
+  sign-in issues a pay-as-you-go key. Credentials that cannot be read show the cost rather than fail the turn. Under
+  a subscription parent the meter still shows what a subagent billed `api` spent: that is real money (review 2665 D6).
+- Each spend is judged by its own provider, never by the current model (review 2671 W1): a reply by its `provider`, a
+  tool result, compaction or branch summary by the reply before it, a `usage` entry by its own. A model switch
+  between a subscription and an API key therefore changes no past line, and `/usage` agrees.
 - `meterAt` is the seam H10 reads soft and hard limits from.
 
 ## Risks
@@ -34,8 +47,13 @@ makes pi fold mid-conversation system patches (task notes) into a rebuilt head.
 - The window is the current model's for every line. Switching models changes past lines, but a model switch starts a
   fresh cache anyway. A catalog refresh that changes a window mid-session breaks the cache once.
 - pi sends a custom message as a user message, so a short user message follows each tool result.
-- The contract suite pins the property: each call's raw message list extends the previous one, within a run and across
-  resumed turns, and ends with the meter.
+- The lines accumulate: about 30 tokens per model call stay in every later request, some 15k over 500 calls. They are
+  cached and cheap but count toward the window; H10 is where they can be thinned.
+- Anything that rewrites a message must keep its timestamp or branch the session (H8 E): a replacement with a new
+  timestamp reads as an omission plus a new message, and shifts every line after it.
+- The contract suite pins the property: each call's raw message list extends the previous one, within a run, across
+  resumed turns and after a compaction (`meter-edges`), and ends with the meter. A retry keeps every line but the
+  failed call's fresh meter, which already counts the failed attempt: one step of cache per retry.
 
 ## Alternatives considered
 

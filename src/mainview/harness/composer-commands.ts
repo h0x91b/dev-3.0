@@ -1,6 +1,7 @@
 import type { HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
 import type { AgentSkillInfo } from "../../shared/types";
 import type { TranslationKey } from "../i18n";
+import { filterSkills } from "../hooks/useSkillAutocomplete";
 
 /** The composer's own commands: each runs here, none reaches the model as text. */
 export const COMPOSER_COMMANDS = [
@@ -29,25 +30,18 @@ export function suggestionQuery(text: string, caret: number): string | null {
 	return TOKEN.exec(text.slice(0, caret))?.[1] ?? null;
 }
 
-function ranked<T>(items: readonly T[], name: (item: T) => string, query: string): T[] {
-	const q = query.toLowerCase();
-	const prefix = items.filter((item) => name(item).toLowerCase().startsWith(q));
-	const inside = q ? items.filter((item) => !name(item).toLowerCase().startsWith(q) && name(item).toLowerCase().includes(q)) : [];
-	return [...prefix, ...inside];
-}
-
 /** Commands first, then the skills a turn loads; `skill:` narrows to skills. */
 export function composerSuggestions(query: string, skills: readonly AgentSkillInfo[]): ComposerSuggestion[] {
 	const skillQuery = query.toLowerCase().startsWith(SKILL_PREFIX) ? query.slice(SKILL_PREFIX.length) : query;
 	const commands = query.includes(":")
 		? []
-		: ranked(COMPOSER_COMMANDS, (command) => command.name, query).map((command) => ({
+		: filterSkills(COMPOSER_COMMANDS, query).map((command) => ({
 				key: `command:${command.name}`,
 				label: `/${command.name}`,
 				insert: command.takesArgs ? `/${command.name} ` : `/${command.name}`,
 				description: { key: command.description },
 			}));
-	const skillItems = ranked(skills, (skill) => skill.name, skillQuery).map((skill) => ({
+	const skillItems = filterSkills(skills, skillQuery).map((skill) => ({
 		key: `skill:${skill.name}`,
 		label: `/${SKILL_PREFIX}${skill.name}`,
 		insert: `/${SKILL_PREFIX}${skill.name} `,

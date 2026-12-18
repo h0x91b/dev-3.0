@@ -507,8 +507,8 @@ export class HarnessConversations {
 		const signIns = task.accountId ? (this.deps.signIns?.(task.accountId) ?? []) : [];
 		const subscription = (provider: string) => signIns.some((signIn) => signIn.provider === provider && isSubscriptionSignIn(provider, signIn.type));
 		const priced = Object.entries(read.costByProvider).filter(([provider]) => !subscription(provider));
-		const onSubscription = priced.length < Object.keys(read.costByProvider).length;
-		const costUsd = priced.length > 0 ? priced.reduce((sum, [, cost]) => sum + cost, 0) : null;
+		const onSubscription = priced.length < Object.keys(read.costByProvider).length || read.subagentOnSubscription;
+		const costUsd = priced.length > 0 || read.apiCost > 0 ? priced.reduce((sum, [, cost]) => sum + cost, read.apiCost) : null;
 		return { tokens: read.tokens, contextTokens: read.contextTokens, model: read.model, costUsd, subscription: onSubscription, replies: read.replies };
 	}
 

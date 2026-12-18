@@ -402,15 +402,17 @@ describe("readHarnessUsage (/usage)", () => {
 			header,
 			user("u1", null, "One"),
 			assistant("a1", "u1", [{ type: "toolCall", id: "c", name: "subagent", arguments: {} }], usage(100, 10, 0, 0.5)),
-			JSON.stringify({ type: "message", id: "r", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "c", content: [], details: { usage: { input: 1, output: 1, cost: 0.25 } }, usage: { cost: { total: 0.125 } } } }),
+			JSON.stringify({ type: "message", id: "r", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "c", toolName: "subagent", content: [], details: { usage: { input: 1, output: 1, cost: 0.25 } }, usage: { cost: { total: 0.125 } } } }),
 			assistant("a-old", "u1", [{ type: "text", text: "abandoned" }], usage(9999, 9999, 0, 99)),
 			assistant("a2", "r", [{ type: "text", text: "Done" }], { ...usage(200, 20, 1000, 1), provider: "other", model: "m2" }),
 		]);
 		expect(await readHarnessUsage(dir, SESSION)).toEqual({
-			tokens: { input: 300, output: 30, cacheRead: 1000, cacheWrite: 0 },
+			tokens: { input: 301, output: 31, cacheRead: 1000, cacheWrite: 0 },
 			contextTokens: 1220,
 			model: { provider: "other", id: "m2" },
 			costByProvider: { fake: 0.875, other: 1 },
+			apiCost: 0,
+			subagentOnSubscription: false,
 			replies: 2,
 		});
 	});
@@ -423,6 +425,36 @@ describe("readHarnessUsage (/usage)", () => {
 	});
 
 	it("is empty with no session file", async () => {
-		expect(await readHarnessUsage(mkdtempSync(join(tmpdir(), "harness-usage-")), SESSION)).toEqual({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, replies: 0 });
+		expect(await readHarnessUsage(mkdtempSync(join(tmpdir(), "harness-usage-")), SESSION)).toEqual({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, apiCost: 0, subagentOnSubscription: false, replies: 0 });
+	});
+
+	it("counts what a compaction and a branch summary spent on the reply before them, and a `usage` entry on its own provider (review 2669 S1, review 2671 nit 2)", async () => {
+		const dir = session([
+			header,
+			user("u1", null, "One"),
+			assistant("a1", "u1", [{ type: "text", text: "x" }], usage(100, 10, 0, 0.5)),
+			JSON.stringify({ type: "compaction", id: "c1", parentId: "a1", timestamp: at(4), summary: "s", firstKeptEntryId: "u1", tokensBefore: 110, usage: { input: 110, output: 20, cost: { total: 0.25 } } }),
+			JSON.stringify({ type: "branch_summary", id: "b1", parentId: "c1", timestamp: at(5), fromId: "a1", summary: "b", usage: { input: 5, output: 5, cost: { total: 0.125 } } }),
+			JSON.stringify({ type: "usage", id: "w1", parentId: "b1", timestamp: at(5), kind: "cache_warm", provider: "warm", model: "m", usage: { input: 1, output: 0, cost: { total: 0.0625 } } }),
+			user("u2", "w1", "Two", 6),
+			assistant("a2", "u2", [{ type: "text", text: "y" }], { ...usage(50, 5, 0, 1), provider: "other", model: "m2" }, 7),
+		]);
+		expect(await readHarnessUsage(dir, SESSION)).toMatchObject({ tokens: { input: 266, output: 40, cacheRead: 0, cacheWrite: 0 }, costByProvider: { fake: 0.875, other: 1, warm: 0.0625 }, replies: 2 });
+	});
+
+	it("follows a subagent's own billing, and reads it from the subagent tool only (review 2669 S3)", async () => {
+		const child = (id: string, parentId: string, details: object, toolName = "subagent") =>
+			JSON.stringify({ type: "message", id, parentId, timestamp: at(3), message: { role: "toolResult", toolCallId: id, toolName, content: [], details: { usage: { input: 7, output: 3, cacheRead: 0, cacheWrite: 0, ...details } } } });
+		const dir = session([
+			header,
+			user("u1", null, "One"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "c", name: "subagent", arguments: {} }], usage(100, 10, 0, 0.5)),
+			child("r1", "a1", { cost: 0.25, priced: true, billing: "api" }),
+			child("r2", "r1", { cost: 9, priced: true, billing: "subscription" }),
+			child("r3", "r2", { cost: 9, priced: false, billing: "api" }),
+			child("r4", "r3", { cost: 9, priced: true, billing: "api" }, "mcp_lookup"),
+			assistant("a2", "r4", [{ type: "text", text: "Done" }], usage(200, 20, 0, 1)),
+		]);
+		expect(await readHarnessUsage(dir, SESSION)).toMatchObject({ tokens: { input: 321, output: 39 }, costByProvider: { fake: 1.5 }, apiCost: 0.25, subagentOnSubscription: true });
 	});
 });

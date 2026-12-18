@@ -13,7 +13,10 @@ export function withoutTerminalSkills<T extends { skills: { name: string }[] }>(
 	return { ...base, skills: base.skills.filter((skill) => !TERMINAL_ONLY_SKILLS.has(skill.name)) };
 }
 
-/** What the composer offers after `/skill:`: exactly the skills a turn of this dev3 loads. */
+/**
+ * What the composer offers after `/skill:`: exactly the skills a turn of this dev3 loads. pi skips a skill with no
+ * description (`loadSkillFromFile`), so listing one would offer a command that expands to nothing (review 2669 S2).
+ */
 export function listHarnessSkills(home: string = process.env.HOME || homedir()): AgentSkillInfo[] {
-	return listSkillsIn(join(home, ".agents", "skills"), "agents").filter((skill) => !TERMINAL_ONLY_SKILLS.has(skill.name));
+	return listSkillsIn(join(home, ".agents", "skills"), "agents").filter((skill) => !TERMINAL_ONLY_SKILLS.has(skill.name) && skill.description.trim() !== "");
 }
