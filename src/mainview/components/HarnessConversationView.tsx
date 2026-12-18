@@ -178,7 +178,7 @@ function CheckIcon() {
  * An `ask_user` question (H4b-1): an option is the user's next message, its text taken from the host's record.
  * Once answered it is one question-and-answer record (H8 item 9): the chosen option marked, or the user's own words.
  */
-function QuestionCard({ question, onAnswer, onWriteAnswer, answer, projectId, taskId }: QuestionCardProps) {
+export function QuestionCard({ question, onAnswer, onWriteAnswer, answer, projectId, taskId }: QuestionCardProps) {
 	const t = useT();
 	const [sending, setSending] = useState(false);
 	// A ref, not state: two clicks in one render both read the same state (review 2576 W1).
@@ -205,7 +205,7 @@ function QuestionCard({ question, onAnswer, onWriteAnswer, answer, projectId, ta
 	const answered = answer !== undefined;
 	const chosen = answered ? question.options.findIndex((option) => option === answer.trim()) : -1;
 	return (
-		<section className="dev3-ui card" aria-labelledby={headingId} data-testid="harness-question" data-answered={answered ? "true" : undefined}>
+		<section className="dev3-ui card" aria-labelledby={headingId} data-testid="harness-question" data-tool-call-id={question.toolCallId} data-answered={answered ? "true" : undefined}>
 			<h4 id={headingId} className="text-xs font-semibold text-fg-3">
 				{t("harness.questionHeading")}
 			</h4>
