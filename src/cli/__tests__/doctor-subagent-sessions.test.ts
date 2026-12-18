@@ -16,6 +16,11 @@ const LIVE = "aaaaaaaa-0000-0000-0000-000000000000";
 const FRESH_ORPHAN = "77777777-0000-0000-0000-000000000000";
 const OLD_ORPHAN = "88888888-0000-0000-0000-000000000000";
 const MONTH_AGO = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+// Doctor ages a file by the newer of its mtime and birth time, and Linux keeps a new file's birth time: the
+// scan runs a month ahead instead, and a "fresh" child is one whose mtime is an hour before that.
+const SCAN_AT = Date.now() + 30 * 24 * 60 * 60 * 1000;
+const FRESH = new Date(SCAN_AT - 60 * 60 * 1000);
+const scanDeps = () => ({ ...realWorktreeScanDeps(dev3Home), now: SCAN_AT });
 
 let dev3Home = "";
 let harnessRoot = "";
@@ -30,7 +35,7 @@ function conversation(taskId: string, freshChild: boolean): { childFile: string 
 	writeFileSync(parentFile, '{"type":"session","version":3,"id":"p"}\n');
 	writeFileSync(childFile, '{"type":"session","version":3,"id":"c","parentSession":"../p.jsonl"}\n');
 	for (const path of [parentFile, children, folder]) utimesSync(path, MONTH_AGO, MONTH_AGO);
-	if (!freshChild) utimesSync(childFile, MONTH_AGO, MONTH_AGO);
+	utimesSync(childFile, freshChild ? FRESH : MONTH_AGO, freshChild ? FRESH : MONTH_AGO);
 	return { childFile };
 }
 
@@ -49,20 +54,20 @@ describe("doctor and subagent sessions (H9)", () => {
 		conversation(LIVE, false);
 		conversation(FRESH_ORPHAN, true);
 		conversation(OLD_ORPHAN, false);
-		const report = collectWorktreeReport(realWorktreeScanDeps(dev3Home), { conversations: true });
+		const report = collectWorktreeReport(scanDeps(), { conversations: true });
 		expect(report.conversations.map((c) => c.taskId).sort()).toEqual([LIVE, FRESH_ORPHAN, OLD_ORPHAN].sort());
 		for (const c of report.conversations) expect(c.dir).toBe(join(harnessRoot, c.taskId));
 	});
 
 	it("keeps an owned task's subagent sessions under every prune flag", () => {
-		const deps = realWorktreeScanDeps(dev3Home);
+		const deps = scanDeps();
 		const report = collectWorktreeReport(deps, { conversations: true });
 		prune(report, { orphans: true, olderThanDays: 1, forceUnmerged: true }, deps);
 		expect(readdirSync(join(harnessRoot, LIVE, "subagents"))).toHaveLength(1);
 	});
 
 	it("treats a fresh subagent session as a recent change: that orphan folder is kept whole", () => {
-		const deps = realWorktreeScanDeps(dev3Home);
+		const deps = scanDeps();
 		const report = collectWorktreeReport(deps, { conversations: true });
 		expect(report.conversations.find((c) => c.taskId === FRESH_ORPHAN)).toMatchObject({ orphaned: true, recentlyChanged: true });
 		const outcomes = prune(report, { orphans: true, olderThanDays: null, forceUnmerged: false }, deps);
@@ -71,7 +76,7 @@ describe("doctor and subagent sessions (H9)", () => {
 	});
 
 	it("removes an old orphan only as a whole folder, with --prune-orphans", () => {
-		const deps = realWorktreeScanDeps(dev3Home);
+		const deps = scanDeps();
 		const folder = join(harnessRoot, OLD_ORPHAN);
 		if (!existsSync(folder)) conversation(OLD_ORPHAN, false);
 		prune(collectWorktreeReport(deps, { conversations: true }), { orphans: false, olderThanDays: 1, forceUnmerged: true }, deps);
