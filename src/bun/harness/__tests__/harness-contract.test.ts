@@ -78,6 +78,7 @@ const SCENARIOS = [
 	"shell-credentials",
 	"meter-edges",
 	"meter-subscription",
+	"context-edit",
 	"composer-commands",
 	"thinking-level",
 ] as const;
@@ -208,6 +209,58 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			"[dev3 meter] message 4 · call 1 · context unknown of 128k tokens · cost so far $0.055",
 			"[dev3 meter] message 4 · call 2 · context 15 of 128k tokens (0%) · cost so far $0.055",
 		]);
+	});
+
+	describe("H10a: the model edits its own context", () => {
+		type View = { outcome: string; toolResults: string[]; raw: string[][]; meters: string[][] };
+		type Out = { replaced: View; stacked: View; dropped: View; contextEdits: { targetId: string; replacement: unknown }[]; transcriptText: string };
+		const content = (raw: string) => {
+			const message = JSON.parse(raw) as { content?: unknown };
+			return typeof message.content === "string" ? message.content : JSON.stringify(message.content);
+		};
+		/** Up to its fresh meter, every call starts with the whole call before it. */
+		const extend = (calls: string[][]) => calls.slice(1).map((call, index) => calls[index].slice(0, -1).every((message, at) => call[at] === message));
+
+		it("changes nothing before the edit's commit, then exactly the replaced tool result, in place", () => {
+			const { replaced } = output<Out>("context-edit");
+			expect(replaced.outcome).toBe("settled");
+			expect(replaced.toolResults[1]).toBe("context_edit: Queued 1 edit (~3 tokens freed). They take effect from your next call.");
+			const [, listed, edited] = replaced.raw;
+			expect(extend(replaced.raw.slice(0, 2))).toEqual([true]);
+			const before = listed.slice(0, -1);
+			const changed = before.flatMap((message, at) => (edited[at] === message ? [] : [at]));
+			expect(changed).toHaveLength(1);
+			expect(content(before[changed[0]])).toContain("hello-from-tool");
+			expect(content(edited[changed[0]])).toBe("bash printed a greeting");
+			// Every earlier meter line keeps its bytes; the soft-limit work builds on this.
+			expect(replaced.meters[2].slice(0, replaced.meters[1].length)).toEqual(replaced.meters[1]);
+		});
+
+		it("refuses to stack a drop on an exchange whose result is already replaced, and edits nothing", () => {
+			const { stacked } = output<Out>("context-edit");
+			expect(stacked.toolResults[1]).toMatch(/^context_edit: Nothing was edited:\n\[\w+\]: its tool result \[\w+\] cannot go with it: it is already dropped or replaced$/);
+			expect(extend(stacked.raw)).toEqual([true, true]);
+		});
+
+		it("drops a whole exchange, its tool results with it, and leaves everything before it byte-identical", () => {
+			const { dropped } = output<Out>("context-edit");
+			const [, listed, edited] = dropped.raw;
+			const before = listed.slice(0, -1);
+			const first = before.findIndex((message, at) => edited[at] !== message);
+			expect(JSON.parse(before[first]).tool_calls.map((c: { function: { name: string } }) => c.function.name)).toEqual(["read", "bash"]);
+			expect(edited.slice(0, first)).toEqual(before.slice(0, first));
+			// The batch's own results; a later context_list only quotes them.
+			const isBatchResult = (message: string) => JSON.parse(message).role === "tool" && (content(message).startsWith("# contract worktree") || content(message) === "batch\n");
+			expect(before.filter(isBatchResult)).toHaveLength(2);
+			expect(edited.filter(isBatchResult)).toEqual([]);
+		});
+
+		it("stores the edits append-only and keeps the raw history for the user", () => {
+			const out = output<Out>("context-edit");
+			expect(out.contextEdits.map((edit) => edit.replacement)).toEqual([{ content: [{ type: "text", text: "bash printed a greeting" }] }, null, null, null]);
+			expect(out.transcriptText).toContain("hello-from-tool");
+			expect(out.transcriptText).toContain("# contract worktree");
+		});
 	});
 
 	it("shows a priced model's cost on an API key and none on a subscription sign-in (review 2662 N-d)", () => {

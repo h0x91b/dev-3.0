@@ -398,6 +398,33 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/** H10a: the model lists its context, replaces an old tool result, is refused a stacked edit, then drops a whole exchange. */
+	async "context-edit"() {
+		const worker = spawnWorker();
+		const turn = (prompt: string, model: string) => observe(worker, request({ sessionId: "ctx", prompt, model: { provider: "fake", id: model } }));
+		await turn("first", "fake-bash");
+		await turn("second", "fake-batch");
+		const replaced = await turn("context replace hello-from-tool :: bash printed a greeting", "fake-context");
+		const stacked = await turn("context drop calls bash", "fake-context");
+		const dropped = await turn("context drop calls read", "fake-context");
+		await worker.terminate();
+		const file = readdirSync(sessionDir).filter((name) => name.endsWith("_ctx.jsonl")).map((name) => readFileSync(join(sessionDir, name), "utf8")).join("\n");
+		const view = (observed: TurnObservation) => ({ outcome: observed.result.outcome, toolResults: observed.toolResults, raw: observed.requests.map((r) => r.raw), meters: observed.requests.map((r) => r.meters) });
+		const transcript = (await readHarnessTranscript(sessionDir, "ctx")).messages;
+		return {
+			replaced: view(replaced),
+			stacked: view(stacked),
+			dropped: view(dropped),
+			contextEdits: file
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; targetId?: string; replacement?: unknown })
+				.filter((entry) => entry.type === "context_edit")
+				.map((entry) => ({ targetId: entry.targetId, replacement: entry.replacement })),
+			transcriptText: JSON.stringify(transcript),
+		};
+	},
+
 	/** Review 2662 N-d: the same priced model shows no cost on a subscription sign-in, and shows it on an API key. */
 	async "meter-subscription"() {
 		const models = JSON.parse(fakeModelsJson(fake.baseUrl));

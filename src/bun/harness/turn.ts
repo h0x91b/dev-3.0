@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
 import { METER_CUSTOM_TYPE, meterExtension, subscriptionProviders } from "./meter";
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
@@ -558,6 +559,8 @@ export function startHarnessTurn(
 				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
 				{ name: "mcp", factory: pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },
 				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: verifiedPartFactory(pi, part) as ExtensionFactory })),
+				// A subagent runs one short task: it has no long history to manage.
+				...(request.subagent ? [] : [{ name: CONTEXT_EXTENSION, factory: contextExtension() }]),
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
 				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions }) },
 			],

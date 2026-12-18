@@ -79,6 +79,7 @@ export const FAKE_MODELS = [
 	"fake-flaky",
 	"fake-subagent",
 	"fake-reasoning",
+	"fake-context",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -249,6 +250,20 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 								};
 							}),
 						);
+			} else if (body.model === "fake-context") {
+				// H10a: the prompt `context <drop|replace> <needle>[ :: <text>]` lists the context, then edits the first listed
+				// entry whose line holds the needle, then answers.
+				const [, action = "drop", rest = ""] = messageText(messages[promptIndex]).match(/^context\s+(\S+)\s+(.*)$/s) ?? [];
+				const [needle, replacement] = rest.split(" :: ");
+				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
+				const listed = tools.length === 1 ? messageText(tools[0]).split("\n").find((line) => line.includes(needle.trim())) : undefined;
+				const id = listed?.match(/^\[([^\]]+)\]/)?.[1] ?? "missing";
+				parts =
+					tools.length === 0
+						? toolCalls([{ name: "context_list", args: {} }])
+						: tools.length === 1
+							? toolCalls([{ name: "context_edit", args: { edits: [{ id, action, ...(replacement ? { text: replacement } : {}) }] } }])
+							: text(`edited: ${messageText(tools[1])}`);
 			} else if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
 				// Review 2577 W1: calls in a message cut at the token limit (pi fails them), or under a plain `stop` (pi runs them).
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;

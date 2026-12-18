@@ -13,6 +13,7 @@ import type { ExtensionFactory } from "./turn";
 export const ASK_USER_EXTENSION = "dev3-ask-user";
 export const TOOL_SEARCH_EXTENSION = "tool-search";
 export const SUBAGENT_EXTENSION = "dev3-subagent";
+export const CONTEXT_EXTENSION = "dev3-context";
 
 /**
  * The tools that never wait for an approval, by identity: pi's own read-only built-ins, dev3's question and pi's
@@ -28,6 +29,9 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["tool_search", `<inline:${TOOL_SEARCH_EXTENSION}>`],
 	// Starting a subagent changes nothing by itself; each of its own changing calls is gated in its turn.
 	["subagent", `<inline:${SUBAGENT_EXTENSION}>`],
+	// They change only what the model is sent, never a file: the session file and the user's history keep everything.
+	["context_list", `<inline:${CONTEXT_EXTENSION}>`],
+	["context_edit", `<inline:${CONTEXT_EXTENSION}>`],
 ]);
 
 const ASK_USER_TOOL_NAME = "ask_user";
