@@ -528,6 +528,7 @@ function LaunchVariantsModal({
 									onBedrockProfileChange={(bedrockProfile) => updateVariant(index, { bedrockProfile })}
 									thinkingLevel={variant.harnessThinkingLevel}
 									onThinkingLevelChange={(harnessThinkingLevel) => updateVariant(index, { harnessThinkingLevel })}
+									taskThinkingLevel={isHarnessThinkingLevel(task.harnessThinkingLevel) ? task.harnessThinkingLevel : null}
 								onAddAccount={() => leaveLaunchForAccountSettings(onClose, t("launch.accountAddLeaving"))}
 									showLabels={false}
 									pxpipeProxyEnabled={globalSettings.pxpipeProxyEnabled ?? false}

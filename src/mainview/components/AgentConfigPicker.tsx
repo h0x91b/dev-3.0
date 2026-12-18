@@ -7,7 +7,7 @@ import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { toast } from "../toast";
 import AgentAccountIndicator, { agentAccountKindFor, dev3LaunchAccount, useHarnessAccounts, useHarnessSignIn } from "./AgentAccountIndicator";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
-import { isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { HARNESS_THINKING_LEVELS, isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { effortLabelKey } from "../harness/effort-labels";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
@@ -44,6 +44,15 @@ import { agentBedrockProfiles, preselectBedrockProfile } from "../../shared/llm-
 const NO_AWS_PROFILE = "";
 /** Select value for dev3's Default effort: stored as null, the account's own level. */
 const DEFAULT_EFFORT = "__default_effort__";
+
+/** The level pi runs for `level` on a model offering `levels` (pi-ai's `clampThinkingLevel`): the next one up, else down. */
+export function clampEffort(level: HarnessThinkingLevel, levels: readonly HarnessThinkingLevel[]): HarnessThinkingLevel | null {
+	if (levels.includes(level)) return level;
+	const at = HARNESS_THINKING_LEVELS.indexOf(level);
+	const up = HARNESS_THINKING_LEVELS.slice(at + 1).find((candidate) => levels.includes(candidate));
+	const down = HARNESS_THINKING_LEVELS.slice(0, at).reverse().find((candidate) => levels.includes(candidate));
+	return up ?? down ?? null;
+}
 /** Select value for the inherit row (`bedrockProfileInheritLabel`): stored as undefined. */
 const INHERIT_AWS_PROFILE = "\u0000inherit";
 import ConnectProviderModal from "./ConnectProviderModal";
@@ -193,6 +202,8 @@ interface AgentConfigPickerProps {
 	 *  `onThinkingLevelChange` and a picked model that offers a choice of levels. */
 	thinkingLevel?: HarnessThinkingLevel | null;
 	onThinkingLevelChange?: (level: HarnessThinkingLevel | null | undefined) => void;
+	/** The task's own level: what the row starts on when the pick is undefined ("keep the task's"); else Default. */
+	taskThinkingLevel?: HarnessThinkingLevel | null;
 }
 
 /**
@@ -226,6 +237,7 @@ function AgentConfigPicker({
 	bedrockProfileInheritLabel,
 	thinkingLevel,
 	onThinkingLevelChange,
+	taskThinkingLevel,
 }: AgentConfigPickerProps) {
 	const t = useT();
 	const renderAgentOption = useAgentRenderOption(agentAvailability, t("settings.agentNotInstalled"));
@@ -338,13 +350,22 @@ function AgentConfigPicker({
 		? (liveModels?.find((m) => m.selector === livePick.selector)?.thinkingLevels ?? []).filter(isHarnessThinkingLevel)
 		: [];
 	const wantsEffort = effortLevels.length > 1;
+	// What the row shows is what the launch sends (review 2680 S1). A shown row stores its value: a level the model
+	// lacks becomes the one pi would run, and "keep the task's" becomes the task's level, clamped the same way.
 	// A pick for another agent or a listed model without levels is dropped, so the launch keeps the task's own.
 	// No model picked yet (the account's default, or auto-pick still to come) says nothing about levels.
-	const effortStale = !!onThinkingLevelChange && thinkingLevel !== undefined && (!isDev3 || (!!livePick && liveModels !== null && !wantsEffort));
+	const effortTarget = ((): HarnessThinkingLevel | null | undefined => {
+		if (!onThinkingLevelChange) return thinkingLevel;
+		if (!isDev3) return undefined;
+		if (!livePick || liveModels === null) return thinkingLevel;
+		if (!wantsEffort) return undefined;
+		const shown = thinkingLevel === undefined ? (taskThinkingLevel ?? null) : thinkingLevel;
+		return shown === null ? null : clampEffort(shown, effortLevels);
+	})();
 	useEffect(() => {
-		if (effortStale) onThinkingLevelChange?.(undefined);
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per transition
-	}, [effortStale]);
+		if (effortTarget !== thinkingLevel) onThinkingLevelChange?.(effortTarget);
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- runs until the stored pick matches the row
+	}, [effortTarget, thinkingLevel]);
 	useEffect(() => {
 		if (livePickGone && livePick) onChange({ agentId, configId: livePick.presetId });
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per transition, not per render

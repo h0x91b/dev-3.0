@@ -1946,6 +1946,27 @@ describe("launchTaskWithAgentChoice", () => {
 		expect(patched().some((patch) => patch.agentId === "builtin-codex")).toBe(true);
 	});
 
+	it("writes a dev3 launch's effort onto the task, and leaves the task's own when the launch picked none (review 2680 S2)", async () => {
+		const project = makeProject();
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.getTask).mockResolvedValue(makeTask({ id: "task-1", status: "todo", harnessThinkingLevel: "low" }));
+		vi.mocked(data.updateTask).mockImplementation(async (_p, id, patch) => ({ ...makeTask({ id }), ...patch }));
+		setPushMessage(vi.fn());
+		const dev3 = { agentId: "builtin-dev3", configId: "dev3-never-ask|model=fake/fake-reasoning" };
+		const patches = () => vi.mocked(data.updateTask).mock.calls.map((call) => call[2] as Record<string, unknown>);
+
+		await launchTaskWithAgentChoice({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", choice: { variants: [{ ...dev3, harnessThinkingLevel: "high" }] } });
+		expect(patches().some((patch) => patch.harnessThinkingLevel === "high")).toBe(true);
+
+		vi.mocked(data.updateTask).mockClear();
+		await launchTaskWithAgentChoice({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", choice: { variants: [{ ...dev3, harnessThinkingLevel: null }] } });
+		expect(patches().some((patch) => "harnessThinkingLevel" in patch && patch.harnessThinkingLevel === null)).toBe(true);
+
+		vi.mocked(data.updateTask).mockClear();
+		await launchTaskWithAgentChoice({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", choice: { variants: [dev3] } });
+		expect(patches().some((patch) => "harnessThinkingLevel" in patch)).toBe(false);
+	});
+
 	it("a reopen whose saved list holds only column agent entries still writes the pick onto the card", async () => {
 		const project = makeProject();
 		const columnPane = { main: false, columnAgent: true, agentCmd: "opencode", agentId: "builtin-opencode", configId: "v2", sessionId: "ses-1" };
@@ -5903,7 +5924,8 @@ describe("handlers.spawnVariants", () => {
 	it("saves each dev3 variant's effort on its own task, and leaves the task's alone when the launch picked none", async () => {
 		const project = makeProject();
 		const sourceTask = makeTask({ status: "todo", seq: 5, worktreePath: null, branchName: null, harnessThinkingLevel: "low" });
-		const secondVariant = makeTask({ id: "variant-2", status: "in-progress", preparing: true });
+		// Created in To Do, as addTask does: its own launch then moves it.
+		const secondVariant = makeTask({ id: "variant-2", status: "todo", worktreePath: null, branchName: null });
 		vi.mocked(data.getProject).mockResolvedValue(project);
 		vi.mocked(data.getTask).mockResolvedValue(sourceTask);
 		mockTransformSource(sourceTask);
@@ -5916,6 +5938,9 @@ describe("handlers.spawnVariants", () => {
 		await handlers.spawnVariants({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", variants: [{ ...dev3, harnessThinkingLevel: "high" }, { ...dev3, harnessThinkingLevel: null }] });
 		expect(patches().some((patch) => patch.harnessThinkingLevel === "high")).toBe(true);
 		expect(vi.mocked(data.addTask).mock.calls[0][3]).toEqual(expect.objectContaining({ variantIndex: 2, harnessThinkingLevel: null }));
+		// The new variant's own launch carries it too, not only the record it was created with (review 2680 S2).
+		const variantPatches = () => vi.mocked(data.updateTask).mock.calls.filter((call) => call[1] === "variant-2").map((call) => call[2] as Record<string, unknown>);
+		await vi.waitFor(() => expect(variantPatches().some((patch) => "harnessThinkingLevel" in patch && patch.harnessThinkingLevel === null)).toBe(true));
 
 		mockTaskWrites(sourceTask);
 		vi.mocked(data.updateTask).mockClear();
@@ -6712,6 +6737,27 @@ describe("handlers.spawnVariants", () => {
 
 describe("handlers.addAttempts", () => {
 	beforeEach(() => vi.clearAllMocks());
+
+	it("gives each added dev3 attempt its own effort, on the new task and on its launch (review 2680 S2)", async () => {
+		const project = makeProject();
+		const sourceTask = makeTask({ status: "in-progress", seq: 5, groupId: "group-1", variantIndex: 1, harnessThinkingLevel: "low" });
+		const attemptTask = makeTask({ id: "attempt-2", status: "in-progress", groupId: "group-1", variantIndex: 2, preparing: true });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.getTask).mockResolvedValue(sourceTask);
+		vi.mocked(data.loadTasks).mockResolvedValue([sourceTask]);
+		vi.mocked(data.addTask).mockResolvedValue(attemptTask);
+		vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/attempt-2", branchName: "dev3/a2" });
+		vi.mocked(data.updateTask).mockImplementation(async (_p, id, patch) => ({ ...attemptTask, id, ...patch }));
+		const dev3 = { agentId: "builtin-dev3", configId: "dev3-never-ask|model=fake/fake-reasoning" };
+
+		await handlers.addAttempts({ taskId: "task-1", projectId: "proj-1", variants: [{ ...dev3, harnessThinkingLevel: "high" }] });
+		expect(vi.mocked(data.addTask).mock.calls[0][3]).toEqual(expect.objectContaining({ harnessThinkingLevel: "high" }));
+		await vi.waitFor(() => expect(vi.mocked(data.updateTask).mock.calls.some((call) => call[1] === "attempt-2" && (call[2] as Record<string, unknown>).harnessThinkingLevel === "high")).toBe(true));
+
+		vi.mocked(data.addTask).mockClear();
+		await handlers.addAttempts({ taskId: "task-1", projectId: "proj-1", variants: [dev3] });
+		expect(vi.mocked(data.addTask).mock.calls[0][3]).not.toHaveProperty("harnessThinkingLevel");
+	});
 
 	it("inherits existingBranch and the parent from the source task into added attempts", async () => {
 		const project = makeProject();
