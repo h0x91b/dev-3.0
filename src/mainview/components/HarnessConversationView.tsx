@@ -3,6 +3,7 @@ import type { HarnessAgentMessagePart, HarnessApprovalBinding, HarnessBlock, Har
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
+import { useLastSeenMarker } from "../harness/last-seen";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useT } from "../i18n";
@@ -461,10 +462,19 @@ function messageKey(message: HarnessTranscriptMessage, index: number): string {
 	return `${message.id}:${index}`;
 }
 
-/** A harness task's conversation, where other tasks have a terminal (design D4, bible §5). */
-function HarnessConversationView({ projectId, taskId, navigate, hibernated = false, onWake }: HarnessConversationViewProps) {
+/**
+ * A harness task's conversation, where other tasks have a terminal (design D4, bible §5). One instance per
+ * task: a switch in place must not show the next task this one's messages for a render (review 2685 delta B1).
+ */
+export default function HarnessConversationView(props: HarnessConversationViewProps) {
+	return <TaskConversation key={props.taskId} {...props} />;
+}
+
+function TaskConversation({ projectId, taskId, navigate, hibernated = false, onWake }: HarnessConversationViewProps) {
 	const t = useT();
 	const { state, live, tools, ended, reload, setModel, setThinkingLevel } = useHarnessConversation(projectId, taskId);
+	const stored = state.status === "ready" ? state.conversation.messages : null;
+	useLastSeenMarker(taskId, stored ? (stored[stored.length - 1]?.id ?? null) : undefined);
 	const decideApproval = useCallback(
 		async (binding: HarnessApprovalBinding, run: boolean) => {
 			const { decided } = await api.request.decideHarnessApproval({ projectId, taskId, ...binding, run });
@@ -746,4 +756,3 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 	);
 }
 
-export default HarnessConversationView;

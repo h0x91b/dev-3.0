@@ -9,6 +9,7 @@ import { installImmediateIntersectionObserver } from "../../test-utils/immediate
 import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta } from "../useHarnessConversation";
 import { _resetComposerMemory } from "../HarnessComposer";
 import { overlayKit } from "../../ui-kit/usePopover";
+import { markSeen, readLastSeen, resetLastSeenForTests, useVisit } from "../last-seen";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -1884,5 +1885,38 @@ describe("composer commands and skills (H8 item 6)", () => {
 			fireEvent.keyDown(input(), { key: "Enter" });
 			expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not change the effort: Unknown effort level");
 		});
+	});
+});
+
+describe("since you left across a task switch (review 2685 delta B1)", () => {
+	function Visit({ taskId }: { taskId: string }) {
+		const visit = useVisit(taskId);
+		return <span data-testid={`visit-${taskId}`}>{visit ? `${visit.from?.id}..${visit.until}` : "none"}</span>;
+	}
+	const reply = (id: string) => ({ id, role: "assistant" as const, at: "", blocks: [{ kind: "text" as const, text: `reply ${id}` }] });
+	const screenFor = (taskId: string) => (
+		<I18nProvider>
+			<HarnessConversationView projectId="p1" taskId={taskId} navigate={vi.fn()} />
+			<Visit taskId="tA" />
+			<Visit taskId="tB" />
+		</I18nProvider>
+	);
+
+	it("bounds the next task's visit by its own messages, and marks the task left with its own", async () => {
+		localStorage.clear();
+		resetLastSeenForTests();
+		markSeen("tA", "a1", Date.now() - 3_600_000);
+		markSeen("tB", "b1", Date.now() - 3_600_000);
+		request.getHarnessConversation.mockImplementation(async ({ taskId }: { taskId: string }) =>
+			conversation({ messages: taskId === "tA" ? [reply("a1"), reply("a2")] : [reply("b1"), reply("b2"), reply("b3")] }),
+		);
+		const view = render(screenFor("tA"));
+		await waitFor(() => expect(screen.getByTestId("visit-tA").textContent).toBe("a1..a2"));
+		view.rerender(screenFor("tB"));
+		await waitFor(() => expect(screen.getByTestId("visit-tB").textContent).toBe("b1..b3"));
+		expect(readLastSeen("tA")?.id).toBe("a2");
+		view.rerender(screenFor("tA"));
+		await waitFor(() => expect(screen.getByTestId("visit-tA").textContent).toBe("a2..a2"));
+		expect(readLastSeen("tB")?.id).toBe("b3");
 	});
 });
