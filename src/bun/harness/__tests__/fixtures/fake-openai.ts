@@ -63,6 +63,7 @@ export const FAKE_MODELS = [
 	"fake-ext",
 	"fake-codemode",
 	"fake-image",
+	"fake-vision",
 	"fake-slow",
 	"fake-batch",
 	"fake-env",
@@ -86,7 +87,7 @@ export const FAKE_MODELS = [
 /** The account's `models.json` for this endpoint. */
 export function fakeModelsJson(baseUrl: string, apiKey = "fake"): string {
 	const models = FAKE_MODELS.map((id) =>
-		id === "fake-image"
+		id === "fake-image" || id === "fake-vision"
 			? { id, contextWindow: 128_000, input: ["text", "image"] }
 			: id === "fake-flaky"
 				? // Priced, so the attempt pi retries carries a cost (review 2662 D1): $1000 per million tokens.
@@ -349,7 +350,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = [...reasoning(...FAKE_THINKING), ...toolCalls([{ name: "bash", args: { command: FAKE_THINK_COMMAND } }])];
 			} else if (body.model === "fake-markdown") {
 				parts = text(...FAKE_MARKDOWN_REPLY);
-			} else if (afterTool || body.model === "fake-text" || body.model === "fake-slow" || body.model === "fake-reasoning") {
+			} else if (afterTool || body.model === "fake-text" || body.model === "fake-vision" || body.model === "fake-slow" || body.model === "fake-reasoning") {
 				parts = text(`done after ${messages.length} messages`);
 			} else if (body.model === "fake-ext") {
 				parts = toolCalls([{ name: "contract_echo", args: { text: "hi" } }]);

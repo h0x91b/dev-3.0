@@ -5,7 +5,7 @@
 import { lstatSync, readdirSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
 import { EDIT_ENTRY_TYPE } from "./edit";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
@@ -52,6 +52,14 @@ function textOf(content: unknown): string {
 		.filter((block): block is { type: "text"; text: string } => block?.type === "text" && typeof block.text === "string")
 		.map((block) => block.text)
 		.join("\n\n");
+}
+
+/** A user message's images, by place and type: the bytes were cut before the parse. */
+function imagesOf(content: unknown): HarnessMessageImage[] {
+	if (!Array.isArray(content)) return [];
+	return content
+		.filter((block): block is { type: "image"; mimeType: string } => block?.type === "image" && typeof block.mimeType === "string")
+		.map((block, index) => ({ index, mimeType: block.mimeType }));
 }
 
 type ContentBlock = { type?: string; text?: unknown; thinking?: unknown; redacted?: unknown; id?: unknown; name?: unknown; arguments?: unknown };
@@ -121,14 +129,14 @@ function headOf(line: Line): { head: EntryHead | null; parsed?: SessionEntry } {
 		const role = ROLE_PREFIX.exec(prefix)?.[1];
 		return { head: { type: match[1], id: match[2], parentId: match[3] ?? null, role } };
 	}
-	const parsed = parseLine(line);
+	const parsed = parseLine(line, true);
 	// No parentId key: not a tree entry (pi's own header has none either), so never the leaf.
 	if (!parsed || typeof parsed.id !== "string" || !("parentId" in parsed)) return { head: null };
 	const parentId = typeof parsed.parentId === "string" ? parsed.parentId : null;
 	return { head: { type: parsed.type, id: parsed.id, parentId, role: parsed.message?.role }, parsed };
 }
 
-/** An image's base64 in a tool result: the view only names the image, so it is cut before the parse (review 2571 n8). */
+/** An image's base64, in a tool result or a user's attachment: the view only names it, so it is cut before the parse (review 2571 n8). */
 const IMAGE_DATA = /"data":"[A-Za-z0-9+/=]{256,}"/g;
 
 function parseLine(line: Line, withoutImageData = false): SessionEntry | null {
@@ -184,7 +192,8 @@ function toMessage(entry: SessionEntry, results: Map<string, HarnessToolResult>)
 	const base = { id: entry.id as string, at: entry.timestamp ?? "" };
 	if (message.role === "user") {
 		const text = collapseSkillCommand(textOf(message.content));
-		return text ? { ...base, role: "user", text } : null;
+		const images = imagesOf(message.content);
+		return text || images.length ? { ...base, role: "user", text, ...(images.length ? { images } : {}) } : null;
 	}
 	if (message.role !== "assistant") return null;
 	const blocks = blocksOf(message.content, results);
@@ -288,7 +297,7 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 			const result = entry?.message;
 			if (typeof result?.toolCallId === "string") results.set(result.toolCallId, toolResultView(result, result.isError === true, typeof result.toolName === "string" ? result.toolName : undefined, head.id));
 		} else if (head.type === "message" && (head.role === undefined || head.role === "user" || head.role === "assistant")) {
-			const entry = parsed ?? parseLine(line);
+			const entry = parsed ?? parseLine(line, true);
 			const message = entry ? toMessage(entry, results) : null;
 			if (message) newestFirst.push(message);
 			if (message?.role === "user") childUser = message;
@@ -462,6 +471,26 @@ export interface StoredToolCall {
  * The calls of the newest assistant message on the active branch that holds `toolCallId`, unclipped, or null when
  * there is none. The parked batch's card shows these in full (review 2577 W5).
  */
+/**
+ * One image a user attached to message `entryId`, as a data URL, by its place among that message's images.
+ * The only reader that parses the image bytes, and only of that one line; null when the entry or image is gone.
+ */
+export async function readUserMessageImage(dir: string, sessionId: string, entryId: string, index: number): Promise<string | null> {
+	const file = findHarnessSessionFile(dir, sessionId);
+	if (!file || !Number.isInteger(index) || index < 0) return null;
+	for await (const line of linesFromEnd(file)) {
+		const { head } = headOf(line);
+		if (head?.id !== entryId) continue;
+		const message = parseLine(line)?.message;
+		if (head.type !== "message" || message?.role !== "user" || !Array.isArray(message.content)) return null;
+		const image = (message.content as { type?: unknown; data?: unknown; mimeType?: unknown }[]).filter((block) => block?.type === "image")[index];
+		const mimeType = image?.mimeType;
+		if (typeof image?.data !== "string" || typeof mimeType !== "string" || !(HARNESS_PROMPT_IMAGE_TYPES as readonly string[]).includes(mimeType)) return null;
+		return `data:${mimeType};base64,${image.data}`;
+	}
+	return null;
+}
+
 export async function readStoredToolCalls(dir: string, sessionId: string, toolCallId: string): Promise<StoredToolCall[] | null> {
 	const file = findHarnessSessionFile(dir, sessionId);
 	if (!file) return null;

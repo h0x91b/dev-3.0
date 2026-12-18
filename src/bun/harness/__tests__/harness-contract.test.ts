@@ -52,6 +52,7 @@ const SCENARIOS = [
 	"worker-env",
 	"codemode",
 	"image",
+	"prompt-images",
 	"foreign-trust",
 	"trusted-tier",
 	"account-dir-resources",
@@ -674,6 +675,20 @@ describe("features the chunk must carry", () => {
 		const turn = output<Turn>("image");
 		expect(turn.toolResults[0]).toContain("original 2600x2600, displayed at 2000x2000");
 	});
+
+	it("sends a user's attached image to a model that reads images, and pi's note in its place to one that does not (A1)", () => {
+		const out = output<{ data: string; vision: string; visionRaw: string[]; blind: string; blindRaw: string[]; users: unknown[]; blindUsers: unknown[]; stored: boolean }>("prompt-images");
+		expect(out.vision).toBe("settled");
+		const visionUser = out.visionRaw.find((message) => message.includes("what is this")) ?? "";
+		expect(visionUser).toContain(`data:image/png;base64,${out.data}`);
+		expect(out.blind).toBe("settled");
+		expect(out.blindRaw.join("\n")).not.toContain(out.data);
+		expect(out.blindRaw.join("\n")).toContain("image omitted");
+		// pi keeps the bytes in the session; the transcript the view reads names the image only.
+		expect(out.stored).toBe(true);
+		expect(out.users).toEqual([{ text: "what is this", images: [{ index: 0, mimeType: "image/png" }] }]);
+		expect(out.blindUsers).toEqual([{ text: "", images: [{ index: 0, mimeType: "image/png" }] }]);
+	});
 });
 
 describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
@@ -1061,7 +1076,7 @@ describe("account models (H8)", () => {
 
 describe("conversation (H2b)", () => {
 	type Conversation = {
-		models: { provider: string; id: string }[];
+		models: { provider: string; id: string; images?: true }[];
 		before: { messages: unknown[]; composer: { choice: unknown } };
 		after: { messages: HarnessTranscriptMessage[]; runningRunId: string | null };
 		runs: string[];
@@ -1071,6 +1086,9 @@ describe("conversation (H2b)", () => {
 	it("lists the account's models from its own worker", () => {
 		const { models } = output<Conversation>("conversation");
 		expect(models).toEqual(expect.arrayContaining([expect.objectContaining({ provider: "fake", id: "fake-text" })]));
+		// The composer warns before send when the model takes no images (A1).
+		expect(models.find((model) => model.id === "fake-vision")).toMatchObject({ images: true });
+		expect(models.find((model) => model.id === "fake-text")).not.toHaveProperty("images");
 	});
 
 	it("sends three messages and reads them back from pi's session as text-only user and assistant turns", () => {

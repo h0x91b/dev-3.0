@@ -6,7 +6,7 @@ import type { HarnessTranscriptMessage } from "../../../shared/harness-conversat
 import { clipToolArgs, fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "../turn";
 import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON } from "../approvals";
-import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, subagentFileIn, withoutQuestionCuts } from "../transcript";
+import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, readUserMessageImage, subagentFileIn, withoutQuestionCuts } from "../transcript";
 import { SUBAGENT_DIR } from "../protocol";
 
 const readHarnessTranscript = async (dir: string, sessionId: string) => (await readPage(dir, sessionId)).messages;
@@ -56,7 +56,7 @@ describe("harness transcript", () => {
 		expect(await readHarnessTranscript(dir, SESSION)).toEqual([
 			{ id: "u1", role: "user", text: "Hello", at: at(1) },
 			{ id: "a1", role: "assistant", blocks: [{ kind: "text", text: "Hi **there**" }], at: at(2), model: "fake/fake-text" },
-			{ id: "u2", role: "user", text: "Run it", at: at(1) },
+			{ id: "u2", role: "user", text: "Run it", images: [{ index: 0, mimeType: "image/png" }], at: at(1) },
 			{
 				id: "a2",
 				role: "assistant",
@@ -291,6 +291,43 @@ describe("harness transcript", () => {
 			concat.mockRestore();
 		}
 	}, 30_000);
+});
+
+describe("images the user attached (A1)", () => {
+	const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(3000, 7)]).toString("base64");
+	const image = (data = png, mimeType = "image/png") => ({ type: "image", data, mimeType });
+
+	it("names a message's images by place and type and never ships their bytes, an image-only message included", async () => {
+		const dir = session([
+			header,
+			user("u1", null, [{ type: "text", text: "Look" }, image(), { type: "text", text: "and this" }, image(png, "image/jpeg")]),
+			assistant("a1", "u1", [{ type: "text", text: "Seen." }]),
+			user("u2", "a1", [image()]),
+		]);
+		const messages = await readHarnessTranscript(dir, SESSION);
+		expect(messages.map((message) => (message.role === "user" ? { text: message.text, images: message.images } : null))).toEqual([
+			{ text: "Look\n\nand this", images: [{ index: 0, mimeType: "image/png" }, { index: 1, mimeType: "image/jpeg" }] },
+			null,
+			{ text: "", images: [{ index: 0, mimeType: "image/png" }] },
+		]);
+		expect(JSON.stringify(messages)).not.toContain(png.slice(0, 64));
+	});
+
+	it("reads one attached image as a data URL, by entry and place, and nothing it should not", async () => {
+		const dir = session([
+			header,
+			user("u1", null, [{ type: "text", text: "Look" }, image(), image(png, "image/svg+xml")]),
+			assistant("a1", "u1", [{ type: "text", text: "Seen." }]),
+		]);
+		expect(await readUserMessageImage(dir, SESSION, "u1", 0)).toBe(`data:image/png;base64,${png}`);
+		// A type the composer never sends is not served back as one.
+		expect(await readUserMessageImage(dir, SESSION, "u1", 1)).toBeNull();
+		expect(await readUserMessageImage(dir, SESSION, "u1", 2)).toBeNull();
+		expect(await readUserMessageImage(dir, SESSION, "u1", -1)).toBeNull();
+		expect(await readUserMessageImage(dir, SESSION, "a1", 0)).toBeNull();
+		expect(await readUserMessageImage(dir, SESSION, "gone", 0)).toBeNull();
+		expect(await readUserMessageImage(dir, "dev3-none", "u1", 0)).toBeNull();
+	});
 });
 
 describe("toolResultView: calls dev3 held back (review 2576 N1)", () => {

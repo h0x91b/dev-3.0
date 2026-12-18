@@ -75,6 +75,27 @@ export interface HarnessAgentMessagePart {
  */
 export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart;
 
+/** An image the user attaches to a message: pi takes it as base64 (`ImageContent`) and stores it in the session. */
+export interface HarnessPromptImage {
+	/** Base64 of the file's bytes, no `data:` prefix. */
+	data: string;
+	mimeType: string;
+}
+
+/** The image types every vision model takes; the host checks the bytes, not the declared type. */
+export const HARNESS_PROMPT_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+/** Per message: how many images, how large each, and all of them together (one RPC carries them). */
+export const MAX_PROMPT_IMAGES = 8;
+export const MAX_PROMPT_IMAGE_BYTES = 4 * 1024 * 1024;
+export const MAX_PROMPT_IMAGES_BYTES = 16 * 1024 * 1024;
+
+/** An image on a stored user message: only what to ask for, its bytes are read one at a time on demand. */
+export interface HarnessMessageImage {
+	/** Its place among the message's images, for `readHarnessMessageImage`. */
+	index: number;
+	mimeType: string;
+}
+
 export type HarnessTranscriptMessage = HarnessMessageBase &
 	(
 		| {
@@ -83,6 +104,8 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				text: string;
 				/** Set when dev3 delivered this turn from its inbox and every piece matches what it recorded. */
 				parts?: HarnessUserPart[];
+				/** Images the user attached, as metadata: never their bytes. */
+				images?: HarnessMessageImage[];
 				/** The user edited it: it replaced an earlier message, which stays in the session on its own branch. */
 				edited?: true;
 		  }
@@ -174,6 +197,8 @@ export interface HarnessModelOption extends HarnessModelRef {
 	contextWindow?: number;
 	/** The effort levels pi offers for it, `off` first; absent for a model without reasoning. */
 	thinkingLevels?: HarnessThinkingLevel[];
+	/** The model reads images; absent: pi swaps an attached image for a note that it was left out. */
+	images?: true;
 }
 
 /** pi's reasoning effort levels (`ThinkingLevel`), lowest first. */
@@ -305,7 +330,7 @@ export interface HarnessSubagentTranscript {
 
 export type HarnessConversationEvent = HarnessConversationEventBase &
 	(
-		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; compact?: true; replaces?: string }
+		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; images?: number; compact?: true; replaces?: string }
 		| { kind: "assistant-delta"; delta: string }
 		| { kind: "thinking-delta"; delta: string }
 		/** One assistant message finished; the next delta starts a new one. */
