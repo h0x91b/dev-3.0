@@ -145,6 +145,44 @@ export function findAgySnapshotByEmail(
 	return report.snapshots.find((s) => s.source === "agy" && s.accountLabel?.toLowerCase() === wanted) ?? null;
 }
 
+const CLAUDE_TIMED_WINDOW_IDS: readonly string[] = ["five_hour", "seven_day"];
+
+// A later reset starts a new window. Within an active window only usage can advance.
+function selectClaudeWindow(current: RateLimitWindow | undefined, previous: RateLimitWindow | undefined, now: number) {
+	if (previous?.resetsAt == null || previous.resetsAt <= now) return { window: current, accepted: !!current };
+	if (!current) return { window: previous, accepted: false };
+	if (current.resetsAt != null && current.resetsAt !== previous.resetsAt) {
+		const accepted = current.resetsAt > previous.resetsAt;
+		return { window: accepted ? current : previous, accepted };
+	}
+	if (current.usedPercent < previous.usedPercent) return { window: previous, accepted: false };
+	return { window: { ...current, resetsAt: previous.resetsAt }, accepted: true };
+}
+
+/** Accept the receipt time if any window confirms usage or advances, or a spend limit arrives. */
+export function mergeClaudeWindows(current: AgentRateLimitSnapshot, previous: AgentRateLimitSnapshot, now: number) {
+	const untimedWindows = current.windows.filter((window) => !CLAUDE_TIMED_WINDOW_IDS.includes(window.id));
+	if (untimedWindows.length === current.windows.length) return { snapshot: current, accepted: true };
+	const windows: RateLimitWindow[] = [];
+	let accepted = untimedWindows.length > 0;
+	for (const id of CLAUDE_TIMED_WINDOW_IDS) {
+		const result = selectClaudeWindow(
+			current.windows.find((window) => window.id === id),
+			previous.windows.find((window) => window.id === id),
+			now,
+		);
+		if (result.window) windows.push(result.window);
+		if (result.accepted) accepted = true;
+	}
+	// A replay that lost every window must not make the account look freshly measured.
+	const snapshot = { ...current, windows: [...windows, ...untimedWindows] };
+	if (!accepted) {
+		snapshot.capturedAt = previous.capturedAt;
+		snapshot.activeAt = previous.activeAt;
+	}
+	return { snapshot, accepted };
+}
+
 /** The fresher of two readings of one quota (e.g. a managed account and the
  *  default login signed into the same identity). */
 export function newerRateLimitSnapshot(
@@ -310,7 +348,7 @@ export function parseClaudeStatusLinePayload(payload: unknown, capturedAt: numbe
 
 	const windows: RateLimitWindow[] = [];
 	let spendLimit: SpendLimit | null = null;
-	for (const id of ["five_hour", "seven_day", "spend_limit"]) {
+	for (const id of [...CLAUDE_TIMED_WINDOW_IDS, "spend_limit"]) {
 		const win = asRecord(rateLimits[id]);
 		const usedPercent = asFiniteNumber(win?.used_percentage);
 		if (win && usedPercent != null) {
@@ -341,6 +379,20 @@ export function parseClaudeStatusLinePayload(payload: unknown, capturedAt: numbe
 		planType: null,
 		...(spendLimit ? { spendLimit } : {}),
 	};
+}
+
+/** Preserve unrelated payload fields and gateway spend details when persisting a merged reading. */
+export function withClaudeUsageWindows(payload: unknown, windows: RateLimitWindow[]): unknown {
+	const root = asRecord(payload);
+	const limits = { ...asRecord(root?.rate_limits) };
+	for (const window of windows) {
+		if (!CLAUDE_TIMED_WINDOW_IDS.includes(window.id) || window.resetsAt == null) continue;
+		const raw = asRecord(limits[window.id]);
+		const resetsAt = window.resetsAt / 1000;
+		if (raw?.used_percentage === window.usedPercent && raw.resets_at === resetsAt) continue;
+		limits[window.id] = { ...raw, used_percentage: window.usedPercent, resets_at: resetsAt };
+	}
+	return { ...root, rate_limits: limits };
 }
 
 /**

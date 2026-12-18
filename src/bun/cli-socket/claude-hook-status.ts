@@ -1,6 +1,7 @@
 import { CLAUDE_TOOL_STATUS_EVENTS, type ClaudeToolStatusEvent } from "../../shared/claude-status-hook";
 import { hookEventStartsTurn, hookMoveKeepsCustomColumn } from "../../shared/agent-hooks";
 import { claudeApprovals } from "../claude-approval-state";
+import { heldForOtherPane } from "./held-for-other-pane";
 import { moveTask } from "../rpc-handlers";
 import { log, type Handler } from "./shared";
 import { resolveTaskFromParams } from "./task-resolution";
@@ -38,13 +39,15 @@ export const applyClaudeHookStatus: Handler = (params) => claudeApprovals.run(St
 	if (event !== "UserPromptSubmit" && !CLAUDE_TOOL_STATUS_EVENTS.includes(event)) throw new Error("Unsupported Claude status event");
 	const { task } = await resolveTaskFromParams(params);
 	try {
+		const sessionId = typeof params.sessionId === "string" ? params.sessionId : undefined;
 		const target = claudeApprovals.apply(task.id, task.status, event, {
-			sessionId: typeof params.sessionId === "string" ? params.sessionId : undefined,
+			sessionId,
 			agentId: typeof params.agentId === "string" && params.agentId ? params.agentId : undefined,
 		});
 		if (!target) return task;
 		const keepCustomColumn = hookMoveKeepsCustomColumn(hookEventStartsTurn(event), target);
 		if (target === task.status && (keepCustomColumn || task.customColumnId == null)) return task;
+		if (heldForOtherPane(task, target, [sessionId ?? null], event)) return task;
 		return await moveTask({
 			taskId: task.id,
 			projectId: task.projectId,

@@ -278,4 +278,128 @@ describe("AgentConfigPicker — favorites", () => {
 		await user.click(remove);
 		expect(onToggleFavorite).toHaveBeenCalledWith("builtin-codex", "codex-default");
 	});
+
+	it("applying a cross-harness favorite clears the previous harness's account (Claude ↔ Codex)", async () => {
+		const user = userEvent.setup();
+		const onAccountChange = vi.fn();
+		const onChange = vi.fn();
+		({ container } = render(
+			<I18nProvider>
+				<AgentConfigPicker
+					idPrefix="test"
+					agents={agents}
+					agentId="builtin-claude"
+					configId="fable-auto-medium"
+					onChange={onChange}
+					accountId="claude-account-1"
+					onAccountChange={onAccountChange}
+					showFavorites
+					favorites={[fav("builtin-codex", "codex-default", 1, 1)]}
+				/>
+			</I18nProvider>,
+		));
+		await user.click(trigger()!);
+		await user.click(screen.getByRole("menuitemradio", { name: /Codex/ }));
+		expect(onAccountChange).toHaveBeenCalledWith(undefined);
+		expect(onChange).toHaveBeenCalledWith({ agentId: "builtin-codex", configId: "codex-default" });
+
+		onAccountChange.mockClear();
+		onChange.mockClear();
+		({ container } = render(
+			<I18nProvider>
+				<AgentConfigPicker
+					idPrefix="test-rev"
+					agents={agents}
+					agentId="builtin-codex"
+					configId="codex-default"
+					onChange={onChange}
+					accountId="codex-account-1"
+					onAccountChange={onAccountChange}
+					showFavorites
+					favorites={[fav("builtin-claude", "opus-bypass-xhigh", 1, 1)]}
+				/>
+			</I18nProvider>,
+		));
+		await user.click(trigger()!);
+		await user.click(screen.getByRole("menuitemradio", { name: /Claude/ }));
+		expect(onAccountChange).toHaveBeenCalledWith(undefined);
+		expect(onChange).toHaveBeenCalledWith({ agentId: "builtin-claude", configId: "opus-bypass-xhigh" });
+	});
+
+	it("applying a same-harness favorite preserves the selected account", async () => {
+		const user = userEvent.setup();
+		const onAccountChange = vi.fn();
+		({ container } = render(
+			<I18nProvider>
+				<AgentConfigPicker
+					idPrefix="test"
+					agents={agents}
+					agentId="builtin-claude"
+					configId="fable-auto-medium"
+					onChange={() => {}}
+					accountId="claude-account-1"
+					onAccountChange={onAccountChange}
+					showFavorites
+					favorites={[fav("builtin-claude", "opus-bypass-xhigh", 1, 1)]}
+				/>
+			</I18nProvider>,
+		));
+		await user.click(trigger()!);
+		await user.click(screen.getByRole("menuitemradio", { name: /Opus/ }));
+		expect(onAccountChange).not.toHaveBeenCalled();
+	});
+	it("keeps Auto on a favorite for another routable harness and drops it for one that cannot balance", async () => {
+		const user = userEvent.setup();
+		const ompAgent: CodingAgent = { id: "builtin-omp", name: "Oh My Pi", baseCommand: "omp", configurations: [{ id: "omp-default", name: "Default" }], defaultConfigId: "omp-default" };
+		const onAccountChange = vi.fn();
+		({ container } = render(
+			<I18nProvider>
+				<AgentConfigPicker
+					idPrefix="test"
+					agents={[...agents, ompAgent]}
+					agentId="builtin-claude"
+					configId="fable-auto-medium"
+					onChange={() => {}}
+					accountId="auto"
+					onAccountChange={onAccountChange}
+					showFavorites
+					favorites={[fav("builtin-codex", "codex-default", 2, 2), fav("builtin-omp", "omp-default", 1, 1)]}
+				/>
+			</I18nProvider>,
+		));
+		await user.click(trigger()!);
+		await user.click(screen.getByRole("menuitemradio", { name: /Codex/ }));
+		expect(onAccountChange).not.toHaveBeenCalled();
+
+		await user.click(trigger()!);
+		await user.click(screen.getByRole("menuitemradio", { name: /Oh My Pi/ }));
+		expect(onAccountChange).toHaveBeenCalledWith(undefined);
+	});
+
+	it("drops the account when a same-agent favorite's command override crosses into another registry", async () => {
+		const user = userEvent.setup();
+		const claudeWithCodexPreset: CodingAgent = {
+			...claudeAgent,
+			configurations: [...claudeAgent.configurations, { id: "via-codex", name: "Via Codex", model: "gpt-5.5", baseCommandOverride: "codex" }],
+		};
+		const onAccountChange = vi.fn();
+		({ container } = render(
+			<I18nProvider>
+				<AgentConfigPicker
+					idPrefix="test"
+					agents={[claudeWithCodexPreset, codexAgent]}
+					agentId="builtin-claude"
+					configId="fable-auto-medium"
+					onChange={() => {}}
+					accountId="claude-account-1"
+					onAccountChange={onAccountChange}
+					showFavorites
+					favorites={[fav("builtin-claude", "via-codex", 1, 1)]}
+				/>
+			</I18nProvider>,
+		));
+		await user.click(trigger()!);
+		await user.click(screen.getByRole("menuitemradio", { name: /Claude/ }));
+		expect(onAccountChange).toHaveBeenCalledWith(undefined);
+	});
 });

@@ -657,7 +657,7 @@ export type AppRPCSchema = {
 			};
 			/** The Claude login a project pins via `CLAUDE_CONFIG_DIR` in its env. */
 			getProjectClaudeLogin: {
-				params: { projectId: string };
+				params: { projectId: string; purpose: "launch" | "usage" };
 				response: ProjectClaudeLogin;
 			};
 			/** Where each launch-picker row (no pick, each account) runs a Claude session. */

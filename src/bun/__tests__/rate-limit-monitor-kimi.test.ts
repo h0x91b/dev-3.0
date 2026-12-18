@@ -18,7 +18,11 @@ vi.mock("../model-catalog-store", () => ({
 	loadProviderKeys: () => mocks.keys,
 }));
 vi.mock("../settings", () => ({ loadSettings: async () => ({ agentRateLimitTracking: mocks.tracking }) }));
-vi.mock("../agent-accounts", () => ({ listClaudeAccountDirs: () => [], listCodexAccountDirs: () => [] }));
+vi.mock("../agent-accounts", () => ({
+	claudeAccountForIdentity: () => null,
+	listClaudeAccountDirs: () => [],
+	listCodexAccountDirs: () => [],
+}));
 vi.mock("../codex-rate-limits", () => ({ fetchCodexRateLimitSnapshot: async () => null }));
 vi.mock("../data", () => ({ loadProjects: async () => [], loadTasks: async () => [], loadVirtualProjects: async () => [] }));
 

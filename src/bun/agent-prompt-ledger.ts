@@ -60,6 +60,8 @@ interface TaskPrompts {
 	open: Map<string, OpenPrompt>;
 	/** Codex `request_user_input_async` cards: answered by a new prompt, never a gate. */
 	queued: Map<string, Map<string, string[]>>;
+	/** The pane each queued session asked from: its exit takes the questions with it. */
+	queuedPanes: Map<string, string>;
 	/** Set while the status-hook path has something pending: the lane to return to. */
 	resumeStatus: "in-progress" | "review-by-ai" | null;
 	/** Calls between PreToolUse and PostToolUse, per session and agent: id → tool. */
@@ -165,6 +167,18 @@ export class AgentPromptLedger {
 		return false;
 	}
 
+	/**
+	 * Whether a conversation other than the reporting one (`ownKeys`) still waits on the user:
+	 * an open prompt or a queued Codex question. agy waits live in `agy-session-state`.
+	 */
+	waitingBeside(taskId: string, ownKeys: readonly (string | null)[]): boolean {
+		const task = this.tasks.get(taskId);
+		if (!task) return false;
+		for (const prompt of task.open.values()) if (prompt.harness !== "agy" && !ownKeys.includes(prompt.sessionId)) return true;
+		for (const queuedSession of task.queued.keys()) if (!ownKeys.includes(queuedSession)) return true;
+		return false;
+	}
+
 	/** The panes of this task showing a prompt; empty is the common case and costs no pane lookup. */
 	promptPanes(taskId: string): Set<string> {
 		const panes = new Set<string>();
@@ -216,6 +230,7 @@ export class AgentPromptLedger {
 			const queued = task.queued.get(sessionId) ?? new Map<string, string[]>();
 			queued.set(callId, input.questionIds?.length ? [...input.questionIds] : ["unknown"]);
 			task.queued.set(sessionId, queued);
+			if (input.paneId) task.queuedPanes.set(sessionId, input.paneId);
 		}
 		if (event === "PostToolUse" && name === "request_user_input") {
 			this.take(task, entryKey(sessionId, callId), closed);
@@ -229,7 +244,7 @@ export class AgentPromptLedger {
 		if (event === "Stop" || event === "Interrupt" || event === "SessionEnd") {
 			this.takeWhere(task, (p) => p.sessionId === sessionId && p.statusTracked, closed);
 		}
-		if (event === "SessionEnd") task.queued.delete(sessionId);
+		if (event === "SessionEnd") this.dropQueued(task, sessionId);
 		this.announce(taskId, closed);
 
 		if (this.statusPending(task)) return { pending: true };
@@ -287,6 +302,24 @@ export class AgentPromptLedger {
 		const closed = new Set<string>();
 		const count = this.takeWhere(task, (p) => p.paneId === paneId, closed);
 		this.announce(taskId, closed);
+		this.dropIfEmpty(taskId, task);
+		return count;
+	}
+
+	/**
+	 * The pane's agent exited: its queued async questions can never be answered now.
+	 * Kept apart from {@link closePane}, since "send now" must not drop them.
+	 */
+	forgetPaneQuestions(taskId: string, paneId: string): number {
+		const task = this.tasks.get(taskId);
+		if (!task) return 0;
+		let count = 0;
+		for (const [sessionId, pane] of [...task.queuedPanes]) {
+			if (pane !== paneId) continue;
+			count += task.queued.get(sessionId)?.size ?? 0;
+			this.dropQueued(task, sessionId);
+		}
+		if (!this.statusPending(task)) task.resumeStatus = null;
 		this.dropIfEmpty(taskId, task);
 		return count;
 	}
@@ -376,7 +409,7 @@ export class AgentPromptLedger {
 	}
 
 	private createTask(taskId: string): TaskPrompts {
-		const task: TaskPrompts = { open: new Map(), queued: new Map(), resumeStatus: null, inFlight: new Map() };
+		const task: TaskPrompts = { open: new Map(), queued: new Map(), queuedPanes: new Map(), resumeStatus: null, inFlight: new Map() };
 		this.tasks.set(taskId, task);
 		return task;
 	}
@@ -434,7 +467,12 @@ export class AgentPromptLedger {
 			}
 		}
 		if (!matched) queued.clear();
-		if (queued.size === 0) task.queued.delete(sessionId);
+		if (queued.size === 0) this.dropQueued(task, sessionId);
+	}
+
+	private dropQueued(task: TaskPrompts, sessionId: string): void {
+		task.queued.delete(sessionId);
+		task.queuedPanes.delete(sessionId);
 	}
 
 	private statusPending(task: TaskPrompts): boolean {

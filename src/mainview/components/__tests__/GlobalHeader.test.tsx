@@ -16,6 +16,7 @@ vi.mock("../../rpc", () => ({
 		request: {
 			getSystemMemory: vi.fn().mockResolvedValue(null),
 			getSystemLoad: vi.fn().mockResolvedValue(null),
+			getTmuxServerNotice: vi.fn().mockResolvedValue({ predatesLaunchd: false, staleBinary: null }),
 			isProjectTerminalRunning: vi.fn().mockResolvedValue(false),
 			getTasks: vi.fn(),
 			applyUpdate: vi.fn(),
@@ -1817,6 +1818,21 @@ describe("GlobalHeader — narrow viewport action sheet", () => {
 
 		await user.click(screen.getByText("Repo"));
 		expect(navigate).toHaveBeenCalledWith({ screen: "project-terminal", projectId: "p1" });
+	});
+
+	// A server that lost folder access breaks every terminal; the phone is where the old toast went unseen.
+	it("keeps the stale tmux server warning on the bar, icon-only, instead of folding it into the sheet", async () => {
+		const user = userEvent.setup();
+		mockedApi.request.getTmuxServerNotice.mockResolvedValueOnce({ predatesLaunchd: false, staleBinary: "deleted" });
+		renderHeader({ screen: "project", projectId: "p1" }, [project1, project2], vi.fn());
+		const pill = await screen.findByTestId("tmux-server-pill");
+		expect(pill).toHaveAccessibleName(/^Restart terminals: /);
+		expect(pill).toHaveTextContent("");
+
+		await user.click(screen.getByLabelText("More"));
+		const sheet = screen.getByTestId("header-action-sheet");
+		expect(within(sheet).queryByTestId("tmux-server-pill")).not.toBeInTheDocument();
+		expect(screen.getAllByTestId("tmux-server-pill")).toEqual([pill]);
 	});
 
 	it("folds the memory readout off the header and into the sheet", async () => {

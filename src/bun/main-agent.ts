@@ -13,7 +13,7 @@ import type { TaskAgentPane } from "../shared/task-panes";
 import { getAllAgents } from "./agents";
 import { mainPaneEntry, withMainPane } from "../shared/main-pane-entry";
 import * as data from "./data";
-import { agentLabelFrom, extraAgentLabel, isExtraAgentExitScheduled } from "./extra-agent-exit";
+import { agentLabelFrom, extraAgentLabel, scheduledExtraAgentExitWait } from "./extra-agent-exit";
 import { createLogger } from "./logger";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
 import { exitedAgentPaneIds, readPaneAgentIdentity } from "./scheduled-message-author";
@@ -80,7 +80,7 @@ export async function mainAgentRefusal(task: Task, paneId: string): Promise<stri
 	if (entry.hunter) return `Pane ${paneId} is a bug hunter, a read-only helper; it cannot be the main agent.`;
 	if (entry.columnAgent) return `Pane ${paneId} is the AI Review agent; it cannot be the main agent.`;
 	if (!canBeMainAgent(entry) || !(await liveTmuxPaneIds(task)).includes(paneId)) return `The agent in pane ${paneId} is no longer running.`;
-	if (isExtraAgentExitScheduled(task.id, paneId)) return `The agent in pane ${paneId} is closing after its current turn; it cannot become the main agent.`;
+	if (scheduledExtraAgentExitWait(task.id, paneId) !== null) return `The agent in pane ${paneId} is closing after its current turn; it cannot become the main agent.`;
 	const identity = await readPaneAgentIdentity(task, paneId).catch(() => null);
 	if (identity && !identity.ok && identity.reason === "no-agent") return `The agent in pane ${paneId} has exited; its pane is a plain shell now.`;
 	return null;

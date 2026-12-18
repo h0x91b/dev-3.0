@@ -20,7 +20,7 @@ vi.mock("../scheduled-message-author", () => ({ readPaneAgentIdentity: vi.fn(), 
 vi.mock("../extra-agent-exit", () => ({
 	agentLabelFrom: vi.fn(() => "Claude"),
 	extraAgentLabel: vi.fn(async () => "Claude"),
-	isExtraAgentExitScheduled: vi.fn(() => false),
+	scheduledExtraAgentExitWait: vi.fn(() => null),
 }));
 vi.mock("../agents", () => ({ getAllAgents: vi.fn(async () => []) }));
 vi.mock("../rpc-handlers/shared-pure", () => ({ getPushMessage: vi.fn() }));
@@ -28,7 +28,7 @@ vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(
 
 import { tmux } from "../tmux";
 import { exitedAgentPaneIds, readPaneAgentIdentity } from "../scheduled-message-author";
-import { isExtraAgentExitScheduled } from "../extra-agent-exit";
+import { scheduledExtraAgentExitWait } from "../extra-agent-exit";
 import { getAllAgents } from "../agents";
 import { getPushMessage } from "../rpc-handlers/shared-pure";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
@@ -45,7 +45,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	_resetMainAgentChoicesCacheForTests();
 	vi.mocked(exitedAgentPaneIds).mockResolvedValue([]);
-	vi.mocked(isExtraAgentExitScheduled).mockReturnValue(false);
+	vi.mocked(scheduledExtraAgentExitWait).mockReturnValue(null);
 	vi.mocked(getPushMessage).mockReturnValue(push);
 	vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
 	vi.mocked(tmux.listPanes).mockResolvedValue([{ paneId: "%1" }, { paneId: "%4" }, { paneId: "%6" }] as never);
@@ -83,7 +83,7 @@ describe("setMainAgentPane", () => {
 	});
 
 	it("refuses a pane whose exit is already scheduled", async () => {
-		vi.mocked(isExtraAgentExitScheduled).mockImplementation((_taskId, paneId) => paneId === "%4");
+		vi.mocked(scheduledExtraAgentExitWait).mockImplementation((_taskId, paneId) => (paneId === "%4" ? "turn-end" : null));
 		expect(await mainAgentRefusal(stored, "%4")).toMatch(/closing after its current turn/);
 		await expect(setMainAgentPane(project, stored, "%4")).resolves.toMatchObject({ outcome: "refused" });
 		expect(stored.sessionState?.panes[0].paneId).toBe("%1");

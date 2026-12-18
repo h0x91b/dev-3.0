@@ -41,9 +41,9 @@ describe("agent spawn", () => {
 		await spawn({ window: "true" });
 		expect(output).toBe('Spawned agent builtin-codex in pane %12 (tmux, tab "Agents").\n');
 	});
-	it("prints a machine-readable pane identity", async () => {
+	it("prints a machine-readable pane identity marked ok, matching the failure payloads", async () => {
 		await spawn({ json: "true" });
-		expect(JSON.parse(output)).toMatchObject({ paneId: "%9", backend: "tmux" });
+		expect(JSON.parse(output)).toMatchObject({ ok: true, paneId: "%9", backend: "tmux" });
 	});
 	it("reports a launched agent whose pane id is unknown as a success", async () => {
 		vi.mocked(sendRequest).mockImplementation(async (_socket, method) => ({ id: "1", ok: true, data: method === "approval.policy" ? { autoApproveMs: 0 } : { approved: true, spawn: { paneId: "", backend: "tmux", agentId: "builtin-codex", configId: null, handoff: null } } }));
@@ -71,6 +71,44 @@ describe("agent spawn", () => {
 		vi.mocked(sendRequest).mockResolvedValue({ id: "1", ok: true, data: { approved: false } });
 		await expect(spawn()).rejects.toThrow("EXIT_10");
 	});
+	it("exits non-zero when the app rejects the spawn, and reports the failure under --json", async () => {
+		let stderr = "";
+		vi.mocked(process.stderr.write).mockImplementation((s) => { stderr += s; return true; });
+		vi.mocked(sendRequest).mockImplementation(async (_socket, method) => (
+			method === "approval.policy"
+				? { id: "1", ok: true, data: { autoApproveMs: 0 } }
+				: { id: "1", ok: false, error: 'Unknown codex account "b3cc59f4-d5b7-46c0-98d6-a3ea71ae1d53".' }
+		));
+		await expect(spawn()).rejects.toThrow("EXIT_1");
+		expect(stderr).toContain('Unknown codex account "b3cc59f4-d5b7-46c0-98d6-a3ea71ae1d53"');
+
+		output = "";
+		await expect(spawn({ json: "true" })).rejects.toThrow("EXIT_1");
+		expect(JSON.parse(output)).toEqual({
+			ok: false,
+			error: 'Unknown codex account "b3cc59f4-d5b7-46c0-98d6-a3ea71ae1d53".',
+		});
+
+		output = "";
+		vi.mocked(sendRequest).mockResolvedValue({ id: "1", ok: true, data: { approved: false } });
+		await expect(spawn({ json: "true" })).rejects.toThrow("EXIT_10");
+		expect(JSON.parse(output)).toEqual({
+			ok: false,
+			approved: false,
+			error: "User declined the launch request",
+		});
+
+		output = "";
+		vi.mocked(sendRequest).mockImplementation(async (_socket, method) => {
+			if (method === "approval.policy") return { id: "1", ok: true, data: { autoApproveMs: 0 } };
+			throw new Error("Empty response from server");
+		});
+		await expect(spawn({ json: "true" })).rejects.toThrow("Empty response from server");
+		expect(JSON.parse(output)).toEqual({
+			ok: false,
+			error: "Empty response from server",
+		});
+	});
 	it("waits beyond a configured long auto-approval deadline", async () => {
 		vi.mocked(sendRequest).mockResolvedValueOnce({ id: "1", ok: true, data: { autoApproveMs: 1200000 } });
 		await spawn();
@@ -84,7 +122,7 @@ it("lists agent and preset IDs", async () => {
 });
 describe("agent exit", () => {
 	const HANDLE = encodeAgentHandle({ paneId: "%2", sessionId: null, paneToken: "token", agentProcess: "77@Mon Jan 1 00:00:00 2024" });
-	const scheduled = { outcome: "scheduled", taskId: context.taskId, seq: 4, paneId: "%2", agent: "Codex / High", self: true, already: false };
+	const scheduled = { outcome: "scheduled", taskId: context.taskId, seq: 4, paneId: "%2", agent: "Codex / High", self: true, already: false, wait: "turn-end", deadlineSeconds: 300 };
 	const respond = (data: unknown) => vi.mocked(sendRequest).mockImplementation(async (_socket, method) => ({ id: "1", ok: true, data: method === "approval.policy" ? { autoApproveMs: 0 } : data }));
 	const exit = (flags: Record<string, string> = {}, ctx: CliContext | null = context) => handleAgent("exit", { flags, positional: [] }, "/tmp/agent.sock", ctx);
 	let stderr = "";
@@ -100,7 +138,7 @@ describe("agent exit", () => {
 	it("asks for the calling pane's exit, attributed to its task, and tells the agent to end its turn", async () => {
 		await exit();
 		expect(sendRequest).toHaveBeenLastCalledWith("/tmp/agent.sock", "agent.exit", { taskId: context.taskId, projectId: context.projectId, sourceTaskId: context.taskId, selfPaneId: "%2" }, { timeoutMs: 600000 });
-		expect(output).toBe("Exit scheduled for pane %2 (Codex / High). It closes after its current turn ends. End your turn now.\n");
+		expect(output).toBe("Exit scheduled for pane %2 (Codex / High). It closes after your current turn ends. End your turn now.\n");
 	});
 	it("takes a native pane id from DEV3_PANE_ID before TMUX_PANE", async () => {
 		vi.stubEnv("DEV3_PANE_ID", "pane-4");
@@ -113,12 +151,35 @@ describe("agent exit", () => {
 		expect(sendRequest).toHaveBeenLastCalledWith(expect.anything(), "agent.exit", {
 			taskId: "seq:8", projectId: "project-2", sourceTaskId: context.taskId, selfPaneId: "%2", agentHandle: HANDLE, reason: "Review done",
 		}, expect.anything());
-		expect(output).toBe("Exit scheduled for pane %2 (Codex / High). It closes after its current turn ends.\n");
+		expect(output).toBe("Exit scheduled for pane %2 (Codex / High). It is mid-turn: it closes when that turn ends, or in 5 min at the latest. --now never cuts a running turn.\n");
+	});
+	it("says plainly what an exit of another agent waits on: nothing, or a turn report it never got", async () => {
+		respond({ ...scheduled, self: false, wait: "now" });
+		await exit({ agent: HANDLE });
+		expect(output).toBe("Exit scheduled for pane %2 (Codex / High). Closing it now.\n");
+		output = "";
+		respond({ ...scheduled, self: false, wait: "unknown" });
+		await exit({ agent: HANDLE });
+		expect(output).toBe("Exit scheduled for pane %2 (Codex / High). dev3 has no turn report from this agent, so it closes once a turn end is reported, or in 5 min at the latest. Add --now to ask it to quit right away.\n");
+	});
+	it("counts the hard-close deadline in seconds once less than a minute is left", async () => {
+		respond({ ...scheduled, self: false, already: true, wait: "unknown", deadlineSeconds: 42 });
+		await exit({ agent: HANDLE });
+		expect(output).toBe("Exit already scheduled for pane %2 (Codex / High). dev3 has no turn report from this agent, so it closes once a turn end is reported, or in 42 s at the latest. Add --now to ask it to quit right away.\n");
+	});
+	it("sends --now with a handle, and refuses it without one or with a value", async () => {
+		respond({ ...scheduled, self: false, wait: "now" });
+		await exit({ agent: HANDLE, now: "true" });
+		expect(sendRequest).toHaveBeenLastCalledWith(expect.anything(), "agent.exit", expect.objectContaining({ agentHandle: HANDLE, now: true }), expect.anything());
+		await expect(exit({ now: "true" })).rejects.toThrow();
+		expect(stderr).toContain("--now needs --agent <handle>");
+		await expect(exit({ agent: HANDLE, now: "soon" })).rejects.toThrow();
+		expect(stderr).toContain("--now takes no value.");
 	});
 	it("says so when the exit was already scheduled, and prints the outcome as JSON", async () => {
 		respond({ ...scheduled, already: true });
 		await exit();
-		expect(output).toBe("Exit already scheduled for pane %2.\n");
+		expect(output).toBe("Exit already scheduled for pane %2 (Codex / High). It closes after your current turn ends. End your turn now.\n");
 		output = "";
 		await exit({ json: "true" });
 		expect(JSON.parse(output)).toEqual({ ...scheduled, already: true });
