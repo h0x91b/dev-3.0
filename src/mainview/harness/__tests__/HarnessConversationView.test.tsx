@@ -26,6 +26,7 @@ const request = vi.hoisted(() => ({
 	listHarnessSkills: vi.fn(),
 	compactHarnessConversation: vi.fn(),
 	getHarnessUsage: vi.fn(),
+	editHarnessMessage: vi.fn(),
 }));
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock("../../toast", () => ({ toast: { error: toastError, info: vi.fn(), success: vi.fn() } }));
@@ -102,6 +103,7 @@ beforeEach(() => {
 	request.compactHarnessConversation.mockResolvedValue({ runId: "run-c" });
 	request.listHarnessModels.mockResolvedValue([]);
 	request.getHarnessUsage.mockResolvedValue(NO_USAGE);
+	request.editHarnessMessage.mockResolvedValue({ runId: "run-e" });
 });
 
 describe("HarnessReplyMarkdown", () => {
@@ -1884,5 +1886,121 @@ describe("composer commands and skills (H8 item 6)", () => {
 			fireEvent.keyDown(input(), { key: "Enter" });
 			expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not change the effort: Unknown effort level");
 		});
+	});
+});
+
+describe("editing the newest message (H8 item 8)", () => {
+	const at = "2026-12-18T00:00:00.000Z";
+	const said = (id: string, text: string, edited?: true) => ({ id, at, role: "user" as const, text, ...(edited ? { edited } : {}) });
+	const reply = (id: string, text: string) => ({ id, at, role: "assistant" as const, blocks: [{ kind: "text" as const, text }] });
+	const thread = [said("u1", "first ask"), reply("a1", "first reply"), said("u2", "second ask"), reply("a2", "second reply")];
+	const editButtons = () => screen.queryAllByRole("button", { name: "Edit message" });
+
+	it("offers Edit on the newest message only, and sends the edited text in its place", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		renderView();
+		await screen.findByText("second reply");
+		expect(editButtons()).toHaveLength(1);
+		expect(within(screen.getByText("second ask").closest("article") as HTMLElement).getByRole("button", { name: "Edit message" })).toBeInTheDocument();
+		fireEvent.change(input(), { target: { value: "a draft" } });
+		fireEvent.click(editButtons()[0]);
+		expect(input().value).toBe("second ask");
+		expect(screen.getByTestId("harness-editing")).toHaveTextContent("Files the agent changed stay changed.");
+		expect(input()).toHaveAccessibleDescription(expect.stringContaining("Files the agent changed stay changed."));
+		fireEvent.change(input(), { target: { value: "second ask, fixed" } });
+		fireEvent.click(screen.getByTestId("harness-send"));
+		await waitFor(() => expect(request.editHarnessMessage).toHaveBeenCalledWith({ ...ids, entryId: "u2", text: "second ask, fixed" }));
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+		// The draft comes back once the edit is sent.
+		await waitFor(() => expect(input().value).toBe("a draft"));
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+	});
+
+	it("gives the draft back on Cancel and on Escape, sending nothing", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		renderView();
+		await screen.findByText("second reply");
+		fireEvent.change(input(), { target: { value: "a draft" } });
+		fireEvent.click(editButtons()[0]);
+		fireEvent.click(screen.getByTestId("harness-edit-cancel"));
+		expect(input().value).toBe("a draft");
+		fireEvent.click(editButtons()[0]);
+		fireEvent.keyDown(input(), { key: "Escape" });
+		expect(input().value).toBe("a draft");
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+		expect(request.editHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	it("keeps the draft, not the edit, when the view closes mid-edit", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		renderView();
+		await screen.findByText("second reply");
+		fireEvent.change(input(), { target: { value: "a draft" } });
+		fireEvent.click(editButtons()[0]);
+		fireEvent.change(input(), { target: { value: "half an edit" } });
+		cleanup();
+		renderView();
+		await screen.findByText("second reply");
+		expect(input().value).toBe("a draft");
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+	});
+
+	it("edits on ↑ in an empty message box, and only there", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		renderView();
+		await screen.findByText("second reply");
+		// Focused, as in the app: a bare key in a focused field is normally left to typing.
+		input().focus();
+		fireEvent.change(input(), { target: { value: "typed" } });
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp" });
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+		fireEvent.change(input(), { target: { value: "" } });
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp" });
+		expect(screen.getByTestId("harness-editing")).toBeInTheDocument();
+		expect(input().value).toBe("second ask");
+	});
+
+	it("keeps the edit when the host refuses it, and says why", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		request.editHarnessMessage.mockRejectedValueOnce(new Error("Only your newest message can be edited"));
+		renderView();
+		await screen.findByText("second reply");
+		fireEvent.click(editButtons()[0]);
+		fireEvent.change(input(), { target: { value: "changed" } });
+		fireEvent.click(screen.getByTestId("harness-send"));
+		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not edit the message: Only your newest message can be edited");
+		expect(input().value).toBe("changed");
+		expect(screen.getByTestId("harness-editing")).toBeInTheDocument();
+	});
+
+	it("offers no Edit while a turn runs, an approval waits, or another agent sent the newest message", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread, runningRunId: "run-9" }));
+		renderView();
+		await screen.findByText("second reply");
+		expect(editButtons()).toHaveLength(0);
+		cleanup();
+		const approval = { calls: [], parkedAt: at, expired: null, reviewable: true };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread, approval }));
+		renderView();
+		await screen.findByText("second reply");
+		expect(editButtons()).toHaveLength(0);
+		cleanup();
+		const delivered = { ...said("u3", "from a peer"), parts: [{ kind: "agent-message" as const, from: { kind: "task" as const, ref: "<seq:7>" }, body: "from a peer" }] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [...thread, delivered] }));
+		renderView();
+		await screen.findByText("second reply");
+		expect(editButtons()).toHaveLength(0);
+	});
+
+	it("marks an edited message, and hides the replaced one with its replies while the edit runs", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", "first ask"), reply("a1", "first reply"), said("u2", "second ask", true), reply("a2", "second reply")] }));
+		renderView();
+		await screen.findByText("second reply");
+		expect(screen.getByTestId("harness-edited")).toHaveTextContent("edited");
+		push({ kind: "turn-started", runId: "run-e", prompt: "second ask, fixed", at, replaces: "u2" });
+		expect(screen.queryByText("second ask")).toBeNull();
+		expect(screen.queryByText("second reply")).toBeNull();
+		expect(screen.getByText("first reply")).toBeInTheDocument();
+		expect(screen.getByText("second ask, fixed")).toBeInTheDocument();
 	});
 });

@@ -1663,6 +1663,51 @@ describe("the trusted tier in a turn (H5b-2)", () => {
 });
 
 
+describe("editing the newest message (H8 item 8)", () => {
+	const message = (id: string, parentId: string | null, role: "user" | "assistant", text: string) =>
+		({ type: "message", id, parentId, timestamp: "2026-12-18T00:00:00.000Z", message: role === "user" ? { role, content: text } : { role, content: [{ type: "text", text }] } });
+	function writeSession() {
+		mkdirSync(taskDir(), { recursive: true });
+		const entries = [{ type: "session", version: 3, id: "s" }, message("u1", null, "user", "one"), message("a1", "u1", "assistant", "ok"), message("u2", "a1", "user", "two"), message("a2", "u2", "assistant", "ok")];
+		writeFileSync(join(taskDir(), `2026-12-12T00-00-00-000Z_${harnessSessionId(task.id)}.jsonl`), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+	}
+
+	it("runs the edit as a turn that names the replaced message, pushed so the view can drop it", async () => {
+		writeSession();
+		const { conversations } = service();
+		const { runId } = await conversations.edit(project, task, "u2", "  two, edited  ");
+		expect(requests[0]).toMatchObject({ runId, prompt: "two, edited", edit: { entryId: "u2" } });
+		expect(pushes[0]).toMatchObject({ kind: "turn-started", runId, prompt: "two, edited", replaces: "u2" });
+		release();
+		await settledPushes();
+		// A plain message never replaces anything.
+		await conversations.send(project, task, "three");
+		expect(requests[1].edit).toBeUndefined();
+		release();
+		await settledPushes();
+	});
+
+	it("refuses an older message, and starts no turn", async () => {
+		writeSession();
+		const { conversations } = service();
+		await expect(conversations.edit(project, task, "u1", "one, edited")).rejects.toThrow("Only your newest message can be edited");
+		expect(requests).toEqual([]);
+	});
+
+	it("refuses while a turn runs or an approval waits", async () => {
+		writeSession();
+		const { conversations } = service();
+		await conversations.send(project, task, "busy");
+		await expect(conversations.edit(project, task, "u2", "x")).rejects.toMatchObject({ name: "HarnessTaskBusyError" });
+		release();
+		await settledPushes();
+		appendLedger(taskDir(), { type: "run-start", runId: "held", at: "x", pid: 1, instance: "gone" });
+		appendLedger(taskDir(), { type: "run-end", runId: "held", at: "2026-12-18T00:00:00.000Z", outcome: "settled", piVersion: "1.7.0", parked: { calls: [], head: null, worktree: "/w" } });
+		await expect(conversations.edit(project, task, "u2", "x")).rejects.toThrow("approval");
+		expect(requests).toHaveLength(1);
+	});
+});
+
 describe("composer commands (H8 item 6)", () => {
 	it("runs /compact as a turn that compacts with the user's instructions, pushed as a compaction, not a message", async () => {
 		const { conversations } = service();

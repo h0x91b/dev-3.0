@@ -340,6 +340,55 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/**
+	 * H8 item 8: editing the newest message branches the session. The old message stays in the file, earlier requests
+	 * keep their bytes, and what the replaced reply spent still counts. An edit pi never got is reported as not sent.
+	 */
+	async "edit-message"() {
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		const priced = { input: 1000, output: 1000, cacheRead: 0, cacheWrite: 0 };
+		models.providers.fake.models = models.providers.fake.models.map((model: { id: string }) => (model.id === "fake-text" ? { ...model, cost: priced } : model));
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const worker = spawnWorker();
+		const turn = (overrides: Partial<HarnessTurnRequest>) => observe(worker, request({ sessionId: "edit", model: { provider: "fake", id: "fake-text" }, ...overrides }));
+		const users = async () => (await readHarnessTranscript(sessionDir, "edit")).messages.filter((m) => m.role === "user").map((m) => ({ id: m.id, text: m.role === "user" ? m.text : "", edited: m.role === "user" && m.edited === true }));
+		await turn({ prompt: "one" });
+		const second = await turn({ prompt: "two" });
+		const [first, last] = await users();
+		const spentBefore = (await readHarnessUsage(sessionDir, "edit")).costByProvider.fake ?? 0;
+		const stale = await turn({ prompt: "nope", edit: { entryId: first.id } });
+		const edited = await turn({ prompt: "two, edited", edit: { entryId: last.id } });
+		const afterEdit = await users();
+		const file = findHarnessSessionFile(sessionDir, "edit") as string;
+		const entries = readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+		const replies = entries.filter((entry) => entry.type === "message" && entry.message.role === "assistant");
+		const newReplyCost = replies[replies.length - 1].message.usage.cost.total;
+		const usageAfterEdit = await readHarnessUsage(sessionDir, "edit");
+		// An extension command handles the edited text: pi appends no message, so the edit did not reach the model.
+		const handled = await turn({ prompt: "/hello", edit: { entryId: afterEdit[1].id }, extensionPaths: [join(extDir, "echo.ts")] });
+		const afterHandled = await users();
+		const retried = await turn({ prompt: "two, retried" });
+		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		return {
+			stale: { outcome: stale.result.outcome, error: stale.result.error, promptSent: stale.result.promptSent, requests: stale.requests.length },
+			edited: { outcome: edited.result.outcome, promptSent: edited.result.promptSent },
+			afterEdit: afterEdit.map(({ text, edited: flag }) => ({ text, edited: flag })),
+			storedUserTexts: entries.filter((entry) => entry.type === "message" && entry.message.role === "user").map((entry) => entry.message.content.map((c: { text?: string }) => c.text ?? "").join("")),
+			carried: entries.filter((entry) => entry.type === "usage").map((entry) => ({ kind: entry.kind, provider: entry.provider, cost: entry.usage.cost.total })),
+			spentBefore,
+			spentAfterEdit: usageAfterEdit.costByProvider.fake ?? 0,
+			newReplyCost,
+			secondRaw: second.requests[0]?.raw ?? [],
+			editedRaw: edited.requests[0]?.raw ?? [],
+			editedMeter: edited.requests[0]?.meters[edited.requests[0].meters.length - 1],
+			handled: { outcome: handled.result.outcome, promptSent: handled.result.promptSent, requests: handled.requests.length },
+			afterHandled: afterHandled.map(({ text, edited: flag }) => ({ text, edited: flag })),
+			afterRetry: (await users()).map(({ text, edited: flag }) => ({ text, edited: flag })),
+			retriedOutcome: retried.result.outcome,
+		};
+	},
+
 	async "one-turn"() {
 		const worker = spawnWorker();
 		const turn = await observe(worker, request());

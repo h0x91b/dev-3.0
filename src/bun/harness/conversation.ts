@@ -26,7 +26,7 @@ import type {
 	HarnessSubagentTranscript,
 	FailedAgentExtension,
 } from "../../shared/harness-conversation";
-import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
+import { editableMessageId, isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -118,6 +118,8 @@ interface TaskTurn {
 	settled: Promise<void>;
 	/** The user's `/compact`: this turn compacts the session instead of prompting. */
 	compact?: { instructions?: string };
+	/** The user's edit: this turn replaces their newest message, entry `entryId`. */
+	edit?: { entryId: string };
 	/** This turn's subagents by id, each to its pi session id: its transcript is found before the parent's result is stored. */
 	subagents: Map<string, string>;
 }
@@ -524,6 +526,23 @@ export class HarnessConversations {
 	}
 
 	/**
+	 * The user's edit of their newest message (H8 item 8): the session branches at the message's parent and `text` is
+	 * sent there. Only while idle: a running turn refuses it as any send does, and a waiting approval must be decided
+	 * first. Files the agent changed stay changed.
+	 */
+	async edit(project: StorageProject & { id: string }, task: ConversationTask, entryId: string, text: string): Promise<{ runId: string }> {
+		this.assertEnabled();
+		const busy = this.turns.get(task.id);
+		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
+		const dir = this.dir(project, task.id);
+		const ledger = readLedger(dir);
+		if (pendingApproval(ledger)) throw new Error("Decide the waiting approval before editing");
+		const { messages } = await readHarnessTranscript(dir, harnessSessionId(task.id, ledger));
+		if (editableMessageId(messages) !== entryId) throw new Error("Only your newest message can be edited");
+		return this.send(project, task, text, undefined, undefined, undefined, undefined, { entryId });
+	}
+
+	/**
 	 * The user's `/compact`: pi summarizes the conversation for the model, with the user's instructions if any. The
 	 * messages stay in the transcript. Refused while a question or a parked batch waits: the next turn decides those.
 	 */
@@ -708,6 +727,7 @@ export class HarnessConversations {
 		parts?: HarnessUserPart[],
 		approval?: { run: boolean; binding: HarnessApprovalBinding },
 		compact?: { instructions?: string },
+		edit?: { entryId: string },
 	): Promise<{ runId: string }> {
 		this.assertEnabled();
 		const prompt = text.trim();
@@ -718,7 +738,7 @@ export class HarnessConversations {
 		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
 		// Claimed before the first await: a second send while this one starts is refused, never raced.
 		let settle: () => void = () => {};
-		const entry: TaskTurn = { runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), subagents: new Map() };
+		const entry: TaskTurn = { runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), subagents: new Map() };
 		this.turns.set(task.id, entry);
 		const release = () => {
 			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);
@@ -840,6 +860,7 @@ export class HarnessConversations {
 			trustedExtensions: entry.extensions.extensions.map((ext) => ({ id: ext.id, name: ext.name, path: ext.path, sha256: ext.agentSha256 })),
 			prompt,
 			...(entry.compact ? { compact: entry.compact } : {}),
+			...(entry.edit ? { edit: entry.edit } : {}),
 			inboxIds,
 			stoppedBy: () => entry.stoppedBy,
 			model: choice.model ?? undefined,
@@ -860,6 +881,7 @@ export class HarnessConversations {
 					at: new Date().toISOString(),
 					...(parts ? { parts: parts.map(clipPart) } : {}),
 					...(entry.compact ? { compact: true as const } : {}),
+					...(entry.edit ? { replaces: entry.edit.entryId } : {}),
 				});
 				// Stop pressed while the turn was starting: the worker already has it, so this reaches pi's cancel guard.
 				if (entry.stoppedBy) worker.abort(runId);

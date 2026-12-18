@@ -54,6 +54,7 @@ const keymap = {
 	"keymap.shortcut.terminalFullscreen": "Alternar tela cheia imersiva do terminal (só no terminal da tarefa)",
 	"keymap.shortcut.artifactSearch": "Buscar no artefato HTML em foco",
 	"keymap.shortcut.filePreviewSearch": "Buscar na prévia de arquivo aberta",
+	"keymap.shortcut.harnessEditLast": "Editar sua última mensagem (conversa do dev3, caixa de mensagem vazia)",
 	"keymap.shortcut.reviewCommentSend": "Enviar o comentário de revisão ao agente",
 	"keymap.shortcut.mediaFrameBack": "Visualizador de mídia: voltar um quadro",
 	"keymap.shortcut.mediaFrameForward": "Visualizador de mídia: avançar um quadro",

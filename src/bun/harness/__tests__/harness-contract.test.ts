@@ -80,6 +80,7 @@ const SCENARIOS = [
 	"meter-subscription",
 	"composer-commands",
 	"thinking-level",
+	"edit-message",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -247,6 +248,46 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		// Same session, no pick: pi would restore "high"; dev3 sends the default instead.
 		expect(out.resumed).toEqual({ outcome: "settled", efforts: ["medium"] });
 		expect(out.plain).toEqual({ outcome: "settled", efforts: [null] });
+	});
+
+	it("edits the newest message on a branch of its own, keeping earlier requests and the replaced reply's spend (H8 item 8)", () => {
+		type Users = { text: string; edited: boolean }[];
+		const out = output<{
+			stale: { outcome: string; error?: string; promptSent?: boolean; requests: number };
+			edited: { outcome: string; promptSent?: boolean };
+			afterEdit: Users;
+			storedUserTexts: string[];
+			carried: { kind: string; provider: string; cost: number }[];
+			spentBefore: number;
+			spentAfterEdit: number;
+			newReplyCost: number;
+			secondRaw: string[];
+			editedRaw: string[];
+			editedMeter: string;
+			handled: { outcome: string; promptSent?: boolean; requests: number };
+			afterHandled: Users;
+			afterRetry: Users;
+			retriedOutcome: string;
+		}>("edit-message");
+		// Only the newest message: the worker checks under the lock, and nothing reaches the model.
+		expect(out.stale).toEqual({ outcome: "error", error: "Only the newest message can be edited", promptSent: false, requests: 0 });
+		expect(out.edited).toEqual({ outcome: "settled", promptSent: true });
+		expect(out.afterEdit).toEqual([{ text: "one", edited: false }, { text: "two, edited", edited: true }]);
+		// Append-only: the replaced message is still in the file, on its own branch.
+		expect(out.storedUserTexts).toEqual(["one", "two", "two, edited"]);
+		// The request is the earlier one up to the replaced message (review 2662): same bytes, meter line included.
+		const at = out.secondRaw.findIndex((message) => message.includes('"text":"two"'));
+		expect(at).toBeGreaterThan(0);
+		expect(out.editedRaw.slice(0, at)).toEqual(out.secondRaw.slice(0, at));
+		// The replaced reply's spend is carried onto the new branch: /usage and the meter still count it.
+		expect(out.carried[0]).toEqual({ kind: "dev3-edit", provider: "fake", cost: out.spentBefore / 2 });
+		expect(out.spentAfterEdit).toBeCloseTo(out.spentBefore + out.newReplyCost, 10);
+		expect(out.editedMeter).toBe("[dev3 meter] message 2 · call 1 · context 25 of 128k tokens (0%) · cost so far $0.050");
+		// An edit pi appended nothing for is reported as not sent; the next message lands in its place.
+		expect(out.handled).toEqual({ outcome: "settled", promptSent: false, requests: 0 });
+		expect(out.afterHandled).toEqual([{ text: "one", edited: false }]);
+		expect(out.retriedOutcome).toBe("settled");
+		expect(out.afterRetry).toEqual([{ text: "one", edited: false }, { text: "two, retried", edited: true }]);
 	});
 
 	it("resolves a prompt an extension command handles with no run and no model request", () => {

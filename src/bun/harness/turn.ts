@@ -19,6 +19,7 @@ import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { withoutTerminalSkills } from "./skills";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SubagentPool, subagentExtension } from "./subagents";
+import { branchForEdit } from "./edit";
 
 export type PiModule = typeof import("./pi-entry");
 type AgentSession = Awaited<ReturnType<PiModule["createAgentSession"]>>["session"];
@@ -314,6 +315,8 @@ export function startHarnessTurn(
 	let finished = false;
 	let aborted = false;
 	let promptSent = false;
+	/** An edit's marker: while it is still the session's leaf, the edited message never reached pi. */
+	let editMarker: string | null = null;
 	let question: HarnessQuestion | null = null;
 	let parked: HarnessParkedCall[] | null = null;
 	const cancel = new AbortController();
@@ -351,7 +354,7 @@ export function startHarnessTurn(
 			lastText: last.text,
 			activeTools: session?.getActiveToolNames() ?? [],
 			durationMs: Math.round(performance.now() - startedAt),
-			promptSent,
+			promptSent: promptSent && !(editMarker !== null && session?.sessionManager.getLeafId() === editMarker),
 			...(question ? { question } : {}),
 			...(parked ? { parked } : {}),
 			...(usage ? { usage } : {}),
@@ -606,6 +609,14 @@ export function startHarnessTurn(
 		if (cancel.signal.aborted) {
 			finish("aborted");
 			return;
+		}
+		if (request.edit) {
+			const branched = await branchForEdit(session, request.edit.entryId);
+			if ("refused" in branched) {
+				finish("error", branched.refused);
+				return;
+			}
+			editMarker = branched.markerId;
 		}
 		promptSent = true;
 		if (request.compact) await session.compact(request.compact.instructions || undefined);

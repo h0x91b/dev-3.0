@@ -49,6 +49,8 @@ export interface HarnessTaskTurn {
 	prompt: string;
 	/** Compacts the session instead of sending `prompt` (the user's `/compact`). */
 	compact?: HarnessTurnRequest["compact"];
+	/** Replaces the newest user message instead of answering after it (the user's edit). */
+	edit?: HarnessTurnRequest["edit"];
 	/** The inbox messages `prompt` was built from: named in `run-start`; their files go once pi had the prompt. */
 	inboxIds?: readonly string[];
 	model?: HarnessTurnRequest["model"];
@@ -139,6 +141,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				sessionId: harnessSessionId(turn.task.id, records),
 				prompt: turn.prompt,
 				...(turn.compact ? { compact: turn.compact } : {}),
+				...(turn.edit ? { edit: turn.edit } : {}),
 				model: turn.model,
 				...(turn.thinkingLevel ? { thinkingLevel: turn.thinkingLevel } : {}),
 				foreignCode: turn.task.foreignCode === true,
