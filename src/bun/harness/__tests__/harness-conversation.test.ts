@@ -184,6 +184,17 @@ describe("harness conversations", () => {
 		expect(requests[0].model).toEqual({ provider: "openai-codex", id: "gpt-6.3-astra" });
 	});
 
+	it("sends the turn's account's context limits, read as the turn starts (H10c)", async () => {
+		const setting = { soft: 0.5, models: { "default/model-of-acc-1": { hard: 0.7 } } };
+		const asked: string[] = [];
+		const { conversations } = service({ contextLimits: (accountId) => (asked.push(accountId), setting) });
+		await conversations.send(project, task, "hi");
+		release();
+		await settledPushes();
+		expect(asked).toEqual(["acc-1"]);
+		expect(requests[0].contextLimits).toEqual(setting);
+	});
+
 	it("lists the models in that order, so the composer reads a no-model task's levels off the head (review 2678 S2)", async () => {
 		const listed = [
 			{ provider: "openai-codex", id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
@@ -1776,7 +1787,7 @@ describe("composer commands (H8 item 6)", () => {
 		it("counts the list price of API-key replies only: a subscription's replies are left out and said to be", async () => {
 			writeSession(entries);
 			const { conversations } = service({ signIns: () => [{ provider: "anthropic", type: "oauth" }, { provider: "openrouter-key", type: "api_key" }] });
-			expect(await conversations.usage(project, task)).toEqual({ tokens: { input: 20, output: 2, cacheRead: 0, cacheWrite: 0 }, contextTokens: 11, model: { provider: "openrouter-key", id: "m" }, costUsd: 0.5, subscription: true, replies: 2 });
+			expect(await conversations.usage(project, task)).toEqual({ tokens: { input: 20, output: 2, cacheRead: 0, cacheWrite: 0 }, contextTokens: 11, model: { provider: "openrouter-key", id: "m" }, costUsd: 0.5, subscription: true, replies: 2, freedTokens: 0 });
 		});
 
 		it("has no cost at all when every reply ran on a subscription, and the full cost on API keys", async () => {

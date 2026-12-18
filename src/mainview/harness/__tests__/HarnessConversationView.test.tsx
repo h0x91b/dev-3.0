@@ -89,7 +89,7 @@ function push(event: EventBody) {
 	});
 }
 
-const NO_USAGE = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0 };
+const NO_USAGE = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0, freedTokens: 0 };
 
 const input = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
 
@@ -727,6 +727,36 @@ describe("HarnessConversationView tools and thinking", () => {
 	const card = (name: string) => screen.getAllByTestId("harness-tool-card").find((el) => el.dataset.tool === name)!;
 	const header = (name: string) => within(card(name)).getAllByRole("button")[0];
 	const patch = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old line\n+new line";
+
+	it("marks what the agent took out of its own context: a dropped reply, and a summarized result it can show (H10c)", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u1", role: "user", text: "look", at: "" },
+					{ id: "a1", role: "assistant", at: "", dropped: true, blocks: [{ kind: "tool", id: "c1", name: "bash", args: { command: "ls" }, result: { text: "a\nb", isError: false } }] },
+					{ id: "a2", role: "assistant", at: "", blocks: [{ kind: "tool", id: "c2", name: "read", args: { path: "big.log" }, result: { text: "the whole log", isError: false, contextReplacement: "log: 2 errors" } }] },
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("look");
+		expect(screen.getAllByTestId("harness-dropped")).toHaveLength(1);
+		expect(screen.getByTestId("harness-dropped")).toHaveTextContent("Dropped from the agent's context");
+		expect(within(card("bash")).queryByTestId("harness-summarized")).toBeNull();
+		expect(header("read")).toHaveTextContent("Summarized");
+		fireEvent.click(header("read"));
+		const view = within(card("read")).getByTestId("harness-agent-view");
+		expect(view).toHaveTextContent("The agent now sees a summary instead of this output.");
+		expect(within(card("read")).getByText("the whole log")).toBeInTheDocument();
+		const reveal = within(view).getByRole("button", { name: "What the agent sees" });
+		expect(reveal).toHaveAttribute("aria-expanded", "false");
+		expect(within(view).queryByText("log: 2 errors")).toBeNull();
+		fireEvent.click(reveal);
+		expect(within(view).getByText("log: 2 errors")).toBeInTheDocument();
+		// Inside a dropped reply, a call says it went with the reply.
+		fireEvent.click(header("bash"));
+		expect(within(card("bash")).getByTestId("harness-tool-dropped")).toHaveTextContent("with the reply that ran it");
+	});
 
 	it("shows stored tool calls collapsed to one line each, and opens one to its output, diff and Copy", async () => {
 		request.getHarnessConversation.mockResolvedValue(
@@ -1726,7 +1756,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 	it("answers /usage by opening the chip on its usage, even while a turn runs, and keeps the chip's context % current", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9" }));
 		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000 }]);
-		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 12_000, output: 800, cacheRead: 40_000, cacheWrite: 0 }, contextTokens: 50_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.4321, subscription: false, replies: 3 });
+		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 12_000, output: 800, cacheRead: 40_000, cacheWrite: 0 }, contextTokens: 50_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.4321, subscription: false, replies: 3, freedTokens: 0 });
 		renderView();
 		await screen.findByTestId("harness-stop");
 		const chip = screen.getByTestId("harness-settings-chip");
@@ -1743,10 +1773,19 @@ describe("composer commands and skills (H8 item 6)", () => {
 		expect(screen.getByTestId("harness-settings")).toHaveTextContent("Changes apply from your next message.");
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 		// Each turn's end reads it again.
-		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 13_000, output: 900, cacheRead: 41_000, cacheWrite: 0 }, contextTokens: 60_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.5, subscription: false, replies: 4 });
+		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 13_000, output: 900, cacheRead: 41_000, cacheWrite: 0 }, contextTokens: 60_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.5, subscription: false, replies: 4, freedTokens: 0 });
 		push({ kind: "turn-ended", runId: "run-9", outcome: "settled" });
 		await waitFor(() => expect(usage).toHaveTextContent("Context: 60k of 200k tokens (30%)"));
 		expect(chip).toHaveTextContent("· 30%");
+	});
+
+	it("says how much the agent's own edits freed, only once they freed something (H10c)", async () => {
+		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, tokens: { input: 1_000, output: 10, cacheRead: 0, cacheWrite: 0 }, contextTokens: 900, replies: 2, freedTokens: 12_300 });
+		renderView();
+		await screen.findByTestId("harness-settings-chip");
+		type("/usage");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(screen.getByTestId("harness-usage")).toHaveTextContent("Freed by the agent's edits: about 12k tokens"));
 	});
 
 	it("says in the chip's usage when it could not be read", async () => {
@@ -2384,6 +2423,27 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		expect(screen.getByTestId("harness-tool-group-body")).toBeVisible();
 		fireEvent.click(toggle);
 		expect(toggle).toHaveAttribute("aria-expanded", "false");
+	});
+
+	it("says on a folded step's line how many results the agent reads as a summary, unless the reply was dropped", async () => {
+		const summary = { text: "the whole log", isError: false, contextReplacement: "log: 2 errors" };
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					said("u1", ""),
+					reply("a1", "", [tool("t1", "bash", ok), tool("t2", "read", summary), tool("t3", "read", summary)]),
+					said("u2", ""),
+					{ ...reply("a2", "", [tool("t4", "bash", ok), tool("t5", "read", summary)]), dropped: true as const },
+				],
+			}),
+		);
+		renderView();
+		await waitFor(() => expect(groups()).toHaveLength(2));
+		const [kept, dropped] = groups().map((group) => within(group).getByTestId("harness-tool-group-toggle"));
+		expect(kept).toHaveTextContent("3 tool calls · 2 summarized");
+		expect(kept).toHaveAttribute("aria-expanded", "false");
+		expect(dropped).toHaveTextContent("2 tool calls");
+		expect(dropped).not.toHaveTextContent("summarized");
 	});
 
 	it("keeps a step open while a call failed and says how many, and never groups a lone call", async () => {

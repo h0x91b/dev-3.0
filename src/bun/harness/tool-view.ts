@@ -71,7 +71,7 @@ export function clipToolArgs(name: string, args: unknown, limit = TOOL_TEXT_LIMI
 function bodySize(block: HarnessBlock): number {
 	if (block.kind === "thinking") return block.text.length;
 	if (block.kind !== "tool") return 0;
-	return JSON.stringify(block.args).length + (block.result?.text.length ?? 0) + (block.result?.patch?.length ?? 0);
+	return JSON.stringify(block.args).length + (block.result?.text.length ?? 0) + (block.result?.patch?.length ?? 0) + (block.result?.contextReplacement?.length ?? 0);
 }
 
 function shorten(block: HarnessBlock): HarnessBlock {
@@ -81,6 +81,7 @@ function shorten(block: HarnessBlock): HarnessBlock {
 		...block.result,
 		text: clipMiddle(block.result.text, SHORTENED_LIMIT),
 		...(block.result.patch ? { patch: clipMiddle(block.result.patch, SHORTENED_LIMIT * 2) } : {}),
+		...(block.result.contextReplacement ? { contextReplacement: clipMiddle(block.result.contextReplacement, SHORTENED_LIMIT) } : {}),
 	};
 	return { ...block, args: clipToolArgs(block.name, block.args, SHORTENED_LIMIT), ...(result ? { result } : {}), shortened: true };
 }

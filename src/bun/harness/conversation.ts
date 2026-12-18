@@ -5,6 +5,7 @@
  */
 import { mkdirSync } from "node:fs";
 import { dev3FallbackAccount, type HarnessSignIn, isSubscriptionSignIn } from "../../shared/harness-accounts";
+import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import { dev3ModelOrder } from "../../shared/agent-live-models";
 import type {
 	HarnessComposerAccount,
@@ -263,6 +264,8 @@ export interface ConversationDeps {
 	dev3Home: string;
 	/** dev3 harness accounts (not any terminal agent's) and the default one. */
 	harnessAccounts: () => Promise<{ accounts: HarnessComposerAccount[]; activeId: string | null }>;
+	/** The account's context limits (H10c), read at every turn's start. */
+	contextLimits?: (accountId: string) => HarnessContextLimitsSetting | null;
 	/** The account's startup model (its settings.json), when set. */
 	defaultModel: (accountId: string) => HarnessModelRef | null;
 	/** The account's agent dir and env. */
@@ -608,7 +611,7 @@ export class HarnessConversations {
 		const priced = Object.entries(read.costByProvider).filter(([provider]) => !subscription(provider));
 		const onSubscription = priced.length < Object.keys(read.costByProvider).length || read.subagentOnSubscription;
 		const costUsd = priced.length > 0 || read.apiCost > 0 ? priced.reduce((sum, [, cost]) => sum + cost, read.apiCost) : null;
-		return { tokens: read.tokens, contextTokens: read.contextTokens, model: read.model, costUsd, subscription: onSubscription, replies: read.replies };
+		return { tokens: read.tokens, contextTokens: read.contextTokens, model: read.model, costUsd, subscription: onSubscription, replies: read.replies, freedTokens: read.freedTokens };
 	}
 
 	/**
@@ -889,6 +892,7 @@ export class HarnessConversations {
 			stoppedBy: () => entry.stoppedBy,
 			model: choice.model ?? undefined,
 			...(choice.thinkingLevel ? { thinkingLevel: choice.thinkingLevel } : {}),
+			contextLimits: this.deps.contextLimits?.(choice.accountId) ?? undefined,
 			approvals: this.approvalsOn(task),
 			liveConfirmMs: this.deps.liveConfirmMs ?? HARNESS_LIVE_CONFIRM_MS,
 			onConfirm: (message) => this.onConfirm(ids, entry, message),

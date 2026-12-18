@@ -109,4 +109,11 @@ describe("settings registry", () => {
 		expect(groups[0].category.id).toBe("workspace");
 		expect(groups[0].entries.map((entry) => entry.id)).toContain("clone-directory");
  	});
+
+	// Review 2691 N1: the per-account panel has no row of its own, so its words have to find the accounts section.
+	it.each(["context", "compact", "limit"])("finds the dev3 harness context limits by “%s”", (query) => {
+		const localized = (key: keyof typeof ru) => LOCALE_DICTIONARIES.en[key];
+		const match = filterSettingsEntries(query, localized).find((entry) => entry.id === "harness-context-limits");
+		expect(match?.anchor).toBe("agent-accounts");
+	});
 });

@@ -17,10 +17,13 @@ import {
 	harnessAccountDir,
 	harnessComposerAccounts,
 	listHarnessAccounts,
+	readHarnessContextLimits,
+	readPiCompactionReserve,
 	registerHarnessAccount,
 	removeHarnessAccount,
 	renameHarnessAccount,
 	setDefaultHarnessAccount,
+	writeHarnessContextLimits,
 } from "../accounts";
 import type { WorkerToHost } from "../protocol";
 import { HarnessSignIns, type SignInWorker, signInFailure } from "../sign-in";
@@ -526,5 +529,28 @@ describe("sign-in sessions on the host", () => {
 		const first = readFileSync(join(root, "device-id"), "utf8");
 		expect(first).toMatch(/^[0-9a-f-]{36}$/);
 		await signIns.closeAll();
+	});
+});
+
+describe("context limits (H10c)", () => {
+	it("keeps them in dev3's own file in the account dir, cleaned, and reads none when absent or broken", () => {
+		const id = signedInAccount();
+		expect(readHarnessContextLimits(id, root)).toEqual({});
+		const stored = writeHarnessContextLimits(id, { soft: 0.5, hard: "x" as never, models: { "anthropic/m": { hard: 0.9 }, "no-slash": { soft: 0.2 } } }, root);
+		expect(stored).toEqual({ soft: 0.5, models: { "anthropic/m": { hard: 0.9 } } });
+		expect(readHarnessContextLimits(id, root)).toEqual(stored);
+		expect(tree(harnessAccountDir(root, id))).toEqual(["auth.json", "dev3-context-limits.json"]);
+		writeFileSync(join(harnessAccountDir(root, id), "dev3-context-limits.json"), "{broken");
+		expect(readHarnessContextLimits(id, root)).toEqual({});
+	});
+
+	it("reads the reserveTokens the account's own pi settings set, globally and per model", () => {
+		const id = signedInAccount();
+		expect(readPiCompactionReserve(id, root)).toEqual({ global: null, models: {} });
+		writeFileSync(
+			join(harnessAccountDir(root, id), "settings.json"),
+			JSON.stringify({ compaction: { reserveTokens: 4096, modelOverrides: { "anthropic/a": { reserveTokens: 1000 }, "anthropic/b": { keepRecentTokens: 5 } } } }),
+		);
+		expect(readPiCompactionReserve(id, root)).toEqual({ global: 4096, models: { "anthropic/a": 1000 } });
 	});
 });
