@@ -5,11 +5,13 @@
  * driven entirely by the env override and the source-checkout probe.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+const { logWarn } = vi.hoisted(() => ({ logWarn: vi.fn() }));
 vi.mock("../logger", () => ({
-	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: logWarn, error: vi.fn() }),
 }));
 
 vi.mock("node:child_process", () => ({
@@ -22,6 +24,9 @@ vi.mock("../native-terminal-registry/host-images/packaged-image", () => ({
 	discoverPackagedImage: vi.fn(() => ({ status: "absent", reason: "no native-host-image/ in this test package" })),
 	stagePackagedImage: vi.fn(() => ({ status: "failed", tag: null, reason: "not reached" })),
 }));
+
+// Never let a launch test prune the real staging root.
+vi.mock("../native-terminal-registry/host-images/prune", () => ({ pruneHostImages: vi.fn(async () => ({ status: "busy" })) }));
 
 // The source-checkout probe must be switchable: this repo genuinely has the
 // registry CLI on disk, and one case needs a build that does not.
@@ -40,9 +45,11 @@ import {
 	nativeHostLauncher,
 	packagedHostImageRoots,
 	PACKAGED_HOST_SESSION_VERB,
+	pruneStagedHostImages,
 	resolveNativeHostRuntime,
 } from "../native-host-runtime";
-import { discoverPackagedImage } from "../native-terminal-registry/host-images/packaged-image";
+import { discoverPackagedImage, stagePackagedImage } from "../native-terminal-registry/host-images/packaged-image";
+import { pruneHostImages } from "../native-terminal-registry/host-images/prune";
 import { nativeHostPackageLayout } from "../native-terminal-registry/host-images/package-layout";
 import { encodeShellLaunchSpec, NATIVE_SESSION_LAUNCH_ENV } from "../native-terminal-registry/shell-launch";
 
@@ -99,16 +106,8 @@ describe("development entrypoint override", () => {
 		expect(runtime.entrypointPath).toBe(ENTRYPOINT);
 		expect(runtime.sessionVerb).toBe(PACKAGED_HOST_SESSION_VERB);
 		expect(runtime.sessionVerb).toBe("session-host");
-	});
-
-	it("defaults the runtime to this process's executable", () => {
-		process.env[NATIVE_HOST_ENTRYPOINT_ENV] = ENTRYPOINT;
-
-		expect(resolveNativeHostRuntime().runtimePath).toBe(process.execPath);
-	});
-
-	it("lets the runtime be overridden explicitly", () => {
-		process.env[NATIVE_HOST_ENTRYPOINT_ENV] = ENTRYPOINT;
+		// The runtime defaults to this process's executable, and can be overridden.
+		expect(runtime.runtimePath).toBe(process.execPath);
 		process.env[NATIVE_HOST_RUNTIME_ENV] = "/opt/homebrew/bin/bun";
 
 		expect(resolveNativeHostRuntime().runtimePath).toBe("/opt/homebrew/bin/bun");
@@ -140,10 +139,8 @@ describe("a build with no launchable host", () => {
 		expect(error.message).toContain("bun run build:native");
 		expect(error.message).toMatch(/reinstall/i);
 		expect(error.message).toContain("dev3 task terminal-backend --to tmux");
-	});
-
-	it("mentions tmux only as that escape hatch, never as something it started", () => {
-		const tmuxLines = noRuntimeError().message
+		// tmux appears only as that escape hatch, never as something it started.
+		const tmuxLines = error.message
 			.split("\n")
 			.filter((line) => /tmux/i.test(line));
 
@@ -159,11 +156,8 @@ describe("packaged image lookup", () => {
 		const roots = packagedHostImageRoots();
 		expect(roots.length).toBe(2);
 		expect(join(roots[0], "..")).toBe(roots[1]);
-	});
 
-	it("covers where every platform's packaging hook writes the image", () => {
-		const roots = packagedHostImageRoots();
-
+		// Covers where every platform's packaging hook writes the image.
 		// macOS assembles under <bundle>.app/Contents, one level above MacOS/bun.
 		expect(nativeHostPackageLayout("darwin", join(roots[0], "bun")).hostImagePackageRoot).toBe(roots[1]);
 		// Linux and Windows assemble at the bundle root, one level above bin/bun.
@@ -186,10 +180,6 @@ describe("packaged image lookup", () => {
 		expect(roots[roots.length - 1]).toBe(nativeHostPackageLayout("darwin", "/Apps/dev-3.0.app/Contents/MacOS/bun").hostImagePackageRoot);
 	});
 
-	it("adds nothing extra for a desktop runtime that is not the bundled CLI", () => {
-		expect(packagedHostImageRoots()).toHaveLength(2);
-	});
-
 	it("finds an image the Windows package wrote above the runtime's bin/ directory", () => {
 		const roots = packagedHostImageRoots();
 		vi.mocked(discoverPackagedImage).mockImplementation((root: string) =>
@@ -204,12 +194,102 @@ describe("packaged image lookup", () => {
 	});
 });
 
+describe("staged image last-used marker and prune trigger", () => {
+	let imageDir: string;
+
+	beforeEach(async () => {
+		// Earlier cases that failed to stage leave a zero-delay prune timer behind.
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		vi.mocked(pruneHostImages).mockClear();
+		imageDir = mkdtempSync(join(tmpdir(), "dev3-host-runtime-image-"));
+		const longAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+		utimesSync(imageDir, longAgo, longAgo);
+		vi.mocked(discoverPackagedImage).mockImplementation(
+			() => ({ status: "ok", imageDir: "/pkg/native-host-image/tag", tag: "tag", manifest: {} }) as never,
+		);
+	});
+
+	afterEach(() => {
+		rmSync(imageDir, { recursive: true, force: true });
+		vi.mocked(stagePackagedImage).mockImplementation(
+			() => ({ status: "failed", tag: null, reason: "not reached" }) as never,
+		);
+	});
+
+	function stageAs(status: "staged" | "already-staged"): void {
+		vi.mocked(stagePackagedImage).mockImplementation(
+			() =>
+				({
+					status,
+					tag: "1.0.0-p1-aaaaaaaaaaaa",
+					imageDir,
+					entrypointPath: join(imageDir, "entrypoint.mjs"),
+					runtimeCarrierPath: join(imageDir, "dev3-terminal-host"),
+				}) as never,
+		);
+	}
+
+	it("sets the image directory's mtime to now after a launch, even for an already-staged image", () => {
+		stageAs("already-staged");
+		resolveNativeHostRuntime();
+		expect(Date.now() - statSync(imageDir).mtimeMs).toBeLessThan(60_000);
+	});
+
+	it("prunes after a new image is staged", async () => {
+		stageAs("staged");
+		resolveNativeHostRuntime();
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(pruneHostImages).toHaveBeenCalledTimes(1);
+	});
+
+	it("prunes after a failed stage so a half-deleted image cannot block the next launch", async () => {
+		vi.mocked(stagePackagedImage).mockImplementation(
+			() => ({ status: "failed", tag: "tag", reason: "already-staged image tag is unusable" }) as never,
+		);
+		resolveNativeHostRuntime();
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(pruneHostImages).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not prune on a launch that only reused an image", async () => {
+		stageAs("already-staged");
+		resolveNativeHostRuntime();
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(pruneHostImages).not.toHaveBeenCalled();
+	});
+});
+
+describe("pruneStagedHostImages", () => {
+	beforeEach(() => logWarn.mockClear());
+
+	it("warns with the session and problem when the sessions cannot be read", async () => {
+		vi.mocked(pruneHostImages).mockResolvedValueOnce({
+			status: "sessions-unreadable",
+			sessionId: "s-1",
+			problem: "invalid-json",
+			detail: "Unexpected token",
+		});
+		await pruneStagedHostImages();
+		expect(logWarn).toHaveBeenCalledWith("Skipped pruning staged native host images: sessions unreadable", {
+			sessionId: "s-1",
+			problem: "invalid-json",
+			detail: "Unexpected token",
+		});
+	});
+
+	it("stays silent when another prune is already running", async () => {
+		vi.mocked(pruneHostImages).mockResolvedValueOnce({ status: "busy" });
+		await pruneStagedHostImages();
+		expect(logWarn).not.toHaveBeenCalled();
+	});
+});
+
 describe("nativeHostLauncher", () => {
 	beforeEach(() => {
 		process.env[NATIVE_HOST_ENTRYPOINT_ENV] = ENTRYPOINT;
 	});
 
-	it("spawns <runtime> <entrypoint> <verb> <sessionId> detached onto the log fd", () => {
+	it("spawns <runtime> <entrypoint> <verb> <sessionId> detached onto the log fd, handing state over through the env", () => {
 		const runtime = resolveNativeHostRuntime();
 
 		const launch = nativeHostLauncher(runtime)(SESSION_ID, { launch: launchSpec() }, 7);
@@ -220,12 +300,12 @@ describe("nativeHostLauncher", () => {
 		expect(runtimePath).toBe(process.execPath);
 		expect(argv).toEqual([ENTRYPOINT, "session-host", SESSION_ID]);
 		expect(options).toMatchObject({ stdio: ["ignore", 7, 7], detached: true });
-	});
 
-	it("hands the session id, launch spec, and geometry over through the environment", () => {
+		// The session id, launch spec, and geometry travel through the environment.
+		vi.mocked(spawn).mockClear();
 		const spec = launchSpec();
 
-		nativeHostLauncher(resolveNativeHostRuntime())(
+		nativeHostLauncher(runtime)(
 			SESSION_ID,
 			{ launch: spec, cols: 120, rows: 40, captureMode: "semantic" },
 			7,
@@ -237,9 +317,8 @@ describe("nativeHostLauncher", () => {
 		expect(env.DEV3_NATIVE_SESSION_COLS).toBe("120");
 		expect(env.DEV3_NATIVE_SESSION_ROWS).toBe("40");
 		expect(env.DEV3_NATIVE_SESSION_CAPTURE_MODE).toBe("semantic");
-	});
 
-	it("carries every capture mode verbatim, and never a boolean", () => {
+		// Every capture mode is carried verbatim, never as a boolean.
 		for (const mode of ["semantic", "compact", "semantic-and-compact"] as const) {
 			vi.mocked(spawn).mockClear();
 			nativeHostLauncher(resolveNativeHostRuntime())(SESSION_ID, { launch: launchSpec(), captureMode: mode }, 7);
@@ -262,30 +341,16 @@ describe("nativeHostLauncher", () => {
 			vi.mocked(spawn).mockClear();
 			nativeHostLauncher(resolveNativeHostRuntime())(SESSION_ID, { launch: launchSpec(), captureMode: "none" }, 7);
 			expect(vi.mocked(spawn).mock.calls[0][2]?.env?.DEV3_NATIVE_SESSION_CAPTURE_MODE).toBe("none");
-		} finally {
-			delete process.env.DEV3_NATIVE_SESSION_CAPTURE_MODE;
-			delete process.env.DEV3_NATIVE_SESSION_STATE_TAP;
-		}
-	});
+			// Geometry genuinely has a host-side default, so absence is meaningful there.
+			expect(env).not.toHaveProperty("DEV3_NATIVE_SESSION_COLS");
 
-	it("still honours a mode the call site intentionally supplies under a hostile parent env", () => {
-		process.env.DEV3_NATIVE_SESSION_CAPTURE_MODE = "compact";
-		try {
+			// A mode the call site intentionally supplies still wins over the hostile parent env.
+			vi.mocked(spawn).mockClear();
 			nativeHostLauncher(resolveNativeHostRuntime())(SESSION_ID, { launch: launchSpec(), captureMode: "semantic" }, 7);
 			expect(vi.mocked(spawn).mock.calls[0][2]?.env?.DEV3_NATIVE_SESSION_CAPTURE_MODE).toBe("semantic");
 		} finally {
 			delete process.env.DEV3_NATIVE_SESSION_CAPTURE_MODE;
+			delete process.env.DEV3_NATIVE_SESSION_STATE_TAP;
 		}
-	});
-
-	it("states the opt-in flags OFF rather than omitting them, and omits geometry", () => {
-		nativeHostLauncher(resolveNativeHostRuntime())(SESSION_ID, { launch: launchSpec() }, 7);
-
-		const env = vi.mocked(spawn).mock.calls[0][2]?.env ?? {};
-		// Stated, not omitted: an inherited value must not decide what a host does.
-		expect(env.DEV3_NATIVE_SESSION_CAPTURE_MODE).toBe("none");
-		expect(env.DEV3_NATIVE_SESSION_STATE_TAP).toBe("");
-		// Geometry genuinely has a host-side default, so absence is meaningful there.
-		expect(env).not.toHaveProperty("DEV3_NATIVE_SESSION_COLS");
 	});
 });

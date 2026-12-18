@@ -64,12 +64,11 @@ interface UpdateReadyPopoverProps {
 	changelog?: UpdateChangelog | null;
 	restarting: boolean;
 	/**
-	 * Tasks in the `in-progress` column right now. A WARNING, never a gate: this is
-	 * an explicit manual action, but a supervisor-owned restart can interrupt those
-	 * agents. The button stays live while the warning exposes that choice. 0 renders
-	 * nothing.
+	 * Agents working right now. A WARNING, never a gate: this is an explicit manual
+	 * action, but a supervisor-owned restart can interrupt those agents. The button
+	 * stays live while the warning exposes that choice. 0 renders nothing.
 	 */
-	tasksInProgress?: number;
+	workingTasks?: number;
 	/**
 	 * True on a headless `dev3 remote` box, where the restart hands the live
 	 * Cloudflare tunnel and the port to the new build — so the public URL and this
@@ -93,7 +92,7 @@ export default function UpdateReadyPopover({
 	version,
 	changelog,
 	restarting,
-	tasksInProgress = 0,
+	workingTasks = 0,
 	keepsRemoteLink = false,
 	onRestart,
 	onSeeAllChanges,
@@ -126,10 +125,10 @@ export default function UpdateReadyPopover({
 			{keepsRemoteLink && (
 				<p className="text-fg-3 text-xs">{t("update.remoteLinkSurvives")}</p>
 			)}
-			{tasksInProgress > 0 && (
+			{workingTasks > 0 && (
 				<p className="text-fg-2 text-xs flex items-start gap-1.5">
 					<span aria-hidden="true">⚠️</span>
-					<span>{t.plural("update.tasksInProgressWarning", tasksInProgress)}</span>
+					<span>{t.plural("update.workingTasksWarning", workingTasks)}</span>
 				</p>
 			)}
 			{preview ? (

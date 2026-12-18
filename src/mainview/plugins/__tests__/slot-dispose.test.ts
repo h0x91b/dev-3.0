@@ -18,6 +18,9 @@ const SURFACE_DISPOSE_TESTS: Record<string, string> = {
 	fileMenu: "file-menu/__tests__/file-menu-slot.test.tsx",
 	fileViewers: "file-viewers/__tests__/file-viewers.test.tsx",
 	goToSources: "go-to-sources/__tests__/go-to-sources.test.tsx",
+	harnessMarkdownBlocks: "harness-slots/__tests__/harness-slots.test.tsx",
+	harnessPanels: "harness-slots/__tests__/harness-slots.test.tsx",
+	harnessToolRenderers: "harness-slots/__tests__/harness-slots.test.tsx",
 	projectActions: "project-actions/__tests__/project-actions.test.tsx",
 	settingsSections: "settings-sections/__tests__/settings-sections.test.tsx",
 	sidebar: "sidebar/__tests__/sidebar-slot.test.tsx",
@@ -32,6 +35,9 @@ const SURFACE_DISPOSE_TESTS: Record<string, string> = {
 	terminalWindowMenu: "components/__tests__/TerminalWindowNav.test.tsx",
 	tips: "tips/__tests__/tips-slot.test.tsx",
 };
+
+/** Slots that copy only their public fields on register, so a probe's `region` does not survive. */
+const PUBLIC_CONTRACT_SLOTS = new Set(["commands", "harnessMarkdownBlocks", "harnessPanels", "harnessToolRenderers"]);
 
 type AnySlot = SlotRegistry<SlotItem>;
 
@@ -52,7 +58,8 @@ async function settle(): Promise<void> {
 
 /** A plugin, and a plugin nested inside it, both registering into `slot`. */
 function contributor(slot: string, prefix: string): Fiber {
-	const probe = (id: string): SlotItem & Record<string, unknown> => ({ id, region: "probe-region", component: () => null });
+	// `title`/`run` satisfy the public command contract, `languages`/`tools`/`render` the harness ones; each keeps only its own fields (no region).
+	const probe = (id: string): SlotItem & Record<string, unknown> => ({ id, region: "probe-region", component: () => null, title: "Probe", run: () => {}, languages: ["probe"], tools: ["probe"], render: () => null });
 	return getAppRoot().plugin({
 		name: `${prefix}-parent`,
 		inject: [slot],
@@ -107,14 +114,17 @@ describe("slot dispose", () => {
 		await settle();
 		expect(ids(slot)).toEqual(["keeper:a", "keeper:b", "keeper:child", "leaving:a", "leaving:b", "leaving:child"]);
 		const regionBefore = slot.listRegion("probe-region");
+		const keepsRegions = regionBefore.length > 0 || !PUBLIC_CONTRACT_SLOTS.has(name);
 		const notified = vi.fn();
 		const unsubscribe = slot.subscribe(notified);
 
 		await leaving.dispose();
 
 		expect(ids(slot)).toEqual(["keeper:a", "keeper:b", "keeper:child"]);
-		expect(slot.listRegion("probe-region").map((entry) => entry.def.id).sort()).toEqual(["keeper:a", "keeper:b", "keeper:child"]);
-		expect(slot.listRegion("probe-region")).not.toBe(regionBefore);
+		if (keepsRegions) {
+			expect(slot.listRegion("probe-region").map((entry) => entry.def.id).sort()).toEqual(["keeper:a", "keeper:b", "keeper:child"]);
+			expect(slot.listRegion("probe-region")).not.toBe(regionBefore);
+		}
 		expect(notified).toHaveBeenCalled();
 		unsubscribe();
 

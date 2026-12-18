@@ -17,7 +17,7 @@ cp -R "$DEV3_ARTIFACT_TEMPLATE_DIR" ./dev3-artifact-report      # never edit the
 dev3 show-artifact ./dev3-artifact-report --title "Report title"   # the directory: every css/js/image in it rides along
 ```
 
-For most reports, edit only `index.html` and `report.js`. Do not read or edit `app.css` or `app.js` unless the artifact format itself must change — that keeps formatting out of your context. Delete irrelevant HTML sections and their matching `report.js` blocks freely; the shell has no dependency on demo data or panels. Re-running `show-artifact` with the same `--title` publishes a new **version** of the same artifact; never invent `report-v2.html`. Files outside the directory go after `--assets`.
+For most reports, edit only `index.html` and `report.js`. Do not read or edit `app.css` or `app.js` unless the format itself must change — that keeps formatting out of your context. Delete unneeded HTML sections and their `report.js` blocks freely; the shell needs no demo data or panels. Re-running `show-artifact` with the same `--title` publishes a new **version**; never invent `report-v2.html`. Outside files go after `--assets`.
 
 ## What the shell already gives you
 
@@ -27,14 +27,15 @@ Write the class — never a `<style>` block, never a hex color, never a px font 
 |---|---|
 | A panel | `<section class="card section">` with `<h2 class="section-title">` in a `.section-head`; a table panel is `.card.table-card` |
 | Panels side by side | `.dashboard-grid` + `span-3` … `span-9` on each child; KPI cards go in `.grid.kpis` (`.card.kpi` → `.kpi-top`, `.kpi-value`, `.trend`) |
-| A paragraph | `<p class="prose">` — holds a readable line length inside a wide panel |
-| A table that sorts | `<table data-sortable>` and `<th data-sort tabindex="0">` — the shell sorts the rows; `data-sort="3"` on a cell overrides its text. Leave `data-sortable` off when `report.js` renders and sorts the rows itself |
+| A paragraph | `<p class="prose">` — a readable line length in a wide panel |
+| A table that sorts | `<table data-sortable>` and `<th data-sort tabindex="0">` — the shell sorts the rows; `data-sort="3"` on a cell overrides its text. Leave `data-sortable` off when `report.js` sorts the rows itself |
 | A dense ledger | `.evidence-table` inside `.evidence-table-scroll`; cell classes `.good` `.bad` `.sig` `.dim` `.wrap`, `tr.total` |
-| A status chip | `.pill` + `success` / `warning` / `accent` / `tone`; a progress cell is `.bar-cell` → `.mini-track` → `.mini-fill` |
+| A status chip | `.pill` + `success` / `warning` / `danger` / `accent` / `tone`; a progress cell is `.bar-cell` → `.mini-track` → `.mini-fill` |
 | A hue | `tone-1` … `tone-6` or `tone-gold` on a card, KPI, pill — everything inside follows |
 | A chart | `<div class="chart-host" id="…" role="img">` + `dev3Artifact.chart()` in `report.js` |
 | A select, slider, switch | native markup + `data-ui-select` / `data-ui-slider`; `.check`, `.switch`, `.option-group` skin the rest |
 | Any other input | plain `<input>`, `<textarea>`, `<select>` — the shell already skins every type, checkbox and radio glyphs included, with or without a `.field` wrapper. Write no styles for them |
+| A button link | `<a class="button">`, `button primary` for the main one |
 | A menu that opens | `.popover-anchor` → `data-popover-trigger` + `.popover` — never `position: absolute` + `z-index` |
 | A clip or a track | `<video playsinline>` or `<audio>`, both `controls preload="metadata"`, with an MP4/WebM or MP3/M4A/WAV/OGG under the report directory — 16 MB each, 48 MB total. `REFERENCE.md` § Bundled media |
 
@@ -63,7 +64,7 @@ Keep `data-dev3-artifact-template="v1"` on `<html>`, the dev3 icon and a `DEV3 A
 
 Publish straight away. The shell already owns themes, text size, narrow-screen table stacking and print, so opening a browser, taking screenshots, or sweeping phone and desktop widths is **not** part of making or revising an ordinary report. Product UI browser checks do not apply to ordinary reports.
 
-What stays is seconds of work, no browser: `node --check report.js` (or `bun build report.js > /dev/null`) on every script you wrote, since one syntax error blanks the report; every `id` that `report.js` looks up exists in `index.html`; `show-artifact` exits 0.
+What stays is seconds of work, no browser: `node --check report.js` (or `bun build report.js > /dev/null`) on every script you wrote, since one syntax error blanks the report; every `id` that `report.js` looks up exists in `index.html`; `show-artifact` exits 0 (55 = a file over a size cap).
 
 Open it in a browser once, only for the part at risk, when one of these holds:
 
@@ -74,7 +75,7 @@ Open it in a browser once, only for the part at risk, when one of these holds:
 | Someone reported it rendering wrong | reproduce, fix, confirm that defect |
 | The user asked for a check, a phone view, a print, or a size | exactly what they asked |
 
-Being new is not a trigger for a small report, and a revision that only changes text, data or rows inside existing panels never is. One width, the one that shows the risk — a narrow one only when the risk is narrow layout. A later version gets a pass only if its change brings a new trigger. Open `index.html` straight from the directory and close the browser when done.
+Being new is not a trigger for a small report, and a revision that only changes text, data or rows inside existing panels never is. One width: the one that shows the risk, narrow only for a narrow-layout risk. A later version gets a pass only if its change brings a new trigger. Open `index.html` from the directory; close the browser after.
 
 ## When the report needs more — `REFERENCE.md`
 

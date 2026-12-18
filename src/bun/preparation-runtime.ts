@@ -9,6 +9,8 @@ type PreparationProcess = {
 	cmd: string[];
 	startedAt: number;
 	exited?: Promise<unknown>;
+	/** Leads its own process group: cancelling kills the whole tree, not only this pid. */
+	tree?: boolean;
 };
 
 type PreparationEntry = {
@@ -135,6 +137,8 @@ export async function withTaskPreparationRunId<T>(
 export function markTaskPreparationCancelled(taskId: string): {
 	runId: string | null;
 	pids: number[];
+	/** The subset of `pids` whose whole process tree must go. */
+	treePids: number[];
 	settled: Promise<void>;
 	trackedProcessesExited: Promise<void>;
 	reentrant: boolean;
@@ -144,6 +148,7 @@ export function markTaskPreparationCancelled(taskId: string): {
 		return {
 			runId: null,
 			pids: [],
+			treePids: [],
 			settled: Promise.resolve(),
 			trackedProcessesExited: Promise.resolve(),
 			reentrant: false,
@@ -161,6 +166,7 @@ export function markTaskPreparationCancelled(taskId: string): {
 	return {
 		runId: entry.runId,
 		pids,
+		treePids: processes.filter((process) => process.tree).map((process) => process.pid),
 		settled: entry.settled,
 		trackedProcessesExited: Promise.allSettled(
 			processes.map((process) => process.exited ?? Promise.resolve()),
@@ -231,6 +237,13 @@ export function registerCurrentPreparationSpawn(
 	const ctx = preparationContext.getStore();
 	if (!ctx) return null;
 	return registerPreparationSpawn(ctx.taskId, pid, cmd, exited);
+}
+
+/** Marks a process the current preparation tracks as a process-group leader whose descendants a cancel must kill too. */
+export function markCurrentPreparationTree(pid: number | undefined): void {
+	const ctx = preparationContext.getStore();
+	const process = ctx && pid ? activePreparations.get(ctx.taskId)?.processes.get(pid) : undefined;
+	if (process) process.tree = true;
 }
 
 export async function reportCurrentPreparationStage(stage: PreparingStage): Promise<void> {

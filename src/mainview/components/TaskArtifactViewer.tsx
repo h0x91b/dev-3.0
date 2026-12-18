@@ -23,7 +23,7 @@ import FindBar, { type FindBarHandle } from "./FindBar";
 import ArtifactVersionPicker from "./ArtifactVersionPicker";
 import ArtifactFrame, { type ArtifactFrameHandle } from "./ArtifactFrame";
 import { registerOverlayLayer } from "../utils/overlay-layers";
-import { artifactViewerClosed, artifactViewerOpened } from "../artifact-activity";
+import { artifactInputSeen, artifactViewerClosed, artifactViewerOpened } from "../artifact-activity";
 import { setArtifactThemeMode, useArtifactThemeMode } from "../artifact-theme-prefs";
 import { assetFileName, downloadBase64, parseDataUrl } from "../utils/downloadBytes";
 
@@ -370,6 +370,7 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 		{
 			const data = incoming as { type?: string; src?: string; alt?: string; name?: string; fileName?: string; token?: number; matches?: number; index?: number; id?: number; text?: string; fields?: ArtifactDraft["fields"]; custom?: unknown } | null;
 			if (!data) return;
+			if (data.type === "dev3-artifact-input") { artifactInputSeen(); return; }
 			// Keyboard events inside the sandboxed document never reach this window, so
 			// the artifact's own ⌘F handler asks us to open the bar.
 			if (data.type === "dev3-artifact-find-open") { openSearch(); return; }

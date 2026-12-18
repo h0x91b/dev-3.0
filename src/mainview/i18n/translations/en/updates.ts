@@ -18,6 +18,7 @@ const updates = {
 	"update.restarting": "Restarting...",
 	"update.checking": "Checking...",
 	"update.downloading": "Downloading...",
+	"update.downloadingPercent": "Downloading {percent}%",
 	"update.upToDateVersion": "You're up to date — v{version}",
 	"update.checkFailedDetail": "Update check failed: {error}",
 	"update.devBuildNotice": "This is a dev build — updates are disabled. Rebuild from source to update.",
@@ -124,8 +125,8 @@ const updates = {
 	"changelog.noResults": "Nothing matches your search or filters.",
 	"changelog.resetFilters": "Reset filters",
 	"update.remoteLinkSurvives": "The public link and this session are kept — the page reconnects on its own.",
-	"update.tasksInProgressWarning_one": "{count} task is in progress. Restarting now can interrupt its agent.",
-	"update.tasksInProgressWarning_other": "{count} tasks are in progress. Restarting now can interrupt their agents.",
+	"update.workingTasksWarning_one": "{count} agent is working. Restarting now can interrupt it.",
+	"update.workingTasksWarning_other": "{count} agents are working. Restarting now can interrupt them.",
 	"changelog.showMore": "Show more",
 } as const;
 

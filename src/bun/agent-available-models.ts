@@ -15,20 +15,24 @@
  * The probe MUST ask the same binary, in the same account, the launch would:
  *  - binary: the user's custom path (`applyBinaryPathOverride`) and a preset's
  *    `baseCommandOverride`, exactly as resolveCommandForAgent resolves it;
- *  - account: the selected managed account's `CODEX_HOME` (getActiveCodexSessionEnv).
+ *  - account: the selected managed account's `CODEX_HOME` (getActiveCodexSessionEnv), or an agy
+ *    account's HOME and markers (getActiveAgySessionEnv).
  * And it only trusts a Codex dump when that home is actually logged in — a
  * logged-out `codex debug models` exits 0 with its bundled catalog, which is not
  * the account's answer.
  */
 
 import { join } from "path";
-import { getActiveCodexSessionEnv } from "./agent-accounts";
-import { applyBinaryPathOverride } from "./agents";
+import { getActiveAgySessionEnv, getActiveCodexSessionEnv } from "./agent-accounts";
+import { ENV_UNSET } from "../shared/agent-accounts";
+import { applyBinaryPathOverride, getCodexVersionCached } from "./agents";
+import { launchBinaryFor } from "./agent-launch-availability";
 import { codexHomeSignedIn } from "./harness-readiness";
 import { loadSettings } from "./settings";
 import { agentKey, getAgentAdapter } from "../shared/agent-adapters/registry";
 import type { ModelListProbeSpec } from "../shared/agent-adapters/types";
-import type { AgentConfiguration, AgentFamily, AgentModelAvailability, CodingAgent } from "../shared/types";
+import { CODEX_MODEL_MIN_CLI_VERSION, evaluateCodexModelSupport } from "../shared/agent-model-cli-requirements";
+import type { AgentConfiguration, AgentFamily, AgentModelAvailability, CliVersionGap, CodingAgent, GlobalSettings } from "../shared/types";
 import { resolveUserHome } from "../shared/user-home";
 import { spawn } from "./spawn";
 import { enforcedCustomBinaryPaths } from "./executable";
@@ -55,6 +59,27 @@ async function resolveCodexEnv(
 	const explicitHome = defaultConfig?.envVars?.CODEX_HOME;
 	if (explicitHome) return { CODEX_HOME: explicitHome };
 	const accountEnv = await getActiveCodexSessionEnv(accountId);
+	for (const key of Object.keys(accountEnv)) {
+		const presetValue = defaultConfig?.envVars?.[key];
+		if (presetValue !== undefined) accountEnv[key] = presetValue;
+	}
+	return Object.keys(accountEnv).length > 0 ? accountEnv : undefined;
+}
+
+/** The agy account env the probe must run with: the launch's own (HOME, the file token store, the
+ *  markers, the account's env vars). A preset that sets HOME pins it, as for a launch. Empty for the
+ *  system login: unset markers are not an env value. */
+async function resolveAgyEnv(
+	defaultConfig: AgentConfiguration | undefined,
+	accountId: string | null | undefined,
+): Promise<Record<string, string> | undefined> {
+	const explicitHome = defaultConfig?.envVars?.HOME;
+	if (explicitHome) return { HOME: explicitHome };
+	const accountEnv = Object.fromEntries(Object.entries(await getActiveAgySessionEnv(accountId)).filter(([, value]) => value !== ENV_UNSET));
+	for (const key of Object.keys(accountEnv)) {
+		const presetValue = defaultConfig?.envVars?.[key];
+		if (presetValue !== undefined) accountEnv[key] = presetValue;
+	}
 	return Object.keys(accountEnv).length > 0 ? accountEnv : undefined;
 }
 
@@ -109,14 +134,34 @@ async function availableSlugs(
 	env: Record<string, string> | undefined,
 	refresh: boolean,
 ): Promise<string[] | null> {
-	// Key on the resolved binary + CODEX_HOME: two accounts have two catalogs, and
+	// Key on the resolved binary + account home: two accounts have two catalogs, and
 	// a custom binary has its own — a shared cache would cross the wires.
-	const key = `${baseCommand}\u0000${family ?? ""}\u0000${env?.CODEX_HOME ?? ""}`;
+	const key = `${baseCommand}\u0000${family ?? ""}\u0000${env?.CODEX_HOME ?? env?.HOME ?? ""}`;
 	const hit = cache.get(key);
 	if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.slugs;
 	const slugs = await runProbe(baseCommand, spec, env);
 	cache.set(key, { at: Date.now(), slugs });
 	return slugs;
+}
+
+/** Which flagged models a known CLI floor explains: those get an update hint
+ *  instead of the neutral "not available". Asks the shared per-binary
+ *  `--version` probe the launch gate uses, for the binary a launch would exec,
+ *  and only when a flagged model has a floor at all. */
+async function codexVersionGaps(
+	unavailable: string[],
+	agentId: string,
+	launchCommand: string,
+	settings: GlobalSettings,
+): Promise<Record<string, CliVersionGap> | undefined> {
+	if (!unavailable.some((model) => CODEX_MODEL_MIN_CLI_VERSION[model] != null)) return undefined;
+	const versionText = await getCodexVersionCached(launchBinaryFor(agentId, launchCommand, settings));
+	const gaps: Record<string, CliVersionGap> = {};
+	for (const model of unavailable) {
+		const support = evaluateCodexModelSupport(model, versionText);
+		if (support.status === "too-old") gaps[model] = { installed: support.installed, required: support.required };
+	}
+	return Object.keys(gaps).length > 0 ? gaps : undefined;
 }
 
 /** For tests: forget every cached probe so a fresh spawn runs next time. */
@@ -157,7 +202,9 @@ export async function resolveModelAvailability(
 	if (!spec) return { status: "unknown" };
 
 	const isCodex = agentKey(baseCommand, family) === "codex";
-	const env = isCodex ? await resolveCodexEnv(defaultConfig, opts.accountId) : undefined;
+	const env = isCodex
+		? await resolveCodexEnv(defaultConfig, opts.accountId)
+		: agentKey(baseCommand, family) === "agy" ? await resolveAgyEnv(defaultConfig, opts.accountId) : undefined;
 	if (isCodex && !codexHomeIsAuthenticated(defaultConfig, env)) return { status: "unknown" };
 
 	const slugs = await availableSlugs(baseCommand, family, spec, env, opts.refresh ?? false);
@@ -180,5 +227,9 @@ export async function resolveModelAvailability(
 		seen.add(config.model);
 		unavailable.push(config.model);
 	}
-	return { status: "resolved", unavailable };
+	// The un-overridden command, as a launch resolves it: launchBinaryFor applies
+	// the custom path itself, exactly as the launch gate does.
+	const launchCommand = defaultConfig?.baseCommandOverride || agent.baseCommand;
+	const cliTooOld = isCodex ? await codexVersionGaps(unavailable, agent.id, launchCommand, settings) : undefined;
+	return cliTooOld ? { status: "resolved", unavailable, cliTooOld } : { status: "resolved", unavailable };
 }

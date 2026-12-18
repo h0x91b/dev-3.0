@@ -1,6 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import { I18nProvider, useT, translate } from "../context";
 import { markMissingKey } from "../missing-key";
+import { LOCALE_DICTIONARIES } from "../dictionaries";
+import { ALL_LOCALES, type Locale } from "../types";
 import type { TranslationKey } from "../translations/en";
 
 /** Keys that deliberately exist in no locale, so the fallback is the only path. */
@@ -14,7 +16,7 @@ function Probe({ render: how }: { render: (t: ReturnType<typeof useT>) => string
 
 function shown(
 	how: (t: ReturnType<typeof useT>) => string,
-	locale: "en" | "ru" | "es" = "en",
+	locale: Locale = "en",
 ): string {
 	localStorage.setItem("dev3-locale", locale);
 	const { unmount } = render(
@@ -32,14 +34,9 @@ describe("markMissingKey", () => {
 		expect(markMissingKey("kanban.foo")).toBe("⟦kanban.foo⟧");
 	});
 
-	it("uses a marker that appears in no real translation string", async () => {
-		const [en, ru, es] = await Promise.all([
-			import("../translations/en"),
-			import("../translations/ru"),
-			import("../translations/es"),
-		]);
-		for (const dict of [en.default, ru.default, es.default]) {
-			for (const value of Object.values(dict as Record<string, string>)) {
+	it("uses a marker that appears in no real translation string", () => {
+		for (const name of ALL_LOCALES) {
+			for (const value of Object.values(LOCALE_DICTIONARIES[name])) {
 				expect(value).not.toMatch(/[⟦⟧]/);
 			}
 		}
@@ -52,7 +49,7 @@ describe("t() with a missing key", () => {
 	});
 
 	it("renders the marked key in every locale", () => {
-		for (const locale of ["en", "ru", "es"] as const) {
+		for (const locale of ALL_LOCALES) {
 			expect(shown((t) => t(NOWHERE), locale)).toBe(
 				"⟦kanban.deliberatelyMissingKey⟧",
 			);

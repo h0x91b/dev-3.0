@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useRef } from "react";
-import type { ExtensionManifest } from "../../../shared/extensions";
+import { contributesToHarness, type ExtensionManifest } from "../../../shared/extensions";
 import { useT } from "../../i18n";
 import { useFocusTrap } from "../../utils/useFocusTrap";
+import { useEscapeClaim } from "../../hooks/useEscapeClaim";
 
 export interface ExtensionConsentRequest {
 	manifest: ExtensionManifest;
@@ -11,6 +12,8 @@ export interface ExtensionConsentRequest {
 	apiVersion: string;
 	/** "install" copies a picked folder in; "trust" approves one that is already there. */
 	mode: "install" | "trust";
+	/** A trust for an extension the user switched off: it stays off, so the button must not say "enable". */
+	keepsOff?: boolean;
 }
 
 const PRESS = "transition-[color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]";
@@ -38,6 +41,7 @@ export default function ExtensionConsentModal({
 }) {
 	const t = useT();
 	const trapRef = useFocusTrap<HTMLDivElement>();
+	useEscapeClaim();
 	const cancelRef = useRef<HTMLButtonElement>(null);
 	const { manifest } = request;
 
@@ -76,9 +80,26 @@ export default function ExtensionConsentModal({
 					<p className="text-fg-3 text-xs break-words">
 						{t("extensions.byPublisher", { publisher: manifest.publisher, version: manifest.version })}
 					</p>
-					<p className="text-fg-3 text-xs break-words">
-						{t("extensions.consent.views", { views: manifest.contributes.boardViews.map((v) => v.label).join(", ") })}
-					</p>
+					{manifest.contributes.boardViews.length > 0 && (
+						<p className="text-fg-3 text-xs break-words">
+							{t("extensions.consent.views", { views: manifest.contributes.boardViews.map((v) => v.label).join(", ") })}
+						</p>
+					)}
+					{(manifest.contributes.commands?.length ?? 0) > 0 && (
+						<p className="text-fg-3 text-xs break-words">
+							{t.plural("extensions.consent.commands", manifest.contributes.commands!.length)}
+						</p>
+					)}
+					{contributesToHarness(manifest) && (
+						<p className="text-fg-3 text-xs break-words" data-testid="extension-consent-harness">
+							{t("extensions.consent.harness")}
+						</p>
+					)}
+					{manifest.agent && (
+						<p className="text-fg-3 text-xs break-words" data-testid="extension-consent-agent">
+							{t("extensions.consent.agent")}
+						</p>
+					)}
 					{request.sourcePath && (
 						<div className="pt-1.5">
 							<p className="text-fg-3 text-xs">{t("extensions.consent.folder")}</p>
@@ -91,14 +112,28 @@ export default function ExtensionConsentModal({
 				<p id="extension-consent-intro" className="rounded-xl bg-warning/10 px-3.5 py-2.5 text-warning-strong text-sm">
 					{t("extensions.consent.intro", { name: manifest.name, publisher: manifest.publisher })}
 				</p>
-				<div>
-					<p className="text-fg text-sm font-semibold mb-1.5">{t("extensions.consent.canTitle")}</p>
-					<ul className="list-disc pl-5 space-y-1 text-fg-2 text-sm">
-						<li>{t("extensions.consent.canRead")}</li>
-						<li>{t("extensions.consent.canAct")}</li>
-						<li>{t("extensions.consent.canRun")}</li>
-					</ul>
-				</div>
+				{/* What the UI bundle can do: an agent-only extension has none (2593 N3). */}
+				{manifest.main && (
+					<div data-testid="extension-consent-ui-risks">
+						<p className="text-fg text-sm font-semibold mb-1.5">{t("extensions.consent.canTitle")}</p>
+						<ul className="list-disc pl-5 space-y-1 text-fg-2 text-sm">
+							<li>{t("extensions.consent.canRead")}</li>
+							<li>{t("extensions.consent.canAct")}</li>
+							<li>{t("extensions.consent.canRun")}</li>
+						</ul>
+					</div>
+				)}
+				{manifest.agent && (
+					<div data-testid="extension-consent-agent-risks">
+						<p className="text-fg text-sm font-semibold mb-1.5">{t(manifest.main ? "extensions.consent.agentTitle" : "extensions.consent.agentOnlyTitle")}</p>
+						<ul className="list-disc pl-5 space-y-1 text-fg-2 text-sm">
+							<li>{t("extensions.consent.agentRuns")}</li>
+							<li>{t("extensions.consent.agentReads")}</li>
+							<li>{t("extensions.consent.agentActs")}</li>
+							<li>{t("extensions.consent.agentSteers")}</li>
+						</ul>
+					</div>
+				)}
 				{!request.compatible && (
 					<p className="text-warning-strong text-sm" role="note">
 						{t("extensions.consent.incompatible", { range: manifest.engines.dev3, version: request.apiVersion })}
@@ -120,7 +155,7 @@ export default function ExtensionConsentModal({
 						data-testid="extension-consent-confirm"
 						className={`px-4 py-2 text-sm font-medium rounded-lg bg-accent-fill text-white hover:bg-accent-fill-hover ${PRESS}`}
 					>
-						{request.mode === "install" ? t("extensions.consent.confirm") : t("extensions.consent.confirmTrust")}
+						{t(request.mode === "install" ? "extensions.consent.confirm" : request.keepsOff ? "extensions.consent.confirmTrustKeepOff" : "extensions.consent.confirmTrust")}
 					</button>
 				</div>
 			</div>

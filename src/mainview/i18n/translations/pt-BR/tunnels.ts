@@ -1,0 +1,25 @@
+const tunnels = {
+	"tunnel.exposePublicly": "Expor por túnel público",
+	"tunnel.stopExposing": "Parar de expor",
+	"tunnel.addToShared": "Adicionar ao túnel compartilhado",
+	"tunnel.copySshCommand": "Copiar comando SSH",
+	"tunnel.copyLan": "Copiar URL da LAN",
+	"tunnel.copyLocalhost": "Copiar URL do localhost",
+	"tunnel.copyUrl": "Copiar URL",
+	"tunnel.publicWarning": "Público — qualquer pessoa com esta URL alcança esta porta",
+	"tunnel.starting": "Iniciando…",
+	"tunnel.failed": "Falhou",
+	"tunnel.exposedPortsSection": "Portas expostas",
+	"tunnel.noPortsExposed": "Nenhuma porta exposta. Use o menu do servidor de desenvolvimento em uma tarefa para expor uma.",
+	"tunnel.sharedTunnel": "Túnel compartilhado",
+	"tunnel.groupIntoOneUrl": "Agrupar em uma única URL",
+	"tunnel.customPortInput": "Expor porta personalizada",
+	"tunnel.portsLabel": "Portas",
+	"tunnel.unexposeAll": "Parar todos os túneis",
+	"tunnel.urlCopied": "URL copiada para a área de transferência",
+	"tunnel.sshCopied": "Comando SSH copiado",
+	"tunnel.copied": "Copiado",
+	"tunnel.sharedDescription": "Agrupe várias portas sob uma URL para o frontend chamar o backend por caminhos relativos (sem CORS, sem variáveis de ambiente).",
+} as const;
+
+export default tunnels;

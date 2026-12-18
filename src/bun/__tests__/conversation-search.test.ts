@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { searchConversations, type EngineTask } from "../conversation-search";
 import { claudeEncodePath, reconstructWorktreePath } from "../../shared/conversation-search-core";
+import { harnessTaskDataDir } from "../../shared/project-storage";
 
 const PROJECT = { path: "/test-proj" };
 const wtPath = (taskId: string) => reconstructWorktreePath(dev3Home, PROJECT, { id: taskId });
@@ -91,6 +92,8 @@ describe("searchConversations", () => {
 		expect(results[0].taskId).toBe("aaaaaaaa-1");
 		expect(results[0].snippets[0]).toContain("websocket");
 		expect(results[0].transcriptPaths).toHaveLength(1);
+		// An empty query returns nothing.
+		expect(searchConversations({ query: "   ", tasks, project: PROJECT, currentTaskId: null, currentGroupId: null, home, dev3Home })).toEqual([]);
 	});
 
 	it("finds a transcript of a task whose dir lives inside the project", () => {
@@ -116,7 +119,7 @@ describe("searchConversations", () => {
 		expect(results.map((r) => r.taskId)).toEqual([id]);
 	});
 
-	it("excludes the current task and all same-group siblings", () => {
+	it("excludes the current task and all same-group siblings, and respects the limit", () => {
 		const tasks = [
 			task("self0000-x", { groupId: "grp" }),
 			task("sibl0000-y", { groupId: "grp" }),
@@ -138,6 +141,20 @@ describe("searchConversations", () => {
 		});
 
 		expect(results.map((r) => r.taskId)).toEqual(["othr0000-z"]);
+
+		// The limit is respected (highest score first).
+		const limited = searchConversations({
+			query: "websocket",
+			tasks,
+			project: PROJECT,
+			currentTaskId: null,
+			currentGroupId: null,
+			limit: 2,
+			home,
+			dev3Home,
+		});
+		expect(limited.map((r) => r.taskId)).toHaveLength(2);
+		expect(limited[0].taskId).not.toBe("othr0000-z");
 	});
 
 	it("searches only terminal statuses by default, but --all-statuses widens it", () => {
@@ -168,26 +185,6 @@ describe("searchConversations", () => {
 		expect(all.map((r) => r.taskId)).toEqual(["live0000-a"]);
 	});
 
-	it("respects the limit", () => {
-		const tasks = [task("t1111111-a"), task("t2222222-b"), task("t3333333-c")];
-		seedTranscript("t1111111-a", ["alpha alpha alpha"]);
-		seedTranscript("t2222222-b", ["alpha alpha"]);
-		seedTranscript("t3333333-c", ["alpha"]);
-
-		const results = searchConversations({
-			query: "alpha",
-			tasks,
-			project: PROJECT,
-			currentTaskId: null,
-			currentGroupId: null,
-			limit: 2,
-			home,
-			dev3Home,
-		});
-		expect(results).toHaveLength(2);
-		expect(results[0].taskId).toBe("t1111111-a");
-	});
-
 	it("matches a task by its notes/overview even with no transcript on disk", () => {
 		const tasks = [
 			task("notes000-a", { notes: ["Root cause was a websocket heartbeat timeout in the proxy."] }),
@@ -208,9 +205,22 @@ describe("searchConversations", () => {
 		// The leading snippet comes from the curated meta text.
 		expect(results.find((r) => r.taskId === "notes000-a")?.snippets[0]).toContain("websocket");
 		expect(results.every((r) => r.transcriptPaths.length === 0)).toBe(true);
+
+		// A historical (renamed-away) title or overview matches too.
+		const history = searchConversations({
+			query: "kafka rebalance",
+			tasks: [task("hist0000-a", { title: "Current unrelated title", historyTexts: ["Investigate kafka rebalance storm", "old overview about consumer lag"] })],
+			project: PROJECT,
+			currentTaskId: null,
+			currentGroupId: null,
+			home,
+			dev3Home,
+		});
+		expect(history.map((r) => r.taskId)).toEqual(["hist0000-a"]);
+		expect(history[0].snippets[0].toLowerCase()).toContain("kafka");
 	});
 
-	it("finds a match in a codex rollout (cwd from the session header)", () => {
+	it("finds a match in a codex rollout (cwd from the session header) and a gemini chat (cwd from .project_root)", () => {
 		const tasks = [task("codex000-a", { agentId: "builtin-codex" })];
 		seedCodexRollout("codex000-a", [
 			{ role: "user", text: "please debug the kafka consumer lag" },
@@ -230,28 +240,24 @@ describe("searchConversations", () => {
 		expect(results.map((r) => r.taskId)).toEqual(["codex000-a"]);
 		expect(results[0].snippets.join(" ")).toContain("kafka");
 		expect(results[0].transcriptPaths[0]).toContain(".codex/sessions");
-	});
 
-	it("finds a match in a gemini chat (cwd from .project_root)", () => {
-		const tasks = [task("gem00000-a", { agentId: "builtin-gemini" })];
+		// ...and in a gemini chat (cwd from .project_root).
 		seedGeminiChat("gem00000-a", "worktree-7", [
 			{ type: "user", text: "how do we throttle the webhook retries" },
 			{ type: "gemini", text: "Add exponential backoff to the webhook retry queue." },
 		]);
-
-		const results = searchConversations({
+		const gemini = searchConversations({
 			query: "webhook retries backoff",
-			tasks,
+			tasks: [task("gem00000-a", { agentId: "builtin-gemini" })],
 			project: PROJECT,
 			currentTaskId: null,
 			currentGroupId: null,
 			home,
 			dev3Home,
 		});
-
-		expect(results.map((r) => r.taskId)).toEqual(["gem00000-a"]);
-		expect(results[0].snippets.join(" ").toLowerCase()).toContain("webhook");
-		expect(results[0].transcriptPaths[0]).toContain(".gemini/tmp");
+		expect(gemini.map((r) => r.taskId)).toEqual(["gem00000-a"]);
+		expect(gemini[0].snippets.join(" ").toLowerCase()).toContain("webhook");
+		expect(gemini[0].transcriptPaths[0]).toContain(".gemini/tmp");
 	});
 
 	describe("cursor agent transcripts", () => {
@@ -278,26 +284,6 @@ describe("searchConversations", () => {
 
 			expect(search("zebra", [task("cur00000-b", { agentId: "builtin-cursor" })])).toEqual([]);
 		});
-	});
-
-	it("matches a task by a historical (renamed-away) title or overview", () => {
-		const tasks = [
-			task("hist0000-a", {
-				title: "Current unrelated title",
-				historyTexts: ["Investigate kafka rebalance storm", "old overview about consumer lag"],
-			}),
-		];
-		const results = searchConversations({
-			query: "kafka rebalance",
-			tasks,
-			project: PROJECT,
-			currentTaskId: null,
-			currentGroupId: null,
-			home,
-			dev3Home,
-		});
-		expect(results.map((r) => r.taskId)).toEqual(["hist0000-a"]);
-		expect(results[0].snippets[0].toLowerCase()).toContain("kafka");
 	});
 
 	it("finds a transcript written under a dev3 Claude agent account", () => {
@@ -348,17 +334,30 @@ describe("searchConversations", () => {
 		expect(results[0].transcriptPaths[0]).toContain("/conversations/claude-sess.json");
 	});
 
-	it("returns nothing for an empty query", () => {
-		expect(
-			searchConversations({
-				query: "   ",
-				tasks: [task("aaaaaaaa-1")],
-				project: PROJECT,
-				currentTaskId: null,
-				currentGroupId: null,
-				home,
-				dev3Home,
-			}),
-		).toEqual([]);
+	it("searches a dev3 task's own conversation folder, user and agent text only", () => {
+		const id = "dev3task-a";
+		const folder = harnessTaskDataDir(dev3Home, PROJECT, id);
+		mkdirSync(folder, { recursive: true });
+		const entry = (role: string, content: unknown[]) => JSON.stringify({ type: "message", message: { role, content } });
+		writeFileSync(
+			join(folder, `2026-12-12T10-00-00-000Z_dev3-${id}.jsonl`),
+			[
+				JSON.stringify({ type: "session", id: `dev3-${id}` }),
+				entry("user", [{ type: "text", text: "rename the flaky lockfile helper" }]),
+				entry("assistant", [{ type: "thinking", thinking: "secret plan about zebras" }, { type: "text", text: "Renamed the lockfile helper." }]),
+				entry("toolResult", [{ type: "text", text: "zebras in a tool result" }]),
+			].join("\n") + "\n",
+		);
+		// A file of another session in the same folder is not this task's conversation.
+		writeFileSync(join(folder, "2026-12-12T10-00-00-000Z_other.jsonl"), entry("user", [{ type: "text", text: "lockfile helper elsewhere" }]) + "\n");
+
+		const search = (query: string, agentId: string) =>
+			searchConversations({ query, tasks: [task(id, { agentId })], project: PROJECT, currentTaskId: null, currentGroupId: null, home, dev3Home });
+
+		const results = search("lockfile helper", "builtin-dev3");
+		expect(results.map((r) => r.taskId)).toEqual([id]);
+		expect(results[0].transcriptPaths).toEqual([join(folder, `2026-12-12T10-00-00-000Z_dev3-${id}.jsonl`)]);
+		expect(search("zebras", "builtin-dev3")).toEqual([]);
+		expect(search("lockfile helper", "builtin-claude")).toEqual([]);
 	});
 });

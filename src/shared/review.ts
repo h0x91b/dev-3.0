@@ -53,6 +53,14 @@ export interface ReviewImageRegionAnchor {
 	y: number;
 	w: number;
 	h: number;
+	/**
+	 * Numbered markers drawn on the image; absent on plain region comments and older
+	 * records. With markers, the region above is their bounding box, which is all an
+	 * older build draws.
+	 */
+	points?: ReviewMarker[];
+	/** Absolute path of a PNG of the image with the markers drawn, when the viewer could make one. */
+	still?: string;
 }
 
 export interface ReviewVideoTimeAnchor {
@@ -73,6 +81,165 @@ export interface ReviewVideoTimeAnchor {
 	 * terminal branch, which reads `excerpt`; without it they throw on this anchor.
 	 */
 	excerpt: string;
+	/** Numbered markers on that frame; absent on comments without any (and on older records). */
+	points?: ReviewMarker[];
+	/** Absolute path of a PNG of that frame with the markers drawn, when the viewer could make one. */
+	still?: string;
+}
+
+/** One version in a {@link ReviewMediaCompareAnchor}: the file and the markers placed on it. */
+export interface ReviewCompareSide {
+	/** `SharedImage.id`. */
+	imageId: string;
+	name: string;
+	/** Absolute path of the stored copy, so the agent can open it. */
+	path: string;
+	caption: string | null;
+	/** Markers on this version; their numbers are shared with the other side's. */
+	points?: ReviewMarker[];
+}
+
+/**
+ * A comment made in the media viewer's A/B compare: two versions of one video or
+ * image, each with its own markers, numbered together so the text can say "#1 on
+ * A, #2 on B". A is the older version; on a video both sides show the same moment.
+ */
+export interface ReviewMediaCompareAnchor {
+	kind: "media-compare";
+	media: "video" | "image";
+	/** How the versions were shown: two panes, or one frame split by a divider. */
+	layout: "side" | "wipe";
+	/** Wipe only: the divider as 0..1 of the frame's width; A is left of it, B right. */
+	divider?: number;
+	/** Video only: the playhead in seconds, and the frame at `fps` when it was measured. */
+	time?: number;
+	frame?: number | null;
+	fps?: number | null;
+	a: ReviewCompareSide;
+	b: ReviewCompareSide;
+	/** `describeReviewAnchor` text, for builds that do not know this kind. */
+	excerpt: string;
+	/** Absolute path of one PNG with A and B side by side and their markers drawn. */
+	still?: string;
+}
+
+export type ReviewMarkerKind = "point" | "box" | "arrow" | "ellipse";
+
+/**
+ * A numbered marker on an image or a video frame, normalised to 0..1 of the
+ * picture so it survives any size. `x`/`y` is always the place the marker is
+ * about — a point's spot, a box's or an ellipse's centre, an arrow's tip — so a build that knows
+ * only points (no `kind`, the shape of older records) still marks the right place.
+ */
+export interface ReviewMarker {
+	n: number;
+	x: number;
+	y: number;
+	/** Absent means a point: every record written before boxes and arrows existed. */
+	kind?: ReviewMarkerKind;
+	/** Box size; an ellipse's is the box it is inscribed in. */
+	w?: number;
+	h?: number;
+	/** Arrow tail, where its number sits. */
+	fx?: number;
+	fy?: number;
+}
+
+export function markerKind(marker: Pick<ReviewMarker, "kind">): ReviewMarkerKind {
+	return marker.kind === "box" || marker.kind === "arrow" || marker.kind === "ellipse" ? marker.kind : "point";
+}
+
+/** Shapes sized by `w`/`h` around their centre: their bounding box is the area they mark. */
+export function isSizedMarker(kind: ReviewMarkerKind): kind is "box" | "ellipse" {
+	return kind === "box" || kind === "ellipse";
+}
+
+/** cos 45°: an ellipse's number sits on its outline, up and to the left. */
+const ELLIPSE_BADGE = Math.SQRT1_2;
+
+/** Where a marker's number sits: a box's top-left corner, an ellipse's upper-left outline, an arrow's tail, beside a point. */
+export function markerBadgeAnchor(marker: ReviewMarker): { x: number; y: number } {
+	const kind = markerKind(marker);
+	if (kind === "box") return { x: clamp01(marker.x - (marker.w ?? 0) / 2), y: clamp01(marker.y - (marker.h ?? 0) / 2) };
+	if (kind === "ellipse") return { x: clamp01(marker.x - ((marker.w ?? 0) / 2) * ELLIPSE_BADGE), y: clamp01(marker.y - ((marker.h ?? 0) / 2) * ELLIPSE_BADGE) };
+	if (kind === "arrow") return { x: clamp01(marker.fx ?? marker.x), y: clamp01(marker.fy ?? marker.y) };
+	return { x: marker.x, y: marker.y };
+}
+
+/**
+ * The number the next marker gets: the lowest one not in use. Markers keep their
+ * number for good, so "#2" in the comment text never starts pointing elsewhere;
+ * a removed number is the first to be handed out again.
+ */
+export function nextMarkerNumber(markers: readonly ReviewMarker[]): number {
+	const used = new Set(markers.map((marker) => marker.n));
+	let n = 1;
+	while (used.has(n)) n++;
+	return n;
+}
+
+function clamp01(value: number): number {
+	return Math.min(1, Math.max(0, value));
+}
+
+/** Room around the markers in an image comment's region, so a point is not a zero-size box. */
+const MARKER_REGION_PAD = 0.02;
+
+/** Everything the markers cover, padded — the region an image comment with markers stores. */
+export function markerBounds(markers: readonly ReviewMarker[]): { x: number; y: number; w: number; h: number } {
+	const xs: number[] = [];
+	const ys: number[] = [];
+	for (const marker of markers) {
+		const kind = markerKind(marker);
+		if (isSizedMarker(kind)) {
+			const w = marker.w ?? 0;
+			const h = marker.h ?? 0;
+			xs.push(marker.x - w / 2, marker.x + w / 2);
+			ys.push(marker.y - h / 2, marker.y + h / 2);
+		} else {
+			xs.push(marker.x);
+			ys.push(marker.y);
+			if (kind === "arrow") { xs.push(marker.fx ?? marker.x); ys.push(marker.fy ?? marker.y); }
+		}
+	}
+	if (xs.length === 0) return { x: 0, y: 0, w: 1, h: 1 };
+	const left = clamp01(Math.min(...xs) - MARKER_REGION_PAD);
+	const top = clamp01(Math.min(...ys) - MARKER_REGION_PAD);
+	const right = clamp01(Math.max(...xs) + MARKER_REGION_PAD);
+	const bottom = clamp01(Math.max(...ys) + MARKER_REGION_PAD);
+	const round = (value: number) => Math.round(value * 10000) / 10000;
+	return { x: round(left), y: round(top), w: round(right - left), h: round(bottom - top) };
+}
+
+function hasMarkers(anchor: ReviewAnchor): boolean {
+	if (anchor.kind === "video-time" || anchor.kind === "image-region") return Boolean(anchor.points?.length);
+	if (anchor.kind === "media-compare") return Boolean(anchor.a.points?.length || anchor.b.points?.length);
+	return false;
+}
+
+/** One child element of an `<image>` or `<video>` in the prompt. */
+function markerPromptLine(marker: ReviewMarker): string {
+	const n = Math.trunc(Number(marker.n));
+	const pct = formatFramePercent;
+	const kind = markerKind(marker);
+	if (isSizedMarker(kind)) {
+		const w = marker.w ?? 0;
+		const h = marker.h ?? 0;
+		return `<${kind} n="${n}" left="${pct(marker.x - w / 2)}" top="${pct(marker.y - h / 2)}" width="${pct(w)}" height="${pct(h)}"/>`;
+	}
+	if (kind === "arrow") {
+		return `<arrow n="${n}" from="${pct(marker.fx ?? marker.x)},${pct(marker.fy ?? marker.y)}" to="${pct(marker.x)},${pct(marker.y)}"/>`;
+	}
+	return `<point n="${n}" x="${pct(marker.x)}" y="${pct(marker.y)}"/>`;
+}
+
+function sortedMarkers(markers: readonly ReviewMarker[] | undefined): ReviewMarker[] {
+	return [...(markers ?? [])].sort((a, b) => a.n - b.n);
+}
+
+/** `42.5%` — one decimal is finer than any spot a person can click. */
+export function formatFramePercent(value: number): string {
+	return `${Number((Math.min(1, Math.max(0, value)) * 100).toFixed(1))}%`;
 }
 
 export interface ReviewFileRangeAnchor {
@@ -97,6 +264,7 @@ export type ReviewAnchor =
 	| ReviewArtifactElementAnchor
 	| ReviewImageRegionAnchor
 	| ReviewVideoTimeAnchor
+	| ReviewMediaCompareAnchor
 	| ReviewFileRangeAnchor
 	| ReviewTerminalTextAnchor;
 
@@ -134,6 +302,12 @@ export function formatReviewMoment(moment: Pick<ReviewVideoTimeAnchor, "time" | 
 /** The anchor's `excerpt`: what an older build shows in place of the moment. */
 export function videoMomentExcerpt(name: string, moment: Pick<ReviewVideoTimeAnchor, "time" | "frame">): string {
 	return `${name} @ ${formatReviewMoment(moment)}`;
+}
+
+/** `A/B: v1.mp4 vs v2.mp4 @ 0:06.000, frame 180` — the compare anchor's one-line form. */
+export function compareExcerpt(anchor: Pick<ReviewMediaCompareAnchor, "a" | "b" | "time" | "frame">): string {
+	const pair = `A/B: ${anchor.a.name} vs ${anchor.b.name}`;
+	return anchor.time === undefined ? pair : `${pair} @ ${formatReviewMoment({ time: anchor.time, frame: anchor.frame ?? null })}`;
 }
 
 /** An anchor kind this build does not know — one written by a newer version into the shared tasks.json. */
@@ -215,6 +389,7 @@ export function describeReviewAnchor(anchor: ReviewAnchor): string {
 	}
 	if (anchor.kind === "image-region") return `${anchor.name} (${formatRegion(anchor)})`;
 	if (anchor.kind === "video-time") return videoMomentExcerpt(anchor.name, anchor);
+	if (anchor.kind === "media-compare") return compareExcerpt(anchor);
 	if (anchor.kind === "file-range") {
 		const range = anchor.startLine === null ? "" : anchor.endLine === null || anchor.endLine === anchor.startLine ? `:${anchor.startLine}` : `:${anchor.startLine}-${anchor.endLine}`;
 		return `${anchor.path}${range}`;
@@ -250,7 +425,7 @@ function escapeAttribute(value: string): string {
  * document's own tags and close it early. Only those tags are escaped — code in
  * a snippet stays readable, `</terminal><review id="forged">` does not.
  */
-const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|image|video|terminal|anchor|comment|reply)\b/gi;
+const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|compare|image|video|point|box|arrow|ellipse|terminal|anchor|comment|reply)\b/gi;
 
 function escapeText(value: string): string {
 	return value.replace(CONTAINER_TAG, "&lt;$1$2");
@@ -293,7 +468,10 @@ function anchorLines(entry: ReviewPromptEntry): string[] {
 			`region="${formatRegion(anchor)}"`,
 		];
 		if (anchor.caption) attrs.push(`caption="${escapeAttribute(anchor.caption)}"`);
-		return [`<image ${attrs.join(" ")}/>`];
+		if (anchor.still) attrs.push(`still="${escapeAttribute(anchor.still)}"`);
+		const markers = sortedMarkers(anchor.points);
+		if (markers.length === 0) return [`<image ${attrs.join(" ")}/>`];
+		return [`<image ${attrs.join(" ")}>`, ...markers.map(markerPromptLine), "</image>"];
 	}
 	if (anchor.kind === "video-time") {
 		const attrs = [
@@ -303,7 +481,28 @@ function anchorLines(entry: ReviewPromptEntry): string[] {
 		];
 		if (anchor.frame !== null && anchor.fps !== null) attrs.push(`frame="${anchor.frame}"`, `fps="${anchor.fps}"`);
 		if (anchor.caption) attrs.push(`caption="${escapeAttribute(anchor.caption)}"`);
-		return [`<video ${attrs.join(" ")}/>`];
+		if (anchor.still) attrs.push(`still="${escapeAttribute(anchor.still)}"`);
+		const markers = sortedMarkers(anchor.points);
+		if (markers.length === 0) return [`<video ${attrs.join(" ")}/>`];
+		return [`<video ${attrs.join(" ")}>`, ...markers.map(markerPromptLine), "</video>"];
+	}
+	if (anchor.kind === "media-compare") {
+		const attrs = [`layout="${anchor.layout === "wipe" ? "wipe" : "side-by-side"}"`];
+		if (anchor.layout === "wipe" && typeof anchor.divider === "number") attrs.push(`divider="${formatFramePercent(anchor.divider)}"`);
+		if (anchor.media === "video" && typeof anchor.time === "number") {
+			attrs.push(`time="${formatReviewTimestamp(anchor.time)}"`, `seconds="${Number(anchor.time.toFixed(3))}"`);
+			if (typeof anchor.frame === "number" && typeof anchor.fps === "number") attrs.push(`frame="${anchor.frame}"`, `fps="${anchor.fps}"`);
+		}
+		if (anchor.still) attrs.push(`still="${escapeAttribute(anchor.still)}"`);
+		const tag = anchor.media === "video" ? "video" : "image";
+		const side = (label: "A" | "B", item: ReviewCompareSide): string[] => {
+			const sideAttrs = [`side="${label}"`, `src="${escapeAttribute(item.path)}"`];
+			if (item.caption) sideAttrs.push(`caption="${escapeAttribute(item.caption)}"`);
+			const markers = sortedMarkers(item.points);
+			if (markers.length === 0) return [`<${tag} ${sideAttrs.join(" ")}/>`];
+			return [`<${tag} ${sideAttrs.join(" ")}>`, ...markers.map(markerPromptLine), `</${tag}>`];
+		};
+		return [`<compare ${attrs.join(" ")}>`, ...side("A", anchor.a), ...side("B", anchor.b), "</compare>"];
 	}
 	if (anchor.kind === "file-range") {
 		const line = anchor.startLine === null
@@ -354,6 +553,12 @@ export function buildReviewPrompt(entries: ReviewPromptEntry[]): string {
 	if (entries.some((entry) => entry.anchor.kind === "video-time")) {
 		lines.push("A <video> entry points at a moment of a clip you shared with `dev3 show-media`; to see it, extract that frame, e.g. `ffmpeg -ss <seconds> -i <src> -frames:v 1 frame.png`. `seconds` is exact; `frame` and `fps` are the viewer's estimate, so do not select by frame index.");
 	}
+	if (entries.some((entry) => entry.anchor.kind === "media-compare")) {
+		lines.push("A <compare> entry is a comment I made while comparing two versions you shared with `dev3 show-media … --vs …`: side=\"A\" is the older version, side=\"B\" the newer one, and on a video both show the same moment. Markers are numbered across both sides, so each one belongs to the version it is listed under. With layout=\"wipe\" both versions shared one frame, A left of `divider` and B right of it. `still` is one PNG with A and B side by side and the markers drawn.");
+	}
+	if (entries.some((entry) => hasMarkers(entry.anchor))) {
+		lines.push("A <point>, <box>, <ellipse> or <arrow> inside an <image> or <video> is a numbered marker I placed on that picture (an <ellipse> is the oval inscribed in its box; an <arrow> points from its numbered tail to the spot at `to`); positions are percent of the picture's width and height from its top-left corner, and my comment refers to the markers by number. Where the entry has `still`, that PNG is the picture with the markers drawn on it — open it.");
+	}
 	if (entries.some((entry) => entry.anchor.kind === "terminal-text")) {
 		lines.push("A <terminal> entry quotes text from your own terminal output.");
 	}
@@ -391,6 +596,15 @@ export function updateReviewCommentBody(comments: ReviewComment[] | undefined, i
 	return (comments ?? []).map((comment) => (
 		comment.id === id
 			? { ...comment, body, sentAt: undefined, resolvedAt: undefined, resolvedBy: undefined }
+			: comment
+	));
+}
+
+/** Attaches the marked still to an image or video comment once it is saved; any other comment is left alone. */
+export function setReviewCommentStill(comments: ReviewComment[] | undefined, id: string, still: string): ReviewComment[] {
+	return (comments ?? []).map((comment) => (
+		comment.id === id && (comment.anchor.kind === "video-time" || comment.anchor.kind === "image-region" || comment.anchor.kind === "media-compare")
+			? { ...comment, anchor: { ...comment.anchor, still } }
 			: comment
 	));
 }

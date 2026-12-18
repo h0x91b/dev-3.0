@@ -2,6 +2,7 @@
  * `dev3 task hibernate` / `dev3 task wake`: who asks decides whether the app
  * shows a dialog (sourceTaskId), and every refusal has its own exit code.
  */
+import { WAKE_MODE_REQUIRED_ERROR } from "../../shared/task-hibernate";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { handleTask } from "../commands/task";
 import type { CliContext } from "../context";
@@ -75,13 +76,11 @@ describe("task hibernate", () => {
 		expect(stderrOutput).toContain("THIS task");
 	});
 
-	it("exits with its own code when there is nothing to free", async () => {
+	it("exits with its own codes when there is nothing to free or the user declines", async () => {
 		mockSend.mockResolvedValue(ok({ outcome: "nothing-to-free", taskId: OTHER_ID, seq: 12, reason: "already-hibernated", message: "The task is already hibernated." }));
 		expect(await exitCode(handleTask("hibernate", args([OTHER_ID]), SOCKET, CTX))).toBe(`EXIT_${CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE}`);
 		expect(stderrOutput).toContain("already hibernated");
-	});
 
-	it("exits with its own code when the user declines", async () => {
 		mockSend.mockResolvedValue(ok({ outcome: "declined", taskId: OTHER_ID, seq: 12 }));
 		expect(await exitCode(handleTask("hibernate", args([OTHER_ID]), SOCKET, CTX))).toBe(`EXIT_${CLI_EXIT_CODE_HIBERNATE_DECLINED}`);
 		expect(stderrOutput).toContain("Nothing was stopped");
@@ -104,17 +103,31 @@ describe("task hibernate", () => {
 });
 
 describe("task wake", () => {
-	it("requires exactly one of --resume or --shell", async () => {
-		expect(await exitCode(handleTask("wake", args([OTHER_ID]), SOCKET, null))).toBe(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
+	it("takes at most one of --resume or --shell", async () => {
 		expect(await exitCode(handleTask("wake", args([OTHER_ID], { resume: "true", shell: "true" }), SOCKET, null))).toBe(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
 		expect(await exitCode(handleTask("wake", args([OTHER_ID], { shell: "true", "allow-agent-latest": "true" }), SOCKET, null))).toBe(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
 		expect(mockSend).not.toHaveBeenCalled();
 	});
 
-	it.each(["resume", "shell", "allow-agent-latest", "json"])("refuses --%s when it swallowed the id", async (flag) => {
-		expect(await exitCode(handleTask("wake", args([], { [flag]: "seq:12", shell: flag === "shell" ? "seq:12" : "true" }), SOCKET, CTX))).toBe(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
-		expect(stderrOutput).toContain(`--${flag} takes no value`);
+	it("refuses --resume / --shell / --allow-agent-latest / --json when one swallowed the id", async () => {
+		for (const flag of ["resume", "shell", "allow-agent-latest", "json"]) {
+			expect(await exitCode(handleTask("wake", args([], { [flag]: "seq:12", shell: flag === "shell" ? "seq:12" : "true" }), SOCKET, CTX)), flag).toBe(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
+			expect(stderrOutput, flag).toContain(`--${flag} takes no value`);
+		}
 		expect(mockSend).not.toHaveBeenCalled();
+	});
+
+	it("reports a bare wake of a terminal task as a usage error, as before dev3 tasks woke without a flag", async () => {
+		mockSend.mockResolvedValue({ ok: false, error: WAKE_MODE_REQUIRED_ERROR } as never);
+		expect(await exitCode(handleTask("wake", args([OTHER_ID]), SOCKET, null))).toBe(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
+		expect(stderrOutput).toContain("Pass exactly one of --resume or --shell.");
+	});
+
+	it("sends no mode without a flag, which the app accepts only for a dev3 task, and says what woke", async () => {
+		mockSend.mockResolvedValue(ok({ outcome: "woke-dev3", taskId: OTHER_ID, seq: 12 }));
+		await handleTask("wake", args([OTHER_ID]), SOCKET, null);
+		expect(mockSend.mock.calls[0][2]).toEqual({ taskId: OTHER_ID });
+		expect(stdoutOutput).toContain("Woke task <seq:12>; its agent now answers what waited in its inbox.");
 	});
 
 	it("wakes with a plain shell", async () => {
@@ -139,12 +152,10 @@ describe("task wake", () => {
 		expect(mockSend).not.toHaveBeenCalled();
 	});
 
-	it("exits with its own code for a task that is not hibernated", async () => {
+	it("exits with its own code for a task that is not hibernated, and like a declined launch on decline", async () => {
 		mockSend.mockResolvedValue(ok({ outcome: "not-hibernated", taskId: OTHER_ID, seq: 12 }));
 		expect(await exitCode(handleTask("wake", args([OTHER_ID], { shell: "true" }), SOCKET, null))).toBe(`EXIT_${CLI_EXIT_CODE_TASK_NOT_HIBERNATED}`);
-	});
-
-	it("exits like a declined launch when the user declines a shell wake", async () => {
+		// A declined shell wake exits like a declined launch.
 		mockSend.mockResolvedValue(ok({ outcome: "declined", taskId: OTHER_ID, seq: 12 }));
 		expect(await exitCode(handleTask("wake", args([OTHER_ID], { shell: "true" }), SOCKET, CTX))).toBe(`EXIT_${CLI_EXIT_CODE_LAUNCH_DECLINED}`);
 	});

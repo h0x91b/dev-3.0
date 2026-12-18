@@ -2,6 +2,7 @@
  * Hook-building logic shared between the backend (bun/) and CLI.
  */
 
+import type { ClaudeToolStatusEvent } from "./claude-status-hook";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isInProjectTaskPath, parseInProjectTaskPath } from "./project-storage";
@@ -98,6 +99,58 @@ export function copilotStatusEvent(
 ): AgentStatusHookEvent | undefined {
 	if (event === "preToolUse" && toolName === COPILOT_ASK_USER_TOOL) return "PermissionRequest";
 	return COPILOT_STATUS_HOOK_EVENTS[event as CopilotStatusHookEvent];
+}
+
+/**
+ * The Cursor Agent CLI hook events dev3 subscribes to, each paired with the
+ * generic status event it stands for. Read from the installed CLI's hook runner.
+ *
+ * `preToolUse` is deliberately absent: Cursor treats an invalid answer there as
+ * a denial, so a broken dev3 could block every tool. `postToolUse` says the same
+ * thing ("working") one step later, with no permission semantics at all.
+ */
+export const CURSOR_STATUS_HOOK_EVENTS = {
+	beforeSubmitPrompt: "UserPromptSubmit",
+	postToolUse: "PostToolUse",
+	stop: "Stop",
+} as const satisfies Record<string, AgentStatusHookEvent>;
+
+export type CursorStatusHookEvent = keyof typeof CURSOR_STATUS_HOOK_EVENTS;
+
+/**
+ * A shell call of `dev3 task move`. Cursor's protocol has the agent move its own
+ * card at the end of a turn; the `postToolUse` of that very call is not "work".
+ * A park in Has Questions is held app-side until the next prompt anyway.
+ */
+const DEV3_TASK_MOVE = /(?:^|[\s/\\"'])dev3(?:\.exe)?["']?\s+task\s+move\b/;
+
+/**
+ * The generic status event one Cursor hook delivery stands for, or null to stay
+ * silent. A `stop` the user aborted (Esc) is an `Interrupt`, like Codex's: it
+ * moves nothing, so a half-done turn never lands in review.
+ */
+export function cursorStatusEvent(
+	event: string,
+	payload: { toolInput?: unknown; stopStatus?: string } = {},
+): AgentStatusHookEvent | null {
+	const mapped = CURSOR_STATUS_HOOK_EVENTS[event as CursorStatusHookEvent];
+	if (!mapped) return null;
+	if (mapped === "PostToolUse" && stringLeaves(payload.toolInput).some((text) => DEV3_TASK_MOVE.test(text))) return null;
+	if (mapped === "Stop" && payload.stopStatus === "aborted") return "Interrupt";
+	return mapped;
+}
+
+/**
+ * Harnesses whose agent parks its own card at turn end (the manual protocol).
+ * Their Has Questions holds until the user's next prompt: a tool call after the
+ * park (an attention badge, an overview) or the turn's Stop must not undo it.
+ */
+export const SELF_PARKING_HARNESSES: ReadonlySet<string> = new Set(["cursor"]);
+
+function stringLeaves(value: unknown): string[] {
+	if (typeof value === "string") return [value];
+	if (value === null || typeof value !== "object") return [];
+	return Object.values(value).flatMap(stringLeaves);
 }
 
 /**
@@ -402,6 +455,20 @@ export function getAgentHookTargetStatus(
 	}
 }
 
+/** A hook event that begins a turn: the card goes back to work, out of any custom column. */
+export function hookEventStartsTurn(event: AgentStatusHookEvent | ClaudeToolStatusEvent): boolean {
+	return event === "UserPromptSubmit" || event === "SessionStart";
+}
+
+/**
+ * Whether a hook-driven move to `target` leaves the card in the custom column it sits in.
+ * Work going on or ending keeps it; a new turn, a wait on the user and AI review (whose
+ * reviewer launches only from the built-in column) take the card out, as a board move does.
+ */
+export function hookMoveKeepsCustomColumn(startsTurn: boolean, target: TaskStatus): boolean {
+	return !startsTurn && (target === "in-progress" || target === "review-by-user");
+}
+
 export interface HookEntry {
 	type: string;
 	command: string;
@@ -511,13 +578,13 @@ function claudePermissionCommand(questionsCmd: string, dialect: HookCliDialect):
 
 /**
  * True when `folder` is a working directory dev3 created and removes with the
- * task: a worktree or ops folder under the dev3 home, or an in-project task dir.
+ * task: a worktree, harness or ops folder under the dev3 home, or an in-project task dir.
  */
 export function isDev3OwnedFolder(folder: string, env: Record<string, string | undefined> = process.env): boolean {
 	const normalize = (path: string) => path.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
 	const target = normalize(folder);
 	const home = normalize(resolveDev3Home(env));
-	return [`${home}/worktrees/`, `${home}/ops/`].some((root) => target.startsWith(root)) || isInProjectTaskPath(target);
+	return [`${home}/worktrees/`, `${home}/harness-worktrees/`, `${home}/ops/`].some((root) => target.startsWith(root)) || isInProjectTaskPath(target);
 }
 
 export function buildClaudeHooks(
@@ -785,16 +852,18 @@ function isDev3Entry(group: MatcherGroup | HookEntry): boolean {
  * command — `pane run`, `dev-server start`, `agent spawn`, `automations run`,
  * `remote`, `update`, the internal `__pane-run` runner — is deliberately absent,
  * so the harness's own check (auto-mode classifier, permission prompt) still
- * judges it. The Codex prompt rules are this list's complement (`codex-exec-policy.ts`).
+ * judges it. Codex asks about everything outside it: on macOS the CLI refuses it
+ * in the sandbox (`src/cli/codex-sandbox-guard.ts`), elsewhere prompt rules do.
  * Issue #2043; see `decisions/2026/10/26/narrow-dev3-agent-permissions.md`.
  */
 export const DEV3_AUTO_APPROVED_SUBCOMMANDS = [
 	"current", "task", "tasks", "note", "overview", "label", "review", "spaces", "space",
 	"projects list", "project list", "keep-alive", "events", "message", "notify", "attention",
-	"peek", "show-image", "show-video", "show-artifact", "artifact-template", "conversations",
+	"peek", "show-image", "show-media", "show-artifact", "artifact-template", "conversations",
 	"vents", "pr", "config show", "config export", "automations list", "automations show",
-	"automations templates", "agent list", "agent resume", "dev-server status", "dev-server logs",
+	"automations templates", "agent list", "agent resume", "agent exit", "dev-server status", "dev-server logs",
 	"dev-server stop", "pane list", "pane logs", "pane close", "ui state",
+	"stats productivity", "stats usage", "stats limits", "stats memory", "stats prices", "approvals list",
 ] as const;
 
 /**

@@ -88,8 +88,15 @@ export interface TaskHeaderUserLayout {
 }
 
 export interface GlobalSettings {
+	/** Always a terminal agent: CLI spawns, automations on "default", older builds and every terminal path read it. */
 	defaultAgentId: string;
 	defaultConfigId: string;
+	/**
+	 * The Launch dialog's default when it is dev3 (own harness), which `defaultAgentId` must never name. Read only while
+	 * Own harness is on; otherwise the launch default is `defaultAgentId`. See `launchDefault` in shared/dev3-agent.ts.
+	 */
+	defaultLaunchAgentId?: string;
+	defaultLaunchConfigId?: string;
 	/**
 	 * Secondary order inside a priority band, shared by the Kanban board and the
 	 * Active Tasks sidebar. `oldest-first` floats the task whose status changed
@@ -162,6 +169,12 @@ export interface GlobalSettings {
 	 * too, not only for the next launch.
 	 */
 	freezeDiagnosticsEnabled?: boolean;
+	/**
+	 * Beta: dev3's own agent harness. Off unless the key is an explicit `true`.
+	 * While off, harness tasks are hidden everywhere — board, search, CLI,
+	 * notifications — and nothing runs for them; their data stays on disk.
+	 */
+	experimentalOwnHarness?: boolean;
 	/** Effective hidden ids, retained for older installed versions. */
 	hiddenControls?: string[];
 	/** Personal choices survive applying and removing the Simplified Mode preset. */
@@ -269,6 +282,18 @@ export interface GlobalSettings {
 	 * the desktop app, which has its own updater.
 	 */
 	remoteSilentUpdate?: boolean;
+	/**
+	 * In a browser tab (remote mode), ask before the tab closes or navigates away
+	 * via the browser's own `beforeunload` prompt. Default ON; only an explicit
+	 * false is stored. No effect on the desktop app.
+	 */
+	remoteConfirmTabClose?: boolean;
+	/**
+	 * Desktop Chromium tab (remote mode): enter fullscreen on the first click so
+	 * Keyboard Lock hands ⌘W / Ctrl+W / Ctrl+T / digits to the page. Default ON;
+	 * only an explicit false is stored. Phones always auto-engage.
+	 */
+	remoteAutoFullscreen?: boolean;
 	preventSleepWhileRunning?: boolean; // keep a sleep inhibitor running while the app is open
 	skipQuitDialog?: boolean; // suppress the "tmux keeps running" quit confirmation
 	/**
@@ -327,12 +352,15 @@ export interface GlobalSettings {
 	 * injection and the indicator.
 	 */
 	agentRateLimitTracking?: boolean;
+	/** Prefix dev3's Claude statusLine segment with the session's account label (email
+	 *  when it has none). Default off; needs `agentRateLimitTracking`, which injects the wrapper. */
+	statusLineShowAccount?: boolean;
 	/**
 	 * Harnesses whose default for new launches is "Auto" — the usage-balanced
 	 * router — instead of the registry's specific default account. The registry
 	 * `activeId` stays untouched so older builds keep a valid default.
 	 */
-	autoAccountDefault?: { claude?: true; codex?: true };
+	autoAccountDefault?: { claude?: true; codex?: true; agy?: true };
 	/**
 	 * Logins Auto never picks, in any project — e.g. a personal account kept out
 	 * of a work pool. Same keys as `Project.autoAccountExclusions`.
@@ -360,6 +388,8 @@ export interface GlobalSettings {
 	 * applied to the completion dialog: that one destroys a worktree.
 	 */
 	agentLaunchAutoApproveMinutes?: number;
+	/** When false, a same-task request closes without asking; a request from another task always asks. Undefined ⇒ ask. */
+	confirmExtraAgentClose?: boolean;
 	/** Where the CPU and disk readouts turn yellow / red. Sparse: absent keys use the defaults. */
 	resourceLevels?: Partial<ResourceLevels>;
 	/** Inactivity before a hibernation suggestion; absent uses 24 hours, 0 disables. */
@@ -480,7 +510,9 @@ export type FilePreviewResult =
 	| { kind: "binary"; size: number }
 	| { kind: "too-large"; size: number }
 	| { kind: "directory" }
-	| { kind: "not-found" };
+	| { kind: "not-found" }
+	/** No allowed root covers the path, so it was never looked up. */
+	| { kind: "outside-allowed" };
 
 export interface TipState {
 	snoozedUntil: number; // timestamp — all tips hidden until this time

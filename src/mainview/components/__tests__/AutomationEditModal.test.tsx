@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Automation, Project } from "../../../shared/types";
 import { I18nProvider } from "../../i18n";
@@ -10,6 +10,7 @@ vi.mock("../../rpc", () => ({
 			createAutomation: vi.fn(() => Promise.resolve()),
 			updateAutomation: vi.fn(() => Promise.resolve()),
 			getAgents: vi.fn(() => Promise.resolve([])),
+			checkAgentAvailability: vi.fn(() => Promise.resolve([])),
 		},
 	},
 	isElectrobun: true,
@@ -194,5 +195,22 @@ describe("AutomationEditModal — completion", () => {
 			</I18nProvider>,
 		);
 		expect(screen.getByText(/No approval dialog/)).toBeInTheDocument();
+	});
+});
+
+describe("AutomationEditModal — agent list order", () => {
+	it("lists installed agents first, keeping the configured order inside each group", async () => {
+		const agent = (id: string, name: string) => ({ id, name, baseCommand: id, isDefault: true, configurations: [], defaultConfigId: "" });
+		vi.mocked(api.request.getAgents).mockResolvedValueOnce([agent("a", "Alpha"), agent("b", "Beta"), agent("c", "Gamma")] as never);
+		vi.mocked(api.request.checkAgentAvailability).mockResolvedValueOnce([{ agentId: "a", installed: false }] as never);
+		const user = userEvent.setup();
+		renderCreate();
+		const trigger = screen.getByLabelText("Agent");
+		await user.click(trigger);
+		const listbox = document.getElementById(trigger.getAttribute("aria-controls")!) as HTMLElement;
+		await waitFor(() => {
+			const names = Array.from(listbox.querySelectorAll('[role="option"]')).map((o) => o.textContent);
+			expect(names.slice(-3)).toEqual(["Beta", "Gamma", "Alpha"]);
+		});
 	});
 });

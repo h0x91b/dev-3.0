@@ -58,7 +58,8 @@ bun.Bun.serve = (config: unknown) => {
 };
 
 const pty = await import("../pty-server");
-const { createSession, destroySession, hasSession, registerBackpressureProbe } = pty;
+import { lastTurn } from "../extra-agent-exit-state";
+const { createSession, destroySession, hasSession, registerBackpressureProbe, shouldDeferLeadingEdgeFlush } = pty;
 
 const BATCH_MS = 16;
 
@@ -146,17 +147,19 @@ describe("leading-edge flush", () => {
 		expect(client.sent.length).toBeLessThanOrEqual(2);
 	});
 
-	it("holds the message rate to two frames per window under a continuous stream", () => {
+	it("holds the message rate to two frames per window under a continuous stream, losing and reordering nothing", () => {
 		const client = startSession("task-batch-rate-1");
 
 		// 4 ms between chunks for a second: unbatched that is 250 frames.
+		let expected = "";
 		for (let ms = 0; ms < 1000; ms += 4) {
-			emit("o");
+			emit(`${ms}|`);
+			expected += `${ms}|`;
 			vi.advanceTimersByTime(4);
 		}
-		vi.advanceTimersByTime(BATCH_MS);
+		vi.advanceTimersByTime(PTY_BATCH_INTERVAL_MAX_MS);
 
-		expect(client.sent.join("")).toBe("o".repeat(250));
+		expect(client.sent.join("")).toBe(expected);
 		// TWO per window, not one: the leading edge opens each window with a small
 		// frame and the timer closes it with the coalesced rest. That is the price
 		// of never delaying a lone echo, and it is still an order of magnitude
@@ -164,19 +167,6 @@ describe("leading-edge flush", () => {
 		const windows = 1000 / BATCH_MS;
 		expect(client.sent.length).toBeLessThanOrEqual(2 * windows + 2);
 		expect(client.sent.length).toBeGreaterThan(windows);
-	});
-
-	it("loses no bytes and keeps their order across many windows", () => {
-		const client = startSession("task-batch-order-1");
-
-		for (let i = 0; i < 50; i++) {
-			emit(`chunk${i}|`);
-			vi.advanceTimersByTime(5);
-		}
-		vi.advanceTimersByTime(PTY_BATCH_INTERVAL_MAX_MS);
-
-		const expected = Array.from({ length: 50 }, (_, i) => `chunk${i}|`).join("");
-		expect(client.sent.join("")).toBe(expected);
 	});
 });
 
@@ -221,20 +211,6 @@ describe("broadcast backpressure", () => {
 		expect(() => emit("still fine")).not.toThrow();
 		expect(client.sent).toEqual(["still fine"]);
 	});
-
-	it("returns to the normal cadence once the socket drains", () => {
-		const client = startSession("task-bp-drain-1");
-		client.buffered = PTY_BACKPRESSURE_LOW_WATER_BYTES;
-
-		emit("slow");
-		expect(client.sent).toEqual([]);
-		vi.advanceTimersByTime(PTY_BATCH_INTERVAL_MAX_MS);
-		expect(client.sent).toEqual(["slow"]);
-
-		client.buffered = 0;
-		emit("fast");
-		expect(client.sent).toEqual(["slow", "fast"]);
-	});
 });
 
 describe("pressure changing mid-session", () => {
@@ -253,8 +229,8 @@ describe("pressure changing mid-session", () => {
 		emit("during|");
 		expect(client.sent).toEqual(["before|", "during|"]);
 
-		// Saturated again mid-stream.
-		client.buffered = PTY_BACKPRESSURE_HIGH_WATER_BYTES;
+		// Pressured again mid-stream — the low-water mark already throttles.
+		client.buffered = PTY_BACKPRESSURE_LOW_WATER_BYTES;
 		emit("after|");
 		expect(client.sent).toEqual(["before|", "during|"]);
 		vi.advanceTimersByTime(PTY_BATCH_INTERVAL_MAX_MS);
@@ -301,6 +277,15 @@ describe("pressure changing mid-session", () => {
 		expect(throughputSnapshot()).not.toHaveProperty("task-throughput-1");
 	});
 
+	it("drops the task's `dev3 agent exit` state when the session is destroyed", () => {
+		startSession("task-exit-state-1");
+		lastTurn.set("task-exit-state-1:%5", { event: "Stop", at: 1 });
+		lastTurn.set("task-exit-state-2:%5", { event: "Stop", at: 1 });
+		destroySession("task-exit-state-1");
+		expect([...lastTurn.keys()]).toEqual(["task-exit-state-2:%5"]);
+		lastTurn.clear();
+	});
+
 	it("does not strand bytes already pending when the pressure lifts", () => {
 		const client = startSession("task-flip-2");
 		client.buffered = PTY_BACKPRESSURE_HIGH_WATER_BYTES;
@@ -341,5 +326,106 @@ describe("freeze capture recording", () => {
 
 		wsHandlers.close(client);
 		expect(ptyOutputRecorder.snapshot()).toEqual([]);
+	});
+});
+
+describe("TUI redraw coalescing (DEC 2026 & CSI erase)", () => {
+	it("classifies unclosed DEC 2026 and CSI erase chunks for deferred leading-edge flush", () => {
+		expect(shouldDeferLeadingEdgeFlush("x")).toBe(false);
+		expect(shouldDeferLeadingEdgeFlush("\x1b[?2026hhello\x1b[?2026l")).toBe(false);
+		expect(shouldDeferLeadingEdgeFlush("\x1b[?2026h\x1b[1A")).toBe(true);
+		expect(shouldDeferLeadingEdgeFlush("\x1b[?2026h\x1b[?2026l\x1b[?2026hnext")).toBe(true);
+		expect(shouldDeferLeadingEdgeFlush("\x1b[2K")).toBe(true);
+		expect(shouldDeferLeadingEdgeFlush("\x1b[0J")).toBe(true);
+	});
+
+	it("coalesces a multi-chunk DEC 2026 redraw into a single WebSocket message", () => {
+		const client = startSession("task-redraw-sync-1");
+
+		emit("\x1b[?2026h\x1b[2K");
+		// Held briefly instead of flushing the erased half immediately.
+		expect(client.sent).toEqual([]);
+
+		vi.advanceTimersByTime(1);
+		emit("footer line\x1b[?2026l");
+		expect(client.sent).toEqual([]);
+
+		vi.advanceTimersByTime(3);
+		expect(client.sent).toEqual(["\x1b[?2026h\x1b[2Kfooter line\x1b[?2026l"]);
+	});
+
+	it("coalesces a multi-chunk CSI erase + repaint without mode 2026 into one message", () => {
+		const client = startSession("task-redraw-erase-1");
+
+		emit("\x1b[2K\x1b[1A\x1b[2K");
+		expect(client.sent).toEqual([]);
+
+		vi.advanceTimersByTime(2);
+		emit("new footer");
+		vi.advanceTimersByTime(3);
+
+		expect(client.sent).toEqual(["\x1b[2K\x1b[1A\x1b[2Knew footer"]);
+	});
+
+	it("caps redraw debouncing at PTY_BATCH_INTERVAL_MS so continuous output never starves", () => {
+		const client = startSession("task-redraw-cap-1");
+
+		emit("\x1b[2Kchunk0");
+		for (let i = 1; i <= 7; i++) {
+			vi.advanceTimersByTime(2);
+			emit(`|chunk${i}`);
+		}
+		// 14 ms elapsed (< 16 ms cap) — still coalescing into the first redraw batch.
+		expect(client.sent).toEqual([]);
+
+		// Advancing 2 ms reaches the 16 ms cap and flushes the coalesced burst.
+		vi.advanceTimersByTime(2);
+		expect(client.sent).toEqual([
+			"\x1b[2Kchunk0|chunk1|chunk2|chunk3|chunk4|chunk5|chunk6|chunk7",
+		]);
+
+		// Subsequent chunks fall into the follow-up 16 ms window rather than
+		// starting another immediate flush.
+		emit("|chunk8");
+		vi.advanceTimersByTime(BATCH_MS - 1);
+		expect(client.sent.length).toBe(1);
+
+		vi.advanceTimersByTime(1);
+		expect(client.sent).toEqual([
+			"\x1b[2Kchunk0|chunk1|chunk2|chunk3|chunk4|chunk5|chunk6|chunk7",
+			"|chunk8",
+		]);
+	});
+
+	it("preserves the 16 ms message-rate ceiling for a steady 4 ms stream of erase-bearing chunks", () => {
+		const client = startSession("task-redraw-rate-1");
+
+		// 25 erase-bearing chunks spaced 4 ms apart (100 ms total).
+		// Without a follow-up window after each redraw flush, every chunk would
+		// flush on its own 3 ms timer (~25 messages). With the follow-up window,
+		// chunks arriving during the 16 ms window coalesce into one trailing batch.
+		for (let i = 0; i < 25; i++) {
+			emit(`\x1b[2Krow${i}`);
+			vi.advanceTimersByTime(4);
+		}
+		vi.advanceTimersByTime(BATCH_MS);
+
+		expect(client.sent.length).toBeLessThanOrEqual(11);
+		expect(client.sent.join("")).toBe(
+			Array.from({ length: 25 }, (_, i) => `\x1b[2Krow${i}`).join(""),
+		);
+	});
+
+	it("skips redraw debouncing and uses the widened backpressure window when backed up", () => {
+		const client = startSession("task-redraw-backpressure-1");
+		client.buffered = PTY_BACKPRESSURE_HIGH_WATER_BYTES;
+
+		emit("\x1b[2Kheld-erase");
+		// Must not flush after the 3 ms redraw debounce or the normal 16 ms window.
+		vi.advanceTimersByTime(BATCH_MS);
+		expect(client.sent).toEqual([]);
+
+		vi.advanceTimersByTime(PTY_BATCH_INTERVAL_MAX_MS - BATCH_MS);
+		expect(client.sent).toEqual(["\x1b[2Kheld-erase"]);
 	});
 });

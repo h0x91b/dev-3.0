@@ -12,8 +12,9 @@ import Electrobun, {
 	Utils,
 } from "electrobun/bun";
 import { startDisplayWatch } from "./display-watch";
-import { handlers, setPushMessage, getPushMessage, handleBellAutoStatus, startMergeDetectionPoller, startPRDetectionPoller, handlePaneExited, setAppForeground, isAppForeground, setFocusMode, getActiveContext } from "./rpc-handlers";
+import { handlers, setPushMessage, getPushMessage, handleBellAutoStatus, startMergeDetectionPoller, startPRDetectionPoller, routePaneExited, setAppForeground, isAppForeground, setFocusMode, getActiveContext } from "./rpc-handlers";
 import { applyFreezeDiagnosticsSetting, configureFreezeDiagnostics, recordFreezeDiagnostic, stopFreezeDiagnostics } from "./freeze-diagnostics";
+import { startPageMemorySampler } from "./page-memory";
 import { resolve } from "node:path";
 import { startRendererWatchdog } from "./renderer-watchdog";
 import { applyArtifactFreezeRecovery, markArtifactFreezeRecovered, recordArtifactFreezeEvidence } from "./artifact-freeze-recovery";
@@ -23,12 +24,19 @@ import {
 	getLocalVersion,
 	downloadUpdateForChannel,
 	isUpdateAlreadyReady,
+	onUpdaterDownloadProgress,
+	attachUpdaterStatusFeed,
+	shouldAnnounceDownload,
+	updatesDisabled,
 } from "./updater";
 import { loadSettings, loadSettingsSync } from "./settings";
+import { setOwnHarnessEnabled } from "./harness-visibility";
+import { configureHarnessRuntime } from "./harness/runner";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { telemetryBootstrapScript } from "./analytics-identity";
 import { shouldAutoOpenDevTools } from "./devtools-auto-open";
-import { installSignalQuitConfirmation, isQuitConfirmed, markQuitConfirmed, markQuitDialogPending } from "./quit-manager";
+import { armQuitDialogWatchdog, installSignalQuitConfirmation, isQuitConfirmed, markQuitConfirmed, markQuitDialogPending, quitDialogAckTimeoutMs } from "./quit-manager";
+import { installSignalQuitWatch } from "./signal-quit-watch";
 import { initNativeNotifications } from "./native-notifications";
 import { adoptNativeWindowsMenu } from "./native-window-menu";
 import { initNativeMouseNav } from "./native-mouse-nav";
@@ -37,6 +45,7 @@ import { markPendingDeepLinkNav } from "./deep-link-nav";
 import { resolveDeepLink } from "./deep-link";
 import { parseDeepLink } from "../shared/deep-link";
 import { createLogger, getLogPath } from "./logger";
+import { redirectHostStderr, scheduleReportPreviousHostCrashes } from "./host-crash-capture";
 import { dropTaskEnvFromOsLaunch, readParentPid } from "./launch-origin";
 import { writeAppReadyMarker } from "./app-ready-marker";
 import {
@@ -59,8 +68,11 @@ import { killModelSidecarNow } from "./model-sidecar";
 import { installAgentSkills } from "./agent-skills";
 import { retireLowBattery } from "./low-battery";
 import { managedCliWriteAllowed } from "./managed-cli-guard";
+import { syncCodexAccountRules } from "./agent-accounts";
 import { ensureCodexConfigFile } from "./codex-config";
 import { ensureWindowsShortcuts } from "./windows-shortcuts";
+import { reconcileLinuxDesktopEntry } from "./linux-desktop-entry";
+import { runningLinuxBundleRoot } from "./linux-update/apply";
 import { buildSourceLabel, makeTitle } from "./app-utils";
 import { buildApplicationMenu, getMenuContext, MENU_ACTIONS, onMenuContextChange, type MenuContext } from "../shared/application-menu";
 import { openLogsDirectory } from "./menu-actions";
@@ -75,11 +87,13 @@ import type { WindowState } from "./window-state";
 import { pushEverywhere } from "./push-targets";
 import electrobunConfig, { cliBinaryName } from "../../electrobun.config";
 import { BUILD_BRANCH, BUILD_COMMIT, BUILD_TIME, UPDATES_DISABLED } from "../shared/build-info.generated";
+import { installManagedCli } from "./managed-cli-install";
 import { existsSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { rehydrateTaskLifecycles } from "./lifecycle/rehydrate";
-import { decideLaunchActivation, handOffToRunningInstance, requestOverUnixSocket, setLaunchActivationHost, shouldTryLaunchHandoff } from "./launch-handoff";
+import { decideLaunchActivation, handOffToRunningInstance, isWarnableMacPeer, requestOverUnixSocket, setLaunchActivationHost, setRunningPeerNotice, shouldTryLaunchHandoff } from "./launch-handoff";
 import { discoverPeerSockets } from "./instance-broadcast";
+import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
 
 const log = createLogger("main");
 
@@ -106,6 +120,8 @@ process.on("unhandledRejection", (reason) => {
 });
 
 const APP_VERSION = electrobunConfig.app.version;
+/** What the macOS handoff compares (a replaced bundle keeps its path); the time covers an "unknown" commit. */
+const LAUNCH_BUILD = `${APP_VERSION}+${BUILD_COMMIT}@${BUILD_TIME}`;
 
 let lastBuildTime = BUILD_TIME;
 
@@ -126,16 +142,30 @@ log.info("Log files", { dir: getLogPath() });
 	if (removed.length > 0) log.info("Launched by the OS: dropped the task env inherited from a dev3 pane", { removed });
 }
 
-// ── Linux: a relaunch hands off to the running instance (issue #2039) ──
+// ── Linux and macOS: a relaunch hands off to the running instance (issue #2039) ──
 // Before anything writes shared state: a window-less instance left behind by
 // a closed window opens a window instead of a second backend starting.
 if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
-	const takenOverBy = await handOffToRunningInstance({ peers: discoverPeerSockets, request: requestOverUnixSocket, bundle: PATHS.VIEWS_FOLDER });
-	if (takenOverBy) {
-		log.info("A running instance opened its window for this launch — exiting", { endpoint: takenOverBy });
+	const handoff = await handOffToRunningInstance({
+		peers: discoverPeerSockets,
+		request: requestOverUnixSocket,
+		bundle: PATHS.VIEWS_FOLDER,
+		build: LAUNCH_BUILD,
+		isWarnablePeer: process.platform === "darwin" ? isWarnableMacPeer : undefined,
+	});
+	if (handoff.takenOverBy) {
+		log.info("A running instance opened its window for this launch - exiting", { endpoint: handoff.takenOverBy });
 		await hardExit(0);
 	}
+	if (handoff.conflicts.length > 0 && process.platform === "darwin") {
+		log.warn("Another dev3 build is running on the same data - warning the user", { conflicts: handoff.conflicts });
+		setRunningPeerNotice(handoff.conflicts);
+	}
 }
+
+// After the handoff: a relaunch that exits there must not add a crash file or prune a real crashed run's.
+await redirectHostStderr({ appBuild: LAUNCH_BUILD });
+scheduleReportPreviousHostCrashes();
 
 // ── Search PATH, before ANY binary lookup ──
 // Windows spells the variable `Path`; a JS env object need not fold the case, and
@@ -167,11 +197,11 @@ if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
 // resolveShellEnv() can take 5-30s on machines with heavy .zshrc — installing
 // the CLI after it means agents hit "no such file or directory" on startup.
 {
-	const { existsSync: fExists, mkdirSync: fMkdir, copyFileSync: fCopy, chmodSync: fChmod,
-		readFileSync: fRead, appendFileSync: fAppend, renameSync: fRename, unlinkSync: fUnlink } = await import("node:fs");
+	const { existsSync: fExists, readFileSync: fRead, appendFileSync: fAppend } = await import("node:fs");
 	const { resolve: fResolve } = await import("node:path");
 
-	// Copy the compiled CLI binary from the app bundle to ~/.dev3.0/bin/.
+	// Copy the compiled CLI binary from the app bundle to ~/.dev3.0/bin/, plus the
+	// sidecar its `dev3 remote` uses to find this bundle's UI (managed-cli-install.ts).
 	// A single binary ships: `dev3` is both the CLI and — via `dev3 remote` — the
 	// headless server (the server is bundled behind a dynamic import; see
 	// src/cli/commands/remote.ts). Overwritten on every start so it always
@@ -179,38 +209,6 @@ if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
 	// Production: PATHS.VIEWS_FOLDER (<bundle>/Resources/app/views/) → ../cli/<name>
 	// Dev fallback: import.meta.dir (src/bun/) → ../cli/<name>
 	const cliBinDir = `${DEV3_HOME}/bin`;
-	const installBinary = (name: string): void => {
-		const prodSrc = fResolve(PATHS.VIEWS_FOLDER, "..", "cli", name);
-		const devSrc = fResolve(import.meta.dir, "..", "cli", name);
-		const bundledSrc = fExists(prodSrc) ? prodSrc : devSrc;
-		const dest = `${cliBinDir}/${name}`;
-		try {
-			fMkdir(cliBinDir, { recursive: true });
-			if (fExists(bundledSrc)) {
-				// Write to a temp sibling, chmod it, then atomically rename over the
-				// live path. copyFileSync truncates the destination in place, so an
-				// agent exec'ing `dev3` mid-copy (a real possibility — ~/.dev3.0 is
-				// shared across concurrently-running app instances, and every start
-				// rewrites this) could hit a partial binary → ENOEXEC. rename() is
-				// atomic within the same filesystem. (Same tmp+rename pattern as the
-				// data-layer atomic writes in data.ts.)
-				const tmpDest = `${dest}.tmp-${process.pid}`;
-				try {
-					fCopy(bundledSrc, tmpDest);
-					fChmod(tmpDest, 0o755);
-					fRename(tmpDest, dest);
-				} catch (copyErr) {
-					try { fUnlink(tmpDest); } catch { /* best-effort cleanup */ }
-					throw copyErr;
-				}
-				log.info(`${name} binary installed`, { from: bundledSrc, to: dest });
-			} else {
-				log.warn(`${name} binary not found in bundle (skip)`, { prodSrc, devSrc });
-			}
-		} catch (err) {
-			log.warn(`${name} setup failed (non-fatal)`, { error: String(err) });
-		}
-	};
 
 	// Windows ships `dev3.exe`; the bundle name is owned by electrobun.config so
 	// the copy map and this install path can never disagree.
@@ -219,7 +217,16 @@ if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
 	// copy owns the CLI every agent on the machine runs, and a worktree build
 	// landing on it silently swaps everyone onto an unmerged branch. See
 	// managed-cli-guard.ts.
-	if (managedCliWriteAllowed(PATHS.VIEWS_FOLDER, DEV3_HOME)) installBinary(cliBinaryName());
+	if (managedCliWriteAllowed(PATHS.VIEWS_FOLDER, DEV3_HOME)) {
+		const name = cliBinaryName();
+		installManagedCli({
+			name,
+			binDir: cliBinDir,
+			sources: [fResolve(PATHS.VIEWS_FOLDER, "..", "cli", name), fResolve(import.meta.dir, "..", "cli", name)],
+			viewsDir: PATHS.VIEWS_FOLDER,
+			commit: BUILD_COMMIT,
+		}, log);
+	}
 
 	// Install dev3 skill into all supported AI agent directories (~/.claude, ~/.codex, etc.).
 	// Overwritten on every start to match the running app version (same pattern as CLI binary).
@@ -296,6 +303,7 @@ if (shellEnv.path) {
 // Codex profile migration depends on `codex --version`. Run it only after the
 // user's shell PATH is available; the app bundle starts with a minimal PATH.
 await ensureCodexConfigFile(homedir());
+syncCodexAccountRules();
 
 // Windows has no other entry point: nothing but the unpublished Setup extractor
 // ever writes a .lnk, so without this a zip user cannot start dev3 after a reboot.
@@ -310,6 +318,24 @@ if (process.platform === "win32") {
 			}),
 		)
 		.catch((err) => log.warn("Skipping Windows shortcuts: the local channel is unknown", { error: String(err) }));
+}
+
+// An updater older than #2553 installed into a second bundle; the entry must follow the one running.
+if (process.platform === "linux") {
+	Promise.all([getLocalVersion(), Updater.appDataFolder()])
+		.then(([{ version, channel }, appDataFolder]) => {
+			if (updatesDisabled(channel)) return;
+			const runningRoot = runningLinuxBundleRoot(PATHS.VIEWS_FOLDER);
+			const result = reconcileLinuxDesktopEntry({
+				home: resolveUserHome(),
+				runningRoot,
+				runningVersion: version,
+				updaterAppRoot: resolve(appDataFolder, "app"),
+				hostTaskId: process.env.DEV3_TASK_ID || null,
+			});
+			log.info("Linux desktop entry reconciled", { result, runningRoot });
+		})
+		.catch((err) => log.warn("Could not reconcile the Linux desktop entry", { error: String(err) }));
 }
 
 if (shellEnv.lang) {
@@ -405,7 +431,7 @@ log.info("CLI socket server ready", { path: cliSocketPath });
 }
 
 // Side-effect: starts the PTY WebSocket server (dynamic import so PATH is patched first)
-const { setOnPtyDied, setOnBell, setOnPaneExited, setOnOsc52Copy, getActiveSessionIds, getPtyPort, registerBackpressureProbe } = await import("./pty-server");
+const { setOnPtyDied, setOnBell, setOnPaneExited, setOnOsc52Copy, getActiveSessionIds, getPtyPort, registerBackpressureProbe, refreshStalePaneExitedHooks } = await import("./pty-server");
 const { setNativeDevServerProbe, setNativePaneRecordsReader, startPortScanPoller, stopPortScanPoller } = await import("./port-scanner");
 const { startResourceMonitor, stopResourceMonitor } = await import("./resource-monitor");
 const { startRateLimitMonitor, stopRateLimitMonitor } = await import("./rate-limit-monitor");
@@ -440,12 +466,15 @@ configureHandoffWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "conversatio
 configureClonefileWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "clonefile-worker.js"));
 configureClipboardImageWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "clipboard-image-worker.js"));
 configureWorktreeCleanupWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "worktree-cleanup-worker.js"));
+configureHarnessRuntime(resolve(PATHS.VIEWS_FOLDER, ".."));
 configureFreezeDiagnostics({
 	workerPath: resolve(PATHS.VIEWS_FOLDER, "..", "freeze-diagnostics", "worker.ts"),
 	version: APP_VERSION, build: lastBuildTime,
 });
 // The saved switch decides, so a Finder launch behaves like a terminal one.
 applyFreezeDiagnosticsSetting(loadSettingsSync().freezeDiagnosticsEnabled === true);
+// Local page-memory log for h0x91b/dev-3.0#2370 — macOS only, never leaves the machine.
+void startPageMemorySampler();
 
 // --- Application Menu ---
 
@@ -490,7 +519,7 @@ const readiness = createRendererReadinessWatchdog({
  * The desktop launch produced no renderer. Print the diagnostic, tear down
  * everything this process owns, and leave with the documented code.
  *
- * `markQuitConfirmed()` first: the `before-quit` gate below asks the renderer to
+ * `markQuitConfirmed()` first: the `before-quit` handler below asks the renderer to
  * confirm, and there is no renderer to answer — without this the app would sit
  * alive forever (proven on Windows, decision 174).
  */
@@ -500,10 +529,9 @@ function failDesktopLaunch(timeoutMs: number): void {
 	// Synchronous, because hardExit() below skips any buffered flush.
 	try { writeSync(2, `${diagnostic}\n`); } catch { /* stderr is closed — the log file still has it */ }
 	markQuitConfirmed();
-	try { runGlobalQuitCleanup(); } catch (err) { log.warn("Cleanup during failed launch failed", { error: String(err) }); }
-	// Async only because the OS-level exit needs a dynamic bun:ffi import; it
-	// never returns, so there is nothing to await.
-	void hardExit(CLI_EXIT_CODE_RENDERER_UNAVAILABLE);
+	try { runGlobalQuitCleanup(); }
+	catch (err) { log.error("Cleanup failed after an unusable desktop launch", { error: String(err) }); }
+	hardExit(CLI_EXIT_CODE_RENDERER_UNAVAILABLE);
 }
 
 async function openMainWindow(restore?: WindowState, background = false) {
@@ -554,12 +582,15 @@ setOpenNewWindow(() => {
 
 // The other half of the launch handoff above: a newcomer of this same install
 // asks us for a window. Bring one back if none is open, else raise the focused one.
-setLaunchActivationHost((bundle) => {
+setLaunchActivationHost((bundle, build) => {
 	const decision = decideLaunchActivation({
 		platform: process.platform,
 		bundle,
 		ownBundle: PATHS.VIEWS_FOLDER,
+		build,
+		ownBuild: LAUNCH_BUILD,
 		hostTaskId: process.env.DEV3_TASK_ID || null,
+		devLaunch: process.env.DEV3_FRESH_START === "1",
 		windowCount: getWindowCount(),
 	});
 	if (decision.activated) {
@@ -567,7 +598,7 @@ setLaunchActivationHost((bundle) => {
 		if (decision.open) void openMainWindow();
 		else focusFocusedWindow();
 	}
-	return { activated: decision.activated, reason: decision.reason };
+	return { activated: decision.activated, reason: decision.reason, build: decision.build };
 });
 
 // Reopen every window the last session ended with, each on its own saved
@@ -608,6 +639,8 @@ setPushMessage((name, payload) => {
 // Initialize the backend gate before background pollers and CLI requests can
 // raise agent notifications. Queued entries flush when Focus Mode is disabled.
 setFocusMode(loadSettingsSync().focusMode === true);
+// Before any poller or CLI request reads a board: harness tasks stay hidden unless the beta is on.
+setOwnHarnessEnabled(loadSettingsSync().experimentalOwnHarness === true);
 
 applySavedTmuxPanePreferences(loadSettingsSync());
 
@@ -723,6 +756,8 @@ setTimeout(() => {
 		.catch((err) => log.warn("Model proxy autostart could not be scheduled", { error: String(err) }));
 }, 1500);
 
+scheduleStartupHostImagePrune();
+
 // Report processes earlier versions leaked out of finished task worktrees. Detect
 // only, never kill: ending a user's process needs a click (PRODUCT_UX_BIBLE §12.6).
 // Detached so a slow lsof cannot delay the window, and delayed so it does not
@@ -827,10 +862,13 @@ setOnOsc52Copy((payload) => {
 
 // Wire pane-exited notifications — remove dead pane entries from sessionState
 setOnPaneExited((taskId, paneId) => {
-	handlePaneExited(taskId, paneId).catch((err) => {
-		log.error("handlePaneExited unhandled error", { error: String(err) });
+	routePaneExited(taskId, paneId).catch((err) => {
+		log.error("routePaneExited unhandled error", { error: String(err) });
 	});
 });
+
+// Task sessions outlive the app: re-point those whose pane-exited hook is missing or on a dead port.
+void refreshStalePaneExitedHooks().catch((err) => log.warn("Refreshing stale pane-exited hooks failed", { error: String(err) }));
 
 function runGlobalQuitCleanup(): void {
 	log.info("App is quitting, running global cleanup");
@@ -859,10 +897,10 @@ function runGlobalQuitCleanup(): void {
 	try { killModelSidecarNow(); } catch (err) { log.warn("killModelSidecarNow failed", { error: String(err) }); }
 }
 
-// Terminal/OS signals (Ctrl+C in `bun run dev`, kill, shutdown) bypass the
-// quit dialog below — they mark the quit confirmed before Electrobun's own
-// SIGINT/SIGTERM handlers call Utils.quit().
+// Terminal/OS signals (Ctrl+C, kill) bypass the quit dialog below. A runtime that
+// delivers them to JS hits the listener; on macOS they arrive as a native quit request.
 installSignalQuitConfirmation();
+const signalQuitWatch = await installSignalQuitWatch();
 
 // Single quit gate for EVERY quit trigger — Cmd+Q, menu Quit, closing the last
 // window (red X / Cmd+W), updater restart. Fires once per attempt.
@@ -881,6 +919,11 @@ installSignalQuitConfirmation();
 // PULL the pending flag on mount — a push would race the not-yet-mounted
 // renderer and get lost.
 Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
+	const signal = signalQuitWatch?.consume();
+	if (signal && !isQuitConfirmed()) {
+		log.info("Quit requested by a signal - skipping the confirmation dialog", { signal });
+		markQuitConfirmed();
+	}
 	if (isQuitConfirmed()) {
 		runGlobalQuitCleanup();
 		return;
@@ -899,6 +942,7 @@ Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 	// Cancel this quit and ask for confirmation.
 	e.response = { allow: false };
 
+	const ackTimeoutMs = quitDialogAckTimeoutMs(!!getFocusedWindow());
 	if (getFocusedWindow()) {
 		// Bring the window to the front first. A dock right-click → Quit does NOT
 		// activate the app on macOS, so without this the dialog would sit behind
@@ -913,6 +957,11 @@ Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 		markQuitDialogPending();
 		void openMainWindow();
 	}
+	armQuitDialogWatchdog(() => {
+		log.warn("No window showed the quit dialog - quitting without confirmation", { timeoutMs: ackTimeoutMs });
+		markQuitConfirmed();
+		Utils.quit();
+	}, ackTimeoutMs);
 });
 
 // A native notification click (macOS shim) only brings the window forward —
@@ -975,6 +1024,9 @@ const sendUpdateProgress = (status: string, progress?: number) => {
 	pushEverywhere("updateDownloadProgress", { status, progress });
 };
 
+onUpdaterDownloadProgress(sendUpdateProgress);
+attachUpdaterStatusFeed();
+
 // --- Menu Event Handlers ---
 
 Electrobun.events.on("application-menu-clicked", async (e) => {
@@ -1030,12 +1082,11 @@ Electrobun.events.on("application-menu-clicked", async (e) => {
 			} else if (result.updateAvailable) {
 				// Already downloaded — answer instantly with the ready prompt instead
 				// of downloading the same tar again (issue #1072).
-				if (isUpdateAlreadyReady(result.version)) {
+				if (isUpdateAlreadyReady(result.hash)) {
 					sendUpdateProgress("idle");
 					pushEverywhere("updateAvailable", {
 						version: result.version,
 						changelog: result.changelog,
-						reminder: true,
 					});
 					return;
 				}
@@ -1106,16 +1157,16 @@ startAutoCheck(
 		const dlResult = await downloadUpdateForChannel(settings.updateChannel, sendUpdateProgress);
 		if (dlResult.ok) {
 			log.info("Auto-download complete, notifying renderer", { version });
-			pushEverywhere("updateAvailable", { version, changelog });
+			const silent = !shouldAnnounceDownload(dlResult.replacedReady);
+			pushEverywhere("updateAvailable", silent ? { version, changelog, silent: true } : { version, changelog });
 		} else {
 			log.error("Auto-download failed", { error: dlResult.error });
 			sendUpdateProgress("error");
 		}
 	},
-	sendUpdateProgress,
 	(version, changelog) => {
 		log.info("Re-prompting for the downloaded update", { version });
-		pushEverywhere("updateAvailable", { version, changelog, reminder: true });
+		pushEverywhere("updateAvailable", { version, changelog });
 	},
 );
 

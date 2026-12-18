@@ -6,7 +6,7 @@ import { load } from "js-toml";
 import { buildCodexHooks, AGENT_STATUS_HOOK_EVENTS, mentionsDev3Cli } from "../shared/agent-hooks";
 import { type CliVersion, isCliVersionAtLeast, parseCliVersion } from "../shared/agent-model-cli-requirements";
 import type { HookCliDialect } from "../shared/dev3-cli-path";
-import { ensureCodexDev3Rules } from "./codex-rules";
+import { syncCodexDev3Rules } from "./codex-rules";
 import { createLogger } from "./logger";
 import { spawn } from "./spawn";
 import { agentBinaryPathOverride, enforcedCustomBinaryPaths } from "./executable";
@@ -671,7 +671,7 @@ export function pruneOrphanedMcpServers(
 }
 
 /**
- * Whether a trusted path lives inside a dev3-owned root (`worktrees` or `ops`).
+ * Whether a trusted path lives inside a dev3-owned root (`worktrees`, `harness-worktrees` or `ops`).
  * Separators are normalized because dev3 writes both dialects on Windows: trust
  * entries come from `realpath` (backslashes) while `DEV3_HOME` is built with
  * forward slashes. The roots themselves are NOT dev3 trust paths — dev3 trusts
@@ -681,7 +681,7 @@ export function isDev3TrustPath(projectPath: string, dev3Home: string): boolean 
 	const normalize = (value: string) => value.replaceAll("\\", "/").replace(/\/+$/, "");
 	const root = normalize(dev3Home);
 	const target = normalize(projectPath);
-	return [`${root}/worktrees/`, `${root}/ops/`].some((prefix) => target.startsWith(prefix)) || isInProjectTaskPath(target);
+	return [`${root}/worktrees/`, `${root}/harness-worktrees/`, `${root}/ops/`].some((prefix) => target.startsWith(prefix)) || isInProjectTaskPath(target);
 }
 
 /**
@@ -788,22 +788,29 @@ export function resetCodexHelpProbe(): void {
 	codexHelpProbe = undefined;
 }
 
-let codexVersionProbe: Promise<string | null> | undefined;
+const codexVersionProbes = new Map<string, Promise<string | null>>();
 
 export function resetCodexVersionProbe(): void {
-	codexVersionProbe = undefined;
+	codexVersionProbes.clear();
 }
 
-export function detectCodexVersion(): Promise<string | null> {
-	return codexVersionProbe ??= probeCodex("--version");
+/** `<binary> --version`, probed once per binary: the launch gate and the model
+ *  picker must read the same answer for the binary a launch actually runs. */
+export function detectCodexVersion(binary = "codex"): Promise<string | null> {
+	let probe = codexVersionProbes.get(binary);
+	if (!probe) {
+		probe = probeCodex("--version", binary);
+		codexVersionProbes.set(binary, probe);
+	}
+	return probe;
 }
 
-async function probeCodex(flag: "--version" | "--help"): Promise<string | null> {
+async function probeCodex(flag: "--version" | "--help", binary = "codex"): Promise<string | null> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let proc: ReturnType<typeof spawn> | undefined;
 	const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
 	try {
-		proc = spawn(["codex", flag], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+		proc = spawn([binary, flag], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
 		const read = async (stream: ReadableStream<Uint8Array> | undefined): Promise<string> => {
 			if (!stream) return "";
 			const reader = stream.getReader();
@@ -1708,10 +1715,13 @@ export async function ensureCodexConfigFile(homePath: string): Promise<void> {
 	const configPath = join(homePath, ".codex", "config.toml");
 	const worktreesPath = joinLike(homePath, ".dev3.0", "worktrees");
 	const socketsPath = joinLike(homePath, ".dev3.0", "sockets");
+	const codexHome = join(homePath, ".codex");
+	const codexHomeExists = existsSync(codexHome);
+	if (codexHomeExists) syncCodexDev3Rules(codexHome, homePath);
 	const codexVersion = await detectCodexVersion();
 	if (codexVersion === null) return;
+	if (!codexHomeExists) syncCodexDev3Rules(codexHome, homePath);
 	const syntax = getCodexSyntaxForVersion(codexVersion);
-	ensureCodexDev3Rules(join(homePath, ".codex"), homePath);
 
 	try {
 		let content: string | null = null;

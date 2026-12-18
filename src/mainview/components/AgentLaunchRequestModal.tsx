@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import { renderTaskLinks, taskLinkSlot, taskTitleSlot } from "./TaskSeqLink";
 import { findAgentConfig } from "../../shared/agent-live-models";
+import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId, withoutDev3Agent } from "../../shared/dev3-agent";
+import { useDev3LaunchBlocked } from "./AgentAccountIndicator";
 import type { AgentCheckResult, AgentLaunchChoice, AgentLaunchRequest, CodingAgent, GlobalSettings, LaunchVariant, TaskPriority } from "../../shared/types";
 import { api } from "../rpc";
+import { RPC_STATUS_EVENT } from "../diagnostics";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import { useT } from "../i18n";
+import { useProjectPrivacy } from "../sensitive-projects";
 import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { useFocusTrap } from "../utils/useFocusTrap";
 import { useReducedMotion } from "../utils/useReducedMotion";
@@ -13,6 +18,7 @@ import ResumeAccountPicker, { isClaudePane, savedResumeAccount } from "./ResumeA
 import AgentPickerSkeleton from "./AgentPickerSkeleton";
 import MemoryPressureBanner from "./MemoryPressureBanner";
 import TaskDialogSubjectCard from "./TaskDialogSubjectCard";
+import { useTaskPriorityEditor } from "../hooks/useTaskPriorityEditor";
 import ApprovalReasonNote from "./ApprovalReasonNote";
 import OpenDependenciesNote from "./OpenDependenciesNote";
 
@@ -25,15 +31,20 @@ const NOT_INSTALLED_ID = "agent-launch-not-installed";
  * `defaultConfigId` from a different harness, which renders an empty Mode.
  */
 function defaultVariant(agents: CodingAgent[], settings: GlobalSettings): LaunchVariant {
-	let agentId: string | null = settings.defaultAgentId ?? null;
+	// A dev3 default applies only where dev3 is offered (a task launch with Own harness on); a spawn gets the terminal one.
+	const fallback = agents.some((a) => a.id === DEV3_AGENT_ID)
+		? launchDefault(settings, true)
+		: { agentId: settings.defaultAgentId, configId: settings.defaultConfigId };
+	let agentId: string | null = fallback.agentId ?? null;
 	let agent = agentId ? agents.find((a) => a.id === agentId) : null;
 	if (!agent && agents.length > 0) {
 		agent = agents[0];
 		agentId = agent.id;
 	}
-	const globalConfig = settings.defaultConfigId && agent?.configurations.some((c) => c.id === settings.defaultConfigId)
-		? settings.defaultConfigId
-		: null;
+	const configMatches = agent?.id === DEV3_AGENT_ID
+		? parseDev3ConfigId(fallback.configId) != null
+		: !!agent?.configurations.some((c) => c.id === fallback.configId);
+	const globalConfig = fallback.configId && configMatches ? fallback.configId : null;
 	return {
 		agentId,
 		configId: globalConfig ?? agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? null,
@@ -57,6 +68,19 @@ interface AgentLaunchRequestModalProps {
 	onRespond: (approved: boolean, launch?: AgentLaunchChoice) => void;
 }
 
+/** Says why the dialog is missing data and offers a retry that does not wait for a reconnect. */
+function LoadFailedNote({ message, onRetry }: { message: string; onRetry: () => void }) {
+	const t = useT();
+	return (
+		<p data-testid="agent-launch-load-failed" className="text-fg-3 text-xs">
+			{message}{" "}
+			<button type="button" data-testid="agent-launch-load-retry" onClick={onRetry} className="text-accent hover:text-accent-emphasis font-medium">
+				{t("agentLaunch.loadRetry")}
+			</button>
+		</p>
+	);
+}
+
 /**
  * An agent asked to set another task running. Identity treatment matches every
  * other agent-initiated dialog (accent border, AI badge, Decline autofocused),
@@ -71,6 +95,10 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	const t = useT();
 	const trapRef = useFocusTrap<HTMLDivElement>();
 	const reducedMotion = useReducedMotion();
+	const { maskClass } = useProjectPrivacy();
+	const mask = maskClass(request.projectId);
+	// The asker's text blurs when either board is sensitive.
+	const requesterMask = mask || maskClass(request.requesterProjectId);
 	const [agents, setAgents] = useState<CodingAgent[]>([]);
 	const [globalSettings, setGlobalSettings] = useState<GlobalSettings | null>(null);
 	// One row per variant the launch will start. Exactly one until the user adds
@@ -83,21 +111,56 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	const [launching, setLaunching] = useState(false);
 	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
 
+	// Over a flapping remote socket either read can reject; a one-shot load would
+	// leave the dialog waiting forever. It retries on every reconnect and on Retry.
+	const [loadFailed, setLoadFailed] = useState(false);
+	const retryLoadRef = useRef<() => void>(() => {});
 	useEffect(() => {
-		api.request.checkAgentAvailability().then(setAgentAvailability).catch(() => {});
-		Promise.all([
-			api.request.getAgents(),
-			api.request.getGlobalSettings(),
-		]).then(([a, gs]) => {
-			setAgents(a);
-			setGlobalSettings(gs);
-			// Nothing is interactive until settings land (the picker is a skeleton and
-			// there is no add affordance), so this can seed the list outright.
-			// A requester's suggestion only preselects; one naming an agent that has
-			// since disappeared falls back to the default rather than an empty picker.
-			const suggested = request.suggested && a.some((agent) => agent.id === request.suggested?.agentId) ? request.suggested : null;
-			setVariants([request.spawn?.choice ?? suggested ?? defaultVariant(a, gs)]);
-		}).catch(() => {});
+		let cancelled = false;
+		let loaded = false;
+		let availabilityLoaded = false;
+		function load() {
+			if (!availabilityLoaded) {
+				api.request.checkAgentAvailability().then((result) => {
+					if (cancelled) return;
+					availabilityLoaded = true;
+					setAgentAvailability(result);
+				}).catch(() => {});
+			}
+			if (loaded) return;
+			setLoadFailed(false);
+			Promise.all([
+				api.request.getAgents(),
+				api.request.getGlobalSettings(),
+			]).then(([a, gs]) => {
+				if (cancelled || loaded) return;
+				loaded = true;
+				setLoadFailed(false);
+				// A spawned agent is a terminal pane beside the task's own: dev3 is never one.
+				if (request.spawn) a = withoutDev3Agent(a);
+				setAgents(a);
+				setGlobalSettings(gs);
+				// Nothing is interactive until settings land (the picker is a skeleton and
+				// there is no add affordance), so this can seed the list outright.
+				// A requester's suggestion only preselects; one naming an agent that has
+				// since disappeared falls back to the default rather than an empty picker.
+				const suggested = request.suggested && a.some((agent) => agent.id === request.suggested?.agentId) ? request.suggested : null;
+				setVariants([request.spawn?.choice ?? suggested ?? defaultVariant(a, gs)]);
+			}).catch(() => {
+				if (!cancelled && !loaded) setLoadFailed(true);
+			});
+		}
+		retryLoadRef.current = load;
+		load();
+		const onRpcStatus = (e: Event) => {
+			if ((e as CustomEvent<{ state?: string }>).detail?.state === "connected") load();
+		};
+		window.addEventListener(RPC_STATUS_EVENT, onRpcStatus);
+		return () => {
+			cancelled = true;
+			retryLoadRef.current = () => {};
+			window.removeEventListener(RPC_STATUS_EVENT, onRpcStatus);
+		};
 	}, []);
 
 	// Escape declines: the CLI is blocked waiting, so dismissing without an
@@ -203,6 +266,13 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	// neither offers a choice and there is nothing to vet here.
 	const sessionAction = request.sessionAction;
 	const noAgentChoice = request.resume != null || sessionAction != null;
+	// Only a launch decides the priority a task starts on. An extra agent, a resume or a
+	// session action acts on a task that already runs, so its badge edits that task now.
+	const editsLiveTask = request.spawn != null || noAgentChoice;
+	const [livePriority, changeLivePriority] = useTaskPriorityEditor(
+		editsLiveTask ? { taskId: request.taskId, projectId: request.projectId } : undefined,
+		request.subject.priority,
+	);
 	const missing = noAgentChoice ? undefined : variants
 		.map((variant, index) => ({ index, agent: agents.find((a) => a.id === variant.agentId) }))
 		.find(({ agent }) => agent && agentAvailability.some((a) => a.agentId === agent.id && !a.installed));
@@ -211,14 +281,22 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	const agentNotInstalled = selectedAgent != null;
 	// "Not ready" (missing agent / still loading) must not look like "in flight",
 	// which keeps full colour and gets a spinner instead.
-	const notReady = agentNotInstalled || !globalSettings;
+	// A resume or session action answers without agents or settings, so it never waits on them.
+	const waitsForSettings = !noAgentChoice && !globalSettings;
+	// A dev3 row with no signed-in account cannot run: block it, and hold the countdown so it cannot launch on its own.
+	const dev3Blocked = useDev3LaunchBlocked(noAgentChoice ? [] : variants);
+	useEffect(() => {
+		if (dev3Blocked) takeOver();
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [dev3Blocked]);
+	const notReady = agentNotInstalled || waitsForSettings || dev3Blocked;
 	const canAddVariants = !request.spawn && request.canAddVariants && globalSettings != null;
 	const pressFeedback = reducedMotion
 		? "transition-colors"
 		: "transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.96]";
 
 	function handleLaunch() {
-		if (agentNotInstalled) return;
+		if (agentNotInstalled || dev3Blocked) return;
 		setLaunching(true);
 		const resumeChoice = request.resume && resumeAccount !== undefined ? { variants: [], resumeAccountId: resumeAccount } : undefined;
 		onRespond(true, noAgentChoice ? resumeChoice : { variants, ...(request.spawn ? {} : { priority }) });
@@ -262,31 +340,41 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 					<h2 id="agent-launch-title" className="text-fg text-lg font-semibold">
 						{sessionAction?.kind === "hibernate" ? t("agentLaunch.titleHibernate")
 							: sessionAction?.kind === "wake-shell" ? t("agentLaunch.titleWakeShell")
+							: sessionAction?.kind === "wake-dev3" ? t("agentLaunch.titleWakeDev3")
+							: sessionAction?.kind === "close-agent" ? t("agentLaunch.titleCloseAgent")
 							: request.resume ? t("agentLaunch.titleResume") : request.spawn ? t("agentLaunch.titleSpawn") : request.scratch ? t("agentLaunch.titleScratch") : t("agentLaunch.title")}
 					</h2>
 
-					<p className="text-fg-2 text-sm leading-relaxed">
+					<p className={`text-fg-2 text-sm leading-relaxed ${requesterMask}`}>
 						{request.requesterSender
 							? t("agentLaunch.requestedBySender", {
 								label: request.requesterSender.label,
 								id: request.requesterSender.senderId,
 							})
-							: t("agentLaunch.requestedBy", {
-								seq: String(request.requesterSeq),
-								title: request.requesterTitle,
+							: renderTaskLinks(t("agentLaunch.requestedBy", {
+								seq: taskLinkSlot("from", String(request.requesterSeq)),
+								title: taskTitleSlot("from", request.requesterTitle),
+							}), {
+								// The dialog stays: a launch has no bar to wait on, so the asker opens behind it.
+								// An asker whose board is unknown stays plain text: its seq means nothing on the target's board.
+								from: request.requesterProjectId
+									? { seq: request.requesterSeq, projectId: request.requesterProjectId, taskId: request.requesterTaskId, hint: t("taskRef.openBehindDialog") }
+									: null,
 							})}
 					</p>
 
-					{request.reason && <ApprovalReasonNote reason={request.reason} />}
-					{request.openDependencies && <OpenDependenciesNote seqs={request.openDependencies} />}
+					{request.reason && <ApprovalReasonNote reason={request.reason} projectId={request.projectId} requesterProjectId={request.requesterProjectId} />}
+					{request.openDependencies && <OpenDependenciesNote seqs={request.openDependencies} projectId={request.projectId} />}
 
 					<TaskDialogSubjectCard
 						title={request.taskTitle}
 						body={request.scratch ? t("agentLaunch.scratchHasNoPrompt") : (request.subject.overview ?? undefined)}
 						seqLabel={request.subject.seqLabel}
 						projectName={request.subject.projectName}
-						priority={priority}
-						onPriorityChange={request.spawn || noAgentChoice ? undefined : (next) => {
+						projectId={request.projectId}
+						taskId={request.taskId}
+						priority={editsLiveTask ? livePriority : priority}
+						onPriorityChange={editsLiveTask ? changeLivePriority : (next) => {
 							setPriority(next);
 							reportChoice({ variants, priority: next });
 						}}
@@ -296,10 +384,11 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 					{request.spawn?.prompt && (
 						<div className="space-y-1">
 							<p className="text-fg-3 text-xs">{t("agentLaunch.initialPrompt")}</p>
-							<pre className="text-fg-2 text-sm whitespace-pre-wrap break-words max-h-40 overflow-y-auto">{request.spawn.prompt}</pre>
+							<pre className={`text-fg-2 text-sm whitespace-pre-wrap break-words max-h-40 overflow-y-auto ${mask}`}>{request.spawn.prompt}</pre>
 						</div>
 					)}
 					{request.spawn?.handoff && <p className="text-fg-3 text-xs">{t("agentLaunch.spawnHandoff")}</p>}
+					{request.spawn?.window && <p className={`text-fg-3 text-xs ${mask}`}>{t("agentLaunch.spawnWindow", { name: request.spawn.window })}</p>}
 
 					{/* Only speaks up under real pressure, and the forecast scales with
 					    the variant count — same banner the Launch modal shows. A session
@@ -314,13 +403,20 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 						<p data-testid="agent-launch-session-action" className="text-fg-2 text-sm leading-relaxed whitespace-pre-line">
 							{sessionAction.kind === "wake-shell"
 								? t("agentLaunch.wakeShellNote")
+								: sessionAction.kind === "wake-dev3"
+								? t("agentLaunch.wakeDev3Note")
+								: sessionAction.kind === "close-agent"
+								? t("agentLaunch.closeAgentNote", { agent: sessionAction.agentLabel, pane: sessionAction.paneId })
+								: sessionAction.dev3
+								? t("task.hibernateConfirmBodyDev3")
 								: sessionAction.paneCount > 1
 									? `${t("task.hibernateConfirmBody")}\n\n${t("task.hibernateConfirmMulti", { count: String(sessionAction.paneCount) })}`
 									: t("task.hibernateConfirmBody")}
 						</p>
 					) : request.resume ? (
 						<div className="space-y-2" data-testid="agent-launch-resume-panes">
-							<p className="text-fg-3 text-xs">{t(request.resume.panes.some(isClaudePane) ? "agentLaunch.resumeNoteAccount" : "agentLaunch.resumeNote")}</p>
+							{/* No picker appears below once the account list failed, so do not promise one. */}
+							<p className="text-fg-3 text-xs">{t(request.resume.panes.some(isClaudePane) && !loadFailed ? "agentLaunch.resumeNoteAccount" : "agentLaunch.resumeNote")}</p>
 							<ul className="space-y-1.5">
 								{request.resume.panes.map((pane, index) => {
 									const agent = agents.find((a) => a.id === pane.agentId);
@@ -346,6 +442,12 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 								projectId={request.projectId}
 								taskId={request.taskId}
 							/>
+							{loadFailed && request.resume.panes.some(isClaudePane) ? (
+								<LoadFailedNote
+									message={t(resumeAccount !== undefined ? "agentLaunch.resumeAccountsUnavailableRequested" : "agentLaunch.resumeAccountsUnavailable")}
+									onRetry={() => retryLoadRef.current()}
+								/>
+							) : null}
 						</div>
 					) : globalSettings ? (
 						<div className="space-y-2">
@@ -373,7 +475,6 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 										agentId={variant.agentId}
 										configId={variant.configId}
 										agentAvailability={agentAvailability}
-										installedFirst
 										onChange={(next) => updateVariants(
 											variants.map((v, i) => (i === index ? { ...v, ...next } : v)),
 										)}
@@ -427,7 +528,10 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							)}
 						</div>
 					) : (
-						<AgentPickerSkeleton />
+						<>
+							<AgentPickerSkeleton />
+							{loadFailed ? <LoadFailedNote message={t("agentLaunch.agentsUnavailable")} onRetry={() => retryLoadRef.current()} /> : null}
+						</>
 					)}
 
 					{agentNotInstalled && selectedAgent && (
@@ -454,7 +558,8 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							aria-live="off"
 						>
 							{t(sessionAction?.kind === "hibernate" ? "agentLaunch.autoHibernateIn"
-								: sessionAction?.kind === "wake-shell" ? "agentLaunch.autoWakeIn"
+								: sessionAction?.kind === "wake-shell" || sessionAction?.kind === "wake-dev3" ? "agentLaunch.autoWakeIn"
+								: sessionAction?.kind === "close-agent" ? "agentLaunch.autoCloseAgentIn"
 								: request.resume ? "agentLaunch.autoResumeIn" : "agentLaunch.autoApproveIn", { time: formatCountdown(secondsLeft) })}
 						</p>
 					)}
@@ -480,7 +585,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 						type="button"
 						data-testid="agent-launch-accept"
 						onClick={handleLaunch}
-						disabled={launching || !globalSettings}
+						disabled={launching || waitsForSettings || dev3Blocked}
 						aria-disabled={agentNotInstalled || undefined}
 						aria-describedby={agentNotInstalled && selectedAgent ? NOT_INSTALLED_ID : undefined}
 						className={`text-sm font-medium px-5 py-2 rounded-xl inline-flex items-center gap-2 ${pressFeedback} ${
@@ -500,10 +605,13 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 						    pays for in worktrees. */}
 						{launching
 							? sessionAction?.kind === "hibernate" ? t("agentLaunch.hibernating")
-								: sessionAction?.kind === "wake-shell" ? t("agentLaunch.waking")
+								: sessionAction?.kind === "wake-shell" || sessionAction?.kind === "wake-dev3" ? t("agentLaunch.waking")
+								: sessionAction?.kind === "close-agent" ? t("agentLaunch.closingAgent")
 								: request.resume ? t("agentLaunch.resuming") : t("agentLaunch.launching")
 							: sessionAction?.kind === "hibernate" ? t("task.hibernateConfirmCta")
 							: sessionAction?.kind === "wake-shell" ? t("terminal.wakeShell")
+							: sessionAction?.kind === "wake-dev3" ? t("agentLaunch.wakeDev3")
+							: sessionAction?.kind === "close-agent" ? t("agentLaunch.closeAgent")
 							: request.resume ? t("agentLaunch.resume")
 							: variants.length > 1
 								? t.plural("agentLaunch.launchVariants", variants.length)

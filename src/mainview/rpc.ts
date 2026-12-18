@@ -1,5 +1,5 @@
 import { Electroview } from "electrobun/view";
-import type { AppRPCSchema } from "../shared/types";
+import type { AppRPCSchema, ProjectPtyAttach } from "../shared/types";
 import { adjustZoom, applyZoom, ZOOM_STEP, DEFAULT_ZOOM } from "./zoom";
 import { createWatchdogState, decidePingOutcome, shouldAllowReload } from "./rpc-watchdog";
 import { recordDiagnostic, RPC_STATUS_EVENT, type RpcConnectionState } from "./diagnostics";
@@ -7,6 +7,7 @@ import { createRemoteSession, type AccessCodeOutcome, type RemoteSessionState, t
 import { readCodeFromFragment, stripCodeFromFragment } from "../shared/remote-sign-in-link";
 import { debugLog } from "./debug-log";
 import { createBridgeSendGate } from "./bridge-send-gate";
+import { reloadPage } from "./tab-close-guard";
 
 // ── Transport connection state ──────────────────────────────────────
 // Surfaced to the bootstrap screen so a stuck "Loading…" can tell the user
@@ -80,7 +81,7 @@ export function reconnectRpc(): void {
 		}
 	}
 	try {
-		window.location.reload();
+		reloadPage();
 	} catch {
 		/* no window (tests) */
 	}
@@ -91,12 +92,16 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	secretRequested: (payload) => window.dispatchEvent(new CustomEvent("rpc:secretRequested", { detail: payload })),
 	secretRequestResolved: (payload) => window.dispatchEvent(new CustomEvent("rpc:secretRequestResolved", { detail: payload })),
 	taskUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskUpdated", { detail: payload })),
+	harnessConversationEvent: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessConversationEvent", { detail: payload })),
+	harnessSignInChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessSignInChanged", { detail: payload })),
+	harnessAccountsChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged", { detail: payload })),
 	autoHibernateSuggestionChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:autoHibernateSuggestionChanged", { detail: payload })),
 	taskAutoHibernated: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskAutoHibernated", { detail: payload })),
 	taskRemoved: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskRemoved", { detail: payload })),
 	projectUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:projectUpdated", { detail: payload })),
 	projectAdded: (payload) => window.dispatchEvent(new CustomEvent("rpc:projectAdded", { detail: payload })),
 	spacesUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:spacesUpdated", { detail: payload })),
+	extensionFailuresChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:extensionFailuresChanged", { detail: payload })),
 	epicsUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:epicsUpdated", { detail: payload })),
 	taskSound: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskSound", { detail: payload })),
 	ptyDied: (payload) => window.dispatchEvent(new CustomEvent("rpc:ptyDied", { detail: payload })),
@@ -131,6 +136,7 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	openDeepLink: (payload) => window.dispatchEvent(new CustomEvent("rpc:openDeepLink", { detail: payload })),
 	boardCopyFailed: (payload) => window.dispatchEvent(new CustomEvent("rpc:boardCopyFailed", { detail: payload })),
 	staleAgentPath: (payload) => window.dispatchEvent(new CustomEvent("rpc:staleAgentPath", { detail: payload })),
+	agentsStoreNotice: (payload) => window.dispatchEvent(new CustomEvent("rpc:agentsStoreNotice", { detail: payload })),
 	cliToast: (payload) => window.dispatchEvent(new CustomEvent("rpc:cliToast", { detail: payload })),
 	agentMessageLogChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:agentMessageLogChanged", { detail: payload })),
 	notificationLogChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:notificationLogChanged", { detail: payload })),
@@ -347,7 +353,7 @@ function startBridgeWatchdog(electroview: Electroview<any>, rawRequest: RequestP
 				// Best effort: the bridge is dead, so this may not land — but if the
 				// re-init above revived it briefly, it is the record of why we reloaded.
 				reportWatchdogAction(rawRequest, "reload");
-				if (allowWatchdogReload(Date.now())) window.location.reload();
+				if (allowWatchdogReload(Date.now())) reloadPage();
 			}
 		} finally {
 			inFlight = false;
@@ -700,13 +706,13 @@ function initBrowserApi(): ApiShape {
 			return { url: `${wsProtocol}//${window.location.host}/pty?session=${params.taskId}` };
 		},
 
-		async getProjectPtyUrl(params: { projectId: string }): Promise<string> {
+		async getProjectPtyUrl(params: { projectId: string }): Promise<ProjectPtyAttach> {
 			// Server-side: ensure the tmux session exists.
 			// We discard the URL it returns: it names the host's own loopback PTY
 			// server, which this device cannot reach and must not. Build the
 			// proxied `/pty` URL relative to window.location.
-			await rpcRequest("getProjectPtyUrl", params);
-			return `${wsProtocol}//${window.location.host}/pty?session=project-${params.projectId}`;
+			const { created } = await rpcRequest("getProjectPtyUrl", params);
+			return { url: `${wsProtocol}//${window.location.host}/pty?session=project-${params.projectId}`, created };
 		},
 
 		async getAccountLoginPtyUrl(params: { sessionKey: string }): Promise<string> {
@@ -746,6 +752,10 @@ function initBrowserApi(): ApiShape {
 
 		async requestQuit(): Promise<void> {
 			// No-op in browser — you don't quit the host app from a remote tab.
+		},
+
+		async ackQuitDialog(): Promise<void> {
+			// No-op in browser - the quit gate only asks desktop windows.
 		},
 
 		async consumePendingQuitDialog(): Promise<boolean> {

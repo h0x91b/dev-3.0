@@ -179,6 +179,36 @@ describe("composeArtifactDocument", () => {
 		expect(output).toContain("dev3-artifact-save-asset");
 	});
 
+	it("reports trusted input inside the frame to the viewer, at most once a second", () => {
+		const output = composeArtifactDocument("<p></p>", []);
+		const script = /<script data-dev3-artifact-input>([\s\S]*?)<\/script>/.exec(output)![1];
+		const send = vi.fn();
+		(window as unknown as { __dev3ArtifactChannel: unknown }).__dev3ArtifactChannel = { send };
+		const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+		const listeners: Array<[string, EventListener]> = [];
+		const add = vi.spyOn(window, "addEventListener").mockImplementation((type: string, fn: EventListenerOrEventListenerObject) => {
+			listeners.push([type, fn as EventListener]);
+		});
+		try {
+			new Function(script)();
+			const fire = (type: string, isTrusted = true) => {
+				for (const [t, fn] of listeners) if (t === type) fn({ type, isTrusted, screenX: 1, screenY: 1 } as unknown as Event);
+			};
+			fire("wheel", false); // a script's synthetic event is not the user
+			expect(send).not.toHaveBeenCalled();
+			fire("wheel");
+			fire("keydown"); // same second: throttled
+			now.mockReturnValue(11_000);
+			fire("pointermove");
+			now.mockReturnValue(12_000);
+			fire("pointermove"); // cursor did not move: content scrolled under it
+			expect(send.mock.calls).toEqual([[{ type: "dev3-artifact-input" }], [{ type: "dev3-artifact-input" }]]);
+		} finally {
+			add.mockRestore();
+			now.mockRestore();
+		}
+	});
+
 	it("routes a click on a link to a bundled file to the viewer and heals audio built at runtime", async () => {
 		const output = composeArtifactDocument("<p></p>", [
 			{ name: "audio/A.mp3", mime: "audio/mpeg", dataUrl: "data:audio/mpeg;base64,SUQz" },

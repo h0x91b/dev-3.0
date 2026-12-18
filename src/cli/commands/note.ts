@@ -1,4 +1,5 @@
 import type { Task, TaskNote, NoteSource } from "../../shared/types";
+import { withAbsolutePaths } from "../path-refs";
 import { sendRequest } from "../socket-client";
 import { printTable, printDetail, exitError, exitUsage } from "../output";
 import type { ParsedArgs } from "../args";
@@ -6,6 +7,8 @@ import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
 import { readStdin } from "../stdin";
 import { singleTextInput } from "../text-input";
+import { BULK_FLAGS, readBulkTaskRefs, implicitTaskRef, runBulk } from "../bulk";
+import { describeDryRunTask, dryRunResolver } from "../bulk-resolve";
 
 const VALID_SOURCES: NoteSource[] = ["user", "ai"];
 
@@ -27,10 +30,13 @@ function truncate(text: string, maxLen: number): string {
 }
 
 async function addNote(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
-	rejectUnknownFlags(args, ["task", "task-id", "project", "content", "source"]);
+	rejectUnknownFlags(args, ["task", "task-id", "project", "content", "source", ...BULK_FLAGS, "json"]);
+	const bulkRefs = await readBulkTaskRefs(args, undefined, implicitTaskRef(args, context, false));
+	if (bulkRefs) return addNoteInBulk(bulkRefs, args, socketPath, context);
+	if ("json" in args.flags) exitUsage("--json applies to a bulk note add (several --task ids).");
 	const rawTaskId = args.flags.task || args.flags["task-id"] || context?.taskId;
 	if (!rawTaskId) {
-		exitUsage("Usage: dev3 note add \"content\" [--task <id>|--task-id <id>] (or run from inside a worktree)");
+		exitUsage("Usage: dev3 note add \"content\" [--task <id>[,<id>...]|--task-id <id>|--tasks-from <file|->] (or run from inside a worktree)");
 	}
 	const taskId = expandShortId(rawTaskId, context);
 
@@ -46,6 +52,8 @@ async function addNote(args: ParsedArgs, socketPath: string, context: CliContext
 	}
 
 	const params: Record<string, unknown> = { taskId, content, source };
+	// A note written from a task on another board gets that board's refs qualified.
+	if (context?.taskId) params.sourceTaskId = context.taskId;
 	const projectId = resolveProjectId(args.flags.project, context);
 	if (projectId) params.projectId = projectId;
 
@@ -55,6 +63,22 @@ async function addNote(args: ParsedArgs, socketPath: string, context: CliContext
 	const task = resp.data as Task;
 	const note = task.notes![task.notes!.length - 1];
 	process.stdout.write(`Added note ${note.id.slice(0, 8)} [${source}] to task ${task.id.slice(0, 8)}\n`);
+}
+
+/** `dev3 note add "text" --task a,b,c`: the same note on every task; stdin (`-`) is read once. */
+async function addNoteInBulk(refs: string[], args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<never> {
+	const raw = singleTextInput(args, "content") ?? "";
+	if (raw === "-" && args.flags["tasks-from"] === "-") exitUsage("Only one of the note text and --tasks-from can come from stdin.");
+	const content = (raw === "-" ? await readStdin() : raw).trim();
+	if (!content) exitUsage("Content is required. Usage: dev3 note add \"your note text\" --task <id>,<id>");
+	const withContent: ParsedArgs = { ...args, positional: [], flags: { ...args.flags, content }, repeated: { ...(args.repeated ?? {}), content: [content] } };
+	return runBulk({
+		command: "note add",
+		args: withContent, refs,
+		run: (rowArgs) => addNote(rowArgs, socketPath, context),
+		resolve: dryRunResolver(socketPath, args, context),
+		describe: (task) => `would add the note to ${describeDryRunTask(task)}`,
+	});
 }
 
 async function listNotes(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
@@ -127,7 +151,7 @@ async function showNote(args: ParsedArgs, socketPath: string, context: CliContex
 		["Created:", formatDate(note.createdAt)],
 	]);
 	process.stdout.write("\nContent:\n");
-	for (const line of note.content.split("\n")) {
+	for (const line of withAbsolutePaths(note.content).split("\n")) {
 		process.stdout.write(`  ${line}\n`);
 	}
 }

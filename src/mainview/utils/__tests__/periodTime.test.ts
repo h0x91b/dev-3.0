@@ -167,6 +167,12 @@ describe("computePeriodTime — parallel agents", () => {
 		expect(r.hibernatedAgentTasks).toBe(1);
 	});
 
+	it("does not flag a hibernated task that now sits outside the agent columns", () => {
+		const r = lastWeek([logged([[3 * DAY, "in-progress"], [1 * DAY, "user-questions"]], { hibernated: true })]);
+		expect(r.agentMs).toBe(2 * DAY);
+		expect(r.hibernatedAgentTasks).toBe(0);
+	});
+
 	it("unionMs merges touching and nested intervals", () => {
 		expect(unionMs([[0, 10], [10, 20], [2, 5], [30, 40], [35, 36]])).toBe(30);
 		expect(unionMs([])).toBe(0);
@@ -199,6 +205,19 @@ describe("computePeriodTime — focus", () => {
 		expect(computePeriodTime([t], hourStart, NOW, NOW).focusMs).toBe(30 * 60_000);
 		expect(computePeriodTime([t], hourStart + 1, NOW, NOW).focusMs).toBe(0);
 		expect(computePeriodTime([t], 0, hourStart, NOW).focusMs).toBe(0);
+	});
+
+	it("adds board time to the total and its project, clipped like task focus", () => {
+		const board = {
+			projectId: "p9",
+			focusMs: 50 * 60_000,
+			focusByHour: { [hourKey(NOW - DAY)]: 30 * 60_000, [hourKey(NOW - 9 * DAY)]: 20 * 60_000 },
+		};
+		const r = computePeriodTime([], NOW - 7 * DAY, NOW, NOW, false, [board]);
+		expect(r.focusMs).toBe(30 * 60_000);
+		expect(r.perProject.get("p9")).toEqual({ inFlightMs: 0, agentMs: 0, focusMs: 30 * 60_000 });
+		expect(r.activeTasks).toBe(0);
+		expect(computePeriodTime([], NOW - 7 * DAY, NOW, NOW, true, [board]).focusMs).toBe(50 * 60_000);
 	});
 
 	it("counts focus on a task that never left To Do", () => {

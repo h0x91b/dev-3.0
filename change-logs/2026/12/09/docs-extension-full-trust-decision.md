@@ -1,0 +1,1 @@
+Recorded the decision that extensions run with honest full trust as the user's own code: one plain consent at install, trust tied to a content hash, the narrow `ctx` API kept as a contract rather than a boundary, and a sandboxed per-extension realm documented as the upgrade path.

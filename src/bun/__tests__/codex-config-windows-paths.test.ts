@@ -22,7 +22,7 @@ const WIN_SOCKETS = "C:\\Users\\user\\.dev3.0\\sockets";
  * here decodes the output with a real TOML parser instead.
  */
 describe("codex config with Windows paths", () => {
-	it("produces a config a real TOML parser accepts", () => {
+	it("produces a config a real TOML parser accepts, idempotently", () => {
 		const out = ensureCodexConfig(null, WIN_WORKTREES, WIN_SOCKETS, [
 			"C:\\Users\\user\\.dev3.0\\worktrees\\proj\\abcd1234\\worktree",
 		]);
@@ -33,6 +33,11 @@ describe("codex config with Windows paths", () => {
 			"C:\\Users\\user\\.dev3.0\\worktrees\\proj\\abcd1234\\worktree",
 		);
 		expect(parsed.projects[WIN_WORKTREES].trust_level).toBe("trusted");
+
+		// Idempotent: a second pass adds no duplicate project entry.
+		expect(ensureCodexConfig(out, WIN_WORKTREES, WIN_SOCKETS, [
+			"C:\\Users\\user\\.dev3.0\\worktrees\\proj\\abcd1234\\worktree",
+		])).toBe(out);
 	});
 
 	it("round-trips the socket path through both socket syntaxes", () => {
@@ -45,13 +50,6 @@ describe("codex config with Windows paths", () => {
 			ensureCodexConfig(null, WIN_WORKTREES, WIN_SOCKETS, [], { codexVersion: "0.131.0" }),
 		) as Record<string, any>;
 		expect(modern.permissions.dev3.network.unix_sockets[WIN_SOCKETS]).toBe("allow");
-	});
-
-	it("stays idempotent — a second pass adds no duplicate project entry", () => {
-		const first = ensureCodexConfig(null, WIN_WORKTREES, WIN_SOCKETS, []);
-		const second = ensureCodexConfig(first, WIN_WORKTREES, WIN_SOCKETS, []);
-		expect(second).toBe(first);
-		expect(() => load(second)).not.toThrow();
 	});
 
 	it("keeps a POSIX fixture in POSIX dialect even when the host is Windows", () => {
@@ -93,11 +91,8 @@ const BROKEN_CONFIG = [
 ].join("\n");
 
 describe("repairing an already-broken config", () => {
-	it("the fixture really is unparsable (guard for the repair test)", () => {
-		expect(() => load(BROKEN_CONFIG)).toThrow();
-	});
-
 	it("repairs dev3's own entries and leaves everything else byte-identical", () => {
+		expect(() => load(BROKEN_CONFIG)).toThrow(); // the fixture really is unparsable
 		const repaired = repairWindowsPathEscapes(BROKEN_CONFIG);
 		expect(repaired).not.toBeNull();
 
@@ -120,13 +115,11 @@ describe("repairing an already-broken config", () => {
 		expect(parsed.features.hooks ?? parsed.features.codex_hooks).toBe(true);
 	});
 
-	it("leaves a file broken for any other reason completely alone", () => {
+	it("leaves a file broken for any other reason, or a user's own Windows path, alone", () => {
 		const notOurBug = 'model = "gpt-5"\n[unclosed\n';
 		expect(repairWindowsPathEscapes(notOurBug)).toBeNull();
 		expect(ensureCodexConfig(notOurBug, WIN_WORKTREES, WIN_SOCKETS, [])).toBe(notOurBug);
-	});
-
-	it("never rewrites a user's own Windows path outside dev3's shapes", () => {
+		// Nor a user's own Windows path outside dev3's shapes.
 		const userLine = 'my_tool_path = "C:\\Users\\user\\tools"';
 		expect(repairWindowsPathEscapes(userLine)).toBeNull();
 	});
@@ -178,10 +171,49 @@ describe("ensureCodexConfigFile against a real home directory", () => {
 		expect(healedParsed.my_own_section.note).toBe("kept verbatim");
 		expect(readFileSync(`${configPath}.dev3-backup`, "utf-8")).toBe(BROKEN_CONFIG);
 	});
-	it("writes dev3's Codex execpolicy rules next to the config (#2043)", async () => {
-		vi.spyOn(Bun, "spawn").mockReturnValue({ pid: 0, kill() {}, exited: Promise.resolve(0), stdout: new Response("codex-cli 0.163.0").body, stderr: new Response("").body } as never);
-		const home = mkdtempSync(join(tmpdir(), "dev3-codex-home-"));
-		await ensureCodexConfigFile(home);
-		expect(readFileSync(join(home, ".codex", "rules", "dev3.rules"), "utf-8")).toContain('"pane", "run"], decision="prompt"');
+	const RULES_HEADER = "# Managed by dev3 and rewritten on every start. Put your own rules in another file.\n";
+	async function withPlatform(platform: NodeJS.Platform, run: () => Promise<void>) {
+		const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+		Object.defineProperty(process, "platform", { value: platform, configurable: true });
+		try {
+			await run();
+		} finally {
+			Object.defineProperty(process, "platform", original);
+		}
+	}
+	it("writes dev3's Codex execpolicy rules off macOS when ~/.codex exists, even when the Codex version probe fails (#2043)", async () => {
+		await withPlatform("linux", async () => {
+			vi.spyOn(Bun, "spawn").mockImplementation(() => { throw new Error("codex not found"); });
+			const home = mkdtempSync(join(tmpdir(), "dev3-codex-home-"));
+			mkdirSync(join(home, ".codex"), { recursive: true });
+			await ensureCodexConfigFile(home);
+			expect(readFileSync(join(home, ".codex", "rules", "dev3.rules"), "utf-8")).toContain('"pane", "run"], decision="prompt"');
+		});
+	});
+	it("removes dev3's old Codex execpolicy file on macOS, even when the Codex version probe fails", async () => {
+		await withPlatform("darwin", async () => {
+			vi.spyOn(Bun, "spawn").mockImplementation(() => { throw new Error("codex not found"); });
+			const home = mkdtempSync(join(tmpdir(), "dev3-codex-home-"));
+			mkdirSync(join(home, ".codex", "rules"), { recursive: true });
+			writeFileSync(join(home, ".codex", "rules", "dev3.rules"), RULES_HEADER);
+			await ensureCodexConfigFile(home);
+			expect(existsSync(join(home, ".codex", "rules", "dev3.rules"))).toBe(false);
+		});
+	});
+	it("creates nothing when ~/.codex is missing and Codex is not installed", async () => {
+		await withPlatform("linux", async () => {
+			vi.spyOn(Bun, "spawn").mockImplementation(() => { throw new Error("codex not found"); });
+			const home = mkdtempSync(join(tmpdir(), "dev3-codex-home-"));
+			await ensureCodexConfigFile(home);
+			expect(existsSync(join(home, ".codex"))).toBe(false);
+		});
+	});
+	it("writes the rules off macOS on a fresh machine once the Codex version probe succeeds", async () => {
+		await withPlatform("linux", async () => {
+			vi.spyOn(Bun, "spawn").mockReturnValue({ pid: 0, kill() {}, exited: Promise.resolve(0), stdout: new Response("codex-cli 0.154.0").body, stderr: new Response("").body } as never);
+			const home = mkdtempSync(join(tmpdir(), "dev3-codex-home-"));
+			await ensureCodexConfigFile(home);
+			expect(readFileSync(join(home, ".codex", "rules", "dev3.rules"), "utf-8")).toContain('"pane", "run"], decision="prompt"');
+		});
 	});
 });

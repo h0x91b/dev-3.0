@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react";
-import type { CodingAgent } from "../../shared/types";
+import type { CliVersionGap, CodingAgent } from "../../shared/types";
 import { api } from "../rpc";
+
+/** Why a preset model is flagged. `not-listed` is the CLI catalog leaving it
+ *  out, which says nothing about the plan (an older CLI omits newer models);
+ *  `cli-too-old` is a known minimum CLI version the installed binary misses. */
+export type UnavailableModelReason = { kind: "not-listed" } | ({ kind: "cli-too-old" } & CliVersionGap);
 
 /**
  * The preset model slugs the signed-in account cannot select for `agent`, probed
- * from the agent CLI's own model-list command (Codex/Cursor today). The launch
- * picker flags these presets instead of offering dead entries that fail on launch.
+ * from the agent CLI's own model-list command (Codex/Cursor today), each with the
+ * reason the picker shows for it.
  *
  * Returns null while loading, and whenever availability is `unknown` — no
  * model-list command, a logged-out CLI, or a failed probe. Null MUST mean "filter
@@ -16,8 +21,8 @@ import { api } from "../rpc";
 export function useUnavailableModels(
 	agent: CodingAgent | undefined | null,
 	accountId?: string | null,
-): Set<string> | null {
-	const [unavailable, setUnavailable] = useState<Set<string> | null>(null);
+): ReadonlyMap<string, UnavailableModelReason> | null {
+	const [unavailable, setUnavailable] = useState<ReadonlyMap<string, UnavailableModelReason> | null>(null);
 	const agentId = agent?.id ?? null;
 	useEffect(() => {
 		setUnavailable(null);
@@ -29,7 +34,14 @@ export function useUnavailableModels(
 		Promise.resolve()
 			.then(() => api.request.getAgentAvailableModels({ agentId, accountId }))
 			.then((result) => {
-				if (!cancelled) setUnavailable(result?.status === "resolved" ? new Set(result.unavailable) : null);
+				if (cancelled) return;
+				if (result?.status !== "resolved") return setUnavailable(null);
+				const reasons = new Map<string, UnavailableModelReason>();
+				for (const model of result.unavailable) {
+					const gap = result.cliTooOld?.[model];
+					reasons.set(model, gap ? { kind: "cli-too-old", ...gap } : { kind: "not-listed" });
+				}
+				setUnavailable(reasons);
 			})
 			.catch(() => {
 				if (!cancelled) setUnavailable(null);

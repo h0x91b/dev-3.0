@@ -1,6 +1,8 @@
 import { api, isElectrobun } from "./rpc";
 import { artifactActivity, artifactIdleMs } from "./artifact-activity";
 import { session } from "./terminal-session-stats";
+import { userInput } from "./user-input-activity";
+import { agentRequestsHeldForInput } from "./unsolicited-dialog-turn";
 
 /**
  * Beat into the backend log so a frozen window leaves a record.
@@ -15,6 +17,13 @@ import { session } from "./terminal-session-stats";
 /** Keep in lockstep with HEARTBEAT_INTERVAL_MS in bun/renderer-watchdog.ts. */
 const INTERVAL_MS = 2_000;
 
+/**
+ * The task this page shows, kept current by App.tsx. The beat carries it so the
+ * backend's focus time credits each window's own task, not the last one reported.
+ */
+export const onScreen: { projectId: string | null; taskId: string | null } = { projectId: null, taskId: null };
+
+
 /** Per page load: several windows and remote browsers beat into one backend. */
 function newClientId(): string {
 	return Math.random().toString(36).slice(2, 10);
@@ -28,7 +37,6 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 	// spanning a hidden stretch is not a stall. Only this page can tell the two
 	// apart — the backend just sees a big number.
 	let hiddenSinceLastBeat = document.visibilityState !== "visible";
-
 	function beat() {
 		const at = Date.now();
 		const sinceLastBeatMs = at - lastBeatAt;
@@ -53,6 +61,15 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 					viewport: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio },
 					focused: document.hasFocus(),
 					animationFrameAgeMs: at - lastFrameAt,
+					// Relative ms on the wire: a remote clock may be skewed.
+					inputIdleMs: Math.max(0, at - userInput.lastInputAt),
+					// Input inside an artifact iframe reaches us only as a message its own script could forge,
+					// so it travels apart and the backend uses it only where host HID idle is unknown.
+					artifactInputIdleMs: Math.max(0, at - artifactActivity.lastInputAt),
+					projectId: onScreen.projectId,
+					taskId: onScreen.taskId,
+					// The beat is the hold's lease (10 s on the host); auto-approval is a minute or more, so 2 s of lag is harmless.
+					heldRequestIds: agentRequestsHeldForInput(),
 				})
 				?.catch(() => {});
 		} catch {

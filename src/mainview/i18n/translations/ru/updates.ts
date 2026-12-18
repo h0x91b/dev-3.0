@@ -18,6 +18,7 @@ const updates = {
 	"update.restarting": "Перезапуск...",
 	"update.checking": "Проверка...",
 	"update.downloading": "Загрузка...",
+	"update.downloadingPercent": "Загрузка {percent}%",
 	"update.upToDateVersion": "У вас последняя версия — v{version}",
 	"update.checkFailedDetail": "Не удалось проверить обновления: {error}",
 	"update.devBuildNotice": "Это dev-сборка — обновления отключены. Чтобы обновиться, пересоберите из исходников.",
@@ -131,10 +132,10 @@ const updates = {
 	"changelog.noResults": "Ничего не найдено по запросу или фильтрам.",
 	"changelog.resetFilters": "Сбросить фильтры",
 	"update.remoteLinkSurvives": "Публичная ссылка и эта сессия сохранятся — страница переподключится сама.",
-	"update.tasksInProgressWarning_one": "{count} задача в работе. Перезапуск сейчас может прервать её агента.",
-	"update.tasksInProgressWarning_few": "{count} задачи в работе. Перезапуск сейчас может прервать их агентов.",
-	"update.tasksInProgressWarning_many": "{count} задач в работе. Перезапуск сейчас может прервать их агентов.",
-	"update.tasksInProgressWarning_other": "{count} задач в работе. Перезапуск сейчас может прервать их агентов.",
+	"update.workingTasksWarning_one": "{count} агент работает. Перезапуск сейчас может его прервать.",
+	"update.workingTasksWarning_few": "{count} агента работают. Перезапуск сейчас может прервать их.",
+	"update.workingTasksWarning_many": "{count} агентов работают. Перезапуск сейчас может прервать их.",
+	"update.workingTasksWarning_other": "{count} агентов работают. Перезапуск сейчас может прервать их.",
 	"changelog.showMore": "Показать ещё",
 };
 

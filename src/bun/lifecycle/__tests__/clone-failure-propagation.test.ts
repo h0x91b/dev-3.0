@@ -9,6 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../../shared/types";
 import type { LifecycleEffect } from "../effects";
+import type { LifecycleEvent, LifecycleState } from "../events";
 import type { LifecycleExecutionContext } from "../executor";
 
 vi.mock("../../logger", () => ({
@@ -86,6 +87,7 @@ import * as data from "../../data";
 import * as git from "../../git";
 import { launchTaskPty } from "../../rpc-handlers/tmux-pty";
 import { executeLifecycleEffect } from "../executor";
+import { transition } from "../machine";
 
 const TASK_ID = "aabbccdd-1111-2222-3333-444444444444";
 
@@ -156,7 +158,7 @@ beforeEach(() => {
 });
 
 describe("clone failures during task preparation", () => {
-	it("records the failed paths on the task and pushes the update", async () => {
+	it("records the failed paths on the task, pushes the update and still launches the agent", async () => {
 		clonePaths.mockResolvedValue([
 			{ path: "node_modules", method: "clonefile", durationMs: 3 },
 			{ path: ".env", method: "copy", durationMs: 2, error: "Permission denied (cp -R exited 1)" },
@@ -168,19 +170,11 @@ describe("clone failures during task preparation", () => {
 			{ cloneFailures: [{ path: ".env", error: "Permission denied (cp -R exited 1)" }] },
 		]);
 		expect(pushMessage).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ projectId: "proj-1" }));
-	});
-
-	it("still launches the agent — a missing cache must not cost the whole task", async () => {
-		clonePaths.mockResolvedValue([
-			{ path: ".env", method: "copy", durationMs: 2, error: "cp -R exited 1" },
-		]);
-
-		await executeLifecycleEffect(prepareEffect, context(project([".env"]), task()));
-
+		// Still launches the agent — a missing cache must not cost the whole task.
 		expect(launchTaskPty).toHaveBeenCalled();
 	});
 
-	it("writes nothing when every path copied or was skipped", async () => {
+	it("writes nothing when every path copied or was skipped, and clears a previous launch's failures", async () => {
 		clonePaths.mockResolvedValue([
 			{ path: "node_modules", method: "copy", durationMs: 2 },
 			{ path: ".venv", method: "copy", durationMs: 1, skipped: true },
@@ -189,9 +183,9 @@ describe("clone failures during task preparation", () => {
 		await executeLifecycleEffect(prepareEffect, context(project(["node_modules", ".venv"]), task()));
 
 		expect(cloneWrites()).toEqual([]);
-	});
 
-	it("clears a previous launch's failures when the retry copies everything", async () => {
+		// A retry that copies everything clears a previous launch's failures.
+		vi.mocked(data.updateTask).mockClear();
 		clonePaths.mockResolvedValue([{ path: ".env", method: "copy", durationMs: 1 }]);
 
 		await executeLifecycleEffect(
@@ -222,6 +216,30 @@ describe("missing harness at the launch boundary", () => {
 		).catch(() => undefined);
 
 		expect(assertLaunchAgentsInstalled).not.toHaveBeenCalled();
+	});
+});
+
+function preparingState(): LifecycleState {
+	return {
+		column: { status: "in-progress", customColumnId: null },
+		runtime: { phase: "preparing", stage: "creating-worktree", runId: "run-1", origin: { status: "todo", customColumnId: null } },
+		facts: { hasWorktree: false, usesWorktrees: true, hasPrIdentity: false, peerReviewEnabled: true },
+	} as LifecycleState;
+}
+
+describe("a harness task's preparation", () => {
+	it("creates its folder and launches no terminal agent", async () => {
+		clonePaths.mockResolvedValue([]);
+		const harnessTask = task({ agentId: "builtin-dev3" });
+
+		const result = await executeLifecycleEffect(prepareEffect, context(project([]), harnessTask));
+
+		// The run hands back the same success as a terminal task's, so it leaves `preparing` for `running`.
+		expect(result).toMatchObject({ followUp: { type: "preparationSucceeded", runId: "run-1" } });
+		expect(transition(preparingState(), (result as { followUp: LifecycleEvent }).followUp).next.runtime).toEqual({ phase: "running" });
+		expect(git.createWorktree).toHaveBeenCalledWith(expect.anything(), harnessTask, undefined);
+		expect(assertLaunchAgentsInstalled).not.toHaveBeenCalled();
+		expect(launchTaskPty).not.toHaveBeenCalled();
 	});
 });
 

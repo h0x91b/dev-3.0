@@ -14,7 +14,6 @@ import {
 	buildSidecarConfig,
 	catalogModelWireName,
 	modelRolesForAgent,
-	providerBaseUrlEnvName,
 	providerCannotListModels,
 	providerKeyEnvName,
 	sidecarProviderKey,
@@ -303,9 +302,6 @@ export function buildSidecarEnv(
 		if (!key) continue;
 		const providerKey = sidecarProviderKey(provider);
 		env[providerKeyEnvName(providerKey)] = key;
-		if (provider.kind === "custom" && provider.baseUrl) {
-			env[providerBaseUrlEnvName(providerKey)] = provider.baseUrl;
-		}
 	}
 	return env;
 }

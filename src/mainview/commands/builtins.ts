@@ -16,6 +16,7 @@ import {
 	openProjectSettings,
 	openProjectTerminal,
 	openSessions,
+	openLibrary,
 	openTaskInFinder,
 	pullProjectMain,
 	runDevServerOp,
@@ -27,7 +28,7 @@ import {
 import "./registry";
 import type { CommandItem } from "./registry";
 
-type BuiltinCommand = Omit<CommandItem, "id" | "order"> & { name: string };
+type BuiltinCommandDef = Omit<CommandItem, "id" | "order"> & { name: string };
 
 /**
  * The palette's own commands, in palette order. Deliberately absent (UX canon:
@@ -35,7 +36,7 @@ type BuiltinCommand = Omit<CommandItem, "id" | "order"> & { name: string };
  * cancel / complete, and modal or inline flows (rename, set-overview, add-note,
  * spawn-variants, duplicate). Those live on their own surfaces.
  */
-const BUILTIN_COMMANDS: readonly BuiltinCommand[] = [
+const BUILTIN_COMMANDS: readonly BuiltinCommandDef[] = [
 	// ── Create ──
 	{ name: "open-new-task", shortcutId: "new-task", labelKey: "command.newTask", category: "create", scope: "always", run: () => emitAppEvent("menu:open-new-task") },
 	{ name: "open-add-project", shortcutId: "add-project", labelKey: "command.addProject", category: "create", scope: "always", run: () => emitAppEvent("menu:open-add-project") },
@@ -66,6 +67,7 @@ const BUILTIN_COMMANDS: readonly BuiltinCommand[] = [
 		run: (ctx) => navigateTo(ctx, { screen: "stats" }),
 	},
 	{ name: "view-sessions", labelKey: "command.openSessions", category: "nav", scope: "always", run: openSessions },
+	{ name: "view-library", labelKey: "command.openLibrary", category: "nav", scope: "always", run: openLibrary },
 	{ name: "open-settings", shortcutId: "settings", labelKey: "command.openSettings", category: "nav", scope: "always", run: (ctx) => navigateTo(ctx, { screen: "settings" }) },
 	{ name: "project-settings", labelKey: "command.projectSettings", category: "nav", scope: "project", run: openProjectSettings },
 	{ name: "go-back", shortcutId: "back", labelKey: "command.goBack", category: "nav", scope: "always", run: (ctx) => ctx.dispatch({ type: "goBack" }) },
@@ -78,6 +80,7 @@ const BUILTIN_COMMANDS: readonly BuiltinCommand[] = [
 	{ name: "set-locale-en", labelKey: "command.localeEn", category: "app", scope: "always", run: (ctx) => ctx.setLocale("en") },
 	{ name: "set-locale-ru", labelKey: "command.localeRu", category: "app", scope: "always", run: (ctx) => ctx.setLocale("ru") },
 	{ name: "set-locale-es", labelKey: "command.localeEs", category: "app", scope: "always", run: (ctx) => ctx.setLocale("es") },
+	{ name: "set-locale-pt-br", labelKey: "command.localePtBR", category: "app", scope: "always", run: (ctx) => ctx.setLocale("pt-BR") },
 	{ name: "toggle-streamer-mode", labelKey: "command.toggleStreamerMode", category: "app", scope: "always", run: () => void toggleStreamerMode() },
 
 	// ── Git ──

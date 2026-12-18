@@ -14,6 +14,7 @@ import type { LifecycleEffect } from "./effects";
 import type { LifecycleEvent } from "./events";
 import { activitiesFor, transition, type LifecycleActivity } from "./machine";
 import { lifecycleStateFromTask } from "./state";
+import { adoptDev3Launch } from "./default-dev3-launch";
 import { claudeSessionWatches } from "../claude-session-watch";
 import { claudeApprovals } from "../claude-approval-state";
 import { codexTurnWatches } from "../codex-turn-watch";
@@ -37,6 +38,8 @@ export interface LifecycleActorRuntime {
 	prNextDue?: number;
 	prPending?: boolean;
 	prPromoted?: boolean;
+	/** The hibernated task's held-back PR promotion was already logged. */
+	prPromotionDeferred?: boolean;
 	prSignalKey?: string;
 	branchChecks?: Map<string, Promise<BranchStatus>>;
 	activeActivities?: Set<LifecycleActivity>;
@@ -194,6 +197,7 @@ class LifecycleService {
 			task = snapshot.task;
 		}
 		if (guard && !(await guard(task))) return task;
+		({ task, event } = await adoptDev3Launch(task, event));
 		const currentState = lifecycleStateFromTask(project, task);
 		const actorRuntime = this.actors.runtime(taskId);
 		const mergePromptReservation = actorRuntime.mergePromptReservation;
@@ -269,6 +273,7 @@ class LifecycleService {
 					delete runtime.prNextDue;
 					delete runtime.prPending;
 					delete runtime.prPromoted;
+					delete runtime.prPromotionDeferred;
 					delete runtime.prSignalKey;
 				},
 			},
@@ -353,6 +358,7 @@ class LifecycleService {
 			delete runtime.prNextDue;
 			delete runtime.prPending;
 			delete runtime.prPromoted;
+			delete runtime.prPromotionDeferred;
 			delete runtime.prSignalKey;
 		}
 		runtime.activeActivities = nextActivities;

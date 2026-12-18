@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Project } from "../../shared/types";
 
 const TEST_HOME = vi.hoisted(() => `${process.env.DEV3_TEST_ROOT}/data-status-time`);
@@ -25,7 +25,7 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-import { addTask, addTaskFocusMs, getTask, updateTask } from "../data";
+import { addProjectFocusMs, addTask, addTaskFocusMs, getTask, loadProjectFocus, updateTask } from "../data";
 import { loadEffectiveTaskHistory } from "../task-blobs";
 
 const testProject: Project = {
@@ -41,19 +41,41 @@ const testProject: Project = {
 
 const MIN = 60_000;
 
-describe("status-duration accumulation", () => {
-	it("seeds statusEnteredAt at creation with no durations yet", async () => {
-		vi.useFakeTimers();
-		vi.setSystemTime(new Date("2026-07-01T00:00:00.000Z"));
-		const task = await addTask(testProject, "Timed task");
-		expect(task.statusEnteredAt).toBe("2026-07-01T00:00:00.000Z");
-		expect(task.statusDurations ?? {}).toEqual({});
+describe("usage limit", () => {
+	async function limitedTask() {
+		const task = await addTask(testProject, "Limited task");
+		return updateTask(testProject, task.id, { status: "user-questions", usageLimit: {} });
+	}
+
+	it("clears on resume, even after returning to questions", async () => {
+		const task = await limitedTask();
+		expect((await getTask(testProject, task.id))?.usageLimit).toEqual({});
+		await updateTask(testProject, task.id, { status: "in-progress" });
+		const next = await updateTask(testProject, task.id, { status: "user-questions" });
+		expect(next.usageLimit).toBeUndefined();
 	});
 
-	it("credits the leaving status on each transition and re-stamps statusEnteredAt", async () => {
+	it("clears when only the custom column changes", async () => {
+		const task = await limitedTask();
+		const moved = await updateTask(testProject, task.id, { customColumnId: "waiting" });
+		expect(moved.status).toBe("user-questions");
+		expect(moved.usageLimit).toBeUndefined();
+	});
+
+	it("clears on hibernation", async () => {
+		const task = await limitedTask();
+		const sleeping = await updateTask(testProject, task.id, { hibernated: true });
+		expect(sleeping.usageLimit).toBeUndefined();
+	});
+});
+
+describe("status-duration accumulation", () => {
+	it("seeds statusEnteredAt at creation, then credits the leaving status on each transition", async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date("2026-07-01T00:00:00.000Z"));
 		const task = await addTask(testProject, "Timed task"); // todo @ t0
+		expect(task.statusEnteredAt).toBe("2026-07-01T00:00:00.000Z");
+		expect(task.statusDurations ?? {}).toEqual({});
 
 		vi.setSystemTime(new Date("2026-07-01T00:10:00.000Z")); // +10m
 		let u = await updateTask(testProject, task.id, { status: "in-progress" });
@@ -121,6 +143,7 @@ describe("addTaskFocusMs", () => {
 
 		const got = await getTask(testProject, task.id);
 		expect(got.focusMs).toBe(120_000);
+		expect(got.focusByHour).toBeUndefined(); // no split given (older caller shape)
 		expect(got.updatedAt).toBe(beforeUpdatedAt);
 		// History lives in the task's sidecar; still only the seeded 'created' entry.
 		expect(await loadEffectiveTaskHistory(testProject, got)).toHaveLength(1);
@@ -135,14 +158,6 @@ describe("addTaskFocusMs", () => {
 		expect(got.focusByHour).toEqual({ "493000": 60_000, "493001": 45_000 });
 	});
 
-	it("writes no focusByHour when no split is given (older caller shape)", async () => {
-		const task = await addTask(testProject, "T");
-		await addTaskFocusMs(testProject, task.id, 10_000);
-		const got = await getTask(testProject, task.id);
-		expect(got.focusMs).toBe(10_000);
-		expect(got.focusByHour).toBeUndefined();
-	});
-
 	it("ignores non-positive deltas and unknown task ids", async () => {
 		const task = await addTask(testProject, "T");
 		await addTaskFocusMs(testProject, task.id, 0);
@@ -150,5 +165,46 @@ describe("addTaskFocusMs", () => {
 		await addTaskFocusMs(testProject, "nope", 1000);
 		const got = await getTask(testProject, task.id);
 		expect(got.focusMs ?? 0).toBe(0);
+	});
+});
+
+describe("addProjectFocusMs", () => {
+	it("accumulates board time per project with its hour split, and ignores non-positive deltas", async () => {
+		expect(await loadProjectFocus()).toEqual({});
+		await addProjectFocusMs("p1", 90_000, { "493000": 60_000, "493001": 30_000 });
+		await addProjectFocusMs("p1", 15_000, { "493001": 15_000 });
+		await addProjectFocusMs("p2", 5_000, { "493001": 5_000 });
+		await addProjectFocusMs("p2", 0, { "493001": 9_000 });
+		expect(await loadProjectFocus()).toEqual({
+			p1: { focusMs: 105_000, focusByHour: { "493000": 60_000, "493001": 45_000 } },
+			p2: { focusMs: 5_000, focusByHour: { "493001": 5_000 } },
+		});
+	});
+
+	it("normalizes malformed entries on read so readers and the next write never trip over them", async () => {
+		writeFileSync(
+			`${TEST_HOME}/project-focus.json`,
+			JSON.stringify({
+				p1: { focusMs: 5 },
+				p2: "junk",
+				p3: { focusMs: "x", focusByHour: { "493000": 100, "493001": "NaN", "493002": null, "493003": -4 } },
+				p4: { focusMs: 7, focusByHour: [1, 2] },
+			}),
+		);
+		expect(await loadProjectFocus()).toEqual({
+			p1: { focusMs: 5, focusByHour: {} },
+			p3: { focusMs: 0, focusByHour: { "493000": 100 } },
+			p4: { focusMs: 7, focusByHour: {} },
+		});
+		await addProjectFocusMs("p1", 1_000, { "493000": 1_000 });
+		expect((await loadProjectFocus()).p1).toEqual({ focusMs: 1_005, focusByHour: { "493000": 1_000 } });
+	});
+
+	it("leaves an unreadable file alone instead of rewriting it with one project", async () => {
+		const file = `${TEST_HOME}/project-focus.json`;
+		writeFileSync(file, "{ not json");
+		await expect(addProjectFocusMs("p1", 1_000)).rejects.toThrow();
+		expect(readFileSync(file, "utf8")).toBe("{ not json");
+		expect(await loadProjectFocus()).toEqual({});
 	});
 });

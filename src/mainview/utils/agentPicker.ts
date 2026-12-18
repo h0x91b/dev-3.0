@@ -34,6 +34,7 @@ export const MODEL_GROUP_LABELS: Record<string, string> = {
 	"claude-haiku-5-5": "Haiku 5.5",
 	"claude-opus-4-7[1m]": "Opus 4.7",
 	// Codex
+	"gpt-6.3-astra": "GPT-6.3 Astra",
 	"gpt-6.2-astra": "GPT-6.2 Astra",
 	"gpt-6.2-sol": "GPT-6.2 Sol",
 	"gpt-6.1-sol": "GPT-6.1 Sol",
@@ -288,7 +289,7 @@ function newestReleaseDate(configs: AgentConfiguration[]): string {
  *  case where availability is unknown — marks nothing. */
 export function buildPickerGroups(
 	agent: CodingAgent | undefined | null,
-	unavailableModels?: ReadonlySet<string> | null,
+	unavailableModels?: Pick<ReadonlySet<string>, "has"> | null,
 ): PickerGroup[] {
 	if (!agent) return [];
 	const rank = curatedPresetRank(agent.id);

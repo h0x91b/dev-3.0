@@ -25,9 +25,16 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { parseClaudeIdentity } from "../../shared/agent-accounts";
 import { claudeConfigLocation, managedClaudeAccountIdForConfigDir, pinnedClaudeConfigDir } from "../../shared/claude-config-dir";
 import { resolveDev3Home } from "../../shared/dev3-home";
-import { formatStatusLineSegment, parseClaudeStatusLinePayload } from "../../shared/rate-limits";
+import {
+	type AgentRateLimitSnapshot,
+	formatStatusLineSegment,
+	hasReportedLimits,
+	isRateLimitSnapshotRecent,
+	parseClaudeStatusLinePayload,
+} from "../../shared/rate-limits";
 
 export const RATE_LIMITS_DIR = join(homedir(), ".dev3.0", "data", "rate-limits");
 export const CLAUDE_RATE_LIMIT_DUMP_PATH = join(RATE_LIMITS_DIR, "claude.json");
@@ -139,6 +146,36 @@ export function claudeDumpOwner(
 	return accountId ? { accountId, configDir: null } : { accountId: null, configDir: dir };
 }
 
+function readJsonFile(path: string): unknown {
+	try {
+		return JSON.parse(readFileSync(path, "utf-8"));
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The name `--account` puts before dev3's segment: a managed account's label from
+ * the registry, else the email of the login Claude runs on. Control characters are
+ * dropped so a hand-edited label cannot break the line.
+ */
+export function statusLineAccountLabel(
+	env: Record<string, string | undefined>,
+	home: string,
+	cwd: string,
+	dev3Home: string,
+): string | null {
+	const { accountId } = claudeDumpOwner(env, home, cwd, dev3Home);
+	const registry = accountId ? readJsonFile(join(dev3Home, "agent-accounts", "accounts.json")) as
+		{ claude?: { accounts?: Array<{ id?: unknown; label?: unknown }> } } | null : null;
+	const label = registry?.claude?.accounts?.find((a) => a?.id === accountId)?.label;
+	const name = typeof label === "string" && label.trim()
+		? label
+		: parseClaudeIdentity(readJsonFile(claudeConfigLocation(env, home, cwd).claudeJson))?.email;
+	const clean = name?.replace(/[\x00-\x1f\x7f]/g, "").trim();
+	return clean || null;
+}
+
 /**
  * Where a statusLine dump for `accountId` is written. A managed account writes
  * ONLY its own per-account file; a project-pinned `CLAUDE_CONFIG_DIR` writes one
@@ -163,36 +200,59 @@ export function configDirDumpName(configDir: string): string {
 	return createHash("sha256").update(configDir).digest("hex").slice(0, 16);
 }
 
-function dumpPayload(raw: string): void {
+/** The existing account dump's reading, null when it is missing, unreadable or has no response yet. */
+function readDumpSnapshot(path: string): AgentRateLimitSnapshot | null {
+	const dump = readJsonFile(path) as { capturedAt?: unknown; payload?: unknown } | null;
+	return typeof dump?.capturedAt === "number" ? parseClaudeStatusLinePayload(dump.payload, dump.capturedAt) : null;
+}
+
+/**
+ * Writes one statusLine dump to the account file(s) and the task's session file. A reading
+ * without limits (a gateway model, a fresh session) never replaces a recent account dump
+ * that has them, or the UI reports "limits not reported".
+ */
+export function writeStatusLineDumps(
+	dump: { capturedAt: number; accountId: string | null; configDir?: string; payload: unknown },
+	snapshot: AgentRateLimitSnapshot | null,
+	accountTargets: string[],
+	sessionTarget: string | null,
+): void {
+	const serialized = JSON.stringify(dump);
+	const reportsLimits = !!snapshot && hasReportedLimits(snapshot);
+	for (const target of accountTargets) {
+		if (!reportsLimits) {
+			const existing = readDumpSnapshot(target);
+			if (existing && hasReportedLimits(existing) && isRateLimitSnapshotRecent(existing, dump.capturedAt)) continue;
+		}
+		// Single small write; the monitor tolerates a torn read by keeping the
+		// previous snapshot (deliberately no tmp+rename — see the on-disk layout
+		// invariants about renames under ~/.dev3.0/).
+		mkdirSync(dirname(target), { recursive: true });
+		writeFileSync(target, serialized);
+	}
+	// One file per task feeds the usage panel's Sessions block; the account dumps
+	// above are last-writer-wins, so they cannot tell concurrent tasks apart.
+	if (sessionTarget) {
+		mkdirSync(dirname(sessionTarget), { recursive: true });
+		writeFileSync(sessionTarget, serialized);
+	}
+}
+
+function dumpPayload(payload: unknown, snapshot: AgentRateLimitSnapshot | null): void {
 	try {
 		const { accountId, configDir } = claudeDumpOwner(process.env, homedir(), process.cwd(), resolveDev3Home());
-		const capturedAt = Date.now();
-		const serialized = JSON.stringify({
-			capturedAt,
-			accountId,
-			...(configDir ? { configDir } : {}),
-			payload: JSON.parse(raw),
-		});
-		for (const target of claudeDumpFilePaths(accountId, RATE_LIMITS_DIR, configDir)) {
-			// Single small write; the monitor tolerates a torn read by keeping the
-			// previous snapshot (deliberately no tmp+rename — see the on-disk layout
-			// invariants about renames under ~/.dev3.0/).
-			mkdirSync(dirname(target), { recursive: true });
-			writeFileSync(target, serialized);
-		}
-		// One file per task feeds the usage panel's Sessions block; the account dumps
-		// above are last-writer-wins, so they cannot tell concurrent tasks apart.
-		const sessionTarget = sessionDumpFilePath(process.env.DEV3_TASK_ID);
-		if (sessionTarget) {
-			mkdirSync(dirname(sessionTarget), { recursive: true });
-			writeFileSync(sessionTarget, serialized);
-		}
+		writeStatusLineDumps(
+			{ capturedAt: Date.now(), accountId, ...(configDir ? { configDir } : {}), payload },
+			snapshot,
+			claudeDumpFilePaths(accountId, RATE_LIMITS_DIR, configDir),
+			sessionDumpFilePath(process.env.DEV3_TASK_ID),
+		);
 	} catch {
 		// disk/parse trouble must never break the visible statusLine
 	}
 }
 
-export async function handleStatusLine(): Promise<void> {
+export async function handleStatusLine(options: { account?: boolean } = {}): Promise<void> {
 	if (process.stdin.isTTY) {
 		process.stdout.write("dev3 statusline is an internal Claude Code statusLine wrapper; it expects the statusLine JSON on stdin.\n");
 		return;
@@ -205,7 +265,8 @@ export async function handleStatusLine(): Promise<void> {
 	} catch {
 		return; // not JSON — nothing useful to dump or render
 	}
-	dumpPayload(raw);
+	const snapshot = parseClaudeStatusLinePayload(payload, Date.now());
+	dumpPayload(payload, snapshot);
 
 	const root = payload as { workspace?: { project_dir?: string; current_dir?: string } };
 	const projectDir = root?.workspace?.project_dir ?? root?.workspace?.current_dir ?? null;
@@ -213,8 +274,9 @@ export async function handleStatusLine(): Promise<void> {
 	const original = process.env[STATUSLINE_NESTED_ENV] ? null : resolveOriginalStatusLine(projectDir);
 	const originalOut = original ? runOriginalStatusLine(original, raw, root?.workspace?.current_dir ?? projectDir) : "";
 
-	const snapshot = parseClaudeStatusLinePayload(payload, Date.now());
-	const segment = formatStatusLineSegment(snapshot, Date.now());
+	const usage = formatStatusLineSegment(snapshot, Date.now());
+	const account = options.account ? statusLineAccountLabel(process.env, homedir(), process.cwd(), resolveDev3Home()) : null;
+	const segment = [account, usage].filter(Boolean).join(" · ");
 
 	const combined = originalOut && segment ? `${originalOut} ${segment}` : originalOut || segment;
 	if (combined) process.stdout.write(`${combined}\n`);

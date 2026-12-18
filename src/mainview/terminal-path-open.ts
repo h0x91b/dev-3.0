@@ -4,6 +4,9 @@ import { toast } from "./toast";
 import { fileUriToLocalPath, safeDeepLinkUri, safeFileUri } from "./terminal-osc8-links";
 import { parseDeepLink } from "../shared/deep-link";
 import { parseRefUri } from "../shared/task-refs";
+import { gitHubRefUrl, parseGitHubRef } from "../shared/github-refs";
+import { parsePathRefUri, pathRefUri } from "../shared/path-refs";
+import { resolveTextPath } from "./text-path-links";
 import { activateTaskPrRef } from "./task-ref-open";
 import type { ResolvedTerminalPath, TerminalPathOpenMode } from "../shared/types";
 
@@ -16,11 +19,13 @@ export interface OpenFilePreviewDetail {
 	line?: number;
 	/** Owning task, so the preview's toasts can name where they came from. */
 	taskId?: string;
+	/** "opener": on close the keyboard stays with the opener that remains on screen, not the task terminal. */
+	returnFocus?: "opener";
 }
 
-export function openFilePreview(path: string, line?: number, taskId?: string): void {
+export function openFilePreview(path: string, line?: number, taskId?: string, returnFocus?: OpenFilePreviewDetail["returnFocus"]): void {
 	window.dispatchEvent(
-		new CustomEvent<OpenFilePreviewDetail>(OPEN_FILE_PREVIEW_EVENT, { detail: { path, line, taskId } }),
+		new CustomEvent<OpenFilePreviewDetail>(OPEN_FILE_PREVIEW_EVENT, { detail: { path, line, taskId, returnFocus } }),
 	);
 }
 
@@ -70,9 +75,22 @@ export async function activateTerminalPath(resolved: ResolvedTerminalPath, t: TF
  */
 export async function activateDeepLinkUri(uri: string, ctx: Osc8ActivateContext): Promise<void> {
 	const { t, taskId } = ctx;
+	const githubRef = parseGitHubRef(uri);
+	if (githubRef) {
+		window.open(gitHubRefUrl(githubRef), "_blank", "noopener,noreferrer");
+		return;
+	}
 	// `<seq:N>` / `<pr:N>` share the provider; a bare one resolves on this task's project.
 	if (parseRefUri(uri)) {
 		await activateTaskPrRef(uri, { t, taskId, contextProjectId: ctx.projectId });
+		return;
+	}
+	const pathRef = parsePathRefUri(uri);
+	if (pathRef) {
+		const { line, ...file } = pathRef;
+		const resolved = await resolveTextPath(pathRefUri(file), ctx.projectId, taskId);
+		if (resolved) await activateTerminalPath(resolved, t, line, taskId);
+		else toast.error(t("terminal.pathRefNotFound", { uri }), { taskId, source: "terminal" });
 		return;
 	}
 	if (!parseDeepLink(uri)) {

@@ -10,18 +10,21 @@ import * as portPool from "../../port-pool";
 import * as repoConfig from "../../repo-config";
 import { recordFavoriteUsages } from "../../settings";
 import { assertLaunchAgentsInstalled } from "../../agent-launch-availability";
+import { assertTerminalAgent } from "../../../shared/dev3-agent";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
 import { taskSessionName } from "../../tmux";
 import { dev3TaskTempPath } from "../../temp-paths";
 import { writeNativeAgentAttribution } from "../../native-agent-attribution";
 import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
-import { focusNativeTaskPane, nativeTaskPaneLayout, nativeTaskPanesState, setNativeTaskPaneLayout } from "../../native-task-panes";
-import { setSplitRatio, splitCreatedBySplitting } from "../../../shared/split-tree";
+import { focusNativeTaskPane, nativeTaskPanesState } from "../../native-task-panes";
+import { equalizeNativeColumn } from "../../agent-column";
 import { deliverAgentPrompt } from "../../agent-prompt-delivery";
 import { agentPromptMayHaveLanded, type AgentPromptDelivery } from "../../../shared/agent-prompt-delivery";
-import { closeTaskPane, splitTaskPane, type AuxPaneHandle, type AuxPanePlacement } from "../../task-aux-panes";
+import { closeTaskPane, hasStablePaneIdentity, splitTaskPane, type AuxPaneHandle, type AuxPanePlacement } from "../../task-aux-panes";
 import { getPushMessage, AGENT_ENV_DEFAULTS, buildAgentEnv, buildCmdScript, generatedScriptLaunch, generatedScriptName, log, writeLaunchScript } from "../shared-pure";
-import { applyAgentHooksToCommand, ensureAgentTrust, handlePaneExited, notifyBedrockProfileMissing } from "./task-launch";
+import { agentLiveFlag } from "../../agent-live-flag";
+import { applyAgentHooksToCommand, discardOpenCodePane, ensureAgentTrust, handlePaneExited, notifyBedrockProfileMissing, openCodeServerEnv } from "./task-launch";
+import { prepareOpenCodeLaunch, startOpenCodePrompt, writeOpenCodeLaunchScript } from "../../opencode-server";
 
 /** How long the hunter agents get to boot before their prompt is typed in. */
 const BUG_HUNTER_AUTOTYPE_DELAY_MS = 5000;
@@ -112,6 +115,8 @@ async function spawnSingleBugHunterPane(opts: {
 	let extraEnv: Record<string, string>;
 	let resolvedBaseCmd = "";
 	let resolvedAgentFamily: AgentFamily | undefined;
+	let openCodeLaunch: agents.ResolvedAgentCommand["openCodeLaunch"];
+	let openCodeSessionId: string | null = null;
 	let launchedAgentId = opts.agentId;
 	let launchedConfigId = opts.configId;
 	if (opts.agentId) {
@@ -120,6 +125,7 @@ async function spawnSingleBugHunterPane(opts: {
 		extraEnv = resolved.extraEnv;
 		resolvedBaseCmd = resolved.config?.baseCommandOverride || resolved.agent?.baseCommand || "";
 		resolvedAgentFamily = resolved.agentFamily;
+		openCodeLaunch = resolved.openCodeLaunch;
 		if (resolved.resolvedAccountId !== undefined) launchAccountId = resolved.resolvedAccountId;
 		if (resolved.projectLoginKept) launchAccountId = undefined;
 		if (resolved.bedrockProfileMissing) await notifyBedrockProfileMissing(opts.task);
@@ -138,6 +144,7 @@ async function spawnSingleBugHunterPane(opts: {
 		extraEnv = resolved.extraEnv;
 		resolvedBaseCmd = resolved.config?.baseCommandOverride || resolved.agent?.baseCommand || "";
 		resolvedAgentFamily = resolved.agentFamily;
+		openCodeLaunch = resolved.openCodeLaunch;
 		if (resolved.resolvedAccountId !== undefined) launchAccountId = resolved.resolvedAccountId;
 		if (resolved.projectLoginKept) launchAccountId = undefined;
 		if (resolved.bedrockProfileMissing) await notifyBedrockProfileMissing(opts.task);
@@ -168,91 +175,78 @@ async function spawnSingleBugHunterPane(opts: {
 		opts.task.id,
 		generatedScriptName(`bughunt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
 	);
-	await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env));
-
-	const handle = await splitTaskPane({
-		task: opts.task,
-		placement: opts.split.placement,
-		size: opts.split.size,
-		cwd: opts.worktreePath,
-		socket: opts.socket,
-		tmuxTarget: opts.split.tmuxTarget,
-		nativeAnchor: opts.split.nativeAnchor,
-		tmuxCommand: `bash "${scriptPath}"`,
-		nativeLaunch: generatedScriptLaunch(scriptPath),
-		focus: true,
-	});
-
-	// sessionState.panes is the tmux pane registry — recovery and `handlePaneExited`
-	// reconcile it against live tmux panes. A native pane is owned by the
-	// coordinator record instead, so writing it here would leave a permanent
-	// phantom entry that no tmux pane can ever match.
-	if (handle.backend === "tmux") {
-		const paneEntry = {
-			paneId: handle.paneId,
-			agentCmd: resolvedBaseCmd,
-			sessionId: agents.supportsPreAssignedSessionId(resolvedBaseCmd, resolvedAgentFamily) ? freshSessionId : null,
-			agentId: launchedAgentId,
-			configId: launchedConfigId,
-			accountId: launchAccountId,
-			agentFamily: resolvedAgentFamily,
-			hunter: true,
-		};
-		try {
-			const freshTask = await data.getTask(opts.project, opts.task.id);
-			const existingPanes = freshTask.sessionState?.panes ?? [];
-			const updated = await data.updateTask(opts.project, opts.task.id, {
-				sessionState: { panes: [...existingPanes, paneEntry] },
-			});
-			getPushMessage()?.("taskUpdated", { projectId: opts.project.id, task: updated });
-		} catch (err) {
-			log.error("Failed to append bug hunter pane to sessionState (non-fatal)", { error: String(err) });
+	let handle: AuxPaneHandle | undefined;
+	try {
+		if (openCodeLaunch) {
+			const prepared = await prepareOpenCodeLaunch({ taskId: opts.task.id, baseCommand: resolvedBaseCmd, cwd: opts.worktreePath, env: openCodeServerEnv(opts.project, opts.task, opts.worktreePath, env), spec: openCodeLaunch });
+			tmuxCmd = prepared.command;
+			Object.assign(env, prepared.passwordEnv);
+			openCodeSessionId = prepared.sessionId;
+			await writeOpenCodeLaunchScript(opts.task.id, openCodeSessionId, scriptPath, buildCmdScript(tmuxCmd, env, { agentLiveFlag: agentLiveFlag({ baseCommand: resolvedBaseCmd, family: resolvedAgentFamily, tmuxBackend: taskTerminalBackendIdentity(opts.task) === "tmux" }) }));
+		} else {
+			await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env, { agentLiveFlag: agentLiveFlag({ baseCommand: resolvedBaseCmd, family: resolvedAgentFamily, tmuxBackend: taskTerminalBackendIdentity(opts.task) === "tmux" }) }), { private: true });
 		}
-	} else {
-		await writeNativeAgentAttribution(scriptPath, {
-			agentCmd: resolvedBaseCmd,
-			agentId: launchedAgentId,
-			configId: launchedConfigId,
-			accountId: launchAccountId,
-			agentFamily: resolvedAgentFamily,
+
+		handle = await splitTaskPane({
+			task: opts.task,
+			placement: opts.split.placement,
+			size: opts.split.size,
+			cwd: opts.worktreePath,
+			socket: opts.socket,
+			tmuxTarget: opts.split.tmuxTarget,
+			nativeAnchor: opts.split.nativeAnchor,
+			tmuxCommand: `bash "${scriptPath}"`,
+			nativeLaunch: generatedScriptLaunch(scriptPath),
+			focus: true,
 		});
+		// A V2 pane must be findable by its id, or closing it could not stop its server.
+		if (openCodeSessionId && !hasStablePaneIdentity(handle)) throw new Error("OpenCode bug-hunter session has no stable pane identity.");
+
+		// sessionState.panes is the tmux pane registry — recovery and `handlePaneExited`
+		// reconcile it against live tmux panes. A native pane is owned by the
+		// coordinator record instead, so writing it here would leave a permanent
+		// phantom entry that no tmux pane can ever match.
+		if (handle.backend === "tmux") {
+			const paneEntry = {
+				main: false,
+				paneId: handle.paneId,
+				agentCmd: resolvedBaseCmd,
+				sessionId: openCodeSessionId ?? (agents.supportsPreAssignedSessionId(resolvedBaseCmd, resolvedAgentFamily) ? freshSessionId : null),
+				agentId: launchedAgentId,
+				configId: launchedConfigId,
+				accountId: launchAccountId,
+				agentFamily: resolvedAgentFamily,
+				hunter: true,
+			};
+			try {
+				const freshTask = await data.getTask(opts.project, opts.task.id);
+				const existingPanes = freshTask.sessionState?.panes ?? [];
+				const updated = await data.updateTask(opts.project, opts.task.id, {
+					sessionState: { panes: [...existingPanes, paneEntry] },
+				});
+				getPushMessage()?.("taskUpdated", { projectId: opts.project.id, task: updated });
+			} catch (err) {
+				// An unregistered V2 pane would keep a server nobody can stop: undo it instead.
+				if (openCodeSessionId) throw err;
+				log.error("Failed to append bug hunter pane to sessionState (non-fatal)", { error: String(err) });
+			}
+		} else {
+			await writeNativeAgentAttribution(scriptPath, {
+				agentCmd: resolvedBaseCmd,
+				...(openCodeSessionId ? { sessionId: openCodeSessionId } : {}),
+				agentId: launchedAgentId,
+				configId: launchedConfigId,
+				accountId: launchAccountId,
+				agentFamily: resolvedAgentFamily,
+			}, { required: !!openCodeSessionId });
+		}
+		if (openCodeSessionId && openCodeLaunch?.prompt) await startOpenCodePrompt(opts.task.id, openCodeSessionId, openCodeLaunch.prompt);
+	} catch (error) {
+		if (openCodeSessionId) await discardOpenCodePane(opts.task, handle, opts.socket, openCodeSessionId);
+		throw error;
 	}
 
 	return { handle, baseCmd: resolvedBaseCmd, agentFamily: resolvedAgentFamily };
-}
-
-/**
- * The ratio each split of a hunter column needs so the panes end up equal.
- *
- * The splits form a right-nested chain: the first one holds hunter 1 against
- * everything below it, the next holds hunter 2 against what is left, and so on.
- * So split `i` (0-based) must give its first child `1 / (count - i)` of what it
- * received. For 3 hunters → 1/3 then 1/2; for 6 → 1/6, 1/5, 1/4, 1/3, 1/2.
- */
-export function nativeHunterColumnRatios(count: number): number[] {
-	return Array.from({ length: Math.max(0, count - 1) }, (_, i) => 1 / (count - i));
-}
-
-/**
- * Even out the hunter column of a native task, touching only the splits this
- * launch created. `anchors[i]` is the pane that was split to open hunter `i + 2`,
- * which is how each split is re-found without remembering generated split ids.
- *
- * Throws rather than settling for whatever geometry it found: a column reported
- * as launched but drawn 50/25/25 is a silently wrong result, and the caller can
- * still undo the whole launch at this point.
- */
-async function equalizeNativeHunterColumn(taskId: string, anchors: string[]): Promise<void> {
-	const tree = await nativeTaskPaneLayout(taskId);
-	if (!tree) throw new Error("the task's native pane layout could not be read back");
-	const ratios = nativeHunterColumnRatios(anchors.length + 1);
-	let equalized = tree;
-	anchors.forEach((anchor, i) => {
-		const split = splitCreatedBySplitting(equalized, anchor);
-		if (!split) throw new Error(`the split opened off ${anchor} is no longer in the layout`);
-		equalized = setSplitRatio(equalized, split.id, ratios[i]);
-	});
-	await setNativeTaskPaneLayout(taskId, equalized);
 }
 
 /**
@@ -326,6 +320,7 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 	if (!task.worktreePath) {
 		throw new Error("Task has no worktree — cannot spawn bug hunters");
 	}
+	assertTerminalAgent(params.agentId);
 	await assertLaunchAgentsInstalled([{ agentId: params.agentId, configId: params.configId }]);
 
 	const socket = pty.getSessionSocket(params.taskId);
@@ -414,7 +409,7 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 	// anything that was open before keep their geometry untouched.
 	if (native && nativeAnchors.length > 0) {
 		try {
-			await equalizeNativeHunterColumn(params.taskId, nativeAnchors);
+			await equalizeNativeColumn(params.taskId, nativeAnchors);
 		} catch (err) {
 			log.error("Could not even out the native bug hunter column — rolling the launch back", {
 				taskId: params.taskId.slice(0, 8),

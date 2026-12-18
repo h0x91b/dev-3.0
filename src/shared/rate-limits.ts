@@ -20,7 +20,7 @@
  *   locally authenticated `codex app-server`; this is cached and optional.
  */
 
-import type { ProviderUsageSource } from "./model-catalog";
+import { type ProviderUsageSource, sidecarBaseUrl } from "./model-catalog";
 import type { AgentSessionStats } from "./session-stats";
 
 export type RateLimitSource = "claude" | "codex" | "kimi" | "agy";
@@ -132,6 +132,17 @@ export function findRateLimitSnapshot(
 			(s) => s.source === source && (s.accountId ?? null) === accountId && (s.configDir ?? null) === configDir,
 		) ?? null
 	);
+}
+
+/** The reading of one agy login. The dump's file name is a hash of the email and the snapshot
+ *  carries the email, so a login is matched by email (case-insensitive), never by its account id. */
+export function findAgySnapshotByEmail(
+	report: AgentRateLimitsReport | null,
+	email: string | null | undefined,
+): AgentRateLimitSnapshot | null {
+	if (!report || !email) return null;
+	const wanted = email.toLowerCase();
+	return report.snapshots.find((s) => s.source === "agy" && s.accountLabel?.toLowerCase() === wanted) ?? null;
 }
 
 /** The fresher of two readings of one quota (e.g. a managed account and the
@@ -454,9 +465,9 @@ function kimiLimitsFiveHour(limits: unknown): RateLimitWindow | null {
 /** The usage endpoint under a Kimi Code base URL (one `/v1`, never doubled); null for an invalid URL. */
 export function kimiUsageUrl(baseUrl: string): URL | null {
 	try {
-		const url = new URL(baseUrl.trim());
-		const path = url.pathname.replace(/\/+$/, "");
-		url.pathname = `${path}${path.endsWith("/v1") ? "" : "/v1"}/usages`;
+		// One `/v1` normaliser for both the proxy config and this poller, so they cannot drift.
+		const url = new URL(sidecarBaseUrl(baseUrl));
+		url.pathname = `${url.pathname.replace(/\/+$/, "")}/v1/usages`;
 		return url;
 	} catch {
 		return null;

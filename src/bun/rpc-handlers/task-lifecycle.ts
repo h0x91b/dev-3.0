@@ -1,9 +1,11 @@
+import { mainPaneEntry } from "../../shared/main-pane-entry";
 import type { TaskCompletionOwner, AgentFamily, ReviewedPullRequest, AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, LaunchAfterUntil, LaunchVariant, NativeTerminalAvailability, Project, Task, TaskOrigin, TaskPriority, TaskResetConsent, TaskResetResult, TaskStatus, TaskTerminalBackendInfo, TaskType } from "../../shared/types";
 import { rememberVariantBedrockProfile } from "../bedrock-profile-pref";
 import type { TerminalBackendIdentity } from "../../shared/terminal-backend-identity";
 import { isTaskSoundEnabled } from "../../shared/task-sound-statuses";
-import { ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
-import { armLaunchAfter, clearLaunchAfter, startLaunchAfterNow } from "../launch-after";
+import { isDev3Variant } from "../../shared/dev3-agent";
+import { ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
+import { armLaunchAfter, clearLaunchAfter, setLaunchAfterPreApproved, startLaunchAfterNow } from "../launch-after";
 import * as data from "../data";
 import { resolveTaskAgentHooks } from "../agent-hooks-refresh";
 import { getAgentAdapter } from "../../shared/agent-adapters/registry";
@@ -11,7 +13,7 @@ import { loadTaskLineage } from "../task-lineage";
 import { epicForNewTask } from "../task-epics";
 import * as git from "../git";
 import * as github from "../github";
-import { pendingAgentLaunchDialogs, holdAgentRequestAutoApprove as holdAutoApprove, listPendingAgentRequests, markAgentRequestShown as markShown, resolveAgentRequest, setAgentRequestLaunchChoice } from "../agent-requests";
+import { type AgentRequestDialog, pendingAgentLaunchDialogs, holdAgentRequestAutoApprove as holdAutoApprove, listPendingAgentRequests, markAgentRequestShown as markShown, resolveAgentRequest, setAgentRequestLaunchChoice } from "../agent-requests";
 import { loadSettingsSync, recordFavoriteUsages } from "../settings";
 import { emitTaskSound, takeResetBranchOutcome } from "../lifecycle/executor";
 import { getPushMessage, isActive, log, pushCliAttention } from "./shared";
@@ -24,7 +26,8 @@ import { boardPorts } from "../board-operations/runtime";
 import { USER_ACTOR } from "../board-operations/types";
 import { getResourceUsage } from "../resource-monitor";
 import { isInsideOpsDir } from "../ops-worktree";
-import { assertLaunchAgentsInstalled, routableLaunchKind } from "../agent-launch-availability";
+import { resolveTaskStartRef } from "../task-start-ref";
+import { assertLaunchAgentsInstalled, routableLaunch } from "../agent-launch-availability";
 import {
 	nativeTerminalAvailability,
 	readTaskTerminalBackendState,
@@ -135,7 +138,7 @@ function draftPlaceholderTitle(now: Date = new Date()): string {
 /** The main pane names the agent that really launched, even when the task follows the default agent. */
 async function bellAgentOf(task: Task): Promise<{ baseCommand: string; family?: AgentFamily } | null> {
 	const panes = task.sessionState?.panes ?? [];
-	const main = panes.find((pane) => pane.main) ?? panes[0];
+	const main = mainPaneEntry(panes);
 	if (main?.agentCmd) return { baseCommand: main.agentCmd, family: main.agentFamily ?? undefined };
 	return resolveTaskAgentHooks(task);
 }
@@ -366,6 +369,8 @@ export async function moveTask(params: {
 	projectId: string;
 	newStatus?: TaskStatus;
 	customColumnId?: string | null;
+	/** With `newStatus`: change only the status and leave the card in its custom column. */
+	keepCustomColumn?: boolean;
 	force?: boolean;
 	ifStatus?: string;
 	ifStatusNot?: string;
@@ -374,6 +379,7 @@ export async function moveTask(params: {
 	approvedAttachedRepo?: string | null;
 	/** The move raises no questions badge: the caller raises its own, or the user just acted. */
 	skipQuestionsBadge?: boolean;
+	usageLimit?: Task["usageLimit"];
 	enforceAllowedTransition?: boolean;
 	/** A deliberate start from outside the task — see `explicitLaunch` on the event. */
 	explicitLaunch?: boolean;
@@ -381,11 +387,16 @@ export async function moveTask(params: {
 	if (params.newStatus === undefined && params.customColumnId === undefined) {
 		throw new Error("A lifecycle move requires a status or custom column");
 	}
+	if (params.keepCustomColumn && params.customColumnId !== undefined) {
+		throw new Error("keepCustomColumn keeps the card's own column: it takes no customColumnId");
+	}
 	return dispatchLifecycleEvent(params.projectId, params.taskId, {
 		type: "moveRequested",
-		target: params.newStatus !== undefined
-			? { status: params.newStatus, customColumnId: params.customColumnId ?? null }
-			: { customColumnId: params.customColumnId },
+		target: params.newStatus === undefined
+			? { customColumnId: params.customColumnId }
+			: params.keepCustomColumn
+				? { status: params.newStatus }
+				: { status: params.newStatus, customColumnId: params.customColumnId ?? null },
 		guards: {
 			...(params.ifStatus ? { ifStatus: params.ifStatus } : {}),
 			...(params.ifStatusNot ? { ifStatusNot: params.ifStatusNot } : {}),
@@ -394,6 +405,7 @@ export async function moveTask(params: {
 		approvedAttachedRepo: params.approvedAttachedRepo,
 		clientPlayedSound: params.clientPlayedSound,
 		skipQuestionsBadge: params.skipQuestionsBadge,
+		usageLimit: params.usageLimit,
 		enforceAllowedTransition: params.enforceAllowedTransition,
 		explicitLaunch: params.explicitLaunch,
 	});
@@ -470,6 +482,8 @@ export async function launchTaskWithAgentChoice(params: {
 	}
 
 	const existingBranch = getSourceTaskBranch(task, project);
+	// A reopen with saved panes runs each pane on its own agent and ignores the pick: the card must not show it.
+	const reopensSavedPanes = TERMINAL_STATUSES.includes(task.status) && !!task.sessionState?.panes?.some((pane) => !pane.columnAgent);
 
 	const launched = await dispatchLifecycleEvent(project.id, task.id, {
 		type: "moveRequested",
@@ -477,10 +491,7 @@ export async function launchTaskWithAgentChoice(params: {
 		target: { status: params.targetStatus, customColumnId: null },
 		enforceAllowedTransition: true,
 		taskPatch: {
-			agentId,
-			configId,
-			accountId,
-			bedrockProfile,
+			...(reopensSavedPanes ? {} : { agentId, configId, accountId, bedrockProfile }),
 			existingBranch,
 			worktreePath: null,
 			branchName: null,
@@ -511,6 +522,18 @@ async function cancelTaskPreparation(params: { taskId: string; projectId: string
 	}, { project, task });
 	log.info("← cancelTaskPreparation done", { taskId: task.id.slice(0, 8) });
 	return updated;
+}
+
+async function getSetupScriptOutput(params: { taskId: string; projectId: string }): Promise<{ tail: string }> {
+	const project = await data.getProject(params.projectId);
+	const task = await data.getTask(project, params.taskId);
+	// Only a dev3 task runs its setup headless; a terminal task shows it in its pane.
+	if (!isDev3Variant(task)) return { tail: "" };
+	const [{ readCleanupLogTail }, { headlessScriptLogPath }] = await Promise.all([
+		import("../lifecycle/cleanup-script-run"),
+		import("../lifecycle/headless-script-run"),
+	]);
+	return { tail: await readCleanupLogTail({ log: headlessScriptLogPath(git.taskDir(project, task), "setup") }) };
 }
 
 async function setTaskPriority(params: { taskId: string; projectId: string; priority: TaskPriority }): Promise<Task[]> {
@@ -587,8 +610,8 @@ async function deferAutoLaunchUntilReset(
 	targetStatus: TaskStatus,
 	variants: LaunchVariant[],
 ): Promise<Task | null> {
-	const kinds = await Promise.all(variants.map((v) => routableLaunchKind(v)));
-	const at = await autoLaunchDeferral(project, variants, kinds);
+	const routes = await Promise.all(variants.map((v) => routableLaunch(v)));
+	const at = await autoLaunchDeferral(project, variants, routes);
 	if (at == null) return null;
 	const when = new Date(Math.max(at, Date.now() + 60_000));
 	const updated = await data.updateTask(project, task.id, { scheduledLaunch: { at: when.toISOString(), targetStatus, variants } });
@@ -1064,6 +1087,48 @@ async function setTaskForeignCode(params: { taskId: string; projectId: string; f
 	return updated;
 }
 
+function assertStartBranchChangeable(project: Project, task: Task): void {
+	if (task.status !== "todo") {
+		throw new Error(`The start branch can only be changed on a To Do task that has not started (got ${task.status}).`);
+	}
+	if (task.worktreePath) {
+		throw new Error("The start branch can only be changed on a task that has no worktree yet.");
+	}
+	if (task.taskType === "pr-review") {
+		throw new Error("A review task starts on its pull request; create a new review task instead.");
+	}
+	if (!taskUsesWorktree(project, { ownWorktree: task.ownWorktree })) {
+		throw new Error(project.kind === "virtual"
+			? "An Operations board has no repository, so its tasks have no start branch."
+			: "This task works in the project folder, so it has no start branch.");
+	}
+}
+
+/**
+ * Re-point a not-yet-started task at another start ref, or at none (`null`: a new
+ * branch off the base). Unblocks a task whose start branch was deleted after its PR merged.
+ */
+export async function setTaskStartBranch(project: Project, taskId: string, ref: string | null): Promise<Task> {
+	const task = await data.getTask(project, taskId);
+	assertStartBranchChangeable(project, task);
+	const branch = ref === null ? undefined : await resolveTaskStartRef({ project, branch: ref, ownWorktree: task.ownWorktree, command: "update" });
+	const foreignCode = branch ? await git.isForeignBranchRef(project.path, branch) : false;
+	const { task: updated } = await data.updateTaskWith(project, taskId, (current) => {
+		assertStartBranchChangeable(project, current);
+		const updates: Partial<Task> = {
+			existingBranch: branch ?? null,
+			baseBranch: data.deriveTaskBaseBranch(project, branch),
+			foreignCode,
+			reviewedPr: null,
+			preparationError: null,
+		};
+		return { updates, result: undefined };
+	});
+	boardPorts.push("taskUpdated", { projectId: project.id, task: updated });
+	log.info("← setTaskStartBranch", { taskId, hasRef: branch !== undefined });
+	return updated;
+}
+
 async function setTaskManualCompletion(params: { taskId: string; projectId: string; manualCompletion: boolean }): Promise<Task> {
 	log.info("→ setTaskManualCompletion", { taskId: params.taskId, manualCompletion: params.manualCompletion });
 	const project = await data.getProject(params.projectId);
@@ -1089,6 +1154,18 @@ async function setTaskKeepAlive(params: { taskId: string; projectId: string; ena
 	return task;
 }
 
+/** The reason, asking task and task-state facts every replayed approval dialog carries. */
+function replayedDialogFacts(dialog: AgentRequestDialog): Pick<AgentCancellationRequest, "reason" | "requester" | "notRunning" | "nothingToDestroy" | "batch"> {
+	const r = dialog.requester;
+	return {
+		...(dialog.reason ? { reason: dialog.reason } : {}),
+		...(r?.seq != null ? { requester: { seq: r.seq, title: r.title ?? "", ...(r.taskId ? { taskId: r.taskId } : {}), ...(r.variantIndex != null ? { variantIndex: r.variantIndex } : {}), ...(r.projectId ? { projectId: r.projectId } : {}), ...(r.projectName ? { projectName: r.projectName } : {}), ...(r.sameBoard ? { sameBoard: true } : {}) } } : {}),
+		...(dialog.notRunning ? { notRunning: true } : {}),
+		...(dialog.nothingToDestroy ? { nothingToDestroy: true } : {}),
+		...(dialog.batch ? { batch: dialog.batch } : {}),
+	};
+}
+
 /**
  * Completion dialogs still waiting for an answer, for a renderer that just
  * connected. `agentCompletionRequested` is a one-shot push, so a window that
@@ -1102,7 +1179,7 @@ async function listPendingCompletionRequests(): Promise<AgentCompletionRequest[]
 		projectId: r.projectId,
 		taskTitle: r.dialog.taskTitle,
 		subject: r.dialog.subject,
-		...(r.dialog.reason ? { reason: r.dialog.reason } : {}),
+		...replayedDialogFacts(r.dialog),
 		...(r.dialog.noTaskView ? { noTaskView: true } : {}),
 	}));
 }
@@ -1122,7 +1199,7 @@ async function listPendingCancellationRequests(): Promise<AgentCancellationReque
 		projectId: r.projectId,
 		taskTitle: r.dialog.taskTitle,
 		subject: r.dialog.subject,
-		...(r.dialog.reason ? { reason: r.dialog.reason } : {}),
+		...replayedDialogFacts(r.dialog),
 	}));
 }
 
@@ -1141,7 +1218,7 @@ async function listPendingResetRequests(): Promise<AgentCancellationRequest[]> {
 		projectId: r.projectId,
 		taskTitle: r.dialog.taskTitle,
 		subject: r.dialog.subject,
-		...(r.dialog.reason ? { reason: r.dialog.reason } : {}),
+		...replayedDialogFacts(r.dialog),
 		...(r.dialog.branchKept ? { branchKept: true } : {}),
 	}));
 }
@@ -1416,6 +1493,13 @@ async function clearTaskLaunchAfter(params: { taskId: string; projectId: string 
 	return clearLaunchAfter(project, await data.getTask(project, params.taskId));
 }
 
+async function setTaskLaunchAfterPreApproved(params: { taskId: string; projectId: string; armedAt: string; preApproved: boolean }): Promise<Task> {
+	log.info("→ setTaskLaunchAfterPreApproved", { taskId: params.taskId, preApproved: params.preApproved });
+	if (typeof params.armedAt !== "string" || !params.armedAt) throw new Error("armedAt is required");
+	const project = await data.getProject(params.projectId);
+	return setLaunchAfterPreApproved(project, params.taskId, params.armedAt, params.preApproved === true);
+}
+
 async function startTaskLaunchAfterNow(params: { taskId: string; projectId: string }): Promise<void> {
 	log.info("→ startTaskLaunchAfterNow", { taskId: params.taskId });
 	const project = await data.getProject(params.projectId);
@@ -1484,6 +1568,7 @@ export const taskLifecycleHandlers = {
 	moveTask,
 	debugEmitTaskSound,
 	cancelTaskPreparation,
+	getSetupScriptOutput,
 	setTaskPriority,
 	setTaskHidden,
 	hibernateTask,
@@ -1497,6 +1582,8 @@ export const taskLifecycleHandlers = {
 	clearUserOverview,
 	toggleTaskWatch,
 	setTaskForeignCode,
+	setTaskStartBranch: async (params: { taskId: string; projectId: string; branch: string | null }): Promise<Task> =>
+		setTaskStartBranch(await data.getProject(params.projectId), params.taskId, params.branch),
 	resolveReviewedPr,
 	setTaskManualCompletion,
 	setTaskCompletionOwner,
@@ -1506,6 +1593,7 @@ export const taskLifecycleHandlers = {
 	startScheduledLaunchNow,
 	setTaskLaunchAfter,
 	clearTaskLaunchAfter,
+	setTaskLaunchAfterPreApproved,
 	startTaskLaunchAfterNow,
 	listPendingCompletionRequests,
 	respondToAgentCompletionRequest,

@@ -23,6 +23,7 @@ export const MENU_ACTIONS = {
 	setLocaleEn: "set-locale-en",
 	setLocaleRu: "set-locale-ru",
 	setLocaleEs: "set-locale-es",
+	setLocalePtBR: "set-locale-pt-br",
 
 	// ── File ──
 	newWindow: "new-window",
@@ -87,6 +88,7 @@ export const MENU_ACTIONS = {
 	viewChangelog: "view-changelog",
 	viewStats: "view-stats",
 	viewSessions: "view-sessions",
+	viewLibrary: "view-library",
 	viewTips: "view-tips",
 	zoomIn: "zoom-in",
 	zoomOut: "zoom-out",
@@ -558,6 +560,7 @@ function appMenu(): ApplicationMenuItemConfig {
 					item({ label: "English", action: MENU_ACTIONS.setLocaleEn }),
 					item({ label: "Русский", action: MENU_ACTIONS.setLocaleRu }),
 					item({ label: "Español", action: MENU_ACTIONS.setLocaleEs }),
+					item({ label: "Português (Brasil)", action: MENU_ACTIONS.setLocalePtBR }),
 				],
 			},
 			SEP,
@@ -706,6 +709,7 @@ function viewMenu(): ApplicationMenuItemConfig {
 			},
 			...statsMenuItems(),
 			item({ label: "Show Agent Sessions", action: MENU_ACTIONS.viewSessions }),
+			item({ label: "Show Library", action: MENU_ACTIONS.viewLibrary }),
 			item({ label: "Show Changelog", action: MENU_ACTIONS.viewChangelog }),
 			item({ label: "Show Tips", action: MENU_ACTIONS.viewTips }),
 			...agentTrafficItems(),

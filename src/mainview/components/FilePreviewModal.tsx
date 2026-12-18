@@ -23,10 +23,10 @@ import { getFileViewerRegistry, viewerMatches, type FileViewerItem, type FileVie
 import { BUILTIN_FILE_VIEWERS } from "../file-viewers/builtins";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
-import { isBuiltinItem } from "../plugins/SlotItems";
 import { PopupBlockedError, downloadFile, errorText, openFileInNewTab, opensInBrowserTab, opensSafelyOnWindows, windowsHostOpenAvailable } from "../file-open-browser";
 // Token colours for both themes — the diff viewer's own stylesheet, scoped to its wrapper class.
 import "@git-diff-view/react/styles/diff-view-pure.css";
+import { isBuiltinItem } from "../plugins/slot-registry";
 
 interface FilePreviewModalProps {
 	path: string;
@@ -478,8 +478,8 @@ export default function FilePreviewModal({ path, line, taskId, projectId, task, 
 		toast.success(t("terminal.filePreviewOpenedOnWindows"), { taskId, source: "terminal" });
 	});
 
-	const fileMissing = preview?.kind === "not-found";
-	const isFile = !!preview && preview.kind !== "not-found" && preview.kind !== "directory";
+	const fileMissing = preview?.kind === "not-found" || preview?.kind === "outside-allowed";
+	const isFile = !!preview && !fileMissing && preview.kind !== "directory";
 	// A one-line notice (binary, missing, too large) — or an audio player — stays a
 	// small dialog. Content hugs its own height up to the screen, or fills the screen
 	// once expanded — the size changes only when the user asks, never while they read.
@@ -505,6 +505,7 @@ export default function FilePreviewModal({ path, line, taskId, projectId, task, 
 				ref={trapRef}
 				role="dialog"
 				aria-modal="true"
+				data-viewer="file-preview"
 				aria-labelledby="file-preview-title"
 				tabIndex={-1}
 				data-size={size}

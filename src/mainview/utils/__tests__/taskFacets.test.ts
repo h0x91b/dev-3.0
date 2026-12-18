@@ -349,6 +349,11 @@ describe("is:stalled", () => {
 		expect(isTaskStalled(makeTask({ status: "review-by-ai", statusEnteredAt: entered }), atLimit)).toBe(true);
 	});
 
+	it("never flags a hibernated task: its agent is gone, not hung", () => {
+		const task = makeTask({ status: "in-progress", statusEnteredAt: entered, hibernated: true });
+		expect(isTaskStalled(task, atLimit)).toBe(false);
+	});
+
 	it("never flags a waiting, finished or custom-column task", () => {
 		for (const status of ["todo", "user-questions", "review-by-user", "completed"] as const) {
 			expect(isTaskStalled(makeTask({ status, statusEnteredAt: entered }), atLimit + HOUR)).toBe(false);

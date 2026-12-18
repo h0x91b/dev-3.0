@@ -8,6 +8,7 @@ vi.mock("../rpc-handlers/tmux-pty", () => ({ taskTerminalAlive: vi.fn(), wakeTas
 vi.mock("../cli-agent-resume", () => ({ resumeCliAgent: vi.fn() }));
 vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(() => "tmux") }));
 vi.mock("../task-workspace-guard", () => ({ assertTaskWorkspacePresent: vi.fn() }));
+vi.mock("../rpc-handlers/harness-conversation", () => ({ harnessConversationHandlers: { wakeDev3Task: vi.fn(async () => ({})) } }));
 import { hibernateCliTask, wakeCliTask } from "../cli-task-session";
 import { getTask } from "../data";
 import { getPushMessage } from "../rpc-handlers/shared-pure";
@@ -17,6 +18,7 @@ import { resumeCliAgent } from "../cli-agent-resume";
 import { _resetAgentRequestsForTests, listPendingApprovalSummaries, resolveAgentRequest, voidAgentRequest } from "../agent-requests";
 import { askSessionApproval } from "../cli-session-approval";
 import { assertTaskWorkspacePresent } from "../task-workspace-guard";
+import { harnessConversationHandlers } from "../rpc-handlers/harness-conversation";
 
 const project = { id: "project-1", name: "Fixture", path: "/repo" } as Project;
 const panes = [
@@ -52,26 +54,29 @@ describe("dev3 task hibernate", () => {
 		expect(hibernateTask).toHaveBeenCalledWith({ taskId: task.id, projectId: project.id });
 	});
 
-	it.each([
-		["already-hibernated", { hibernated: true }],
-		["draft", { draft: true }],
-		["not-active", { status: "todo" }],
-		["no-worktree", { worktreePath: null }],
-	])("refuses a %s task before asking anyone", async (reason, patch) => {
-		const outcome = await hibernateCliTask({ project, task: { ...task, ...patch } as Task, requester });
-		expect(outcome).toMatchObject({ outcome: "nothing-to-free", reason });
+	it("refuses a task with nothing to free before asking anyone", async () => {
+		const cases: Array<[string, Partial<Task>]> = [
+			["already-hibernated", { hibernated: true }],
+			["draft", { draft: true }],
+			["not-active", { status: "todo" }],
+			["no-worktree", { worktreePath: null }],
+		];
+		for (const [reason, patch] of cases) {
+			const outcome = await hibernateCliTask({ project, task: { ...task, ...patch } as Task, requester });
+			expect(outcome, reason).toMatchObject({ outcome: "nothing-to-free", reason });
+		}
+		vi.mocked(taskTerminalAlive).mockResolvedValue(false);
+		await expect(hibernateCliTask({ project, task, requester })).resolves.toMatchObject({ outcome: "nothing-to-free", reason: "not-running" });
 		expect(push).not.toHaveBeenCalled();
 		expect(hibernateTask).not.toHaveBeenCalled();
 	});
 
-	it("refuses a task with no live terminal", async () => {
-		vi.mocked(taskTerminalAlive).mockResolvedValue(false);
-		await expect(hibernateCliTask({ project, task, requester })).resolves.toMatchObject({ outcome: "nothing-to-free", reason: "not-running" });
-		expect(hibernateTask).not.toHaveBeenCalled();
-	});
-
-	it("asks an agent's request through the launch dialog with its countdown, then hibernates", async () => {
-		const pending = hibernateCliTask({ project, task, requester });
+	it("asks an agent's request through the launch dialog with its countdown and --reason, then hibernates", async () => {
+		const reason = { text: "Moving it off the exhausted Claude account." };
+		const pending = hibernateCliTask({ project, task, requester, reason });
+		await vi.waitFor(() => expect(push).toHaveBeenCalledWith("agentLaunchRequested", expect.anything()));
+		expect(push.mock.calls[0][1].reason).toEqual(reason);
+		expect(listPendingApprovalSummaries()[0]?.reason).toBe(reason.text);
 		await answer(true);
 		await expect(pending).resolves.toMatchObject({ outcome: "hibernated" });
 		const request = push.mock.calls[0][1];
@@ -79,16 +84,6 @@ describe("dev3 task hibernate", () => {
 		expect(request.autoApproveAt).toBeGreaterThan(Date.now());
 		expect(request.resume).toBeUndefined();
 		expect(request.spawn).toBeUndefined();
-	});
-
-	it("shows the agent's --reason in the dialog", async () => {
-		const reason = { text: "Moving it off the exhausted Claude account." };
-		const pending = hibernateCliTask({ project, task, requester, reason });
-		await vi.waitFor(() => expect(push).toHaveBeenCalledWith("agentLaunchRequested", expect.anything()));
-		expect(push.mock.calls[0][1].reason).toEqual(reason);
-		expect(listPendingApprovalSummaries()[0]?.reason).toBe(reason.text);
-		await answer(true);
-		await pending;
 	});
 
 	it("asks even when an agent hibernates its own task", async () => {
@@ -143,23 +138,20 @@ describe("dev3 task wake", () => {
 		vi.mocked(resumeCliAgent).mockResolvedValue(resumed);
 		await expect(wakeCliTask({ project, task: hibernated, requester, mode: "resume", allowAgentLatest: true })).resolves.toEqual({ outcome: "resume", resume: resumed });
 		expect(resumeCliAgent).toHaveBeenCalledWith({ project, task: hibernated, requester, allowAgentLatest: true });
-	});
-
-	it("--resume --account carries the account into the resume", async () => {
-		vi.mocked(resumeCliAgent).mockResolvedValue({ outcome: "declined", taskId: task.id, seq: 7 });
+		// --account is carried into the resume.
 		await wakeCliTask({ project, task: hibernated, requester: null, mode: "resume", allowAgentLatest: false, accountId: null });
-		expect(resumeCliAgent).toHaveBeenCalledWith(expect.objectContaining({ accountId: null }));
+		expect(resumeCliAgent).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: null }));
 	});
 
-	it("--shell wakes directly when a person runs it", async () => {
+	it("--shell wakes directly when a person runs it, and refuses a missing worktree before asking", async () => {
 		await expect(wakeCliTask({ project, task: hibernated, requester: null, mode: "shell", allowAgentLatest: false })).resolves.toEqual({
 			outcome: "woke-shell", taskId: task.id, seq: 7, backend: "tmux",
 		});
 		expect(push).not.toHaveBeenCalled();
 		expect(wakeTaskShell).toHaveBeenCalledWith({ taskId: task.id });
-	});
 
-	it("--shell refuses a missing worktree before asking anybody", async () => {
+		// A missing worktree is refused before asking anybody.
+		vi.mocked(wakeTaskShell).mockClear();
 		vi.mocked(assertTaskWorkspacePresent).mockImplementationOnce(() => { throw new Error("The task's worktree is missing"); });
 		await expect(wakeCliTask({ project, task: hibernated, requester, mode: "shell", allowAgentLatest: false })).rejects.toThrow("worktree is missing");
 		expect(push).not.toHaveBeenCalled();
@@ -178,6 +170,46 @@ describe("dev3 task wake", () => {
 		await answer(true);
 		await expect(approved).resolves.toMatchObject({ outcome: "woke-shell" });
 		expect(wakeTaskShell).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("a dev3 task's hibernate and wake", () => {
+	const dev3 = { ...task, agentId: "builtin-dev3", sessionState: undefined } as Task;
+	const parked = { ...dev3, hibernated: true } as Task;
+
+	it("hibernates with no terminal to find: parking is what it does", async () => {
+		vi.mocked(taskTerminalAlive).mockResolvedValue(false);
+		await expect(hibernateCliTask({ project, task: dev3, requester: null })).resolves.toMatchObject({ outcome: "hibernated" });
+		expect(taskTerminalAlive).not.toHaveBeenCalled();
+	});
+
+	it("tells the approval dialog it is a dev3 task, so it does not promise a terminal", async () => {
+		vi.mocked(getTask).mockResolvedValue(dev3);
+		const pending = hibernateCliTask({ project, task: dev3, requester });
+		await vi.waitFor(() => expect(push).toHaveBeenCalledWith("agentLaunchRequested", expect.anything()));
+		expect(push.mock.calls[0][1]).toMatchObject({ sessionAction: { kind: "hibernate", dev3: true } });
+		await answer(false);
+		await pending;
+	});
+
+	it("wakes in either mode without a shell or a resume", async () => {
+		for (const mode of ["shell", "resume"] as const) {
+			vi.mocked(harnessConversationHandlers.wakeDev3Task).mockClear();
+			await expect(wakeCliTask({ project, task: parked, requester: null, mode, allowAgentLatest: false })).resolves.toEqual({ outcome: "woke-dev3", taskId: task.id, seq: 7 });
+			expect(harnessConversationHandlers.wakeDev3Task).toHaveBeenCalledWith({ projectId: project.id, taskId: task.id });
+		}
+		expect(wakeTaskShell).not.toHaveBeenCalled();
+		expect(resumeCliAgent).not.toHaveBeenCalled();
+	});
+
+	it("asks first when another task's agent wakes it, and a decline wakes nothing", async () => {
+		vi.mocked(getTask).mockResolvedValue(parked);
+		const pending = wakeCliTask({ project, task: parked, requester, mode: "shell", allowAgentLatest: false });
+		await vi.waitFor(() => expect(push).toHaveBeenCalledWith("agentLaunchRequested", expect.anything()));
+		expect(push.mock.calls[0][1]).toMatchObject({ sessionAction: { kind: "wake-dev3" } });
+		await answer(false);
+		await expect(pending).resolves.toMatchObject({ outcome: "declined" });
+		expect(harnessConversationHandlers.wakeDev3Task).not.toHaveBeenCalled();
 	});
 });
 

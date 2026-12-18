@@ -1,7 +1,10 @@
+import { approvalBatchField } from "../../shared/approval-batch";
+import { WAKE_MODE_REQUIRED_ERROR } from "../../shared/task-hibernate";
 import type { AgentMessageSource, CustomColumn, LaunchAfterUntil, LaunchVariant, PresetPromptSource, Project, Task, TaskOrigin, TaskStatus, TaskType } from "../../shared/types";
 import { ACTIVE_STATUSES, ALL_STATUSES, LAUNCH_AFTER_UNTIL, TASK_TYPES, getTaskTitle, agentLaunchAutoApproveMs, isStatusGuardBlocked, normalizePriority, normalizeTaskType, presetPromptForTaskType, presetPromptSourceForTaskType, withPresetPrompt, withoutPresetPrompt } from "../../shared/types";
 import { taskDeepLinkNav } from "../../shared/deep-link";
 import { qualifyEditedRefsFor, qualifyRefsFor } from "../../shared/task-refs";
+import { qualifyEditedWriterPaths, qualifyWriterPaths } from "../path-refs-agent";
 import { markPendingDeepLinkNav } from "../deep-link-nav";
 import * as data from "../data";
 import * as labelOps from "../board-operations/labels";
@@ -9,7 +12,7 @@ import { updateTaskMetadata, type TaskMetadataChange } from "../board-operations
 import { boardPorts } from "../board-operations/runtime";
 import { AGENT_ACTOR } from "../board-operations/types";
 import { resolveTaskStartRef } from "../task-start-ref";
-import { createScratchTask, createTask, deleteTask, getPushMessage, moveTask } from "../rpc-handlers";
+import { createScratchTask, createTask, deleteTask, getPushMessage, moveTask, setTaskStartBranch } from "../rpc-handlers";
 import { deliverAgentPrompt } from "../agent-prompt-delivery";
 import type { AgentPromptDeliveryStatus } from "../../shared/agent-prompt-delivery";
 import { loadSettings } from "../settings";
@@ -24,8 +27,9 @@ import { addDependencies, planDependencyChange, writeDependencyPlan } from "../t
 import { dependencyInfo, indexDependencies, summarizeDependencies, type DependencyBoard, type TaskDependencyInfo } from "../../shared/task-dependencies";
 import { approvalStatusOf, launchSuggestionRequested, launcherHandoffNote, requestAgentLaunchApproval, requestDestructiveApproval, resolveLaunchSuggestion } from "./approvals";
 import { log, type Handler, withSenderVariant } from "./shared";
-import { findByIdPrefix, findTaskByRef, parseSeqRef, resolveAgentMessageSource, resolveRequesterTask, resolveTaskAcrossProjects, resolveTaskFromParams, resumeAccountParam, scopedTaskNotFoundError, senderRequester, taskMatchesSeqRef, taskNotFoundError, withArchivedHistory, withEpic, withOriginParent, withSenderAgent } from "./task-resolution";
+import { findByIdPrefix, findTaskByRef, parseSeqRef, resolveAgentMessageSource, resolveRequesterTask, resolveTaskAcrossProjects, resolveTaskFromParams, resumeAccountParam, scopedTaskNotFoundError, senderRequester, sourceTaskProjectId, taskMatchesSeqRef, taskNotFoundError, withArchivedHistory, withEpic, withOriginParent, withSenderAgent } from "./task-resolution";
 import { approvalReasonFromParams } from "../../shared/approval-reason";
+import { isDev3Variant } from "../../shared/dev3-agent";
 
 // Lazy like `conversationImport` (shared.ts): it reaches the app and spaces handler domains.
 async function projectRegistration() {
@@ -89,18 +93,6 @@ async function resolveCreator(params: Record<string, unknown>): Promise<{ origin
 	}
 	log.warn("Creator task not found; recording the user as origin", { sourceId });
 	return { creator: null };
-}
-
-/** The project of the task the CLI ran in, when it can be found. */
-async function sourceTaskProjectId(params: Record<string, unknown>): Promise<string | undefined> {
-	const sourceId = typeof params.sourceTaskId === "string" ? params.sourceTaskId.trim() : "";
-	if (!sourceId) return undefined;
-	try {
-		return (await resolveTaskAcrossProjects(sourceId))?.project.id;
-	} catch (err) {
-		log.warn("Source task lookup failed; refs stay as written", { sourceId, error: String(err) });
-		return undefined;
-	}
 }
 
 /** `--start-after` as validated input, resolved before anything is written. */
@@ -180,6 +172,7 @@ export const taskHandlers: Record<string, Handler> = {
 		path: String(params.path ?? ""),
 		name: typeof params.name === "string" ? params.name : undefined,
 		init: params.init === true,
+		noGitWorkflow: params.noGitWorkflow === true,
 		spaces: stringList(params.spaces),
 		newSpaces: stringList(params.newSpaces),
 		noSpace: params.noSpace === true,
@@ -355,7 +348,7 @@ export const taskHandlers: Record<string, Handler> = {
 		// refs the writer's project, or they would resolve on this board.
 		const writerProjectId = origin?.kind === "task" ? origin.projectId : undefined;
 		const title = qualifyRefsFor(params.title as string, writerProjectId, project.id);
-		const description = qualifyRefsFor((params.description as string | undefined)?.trim() || "", writerProjectId, project.id);
+		const description = await qualifyWriterPaths(qualifyRefsFor((params.description as string | undefined)?.trim() || "", writerProjectId, project.id), writerProjectId, project.id);
 		// Use description as the task body if provided, otherwise fall back to title.
 		// A type puts its role brief above that text at creation, through the same
 		// function `task update --type` uses, so a card never claims a role its
@@ -480,7 +473,10 @@ export const taskHandlers: Record<string, Handler> = {
 		if (params.title !== undefined) {
 			change.title = { value: qualifyEditedRefsFor(params.title as string, getTaskTitle(task), writerProjectId, project.id) || null, force: Boolean(params.force) };
 		}
-		if (params.description !== undefined) change.description = qualifyEditedRefsFor(params.description as string, task.description, writerProjectId, project.id);
+		if (params.description !== undefined) {
+			const refsQualified = qualifyEditedRefsFor(params.description as string, task.description, writerProjectId, project.id);
+			change.description = await qualifyEditedWriterPaths(refsQualified, task.description, writerProjectId, project.id);
+		}
 		// Task type and the preamble in the description move together, always — in the
 		// same write. The preset prompt is frozen into the description at creation, so
 		// flipping the field alone would produce a task the data calls a coordinator while
@@ -539,6 +535,9 @@ export const taskHandlers: Record<string, Handler> = {
 		const dependsOn = await readDependencyRefs(params.dependsOn, "--depends-on", project);
 		const dropDependencies = params.noDependsOn === true ? "all" as const : await readDependencyRefs(params.noDependsOn, "--no-depends-on", project);
 		if (!startAfter && launchSuggestionRequested(params)) throw new Error("--agent/--config on task update only apply together with --start-after.");
+		if (params.branch !== undefined && params.noBranch === true) throw new Error("--branch and --no-branch cannot be combined.");
+		if (params.branch !== undefined && (typeof params.branch !== "string" || !params.branch.trim())) throw new Error("--branch needs a ref.");
+		const startBranchChange = params.noBranch === true ? { ref: null } : typeof params.branch === "string" ? { ref: params.branch } : undefined;
 		if (params.manualCompletion !== undefined) {
 			if (typeof params.manualCompletion !== "boolean") {
 				throw new Error("manualCompletion must be a boolean");
@@ -570,8 +569,9 @@ export const taskHandlers: Record<string, Handler> = {
 			&& !clearStartAfter
 			&& !dependsOn
 			&& !dropDependencies
+			&& !startBranchChange
 		) {
-			throw new Error("Nothing to update. Provide --title, --description, --priority, --manual-completion, --self-completion, --type, --epic, --no-epic, --depends-on, --no-depends-on, --start-after or --no-start-after.");
+			throw new Error("Nothing to update. Provide --title, --description, --priority, --manual-completion, --self-completion, --type, --epic, --no-epic, --depends-on, --no-depends-on, --start-after, --no-start-after, --branch or --no-branch.");
 		}
 		// Every link refusal is found before the first write, so a refused update changes nothing.
 		const board = dependsOn || dropDependencies || startAfter ? await data.loadTasks(project) : [];
@@ -583,6 +583,8 @@ export const taskHandlers: Record<string, Handler> = {
 
 		let updated = task;
 		let titlePreserved = false;
+		// The only write that can refuse for reasons outside this command's flags, so it goes first.
+		if (startBranchChange) updated = await setTaskStartBranch(project, task.id, startBranchChange.ref);
 		if (Object.keys(change).length > 0) {
 			const result = await updateTaskMetadata(boardPorts, project, task.id, change, AGENT_ACTOR);
 			updated = result.task;
@@ -775,6 +777,7 @@ export const taskHandlers: Record<string, Handler> = {
 				suggested: await resolveLaunchSuggestion(params),
 				openDependencies,
 				...approvalReasonFromParams(params),
+				...approvalBatchField(params),
 			});
 		}
 
@@ -800,18 +803,19 @@ export const taskHandlers: Record<string, Handler> = {
 		const { project, task } = await resolveTaskFromParams(params);
 		const requester = await resolveRequesterTask(params);
 		const { hibernateCliTask } = await import("../cli-task-session");
-		return hibernateCliTask({ project, task, requester, ...approvalReasonFromParams(params) });
+		return hibernateCliTask({ project, task, requester, ...approvalReasonFromParams(params), ...approvalBatchField(params) });
 	},
 
 	"task.wake": async (params) => {
 		const mode = params.mode;
-		if (mode !== "shell" && mode !== "resume") throw new Error('mode must be "shell" or "resume"');
 		const { project, task } = await resolveTaskFromParams(params);
+		// A dev3 task has neither a shell nor a session to resume: any mode, or none, wakes it.
+		if (!isDev3Variant(task) && mode !== "shell" && mode !== "resume") throw new Error(WAKE_MODE_REQUIRED_ERROR);
 		const requester = await resolveRequesterTask(params);
 		const { wakeCliTask } = await import("../cli-task-session");
 		const accountId = resumeAccountParam(params);
 		if (accountId !== undefined && mode !== "resume") throw new Error("accountId only applies to a resume.");
-		return wakeCliTask({ project, task, requester, mode, ...approvalReasonFromParams(params), allowAgentLatest: params.allowAgentLatest === true, ...(accountId !== undefined ? { accountId } : {}) });
+		return wakeCliTask({ project, task, requester, mode: mode === "resume" ? "resume" : "shell", ...approvalReasonFromParams(params), ...approvalBatchField(params), allowAgentLatest: params.allowAgentLatest === true, ...(accountId !== undefined ? { accountId } : {}) });
 	},
 
 	// Agent-initiated request to complete a task. Blocks until the user

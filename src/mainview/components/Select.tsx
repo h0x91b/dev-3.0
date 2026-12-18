@@ -77,7 +77,8 @@ interface ListboxProps {
 	value: string;
 	activeIndex: number;
 	grow?: boolean;
-	renderOption?: (option: SelectOption) => ReactNode;
+	maxHeight?: string;
+	renderOption?: (option: SelectOption, where: "row" | "trigger") => ReactNode;
 	onHover: (index: number) => void;
 	onPick: (index: number) => void;
 	onDismiss: () => void;
@@ -108,6 +109,7 @@ function SelectListbox({
 	value,
 	activeIndex,
 	grow,
+	maxHeight,
 	renderOption,
 	onHover,
 	onPick,
@@ -130,11 +132,12 @@ function SelectListbox({
 		const panel = panelRef.current;
 		if (!panel) return;
 		const a = anchor.getBoundingClientRect();
-		const rect = panel.getBoundingClientRect();
-		const height = rect.height;
+		// Layout size, not the bounding rect: the entry transition still scales the
+		// panel to 0.98 here, and a 2%-narrow reading lets it run into the window edge.
+		const height = panel.offsetHeight;
 		// A grown panel is wider than the trigger, so the edge check has to use the
 		// panel's own width — the trigger's would let it run off screen.
-		const width = Math.max(a.width, rect.width);
+		const width = Math.max(a.width, panel.offsetWidth);
 		const pad = 8;
 		let top = a.bottom + 4;
 		if (top + height > window.innerHeight - pad) {
@@ -193,7 +196,7 @@ function SelectListbox({
 						<div
 							key={`section-${opt.section}`}
 							role="presentation"
-							className="px-3 pt-2.5 pb-1 text-micro uppercase tracking-wide text-fg-muted"
+							className="px-3 pt-2.5 pb-1 text-micro uppercase tracking-wide text-fg-3"
 						>
 							{opt.section}
 						</div>
@@ -232,11 +235,11 @@ function SelectListbox({
 							{renderOption && !opt.custom ? (
 								opt.disabled ? (
 									<span className="flex items-center gap-1.5 opacity-70">
-										{renderOption(opt)}
+										{renderOption(opt, "row")}
 										<LockIcon />
 									</span>
 								) : (
-									renderOption(opt)
+									renderOption(opt, "row")
 								)
 							) : opt.disabled ? (
 								<span className="flex items-center gap-1.5 opacity-70">
@@ -269,7 +272,7 @@ function SelectListbox({
 
 	if (!search) {
 		return createPortal(
-			<div ref={panelRef} id={listboxId} role="listbox" style={panelStyle} className={`${panelClass} overflow-y-auto max-h-72`}>
+			<div ref={panelRef} id={listboxId} role="listbox" style={maxHeight ? { ...panelStyle, maxHeight } : panelStyle} className={`${panelClass} overflow-y-auto overscroll-contain max-h-72`}>
 				{rows}
 			</div>,
 			document.body,
@@ -298,7 +301,7 @@ function SelectListbox({
 					className="w-full bg-elevated text-fg text-sm rounded-md px-2.5 py-1.5 border border-edge focus:border-accent outline-none placeholder:text-fg-muted"
 				/>
 			</div>
-			<div id={listboxId} role="listbox" className="overflow-y-auto max-h-64">
+			<div id={listboxId} role="listbox" className="overflow-y-auto overscroll-contain max-h-64">
 				{rows}
 			</div>
 		</div>,
@@ -313,7 +316,9 @@ function Select({
 	onChange,
 	renderOption,
 	growList,
+	maxListHeight,
 	onOptionDisabledClick,
+	onOpen,
 	searchable,
 	allowCustom,
 	placeholder,
@@ -324,17 +329,22 @@ function Select({
 	customOptionLabel,
 	emptyLabel = "Nothing matches",
 	inputMode,
+	triggerClassName,
 }: {
 	id?: string;
 	value: string;
 	options: SelectOption[];
 	onChange: (value: string) => void;
-	renderOption?: (option: SelectOption) => ReactNode;
+	renderOption?: (option: SelectOption, where: "row" | "trigger") => ReactNode;
 	/** Let the open list be wider than the trigger, up to a cap. For a field whose
 	 *  rows carry a caption the trigger has no room for. */
 	growList?: boolean;
+	/** Replaces the open list's 18rem height cap, for a list whose last rows are actions that must stay in view. No effect with a filter field. */
+	maxListHeight?: string;
 	/** Called when a `disabled` option is clicked (instead of `onChange`). */
 	onOptionDisabledClick?: (value: string) => void;
+	/** Called each time the list opens. */
+	onOpen?: () => void;
 	/** Show a filter field inside the panel. Implied by `allowCustom`. */
 	searchable?: boolean;
 	/** Let the typed text commit as the value, so a list the app shipped never
@@ -355,6 +365,8 @@ function Select({
 	customOptionLabel?: (query: string) => string;
 	emptyLabel?: string;
 	inputMode?: "text" | "decimal";
+	/** Extra classes for the trigger button, such as a larger touch target. */
+	triggerClassName?: string;
 }) {
 	const [open, setOpen] = useState(false);
 	const [activeIndex, setActiveIndex] = useState(-1);
@@ -387,6 +399,7 @@ function Select({
 		setQuery("");
 		setActiveIndex(index);
 		setOpen(true);
+		onOpen?.();
 	}
 
 	function commitOption(index: number) {
@@ -508,11 +521,11 @@ function Select({
 				onKeyDown={handleKeyDown}
 				className={`w-full flex items-center justify-between gap-2 bg-elevated text-fg text-sm rounded-lg px-3 py-1.5 border transition-colors outline-none text-left ${
 					open ? "border-accent" : "border-edge hover:border-edge-active"
-				}`}
+				}${triggerClassName ? ` ${triggerClassName}` : ""}`}
 			>
 				<OverflowScroll className={selected ? "" : "text-fg-muted"} fullText={selected?.label ?? placeholder}>
 					{selected
-						? (renderOption && !selected.custom ? renderOption(selected) : selected.label)
+						? (renderOption && !selected.custom ? renderOption(selected, "trigger") : selected.label)
 						: (placeholder ?? "")}
 				</OverflowScroll>
 				<svg
@@ -539,6 +552,7 @@ function Select({
 					value={value}
 					activeIndex={activeIndex}
 					grow={growList}
+					maxHeight={maxListHeight}
 					renderOption={renderOption}
 					onHover={setActiveIndex}
 					onPick={commitOption}

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ENV_UNSET } from "../../shared/agent-accounts";
+import { parseClaudeStatusLinePayload } from "../../shared/rate-limits";
 import {
 	claudeDumpFilePaths,
 	claudeDumpOwner,
@@ -11,6 +12,8 @@ import {
 	resolveOriginalStatusLine,
 	sessionDumpFilePath,
 	STATUSLINE_NESTED_ENV,
+	statusLineAccountLabel,
+	writeStatusLineDumps,
 } from "../commands/statusline";
 
 let tmp: string;
@@ -39,9 +42,10 @@ describe("resolveOriginalStatusLine", () => {
 		expect(resolveOriginalStatusLine(projectDir, home, undefined)).toBeNull();
 	});
 
-	it("finds the user-level statusLine in ~/.claude/settings.json", () => {
+	it("finds the user-level statusLine in ~/.claude/settings.json, also with a null projectDir", () => {
 		writeSettings(home, { type: "command", command: "echo user" });
 		expect(resolveOriginalStatusLine(projectDir, home, undefined)).toEqual({ command: "echo user" });
+		expect(resolveOriginalStatusLine(null, home, undefined)).toEqual({ command: "echo user" });
 	});
 
 	it("prefers project settings.local.json over project settings.json over user settings", () => {
@@ -57,7 +61,8 @@ describe("resolveOriginalStatusLine", () => {
 		expect(resolveOriginalStatusLine(projectDir, home, undefined)).toEqual({ command: "echo local" });
 	});
 
-	it.each([
+	it("skips a statusLine that points back at dev3 statusline (recursion guard)", () => {
+		for (const command of [
 		'"/Users/x/.dev3.0/bin/dev3" statusline',
 		"dev3 statusline",
 		"~/.dev3.0/bin/dev3 statusline | cat",
@@ -72,21 +77,24 @@ describe("resolveOriginalStatusLine", () => {
 		"`which dev3` statusline",
 		"true; dev3 statusline",
 		"x=1 && dev3 statusline",
-	])("skips a statusLine that points back at dev3 statusline (recursion guard): %s", (command) => {
-		writeSettings(home, { type: "command", command });
-		expect(resolveOriginalStatusLine(projectDir, home, undefined)).toBeNull();
+		]) {
+			writeSettings(home, { type: "command", command });
+			expect(resolveOriginalStatusLine(projectDir, home, undefined), command).toBeNull();
+		}
 	});
 
-	it.each([
+	it("keeps a user statusLine that only mentions dev3 and statusline", () => {
+		for (const command of [
 		"~/.dev3.0/bin/my-statusline.sh",
 		"bash /Users/x/.dev3.0/statusline.sh",
 		"~/scripts/dev3-statusline.sh",
 		"node ~/dev3/tools/statusline.js",
 		"mydev3 statusline",
 		"dev3 statusline-custom.sh",
-	])("keeps a user statusLine that only mentions dev3 and statusline: %s", (command) => {
-		writeSettings(home, { type: "command", command });
-		expect(resolveOriginalStatusLine(projectDir, home, undefined)).toEqual({ command });
+		]) {
+			writeSettings(home, { type: "command", command });
+			expect(resolveOriginalStatusLine(projectDir, home, undefined), command).toEqual({ command });
+		}
 	});
 
 	it("skips corrupt settings files and falls through to the next level", () => {
@@ -109,16 +117,7 @@ describe("resolveOriginalStatusLine", () => {
 		writeFileSync(join(configDir, "settings.json"), JSON.stringify({ statusLine: { type: "command", command: "echo config" } }));
 		writeSettings(home, { type: "command", command: "echo user" });
 		expect(resolveOriginalStatusLine(projectDir, home, configDir)).toEqual({ command: "echo config" });
-	});
-
-	it("falls back to ~/.claude when CLAUDE_CONFIG_DIR is blank", () => {
-		writeSettings(home, { type: "command", command: "echo user" });
-		expect(resolveOriginalStatusLine(projectDir, home, "  ")).toEqual({ command: "echo user" });
-	});
-
-	it("works with a null projectDir (user settings only)", () => {
-		writeSettings(home, { type: "command", command: "echo user" });
-		expect(resolveOriginalStatusLine(null, home, undefined)).toEqual({ command: "echo user" });
+		expect(resolveOriginalStatusLine(projectDir, home, "  "), "blank CLAUDE_CONFIG_DIR falls back").toEqual({ command: "echo user" });
 	});
 });
 
@@ -162,23 +161,15 @@ describe("handleStatusLine nesting guard (subprocess)", () => {
 describe("claudeDumpFilePaths", () => {
 	const base = "/base";
 
-	it("writes the system login (no managed id) to the shared claude.json", () => {
+	it("routes the system login to claude.json and managed accounts / pinned dirs to their own files", () => {
 		expect(claudeDumpFilePaths(null, base)).toEqual([join(base, "claude.json")]);
-	});
-
-	it("writes a managed account to its own per-account file only (never claude.json)", () => {
-		const paths = claudeDumpFilePaths("acc-123", base);
-		expect(paths).toEqual([join(base, "claude", "acc-123.json")]);
-		expect(paths).not.toContain(join(base, "claude.json"));
-	});
-
-	it("writes a project-pinned config dir to its own per-dir file, never claude.json", () => {
-		const paths = claudeDumpFilePaths(null, base, "/work/proj/.claude");
-		expect(paths).toEqual([join(base, "claude-config-dirs", `${configDirDumpName("/work/proj/.claude")}.json`)]);
-	});
-
-	it("lets a managed account id win over a config dir", () => {
-		expect(claudeDumpFilePaths("acc-123", base, "/work/proj/.claude")).toEqual([join(base, "claude", "acc-123.json")]);
+		expect(claudeDumpFilePaths("acc-123", base)).toEqual([join(base, "claude", "acc-123.json")]);
+		expect(claudeDumpFilePaths(null, base, "/work/proj/.claude")).toEqual([
+			join(base, "claude-config-dirs", `${configDirDumpName("/work/proj/.claude")}.json`),
+		]);
+		expect(claudeDumpFilePaths("acc-123", base, "/work/proj/.claude"), "account id wins over config dir").toEqual([
+			join(base, "claude", "acc-123.json"),
+		]);
 	});
 
 	it("names each config dir stably and distinctly", () => {
@@ -189,11 +180,8 @@ describe("claudeDumpFilePaths", () => {
 });
 
 describe("sessionDumpFilePath", () => {
-	it("writes one dump per dev3 task under sessions/", () => {
+	it("writes one dump per dev3 task under sessions/, and nothing outside a task or for an unsafe id", () => {
 		expect(sessionDumpFilePath("9994e79b-4c1b", "/base")).toBe(join("/base", "sessions", "9994e79b-4c1b.json"));
-	});
-
-	it("writes nothing outside a task or for an unsafe id", () => {
 		expect(sessionDumpFilePath(undefined, "/base")).toBeNull();
 		expect(sessionDumpFilePath("  ", "/base")).toBeNull();
 		expect(sessionDumpFilePath("../escape", "/base")).toBeNull();
@@ -211,9 +199,6 @@ describe("claudeDumpOwner", () => {
 		// account id comes from a tmux session created for the task's earlier account.
 		const env = { CLAUDE_CONFIG_DIR: accountDir(BASE44), DEV3_AGENT_ACCOUNT_ID: WIX };
 		expect(claudeDumpOwner(env, "/u", "/w", dev3Home)).toEqual({ accountId: BASE44, configDir: null });
-	});
-
-	it("reads a managed account from its config dir alone", () => {
 		expect(claudeDumpOwner({ CLAUDE_CONFIG_DIR: `${accountDir(WIX)}/` }, "/u", "/w", dev3Home)).toEqual({
 			accountId: WIX,
 			configDir: null,
@@ -233,12 +218,110 @@ describe("claudeDumpOwner", () => {
 			accountId: null,
 			configDir: "/work/proj/.claude",
 		});
-	});
-
-	it("does not read an account id out of a dir that only looks like an account slot", () => {
+		// A dir that only looks like an account slot is a config-dir login, not an account id.
 		const elsewhere = "/tmp/agent-accounts/claude/x";
 		expect(claudeDumpOwner({ CLAUDE_CONFIG_DIR: elsewhere }, "/u", "/w", dev3Home)).toEqual({ accountId: null, configDir: elsewhere });
 		const nested = `${accountDir(WIX)}/projects`;
 		expect(claudeDumpOwner({ CLAUDE_CONFIG_DIR: nested }, "/u", "/w", dev3Home)).toEqual({ accountId: null, configDir: nested });
+	});
+});
+
+describe("statusLineAccountLabel", () => {
+	const id = "acct-1";
+	let dev3Home: string;
+	let accountDir: string;
+
+	beforeEach(() => {
+		dev3Home = join(tmp, ".dev3.0");
+		accountDir = join(dev3Home, "agent-accounts", "claude", id);
+		mkdirSync(accountDir, { recursive: true });
+		writeFileSync(join(accountDir, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "me@work.test" } }));
+	});
+
+	const writeRegistry = (label: string) =>
+		writeFileSync(
+			join(dev3Home, "agent-accounts", "accounts.json"),
+			JSON.stringify({ version: 1, claude: { activeId: null, accounts: [{ id, label }] } }),
+		);
+
+	it("prefers the managed account's label", () => {
+		writeRegistry("work");
+		expect(statusLineAccountLabel({ CLAUDE_CONFIG_DIR: accountDir }, home, tmp, dev3Home)).toBe("work");
+		writeRegistry("  ");
+		expect(statusLineAccountLabel({ CLAUDE_CONFIG_DIR: accountDir }, home, tmp, dev3Home), "blank label").toBe("me@work.test");
+	});
+
+	it("falls back to the login's email when the registry is missing", () => {
+		expect(statusLineAccountLabel({ CLAUDE_CONFIG_DIR: accountDir }, home, tmp, dev3Home)).toBe("me@work.test");
+	});
+
+	it("strips control characters and returns null when nothing names the login", () => {
+		writeRegistry("wo\u001b[31mrk\n");
+		expect(statusLineAccountLabel({ CLAUDE_CONFIG_DIR: accountDir }, home, tmp, dev3Home)).toBe("wo[31mrk");
+		expect(statusLineAccountLabel({}, home, tmp, dev3Home)).toBeNull();
+		writeFileSync(join(home, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "me@home.test" } }));
+		expect(statusLineAccountLabel({}, home, tmp, dev3Home), "system login email").toBe("me@home.test");
+	});
+});
+
+describe("writeStatusLineDumps", () => {
+	const withWindows = { rate_limits: { five_hour: { used_percentage: 40, resets_at: 1_900_000_000 } } };
+	const windowless = { model: { id: "gateway-model" }, cost: { total_api_duration_ms: 1200 } };
+	const now = Date.now();
+	const dump = (payload: unknown, capturedAt = now) => ({ capturedAt, accountId: "acc-1", payload });
+
+	const write = (d: ReturnType<typeof dump>, accounts: string[], sessionTarget: string | null) =>
+		writeStatusLineDumps(d, parseClaudeStatusLinePayload(d.payload, d.capturedAt), accounts, sessionTarget);
+
+	let account: string;
+	let session: string;
+	beforeEach(() => {
+		account = join(tmp, "rate-limits", "claude", "acc-1.json");
+		session = join(tmp, "rate-limits", "sessions", "task-1.json");
+	});
+
+	function seed(contents: string): void {
+		mkdirSync(join(tmp, "rate-limits", "claude"), { recursive: true });
+		writeFileSync(account, contents);
+	}
+
+	it("keeps an account dump that has windows when the payload has none, but still writes the session dump", () => {
+		const good = JSON.stringify(dump(withWindows));
+		seed(good);
+		const fresh = dump(windowless, now + 1000);
+		write(fresh, [account], session);
+		expect(readFileSync(account, "utf-8")).toBe(good);
+		expect(readFileSync(session, "utf-8")).toBe(JSON.stringify(fresh));
+	});
+
+	it("writes a windowless payload when no usable dump exists yet", () => {
+		const fresh = dump(windowless);
+		write(fresh, [account], null);
+		expect(readFileSync(account, "utf-8")).toBe(JSON.stringify(fresh));
+	});
+
+	it("replaces a windowless or unreadable dump with a windowless payload", () => {
+		seed(JSON.stringify(dump(windowless)));
+		const fresh = dump(windowless, now + 1000);
+		write(fresh, [account], null);
+		expect(readFileSync(account, "utf-8")).toBe(JSON.stringify(fresh));
+		writeFileSync(account, "{ torn");
+		write(fresh, [account], null);
+		expect(readFileSync(account, "utf-8")).toBe(JSON.stringify(fresh));
+	});
+
+	it("overwrites a dump that has windows with a payload that has them", () => {
+		seed(JSON.stringify(dump(withWindows)));
+		const fresh = dump({ rate_limits: { five_hour: { used_percentage: 55, resets_at: 1_900_000_100 } } }, now + 1000);
+		write(fresh, [account], null);
+		expect(readFileSync(account, "utf-8")).toBe(JSON.stringify(fresh));
+	});
+
+	it("overwrites a stale dump that has windows with a windowless payload", () => {
+		const eightDaysMs = 8 * 24 * 60 * 60 * 1000;
+		seed(JSON.stringify(dump(withWindows, now - eightDaysMs)));
+		const fresh = dump(windowless);
+		write(fresh, [account], null);
+		expect(readFileSync(account, "utf-8")).toBe(JSON.stringify(fresh));
 	});
 });

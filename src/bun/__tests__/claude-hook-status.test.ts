@@ -40,7 +40,7 @@ describe("Claude background expiry timer", () => {
 		await vi.advanceTimersByTimeAsync(CLAUDE_BACKGROUND_STALE_MS - 1_000);
 		expect(moveTask).not.toHaveBeenCalled();
 		await vi.advanceTimersByTimeAsync(1_000);
-		expect(moveTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", newStatus: "review-by-user", ifStatus: "in-progress" });
+		expect(moveTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", newStatus: "review-by-user", keepCustomColumn: true, ifStatus: "in-progress" });
 		expect(claudeApprovals.nextExpiry("t1")).toBeNull();
 	});
 
@@ -55,7 +55,7 @@ describe("Claude background expiry timer", () => {
 		expect(moveTask).not.toHaveBeenCalledWith(expect.objectContaining({ newStatus: "review-by-user" }));
 
 		await applyClaudeHookStatus({ taskId: "t1", event: "SubagentStop", sessionId: "s", agentId: "reader" }, ctx);
-		expect(moveTask).toHaveBeenLastCalledWith({ taskId: "t1", projectId: "p1", newStatus: "review-by-user", ifStatus: "in-progress" });
+		expect(moveTask).toHaveBeenLastCalledWith({ taskId: "t1", projectId: "p1", newStatus: "review-by-user", keepCustomColumn: true, ifStatus: "in-progress" });
 	});
 
 	it("stops for good instead of re-firing at once when the task can no longer be resolved", async () => {

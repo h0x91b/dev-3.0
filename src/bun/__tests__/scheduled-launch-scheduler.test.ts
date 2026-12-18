@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../data", () => ({
 	loadProjects: vi.fn(async () => []),
 	loadVirtualProjects: vi.fn(async () => []),
-	loadTasks: vi.fn(async () => []),
+	loadTasksUnfiltered: vi.fn(async () => []),
 	updateTask: vi.fn(async () => undefined),
 }));
 vi.mock("../rpc-handlers/task-lifecycle", () => ({ fireScheduledLaunch: vi.fn(async () => undefined) }));
@@ -57,43 +57,41 @@ afterEach(() => {
 });
 
 describe("scheduled-launch scheduler", () => {
-	it("fires a due launch on the first (startup) tick — offline catch-up", async () => {
+	it("fires a due launch on the first (startup) tick — offline catch-up — handing the same task list to the start-after pass", async () => {
 		const task = makeTask();
-		vi.mocked(data.loadTasks).mockResolvedValue([task] as never);
+		const tasks = [task];
+		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue(tasks as never);
 		startScheduledLaunchScheduler();
 		await flush();
 		expect(fireScheduledLaunch).toHaveBeenCalledTimes(1);
 		expect(fireScheduledLaunch).toHaveBeenCalledWith(project, task);
+		expect(tickLaunchAfter).toHaveBeenCalledWith(project, tasks, expect.any(Number));
+		expect(data.loadTasksUnfiltered).toHaveBeenCalledTimes(1);
 	});
 
-	it("hands the same task list to the start-after pass", async () => {
-		const tasks = [makeTask()];
-		vi.mocked(data.loadTasks).mockResolvedValue(tasks as never);
+	it("hands hidden harness tasks to the start-after pass as prerequisites, but never launches one", async () => {
+		const visible = makeTask();
+		const hidden = makeTask({ id: "harness-1", agentId: "builtin-dev3" });
+		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([visible, hidden] as never);
 		startScheduledLaunchScheduler();
 		await flush();
-		expect(tickLaunchAfter).toHaveBeenCalledWith(project, tasks, expect.any(Number));
-		expect(data.loadTasks).toHaveBeenCalledTimes(1);
+		expect(tickLaunchAfter).toHaveBeenCalledWith(project, [visible, hidden], expect.any(Number));
+		expect(fireScheduledLaunch).toHaveBeenCalledTimes(1);
+		expect(fireScheduledLaunch).toHaveBeenCalledWith(project, visible);
 	});
 
 	it("still fires a due \"Start in\" launch when the start-after pass throws", async () => {
 		tickLaunchAfter.mockRejectedValueOnce(new Error("boom"));
-		vi.mocked(data.loadTasks).mockResolvedValue([makeTask()] as never);
+		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([makeTask()] as never);
 		startScheduledLaunchScheduler();
 		await flush();
 		expect(fireScheduledLaunch).toHaveBeenCalledTimes(1);
 	});
 
-	it("does not fire launches scheduled in the future", async () => {
-		const task = makeTask({ scheduledLaunch: { at: new Date(Date.now() + 3_600_000).toISOString() } });
-		vi.mocked(data.loadTasks).mockResolvedValue([task] as never);
-		startScheduledLaunchScheduler();
-		await flush();
-		expect(fireScheduledLaunch).not.toHaveBeenCalled();
-	});
-
-	it("ignores stale scheduledLaunch on non-todo tasks", async () => {
-		const task = makeTask({ status: "in-progress" });
-		vi.mocked(data.loadTasks).mockResolvedValue([task] as never);
+	it("neither fires nor touches a launch scheduled in the future or a stale one on a non-todo task", async () => {
+		const future = makeTask({ id: "future", scheduledLaunch: { at: new Date(Date.now() + 3_600_000).toISOString() } });
+		const stale = makeTask({ id: "stale", status: "in-progress" });
+		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([future, stale] as never);
 		startScheduledLaunchScheduler();
 		await flush();
 		expect(fireScheduledLaunch).not.toHaveBeenCalled();
@@ -102,7 +100,7 @@ describe("scheduled-launch scheduler", () => {
 
 	it("clears an unparseable schedule instead of firing", async () => {
 		const task = makeTask({ scheduledLaunch: { at: "not-a-date" } });
-		vi.mocked(data.loadTasks).mockResolvedValue([task] as never);
+		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([task] as never);
 		startScheduledLaunchScheduler();
 		await flush();
 		expect(fireScheduledLaunch).not.toHaveBeenCalled();
@@ -111,7 +109,7 @@ describe("scheduled-launch scheduler", () => {
 
 	it("clears the schedule when firing fails (no retry-forever)", async () => {
 		const task = makeTask();
-		vi.mocked(data.loadTasks).mockResolvedValue([task] as never);
+		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([task] as never);
 		vi.mocked(fireScheduledLaunch).mockRejectedValueOnce(new Error("boom"));
 		startScheduledLaunchScheduler();
 		await flush();
@@ -120,7 +118,7 @@ describe("scheduled-launch scheduler", () => {
 
 	it("leaves a missing-harness refusal on the card instead of failing silently", async () => {
 		const task = makeTask();
-		vi.mocked(data.loadTasks).mockResolvedValue([task] as never);
+		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([task] as never);
 		vi.mocked(data.updateTask).mockResolvedValue({ ...task, scheduledLaunch: null } as never);
 		const refusal = new (AgentNotInstalledError as unknown as new (m: string) => Error)("Oh My Pi is not installed on the machine running dev3");
 		vi.mocked(fireScheduledLaunch).mockRejectedValueOnce(refusal);
@@ -135,7 +133,7 @@ describe("scheduled-launch scheduler", () => {
 
 	it("leaves an Auto launch with no usable account on the card instead of dropping it", async () => {
 		const task = makeTask();
-		vi.mocked(data.loadTasks).mockResolvedValue([task] as never);
+		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([task] as never);
 		vi.mocked(data.updateTask).mockResolvedValue({ ...task, scheduledLaunch: null } as never);
 		const refusal = new (NoEligibleAccountError as unknown as new (m: string) => Error)("No claude subscription account is available for Auto");
 		vi.mocked(fireScheduledLaunch).mockRejectedValueOnce(refusal);
@@ -151,7 +149,7 @@ describe("scheduled-launch scheduler", () => {
 		const project2 = { id: "proj-2" } as never;
 		vi.mocked(data.loadProjects).mockResolvedValue([project, project2]);
 		const task = makeTask();
-		vi.mocked(data.loadTasks)
+		vi.mocked(data.loadTasksUnfiltered)
 			.mockRejectedValueOnce(new Error("proj-1 unreadable"))
 			.mockResolvedValueOnce([task] as never);
 		startScheduledLaunchScheduler();

@@ -60,6 +60,7 @@ function BuiltinBehaviorSection() {
 			onCompletionOfferStyleChange={s.handleCompletionOfferStyleChange}
 			onPrOriginTaskLinkToggle={s.handlePrOriginTaskLinkToggle}
 			onAgentLaunchAutoApproveChange={s.handleAgentLaunchAutoApproveChange}
+			onConfirmExtraAgentCloseToggle={s.handleConfirmExtraAgentCloseToggle}
 			onAutoHibernateChange={s.handleAutoHibernateChange}
 			onAutoHibernateConfirmChange={s.handleAutoHibernateConfirmChange}
 			prOriginTaskLinkSupported={s.prOriginTaskLinkSupported}
@@ -163,6 +164,7 @@ function BuiltinAgentRateLimitSection() {
 			t={s.t}
 			globalSettings={s.globalSettings}
 			onToggle={s.handleRateLimitTrackingToggle}
+			onShowAccountToggle={s.handleStatusLineShowAccountToggle}
 		/>
 	);
 }
@@ -188,7 +190,7 @@ function BuiltinClaudeModsSection() {
 function BuiltinAccountsSection() {
 	const s = useSettingsController();
 	return (
-		<AgentAccountsSection t={s.t} />
+		<AgentAccountsSection t={s.t} ownHarness={s.globalSettings.experimentalOwnHarness === true} />
 	);
 }
 
@@ -232,6 +234,8 @@ function BuiltinSystemSection() {
 			onRemoteTunnelChange={s.handleRemoteTunnelChange}
 			onRemotePortChange={s.handleRemotePortChange}
 			onRemoteSilentUpdateToggle={s.handleRemoteSilentUpdateToggle}
+			onRemoteConfirmTabCloseToggle={s.handleRemoteConfirmTabCloseToggle}
+			onRemoteAutoFullscreenToggle={s.handleRemoteAutoFullscreenToggle}
 			onStaticAccessCodeChange={s.handleStaticAccessCodeChange}
 			onPreventSleepToggle={s.handlePreventSleepToggle}
 			onResourceLevelsChange={s.handleResourceLevelsChange}
@@ -272,8 +276,10 @@ function BuiltinAdvancedExperienceSection() {
 			t={s.t}
 			globalSettings={s.globalSettings}
 			freezeDiagnostics={s.freezeDiagnostics}
+			harnessTaskCount={s.harnessTaskCount}
 			onTerminalBidiToggle={s.handleTerminalBidiToggle}
 			onAgentTrafficToggle={s.handleAgentTrafficToggle}
+			onOwnHarnessToggle={s.handleOwnHarnessToggle}
 			onFreezeDiagnosticsToggle={s.handleFreezeDiagnosticsToggle}
 		/>
 	);

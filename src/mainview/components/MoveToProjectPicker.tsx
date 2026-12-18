@@ -186,7 +186,7 @@ export default function MoveToProjectPicker({ currentProjectId, anchorEl, onSele
 			data-menu-surface
 			aria-label={t("task.moveToProjectTitle")}
 			data-testid="move-to-project-popover"
-			className="fixed z-[60] overflow-hidden rounded-xl border border-edge-active bg-overlay shadow-2xl shadow-black/40"
+			className="fixed z-[1200] overflow-hidden rounded-xl border border-edge-active bg-overlay shadow-2xl shadow-black/40"
 			style={{ top: pos.top, left: pos.left, width: POPOVER_WIDTH, visibility: positioned ? "visible" : "hidden" }}
 			onClick={(e) => e.stopPropagation()}
 		>

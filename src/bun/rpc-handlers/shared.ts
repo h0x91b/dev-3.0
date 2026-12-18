@@ -5,6 +5,8 @@ export {
 	shellQuote,
 	getScriptShellPath,
 	buildScriptRunnerCommand,
+	buildGeneratedScriptRunnerCommand,
+	writeLaunchScript,
 	buildEnvExports,
 	portableReadKey,
 	buildCmdScript,
@@ -35,6 +37,7 @@ import { createLogger } from "../logger";
 import { postNativeTaskNotification } from "../native-notifications";
 import { outboundNotify } from "../notification-transports";
 import { log, getPushMessage } from "./shared-pure";
+import { isHiddenHarnessTask } from "../harness-visibility";
 
 const rendererLog = createLogger("renderer");
 
@@ -151,11 +154,15 @@ export interface TerminalFocusToastPayload {
 	message: string;
 	/** Renderer translation key for `message`, which stays the English fallback. */
 	messageKey?: CliToastMessageKey;
+	/** Values for the `{placeholders}` of `messageKey`. */
+	messageParams?: Record<string, string | number>;
 	level: "info" | "success" | "error";
 	durationMs?: number;
 	taskSeq?: number;
 	taskTitle?: string;
 	projectName?: string;
+	/** A click opens the task as its board card, whatever its status or runtime says yet. */
+	openAsCard?: true;
 }
 
 export interface TerminalFocusAttentionPayload {
@@ -402,6 +409,8 @@ function deliverTaskNotification(
 	// A sensitive project on camera is dropped, never queued: the point is that the
 	// event leaves no trace on screen, now or after streamer mode goes off.
 	if (isProjectSilenced(task.projectId)) return;
+	// The notification seam of the own-harness filter: OS, web push, hooks and the log all sit below it.
+	if (isHiddenHarnessTask(task)) return;
 	if (isNotificationSuppressed() && !bypassSuppression) {
 		queuedTerminalNotifications.push({ kind: "task", task, body, projectName });
 		return;

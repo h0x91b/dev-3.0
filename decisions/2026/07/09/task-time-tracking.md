@@ -1,6 +1,8 @@
 # 119 — Task time tracking (total / agent / focus)
 
 > Superseded on 2026-10-16 by `decisions/2026/10/16/period-clipped-time-invested.md`: the dashboard no longer sums lifetime totals of tasks completed in the period; `computeTaskTimeBreakdown` is gone and focus is also recorded per hour (`Task.focusByHour`).
+>
+> Superseded on 2026-12-01 by `decisions/2026/12/01/focus-time-from-renderer-heartbeats.md`: focus is now credited per renderer client from its heartbeat (focus, input idle, on-screen task), so the "Remote mode" and "Multiple renderers" risks below no longer hold.
 
 ## Context
 

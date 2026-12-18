@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { useLocale, useT } from "../i18n";
+import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, launchDefault, withDev3Agent, withoutDev3Agent } from "../../shared/dev3-agent";
+import { useLocale, useT, type Locale } from "../i18n";
 import { randomUUID } from "../uuid";
 import type {
 	CodingAgent,
@@ -37,6 +38,7 @@ import type { SettingsPresetTarget } from "../state";
 import { applySimplifyViewPreset, unapplySimplifyViewPreset } from "../hidden-controls";
 import {
 	DEFAULT_GLOBAL_SETTINGS,
+	keepDraftExternalApps,
 	normalizeExternalApps,
 	resolveTheme,
 	toStoredDiffViewMode,
@@ -101,6 +103,8 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 	// and flashing that on every macOS/Linux launch would put a plainly wrong sentence
 	// on screen — worse than a toggle that is briefly live on Windows.
 	const [prOriginTaskLinkSupported, setPrOriginTaskLinkSupported] = useState(true);
+	// Null until the host answers; the Own harness row only quotes a known count.
+	const [harnessTaskCount, setHarnessTaskCount] = useState<number | null>(null);
 	// Null until the host answers whether this machine can be sampled at all.
 	const [freezeDiagnostics, setFreezeDiagnostics] = useState<
 		{ supported: boolean; running: boolean; directory: string } | null
@@ -139,7 +143,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 	const adoptHostSettings = useCallback((next: GlobalSettingsType) => {
 		hostSettingsLoadedRef.current = true;
 		setHostSettingsLoaded(true);
-		setGlobalSettingsState(next);
+		setGlobalSettingsState(keepDraftExternalApps(globalSettingsRef.current, next));
 	}, [setGlobalSettingsState]);
 
 	// Every save sends the WHOLE object. Until the host has answered that object is
@@ -222,6 +226,13 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 
 	useEffect(() => {
 		api.request.getAgents().then(setAgents).catch(() => {});
+		// Turning Own harness on or off adds or drops dev3. Only that is adopted from the push:
+		// the whole list could be an older save landing over edits still being typed.
+		function onAgentsUpdated(e: Event) {
+			const hostHasDev3 = (e as CustomEvent<CodingAgent[]>).detail.some((a) => a.id === DEV3_AGENT_ID);
+			setAgents((prev) => (hostHasDev3 ? withDev3Agent(prev) : withoutDev3Agent(prev)));
+		}
+		window.addEventListener("rpc:agentsUpdated", onAgentsUpdated);
 		api.request.getGlobalSettings().then((settings) => {
 			adoptHostSettings(settings);
 			if (settings.taskOpenMode === "fullscreen") {
@@ -238,7 +249,10 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 			adoptHostSettings((e as CustomEvent<GlobalSettingsType>).detail);
 		}
 		window.addEventListener("rpc:globalSettingsUpdated", onSettingsUpdated);
-		return () => window.removeEventListener("rpc:globalSettingsUpdated", onSettingsUpdated);
+		return () => {
+			window.removeEventListener("rpc:agentsUpdated", onAgentsUpdated);
+			window.removeEventListener("rpc:globalSettingsUpdated", onSettingsUpdated);
+		};
 	}, [adoptHostSettings]);
 
 	useEffect(() => {
@@ -282,6 +296,14 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 	useEffect(() => {
 		refreshFreezeDiagnostics();
 	}, [refreshFreezeDiagnostics]);
+
+	// Re-read on every toggle: tasks created while the harness was on must be counted once it is off.
+	const ownHarnessOn = globalSettings.experimentalOwnHarness === true;
+	useEffect(() => {
+		api.request.getHarnessTaskCount()
+			.then((result) => setHarnessTaskCount(result.count))
+			.catch(() => {});
+	}, [ownHarnessOn]);
 
 	useEffect(() => {
 		return () => clearTimeout(resetTimerRef.current);
@@ -450,6 +472,12 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 	const handleAgentLaunchAutoApproveChange = useCallback(
 		(minutes: number) => {
 			persistSettingChange({ agentLaunchAutoApproveMinutes: minutes });
+		},
+		[persistSettingChange],
+	);
+	const handleConfirmExtraAgentCloseToggle = useCallback(
+		(enabled: boolean) => {
+			persistSettingChange({ confirmExtraAgentClose: enabled });
 		},
 		[persistSettingChange],
 	);
@@ -700,6 +728,20 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[persistSettingChange],
 	);
 
+	const handleRemoteConfirmTabCloseToggle = useCallback(
+		(enabled: boolean) => {
+			persistSettingChange({ remoteConfirmTabClose: enabled });
+		},
+		[persistSettingChange],
+	);
+
+	const handleRemoteAutoFullscreenToggle = useCallback(
+		(enabled: boolean) => {
+			persistSettingChange({ remoteAutoFullscreen: enabled });
+		},
+		[persistSettingChange],
+	);
+
 	const handlePreventSleepToggle = useCallback(
 		(enabled: boolean) => {
 			persistSettingChange({ preventSleepWhileRunning: enabled });
@@ -766,6 +808,13 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[persistSettingChange],
 	);
 
+	const handleStatusLineShowAccountToggle = useCallback(
+		(enabled: boolean) => {
+			persistSettingChange({ statusLineShowAccount: enabled });
+		},
+		[persistSettingChange],
+	);
+
 	const handleLeanProtocolToggle = useCallback(
 		(enabled: boolean) => {
 			persistSettingChange({ leanAgentProtocol: enabled });
@@ -814,6 +863,17 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 						value: String(enabled),
 					},
 				},
+			);
+		},
+		[persistSettingChange],
+	);
+
+	const handleOwnHarnessToggle = useCallback(
+		(enabled: boolean) => {
+			persistSettingChange(
+				// Sent either way: the host keeps its stored value when the key is absent.
+				{ experimentalOwnHarness: enabled },
+				{ tracking: { setting: "experimental_own_harness", value: String(enabled) } },
 			);
 		},
 		[persistSettingChange],
@@ -920,14 +980,21 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		}
 	}, [persistSettingChange]);
 
+	// dev3 is stored apart (`defaultLaunchAgentId`): `defaultAgentId` stays a terminal agent for every terminal path.
 	const handleDefaultAgentChange = useCallback(
 		(agentId: string) => {
+			if (agentId === DEV3_AGENT_ID) {
+				persistSettingChange({ defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: DEV3_MODE_NEVER_ASK });
+				return;
+			}
 			const agent = agents.find((item) => item.id === agentId);
 			const configId =
 				agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? "";
 			persistSettingChange({
 				defaultAgentId: agentId,
 				defaultConfigId: configId,
+				defaultLaunchAgentId: undefined,
+				defaultLaunchConfigId: undefined,
 			});
 		},
 		[agents, persistSettingChange],
@@ -942,7 +1009,9 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 
 	const handleDefaultConfigChange = useCallback(
 		(configId: string) => {
-			persistSettingChange({ defaultConfigId: configId });
+			const current = globalSettingsRef.current;
+			const dev3Shown = launchDefault(current, current.experimentalOwnHarness === true).agentId === DEV3_AGENT_ID;
+			persistSettingChange(dev3Shown ? { defaultLaunchConfigId: configId } : { defaultConfigId: configId });
 		},
 		[persistSettingChange],
 	);
@@ -969,12 +1038,13 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 	}, []);
 
 	const persistAgents = useCallback((updated: CodingAgent[]) => {
-		setAgents(updated);
+		// The editor never lists dev3, so its edits must not drop it from the default-agent picker.
+		setAgents((prev) => (prev.some((a) => a.id === DEV3_AGENT_ID) ? withDev3Agent(updated) : updated));
 		pendingAgentsSaveRef.current = updated;
 		void flushPendingAgentsSave();
 	}, [flushPendingAgentsSave]);
 
-	const handleLocaleChange = useCallback((nextLocale: "en" | "ru" | "es") => {
+	const handleLocaleChange = useCallback((nextLocale: Locale) => {
 		setLocale(nextLocale);
 		trackEvent("locale_changed", { locale: nextLocale });
 	}, [setLocale]);
@@ -1012,6 +1082,8 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		cliArmedInstance,
 		cliInstallStatus,
 		freezeDiagnostics,
+		harnessTaskCount,
+		handleOwnHarnessToggle,
 		hostSettingsLoaded,
 		nativeTerminalAvailability,
 		newTaskTerminalBackend,
@@ -1023,6 +1095,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handleAddExternalApp,
 		handleAgentEnvDefaultsChange,
 		handleAgentLaunchAutoApproveChange,
+		handleConfirmExtraAgentCloseToggle,
 		handleAgentTrafficToggle,
 		handleArtifactTemplateChange,
 		handleArtifactTemplatePathChange,
@@ -1054,7 +1127,10 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handlePxpipeProxyToggle,
 		handleQuestionsSoundToggle,
 		handleRateLimitTrackingToggle,
+		handleStatusLineShowAccountToggle,
 		handleRemotePortChange,
+		handleRemoteAutoFullscreenToggle,
+		handleRemoteConfirmTabCloseToggle,
 		handleRemoteSilentUpdateToggle,
 		handleRemoteTunnelChange,
 		handleResourceLevelsChange,

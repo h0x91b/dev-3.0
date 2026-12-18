@@ -6,12 +6,13 @@ import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "../../i18n";
 import CommandPaletteModal from "../CommandPaletteModal";
 import { BUILTIN_COMMANDS_PLUGIN } from "../../commands/builtins";
-import type { CommandContext, CommandItem } from "../../commands/registry";
+import type { CommandContext, PaletteCommand } from "../../commands/registry";
 import { applyBuiltinPlugins } from "../../plugins/runtime";
+import { hasEscapeClaims } from "../../escape-claims";
 
 function renderModal(
 	context: CommandContext = { hasProject: true, hasTask: true },
-	handlers: { onRun?: (command: CommandItem) => void; onClose?: () => void } = {},
+	handlers: { onRun?: (command: PaletteCommand) => void; onClose?: () => void } = {},
 ) {
 	const onRun = handlers.onRun ?? vi.fn();
 	const onClose = handlers.onClose ?? vi.fn();
@@ -82,6 +83,18 @@ describe("CommandPaletteModal", () => {
 		expect(within(row!).getByTestId("command-shortcut").textContent).toBe("Ctrl+Shift+K then Tab");
 	});
 
+	it("claims Escape while open, so a fullscreen browser hands Esc to the palette", () => {
+		expect(hasEscapeClaims()).toBe(false);
+		const { unmount } = render(
+			<I18nProvider>
+				<CommandPaletteModal context={{ hasProject: true, hasTask: true }} onRun={vi.fn()} onClose={vi.fn()} />
+			</I18nProvider>,
+		);
+		expect(hasEscapeClaims()).toBe(true);
+		unmount();
+		expect(hasEscapeClaims()).toBe(false);
+	});
+
 	it("closes on Escape", async () => {
 		const user = userEvent.setup();
 		const { onClose } = renderModal();
@@ -95,7 +108,7 @@ describe("CommandPaletteModal", () => {
 			name: "leaving-commands",
 			inject: ["commands"],
 			apply(ctx: Context) {
-				ctx.commands.register({ id: "leaving:probe", order: 999, labelKey: "command.boardView", labelVars: { name: "Zebra probe" }, category: "nav", scope: "always", run: () => {} });
+				ctx.commands.register({ id: "leaving:probe", order: 999, title: "Zebra probe", run: () => {} });
 			},
 		});
 		try {

@@ -475,6 +475,18 @@ describe("FilePreviewModal", () => {
 		expect(screen.queryByText("Open in new tab")).not.toBeInTheDocument();
 		expect(screen.queryByText("Download")).not.toBeInTheDocument();
 	});
+
+	it("says a refused path is outside the allowed folders, not missing, and offers no open actions", async () => {
+		readFilePreview.mockResolvedValue({ kind: "outside-allowed" });
+		renderModal("/srv/elsewhere/notes.md");
+		await waitFor(() =>
+			expect(screen.getByText("This file is outside the folders dev3 can open.")).toBeInTheDocument(),
+		);
+		expect(screen.queryByText(/File not found/)).not.toBeInTheDocument();
+		expect(screen.queryByText("Open folder")).not.toBeInTheDocument();
+		expect(screen.queryByText("Open in new tab")).not.toBeInTheDocument();
+		expect(screen.queryByText("Download")).not.toBeInTheDocument();
+	});
 });
 
 describe("FilePreviewModal review comments", () => {
@@ -742,11 +754,41 @@ describe("FilePreviewModal audio and video", () => {
 		expect(screen.getByText("Download")).toBeInTheDocument();
 	});
 
+	it("mints one fresh link when the stream fails, resuming where it was, and gives up after that", async () => {
+		readFilePreview.mockResolvedValue({ kind: "media", media: "video", mime: "video/mp4", size: 3 * MB });
+		renderModal("/cache/clip.mp4");
+		const first = (await screen.findByTestId("file-preview-video")) as HTMLVideoElement;
+		Object.defineProperty(first, "currentTime", { configurable: true, get: () => 7.5, set: () => {} });
+		getFileMediaUrl.mockResolvedValueOnce({ url: "/file/fresh/clip.mp4", path: "/file/fresh/clip.mp4" });
+		fireEvent.error(first);
+		await waitFor(() => expect(screen.getByTestId("file-preview-video")).toHaveAttribute("src", "/file/fresh/clip.mp4"));
+		const second = screen.getByTestId("file-preview-video") as HTMLVideoElement;
+		let time = 0;
+		Object.defineProperty(second, "currentTime", { configurable: true, get: () => time, set: (v: number) => { time = v; } });
+		Object.defineProperty(second, "videoWidth", { value: 1280, configurable: true });
+		fireEvent.loadedMetadata(second);
+		expect(second.currentTime).toBe(7.5);
+		fireEvent.error(second);
+		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't play this file");
+	});
+
+	it("does not re-mint for a file the engine failed to decode", async () => {
+		readFilePreview.mockResolvedValue({ kind: "media", media: "video", mime: "video/mp4", size: 3 * MB });
+		renderModal("/cache/garbled.mp4");
+		const video = await screen.findByTestId("file-preview-video");
+		getFileMediaUrl.mockClear();
+		Object.defineProperty(video, "error", { configurable: true, get: () => ({ code: 3 }) });
+		fireEvent.error(video);
+		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't play this file");
+		expect(getFileMediaUrl).not.toHaveBeenCalled();
+	});
+
 	it("reports a damaged file or a refused stream instead of a silent player", async () => {
 		readFilePreview.mockResolvedValue({ kind: "media", media: "audio", mime: "audio/mpeg", size: MB });
 		const { unmount } = renderModal("/cache/broken.mp3");
 		fireEvent.error(await screen.findByTestId("file-preview-audio"));
-		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't play this file");
+		// The host hands back the same link, so it is the file, not an evicted link: no retry.
+		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't play this file");
 		unmount();
 
 		getFileMediaUrl.mockRejectedValueOnce(new Error("Path is outside the allowed directories"));

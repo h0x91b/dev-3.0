@@ -1,8 +1,8 @@
-import { memo, useMemo, useState, type Dispatch } from "react";
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SyntheticEvent } from "react";
 import { COORDINATOR_TITLE, TaskRoleChip } from "./TaskRoleBand";
 import { TaskRefText } from "./TaskRefText";
 import type { CodingAgent, Label, PortInfo, Project, Task, TaskPRBadgeInfo, TaskPriority, TaskStatus } from "../../shared/types";
-import { getAllowedTransitions, getTaskTitle, isCoordinatorTask, isTaskAgentless, isTaskDisconnected } from "../../shared/types";
+import { getAllowedTransitions, getTaskTitle, isCoordinatorTask, isTaskAgentless, isTaskDisconnected, isTaskWorking } from "../../shared/types";
 import { earlierPullRequests } from "../../shared/task-pull-requests";
 import { api } from "../rpc";
 import { toast } from "../toast";
@@ -16,6 +16,7 @@ import { useReducedMotion } from "../utils/useReducedMotion";
 import type { AppAction, Route } from "../state";
 import AgentLauncherBadge from "./AgentLauncherBadge";
 import LabelChip from "./LabelChip";
+import UsageLimitMark, { taskUsageLimit } from "./UsageLimitMark";
 import { TaskMarkerItems, useTaskMarkerEntries } from "../task-markers/TaskMarkers";
 import { labelTaskMarkers, placeTaskMarkers } from "../task-markers/registry";
 import PipelineDropdown from "./PipelineDropdown";
@@ -42,6 +43,9 @@ interface ActiveTaskRowProps {
 	/** The task's OWN project — custom columns and labels resolve against it. */
 	taskProject: Project;
 	isActive: boolean;
+	/** This task's completion ask is the dialog on screen, so the row lights up. "lifted" also
+	 *  draws it above the backdrop, which it does only when it clears the dialog panel sideways. */
+	completionAskOnScreen?: "lit" | "lifted";
 	bellCount: number;
 	agent?: CodingAgent | null;
 	agents: CodingAgent[];
@@ -83,6 +87,7 @@ function ActiveTaskRow({
 	task,
 	taskProject,
 	isActive,
+	completionAskOnScreen,
 	bellCount,
 	agent,
 	agents,
@@ -124,6 +129,8 @@ function ActiveTaskRow({
 	const openTask = () => onOpen(task);
 
 	const displayTitle = getTaskTitle(task);
+	const limitId = useId();
+	const usageLimit = taskUsageLimit(task);
 	const agentSummary = [agent?.name, configLabel].filter(Boolean).join(" · ");
 	const busy = task.shuttingDown || task.preparing || moving;
 	const disabled = busy || task.hibernated;
@@ -133,9 +140,8 @@ function ActiveTaskRow({
 	const activeCol = task.customColumnId
 		? (taskProject.customColumns ?? []).find((c) => c.id === task.customColumnId)
 		: null;
-	// Busy statuses keep the flowing highlight the thin rail used to carry — the
-	// ring reports the stage, not that an agent is moving right now.
-	const isBusy = (task.status === "in-progress" || task.status === "review-by-ai") && !agentless;
+	// The flowing highlight the thin rail used to carry: an agent is working right now.
+	const isBusy = isTaskWorking(task);
 
 	async function handleMove(newStatus: TaskStatus, opts?: { alwaysConfirm?: boolean; anchor?: HTMLElement }) {
 		statusMenu.setOpen(false);
@@ -204,12 +210,43 @@ function ActiveTaskRow({
 		}
 	}
 
+	// Over the backdrop, a press must neither reach the backdrop below (it would answer
+	// the ask) nor the row's own controls: swallow it in the capture phase.
+	const lifted = completionAskOnScreen === "lifted";
+	const swallow = lifted ? (e: SyntheticEvent) => {
+		e.preventDefault();
+		e.stopPropagation();
+	} : undefined;
+	const swallowQuietly = lifted ? (e: SyntheticEvent) => e.stopPropagation() : undefined;
+	// React's wheel and touchmove listeners are passive, so the list would scroll under the modal.
+	const rowRef = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const row = rowRef.current;
+		if (!lifted || !row) return;
+		const block = (e: Event) => e.preventDefault();
+		row.addEventListener("wheel", block, { passive: false });
+		row.addEventListener("touchmove", block, { passive: false });
+		return () => {
+			row.removeEventListener("wheel", block);
+			row.removeEventListener("touchmove", block);
+		};
+	}, [lifted]);
+
 	return (
 		<div
+			ref={rowRef}
 			data-hint-id={`task:${task.id}`}
+			onMouseDownCapture={swallow}
+			onClickCapture={swallow}
+			onDoubleClickCapture={swallow}
+			onContextMenuCapture={swallow}
+			onPointerDownCapture={swallowQuietly}
+			onTouchStartCapture={swallowQuietly}
+			onKeyDownCapture={swallowQuietly}
 			role="button"
-			tabIndex={task.shuttingDown ? -1 : 0}
+			tabIndex={task.shuttingDown || lifted ? -1 : 0}
 			aria-disabled={task.shuttingDown || undefined}
+			aria-describedby={usageLimit ? limitId : undefined}
 			// The row's explicit name overrides its descendants, so the role and
 			// the markers only reach assistive tech from here.
 			aria-label={
@@ -243,22 +280,27 @@ function ActiveTaskRow({
 				}
 			}}
 			onMouseEnter={(e) => {
-				if (!task.shuttingDown) onMouseEnter(task.id, e.currentTarget, e.target);
+				if (!task.shuttingDown && !lifted) onMouseEnter(task.id, e.currentTarget, e.target);
 			}}
 			onMouseLeave={onMouseLeave}
+			data-completion-ask-on-screen={completionAskOnScreen}
 			className={`group relative flex w-full items-stretch text-left transition-[color,background-color,opacity,transform] duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none cursor-pointer focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 ${
 				task.shuttingDown
 					? "grayscale opacity-40 pointer-events-none"
-					: task.hibernated || agentless
-						? "grayscale opacity-60 hover:bg-elevated-hover"
-						: isActive
-							? "bg-accent/20 ring-1 ring-inset ring-accent/50"
-							: "hover:bg-elevated-hover"
-			} ${hiding ? "pointer-events-none !opacity-0 motion-safe:-translate-x-4 motion-safe:scale-[0.98]" : task.hidden && !task.shuttingDown ? "opacity-60" : ""}`}
+					: completionAskOnScreen
+						// Lifted: z-91 clears the confirm backdrop (z-90) only while no ancestor forms a stacking
+						// context; one that did would cap it and leave the row dimmed. Child styles keep the ring live.
+						? `${lifted ? "z-[91] !cursor-default [&_*]:pointer-events-none " : ""}${task.hibernated || agentless ? "[&>*]:grayscale " : ""}bg-accent/30 ring-[3px] ring-inset ring-accent-emphasis`
+						: task.hibernated || agentless
+							? "grayscale opacity-60 hover:bg-elevated-hover"
+							: isActive
+								? "bg-accent/20 ring-1 ring-inset ring-accent/50"
+								: "hover:bg-elevated-hover"
+			} ${hiding ? "pointer-events-none !opacity-0 motion-safe:-translate-x-4 motion-safe:scale-[0.98]" : task.hidden && !task.shuttingDown && !completionAskOnScreen ? "opacity-60" : ""}`}
 		>
 			{/* Faint status wash so the whole row carries its column color
 			    (non-active rows only; active keeps its accent tint). */}
-			{!isActive && (
+			{!isActive && !completionAskOnScreen && (
 				<span className="absolute inset-0 pointer-events-none" style={{ background: `${color}0f` }} />
 			)}
 
@@ -283,6 +325,7 @@ function ActiveTaskRow({
 					menuTriggerRef={statusMenu.triggerRef}
 					touch={narrow}
 					autoLabel
+					parked={task.hibernated === true || agentless}
 				/>
 				{isBusy && (
 					<span
@@ -352,7 +395,7 @@ function ActiveTaskRow({
 							className="mt-1.5 pt-1.5 border-t border-accent/20 text-xs leading-relaxed text-fg-2 whitespace-pre-wrap break-words"
 							data-testid={`active-task-overview-${task.id}`}
 						>
-							<TaskRefText text={effective} contextProjectId={task.projectId} taskId={task.id} />
+							<TaskRefText text={effective} contextProjectId={task.projectId} taskId={task.id} pathLinks={false} />
 						</div>
 					);
 				})()}
@@ -360,7 +403,8 @@ function ActiveTaskRow({
 				{/* SIGNALS — read-only facts, plus the priority picker. */}
 				<div className="mt-1.5 flex items-center gap-1 min-w-0 flex-wrap">
 					<PriorityBadge priority={task.priority} onChange={(priority) => onSetPriority(task, priority)} />
-					<div className="text-nano text-fg-3 font-mono shrink-0">#{task.seq}</div>
+					<div className={usageLimit ? "text-micro leading-4 text-fg-3 font-mono shrink-0" : "text-nano text-fg-3 font-mono shrink-0"}>#{task.seq}</div>
+					{usageLimit && <UsageLimitMark limit={usageLimit} showLabel id={limitId} />}
 					<CompletionOfferMark task={task} testId={`sidebar-completion-offer-${task.id}`} />
 					{task.hidden && (
 						<Tooltip content={t("task.hiddenFromSidebar")}>
@@ -376,13 +420,9 @@ function ActiveTaskRow({
 						<TaskPrBadges prInfo={prInfo} projectId={task.projectId} taskId={task.id} earlierPullRequests={earlierPullRequests(task)} compact />
 					)}
 					{reviewedPr && <ReviewedPrLink pr={reviewedPr} testId={`sidebar-task-reviewed-pr-${task.id}`} />}
-					{assignedLabels.length > 0 && (
-						<div className="flex flex-wrap gap-0.5 min-w-0">
-							{assignedLabels.map((label) => (
-								<LabelChip key={label.id} label={label} size="xs" />
-							))}
-						</div>
-					)}
+					{assignedLabels.map((label) => (
+						<LabelChip key={label.id} label={label} size="compact" />
+					))}
 					<VariantDots
 						groupMembers={groupMembers}
 						currentTaskId={task.id}

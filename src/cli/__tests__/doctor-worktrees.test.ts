@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runWorktreeCleanup } from "../../bun/worktree-cleanup-job";
 import {
 	collectWorktreeReport,
 	formatBytes,
@@ -14,6 +15,7 @@ import {
 } from "../commands/doctor-worktrees";
 import { handleDoctor, type DoctorDeps } from "../commands/doctor";
 import { projectStorageKey } from "../../shared/project-storage-key";
+import { harnessDataRoot, projectHarnessTasksFile, projectTasksFile } from "../../shared/project-storage";
 import {
 	CLI_EXIT_CODE_PRUNE_INCOMPLETE,
 	CLI_EXIT_CODE_SUCCESS,
@@ -147,7 +149,7 @@ describe("collectWorktreeReport — classification", () => {
 		expect(e.needsForce).toBe(false);
 	});
 
-	it("flags a worktree with no task record as orphaned and locks an unmerged branch", () => {
+	it("flags a worktree with no task record as orphaned, locks an unmerged branch, and dates it by directory mtime", () => {
 		const e = entry(report.entries, "cccccccc");
 		expect(e.category).toBe("orphaned");
 		expect(e.reclaimableBytes).toBe(3 * GB);
@@ -155,6 +157,9 @@ describe("collectWorktreeReport — classification", () => {
 		expect(e.branchMerged).toBe(false);
 		expect(e.needsForce).toBe(true);
 		expect(e.recommendation).toContain("--force-unmerged");
+		// No task record, so the age falls back to the directory mtime.
+		expect(e.ageDays).toBe(200);
+		expect(e.lastActivity).not.toBeNull();
 	});
 
 	it("reports a slug whose project no longer exists, with git facts unknown", () => {
@@ -166,38 +171,28 @@ describe("collectWorktreeReport — classification", () => {
 		expect(e.needsForce).toBe(false);
 	});
 
-	it("recommends deleting metadata of a task finished over a month ago", () => {
-		const e = entry(report.entries, "dddddddd");
-		expect(e.category).toBe("metadata-only");
-		expect(e.ageBucket).toBe("stale");
-		expect(e.reclaimableBytes).toBe(40 * MB);
+	it("reclaims metadata of a task finished over a month ago, but never a recent one or one still open", () => {
+		const stale = entry(report.entries, "dddddddd");
+		expect(stale.category).toBe("metadata-only");
+		expect(stale.ageBucket).toBe("stale");
+		expect(stale.reclaimableBytes).toBe(40 * MB);
+
+		const recent = entry(report.entries, "eeeeeeee");
+		expect(recent.ageBucket).toBe("recent");
+		expect(recent.reclaimableBytes).toBe(0);
+
+		const open = entry(report.entries, "99999999");
+		expect(open.category).toBe("metadata-only");
+		expect(open.ageBucket).toBe("stale");
+		expect(open.reclaimableBytes).toBe(0);
+		expect(open.recommendation).toContain("keep");
 	});
 
-	it("keeps metadata of a recently finished task", () => {
-		const e = entry(report.entries, "eeeeeeee");
-		expect(e.ageBucket).toBe("recent");
-		expect(e.reclaimableBytes).toBe(0);
-	});
-
-	it("never reclaims metadata of a task that is still open", () => {
-		const e = entry(report.entries, "99999999");
-		expect(e.category).toBe("metadata-only");
-		expect(e.ageBucket).toBe("stale");
-		expect(e.reclaimableBytes).toBe(0);
-		expect(e.recommendation).toContain("keep");
-	});
-
-	it("ignores directories that are not 8-hex task ids", () => {
+	it("ignores non-task dirs, totals disk and reclaimable bytes (and what needs force), and sorts projects by reclaimable size", () => {
 		expect(report.entries.some((e) => e.shortId === "not-a-task-dir")).toBe(false);
-	});
-
-	it("totals disk and reclaimable bytes, and says how much needs the force flag", () => {
 		expect(report.totalBytes).toBe(2 * GB + 1 * GB + 3 * GB + 500 * MB + 40 * MB + 20 * MB + 5 * MB);
 		expect(report.totalReclaimableBytes).toBe(900 * MB + 3 * GB + 500 * MB + 40 * MB);
 		expect(report.unmergedBytes).toBe(3 * GB);
-	});
-
-	it("sorts projects by reclaimable size", () => {
 		expect(report.projects[0]!.slug).toBe(SLUG);
 		expect(report.projects.map((p) => p.projectName)).toEqual(["repoA", null]);
 	});
@@ -258,11 +253,6 @@ describe("collectWorktreeReport — classification", () => {
 		});
 	});
 
-	it("falls back to directory mtime when there is no task record", () => {
-		const e = entry(report.entries, "cccccccc");
-		expect(e.ageDays).toBe(200);
-		expect(e.lastActivity).not.toBeNull();
-	});
 });
 
 describe("renderWorktreeReport", () => {
@@ -328,6 +318,8 @@ describe("renderWorktreeReport", () => {
 			totalBytes: 20 * MB,
 			totalReclaimableBytes: 20 * MB,
 			unmergedBytes: 0,
+			conversations: [],
+			conversationRecordsUnreadable: [],
 			roots: [`${HOME}/worktrees`],
 			rootMissing: false,
 		});
@@ -336,18 +328,16 @@ describe("renderWorktreeReport", () => {
 });
 
 describe("parseDurationDays", () => {
-	it.each([
-		["30d", 30],
-		["2w", 14],
-		["6m", 180],
-		["1y", 365],
-		["45", 45],
-	])("parses %s", (raw, days) => {
-		expect(parseDurationDays(raw)).toBe(days);
+	it("parses every unit and a bare day count", () => {
+		for (const [raw, days] of [["30d", 30], ["2w", 14], ["6m", 180], ["1y", 365], ["45", 45]] as const) {
+			expect(parseDurationDays(raw), raw).toBe(days);
+		}
 	});
 
-	it.each(["", "soon", "-5d", "0d", "3 months", "1.5w"])("rejects %s", (raw) => {
-		expect(parseDurationDays(raw)).toBeNull();
+	it("rejects empty, words, negative, zero, spaced and fractional values", () => {
+		for (const raw of ["", "soon", "-5d", "0d", "3 months", "1.5w"]) {
+			expect(parseDurationDays(raw), raw).toBeNull();
+		}
 	});
 });
 
@@ -371,39 +361,30 @@ describe("prune", () => {
 		return { outcomes: prune(report, options, deps), removed, gitCalls };
 	}
 
-	it("removes the whole directory of an orphan but only the worktree of an unfinished teardown", () => {
-		const { outcomes, removed } = pruneWith({ orphans: true, olderThanDays: null, forceUnmerged: false });
+	it("with --prune-orphans: removes an orphan's whole dir, only a teardown's worktree, refuses an unmerged orphan, and never touches an open task", () => {
+		const { outcomes, removed, gitCalls } = pruneWith({ orphans: true, olderThanDays: null, forceUnmerged: false });
 		expect(removed).toContain(`${HOME}/worktrees/${GONE_SLUG}/ffffffff`);
 		expect(removed).toContain(`${HOME}/worktrees/${SLUG}/bbbbbbbb/worktree`);
 		expect(removed).not.toContain(`${HOME}/worktrees/${SLUG}/bbbbbbbb`);
 		expect(outcomes.find((o) => o.shortId === "bbbbbbbb")!.action).toBe("removed-worktree");
 		expect(outcomes.find((o) => o.shortId === "ffffffff")!.action).toBe("removed-dir");
-	});
 
-	it("refuses an unmerged orphan and says which flag would delete it", () => {
-		const { outcomes, removed } = pruneWith({ orphans: true, olderThanDays: null, forceUnmerged: false });
 		const skipped = outcomes.find((o) => o.shortId === "cccccccc")!;
 		expect(skipped.action).toBe("skipped");
 		expect(skipped.freedBytes).toBe(0);
 		expect(skipped.reason).toContain("--force-unmerged");
 		expect(removed).not.toContain(`${HOME}/worktrees/${SLUG}/cccccccc`);
-	});
 
-	it("deletes the unmerged orphan once the force flag is given", () => {
-		const { outcomes, removed, gitCalls } = pruneWith({ orphans: true, olderThanDays: null, forceUnmerged: true });
-		expect(removed).toContain(`${HOME}/worktrees/${SLUG}/cccccccc`);
-		expect(outcomes.find((o) => o.shortId === "cccccccc")!.action).toBe("removed-dir");
-		expect(gitCalls).toContainEqual(["branch", "-D", "dev3/task-cccccccc"]);
-	});
-
-	it("deletes a merged branch with -d and never touches an open task", () => {
-		const { outcomes, gitCalls } = pruneWith({ orphans: true, olderThanDays: null, forceUnmerged: false });
+		// A merged branch goes with -d; an open task is never even an outcome.
 		expect(gitCalls).toContainEqual(["branch", "-d", "dev3/task-bbbbbbbb"]);
 		expect(outcomes.some((o) => o.shortId === "aaaaaaaa")).toBe(false);
 	});
 
-	it("prunes git's worktree registry once per repo after deleting", () => {
-		const { gitCalls } = pruneWith({ orphans: true, olderThanDays: null, forceUnmerged: true });
+	it("deletes the unmerged orphan once the force flag is given, and prunes git's worktree registry once per repo", () => {
+		const { outcomes, removed, gitCalls } = pruneWith({ orphans: true, olderThanDays: null, forceUnmerged: true });
+		expect(removed).toContain(`${HOME}/worktrees/${SLUG}/cccccccc`);
+		expect(outcomes.find((o) => o.shortId === "cccccccc")!.action).toBe("removed-dir");
+		expect(gitCalls).toContainEqual(["branch", "-D", "dev3/task-cccccccc"]);
 		expect(gitCalls.filter((c) => c[0] === "worktree" && c[1] === "prune")).toHaveLength(1);
 	});
 
@@ -415,7 +396,7 @@ describe("prune", () => {
 		expect(byAge.removed.sort()).toEqual([`${HOME}/worktrees/${GONE_SLUG}/ffffffff`, `${HOME}/worktrees/${SLUG}/cccccccc`]);
 	});
 
-	it("lets --prune-older-than take old orphans and unfinished teardowns too", () => {
+	it("lets --prune-older-than take old orphans and unfinished teardowns too, but never a still-open task's metadata", () => {
 		const { removed, gitCalls } = pruneWith({ orphans: false, olderThanDays: 30, forceUnmerged: false });
 		expect(removed.sort()).toEqual([
 			`${HOME}/worktrees/${GONE_SLUG}/ffffffff`,
@@ -426,6 +407,7 @@ describe("prune", () => {
 		// The 200-day-old orphan on an unmerged branch goes, but its branch ref stays.
 		expect(gitCalls.some((c) => c[0] === "branch" && c[1] === "-D")).toBe(false);
 		expect(removed.some((p) => p.includes("aaaaaaaa"))).toBe(false);
+		expect(removed).not.toContain(`${HOME}/worktrees/${SLUG}/99999999`);
 	});
 
 	it("keeps an unmerged branch's directory until 60 days old unless --force-unmerged", () => {
@@ -482,16 +464,13 @@ describe("prune", () => {
 			return { report, outcomes, removed, gitCalls };
 		}
 
-		it("reports the checked-out branch, not the dev3/task-* name it started with", () => {
-			const { report } = run("branch refs/heads/fix/dev3-renamed", []);
+		it("reports the checked-out branch, not the dev3/task-* name, and keeps it unmerged under the 60-day floor", () => {
+			const { report, outcomes, removed } = run("branch refs/heads/fix/dev3-renamed", []);
 			const e = entry(report.entries, "bbbbbbbb");
 			expect(e.branch).toBe("fix/dev3-renamed");
 			expect(e.branchMerged).toBe(false);
 			expect(e.needsForce).toBe(true);
-		});
 
-		it("keeps an unmerged renamed branch's worktree under the 60-day floor", () => {
-			const { outcomes, removed } = run("branch refs/heads/fix/dev3-renamed", []);
 			expect(removed).not.toContain(`${TEARDOWN}/worktree`);
 			const o = outcomes.find((x) => x.shortId === "bbbbbbbb")!;
 			expect(o.action).toBe("skipped");
@@ -519,11 +498,6 @@ describe("prune", () => {
 		});
 	});
 
-	it("never selects the metadata of a still-open task, however old", () => {
-		const { removed } = pruneWith({ orphans: false, olderThanDays: 30, forceUnmerged: false });
-		expect(removed).not.toContain(`${HOME}/worktrees/${SLUG}/99999999`);
-	});
-
 	it("reports a failed delete instead of claiming the space back", () => {
 		const { outcomes } = pruneWith(
 			{ orphans: true, olderThanDays: null, forceUnmerged: false },
@@ -541,11 +515,9 @@ describe("prune", () => {
 });
 
 describe("renderPruneOutcomes", () => {
-	it("says nothing was deleted when nothing matched", () => {
+	it("says nothing was deleted when nothing matched; otherwise totals freed bytes and counts skipped and failed rows", () => {
 		expect(renderPruneOutcomes([])).toContain("nothing was deleted");
-	});
 
-	it("totals freed bytes and counts skipped and failed rows", () => {
 		const out = renderPruneOutcomes([
 			{ dir: "/d/a", shortId: "aaaaaaaa", projectName: "repoA", category: "orphaned", action: "removed-dir", freedBytes: GB, branchDeleted: "dev3/task-aaaaaaaa", reason: "whole task directory removed" },
 			{ dir: "/d/b", shortId: "bbbbbbbb", projectName: "repoA", category: "orphaned", action: "skipped", freedBytes: 0, branchDeleted: null, reason: "not merged" },
@@ -557,13 +529,10 @@ describe("renderPruneOutcomes", () => {
 });
 
 describe("formatBytes", () => {
-	it.each([
-		[0, "0 B"],
-		[2048, "2 KB"],
-		[5 * MB, "5 MB"],
-		[2 * GB + 32 * MB, "2.03 GB"],
-	])("formats %i as %s", (bytes, expected) => {
-		expect(formatBytes(bytes)).toBe(expected);
+	it("formats bytes, KB, MB and fractional GB", () => {
+		for (const [bytes, expected] of [[0, "0 B"], [2048, "2 KB"], [5 * MB, "5 MB"], [2 * GB + 32 * MB, "2.03 GB"]] as const) {
+			expect(formatBytes(bytes), String(bytes)).toBe(expected);
+		}
 	});
 });
 
@@ -607,14 +576,12 @@ describe("dev3 doctor --worktrees", () => {
 		expect(parsed.pruned).toEqual([]);
 	});
 
-	it("exits with the prune-incomplete code when an unmerged orphan was skipped", async () => {
+	it("exits with the prune-incomplete code when an unmerged orphan was skipped, and 0 when the prune reclaimed everything", async () => {
 		await expect(
 			handleDoctor({ flags: { worktrees: "true", "prune-orphans": "true" }, positional: [] }, unusedDoctorDeps, fixtureDeps()),
 		).rejects.toThrow("exit");
-		expect(exitSpy).toHaveBeenCalledWith(CLI_EXIT_CODE_PRUNE_INCOMPLETE);
-	});
+		expect(exitSpy).toHaveBeenLastCalledWith(CLI_EXIT_CODE_PRUNE_INCOMPLETE);
 
-	it("exits 0 when the prune reclaimed everything it selected", async () => {
 		await expect(
 			handleDoctor(
 				{ flags: { worktrees: "true", "prune-orphans": "true", "force-unmerged": "true" }, positional: [] },
@@ -622,7 +589,7 @@ describe("dev3 doctor --worktrees", () => {
 				fixtureDeps(),
 			),
 		).rejects.toThrow("exit");
-		expect(exitSpy).toHaveBeenCalledWith(CLI_EXIT_CODE_SUCCESS);
+		expect(exitSpy).toHaveBeenLastCalledWith(CLI_EXIT_CODE_SUCCESS);
 	});
 
 	it("reports large shared media and deletes the old ones only with --prune-media-older-than", async () => {
@@ -646,18 +613,20 @@ describe("dev3 doctor --worktrees", () => {
 		expect(removed).toContain(`${images}/clip.mp4`);
 	});
 
-	it("rejects a --prune-media-older-than value it cannot parse", async () => {
-		await expect(
-			handleDoctor({ flags: { worktrees: "true", "prune-media-older-than": "later" }, positional: [] }, unusedDoctorDeps, fixtureDeps()),
-		).rejects.toThrow("exit");
-		expect(exitSpy).toHaveBeenCalledWith(CLI_EXIT_CODE_USAGE_ERROR);
-	});
-
-	it("rejects a --prune-older-than value it cannot parse", async () => {
-		await expect(
-			handleDoctor({ flags: { worktrees: "true", "prune-older-than": "soon" }, positional: [] }, unusedDoctorDeps, fixtureDeps()),
-		).rejects.toThrow("exit");
-		expect(exitSpy).toHaveBeenCalledWith(CLI_EXIT_CODE_USAGE_ERROR);
+	it("rejects an unparsable or missing --prune-older-than / --prune-media-older-than value", async () => {
+		const cases: Array<Record<string, string>> = [
+			{ "prune-media-older-than": "later" },
+			{ "prune-older-than": "soon" },
+			{ "prune-older-than": "true" },
+		];
+		for (const flags of cases) {
+			exitSpy.mockClear();
+			await expect(
+				handleDoctor({ flags: { worktrees: "true", ...flags }, positional: [] }, unusedDoctorDeps, fixtureDeps()),
+				JSON.stringify(flags),
+			).rejects.toThrow("exit");
+			expect(exitSpy, JSON.stringify(flags)).toHaveBeenCalledWith(CLI_EXIT_CODE_USAGE_ERROR);
+		}
 		expect(errSpy.mock.calls.map((c: unknown[]) => String(c[0])).join("")).toContain("30d");
 	});
 
@@ -706,11 +675,262 @@ describe("dev3 doctor --worktrees", () => {
 			expect(exitSpy).toHaveBeenCalledWith(CLI_EXIT_CODE_SUCCESS);
 		});
 	});
+});
 
-	it("rejects --prune-older-than with no value at all", async () => {
-		await expect(
-			handleDoctor({ flags: { worktrees: "true", "prune-older-than": "true" }, positional: [] }, unusedDoctorDeps, fixtureDeps()),
-		).rejects.toThrow("exit");
-		expect(exitSpy).toHaveBeenCalledWith(CLI_EXIT_CODE_USAGE_ERROR);
+describe("collectWorktreeReport — harness task dirs", () => {
+	const ROOT = `${HOME}/harness-worktrees`;
+	const base = fixtureDeps();
+	const deps = fixtureDeps({
+		listDirs: (dir) => {
+			if (dir === ROOT) return [SLUG];
+			if (dir === `${ROOT}/${SLUG}`) return ["12345678", "87654321"];
+			return base.listDirs(dir);
+		},
+		exists: (path) =>
+			[ROOT, `${ROOT}/${SLUG}/12345678`, `${ROOT}/${SLUG}/12345678/worktree`, `${ROOT}/${SLUG}/87654321`].includes(path) || base.exists(path),
+		// The setting is off, yet doctor still reads the harness file: a hidden task is not an orphan.
+		readFile: (path) =>
+			path === `${HOME}/data/${SLUG}/harness-tasks.json`
+				? JSON.stringify([{ id: "12345678-0000-0000-0000-000000000000", seq: 20, status: "in-progress", createdAt: daysAgo(1) }])
+				: base.readFile(path),
+	});
+
+	it("scans the harness root and matches its dirs against harness-tasks.json", () => {
+		const r = collectWorktreeReport(deps);
+		expect(r.roots).toEqual([`${HOME}/worktrees`, ROOT]);
+		expect(entry(r.entries, "12345678")).toMatchObject({ dir: `${ROOT}/${SLUG}/12345678`, category: "live-open" });
+		expect(entry(r.entries, "87654321").category).not.toBe("live-open");
+		expect(entry(r.entries, "aaaaaaaa").category).toBe("live-open");
+	});
+
+	it("reads an imported harness file, which is an envelope rather than an array", () => {
+		const enveloped = fixtureDeps({
+			...deps,
+			readFile: (path) =>
+				path === `${HOME}/data/${SLUG}/harness-tasks.json`
+					? JSON.stringify({ importedInto: "tasks.json", records: [{ id: "12345678-0000-0000-0000-000000000000", seq: 20, status: "in-progress", createdAt: daysAgo(1) }] })
+					: base.readFile(path),
+		});
+		expect(entry(collectWorktreeReport(enveloped).entries, "12345678").category).toBe("live-open");
+	});
+});
+
+describe("dev3 conversation folders", () => {
+	const REPO_B = "/src/repoB";
+	const VIRTUAL = "/virtual/ops";
+	const P1 = { id: "p1", name: "repoA", path: REPO, defaultBaseBranch: "main" };
+	const P2 = { id: "p2", name: "repoB", path: REPO_B, storageRoot: "project" as const };
+	const P3 = { id: "p3", name: "Operations", path: VIRTUAL, kind: "virtual" as const };
+	const HARNESS = harnessDataRoot(HOME, P1);
+	const HARNESS_B = harnessDataRoot(HOME, P2);
+	const LIVE = "aaaaaaaa-0000-0000-0000-000000000000";
+	const DONE = "bbbbbbbb-0000-0000-0000-000000000000";
+	const GONE = "77777777-0000-0000-0000-000000000000";
+	const OLD = NOW - 30 * 24 * 60 * 60 * 1000;
+	const base = fixtureDeps();
+	const enoent = (path: string) => Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" });
+
+	interface World {
+		files: Map<string, string>;
+		folders: Map<string, string[]>;
+		removed: string[];
+		changedMs: Map<string, number>;
+		/** Files that exist but refuse to be read. */
+		denied: Set<string>;
+	}
+
+	function world(): World {
+		return {
+			files: new Map([
+				[`${HOME}/projects.json`, JSON.stringify([P1, P2])],
+				[projectTasksFile(HOME, P1), JSON.stringify(TASKS)],
+			]),
+			folders: new Map([[HARNESS, [LIVE, DONE, GONE, "not-a-task"]]]),
+			removed: [],
+			changedMs: new Map(),
+			denied: new Set(),
+		};
+	}
+
+	function depsOf(w: World, overrides: Partial<WorktreeScanDeps> = {}): WorktreeScanDeps {
+		return fixtureDeps({
+			readFile: (path) => {
+				if (w.denied.has(path)) throw Object.assign(new Error(`EACCES: ${path}`), { code: "EACCES" });
+				const text = w.files.get(path);
+				if (text === undefined) throw enoent(path);
+				return text;
+			},
+			exists: (path) => w.files.has(path) || w.denied.has(path) || w.folders.has(path) || base.exists(path),
+			listDirs: (dir) => w.folders.get(dir) ?? base.listDirs(dir),
+			dirSizes: (dirs) => new Map(dirs.map((d) => [d, d.endsWith(GONE) ? 3 * MB : d.includes("/harness") ? 2 * MB : (base.dirSizes([d]).get(d) ?? 0)])),
+			mtimeMs: (path) => w.changedMs.get(path) ?? OLD,
+			walkFiles: () => [],
+			remove: (path) => w.removed.push(path),
+			...overrides,
+		});
+	}
+
+	const harnessRemoved = (w: World) => w.removed.filter((p) => p.includes("/harness"));
+	const scan = (d: WorktreeScanDeps) => collectWorktreeReport(d, { conversations: true });
+
+	it("lists each folder with its task, and marks one no task record names as orphaned", () => {
+		const r = scan(depsOf(world()));
+		expect(r.conversations.map((c) => [c.taskId, c.taskStatus, c.orphaned, c.bytes])).toEqual([
+			[GONE, null, true, 3 * MB],
+			[LIVE, "in-progress", false, 2 * MB],
+			[DONE, "completed", false, 2 * MB],
+		].sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
+		expect(r.conversationRecordsUnreadable).toEqual([]);
+		expect(r.totalReclaimableBytes - collectWorktreeReport(base).totalReclaimableBytes).toBe(3 * MB);
+	});
+
+	it("reports their size, finished tasks' share, and the orphans with the flag that removes them", () => {
+		const out = renderWorktreeReport(scan(depsOf(world())));
+		expect(out).toContain("dev3 conversations: 3 folders, 7 MB (2 MB of finished tasks), kept until each task is deleted.");
+		expect(out).toContain("1 with no task record found (3 MB): dev3 doctor --worktrees --prune-orphans");
+	});
+
+	it("removes only the orphan, and only with --prune-orphans", () => {
+		const w = world();
+		const d = depsOf(w);
+		const report = scan(d);
+		prune(report, { orphans: false, olderThanDays: 1, forceUnmerged: true }, d);
+		expect(harnessRemoved(w)).toEqual([]);
+		const outcomes = prune(report, { orphans: true, olderThanDays: null, forceUnmerged: false }, d);
+		expect(harnessRemoved(w)).toEqual([`${HARNESS}/${GONE}`]);
+		expect(outcomes.find((o) => o.category === "orphaned-conversation")).toMatchObject({ action: "removed-dir", freedBytes: 3 * MB });
+	});
+
+	it("is neither scanned nor touched by the daily cleanup", () => {
+		const w = world();
+		const listed: string[] = [];
+		const d = depsOf(w);
+		runWorktreeCleanup({ ...d, listDirs: (dir) => (listed.push(dir), d.listDirs(dir)) });
+		expect(harnessRemoved(w)).toEqual([]);
+		expect(listed.filter((dir) => dir.includes("/harness"))).toEqual([]);
+	});
+
+	it("keeps a folder owned through any record file: another project, a virtual one, the legacy harness file, a hidden dev3 task", () => {
+		const w = world();
+		const ids = {
+			movedAway: "10000000-0000-0000-0000-000000000000",
+			inVirtual: "20000000-0000-0000-0000-000000000000",
+			legacyArray: "30000000-0000-0000-0000-000000000000",
+			legacyEnvelope: "40000000-0000-0000-0000-000000000000",
+			hidden: "50000000-0000-0000-0000-000000000000",
+			inProjectRoot: "60000000-0000-0000-0000-000000000000",
+		};
+		w.files.set(`${HOME}/virtual-projects.json`, JSON.stringify([P3]));
+		// A move copies before it deletes: a crash leaves the folder in the old project, owned by the new one.
+		w.files.set(projectTasksFile(HOME, P2), JSON.stringify([{ id: ids.movedAway, seq: 1, status: "in-progress" }]));
+		w.files.set(projectTasksFile(HOME, P3), JSON.stringify([{ id: ids.inVirtual, seq: 2, status: "todo" }]));
+		w.files.set(projectHarnessTasksFile(HOME, P1), JSON.stringify([{ id: ids.legacyArray, seq: 3, status: "in-progress" }]));
+		w.files.set(projectHarnessTasksFile(HOME, P2), JSON.stringify({ importedInto: "tasks.json", records: [{ id: ids.legacyEnvelope, seq: 4, status: "in-progress" }] }));
+		w.files.set(projectTasksFile(HOME, P1), JSON.stringify([...TASKS, { id: ids.hidden, seq: 5, status: "in-progress", agentId: "builtin-dev3" }]));
+		w.folders.set(HARNESS, [GONE, ids.movedAway, ids.inVirtual, ids.legacyArray, ids.legacyEnvelope, ids.hidden]);
+		w.folders.set(HARNESS_B, [ids.inProjectRoot]);
+		w.files.set(projectTasksFile(HOME, P2), JSON.stringify([{ id: ids.movedAway, seq: 1, status: "in-progress" }, { id: ids.inProjectRoot, seq: 6, status: "in-progress" }]));
+		const d = depsOf(w);
+		const report = scan(d);
+		expect(report.conversations.filter((c) => c.orphaned).map((c) => c.taskId)).toEqual([GONE]);
+		expect(report.conversations.map((c) => c.dir)).toContain(`${HARNESS_B}/${ids.inProjectRoot}`);
+		prune(report, { orphans: true, olderThanDays: null, forceUnmerged: false }, d);
+		expect(harnessRemoved(w)).toEqual([`${HARNESS}/${GONE}`]);
+	});
+
+	describe("fails closed when a record file cannot be read in full (review 2589 B1)", () => {
+		const cases: Array<[string, (w: World) => void]> = [
+			["a truncated tasks.json in another project", (w) => w.files.set(projectTasksFile(HOME, P2), '[{"id":"22222222-0000-0000-0000-000000000000","seq":2')],
+			["a tasks.json it may not read", (w) => w.denied.add(projectTasksFile(HOME, P2))],
+			["a record without an id", (w) => w.files.set(projectTasksFile(HOME, P2), JSON.stringify([{ seq: 2 }]))],
+			["an object that is no record list", (w) => w.files.set(projectHarnessTasksFile(HOME, P1), JSON.stringify({ tasks: [] }))],
+			["an unreadable virtual-projects.json", (w) => w.files.set(`${HOME}/virtual-projects.json`, "{")],
+			["an unreadable projects.json", (w) => w.denied.add(`${HOME}/projects.json`)],
+		];
+		it.each(cases)("%s: no folder anywhere is an orphan, and the prune removes none", (_name, breakIt) => {
+			const w = world();
+			const d = depsOf(w);
+			breakIt(w);
+			const report = scan(d);
+			expect(report.conversationRecordsUnreadable.length).toBeGreaterThan(0);
+			expect(report.conversations.some((c) => c.orphaned)).toBe(false);
+			expect(renderWorktreeReport(report)).not.toContain("with no task record found");
+			prune(report, { orphans: true, olderThanDays: null, forceUnmerged: false }, d);
+			expect(harnessRemoved(w)).toEqual([]);
+		});
+
+		it("says which file could not be read and that nothing is pruned", () => {
+			const w = world();
+			w.files.set(projectTasksFile(HOME, P2), "[");
+			const out = renderWorktreeReport(scan(depsOf(w)));
+			expect(out).toContain(`Not checked for orphans: ${projectTasksFile(HOME, P2)} could not be read, so --prune-orphans removes none of them.`);
+		});
+	});
+
+	it("reads ownership again right before the removal: a task recorded since the scan keeps its folder (review 2589 W2)", () => {
+		const w = world();
+		const d = depsOf(w);
+		const report = scan(d);
+		w.files.set(projectTasksFile(HOME, P1), JSON.stringify([...TASKS, { id: GONE, seq: 77, status: "todo" }]));
+		const outcomes = prune(report, { orphans: true, olderThanDays: null, forceUnmerged: false }, d);
+		expect(harnessRemoved(w)).toEqual([]);
+		expect(outcomes.find((o) => o.category === "orphaned-conversation")).toMatchObject({ action: "skipped", reason: "kept: task <seq:77> records it now" });
+	});
+
+	it("keeps a record file that broke since the scan from letting the removal through", () => {
+		const w = world();
+		const d = depsOf(w);
+		const report = scan(d);
+		w.files.set(projectTasksFile(HOME, P1), "[");
+		prune(report, { orphans: true, olderThanDays: null, forceUnmerged: false }, d);
+		expect(harnessRemoved(w)).toEqual([]);
+	});
+
+	it("keeps an orphan that changed within a day, says so, and leaves it out of the reclaimable total (review 2589 W2)", () => {
+		const w = world();
+		const d = depsOf(w, { walkFiles: (dir) => (dir.endsWith(GONE) ? [{ path: `${dir}/s.jsonl`, bytes: 1, changedMs: NOW - 60 * 60 * 1000 }] : []) });
+		const report = scan(d);
+		expect(report.conversations.find((c) => c.taskId === GONE)).toMatchObject({ orphaned: true, recentlyChanged: true });
+		expect(report.totalReclaimableBytes).toBe(collectWorktreeReport(base).totalReclaimableBytes);
+		expect(renderWorktreeReport(report)).toContain("1 with no task record found (3 MB): 1 changed within 24 h, kept until older");
+		const outcomes = prune(report, { orphans: true, olderThanDays: null, forceUnmerged: false }, d);
+		expect(harnessRemoved(w)).toEqual([]);
+		expect(outcomes.find((o) => o.category === "orphaned-conversation")).toMatchObject({ action: "skipped" });
+	});
+
+	it("warns and exits incomplete when an unreadable projects.json hides every folder (review 2589 N-D1)", async () => {
+		const w = world();
+		w.files.set(`${HOME}/projects.json`, "[");
+		const report = scan(depsOf(w));
+		expect(report.conversations).toEqual([]);
+		expect(renderWorktreeReport(report)).toContain(`Not checked for orphans: ${HOME}/projects.json could not be read`);
+		const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => {
+			throw new Error("exit");
+		}) as never);
+		const outSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+		try {
+			await expect(handleDoctor({ flags: { worktrees: "true", "prune-orphans": "true" }, positional: [] }, {} as DoctorDeps, depsOf(w))).rejects.toThrow("exit");
+			expect(exitSpy).toHaveBeenLastCalledWith(CLI_EXIT_CODE_PRUNE_INCOMPLETE);
+		} finally {
+			exitSpy.mockRestore();
+			outSpy.mockRestore();
+		}
+	});
+
+	it("exits with the prune-incomplete code when --prune-orphans could not classify the folders", async () => {
+		const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => {
+			throw new Error("exit");
+		}) as never);
+		const outSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+		try {
+			const w = world();
+			w.files.set(projectTasksFile(HOME, P2), "[");
+			await expect(handleDoctor({ flags: { worktrees: "true", "prune-orphans": "true" }, positional: [] }, {} as DoctorDeps, depsOf(w))).rejects.toThrow("exit");
+			expect(exitSpy).toHaveBeenLastCalledWith(CLI_EXIT_CODE_PRUNE_INCOMPLETE);
+			expect(harnessRemoved(w)).toEqual([]);
+		} finally {
+			exitSpy.mockRestore();
+			outSpy.mockRestore();
+		}
 	});
 });

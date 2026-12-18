@@ -4,6 +4,8 @@ import {
 	signalPids,
 	waitForPidsGone,
 	terminatePidsVerified,
+	killProcessTree,
+	ownProcessGroup,
 	type ReaperDeps,
 } from "../process-reaper";
 
@@ -56,16 +58,25 @@ function makeFakeDeps(policies: Map<number, PidPolicy>): ReaperDeps & {
 }
 
 describe("isPidAlive", () => {
-	it("returns true for a live pid and false after it dies", async () => {
+	it("returns true for a live pid, false after it dies, and false for an unknown pid", async () => {
 		const deps = makeFakeDeps(new Map([[100, { dieAfterTermMs: 0 }]]));
 		expect(isPidAlive(100, deps)).toBe(true);
 		deps.kill(100, "SIGTERM");
 		expect(isPidAlive(100, deps)).toBe(false);
+		expect(isPidAlive(424242, deps), "unknown pid").toBe(false);
 	});
 
-	it("returns false for an unknown pid", () => {
-		const deps = makeFakeDeps(new Map());
-		expect(isPidAlive(424242, deps)).toBe(false);
+	it("treats EPERM as alive but rejects unrelated process.kill errors", () => {
+		const permissionDenied: ReaperDeps = {
+			kill(): void { throw Object.assign(new Error("EPERM"), { code: "EPERM" }); },
+			sleep: async () => {},
+		};
+		const invalidArgument: ReaperDeps = {
+			kill(): void { throw Object.assign(new Error("invalid argument"), { code: "ERR_INVALID_ARG_TYPE" }); },
+			sleep: async () => {},
+		};
+		expect(isPidAlive(77, permissionDenied)).toBe(true);
+		expect(isPidAlive(77, invalidArgument)).toBe(false);
 	});
 });
 
@@ -133,6 +144,20 @@ describe("terminatePidsVerified", () => {
 		expect(leftovers).toEqual([40]);
 	});
 
+	it("treats a permission error as a live pid, so termination is never reported as verified", async () => {
+		const signals: NodeJS.Signals[] = [];
+		const deps: ReaperDeps = {
+			kill(_pid, signal): void {
+				if (signal !== 0) signals.push(signal);
+				throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+			},
+			sleep: async () => {},
+		};
+		const leftovers = await terminatePidsVerified([77], { termGraceMs: 1, killWaitMs: 1, pollMs: 1 }, deps);
+		expect(leftovers).toEqual([77]);
+		expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
+	});
+
 	it("verifies death before returning — SIGKILL that lands slowly is still waited for", async () => {
 		const deps = makeFakeDeps(new Map([
 			[50, { dieAfterTermMs: Infinity, dieAfterKillMs: 250 }],
@@ -146,5 +171,24 @@ describe("terminatePidsVerified", () => {
 		const leftovers = await terminatePidsVerified([], {}, deps);
 		expect(leftovers).toEqual([]);
 		expect(deps.clock()).toBe(0);
+	});
+});
+
+describe("killProcessTree", () => {
+	it("SIGKILLs the whole process group a POSIX child leads", async () => {
+		const deps = makeFakeDeps(new Map([[-700, {}], [700, {}]]));
+		await killProcessTree(700, deps, "darwin");
+		expect(deps.signalsSent).toEqual([{ pid: -700, signal: "SIGKILL" }]);
+	});
+
+	it("falls back to the pid itself when it leads no group", async () => {
+		const deps = makeFakeDeps(new Map([[701, {}]]));
+		await killProcessTree(701, deps, "linux");
+		expect(deps.signalsSent).toEqual([{ pid: 701, signal: "SIGKILL" }]);
+	});
+
+	it("starts a child as a group leader only where groups exist", () => {
+		expect(ownProcessGroup("darwin")).toEqual({ detached: true });
+		expect(ownProcessGroup("win32")).toEqual({});
 	});
 });

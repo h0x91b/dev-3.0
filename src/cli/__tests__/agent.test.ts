@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { handleAgent } from "../commands/agent";
+import { encodeAgentHandle } from "../../shared/agent-handle";
 import { sendRequest } from "../socket-client";
 import type { CliContext } from "../context";
 vi.mock("../socket-client", () => ({ sendRequest: vi.fn() }));
@@ -27,9 +28,18 @@ describe("agent spawn", () => {
 			agentId: "builtin-codex", configId: "codex-default", prompt: "instructions from stdin", handoff: true,
 		}, { timeoutMs: 600000 });
 	});
-	it.each(["slot", "system"])("rejects --account %s even with a valid agent and preset", async (account) => {
-		await expect(spawn({ agent: "builtin-codex", config: "codex-default", account })).rejects.toThrow("EXIT_3");
-		expect(sendRequest).not.toHaveBeenCalled();
+	it("sends no window by default, the shared Agents tab for a bare --window and the given name otherwise", async () => {
+		await spawn();
+		expect(vi.mocked(sendRequest).mock.lastCall![2]).not.toHaveProperty("window");
+		await spawn({ window: "true" });
+		expect(vi.mocked(sendRequest).mock.lastCall![2]).toMatchObject({ window: "Agents" });
+		await spawn({ window: " review " });
+		expect(vi.mocked(sendRequest).mock.lastCall![2]).toMatchObject({ window: "review" });
+	});
+	it("names the tab in the plain result", async () => {
+		vi.mocked(sendRequest).mockImplementation(async (_socket, method) => ({ id: "1", ok: true, data: method === "approval.policy" ? { autoApproveMs: 0 } : { approved: true, spawn: { paneId: "%12", backend: "tmux", window: "Agents", agentId: "builtin-codex", configId: null, handoff: null } } }));
+		await spawn({ window: "true" });
+		expect(output).toBe('Spawned agent builtin-codex in pane %12 (tmux, tab "Agents").\n');
 	});
 	it("prints a machine-readable pane identity", async () => {
 		await spawn({ json: "true" });
@@ -44,12 +54,18 @@ describe("agent spawn", () => {
 		await spawn({ task: "seq:8", project: "project-2" }, null);
 		expect(sendRequest).toHaveBeenLastCalledWith(expect.anything(), "agent.spawn", expect.not.objectContaining({ sourceTaskId: expect.anything() }), expect.anything());
 	});
-	it.each<Record<string, string>>([{ config: "wrong" }, { prompt: " " }, { yes: "true" }, { account: "slot" }])("rejects invalid flags %j before sending", async (flags) => {
-		await expect(spawn(flags)).rejects.toThrow("EXIT_3");
+	it("rejects invalid flags (incl. any --account) and a missing task before sending", async () => {
+		const cases: Array<[Record<string, string>, CliContext | null]> = [
+			[{ config: "wrong" }, context], [{ prompt: " " }, context], [{ yes: "true" }, context],
+			[{ window: "" }, context], [{ window: "   " }, context],
+			[{ agent: "builtin-codex", config: "codex-default", account: "slot" }, context],
+			[{ agent: "builtin-codex", config: "codex-default", account: "system" }, context],
+			[{}, null],
+		];
+		for (const [flags, ctx] of cases) {
+			await expect(spawn(flags, ctx), JSON.stringify(flags)).rejects.toThrow("EXIT_3");
+		}
 		expect(sendRequest).not.toHaveBeenCalled();
-	});
-	it("requires a task", async () => {
-		await expect(spawn({}, null)).rejects.toThrow("EXIT_3");
 	});
 	it("uses the existing launch-declined exit code", async () => {
 		vi.mocked(sendRequest).mockResolvedValue({ id: "1", ok: true, data: { approved: false } });
@@ -65,6 +81,89 @@ it("lists agent and preset IDs", async () => {
 	vi.mocked(sendRequest).mockResolvedValue({ id: "1", ok: true, data: [{ id: "agent-1", name: "Agent", configurations: [{ id: "preset-1", name: "Preset" }] }] });
 	await handleAgent("list", { flags: {}, positional: [] }, "/tmp/agent.sock", context);
 	expect(output).toContain("preset-1  Preset");
+});
+describe("agent exit", () => {
+	const HANDLE = encodeAgentHandle({ paneId: "%2", sessionId: null, paneToken: "token", agentProcess: "77@Mon Jan 1 00:00:00 2024" });
+	const scheduled = { outcome: "scheduled", taskId: context.taskId, seq: 4, paneId: "%2", agent: "Codex / High", self: true, already: false };
+	const respond = (data: unknown) => vi.mocked(sendRequest).mockImplementation(async (_socket, method) => ({ id: "1", ok: true, data: method === "approval.policy" ? { autoApproveMs: 0 } : data }));
+	const exit = (flags: Record<string, string> = {}, ctx: CliContext | null = context) => handleAgent("exit", { flags, positional: [] }, "/tmp/agent.sock", ctx);
+	let stderr = "";
+	beforeEach(() => {
+		stderr = "";
+		vi.mocked(process.stderr.write).mockImplementation((s) => { stderr += s; return true; });
+		vi.stubEnv("TMUX_PANE", "%2");
+		vi.stubEnv("DEV3_PANE_ID", "");
+		respond(scheduled);
+	});
+	afterEach(() => vi.unstubAllEnvs());
+
+	it("asks for the calling pane's exit, attributed to its task, and tells the agent to end its turn", async () => {
+		await exit();
+		expect(sendRequest).toHaveBeenLastCalledWith("/tmp/agent.sock", "agent.exit", { taskId: context.taskId, projectId: context.projectId, sourceTaskId: context.taskId, selfPaneId: "%2" }, { timeoutMs: 600000 });
+		expect(output).toBe("Exit scheduled for pane %2 (Codex / High). It closes after its current turn ends. End your turn now.\n");
+	});
+	it("takes a native pane id from DEV3_PANE_ID before TMUX_PANE", async () => {
+		vi.stubEnv("DEV3_PANE_ID", "pane-4");
+		await exit();
+		expect(sendRequest).toHaveBeenLastCalledWith(expect.anything(), "agent.exit", expect.objectContaining({ selfPaneId: "pane-4" }), expect.anything());
+	});
+	it("closes another agent by handle, with a task, a project and a reason, without telling it to end its turn", async () => {
+		respond({ ...scheduled, self: false });
+		await exit({ agent: HANDLE, task: "seq:8", project: "project-2", reason: "Review done" });
+		expect(sendRequest).toHaveBeenLastCalledWith(expect.anything(), "agent.exit", {
+			taskId: "seq:8", projectId: "project-2", sourceTaskId: context.taskId, selfPaneId: "%2", agentHandle: HANDLE, reason: "Review done",
+		}, expect.anything());
+		expect(output).toBe("Exit scheduled for pane %2 (Codex / High). It closes after its current turn ends.\n");
+	});
+	it("says so when the exit was already scheduled, and prints the outcome as JSON", async () => {
+		respond({ ...scheduled, already: true });
+		await exit();
+		expect(output).toBe("Exit already scheduled for pane %2.\n");
+		output = "";
+		await exit({ json: "true" });
+		expect(JSON.parse(output)).toEqual({ ...scheduled, already: true });
+	});
+	it("maps a decline to the launch-declined exit code and a timeout to a non-blind-retry message", async () => {
+		respond({ outcome: "declined", taskId: context.taskId, seq: 4 });
+		await expect(exit()).rejects.toThrow("EXIT_10");
+		expect(stderr).toContain("User declined closing the agent");
+		stderr = "";
+		vi.mocked(sendRequest).mockImplementation(async (_socket, method) => {
+			if (method === "approval.policy") return { id: "1", ok: true, data: { autoApproveMs: 0 } };
+			throw new Error("Socket timeout after 600000ms");
+		});
+		await expect(exit()).rejects.toThrow("EXIT_1");
+		expect(stderr).toContain("Timed out waiting for the exit request");
+	});
+	it("maps the main agent to its own exit code and everything else that is not an extra agent to another", async () => {
+		respond({ outcome: "refused", reason: "main-agent", message: "This is the task's main agent; dev3 agent exit only closes extra agents. To finish the task, request completion: dev3 task move --status completed" });
+		await expect(exit()).rejects.toThrow("EXIT_51");
+		expect(stderr).toContain("dev3 task move --status completed");
+		respond({ outcome: "refused", reason: "not-extra", message: "Pane %9 is not an agent pane." });
+		await expect(exit()).rejects.toThrow("EXIT_52");
+	});
+	it("refuses with the not-extra code, asking nothing, when the shell has no pane id and no handle is given", async () => {
+		vi.stubEnv("TMUX_PANE", "");
+		await expect(exit()).rejects.toThrow("EXIT_52");
+		expect(stderr).toContain("no pane id");
+		expect(sendRequest).not.toHaveBeenCalled();
+	});
+	it("passes an older dev3's handle through, so the app can say why it is refused", async () => {
+		respond({ outcome: "refused", reason: "not-extra", message: "--agent: that handle was written by an older dev3." });
+		await expect(exit({ agent: "a1.eyJwYW5lSWQiOiIlMiJ9" })).rejects.toThrow("EXIT_52");
+		expect(sendRequest).toHaveBeenLastCalledWith(expect.anything(), "agent.exit", expect.objectContaining({ agentHandle: "a1.eyJwYW5lSWQiOiIlMiJ9" }), expect.anything());
+		expect(stderr).toContain("older dev3");
+	});
+	it("rejects bad arguments before sending anything", async () => {
+		const cases: Array<[Record<string, string>, CliContext | null]> = [
+			[{ agent: "true" }, context], [{ agent: "not-a-handle!" }, context], [{ yes: "true" }, context], [{ reason: "" }, context], [{}, null],
+		];
+		for (const [flags, ctx] of cases) {
+			await expect(exit(flags, ctx), JSON.stringify(flags)).rejects.toThrow("EXIT_3");
+		}
+		await expect(handleAgent("exit", { flags: {}, positional: ["extra"] }, "/tmp/agent.sock", context)).rejects.toThrow("EXIT_3");
+		expect(sendRequest).not.toHaveBeenCalled();
+	});
 });
 describe("agent resume", () => {
 	const resumed = {
@@ -103,16 +202,19 @@ describe("agent resume", () => {
 		await resume({ task: "seq:8", json: "true" });
 		expect(JSON.parse(output)).toEqual(resumed);
 	});
-	it.each([
+	it("maps each non-resumed outcome to its documented exit code, still printing JSON", async () => {
+		for (const [data, exit] of [
 		[{ outcome: "already-running", taskId: "task-8", seq: 8, backend: "tmux" }, "EXIT_31"],
 		[{ outcome: "unavailable", taskId: "task-8", seq: 8, reason: "no-saved-session", message: "nothing saved" }, "EXIT_32"],
 		[{ outcome: "unavailable", taskId: "task-8", seq: 8, reason: "session-id-unknown", message: "no id", panes: [] }, "EXIT_32"],
 		[{ outcome: "declined", taskId: "task-8", seq: 8 }, "EXIT_10"],
 		[{ outcome: "declined", taskId: "task-8", seq: 8, stale: true }, "EXIT_10"],
-	])("maps %j to its documented exit code, still printing JSON", async (data, exit) => {
-		respond(data);
-		await expect(resume({ task: "seq:8", json: "true" })).rejects.toThrow(exit);
-		expect(JSON.parse(output)).toEqual(data);
+		] as const) {
+			output = "";
+			respond(data);
+			await expect(resume({ task: "seq:8", json: "true" }), JSON.stringify(data)).rejects.toThrow(exit);
+			expect(JSON.parse(output)).toEqual(data);
+		}
 	});
 	it("names the pane that cannot resume instead of offering --allow-agent-latest", async () => {
 		let stderr = "";
@@ -124,20 +226,23 @@ describe("agent resume", () => {
 		expect(stderr).toContain("#0 main   custom  cannot resume — would start over  not resumed");
 		expect(stderr).not.toContain("--allow-agent-latest");
 	});
-	it.each<Record<string, string>>([{ agent: "builtin-codex" }, { config: "x" }, { prompt: "go" }, { fresh: "true" }])("refuses %j: a resume restores what was saved", async (flags) => {
-		await expect(resume({ task: "seq:8", ...flags })).rejects.toThrow("EXIT_3");
+	it("refuses launch flags (a resume restores what was saved), an empty --account and a missing task", async () => {
+		const cases: Array<[Record<string, string>, CliContext | null]> = [
+			[{ task: "seq:8", agent: "builtin-codex" }, context], [{ task: "seq:8", config: "x" }, context],
+			[{ task: "seq:8", prompt: "go" }, context], [{ task: "seq:8", fresh: "true" }, context],
+			[{ task: "seq:8", account: "" }, context], [{ task: "seq:8", account: "true" }, context],
+			[{}, null],
+		];
+		for (const [flags, ctx] of cases) {
+			await expect(resume(flags, ctx), JSON.stringify(flags)).rejects.toThrow("EXIT_3");
+		}
 		expect(sendRequest).not.toHaveBeenCalled();
 	});
-	it("requires a task", async () => {
-		await expect(resume({}, null)).rejects.toThrow("EXIT_3");
-	});
-	it.each([["acct-2", "acct-2"], ["system", null]] as const)("sends --account %s as the resume account", async (flag, accountId) => {
+	it("sends --account as the resume account, with system meaning null", async () => {
 		respond(resumed);
-		await resume({ task: "seq:8", account: flag }, null);
-		expect(sendRequest).toHaveBeenLastCalledWith(expect.anything(), "agent.resume", { taskId: "seq:8", allowAgentLatest: false, accountId }, expect.anything());
-	});
-	it.each(["", "true"])("refuses --account with no account named (%j)", async (value) => {
-		await expect(resume({ task: "seq:8", account: value })).rejects.toThrow("EXIT_3");
-		expect(sendRequest).not.toHaveBeenCalled();
+		for (const [flag, accountId] of [["acct-2", "acct-2"], ["system", null]] as const) {
+			await resume({ task: "seq:8", account: flag }, null);
+			expect(sendRequest, flag).toHaveBeenLastCalledWith(expect.anything(), "agent.resume", { taskId: "seq:8", allowAgentLatest: false, accountId }, expect.anything());
+		}
 	});
 });

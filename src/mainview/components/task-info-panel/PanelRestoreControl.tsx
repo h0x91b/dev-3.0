@@ -94,11 +94,11 @@ export default function PanelRestoreControl({ actions }: { actions: Partial<Reco
 			</Tooltip>
 			{open && createPortal(
 				<>
-					<div className="fixed inset-0 z-[200]" onClick={() => setOpen(false)} />
+					<div className="fixed inset-0 z-[10000]" onClick={() => setOpen(false)} />
 					<div
 						ref={menuRef}
 						role="menu"
-						className="fixed z-[201] w-56 max-h-[70vh] overflow-y-auto rounded-xl border border-edge bg-overlay py-1 shadow-2xl"
+						className="fixed z-[10001] w-56 max-h-[70vh] overflow-y-auto rounded-xl border border-edge bg-overlay py-1 shadow-2xl"
 						style={{ top: menuPos.top, left: menuPos.left, visibility: visible ? "visible" : "hidden" }}
 					>
 						{groups.map(([bar, rows]) => (

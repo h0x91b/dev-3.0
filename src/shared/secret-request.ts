@@ -7,6 +7,8 @@ export interface SecretRequest {
 	projectId: string;
 	taskId: string;
 	taskTitle: string;
+	/** The task's seq, so the dialog can link it; absent from a request made before it existed. */
+	taskSeq?: number;
 	env: string;
 	command: string[];
 	cwd: string;

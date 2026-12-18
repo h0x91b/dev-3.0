@@ -1,0 +1,25 @@
+const panes = {
+	"panes.layoutLabel": "Layout",
+	"panes.chooseLayout": "Escolher layout dos painéis",
+	"panes.swapMenuTitle": "Trocar painéis",
+	"panes.swapNext": "Trocar com o próximo painel",
+	"panes.swapPrev": "Trocar com o painel anterior",
+	"panes.focusLeft": "Focar o painel à esquerda",
+	"panes.focusRight": "Focar o painel à direita",
+	"panes.focusUp": "Focar o painel acima",
+	"panes.focusDown": "Focar o painel abaixo",
+	"panes.unzoom": "Reduzir zoom",
+	"panes.actionFailed": "A ação do painel falhou: {error}",
+	"panes.nativeHintsTitle": "Atalhos do terminal",
+	"panes.nativeNoPrefixKeys": "Sem prefixo ⌃B — as ações de painel usam a barra de ferramentas acima",
+	"panes.nativeWindowsUnavailable": "Janelas existem só no tmux (indisponíveis em tarefas nativas)",
+	"panes.paneLabel": "Painel {index}",
+	"panes.exited": "O painel foi encerrado",
+	"panes.exitedClose": "Fechar painel",
+	"panes.hostGone": "O host do terminal sumiu — use os controles de recuperação abaixo",
+	"panes.unsupportedOnBackend": "Não suportado neste backend",
+	"panes.resizeDivider": "Redimensionar a divisa entre {first} e {second}",
+	"panes.resizeDividerValue": "{percent}% para o primeiro painel",
+} as const;
+
+export default panes;

@@ -8,7 +8,10 @@ import { DOWNLOAD_TTL_MS, mintFileLink, mintFolderLink } from "../file-links";
 import { DEV3_HOME } from "../paths";
 import { isWslHost, openOnWindowsHost } from "../wsl-host";
 import { FILE_LINK_CONTENT_TYPES, FILE_LINK_PAGE_EXTS, WINDOWS_OPEN_SAFE_EXTS, fileLinkExt, previewMediaKind } from "../../shared/file-link-types";
+import { parsePathRefUri } from "../../shared/path-refs";
+import { resolvePathRefIn } from "../path-ref-resolve";
 import { allProjectWorktreesRoots } from "../../shared/project-storage";
+import { resolveProjectFolders } from "../project-folders";
 import type { FilePreviewResult, ResolvedTerminalPath } from "../../shared/types";
 import * as data from "../data";
 import { run as runGit } from "../git";
@@ -27,8 +30,8 @@ import { log } from "./shared";
  * decisions/2026/08/24/terminal-links-unique-suffix-fallback.md.
  *
  * All three handlers take client-supplied paths, so every path they touch is
- * gated to {@link allowedRoots} — the home directory, the OS temp directories
- * and registered project roots. Resolution is gated too: an out-of-scope path
+ * gated to {@link allowedRoots} — the home directory, the OS temp directories,
+ * registered project roots and the extra folders the file explorer lists for them. Resolution is gated too: an out-of-scope path
  * must never become a link that then refuses to open, and `..` segments let
  * even a relative candidate escape its base. Same exposure class as
  * `listDirectory` behind the same auth, but bounded — see
@@ -74,9 +77,21 @@ async function projectRoots(): Promise<string[]> {
 	}
 }
 
-/** `separator` is the host's (a backslash on Windows); a parameter only so tests can cover both. */
-export function isUnder(absPath: string, root: string, separator: string = sep): boolean {
-	return absPath === root || absPath.startsWith(root.endsWith(separator) ? root : `${root}${separator}`);
+type PathApi = { isAbsolute(p: string): boolean; resolve(...p: string[]): string; sep: string };
+const hostPath: PathApi = { isAbsolute, resolve: resolvePath, sep };
+const asciiLower = (p: string) => p.replace(/[A-Z]/g, (c) => c.toLowerCase());
+const foldPath = (p: string, pathApi: PathApi) =>
+	pathApi.sep === "\\" ? asciiLower(pathApi.resolve(p)) : pathApi.resolve(p);
+
+/**
+ * On Windows `c:/x` is under `C:\X`: slashes and ASCII case fold, nothing else (NTFS keeps `\u212A` and `K` apart).
+ * A relative root is refused. `pathApi` defaults to the host's; a parameter so tests cover both.
+ */
+export function isUnder(absPath: string, root: string, pathApi: PathApi = hostPath): boolean {
+	if (!pathApi.isAbsolute(root)) return false;
+	const path = foldPath(absPath, pathApi);
+	const base = foldPath(root, pathApi);
+	return path === base || path.startsWith(base.endsWith(pathApi.sep) ? base : `${base}${pathApi.sep}`);
 }
 
 /**
@@ -109,8 +124,19 @@ function tempRoots(): string[] {
 	return cachedTempRoots;
 }
 
+/** The existing folders the explorer lists beside each project; a filesystem root never admits the whole disk. */
+async function projectFolderRoots(): Promise<string[]> {
+	try {
+		const lists = await Promise.all((await data.loadProjects()).map((p) => resolveProjectFolders(p).catch(() => [])));
+		return lists.flat().filter((f) => f.exists && dirname(f.path) !== f.path).map((f) => f.path);
+	} catch {
+		return [];
+	}
+}
+
 async function allowedRoots(): Promise<string[]> {
-	return [homedir(), ...tempRoots(), ...(await projectRoots())];
+	const [projects, folders] = await Promise.all([projectRoots(), projectFolderRoots()]);
+	return [homedir(), ...tempRoots(), ...projects, ...folders];
 }
 
 /**
@@ -120,19 +146,32 @@ async function allowedRoots(): Promise<string[]> {
  * local account could aim at a file no root covers, and only following it before
  * the stat tells the two apart.
  */
-function isPathAllowed(absPath: string, roots: string[]): boolean {
-	if (!roots.some((root) => isUnder(absPath, root))) return false;
-	if (!tempRoots().some((root) => isUnder(absPath, root))) return true;
+/**
+ * Only the string check yields `outside`: a temp-dir path that is absent, dangling or links out of
+ * every root is `missing`, so a planted symlink cannot probe whether an outside path exists.
+ */
+type PathScope = "allowed" | "outside" | "missing";
+
+function pathScope(absPath: string, roots: string[]): PathScope {
+	if (!roots.some((root) => isUnder(absPath, root))) return "outside";
+	if (!tempRoots().some((root) => isUnder(absPath, root))) return "allowed";
 	try {
-		return roots.some((root) => isUnder(realpathSync(absPath), root));
+		return roots.some((root) => isUnder(realpathSync(absPath), root)) ? "allowed" : "missing";
 	} catch {
-		// Unreadable or dangling: nothing to open either way.
-		return false;
+		return "missing";
 	}
 }
 
+function isPathAllowed(absPath: string, roots: string[]): boolean {
+	return pathScope(absPath, roots) === "allowed";
+}
+
+async function terminalPathScope(absPath: string): Promise<PathScope> {
+	return pathScope(resolvePath(absPath), await allowedRoots());
+}
+
 async function isTerminalPathAllowed(absPath: string): Promise<boolean> {
-	return isPathAllowed(resolvePath(absPath), await allowedRoots());
+	return (await terminalPathScope(absPath)) === "allowed";
 }
 
 async function terminalPathBases(params: { taskId?: string; projectId?: string }): Promise<string[]> {
@@ -212,12 +251,18 @@ async function buildFileIndex(base: string): Promise<FileIndex> {
 // path the output left rooted at nothing gets searched.
 const EXPLICITLY_ROOTED = /^\.{1,2}\//;
 
+/** git lists paths with `/` on every OS, so a Windows `src\app.ts` is looked up as `src/app.ts`. */
+export function suffixLookupPath(written: string, platform: string = process.platform): string {
+	return platform === "win32" ? written.replaceAll("\\", "/") : written;
+}
+
 /**
  * The one file under `base` whose path ends in `candidate` at a segment
  * boundary. Ambiguous matches resolve to nothing: no link beats a link that
  * opens the wrong file.
  */
-async function resolveBySuffix(base: string, candidate: string, roots: string[]): Promise<ResolvedTerminalPath | null> {
+async function resolveBySuffix(base: string, written: string, roots: string[]): Promise<ResolvedTerminalPath | null> {
+	const candidate = suffixLookupPath(written);
 	if (EXPLICITLY_ROOTED.test(candidate) || candidate.split("/").includes("..")) return null;
 	const index = await fileIndexFor(base);
 	if (!index) return null;
@@ -238,10 +283,20 @@ async function resolveTerminalPaths(params: {
 	const bases = await terminalPathBases(params);
 	// Hoisted: one projects.json lookup per call, not per candidate.
 	const roots = await allowedRoots();
+	let projects: Awaited<ReturnType<typeof data.loadProjects>> | null = null;
 	for (const raw of candidates) {
 		resolved[raw] = null;
 		if (!raw || raw.length > TERMINAL_PATH_MAX_LEN || raw.includes("\0")) continue;
-		const expanded = raw === "~" || raw.startsWith("~/") ? join(homedir(), raw.slice(1)) : raw;
+		const token = parsePathRefUri(raw);
+		if (token) {
+			projects ??= await data.loadProjects();
+			const absolute = resolvePathRefIn(projects, token);
+			resolved[raw] = absolute ? await statPathKind(absolute, roots) : null;
+			continue;
+		}
+		// `~\x` is a home path on Windows only; elsewhere a backslash is a filename character.
+		const homeRelative = raw === "~" || raw.startsWith("~/") || (process.platform === "win32" && raw.startsWith("~\\"));
+		const expanded = homeRelative ? join(homedir(), raw.slice(2)) : raw;
 		if (isAbsolute(expanded)) {
 			resolved[raw] = await statPathKind(resolvePath(expanded), roots);
 			continue;
@@ -302,9 +357,8 @@ async function readFilePreview(params: { path: string }): Promise<FilePreviewRes
 	if (!isAbsolute(params.path) || params.path.includes("\0")) {
 		return { kind: "not-found" };
 	}
-	if (!(await isTerminalPathAllowed(params.path))) {
-		return { kind: "not-found" };
-	}
+	const scope = await terminalPathScope(params.path);
+	if (scope !== "allowed") return { kind: scope === "outside" ? "outside-allowed" : "not-found" };
 	let st: Stats;
 	try {
 		st = await stat(params.path);

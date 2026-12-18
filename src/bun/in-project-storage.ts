@@ -16,8 +16,8 @@ function ensureSelfIgnoringDir(dir: string): void {
 /** Creates `<project>/.dev3/data` and `.dev3/worktrees`, each ignoring itself in git, worktrees kept out of backups. */
 export async function ensureInProjectStorageDirs(projectPath: string): Promise<void> {
 	ensureSelfIgnoringDir(inProjectDataDir(projectPath));
-	const worktrees = projectWorktreesRoot(DEV3_HOME, projectPath, "project");
-	ensureSelfIgnoringDir(worktrees);
+	const root = projectWorktreesRoot(DEV3_HOME, projectPath, "project");
+	ensureSelfIgnoringDir(root);
 	// `tmutil` can take seconds; it is best-effort and never throws, so nothing waits on it.
-	void excludeFromBackups(worktrees);
+	void excludeFromBackups(root);
 }

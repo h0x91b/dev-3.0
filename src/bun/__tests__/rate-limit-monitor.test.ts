@@ -14,6 +14,7 @@ import {
 	readAgySnapshot,
 	readClaudeSnapshot,
 	readCodexSnapshot,
+	shouldReplaceSnapshot,
 } from "../rate-limit-monitor";
 import { isRateLimitSnapshotRecent } from "../../shared/rate-limits";
 
@@ -40,7 +41,12 @@ describe("buildClaudeManagedSettings", () => {
 		expect(s.statusLine).toEqual({ type: "command", command: '"/bin/dev3" statusline' });
 	});
 
-	it("adds the AWS SSO refresh only when asked", () => {
+	it("asks the wrapper for the account prefix only with showAccount, and adds the AWS SSO refresh only when asked", () => {
+		expect(buildClaudeManagedSettings("/bin/dev3", true, false, true).statusLine).toEqual({
+			type: "command",
+			command: '"/bin/dev3" statusline --account',
+		});
+		expect(buildClaudeManagedSettings("/bin/dev3", false, false, true)).not.toHaveProperty("statusLine");
 		expect(buildClaudeManagedSettings("/bin/dev3", true)).not.toHaveProperty("awsAuthRefresh");
 		expect(buildClaudeManagedSettings("/bin/dev3", true, true).awsAuthRefresh).toBe("aws sso login");
 	});
@@ -148,20 +154,22 @@ describe("findLatestCodexRollout", () => {
 		expect(findLatestCodexRollout(tmp)).toBe(live);
 	});
 
-	it("ignores non-rollout files and returns null on an empty root", () => {
+	it("returns null on a missing or empty root, ignoring non-rollout files", () => {
 		expect(findLatestCodexRollout(tmp)).toBeNull();
 		const dir = join(tmp, "2026", "07", "05");
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(join(dir, "notes.txt"), "x");
 		expect(findLatestCodexRollout(tmp)).toBeNull();
-	});
-
-	it("returns null for a missing root", () => {
 		expect(findLatestCodexRollout(join(tmp, "missing"))).toBeNull();
 	});
 });
 
 describe("readCodexSnapshot", () => {
+
+	it("returns null when no rollouts exist", () => {
+		expect(readCodexSnapshot(tmp)).toBeNull();
+	});
+
 	it("extracts the last rate_limits event from the newest rollout tail", () => {
 		const dir = join(tmp, "2026", "07", "05");
 		mkdirSync(dir, { recursive: true });
@@ -176,10 +184,6 @@ describe("readCodexSnapshot", () => {
 		expect(snap!.windows[0].usedPercent).toBe(66);
 		expect(snap!.creditsBalance).toBe("7");
 		expect(readCodexSnapshot(tmp, "codex-account")?.accountId).toBe("codex-account");
-	});
-
-	it("returns null when no rollouts exist", () => {
-		expect(readCodexSnapshot(tmp)).toBeNull();
 	});
 });
 
@@ -197,15 +201,12 @@ describe("readClaudeSessionDumps", () => {
 		]);
 	});
 
-	it("skips stale, corrupt and non-session dumps", () => {
+	it("skips stale, corrupt and non-session dumps, and a missing directory", () => {
 		const now = Date.now();
 		writeFileSync(join(tmp, "old.json"), JSON.stringify({ capturedAt: now - 7 * 3_600_000, payload: payload(1) }));
 		writeFileSync(join(tmp, "torn.json"), "{not json");
 		writeFileSync(join(tmp, "empty.json"), JSON.stringify({ capturedAt: now, payload: { rate_limits: {} } }));
 		expect(readClaudeSessionDumps(tmp, now)).toEqual([]);
-	});
-
-	it("returns nothing when the directory does not exist", () => {
 		expect(readClaudeSessionDumps(join(tmp, "missing"))).toEqual([]);
 	});
 
@@ -251,6 +252,20 @@ describe("attachTaskIdentity", () => {
 		expect(out).toHaveLength(ids.length);
 		expect(out.filter((s) => s.awaitingUser).map((s) => s.taskId)).toEqual(["b0", "b1"]);
 		expect(out[0]).toMatchObject({ projectId: "B", projectName: "B", taskTitle: "b0" });
+	});
+
+	it("does not mark a hibernated task as waiting on the user: its agent is gone", async () => {
+		const out = await attachTaskIdentity(
+			[session("awake", 1000), session("asleep", 999)],
+			{
+				projects: async () => [project("B")],
+				tasks: async () => [
+					task("awake", "user-questions"),
+					{ ...task("asleep", "user-questions"), hibernated: true } as Task,
+				],
+			},
+		);
+		expect(out.map((s) => [s.taskId, s.awaitingUser])).toEqual([["awake", true], ["asleep", false]]);
 	});
 
 	it("keeps other projects' sessions when one board cannot be read, and drops finished tasks", async () => {
@@ -305,14 +320,28 @@ describe("readAgySnapshot", () => {
 		expect(snapshot.windows).toEqual([{ id: "gemini-weekly", usedPercent: 60, resetsAt: Date.parse("2026-11-23T10:00:00Z"), windowMinutes: 10080 }]);
 	});
 
-	it("gives a stale dump the age the monitor's activity window judges it by", () => {
+	it("ages a stale dump for the activity window, and answers null for a torn, empty, bucket-less or missing dump", () => {
 		const old = write("old.json", { capturedAt: Date.now() - 8 * 24 * 3600_000, quota: { a: { remaining_fraction: 0.5 } } });
 		expect(isRateLimitSnapshotRecent(readAgySnapshot(old)!, Date.now())).toBe(false);
-	});
-
-	it("answers null for a torn, empty or bucket-less dump", () => {
 		expect(readAgySnapshot(write("torn.json", '{"capturedAt": 1, "quo'))).toBeNull();
 		expect(readAgySnapshot(write("empty.json", {}))).toBeNull();
 		expect(readAgySnapshot(join(tmp, "missing.json"))).toBeNull();
+	});
+});
+
+describe("shouldReplaceSnapshot", () => {
+	const base = { source: "claude" as const, accountId: "acc-1", creditsBalance: null, monthlyCredits: null, planType: null };
+	const withLimits = { ...base, capturedAt: 1, windows: [{ id: "five_hour", usedPercent: 10, resetsAt: null, windowMinutes: 300 }] };
+	const withoutLimits = { ...base, capturedAt: 2, windows: [] };
+
+	it("never lets a reading without limits displace one with limits, in either arrival order", () => {
+		expect(shouldReplaceSnapshot(withLimits, withoutLimits)).toBe(false);
+		expect(shouldReplaceSnapshot(withoutLimits, withLimits)).toBe(true);
+	});
+
+	it("lets the newer reading win when both or neither have limits", () => {
+		expect(shouldReplaceSnapshot(withLimits, { ...withLimits, capturedAt: 5 })).toBe(true);
+		expect(shouldReplaceSnapshot({ ...withLimits, capturedAt: 5 }, withLimits)).toBe(false);
+		expect(shouldReplaceSnapshot(withoutLimits, { ...withoutLimits, capturedAt: 9 })).toBe(true);
 	});
 });

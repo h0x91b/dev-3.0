@@ -1,5 +1,6 @@
 import type { Context, Fiber } from "cordis";
 import { parseRefUri } from "../../shared/task-refs";
+import { gitHubRefUrl, parseGitHubRef } from "../../shared/github-refs";
 import { api } from "../rpc";
 import type { BuiltinPlugin } from "../plugins/runtime";
 import { cellFromMouseEvent } from "../terminal-cell-hit";
@@ -97,17 +98,25 @@ export const DEEP_LINKS: TerminalLinkProviderDef = {
 	create(env: TerminalLinkEnv) {
 		const { term, taskId, projectId } = env;
 		const open = (uri: string) => void activateDeepLinkUri(uri, { t: env.t(), taskId, projectId });
-		const links = createDeepLinkProvider({ term, onActivate: (uri) => open(uri) });
+		const links = createDeepLinkProvider({
+			term,
+			cellFromEvent: (event) => cellFromMouseEvent(term, event),
+			onActivate: (uri) => open(uri),
+		});
 		return {
 			provider: links,
 			underlines: (ys, scan) => links.linksForRows(ys, scan),
 			touchAt: (y, x) => {
 				const uri = links.linkAt(y, x);
-				return uri ? { kind: "app", target: uri, open: () => open(uri) } : undefined;
+				if (!uri) return undefined;
+				const githubRef = parseGitHubRef(uri);
+				return githubRef
+					? { kind: "web", target: gitHubRefUrl(githubRef), open: () => open(uri) }
+					: { kind: "app", target: uri, open: () => open(uri) };
 			},
 			refAt: (y, x) => {
 				const uri = links.linkAt(y, x);
-				return uri && parseRefUri(uri) ? uri : undefined;
+				return uri && (parseRefUri(uri) || parseGitHubRef(uri)) ? uri : undefined;
 			},
 			dispose: () => links.dispose?.(),
 		};

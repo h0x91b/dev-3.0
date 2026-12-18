@@ -19,18 +19,14 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { createLogger } from "./logger";
-import { setupExitCodePath } from "./temp-paths";
+import { setupAgentPanePath, setupExitCodePath, setupSuccessPath } from "./temp-paths";
 
 const log = createLogger("setup-failure-watch");
 
 /** How often to look for the file. Setup failures are not latency-sensitive. */
 const POLL_INTERVAL_MS = 1000;
 
-/**
- * Give up after this long. A setup script may legitimately run for a long time
- * (a cold `bun install` plus a build), so this is only a leak stop, not a
- * verdict — a launch that outlives it simply loses the card.
- */
+/** Bound the polling lifetime when a setup wrapper never writes a verdict. */
 const MAX_WATCH_MS = 60 * 60 * 1000;
 
 const timers = new Map<string, ReturnType<typeof setInterval>>();
@@ -61,18 +57,45 @@ export function watchedSetupFailureTasks(): string[] {
  */
 export function watchSetupFailure(
 	taskId: string,
-	onFailure: (exitCode: number) => void | Promise<void>,
-	opts?: { intervalMs?: number; maxMs?: number },
+	onFailure: (exitCode: number, paneId: string | null) => void | Promise<void>,
+	opts?: {
+		intervalMs?: number;
+		maxMs?: number;
+		onSuccess?: (paneId: string | null) => void | Promise<void>;
+		onTimeout?: () => void | Promise<void>;
+	},
 ): void {
 	stopSetupFailureWatch(taskId);
 	const path = setupExitCodePath(taskId);
+	const successPath = setupSuccessPath(taskId);
+	const agentPanePath = setupAgentPanePath(taskId);
 	const intervalMs = opts?.intervalMs ?? POLL_INTERVAL_MS;
 	const deadline = Date.now() + (opts?.maxMs ?? MAX_WATCH_MS);
+	const readAgentPaneId = (): string | null => {
+		try {
+			const recorded = readFileSync(agentPanePath, "utf-8").trim();
+			return /^%\d+$/.test(recorded) ? recorded : null;
+		} catch {
+			return null;
+		}
+	};
 
 	const timer = setInterval(() => {
-		if (Date.now() > deadline) {
+		if (Date.now() >= deadline) {
 			log.info("Setup watch expired", { taskId: taskId.slice(0, 8) });
 			stopSetupFailureWatch(taskId);
+			if (opts?.onTimeout) {
+				void Promise.resolve(opts.onTimeout()).catch((err) => {
+					log.warn("Failed to report an expired setup watch", { taskId: taskId.slice(0, 8), error: String(err) });
+				});
+			}
+			return;
+		}
+		if (opts?.onSuccess && existsSync(successPath)) {
+			stopSetupFailureWatch(taskId);
+			void Promise.resolve(opts.onSuccess(readAgentPaneId())).catch((err) => {
+				log.warn("Failed to start the gated OpenCode prompt", { taskId: taskId.slice(0, 8), error: String(err) });
+			});
 			return;
 		}
 		if (!existsSync(path)) return;
@@ -86,10 +109,11 @@ export function watchSetupFailure(
 		if (raw.trim() === "") return;
 		stopSetupFailureWatch(taskId);
 		const exitCode = parseSetupExitCode(raw);
+		const paneId = readAgentPaneId();
 		log.info("Setup script failed", { taskId: taskId.slice(0, 8), exitCode });
 		void (async () => {
 			try {
-				await onFailure(exitCode);
+				await onFailure(exitCode, paneId);
 			} catch (err) {
 				log.warn("Failed to report a setup failure (non-fatal)", { error: String(err) });
 			}

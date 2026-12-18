@@ -34,12 +34,13 @@ Two different jobs, two different skills, and they are not interchangeable. `/ux
 
 ## Where dev3 overrides the better-family skills
 
-Three points where this repo has already decided and a `better-*` pass must not re-open them. Full reasoning: `decisions/2026/08/21/split-ux-principal-from-the-better-skills.md`.
+Four points where this repo has already decided and a `better-*` pass must not re-open them. Full reasoning: `decisions/2026/08/21/split-ux-principal-from-the-better-skills.md`.
 
 | Subject | Ruling |
 |---|---|
 | Borders vs shadows | **`better-ui` wins.** A border that exists only to fake depth becomes a layered transparent `box-shadow`. Borders that carry structure or state stay: dividers, layout separators, selection, focus, and the status-colour identity borders |
 | Looping hover animation on the `tmx-` / `gtx-` / `hdr-` / `th-` icon families | **dev3 wins, deliberately.** `better-ui`'s motion-restraint rule does not apply to them — the loop is the personality of those surfaces and runs only while the cursor rests on one icon. Do not file it as a finding |
+| Controls rendered from the dev3 UI kit (`.dev3-ui` subtrees: the harness conversation and its sign-in dialog) | **The Artifact kit wins, deliberately.** They keep the artifact starter's hover lift and border-plus-shadow depth instead of the two rulings above, so the app and artifacts share one implementation. See `decisions/2026/12/17/shared-artifact-ui-kit.md` |
 | Motion primitives (press feedback, icon transitions, entrance animations) | **`better-ui` wins.** Use its exact values — `scale(0.96)` on press, icon cross-fade `scale 0.25→1` / `opacity 0→1` / `blur 4px→0`, `cubic-bezier(0.2, 0, 0, 1)`. There is no motion library here, so use `better-ui`'s no-library CSS path; do not add `framer-motion` to satisfy the rule |
 
 ## No native dialogs — ever (remote/browser mode) (MANDATORY)
@@ -212,7 +213,7 @@ Rules:
   - **Optional two-digit `NN` right after the type** (`feature-00-foo`) ranks which features win the top `MAX_POPOVER_FEATURES` slots before the rest roll into "+N more": `00` = most prominent (demo-reel "wow"), higher = lower, omitted = mid-pack (priority 50). Type is still parsed from the first dash. Rank honestly (reuse the tips coolness rubric) and push dev-only/internal features to a high number so they never eat a user-facing slot. Numbering `fix-`/others is pointless — they only contribute a count.
 - **One worktree = one changelog file** — a single task produces exactly one entry for the whole session, not one per commit or per feature; if the task evolves, update/append the existing file.
 - **Credit community contributors:** if the change originated from a GitHub issue by an external user, end the file with a blank line then `Suggested by @username (h0x91b/dev-3.0#N)` — parsed into `suggestedBy`/`issueRef`/`issueUrl` and shown in the changelog UI as a linked credit. Example: `Suggested by @roiros (h0x91b/dev-3.0#191)`.
-- **Credit external PR authors:** add `Contributed by @<login> (h0x91b/dev-3.0#<PR>)` as its own line only when the PR author is not the maintainer `h0x91b`; details in `change-logs/README.md`.
+- **Credit external PR authors:** add `Contributed by @<login> (h0x91b/dev-3.0#<PR>)` as its own line only when the PR author is not the maintainer `h0x91b` (CI enforces it); details in `change-logs/README.md`.
 - Full format spec: `change-logs/README.md`.
 
 ## Feature discovery tips
@@ -227,9 +228,9 @@ Rules:
 
 **Count:** 0 by default; 1 if the gate passes; 2 only for a genuine flagship (score 5). Ship tips in the same commit as the feature. **Never write a tip for:** self-describing UI, visible visual states (spinners, glows, badges), settings toggles that restate their label, behavior users already expect, anything met naturally on the happy path.
 
-**Files:** the built-in tips are `BUILTIN_TIPS` in `src/mainview/tips/builtins.ts`, registered into the internal `tips` slot (`src/mainview/tips/registry.ts`); rotation, cool-down and snooze stay in the host (`src/mainview/tips/rotation.ts`). Ids are `builtin:tip.<key>` and `<key>` is what the persisted tip state remembers, so never rename one. i18n keys `tip.<camelKey>.title` / `tip.<camelKey>.body` in `{en,ru,es}.ts`. **Content:** title 3–6 words; body one sentence max ~120 chars — tell the user *what to do*, no fluff.
+**Files:** the built-in tips are `BUILTIN_TIPS` in `src/mainview/tips/builtins.ts`, registered into the internal `tips` slot (`src/mainview/tips/registry.ts`); rotation, cool-down and snooze stay in the host (`src/mainview/tips/rotation.ts`). Ids are `builtin:tip.<key>` and `<key>` is what the persisted tip state remembers, so never rename one. i18n keys `tip.<camelKey>.title` / `tip.<camelKey>.body` in `{en,ru,es,pt-BR}.ts`. **Content:** title 3–6 words; body one sentence max ~120 chars — tell the user *what to do*, no fluff.
 
-**The 1–5 coolness rubric lives on the `TipScore` type** in `src/mainview/tips/registry.ts` — read it there when scoring, and keep it there when it changes. Append new tips at the end of `BUILTIN_TIPS` (registration order is rotation order within a tier), then regenerate the pin with `bunx vitest run --config vitest.config.ts src/mainview/tips -u`. **Registry hygiene:** if a new tip supersedes/overlaps an older one, delete or merge the old one in the same commit (its `BUILTIN_TIPS` entry + keys in all three locales).
+**The 1–5 coolness rubric lives on the `TipScore` type** in `src/mainview/tips/registry.ts` — read it there when scoring, and keep it there when it changes. Append new tips at the end of `BUILTIN_TIPS` (registration order is rotation order within a tier), then regenerate the pin with `bunx vitest run --config vitest.config.ts src/mainview/tips -u`. **Registry hygiene:** if a new tip supersedes/overlaps an older one, delete or merge the old one in the same commit (its `BUILTIN_TIPS` entry + keys in every locale).
 
 ## The `ask-dev3` skill
 
@@ -398,23 +399,23 @@ All tokens support Tailwind opacity modifiers (`bg-accent/20`, `border-accent/30
 
 ## Internationalization (i18n)
 
-All user-facing renderer strings are localized via `src/mainview/i18n/`; locales: **English** (default, source of truth — defines the `TranslationKey` type), **Russian**, **Spanish**. **Strict rule: NEVER hardcode user-facing strings in components** — use `t()` from the `useT()` hook.
+All user-facing renderer strings are localized via `src/mainview/i18n/`; locales: **English** (default, source of truth — defines the `TranslationKey` type), **Russian**, **Spanish**, **Brazilian Portuguese** (`pt-BR`). **Strict rule: NEVER hardcode user-facing strings in components** — use `t()` from the `useT()` hook.
 
 - `useT()` → `t(key)` and `t.plural(baseKey, count)`; `useLocale()` → `[locale, setLocale]`; `statusKey(status)` maps `TaskStatus` → translation key (`"in-progress"` → `"status.inProgress"`).
-- Translations live in **domain files** under `src/mainview/i18n/translations/{en,ru,es}/` (`common.ts`, `kanban.ts`, `tips.ts`, `settings.ts`, …); the locale barrels `en.ts`/`ru.ts`/`es.ts` merge them — **never edit barrel files directly**. Non-English locales must satisfy `TranslationRecord` (TypeScript errors if a key is missing).
+- Translations live in **domain files** under `src/mainview/i18n/translations/{en,ru,es,pt-BR}/` (`common.ts`, `kanban.ts`, `tips.ts`, `settings.ts`, …); the locale barrels `en.ts`/`ru.ts`/`es.ts`/`pt-BR.ts` merge them — **never edit barrel files directly**. Non-English locales must satisfy `TranslationRecord` (TypeScript errors if a key is missing).
 - Locale persists in `localStorage("dev3-locale")`, same pattern as the theme.
 
-**Adding a string:** add the key to the matching `en/` domain file (e.g., `kanban.ts` for `kanban.*` keys), add translations to the same domain file in `ru/` and `es/`, then use `t("your.key")`.
+**Adding a string:** add the key to the matching `en/` domain file (e.g., `kanban.ts` for `kanban.*` keys), add translations to the same domain file in `ru/`, `es/` and `pt-BR/`, then use `t("your.key")`.
 
-**Search tokens have a help registry.** The in-app search help (`translations/*/help.ts`) spells out the full token vocabulary verbatim in more than one string (`priority:P0 label:"…" agent:… status:… space:"…" is:attention is:home has:port`), and `translations/*/tips.ts` carries a shorter list of the same tokens. Adding or renaming a search token means updating every one of those strings in all three locales in the same commit — an unlisted token is invisible to anyone who opens Help.
+**Search tokens have a help registry.** The in-app search help (`translations/*/help.ts`) spells out the full token vocabulary verbatim in more than one string (`priority:P0 label:"…" agent:… status:… space:"…" is:attention is:home has:port`), and `translations/*/tips.ts` carries a shorter list of the same tokens. Adding or renaming a search token means updating every one of those strings in every locale in the same commit — an unlisted token is invisible to anyone who opens Help.
 
 **Interpolation:** `{variable}` placeholders — `t("dashboard.failedAdd", { error: String(err) })`.
 
 **Pluralization:** suffix convention `_one`, `_few`, `_many`, `_other`; call `t.plural("dashboard.projectCount", count)`. English needs only `_one`/`_other`; Russian needs all four (`"{count} проект"` / `"{count} проекта"` / `"{count} проектов"` / `"{count} проектов"`). Which suffix a count selects comes from `Intl.PluralRules` (`src/mainview/i18n/interpolate.ts`), so the categories are CLDR's — a new locale needs no code, only its keys.
 
-**A `{count}` string is plural by default.** `src/mainview/i18n/__tests__/plural-keys.test.ts` fails on any translation value containing `{count}` whose key has no plural suffix, on an incomplete form set, and on a plural base one locale has and another does not. A count that genuinely needs no agreement — a parenthetical `(N)`, a ratio `N/M`, an abbreviated unit, the total in "N of M" — goes in that test's `FLAT_COUNT_KEYS` **with a reason**. Never render a count with a hand-written ternary: `{n} {n === 1 ? "file" : "files"}` is untranslated and wrong in two of the three locales.
+**A `{count}` string is plural by default.** `src/mainview/i18n/__tests__/plural-keys.test.ts` fails on any translation value containing `{count}` whose key has no plural suffix, on an incomplete form set, and on a plural base one locale has and another does not. A count that genuinely needs no agreement — a parenthetical `(N)`, a ratio `N/M`, an abbreviated unit, the total in "N of M" — goes in that test's `FLAT_COUNT_KEYS` **with a reason**. Never render a count with a hand-written ternary: `{n} {n === 1 ? "file" : "files"}` is untranslated and wrong in most locales.
 
-**Adding a locale:** mirror the `en/` domain files under `translations/{locale}/` + a merging barrel satisfying `TranslationRecord` (copy `ru.ts` structure); register in `ALL_LOCALES`/`LOCALE_LABELS` (`src/mainview/i18n/types.ts`) and `translationSets` (`src/mainview/i18n/context.tsx`). Plural rules need no code — `Intl.PluralRules` already knows the new locale; give every plural base the suffixes CLDR asks for (Polish and Czech want `_few`/`_many`, Arabic also `_zero`/`_two`), and `plural-keys.test.ts` will name the missing ones.
+**Adding a locale:** mirror the `en/` domain files under `translations/{locale}/` + a merging barrel satisfying `TranslationRecord` (copy `ru.ts` structure); register in `ALL_LOCALES`/`LOCALE_LABELS` (`src/mainview/i18n/types.ts`), `LOCALE_DICTIONARIES` (`src/mainview/i18n/dictionaries.ts`), the `set-locale-*` command (`src/mainview/commands/builtins.ts`), the native Language menu (`src/shared/application-menu.ts`) and `menuRouter.ts`, and add the barrel to the `untranslated`/`plural-keys` tests. The help, tour, settings-registry, task-header layout and missing-key tests read `LOCALE_DICTIONARIES` over `ALL_LOCALES`, so they cover the new locale on their own; never give a test its own locale list. Browser language detection compares primary subtags, so a region-tagged code like `pt-BR` still catches `pt` and `pt-PT`. Plural rules need no code — `Intl.PluralRules` already knows the new locale; give every plural base the suffixes CLDR asks for (Polish and Czech want `_few`/`_many`, Arabic also `_zero`/`_two`), and `plural-keys.test.ts` will name the missing ones.
 
 **Do NOT translate:** input placeholders that are command examples (`"bun install"`, `"claude"`, `"main"`), terminal output (`term.writeln()`), the app name in breadcrumbs (`"dev-3.0"`).
 
@@ -429,6 +430,8 @@ bun run test:bun      # backend only
 bun run test:cli      # CLI only
 bun run test:watch    # watch mode
 ```
+
+Never run a bare `bun test`: Bun's runner skips these configs, so `HOME` stays real and the CLI suites delete the live `~/.dev3.0` stores. `bunfig.toml` preloads `test-bun-runner-guard.ts`, which refuses the run. A suite that deletes a store file under the data root calls `requireTestSandbox()` from `test-isolation.ts`.
 
 **Everything else about testing here — which config covers what, what a change needs covered, house style, mocking Electrobun RPC and `useT()`, reproducing flakes, coverage expectations — is the [`/verify-changes`](.claude/skills/verify-changes/SKILL.md) skill.** Load it when writing or fixing tests. The gates below apply whether or not you read it.
 

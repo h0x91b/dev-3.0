@@ -36,6 +36,15 @@ function findScript(): string {
 }
 
 /**
+ * Input inside this opaque-origin frame never reaches the viewer's window, so the
+ * renderer heartbeat would read someone reading an artifact as idle. Trusted events
+ * only, at most one message a second; a still cursor over moving content is not input.
+ */
+function inputScript(): string {
+	return `<script data-dev3-artifact-input>(function(){var CH=window.__dev3ArtifactChannel;var last=0,x=NaN,y=NaN;function on(e){if(!e.isTrusted)return;if(e.type==='pointermove'){if(e.screenX===x&&e.screenY===y)return;x=e.screenX;y=e.screenY;}var now=Date.now();if(now-last<1000)return;last=now;CH.send({type:'dev3-artifact-input'});}['keydown','input','pointerdown','pointermove','wheel'].forEach(function(t){window.addEventListener(t,on,{capture:true,passive:true});});})();</script>`;
+}
+
+/**
  * Asset references the HTML scan cannot see. Rewriting happens over the stored
  * text, so an `<img src="shots/x.png">` that report code builds at runtime keeps
  * its relative path — and inside an opaque-origin srcdoc iframe a relative path
@@ -167,7 +176,7 @@ export function composeArtifactDocument(
 	// `allow-popups` for it); it carries no href, so a report's own `<base href>`
 	// still sets the document base URL. `artifactLinksScript` takes the in-page
 	// anchors back off that default.
-	const injected = `<meta http-equiv="Content-Security-Policy" content="${CSP}"><base target="_blank">${artifactChannelScript()}${assetRuntimeScript(assets)}${findScript()}${artifactLinksScript()}${artifactBridgeScript(canSendToAgent)}${live ? liveArtifactClientScript({ transport: "frame", pageRev: live.pageRev, gestureMs: LIVE_CLIENT_GESTURE_MS, timeoutMs: LIVE_CLIENT_TIMEOUT_MS }) : ""}${artifactCommentScript()}${saveImageLabel ? saveImageMenuScript(saveImageLabel) : ""}`;
+	const injected = `<meta http-equiv="Content-Security-Policy" content="${CSP}"><base target="_blank">${artifactChannelScript()}${assetRuntimeScript(assets)}${findScript()}${inputScript()}${artifactLinksScript()}${artifactBridgeScript(canSendToAgent)}${live ? liveArtifactClientScript({ transport: "frame", pageRev: live.pageRev, gestureMs: LIVE_CLIENT_GESTURE_MS, timeoutMs: LIVE_CLIENT_TIMEOUT_MS }) : ""}${artifactCommentScript()}${saveImageLabel ? saveImageMenuScript(saveImageLabel) : ""}`;
 	if (/<head(?:\s|>)/i.test(html)) return applyDocumentTheme(html.replace(/<head([^>]*)>/i, `<head$1>${injected}`), theme);
 	if (/<html(?:\s|>)/i.test(html)) return applyDocumentTheme(html.replace(/<html([^>]*)>/i, `<html$1><head>${injected}</head>`), theme);
 	const body = html.replace(/<!doctype[^>]*>/i, "");

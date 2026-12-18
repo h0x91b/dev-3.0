@@ -1,3 +1,5 @@
+> Superseded on 2026-12-05 on macOS by `decisions/2026/12/05/codex-sandbox-guard-in-dev3-cli.md`: there the CLI guards on `CODEX_SANDBOX` and dev3 deletes `dev3.rules`, because the rules also prompted in Bypass presets. This record still describes Linux and Windows, where Codex's sandbox sets no such variable and the rules stay.
+
 # Codex asks before dev3 subcommands that execute
 
 ## Context

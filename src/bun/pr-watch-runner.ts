@@ -1,12 +1,15 @@
 import { taskCompletesManually, type Project, type Task } from "../shared/types";
 import { branchPrWatches, type PrWatch } from "../shared/pr-watch";
-import { prStatusSubject, wrapPrStatusMessage } from "../shared/agent-message-envelope";
+import { prStatusSubject, wrapPrStatusMessage, type PrMergedCompletion } from "../shared/agent-message-envelope";
 import { submissionMatchesTypedText } from "../shared/agent-terminal-prompt";
 import * as data from "./data";
 import * as git from "./git";
 import { loadSettings } from "./settings";
 import { getPushMessage, log } from "./rpc-handlers/shared-pure";
 import { applyPrWatchOutcome, evaluatePrWatches, PINNED_PR_WATCH_GIT, upsertPrWatch, type PrWatchOutcome, type PrWatchSample } from "./pr-watch";
+import { isDev3Variant } from "../shared/dev3-agent";
+import { getAgentAdapter } from "../shared/agent-adapters/registry";
+import type { MergeCompletionFingerprint } from "./lifecycle/merge-prompt";
 
 /** After a failed delivery the task is left alone this long, so a dead pane adds no log rows. */
 export const PR_WATCH_RETRY_BACKOFF_MS = 5 * 60_000;
@@ -17,8 +20,9 @@ export const MERGE_OFFER_WATCH_HOLD_MS = 10 * 60_000;
 export const MERGE_OFFER_SUBMITTED_GRACE_MS = 30_000;
 
 const retryAfter = new Map<string, number>();
-// taskId -> when dev3 stops holding the merge-completion offer for the watching agent; `noticeText` is set once the merged message was accepted.
-const mergeOfferHolds = new Map<string, { until: number; noticeText?: string }>();
+// taskId -> when dev3 stops holding the merge-completion offer for the watching agents; `noticeTexts`: the merged messages
+// one run accepted for the task's panes. `handover`: the head those messages left completion to the agents for.
+const mergeOfferHolds = new Map<string, { until: number; noticeTexts?: string[]; handover?: MergeCompletionFingerprint }>();
 /** A run still going after this long is presumed hung: the next poll takes over instead of skipping forever. */
 export const PR_WATCH_RUN_STALL_MS = 3 * 60_000;
 
@@ -43,15 +47,56 @@ function isTerminal(task: Task): boolean {
 
 /** Can the agent be typed into right now? Not while it waits on a question, sleeps, or has no pane. */
 function agentCanReceive(task: Task): boolean {
+	// A dev3 task has no panes: its inbox holds the message, even past a question, until the agent's next turn.
+	if (isDev3Variant(task)) return !task.hibernated;
 	return !task.hibernated && task.status !== "user-questions" && (task.sessionState?.panes?.length ?? 0) > 0;
 }
 
-/** The agent's prompt-submit hook is the proof the merged text reached it; without a hook the 10-minute cap applies. */
-export function releaseMergeOfferHoldOnSubmission(taskId: string, submitted: string): void {
+/** The one "pane" every subscriber of a dev3 task shares: its inbox. */
+const DEV3_INBOX = "dev3-inbox";
+
+/**
+ * The agent's prompt-submit hook is the proof the merged text reached it; without a hook the 10-minute cap applies.
+ * Panes usually get the same text, so a proof from any of them counts. Notices that left completion to the agents
+ * then dismiss dev3's own offer for the head they were sent about.
+ */
+export function releaseMergeOfferHoldOnSubmission(project: Project, taskId: string, submitted: string): void {
 	const hold = mergeOfferHolds.get(taskId);
-	if (hold?.noticeText && submissionMatchesTypedText(submitted, hold.noticeText)) {
-		mergeOfferHolds.set(taskId, { until: Date.now() + MERGE_OFFER_SUBMITTED_GRACE_MS });
+	if (!hold?.noticeTexts?.some((text) => submissionMatchesTypedText(submitted, text))) return;
+	mergeOfferHolds.set(taskId, { until: Date.now() + MERGE_OFFER_SUBMITTED_GRACE_MS });
+	if (hold.handover) {
+		void handMergeCompletionToAgent(project, taskId, hold.handover).catch((err) => {
+			log.warn("Could not hand merge completion to the agent; dev3 offers it instead", { taskId: taskId.slice(0, 8), error: String(err) });
+		});
 	}
+}
+
+/** Persist the offer for `head` as answered, so no merge path raises it for that head. */
+async function handMergeCompletionToAgent(project: Project, taskId: string, head: MergeCompletionFingerprint): Promise<void> {
+	const task = await data.getTask(project, taskId);
+	if (isTerminal(task)) return;
+	// Loaded on demand: the lifecycle service imports this module.
+	const { dispatchLifecycleEvent } = await import("./lifecycle/service");
+	await dispatchLifecycleEvent(project.id, taskId, {
+		type: "mergePromptDismissed",
+		fingerprint: head.fingerprint,
+		precise: head.precise,
+		dismissedAt: new Date().toISOString(),
+	});
+	log.info("Merge completion left to the agent", { taskId: taskId.slice(0, 8) });
+}
+
+/** Only a pane whose harness reports prompt submissions can prove the notice arrived; the dev3 inbox cannot. */
+function paneProvesReceipt(task: Task, paneId: string): boolean {
+	const entry = task.sessionState?.panes?.find((pane) => pane.paneId === paneId);
+	return !!entry?.agentCmd && getAgentAdapter(entry.agentCmd, entry.agentFamily ?? undefined).hooksReportPromptSubmissions === true;
+}
+
+/** The head the merge poller would fingerprint now: the checked-out branch, which a rename may have moved off `task.branchName`. */
+async function headFingerprint(task: Task): Promise<MergeCompletionFingerprint | null> {
+	if (!task.worktreePath) return null;
+	const { getMergeCompletionFingerprint } = await import("./lifecycle/merge-fingerprint");
+	return getMergeCompletionFingerprint(task, await git.getCurrentBranch(task.worktreePath));
 }
 
 /** True while a hold entry exists for the task, expired or not. */
@@ -223,8 +268,8 @@ async function deliverFired(
 		const backoffKey = `${taskId}|${pinnedPr ?? "branch"}|${key}`;
 		if ((retryAfter.get(backoffKey) ?? 0) > Date.now()) continue;
 		const author = fired[0].watch.author;
-		let paneId: string | undefined;
-		if (author) {
+		let paneId: string | undefined = isDev3Variant(task) ? DEV3_INBOX : undefined;
+		if (author && !paneId) {
 			const { resolveScheduledMessageAuthorPane } = await import("./scheduled-message-author");
 			const resolved = await resolveScheduledMessageAuthorPane(task, author);
 			if (resolved.ok) paneId = resolved.paneId;
@@ -245,6 +290,12 @@ async function deliverFired(
 		const entry = byPane.get(paneId) ?? { fired: [], keys: [] };
 		byPane.set(paneId, { fired: [...entry.fired, ...fired], keys: [...entry.keys, key] });
 	}
+
+	// One completion mode per task: the agents decide only if every pane told of the merge can prove it got the notice.
+	const mergedPanes = [...byPane].filter(([, { fired }]) => fired.some(({ notice }) => notice.kind === "merged")).map(([paneId]) => paneId);
+	const receiptProvable = mergedPanes.every((paneId) => paneProvesReceipt(task, paneId));
+	let deliveredHead: Promise<MergeCompletionFingerprint | null> | undefined;
+	const mergedTexts: string[] = [];
 
 	for (const [paneId, { fired, keys }] of byPane) {
 		// Re-read before every send: the one before it may have taken time, and `--off` or a
@@ -267,14 +318,22 @@ async function deliverFired(
 		const remaining = [...new Set(watchesInScope(settle(fresh.prWatches ?? []), pinnedPr).filter((watch) => keys.includes(subscriberKey(watch))).map((watch) => watch.until))];
 		const notices = live.map(({ notice }) => notice);
 		let text: string;
+		let handover: MergeCompletionFingerprint | null = null;
 		try {
 			// Loaded on demand: the scheduler pulls in the whole prompt-delivery stack.
 			const { sendMessageImmediately } = await import("./scheduled-message-scheduler");
 			// The same tests the merge path uses to choose between an offer and a bare notice.
 			const noOffer = taskCompletesManually(fresh) || (await loadSettings()).suggestCompletingTasksAfterMerge === false;
-			const completion = pinnedPr !== undefined ? "pinned" : noOffer ? "not-offered" : mergeCoversHead ? "offered" : "after-local-work";
+			// Completion is left to the agents only where receipt can be proven; elsewhere dev3's fallback offer would contradict the notice.
+			if (pinnedPr === undefined && !noOffer && mergeCoversHead && receiptProvable && notices.some(({ kind }) => kind === "merged")) {
+				// Read once for every pane. A failed read only costs the handover: the notices then promise dev3's own offer.
+				deliveredHead ??= headFingerprint(fresh).catch(() => null);
+				handover = await deliveredHead;
+			}
+			const completion: PrMergedCompletion = pinnedPr !== undefined ? "pinned" : noOffer ? "not-offered" : !mergeCoversHead ? "after-local-work" : handover ? "agent-decides" : "offered";
 			text = wrapPrStatusMessage({ prNumber, url: prUrl, notices, remaining, completion });
-			const delivery = await sendMessageImmediately(fresh, text, { kind: "pane", paneId }, null, { subject: prStatusSubject(prNumber, notices), origin: "dev3" });
+			const target = paneId === DEV3_INBOX ? null : { kind: "pane" as const, paneId };
+			const delivery = await sendMessageImmediately(fresh, text, target, null, { subject: prStatusSubject(prNumber, notices), origin: "dev3" });
 			log.info("PR watch delivered", {
 				taskId: taskId.slice(0, 8), pr: prNumber, paneId, status: delivery.status, notices: notices.map(({ kind }) => kind).join(","),
 			});
@@ -285,8 +344,9 @@ async function deliverFired(
 		}
 		for (const key of keys) retryAfter.delete(`${taskId}|${pinnedPr ?? "branch"}|${key}`);
 		if (pinnedPr === undefined && notices.some(({ kind }) => kind === "merged")) {
-			const now = Date.now();
-			mergeOfferHolds.set(taskId, { until: now + MERGE_OFFER_WATCH_HOLD_MS, noticeText: text });
+			// Every pane's text from this run: a later send must not stop an earlier pane's proof from matching.
+			mergedTexts.push(text);
+			mergeOfferHolds.set(taskId, { until: Date.now() + MERGE_OFFER_WATCH_HOLD_MS, noticeTexts: [...mergedTexts], ...(handover ? { handover } : {}) });
 		}
 		await persistWatches(project, taskId, settle);
 	}

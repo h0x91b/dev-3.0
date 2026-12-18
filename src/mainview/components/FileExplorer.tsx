@@ -344,9 +344,11 @@ export default function FileExplorer({
 	}, [expanded, loadDir]);
 
 	const openFile = useCallback((entry: ExplorerEntry) => {
-		openFilePreview(entry.path, undefined, taskId ?? undefined);
+		// The preview gives focus back to whatever held it; from the context menu that is a menu about to unmount.
+		if (pinned) treeRef.current?.focus({ preventScroll: true });
+		openFilePreview(entry.path, undefined, taskId ?? undefined, pinned ? "opener" : undefined);
 		onHandOff?.();
-	}, [taskId, onHandOff]);
+	}, [taskId, onHandOff, pinned]);
 
 	const activate = useCallback((row: VisibleRow) => {
 		setActiveKey(row.key);
@@ -777,7 +779,7 @@ function MenuShell({ top, left, alignEnd = false, label, testId, className, onCl
 	return createPortal(
 		<>
 			<div
-				className="fixed inset-0 z-[200]"
+				className="fixed inset-0 z-[10000]"
 				onClick={onClose}
 				onContextMenu={(event) => {
 					event.preventDefault();
@@ -790,7 +792,7 @@ function MenuShell({ top, left, alignEnd = false, label, testId, className, onCl
 				aria-label={label}
 				onKeyDown={onMenuKeyDown}
 				data-testid={testId}
-				className={`fixed z-[201] rounded-xl bg-overlay p-1 ring-1 ring-edge-active shadow-2xl shadow-black/40 ${className} ${position ? "" : "invisible"}`}
+				className={`fixed z-[10001] rounded-xl bg-overlay p-1 ring-1 ring-edge-active shadow-2xl shadow-black/40 ${className} ${position ? "" : "invisible"}`}
 				style={{ top: position?.top ?? top, left: position?.left ?? left }}
 			>
 				{children}

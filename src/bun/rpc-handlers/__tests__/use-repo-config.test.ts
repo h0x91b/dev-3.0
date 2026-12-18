@@ -12,6 +12,7 @@ import type { Project } from "../../../shared/types";
 
 const mocks = vi.hoisted(() => ({
 	getProject: vi.fn(),
+	loadTasks: vi.fn(async () => [{ id: "t1", worktreePath: "/wt" }]),
 	updateProject: vi.fn(),
 	saveConfigToWinningLayer: vi.fn(async () => ({})),
 	resolveProjectConfig: vi.fn(async (p: Project) => p),
@@ -21,7 +22,10 @@ const mocks = vi.hoisted(() => ({
 	saveRepoConfig: vi.fn(),
 	saveRepoLocalConfig: vi.fn(),
 	pushMessage: vi.fn(),
+	spawn: vi.fn(() => ({ exited: Promise.resolve(0) })),
 }));
+
+vi.mock("../../spawn", () => ({ spawn: mocks.spawn }));
 
 vi.mock("electrobun/bun", () => ({
 	PATHS: { VIEWS_FOLDER: "/fake-bundle/Resources/app/views/" },
@@ -41,6 +45,7 @@ vi.mock("electrobun/bun", () => ({
 
 vi.mock("../../data", () => ({
 	getProject: mocks.getProject,
+	loadTasks: mocks.loadTasks,
 	updateProject: mocks.updateProject,
 }));
 
@@ -134,18 +139,17 @@ describe("updateProjectSettings — save target", () => {
 });
 
 describe("reading .dev3 files while the switch is off", () => {
-	it("getProjectConfigs opens neither file and returns empty layers", async () => {
+	it("getProjectConfigs and getRepoConfigSources open no file while off", async () => {
 		withProject({ useRepoConfig: false });
 		const configs = await (await handlers()).getProjectConfigs({ projectId: "p1", worktreePath: "/wt" });
 		expect(configs).toEqual({ repo: {}, local: {} });
 		expect(mocks.loadRepoConfigRaw).not.toHaveBeenCalled();
 		expect(mocks.loadLocalConfigRaw).not.toHaveBeenCalled();
-	});
-
-	it("getRepoConfigSources attributes nothing to a file", async () => {
-		withProject({ useRepoConfig: false });
-		expect(await (await handlers()).getRepoConfigSources({ projectId: "p1" })).toEqual([]);
-		expect(mocks.getConfigSources).not.toHaveBeenCalled();
+		{
+			withProject({ useRepoConfig: false });
+			expect(await (await handlers()).getRepoConfigSources({ projectId: "p1" })).toEqual([]);
+			expect(mocks.getConfigSources).not.toHaveBeenCalled();
+		}
 	});
 
 	it("both still read the files by default", async () => {
@@ -159,18 +163,17 @@ describe("reading .dev3 files while the switch is off", () => {
 });
 
 describe("writing .dev3 files while the switch is off", () => {
-	it("saveRepoConfig refuses instead of creating an unread file", async () => {
+	it("saveRepoConfig and saveLocalConfig refuse instead of creating an unread file", async () => {
 		withProject({ useRepoConfig: false });
 		await expect((await handlers()).saveRepoConfig({ projectId: "p1", setupScript: "x" }))
 			.rejects.toThrow(/disabled for this project/);
 		expect(mocks.saveRepoConfig).not.toHaveBeenCalled();
-	});
-
-	it("saveLocalConfig refuses too", async () => {
-		withProject({ useRepoConfig: false });
-		await expect((await handlers()).saveLocalConfig({ projectId: "p1", setupScript: "x" }))
-			.rejects.toThrow(/disabled for this project/);
-		expect(mocks.saveRepoLocalConfig).not.toHaveBeenCalled();
+		{
+			withProject({ useRepoConfig: false });
+			await expect((await handlers()).saveLocalConfig({ projectId: "p1", setupScript: "x" }))
+				.rejects.toThrow(/disabled for this project/);
+			expect(mocks.saveRepoLocalConfig).not.toHaveBeenCalled();
+		}
 	});
 
 	it("both write normally by default", async () => {
@@ -179,5 +182,47 @@ describe("writing .dev3 files while the switch is off", () => {
 		await h.saveLocalConfig({ projectId: "p1", setupScript: "y" });
 		expect(mocks.saveRepoConfig).toHaveBeenCalledWith("/Users/me/src/repo", { setupScript: "x" });
 		expect(mocks.saveRepoLocalConfig).toHaveBeenCalledWith("/Users/me/src/repo", { setupScript: "y" });
+	});
+});
+
+// The renderer names the folder; bun only reads or writes a `.dev3` file in the project itself or in one of
+// its own tasks' worktrees, so no RPC caller can drop a config file (or an auto-commit) into any other directory.
+describe("the config folder belongs to the project", () => {
+	it("reads and writes in a worktree of one of the project's tasks", async () => {
+		const h = await handlers();
+		await h.saveRepoConfig({ projectId: "p1", worktreePath: "/wt/", setupScript: "x" });
+		await h.saveLocalConfig({ projectId: "p1", worktreePath: "/wt", setupScript: "y" });
+		expect(mocks.saveRepoConfig).toHaveBeenCalledWith("/wt", { setupScript: "x" });
+		expect(mocks.saveRepoLocalConfig).toHaveBeenCalledWith("/wt", { setupScript: "y" });
+		await h.getProjectConfigs({ projectId: "p1", worktreePath: "/wt" });
+		expect(mocks.loadRepoConfigRaw).toHaveBeenCalledWith("/wt");
+	});
+
+	it("auto-commits in the worktree as stored, not as the caller spelled it", async () => {
+		await (await handlers()).saveRepoConfig({ projectId: "p1", worktreePath: "/wt/./", autoCommit: true, setupScript: "x" });
+		expect(mocks.spawn).toHaveBeenCalledWith(["git", "-C", "/wt", "add", ".dev3/config.json"]);
+		expect(mocks.spawn).toHaveBeenCalledWith(["git", "-C", "/wt", "commit", "-m", "chore: update dev3 config"]);
+	});
+
+	it("accepts the project's own path named explicitly", async () => {
+		await (await handlers()).saveLocalConfig({ projectId: "p1", worktreePath: "/Users/me/src/repo", setupScript: "y" });
+		expect(mocks.saveRepoLocalConfig).toHaveBeenCalledWith("/Users/me/src/repo", { setupScript: "y" });
+	});
+
+	it.each([
+		["a folder no task owns", "/tmp/elsewhere"],
+		["a traversal out of a worktree", "/wt/../etc"],
+		["a subfolder of a worktree", "/wt/nested"],
+	])("refuses %s for every config call", async (_what, worktreePath) => {
+		const h = await handlers();
+		await expect(h.saveRepoConfig({ projectId: "p1", worktreePath, autoCommit: true, setupScript: "x" })).rejects.toThrow("Not a worktree of this project");
+		await expect(h.saveLocalConfig({ projectId: "p1", worktreePath, setupScript: "x" })).rejects.toThrow("Not a worktree of this project");
+		await expect(h.getProjectConfigs({ projectId: "p1", worktreePath })).rejects.toThrow("Not a worktree of this project");
+		await expect(h.getRepoConfigSources({ projectId: "p1", worktreePath })).rejects.toThrow("Not a worktree of this project");
+		expect(mocks.saveRepoConfig).not.toHaveBeenCalled();
+		expect(mocks.saveRepoLocalConfig).not.toHaveBeenCalled();
+		expect(mocks.loadRepoConfigRaw).not.toHaveBeenCalled();
+		expect(mocks.getConfigSources).not.toHaveBeenCalled();
+		expect(mocks.spawn).not.toHaveBeenCalled();
 	});
 });

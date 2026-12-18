@@ -31,9 +31,17 @@ this page and the website all read from it.
 | Find in an HTML artifact | ⌘F | Ctrl+F |
 | Find in an open file preview | ⌘F | Ctrl+F |
 | Send a review comment to the agent (in the comment box) | ⌘Enter | Ctrl+Enter |
-| Media viewer, video: previous / next frame | , / . | , / . |
+| Media viewer, video: previous / next frame (hold to keep stepping) | , / . | , / . |
+| Media viewer, video: go to the start / end | Home / End | Home / End |
+| Media viewer, video: back / forward 15 seconds | J / L | J / L |
 | Media viewer, video: slower / faster playback | ⇧, / ⇧. | Shift+, / Shift+. |
 | Media viewer, video: comment on the current moment | C | C |
+| Media viewer: annotation tools on / off (marks the picture or the paused frame) | M | M |
+| Media viewer, marker tool: point / box / ellipse / arrow (switches annotating on; ⇧-drag for a square or a circle) | P / B / E / A | P / B / E / A |
+| Media viewer: compare two versions A/B (on / off) | V | V |
+| Media viewer, comparing: side by side ↔ wipe / swap A and B | W / X | W / X |
+| Media viewer, comparing video: hear A or B / loop 4 s around the playhead | S / O | S / O |
+| Agent requests dialog: previous / next waiting request | ← / → | ← / → |
 | Split pane vertically / horizontally | ⌘D / ⇧⌘D | Ctrl+Shift+E / Ctrl+Shift+O |
 | Zoom the focused pane (toggle) | ⇧⌘Enter | Ctrl+Shift+Enter |
 | Swap pane with previous / next | ⇧⌘, / ⇧⌘. | Ctrl+Shift+, / Ctrl+Shift+. |

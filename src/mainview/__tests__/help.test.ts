@@ -3,9 +3,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { HELP_TOPICS, REQUIRED_HELP_SURFACES, helpTopic, statusHelpTopicId } from "../help";
 import { APP_SHORTCUTS } from "../keymap";
-import en from "../i18n/translations/en";
-import ru from "../i18n/translations/ru";
-import es from "../i18n/translations/es";
+import { ALL_LOCALES } from "../i18n";
+import { LOCALE_DICTIONARIES } from "../i18n/dictionaries";
 import { ALL_STATUSES } from "../../shared/types";
 
 describe("HELP_TOPICS registry", () => {
@@ -16,7 +15,8 @@ describe("HELP_TOPICS registry", () => {
 
 	it("resolves every title/body key in all locales", () => {
 		for (const topic of HELP_TOPICS) {
-			for (const [name, locale] of [["en", en], ["ru", ru], ["es", es]] as const) {
+			for (const name of ALL_LOCALES) {
+				const locale = LOCALE_DICTIONARIES[name];
 				expect(locale[topic.titleKey], `${topic.id} titleKey missing in ${name}`).toBeTruthy();
 				expect(locale[topic.bodyKey], `${topic.id} bodyKey missing in ${name}`).toBeTruthy();
 			}
@@ -35,8 +35,8 @@ describe("HELP_TOPICS registry", () => {
 	it("resolves link labels in all locales", () => {
 		for (const topic of HELP_TOPICS) {
 			if (!topic.link) continue;
-			for (const locale of [en, ru, es]) {
-				expect(locale[topic.link.labelKey]).toBeTruthy();
+			for (const name of ALL_LOCALES) {
+				expect(LOCALE_DICTIONARIES[name][topic.link.labelKey], `${topic.id} link label missing in ${name}`).toBeTruthy();
 			}
 		}
 	});

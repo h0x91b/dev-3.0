@@ -28,6 +28,7 @@ import type { AgentRateLimitSnapshot, AgentRateLimitsReport } from "../shared/ra
 import {
 	RATE_LIMIT_ACTIVITY_WINDOW_MS,
 	extractCodexSnapshotFromRolloutLines,
+	hasReportedLimits,
 	isRateLimitSnapshotRecent,
 	mergeCodexRateLimitSnapshots,
 	parseAgyQuotaDump,
@@ -111,12 +112,18 @@ const kimiWarned = new Set<string>();
  * skip-permissions` or a preset's `--dangerously-skip-permissions`), which would
  * otherwise trigger a one-time confirmation prompt on startup. When rate-limit
  * tracking is on, statusLine is also routed through `dev3 statusline`. With
- * `awsSsoRefresh`, an expired AWS SSO session opens the browser login itself.
+ * `awsSsoRefresh`, an expired AWS SSO session opens the browser login itself;
+ * `showAccount` makes the wrapper prefix its segment with the account label.
  */
-export function buildClaudeManagedSettings(dev3Bin: string, includeStatusLine: boolean, awsSsoRefresh = false): Record<string, unknown> {
+export function buildClaudeManagedSettings(
+	dev3Bin: string,
+	includeStatusLine: boolean,
+	awsSsoRefresh = false,
+	showAccount = false,
+): Record<string, unknown> {
 	const settings: Record<string, unknown> = { skipDangerousModePermissionPrompt: true };
 	if (includeStatusLine) {
-		settings.statusLine = { type: "command", command: `"${dev3Bin}" statusline` };
+		settings.statusLine = { type: "command", command: `"${dev3Bin}" statusline${showAccount ? " --account" : ""}` };
 	}
 	if (awsSsoRefresh) settings.awsAuthRefresh = AWS_SSO_REFRESH_COMMAND;
 	return settings;
@@ -129,12 +136,12 @@ export function buildClaudeManagedSettings(dev3Bin: string, includeStatusLine: b
  * `awsSsoRefresh`. Returns null when writing fails — callers then simply skip
  * `--settings` injection.
  */
-export function ensureClaudeStatusLineSettings(includeStatusLine = true, awsSsoRefresh = false): string | null {
+export function ensureClaudeStatusLineSettings(includeStatusLine = true, awsSsoRefresh = false, showAccount = false): string | null {
 	const path = awsSsoRefresh ? CLAUDE_BEDROCK_SSO_SETTINGS_PATH : CLAUDE_STATUSLINE_SETTINGS_PATH;
 	try {
 		mkdirSync(RATE_LIMITS_DIR, { recursive: true });
 		const dev3Bin = join(homedir(), ".dev3.0", "bin", "dev3");
-		const desired = JSON.stringify(buildClaudeManagedSettings(dev3Bin, includeStatusLine, awsSsoRefresh));
+		const desired = JSON.stringify(buildClaudeManagedSettings(dev3Bin, includeStatusLine, awsSsoRefresh, showAccount));
 		let current = "";
 		try {
 			current = readFileSync(path, "utf-8");
@@ -245,7 +252,7 @@ export function readClaudeSessionDumps(dir: string = CLAUDE_SESSION_STATS_DIR, n
 	return sessions.sort((a, b) => b.capturedAt - a.capturedAt);
 }
 
-/** Statuses in which the task waits on the user, so an expiring cache is theirs to save. */
+/** Statuses in which the task waits on the user, so an expiring cache is theirs to save. A hibernated task has no live cache. */
 const AWAITING_USER_STATUSES: readonly TaskStatus[] = ["user-questions", "review-by-user"];
 
 /** Attach board identity and drop sessions whose task is gone or finished. No cap:
@@ -280,7 +287,7 @@ export async function attachTaskIdentity(
 					seq: task.seq,
 					projectName: project.name,
 					projectId: project.id,
-					awaitingUser: AWAITING_USER_STATUSES.includes(task.status),
+					awaitingUser: !task.hibernated && AWAITING_USER_STATUSES.includes(task.status),
 				});
 			}
 		} catch (err) {
@@ -545,6 +552,14 @@ export function attributeManagedConfigDir(
 	return { ...rest, accountId };
 }
 
+/** A reading with limits is never displaced by one without; otherwise the newer reading wins. */
+export function shouldReplaceSnapshot(existing: AgentRateLimitSnapshot, snapshot: AgentRateLimitSnapshot): boolean {
+	const hadLimits = hasReportedLimits(existing);
+	const hasLimits = hasReportedLimits(snapshot);
+	if (hadLimits !== hasLimits) return hasLimits;
+	return rateLimitActivityAt(snapshot) > rateLimitActivityAt(existing) || snapshot.capturedAt > existing.capturedAt;
+}
+
 const SOURCE_ORDER: Record<AgentRateLimitSnapshot["source"], number> = { claude: 0, codex: 1, kimi: 2, agy: 3 };
 
 export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport> {
@@ -560,9 +575,7 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 		snapshot = withElapsedResets(snapshot, now);
 		const key = rateLimitLoginKey(snapshot);
 		const existing = byAccount.get(key);
-		if (!existing || rateLimitActivityAt(snapshot) > rateLimitActivityAt(existing) || snapshot.capturedAt > existing.capturedAt) {
-			byAccount.set(key, snapshot);
-		}
+		if (!existing || shouldReplaceSnapshot(existing, snapshot)) byAccount.set(key, snapshot);
 	};
 
 	// Claude's statusline wrapper writes one legacy/system dump and one additive

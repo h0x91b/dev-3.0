@@ -1,5 +1,12 @@
 import type { TaskStatus } from "./types";
 
+/**
+ * An agent's approval dialog opens only after the user has neither typed nor clicked
+ * in the app for this long (`src/mainview/unsolicited-dialog-turn.ts`); the CLI's
+ * wait says so (`src/cli/launch-approval.ts`).
+ */
+export const UNSOLICITED_DIALOG_IDLE_MS = 15_000;
+
 /** The approvals that destroy a worktree, and the status each one moves to. */
 export type DestructiveApprovalKind = "complete" | "cancel" | "reset";
 
