@@ -112,9 +112,17 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 
 	// Editing borrows the box: the draft waits and comes back when the edit is sent or cancelled.
 	const stash = useRef<string | null>(null);
+	const original = useRef("");
+	const endedHere = useRef(false);
+	const endEdit = () => {
+		endedHere.current = true;
+		onEditEnd?.();
+	};
 	useEffect(() => {
 		if (editing) {
 			stash.current ??= drafts.get(taskId) ?? "";
+			original.current = editing.text;
+			endedHere.current = false;
 			setText(editing.text);
 			setError(null);
 			requestAnimationFrame(() => {
@@ -123,8 +131,11 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 				input?.setSelectionRange(editing.text.length, editing.text.length);
 			});
 		} else if (stash.current !== null) {
-			setText(stash.current);
-			drafts.set(taskId, stash.current);
+			// An edit ended from outside (a turn started) keeps its typed text, merged like a not-run send.
+			const kept = !endedHere.current && text.trim() && text !== original.current;
+			const restored = kept && stash.current.trim() ? `${text}\n\n${stash.current}` : kept ? text : stash.current;
+			setText(restored);
+			drafts.set(taskId, restored);
 			stash.current = null;
 		}
 	}, [editing?.entryId]);
@@ -306,14 +317,17 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		setSending(true);
 		setError(null);
 		sent.set(taskId, { text, runId: null });
+		// Its own turn may start before the answer lands: that end is a send, not an interruption.
+		endedHere.current = true;
 		try {
 			const { runId } = await api.request.editHarnessMessage({ projectId, taskId, entryId: edit.entryId, text });
 			const mine = sent.get(taskId);
 			if (mine?.text === text) mine.runId = runId;
 			setSentRunId(runId);
-			onEditEnd?.();
+			endEdit();
 		} catch (err) {
 			sent.delete(taskId);
+			endedHere.current = false;
 			// Still editing: the edited text is not lost.
 			setError(t("harness.editFailed", { error: String((err as Error)?.message ?? err) }));
 		} finally {
@@ -380,7 +394,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		}
 		if (editing && e.key === "Escape" && !e.nativeEvent.isComposing) {
 			e.preventDefault();
-			onEditEnd?.();
+			endEdit();
 			return;
 		}
 		// typing: false — this box is the field; its own bare ↑ is meant for it, not left to typing.
@@ -439,7 +453,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 				{editing && (
 					<div className="flex items-center gap-2 text-xs text-fg-2" data-testid="harness-editing">
 						<span id="harness-editing-note" className="min-w-0 flex-1 text-pretty">{t("harness.editing")}</span>
-						<button type="button" onClick={() => onEditEnd?.()} className={`ghost shrink-0 px-2 py-1 text-xs ${TOUCH_TARGET}`} data-testid="harness-edit-cancel">
+						<button type="button" onClick={endEdit} className={`ghost shrink-0 px-2 py-1 text-xs ${TOUCH_TARGET}`} data-testid="harness-edit-cancel">
 							{t("harness.editCancel")}
 						</button>
 					</div>

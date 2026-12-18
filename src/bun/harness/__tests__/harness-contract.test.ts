@@ -81,6 +81,7 @@ const SCENARIOS = [
 	"composer-commands",
 	"thinking-level",
 	"edit-message",
+	"edit-stop",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -303,6 +304,29 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.nextOutcome).toBe("settled");
 		expect(out.afterNext).toEqual([{ text: "one", edited: false }, { text: "two, deeper", edited: true }, { text: "three", edited: false }]);
 	});
+
+	it("restores the old branch when an edit is stopped before its message lands, and still ends the turn if that fails (review 2683 D2, D3)", () => {
+		const out = output<{
+			landed: { outcome: string; promptSent?: boolean; requests: number };
+			afterLanded: string[];
+			stopped: { outcome: string; promptSent?: boolean; requests: number };
+			afterStop: string[];
+			failed: { outcome: string; promptSent?: boolean; error?: string };
+			undone: number;
+		}>("edit-stop");
+		// A stop during an input hook does not keep pi from starting the run: the edited message lands, unanswered.
+		expect(out.landed).toEqual({ outcome: "aborted", promptSent: true, requests: 0 });
+		expect(out.afterLanded).toEqual(["one", "two, landed"]);
+		// Stopped and then refused by the preflight: never landed, so not sent, and the message it meant to replace is back.
+		expect(out.stopped).toEqual({ outcome: "aborted", promptSent: false, requests: 0 });
+		expect(out.afterStop).toEqual(["one", "two, landed"]);
+		// The session file refuses the restore's append: the turn resolves anyway and says why.
+		expect(out.failed.outcome).toBe("error");
+		expect(out.failed.error).toMatch(/keyless/i);
+		expect(out.failed.error).toMatch(/could not restore the earlier message/);
+		expect(out.undone).toBe(1);
+	});
+
 
 	it("runs a subagent at the effort its call asked for, else at the task's, and refuses one its model does not take (H9)", () => {
 		const { subagents } = output<{ subagents: { outcome: string; childEfforts: string[]; toolResults: string[]; started: string[]; childFiles: number } }>("thinking-level");

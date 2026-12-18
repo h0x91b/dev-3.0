@@ -9,7 +9,7 @@
  * no network, an isolated agent dir, and nothing under `~/.pi`.
  */
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -428,6 +428,54 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			afterSwitch: afterSwitch.map(({ text, edited: flag }) => ({ text, edited: flag })),
 			afterNext: (await users()).map(({ text, edited: flag }) => ({ text, edited: flag })),
 			nextOutcome: next.result.outcome,
+		};
+	},
+
+	/**
+	 * Review 2683 delta D2/D3. pi's input hooks run before its preflight, so holding one gives a window: a stop there on a
+	 * keyed model still lands the message (pi starts the run anyway); on a keyless one the preflight throws after it, so
+	 * the edit never lands and the old branch must come back, even when restoring it cannot be written.
+	 */
+	async "edit-stop"() {
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.keyless = { baseUrl: fake.baseUrl, api: "openai-completions", models: [{ id: "fake-text", contextWindow: 128_000 }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const marker = join(workDir, "held-edit-stop");
+		const flag = join(workDir, "hold-edit-stop");
+		const worker = spawnWorker({ CONTRACT_HOLD_STAGE: "input", CONTRACT_HOLD_MARKER: marker, CONTRACT_HOLD_FLAG: flag });
+		const extensionPaths = [join(extDir, "hold.ts")];
+		const fakeText = { provider: "fake", id: "fake-text" };
+		const turn = (overrides: Partial<HarnessTurnRequest>, whileHeld?: (runId: string) => void) =>
+			observe(worker, request({ sessionId: "edit-stop", model: fakeText, extensionPaths, ...overrides }), whileHeld && (async (runId) => {
+				await waitFor(() => existsSync(marker), "the held input stage");
+				rmSync(marker);
+				whileHeld(runId);
+			}));
+		const users = async () => (await readHarnessTranscript(sessionDir, "edit-stop")).messages.filter((m) => m.role === "user");
+		const texts = async () => (await users()).map((m) => (m.role === "user" ? m.text : ""));
+		const newest = async () => (await users()).pop()?.id as string;
+		await turn({ prompt: "one" });
+		await turn({ prompt: "two" });
+		writeFileSync(flag, "");
+		const stop = (runId: string) => void worker.abort(runId, 10_000);
+		const landed = await turn({ prompt: "two, landed", edit: { entryId: await newest() } }, stop);
+		const afterLanded = await texts();
+		const keyless = { provider: "keyless", id: "fake-text" };
+		const stopped = await turn({ prompt: "two, stopped", edit: { entryId: await newest() }, model: keyless }, stop);
+		const afterStop = await texts();
+		const file = findHarnessSessionFile(sessionDir, "edit-stop") as string;
+		const failed = await turn({ prompt: "two, unrestorable", edit: { entryId: await newest() }, model: keyless }, () => chmodSync(file, 0o444));
+		chmodSync(file, 0o644);
+		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		const undone = readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((entry) => entry.type === "custom" && entry.customType === "dev3-edit-undone").length;
+		return {
+			landed: { outcome: landed.result.outcome, promptSent: landed.result.promptSent, requests: landed.requests.length },
+			afterLanded,
+			stopped: { outcome: stopped.result.outcome, promptSent: stopped.result.promptSent, requests: stopped.requests.length },
+			afterStop,
+			failed: { outcome: failed.result.outcome, promptSent: failed.result.promptSent, error: failed.result.error },
+			undone,
 		};
 	},
 

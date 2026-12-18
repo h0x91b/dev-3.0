@@ -339,7 +339,13 @@ export function startHarnessTurn(
 		markStopped();
 		unsubscribe?.();
 		// An edited message that never landed: the old branch is the conversation again, and a handled command did run.
-		const undone = session && edit ? undoUnsentEdit(session, edit) : false;
+		let undone = false;
+		try {
+			undone = session && edit ? undoUnsentEdit(session, edit) : false;
+		} catch (err) {
+			// A failed append must not leave the turn unresolved: the edit's branch simply stays.
+			error = [error, `could not restore the earlier message: ${(err as Error)?.message ?? err}`].filter(Boolean).join("; ");
+		}
 		// A subagent's answer is what it said last, never a tool's output.
 		const last = session ? lastAssistantText(session, request.subagent !== undefined) : { text: "" };
 		const usage = session ? usageOf(session, subscriptions) : undefined;

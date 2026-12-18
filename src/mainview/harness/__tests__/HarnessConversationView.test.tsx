@@ -1960,8 +1960,36 @@ describe("editing the newest message (H8 item 8)", () => {
 		await screen.findByText("second reply");
 		fireEvent.change(input(), { target: { value: "a draft" } });
 		fireEvent.click(editButtons()[0]);
+		fireEvent.change(input(), { target: { value: "second ask, rewritten" } });
 		push({ runId: "run-q", kind: "turn-started", prompt: "queued from another agent", at: "" });
 		expect(screen.queryByTestId("harness-editing")).toBeNull();
+		// The rewrite is not lost: it comes back merged with the draft, like a send that never ran.
+		expect(input().value).toBe("second ask, rewritten\n\na draft");
+	});
+
+	it("brings back only the draft when a turn starts during an untouched edit", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		renderView();
+		await screen.findByText("second reply");
+		fireEvent.change(input(), { target: { value: "a draft" } });
+		fireEvent.click(editButtons()[0]);
+		push({ runId: "run-q", kind: "turn-started", prompt: "queued from another agent", at: "" });
+		expect(input().value).toBe("a draft");
+	});
+
+	it("does not keep a sent edit when its own turn starts before the send answers", async () => {
+		let answer: (value: { runId: string }) => void = () => {};
+		request.editHarnessMessage.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		renderView();
+		await screen.findByText("second reply");
+		fireEvent.change(input(), { target: { value: "a draft" } });
+		fireEvent.click(editButtons()[0]);
+		fireEvent.change(input(), { target: { value: "second ask, fixed" } });
+		fireEvent.keyDown(input(), { key: "Enter", code: "Enter" });
+		await waitFor(() => expect(request.editHarnessMessage).toHaveBeenCalled());
+		push({ runId: "run-e", kind: "turn-started", prompt: "second ask, fixed", at: "" });
+		await act(async () => answer({ runId: "run-e" }));
 		expect(input().value).toBe("a draft");
 	});
 
