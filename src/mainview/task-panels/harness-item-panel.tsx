@@ -2,7 +2,8 @@ import type { Context } from "cordis";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { ToolDetail, ToolHeadline, toolSummary } from "../harness/HarnessBlocks";
 import { SubagentDetail } from "../harness/SubagentCard";
-import type { TFunction } from "../i18n";
+import { MessageImagePanel } from "../harness/MessageImages";
+import { type TFunction, useT } from "../i18n";
 import { getHarnessItem, setHarnessItemRegistrar, useHarnessItem } from "../harness/item-tabs";
 import type { TaskPanelDef } from "./registry";
 
@@ -22,6 +23,7 @@ export function clipMiddle(text: string, max: number): string {
 export function itemTitle(panelId: string, t: TFunction): string {
 	const item = getHarnessItem(panelId);
 	if (!item) return panelId;
+	if (item.kind === "image" && item.image) return t("harness.imageLabel", { n: String(item.image.position + 1) });
 	if (item.kind === "subagent") {
 		const label = item.result?.subagent?.label ?? (typeof item.args.label === "string" ? item.args.label : "");
 		const kind = t("harnessSubagent.kind");
@@ -36,7 +38,15 @@ export function itemTitle(panelId: string, t: TFunction): string {
 
 function HarnessItemPanel({ panelId }: { panelId: string }) {
 	const item = useHarnessItem(panelId);
+	const t = useT();
 	if (!item) return null;
+	if (item.kind === "image" && item.image) {
+		return (
+			<div className="flex h-full min-h-0 flex-col overflow-auto p-3" data-testid="harness-item-panel">
+				<MessageImagePanel projectId={item.projectId} taskId={item.taskId} entryId={item.image.entryId} index={item.image.index} label={t("harness.imageLabel", { n: String(item.image.position + 1) })} />
+			</div>
+		);
+	}
 	if (item.kind === "subagent") {
 		return (
 			<div className="flex h-full min-h-0 flex-col gap-3 overflow-auto p-3 text-sm" data-testid="harness-item-panel">

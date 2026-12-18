@@ -17,6 +17,7 @@ const request = vi.hoisted(() => ({
 	listExtensions: vi.fn(),
 	getHarnessUsage: vi.fn(),
 	readFilePreview: vi.fn(),
+	readHarnessMessageImage: vi.fn(async ({ index }: { index: number }) => ({ dataUrl: index === 0 ? "data:image/png;base64,aW1n" : null })),
 }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 
@@ -78,6 +79,22 @@ beforeEach(async () => {
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [] });
 	request.getHarnessUsage.mockResolvedValue({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0 });
 	await installTaskPanelBuiltins();
+});
+
+describe("image tabs (A1)", () => {
+	it("opens an attached image as a dock tab named for its place, and says so when the session lost it", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text: "look", at: "", images: [{ index: 0, mimeType: "image/png" }, { index: 1, mimeType: "image/png" }] }]));
+		renderScreen();
+		const [first, second] = await screen.findAllByTestId("harness-message-image");
+		fireEvent.click(first);
+		const panelId = itemPanelId("t1", "image:u1/0");
+		expect(getTaskDock("t1").active).toBe(panelId);
+		expect(await screen.findByRole("tab", { name: /Image 1/ })).toBeInTheDocument();
+		await waitFor(() => expect(screen.getByTestId("harness-image-panel").getAttribute("src")).toBe("data:image/png;base64,aW1n"));
+		expect(first.getAttribute("aria-current")).toBe("true");
+		fireEvent.click(second);
+		expect(await screen.findByText("This image is no longer in the conversation.")).toBeInTheDocument();
+	});
 });
 
 describe("item tab keys (review 2684 delta W1)", () => {
