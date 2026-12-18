@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { HarnessAgentMessagePart, HarnessApprovalBinding, HarnessBlock, HarnessQuestion, HarnessToolResult, HarnessTranscriptMessage, HarnessUserPart } from "../../shared/harness-conversation";
+import { editableMessageId, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessQuestion, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
@@ -15,6 +15,8 @@ import { TaskRefText } from "./TaskRefText";
 import type { Route } from "../state";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
 import { modelDividers } from "../harness/model-dividers";
+import { TOUCH_TARGET } from "../harness/touch-target";
+import type { HarnessEdit } from "../harness/HarnessComposer";
 import { formatTokens } from "../harness/composer-commands";
 
 /** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
@@ -69,10 +71,16 @@ interface UserBubbleProps {
 	parts?: HarnessUserPart[];
 	projectId: string;
 	taskId: string;
+	/** The user's newest message, while it can be edited: the bubble offers Edit. */
+	onEdit?: () => void;
+	/** It replaced an earlier message (H8 item 8). */
+	edited?: boolean;
+	/** The composer is editing it now. */
+	editing?: boolean;
 }
 
 // Memoized, as are the agent's blocks: a streamed delta re-renders the view, and only the live block has changed.
-const UserBubble = memo(function UserBubble({ text, parts, projectId, taskId }: UserBubbleProps) {
+const UserBubble = memo(function UserBubble({ text, parts, projectId, taskId, onEdit, edited, editing }: UserBubbleProps) {
 	const t = useT();
 	return (
 		<div className="flex flex-col items-end gap-2">
@@ -80,11 +88,31 @@ const UserBubble = memo(function UserBubble({ text, parts, projectId, taskId }: 
 				part.kind === "agent-message" ? (
 					<TrafficCard key={index} part={part} projectId={projectId} taskId={taskId} />
 				) : (
-					<article key={index} className="flex w-full justify-end" data-testid="harness-user-message">
+					<article key={index} className="group flex w-full items-center justify-end gap-1" data-testid="harness-user-message">
 						<h3 className="sr-only">{t("harness.you")}</h3>
-						<p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-raised px-3.5 py-2 text-sm text-fg">{part.text}</p>
+						{onEdit && !editing && (
+							// Shown on hover or focus; always on touch, where there is no hover.
+							<button
+								type="button"
+								onClick={onEdit}
+								aria-label={t("harness.editMessage")}
+								title={t("harness.editMessage")}
+								className={`ghost flex shrink-0 items-center justify-center rounded-md p-1.5 text-fg-muted opacity-0 transition-opacity hover:text-fg focus-visible:opacity-100 group-hover:opacity-100 max-sm:opacity-100 [@media(pointer:coarse)]:opacity-100 ${TOUCH_TARGET}`}
+								data-testid="harness-edit-message"
+							>
+								<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+									<path d="M11.5 2.5l2 2L6 12l-2.75.75L4 10l7.5-7.5z" />
+								</svg>
+							</button>
+						)}
+						<p className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-raised px-3.5 py-2 text-sm text-fg ${editing ? "opacity-60" : ""}`}>{part.text}</p>
 					</article>
 				),
+			)}
+			{edited && (
+				<span className="text-xs text-fg-muted" data-testid="harness-edited">
+					{t("harness.edited")}
+				</span>
 			)}
 		</div>
 	);
@@ -501,7 +529,14 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const lastScrollTop = useRef(0);
 	const [announcement, setAnnouncement] = useState("");
 
-	const messages = useMemo(() => (state.status === "ready" ? state.conversation.messages : []), [state]);
+	// An edit's turn hides the message it replaces and everything after it, until the new branch is read back.
+	const replaces = live?.replaces;
+	const messages = useMemo(() => {
+		const transcript = stored ?? [];
+		const cut = replaces ? transcript.findIndex((message) => message.id === replaces) : -1;
+		return cut >= 0 ? transcript.slice(0, cut) : transcript;
+	}, [stored, replaces]);
+	const [editing, setEditing] = useState<HarnessEdit | null>(null);
 	// pi stores a message with its tool calls at its end, before the first starts: a view that opened in between
 	// already shows those calls from the transcript, so their live starts add nothing (review 2571 W1).
 	const storedToolIds = useMemo(
@@ -673,6 +708,13 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const empty = messages.length === 0 && !live;
 	const model = composer.choice?.model ? `${composer.choice.model.provider}/${composer.choice.model.id}` : t("harness.modelDefault");
 	const dividers = modelDividers(messages);
+	// Only while idle, nothing waits for a decision, and the message is shown as its own bubble.
+	const editableId = running === null && !newerVersion && !hibernated && composer.choice && !state.conversation.approval ? editableMessageId(messages) : null;
+	const editableIndex = editableId ? messages.findIndex((message) => message.id === editableId) : -1;
+	const editable = editableIndex >= 0 && !folded.has(editableIndex) ? (messages[editableIndex] as Extract<HarnessTranscriptMessage, { role: "user" }>) : null;
+	const startEdit = editable ? () => setEditing({ entryId: editable.id, text: editable.text }) : undefined;
+	// Only while its message can still be edited: a turn that started meanwhile ends the edit (W3).
+	const activeEdit = editing && editing.entryId === editable?.id ? editing : null;
 
 	return (
 		<section data-testid="harness-conversation-view" aria-label={t("harness.conversationLabel")} className="relative flex h-full w-full min-h-0 flex-col bg-base">
@@ -695,7 +737,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 							)}
 							{messages.map((message, index) =>
 								folded.has(index) ? null : message.role === "user" ? (
-									<UserBubble key={messageKey(message, index)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} />
+									<UserBubble key={messageKey(message, index)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />
 								) : message.role === "approval" ? (
 									<ItemScopeContext.Provider key={messageKey(message, index)} value={storedItemScope(message.id)}>
 										<ApprovalRecord decision={message.decision} blocks={message.blocks} projectId={projectId} taskId={taskId} />
@@ -772,7 +814,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>
-			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} onThinkingLevel={setThinkingLevel} navigate={navigate} />
+			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} onThinkingLevel={setThinkingLevel} navigate={navigate} editing={activeEdit} onEditLast={startEdit} onEditEnd={() => setEditing(null)} />
 		</section>
 	);
 }

@@ -126,6 +126,8 @@ describe("subagentRequest", () => {
 		prompt: "own",
 		// A child runs its task; a compaction is the parent's own turn (H8 item 6).
 		compact: "excluded",
+		// Editing a message is the parent's own turn too (H8 item 8).
+		edit: "excluded",
 		model: "own",
 		thinkingLevel: "copied",
 		foreignCode: "copied",

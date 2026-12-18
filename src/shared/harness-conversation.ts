@@ -83,6 +83,8 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				text: string;
 				/** Set when dev3 delivered this turn from its inbox and every piece matches what it recorded. */
 				parts?: HarnessUserPart[];
+				/** The user edited it: it replaced an earlier message, which stays in the session on its own branch. */
+				edited?: true;
 		  }
 		| {
 				role: "assistant";
@@ -298,7 +300,7 @@ export interface HarnessSubagentTranscript {
 
 export type HarnessConversationEvent = HarnessConversationEventBase &
 	(
-		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; compact?: true }
+		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; compact?: true; replaces?: string }
 		| { kind: "assistant-delta"; delta: string }
 		| { kind: "thinking-delta"; delta: string }
 		/** One assistant message finished; the next delta starts a new one. */
@@ -330,3 +332,17 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "subagent-tool-ended"; subagentId: string; toolCallId: string; result: HarnessToolResult }
 		| { kind: "subagent-ended"; subagentId: string; outcome: HarnessTurnOutcome; usage: HarnessSubagentUsage; durationMs: number }
 	);
+
+/**
+ * The message the user can edit (H8 item 8): the newest user message, when they wrote it themselves and no compaction
+ * came after it. Null otherwise. The host checks the same rule again before it branches the session.
+ */
+export function editableMessageId(messages: readonly HarnessTranscriptMessage[]): string | null {
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index];
+		if (message.role === "compaction") return null;
+		if (message.role !== "user") continue;
+		return message.parts?.some((part) => part.kind === "agent-message") ? null : message.id;
+	}
+	return null;
+}

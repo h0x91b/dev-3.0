@@ -9,7 +9,7 @@
  * no network, an isolated agent dir, and nothing under `~/.pi`.
  */
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -359,6 +359,126 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			afterMessages: after.requests[0]?.messages,
 			transcript: messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text } : m.role === "compaction" ? { role: m.role, tokensBefore: typeof m.tokensBefore } : { role: m.role })),
 			usage: await readHarnessUsage(sessionDir, "commands"),
+		};
+	},
+
+	/**
+	 * H8 item 8: editing the newest message branches the session. The old message stays in the file, earlier requests
+	 * keep their bytes, and what the replaced reply spent still counts. An edit pi never got is reported as not sent.
+	 */
+	async "edit-message"() {
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		const priced = { input: 1000, output: 1000, cacheRead: 0, cacheWrite: 0 };
+		models.providers.fake.models = models.providers.fake.models.map((model: { id: string }) => (model.id === "fake-text" ? { ...model, cost: priced } : model));
+		// No key: pi's prompt preflight throws after the edit branched (review 2683 W1).
+		models.providers.keyless = { baseUrl: fake.baseUrl, api: "openai-completions", models: [{ id: "fake-text", contextWindow: 128_000 }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const worker = spawnWorker();
+		const turn = (overrides: Partial<HarnessTurnRequest>) => observe(worker, request({ sessionId: "edit", model: { provider: "fake", id: "fake-text" }, ...overrides }));
+		const users = async () => (await readHarnessTranscript(sessionDir, "edit")).messages.filter((m) => m.role === "user").map((m) => ({ id: m.id, text: m.role === "user" ? m.text : "", edited: m.role === "user" && m.edited === true }));
+		await turn({ prompt: "one" });
+		const second = await turn({ prompt: "two" });
+		const [first, last] = await users();
+		const spentBefore = (await readHarnessUsage(sessionDir, "edit")).costByProvider.fake ?? 0;
+		const stale = await turn({ prompt: "nope", edit: { entryId: first.id } });
+		const edited = await turn({ prompt: "two, edited", edit: { entryId: last.id } });
+		const afterEdit = await users();
+		const file = findHarnessSessionFile(sessionDir, "edit") as string;
+		const entries = readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+		const replies = entries.filter((entry) => entry.type === "message" && entry.message.role === "assistant");
+		const newReplyCost = replies[replies.length - 1].message.usage.cost.total;
+		const usageAfterEdit = await readHarnessUsage(sessionDir, "edit");
+		// An extension command handles the edited text: it ran, pi appends no message, and the edited branch stays (W1, N2).
+		const handled = await turn({ prompt: "/hello", edit: { entryId: afterEdit[1].id }, extensionPaths: [join(extDir, "echo.ts")] });
+		const afterHandled = await users();
+		// pi's preflight refuses the keyless provider after the branch: the conversation must still show "two, edited" (W1).
+		const keyless = await turn({ prompt: "two, offline", edit: { entryId: afterEdit[1].id }, model: { provider: "keyless", id: "fake-text" } });
+		const afterKeyless = await users();
+		// Another model and effort: pi records the switch between the marker and the message (W2).
+		const switched = await turn({ prompt: "two, deeper", edit: { entryId: afterEdit[1].id }, model: { provider: "fake", id: "fake-reasoning" }, thinkingLevel: "high" });
+		const afterSwitch = await users();
+		const next = await turn({ prompt: "three" });
+		await worker.terminate();
+		const finalEntries = readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; id: string; parentId: string | null; customType?: string; message?: { role?: string; content?: unknown } });
+		const switchedMarker = finalEntries.filter((entry) => entry.type === "custom" && entry.customType === "dev3-edit").pop();
+		const between: string[] = [];
+		for (let entry = finalEntries.find((e) => e.type === "message" && e.message?.role === "user" && JSON.stringify(e.message.content).includes("two, deeper")); entry && entry.parentId !== switchedMarker?.id; ) {
+			entry = finalEntries.find((e) => e.id === entry?.parentId);
+			if (entry) between.push(entry.type);
+		}
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		// In this process, not a scenario of its own: every scenario runs at once, and CI's timing-bound ones feel each extra one.
+		const stop = await scenarios["edit-stop"]();
+		return {
+			stop,
+			stale: { outcome: stale.result.outcome, error: stale.result.error, promptSent: stale.result.promptSent, requests: stale.requests.length },
+			edited: { outcome: edited.result.outcome, promptSent: edited.result.promptSent },
+			afterEdit: afterEdit.map(({ text, edited: flag }) => ({ text, edited: flag })),
+			storedUserTexts: entries.filter((entry) => entry.type === "message" && entry.message.role === "user").map((entry) => entry.message.content.map((c: { text?: string }) => c.text ?? "").join("")),
+			carried: entries.filter((entry) => entry.type === "usage").map((entry) => ({ kind: entry.kind, provider: entry.provider, cost: entry.usage.cost.total })),
+			spentBefore,
+			spentAfterEdit: usageAfterEdit.costByProvider.fake ?? 0,
+			newReplyCost,
+			secondRaw: second.requests[0]?.raw ?? [],
+			editedRaw: edited.requests[0]?.raw ?? [],
+			editedMeter: edited.requests[0]?.meters[edited.requests[0].meters.length - 1],
+			handled: { outcome: handled.result.outcome, promptSent: handled.result.promptSent, requests: handled.requests.length },
+			afterHandled: afterHandled.map(({ text, edited: flag }) => ({ text, edited: flag })),
+			keyless: { outcome: keyless.result.outcome, error: keyless.result.error, promptSent: keyless.result.promptSent, requests: keyless.requests.length },
+			afterKeyless: afterKeyless.map(({ text, edited: flag }) => ({ text, edited: flag })),
+			switched: { outcome: switched.result.outcome, promptSent: switched.result.promptSent },
+			switchEntries: between,
+			afterSwitch: afterSwitch.map(({ text, edited: flag }) => ({ text, edited: flag })),
+			afterNext: (await users()).map(({ text, edited: flag }) => ({ text, edited: flag })),
+			nextOutcome: next.result.outcome,
+		};
+	},
+
+	/**
+	 * Review 2683 delta D2/D3. pi's input hooks run before its preflight, so holding one gives a window: a stop there on a
+	 * keyed model still lands the message (pi starts the run anyway); on a keyless one the preflight throws after it, so
+	 * the edit never lands and the old branch must come back, even when restoring it cannot be written.
+	 */
+	async "edit-stop"() {
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.keyless = { baseUrl: fake.baseUrl, api: "openai-completions", models: [{ id: "fake-text", contextWindow: 128_000 }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const marker = join(workDir, "held-edit-stop");
+		const flag = join(workDir, "hold-edit-stop");
+		const worker = spawnWorker({ CONTRACT_HOLD_STAGE: "input", CONTRACT_HOLD_MARKER: marker, CONTRACT_HOLD_FLAG: flag });
+		const extensionPaths = [join(extDir, "hold.ts")];
+		const fakeText = { provider: "fake", id: "fake-text" };
+		const turn = (overrides: Partial<HarnessTurnRequest>, whileHeld?: (runId: string) => void) =>
+			observe(worker, request({ sessionId: "edit-stop", model: fakeText, extensionPaths, ...overrides }), whileHeld && (async (runId) => {
+				await waitFor(() => existsSync(marker), "the held input stage");
+				rmSync(marker);
+				whileHeld(runId);
+			}));
+		const users = async () => (await readHarnessTranscript(sessionDir, "edit-stop")).messages.filter((m) => m.role === "user");
+		const texts = async () => (await users()).map((m) => (m.role === "user" ? m.text : ""));
+		const newest = async () => (await users()).pop()?.id as string;
+		await turn({ prompt: "one" });
+		await turn({ prompt: "two" });
+		writeFileSync(flag, "");
+		const stop = (runId: string) => void worker.abort(runId, 10_000);
+		const landed = await turn({ prompt: "two, landed", edit: { entryId: await newest() } }, stop);
+		const afterLanded = await texts();
+		const keyless = { provider: "keyless", id: "fake-text" };
+		const stopped = await turn({ prompt: "two, stopped", edit: { entryId: await newest() }, model: keyless }, stop);
+		const afterStop = await texts();
+		const file = findHarnessSessionFile(sessionDir, "edit-stop") as string;
+		const failed = await turn({ prompt: "two, unrestorable", edit: { entryId: await newest() }, model: keyless }, () => chmodSync(file, 0o444));
+		chmodSync(file, 0o644);
+		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		const undone = readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((entry) => entry.type === "custom" && entry.customType === "dev3-edit-undone").length;
+		return {
+			landed: { outcome: landed.result.outcome, promptSent: landed.result.promptSent, requests: landed.requests.length },
+			afterLanded,
+			stopped: { outcome: stopped.result.outcome, promptSent: stopped.result.promptSent, requests: stopped.requests.length },
+			afterStop,
+			failed: { outcome: failed.result.outcome, promptSent: failed.result.promptSent, error: failed.result.error },
+			undone,
 		};
 	},
 

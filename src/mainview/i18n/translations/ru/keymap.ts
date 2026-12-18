@@ -51,6 +51,7 @@ const keymap = {
 	"keymap.shortcut.terminalFullscreen": "Переключить иммерсивный fullscreen терминала (только в терминале задачи)",
 	"keymap.shortcut.artifactSearch": "Поиск в открытом HTML-артефакте",
 	"keymap.shortcut.filePreviewSearch": "Поиск в открытом предпросмотре файла",
+	"keymap.shortcut.harnessEditLast": "Изменить последнее сообщение (разговор dev3, пустое поле)",
 	"keymap.shortcut.reviewCommentSend": "Отправить комментарий из ревью агенту",
 	"keymap.shortcut.mediaFrameBack": "Просмотр медиа: кадр назад",
 	"keymap.shortcut.mediaFrameForward": "Просмотр медиа: кадр вперёд",

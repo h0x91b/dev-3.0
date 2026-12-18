@@ -80,6 +80,7 @@ const SCENARIOS = [
 	"meter-subscription",
 	"composer-commands",
 	"thinking-level",
+	"edit-message",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -248,6 +249,83 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.resumed).toEqual({ outcome: "settled", efforts: ["medium"] });
 		expect(out.plain).toEqual({ outcome: "settled", efforts: [null] });
 	});
+
+	it("edits the newest message on a branch of its own, keeping earlier requests and the replaced reply's spend (H8 item 8)", () => {
+		type Users = { text: string; edited: boolean }[];
+		const out = output<{
+			stale: { outcome: string; error?: string; promptSent?: boolean; requests: number };
+			edited: { outcome: string; promptSent?: boolean };
+			afterEdit: Users;
+			storedUserTexts: string[];
+			carried: { kind: string; provider: string; cost: number }[];
+			spentBefore: number;
+			spentAfterEdit: number;
+			newReplyCost: number;
+			secondRaw: string[];
+			editedRaw: string[];
+			editedMeter: string;
+			handled: { outcome: string; promptSent?: boolean; requests: number };
+			afterHandled: Users;
+			keyless: { outcome: string; error?: string; promptSent?: boolean; requests: number };
+			afterKeyless: Users;
+			switched: { outcome: string; promptSent?: boolean };
+			switchEntries: string[];
+			afterSwitch: Users;
+			afterNext: Users;
+			nextOutcome: string;
+		}>("edit-message");
+		// Only the newest message: the worker checks under the lock, and nothing reaches the model.
+		expect(out.stale).toEqual({ outcome: "error", error: "Only the newest message can be edited", promptSent: false, requests: 0 });
+		expect(out.edited).toEqual({ outcome: "settled", promptSent: true });
+		expect(out.afterEdit).toEqual([{ text: "one", edited: false }, { text: "two, edited", edited: true }]);
+		// Append-only: the replaced message is still in the file, on its own branch.
+		expect(out.storedUserTexts).toEqual(["one", "two", "two, edited"]);
+		// The request is the earlier one up to the replaced message (review 2662): same bytes, meter line included.
+		const at = out.secondRaw.findIndex((message) => message.includes('"text":"two"'));
+		expect(at).toBeGreaterThan(0);
+		expect(out.editedRaw.slice(0, at)).toEqual(out.secondRaw.slice(0, at));
+		// The replaced reply's spend is carried onto the new branch: /usage and the meter still count it.
+		expect(out.carried[0]).toEqual({ kind: "dev3-edit", provider: "fake", cost: out.spentBefore / 2 });
+		expect(out.spentAfterEdit).toBeCloseTo(out.spentBefore + out.newReplyCost, 10);
+		expect(out.editedMeter).toBe("[dev3 meter] message 2 · call 1 · context 25 of 128k tokens (0%) · cost so far $0.050");
+		const kept = [{ text: "one", edited: false }, { text: "two, edited", edited: true }];
+		// A command an extension handled did run, like a plain send of it, and the conversation it edited stays (review 2683 W1, N2).
+		expect(out.handled).toEqual({ outcome: "settled", promptSent: true, requests: 0 });
+		expect(out.afterHandled).toEqual(kept);
+		// pi's preflight failed after the branch: not sent, and the message it meant to replace is still there (W1).
+		expect(out.keyless).toMatchObject({ outcome: "error", promptSent: false, requests: 0 });
+		expect(out.keyless.error).toMatch(/keyless/i);
+		expect(out.afterKeyless).toEqual(kept);
+		// A model and effort switch lands between the marker and the message, and the message still reads as edited (W2).
+		expect(out.switchEntries).toEqual(expect.arrayContaining(["thinking_level_change"]));
+		expect(out.switched).toEqual({ outcome: "settled", promptSent: true });
+		expect(out.afterSwitch).toEqual([{ text: "one", edited: false }, { text: "two, deeper", edited: true }]);
+		expect(out.nextOutcome).toBe("settled");
+		expect(out.afterNext).toEqual([{ text: "one", edited: false }, { text: "two, deeper", edited: true }, { text: "three", edited: false }]);
+	});
+
+	it("restores the old branch when an edit is stopped before its message lands, and still ends the turn if that fails (review 2683 D2, D3)", () => {
+		const { stop: out } = output<{ stop: {
+			landed: { outcome: string; promptSent?: boolean; requests: number };
+			afterLanded: string[];
+			stopped: { outcome: string; promptSent?: boolean; requests: number };
+			afterStop: string[];
+			failed: { outcome: string; promptSent?: boolean; error?: string };
+			undone: number;
+		} }>("edit-message");
+		// A stop during an input hook does not keep pi from starting the run: the edited message lands, unanswered.
+		expect(out.landed).toEqual({ outcome: "aborted", promptSent: true, requests: 0 });
+		expect(out.afterLanded).toEqual(["one", "two, landed"]);
+		// Stopped and then refused by the preflight: never landed, so not sent, and the message it meant to replace is back.
+		expect(out.stopped).toEqual({ outcome: "aborted", promptSent: false, requests: 0 });
+		expect(out.afterStop).toEqual(["one", "two, landed"]);
+		// The session file refuses the restore's append: the turn resolves anyway and says why.
+		expect(out.failed.outcome).toBe("error");
+		expect(out.failed.error).toMatch(/keyless/i);
+		expect(out.failed.error).toMatch(/could not restore the earlier message/);
+		expect(out.undone).toBe(1);
+	});
+
 
 	it("runs a subagent at the effort its call asked for, else at the task's, and refuses one its model does not take (H9)", () => {
 		const { subagents } = output<{ subagents: { outcome: string; childEfforts: string[]; toolResults: string[]; started: string[]; childFiles: number } }>("thinking-level");

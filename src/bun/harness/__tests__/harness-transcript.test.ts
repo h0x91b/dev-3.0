@@ -639,3 +639,50 @@ describe("findSubagentSessionFile (H9 slice 3)", () => {
 		expect(subagentFileIn(dir, `${SUBAGENT_DIR}/${childName}`)).toBeNull();
 	});
 });
+
+describe("edited messages in the transcript (H8 item 8, review 2683)", () => {
+	const custom = (id: string, parentId: string, customType: string, n = 3) => JSON.stringify({ type: "custom", id, parentId, timestamp: at(n), customType, data: {} });
+	const change = (id: string, parentId: string, type: string) => JSON.stringify({ type, id, parentId, timestamp: at(3), ...(type === "model_change" ? { provider: "fake", modelId: "fake-reasoning" } : { thinkingLevel: "high" }) });
+	const edited = [
+		header,
+		user("u1", null, "one"),
+		assistant("a1", "u1", [{ type: "text", text: "first reply" }]),
+		user("u2", "a1", "two", 3),
+		assistant("a2", "u2", [{ type: "text", text: "replaced reply" }], {}, 4),
+		custom("m1", "a1", "dev3-edit", 5),
+		change("t1", "m1", "thinking_level_change"),
+		change("c1", "t1", "model_change"),
+		user("u3", "c1", "two, deeper", 6),
+		assistant("a3", "u3", [{ type: "text", text: "new reply" }], {}, 7),
+	];
+
+	it("marks a message edited when pi recorded a model or effort change after the marker (W2)", async () => {
+		const messages = await readHarnessTranscript(session(edited), SESSION);
+		expect(messages.map((m) => [plain(m), m.role === "user" ? m.edited === true : null])).toEqual([
+			["one", false],
+			["first reply", null],
+			["two, deeper", true],
+			["new reply", null],
+		]);
+	});
+
+	it("keeps the mark when the edited message is the oldest on a page (N1)", async () => {
+		const page = await readPage(session(edited), SESSION, 2);
+		expect(page.truncated).toBe(true);
+		expect(page.messages.map((m) => [plain(m), m.role === "user" ? m.edited === true : null])).toEqual([
+			["two, deeper", true],
+			["new reply", null],
+		]);
+	});
+
+	it("follows an undone edit back to the message it meant to replace (W1)", async () => {
+		const undone = [...edited.slice(0, 6), custom("x1", "a2", "dev3-edit-undone", 6)];
+		const messages = await readHarnessTranscript(session(undone), SESSION);
+		expect(messages.map((m) => [plain(m), m.role === "user" ? m.edited === true : null])).toEqual([
+			["one", false],
+			["first reply", null],
+			["two", false],
+			["replaced reply", null],
+		]);
+	});
+});

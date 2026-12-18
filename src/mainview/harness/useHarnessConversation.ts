@@ -25,6 +25,8 @@ export interface HarnessLiveTurn {
 	open: boolean;
 	/** A `/compact` turn: it summarizes the conversation, it answers no message. */
 	compact?: boolean;
+	/** The user's edit: the stored message it replaces, hidden with everything after it while the turn runs. */
+	replaces?: string;
 }
 
 /** What the pushes said about one tool call: its running output, then its result. */
@@ -102,7 +104,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			if (event.projectId !== projectId || event.taskId !== taskId) return;
 			if (event.kind === "turn-started") {
 				setEnded(null);
-				setLive({ runId: event.runId, prompt: event.prompt, ...(event.parts ? { parts: event.parts } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}) });
+				setLive({ runId: event.runId, prompt: event.prompt, ...(event.parts ? { parts: event.parts } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}) });
 				return;
 			}
 			if (event.kind === "turn-ended") {
