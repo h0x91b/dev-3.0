@@ -155,15 +155,14 @@ describe("TaskImageViewer A/B compare — images", () => {
 		expect(screen.getByTestId("compare-stage")).toHaveAttribute("data-layout", "side");
 	});
 
-	it("swaps A and B with X and from the rail, and Escape leaves compare before the viewer", async () => {
+	it("swaps A and B with X, and Escape leaves compare before the viewer", async () => {
 		const onClose = renderViewer(IMAGES, 1);
 		key("v", "KeyV");
 		await screen.findByTestId("compare-stage");
 		key("x", "KeyX");
 		expect(screen.getByTestId("compare-a-label")).toHaveTextContent("v2.png");
-		const railB = document.querySelector<HTMLElement>("[data-compare-side='b']");
-		expect(railB).toHaveAccessibleName("v1.png");
-		await userEvent.click(railB!);
+		expect(document.querySelector<HTMLElement>("[data-compare-side='b']")).toHaveAccessibleName("v1.png");
+		key("x", "KeyX");
 		expect(screen.getByTestId("compare-a-label")).toHaveTextContent("v1.png");
 		key("Escape", "Escape");
 		await waitFor(() => expect(screen.queryByTestId("compare-stage")).toBeNull());
@@ -177,6 +176,92 @@ describe("TaskImageViewer A/B compare — images", () => {
 		expect(screen.queryByTestId("image-viewer-compare")).toBeNull();
 		key("v", "KeyV");
 		expect(screen.queryByTestId("compare-stage")).toBeNull();
+	});
+});
+
+describe("TaskImageViewer — a --vs pair is one item of the history", () => {
+	const HISTORY = [
+		img("one", "one.png"),
+		img("two", "two.png"),
+		img("before", "before.png", { caption: "old header" }),
+		img("after", "after.png", { caption: "new header", compareWith: "before" }),
+		img("three", "three.png"),
+	];
+	const cell = (index: number) => document.querySelector<HTMLElement>(`[data-thumb-index='${index}']`)!;
+	const aLabel = () => screen.getByTestId("compare-a-label");
+	const bLabel = () => screen.getByTestId("compare-b-label");
+
+	it("draws the pair as one split A|B cell and counts it once", async () => {
+		renderViewer(HISTORY, 0);
+		await screen.findByTestId("viewer-main-image");
+		expect(document.querySelectorAll("[data-thumb-index]")).toHaveLength(4);
+		expect(cell(2)).toHaveAttribute("data-thumb-pair", "true");
+		expect(cell(2)).toHaveAccessibleName("Compare before.png with after.png");
+		expect(cell(2).querySelectorAll("[data-testid='viewer-thumb-pair-half']")).toHaveLength(2);
+		expect(screen.getByText("1 / 4")).toBeInTheDocument();
+	});
+
+	it("opens exactly the pair from its cell, and a single cell leaves compare instead of replacing a side", async () => {
+		renderViewer(HISTORY, 0);
+		await screen.findByTestId("viewer-main-image");
+		await userEvent.click(cell(2));
+		expect(await screen.findByTestId("compare-stage")).toBeInTheDocument();
+		expect(aLabel()).toHaveTextContent("before.png");
+		expect(bLabel()).toHaveTextContent("after.png");
+		expect(screen.getByText("3 / 4")).toBeInTheDocument();
+		expect(cell(2)).toHaveAttribute("aria-current", "true");
+
+		await userEvent.click(cell(0));
+		expect(screen.queryByTestId("compare-stage")).toBeNull();
+		expect(screen.getByTestId("viewer-main-image")).toHaveAttribute("alt", "one.png");
+		expect(screen.getByText("1 / 4")).toBeInTheDocument();
+	});
+
+	it("steps over the pair as one item with the arrow keys, compare included", async () => {
+		renderViewer(HISTORY, 1);
+		await screen.findByTestId("viewer-main-image");
+		key("ArrowRight", "ArrowRight");
+		expect(await screen.findByTestId("compare-stage")).toBeInTheDocument();
+		expect(aLabel()).toHaveTextContent("before.png");
+		expect(bLabel()).toHaveTextContent("after.png");
+		key("ArrowRight", "ArrowRight");
+		await waitFor(() => expect(screen.queryByTestId("compare-stage")).toBeNull());
+		expect(screen.getByTestId("viewer-main-image")).toHaveAttribute("alt", "three.png");
+		expect(screen.getByText("4 / 4")).toBeInTheDocument();
+		key("ArrowLeft", "ArrowLeft");
+		expect(await screen.findByTestId("compare-stage")).toBeInTheDocument();
+		key("Home", "Home");
+		await waitFor(() => expect(screen.queryByTestId("compare-stage")).toBeNull());
+		expect(screen.getByText("1 / 4")).toBeInTheDocument();
+	});
+
+	it("counts a new pair once in the new badge", async () => {
+		renderViewer(HISTORY, 2, { newIds: HISTORY.map((item) => item.id) });
+		expect(await screen.findByTestId("image-viewer-new-count")).toHaveTextContent("4 new");
+	});
+
+	it("changes a side only through the A and B pickers, and the pair's cell brings the published pair back", async () => {
+		renderViewer(HISTORY, 2);
+		await screen.findByTestId("compare-stage");
+		fireEvent.change(screen.getByTestId("compare-pick-b"), { target: { value: "three" } });
+		expect(aLabel()).toHaveTextContent("before.png");
+		expect(bLabel()).toHaveTextContent("three.png");
+		expect(cell(3)).toHaveAttribute("data-compare-side", "b");
+		fireEvent.change(screen.getByTestId("compare-pick-a"), { target: { value: "one" } });
+		expect(aLabel()).toHaveTextContent("one.png");
+		expect(bLabel()).toHaveTextContent("three.png");
+		expect(cell(0)).toHaveAttribute("aria-current", "true");
+
+		await userEvent.click(cell(2));
+		expect(aLabel()).toHaveTextContent("before.png");
+		expect(bLabel()).toHaveTextContent("after.png");
+	});
+
+	it("shows the halves of a pair whose one side was deleted as two cells of their own", async () => {
+		renderViewer(HISTORY.map((item) => (item.id === "after" ? { ...item, removedAt: 5 } : item)), 0);
+		await screen.findByTestId("viewer-main-image");
+		expect(document.querySelectorAll("[data-thumb-index]")).toHaveLength(5);
+		expect(document.querySelector("[data-thumb-pair]")).toBeNull();
 	});
 });
 
@@ -334,7 +419,7 @@ describe("TaskImageViewer A/B compare — video", () => {
 	});
 
 	it("keeps the playhead when compare opens and closes", async () => {
-		renderViewer(PAIR, 0);
+		renderViewer([vid("a", "v1.mp4"), vid("b", "v2.mp4")], 0);
 		const normal = (await screen.findByTestId("viewer-main-video")) as HTMLVideoElement;
 		act(() => { normal.currentTime = 7; });
 		key("v", "KeyV");
@@ -373,11 +458,11 @@ describe("TaskImageViewer A/B compare — video", () => {
 		expect((screen.getByTestId("compare-b-video") as HTMLVideoElement).currentTime).toBeCloseTo(6);
 	});
 
-	it("does not open compared for a pair the reviewer has already seen", async () => {
+	it("opens a pair already seen compared as well, A on the left, whichever half it was opened on", async () => {
 		renderViewer(PAIR, 1);
-		await screen.findByTestId("viewer-main-video");
-		expect(screen.queryByTestId("compare-stage")).toBeNull();
-		expect(screen.getByTestId("image-viewer-compare")).toHaveAttribute("aria-pressed", "false");
+		expect(await screen.findByTestId("compare-stage")).toBeInTheDocument();
+		expect(await screen.findByTestId("compare-a-video")).toHaveAttribute("src", "http://127.0.0.1:4242/wt/shared-images/a.mp4");
+		expect(screen.getByTestId("image-viewer-compare")).toHaveAttribute("aria-pressed", "true");
 	});
 
 	it("lets only one side be heard, switched with S", async () => {
