@@ -67,8 +67,14 @@ already hosts the artifact and agent-output panels in the same place, with tabs,
   while streaming), because a provider may repeat a call id across turns. When pi stores the streaming message, the
   view moves an open live tab to the stored key in place (`carryLiveItemTabs`, `replaceTaskPanel`), and a row opened
   inline stays open the same way. The swap remounts the tab and its panel, so focus on either moves to the new tab.
-  A live tab whose call never got stored (the turn failed or stopped first) says "No result" once no turn runs
-  (`settleLiveItemTabs`). Two calls with one id inside one turn still share a tab, as the live tool state does. A subagent card is an item too, keyed the same way by the parent's call id, which
+  A live tab whose call never got stored (the turn failed or stopped first) says "No result" after the next
+  transcript read, unless its run still runs (`settleLiveItemTabs`). The transcript has no run ids, so a run owns
+  the assistant messages stored from its start up to the next run's (`run-scope.ts`). Starts come with every read
+  from the ledger's `run-start.at` (`runStarts`), written before pi sees the prompt, so a view remounted after a task
+  switch still knows runs that started or ended while it was away; both clocks are the host's. Only a transcript
+  read carries or settles, never the loading render, and a settled tab never moves. That bounds the live-row dedup, so a call id an
+  earlier turn used still shows while it runs, and the carry, so a tab never lands on another run's row. A tab on a
+  row an edit replaced keeps the old branch's content, like any removed row. Two calls with one id inside one turn still share a tab, as the live tool state does. A subagent card is an item too, keyed the same way by the parent's call id, which
   exists before the child starts. Never by `subagentId`, which old sessions repeat and which is unknown until the
   child starts. Its tab reads the child's steps itself and opens them in place (`InlineToolsContext`), so a step
   never spawns a tab of its own.

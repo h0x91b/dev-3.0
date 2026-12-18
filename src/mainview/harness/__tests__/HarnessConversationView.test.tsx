@@ -59,6 +59,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		truncated: false,
 		runningRunId: null,
 		runningMessage: null,
+		runStarts: {},
 		interrupted: false,
 		newerVersion: false,
 		queued: 0,
@@ -1433,6 +1434,7 @@ describe("HarnessConversationView review 2571 fixes", () => {
 			conversation({
 				runningRunId: "run-9",
 				runningMessage: [],
+				runStarts: { "run-9": "" },
 				messages: [
 					{ id: "u1", role: "user", text: "two steps", at: "" },
 					toolMessage("a1", [
@@ -1829,7 +1831,8 @@ describe("composer commands and skills (H8 item 6)", () => {
 
 		it("offers Default and the model's levels, saves a pick on the task, and moves with the arrow keys", async () => {
 			request.listHarnessModels.mockResolvedValue([reasoning]);
-			request.setHarnessThinkingLevel.mockResolvedValueOnce(composerWith("high")).mockResolvedValueOnce(composerWith(null)).mockResolvedValueOnce(composerWith("off"));
+			// Answer by the level asked, not a once-queue: clearAllMocks keeps queued values, so a CI retry leaked them into the next test.
+			request.setHarnessThinkingLevel.mockImplementation(async ({ level }: { level: string | null }) => composerWith(level));
 			renderView();
 			await screen.findByTestId("harness-composer");
 			fireEvent.click(screen.getByTestId("harness-settings-chip"));
