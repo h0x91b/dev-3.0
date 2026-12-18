@@ -21,7 +21,7 @@ import { openTaskPaneInNamedWindow } from "../../task-aux-panes";
 import { nativeTaskPaneCommandsStrict, nativeTaskPanesAlive, stopNativeTaskPanes } from "../../native-task-panes";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import { taskMainAgentLiveness } from "../../scheduled-message-author";
-import { NATIVE_AGENT_PANE_ID } from "../../agent-prompt-native";
+import { NATIVE_FIRST_PANE_ID } from "../../../shared/split-tree";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
 import type { ResumePaneMode, ResumePaneReport, ResumeUnavailableReason, TaskResumeResult } from "../../../shared/agent-resume";
 import { WAKE_SHELL_NOTICE } from "../../../shared/task-hibernate";
@@ -31,7 +31,8 @@ import { forgetTaskExitState } from "../../extra-agent-exit-state";
 import { prepareOpenCodeLaunch, stopOpenCodeServer, stopOpenCodeServers, writeOpenCodeLaunchScript } from "../../opencode-server";
 import { getPushMessage, buildCmdScript, generatedScriptLaunch, log, writeLaunchScript } from "../shared-pure";
 import { agentLiveFlag } from "../../agent-live-flag";
-import { giveWindowRoom, splitAgentColumnPane } from "../../agent-column";
+import { giveWindowRoom, splitExtraAgentPane } from "../../extra-agent-split";
+import { reapplyMainHalfLayout } from "../../main-half-layout";
 import { applyAgentHooksToCommand, ensureAgentTrust, launchTaskPty, notifyBedrockProfileMissing, launchRunScriptPath, notifyStaleAccountDropped, openCodeServerEnv, setupAgentScriptPath } from "./task-launch";
 import { beginSetupRestore, cancelSetupRestore, endSetupRestore, setupRestoreIsCurrent } from "./setup-restore-gate";
 import { findTaskAcrossProjects, markTerminalAttached, wakeIfHibernated } from "./task-state";
@@ -462,8 +463,8 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 			// A surviving session may not have been reattached since the app restarted: refresh once, before any tab opens.
 			if (panes.some((pane, i) => i > 0 && !skip?.has(i) && pane.window)) {
 				const session = taskSessionName(task.id);
-				await pty.installPaneExitedHooks(session, socket);
-				await pty.refreshStalePaneExitedHooks(socket, session);
+				await pty.installPaneHooks(session, socket);
+				await pty.refreshStalePaneHooks(socket, session);
 			}
 			const replaced = () => !!isCurrent && !isCurrent();
 			/** A server that survives its stop is logged: the loop and the cleanup sweep must still reach the other panes. */
@@ -555,10 +556,10 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 						newPaneId = (await openTaskPaneInNamedWindow({ ...launch, windowName: pane.window })).paneId || null;
 						if (!newPaneId) throw new Error("The agent pane was not created.");
 					} else {
-						const handle = await splitAgentColumnPane({
+						const handle = await splitExtraAgentPane({
 							task,
 							mainPaneId,
-							columnPaneIds: paneIdUpdates.map((update) => update.paneId),
+							extraPaneIds: paneIdUpdates.map((update) => update.paneId),
 							cwd: worktreePath,
 							socket,
 							tmuxCommand: wrappedCmd,
@@ -589,13 +590,17 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 			}
 			await restoreWindowSizing();
 			restored = paneIdUpdates.length;
-			/** Closes panes nobody recorded and stops their OpenCode servers, each guarded so one failure leaves no other behind. */
-			const discard = async (updates: typeof paneIdUpdates, detail: string) => {
+			/**
+			 * Closes panes nobody recorded and stops their OpenCode servers, each guarded so one failure leaves no other behind.
+			 * The window is re-cut around each kill unless the session was replaced, which tears the old window down anyway.
+			 */
+			const discard = async (updates: typeof paneIdUpdates, detail: string, recut: boolean) => {
 				for (const update of updates) {
 					releaseAccountReservation(update.reservationKey);
-					await tmux.killPane(update.paneId, { socket }).catch((closeError) => {
+					const kill = () => tmux.killPane(update.paneId, { socket }).catch((closeError) => {
 						log.warn("Could not close an unregistered resumed pane", { paneId: update.paneId, error: String(closeError) });
 					});
+					await (recut ? reapplyMainHalfLayout(task, socket, kill, { mainPaneId }) : kill());
 					if (update.openCodeSessionId) {
 						await stopServer(update.openCodeSessionId);
 					}
@@ -624,11 +629,11 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 				} catch (err) {
 					log.warn("Failed to update pane IDs after resume (non-fatal)", { error: String(err) });
 					// A resumed V2 pane nobody recorded would keep a server nobody can stop: undo it.
-					await discard(paneIdUpdates.filter((update) => update.openCodeSessionId), `Pane ownership could not be saved: ${String(err)}`);
+					await discard(paneIdUpdates.filter((update) => update.openCodeSessionId), `Pane ownership could not be saved: ${String(err)}`, true);
 				}
 			}
 			// Nothing of a replaced session is recorded, so none of its panes may outlive it.
-			if (sessionReplaced) await discard(paneIdUpdates, "The session was replaced before this agent was restored.");
+			if (sessionReplaced) await discard(paneIdUpdates, "The session was replaced before this agent was restored.", false);
 		}
 	}
 	return restored;
@@ -845,7 +850,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 		// A user restart must restore everything it stops; the watchdog only revives an agent that already died.
 		if (opts.restart === "always" && taskTerminalBackendIdentity(task) === "native") {
 			const live = await nativeTaskPaneCommandsStrict(task.id);
-			if ((task.sessionState?.panes.length ?? 0) > 1 || (live.kind === "read" && live.panes.some((pane) => pane.paneId !== NATIVE_AGENT_PANE_ID))) {
+			if ((task.sessionState?.panes.length ?? 0) > 1 || (live.kind === "read" && live.panes.some((pane) => pane.paneId !== NATIVE_FIRST_PANE_ID))) {
 				throw new Error("Cannot restart a native terminal with extra panes: only its main agent can be restored. Close the extra panes first. Nothing was stopped.");
 			}
 		}

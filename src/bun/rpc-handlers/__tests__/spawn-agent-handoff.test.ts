@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 	getProject: vi.fn(),
 	getTask: vi.fn(),
 	updateTask: vi.fn(),
-	splitAgentColumnPane: vi.fn(),
+	splitExtraAgentPane: vi.fn(),
 	resolveCommandForAgent: vi.fn(),
 	writeLaunchScript: vi.fn(async () => {}),
 	getSessionSocket: vi.fn(() => "dev3"),
@@ -54,7 +54,7 @@ vi.mock("../../task-aux-panes", () => ({
 	openAuxPane: vi.fn(),
 	AuxPaneUnavailableError: class AuxPaneUnavailableError extends Error {},
 }));
-vi.mock("../../agent-column", () => ({ splitAgentColumnPane: mocks.splitAgentColumnPane }));
+vi.mock("../../extra-agent-split", () => ({ splitExtraAgentPane: mocks.splitExtraAgentPane }));
 
 vi.mock("../../agents", () => ({
 	resolveCommandForAgent: mocks.resolveCommandForAgent,
@@ -152,7 +152,7 @@ beforeEach(() => {
 	mocks.updateTask.mockResolvedValue(TASK);
 	mocks.getSessionSocket.mockReturnValue("dev3");
 	mocks.resolveCommandForAgent.mockResolvedValue({ command: "claude", extraEnv: {} });
-	mocks.splitAgentColumnPane.mockImplementation(async () => {
+	mocks.splitExtraAgentPane.mockImplementation(async () => {
 		mocks.calls.push("split");
 		return { backend: "native", paneId: "%42" };
 	});
@@ -242,6 +242,6 @@ describe("spawnAgentInTask handing the conversation over", () => {
 		mocks.prepareTaskHandoff.mockResolvedValue(null);
 
 		await expect(spawn(true)).rejects.toThrow("Nothing to hand over");
-		expect(mocks.splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(mocks.splitExtraAgentPane).not.toHaveBeenCalled();
 	});
 });

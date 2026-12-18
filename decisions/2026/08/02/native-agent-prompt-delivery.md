@@ -34,7 +34,7 @@ Three invariants, encoded in `src/bun/agent-prompt-native.ts`:
    never passes a launch spec). `createSplitTree` names that pane `pane-1`
    deterministically, and `NativeMultipaneCoordinator.recover()` reconciles dead
    panes out of the tree. So *"`pane-1` is in the pane set and alive"* is exactly
-   *"the agent is running"* — `NATIVE_AGENT_PANE_ID` plus a liveness check, no
+   *"the agent is running"* — `NATIVE_FIRST_PANE_ID` plus a liveness check, no
    focus tracking and no `pane_current_command` sniffing. Discovery reads the
    coordinator from disk, so every app process answers the same.
 2. **Ownership is resolved from the host, never assumed.** A binding is not

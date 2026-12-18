@@ -16,7 +16,7 @@ import {
 
 const USAGE = `Usage:
   dev3 pane list [--task <id>] [--project <id>] [--json]      Which backend you are on, which panes exist, which one is yours
-  dev3 pane run "<command>" [--below] [--label <name>]        Run a command in a neighbouring pane (--below: stack vertically only); prints the run id
+  dev3 pane run "<command>" [--below] [--label <name>]        Run a command in a neighbouring pane (--below: stack vertically; in a window dev3 lays out, the run joins the right half either way); prints the run id
   dev3 pane logs <run-id> [--lines <N>] [--json]              The run's outcome + the tail of what it printed
   dev3 pane close <run-id>                                    Close the run's pane (kills the command)`;
 
