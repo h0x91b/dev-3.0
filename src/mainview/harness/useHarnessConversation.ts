@@ -22,6 +22,8 @@ export interface HarnessLiveTurn {
 	blocks: HarnessLiveBlock[];
 	/** The last text or thinking block is still arriving; a delta of its kind continues it. */
 	open: boolean;
+	/** A `/compact` turn: it summarizes the conversation, it answers no message. */
+	compact?: boolean;
 }
 
 /** What the pushes said about one tool call: its running output, then its result. */
@@ -73,9 +75,9 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			if (mine !== generation.current) return;
 			setState({ status: "ready", conversation });
 			setLive((current) => {
-				const { runningRunId, runningMessage } = conversation;
+				const { runningRunId, runningMessage, runningCompact } = conversation;
 				// Opened mid-message: start from what was streamed so far; the pushes that follow continue it.
-				if (runningRunId) return current?.runId === runningRunId ? current : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true };
+				if (runningRunId) return current?.runId === runningRunId ? current : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, ...(runningCompact ? { compact: true } : {}) };
 				return null;
 			});
 			// Results are in the transcript now; only a running turn's tools still need the overlay.
@@ -99,7 +101,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			if (event.projectId !== projectId || event.taskId !== taskId) return;
 			if (event.kind === "turn-started") {
 				setEnded(null);
-				setLive({ runId: event.runId, prompt: event.prompt, ...(event.parts ? { parts: event.parts } : {}), blocks: [], open: false });
+				setLive({ runId: event.runId, prompt: event.prompt, ...(event.parts ? { parts: event.parts } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}) });
 				return;
 			}
 			if (event.kind === "turn-ended") {

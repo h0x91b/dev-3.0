@@ -21,7 +21,7 @@ import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnRequest, HarnessTu
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
 import { argsHash } from "../../approvals";
-import { findHarnessSessionFile, readHarnessTranscript } from "../../transcript";
+import { findHarnessSessionFile, readHarnessTranscript, readHarnessUsage } from "../../transcript";
 import { readSessionHeaderVersion } from "../../versions";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
@@ -281,6 +281,37 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			googleError: google.result.error,
 			googleRequests: google.requests.length,
 			strayRequests: fake.strayRequests,
+		};
+	},
+
+	/** H8 item 6: `/skill:name` expands from ~/.agents/skills and reads back as typed; `/compact` summarizes and the next turn sends less. */
+	async "composer-commands"() {
+		const skillDir = join(process.env.HOME as string, ".agents", "skills", "demo-skill");
+		mkdirSync(skillDir, { recursive: true });
+		writeFileSync(join(skillDir, "SKILL.md"), "---\nname: demo-skill\ndescription: Probe.\n---\n\nDEMO-SKILL-BODY\n");
+		// pi keeps the newest 20k tokens by default: a fake conversation that small would have nothing to summarize.
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const worker = spawnWorker();
+		const turn = (overrides: Partial<HarnessTurnRequest>) => observe(worker, request({ sessionId: "commands", model: { provider: "fake", id: "fake-text" }, ...overrides }));
+		const before = fake.requests.length;
+		const skill = await turn({ prompt: "/skill:demo-skill fix it" });
+		const skillText = fake.requests[before]?.lastText ?? "";
+		await turn({ prompt: "second" });
+		const mark = fake.requests.length;
+		const compact = await turn({ prompt: "/compact", compact: { instructions: "keep the plan" } });
+		const compactRequests = fake.requests.slice(mark);
+		const after = await turn({ prompt: "third" });
+		await worker.terminate();
+		const { messages } = await readHarnessTranscript(sessionDir, "commands");
+		return {
+			skillOutcome: skill.result.outcome,
+			skillExpanded: skillText.includes("DEMO-SKILL-BODY") && skillText.endsWith("fix it"),
+			compactOutcome: compact.result.outcome,
+			compactError: compact.result.error,
+			compactAskedWith: compactRequests.map((entry) => entry.lastText.includes("keep the plan")),
+			afterMessages: after.requests[0]?.messages,
+			transcript: messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text } : m.role === "compaction" ? { role: m.role, tokensBefore: typeof m.tokensBefore } : { role: m.role })),
+			usage: await readHarnessUsage(sessionDir, "commands"),
 		};
 	},
 
@@ -1072,7 +1103,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			changes,
 			startsWhileAsked,
 			queuedWhileAsked,
-			after: { question: after.question, queued: after.queued, messages: after.messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text } : { role: m.role, blocks: m.blocks })) },
+			after: { question: after.question, queued: after.queued, messages: after.messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text } : m.role === "compaction" ? { role: m.role } : { role: m.role, blocks: m.blocks })) },
 		};
 	},
 

@@ -47,6 +47,8 @@ export interface HarnessTaskTurn {
 	task: { id: string; worktreePath: string; foreignCode?: boolean };
 	worker: HarnessAccountWorker;
 	prompt: string;
+	/** Compacts the session instead of sending `prompt` (the user's `/compact`). */
+	compact?: HarnessTurnRequest["compact"];
 	/** The inbox messages `prompt` was built from: named in `run-start`; their files go once pi had the prompt. */
 	inboxIds?: readonly string[];
 	model?: HarnessTurnRequest["model"];
@@ -135,6 +137,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				sessionDir: dir,
 				sessionId: harnessSessionId(turn.task.id, records),
 				prompt: turn.prompt,
+				...(turn.compact ? { compact: turn.compact } : {}),
 				model: turn.model,
 				foreignCode: turn.task.foreignCode === true,
 				projectTrusted: turn.projectTrusted,

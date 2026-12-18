@@ -13,6 +13,7 @@ import { TaskRefText } from "./TaskRefText";
 import type { Route } from "../state";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
 import { modelDividers } from "../harness/model-dividers";
+import { formatTokens } from "../harness/composer-commands";
 
 /** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
 const STICK_PX = 48;
@@ -107,16 +108,77 @@ export function askedQuestion(block: { id: string; name: string; args: Record<st
 	return { toolCallId: block.id, question: block.args.question.trim(), options: options.map((option) => option.trim()) };
 }
 
+/** The user's message that answered a question: the next message after it, when it is the user's own text alone. */
+function answerText(message: HarnessTranscriptMessage | undefined): string | null {
+	if (message?.role !== "user") return null;
+	if (message.parts?.some((part) => part.kind !== "text")) return null;
+	return message.text;
+}
+
+/** The id of the last valid `ask_user` question among a message's blocks, if it asked one. */
+function lastQuestionId(blocks: readonly (HarnessBlock | HarnessLiveBlock)[]): string | null {
+	for (let index = blocks.length - 1; index >= 0; index--) {
+		const block = blocks[index];
+		if (block.kind !== "tool" || ("result" in block && block.result?.isError)) continue;
+		if (askedQuestion(block)) return block.id;
+	}
+	return null;
+}
+
+function asksQuestion(message: HarnessTranscriptMessage | undefined): boolean {
+	return message?.role === "assistant" && lastQuestionId(message.blocks) !== null;
+}
+
+/**
+ * Which messages answered an `ask_user` question (H8 item 9): the turn ends on the question, so the next message,
+ * when it is the user's own text, is the answer. Keyed by the asking message's index; the answer's own index is
+ * folded into the question's card and not shown again as a bubble. A running turn's prompt answers the last one.
+ */
+export function questionAnswers(messages: readonly HarnessTranscriptMessage[], livePrompt: { text: string; parts?: HarnessUserPart[] } | null): {
+	answers: Map<number, string>;
+	folded: Set<number>;
+	liveFolded: boolean;
+} {
+	const answers = new Map<number, string>();
+	const folded = new Set<number>();
+	for (let index = 0; index < messages.length - 1; index++) {
+		if (!asksQuestion(messages[index])) continue;
+		const answer = answerText(messages[index + 1]);
+		if (answer === null) continue;
+		answers.set(index, answer);
+		folded.add(index + 1);
+	}
+	const last = messages.length - 1;
+	const liveFolded = livePrompt !== null && asksQuestion(messages[last]) && !livePrompt.parts?.some((part) => part.kind !== "text");
+	if (liveFolded) answers.set(last, livePrompt.text);
+	return { answers, folded, liveFolded };
+}
+
 interface QuestionCardProps {
 	question: HarnessQuestion;
 	/** Only the question the conversation waits on takes an answer; an earlier one is a record of what was asked. */
 	onAnswer?: (toolCallId: string, option: number) => Promise<void>;
+	/** The waiting question's own answer, in the user's words: the composer takes it. */
+	onWriteAnswer?: () => void;
+	/** What the user answered, once they did. */
+	answer?: string;
 	projectId: string;
 	taskId: string;
 }
 
-/** An `ask_user` question (H4b-1): an option is the user's next message, its text taken from the host's record. */
-function QuestionCard({ question, onAnswer, projectId, taskId }: QuestionCardProps) {
+function CheckIcon() {
+	return (
+		<svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0 text-accent" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+			<path d="M3.5 8.5l3 3 6-7" />
+		</svg>
+	);
+}
+
+/**
+ * An `ask_user` question (H4b-1): an option is the user's next message, its text taken from the host's record.
+ * Once answered it is one question-and-answer record (H8 item 9): the chosen option marked, or the user's own words.
+ */
+function QuestionCard({ question, onAnswer, onWriteAnswer, answer, projectId, taskId }: QuestionCardProps) {
 	const t = useT();
 	const [sending, setSending] = useState(false);
 	// A ref, not state: two clicks in one render both read the same state (review 2576 W1).
@@ -126,7 +188,7 @@ function QuestionCard({ question, onAnswer, projectId, taskId }: QuestionCardPro
 	useEffect(() => {
 		if (!onAnswer) setError(null);
 	}, [onAnswer]);
-	const answer = async (option: number) => {
+	const send = async (option: number) => {
 		if (!onAnswer || inFlight.current) return;
 		inFlight.current = true;
 		setSending(true);
@@ -140,39 +202,68 @@ function QuestionCard({ question, onAnswer, projectId, taskId }: QuestionCardPro
 			setSending(false);
 		}
 	};
+	const answered = answer !== undefined;
+	const chosen = answered ? question.options.findIndex((option) => option === answer.trim()) : -1;
 	return (
-		<section className="dev3-ui card" aria-labelledby={headingId} data-testid="harness-question">
+		<section className="dev3-ui card" aria-labelledby={headingId} data-testid="harness-question" data-answered={answered ? "true" : undefined}>
 			<h4 id={headingId} className="text-xs font-semibold text-fg-3">
 				{t("harness.questionHeading")}
 			</h4>
 			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg text-pretty">
 				<TaskRefText text={question.question} contextProjectId={projectId} taskId={taskId} pathLinks={false} />
 			</p>
-			{question.options.length > 0 &&
-				(onAnswer ? (
-					<div role="group" aria-labelledby={headingId} className="mt-2.5 flex flex-wrap gap-2">
+			{onAnswer ? (
+				<div role="group" aria-labelledby={headingId} className="mt-2.5 flex flex-wrap gap-2">
+					{question.options.map((option, index) => (
+						<button
+							key={index}
+							type="button"
+							disabled={sending}
+							onClick={() => void send(index)}
+							className="min-h-9 max-w-full text-left text-sm break-words max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
+							data-testid="harness-question-option"
+						>
+							{option}
+						</button>
+					))}
+					{onWriteAnswer && (
+						<button
+							type="button"
+							disabled={sending}
+							onClick={onWriteAnswer}
+							className="ghost min-h-9 text-sm max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
+							data-testid="harness-question-other"
+						>
+							{t(question.options.length > 0 ? "harness.questionOther" : "harness.questionWrite")}
+						</button>
+					)}
+				</div>
+			) : (
+				question.options.length > 0 && (
+					<ul className="mt-1.5 flex flex-col gap-0.5 text-sm" data-testid="harness-question-options">
 						{question.options.map((option, index) => (
-							<button
+							<li
 								key={index}
-								type="button"
-								disabled={sending}
-								onClick={() => void answer(index)}
-								className="min-h-9 max-w-full text-left text-sm break-words max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
-								data-testid="harness-question-option"
+								className={`flex items-start gap-1.5 break-words ${index === chosen ? "font-medium text-fg" : "text-fg-3"}`}
+								aria-current={index === chosen ? "true" : undefined}
+								data-testid={index === chosen ? "harness-question-chosen" : undefined}
 							>
-								{option}
-							</button>
-						))}
-					</div>
-				) : (
-					<ul className="mt-1.5 list-disc pl-5 text-sm text-fg-3" data-testid="harness-question-options">
-						{question.options.map((option, index) => (
-							<li key={index} className="break-words">
-								{option}
+								<span className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center">{index === chosen ? <CheckIcon /> : <span aria-hidden="true" className="h-1 w-1 rounded-full bg-fg-muted" />}</span>
+								<span className="min-w-0">
+									{option}
+									{index === chosen && <span className="sr-only"> ({t("harness.questionChosen")})</span>}
+								</span>
 							</li>
 						))}
 					</ul>
-				))}
+				)
+			)}
+			{answered && chosen < 0 && (
+				<div className="mt-2.5 border-l-2 border-accent/40 pl-2.5" data-testid="harness-question-answer">
+					<p className="text-xs text-fg-3">{t("harness.questionYourAnswer")}</p>
+					<p className="whitespace-pre-wrap break-words text-sm text-fg">{answer}</p>
+				</div>
+			)}
 			{error && (
 				<p role="alert" className="mt-2 text-xs text-danger">
 					{error}
@@ -212,6 +303,10 @@ export interface AgentMessageProps {
 	/** The `ask_user` question the conversation waits on, as the host recorded it: it alone takes an answer. */
 	pendingQuestion?: HarnessQuestion | null;
 	onAnswer?: (toolCallId: string, option: number) => Promise<void>;
+	/** Focuses the composer, where a waiting question takes an answer in the user's own words (H8 item 7). */
+	onWriteAnswer?: () => void;
+	/** How the user answered this message's question, when they did (H8 item 9). */
+	questionAnswer?: string;
 }
 
 /** A progress push renews the whole overlay; a message re-renders only when one of its own tools changed (review 2571 n6). */
@@ -221,8 +316,9 @@ export function sameOwnTools(prev: AgentMessageProps, next: AgentMessageProps): 
 	return next.blocks.every((block) => block.kind !== "tool" || prev.tools[block.id] === next.tools[block.id]);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, streaming = false, error, stopped = false, pendingQuestion = null, onAnswer }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, streaming = false, error, stopped = false, pendingQuestion = null, onAnswer, onWriteAnswer, questionAnswer }: AgentMessageProps) {
 	const t = useT();
+	const answeredId = questionAnswer === undefined ? null : lastQuestionId(blocks);
 	return (
 		<article className="flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
 			<h3 className="sr-only">{t("harness.agent")}</h3>
@@ -235,7 +331,17 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 				const question = result?.isError ? null : askedQuestion(block);
 				if (question) {
 					const pending = pendingQuestion?.toolCallId === block.id ? pendingQuestion : null;
-					return <QuestionCard key={block.id} question={pending ?? question} onAnswer={pending ? onAnswer : undefined} projectId={projectId} taskId={taskId} />;
+					return (
+						<QuestionCard
+							key={block.id}
+							question={pending ?? question}
+							onAnswer={pending ? onAnswer : undefined}
+							onWriteAnswer={pending ? onWriteAnswer : undefined}
+							answer={answeredId === block.id ? questionAnswer : undefined}
+							projectId={projectId}
+							taskId={taskId}
+						/>
+					);
 				}
 				return (
 					<ToolCardChain
@@ -339,6 +445,18 @@ function DisableExtension({ extension }: { extension: { id: string; name: string
 	);
 }
 
+/** Where pi summarized the conversation for the model: what is above stays here, the model reads the summary. */
+function CompactionDivider({ tokensBefore }: { tokensBefore: number | null }) {
+	const t = useT();
+	return (
+		<div className="flex items-center gap-3 text-xs text-fg-muted" role="separator" data-testid="harness-compaction">
+			<span aria-hidden className="h-px flex-1 bg-edge" />
+			<span className="tabular-nums">{tokensBefore !== null ? t("harness.compactedFrom", { tokens: formatTokens(tokensBefore) }) : t("harness.compacted")}</span>
+			<span aria-hidden className="h-px flex-1 bg-edge" />
+		</div>
+	);
+}
+
 function messageKey(message: HarnessTranscriptMessage, index: number): string {
 	return `${message.id}:${index}`;
 }
@@ -363,6 +481,8 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 		},
 		[projectId, taskId, reload],
 	);
+	const composerInput = useRef<HTMLTextAreaElement>(null);
+	const writeAnswer = useCallback(() => composerInput.current?.focus(), []);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const [stuck, setStuck] = useState(true);
 	const stuckRef = useRef(true);
@@ -376,6 +496,11 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 	const storedToolIds = useMemo(
 		() => new Set(messages.flatMap((message) => (message.role === "assistant" ? message.blocks.flatMap((block) => (block.kind === "tool" ? [block.id] : [])) : []))),
 		[messages],
+	);
+	const livePrompt = live?.prompt ? live : null;
+	const { answers, folded, liveFolded } = useMemo(
+		() => questionAnswers(messages, livePrompt && { text: livePrompt.prompt, parts: livePrompt.parts }),
+		[messages, livePrompt?.prompt, livePrompt?.parts],
 	);
 	const liveTurn = useMemo(
 		() => live && { ...live, blocks: live.blocks.filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id)) },
@@ -541,10 +666,12 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 								</p>
 							)}
 							{messages.map((message, index) =>
-								message.role === "user" ? (
+								folded.has(index) ? null : message.role === "user" ? (
 									<UserBubble key={messageKey(message, index)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} />
 								) : message.role === "approval" ? (
 									<ApprovalRecord key={messageKey(message, index)} decision={message.decision} blocks={message.blocks} projectId={projectId} taskId={taskId} />
+								) : message.role === "compaction" ? (
+									<CompactionDivider key={messageKey(message, index)} tokensBefore={message.tokensBefore} />
 								) : (
 									<Fragment key={messageKey(message, index)}>
 									{dividers.has(index) && (
@@ -564,6 +691,8 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 										stopped={message.stopped}
 										pendingQuestion={pendingQuestion}
 										onAnswer={answerQuestion}
+										onWriteAnswer={writeAnswer}
+										questionAnswer={answers.get(index)}
 										projectId={projectId}
 										taskId={taskId}
 									/>
@@ -573,7 +702,7 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 									</Fragment>
 								),
 							)}
-							{live?.prompt && <UserBubble text={live.prompt} parts={live.parts} projectId={projectId} taskId={taskId} />}
+							{live?.prompt && !liveFolded && <UserBubble text={live.prompt} parts={live.parts} projectId={projectId} taskId={taskId} />}
 							{liveTurn && liveTurn.blocks.length > 0 && (
 								<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun heldIds={heldIds} projectId={projectId} taskId={taskId} streaming={liveTurn.open} />
 							)}
@@ -582,7 +711,7 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 								<p className="dev3-ui" data-testid="harness-working">
 									<span className="status text-xs">
 										<span aria-hidden="true" className="dot motion-safe:animate-pulse" />
-										{activity === "working" ? t("harness.working") : activity === "thinking" ? t("harness.activityThinking") : t("harness.activityTool", { tool: activity.tool })}
+										{liveTurn?.compact ? t("harness.compacting") : activity === "working" ? t("harness.working") : activity === "thinking" ? t("harness.activityThinking") : t("harness.activityTool", { tool: activity.tool })}
 									</span>
 								</p>
 							)}
@@ -612,7 +741,7 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>
-			<HarnessComposer projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} navigate={navigate} />
+			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} navigate={navigate} />
 		</section>
 	);
 }

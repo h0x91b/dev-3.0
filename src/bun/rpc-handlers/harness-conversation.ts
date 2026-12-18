@@ -12,7 +12,8 @@ import { isDev3Variant } from "../../shared/dev3-agent";
 import { dev3FallbackAccount } from "../../shared/harness-accounts";
 import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
 import { chunkPiVersion } from "../harness/account-worker";
-import { defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts } from "../harness/accounts";
+import { defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessSignIns } from "../harness/accounts";
+import { listHarnessSkills } from "../harness/skills";
 import { dev3ModelOrder, type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
 import { readWorktreeImage } from "../harness/worktree-image";
@@ -71,6 +72,7 @@ const defaultDeps: ConversationDeps = {
 	harnessAccounts: async () => harnessComposerAccounts(),
 	defaultModel: (accountId) => harnessAccountDefaultModel(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
 	account: (accountId) => harnessAccount(accountId),
+	signIns: (accountId) => readHarnessSignIns(defaultHarnessAccountsRoot(), accountId),
 	worker: harnessAccountWorker,
 	agentExtensions: async (turn) => (await import("../extensions")).activeAgentExtensions(turn),
 	push: (event) => getPushMessage()?.("harnessConversationEvent", event),
@@ -261,6 +263,20 @@ export const harnessConversationHandlers = {
 		// A scratch task restarts empty, as it launched (review 2585 W2).
 		await conversations.restart(project, task, isScratchPlaceholderDescription(task.description) ? "" : task.description);
 		return data.getTask(project, task.id);
+	},
+	async compactHarnessConversation(params: { projectId: string; taskId: string; instructions: string }) {
+		const { project, task } = await harnessTask(params);
+		assertAwake(task);
+		conversations.reopen(task.id);
+		return conversations.compact(project, task, typeof params.instructions === "string" ? params.instructions : "");
+	},
+	async getHarnessUsage(params: { projectId: string; taskId: string }) {
+		const { project, task } = await harnessTask(params);
+		return conversations.usage(project, task);
+	},
+	async listHarnessSkills() {
+		if (!isOwnHarnessEnabled()) return [];
+		return listHarnessSkills();
 	},
 	async abortHarnessTurn(params: { projectId: string; taskId: string }) {
 		const { task } = await harnessTask(params);
