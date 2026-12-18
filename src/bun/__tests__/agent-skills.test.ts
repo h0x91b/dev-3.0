@@ -391,7 +391,7 @@ describe("Claude SKILL.md (short variant — protocol lives in the system prompt
 			expect(skill).not.toContain("Then set `in-progress` and begin working.");
 		});
 
-	it("keeps Codex's native-hook lifecycle and session-start wording unchanged", () => {
+		it("keeps Codex's native-hook lifecycle and session-start wording unchanged", () => {
 			const skill = getCodexSkillContent();
 
 			expect(skill).toContain("dev3 injects trusted native hooks into every Codex pane");
