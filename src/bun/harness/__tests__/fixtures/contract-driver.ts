@@ -11,7 +11,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
@@ -21,7 +21,7 @@ import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnRequest, HarnessTu
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
 import { argsHash } from "../../approvals";
-import { findHarnessSessionFile, readHarnessTranscript } from "../../transcript";
+import { findHarnessSessionFile, readHarnessTranscript, readHarnessUsage } from "../../transcript";
 import { readSessionHeaderVersion } from "../../versions";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
@@ -281,6 +281,37 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			googleError: google.result.error,
 			googleRequests: google.requests.length,
 			strayRequests: fake.strayRequests,
+		};
+	},
+
+	/** H8 item 6: `/skill:name` expands from ~/.agents/skills and reads back as typed; `/compact` summarizes and the next turn sends less. */
+	async "composer-commands"() {
+		const skillDir = join(process.env.HOME as string, ".agents", "skills", "demo-skill");
+		mkdirSync(skillDir, { recursive: true });
+		writeFileSync(join(skillDir, "SKILL.md"), "---\nname: demo-skill\ndescription: Probe.\n---\n\nDEMO-SKILL-BODY\n");
+		// pi keeps the newest 20k tokens by default: a fake conversation that small would have nothing to summarize.
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const worker = spawnWorker();
+		const turn = (overrides: Partial<HarnessTurnRequest>) => observe(worker, request({ sessionId: "commands", model: { provider: "fake", id: "fake-text" }, ...overrides }));
+		const before = fake.requests.length;
+		const skill = await turn({ prompt: "/skill:demo-skill fix it" });
+		const skillText = fake.requests[before]?.lastText ?? "";
+		await turn({ prompt: "second" });
+		const mark = fake.requests.length;
+		const compact = await turn({ prompt: "/compact", compact: { instructions: "keep the plan" } });
+		const compactRequests = fake.requests.slice(mark);
+		const after = await turn({ prompt: "third" });
+		await worker.terminate();
+		const { messages } = await readHarnessTranscript(sessionDir, "commands");
+		return {
+			skillOutcome: skill.result.outcome,
+			skillExpanded: skillText.includes("DEMO-SKILL-BODY") && skillText.endsWith("fix it"),
+			compactOutcome: compact.result.outcome,
+			compactError: compact.result.error,
+			compactAskedWith: compactRequests.map((entry) => entry.lastText.includes("keep the plan")),
+			afterMessages: after.requests[0]?.messages,
+			transcript: messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text } : m.role === "compaction" ? { role: m.role, tokensBefore: typeof m.tokensBefore } : { role: m.role })),
+			usage: await readHarnessUsage(sessionDir, "commands"),
 		};
 	},
 
@@ -1024,7 +1055,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			changes,
 			startsWhileAsked,
 			queuedWhileAsked,
-			after: { question: after.question, queued: after.queued, messages: after.messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text } : { role: m.role, blocks: m.blocks })) },
+			after: { question: after.question, queued: after.queued, messages: after.messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text } : m.role === "compaction" ? { role: m.role } : { role: m.role, blocks: m.blocks })) },
 		};
 	},
 
@@ -1222,6 +1253,138 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			rewritten: await live("live-rewritten", [true, false], { extensionPaths: [join(extDir, "rewrite-bash.ts")] }),
 		};
 		await worker.terminate();
+		return out;
+	},
+
+	async subagents() {
+		// H9: a child pi session inside the parent's turn, in the same worker; clean context, depth 1, own session file.
+		const worker = spawnWorker();
+		const model = { provider: "fake", id: "fake-subagent" };
+		const childDir = join(sessionDir, "subagents");
+		const requestsSince = (before: number) => fake.requests.slice(before).map((r) => ({ model: r.model, tools: r.tools, system: r.system.includes("one-shot subagent") }));
+		/** The parent's stored tool results: what its transcript keeps of each child. */
+		const storedResults = (sessionId: string) => {
+			const file = findHarnessSessionFile(sessionDir, sessionId);
+			if (!file) return [];
+			return readFileSync(file, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; message?: { role?: string; toolName?: string; isError?: boolean; details?: Record<string, unknown> } })
+				.filter((entry) => entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolName === "subagent")
+				.map((entry) => ({ isError: entry.message?.isError === true, details: entry.message?.details ?? {} }));
+		};
+		const childHeader = (relativeFile: unknown) => {
+			if (typeof relativeFile !== "string") return null;
+			const path = join(sessionDir, relativeFile);
+			if (!existsSync(path)) return null;
+			return JSON.parse(readFileSync(path, "utf8").split("\n")[0]) as { id?: string; parentSession?: string };
+		};
+		/** What the child's own tools printed, from its session file. */
+		const childToolTexts = (relativeFile: unknown) => {
+			if (typeof relativeFile !== "string" || !existsSync(join(sessionDir, relativeFile))) return [];
+			return readFileSync(join(sessionDir, relativeFile), "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; message?: { role?: string; content?: { type: string; text?: string }[] } })
+				.filter((entry) => entry.type === "message" && entry.message?.role === "toolResult")
+				.map((entry) => (entry.message?.content ?? []).map((c) => c.text ?? "").join(""));
+		};
+		const out: Record<string, unknown> = {};
+
+		let before = fake.requests.length;
+		const basic = await observe(worker, request({ sessionId: "sub-basic", model, prompt: "spawn fake-env" }));
+		const basicStored = storedResults("sub-basic");
+		out.basic = {
+			outcome: basic.result.outcome,
+			lastText: basic.result.lastText,
+			toolResults: basic.toolResults,
+			requests: requestsSince(before),
+			stored: basicStored,
+			childHeader: childHeader(basicStored[0]?.details.sessionFile),
+			childToolTexts: childToolTexts(basicStored[0]?.details.sessionFile),
+			parentFile: basename(findHarnessSessionFile(sessionDir, "sub-basic") ?? ""),
+			childFiles: existsSync(childDir) ? readdirSync(childDir) : [],
+			topLevelFiles: readdirSync(sessionDir).filter((name) => name.endsWith(".jsonl")),
+		};
+
+		before = fake.requests.length;
+		const scout = await observe(worker, request({ sessionId: "sub-scout", model, prompt: "spawn fake-bash:scout" }));
+		out.scout = { outcome: scout.result.outcome, requests: requestsSince(before), stored: storedResults("sub-scout") };
+
+		// One more than the four that run at once (review 2665 N8): the fifth waits for a slot.
+		const parallel = await observe(worker, request({ sessionId: "sub-parallel", model, prompt: "spawn fake-slow fake-slow fake-slow fake-slow fake-slow" }));
+		out.parallel = { outcome: parallel.result.outcome, durationMs: parallel.result.durationMs, stored: storedResults("sub-parallel") };
+
+		before = fake.requests.length;
+		const stopAfterChildStarts = async (sessionId: string) => {
+			const since = fake.requests.length;
+			const stopped = await observe(worker, request({ sessionId, model, prompt: "spawn fake-sleep" }), async (runId) => {
+				// The child's bash sleeps 5 s once its model asked for it: stop the parent then.
+				await waitFor(() => fake.requests.slice(since).some((r) => r.model === "fake-sleep"), "the child's model request");
+				await Bun.sleep(500);
+				worker.abort(runId, 5_000);
+			});
+			return { outcome: stopped.result.outcome, durationMs: stopped.result.durationMs };
+		};
+		const stopped = await stopAfterChildStarts("sub-abort");
+		const childModelRequests = fake.requests.slice(before).filter((r) => r.model === "fake-sleep").length;
+		// More of the same: a child leaked per Stop shows as growth, which one session the conservative GC still holds does not.
+		const repeated = [];
+		for (let i = 1; i <= 3; i++) repeated.push(await stopAfterChildStarts(`sub-abort-${i}`));
+		out.abort = {
+			outcome: stopped.outcome,
+			durationMs: stopped.durationMs,
+			repeated,
+			childModelRequests,
+			stats: await (async () => {
+				let stats = await worker.stats();
+				for (let attempt = 1; attempt < 10 && stats.liveSessions > 0; attempt++) {
+					await Bun.sleep(200);
+					stats = await worker.stats();
+				}
+				return stats;
+			})(),
+		};
+
+		const proofPath = join(worktree, FAKE_PARK_FILE);
+		rmSync(proofPath, { force: true });
+		const gated = await observe(worker, request({ sessionId: "sub-approvals", model, prompt: "spawn fake-park", approvals: true }));
+		out.approvals = {
+			outcome: gated.result.outcome,
+			parentParked: gated.result.parked ?? null,
+			stored: storedResults("sub-approvals"),
+			toolResults: gated.toolResults,
+			ran: existsSync(proofPath),
+		};
+
+		// Review 2665 B1: a child has no ask_user, so a call merely named so must not let its gated sibling through.
+		const ghostPath = join(worktree, FAKE_ASK_GHOST_FILE);
+		rmSync(ghostPath, { force: true });
+		const asked = await observe(worker, request({ sessionId: "sub-ask", model, prompt: "spawn fake-ask", approvals: true }));
+		const askedStored = storedResults("sub-ask");
+		out.ask = { outcome: asked.result.outcome, stored: askedStored, childToolTexts: childToolTexts(askedStored[0]?.details.sessionFile), ghost: existsSync(ghostPath) };
+
+		// Review 2665 W2: a model the parent picks for its child must be the account's own sign-in.
+		let strays = fake.strayRequests.length;
+		before = fake.requests.length;
+		await observe(worker, request({ sessionId: "sub-unsigned", model, prompt: "spawn google/gemini-4-argon" }));
+		out.unsigned = { stored: storedResults("sub-unsigned"), childRequests: fake.requests.slice(before).filter((r) => r.model !== "fake-subagent").length, strays: fake.strayRequests.slice(strays) };
+		await worker.terminate();
+
+		// Review 2665 B2: a model only the account's live ChatGPT list has resolves in the child too (prepareRuntime).
+		const origin = new URL(fake.baseUrl).origin;
+		const claims = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acc-contract" } })).toString("base64url");
+		writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ "openai-codex": { type: "oauth", access: `h.${claims}.s`, refresh: "r", expires: Date.now() + 86_400_000 } }));
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers["openai-codex"] = { baseUrl: `${origin}/backend-api` };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const catalogWorker = spawnWorker();
+		strays = fake.strayRequests.length;
+		await observe(catalogWorker, request({ sessionId: "sub-catalog", model, prompt: "spawn openai-codex/gpt-6.3-astra" }));
+		out.catalog = { stored: storedResults("sub-catalog"), strays: fake.strayRequests.slice(strays) };
+		await catalogWorker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(agentDir, "auth.json"), "{}");
 		return out;
 	},
 

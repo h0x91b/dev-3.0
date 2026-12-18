@@ -11,13 +11,15 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { METER_CUSTOM_TYPE, meterExtension } from "./meter";
 import { isSubscriptionSignIn } from "../../shared/harness-accounts";
-import { AccountFilesRefused, createAccountRuntime, withoutCodeSettings } from "./account-dir";
+import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
-import type { HarnessConfirmAnswer, HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
+import type { HarnessConfirmAnswer, HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult, HarnessTurnUsage } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
+import { withoutTerminalSkills } from "./skills";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
+import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SubagentPool, subagentExtension } from "./subagents";
 
 export type PiModule = typeof import("./pi-entry");
 type AgentSession = Awaited<ReturnType<PiModule["createAgentSession"]>>["session"];
@@ -72,13 +74,6 @@ export function cancelGuard(signal: AbortSignal): ExtensionFactory {
 			if (signal.aborted) ctx.abort();
 		});
 	};
-}
-
-/** dev3 skills written for a terminal agent: a harness turn gets its own protocol instead (H4c). */
-const TERMINAL_ONLY_SKILLS: ReadonlySet<string> = new Set(["dev3", "dev3-tmux"]);
-
-export function withoutTerminalSkills<T extends { skills: { name: string }[] }>(base: T): T {
-	return { ...base, skills: base.skills.filter((skill) => !TERMINAL_ONLY_SKILLS.has(skill.name)) };
 }
 
 /**
@@ -215,13 +210,29 @@ export function projectSessionEvent(event: { type: string } & Record<string, unk
 	}
 }
 
-function lastAssistantText(session: AgentSession): { text: string; stopReason?: string } {
-	const last = session.messages[session.messages.length - 1] as { content?: unknown; stopReason?: string } | undefined;
+/** The last message's text; `assistantOnly` skips to the last assistant message (a parked batch ends on tool results). */
+function lastAssistantText(session: AgentSession, assistantOnly = false): { text: string; stopReason?: string } {
+	const messages = session.messages as { role?: string; content?: unknown; stopReason?: string }[];
+	const last = assistantOnly ? [...messages].reverse().find((message) => message.role === "assistant") : messages[messages.length - 1];
 	const content = Array.isArray(last?.content) ? (last.content as { type: string; text?: string }[]) : [];
 	return {
 		text: content.filter((c) => c.type === "text").map((c) => c.text ?? "").join(""),
 		stopReason: last?.stopReason,
 	};
+}
+
+/** Priced and billed from this turn's own model and credentials, so a parent never guesses a child's (review 2665 W4). */
+function usageOf(session: AgentSession, subscriptions: ReadonlySet<string>): HarnessTurnUsage | undefined {
+	try {
+		const { tokens, cost } = session.getSessionStats();
+		const model = session.model;
+		const prices = model?.cost;
+		const priced = prices !== undefined && (prices.input > 0 || prices.output > 0 || prices.cacheRead > 0 || prices.cacheWrite > 0);
+		const billing = model && subscriptions.has(model.provider) ? "subscription" : "api";
+		return { input: tokens.input, output: tokens.output, cacheRead: tokens.cacheRead, cacheWrite: tokens.cacheWrite, cost, priced, billing };
+	} catch {
+		return undefined;
+	}
 }
 
 function describe(error: unknown): string {
@@ -290,6 +301,9 @@ export function startHarnessTurn(
 	let question: HarnessQuestion | null = null;
 	let parked: HarnessParkedCall[] | null = null;
 	const cancel = new AbortController();
+	// A subagent's turn starts none of its own (depth 1).
+	const children = request.subagent ? null : new SubagentPool();
+	let subscriptions: ReadonlySet<string> = new Set();
 	let resolveDone!: (result: HarnessTurnResult) => void;
 	const done = new Promise<HarnessTurnResult>((resolve) => {
 		resolveDone = resolve;
@@ -305,7 +319,9 @@ export function startHarnessTurn(
 		finished = true;
 		markStopped();
 		unsubscribe?.();
-		const last = session ? lastAssistantText(session) : { text: "" };
+		// A subagent's answer is what it said last, never a tool's output.
+		const last = session ? lastAssistantText(session, request.subagent !== undefined) : { text: "" };
+		const usage = session ? usageOf(session, subscriptions) : undefined;
 		const result: HarnessTurnResult = {
 			runId: request.runId,
 			outcome,
@@ -322,13 +338,16 @@ export function startHarnessTurn(
 			promptSent,
 			...(question ? { question } : {}),
 			...(parked ? { parked } : {}),
+			...(usage ? { usage } : {}),
 		};
 		if (!session) {
 			resolveDone(result);
 			return;
 		}
-		const closing = closeSession(session, SHUTDOWN_GRACE_MS).then((closeError) => {
+		// The turn is over only once no child of it runs or holds a session (an abort ends the parent first).
+		const closing = Promise.all([closeSession(session, SHUTDOWN_GRACE_MS), children?.drain(SHUTDOWN_GRACE_MS)]).then(([closeError]) => {
 			if (closeError) result.error ??= closeError;
+			if (children?.hung) result.childrenHung = true;
 		});
 		// A hung turn is dropped, not awaited: its session closes in the background.
 		if (outcome === "interrupted") resolveDone(result);
@@ -421,7 +440,7 @@ export function startHarnessTurn(
 		}
 		await prepareRuntime?.(modelRuntime);
 		// A subscription's list prices are not what the user pays: its meter shows no cost (review 2662 W3).
-		const subscriptions = new Set((await modelRuntime.listCredentials()).filter((credential) => isSubscriptionSignIn(credential.providerId, credential.type)).map((credential) => credential.providerId));
+		subscriptions = new Set((await modelRuntime.listCredentials()).filter((credential) => isSubscriptionSignIn(credential.providerId, credential.type)).map((credential) => credential.providerId));
 		const existing = pi.SessionManager.findById(request.cwd, request.sessionId, request.sessionDir);
 		// Before open(): opening migrates an older header in place, and must never touch a newer one.
 		sessionHeaderVersion = existing ? readSessionHeaderVersion(existing) : undefined;
@@ -436,9 +455,14 @@ export function startHarnessTurn(
 			finish("refused", refusal);
 			return;
 		}
+		// Every spawn gets a fresh session: appending to another child's would mix two runs (review 2665 W1).
+		if (existing && request.subagent) {
+			finish("error", `subagent session ${request.sessionId} already exists`);
+			return;
+		}
 		const sessionManager = existing
 			? pi.SessionManager.open(existing, request.sessionDir)
-			: pi.SessionManager.create(request.cwd, request.sessionDir, { id: request.sessionId });
+			: pi.SessionManager.create(request.cwd, request.sessionDir, { id: request.sessionId, ...(request.subagent?.parentSession ? { parentSession: request.subagent.parentSession } : {}) });
 		sessionFile = sessionManager.getSessionFile();
 		sessionHeaderVersion = sessionManager.getHeader()?.version;
 
@@ -470,7 +494,21 @@ export function startHarnessTurn(
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
-				{ name: ASK_USER_EXTENSION, factory: askUserExtension((asked) => (question = asked)) },
+				// A subagent cannot ask the user: a question is its answer to the parent.
+				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((asked) => (question = asked)) }]),
+				...(children
+					? [
+							{
+								name: SUBAGENT_EXTENSION,
+								factory: subagentExtension({
+									parent: request,
+									pool: children,
+									parentSessionFile: () => sessionFile,
+									startChild: (child, onChildEvent) => startHarnessTurn(pi, agentDir, child, onChildEvent, { onSession, whileLoadingCode, prepareRuntime }),
+								}),
+							},
+						]
+					: []),
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => (parked = calls), confirm, validateArgs) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
@@ -497,6 +535,11 @@ export function startHarnessTurn(
 			finish("error", `model ${request.model.provider}/${request.model.id} is not configured for this account`);
 			return;
 		}
+		// The parent's model passed this check in the host; a model the parent picked for its child did not (review 2665 W2).
+		if (request.subagent && model && signedInModels([model], (provider) => modelRuntime.getProviderAuthStatus(provider)).length === 0) {
+			finish("error", `model ${model.provider}/${model.id} is not signed in for this account`);
+			return;
+		}
 		const bash = pi.createBashTool(request.cwd, {
 			spawnHook: (context) => ({ ...context, env: { ...context.env, ...request.taskEnv } }),
 		});
@@ -509,6 +552,7 @@ export function startHarnessTurn(
 			sessionManager,
 			settingsManager,
 			customTools: [bash],
+			...(request.subagent?.role === "scout" ? { tools: [...SCOUT_TOOLS] } : {}),
 		});
 		onSession?.(created.session);
 		if (finished) {
@@ -529,7 +573,8 @@ export function startHarnessTurn(
 			return;
 		}
 		promptSent = true;
-		await session.prompt(request.prompt);
+		if (request.compact) await session.compact(request.compact.instructions || undefined);
+		else await session.prompt(request.prompt);
 		finish(aborted ? "aborted" : "settled");
 	};
 
@@ -541,6 +586,8 @@ export function startHarnessTurn(
 			if (finished) return "not-running";
 			aborted = true;
 			cancel.abort();
+			// Children first, with half the grace: the parent's stop is theirs too, and it waits for them.
+			void children?.stopAll(graceMs / 2);
 			if (!session) {
 				finish("aborted");
 				return "aborted";

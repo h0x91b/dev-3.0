@@ -115,6 +115,7 @@ export function renderHarnessTranscriptText(messages: readonly HarnessTranscript
 	for (const message of messages) {
 		if (message.role === "user") out.push(`› ${message.text}`);
 		else if (message.role === "approval") out.push(`[approval] ${message.decision}`);
+		else if (message.role === "compaction") out.push("[context compacted]");
 		else {
 			for (const block of message.blocks) {
 				if (block.kind === "text") out.push(block.text);

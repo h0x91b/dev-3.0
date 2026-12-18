@@ -58,7 +58,11 @@ const count = (value: unknown): number => (typeof value === "number" && Number.i
 
 function costOf(message: MeterMessage): number {
 	if (message.role === "assistant") return count(message.usage?.cost?.total);
-	if (message.role === "toolResult") return count((message.details as { usage?: { cost?: unknown } } | undefined)?.usage?.cost);
+	if (message.role === "toolResult") {
+		// A subagent's spend counts only where it is the user's bill: per token, at real prices (review 2665 W4).
+		const usage = (message.details as { usage?: { cost?: unknown; priced?: unknown; billing?: unknown } } | undefined)?.usage;
+		return usage?.billing === "subscription" || usage?.priced === false ? 0 : count(usage?.cost);
+	}
 	return 0;
 }
 

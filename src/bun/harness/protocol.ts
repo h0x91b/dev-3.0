@@ -19,6 +19,8 @@ export interface HarnessTurnRequest {
 	/** pi session id; the same id resumes the same session file. */
 	sessionId: string;
 	prompt: string;
+	/** Compacts the session (pi's `AgentSession.compact`) instead of sending `prompt`; the user's `/compact`. */
+	compact?: { instructions?: string };
 	/** Omitted: pi's own default from the account's settings. */
 	model?: { provider: string; id: string };
 	/** Branch code from someone else (a PR review): the project is never trusted. */
@@ -42,6 +44,31 @@ export interface HarnessTurnRequest {
 	liveConfirmMs?: number;
 	/** What becomes of the batch the last turn parked, as the host decided it after its checks. */
 	decision?: HarnessTurnDecision;
+	/** Set on a one-shot subagent's turn (H9): no `ask_user`, no subagents of its own, its role's tools. */
+	subagent?: HarnessSubagentRun;
+}
+
+/** `worker` has the parent's tools; `scout` only reads. */
+export type HarnessSubagentRole = "worker" | "scout";
+
+export interface HarnessSubagentRun {
+	role: HarnessSubagentRole;
+	/** The parent's session file relative to the child's folder: pi's `parentSession` header. */
+	parentSession?: string;
+}
+
+/** A turn's token use and cost, as pi totals its session; `cost` is a plain USD total. */
+export interface HarnessTurnUsage {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	/** USD at the model's list prices; only the user's bill when `priced` and billed per token. */
+	cost: number;
+	/** The model has list prices at all: a custom endpoint's model may have none. */
+	priced: boolean;
+	/** How the provider's sign-in pays: a subscription's list price is not what the user pays. */
+	billing: "subscription" | "api";
 }
 
 /** A gated batch shown to the user while the turn waits: every call with the arguments it would run with. */
@@ -108,6 +135,10 @@ export interface HarnessTurnResult {
 	question?: HarnessQuestion;
 	/** The batch the turn parked for the user's approval. */
 	parked?: HarnessParkedCall[];
+	/** The session's token use and cost after the turn. */
+	usage?: HarnessTurnUsage;
+	/** A subagent of this turn did not stop in time and may still run: the worker is not safe to reuse. */
+	childrenHung?: true;
 }
 
 /** A pi session event, projected to plain data (`projectSessionEvent`). */
@@ -143,6 +174,7 @@ export interface HarnessModelInfo {
 	provider: string;
 	id: string;
 	name: string;
+	contextWindow?: number;
 }
 
 /** Taken after a full GC. `heapUsedMb` is informational: JIT code makes it swing by tens of MB. */

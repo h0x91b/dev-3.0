@@ -4,7 +4,7 @@
  * one turn whose events are pushed to the renderer. Never imports pi.
  */
 import { mkdirSync } from "node:fs";
-import { dev3FallbackAccount } from "../../shared/harness-accounts";
+import { dev3FallbackAccount, type HarnessSignIn, isSubscriptionSignIn } from "../../shared/harness-accounts";
 import { dev3ModelOrder } from "../../shared/agent-live-models";
 import type {
 	HarnessComposerAccount,
@@ -13,6 +13,7 @@ import type {
 	HarnessConversation,
 	HarnessConversationEvent,
 	HarnessModelOption,
+	HarnessUsage,
 	HarnessModelRef,
 	HarnessStreamBlock,
 	HarnessAgentMessagePart,
@@ -39,7 +40,7 @@ import { type HarnessAccount, HarnessUnavailableError } from "./runner";
 import { agentExtensionFailure, failedAgentExtension, NO_AGENT_EXTENSIONS, turnAgentExtensions, type TurnAgentExtensions } from "./trusted-tier";
 import type { ActiveAgentExtension } from "../extensions";
 import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultView } from "./tool-view";
-import { findHarnessSessionFile, readHarnessTranscript, readStoredToolCalls, type StoredToolCall } from "./transcript";
+import { findHarnessSessionFile, readHarnessTranscript, readHarnessUsage, readStoredToolCalls, type StoredToolCall } from "./transcript";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
 
 /** A message longer than this is refused rather than sent. */
@@ -112,6 +113,8 @@ interface TaskTurn {
 	live: { confirmId: string; approval: HarnessApproval; answered: boolean } | null;
 	/** Resolves once the turn has ended or the send failed. */
 	settled: Promise<void>;
+	/** The user's `/compact`: this turn compacts the session instead of prompting. */
+	compact?: { instructions?: string };
 }
 
 function clip(text: string, max: number): string {
@@ -221,6 +224,8 @@ export interface ConversationDeps {
 	defaultModel: (accountId: string) => HarnessModelRef | null;
 	/** The account's agent dir and env. */
 	account: (accountId: string) => Promise<HarnessAccount>;
+	/** The account's sign-ins (provider and type only), to leave a subscription's list-price cost out of `/usage`. */
+	signIns?: (accountId: string) => HarnessSignIn[];
 	worker: (account: HarnessAccount) => HarnessAccountWorker;
 	/** The installed agent extensions a turn of that kind may load; absent means none. Only `turnAgentExtensions` reads it. */
 	agentExtensions?: (turn: { foreignCode: boolean }) => Promise<ActiveAgentExtension[]>;
@@ -341,7 +346,7 @@ export class HarnessConversations {
 			const messages = withUserParts(transcript.messages, ledger, readInboxLog(dir));
 			const asked = runningRunId ? (now as TaskTurn).live : null;
 			const approval = runningRunId ? (asked && !asked.answered ? asked.approval : null) : await this.approvalView(project, task, ledger);
-			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
+			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
 		}
 	}
 
@@ -482,6 +487,32 @@ export class HarnessConversations {
 	}
 
 	/**
+	 * The user's `/compact`: pi summarizes the conversation for the model, with the user's instructions if any. The
+	 * messages stay in the transcript. Refused while a question or a parked batch waits: the next turn decides those.
+	 */
+	async compact(project: StorageProject & { id: string }, task: ConversationTask, instructions: string): Promise<{ runId: string }> {
+		this.assertEnabled();
+		const ledger = readLedger(this.dir(project, task.id));
+		if (pendingQuestion(ledger)) throw new Error("Answer the agent's question before compacting");
+		if (pendingApproval(ledger)) throw new Error("Decide the waiting approval before compacting");
+		const trimmed = instructions.trim();
+		return this.send(project, task, `/compact ${trimmed}`.trim(), undefined, undefined, undefined, trimmed ? { instructions: trimmed } : {});
+	}
+
+	/** The conversation's totals for `/usage`, read from its session file; a running turn's reply counts once it ends. */
+	async usage(project: StorageProject & { id: string }, task: ConversationTask): Promise<HarnessUsage> {
+		this.assertEnabled();
+		const dir = this.dir(project, task.id);
+		const read = await readHarnessUsage(dir, harnessSessionId(task.id, readLedger(dir)));
+		const signIns = task.accountId ? (this.deps.signIns?.(task.accountId) ?? []) : [];
+		const subscription = (provider: string) => signIns.some((signIn) => signIn.provider === provider && isSubscriptionSignIn(provider, signIn.type));
+		const priced = Object.entries(read.costByProvider).filter(([provider]) => !subscription(provider));
+		const onSubscription = priced.length < Object.keys(read.costByProvider).length;
+		const costUsd = priced.length > 0 ? priced.reduce((sum, [, cost]) => sum + cost, 0) : null;
+		return { tokens: read.tokens, contextTokens: read.contextTokens, model: read.model, costUsd, subscription: onSubscription, replies: read.replies };
+	}
+
+	/**
 	 * Answers the pending `ask_user` question with one of its options, as the host recorded them (review 2576 W2).
 	 * Checked and claimed in one synchronous step, so a stale window or a second click never sends a second answer.
 	 */
@@ -615,6 +646,7 @@ export class HarnessConversations {
 		inboxIds?: readonly string[],
 		parts?: HarnessUserPart[],
 		approval?: { run: boolean; binding: HarnessApprovalBinding },
+		compact?: { instructions?: string },
 	): Promise<{ runId: string }> {
 		this.assertEnabled();
 		const prompt = text.trim();
@@ -625,7 +657,7 @@ export class HarnessConversations {
 		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
 		// Claimed before the first await: a second send while this one starts is refused, never raced.
 		let settle: () => void = () => {};
-		const entry: TaskTurn = { runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)) };
+		const entry: TaskTurn = { runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}) };
 		this.turns.set(task.id, entry);
 		const release = () => {
 			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);
@@ -708,6 +740,7 @@ export class HarnessConversations {
 			worker,
 			trustedExtensions: entry.extensions.extensions.map((ext) => ({ id: ext.id, name: ext.name, path: ext.path, sha256: ext.agentSha256 })),
 			prompt,
+			...(entry.compact ? { compact: entry.compact } : {}),
 			inboxIds,
 			stoppedBy: () => entry.stoppedBy,
 			model: choice.model ?? undefined,
@@ -723,9 +756,10 @@ export class HarnessConversations {
 					...ids,
 					runId,
 					kind: "turn-started",
-					prompt: clip(prompt, MAX_PUSHED_PROMPT_CHARS),
+					prompt: entry.compact ? "" : clip(prompt, MAX_PUSHED_PROMPT_CHARS),
 					at: new Date().toISOString(),
 					...(parts ? { parts: parts.map(clipPart) } : {}),
+					...(entry.compact ? { compact: true as const } : {}),
 				});
 				// Stop pressed while the turn was starting: the worker already has it, so this reaches pi's cancel guard.
 				if (entry.stoppedBy) worker.abort(runId);

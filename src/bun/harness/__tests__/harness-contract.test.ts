@@ -21,7 +21,7 @@ import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN } from "../turn";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
 const plain = (message: HarnessTranscriptMessage) =>
-	message.role === "user" ? message.text : message.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("");
+	message.role === "user" ? message.text : message.role === "compaction" ? "[compaction]" : message.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("");
 
 const REPO = resolve(__dirname, "../../../..");
 const DRIVER = resolve(__dirname, "fixtures/contract-driver.ts");
@@ -69,11 +69,13 @@ const SCENARIOS = [
 	"ask-user-siblings",
 	"approvals",
 	"live-approvals",
+	"subagents",
 	"memory",
 	"memory-leak",
 	"sign-in",
 	"account-models",
 	"shell-credentials",
+	"composer-commands",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -178,6 +180,29 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		const calls = turns.flatMap((t) => t.requests.map((r) => r.raw));
 		expect(calls.length).toBeGreaterThanOrEqual(6);
 		expect(extendsPrevious(calls).every(Boolean)).toBe(true);
+	});
+
+	it("expands /skill:name from ~/.agents/skills and shows it as typed; /compact summarizes with the instructions and shrinks the next request (H8 item 6)", () => {
+		const out = output<{ skillOutcome: string; skillExpanded: boolean; compactOutcome: string; compactError?: string; compactAskedWith: boolean[]; afterMessages: number; transcript: unknown[]; usage: { replies: number; contextTokens: number | null } }>("composer-commands");
+		expect(out.skillOutcome).toBe("settled");
+		expect(out.skillExpanded).toBe(true);
+		expect(out.compactError).toBeUndefined();
+		expect(out.compactOutcome).toBe("settled");
+		// pi may summarize the history and a split turn's prefix in two calls: each carries the instructions.
+		expect(out.compactAskedWith.length).toBeGreaterThan(0);
+		expect(out.compactAskedWith).not.toContain(false);
+		// Three prompts and replies before it; after it the model reads the summary and the kept tail, not all of them.
+		expect(out.afterMessages).toBeLessThan(8);
+		expect(out.transcript).toEqual([
+			{ role: "user", text: "/skill:demo-skill fix it" },
+			{ role: "assistant" },
+			{ role: "user", text: "second" },
+			{ role: "assistant" },
+			{ role: "compaction", tokensBefore: "number" },
+			{ role: "user", text: "third" },
+			{ role: "assistant" },
+		]);
+		expect(out.usage.replies).toBe(3);
 	});
 
 	it("resolves a prompt an extension command handles with no run and no model request", () => {
@@ -799,6 +824,127 @@ describe("a conversation a newer pi continued (H3b)", () => {
 		expect(out.fresh).toBe(false);
 		expect(out.before).toBe(true);
 		expect(out.ended).toMatchObject({ kind: "turn-ended", outcome: "refused", error: expect.stringContaining("99.0.0") });
+	});
+});
+
+describe("one-shot subagents (H9)", () => {
+	type Stored = { isError: boolean; details: Record<string, unknown> & { usage: Record<string, number> } };
+	type Req = { model: string; tools: string[]; system: boolean };
+	interface Out {
+		basic: { outcome: string; lastText: string; requests: Req[]; stored: Stored[]; childHeader: { id?: string; parentSession?: string } | null; childToolTexts: string[]; parentFile: string; childFiles: string[]; topLevelFiles: string[] };
+		scout: { outcome: string; requests: Req[]; stored: Stored[] };
+		parallel: { outcome: string; durationMs: number; stored: Stored[] };
+		abort: { outcome: string; durationMs: number; repeated: { outcome: string; durationMs: number }[]; childModelRequests: number; stats: { liveSessions: number } };
+		approvals: { outcome: string; parentParked: unknown; stored: Stored[]; toolResults: string[]; ran: boolean };
+		ask: { outcome: string; stored: Stored[]; childToolTexts: string[]; ghost: boolean };
+		unsigned: { stored: Stored[]; childRequests: number; strays: string[] };
+		catalog: { stored: Stored[]; strays: string[] };
+	}
+	const out = () => output<Out>("subagents");
+
+	it("hands the parent only the child's final answer, with its usage", () => {
+		const { basic } = out();
+		expect(basic.outcome).toBe("settled");
+		expect(basic.lastText).toMatch(/^parent got: done after \d+ messages\n\n\[subagent "child 0" · settled · \d+ s · \d+ in \/ \d+ out tokens/);
+		expect(basic.stored).toHaveLength(1);
+		const [child] = basic.stored;
+		expect(child.isError).toBe(false);
+		expect(child.details).toMatchObject({ label: "child 0", role: "worker", model: "fake/fake-env", outcome: "settled", notRun: [] });
+		expect(child.details.subagentId).toEqual(expect.any(String));
+		// The fake's models carry no prices, and its key is per token (review 2665 W4).
+		expect(child.details.usage).toEqual({ input: expect.any(Number), output: expect.any(Number), cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" });
+		expect(child.details.usage.input).toBeGreaterThan(0);
+	});
+
+	it("gives the child a clean context, no ask_user and no subagent tool, and the parent's task env plus DEV3_SUBAGENT", () => {
+		const { basic } = out();
+		const parent = basic.requests.filter((r) => r.model === "fake-subagent");
+		const child = basic.requests.filter((r) => r.model === "fake-env");
+		expect(parent.length).toBeGreaterThan(0);
+		expect(child.length).toBeGreaterThan(0);
+		for (const r of parent) expect(r.tools).toEqual(expect.arrayContaining(["subagent", "ask_user"]));
+		for (const r of parent) expect(r.system).toBe(false);
+		for (const r of child) {
+			expect(r.tools).not.toContain("subagent");
+			expect(r.tools).not.toContain("ask_user");
+			expect(r.system).toBe(true);
+		}
+		expect(basic.childToolTexts.join("\n")).toContain("DEV3_SUBAGENT=1");
+	});
+
+	it("stores the child in subagents/, with a header pointing back at the parent; nothing new beside the task's own session", () => {
+		const { basic } = out();
+		expect(basic.stored[0].details.sessionFile).toMatch(/^subagents\/[^/]+_sub-basic-sub-[0-9a-f]{16}\.jsonl$/);
+		expect(basic.childFiles).toHaveLength(1);
+		expect(basic.childHeader?.parentSession).toBe(`../${basic.parentFile}`);
+		expect(basic.topLevelFiles.some((name) => name.includes("-sub-"))).toBe(false);
+	});
+
+	it("gives a scout only read, grep, find and ls", () => {
+		const { scout } = out();
+		const child = scout.requests.filter((r) => r.model === "fake-bash");
+		expect(child.length).toBeGreaterThan(0);
+		for (const r of child) expect([...r.tools].sort()).toEqual(["find", "grep", "ls", "read"]);
+		expect(scout.stored[0].details).toMatchObject({ role: "scout", outcome: "settled" });
+	});
+
+	it("runs the subagent calls of one message in parallel, never more than four at once (review 2665 N8)", () => {
+		const { parallel } = out();
+		expect(parallel.outcome).toBe("settled");
+		expect(parallel.stored.map((s) => s.details.outcome)).toEqual(Array(5).fill("settled"));
+		// Each child waits 5 s for its model: four start at once, the fifth only when a slot frees.
+		const queued = parallel.stored.map((s) => s.details.queuedMs as number).sort((a, b) => a - b);
+		expect(queued.slice(0, 4).every((ms) => ms < 1_000)).toBe(true);
+		expect(queued[4]).toBeGreaterThanOrEqual(4_000);
+		// One after the other would take 25 s.
+		expect(parallel.durationMs).toBeLessThan(14_000);
+	});
+
+	it("stops the child with the parent's Stop, and leaves no session behind once collected", () => {
+		const { abort } = out();
+		expect(abort.outcome).toBe("aborted");
+		expect(abort.childModelRequests).toBe(1);
+		// The child's bash sleeps 5 s: a parent that waited for it would take longer.
+		expect(abort.durationMs).toBeLessThan(4_500);
+		expect(abort.repeated.map((run) => run.outcome)).toEqual(["aborted", "aborted", "aborted"]);
+		// Four Stops made eight sessions; the memory scenario's own allowance for what the GC has not collected yet.
+		expect(abort.stats.liveSessions).toBeLessThanOrEqual(2);
+	});
+
+	it("with approvals on, a child's changing call waits for the user and does not run; the parent is told", () => {
+		const { approvals } = out();
+		expect(approvals.ran).toBe(false);
+		expect(approvals.outcome).toBe("settled");
+		expect(approvals.parentParked).toBeNull();
+		expect(approvals.stored[0].details.notRun).toEqual([
+			{ name: "bash", summary: expect.stringContaining("park-proof.txt"), gated: true },
+			{ name: "read", summary: "read: README.md", gated: false },
+		]);
+		expect(approvals.toolResults.join("\n")).toContain("waited for the user's approval and did not run");
+		expect(approvals.toolResults.join("\n")).toContain("and these waited with them: read: README.md");
+	});
+
+	it("a call merely named ask_user does not let a child's gated sibling run (review 2665 B1)", () => {
+		const { ask } = out();
+		expect(ask.childToolTexts.join("\n")).not.toContain("ran-before-the-answer");
+		expect(ask.ghost).toBe(false);
+		expect(ask.stored[0].details.notRun).toEqual(expect.arrayContaining([{ name: "bash", summary: "bash: echo ran-before-the-answer", gated: true }]));
+	});
+
+	it("refuses a child model the account is not signed in to, before any request (review 2665 W2)", () => {
+		const { unsigned } = out();
+		expect(unsigned.stored[0].isError).toBe(true);
+		expect(unsigned.stored[0].details.error).toBe("model google/gemini-4-argon is not signed in for this account");
+		expect(unsigned.childRequests).toBe(0);
+		expect(unsigned.strays).toEqual([]);
+	});
+
+	it("resolves a child model only the account's live ChatGPT list has, and bills it as the subscription it is (review 2665 B2, W4)", () => {
+		const { catalog } = out();
+		expect(catalog.stored[0].details.error ?? "").not.toMatch(/not configured|not signed in/);
+		// The fake serves no Codex turns: a request reaching it proves the child resolved the model and called it.
+		expect(catalog.strays).toContain("/backend-api/codex/responses");
+		expect(catalog.stored[0].details.usage).toMatchObject({ billing: "subscription" });
 	});
 });
 
