@@ -348,6 +348,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
 		const priced = { input: 1000, output: 1000, cacheRead: 0, cacheWrite: 0 };
 		models.providers.fake.models = models.providers.fake.models.map((model: { id: string }) => (model.id === "fake-text" ? { ...model, cost: priced } : model));
+		// No key: pi's prompt preflight throws after the edit branched (review 2683 W1).
+		models.providers.keyless = { baseUrl: fake.baseUrl, api: "openai-completions", models: [{ id: "fake-text", contextWindow: 128_000 }] };
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
 		const worker = spawnWorker();
 		const turn = (overrides: Partial<HarnessTurnRequest>) => observe(worker, request({ sessionId: "edit", model: { provider: "fake", id: "fake-text" }, ...overrides }));
@@ -364,11 +366,24 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const replies = entries.filter((entry) => entry.type === "message" && entry.message.role === "assistant");
 		const newReplyCost = replies[replies.length - 1].message.usage.cost.total;
 		const usageAfterEdit = await readHarnessUsage(sessionDir, "edit");
-		// An extension command handles the edited text: pi appends no message, so the edit did not reach the model.
+		// An extension command handles the edited text: it ran, pi appends no message, and the edited branch stays (W1, N2).
 		const handled = await turn({ prompt: "/hello", edit: { entryId: afterEdit[1].id }, extensionPaths: [join(extDir, "echo.ts")] });
 		const afterHandled = await users();
-		const retried = await turn({ prompt: "two, retried" });
+		// pi's preflight refuses the keyless provider after the branch: the conversation must still show "two, edited" (W1).
+		const keyless = await turn({ prompt: "two, offline", edit: { entryId: afterEdit[1].id }, model: { provider: "keyless", id: "fake-text" } });
+		const afterKeyless = await users();
+		// Another model and effort: pi records the switch between the marker and the message (W2).
+		const switched = await turn({ prompt: "two, deeper", edit: { entryId: afterEdit[1].id }, model: { provider: "fake", id: "fake-reasoning" }, thinkingLevel: "high" });
+		const afterSwitch = await users();
+		const next = await turn({ prompt: "three" });
 		await worker.terminate();
+		const finalEntries = readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; id: string; parentId: string | null; customType?: string; message?: { role?: string; content?: unknown } });
+		const switchedMarker = finalEntries.filter((entry) => entry.type === "custom" && entry.customType === "dev3-edit").pop();
+		const between: string[] = [];
+		for (let entry = finalEntries.find((e) => e.type === "message" && e.message?.role === "user" && JSON.stringify(e.message.content).includes("two, deeper")); entry && entry.parentId !== switchedMarker?.id; ) {
+			entry = finalEntries.find((e) => e.id === entry?.parentId);
+			if (entry) between.push(entry.type);
+		}
 		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 		return {
 			stale: { outcome: stale.result.outcome, error: stale.result.error, promptSent: stale.result.promptSent, requests: stale.requests.length },
@@ -384,8 +399,13 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			editedMeter: edited.requests[0]?.meters[edited.requests[0].meters.length - 1],
 			handled: { outcome: handled.result.outcome, promptSent: handled.result.promptSent, requests: handled.requests.length },
 			afterHandled: afterHandled.map(({ text, edited: flag }) => ({ text, edited: flag })),
-			afterRetry: (await users()).map(({ text, edited: flag }) => ({ text, edited: flag })),
-			retriedOutcome: retried.result.outcome,
+			keyless: { outcome: keyless.result.outcome, error: keyless.result.error, promptSent: keyless.result.promptSent, requests: keyless.requests.length },
+			afterKeyless: afterKeyless.map(({ text, edited: flag }) => ({ text, edited: flag })),
+			switched: { outcome: switched.result.outcome, promptSent: switched.result.promptSent },
+			switchEntries: between,
+			afterSwitch: afterSwitch.map(({ text, edited: flag }) => ({ text, edited: flag })),
+			afterNext: (await users()).map(({ text, edited: flag }) => ({ text, edited: flag })),
+			nextOutcome: next.result.outcome,
 		};
 	},
 

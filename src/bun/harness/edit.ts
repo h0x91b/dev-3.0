@@ -10,6 +10,8 @@ type AgentSession = Awaited<ReturnType<(typeof import("./pi-entry"))["createAgen
 
 /** The custom entry an edit leaves just before the edited message: names the message it replaced. */
 export const EDIT_ENTRY_TYPE = "dev3-edit";
+/** Written under the old leaf when an edit never reached the session: that branch is the conversation again. */
+export const EDIT_UNDONE_ENTRY_TYPE = "dev3-edit-undone";
 /** pi `usage` entries carrying what the replaced branch spent, so `/usage` and the meter still count it. */
 export const EDIT_USAGE_KIND = "dev3-edit";
 /** The provider a subagent's API-key spend is carried under: no sign-in has that name, so it always counts as billed. */
@@ -111,18 +113,42 @@ export function editedAwaySpend(branch: readonly EditBranchEntry[], from: number
 
 /**
  * Moves the session to the parent of the newest user message `entryId` and writes what the replaced branch spent, then
- * the edit marker, there; the prompt that follows becomes the marker's child. Returns why it refused, or the marker's
- * id: while that is still the leaf, the edited message never reached the session.
+ * the edit marker, there; the prompt that follows becomes the marker's child. Returns why it refused, or the marker's id
+ * and the leaf it left, so an edit that never lands can make that branch active again ({@link undoUnsentEdit}).
  */
-export async function branchForEdit(session: AgentSession, entryId: string): Promise<{ refused: string } | { markerId: string }> {
+export async function branchForEdit(session: AgentSession, entryId: string): Promise<{ refused: string } | { markerId: string; previousLeaf: string }> {
 	const manager = session.sessionManager;
 	const branch = manager.getBranch() as unknown as EditBranchEntry[];
 	const refused = editRefusal(branch, entryId);
 	if (refused) return { refused };
+	const previousLeaf = manager.getLeafId();
+	if (!previousLeaf) return { refused: "That message is no longer in the conversation" };
 	const carried = editedAwaySpend(branch, branch.findIndex((entry) => entry.id === entryId));
 	// No summary: a summary is a model call, and the user asked only to change their message.
 	const moved = await session.navigateTree(entryId, { summarize: false });
 	if (moved.cancelled) return { refused: "An extension kept the conversation from branching" };
 	for (const spend of carried) manager.appendUsage(EDIT_USAGE_KIND, spend.provider, spend.model, spend.usage as never);
-	return { markerId: manager.appendCustomEntry(EDIT_ENTRY_TYPE, { replaces: entryId }) };
+	return { markerId: manager.appendCustomEntry(EDIT_ENTRY_TYPE, { replaces: entryId }), previousLeaf };
+}
+
+/**
+ * Whether the edited message reached the session: a user message after the marker on the active branch. pi may write a
+ * model or thinking-level change between the two (review 2683 W2), so "the leaf is still the marker" is not the test.
+ */
+export function editLanded(branch: readonly EditBranchEntry[], markerId: string): boolean {
+	const at = branch.findIndex((entry) => entry.id === markerId);
+	return at >= 0 && branch.slice(at + 1).some((entry) => entry.type === "message" && entry.message?.role === "user");
+}
+
+/**
+ * An edit that never landed (pi's preflight threw, the turn was stopped, an extension took the text) must not hide the
+ * message it meant to replace (review 2683 W1). Append-only: the old leaf becomes active again under an undone marker,
+ * and the carried spend stays on the abandoned edit branch, where nothing reads it.
+ */
+export function undoUnsentEdit(session: AgentSession, edit: { markerId: string; previousLeaf: string }): boolean {
+	const manager = session.sessionManager;
+	if (editLanded(manager.getBranch() as unknown as EditBranchEntry[], edit.markerId)) return false;
+	manager.branch(edit.previousLeaf);
+	manager.appendCustomEntry(EDIT_UNDONE_ENTRY_TYPE, { marker: edit.markerId });
+	return true;
 }

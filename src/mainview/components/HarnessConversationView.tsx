@@ -526,6 +526,8 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 		return cut >= 0 ? stored.slice(0, cut) : stored;
 	}, [stored, replaces]);
 	const [editing, setEditing] = useState<HarnessEdit | null>(null);
+	// An edit belongs to one task (review 2683 W3); the view is reused across tasks.
+	useEffect(() => setEditing(null), [taskId]);
 	// pi stores a message with its tool calls at its end, before the first starts: a view that opened in between
 	// already shows those calls from the transcript, so their live starts add nothing (review 2571 W1).
 	const storedToolIds = useMemo(
@@ -685,6 +687,8 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 	const editableIndex = editableId ? messages.findIndex((message) => message.id === editableId) : -1;
 	const editable = editableIndex >= 0 && !folded.has(editableIndex) ? (messages[editableIndex] as Extract<HarnessTranscriptMessage, { role: "user" }>) : null;
 	const startEdit = editable ? () => setEditing({ entryId: editable.id, text: editable.text }) : undefined;
+	// Only while its message can still be edited: a turn that started meanwhile ends the edit (W3).
+	const activeEdit = editing && editing.entryId === editable?.id ? editing : null;
 
 	return (
 		<section data-testid="harness-conversation-view" aria-label={t("harness.conversationLabel")} className="relative flex h-full w-full min-h-0 flex-col bg-base">
@@ -707,7 +711,7 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 							)}
 							{messages.map((message, index) =>
 								folded.has(index) ? null : message.role === "user" ? (
-									<UserBubble key={messageKey(message, index)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={editing?.entryId === message.id} />
+									<UserBubble key={messageKey(message, index)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />
 								) : message.role === "approval" ? (
 									<ApprovalRecord key={messageKey(message, index)} decision={message.decision} blocks={message.blocks} projectId={projectId} taskId={taskId} />
 								) : message.role === "compaction" ? (
@@ -781,7 +785,7 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>
-			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} onThinkingLevel={setThinkingLevel} navigate={navigate} editing={editing} onEditLast={startEdit} onEditEnd={() => setEditing(null)} />
+			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} onThinkingLevel={setThinkingLevel} navigate={navigate} editing={activeEdit} onEditLast={startEdit} onEditEnd={() => setEditing(null)} />
 		</section>
 	);
 }

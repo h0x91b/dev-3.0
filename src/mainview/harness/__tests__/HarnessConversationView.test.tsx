@@ -1931,6 +1931,40 @@ describe("editing the newest message (H8 item 8)", () => {
 		expect(request.editHarnessMessage).not.toHaveBeenCalled();
 	});
 
+	it("does not carry an edit into another task, and gives each task its own draft back (review 2683 W3)", async () => {
+		const other = [said("v1", "other ask"), reply("b1", "other reply")];
+		request.getHarnessConversation.mockImplementation(async ({ taskId }: { taskId: string }) => conversation({ messages: taskId === "t2" ? other : thread }));
+		const view = (taskId: string) => (
+			<I18nProvider>
+				<HarnessConversationView projectId={ids.projectId} taskId={taskId} navigate={vi.fn()} />
+			</I18nProvider>
+		);
+		const { rerender } = render(view(ids.taskId));
+		await screen.findByText("second reply");
+		fireEvent.change(input(), { target: { value: "a draft" } });
+		fireEvent.click(editButtons()[0]);
+		expect(input().value).toBe("second ask");
+		rerender(view("t2"));
+		await screen.findByText("other reply");
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+		expect(input().value).toBe("");
+		rerender(view(ids.taskId));
+		await screen.findByText("second reply");
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+		await waitFor(() => expect(input().value).toBe("a draft"));
+	});
+
+	it("ends the edit when a turn starts meanwhile, so Send never posts an edit that can no longer land (W3)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		renderView();
+		await screen.findByText("second reply");
+		fireEvent.change(input(), { target: { value: "a draft" } });
+		fireEvent.click(editButtons()[0]);
+		push({ runId: "run-q", kind: "turn-started", prompt: "queued from another agent", at: "" });
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+		expect(input().value).toBe("a draft");
+	});
+
 	it("keeps the draft, not the edit, when the view closes mid-edit", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
 		renderView();

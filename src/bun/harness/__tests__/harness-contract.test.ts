@@ -266,8 +266,13 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			editedMeter: string;
 			handled: { outcome: string; promptSent?: boolean; requests: number };
 			afterHandled: Users;
-			afterRetry: Users;
-			retriedOutcome: string;
+			keyless: { outcome: string; error?: string; promptSent?: boolean; requests: number };
+			afterKeyless: Users;
+			switched: { outcome: string; promptSent?: boolean };
+			switchEntries: string[];
+			afterSwitch: Users;
+			afterNext: Users;
+			nextOutcome: string;
 		}>("edit-message");
 		// Only the newest message: the worker checks under the lock, and nothing reaches the model.
 		expect(out.stale).toEqual({ outcome: "error", error: "Only the newest message can be edited", promptSent: false, requests: 0 });
@@ -283,11 +288,20 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.carried[0]).toEqual({ kind: "dev3-edit", provider: "fake", cost: out.spentBefore / 2 });
 		expect(out.spentAfterEdit).toBeCloseTo(out.spentBefore + out.newReplyCost, 10);
 		expect(out.editedMeter).toBe("[dev3 meter] message 2 · call 1 · context 25 of 128k tokens (0%) · cost so far $0.050");
-		// An edit pi appended nothing for is reported as not sent; the next message lands in its place.
-		expect(out.handled).toEqual({ outcome: "settled", promptSent: false, requests: 0 });
-		expect(out.afterHandled).toEqual([{ text: "one", edited: false }]);
-		expect(out.retriedOutcome).toBe("settled");
-		expect(out.afterRetry).toEqual([{ text: "one", edited: false }, { text: "two, retried", edited: true }]);
+		const kept = [{ text: "one", edited: false }, { text: "two, edited", edited: true }];
+		// A command an extension handled did run, like a plain send of it, and the conversation it edited stays (review 2683 W1, N2).
+		expect(out.handled).toEqual({ outcome: "settled", promptSent: true, requests: 0 });
+		expect(out.afterHandled).toEqual(kept);
+		// pi's preflight failed after the branch: not sent, and the message it meant to replace is still there (W1).
+		expect(out.keyless).toMatchObject({ outcome: "error", promptSent: false, requests: 0 });
+		expect(out.keyless.error).toMatch(/keyless/i);
+		expect(out.afterKeyless).toEqual(kept);
+		// A model and effort switch lands between the marker and the message, and the message still reads as edited (W2).
+		expect(out.switchEntries).toEqual(expect.arrayContaining(["thinking_level_change"]));
+		expect(out.switched).toEqual({ outcome: "settled", promptSent: true });
+		expect(out.afterSwitch).toEqual([{ text: "one", edited: false }, { text: "two, deeper", edited: true }]);
+		expect(out.nextOutcome).toBe("settled");
+		expect(out.afterNext).toEqual([{ text: "one", edited: false }, { text: "two, deeper", edited: true }, { text: "three", edited: false }]);
 	});
 
 	it("resolves a prompt an extension command handles with no run and no model request", () => {
