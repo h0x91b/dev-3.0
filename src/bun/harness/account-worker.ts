@@ -89,20 +89,35 @@ export function chunkPiVersion(chunkPath: string): string {
 	}
 }
 
+function definedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const [key, value] of Object.entries(env)) if (value !== undefined) out[key] = value;
+	return out;
+}
+
 /**
- * Worker env (design n1): dev3's env, then the account's, then what the harness forces. Like terminal pi,
- * a turn sees the user's own shell keys; a scoped QA board or a test sees only the account's.
+ * Worker env (design n1): dev3's env without any provider credential, then the account's, then what the harness forces.
+ * A dev3 account is exactly its auth.json: a key in the user's shell must never sign a turn in (H8 item 1).
  */
 export function harnessWorkerEnv(
 	baseEnv: NodeJS.ProcessEnv,
 	accountEnv: Record<string, string> | undefined,
 	agentDir: string,
 ): Record<string, string> {
-	let env: Record<string, string> = {};
-	for (const [key, value] of Object.entries(baseEnv)) if (value !== undefined) env[key] = value;
-	if (isolatesUserCredentials(baseEnv)) env = withoutUserCredentials(env);
+	const env = withoutUserCredentials(definedEnv(baseEnv));
 	// jiti would otherwise run its transform cache under $TMPDIR, which nothing hashes, instead of an extension's source.
 	return { ...env, ...accountEnv, PI_CODING_AGENT_DIR: agentDir, ...PI_PRIVACY_ENV, JITI_FS_CACHE: "false" };
+}
+
+/**
+ * The shell's credential variables `harnessWorkerEnv` hid from pi, handed back to the commands a turn runs, so `gh` or
+ * `aws` in the agent's shell work as in a terminal. None on a scoped QA board or in a test; never the user's `PI_*`.
+ */
+export function harnessToolEnv(baseEnv: NodeJS.ProcessEnv): Record<string, string> {
+	if (isolatesUserCredentials(baseEnv)) return {};
+	const all = definedEnv(baseEnv);
+	const kept = withoutUserCredentials(all);
+	return Object.fromEntries(Object.entries(all).filter(([key]) => !(key in kept) && !key.toUpperCase().startsWith("PI_")));
 }
 
 interface LiveTurn {
@@ -178,6 +193,7 @@ export class HarnessAccountWorker {
 			chunkPath: options.chunkPath,
 			agentDir: options.agentDir,
 			quickjsWasmPath: options.quickjsWasmPath,
+			toolEnv: harnessToolEnv(options.baseEnv ?? process.env),
 		};
 		this.worker = new Worker(options.workerPath, {
 			name: "dev3-harness",

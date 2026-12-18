@@ -264,6 +264,8 @@ export interface HarnessTurnHooks {
 	whileLoadingCode?: <T>(load: () => Promise<T>) => Promise<T>;
 	/** Shows a gated batch to the user while the turn waits (H4b-2b); without it a gated batch parks at once. */
 	onConfirm?: (message: HarnessConfirmMessage) => void;
+	/** Runs on the account's runtime before the model is resolved: the worker puts the live model list in. */
+	prepareRuntime?: (runtime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>) => Promise<void>;
 }
 
 export function startHarnessTurn(
@@ -273,7 +275,7 @@ export function startHarnessTurn(
 	onEvent: (event: HarnessEvent) => void,
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
-	const { onSession, whileLoadingCode = (load) => load(), onConfirm } = hooks;
+	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime } = hooks;
 	const startedAt = performance.now();
 	let session: AgentSession | null = null;
 	let sessionFile: string | undefined;
@@ -415,6 +417,7 @@ export function startHarnessTurn(
 			finish("refused", error.message);
 			return;
 		}
+		await prepareRuntime?.(modelRuntime);
 		const existing = pi.SessionManager.findById(request.cwd, request.sessionId, request.sessionDir);
 		// Before open(): opening migrates an older header in place, and must never touch a newer one.
 		sessionHeaderVersion = existing ? readSessionHeaderVersion(existing) : undefined;

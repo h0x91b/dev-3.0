@@ -3,7 +3,7 @@
  * of them fails here; the contract test's `worker-env` scenario proves they reach a real turn.
  */
 import { describe, expect, it } from "vitest";
-import { harnessWorkerEnv } from "../account-worker";
+import { harnessToolEnv, harnessWorkerEnv } from "../account-worker";
 import { PI_PRIVACY_ENV, PI_PRIVACY_SETTINGS } from "../privacy";
 import { pinSettingsOverrides } from "../turn";
 
@@ -27,11 +27,12 @@ describe("pi privacy flags", () => {
 		});
 	});
 
-	it("keeps the user's own provider keys in a real run, like terminal pi, and drops them on a scoped QA board or in a test", () => {
+	it("hides every shell credential from pi, on the real board as on a scoped QA board or in a test", () => {
 		const shell = {
 			PATH: "/patched/bin",
 			HOME: "/home/u",
 			OPENAI_API_KEY: "sk-user",
+			GEMINI_API_KEY: "g-user",
 			CEREBRAS_API_KEY: "c-user",
 			ANTHROPIC_OAUTH_TOKEN: "oauth-user",
 			ANTHROPIC_API_KEY_ENV: "OTHER_KEY",
@@ -46,19 +47,22 @@ describe("pi privacy flags", () => {
 			PI_SOME_USER_SETTING: "x",
 		};
 		const account = { OPENAI_API_KEY: "sk-account", ACCOUNT_ONLY: "1" };
-		const real = harnessWorkerEnv(shell, account, "/scope/accounts/a");
-		expect(real).toMatchObject({ ...shell, ...account, PI_CODING_AGENT_DIR: "/scope/accounts/a" });
-
-		for (const marker of [{ DEV3_QA_SCOPE: "seeded" }, { VITEST: "true" }]) {
-			const isolated = harnessWorkerEnv({ ...shell, ...marker }, account, "/scope/accounts/a");
+		for (const marker of [{}, { DEV3_QA_SCOPE: "0" }, { DEV3_QA_SCOPE: "seeded" }, { VITEST: "true" }]) {
+			const env = harnessWorkerEnv({ ...shell, ...marker }, account, "/scope/accounts/a");
 			for (const key of Object.keys(shell).filter((key) => key !== "PATH" && key !== "HOME" && !(key in account))) {
-				expect(isolated, `${Object.keys(marker)[0]} keeps ${key}`).not.toHaveProperty(key);
+				expect(env, `${JSON.stringify(marker)} keeps ${key}`).not.toHaveProperty(key);
 			}
-			// What the scoped account itself carries is the one credential a turn may use.
-			expect(isolated).toMatchObject({ PATH: "/patched/bin", HOME: "/home/u", ...account, PI_CODING_AGENT_DIR: "/scope/accounts/a", ...PI_PRIVACY_ENV });
+			// What the account itself carries is the one credential a turn may use.
+			expect(env).toMatchObject({ PATH: "/patched/bin", HOME: "/home/u", ...account, PI_CODING_AGENT_DIR: "/scope/accounts/a", ...PI_PRIVACY_ENV });
 		}
-		// `DEV3_QA_SCOPE=0` is the real board.
-		expect(harnessWorkerEnv({ ...shell, DEV3_QA_SCOPE: "0" }, undefined, "/a")).toHaveProperty("CEREBRAS_API_KEY", "c-user");
+	});
+
+	it("hands the hidden credentials back to a turn's commands on the real board only, never the user's PI_ settings", () => {
+		const shell = { PATH: "/bin", OPENAI_API_KEY: "sk-user", GITHUB_TOKEN: "gh-user", AWS_PROFILE: "work", PI_SOME_USER_SETTING: "x" };
+		expect(harnessToolEnv(shell)).toEqual({ OPENAI_API_KEY: "sk-user", GITHUB_TOKEN: "gh-user", AWS_PROFILE: "work" });
+		expect(harnessToolEnv({ ...shell, DEV3_QA_SCOPE: "0" })).toHaveProperty("GITHUB_TOKEN", "gh-user");
+		expect(harnessToolEnv({ ...shell, DEV3_QA_SCOPE: "seeded" })).toEqual({});
+		expect(harnessToolEnv({ ...shell, VITEST: "true" })).toEqual({});
 	});
 
 	it("drops undefined entries instead of passing the string 'undefined'", () => {
