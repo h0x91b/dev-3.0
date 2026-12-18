@@ -20,6 +20,9 @@ vi.mock("../../../rpc", () => ({
 			cancelHarnessSignIn: vi.fn(),
 			resetHarnessSignIn: vi.fn(),
 			closeHarnessSignIn: vi.fn(),
+			getHarnessContextLimits: vi.fn(),
+			setHarnessContextLimits: vi.fn(),
+			listHarnessModels: vi.fn(),
 		},
 	},
 }));
@@ -82,6 +85,9 @@ function push(state: HarnessSignInState) {
 beforeEach(() => {
 	vi.clearAllMocks();
 	mockedApi.request.listHarnessAccounts.mockResolvedValue(ACCOUNTS);
+	mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: {}, piReserve: { global: null, models: {} } });
+	mockedApi.request.setHarnessContextLimits.mockImplementation(async ({ setting }) => ({ setting, piReserve: { global: null, models: {} } }));
+	mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "anthropic", id: "claude-x", name: "Claude X" }]);
 	mockedApi.request.openHarnessSignIn.mockResolvedValue(SESSION);
 	mockedApi.request.getHarnessSignIn.mockResolvedValue(null);
 	mockedApi.request.closeHarnessSignIn.mockResolvedValue(undefined);
@@ -236,5 +242,89 @@ describe("HarnessSignInModal", () => {
 		const title = await screen.findByRole("heading", { name: "Add a sign-in to Personal" });
 		const masked = title.querySelector(".streamer-private");
 		expect(masked?.textContent).toBe("Personal");
+	});
+});
+
+describe("context limits (H10c)", () => {
+	const openLimits = async (user: ReturnType<typeof userEvent.setup>, id = "a1") => {
+		await user.click(await screen.findByTestId(`context-limits-toggle-${id}`));
+		return screen.findByTestId(`context-limits-${id}`);
+	};
+
+	it("opens from the account row without making it the default, and saves a clamped value with a note", async () => {
+		const user = userEvent.setup();
+		renderBlock();
+		const toggle = await screen.findByTestId("context-limits-toggle-a2");
+		expect(toggle).toHaveTextContent("Context limits");
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		const panel = await openLimits(user, "a2");
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		expect(mockedApi.request.setDefaultHarnessAccount).not.toHaveBeenCalled();
+		// The panel sits beside the radio, not inside it.
+		expect(screen.getByTestId("harness-account-a2").contains(panel)).toBe(false);
+		const warn = within(panel).getByLabelText("Warn the agent at");
+		expect(warn).toHaveValue(60);
+		await user.clear(warn);
+		await user.type(warn, "97{Enter}");
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenCalledWith({ accountId: "a2", setting: { soft: 0.9, hard: 0.95 } }));
+		expect(within(panel).getByTestId("context-limits-note")).toHaveTextContent("Set to 90%, the highest allowed. Compact at moved to 95% to stay 5 points above Warn.");
+		await waitFor(() => expect(toggle).toHaveTextContent("Context limits (custom)"));
+	});
+
+	it("puts the stored value back on Escape and saves nothing", async () => {
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		const compact = within(panel).getByLabelText("Compact at");
+		await user.clear(compact);
+		await user.type(compact, "70{Escape}");
+		expect(compact).toHaveValue(85);
+		expect(mockedApi.request.setHarnessContextLimits).not.toHaveBeenCalled();
+	});
+
+	it("adds a model override from the account's models, starting from the account's values, and removes it", async () => {
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		await user.selectOptions(await within(panel).findByTestId("context-limits-add-model"), "anthropic/claude-x");
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: { "anthropic/claude-x": { soft: 0.6, hard: 0.85 } } } }));
+		await user.click(await within(panel).findByRole("button", { name: "Remove the override for anthropic/claude-x" }));
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: {} } }));
+	});
+
+	it("says when the account's own pi settings set reserveTokens, and locks Compact at", async () => {
+		mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: {}, piReserve: { global: 4096, models: {} } });
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		expect(within(panel).getByTestId("context-limits-pi-global")).toHaveTextContent("reserveTokens (4,096 tokens), which replaces Compact at");
+		expect(within(panel).getByLabelText("Compact at")).toBeDisabled();
+		expect(within(panel).getByLabelText("Warn the agent at")).not.toBeDisabled();
+	});
+
+	it("shows where pi really compacts on a window too small for the stated limits", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([
+			{ provider: "small", id: "m", name: "Small", contextWindow: 64_000 },
+			{ provider: "big", id: "m", name: "Big", contextWindow: 1_000_000 },
+			{ provider: "mid", id: "m", name: "Mid", contextWindow: 128_000 },
+		]);
+		mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: { models: { "mid/m": { soft: 0.6, hard: 0.95 } } }, piReserve: { global: null, models: {} } });
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		expect(await within(panel).findByTestId("context-limits-effective")).toHaveTextContent("Smaller windows compact earlier, to leave room for the reply: small/m (75%).");
+		expect(within(panel).getByTestId("context-limits-effective-mid/m")).toHaveTextContent("On its 128,000-token window pi compacts at 87% and warns at 60%");
+	});
+
+	it("leaves the effective point out where pi's own reserveTokens decides it", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "small", id: "m", name: "Small", contextWindow: 64_000 }]);
+		mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: { models: { "small/m": { soft: 0.6, hard: 0.85 } } }, piReserve: { global: null, models: { "small/m": 4096 } } });
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		await within(panel).findByTestId("context-limits-model-small/m");
+		await waitFor(() => expect(mockedApi.request.listHarnessModels).toHaveBeenCalled());
+		expect(within(panel).queryByTestId("context-limits-effective-small/m")).toBeNull();
+		expect(within(panel).queryByTestId("context-limits-effective")).toBeNull();
 	});
 });

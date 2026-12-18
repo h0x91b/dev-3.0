@@ -37,6 +37,8 @@ export interface ToolCardProps {
 	state: ToolState;
 	/** An older message's body, cut to keep the transcript small. */
 	shortened?: boolean;
+	/** The agent dropped the reply that ran this call from its own context (H10a). */
+	dropped?: boolean;
 	projectId: string;
 	taskId: string;
 }
@@ -145,6 +147,11 @@ export function ToolHeadline({ name, args, result, state, wrap = false }: Pick<T
 			{word && <span className="dev3-ui shrink-0"><span className={`pill ${TOOL_STATE_PILL[state]}`}>{word}</span></span>}
 			<span className="shrink-0 font-mono text-xs text-fg-3">{visibleApprovalText(name)}</span>
 			<span className={`min-w-0 flex-1 font-mono text-xs text-fg-2 ${wrap ? "break-all" : "truncate"}`}>{summary}</span>
+			{result?.contextReplacement !== undefined && (
+				<span className="shrink-0 text-xs text-fg-muted" data-testid="harness-summarized">
+					{t("harness.summarized")}
+				</span>
+			)}
 			{stat && (
 				<span className="shrink-0 font-mono text-xs tabular-nums">
 					<span className="text-success">+{stat.added}</span> <span className="text-danger">−{stat.removed}</span>
@@ -156,7 +163,7 @@ export function ToolHeadline({ name, args, result, state, wrap = false }: Pick<T
 }
 
 /** What a tool call did in full: its path, command or arguments, then its diff or output with Copy. */
-export function ToolDetail({ name, args, result, tail, state, shortened = false, projectId, taskId, fill = false }: Omit<ToolCardProps, "id"> & { fill?: boolean }) {
+export function ToolDetail({ name, args, result, tail, state, shortened = false, dropped = false, projectId, taskId, fill = false }: Omit<ToolCardProps, "id"> & { fill?: boolean }) {
 	const t = useT();
 	const box = fill ? TAB_BOX : CARD_BOX;
 	const diff = diffLines(name, args, result);
@@ -175,6 +182,11 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 				</TaskRefScopeContext.Provider>
 			)}
 			{shortened && <p className="text-xs text-fg-muted" data-testid="harness-shortened">{t("harness.shortened")}</p>}
+			{dropped ? (
+				<p className="text-xs text-fg-muted" data-testid="harness-tool-dropped">{t("harness.toolDroppedFromContext")}</p>
+			) : (
+				result?.contextReplacement !== undefined && <AgentView replacement={result.contextReplacement} box={box} />
+			)}
 			{name === "bash" && str(args.command) && <pre className={box}>{visibleBidi(`$ ${str(args.command)}`)}</pre>}
 			{!PATH_TOOLS.has(name) && name !== "bash" && <pre className={box}>{visibleBidi(JSON.stringify(args, null, 2))}</pre>}
 			<div className="relative">
@@ -202,12 +214,39 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 	);
 }
 
+/** A result the agent summarised in its own context (H10a): the output stays below, and what the agent reads opens on demand. */
+function AgentView({ replacement, box }: { replacement: string; box: string }) {
+	const t = useT();
+	const bodyId = useId();
+	const [open, setOpen] = useState(false);
+	return (
+		<div className="flex min-w-0 flex-col gap-1" data-testid="harness-agent-view">
+			<p className="text-xs text-fg-muted">{t("harness.summarizedDetail")}</p>
+			<button
+				type="button"
+				aria-expanded={open}
+				aria-controls={bodyId}
+				onClick={() => setOpen((value) => !value)}
+				className="-mx-1 flex min-h-7 w-fit items-center gap-1 rounded-md px-1 text-xs text-fg-3 hover:text-fg-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
+			>
+				<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5">
+					<path d="M6 4l4 4-4 4" />
+				</svg>
+				{t("harness.whatAgentSees")}
+			</button>
+			<div id={bodyId} hidden={!open}>
+				{open && <pre className={box}>{visibleBidi(replacement)}</pre>}
+			</div>
+		</div>
+	);
+}
+
 /**
  * One tool call, collapsed to a line (H3 UX plan). Where the task shows a dock, the line opens the
  * call as a dock tab and stays selected while that tab is in front; elsewhere it opens below the header.
  */
 export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
-	const { id, name, args, result, tail, state, shortened = false, projectId, taskId } = props;
+	const { id, name, args, result, tail, state, shortened = false, dropped = false, projectId, taskId } = props;
 	const bodyId = useId();
 	const shared = useContext(OpenToolsContext);
 	const [ownOpen, setOwnOpen] = useState(false);
@@ -226,8 +265,8 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 	};
 	// The open tab follows the call: a running tool's output, then its result.
 	useEffect(() => {
-		if (tabOpen) publishHarnessItem(panelId, { id: itemId, name, args, result, tail, state, shortened, projectId, taskId });
-	}, [tabOpen, panelId, itemId, name, args, result, tail, state, shortened, projectId, taskId]);
+		if (tabOpen) publishHarnessItem(panelId, { id: itemId, name, args, result, tail, state, shortened, dropped, projectId, taskId });
+	}, [tabOpen, panelId, itemId, name, args, result, tail, state, shortened, dropped, projectId, taskId]);
 	const output = result?.text ?? tail ?? "";
 	const runningTail = state === "running" && !open && tail ? lines(tail).slice(-RUNNING_TAIL_LINES).join("\n") : "";
 	const firstError = state === "failed" && !open ? lines(output).find((line) => line.trim()) : undefined;
@@ -266,7 +305,7 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 			{/* No display class while hidden: Tailwind's `flex` would override the attribute and leave the padding showing. */}
 			{!asTab && (
 				<div id={bodyId} hidden={!open} className={open ? "flex flex-col gap-2 px-2.5 pb-2.5" : undefined} data-testid="harness-tool-body">
-					{open && <ToolDetail name={name} args={args} result={result} tail={tail} state={state} shortened={shortened} projectId={projectId} taskId={taskId} />}
+					{open && <ToolDetail name={name} args={args} result={result} tail={tail} state={state} shortened={shortened} dropped={dropped} projectId={projectId} taskId={taskId} />}
 				</div>
 			)}
 		</div>

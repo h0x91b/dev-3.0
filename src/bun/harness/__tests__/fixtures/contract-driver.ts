@@ -513,7 +513,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const plain = await turn("plain", "one", small("fake-bash"));
 		const plainAgain = await turn("plain", "two", small("fake-bash"));
 		// Hard limit at 15 %: pi compacts once the context passes it; under the defaults it does not.
-		const hardTurns = [await turn("hard", "one", small("fake-text"), { soft: 0.1, hard: 0.15 }), await turn("hard", "two", small("fake-text"), { soft: 0.1, hard: 0.15 })];
+		const hardTurns = [await turn("hard", "one", small("fake-text"), { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.1, hard: 0.15 } } }), await turn("hard", "two", small("fake-text"), { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.1, hard: 0.15 } } })];
 		const undersized = [await turn("roomy", "one", small("fake-text")), await turn("roomy", "two", small("fake-text"))];
 		// The model's own compact: queued once, refused the second time, run once the turn settles.
 		const before = fake.requests.length;

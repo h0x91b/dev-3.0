@@ -55,6 +55,8 @@ export interface HarnessTaskTurn {
 	inboxIds?: readonly string[];
 	model?: HarnessTurnRequest["model"];
 	thinkingLevel?: HarnessTurnRequest["thinkingLevel"];
+	/** The account's context limits, read as the turn starts (H10c). */
+	contextLimits?: HarnessTurnRequest["contextLimits"];
 	projectTrusted?: boolean;
 	taskEnv?: Record<string, string>;
 	extensionPaths?: string[];
@@ -144,6 +146,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(turn.edit ? { edit: turn.edit } : {}),
 				model: turn.model,
 				...(turn.thinkingLevel ? { thinkingLevel: turn.thinkingLevel } : {}),
+				...(turn.contextLimits ? { contextLimits: turn.contextLimits } : {}),
 				foreignCode: turn.task.foreignCode === true,
 				projectTrusted: turn.projectTrusted,
 				taskEnv: { DEV3_TASK_ID: turn.task.id, ...turn.taskEnv },

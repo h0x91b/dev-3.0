@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { contextLimits, DEFAULT_CONTEXT_LIMITS, MIN_RESERVE_TOKENS, reserveTokensFor } from "../../../shared/harness-context-limits";
+import { contextLimits, DEFAULT_CONTEXT_LIMITS, effectiveHard, limitsForModel, limitsOnWindow, MIN_RESERVE_TOKENS, parseContextLimitsSetting, reserveTokensFor } from "../../../shared/harness-context-limits";
 import { COMPACT_REFUSED, COMPACT_REQUESTED, compactExtension } from "../compact-tool";
 import { isGatedTool } from "../approvals";
-import { formatMeter, type MeterMessage, type MeterPricing, type SoftLimit, withMeters } from "../meter";
+import { formatMeter, type MeterMessage, type MeterPricing, type SoftLimit, softLimitWords, withMeters } from "../meter";
 import { compactsAt, hardLimitOverrides, meterLimits } from "../turn";
 
 describe("contextLimits (H10b)", () => {
@@ -38,7 +38,7 @@ describe("contextLimits (H10b)", () => {
 					{ provider: "anthropic", id: "big", contextWindow: 1_000_000 },
 					{ provider: "openai", id: "unknown-window", contextWindow: 0 },
 				],
-				0.85,
+				() => 0.85,
 			),
 		).toEqual({ "anthropic/big": { reserveTokens: 150_000 } });
 	});
@@ -48,9 +48,9 @@ describe("contextLimits (H10b)", () => {
 			{ provider: "anthropic", id: "a", contextWindow: 1_000 },
 			{ provider: "anthropic", id: "b", contextWindow: 1_000 },
 		];
-		expect(hardLimitOverrides(models, 0.85, { reserveTokens: 10 })).toEqual({});
-		expect(hardLimitOverrides(models, 0.85, { modelOverrides: { "anthropic/a": { reserveTokens: 10 } } })).toEqual({ "anthropic/b": { reserveTokens: 250 } });
-		expect(hardLimitOverrides(models, 0.85, { modelOverrides: { "anthropic/a": {} } })).toEqual({ "anthropic/a": { reserveTokens: 250 }, "anthropic/b": { reserveTokens: 250 } });
+		expect(hardLimitOverrides(models, () => 0.85, { reserveTokens: 10 })).toEqual({});
+		expect(hardLimitOverrides(models, () => 0.85, { modelOverrides: { "anthropic/a": { reserveTokens: 10 } } })).toEqual({ "anthropic/b": { reserveTokens: 250 } });
+		expect(hardLimitOverrides(models, () => 0.85, { modelOverrides: { "anthropic/a": {} } })).toEqual({ "anthropic/a": { reserveTokens: 250 }, "anthropic/b": { reserveTokens: 250 } });
 	});
 });
 
@@ -102,8 +102,12 @@ describe("the soft-limit words in the meter (H10b)", () => {
 	});
 
 	it("gives a subagent no soft limit: it has no context tools (review 2690 N5)", () => {
-		expect(meterLimits({ subagent: { parentRunId: "p", depth: 1 } } as never, { soft: 0.6, hard: 0.85 })).toBeNull();
-		expect(meterLimits({}, { soft: 0.6, hard: 0.85 })?.("a/m")).toEqual({ soft: 0.6, compactsAt: 0.85 });
+		expect(meterLimits({ subagent: { parentRunId: "p", depth: 1 } } as never, () => ({ soft: 0.6, hard: 0.85 }))).toBeNull();
+		expect(meterLimits({}, () => ({ soft: 0.6, hard: 0.85 }))?.("a/m", null)).toEqual({ soft: 0.6, compactsAt: 0.85 });
+		// H10c: each model's own limits, by its key.
+		const perModel = meterLimits({}, (key) => limitsForModel({ models: { "a/small": { soft: 0.3, hard: 0.5 } } }, key));
+		expect(perModel?.("a/small", null)).toEqual({ soft: 0.3, compactsAt: 0.5 });
+		expect(perModel?.("a/other", null)).toEqual({ soft: 0.6, compactsAt: 0.85 });
 	});
 });
 
@@ -178,5 +182,44 @@ describe("compact under approvals (H10b)", () => {
 	it("never waits for the user as dev3 loads it, and does under any other source", () => {
 		expect(isGatedTool("compact", "<inline:dev3-compact>")).toBe(false);
 		expect(isGatedTool("compact", "/somewhere/else.ts")).toBe(true);
+	});
+});
+
+describe("an account's limits per model (H10c)", () => {
+	it("takes the model's own values first, then the account's, then the defaults, clamped", () => {
+		const setting = { soft: 0.5, models: { "anthropic/m": { hard: 0.7 }, "openai/x": { soft: 0.92 } } };
+		expect(limitsForModel(setting, "anthropic/m")).toEqual({ soft: 0.5, hard: 0.7 });
+		expect(limitsForModel(setting, "anthropic/other")).toEqual({ soft: 0.5, hard: 0.85 });
+		expect(limitsForModel(setting, "openai/x")).toEqual({ soft: 0.9, hard: 0.95 });
+		expect(limitsForModel(setting, null)).toEqual({ soft: 0.5, hard: 0.85 });
+		expect(limitsForModel(null, "anthropic/m")).toEqual(DEFAULT_CONTEXT_LIMITS);
+	});
+
+	it("parses only well-formed numbers and provider/model keys", () => {
+		expect(parseContextLimitsSetting(null)).toEqual({});
+		expect(parseContextLimitsSetting([1])).toEqual({});
+		expect(parseContextLimitsSetting({ soft: Number.NaN, hard: 0.8, models: { "a/b": { soft: 0.3, hard: "9" }, bad: { soft: 0.3 }, "a/c": null } })).toEqual({
+			hard: 0.8,
+			models: { "a/b": { soft: 0.3 }, "a/c": {} },
+		});
+	});
+});
+
+describe("where pi really compacts once the reserve floor applies (review 2690 N-b)", () => {
+	it("reports the effective point, and keeps the soft limit 5 points below it", () => {
+		expect(effectiveHard(64_000, 0.85)).toBe(0.75);
+		expect(effectiveHard(128_000, 0.95)).toBeCloseTo(0.872, 3);
+		expect(effectiveHard(1_000_000, 0.95)).toBe(0.95);
+		expect(effectiveHard(0, 0.85)).toBe(0.85);
+		expect(limitsOnWindow({ soft: 0.8, hard: 0.85 }, 64_000)).toEqual({ soft: 0.7, hard: 0.75 });
+		expect(limitsOnWindow({ soft: 0.6, hard: 0.85 }, 200_000)).toEqual({ soft: 0.6, hard: 0.85 });
+	});
+
+	it("names the effective point in the soft words, and leaves the account's own pi threshold alone", () => {
+		const limits = meterLimits({}, () => ({ soft: 0.8, hard: 0.85 }));
+		expect(limits?.("a/m", 64_000)).toEqual({ soft: 0.7, compactsAt: 0.75 });
+		expect(softLimitWords({ soft: 0.7, compactsAt: 0.75 })).toContain("over the 70% soft limit");
+		expect(softLimitWords({ soft: 0.7, compactsAt: 0.872 })).toContain("(pi compacts at 87%)");
+		expect(meterLimits({}, () => ({ soft: 0.8, hard: 0.85 }), { reserveTokens: 100 })?.("a/m", 64_000)).toEqual({ soft: 0.8, compactsAt: null });
 	});
 });

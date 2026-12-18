@@ -7,14 +7,17 @@ import { open } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
+import { tokensOf } from "./context-edit";
 import { EDIT_ENTRY_TYPE } from "./edit";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
-import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, toolResultView } from "./tool-view";
+import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "./tool-view";
 
 interface SessionEntry {
 	type: string;
 	tokensBefore?: unknown;
 	customType?: string;
+	targetId?: unknown;
+	replacement?: { content?: unknown } | null;
 	details?: unknown;
 	id?: string;
 	parentId?: string | null;
@@ -265,6 +268,8 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 	let childUser: HarnessTranscriptMessage | null = null;
 	// A full page that ends on a user message waits for the entry before it, which says whether it was edited (N1).
 	let fullPage: boolean | null = null;
+	// The agent's context edits by target (H10a). An edit is written after its target, and the newest one wins.
+	const contextEdits = new Map<string, string | null>();
 	for await (const line of linesFromEnd(file)) {
 		const { head, parsed } = headOf(line);
 		// The session header is the tree's root, never a leaf; pi's own index skips it too.
@@ -281,15 +286,25 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 			if ((parsed ?? parseLine(line, true))?.customType === EDIT_ENTRY_TYPE) child.edited = true;
 		}
 		if (fullPage !== null) return page(fullPage);
-		if (head.type === "custom") {
+		if (head.type === "context_edit") {
+			const entry = parsed ?? parseLine(line, true);
+			if (typeof entry?.targetId === "string" && !contextEdits.has(entry.targetId)) {
+				contextEdits.set(entry.targetId, entry.replacement ? clipMiddle(textOf(entry.replacement.content), TOOL_TEXT_LIMIT) : null);
+			}
+		} else if (head.type === "custom") {
 			// Edit markers and other custom entries carry no message.
 		} else if (head.type === "message" && head.role === "toolResult") {
 			const entry = parsed ?? parseLine(line, true);
 			const result = entry?.message;
-			if (typeof result?.toolCallId === "string") results.set(result.toolCallId, toolResultView(result, result.isError === true, typeof result.toolName === "string" ? result.toolName : undefined, head.id));
+			if (typeof result?.toolCallId === "string") {
+				const view = toolResultView(result, result.isError === true, typeof result.toolName === "string" ? result.toolName : undefined, head.id);
+				const replacement = contextEdits.get(head.id);
+				results.set(result.toolCallId, typeof replacement === "string" ? { ...view, contextReplacement: replacement } : view);
+			}
 		} else if (head.type === "message" && (head.role === undefined || head.role === "user" || head.role === "assistant")) {
 			const entry = parsed ?? parseLine(line);
 			const message = entry ? toMessage(entry, results) : null;
+			if (message?.role === "assistant" && contextEdits.get(head.id) === null) message.dropped = true;
 			if (message) newestFirst.push(message);
 			if (message?.role === "user") childUser = message;
 			if (newestFirst.length >= limit) {
@@ -325,6 +340,8 @@ export interface SessionUsage {
 	/** A subagent ran on a subscription, so its list-price cost is left out. */
 	subagentOnSubscription: boolean;
 	replies: number;
+	/** What the agent's context edits took out, by the same rough count its tools report. */
+	freedTokens: number;
 }
 
 type UsageRecord = { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; totalTokens?: unknown; cost?: unknown };
@@ -353,19 +370,29 @@ const SPENDING_ENTRIES = new Set(["compaction", "branch_summary", "usage"]);
  * The context is the newest answered reply's request, unknown when a compaction is newer than it.
  */
 export async function readHarnessUsage(dir: string, sessionId: string): Promise<SessionUsage> {
-	const usage: SessionUsage = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, apiCost: 0, subagentOnSubscription: false, replies: 0 };
+	const usage: SessionUsage = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, apiCost: 0, subagentOnSubscription: false, replies: 0, freedTokens: 0 };
 	const file = findHarnessSessionFile(dir, sessionId);
 	if (!file) return usage;
 	let wanted: string | null | undefined;
 	let compactedSince = false;
 	let contextFound = false;
 	let calledCost = 0;
+	// Context edits by target, newest first, as the transcript reads them: the target comes later in this walk.
+	const contextEdits = new Map<string, unknown>();
 	for await (const line of linesFromEnd(file)) {
 		const { head } = headOf(line);
 		if (!head || head.type === "session") continue;
 		if (wanted !== undefined && head.id !== wanted) continue;
 		wanted = head.parentId;
 		if (head.type === "compaction" && !contextFound) compactedSince = true;
+		if (head.type === "context_edit") {
+			const entry = parseLine(line, true);
+			if (typeof entry?.targetId === "string" && !contextEdits.has(entry.targetId)) contextEdits.set(entry.targetId, entry.replacement ? entry.replacement.content : null);
+		} else if (contextEdits.has(head.id)) {
+			const replacement = contextEdits.get(head.id);
+			const content = parseLine(line)?.message?.content;
+			usage.freedTokens += Math.max(0, tokensOf(content) - (replacement === null ? 0 : tokensOf(replacement)));
+		}
 		if (SPENDING_ENTRIES.has(head.type) && line.whole().includes('"usage"')) {
 			const entry = parseLine(line) as (SessionEntry & { usage?: UsageRecord; provider?: unknown }) | null;
 			if (entry?.usage) {

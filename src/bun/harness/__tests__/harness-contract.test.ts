@@ -335,7 +335,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			own: { outcome: string; toolResults: string[]; summaries: string[]; askedWith: boolean[] };
 			ownStop: { outcome: string; compactions: number; notices: string[]; toldNext: boolean };
 		};
-		const WORDS = " · over the 20% soft limit: free space with context_list and context_edit, or compact (pi compacts at 95%)";
+		const WORDS = " · over the 20% soft limit: free space with context_list and context_edit, or compact (pi compacts at 75%)";
 		const percentOf = (line: string) => Number(line.match(/\((\d+)%\)/)?.[1] ?? Number.NaN);
 
 		it("names the soft limit on the line where the context first crosses it, and only there", () => {
