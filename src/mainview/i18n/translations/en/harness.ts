@@ -98,6 +98,7 @@ const harness = {
 	"harness.accountSignedOut": "Signed out. Sign this account in again to continue.",
 	"harness.model": "Model",
 	"harness.modelDefault": "Account default",
+	"harness.modelDefaultNamed": "Account default · {model}",
 	"harness.searchModels": "Search models",
 	"harness.modelsLoading": "Loading models…",
 	"harness.modelsFailed": "Could not list this account's models",

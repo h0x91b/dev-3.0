@@ -165,4 +165,65 @@ describe("AgentConfigPicker — dev3", () => {
 		await screen.findByText("Work");
 		expect(screen.queryByTestId("dev3-account-needed")).toBeNull();
 	});
+
+	describe("Effort (H8 item 4)", () => {
+		const reasoning = { selector: "anthropic/fable-5", provider: "anthropic", id: "fable-5", name: "Fable 5", thinkingLevels: ["off", "low", "high"] };
+		const plain = { selector: "openai-codex/gpt-6", provider: "openai-codex", id: "gpt-6", name: "GPT 6" };
+
+		function EffortHarness({ initial, level: start, onLevel }: { initial: AgentConfigSelection; level?: "high" | null; onLevel: (level: string | null | undefined) => void }) {
+			const [sel, setSel] = useState(initial);
+			const [level, setLevel] = useState<"off" | "low" | "high" | null | undefined>(start);
+			return (
+				<I18nProvider>
+					<AgentConfigPicker
+						idPrefix="test"
+						agents={[claude, DEV3_AGENT]}
+						agentId={sel.agentId}
+						configId={sel.configId}
+						accountId="acct-work"
+						onAccountChange={() => {}}
+						onChange={setSel}
+						thinkingLevel={level}
+						onThinkingLevelChange={(next) => {
+							setLevel(next as typeof level);
+							onLevel(next);
+						}}
+					/>
+				</I18nProvider>
+			);
+		}
+
+		it("offers Default and the picked model's levels, and hands the pick back", async () => {
+			const user = userEvent.setup();
+			getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [reasoning, plain] });
+			const onLevel = vi.fn();
+			render(<EffortHarness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=anthropic/fable-5" }} onLevel={onLevel} />);
+			const effort = await screen.findByLabelText("Effort");
+			expect(effort).toHaveTextContent("Default");
+			await user.click(effort);
+			for (const name of ["Off", "Low"]) expect(await screen.findByRole("option", { name })).toBeInTheDocument();
+			await user.click(screen.getByRole("option", { name: "High" }));
+			expect(onLevel).toHaveBeenLastCalledWith("high");
+			expect(screen.getByLabelText("Effort")).toHaveTextContent("High");
+		});
+
+		it("drops the pick for a model without levels and for another agent, so the launch keeps the task's own", async () => {
+			getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [reasoning, plain] });
+			const onLevel = vi.fn();
+			const { unmount } = render(<EffortHarness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=openai-codex/gpt-6" }} level="high" onLevel={onLevel} />);
+			await waitFor(() => expect(onLevel).toHaveBeenCalledWith(undefined));
+			expect(screen.queryByLabelText("Effort")).toBeNull();
+			unmount();
+			onLevel.mockClear();
+			render(<EffortHarness initial={{ agentId: claude.id, configId: "c-default" }} level="high" onLevel={onLevel} />);
+			await waitFor(() => expect(onLevel).toHaveBeenCalledWith(undefined));
+		});
+
+		it("shows no Effort row on a surface that does not take one", async () => {
+			getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [reasoning] });
+			render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=anthropic/fable-5" }} accountId="acct-work" />);
+			await waitFor(() => expect(getAgentLiveModels).toHaveBeenCalled());
+			expect(screen.queryByLabelText("Effort")).toBeNull();
+		});
+	});
 });

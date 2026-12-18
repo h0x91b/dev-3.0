@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, type Dispatch } from "react";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task, TaskStatus } from "../../shared/types";
 import { getTaskTitle, hasGitWorkflow, isCoordinatorTask } from "../../shared/types";
+import { isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { coordinatorLaunchDefault } from "../../shared/coordinator-launch";
 import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId } from "../../shared/dev3-agent";
 import type { ScheduleMode } from "../../shared/schedule";
@@ -41,6 +42,8 @@ interface VariantRow {
 	accountId?: string | null;
 	/** AWS profile pick for a Bedrock agent; seeded from the source task on retry. */
 	bedrockProfile?: string | null;
+	/** dev3's effort pick; seeded from the source task on retry. */
+	harnessThinkingLevel?: HarnessThinkingLevel | null;
 }
 
 type LaunchMode = "spawn" | "addAttempts";
@@ -122,7 +125,13 @@ function LaunchVariantsModal({
 		const configId = sandboxBypass?.id ?? normalConfigId;
 		// On retry (addAttempts) seed the source task's account so the attempt
 		// re-runs under the same one; a fresh todo has none → the default preselect.
-		return { agentId, configId, accountId: task.accountId, bedrockProfile: task.bedrockProfile };
+		return {
+			agentId,
+			configId,
+			accountId: task.accountId,
+			bedrockProfile: task.bedrockProfile,
+			...(isHarnessThinkingLevel(task.harnessThinkingLevel) ? { harnessThinkingLevel: task.harnessThinkingLevel } : {}),
+		};
 	}
 
 	const [variants, setVariants] = useState<VariantRow[]>(() => [makeDefaultVariant()]);
@@ -517,6 +526,8 @@ function LaunchVariantsModal({
 									onAccountChange={(accountId) => updateVariant(index, { accountId })}
 									bedrockProfile={variant.bedrockProfile}
 									onBedrockProfileChange={(bedrockProfile) => updateVariant(index, { bedrockProfile })}
+									thinkingLevel={variant.harnessThinkingLevel}
+									onThinkingLevelChange={(harnessThinkingLevel) => updateVariant(index, { harnessThinkingLevel })}
 								onAddAccount={() => leaveLaunchForAccountSettings(onClose, t("launch.accountAddLeaving"))}
 									showLabels={false}
 									pxpipeProxyEnabled={globalSettings.pxpipeProxyEnabled ?? false}

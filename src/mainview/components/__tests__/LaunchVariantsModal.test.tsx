@@ -891,6 +891,20 @@ describe("LaunchVariantsModal — dev3", () => {
 		expect(screen.queryByTestId("dev3-account-needed")).toBeNull();
 		expect(screen.getByRole("button", { name: "Launch" })).toBeEnabled();
 	});
+
+	it("starts a retry on the task's effort and launches the effort picked in the row", async () => {
+		const user = userEvent.setup();
+		mockedApi.request.getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [{ selector: "anthropic/fable-5", provider: "anthropic", id: "fable-5", name: "Fable 5", thinkingLevels: ["off", "low", "high"] }] });
+		mockedApi.request.spawnVariants.mockResolvedValue([]);
+		renderModal(makeProject(), { globalSettings: dev3Default(true), agents: [claudeAgent, DEV3_AGENT, codexAgent], task: { ...baseTask, harnessThinkingLevel: "high" } });
+		const effort = await screen.findByLabelText("Effort");
+		await vi.waitFor(() => expect(getSelectedText(effort as HTMLButtonElement)).toBe("High"));
+		await selectOption(user, effort as HTMLButtonElement, "Low");
+		await user.click(screen.getByRole("button", { name: "Launch" }));
+		expect(mockedApi.request.spawnVariants).toHaveBeenCalledWith(
+			expect.objectContaining({ variants: [expect.objectContaining({ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=anthropic/fable-5", harnessThinkingLevel: "low" })] }),
+		);
+	});
 });
 
 describe("LaunchVariantsModal — memory notice", () => {

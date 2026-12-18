@@ -75,6 +75,7 @@ export type LifecycleTaskPatch = Partial<Pick<
 	| "accountId"
 	| "accountLabel"
 	| "bedrockProfile"
+	| "harnessThinkingLevel"
 	| "existingBranch"
 	| "worktreePath"
 	| "branchName"

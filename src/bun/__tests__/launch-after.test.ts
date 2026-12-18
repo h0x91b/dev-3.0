@@ -494,6 +494,14 @@ describe("start-after inherits the prerequisite's agent and login", () => {
 		expect(prerequisiteVariant(task({ id: "a", agentId: "bedrock", configId: null, bedrockProfile: "prod" }))).toEqual({ agentId: "bedrock", configId: null, bedrockProfile: "prod" });
 	});
 
+	it("carries a dev3 prerequisite's effort, and only a known level of a dev3 task", () => {
+		const dev3 = { id: "a", agentId: "builtin-dev3", configId: "dev3-never-ask|model=fake/fake-reasoning" };
+		expect(prerequisiteVariant(task({ ...dev3, harnessThinkingLevel: "high" }))).toEqual({ agentId: dev3.agentId, configId: dev3.configId, harnessThinkingLevel: "high" });
+		expect(prerequisiteVariant(task({ ...dev3, harnessThinkingLevel: "turbo" }))).not.toHaveProperty("harnessThinkingLevel");
+		expect(prerequisiteVariant(task({ ...dev3, harnessThinkingLevel: null }))).not.toHaveProperty("harnessThinkingLevel");
+		expect(prerequisiteVariant(task({ id: "a", agentId: "claude", configId: "opus", harnessThinkingLevel: "high" }))).not.toHaveProperty("harnessThinkingLevel");
+	});
+
 	it("drops an account that can no longer launch, then the agent, logging each fallback", async () => {
 		validateLaunchVariant.mockRejectedValueOnce(new Error("Unknown claude account \"work\"."));
 		store = [task({ id: "a", status: "completed", ...ran }), task({ id: "b", seq: 2, launchAfter: cond() })];

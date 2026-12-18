@@ -5900,6 +5900,30 @@ describe("handlers.spawnVariants", () => {
 		expect(data.deleteTask).not.toHaveBeenCalled();
 	});
 
+	it("saves each dev3 variant's effort on its own task, and leaves the task's alone when the launch picked none", async () => {
+		const project = makeProject();
+		const sourceTask = makeTask({ status: "todo", seq: 5, worktreePath: null, branchName: null, harnessThinkingLevel: "low" });
+		const secondVariant = makeTask({ id: "variant-2", status: "in-progress", preparing: true });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.getTask).mockResolvedValue(sourceTask);
+		mockTransformSource(sourceTask);
+		vi.mocked(data.addTask).mockResolvedValue(secondVariant);
+		vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/vwt", branchName: "dev3/v" });
+		mockTaskWrites(sourceTask, secondVariant);
+		const dev3 = { agentId: "builtin-dev3", configId: "dev3-never-ask|model=fake/fake-reasoning" };
+		const patches = () => vi.mocked(data.updateTask).mock.calls.map((call) => call[2] as Record<string, unknown>);
+
+		await handlers.spawnVariants({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", variants: [{ ...dev3, harnessThinkingLevel: "high" }, { ...dev3, harnessThinkingLevel: null }] });
+		expect(patches().some((patch) => patch.harnessThinkingLevel === "high")).toBe(true);
+		expect(vi.mocked(data.addTask).mock.calls[0][3]).toEqual(expect.objectContaining({ variantIndex: 2, harnessThinkingLevel: null }));
+
+		mockTaskWrites(sourceTask);
+		vi.mocked(data.updateTask).mockClear();
+		await handlers.spawnVariants({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", variants: [dev3] });
+		expect(await data.getTask(project, "task-1")).toMatchObject({ status: "in-progress", harnessThinkingLevel: "low" });
+		expect(patches().some((patch) => "harnessThinkingLevel" in patch)).toBe(false);
+	});
+
 	it("gives every new variant the source task's parent, so the group is one lineage node", async () => {
 		const project = makeProject();
 		const origin = { kind: "task", taskId: "parent-1", projectId: "proj-9" } as const;

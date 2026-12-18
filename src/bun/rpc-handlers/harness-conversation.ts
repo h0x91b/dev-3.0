@@ -145,6 +145,7 @@ export async function dev3LaunchModels(accountId: string | null | undefined): Pr
 			provider: model.provider,
 			id: model.id,
 			name: model.name,
+			...(model.thinkingLevels ? { thinkingLevels: model.thinkingLevels } : {}),
 		}));
 		return { status: "resolved", models: dev3ModelOrder(listed, deps.defaultModel(id)) };
 	} catch (error) {
