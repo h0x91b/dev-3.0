@@ -1,4 +1,4 @@
-import type { ReviewMarkerKind } from "../../shared/review";
+import { FREEHAND_WIDTH_ORDER, type FreehandWidth, type ReviewMarkerKind } from "../../shared/review";
 import { useT } from "../i18n";
 import { paletteShortcutKeys } from "../keymap";
 import { isMac, isRemote } from "../utils/platform";
@@ -18,7 +18,13 @@ interface MediaAnnotateBarProps {
 	onTool: (kind: ReviewMarkerKind) => void;
 	surface: AnnotateSurface;
 	comments: { count: number; open: boolean; onToggle: () => void };
+	/** The free-hand tool's line width; its picker shows only while that tool is chosen. */
+	stroke: { width: FreehandWidth; onWidth: (width: FreehandWidth) => void };
+	/** Takes back the newest marker of the comment being written; absent while there is none. */
+	onUndo?: () => void;
 }
+
+const STROKE_GLYPH: Record<FreehandWidth, number> = { thin: 1.25, medium: 2.5, thick: 4.5 };
 
 const keys = (id: string) => paletteShortcutKeys(id, isMac(), isRemote());
 
@@ -27,9 +33,11 @@ const keys = (id: string) => paletteShortcutKeys(id, isMac(), isRemote());
  * aside, docked between the viewer chrome and the stage so none of it reads as
  * part of the picture. The strip tints while annotating; the stage draws its own ring.
  */
-export default function MediaAnnotateBar({ on, onToggle, tool, onTool, surface, comments }: MediaAnnotateBarProps) {
+export default function MediaAnnotateBar({ on, onToggle, tool, onTool, surface, comments, stroke, onUndo }: MediaAnnotateBarProps) {
 	const t = useT();
 	const toggleKeys = keys("media-markers");
+	const undoKeys = keys("media-marker-undo");
+	const widthKeys = [keys("media-stroke-thinner"), keys("media-stroke-thicker")].filter(Boolean).join(" / ");
 	const hint = !on
 		? t("imageViewer.annotateHintOff")
 		: surface === "playing"
@@ -89,6 +97,47 @@ export default function MediaAnnotateBar({ on, onToggle, tool, onTool, surface, 
 					);
 				})}
 			</div>
+			{tool === "freehand" && (
+				<Tooltip content={t("imageViewer.strokeWidth")} kbd={widthKeys || undefined} placement="bottom">
+					<div role="radiogroup" aria-label={t("imageViewer.strokeWidth")} data-testid="stroke-widths" className="flex flex-shrink-0 items-center gap-0.5 rounded-lg border border-edge bg-base p-0.5">
+						{FREEHAND_WIDTH_ORDER.map((width) => {
+							const active = stroke.width === width;
+							return (
+								<button
+									key={width}
+									type="button"
+									role="radio"
+									aria-checked={active}
+									aria-label={t(`imageViewer.strokeWidth.${width}`)}
+									data-testid={`stroke-width-${width}`}
+									onClick={() => stroke.onWidth(width)}
+									className={`flex h-7 w-8 items-center justify-center rounded-md outline-none transition-[background-color,color,transform] ${EASE} active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-accent ${
+										active ? (on ? "bg-accent-fill text-white" : "bg-elevated text-fg") : "text-fg-3 hover:bg-elevated-hover hover:text-fg"
+									}`}
+								>
+									<svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4">
+										<path d="M3 8h10" fill="none" stroke="currentColor" strokeWidth={STROKE_GLYPH[width]} strokeLinecap="round" />
+									</svg>
+								</button>
+							);
+						})}
+					</div>
+				</Tooltip>
+			)}
+			{onUndo && (
+				<Tooltip content={t("imageViewer.undoMarker")} kbd={undoKeys || undefined} placement="bottom">
+					<button
+						type="button"
+						aria-label={t("imageViewer.undoMarker")}
+						aria-keyshortcuts={undoKeys ? undoKeys.toLowerCase() : undefined}
+						data-testid="marker-undo"
+						onClick={onUndo}
+						className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-fg-2 outline-none transition-[background-color,color,transform] ${EASE} hover:bg-raised-hover hover:text-fg active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-accent`}
+					>
+						<span aria-hidden="true" className="text-sm leading-none" style={{ fontFamily: ICON }}>{"\uf0e2"}</span>
+					</button>
+				</Tooltip>
+			)}
 			<p aria-live="polite" data-testid="annotate-hint" className="hidden min-w-0 flex-1 truncate text-xs text-fg-3 md:block">{hint}</p>
 			<button
 				type="button"

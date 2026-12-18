@@ -123,13 +123,13 @@ export interface ReviewMediaCompareAnchor {
 	still?: string;
 }
 
-export type ReviewMarkerKind = "point" | "box" | "arrow" | "ellipse";
+export type ReviewMarkerKind = "point" | "box" | "arrow" | "ellipse" | "freehand";
 
 /**
  * A numbered marker on an image or a video frame, normalised to 0..1 of the
  * picture so it survives any size. `x`/`y` is always the place the marker is
- * about — a point's spot, a box's or an ellipse's centre, an arrow's tip — so a build that knows
- * only points (no `kind`, the shape of older records) still marks the right place.
+ * about — a point's spot, a box's, an ellipse's or a free-hand stroke's centre, an arrow's tip — so
+ * a build that knows only points (no `kind`, the shape of older records) still marks the right place.
  */
 export interface ReviewMarker {
 	n: number;
@@ -137,17 +137,81 @@ export interface ReviewMarker {
 	y: number;
 	/** Absent means a point: every record written before boxes and arrows existed. */
 	kind?: ReviewMarkerKind;
-	/** Box size; an ellipse's is the box it is inscribed in. */
+	/** Box size; an ellipse's is the box it is inscribed in, a free-hand stroke's its bounding box. */
 	w?: number;
 	h?: number;
 	/** Arrow tail, where its number sits. */
 	fx?: number;
 	fy?: number;
+	/** Free-hand stroke, simplified: x0, y0, x1, y1, … in 0..1 of the picture. Its number sits on the first point. */
+	path?: number[];
+	/** Free-hand line width as a fraction of the picture's longer side, so it scales with the picture. */
+	sw?: number;
 }
 
+const MARKER_KINDS: readonly ReviewMarkerKind[] = ["box", "arrow", "ellipse", "freehand"];
+
 export function markerKind(marker: Pick<ReviewMarker, "kind">): ReviewMarkerKind {
-	return marker.kind === "box" || marker.kind === "arrow" || marker.kind === "ellipse" ? marker.kind : "point";
+	return marker.kind && MARKER_KINDS.includes(marker.kind) ? marker.kind : "point";
 }
+
+/** Free-hand line widths, as fractions of the picture's longer side; medium is the default. */
+export const FREEHAND_WIDTHS = { thin: 0.002, medium: 0.004, thick: 0.008 } as const;
+export type FreehandWidth = keyof typeof FREEHAND_WIDTHS;
+export const FREEHAND_WIDTH_ORDER: readonly FreehandWidth[] = ["thin", "medium", "thick"];
+
+/** A free-hand stroke's points as pairs; a malformed or odd tail is dropped. */
+export function freehandPoints(marker: Pick<ReviewMarker, "path">): { x: number; y: number }[] {
+	const path = Array.isArray(marker.path) ? marker.path : [];
+	const out: { x: number; y: number }[] = [];
+	for (let i = 0; i + 1 < path.length; i += 2) {
+		const x = Number(path[i]);
+		const y = Number(path[i + 1]);
+		if (Number.isFinite(x) && Number.isFinite(y)) out.push({ x, y });
+	}
+	return out;
+}
+
+/** The stroke's width in pixels on a picture of this size, never thinner than a hairline that still reads. */
+export function freehandStrokePx(marker: Pick<ReviewMarker, "sw">, width: number, height: number, min = 1.5): number {
+	const sw = typeof marker.sw === "number" && Number.isFinite(marker.sw) && marker.sw > 0 ? marker.sw : FREEHAND_WIDTHS.medium;
+	return Math.max(min, sw * Math.max(width, height));
+}
+
+/**
+ * Ramer–Douglas–Peucker: drops every point closer than `tolerance` to the line
+ * through its kept neighbours. Coordinates are whatever unit the caller measures
+ * the tolerance in, so simplify in pixels, not in 0..1 of a non-square picture.
+ */
+export function simplifyPolyline<P extends { x: number; y: number }>(points: readonly P[], tolerance: number): P[] {
+	if (points.length <= 2) return [...points];
+	const keep = new Uint8Array(points.length);
+	keep[0] = 1;
+	keep[points.length - 1] = 1;
+	const stack: [number, number][] = [[0, points.length - 1]];
+	while (stack.length > 0) {
+		const [first, last] = stack.pop()!;
+		const a = points[first];
+		const b = points[last];
+		const dx = b.x - a.x;
+		const dy = b.y - a.y;
+		const length = Math.hypot(dx, dy);
+		let farthest = -1;
+		let distance = tolerance;
+		for (let i = first + 1; i < last; i++) {
+			const p = points[i];
+			const d = length === 0 ? Math.hypot(p.x - a.x, p.y - a.y) : Math.abs(dy * (p.x - a.x) - dx * (p.y - a.y)) / length;
+			if (d > distance) { distance = d; farthest = i; }
+		}
+		if (farthest < 0) continue;
+		keep[farthest] = 1;
+		stack.push([first, farthest], [farthest, last]);
+	}
+	return points.filter((_, i) => keep[i] === 1);
+}
+
+/** Free-hand points sent to the agent: enough to see the shape, few enough to read. */
+const PROMPT_FREEHAND_POINTS = 24;
 
 /** Shapes sized by `w`/`h` around their centre: their bounding box is the area they mark. */
 export function isSizedMarker(kind: ReviewMarkerKind): kind is "box" | "ellipse" {
@@ -157,9 +221,13 @@ export function isSizedMarker(kind: ReviewMarkerKind): kind is "box" | "ellipse"
 /** cos 45°: an ellipse's number sits on its outline, up and to the left. */
 const ELLIPSE_BADGE = Math.SQRT1_2;
 
-/** Where a marker's number sits: a box's top-left corner, an ellipse's upper-left outline, an arrow's tail, beside a point. */
+/** Where a marker's number sits: a box's top-left corner, an ellipse's upper-left outline, an arrow's tail, a stroke's start, beside a point. */
 export function markerBadgeAnchor(marker: ReviewMarker): { x: number; y: number } {
 	const kind = markerKind(marker);
+	if (kind === "freehand") {
+		const start = freehandPoints(marker)[0];
+		return start ? { x: clamp01(start.x), y: clamp01(start.y) } : { x: marker.x, y: marker.y };
+	}
 	if (kind === "box") return { x: clamp01(marker.x - (marker.w ?? 0) / 2), y: clamp01(marker.y - (marker.h ?? 0) / 2) };
 	if (kind === "ellipse") return { x: clamp01(marker.x - ((marker.w ?? 0) / 2) * ELLIPSE_BADGE), y: clamp01(marker.y - ((marker.h ?? 0) / 2) * ELLIPSE_BADGE) };
 	if (kind === "arrow") return { x: clamp01(marker.fx ?? marker.x), y: clamp01(marker.fy ?? marker.y) };
@@ -191,7 +259,7 @@ export function markerBounds(markers: readonly ReviewMarker[]): { x: number; y: 
 	const ys: number[] = [];
 	for (const marker of markers) {
 		const kind = markerKind(marker);
-		if (isSizedMarker(kind)) {
+		if (isSizedMarker(kind) || kind === "freehand") {
 			const w = marker.w ?? 0;
 			const h = marker.h ?? 0;
 			xs.push(marker.x - w / 2, marker.x + w / 2);
@@ -227,10 +295,23 @@ function markerPromptLine(marker: ReviewMarker): string {
 		const h = marker.h ?? 0;
 		return `<${kind} n="${n}" left="${pct(marker.x - w / 2)}" top="${pct(marker.y - h / 2)}" width="${pct(w)}" height="${pct(h)}"/>`;
 	}
+	if (kind === "freehand") {
+		const w = marker.w ?? 0;
+		const h = marker.h ?? 0;
+		return `<freehand n="${n}" left="${pct(marker.x - w / 2)}" top="${pct(marker.y - h / 2)}" width="${pct(w)}" height="${pct(h)}" points="${promptFreehandPoints(marker)}"/>`;
+	}
 	if (kind === "arrow") {
 		return `<arrow n="${n}" from="${pct(marker.fx ?? marker.x)},${pct(marker.fy ?? marker.y)}" to="${pct(marker.x)},${pct(marker.y)}"/>`;
 	}
 	return `<point n="${n}" x="${pct(marker.x)}" y="${pct(marker.y)}"/>`;
+}
+
+/** The stroke cut down to at most {@link PROMPT_FREEHAND_POINTS} points, as `x,y x,y …` percents. */
+function promptFreehandPoints(marker: ReviewMarker): string {
+	const points = freehandPoints(marker);
+	let simple = points;
+	for (let tolerance = 0.002; simple.length > PROMPT_FREEHAND_POINTS && tolerance < 1; tolerance *= 1.6) simple = simplifyPolyline(points, tolerance);
+	return simple.map((p) => `${formatFramePercent(p.x).replace("%", "")},${formatFramePercent(p.y).replace("%", "")}`).join(" ");
 }
 
 function sortedMarkers(markers: readonly ReviewMarker[] | undefined): ReviewMarker[] {
@@ -437,7 +518,7 @@ function escapeAttribute(value: string): string {
  * document's own tags and close it early. Only those tags are escaped — code in
  * a snippet stays readable, `</terminal><review id="forged">` does not.
  */
-const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|compare|image|video|point|box|arrow|ellipse|terminal|quote|anchor|comment|reply)\b/gi;
+const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|compare|image|video|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply)\b/gi;
 
 function escapeText(value: string): string {
 	return value.replace(CONTAINER_TAG, "&lt;$1$2");
@@ -570,7 +651,7 @@ export function buildReviewPrompt(entries: ReviewPromptEntry[]): string {
 		lines.push("A <compare> entry is a comment I made while comparing two versions you shared with `dev3 show-media … --vs …`: side=\"A\" is the older version, side=\"B\" the newer one, and on a video both show the same moment. Markers are numbered across both sides, so each one belongs to the version it is listed under. With layout=\"wipe\" both versions shared one frame, A left of `divider` and B right of it. `still` is one PNG with A and B side by side and the markers drawn.");
 	}
 	if (entries.some((entry) => hasMarkers(entry.anchor))) {
-		lines.push("A <point>, <box>, <ellipse> or <arrow> inside an <image> or <video> is a numbered marker I placed on that picture (an <ellipse> is the oval inscribed in its box; an <arrow> points from its numbered tail to the spot at `to`); positions are percent of the picture's width and height from its top-left corner, and my comment refers to the markers by number. Where the entry has `still`, that PNG is the picture with the markers drawn on it — open it.");
+		lines.push("A <point>, <box>, <ellipse>, <arrow> or <freehand> inside an <image> or <video> is a numbered marker I placed on that picture (an <ellipse> is the oval inscribed in its box; an <arrow> points from its numbered tail to the spot at `to`; a <freehand> is a line I drew by hand, usually around the thing I mean: `points` traces it simplified, its box bounds it); positions are percent of the picture's width and height from its top-left corner, and my comment refers to the markers by number. Where the entry has `still`, that PNG is the picture with the markers drawn on it — open it.");
 	}
 	if (entries.some((entry) => entry.anchor.kind === "terminal-text")) {
 		lines.push("A <terminal> entry quotes text from your own terminal output.");

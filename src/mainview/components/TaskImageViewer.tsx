@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isDeletableSharedMedia, isSharedAudio, isSharedClip, taskSharedMedia, type SharedImage, type Task } from "../../shared/types";
-import { clipReviewExcerpt, compareExcerpt, formatReviewMoment, markerBounds, nextMarkerNumber, videoMomentExcerpt, type ReviewComment, type ReviewCompareSide, type ReviewImageRegionAnchor, type ReviewMarker, type ReviewMarkerKind, type ReviewMediaCompareAnchor, type ReviewVideoTimeAnchor } from "../../shared/review";
+import { FREEHAND_WIDTHS, FREEHAND_WIDTH_ORDER, clipReviewExcerpt, compareExcerpt, formatReviewMoment, markerBounds, nextMarkerNumber, type FreehandWidth, videoMomentExcerpt, type ReviewComment, type ReviewCompareSide, type ReviewImageRegionAnchor, type ReviewMarker, type ReviewMarkerKind, type ReviewMediaCompareAnchor, type ReviewVideoTimeAnchor } from "../../shared/review";
 import { ReviewAside } from "../review/ReviewAside";
 import { ImageRegionOverlay, pictureContentRect, regionLabel } from "../review/ImageRegionOverlay";
 import { useReviewSend } from "../review/useReviewSend";
@@ -118,6 +118,24 @@ function writeAnnotatePref(on: boolean): void {
 	}
 }
 
+/** The free-hand line width is remembered across viewers; medium until one is picked. */
+const STROKE_PREF_KEY = "dev3-media-stroke-width";
+function readStrokePref(): FreehandWidth {
+	try {
+		const stored = localStorage.getItem(STROKE_PREF_KEY);
+		return FREEHAND_WIDTH_ORDER.find((width) => width === stored) ?? "medium";
+	} catch {
+		return "medium";
+	}
+}
+function writeStrokePref(width: FreehandWidth): void {
+	try {
+		localStorage.setItem(STROKE_PREF_KEY, width);
+	} catch {
+		// Storage unavailable: the width lasts for this viewer only.
+	}
+}
+
 /** The playhead while the clip is paused (a seek counts as paused there); null while playing. */
 function usePausedTime(video: HTMLVideoElement | null): number | null {
 	const [time, setTime] = useState<number | null>(null);
@@ -229,6 +247,9 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const [draftMarks, setDraftMarks] = useState<DraftMark[]>([]);
 	const [annotatePref, setAnnotatePref] = useState(readAnnotatePref);
 	const [markTool, setMarkTool] = useState<ReviewMarkerKind>("point");
+	const [strokeWidth, setStrokeWidthState] = useState<FreehandWidth>(readStrokePref);
+	const setStrokeWidth = useCallback((width: FreehandWidth) => { setStrokeWidthState(width); writeStrokePref(width); }, []);
+	const stroke = FREEHAND_WIDTHS[strokeWidth];
 	const [selectedMark, setSelectedMark] = useState<number | null>(null);
 	// The composer autofocuses when a draft opens; handing focus back to the stage after that
 	// keeps P / B / A / M working between markers instead of typing into the comment.
@@ -548,6 +569,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		setSelectedMark(null);
 		focusStage();
 	}, [draftMarks, pendingMoment, imageDraft, cancelDraft, focusStage]);
+	// Undo takes back the newest marker, whatever its number: the draft keeps them in the order they were made.
+	const undoMark = useCallback(() => {
+		const newest = draftMarks[draftMarks.length - 1];
+		if (newest) removeMark(newest.n);
+	}, [draftMarks, removeMark]);
 	const measureVideo = useCallback(() => {
 		const video = videoEl;
 		const stage = stageRef.current;
@@ -599,11 +625,14 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const compareSavedShown = compareSaved.a.length + compareSaved.b.length > 0;
 	const compareDraftShown = clip === "video" ? showDraftMarks : draftMarks.length > 0;
 	const comparePlacing = clip === "video" ? framePlacing && pausedTime !== null : annotate;
+	// Undo reaches only markers on screen: a video draft's sit on its own frame.
+	const canUndoMark = annotate && (clip === "video" ? showDraftMarks : draftMarks.length > 0);
 	// Images show their stored markers in comment mode only: shown markers switch zoom off.
 	const compareMarking: CompareMarking | undefined = canComment && comparing ? {
 		visible: comparePlacing || ((compareDraftShown || compareSavedShown) && (clip === "video" || commentMode)),
 		placing: comparePlacing,
 		tool: markTool,
+		stroke,
 		draft: compareDraftShown
 			? { a: draftMarks.filter((mark) => mark.side === "a"), b: draftMarks.filter((mark) => mark.side === "b") }
 			: { a: [], b: [] },
@@ -832,6 +861,15 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				if (e.key === "ArrowLeft") { consume(); seekVideoBy(video, -SEEK_STEP_SECONDS); return; }
 			}
 			if (reviewKeys && clip !== "audio" && matchesShortcut(e, "media-markers", bare)) { consume(); toggleAnnotate(); return; }
+			if (reviewKeys && clip !== "audio" && canUndoMark && matchesShortcut(e, "media-marker-undo", bare)) { consume(); undoMark(); return; }
+			const widthStep = reviewKeys && clip !== "audio" ? (matchesShortcut(e, "media-stroke-thinner", bare) ? -1 : matchesShortcut(e, "media-stroke-thicker", bare) ? 1 : 0) : 0;
+			if (widthStep !== 0) {
+				consume();
+				const at = FREEHAND_WIDTH_ORDER.indexOf(strokeWidth) + widthStep;
+				setStrokeWidth(FREEHAND_WIDTH_ORDER[Math.min(FREEHAND_WIDTH_ORDER.length - 1, Math.max(0, at))]);
+				if (markTool !== "freehand") chooseMarkTool("freehand");
+				return;
+			}
 			const toolKey = reviewKeys && clip !== "audio" ? MARKER_TOOLS.find(({ shortcut }) => matchesShortcut(e, shortcut, { typing: false })) : undefined;
 			if (toolKey) { consume(); chooseMarkTool(toolKey.kind); return; }
 			if (e.key === "ArrowRight") { consume(); go(1); }
@@ -851,7 +889,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			window.removeEventListener("keydown", onKey, { capture: true });
 			window.removeEventListener("keyup", onKeyUp, { capture: true });
 		};
-	}, [go, selectEntry, onClose, entryIndex, entries.length, fullscreen, fps, canComment, clip, commentAtPlayhead, frameHold, toggleAnnotate, chooseMarkTool, canCompare, compare, comparing, toggleCompare, swapCompare, toggleCompareLoop]);
+	}, [go, selectEntry, onClose, entryIndex, entries.length, fullscreen, fps, canComment, clip, commentAtPlayhead, frameHold, toggleAnnotate, chooseMarkTool, canCompare, compare, comparing, toggleCompare, swapCompare, toggleCompareLoop, canUndoMark, undoMark, strokeWidth, setStrokeWidth, markTool]);
 
 	useEffect(() => {
 		thumbStripRef.current?.querySelector<HTMLElement>(`[data-thumb-index="${entryIndex}"]`)?.scrollIntoView({ inline: "center", block: "nearest" });
@@ -1381,6 +1419,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						onTool={chooseMarkTool}
 						surface={annotateSurface}
 						comments={{ count: commentsHere.length, open: commentMode, onToggle: () => { setCommentMode((on) => !on); setPendingMoment(null); clearMarks(); } }}
+						stroke={{ width: strokeWidth, onWidth: (width) => { setStrokeWidth(width); chooseMarkTool("freehand"); } }}
+						onUndo={canUndoMark ? undoMark : undefined}
 					/>
 				)}
 				<div className="relative flex-1 min-h-0">
@@ -1486,6 +1526,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 								onActivate={activateImageComment}
 								placing={annotate}
 								tool={markTool}
+								stroke={stroke}
 								selected={selectedMark}
 								onSelect={setSelectedMark}
 								onAdd={addImageMark}
@@ -1509,6 +1550,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 								saved={savedFrameMarks}
 								placing={framePlacing}
 								tool={markTool}
+								stroke={stroke}
 								selected={selectedMark}
 								onSelect={setSelectedMark}
 								onAdd={addFrameMark}
