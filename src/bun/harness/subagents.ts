@@ -21,7 +21,7 @@ export const SCOUT_TOOLS: readonly string[] = ["read", "grep", "find", "ls"];
 export const MAX_LIVE_SUBAGENTS = 4;
 /** What the parent's model gets of a child's answer, at most; the tail is kept, where an answer concludes. */
 export const SUBAGENT_RESULT_LIMIT = 50_000;
-const MAX_TASK_CHARS = 100_000;
+export const MAX_TASK_CHARS = 100_000;
 const MAX_LABEL_CHARS = 80;
 const PROGRESS_LINES = 20;
 
@@ -53,16 +53,20 @@ export const SUBAGENT_PREAMBLE = [
 
 export interface SubagentParams {
 	task: string;
+	/** Set by the tool when it cut the task to {@link MAX_TASK_CHARS}. */
+	taskTruncated?: boolean;
 	label?: string;
 	role?: HarnessSubagentRole;
 	model?: string;
 	timeoutMinutes?: number;
 }
 
-/** A call that did not run because it waited for the user's approval. */
+/** A call of a batch that waited for the user's approval and did not run. */
 export interface SubagentNotRun {
 	name: string;
 	summary: string;
+	/** It asked for the approval; the others only waited with it. */
+	gated: boolean;
 }
 
 /** The tool result's details: what the parent transcript records of a child, and what the meter adds. */
@@ -79,20 +83,28 @@ export interface SubagentDetails {
 	stopCause?: "wall-deadline" | "idle-deadline" | "cancelled";
 	error?: string;
 	usage: HarnessTurnUsage;
+	/** From the moment the child got its slot. */
 	durationMs: number;
+	/** How long it waited for a slot first. */
+	queuedMs: number;
 	notRun: SubagentNotRun[];
 	/** The answer was longer than {@link SUBAGENT_RESULT_LIMIT} and its head was cut. */
 	truncated?: true;
+	/** The task was longer than the child takes, and its tail was cut. */
+	taskTruncated?: true;
 }
 
-export const NO_USAGE: HarnessTurnUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+export const NO_USAGE: HarnessTurnUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" };
 
 /** Starts a child turn: `startHarnessTurn` with the parent's pi and agent dir, passed in so this file never imports it. */
 export type StartChildTurn = (request: HarnessTurnRequest, onEvent: (event: HarnessEvent) => void) => HarnessTurnHandle;
 
-/** pi's session id for the child of one tool call: derived, so the child's file is found from the call alone. */
-export function subagentSessionId(parentSessionId: string, toolCallId: string): string {
-	return `${parentSessionId}-sub-${createHash("sha256").update(toolCallId).digest("hex").slice(0, 16)}`;
+/**
+ * pi's session id for one spawn: unique per parent run and spawn, never derived from the tool call id alone, which
+ * some providers send empty or repeat (review 2665 W1). The child's file is found through `details.sessionFile`.
+ */
+export function subagentSessionId(parentSessionId: string, parentRunId: string, spawn: number): string {
+	return `${parentSessionId}-sub-${createHash("sha256").update(`${parentRunId}:${spawn}`).digest("hex").slice(0, 16)}`;
 }
 
 /** `provider/id`, or a bare id on the parent's provider. */
@@ -112,18 +124,18 @@ export function subagentWallMs(timeoutMinutes: number | undefined, limits: Subag
 /** The child's turn: the parent's account, worktree, trust and approvals, with a clean context and its own session. */
 export function subagentRequest(
 	parent: HarnessTurnRequest,
-	toolCallId: string,
+	spawn: number,
 	params: SubagentParams,
 	model: { provider: string; id: string } | undefined,
 	parentSessionFile: string | undefined,
 ): HarnessTurnRequest {
 	const sessionDir = join(parent.sessionDir, SUBAGENT_DIR);
 	return {
-		runId: `${parent.runId}:sub:${toolCallId}`,
+		runId: `${parent.runId}:sub:${spawn}`,
 		taskId: parent.taskId,
 		cwd: parent.cwd,
 		sessionDir,
-		sessionId: subagentSessionId(parent.sessionId, toolCallId),
+		sessionId: subagentSessionId(parent.sessionId, parent.runId, spawn),
 		prompt: params.task,
 		...(model ? { model } : {}),
 		foreignCode: parent.foreignCode,
@@ -148,8 +160,17 @@ export class SubagentPool {
 	private readonly waiting: { start: () => void; cancel: () => void }[] = [];
 	private readonly live = new Set<HarnessTurnHandle>();
 	private stopped = false;
+	private spawned = 0;
+	/** A child did not stop within its grace, or still held its session when the turn closed (review 2665 W3). */
+	hung = false;
 
 	constructor(private readonly size: number = MAX_LIVE_SUBAGENTS) {}
+
+	/** Numbers each spawn of the turn, in call order. */
+	nextSpawn(): number {
+		this.spawned += 1;
+		return this.spawned;
+	}
 
 	/** Resolves true once a slot is free, false when the turn stopped first. */
 	acquire(signal?: AbortSignal): Promise<boolean> {
@@ -199,13 +220,20 @@ export class SubagentPool {
 		await Promise.all([...this.live].map((handle) => handle.abort(graceMs)));
 	}
 
-	/** Stops every child, then waits until each has closed its session, at most `graceMs` past the stop. */
+	/**
+	 * Stops every child, then waits until each has closed its session: up to `graceMs` for the stop and as long again
+	 * for the close. A child still open then is left behind, and the pool counts as hung.
+	 */
 	async drain(graceMs: number): Promise<void> {
 		const live = [...this.live];
 		await this.stopAll(graceMs);
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		await Promise.race([Promise.all(live.map((handle) => handle.done)), new Promise((resolve) => (timer = setTimeout(resolve, graceMs)))]);
+		const closed = await Promise.race([
+			Promise.all(live.map((handle) => handle.done)).then(() => true),
+			new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), graceMs))),
+		]);
 		clearTimeout(timer);
+		if (!closed) this.hung = true;
 	}
 }
 
@@ -214,8 +242,11 @@ function clipTail(text: string, limit: number): { text: string; truncated: boole
 	return { text: `[… the first ${text.length - limit} characters of the answer were cut]\n${text.slice(text.length - limit)}`, truncated: true };
 }
 
-function formatCost(cost: number): string {
-	return cost > 0 ? `, $${cost.toFixed(4)}` : "";
+/** Dollars only for what the account pays per token: a subscription's list price is not the user's bill. */
+function formatCost(usage: HarnessTurnUsage): string {
+	if (usage.billing === "subscription") return ", on a subscription";
+	if (!usage.priced) return ", unpriced";
+	return `, $${usage.cost.toFixed(4)}`;
 }
 
 /** The tool result the parent's model sees, with the details its transcript keeps. */
@@ -227,11 +258,16 @@ export function subagentToolResult(details: SubagentDetails, answer: string): { 
 	const lines: string[] = [];
 	if (clipped.text) lines.push(clipped.text);
 	if (failed) lines.push(`The subagent did not finish (${details.outcome}${why ? `: ${why}` : ""}).`);
-	if (details.notRun.length > 0) {
-		lines.push(`These calls waited for the user's approval and did not run: ${details.notRun.map((call) => call.summary).join("; ")}. Do them yourself, or delegate again once the user agrees.`);
+	const asked = details.notRun.filter((call) => call.gated);
+	const withThem = details.notRun.filter((call) => !call.gated);
+	if (asked.length > 0) {
+		const siblings = withThem.length > 0 ? `, and these waited with them: ${withThem.map((call) => call.summary).join("; ")}` : "";
+		lines.push(`These calls waited for the user's approval and did not run: ${asked.map((call) => call.summary).join("; ")}${siblings}. Do them yourself, or delegate again once the user agrees.`);
 	}
+	if (details.taskTruncated) lines.push(`The task was longer than ${MAX_TASK_CHARS} characters: the subagent got only its beginning.`);
 	const { usage } = details;
-	lines.push(`[subagent "${details.label}" · ${details.outcome} · ${Math.round(details.durationMs / 1000)} s · ${usage.input} in / ${usage.output} out tokens${formatCost(usage.cost)}]`);
+	const queued = details.queuedMs >= 1000 ? ` (after ${Math.round(details.queuedMs / 1000)} s waiting for a slot)` : "";
+	lines.push(`[subagent "${details.label}" · ${details.outcome} · ${Math.round(details.durationMs / 1000)} s${queued} · ${usage.input} in / ${usage.output} out tokens${formatCost(usage)}]`);
 	return { content: [{ type: "text", text: lines.join("\n\n") }], details: finalDetails, isError: failed };
 }
 
@@ -269,12 +305,21 @@ export async function runSubagent(
 	const label = labelOf(params);
 	const model = resolveSubagentModel(params.model, parentModel);
 	const modelName = model ? `${model.provider}/${model.id}` : undefined;
-	const base = { subagentId: toolCallId, label, role, ...(modelName ? { model: modelName } : {}) };
-	const startedAt = performance.now();
+	const spawn = host.pool.nextSpawn();
+	// A provider may send an empty tool call id: the spawn number keeps the id unique within the turn.
+	const base = {
+		subagentId: toolCallId || `subagent-${spawn}`,
+		label,
+		role,
+		...(modelName ? { model: modelName } : {}),
+		...(params.taskTruncated ? { taskTruncated: true as const } : {}),
+	};
+	const queuedAt = performance.now();
 	if (!(await host.pool.acquire(signal))) {
-		return { details: { ...base, outcome: "aborted", stopCause: "cancelled", usage: NO_USAGE, durationMs: 0, notRun: [] }, answer: "" };
+		return { details: { ...base, outcome: "aborted", stopCause: "cancelled", usage: NO_USAGE, durationMs: 0, queuedMs: Math.round(performance.now() - queuedAt), notRun: [] }, answer: "" };
 	}
-	const request = subagentRequest(host.parent, toolCallId, { ...params, role }, model, host.parentSessionFile());
+	const startedAt = performance.now();
+	const request = subagentRequest(host.parent, spawn, { ...params, role }, model, host.parentSessionFile());
 	let toolsRunning = 0;
 	let stopCause: SubagentDetails["stopCause"];
 	let idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -317,6 +362,7 @@ export async function runSubagent(
 		untrack();
 		host.pool.release();
 	}
+	if (result.outcome === "interrupted") host.pool.hung = true;
 	const details: SubagentDetails = {
 		...base,
 		...(result.sessionFile ? { sessionFile: relative(host.parent.sessionDir, result.sessionFile) } : {}),
@@ -325,7 +371,8 @@ export async function runSubagent(
 		...(result.error ? { error: result.error } : {}),
 		usage: result.usage ?? NO_USAGE,
 		durationMs: Math.round(performance.now() - startedAt),
-		notRun: (result.parked ?? []).filter((call) => call.gated).map((call) => ({ name: call.name, summary: call.summary })),
+		queuedMs: Math.round(startedAt - queuedAt),
+		notRun: (result.parked ?? []).map((call) => ({ name: call.name, summary: call.summary, gated: call.gated })),
 	};
 	return { details, answer: result.lastText };
 }
@@ -361,7 +408,9 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 				const task = params.task?.trim();
 				if (!task) throw new Error("subagent needs a task: it was empty");
 				const parentModel = ctx?.model ? { provider: ctx.model.provider, id: ctx.model.id } : host.parent.model;
-				const { details, answer } = await runSubagent(host, toolCallId, { ...params, task: task.slice(0, MAX_TASK_CHARS) }, parentModel, signal, (text, partial) =>
+				const taskTruncated = task.length > MAX_TASK_CHARS;
+				const childTask = taskTruncated ? `${task.slice(0, MAX_TASK_CHARS)}\n\n[The task was cut here: it was longer than ${MAX_TASK_CHARS} characters.]` : task;
+				const { details, answer } = await runSubagent(host, toolCallId, { ...params, task: childTask, taskTruncated }, parentModel, signal, (text, partial) =>
 					onUpdate?.({ content: [{ type: "text", text }], details: partial }),
 				);
 				return subagentToolResult(details, answer);

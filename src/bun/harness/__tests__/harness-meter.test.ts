@@ -27,6 +27,13 @@ describe("meterAt", () => {
 		expect(meterAt(context, context.length, base, null, true)).toMatchObject({ message: 4, call: 2, costUsd: 1.75 });
 	});
 
+	it("leaves out a subagent's spend that is not the user's bill: a subscription, or a model without prices (review 2665 W4)", () => {
+		const spent = (usage: unknown) => meterAt([user(1), reply(2, { cost: 0.5 }), toolResult(3, { usage })], 3, NO_BASE, null, true).costUsd;
+		expect(spent({ cost: 0.25, priced: true, billing: "api" })).toBe(0.75);
+		expect(spent({ cost: 0.25, priced: true, billing: "subscription" })).toBe(0.5);
+		expect(spent({ cost: 0.25, priced: false, billing: "api" })).toBe(0.5);
+	});
+
 	it("shows no cost on a subscription (review 2662 W3)", () => {
 		expect(meterAt([user(1), reply(2, { cost: 0.4 })], 2, NO_BASE, null, false).costUsd).toBeNull();
 	});

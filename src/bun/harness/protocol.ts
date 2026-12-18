@@ -61,7 +61,12 @@ export interface HarnessTurnUsage {
 	output: number;
 	cacheRead: number;
 	cacheWrite: number;
+	/** USD at the model's list prices; only the user's bill when `priced` and billed per token. */
 	cost: number;
+	/** The model has list prices at all: a custom endpoint's model may have none. */
+	priced: boolean;
+	/** How the provider's sign-in pays: a subscription's list price is not what the user pays. */
+	billing: "subscription" | "api";
 }
 
 /** A gated batch shown to the user while the turn waits: every call with the arguments it would run with. */
@@ -130,6 +135,8 @@ export interface HarnessTurnResult {
 	parked?: HarnessParkedCall[];
 	/** The session's token use and cost after the turn. */
 	usage?: HarnessTurnUsage;
+	/** A subagent of this turn did not stop in time and may still run: the worker is not safe to reuse. */
+	childrenHung?: true;
 }
 
 /** A pi session event, projected to plain data (`projectSessionEvent`). */

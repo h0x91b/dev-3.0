@@ -4,6 +4,7 @@ import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "../pro
 import {
 	DEFAULT_SUBAGENT_LIMITS,
 	MAX_LIVE_SUBAGENTS,
+	MAX_TASK_CHARS,
 	NO_USAGE,
 	resolveSubagentModel,
 	runSubagent,
@@ -84,7 +85,7 @@ function hostWith(children: FakeChild[], overrides: Partial<SubagentToolHost> = 
 }
 
 describe("subagentRequest", () => {
-	const request = subagentRequest(PARENT, "call_1", { task: "find the bug", role: "scout" }, { provider: "fake", id: "child-model" }, "/data/harness/task-1/2026-12-18T00-00-00-000Z_dev3-task-1.jsonl");
+	const request = subagentRequest(PARENT, 3, { task: "find the bug", role: "scout" }, { provider: "fake", id: "child-model" }, "/data/harness/task-1/2026-12-18T00-00-00-000Z_dev3-task-1.jsonl");
 
 	it("keeps the parent's account, worktree, trust, extensions and approvals", () => {
 		expect(request).toMatchObject({
@@ -109,9 +110,39 @@ describe("subagentRequest", () => {
 
 	it("runs in its own session under subagents/, pointing back at the parent's file", () => {
 		expect(request.sessionDir).toBe("/data/harness/task-1/subagents");
-		expect(request.sessionId).toBe(subagentSessionId("dev3-task-1", "call_1"));
+		expect(request.sessionId).toBe(subagentSessionId("dev3-task-1", "run-1", 3));
 		expect(request.subagent).toEqual({ role: "scout", parentSession: "../2026-12-18T00-00-00-000Z_dev3-task-1.jsonl" });
-		expect(request.runId).toBe("run-1:sub:call_1");
+		expect(request.runId).toBe("run-1:sub:3");
+	});
+
+	// Every field of a turn request, decided once: a new field fails to compile here until someone says what a child gets (review 2665 N7).
+	const FIELDS: Record<keyof HarnessTurnRequest, "copied" | "own" | "excluded"> = {
+		runId: "own",
+		taskId: "copied",
+		cwd: "copied",
+		sessionDir: "own",
+		sessionId: "own",
+		prompt: "own",
+		model: "own",
+		foreignCode: "copied",
+		projectTrusted: "copied",
+		taskEnv: "own",
+		extensionPaths: "copied",
+		trustedExtensions: "copied",
+		appendSystemPrompt: "own",
+		defaultTools: "copied",
+		newestLedgerPiVersion: "excluded",
+		approvals: "copied",
+		liveConfirmMs: "excluded",
+		decision: "excluded",
+		subagent: "own",
+	};
+
+	it.each(Object.entries(FIELDS))("%s is %s", (field, kind) => {
+		const key = field as keyof HarnessTurnRequest;
+		if (kind === "copied") expect(request[key]).toEqual(PARENT[key]);
+		else if (kind === "excluded") expect(request[key]).toBeUndefined();
+		else expect(request[key]).not.toEqual(PARENT[key]);
 	});
 
 	it("adds DEV3_SUBAGENT to the task env, and uses the model it was given", () => {
@@ -121,15 +152,16 @@ describe("subagentRequest", () => {
 });
 
 describe("subagentSessionId", () => {
-	it("is a valid pi session id whatever the tool call id holds, and the same for the same call", () => {
-		const id = subagentSessionId("dev3-task-1-2", "call|weird id/../x");
+	it("is a valid pi session id, distinct per spawn and per parent run, whatever the tool call ids were (review 2665 W1)", () => {
+		const id = subagentSessionId("dev3-task-1-2", "run|weird/../x", 1);
 		expect(id).toMatch(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/);
-		expect(id).toBe(subagentSessionId("dev3-task-1-2", "call|weird id/../x"));
-		expect(id).not.toBe(subagentSessionId("dev3-task-1-2", "call_2"));
+		expect(id).toBe(subagentSessionId("dev3-task-1-2", "run|weird/../x", 1));
+		expect(id).not.toBe(subagentSessionId("dev3-task-1-2", "run|weird/../x", 2));
+		expect(id).not.toBe(subagentSessionId("dev3-task-1-2", "run-2", 1));
 	});
 
 	it("never reads as one of the task's own conversations (`-<generation>` after the task id)", () => {
-		expect(subagentSessionId("dev3-task-1", "call_1")).toMatch(/^dev3-task-1-sub-[0-9a-f]{16}$/);
+		expect(subagentSessionId("dev3-task-1", "run-1", 1)).toMatch(/^dev3-task-1-sub-[0-9a-f]{16}$/);
 	});
 });
 
@@ -208,6 +240,21 @@ describe("SubagentPool.drain", () => {
 	});
 });
 
+describe("SubagentPool hung", () => {
+	beforeEach(() => vi.useFakeTimers());
+	afterEach(() => vi.useRealTimers());
+
+	it("counts as hung when a child still holds its session after the drain's grace (review 2665 W3)", async () => {
+		const pool = new SubagentPool();
+		const child = new FakeChild({ ...PARENT, runId: "c" }, () => {});
+		pool.track({ ...child.handle, done: new Promise<never>(() => {}) });
+		const draining = pool.drain(1_000);
+		await vi.advanceTimersByTimeAsync(1_001);
+		await draining;
+		expect(pool.hung).toBe(true);
+	});
+});
+
 describe("runSubagent", () => {
 	beforeEach(() => vi.useFakeTimers());
 	afterEach(() => vi.useRealTimers());
@@ -219,7 +266,7 @@ describe("runSubagent", () => {
 		children[0].finish({
 			lastText: "the answer",
 			sessionFile: "/data/harness/task-1/subagents/x_dev3-task-1-sub-abc.jsonl",
-			usage: { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, cost: 0.5 },
+			usage: { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, cost: 0.5, priced: true, billing: "api" },
 			parked: [
 				{ toolCallId: "a", name: "bash", argsHash: "h", gated: true, summary: "bash: rm -rf x" },
 				{ toolCallId: "b", name: "read", argsHash: "h", gated: false, summary: "read: README.md" },
@@ -234,9 +281,53 @@ describe("runSubagent", () => {
 			model: "fake/parent-model",
 			sessionFile: "subagents/x_dev3-task-1-sub-abc.jsonl",
 			outcome: "settled",
-			usage: { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, cost: 0.5 },
-			notRun: [{ name: "bash", summary: "bash: rm -rf x" }],
+			usage: { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, cost: 0.5, priced: true, billing: "api" },
+			notRun: [
+				{ name: "bash", summary: "bash: rm -rf x", gated: true },
+				{ name: "read", summary: "read: README.md", gated: false },
+			],
 		});
+	});
+
+	it("gives each spawn its own session and id even when the provider repeats or omits the tool call id (review 2665 W1)", async () => {
+		const children: FakeChild[] = [];
+		const host = hostWith(children);
+		const first = runSubagent(host, "", { task: "a" }, undefined, undefined);
+		const second = runSubagent(host, "", { task: "b" }, undefined, undefined);
+		await vi.waitFor(() => expect(children).toHaveLength(2));
+		expect(children[0].request.sessionId).not.toBe(children[1].request.sessionId);
+		expect(children[0].request.runId).not.toBe(children[1].request.runId);
+		children[0].finish({});
+		children[1].finish({});
+		expect([(await first).details.subagentId, (await second).details.subagentId]).toEqual(["subagent-1", "subagent-2"]);
+	});
+
+	it("marks the pool hung when a child was dropped as interrupted (review 2665 W3)", async () => {
+		const children: FakeChild[] = [];
+		const host = hostWith(children);
+		const running = runSubagent(host, "call_1", { task: "t" }, undefined, undefined);
+		await vi.waitFor(() => expect(children).toHaveLength(1));
+		expect(host.pool.hung).toBe(false);
+		children[0].finish({ outcome: "interrupted" });
+		await running;
+		expect(host.pool.hung).toBe(true);
+	});
+
+	it("measures the run from its slot, and the wait for the slot apart (review 2665 N3)", async () => {
+		const children: FakeChild[] = [];
+		const host = hostWith(children, { pool: new SubagentPool(1) });
+		const first = runSubagent(host, "a", { task: "a" }, undefined, undefined);
+		const second = runSubagent(host, "b", { task: "b" }, undefined, undefined);
+		await vi.waitFor(() => expect(children).toHaveLength(1));
+		await vi.advanceTimersByTimeAsync(3_000);
+		children[0].finish({});
+		await vi.waitFor(() => expect(children).toHaveLength(2));
+		await vi.advanceTimersByTimeAsync(1_000);
+		children[1].finish({});
+		expect((await first).details.queuedMs).toBeLessThan(1_000);
+		const { details } = await second;
+		expect(details.queuedMs).toBeGreaterThanOrEqual(3_000);
+		expect(details.durationMs).toBeLessThan(2_000);
 	});
 
 	it("stops a child that runs past its wall deadline", async () => {
@@ -281,6 +372,7 @@ describe("runSubagent", () => {
 		const { details } = await runSubagent(host, "call_1", { task: "t" }, undefined, undefined);
 		expect(children).toEqual([]);
 		expect(details).toMatchObject({ outcome: "aborted", stopCause: "cancelled", usage: NO_USAGE });
+		expect(host.pool.hung).toBe(false);
 	});
 
 	it("reports the child's tool calls as progress lines", async () => {
@@ -296,13 +388,38 @@ describe("runSubagent", () => {
 });
 
 describe("subagentToolResult", () => {
-	const details: SubagentDetails = { subagentId: "c", label: "probe", role: "worker", outcome: "settled", usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: 0.0123 }, durationMs: 2_400, notRun: [] };
+	const details: SubagentDetails = { subagentId: "c", label: "probe", role: "worker", outcome: "settled", usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: 0.0123, priced: true, billing: "api" }, durationMs: 2_400, queuedMs: 0, notRun: [] };
 
 	it("gives the model the answer and a usage line", () => {
 		const result = subagentToolResult(details, "found it");
 		expect(result.isError).toBe(false);
 		expect(result.content[0].text).toBe('found it\n\n[subagent "probe" · settled · 2 s · 10 in / 5 out tokens, $0.0123]');
 		expect(result.details.usage.cost).toBe(0.0123);
+	});
+
+	it("shows no dollars for a subscription or an unpriced model: the list price is not the user's bill (review 2665 W4)", () => {
+		expect(subagentToolResult({ ...details, usage: { ...details.usage, billing: "subscription" } }, "x").content[0].text).toMatch(/10 in \/ 5 out tokens, on a subscription\]$/);
+		expect(subagentToolResult({ ...details, usage: { ...details.usage, priced: false } }, "x").content[0].text).toMatch(/10 in \/ 5 out tokens, unpriced\]$/);
+	});
+
+	it("names the calls that only waited beside a gated one, and the wait for a slot (review 2665 N1, N3)", () => {
+		const text = subagentToolResult(
+			{
+				...details,
+				queuedMs: 4_200,
+				notRun: [
+					{ name: "bash", summary: "bash: make", gated: true },
+					{ name: "read", summary: "read: a.ts", gated: false },
+				],
+			},
+			"x",
+		).content[0].text;
+		expect(text).toContain("did not run: bash: make, and these waited with them: read: a.ts.");
+		expect(text).toContain("· 2 s (after 4 s waiting for a slot) ·");
+	});
+
+	it("says when the task was cut (review 2665 N2)", () => {
+		expect(subagentToolResult({ ...details, taskTruncated: true }, "x").content[0].text).toContain(`longer than ${MAX_TASK_CHARS} characters`);
 	});
 
 	it("keeps the tail of a long answer and says so", () => {

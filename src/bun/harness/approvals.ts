@@ -29,6 +29,8 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["subagent", `<inline:${SUBAGENT_EXTENSION}>`],
 ]);
 
+const ASK_USER_TOOL_NAME = "ask_user";
+
 export const PARKED_REASON =
 	"Not run: it waits for the user's approval. If they approve, dev3 runs it itself and its output arrives as a message: do not call it again.";
 export const PARKED_BATCH_REASON =
@@ -159,8 +161,10 @@ export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confi
 			const message = event.message as { role?: string; content?: unknown; stopReason?: string };
 			if (message.role !== "assistant" || !piRunsCalls(message) || parked.size > 0) return;
 			const calls = toolCalls(message);
-			if (calls.length === 0 || calls.some((call) => call.name === "ask_user")) return;
+			if (calls.length === 0) return;
 			const sources = new Map(pi.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
+			// Left to dev3's own question, which blocks its siblings; a call merely named so (a subagent has none) is not (review 2665 B1).
+			if (calls.some((call) => call.name === ASK_USER_TOOL_NAME && sources.get(call.name) === UNGATED_TOOLS.get(ASK_USER_TOOL_NAME))) return;
 			const gated = calls.map((call) => isGatedTool(call.name, sources.get(call.name)));
 			if (!gated.some(Boolean)) return;
 			const batch = calls.map((call, index) => ({ toolCallId: call.id, name: call.name, argsHash: argsHash(call.arguments), gated: gated[index], summary: callSummary(call.name, call.arguments) }));

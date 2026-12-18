@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { METER_CUSTOM_TYPE, meterExtension } from "./meter";
 import { isSubscriptionSignIn } from "../../shared/harness-accounts";
-import { AccountFilesRefused, createAccountRuntime, withoutCodeSettings } from "./account-dir";
+import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
@@ -227,10 +227,15 @@ function lastAssistantText(session: AgentSession, assistantOnly = false): { text
 	};
 }
 
-function usageOf(session: AgentSession): HarnessTurnUsage | undefined {
+/** Priced and billed from this turn's own model and credentials, so a parent never guesses a child's (review 2665 W4). */
+function usageOf(session: AgentSession, subscriptions: ReadonlySet<string>): HarnessTurnUsage | undefined {
 	try {
 		const { tokens, cost } = session.getSessionStats();
-		return { input: tokens.input, output: tokens.output, cacheRead: tokens.cacheRead, cacheWrite: tokens.cacheWrite, cost };
+		const model = session.model;
+		const prices = model?.cost;
+		const priced = prices !== undefined && (prices.input > 0 || prices.output > 0 || prices.cacheRead > 0 || prices.cacheWrite > 0);
+		const billing = model && subscriptions.has(model.provider) ? "subscription" : "api";
+		return { input: tokens.input, output: tokens.output, cacheRead: tokens.cacheRead, cacheWrite: tokens.cacheWrite, cost, priced, billing };
 	} catch {
 		return undefined;
 	}
@@ -304,6 +309,7 @@ export function startHarnessTurn(
 	const cancel = new AbortController();
 	// A subagent's turn starts none of its own (depth 1).
 	const children = request.subagent ? null : new SubagentPool();
+	let subscriptions: ReadonlySet<string> = new Set();
 	let resolveDone!: (result: HarnessTurnResult) => void;
 	const done = new Promise<HarnessTurnResult>((resolve) => {
 		resolveDone = resolve;
@@ -321,7 +327,7 @@ export function startHarnessTurn(
 		unsubscribe?.();
 		// A subagent's answer is what it said last, never a tool's output.
 		const last = session ? lastAssistantText(session, request.subagent !== undefined) : { text: "" };
-		const usage = session ? usageOf(session) : undefined;
+		const usage = session ? usageOf(session, subscriptions) : undefined;
 		const result: HarnessTurnResult = {
 			runId: request.runId,
 			outcome,
@@ -347,6 +353,7 @@ export function startHarnessTurn(
 		// The turn is over only once no child of it runs or holds a session (an abort ends the parent first).
 		const closing = Promise.all([closeSession(session, SHUTDOWN_GRACE_MS), children?.drain(SHUTDOWN_GRACE_MS)]).then(([closeError]) => {
 			if (closeError) result.error ??= closeError;
+			if (children?.hung) result.childrenHung = true;
 		});
 		// A hung turn is dropped, not awaited: its session closes in the background.
 		if (outcome === "interrupted") resolveDone(result);
@@ -439,7 +446,7 @@ export function startHarnessTurn(
 		}
 		await prepareRuntime?.(modelRuntime);
 		// A subscription's list prices are not what the user pays: its meter shows no cost (review 2662 W3).
-		const subscriptions = new Set((await modelRuntime.listCredentials()).filter((credential) => isSubscriptionSignIn(credential.providerId, credential.type)).map((credential) => credential.providerId));
+		subscriptions = new Set((await modelRuntime.listCredentials()).filter((credential) => isSubscriptionSignIn(credential.providerId, credential.type)).map((credential) => credential.providerId));
 		const existing = pi.SessionManager.findById(request.cwd, request.sessionId, request.sessionDir);
 		// Before open(): opening migrates an older header in place, and must never touch a newer one.
 		sessionHeaderVersion = existing ? readSessionHeaderVersion(existing) : undefined;
@@ -452,6 +459,11 @@ export function startHarnessTurn(
 		if (refusal) {
 			sessionFile = existing;
 			finish("refused", refusal);
+			return;
+		}
+		// Every spawn gets a fresh session: appending to another child's would mix two runs (review 2665 W1).
+		if (existing && request.subagent) {
+			finish("error", `subagent session ${request.sessionId} already exists`);
 			return;
 		}
 		const sessionManager = existing
@@ -498,7 +510,7 @@ export function startHarnessTurn(
 									parent: request,
 									pool: children,
 									parentSessionFile: () => sessionFile,
-									startChild: (child, onChildEvent) => startHarnessTurn(pi, agentDir, child, onChildEvent, { onSession, whileLoadingCode }),
+									startChild: (child, onChildEvent) => startHarnessTurn(pi, agentDir, child, onChildEvent, { onSession, whileLoadingCode, prepareRuntime }),
 								}),
 							},
 						]
@@ -527,6 +539,11 @@ export function startHarnessTurn(
 		const model = request.model ? modelRuntime.getModel(request.model.provider, request.model.id) : undefined;
 		if (request.model && !model) {
 			finish("error", `model ${request.model.provider}/${request.model.id} is not configured for this account`);
+			return;
+		}
+		// The parent's model passed this check in the host; a model the parent picked for its child did not (review 2665 W2).
+		if (request.subagent && model && signedInModels([model], (provider) => modelRuntime.getProviderAuthStatus(provider)).length === 0) {
+			finish("error", `model ${model.provider}/${model.id} is not signed in for this account`);
 			return;
 		}
 		const bash = pi.createBashTool(request.cwd, {

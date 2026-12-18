@@ -1280,25 +1280,31 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const scout = await observe(worker, request({ sessionId: "sub-scout", model, prompt: "spawn fake-bash:scout" }));
 		out.scout = { outcome: scout.result.outcome, requests: requestsSince(before), stored: storedResults("sub-scout") };
 
-		const parallel = await observe(worker, request({ sessionId: "sub-parallel", model, prompt: "spawn fake-slow fake-slow" }));
+		// One more than the four that run at once (review 2665 N8): the fifth waits for a slot.
+		const parallel = await observe(worker, request({ sessionId: "sub-parallel", model, prompt: "spawn fake-slow fake-slow fake-slow fake-slow fake-slow" }));
 		out.parallel = { outcome: parallel.result.outcome, durationMs: parallel.result.durationMs, stored: storedResults("sub-parallel") };
 
 		before = fake.requests.length;
-		let abortedAfterMs = 0;
-		const stopped = await observe(worker, request({ sessionId: "sub-abort", model, prompt: "spawn fake-sleep" }), async (runId) => {
-			// The child's bash sleeps 5 s once its model asked for it: stop the parent then.
-			await waitFor(() => fake.requests.slice(before).some((r) => r.model === "fake-sleep"), "the child's model request");
-			await Bun.sleep(500);
-			const t0 = performance.now();
-			worker.abort(runId, 5_000);
-			abortedAfterMs = Math.round(performance.now() - t0);
-		});
+		const stopAfterChildStarts = async (sessionId: string) => {
+			const since = fake.requests.length;
+			const stopped = await observe(worker, request({ sessionId, model, prompt: "spawn fake-sleep" }), async (runId) => {
+				// The child's bash sleeps 5 s once its model asked for it: stop the parent then.
+				await waitFor(() => fake.requests.slice(since).some((r) => r.model === "fake-sleep"), "the child's model request");
+				await Bun.sleep(500);
+				worker.abort(runId, 5_000);
+			});
+			return { outcome: stopped.result.outcome, durationMs: stopped.result.durationMs };
+		};
+		const stopped = await stopAfterChildStarts("sub-abort");
+		const childModelRequests = fake.requests.slice(before).filter((r) => r.model === "fake-sleep").length;
+		// More of the same: a child leaked per Stop shows as growth, which one session the conservative GC still holds does not.
+		const repeated = [];
+		for (let i = 1; i <= 3; i++) repeated.push(await stopAfterChildStarts(`sub-abort-${i}`));
 		out.abort = {
-			outcome: stopped.result.outcome,
-			durationMs: stopped.result.durationMs,
-			abortedAfterMs,
-			childModelRequests: fake.requests.slice(before).filter((r) => r.model === "fake-sleep").length,
-			// Finalizers run on a later tick after a collection (the memory scenario allows for that): a leak never reaches 0.
+			outcome: stopped.outcome,
+			durationMs: stopped.durationMs,
+			repeated,
+			childModelRequests,
 			stats: await (async () => {
 				let stats = await worker.stats();
 				for (let attempt = 1; attempt < 10 && stats.liveSessions > 0; attempt++) {
@@ -1319,7 +1325,35 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			toolResults: gated.toolResults,
 			ran: existsSync(proofPath),
 		};
+
+		// Review 2665 B1: a child has no ask_user, so a call merely named so must not let its gated sibling through.
+		const ghostPath = join(worktree, FAKE_ASK_GHOST_FILE);
+		rmSync(ghostPath, { force: true });
+		const asked = await observe(worker, request({ sessionId: "sub-ask", model, prompt: "spawn fake-ask", approvals: true }));
+		const askedStored = storedResults("sub-ask");
+		out.ask = { outcome: asked.result.outcome, stored: askedStored, childToolTexts: childToolTexts(askedStored[0]?.details.sessionFile), ghost: existsSync(ghostPath) };
+
+		// Review 2665 W2: a model the parent picks for its child must be the account's own sign-in.
+		let strays = fake.strayRequests.length;
+		before = fake.requests.length;
+		await observe(worker, request({ sessionId: "sub-unsigned", model, prompt: "spawn google/gemini-4-argon" }));
+		out.unsigned = { stored: storedResults("sub-unsigned"), childRequests: fake.requests.slice(before).filter((r) => r.model !== "fake-subagent").length, strays: fake.strayRequests.slice(strays) };
 		await worker.terminate();
+
+		// Review 2665 B2: a model only the account's live ChatGPT list has resolves in the child too (prepareRuntime).
+		const origin = new URL(fake.baseUrl).origin;
+		const claims = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acc-contract" } })).toString("base64url");
+		writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ "openai-codex": { type: "oauth", access: `h.${claims}.s`, refresh: "r", expires: Date.now() + 86_400_000 } }));
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers["openai-codex"] = { baseUrl: `${origin}/backend-api` };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const catalogWorker = spawnWorker();
+		strays = fake.strayRequests.length;
+		await observe(catalogWorker, request({ sessionId: "sub-catalog", model, prompt: "spawn openai-codex/gpt-6.3-astra" }));
+		out.catalog = { stored: storedResults("sub-catalog"), strays: fake.strayRequests.slice(strays) };
+		await catalogWorker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(agentDir, "auth.json"), "{}");
 		return out;
 	},
 
