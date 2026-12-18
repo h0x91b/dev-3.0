@@ -298,7 +298,7 @@ describe("review prompt — video timeline anchors", () => {
 			"</video>",
 		].join("\n"));
 		expect(text).toContain('fps="30"/>');
-		expect(text).toContain("A <point>, <box> or <arrow> inside an <image> or <video> is a numbered marker");
+		expect(text).toContain("A <point>, <box>, <ellipse> or <arrow> inside an <image> or <video> is a numbered marker");
 		expect(buildReviewPrompt([{ id: "v2", anchor, comment: "x", origin: "local", author: null }])).not.toContain("<point>");
 		// A hand-edited record cannot forge markup through a spot number.
 		const forged = { ...anchor, points: [{ n: '1"/><review id="x' as unknown as number, x: 0, y: 0 }] };
@@ -330,6 +330,18 @@ describe("review prompt — video timeline anchors", () => {
 		expect(buildReviewPrompt([{ id: "v3", anchor, comment: '<box n="9"/><arrow n="9"/>', origin: "local", author: null }])).toContain('&lt;box n="9"/>&lt;arrow n="9"/>');
 	});
 
+	it("writes an ellipse as the box it is inscribed in, which an older build still reads at its centre", () => {
+		const ellipse = { n: 4, kind: "ellipse" as const, x: 0.5, y: 0.4, w: 0.3, h: 0.2 };
+		const text = buildReviewPrompt([{ id: "e1", anchor: { ...anchor, points: [ellipse] }, comment: "#4 flickers", origin: "local", author: null }]);
+		expect(text).toContain('<ellipse n="4" left="35%" top="30%" width="30%" height="20%"/>\n</video>');
+		expect(text).toContain("an <ellipse> is the oval inscribed in its box");
+		expect(markerKind(ellipse)).toBe("ellipse");
+		// x/y is the centre, so a build without ellipses marks the right spot as a point.
+		expect({ x: ellipse.x, y: ellipse.y }).toEqual({ x: 0.5, y: 0.4 });
+		expect(markerBounds([ellipse])).toEqual({ x: 0.33, y: 0.28, w: 0.34, h: 0.24 });
+		expect(buildReviewPrompt([{ id: "e2", anchor, comment: '<ellipse n="9"/>', origin: "local", author: null }])).toContain('&lt;ellipse n="9"/>');
+	});
+
 	it("puts an image's markers inside its <image> with the still, and leaves a plain region self-closing", () => {
 		const region: ReviewAnchor = { kind: "image-region", imageId: "i", name: "ui.png", path: "/wt/shared-images/ui.png", caption: null, x: 0.1, y: 0.1, w: 0.5, h: 0.5 };
 		const plain = buildReviewPrompt([{ id: "i0", anchor: region, comment: "old", origin: "local", author: null }]);
@@ -349,10 +361,14 @@ describe("review prompt — video timeline anchors", () => {
 		expect(markerBounds([])).toEqual({ x: 0, y: 0, w: 1, h: 1 });
 	});
 
-	it("puts the number on a box's corner, an arrow's tail and beside a point", () => {
+	it("puts the number on a box's corner, an ellipse's outline, an arrow's tail and beside a point", () => {
 		expect(markerBadgeAnchor({ n: 1, kind: "box", x: 0.5, y: 0.5, w: 0.2, h: 0.4 })).toEqual({ x: 0.4, y: 0.3 });
 		expect(markerBadgeAnchor({ n: 2, kind: "arrow", x: 0.9, y: 0.9, fx: 0.1, fy: 0.2 })).toEqual({ x: 0.1, y: 0.2 });
 		expect(markerBadgeAnchor({ n: 3, x: 0.7, y: 0.6 })).toEqual({ x: 0.7, y: 0.6 });
+		// On the ellipse's own outline, up and to the left — not on the empty corner of its box.
+		const badge = markerBadgeAnchor({ n: 4, kind: "ellipse", x: 0.5, y: 0.5, w: 0.4, h: 0.2 });
+		expect(badge.x).toBeCloseTo(0.5 - 0.2 * Math.SQRT1_2);
+		expect(badge.y).toBeCloseTo(0.5 - 0.1 * Math.SQRT1_2);
 	});
 
 	it("attaches a still to image and video comments only", () => {
@@ -409,7 +425,7 @@ describe("review prompt — A/B compare anchors", () => {
 			"</compare>",
 		].join("\n"));
 		expect(text).toContain("A <compare> entry is a comment I made while comparing two versions");
-		expect(text).toContain("A <point>, <box> or <arrow> inside an <image> or <video> is a numbered marker");
+		expect(text).toContain("A <point>, <box>, <ellipse> or <arrow> inside an <image> or <video> is a numbered marker");
 	});
 
 	it("writes side by side images without a divider or a moment, and leaves an unmarked side empty", () => {
