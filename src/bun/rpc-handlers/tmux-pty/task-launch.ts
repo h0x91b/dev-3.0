@@ -1,6 +1,6 @@
 import { forgetPaneExitState } from "../../extra-agent-exit-state";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
-import type { AgentFamily, ColumnAgentConfig, PaneSessionEntry, PermissionMode, Project, Task } from "../../../shared/types";
+import type { AgentFamily, CodingAgent, ColumnAgentConfig, PaneSessionEntry, PermissionMode, Project, Task } from "../../../shared/types";
 import { ACTIVE_STATUSES, getPrimaryStopTarget, isCoordinatorTask, taskProtocolMode } from "../../../shared/types";
 import { rootProjectFor } from "../../ops-worktree";
 import { coordinatorLaunchDefault } from "../../../shared/coordinator-launch";
@@ -525,7 +525,7 @@ async function launchTaskPtyOnce(
 		skipSessionPersist,
 	});
 
-	// Reattaching to a live terminal leaves its setup script running.
+	// Only a new launch supersedes previous setup markers. Reconnects do not start an agent.
 	if (!skipSessionPersist) {
 		if (task.setupFailedExitCode != null) {
 			await data.updateTask(project, task.id, { setupFailedExitCode: null, setupFailedAgentRunning: null });
@@ -575,6 +575,7 @@ async function launchTaskPtyOnce(
 	let agentFromDefault = false;
 	let launchBedrockProfile: string | null | undefined;
 	let paneConfigId: string | null | undefined;
+	let matchedAgent: CodingAgent | null = null;
 	let checkedBinary: ReturnType<typeof resolveAgentLaunchBinary> | undefined;
 
 	try {
@@ -586,7 +587,9 @@ async function launchTaskPtyOnce(
 			projectEnv,
 			bedrockProfile,
 			foreignCode: task.foreignCode,
+			// A fresh launch cleared the previous setup markers above and owns the next setup.
 			setupPending: runSetup && !!project.setupScript.trim(),
+			reconnect: skipSessionPersist,
 			protocolMode: taskProtocolMode(project, task),
 			...(opts?.projectLogin ? { projectLogin: true } : {}),
 		};
@@ -623,6 +626,7 @@ async function launchTaskPtyOnce(
 			if (!configId) configId = resolved.config?.id ?? null;
 			tmuxCmd = resolved.command;
 			extraEnv = resolved.extraEnv;
+			matchedAgent = resolved.agent;
 			resolvedBaseCmd = resolved.config?.baseCommandOverride || resolved.agent?.baseCommand || "";
 			resolvedPermissionMode = resolved.config?.permissionMode;
 			resolvedAgentFamily = resolved.agentFamily;
@@ -647,6 +651,7 @@ async function launchTaskPtyOnce(
 			);
 			tmuxCmd = resolved.command;
 			extraEnv = resolved.extraEnv;
+			matchedAgent = resolved.agent;
 			resolvedBaseCmd = resolved.config?.baseCommandOverride || resolved.agent?.baseCommand || "";
 			resolvedPermissionMode = resolved.config?.permissionMode;
 			resolvedAgentFamily = resolved.agentFamily;
@@ -668,15 +673,15 @@ async function launchTaskPtyOnce(
 			launchBedrockProfile = resolved.resolvedBedrockProfile;
 			if (resolved.bedrockProfileMissing) await notifyBedrockProfileMissing(task);
 		}
-		// A delayed retry must not reuse a workspace grant. A reconnect needs no new executable.
-		if (!skipSessionPersist && task.foreignCode && resolvedBaseCmd && getAgentAdapter(resolvedBaseCmd, resolvedAgentFamily).command === "agy") {
-			checkedBinary = resolveAgentLaunchBinary(agentId ?? "", resolvedBaseCmd, await loadSettings());
-			if (!checkedBinary.resolvedPath && !checkedBinary.unverifiable) {
-				const agent = (await agents.getAllAgents()).find(candidate => candidate.id === agentId);
+		if (!skipSessionPersist && matchedAgent && resolvedBaseCmd && resolvedBaseCmd !== "bash") {
+			checkedBinary = resolveAgentLaunchBinary(matchedAgent.id, resolvedBaseCmd, await loadSettings());
+			// A delayed retry must not reuse a foreign workspace grant.
+			if (task.foreignCode && !checkedBinary.resolvedPath && !checkedBinary.unverifiable
+				&& getAgentAdapter(resolvedBaseCmd, resolvedAgentFamily).command === "agy") {
 				throw new AgentNotInstalledError({
-					agentId: agentId ?? "", agentName: agent?.name ?? resolvedBaseCmd,
+					agentId: matchedAgent.id, agentName: matchedAgent.name,
 					binaryName: checkedBinary.binaryName, customPath: checkedBinary.customPath,
-					installCommand: agent && agentInstallCommand(agent, process.platform),
+					installCommand: agentInstallCommand(matchedAgent, process.platform),
 				});
 			}
 		}
@@ -845,21 +850,12 @@ async function launchTaskPtyOnce(
 		exitReport = agentExitReportArgv(task.id, launchId);
 	}
 
-	let launchBinary: string | undefined;
-	if (resolvedBaseCmd && resolvedBaseCmd !== "bash") {
-		const settings = await loadSettings();
-		const allAgents = await agents.getAllAgents();
-		const launchedAgentId = agentId ?? task.agentId ?? "";
-		const matchedAgent = allAgents.find((agent) => agent.id === launchedAgentId)
-			?? allAgents.find((agent) => agent.baseCommand === resolvedBaseCmd);
-		// A path cached for a previous base command must not vouch for the new
-		// one; a path the user set is theirs and always counts.
-		const { binaryName, resolvedPath: binaryPath, unverifiable } = checkedBinary ?? resolveAgentLaunchBinary(matchedAgent?.id ?? launchedAgentId, resolvedBaseCmd, settings);
-		launchBinary = binaryPath;
+	if (checkedBinary && matchedAgent) {
+		const { binaryName, resolvedPath: binaryPath, unverifiable } = checkedBinary;
 		if (!binaryPath && !unverifiable) {
 			// Only reachable past the launch-boundary check (a resume, or a binary
 			// removed mid-preparation): the pane waits for the install instead.
-			const installCmd = (matchedAgent && agentInstallCommand(matchedAgent, process.platform))
+			const installCmd = agentInstallCommand(matchedAgent, process.platform)
 				?? `Install "${binaryName}" and make sure it's on your PATH`;
 
 			log.warn("Agent binary not found, creating retry wrapper", { binaryName, installCmd });
@@ -882,15 +878,14 @@ async function launchTaskPtyOnce(
 			if (launched !== tmuxCmd) log.info("Codex launched by its resolved path", { binaryPath });
 			tmuxCmd = launched;
 		}
+		tmuxCmd = await applyModelVersionNotice(task.id, tmuxCmd, {
+			binary: binaryPath ?? resolvedBaseCmd,
+			baseCmd: resolvedBaseCmd,
+			family: resolvedAgentFamily,
+			launchModel: resolvedLaunchModel,
+			userShell,
+		});
 	}
-
-	tmuxCmd = await applyModelVersionNotice(task.id, tmuxCmd, {
-		binary: launchBinary ?? resolvedBaseCmd,
-		baseCmd: resolvedBaseCmd,
-		family: resolvedAgentFamily,
-		launchModel: resolvedLaunchModel,
-		userShell,
-	});
 
 	let isSetupWrapper = false;
 	if (runSetup && project.setupScript.trim()) {

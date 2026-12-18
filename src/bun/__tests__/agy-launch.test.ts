@@ -2,12 +2,16 @@ import { execFileSync } from "node:child_process";
 import { renameSync, writeFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agyHookDialect, writeAgyHooks } from "../../shared/agent-hooks";
 import { buildAgySkillContent } from "../agent-skills";
 import type { CodingAgent } from "../../shared/types";
 import { resolveAgentCommand, type TemplateContext } from "../agents";
 import { resolveAccountHome } from "../../shared/user-home";
+import { setSpawnOverride } from "./git-test-helpers";
+
+vi.mock("../spawn", async () => (await import("./git-test-helpers")).createSpawnMock());
+vi.mock("../which", () => ({ whichSync: () => "/bin/agy" }));
 
 // agy trusts a workspace only by its resolved path: `/tmp/x` is a miss, `/private/tmp/x` a hit.
 
@@ -39,6 +43,7 @@ function setOriginHead() {
 }
 
 beforeEach(() => {
+	setSpawnOverride(cmd => cmd[0] === "/bin/agy" ? { stdout: "1.6.0\n", exitCode: 0 } : undefined);
 	root = mkdtempSync(join(tmpdir(), "dev3-agy-launch-"));
 	real = join(root, "real");
 	link = join(root, "link");
@@ -47,6 +52,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	setSpawnOverride(null);
 	rmSync(root, { recursive: true, force: true });
 });
 
@@ -64,6 +70,31 @@ describe("resolveAgentCommand for agy", () => {
 		expect(settings).not.toHaveProperty("trustedWorkspaces");
 		expect(settings.permissions.allow.length).toBeGreaterThan(0);
 		expect(trusted(await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: false }))).toEqual([realpathSync(real)]);
+	});
+
+	it("skips the version and git probes on reconnect", async () => {
+		const probe = vi.fn(() => ({ exitCode: 1 }));
+		setSpawnOverride(probe);
+		const command = await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true, reconnect: true });
+		expect(probe).not.toHaveBeenCalled();
+		expect(trusted(command)).toBeUndefined();
+	});
+
+	it("checks the executable it launches every time and leaves other versions to agy", async () => {
+		git("init", "-q");
+		git("commit", "--allow-empty", "-qm", "base");
+		setOriginHead();
+		const agent = { ...AGY, agentFamily: "agy" as const, baseCommand: "/opt/tools/reviewer" };
+		const launch = () => resolveAgentCommand(agent, undefined, ctx(real), { foreignCode: true });
+		let version = "1.6.0";
+		setSpawnOverride(cmd => cmd[0] === agent.baseCommand && cmd[1] === "--version"
+			? { stdout: version, exitCode: version ? 0 : 1 } : undefined);
+		const verified = await launch();
+		expect(verified).toContain(agent.baseCommand);
+		expect(trusted(verified)).toEqual([realpathSync(real)]);
+		for (version of ["1.6.1", "1.6.0-beta", "1.5.31", ""]) {
+			expect(trusted(await launch()), version).toBeUndefined();
+		}
 	});
 
 	it("checks the project base again on each foreign launch, including ignored workspace files", async () => {

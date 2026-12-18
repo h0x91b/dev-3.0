@@ -21,7 +21,8 @@ vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
-vi.mock("node:fs", () => ({
+vi.mock("node:fs", async () => ({
+	...await vi.importActual<typeof import("node:fs")>("node:fs"),
 	existsSync: vi.fn(() => true),
 	realpathSync: vi.fn((p: string) => p),
 }));
@@ -255,6 +256,7 @@ vi.mock("../setup-failure-watch", () => ({
 }));
 
 import * as agents from "../agents";
+import { loadSettings } from "../settings";
 import * as data from "../data";
 import * as watch from "../setup-failure-watch";
 import * as pty from "../pty-server";
@@ -559,6 +561,19 @@ describe("OpenCode V2 launch", () => {
 });
 
 describe("missing agent binary — hooks belong to the agent, not the retry wrapper", () => {
+	it("finds the custom binary for a foreign default launch without an explicit agent id", async () => {
+		const agent = { id: "custom-agy", name: "Reviewer", baseCommand: "agy" };
+		vi.mocked(agents.resolveCommandForProject).mockResolvedValueOnce({
+			command: process.execPath, extraEnv: {}, agent, agentFamily: "agy",
+		} as never);
+		vi.mocked(loadSettings).mockResolvedValueOnce({ agentCustomBinaryPaths: { [agent.id]: process.execPath } } as never);
+		vi.mocked(sharedPure.resolveBinaryPath).mockImplementationOnce((_name, path) => ({ resolvedPath: path, customPathError: false }));
+		await launchTaskPty(makeProject(), makeTask({ foreignCode: true, agentId: null }), WORKTREE, null, null);
+		expect(sharedPure.resolveBinaryPath).toHaveBeenCalledWith("agy", process.execPath);
+		expect(sharedPure.resolveBinaryPath).toHaveBeenCalledTimes(1);
+		expect(agents.getAllAgents).not.toHaveBeenCalled();
+	});
+
 	it("requires a fresh launch instead of saving a foreign agy grant for a delayed retry", async () => {
 		vi.mocked(agents.resolveCommandForProject).mockResolvedValueOnce({
 			command: "agy", extraEnv: {}, agent: { id: "builtin-agy", baseCommand: "agy" }, agentFamily: "agy",
@@ -610,8 +625,7 @@ describe.skipIf(process.platform === "win32")("missing agent binary — a base c
 		return vi.mocked(sharedPure.buildAgentRetryWrapper).mock.calls;
 	};
 
-	// `node:fs` is mocked here, so no path is executable: the wrapped absolute
-	// path is covered against the real filesystem in agent-launch-availability.test.ts.
+	// The wrapped absolute path is covered in agent-launch-availability.test.ts.
 	it("runs the agent when the wrapped executable is installed", async () => {
 		expect(await launchWithOverride("env FOO=1 opencode mini")).toEqual([]);
 		expect(vi.mocked(sharedPure.resolveBinaryPath)).toHaveBeenLastCalledWith("opencode", undefined);
