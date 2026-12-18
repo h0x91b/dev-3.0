@@ -155,16 +155,24 @@ describe("conversation items as dock tabs", () => {
 		expect(document.querySelector('[data-tool-call-id="call-3"]')?.textContent).not.toContain(rlo);
 	});
 
-	it("shows a bidi override in a command's output as its escape", () => {
-		render(<Screen cards={[{ ...BASH, result: { text: "\u202Eesrever", isError: false } }]} />);
+	it("shows a bidi override in a command, its output and the tool's name as its escape", () => {
+		const grep: ToolCardProps = { ...BASH, id: "call-5", name: "gr\u202Eep", args: {}, result: { text: "", isError: false } };
+		render(<Screen cards={[{ ...BASH, args: { command: "cat \u202Etxt.exe" }, result: { text: "\u202Eesrever", isError: false } }, grep]} />);
 		fireEvent.click(row("call-1"));
-		expect(within(screen.getByTestId("harness-item-panel")).getByTestId("harness-tool-output").textContent).toBe("⟨U+202E⟩esrever");
+		const panel = screen.getByTestId("harness-item-panel");
+		expect(within(panel).getByTestId("harness-tool-output").textContent).toBe("⟨U+202E⟩esrever");
+		expect(panel.textContent).toContain("$ cat ⟨U+202E⟩txt.exe");
+		expect(panel.textContent).not.toContain("\u202E");
+		fireEvent.click(row("call-5"));
+		screen.getByRole("tab", { name: "gr⟨U+202E⟩ep" });
 	});
 
 	it("names a long file by its middle, keeping the extension and whole code points", () => {
 		expect(clipMiddle("very-long-component-file-name-number-1.tsx", 20)).toBe("very-long-…ber-1.tsx");
 		expect([...clipMiddle("😀".repeat(30), 9)].length).toBe(9);
 		expect(clipMiddle("short.ts", 20)).toBe("short.ts");
+		expect(clipMiddle(`${"a".repeat(10)}⟨U+202E⟩${"b".repeat(10)}`, 11)).toBe("aaaaa…bbbbb");
+		expect(clipMiddle(`${"a".repeat(4)}⟨U+202E⟩${"b".repeat(10)}`, 11)).toBe("aaaa⟨U+202E⟩…bbbbb");
 	});
 
 	it("unmarks the row while its tab is out of sight behind Hide (review 2681 W3)", () => {

@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { createContext, useSyncExternalStore } from "react";
 import { closeTaskPanel, getTaskDock, getTaskDocks, isTaskDockAway, isTaskDockDrawer, openTaskPanel, requestTaskDockTabFocus, setTaskDockDrawerReturn, subscribeTaskDocks, taskCanDock } from "../task-panels/dock-store";
 import type { ToolCardProps } from "./HarnessBlocks";
 
@@ -10,11 +10,23 @@ export const ITEM_PANEL_PREFIX = "builtin:harness-item:";
 /** Item tabs one task keeps; opening one more closes the oldest that is not in front. */
 export const MAX_ITEM_TABS = 6;
 
-export type HarnessItem = ToolCardProps;
+/**
+ * What an item tab shows: a tool call's props, or a subagent card's. A subagent's `id` is its item id
+ * (`subagentItemId`) and `callId` the parent's tool call, which its live pushes are found by.
+ */
+export type HarnessItem = ToolCardProps & { kind?: "subagent"; callId?: string };
 
 export function itemPanelId(taskId: string, itemId: string): string {
 	return `${ITEM_PANEL_PREFIX}${taskId}:${itemId}`;
 }
+
+/** A subagent's item id, by its card key: never its `subagentId`, which old sessions repeat (review 2679 W1). */
+export function subagentItemId(cardKey: string): string {
+	return `subagent/${cardKey}`;
+}
+
+/** True inside an item tab: rows there open in place, never as more tabs. */
+export const InlineToolsContext = createContext(false);
 
 export function isItemPanelId(panelId: string): boolean {
 	return panelId.startsWith(ITEM_PANEL_PREFIX);
