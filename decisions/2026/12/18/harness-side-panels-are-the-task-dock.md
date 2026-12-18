@@ -54,6 +54,9 @@ already hosts the artifact and agent-output panels in the same place, with tabs,
   passes it through `src/shared/visible-text.ts` (moved there from the host's approvals so the renderer can use it):
   one-line names escape every invisible code point, bodies escape bidi controls only, so a U+202E file name never
   reads reversed. An item tab is never remembered as the task's last pick, since it is gone after a reload.
+  A subagent card is an item too, keyed by its card key (`summary.cardId`, `entry:<id>` for old results), never by
+  `subagentId`, which sessions from before run-derived ids repeat. Its tab reads the child's steps itself and opens them
+  in place (`InlineToolsContext`), so a step never spawns a tab of its own.
 - The copy says "Panels" / "side panels", never "Inspector": the UX bible already uses that word for the task info
   panel.
 

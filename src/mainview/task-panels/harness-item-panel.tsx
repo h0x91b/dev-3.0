@@ -1,6 +1,8 @@
 import type { Context } from "cordis";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { ToolDetail, ToolHeadline, toolSummary } from "../harness/HarnessBlocks";
+import { SubagentDetail } from "../harness/SubagentCard";
+import type { TFunction } from "../i18n";
 import { getHarnessItem, setHarnessItemRegistrar, useHarnessItem } from "../harness/item-tabs";
 import type { TaskPanelDef } from "./registry";
 
@@ -8,18 +10,23 @@ import type { TaskPanelDef } from "./registry";
 const ITEM_PANEL_ORDER = 100;
 const TITLE_SUMMARY_CHARS = 40;
 
-/** Cut from the middle by code point, so a file keeps its extension and no surrogate pair splits. */
+/** Cut from the middle, so a file keeps its extension; a surrogate pair and a `⟨U+…⟩` escape each count as one, never split. */
 export function clipMiddle(text: string, max: number): string {
-	const chars = [...text];
-	if (chars.length <= max) return text;
+	const units = text.match(/⟨[^⟩]*⟩|[\s\S]/gu) ?? [];
+	if (units.length <= max) return text;
 	const tail = Math.floor((max - 1) / 2);
-	return `${chars.slice(0, max - 1 - tail).join("")}…${chars.slice(chars.length - tail).join("")}`;
+	return `${units.slice(0, max - 1 - tail).join("")}…${units.slice(units.length - tail).join("")}`;
 }
 
 /** The tab's name, also its close button's label and its More row: no control may reorder it. */
-export function itemTitle(panelId: string): string {
+export function itemTitle(panelId: string, t: TFunction): string {
 	const item = getHarnessItem(panelId);
 	if (!item) return panelId;
+	if (item.kind === "subagent") {
+		const label = item.result?.subagent?.label ?? (typeof item.args.label === "string" ? item.args.label : "");
+		const kind = t("harnessSubagent.kind");
+		return label ? `${kind} · ${clipMiddle(visibleApprovalText(label), TITLE_SUMMARY_CHARS)}` : kind;
+	}
 	// A file's tab names the file; its full path is in the panel.
 	const path = typeof item.args.path === "string" ? item.args.path : "";
 	const summary = path ? visibleApprovalText(path.split("/").filter(Boolean).pop() ?? path) : toolSummary(item.name, item.args);
@@ -30,6 +37,13 @@ export function itemTitle(panelId: string): string {
 function HarnessItemPanel({ panelId }: { panelId: string }) {
 	const item = useHarnessItem(panelId);
 	if (!item) return null;
+	if (item.kind === "subagent") {
+		return (
+			<div className="flex h-full min-h-0 flex-col gap-3 overflow-auto p-3 text-sm" data-testid="harness-item-panel">
+				<SubagentDetail {...item} id={item.callId ?? item.id} />
+			</div>
+		);
+	}
 	return (
 		<div className="flex h-full min-h-0 flex-col gap-2 overflow-auto p-3 text-sm" data-testid="harness-item-panel">
 			<div className="flex min-w-0 items-start gap-2">
@@ -45,7 +59,7 @@ function itemPanelDef(panelId: string): TaskPanelDef {
 		id: panelId,
 		order: ITEM_PANEL_ORDER,
 		foldable: true,
-		title: () => itemTitle(panelId),
+		title: (t) => itemTitle(panelId, t),
 		component: function HarnessItemTab() {
 			return <HarnessItemPanel panelId={panelId} />;
 		},
