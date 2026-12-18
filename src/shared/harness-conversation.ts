@@ -231,6 +231,23 @@ interface HarnessConversationEventBase {
 	runId: string;
 }
 
+/** A subagent's token use and cost (H9); `cost` is the user's bill only when `priced` and billed per token. */
+export interface HarnessSubagentUsage {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	cost: number;
+	priced: boolean;
+	billing: "subscription" | "api";
+}
+
+/** A subagent's own transcript, read from its session file by `subagentId`; the renderer never sees the path. */
+export interface HarnessSubagentTranscript {
+	messages: HarnessTranscriptMessage[];
+	truncated: boolean;
+}
+
 export type HarnessConversationEvent = HarnessConversationEventBase &
 	(
 		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; compact?: true }
@@ -254,4 +271,14 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "restarted" }
 		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
 		| { kind: "approval"; approval: HarnessApproval | null }
+		/**
+		 * One of the turn's subagents (H9) started, as the parent's `subagent` call `toolCallId`. `subagentId` names it
+		 * in the events below and in `getHarnessSubagentTranscript`; `task` is clipped, the transcript has it whole.
+		 */
+		| { kind: "subagent-started"; subagentId: string; toolCallId: string; label: string; role: "worker" | "scout"; model: string | null; task: string; startedAt: string }
+		/** A subagent's own tool calls, shaped like the turn's own `tool-*` events. */
+		| { kind: "subagent-tool-started"; subagentId: string; toolCallId: string; name: string; args: Record<string, unknown> }
+		| { kind: "subagent-tool-progress"; subagentId: string; toolCallId: string; tail: string }
+		| { kind: "subagent-tool-ended"; subagentId: string; toolCallId: string; result: HarnessToolResult }
+		| { kind: "subagent-ended"; subagentId: string; outcome: string; usage: HarnessSubagentUsage; durationMs: number }
 	);

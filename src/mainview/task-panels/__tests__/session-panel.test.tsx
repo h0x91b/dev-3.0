@@ -93,6 +93,13 @@ describe("Session panel", () => {
 		expect(screen.getByTestId("harness-approval").hasAttribute("data-reveal-focus")).toBe(true);
 	});
 
+	it("names the subagent that asks, as the card and the board do (review 2674 D3)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ approval: { ...APPROVAL, subagent: { id: "call_1", label: "scan logs" } }, runningRunId: "r1" }));
+		request.getBranchStatus.mockResolvedValue(branch([]));
+		renderPanel({ withApproval: true });
+		expect(await screen.findByText("Subagent “scan logs” asks: approve or deny taskkill /F /IM conpty.exe")).toBeTruthy();
+	});
+
 	it("says the agent is working while a turn runs and nothing waits", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "r1" }));
 		request.getBranchStatus.mockResolvedValue(branch([]));

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmQueue, isGatedTool, SUBAGENT_EXTENSION } from "../approvals";
-import { type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT } from "../protocol";
+import { type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_EVENT_TASK_CHARS } from "../protocol";
 import {
 	DEFAULT_SUBAGENT_LIMITS,
 	MAX_LIVE_SUBAGENTS,
@@ -386,7 +386,7 @@ describe("runSubagent", () => {
 		expect(children[0].request.runId).not.toBe(children[1].request.runId);
 		children[0].finish({});
 		children[1].finish({});
-		expect([(await first).details.subagentId, (await second).details.subagentId]).toEqual(["subagent-1", "subagent-2"]);
+		expect([(await first).details.subagentId, (await second).details.subagentId]).toEqual(["run-1:sub:1", "run-1:sub:2"]);
 	});
 
 	it("marks the pool hung when a child was dropped as interrupted (review 2665 W3)", async () => {
@@ -472,6 +472,40 @@ describe("runSubagent", () => {
 		expect(children).toEqual([]);
 		expect(details).toMatchObject({ outcome: "aborted", stopCause: "cancelled", usage: NO_USAGE });
 		expect(host.pool.hung).toBe(false);
+	});
+
+	it("emits the child's start, its tool events and its end on the parent's stream, and nothing else of it (H9 slice 3)", async () => {
+		const children: FakeChild[] = [];
+		const emitted: HarnessEvent[] = [];
+		const running = runSubagent(hostWith(children, { emit: (event) => emitted.push(event) }), "call_1", { task: "find the bug", label: "probe", role: "scout" }, PARENT.model, undefined);
+		await vi.waitFor(() => expect(children).toHaveLength(1));
+		expect(emitted).toEqual([
+			{ type: "subagent_start", subagentId: "call_1", toolCallId: "call_1", label: "probe", role: "scout", model: "fake/parent-model", task: "find the bug", startedAt: expect.any(String), sessionId: children[0].request.sessionId },
+		]);
+		const start = { type: "tool_execution_start", toolCallId: "c1", toolName: "read", args: { path: "a" } };
+		children[0].onEvent({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "secret thoughts" } });
+		children[0].onEvent(start);
+		children[0].onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true });
+		children[0].onEvent({ type: "tool_execution_end", toolCallId: "c1", toolName: "read", result: {}, isError: false });
+		children[0].finish({ usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" } });
+		const { details } = await running;
+		expect(emitted.slice(1)).toEqual([
+			{ type: "subagent_event", subagentId: "call_1", event: start },
+			{ type: "subagent_event", subagentId: "call_1", event: { type: SUBAGENT_CONFIRM_WAIT, waiting: true } },
+			{ type: "subagent_event", subagentId: "call_1", event: expect.objectContaining({ type: "tool_execution_end" }) },
+			{ type: "subagent_end", subagentId: "call_1", outcome: "settled", usage: details.usage, durationMs: details.durationMs },
+		]);
+	});
+
+	it("clips the task the start event carries", async () => {
+		const children: FakeChild[] = [];
+		const emitted: HarnessEvent[] = [];
+		const running = runSubagent(hostWith(children, { emit: (event) => emitted.push(event) }), "call_1", { task: "x".repeat(SUBAGENT_EVENT_TASK_CHARS + 10) }, undefined, undefined);
+		await vi.waitFor(() => expect(children).toHaveLength(1));
+		expect((emitted[0].task as string).length).toBe(SUBAGENT_EVENT_TASK_CHARS);
+		expect(children[0].request.prompt).toHaveLength(SUBAGENT_EVENT_TASK_CHARS + 10);
+		children[0].finish({});
+		await running;
 	});
 
 	it("reports the child's tool calls as progress lines", async () => {

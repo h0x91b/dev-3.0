@@ -54,6 +54,33 @@ export type HarnessSubagentRole = "worker" | "scout";
 /** A subagent's own event, to its runner only: it waits for the user (queued or asked), or stopped waiting. */
 export const SUBAGENT_CONFIRM_WAIT = "dev3_confirm_wait";
 
+/** A task's subagent sessions live in this folder inside its conversation folder. */
+export const SUBAGENT_DIR = "subagents";
+/** How much of the task the start event carries: enough for a card, never the whole brief. */
+export const SUBAGENT_EVENT_TASK_CHARS = 2_000;
+
+/**
+ * Worker → host, on the parent's run: a child's lifecycle and its own tool events (H9 slice 3). `subagent_event`
+ * carries one of the child's `tool_execution_*` events as pi projected it, or its `SUBAGENT_CONFIRM_WAIT`; nothing
+ * else of the child is forwarded.
+ */
+export type HarnessSubagentEvent =
+	| {
+			type: "subagent_start";
+			subagentId: string;
+			toolCallId: string;
+			label: string;
+			role: HarnessSubagentRole;
+			model?: string;
+			/** Clipped; the full task is the first message of the child's transcript. */
+			task: string;
+			startedAt: string;
+			/** The child's pi session id, so the host finds its transcript before the parent's tool result is stored. */
+			sessionId: string;
+	  }
+	| { type: "subagent_event"; subagentId: string; event: HarnessEvent }
+	| { type: "subagent_end"; subagentId: string; outcome: HarnessTurnOutcome; usage: HarnessTurnUsage; durationMs: number };
+
 export interface HarnessSubagentRun {
 	role: HarnessSubagentRole;
 	/** The parent's session file relative to the child's folder: pi's `parentSession` header. */

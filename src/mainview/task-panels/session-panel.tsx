@@ -119,7 +119,9 @@ function WaitingSection({ taskId, conversation, running }: { taskId: string; con
 		<Section title={pending > 0 ? t("sessionPanel.waitingCount", { count: String(pending) }) : t("sessionPanel.waiting")} testId="session-waiting">
 			{approval && call && (
 				<RowLink onClick={() => revealDecision(taskId, "approval")} testId="session-approval">
-					<span className="min-w-0 truncate">{t("sessionPanel.approval", { call: call.summary })}</span>
+					<span className="min-w-0 truncate">
+						{approval.subagent ? t("sessionPanel.approvalFromSubagent", { label: approval.subagent.label, call: call.summary }) : t("sessionPanel.approval", { call: call.summary })}
+					</span>
 				</RowLink>
 			)}
 			{question && (

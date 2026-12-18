@@ -832,7 +832,7 @@ describe("one-shot subagents (H9)", () => {
 	type Stored = { isError: boolean; details: Record<string, unknown> & { usage: Record<string, number> } };
 	type Req = { model: string; tools: string[]; system: boolean };
 	interface Out {
-		basic: { outcome: string; lastText: string; requests: Req[]; stored: Stored[]; childHeader: { id?: string; parentSession?: string } | null; childToolTexts: string[]; parentFile: string; childFiles: string[]; topLevelFiles: string[] };
+		basic: { outcome: string; lastText: string; requests: Req[]; stored: Stored[]; childHeader: { id?: string; parentSession?: string } | null; childToolTexts: string[]; parentFile: string; childFiles: string[]; topLevelFiles: string[]; subagentEvents: ({ type: string } & Record<string, unknown>)[] };
 		scout: { outcome: string; requests: Req[]; stored: Stored[] };
 		parallel: { outcome: string; durationMs: number; stored: Stored[] };
 		abort: { outcome: string; durationMs: number; repeated: { outcome: string; durationMs: number }[]; childModelRequests: number; stats: { liveSessions: number } };
@@ -879,6 +879,18 @@ describe("one-shot subagents (H9)", () => {
 		expect(basic.childFiles).toHaveLength(1);
 		expect(basic.childHeader?.parentSession).toBe(`../${basic.parentFile}`);
 		expect(basic.topLevelFiles.some((name) => name.includes("-sub-"))).toBe(false);
+	});
+
+	it("tells the host on the parent's run when the child starts, what its tools do, and how it ended (H9 slice 3)", () => {
+		const { basic } = out();
+		const [child] = basic.stored;
+		const events = basic.subagentEvents;
+		expect(events[0]).toMatchObject({ type: "subagent_start", subagentId: child.details.subagentId, toolCallId: child.details.subagentId, label: "child 0", role: "worker", model: "fake/fake-env", task: "child task 0", startedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
+		// The session id the host keeps to read the child's transcript while it runs.
+		expect(child.details.sessionFile).toContain(`_${events[0].sessionId}.jsonl`);
+		expect(events.slice(1, -1).map((event) => (event.event as { type: string }).type)).toEqual(expect.arrayContaining(["tool_execution_start", "tool_execution_end"]));
+		for (const event of events.slice(1, -1)) expect(event).toMatchObject({ type: "subagent_event", subagentId: child.details.subagentId, event: { toolName: "bash" } });
+		expect(events[events.length - 1]).toEqual({ type: "subagent_end", subagentId: child.details.subagentId, outcome: "settled", usage: child.details.usage, durationMs: child.details.durationMs });
 	});
 
 	it("gives a scout only read, grep, find and ls", () => {
@@ -961,8 +973,20 @@ describe("subagent live confirms (H9 slice 2)", () => {
 		overlapped: number;
 		ran: number;
 		ghost: boolean;
+		waits: string[];
 	}
 	const out = () => output<{ answered: Live; stopped: Live }>("subagent-confirms");
+
+	it("has each child's turn say when it waits for the user and when it stopped, which pauses its idle deadline (review 2674 D1)", () => {
+		const { answered } = out();
+		// Four asks, each a waiting/done pair from the child that asked.
+		expect(answered.waits.filter((wait) => wait.endsWith(":waiting"))).toHaveLength(4);
+		expect(answered.waits.filter((wait) => wait.endsWith(":done"))).toHaveLength(4);
+		for (const id of new Set(answered.waits.map((wait) => wait.slice(0, wait.lastIndexOf(":"))))) {
+			const own = answered.waits.filter((wait) => wait.startsWith(`${id}:`));
+			expect(own).toEqual(own.map((_, index) => `${id}:${index % 2 === 0 ? "waiting" : "done"}`));
+		}
+	});
 
 	it("asks through the parent's confirm, labelled with the subagent, one card at a time", () => {
 		const { answered } = out();
