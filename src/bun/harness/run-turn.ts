@@ -52,6 +52,7 @@ export interface HarnessTaskTurn {
 	/** The inbox messages `prompt` was built from: named in `run-start`; their files go once pi had the prompt. */
 	inboxIds?: readonly string[];
 	model?: HarnessTurnRequest["model"];
+	thinkingLevel?: HarnessTurnRequest["thinkingLevel"];
 	projectTrusted?: boolean;
 	taskEnv?: Record<string, string>;
 	extensionPaths?: string[];
@@ -139,6 +140,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				prompt: turn.prompt,
 				...(turn.compact ? { compact: turn.compact } : {}),
 				model: turn.model,
+				...(turn.thinkingLevel ? { thinkingLevel: turn.thinkingLevel } : {}),
 				foreignCode: turn.task.foreignCode === true,
 				projectTrusted: turn.projectTrusted,
 				taskEnv: { DEV3_TASK_ID: turn.task.id, ...turn.taskEnv },

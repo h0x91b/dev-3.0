@@ -1,4 +1,4 @@
-import type { HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
+import { type HarnessModelOption, type HarnessModelRef, type HarnessThinkingLevel, isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { AgentSkillInfo } from "../../shared/types";
 import type { TranslationKey } from "../i18n";
 import { filterSkills } from "../hooks/useSkillAutocomplete";
@@ -8,6 +8,7 @@ export const COMPOSER_COMMANDS = [
 	{ name: "compact", takesArgs: true, description: "harness.cmdCompact" },
 	{ name: "usage", takesArgs: false, description: "harness.cmdUsage" },
 	{ name: "model", takesArgs: true, description: "harness.cmdModel" },
+	{ name: "thinking", takesArgs: true, description: "harness.cmdThinking" },
 ] as const satisfies readonly { name: string; takesArgs: boolean; description: TranslationKey }[];
 
 export type ComposerCommandName = (typeof COMPOSER_COMMANDS)[number]["name"];
@@ -78,4 +79,11 @@ export function formatTokens(count: number): string {
 
 export function formatUsd(cost: number): string {
 	return cost > 0 && cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2);
+}
+
+/** `/thinking <level>`: a pi level, or `default` for the account's own; "none" for anything else. */
+export function matchThinkingLevel(query: string): HarnessThinkingLevel | null | "none" {
+	const level = query.trim().toLowerCase();
+	if (level === "default") return null;
+	return isHarnessThinkingLevel(level) ? level : "none";
 }

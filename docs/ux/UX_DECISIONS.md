@@ -750,7 +750,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-12 — Harness conversation replaces the terminal slot; one docked composer (bible §5).
 2026-12-12 — dev3 harness: Accounts block + HarnessSignInModal (Own harness on); `dev3-harness-account-kind`.
 2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, account row = its own harness accounts, no "Runs in" on New Task. Why: one launch pipeline; `decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`.
-2026-12-12 — dev3 variant: account fixed (read-only label); the model is picked like `/model`, saved on the task, divider in the transcript. Rejected: per-message account.
+2026-12-18 — dev3 composer: one settings chip (model + context %) replaces the account/model line; its popover holds model, effort, read-only account, usage. Rejected: separate model and effort controls, a usage notice. `harness-composer-settings-chip`.
 2026-12-12 — Harness UI slots: extension panels = ⇧⌘P-only dock tabs. Rejected: a strip by the composer. `harness-ui-plugin-slots`.
 2026-12-16 — Requests one CLI call bundled (`--task a,b,c`) share one checklist modal with per-row exclude; unbundled asks keep the pager. Why: the agent framed them as one decision; unsaved-work rows start excluded. A row unfolds to its task's overview, description and notes; opening a task sets the modal aside into a bottom bar until Back to request. `batch-agent-approvals`.
 2026-12-16 — Agent confirms waiting together share one dialog: pager `N of M`, ‹ › and ←/→, answering shows the next in place. Rejected: a list, a bulk accept. `stack-agent-requests-in-one-dialog`.

@@ -8,6 +8,7 @@ import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta } from "../useHarnessConversation";
 import { _resetComposerMemory } from "../HarnessComposer";
+import { overlayKit } from "../../ui-kit/usePopover";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -17,6 +18,7 @@ const request = vi.hoisted(() => ({
 	abortHarnessTurn: vi.fn(),
 	listHarnessModels: vi.fn(),
 	setHarnessModel: vi.fn(),
+	setHarnessThinkingLevel: vi.fn(),
 	readFilePreview: vi.fn(),
 	readHarnessImage: vi.fn(async (_params: { projectId: string; taskId: string; src: string }): Promise<{ dataUrl: string | null }> => ({ dataUrl: null })),
 	setExtensionEnabled: vi.fn(async (_params: { id: string; enabled: boolean }) => undefined),
@@ -46,7 +48,7 @@ vi.mock("../HarnessBlocks", async (importOriginal) => {
 installImmediateIntersectionObserver();
 
 const ids = { projectId: "p1", taskId: "t1" };
-const choice = { accountId: "acc-1", model: { provider: "fake", id: "fake-markdown" } };
+const choice = { accountId: "acc-1", model: { provider: "fake", id: "fake-markdown" }, thinkingLevel: null };
 
 function conversation(over: Partial<HarnessConversation> = {}): HarnessConversation {
 	return {
@@ -83,6 +85,8 @@ function push(event: EventBody) {
 	});
 }
 
+const NO_USAGE = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0 };
+
 const input = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
 
 beforeEach(() => {
@@ -96,6 +100,8 @@ beforeEach(() => {
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [{ id: "probe", status: "active" }] });
 	request.listHarnessSkills.mockResolvedValue([{ name: "tdd", description: "Test first", source: "agents" }]);
 	request.compactHarnessConversation.mockResolvedValue({ runId: "run-c" });
+	request.listHarnessModels.mockResolvedValue([]);
+	request.getHarnessUsage.mockResolvedValue(NO_USAGE);
 });
 
 describe("HarnessReplyMarkdown", () => {
@@ -620,14 +626,14 @@ describe("HarnessConversationView", () => {
 		);
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
-		for (const control of [screen.getByRole("button", { name: "Send" }), screen.getByRole("button", { name: "Model" })]) {
+		for (const control of [screen.getByRole("button", { name: "Send" }), screen.getByTestId("harness-settings-chip")]) {
 			// In px: the app scales rem down on a phone, so a rem height would land well under 44px.
 			expect(control.className).toContain("max-sm:min-h-[44px]");
 			expect(control.className).toContain("[@media(pointer:coarse)]:min-h-[44px]");
 		}
 	});
 
-	it("lists models again on every open, shows provider/id in the trigger, and says when a pick is not saved", async () => {
+	it("lists models when it opens and on every chip open, names the model once listed, and says when a pick is not saved", async () => {
 		request.listHarnessModels.mockResolvedValue([
 			{ provider: "fake", id: "fake-text", name: "Fake text" },
 			{ provider: "fake", id: "fake-markdown", name: "Fake markdown" },
@@ -635,18 +641,18 @@ describe("HarnessConversationView", () => {
 		request.setHarnessModel.mockRejectedValueOnce(new Error("Unknown dev3 harness account acc-1"));
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
-		const trigger = screen.getByRole("button", { name: "Model" });
-		expect(trigger).toHaveTextContent("fake/fake-markdown");
-		fireEvent.click(trigger);
+		const chip = screen.getByTestId("harness-settings-chip");
+		await waitFor(() => expect(chip).toHaveTextContent("Fake markdown"));
+		expect(request.listHarnessModels).toHaveBeenCalledTimes(1);
+		fireEvent.click(chip);
+		await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalledTimes(2));
+		fireEvent.click(screen.getByTestId("harness-settings-model"));
 		const option = await screen.findByRole("option", { name: /Fake text/ });
-		// The list names each model; the trigger keeps provider/id, as it shows before any list is loaded.
+		// A settings panel, not a menu: drilling in keeps it open.
+		expect(chip).toHaveAttribute("aria-expanded", "true");
 		expect(option).toHaveTextContent("fake/fake-text");
-		expect(trigger).toHaveTextContent("fake/fake-markdown");
-		expect(trigger).not.toHaveTextContent("Fake markdown");
 		fireEvent.click(option);
 		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not change the model: Unknown dev3 harness account acc-1");
-		fireEvent.click(trigger);
-		await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalledTimes(2));
 	});
 });
 
@@ -657,12 +663,16 @@ describe("HarnessConversationView model switching (choice on the task)", () => {
 			{ provider: "fake", id: "fake-text", name: "Fake text" },
 			{ provider: "fake", id: "fake-markdown", name: "Fake markdown" },
 		]);
-		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", email: null, signedIn: true }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake-text" } } });
+		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", email: null, signedIn: true }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake-text" }, thinkingLevel: null } });
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
-		fireEvent.click(screen.getByRole("button", { name: "Model" }));
+		fireEvent.click(screen.getByTestId("harness-settings-chip"));
+		fireEvent.click(screen.getByTestId("harness-settings-model"));
 		fireEvent.click(await screen.findByRole("option", { name: /Fake text/ }));
-		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("fake/fake-text"));
+		await waitFor(() => expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("Fake text"));
+		// Back on the main view after a pick, the panel still open.
+		expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("Fake text");
+		expect(screen.getByTestId("harness-settings-chip")).toHaveAttribute("aria-expanded", "true");
 		expect(request.setHarnessModel).toHaveBeenCalledWith({ ...ids, model: { provider: "fake", id: "fake-text" } });
 	});
 
@@ -1640,6 +1650,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 			expect.stringMatching(/^\/compact/),
 			expect.stringMatching(/^\/usage/),
 			expect.stringMatching(/^\/model/),
+			expect.stringMatching(/^\/thinking/),
 			expect.stringMatching(/^\/skill:tddTest first/),
 		]);
 		type("/skill:t");
@@ -1700,25 +1711,37 @@ describe("composer commands and skills (H8 item 6)", () => {
 		expect(await screen.findByTestId("harness-compaction")).toHaveTextContent("Context compacted from 123k tokens");
 	});
 
-	it("answers /usage with tokens, the context against the model's window and the cost, even while a turn runs", async () => {
+	it("answers /usage by opening the chip on its usage, even while a turn runs, and keeps the chip's context % current", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9" }));
 		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000 }]);
 		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 12_000, output: 800, cacheRead: 40_000, cacheWrite: 0 }, contextTokens: 50_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.4321, subscription: false, replies: 3 });
 		renderView();
 		await screen.findByTestId("harness-stop");
+		const chip = screen.getByTestId("harness-settings-chip");
+		await waitFor(() => expect(chip).toHaveTextContent("Fake· 25%"));
+		expect(chip).toHaveAccessibleName("Fake, context 25% used, settings");
 		type("/usage");
 		fireEvent.keyDown(input(), { key: "Enter" });
-		const notice = await screen.findByTestId("harness-usage");
-		await waitFor(() => expect(notice).toHaveTextContent("Context: 50k of 200k tokens (25%)"));
-		expect(notice).toHaveTextContent("Tokens: 12k in, 800 out, 40k from cache");
-		expect(notice).toHaveTextContent("Cost so far: $0.43");
+		await waitFor(() => expect(chip).toHaveAttribute("aria-expanded", "true"));
+		const usage = screen.getByTestId("harness-usage");
+		await waitFor(() => expect(usage).toHaveFocus());
+		expect(usage).toHaveTextContent("Context: 50k of 200k tokens (25%)");
+		expect(usage).toHaveTextContent("Tokens: 12k in, 800 out, 40k from cache");
+		expect(usage).toHaveTextContent("Cost so far: $0.43");
+		expect(screen.getByTestId("harness-settings")).toHaveTextContent("Changes apply from your next message.");
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
-		// Still open when the turn ends: it reads the conversation again.
+		// Each turn's end reads it again.
 		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 13_000, output: 900, cacheRead: 41_000, cacheWrite: 0 }, contextTokens: 60_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.5, subscription: false, replies: 4 });
 		push({ kind: "turn-ended", runId: "run-9", outcome: "settled" });
-		await waitFor(() => expect(screen.getByTestId("harness-usage")).toHaveTextContent("Context: 60k of 200k tokens (30%)"));
-		fireEvent.click(screen.getByTestId("harness-usage-dismiss"));
-		expect(screen.queryByTestId("harness-usage")).toBeNull();
+		await waitFor(() => expect(usage).toHaveTextContent("Context: 60k of 200k tokens (30%)"));
+		expect(chip).toHaveTextContent("· 30%");
+	});
+
+	it("says in the chip's usage when it could not be read", async () => {
+		request.getHarnessUsage.mockRejectedValue(new Error("no session"));
+		renderView();
+		await screen.findByTestId("harness-composer");
+		await waitFor(() => expect(screen.getByTestId("harness-usage")).toHaveTextContent("Could not read usage: no session"));
 	});
 
 	it("says a subscription's cost is included instead of a list price", async () => {
@@ -1728,8 +1751,8 @@ describe("composer commands and skills (H8 item 6)", () => {
 		await screen.findByTestId("harness-composer");
 		type("/usage");
 		fireEvent.keyDown(input(), { key: "Enter" });
-		const notice = await screen.findByTestId("harness-usage");
-		expect(notice).toHaveTextContent("Cost: included in your subscription");
+		const notice = screen.getByTestId("harness-usage");
+		await waitFor(() => expect(notice).toHaveTextContent("Cost: included in your subscription"));
 		expect(notice).toHaveTextContent("Context: known after the next reply");
 	});
 
@@ -1749,7 +1772,117 @@ describe("composer commands and skills (H8 item 6)", () => {
 		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("No model matches “llama”");
 		type("/model");
 		fireEvent.keyDown(input(), { key: "Enter" });
-		await waitFor(() => expect(screen.getByTestId("harness-model-trigger")).toHaveAttribute("aria-expanded", "true"));
+		await waitFor(() => expect(screen.getByTestId("harness-settings-chip")).toHaveAttribute("aria-expanded", "true"));
+		await waitFor(() => expect(within(screen.getByTestId("harness-model-menu")).getByRole("searchbox")).toHaveFocus());
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	describe("effort (H8 item 4)", () => {
+		const reasoning = { provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000, thinkingLevels: ["off", "low", "high"] };
+		const composerWith = (thinkingLevel: string | null) => ({ ...conversation().composer, choice: { ...choice, thinkingLevel } });
+		const radio = (name: string) => within(screen.getByTestId("harness-effort")).getByRole("radio", { name });
+
+		it("offers Default and the model's levels, saves a pick on the task, and moves with the arrow keys", async () => {
+			request.listHarnessModels.mockResolvedValue([reasoning]);
+			request.setHarnessThinkingLevel.mockResolvedValueOnce(composerWith("high")).mockResolvedValueOnce(composerWith(null)).mockResolvedValueOnce(composerWith("off"));
+			renderView();
+			await screen.findByTestId("harness-composer");
+			fireEvent.click(screen.getByTestId("harness-settings-chip"));
+			await waitFor(() => expect(screen.getByTestId("harness-effort")).toBeInTheDocument());
+			expect(within(screen.getByTestId("harness-effort")).getAllByRole("radio").map((option) => option.textContent)).toEqual(["✓Default", "Off", "Low", "High"]);
+			expect(radio("Default")).toHaveAttribute("aria-checked", "true");
+			// The kit caps the panel at the height it measured: a saved choice places it again.
+			const reposition = vi.spyOn(overlayKit(), "scheduleReposition");
+			fireEvent.click(radio("High"));
+			expect(request.setHarnessThinkingLevel).toHaveBeenCalledWith({ ...ids, level: "high" });
+			await waitFor(() => expect(radio("High")).toHaveAttribute("aria-checked", "true"));
+			expect(screen.getByTestId("harness-settings-chip")).toHaveAttribute("aria-expanded", "true");
+			expect(reposition).toHaveBeenCalled();
+			reposition.mockRestore();
+			expect(radio("High")).toHaveAttribute("tabindex", "0");
+			expect(radio("Default")).toHaveAttribute("tabindex", "-1");
+			radio("High").focus();
+			fireEvent.keyDown(radio("High"), { key: "ArrowRight" });
+			expect(radio("Default")).toHaveFocus();
+			expect(request.setHarnessThinkingLevel).toHaveBeenLastCalledWith({ ...ids, level: null });
+			// Up/Down step once too: the kit's own panel keys must not move focus first (review 2678 S1).
+			await waitFor(() => expect(radio("Default")).toHaveAttribute("aria-checked", "true"));
+			fireEvent.keyDown(radio("Default"), { key: "ArrowDown" });
+			expect(radio("Off")).toHaveFocus();
+			expect(request.setHarnessThinkingLevel).toHaveBeenLastCalledWith({ ...ids, level: "off" });
+			// A 44px target on touch, like the chip (review 2678 S3).
+			expect(radio("Off").className).toContain("max-sm:min-h-[44px]");
+			expect(radio("Off").className).toContain("[@media(pointer:coarse)]:min-h-[44px]");
+		});
+
+		it("offers the levels of the launch default when the task picked no model (review 2678 S2)", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { ...conversation().composer, choice: { ...choice, model: null } } }));
+			request.listHarnessModels.mockResolvedValue([{ ...reasoning, id: "fake-newest" }, { provider: "fake", id: "fake-old", name: "Old" }]);
+			renderView();
+			await screen.findByTestId("harness-composer");
+			fireEvent.click(screen.getByTestId("harness-settings-chip"));
+			await waitFor(() => expect(screen.getByTestId("harness-effort")).toBeInTheDocument());
+			expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("Account default");
+		});
+
+		it("shows no effort for a model without reasoning levels", async () => {
+			request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake" }]);
+			renderView();
+			await screen.findByTestId("harness-composer");
+			fireEvent.click(screen.getByTestId("harness-settings-chip"));
+			await waitFor(() => expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("Fake"));
+			expect(screen.queryByTestId("harness-effort")).toBeNull();
+			// Says why, and a bare /thinking lands there (review 2678 N2).
+			expect(screen.getByTestId("harness-effort-none")).toHaveTextContent("This model takes no effort setting");
+			fireEvent.keyDown(screen.getByTestId("harness-settings"), { key: "Escape" });
+			type("/thinking");
+			fireEvent.keyDown(input(), { key: "Enter" });
+			await waitFor(() => expect(screen.getByTestId("harness-effort-none")).toHaveFocus());
+		});
+
+		it("goes back from the model list on Escape, and closes from the settings on Escape with focus back on the chip", async () => {
+			request.listHarnessModels.mockResolvedValue([reasoning]);
+			renderView();
+			await screen.findByTestId("harness-composer");
+			const chip = screen.getByTestId("harness-settings-chip");
+			fireEvent.click(chip);
+			fireEvent.click(screen.getByTestId("harness-settings-model"));
+			const search = await screen.findByRole("searchbox");
+			fireEvent.keyDown(search, { key: "Escape" });
+			expect(chip).toHaveAttribute("aria-expanded", "true");
+			await waitFor(() => expect(screen.getByTestId("harness-settings-model")).toHaveFocus());
+			fireEvent.keyDown(screen.getByTestId("harness-settings-model"), { key: "Escape" });
+			expect(chip).toHaveAttribute("aria-expanded", "false");
+			await waitFor(() => expect(chip).toHaveFocus());
+		});
+
+		it("sets the level /thinking names, opens the effort for a bare /thinking, and says when no level matches", async () => {
+			request.listHarnessModels.mockResolvedValue([reasoning]);
+			request.setHarnessThinkingLevel.mockResolvedValue(composerWith("low"));
+			renderView();
+			await screen.findByTestId("harness-composer");
+			type("/thinking LOW");
+			fireEvent.keyDown(input(), { key: "Enter" });
+			await waitFor(() => expect(request.setHarnessThinkingLevel).toHaveBeenCalledWith({ ...ids, level: "low" }));
+			expect(input().value).toBe("");
+			type("/thinking turbo");
+			fireEvent.keyDown(input(), { key: "Enter" });
+			expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("No effort level “turbo”");
+			type("/thinking");
+			fireEvent.keyDown(input(), { key: "Enter" });
+			await waitFor(() => expect(screen.getByTestId("harness-settings-chip")).toHaveAttribute("aria-expanded", "true"));
+			await waitFor(() => expect(radio("Low")).toHaveFocus());
+			expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+		});
+
+		it("says when an effort is not saved", async () => {
+			request.listHarnessModels.mockResolvedValue([reasoning]);
+			request.setHarnessThinkingLevel.mockRejectedValue(new Error("Unknown effort level"));
+			renderView();
+			await screen.findByTestId("harness-composer");
+			type("/thinking high");
+			fireEvent.keyDown(input(), { key: "Enter" });
+			expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not change the effort: Unknown effort level");
+		});
 	});
 });
