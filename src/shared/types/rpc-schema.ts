@@ -980,7 +980,8 @@ export type AppRPCSchema = {
 			};
 			/** One subagent's own transcript (H9), by the `subagentId` its events carry; null when the conversation has none such. */
 			getHarnessSubagentTranscript: {
-				params: { taskId: string; projectId: string; subagentId: string };
+				/** `entryId`: the stored result's own entry, which a stored card passes so an old repeated id reads its own child. */
+				params: { taskId: string; projectId: string; subagentId: string; entryId?: string };
 				response: HarnessSubagentTranscript | null;
 			};
 			/** The skills a dev3 turn loads, offered after `/skill:` in the composer. */

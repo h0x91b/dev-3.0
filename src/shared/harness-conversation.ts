@@ -12,6 +12,29 @@ export interface HarnessToolResult {
 	patch?: string;
 	/** dev3 held the call back (the `ask_user` batch rule, a cancel): it never ran, and nothing failed. */
 	notRun?: true;
+	/** A `subagent` call's child, as its stored result recorded it (H9). */
+	subagent?: HarnessSubagentSummary;
+}
+
+/** dev3's own tool that starts a subagent: the host and the renderer name it from here. */
+export const SUBAGENT_TOOL = "subagent";
+
+/** One subagent as its parent's stored result describes it: what its card shows once the turn is over. */
+export interface HarnessSubagentSummary {
+	/** `<parent run>:sub:<spawn>`: the transcript RPC's key and the inspector's tab id. Results stored before v1.67 may repeat theirs. */
+	subagentId: string;
+	/** The stored result's pi entry id; absent on a result pushed before it was stored. Names that one result even when an old id repeats. */
+	entryId?: string;
+	/** The card's identity: `subagentId`, or `entry:<entryId>` for a result stored before ids were unique. */
+	cardId: string;
+	label: string;
+	role: "worker" | "scout";
+	model: string | null;
+	outcome: HarnessTurnOutcome;
+	usage: HarnessSubagentUsage;
+	durationMs: number;
+	/** Calls it asked to run that never ran: gated and unanswered, or waiting beside those. */
+	notRun: number;
 }
 
 export type HarnessBlock =

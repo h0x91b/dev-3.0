@@ -24,7 +24,6 @@ import type {
 	HarnessParkedCall,
 	HarnessUserPart,
 	HarnessSubagentTranscript,
-	HarnessSubagentUsage,
 	FailedAgentExtension,
 } from "../../shared/harness-conversation";
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
@@ -43,7 +42,7 @@ import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn } from
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
 import { agentExtensionFailure, failedAgentExtension, NO_AGENT_EXTENSIONS, turnAgentExtensions, type TurnAgentExtensions } from "./trusted-tier";
 import type { ActiveAgentExtension } from "../extensions";
-import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultView } from "./tool-view";
+import { clipMiddle, clipToolArgs, subagentRole, subagentUsage, THINKING_LIMIT, toolProgressTail, toolResultView, turnOutcome, wireCount } from "./tool-view";
 import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, readHarnessUsage, readStoredToolCalls, type StoredToolCall } from "./transcript";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
 
@@ -125,29 +124,9 @@ interface TaskTurn {
 
 /** Joins a subagent's id and its tool call's into one progress key; a turn's own tool call ids never hold it. */
 const SUBAGENT_KEY = "\u0000";
-const SUBAGENT_ROLE_NAMES = new Set(["worker", "scout"]);
-const TURN_OUTCOMES: ReadonlySet<string> = new Set<HarnessTurnOutcome>(["settled", "aborted", "interrupted", "error", "refused"]);
 
 function text(value: unknown, max = 200): string | null {
 	return typeof value === "string" && value !== "" ? clip(value, max) : null;
-}
-
-function count(value: unknown): number {
-	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
-}
-
-/** A subagent's usage from the worker, every field checked: it goes to the renderer as is. */
-function subagentUsage(value: unknown): HarnessSubagentUsage {
-	const usage = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-	return {
-		input: count(usage.input),
-		output: count(usage.output),
-		cacheRead: count(usage.cacheRead),
-		cacheWrite: count(usage.cacheWrite),
-		cost: count(usage.cost),
-		priced: usage.priced === true,
-		billing: usage.billing === "subscription" ? "subscription" : "api",
-	};
 }
 
 function clip(text: string, max: number): string {
@@ -561,11 +540,12 @@ export class HarnessConversations {
 	 * A subagent's transcript by its id (H9 slice 3): a running turn's child from the session id its start event named,
 	 * otherwise from the parent's stored `subagent` result. Null when the conversation has no such subagent.
 	 */
-	async subagentTranscript(project: StorageProject & { id: string }, task: ConversationTask, subagentId: string): Promise<HarnessSubagentTranscript | null> {
+	/** `entryId` names one stored result: a stored card always passes it, so an old repeated id reads its own child. */
+	async subagentTranscript(project: StorageProject & { id: string }, task: ConversationTask, subagentId: string, entryId?: string): Promise<HarnessSubagentTranscript | null> {
 		this.assertEnabled();
 		const dir = this.dir(project, task.id);
-		const live = this.turns.get(task.id)?.subagents.get(subagentId);
-		const file = (live && liveSubagentSessionFile(dir, live)) || (await findSubagentSessionFile(dir, harnessSessionId(task.id, readLedger(dir)), subagentId));
+		const live = entryId === undefined ? this.turns.get(task.id)?.subagents.get(subagentId) : undefined;
+		const file = (live && liveSubagentSessionFile(dir, live)) || (await findSubagentSessionFile(dir, harnessSessionId(task.id, readLedger(dir)), subagentId, entryId));
 		return file ? readHarnessTranscriptFile(file) : null;
 	}
 
@@ -792,13 +772,15 @@ export class HarnessConversations {
 			if (event.type === "subagent_start") {
 				const sessionId = text(event.sessionId);
 				if (sessionId) entry.subagents.set(subagentId, sessionId);
-				const role = SUBAGENT_ROLE_NAMES.has(event.role as string) ? (event.role as "worker" | "scout") : "worker";
-				this.deps.push({ ...ids, runId, kind: "subagent-started", subagentId, toolCallId: text(event.toolCallId) ?? "", label: visibleSummary(text(event.label, 80) ?? "subagent"), role, model: text(event.model), task: visibleApprovalText(clip(typeof event.task === "string" ? event.task : "", SUBAGENT_EVENT_TASK_CHARS)), startedAt: text(event.startedAt) ?? new Date().toISOString() });
+				const role = subagentRole(event.role);
+				// Clipped again once visible: each invisible character grows about tenfold (review 2676 R3).
+				const task = clip(visibleApprovalText(clip(typeof event.task === "string" ? event.task : "", SUBAGENT_EVENT_TASK_CHARS)), SUBAGENT_EVENT_TASK_CHARS);
+				this.deps.push({ ...ids, runId, kind: "subagent-started", subagentId, toolCallId: text(event.toolCallId) ?? "", label: visibleSummary(text(event.label, 80) ?? "subagent"), role, model: text(event.model), task, startedAt: text(event.startedAt) ?? new Date().toISOString() });
 			} else if (event.type === "subagent_end") {
 				// A tail still waiting for its throttle would land after the end and reopen a closed card (review 2676 N2).
 				progress.endAll(`${subagentId}${SUBAGENT_KEY}`);
-				const outcome = TURN_OUTCOMES.has(event.outcome as string) ? (event.outcome as HarnessTurnOutcome) : "error";
-				this.deps.push({ ...ids, runId, kind: "subagent-ended", subagentId, outcome, usage: subagentUsage(event.usage), durationMs: count(event.durationMs) });
+				const outcome = turnOutcome(event.outcome);
+				this.deps.push({ ...ids, runId, kind: "subagent-ended", subagentId, outcome, usage: subagentUsage(event.usage), durationMs: wireCount(event.durationMs) });
 			} else if (event.type === "subagent_event") {
 				const inner = (event.event && typeof event.event === "object" ? event.event : {}) as HarnessEvent;
 				// A call codemode makes inside the child's own is not stored with the child either (review 2571 W3).
@@ -841,7 +823,7 @@ export class HarnessConversations {
 			} else if (event.type === "tool_execution_end" && toolCallId) {
 				stream.flush();
 				progress.end(toolCallId);
-				this.deps.push({ ...ids, runId, kind: "tool-ended", toolCallId, result: toolResultView(event.result, event.isError === true) });
+				this.deps.push({ ...ids, runId, kind: "tool-ended", toolCallId, result: toolResultView(event.result, event.isError === true, typeof event.toolName === "string" ? event.toolName : undefined) });
 			} else if (event.type.startsWith("subagent_")) {
 				forwardSubagent(runId, event);
 			}

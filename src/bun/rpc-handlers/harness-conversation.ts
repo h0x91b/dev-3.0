@@ -282,10 +282,11 @@ export const harnessConversationHandlers = {
 		const { project, task } = await harnessTask(params);
 		return conversations.usage(project, task);
 	},
-	async getHarnessSubagentTranscript(params: { projectId: string; taskId: string; subagentId: string }) {
+	async getHarnessSubagentTranscript(params: { projectId: string; taskId: string; subagentId: string; entryId?: string }) {
 		const { project, task } = await harnessTask(params);
-		if (typeof params.subagentId !== "string" || params.subagentId === "" || params.subagentId.length > 200) return null;
-		return conversations.subagentTranscript(project, task, params.subagentId);
+		const plainId = (value: unknown) => typeof value === "string" && value !== "" && value.length <= 200;
+		if (!plainId(params.subagentId) || (params.entryId !== undefined && !plainId(params.entryId))) return null;
+		return conversations.subagentTranscript(project, task, params.subagentId, params.entryId);
 	},
 	async listHarnessSkills() {
 		if (!isOwnHarnessEnabled()) return [];
