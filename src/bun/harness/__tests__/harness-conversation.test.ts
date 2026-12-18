@@ -20,7 +20,8 @@ import {
 	DENIED_PROMPT,
 	type ConversationDeps,
 } from "../conversation";
-import { argsHash, visibleApprovalText } from "../approvals";
+import { argsHash } from "../approvals";
+import { visibleApprovalText } from "../../../shared/visible-text";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
 import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
 import { appendLedger, readLedger } from "../ledger";

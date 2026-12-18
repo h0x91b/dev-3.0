@@ -152,11 +152,11 @@ export function closeTaskPanel(taskId: string, panelId: string): void {
 	setDock(taskId, { open, active, floating });
 }
 
-/** The user picked a tab: it goes in front and is remembered for this task. */
-export function activateTaskPanel(taskId: string, panelId: string): void {
+/** The user picked a tab: it goes in front and, unless `remember` is false (a tab gone after a reload), is remembered for this task. */
+export function activateTaskPanel(taskId: string, panelId: string, { remember: keep = true }: { remember?: boolean } = {}): void {
 	const dock = getTaskDock(taskId);
 	if (!dock.open.includes(panelId) || dock.floating.includes(panelId)) return;
-	remember(taskId, panelId);
+	if (keep) remember(taskId, panelId);
 	if (dock.active !== panelId) setDock(taskId, { ...dock, active: panelId });
 }
 
@@ -195,9 +195,24 @@ export function setTaskDockHidden(next: boolean, { moveFocus }: { moveFocus?: bo
 	for (const listener of listeners) listener();
 }
 
+/** Where Escape sends focus when it closes a task's drawer: the row whose keyboard open brought the drawer up. */
+const drawerReturns = new Map<string, HTMLElement>();
+
+export function setTaskDockDrawerReturn(taskId: string, element: HTMLElement): void {
+	drawerReturns.set(taskId, element);
+}
+
+/** The element Escape should focus, if it is still on screen; asking forgets it. */
+export function takeTaskDockDrawerReturn(taskId: string): HTMLElement | null {
+	const element = drawerReturns.get(taskId);
+	drawerReturns.delete(taskId);
+	return element?.isConnected ? element : null;
+}
+
 /** A drawer opens and closes on its own; it never touches the Hide choice wider panes keep. */
 export function setTaskDockDrawerOpen(taskId: string, open: boolean, { moveFocus }: { moveFocus?: boolean } = {}): void {
 	if (openDrawers.has(taskId) === open) return;
+	if (!open) drawerReturns.delete(taskId);
 	if (moveFocus ?? focusIsInDock()) pendingFocus = open ? { target: "tab", taskId } : { target: "show" };
 	if (open) {
 		openDrawers.add(taskId);
@@ -316,6 +331,7 @@ export function useTaskDock(taskId: string): TaskDockState {
 }
 
 export function resetTaskDocksForTests(): void {
+	drawerReturns.clear();
 	docks.clear();
 	seats.clear();
 	seatsVersion = 0;

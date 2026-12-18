@@ -43,6 +43,17 @@ already hosts the artifact and agent-output panels in the same place, with tabs,
   width) a `pinned` panel, Session, gets a 380 px column of its own: a second seat for the same live instance, and the
   strip carries the other tabs. Terminal tasks keep the side dock as it was: an artifact beside a TUI is not drawn
   over.
+- **Conversation items as tabs.** Where the task has a dock, a tool row (bash, read, a change with its diff) opens as a
+  tab of its own instead of expanding in place (`openHarnessItem`, `src/mainview/harness/item-tabs.ts`); without a dock
+  it still expands inline. Each item is a task panel registered on demand by the task-panels built-in
+  (`harness-item-panel.tsx`) and dropped with its data when its tab closes, so nothing reaches disk. The row
+  re-publishes its props while its tab is open, so a running tool's tab follows it, and the row is marked
+  (`aria-current`) while its tab is in front. Item ids start with `builtin:` but carry `foldable`, so they fold into
+  More like extension tabs; a task keeps six at most, the oldest closing first. A keyboard open, or any open into a
+  drawer, moves focus to the new tab, and Escape in the drawer returns it to the row. Every surface showing tool text
+  passes it through `src/shared/visible-text.ts` (moved there from the host's approvals so the renderer can use it):
+  one-line names escape every invisible code point, bodies escape bidi controls only, so a U+202E file name never
+  reads reversed. An item tab is never remembered as the task's last pick, since it is gone after a reload.
 - The copy says "Panels" / "side panels", never "Inspector": the UX bible already uses that word for the task info
   panel.
 
@@ -50,6 +61,7 @@ already hosts the artifact and agent-output panels in the same place, with tabs,
 
 - The hidden flag is global, like the file explorer's mode: hiding on one task hides every task's dock.
 - The drawer has no scrim and no focus trap: the chat stays live under its edge, and Tab can leave it (which closes it).
+- An item tab lives only as long as the page: a reload closes it, like every open dock tab.
 - ⌘\ is claimed on every task route, terminal tasks included, where it also hides the artifact panel.
 
 ## Alternatives considered
