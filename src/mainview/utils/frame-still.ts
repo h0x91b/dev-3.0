@@ -1,4 +1,4 @@
-import { markerKind, type ReviewMarker } from "../../shared/review";
+import { markerBadgeAnchor, markerKind, type ReviewMarker } from "../../shared/review";
 
 /** Wider pictures are scaled down: the still is for reading markers, not for pixel-peeping. */
 const MAX_STILL_WIDTH = 1920;
@@ -42,7 +42,7 @@ function drawBadge(ctx: CanvasRenderingContext2D, width: number, height: number,
 }
 
 /**
- * Draws numbered markers — crosshairs, boxes and arrows — onto a picture. Fixed
+ * Draws numbered markers — crosshairs, boxes, ellipses and arrows — onto a picture. Fixed
  * colours on purpose: the PNG goes to the agent, not into a themed UI, and must
  * read the same on any picture.
  */
@@ -57,6 +57,14 @@ export function drawMarkers(ctx: CanvasRenderingContext2D, width: number, height
 			const h = (marker.h ?? 0) * height;
 			haloStroke(ctx, unit, () => ctx.rect(x - w / 2, y - h / 2, w, h));
 			drawBadge(ctx, width, height, unit, x - w / 2, y - h / 2, marker.n);
+			continue;
+		}
+		if (kind === "ellipse") {
+			const rx = ((marker.w ?? 0) * width) / 2;
+			const ry = ((marker.h ?? 0) * height) / 2;
+			haloStroke(ctx, unit, () => ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2));
+			const at = markerBadgeAnchor(marker);
+			drawBadge(ctx, width, height, unit, at.x * width, at.y * height, marker.n);
 			continue;
 		}
 		if (kind === "arrow") {
