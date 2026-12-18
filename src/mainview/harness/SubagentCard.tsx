@@ -4,7 +4,7 @@ import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { formatTokens, formatUsd } from "./composer-commands";
 import { OpenToolsContext, ToolCard, type ToolCardProps, type ToolState } from "./HarnessBlocks";
-import { InlineToolsContext, itemPanelId, openHarnessItem, publishHarnessItem, subagentItemId, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
+import { InlineToolsContext, ItemScopeContext, itemPanelId, openHarnessItem, publishHarnessItem, scopedItemId, subagentItemId, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
 import { useSubagentLive, type SubagentLiveTool } from "./subagent-live";
 
 type Verdict = "running" | "done" | "stopped" | "failed" | "no-result";
@@ -85,9 +85,8 @@ function useSubagentView({ id, args, result, state, projectId, taskId }: ToolCar
 	const live = useSubagentLive(projectId, taskId, state === "running" ? id : null, summary?.subagentId);
 	const subagentId = summary?.subagentId ?? live?.subagentId;
 	// One name for the card from its first render on: the parent's call id, known before the child starts (review 2684 W1).
-	// Only an old result whose ids repeat is named by its entry instead (review 2679 W1).
-	const byEntry = summary && summary.cardId !== summary.subagentId;
-	const cardKey = byEntry ? summary.cardId : id || summary?.cardId || subagentId || id;
+	// It repeats only across messages, which the item scope tells apart (review 2684 delta W1).
+	const cardKey = id || summary?.cardId || subagentId || "";
 	const outcome = summary?.outcome ?? live?.end?.outcome;
 	const verdict = verdictOf(outcome, state);
 	const stored = useStoredSteps(projectId, taskId, subagentId, summary?.entryId, wantSteps(cardKey) && !live);
@@ -198,7 +197,7 @@ export function SubagentDetail(props: ToolCardProps) {
 /**
  * A `subagent` call as one collapsed card (H9 slice 4): what it was asked, how it went and what it cost. Open, it
  * lists the child's own tool calls, live from the pushes or read back from its session once the turn is stored.
- * Where the task shows a dock, the card opens as a dock tab instead, keyed by its card key, never by `subagentId`.
+ * Where the task shows a dock, the card opens as a dock tab instead, keyed by its message and card key, never by `subagentId`.
  */
 export const SubagentCard = memo(function SubagentCard(props: ToolCardProps) {
 	const { id, projectId, taskId } = props;
@@ -207,19 +206,20 @@ export const SubagentCard = memo(function SubagentCard(props: ToolCardProps) {
 	const [ownOpen, setOwnOpen] = useState(false);
 	const inTab = useContext(InlineToolsContext);
 	const asTab = useItemTabsAvailable(taskId) && !inTab;
-	const isOpen = (key: string) => !asTab && (shared ? shared.open.has(key) : ownOpen);
+	const scope = useContext(ItemScopeContext);
+	const isOpen = (key: string) => !asTab && (shared ? shared.open.has(scopedItemId(scope, key)) : ownOpen);
 	// Steps are read for the inline body only; a tab reads its own.
 	const view = useSubagentView(props, isOpen);
 	const { cardKey, subagentId, verdict } = view;
 	const open = isOpen(cardKey);
-	const itemId = subagentItemId(cardKey);
+	const itemId = subagentItemId(scopedItemId(scope, cardKey));
 	const panelId = itemPanelId(taskId, itemId);
 	const tabOpen = useItemTabOpen(taskId, panelId);
 	const selected = useItemInFront(taskId, panelId) && asTab;
 	// `detail` is 0 for a click from Enter or Space: the keyboard user is taken to the tab.
 	const onClick = (event: React.MouseEvent<HTMLButtonElement>) => {
 		if (asTab && openHarnessItem({ ...props, id: itemId, kind: "subagent", callId: id }, { from: event.currentTarget, keyboard: event.detail === 0 })) return;
-		if (shared) shared.toggle(cardKey);
+		if (shared) shared.toggle(scopedItemId(scope, cardKey));
 		else setOwnOpen((value) => !value);
 	};
 	// The open tab follows the stored result once the turn ends; the live part it reads itself.

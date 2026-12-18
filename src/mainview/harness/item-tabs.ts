@@ -1,5 +1,5 @@
 import { createContext, useSyncExternalStore } from "react";
-import { closeTaskPanel, getTaskDock, getTaskDocks, isTaskDockAway, isTaskDockDrawer, openTaskPanel, requestTaskDockTabFocus, setTaskDockDrawerReturn, subscribeTaskDocks, taskCanDock } from "../task-panels/dock-store";
+import { closeTaskPanel, getTaskDock, getTaskDocks, isTaskDockAway, isTaskDockDrawer, openTaskPanel, replaceTaskPanel, requestTaskDockTabFocus, setTaskDockDrawerReturn, subscribeTaskDocks, taskCanDock } from "../task-panels/dock-store";
 import type { ToolCardProps } from "./HarnessBlocks";
 
 /**
@@ -11,8 +11,8 @@ export const ITEM_PANEL_PREFIX = "builtin:harness-item:";
 export const MAX_ITEM_TABS = 6;
 
 /**
- * What an item tab shows: a tool call's props, or a subagent card's. A subagent's `id` is its item id
- * (`subagentItemId`) and `callId` the parent's tool call, which its live pushes are found by.
+ * What an item tab shows: a tool call's props, or a subagent card's. `id` is the item id (scoped, see
+ * `ItemScopeContext`); a subagent's `callId` is the parent's tool call, which its live pushes are found by.
  */
 export type HarnessItem = ToolCardProps & { kind?: "subagent"; callId?: string };
 
@@ -20,10 +20,25 @@ export function itemPanelId(taskId: string, itemId: string): string {
 	return `${ITEM_PANEL_PREFIX}${taskId}:${itemId}`;
 }
 
-/** A subagent's item id, by its card key: never its `subagentId`, which old sessions repeat (review 2679 W1). */
-export function subagentItemId(cardKey: string): string {
-	return `subagent/${cardKey}`;
+/**
+ * The message a row belongs to: `m:<entry id>` once stored, `run:<run id>` while the turn streams. A call id
+ * alone is not unique (a provider may repeat one across turns), so every item id starts with it.
+ */
+export const ItemScopeContext = createContext<string | null>(null);
+
+export const storedItemScope = (messageId: string): string => `m:${messageId}`;
+export const liveItemScope = (runId: string): string => `run:${runId}`;
+
+export function scopedItemId(scope: string | null, key: string): string {
+	return scope ? `${scope}/${key}` : key;
 }
+
+/** A subagent card's item id, from its scoped card key. */
+export function subagentItemId(scopedKey: string): string {
+	return `subagent/${scopedKey}`;
+}
+
+const LIVE_ITEM = /^(subagent\/)?run:[^/]+\/(.+)$/;
 
 /** True inside an item tab: rows there open in place, never as more tabs. */
 export const InlineToolsContext = createContext(false);
@@ -145,6 +160,52 @@ export function openHarnessItem(item: HarnessItem, { from, keyboard = false }: {
 		if (drawer && from) setTaskDockDrawerReturn(item.taskId, from);
 	}
 	return true;
+}
+
+/** A live turn's item id as the stored message now holding its call names it; null when it is not live or not stored yet. */
+export function storedItemIdOf(itemId: string, storedMessageOf: (callId: string) => string | undefined): string | null {
+	const match = LIVE_ITEM.exec(itemId);
+	const messageId = match && storedMessageOf(match[2]);
+	return match && messageId ? `${match[1] ?? ""}${scopedItemId(storedItemScope(messageId), match[2])}` : null;
+}
+
+/**
+ * Once pi stores the streaming message, its rows render from the transcript under the stored scope. An open tab
+ * of the live turn moves there in place, to the newest stored message holding its call, and keeps following it.
+ */
+export function carryLiveItemTabs(taskId: string, storedMessageOf: (callId: string) => string | undefined): void {
+	if (!registrar) return;
+	const prefix = itemPanelId(taskId, "");
+	for (const panelId of getTaskDock(taskId).open) {
+		const itemId = panelId.startsWith(prefix) ? storedItemIdOf(panelId.slice(prefix.length), storedMessageOf) : null;
+		const item = items.get(panelId);
+		if (!itemId || !item) continue;
+		const to = itemPanelId(taskId, itemId);
+		if (getTaskDock(taskId).open.includes(to)) {
+			closeTaskPanel(taskId, panelId);
+			continue;
+		}
+		// Registered before the swap: the dock's change prunes every item panel that is not open.
+		items.set(to, { ...item, id: itemId });
+		registered.set(to, registrar(to));
+		replaceTaskPanel(taskId, panelId, to);
+	}
+}
+
+/**
+ * Once no turn runs, a live turn's tab whose call never reached the transcript (a turn that failed or stopped
+ * first) has no row left to update it: it stops showing Running and says there is no result.
+ */
+export function settleLiveItemTabs(taskId: string): void {
+	const prefix = itemPanelId(taskId, "");
+	let changed = false;
+	for (const panelId of getTaskDock(taskId).open) {
+		const item = items.get(panelId);
+		if (!item || item.state !== "running" || !panelId.startsWith(prefix) || !LIVE_ITEM.test(panelId.slice(prefix.length))) continue;
+		items.set(panelId, { ...item, state: "unfinished" });
+		changed = true;
+	}
+	if (changed) notifyItems();
 }
 
 export function resetHarnessItemsForTests(): void {
