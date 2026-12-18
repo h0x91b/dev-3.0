@@ -18,7 +18,8 @@ const TASKS = [
 		status: "review-by-user",
 		description: `look at ${POOL}/uploads/held-upload.mp4`,
 		sharedVideos: [{ storedPath: `${POOL}/shared-images/held-clip.mp4` }],
-		sharedArtifacts: [{ storedPath: `${OPEN_ARTIFACT}/index.html` }],
+		sharedArtifacts: [{ storedPath: `${OPEN_ARTIFACT}/index.html`, previousVersions: [{ storedPath: `${POOL}/shared-artifacts/open-art-v1/index.html` }] }],
+		liveArtifact: { page: { storedPath: `${POOL}/shared-artifacts/live-page/index.html` } },
 	},
 	{
 		id: "bbbbbbbb-0000-0000-0000-000000000000",
@@ -45,6 +46,8 @@ const FILES: Record<string, MediaFileStat[]> = {
 		file(`${POOL}/shared-artifacts/old-art/report.zip`, 23, 70),
 		file(`${POOL}/shared-artifacts/old-art/app.js`, 19, 70),
 		file(`${OPEN_ARTIFACT}/demo.mp4`, 22, 70),
+		file(`${POOL}/shared-artifacts/open-art-v1/demo.mp4`, 22, 70),
+		file(`${POOL}/shared-artifacts/live-page/demo.mp4`, 22, 70),
 		file(`${POOL}/shared-artifacts/month-art/demo.mp4`, 22, 40),
 		file(`${POOL}/shared-artifacts/month-art/report.zip`, 23, 40),
 	],
@@ -84,9 +87,16 @@ describe("collectMediaReport", () => {
 		expect(report.entries.find((e) => e.path.endsWith("report.zip"))?.kind).toBe("bundle");
 	});
 
-	it("marks media an open task still shows — its clips, its artifact dirs, uploads its description names — and pinned media of any task", () => {
+	it("marks media an open task still shows — its clips, every retained artifact version and its live page, uploads its description names — and pinned media of any task", () => {
 		const held = report.entries.filter((e) => e.heldByOpenTask).map((e) => name(e.path)).sort();
-		expect(held).toEqual(["shared-artifacts/open-art/demo.mp4", "shared-images/held-clip.mp4", "shared-images/pinned-clip.mp4", "uploads/held-upload.mp4"]);
+		expect(held).toEqual([
+			"shared-artifacts/live-page/demo.mp4",
+			"shared-artifacts/open-art-v1/demo.mp4",
+			"shared-artifacts/open-art/demo.mp4",
+			"shared-images/held-clip.mp4",
+			"shared-images/pinned-clip.mp4",
+			"uploads/held-upload.mp4",
+		]);
 	});
 });
 

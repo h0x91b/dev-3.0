@@ -767,7 +767,9 @@ export function destroySession(taskId: string, fallbackSocket?: string): void {
 		socket,
 	});
 
-	const tmuxSessionName = session?.tmuxSessionName ?? computeTmuxSessionName(taskId, "task");
+	// A Repo key not in the map (app restarted since it opened) still names a `dev3-pt-` session.
+	const fallbackType: PtySessionType = taskId.startsWith(PROJECT_SESSION_KEY_PREFIX) ? "project" : "task";
+	const tmuxSessionName = session?.tmuxSessionName ?? computeTmuxSessionName(taskId, fallbackType);
 
 	// Clean up local state synchronously FIRST so callers (e.g. hasSession,
 	// reconnect logic) see a consistent empty slot immediately. The tmux

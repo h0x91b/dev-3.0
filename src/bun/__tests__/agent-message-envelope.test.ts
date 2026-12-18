@@ -231,11 +231,11 @@ describe("wrapHeldBatchPointer — the one envelope typed for a held backlog", (
 describe("wrapPrStatusMessage", () => {
 	const URL = "https://github.com/acme/app/pull/2041";
 	const failed: PrStatusNotice = { kind: "ci-failed", sha: "1a2b3c4d5e6f", failedCount: 2, totalChecks: 14 };
-	const text = (notices: PrStatusNotice[], completion: "offered" | "not-offered" | "after-local-work" = "offered") =>
+	const text = (notices: PrStatusNotice[], completion: "agent-decides" | "offered" | "not-offered" | "after-local-work" = "agent-decides") =>
 		wrapPrStatusMessage({ prNumber: 5, url: URL, notices, remaining: [], completion });
 
 	it("tells a red CI with the short sha and counts, points at gh for the names, and says whether a watch stays", () => {
-		const out = wrapPrStatusMessage({ prNumber: 2041, url: URL, notices: [failed], remaining: ["merged"], completion: "offered" });
+		const out = wrapPrStatusMessage({ prNumber: 2041, url: URL, notices: [failed], remaining: ["merged"], completion: "agent-decides" });
 		expect(out).toBe(
 			[
 				"<dev3-pr-status>",
@@ -248,9 +248,10 @@ describe("wrapPrStatusMessage", () => {
 	});
 
 	it("words the merged notice per completion mode and says no watch is left", () => {
-		const offered = text([{ kind: "merged" }]);
-		expect(offered).toContain("<pr:5> merged. Wrap up now (final report, notes, report to whoever started you); dev3 offers the user task completion after your turn ends, so do not request it yourself.\n");
-		expect(offered).toContain("No watch is left. Act per your task rules.");
+		const agentDecides = text([{ kind: "merged" }]);
+		expect(agentDecides).toContain("<pr:5> merged. dev3 leaves completing this task to you: if work remains after the merge (rollout, deploy checks, monitoring, a follow-up PR), do it first; once nothing is left, wrap up (final report, notes, report to whoever started you) and request completion with `dev3 task move --status completed`.\n");
+		expect(agentDecides).toContain("No watch is left. Act per your task rules.");
+		expect(text([{ kind: "merged" }], "offered")).toContain("<pr:5> merged. Wrap up now (final report, notes, report to whoever started you); dev3 offers the user task completion after your turn ends, so do not request it yourself.\n");
 		expect(text([{ kind: "merged" }], "not-offered")).toContain("<pr:5> merged. dev3 does not offer completion for this task; continue per your task rules.\n");
 		expect(text([{ kind: "merged" }], "after-local-work")).toContain("<pr:5> merged, but this worktree has uncommitted changes or commits the PR does not include; dev3 offers completion only once they are merged or dropped.\n");
 	});
@@ -262,7 +263,7 @@ describe("wrapPrStatusMessage", () => {
 	});
 
 	it("drops a url that is not this PR's own plain https link", () => {
-		const send = (url: string) => wrapPrStatusMessage({ prNumber: 1, url, notices: [{ kind: "merged" }], remaining: [], completion: "offered" });
+		const send = (url: string) => wrapPrStatusMessage({ prNumber: 1, url, notices: [{ kind: "merged" }], remaining: [], completion: "agent-decides" });
 		expect(send("javascript:alert(1)")).not.toContain("javascript");
 		expect(send("https://github.com/acme/app<x>/pull/1")).not.toContain("github.com");
 		expect(send("https://github.com/acme/app/pull/1?x=<b>")).not.toContain("github.com");
@@ -271,7 +272,7 @@ describe("wrapPrStatusMessage", () => {
 	});
 
 	it("never carries anything beyond dev3's own words", () => {
-		const out = wrapPrStatusMessage({ prNumber: 2041, url: URL, notices: [failed], remaining: ["ci", "merged"], completion: "offered" });
+		const out = wrapPrStatusMessage({ prNumber: 2041, url: URL, notices: [failed], remaining: ["ci", "merged"], completion: "agent-decides" });
 		expect(out.split("\n")).toHaveLength(5);
 		expect(out).toContain("Watch until ci and merged stays active.");
 	});
@@ -279,7 +280,7 @@ describe("wrapPrStatusMessage", () => {
 	it("stays under the spill threshold in the worst case", () => {
 		const notice: PrStatusNotice = { kind: "ci-failed", sha: "abcdef0", failedCount: 999, totalChecks: 9999 };
 		const url = `https://github.com/${"o".repeat(39)}/${"r".repeat(100)}/pull/999999`;
-		const out = wrapPrStatusMessage({ prNumber: 999999, url, notices: [notice, { kind: "merged" }, { kind: "closed" }], remaining: ["ci", "merged"], completion: "offered" });
+		const out = wrapPrStatusMessage({ prNumber: 999999, url, notices: [notice, { kind: "merged" }, { kind: "closed" }], remaining: ["ci", "merged"], completion: "agent-decides" });
 		expect(utf8Length(out)).toBeLessThanOrEqual(AGENT_MESSAGE_SPILL_THRESHOLD_BYTES);
 	});
 

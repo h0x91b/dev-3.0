@@ -141,6 +141,7 @@ vi.mock("../rpc", () => ({
 			tmuxPanesInMode: vi.fn().mockResolvedValue({ inMode: true }),
 			logRendererDiagnostic: vi.fn().mockResolvedValue(undefined),
 			copyTerminalSelection: vi.fn().mockResolvedValue({ ok: true, tool: "pbcopy" }),
+			quoteTerminalSelection: vi.fn().mockResolvedValue({ delivered: true, paneId: "%1" }),
 			resolveTerminalPaths: vi.fn().mockResolvedValue({ resolved: {} }),
 		},
 	},
@@ -580,6 +581,25 @@ describe("TerminalView – focus-on-type", () => {
 		expect(mockFocus).toHaveBeenCalledTimes(1);
 		expect(mockInput).toHaveBeenCalledWith(" ", true);
 	});
+
+	it("feeds an Option layout character while nothing is focused", async () => {
+		fakeMacPlatform();
+		try {
+			await renderAndSetup();
+			mockFocus.mockClear();
+			mockInput.mockClear();
+
+			await act(async () => {
+				// macOS typographic layout: Option+Hyphen produces an em dash (U+2014).
+				document.dispatchEvent(new KeyboardEvent("keydown", { key: "—", code: "Minus", altKey: true, bubbles: true }));
+			});
+
+			expect(mockFocus).toHaveBeenCalledTimes(1);
+			expect(mockInput).toHaveBeenCalledWith("—", true);
+		} finally {
+			Object.defineProperty(globalThis, "navigator", { value: realNavigator, writable: true, configurable: true });
+		}
+	});
 });
 
 // ── Terminal keymap shortcuts ─────────────────────────────────────────────────
@@ -1017,6 +1037,255 @@ describe("TerminalView – selection clipboard bridge", () => {
 	});
 });
 
+describe("TerminalView – Shift+select quotes into the agent prompt", () => {
+	const mockedQuote = vi.mocked(api.request.quoteTerminalSelection);
+
+	function canvasHandlers() {
+		const calls = mockTermInstance.renderer.getCanvas().addEventListener.mock.calls;
+		const find = (type: string) => calls.find((call: unknown[]) => call[0] === type)?.[1] as (event: MouseEvent) => void;
+		return { mouseDown: find("mousedown"), mouseMove: find("mousemove") };
+	}
+
+	function mouse(x: number, y: number, shiftKey: boolean): MouseEvent {
+		return { button: 0, clientX: x, clientY: y, shiftKey, preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as MouseEvent;
+	}
+
+	async function tmuxDrag(shiftKey: boolean) {
+		mockTermInstance.hasMouseTracking.mockReturnValue(true);
+		await renderAndSetup();
+		act(() => { lastWebSocket!.onmessage!({ data: "$ " } as MessageEvent); });
+		const { mouseDown, mouseMove } = canvasHandlers();
+		act(() => {
+			mouseDown(mouse(20, 20, shiftKey));
+			mouseMove(mouse(80, 40, shiftKey));
+			document.dispatchEvent(new MouseEvent("mouseup", { clientX: 80, clientY: 40 }));
+		});
+	}
+
+	async function tmuxCopies(text: string) {
+		await act(async () => {
+			window.dispatchEvent(new CustomEvent("rpc:osc52Clipboard", { detail: { taskId: "t1", text, len: text.length } }));
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+	}
+
+	afterEach(() => {
+		mockTermInstance.hasMouseTracking.mockReturnValue(false);
+		mockTermInstance.hasBracketedPaste.mockReturnValue(false);
+		mockTermInstance.hasSelection.mockReturnValue(false);
+		vi.restoreAllMocks();
+	});
+
+	it("quotes the copy of a Shift drag on tmux and still puts it on the clipboard", async () => {
+		await tmuxDrag(true);
+		await tmuxCopies("first line\nsecond line");
+		expect(clipboardWriteTextMock).toHaveBeenCalledWith("first line\nsecond line");
+		expect(mockedQuote).toHaveBeenCalledWith({ taskId: "t1", text: "first line\nsecond line" });
+		expect(mockedQuote).toHaveBeenCalledTimes(1);
+	});
+
+	it("leaves a plain drag as a copy only", async () => {
+		await tmuxDrag(false);
+		await tmuxCopies("just copy me");
+		expect(clipboardWriteTextMock).toHaveBeenCalledWith("just copy me");
+		expect(mockedQuote).not.toHaveBeenCalled();
+	});
+
+	it("quotes only the copy that belongs to the gesture, once", async () => {
+		await tmuxDrag(true);
+		await tmuxCopies("the selection");
+		await tmuxCopies("a later copy by the app");
+		expect(mockedQuote).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not claim a copy that arrives after the window closed", async () => {
+		let now = 1_000;
+		vi.spyOn(performance, "now").mockImplementation(() => now);
+		await tmuxDrag(true);
+		now += 5_000;
+		await tmuxCopies("too late");
+		expect(mockedQuote).not.toHaveBeenCalled();
+	});
+
+	it("tells the user when no agent prompt took the quote", async () => {
+		const { toast } = await import("../toast");
+		mockedQuote.mockResolvedValueOnce({ delivered: false, reason: "no-agent-pane" });
+		await tmuxDrag(true);
+		await tmuxCopies("orphan");
+		expect(vi.mocked(toast.info)).toHaveBeenCalledWith(expect.stringContaining("clipboard"), { taskId: "t1" });
+	});
+
+	it("says no agent is running when the target pane's agent exited", async () => {
+		const { toast } = await import("../toast");
+		mockedQuote.mockResolvedValueOnce({ delivered: false, reason: "not-an-agent" });
+		await tmuxDrag(true);
+		await tmuxCopies("for an exited agent");
+		expect(vi.mocked(toast.info)).toHaveBeenCalledWith(expect.stringContaining("No running agent here"), { taskId: "t1" });
+	});
+
+	it("says only part of the quote landed when a later batch was refused", async () => {
+		const { toast } = await import("../toast");
+		mockedQuote.mockResolvedValueOnce({ delivered: false, reason: "partial" });
+		await tmuxDrag(true);
+		await tmuxCopies("long selection");
+		expect(vi.mocked(toast.info)).toHaveBeenCalledWith(expect.stringContaining("Only part"), { taskId: "t1" });
+	});
+
+	describe("a Shift gesture whose app copied nothing", () => {
+		let now = 1_000;
+
+		async function renderTmux() {
+			vi.spyOn(performance, "now").mockImplementation(() => now);
+			mockTermInstance.hasMouseTracking.mockReturnValue(true);
+			await renderAndSetup();
+			act(() => { lastWebSocket!.onmessage!({ data: "$ " } as MessageEvent); });
+			vi.useFakeTimers({ toFake: ["setTimeout"] });
+		}
+
+		function waitOutWindow() {
+			now += 5_000;
+			act(() => { vi.advanceTimersByTime(5_000); });
+		}
+
+		afterEach(() => vi.useRealTimers());
+
+		it("tells the user when a Shift drag produced no copy to quote", async () => {
+			const { toast } = await import("../toast");
+			await renderTmux();
+			const { mouseDown, mouseMove } = canvasHandlers();
+			act(() => {
+				mouseDown(mouse(20, 20, true));
+				mouseMove(mouse(80, 40, true));
+				document.dispatchEvent(new MouseEvent("mouseup", { clientX: 80, clientY: 40 }));
+			});
+			waitOutWindow();
+			expect(vi.mocked(toast.info)).toHaveBeenCalledWith(expect.stringContaining("Nothing was copied"), { taskId: "t1" });
+		});
+
+		it("stays quiet for a Shift click without a drag", async () => {
+			const { toast } = await import("../toast");
+			await renderTmux();
+			const { mouseDown } = canvasHandlers();
+			act(() => {
+				mouseDown(mouse(20, 20, true));
+				document.dispatchEvent(new MouseEvent("mouseup", { clientX: 20, clientY: 20 }));
+			});
+			waitOutWindow();
+			expect(vi.mocked(toast.info)).not.toHaveBeenCalledWith(expect.stringContaining("Nothing was copied"), expect.anything());
+		});
+
+		// The claim window is over, so nothing is quoted, but the clipboard did get the text.
+		it("stays quiet when the copy is merely late", async () => {
+			const { toast } = await import("../toast");
+			await renderTmux();
+			const { mouseDown, mouseMove } = canvasHandlers();
+			act(() => {
+				mouseDown(mouse(20, 20, true));
+				mouseMove(mouse(80, 40, true));
+				document.dispatchEvent(new MouseEvent("mouseup", { clientX: 80, clientY: 40 }));
+			});
+			now += 2_500;
+			act(() => { vi.advanceTimersByTime(2_500); });
+			await tmuxCopies("late copy");
+			waitOutWindow();
+			expect(mockedQuote).not.toHaveBeenCalled();
+			expect(vi.mocked(toast.info)).not.toHaveBeenCalledWith(expect.stringContaining("Nothing was copied"), expect.anything());
+		});
+
+		it("stays quiet once the copy was claimed", async () => {
+			const { toast } = await import("../toast");
+			await renderTmux();
+			const { mouseDown, mouseMove } = canvasHandlers();
+			act(() => {
+				mouseDown(mouse(20, 20, true));
+				mouseMove(mouse(80, 40, true));
+				document.dispatchEvent(new MouseEvent("mouseup", { clientX: 80, clientY: 40 }));
+			});
+			await tmuxCopies("claimed");
+			waitOutWindow();
+			expect(mockedQuote).toHaveBeenCalledTimes(1);
+			expect(vi.mocked(toast.info)).not.toHaveBeenCalledWith(expect.stringContaining("Nothing was copied"), expect.anything());
+		});
+	});
+
+	it("pastes the quote line by line into a native pane that brackets pastes", async () => {
+		mockTermInstance.hasMouseTracking.mockReturnValue(false);
+		mockTermInstance.hasBracketedPaste.mockReturnValue(true);
+		mockTermInstance.hasSelection.mockReturnValue(true);
+		mockTermInstance.getSelection.mockReturnValue("  alpha\n\n  beta");
+		await renderAndSetup();
+		const terminal = document.querySelector("[data-terminal='true']")!;
+		mockPaste.mockClear();
+
+		await act(async () => {
+			terminal.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, shiftKey: true }));
+			document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+			await Promise.resolve();
+		});
+
+		expect(mockedCopyTerminalSelection).toHaveBeenCalled();
+		expect(mockPaste.mock.calls.map((call) => call[0])).toEqual(["> alpha\n", ">\n", "> beta\n"]);
+		expect(mockedQuote).not.toHaveBeenCalled();
+	});
+
+	it("on native, a Shift drag bypasses an app's mouse reporting and quotes ghostty's selection", async () => {
+		mockTermInstance.hasMouseTracking.mockReturnValue(true);
+		mockTermInstance.hasBracketedPaste.mockReturnValue(true);
+		mockTermInstance.hasSelection.mockReturnValue(true);
+		mockTermInstance.getSelection.mockReturnValue("codex said this");
+		await renderAndSetup();
+		const { mouseDown } = canvasHandlers();
+		const terminal = document.querySelector("[data-terminal='true']")!;
+		mockInput.mockClear();
+		mockPaste.mockClear();
+
+		const down = mouse(20, 20, true);
+		await act(async () => {
+			mouseDown(down);
+			terminal.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, shiftKey: true }));
+			document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+			await Promise.resolve();
+		});
+
+		// No SGR report and no preventDefault: ghostty's own selection handler gets the drag.
+		expect(mockInput).not.toHaveBeenCalled();
+		expect(down.preventDefault).not.toHaveBeenCalled();
+		expect(mockedCopyTerminalSelection).toHaveBeenCalledWith(expect.objectContaining({ text: "codex said this" }));
+		expect(mockPaste.mock.calls.map((call) => call[0])).toEqual(["> codex said this\n"]);
+	});
+
+	it("on tmux, a Shift drag still goes to tmux as a plain mouse report", async () => {
+		mockTermInstance.hasMouseTracking.mockReturnValue(true);
+		await renderAndSetup();
+		act(() => { lastWebSocket!.onmessage!({ data: "$ " } as MessageEvent); });
+		const { mouseDown } = canvasHandlers();
+		mockInput.mockClear();
+		act(() => { mouseDown(mouse(20, 20, true)); });
+		expect(mockInput).toHaveBeenCalledWith(expect.stringMatching(/^\x1b\[<0;/), true);
+	});
+
+	it("refuses to type a quote into a native pane without bracketed paste", async () => {
+		const { toast } = await import("../toast");
+		mockTermInstance.hasMouseTracking.mockReturnValue(false);
+		mockTermInstance.hasBracketedPaste.mockReturnValue(false);
+		mockTermInstance.hasSelection.mockReturnValue(true);
+		mockTermInstance.getSelection.mockReturnValue("> README.md would be truncated");
+		await renderAndSetup();
+		const terminal = document.querySelector("[data-terminal='true']")!;
+		mockPaste.mockClear();
+
+		await act(async () => {
+			terminal.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, shiftKey: true }));
+			document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+			await Promise.resolve();
+		});
+
+		expect(mockPaste).not.toHaveBeenCalled();
+		expect(vi.mocked(toast.info)).toHaveBeenCalledWith(expect.stringContaining("clipboard"), { taskId: "t1" });
+	});
+});
+
 describe("TerminalView – scrolled-into-history signal (touch scroll-to-latest)", () => {
 	const mockedTmuxPanesInMode = vi.mocked(api.request.tmuxPanesInMode);
 
@@ -1307,6 +1576,38 @@ describe("TerminalView – tmux copy-mode focus recovery", () => {
 		expect(lastWebSocket!.send).not.toHaveBeenCalled();
 		await act(async () => { release(); });
 		expect(lastWebSocket!.send.mock.calls.map(([s]) => s)).toEqual(["a", "b"]);
+	});
+
+	it("treats an Option layout character as typed text: leaves copy-mode before the character is sent", async () => {
+		fakeMacPlatform();
+		try {
+			mockTermInstance.hasMouseTracking.mockReturnValue(true);
+			await renderAndSetup();
+			act(() => { lastWebSocket!.onmessage!({ data: "$ " } as MessageEvent); });
+			const wheel = mockTermInstance.attachCustomWheelEventHandler.mock.lastCall![0] as (e: WheelEvent) => boolean;
+			act(() => { wheel({ deltaY: -100, clientX: 20, clientY: 20 } as WheelEvent); });
+			let release!: () => void;
+			mockedExitCopyModeAllPanes.mockClear();
+			mockedExitCopyModeAllPanes.mockReturnValueOnce(new Promise((resolve) => {
+				release = () => resolve({ panesExited: 1, panesKept: 0 });
+			}));
+			const key = mockTermInstance.attachCustomKeyEventHandler.mock.lastCall![0] as (e: KeyboardEvent) => boolean;
+			const data = (mockTermInstance.onData.mock.lastCall as unknown as [(s: string) => void])[0];
+			mockInput.mockClear();
+			lastWebSocket!.send.mockClear();
+			act(() => {
+				// macOS typographic layout: Option+Hyphen produces an em dash (U+2014).
+				expect(key(new KeyboardEvent("keydown", { key: "—", code: "Minus", altKey: true }))).toBe(true);
+				data("—");
+			});
+			expect(mockInput).toHaveBeenCalledWith("—", true);
+			expect(mockedExitCopyModeAllPanes).toHaveBeenCalledWith({ taskId: "t1", typedKey: true });
+			expect(lastWebSocket!.send).not.toHaveBeenCalled();
+			await act(async () => { release(); });
+			expect(lastWebSocket!.send.mock.calls.map(([s]) => s)).toEqual(["—"]);
+		} finally {
+			Object.defineProperty(globalThis, "navigator", { value: realNavigator, writable: true, configurable: true });
+		}
 	});
 
 	it.each([

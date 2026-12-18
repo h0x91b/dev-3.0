@@ -37,4 +37,26 @@ describe("review marker geometry", () => {
 		expect(markerFromGesture("box", start, { x: 0.255, y: 0.5 }, picture)).toEqual({ x: 0.25, y: 0.5 });
 		expect(markerFromGesture("arrow", start, { x: 0.255, y: 0.5 }, picture)).toEqual({ x: 0.25, y: 0.5 });
 	});
+
+	it("drags an ellipse like a box, and Shift keeps a box square and an ellipse round in the picture's pixels", () => {
+		const picture = { width: 800, height: 400 };
+		const start = { x: 0.25, y: 0.5 };
+		expect(markerFromGesture("ellipse", start, { x: 0.75, y: 0.25 }, picture)).toEqual({ kind: "ellipse", x: 0.5, y: 0.375, w: 0.5, h: 0.25 });
+		// 400 × 100 px of travel becomes a 200 px circle: it stops at the picture's top edge.
+		const circle = markerFromGesture("ellipse", start, { x: 0.75, y: 0.25 }, picture, true);
+		expect(circle).toEqual({ kind: "ellipse", x: 0.375, y: 0.25, w: 0.25, h: 0.5 });
+		expect((circle.w ?? 0) * picture.width).toBe((circle.h ?? 0) * picture.height);
+		// The longer travel sets the side: 80 × 160 px becomes a 160 px square.
+		const square = markerFromGesture("box", { x: 0.1, y: 0.1 }, { x: 0.2, y: 0.5 }, picture, true);
+		expect(square).toEqual({ kind: "box", x: 0.2, y: 0.3, w: 0.2, h: 0.4 });
+		// Shift does not change a point or an arrow.
+		expect(markerFromGesture("arrow", start, { x: 0.75, y: 0.25 }, picture, true)).toEqual({ kind: "arrow", x: 0.75, y: 0.25, fx: 0.25, fy: 0.5 });
+	});
+
+	it("falls back to a point when Shift squeezes a drag from the edge to nothing", () => {
+		const picture = { width: 800, height: 400 };
+		// From the bottom or the right edge, the room past it is zero: the square would have no size at all.
+		expect(markerFromGesture("box", { x: 0.5, y: 1 }, { x: 0.75, y: 1 }, picture, true)).toEqual({ x: 0.5, y: 1 });
+		expect(markerFromGesture("ellipse", { x: 1, y: 0.5 }, { x: 1, y: 0.1 }, picture, true)).toEqual({ x: 1, y: 0.5 });
+	});
 });

@@ -29,9 +29,12 @@ import Tooltip from "./Tooltip";
 import { EyeIcon, PanelLeftIcon } from "./TaskIcons";
 import ActiveTaskRow from "./ActiveTaskRow";
 import { useRevealSelectedRow } from "../hooks/useRevealSelectedRow";
+import { useRevealRowWhile } from "../hooks/useRevealRowWhile";
+import { useCompletionAskOnScreen } from "../completion-offers";
 import { useSpaces } from "../useSpaces";
 import SpaceIcon from "./SpaceIcon";
 import { spaceScopeProjectIds } from "../utils/spaceScope";
+import { setTaskPriority } from "../utils/setTaskPriority";
 
 type SidebarScope = "project" | "global" | "space";
 /** Shared so a project without labels hands every row the same array. */
@@ -535,16 +538,26 @@ function ActiveTasksSidebar({
 	}
 	useRevealSelectedRow(listRef, activeTaskId ?? null, selectedPositionKey);
 
+	// The task whose completion ask is the dialog on screen: scrolled into view and lit.
+	const askOnScreen = useCompletionAskOnScreen();
+	let askPositionKey: string | null = null;
+	if (askOnScreen) {
+		let index = 0;
+		for (const group of grouped) {
+			for (const task of group.tasks) {
+				if (task.id === askOnScreen.taskId && task.projectId === askOnScreen.projectId) {
+					askPositionKey = `${task.id}:${group.key}:${index}`;
+				}
+				index++;
+			}
+		}
+	}
+	const askRowClearOfDialog = useRevealRowWhile(listRef, askOnScreen?.taskId ?? null, askOnScreen, askPositionKey);
+
 	const handleSetPriority = useCallback(
 		async (task: Task, priority: TaskPriority) => {
-			try {
-				// Group-wide: the RPC returns every changed task in the variant group.
-				// Use the task's OWN project so it works in cross-project scopes too.
-				const changed = await api.request.setTaskPriority({ taskId: task.id, projectId: task.projectId, priority });
-				for (const changedTask of changed) dispatch({ type: "updateTask", task: changedTask });
-			} catch (err) {
-				toast.error(t("priority.failedSet", { error: String(err) }), { taskId: task.id });
-			}
+			// The task's OWN project, so it works in cross-project scopes too.
+			await setTaskPriority({ taskId: task.id, projectId: task.projectId }, priority, t, dispatch);
 		},
 		[dispatch, t],
 	);
@@ -877,6 +890,9 @@ function ActiveTasksSidebar({
 											task={task}
 											taskProject={taskProject}
 											isActive={isActive}
+											completionAskOnScreen={askOnScreen?.taskId === task.id && askOnScreen.projectId === task.projectId
+												? (askRowClearOfDialog ? "lifted" : "lit")
+												: undefined}
 											bellCount={bellCount}
 											agent={agent}
 											agents={agents}

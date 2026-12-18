@@ -1,5 +1,5 @@
-import { act, render, screen, within } from "@testing-library/react";
-import { taskLinkSlot } from "../components/TaskSeqLink";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { taskLinkSlot, taskTitleSlot } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
 import { ConfirmHost, STACK_ADVANCE_CLICK_GUARD_MS, confirm, placeBesideAnchor, whenConfirmHostMounted } from "../confirm";
@@ -77,6 +77,53 @@ describe("confirm service", () => {
 		});
 		await screen.findByText("Complete task?");
 		expect(screen.queryByTestId("approval-reason")).not.toBeInTheDocument();
+	});
+
+	it("runs onShown when a dialog reaches the screen, not while it waits in the queue", async () => {
+		const user = userEvent.setup();
+		renderHost();
+		const events: string[] = [];
+		const track = (name: string) => () => {
+			events.push(`${name} shown`);
+			return () => events.push(`${name} gone`);
+		};
+		act(() => {
+			void confirm({ title: "First", message: "m", confirmLabel: "OK", onShown: track("first") });
+			void confirm({ title: "Second", message: "m", confirmLabel: "OK", onShown: track("second") });
+		});
+		expect(await screen.findByText("First")).toBeInTheDocument();
+		expect(events).toEqual(["first shown"]);
+		await user.click(screen.getByRole("button", { name: "OK" }));
+		expect(await screen.findByText("Second")).toBeInTheDocument();
+		expect(events).toEqual(["first shown", "first gone", "second shown"]);
+	});
+
+	it("runs onCancelClick for the cancel button, not for Esc", async () => {
+		const user = userEvent.setup();
+		renderHost();
+		const onCancelClick = vi.fn();
+		let result!: Promise<boolean>;
+		act(() => { result = confirm({ title: "Ask", message: "m", confirmLabel: "OK", cancelLabel: "Keep", onCancelClick }); });
+		await screen.findByText("Ask");
+		await user.keyboard("{Escape}");
+		await expect(result).resolves.toBe(false);
+		expect(onCancelClick).not.toHaveBeenCalled();
+		act(() => { result = confirm({ title: "Ask", message: "m", confirmLabel: "OK", cancelLabel: "Keep", onCancelClick }); });
+		await user.click(await screen.findByRole("button", { name: "Keep" }));
+		await expect(result).resolves.toBe(false);
+		expect(onCancelClick).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not run onCancelClick when Enter activates the focused cancel button", async () => {
+		const user = userEvent.setup();
+		renderHost();
+		const onCancelClick = vi.fn();
+		let result!: Promise<boolean>;
+		act(() => { result = confirm({ title: "Ask", message: "m", confirmLabel: "OK", cancelLabel: "Keep", focusCancel: true, onCancelClick }); });
+		await waitFor(() => expect(screen.getByRole("button", { name: "Keep" })).toHaveFocus());
+		await user.keyboard("{Enter}");
+		await expect(result).resolves.toBe(false);
+		expect(onCancelClick).not.toHaveBeenCalled();
 	});
 
 	it("resolves false on cancel", async () => {
@@ -299,7 +346,7 @@ describe("confirm service", () => {
 			});
 		});
 
-		await user.click(await screen.findByRole("button", { name: "Subtask to inspect" }));
+		await user.click(await screen.findByRole("button", { name: "Open task: Subtask to inspect" }));
 
 		await expect(result!).resolves.toBe(false);
 		expect(onOpen).toHaveBeenCalledTimes(1);
@@ -323,7 +370,7 @@ describe("confirm service", () => {
 			});
 		});
 
-		const title = await screen.findByRole("button", { name: "Task to inspect" });
+		const title = await screen.findByRole("button", { name: "Open task: Task to inspect" });
 		expect(title).toHaveAttribute("title", "Open the task without answering");
 		await user.click(title);
 
@@ -347,7 +394,7 @@ describe("confirm service", () => {
 				info: { title: "Broken link", onClick: () => { throw new Error("navigation failed"); } },
 			});
 		});
-		await user.click(await screen.findByRole("button", { name: "Broken link" })).catch(() => {});
+		await user.click(await screen.findByRole("button", { name: "Open task: Broken link" })).catch(() => {});
 		await expect(result).resolves.toBe(false);
 		window.removeEventListener("error", onError);
 	});
@@ -886,6 +933,18 @@ describe("confirm service — keyboardChoice", () => {
 		expect(screen.getByText("Close pane 2?")).toBeInTheDocument();
 		await act(async () => { cancel.click(); });
 		await expect(result()).resolves.toBe(false);
+	});
+
+	it("leaves Enter to a focused task-title link, which is a button too", async () => {
+		renderHost();
+		let result!: Promise<boolean>;
+		act(() => {
+			result = confirm({ title: "Close pane 2?", confirmLabel: "Close pane", danger: true, keyboardChoice: true, message: `Pane of "${taskTitleSlot("s", "Old importer")}"`, taskLinks: { s: { seq: 5, projectId: "p1", onOpen: () => {} } } });
+		});
+		act(() => { screen.getByRole("button", { name: "Open task Old importer" }).focus(); });
+		press("Enter");
+		const settled = await Promise.race([result.then(() => "settled"), new Promise((r) => setTimeout(() => r("pending"), 20))]);
+		expect(settled).toBe("pending");
 	});
 
 	it("answers nothing on Y while a button holds focus", async () => {

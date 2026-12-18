@@ -231,7 +231,7 @@ zsh; copy any of them into your own and tweak it, or keep the prompt from your o
 ### And the small things
 
 Dark and light themes · a hand-tuned 16-color ANSI palette so agents look right in both ·
-English / Russian / Spanish · one-click dev server per task with auto-assigned ports · labels
+English / Russian / Spanish / Brazilian Portuguese · one-click dev server per task with auto-assigned ports · labels
 and full-text search · sparse checkout for monorepos · scheduled and recurring agent runs ·
 drag-and-drop files and pasted screenshots straight into a prompt · multi-window, one per
 monitor.
