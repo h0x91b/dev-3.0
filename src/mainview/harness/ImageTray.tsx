@@ -32,7 +32,7 @@ export function ImageTray({ images, refused, blindModel, onRemove }: { images: r
 									onClick={() => onRemove(image.key)}
 									aria-label={t("harness.removeImage", { name: label })}
 									title={t("harness.removeImage", { name: label })}
-									className={`ghost absolute -end-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full bg-overlay p-0 text-fg-2 shadow-sm hover:text-fg ${TOUCH_TARGET}`}
+									className={`ghost absolute end-1 top-1 flex size-5 items-center justify-center rounded-full !bg-overlay p-0 text-fg shadow-sm ${TOUCH_TARGET}`}
 									data-testid="harness-tray-remove"
 								>
 									<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
