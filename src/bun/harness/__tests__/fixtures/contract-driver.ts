@@ -96,6 +96,8 @@ function request(overrides: Partial<HarnessTurnRequest> = {}): HarnessTurnReques
 
 interface TurnObservation {
 	result: HarnessTurnResult;
+	/** From runTurn to its result, on the host: the deadlines are armed here, before the worker starts `result.durationMs`. */
+	hostElapsedMs: number;
 	events: Record<string, number>;
 	toolResults: string[];
 	/** The subagent events of the parent's run, whole (H9 slice 3). */
@@ -133,9 +135,11 @@ async function observe(
 			toolResults.push(`${String(event.toolName)}${event.isError ? " (error)" : ""}: ${content}`);
 		}
 	};
+	const startedAt = performance.now();
 	const pending = worker.runTurn(req, onEvent, deadlines, onConfirm);
 	if (during) await during(req.runId, events);
 	const result = await pending;
+	const hostElapsedMs = Math.round(performance.now() - startedAt);
 	const requests = fake.requests.slice(before).map((r) => ({
 		model: r.model,
 		messages: r.messages,
@@ -144,7 +148,7 @@ async function observe(
 		meters: r.meters,
 		raw: r.raw,
 	}));
-	return { result, events, toolResults, subagentEvents, requests };
+	return { result, hostElapsedMs, events, toolResults, subagentEvents, requests };
 }
 
 function writePng(path: string, size: number): void {
