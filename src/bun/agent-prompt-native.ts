@@ -33,6 +33,7 @@
 
 import type { Task } from "../shared/types";
 import { utf8Length } from "../shared/pane-input";
+import { NATIVE_FIRST_PANE_ID } from "../shared/split-tree";
 import { type AgentPromptDelivery, agentPromptHeld } from "../shared/agent-prompt-delivery";
 import { AGENT_MESSAGE_HOLD_IDLE_MS } from "../shared/agent-message-hold-timing";
 import { scheduleAgentPromptSubmit, scheduleQueuedPromptSteer } from "./agent-prompt";
@@ -45,9 +46,6 @@ import { inspectNativeTaskPane, nativeTaskPanesState } from "./native-task-panes
 import { ensureNativePanePtySession, nativePaneTerminal, reattachNativeTaskSession } from "./pty-server";
 
 const log = createLogger("agent-prompt-native");
-
-/** The coordinator pane the task's agent runs in (see the module header). */
-export const NATIVE_AGENT_PANE_ID = "pane-1";
 
 /** Carriage return — what a native PTY needs as the discrete "submit" keypress. */
 const SUBMIT_KEY = "\r";
@@ -85,7 +83,7 @@ export interface NativePromptDeliveryParams {
 export async function resolveNativeAgentPane(taskId: string): Promise<string | null> {
 	const state = await nativeTaskPanesState(taskId);
 	if (!state) return null;
-	const agentPane = state.panes.find((pane) => pane.paneId === NATIVE_AGENT_PANE_ID);
+	const agentPane = state.panes.find((pane) => pane.paneId === NATIVE_FIRST_PANE_ID);
 	return agentPane?.alive ? agentPane.paneId : null;
 }
 
@@ -196,7 +194,7 @@ async function bindPane(task: Task, paneId: string): Promise<NativeTaskTerminal 
 	if (!task.worktreePath) return null;
 
 	try {
-		if (paneId === NATIVE_AGENT_PANE_ID) {
+		if (paneId === NATIVE_FIRST_PANE_ID) {
 			await reattachNativeTaskSession(task.id, task.projectId, task.worktreePath);
 		} else {
 			const state = await nativeTaskPanesState(task.id);

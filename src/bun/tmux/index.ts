@@ -19,7 +19,7 @@
  */
 export { tmux, TmuxClient, TmuxMissingCwdError } from "./client";
 export type { TmuxClientOptions, SplitOrientation, TmuxLayoutName } from "./client";
-export { DEFAULT_TMUX_SOCKET, CAPTURE_SCROLLBACK_START_LINE, TMUX_AGENT_LIVE_OPTION, TMUX_AGENT_PANE_OPTION, TMUX_TASK_TITLE_OPTION, TMUX_WINDOW_NAME_OPTION } from "./constants";
+export { DEFAULT_TMUX_SOCKET, CAPTURE_SCROLLBACK_START_LINE, TMUX_AGENT_LIVE_OPTION, TMUX_AGENT_PANE_OPTION, TMUX_TASK_TITLE_OPTION, TMUX_WINDOW_NAME_OPTION, TMUX_MAIN_HALF_LAYOUT_OPTION } from "./constants";
 export {
 	tmuxSocketDir,
 	tmuxSocketPath,
@@ -35,7 +35,6 @@ export type { SweepResult } from "./socket-sweep";
 export { TmuxError, isTmuxError, TmuxSpawnError, isTmuxSpawnError, TmuxTimeoutError, isTmuxTimeoutError } from "./errors";
 export {
 	tmuxFormat,
-	parseWindowLayout,
 	TMUX_FORMAT_SEPARATOR,
 	PANE_ID_FORMAT,
 	PANE_ID_PID_FORMAT,
@@ -44,7 +43,7 @@ export {
 	PANE_START_COMMAND_FORMAT,
 	SERVER_IDENTITY_FORMAT,
 	PANE_SPLIT_LAYOUT_FORMAT,
-	AGENT_COLUMN_LAYOUT_FORMAT,
+	MAIN_HALF_LAYOUT_FORMAT,
 	WINDOW_SIZE_FORMAT,
 	PANE_CURRENT_COMMAND_FORMAT,
 	PANE_PID_COMMAND_FORMAT,

@@ -12,6 +12,8 @@
  * one tail field per format, by construction.
  */
 
+import { TMUX_MAIN_HALF_LAYOUT_OPTION } from "./constants";
+
 export const TMUX_FORMAT_SEPARATOR = "\t";
 
 type FieldKind = "string" | "number" | "flag" | "tail";
@@ -245,18 +247,17 @@ export const PANE_SPLIT_LAYOUT_FORMAT = tmuxFormat()
 	.build();
 
 /**
- * Pane geometry with its window — what the extra-agent column needs to find the
- * main pane, the column's bottom pane and its total height.
+ * Every pane of a session with its window's zoom flag, the main-half layout dev3 last
+ * applied to that window and the window's current layout: what the main-half layout
+ * needs to decide whether it may re-cut a window.
  */
-export const AGENT_COLUMN_LAYOUT_FORMAT = tmuxFormat()
+export const MAIN_HALF_LAYOUT_FORMAT = tmuxFormat()
 	.string("windowId", "window_id")
+	.flag("windowActive", "window_active")
+	.number("paneIndex", "pane_index")
 	.string("paneId", "pane_id")
-	.number("left", "pane_left")
-	.number("top", "pane_top")
-	.number("width", "pane_width")
-	.number("height", "pane_height")
-	.flag("dead", "pane_dead")
 	.flag("zoomed", "window_zoomed_flag")
+	.string("stored", TMUX_MAIN_HALF_LAYOUT_OPTION)
 	.string("layout", "window_layout")
 	.build();
 
@@ -399,30 +400,3 @@ export const ALT_CLICK_PANE_FORMAT = tmuxFormat()
 	.flag("zoomed", "window_zoomed_flag")
 	.tail("command", "pane_current_command")
 	.build();
-
-// ── window_layout grammar ───────────────────────────────────────────
-
-/**
- * Parse a tmux `window_layout` string into per-pane geometry, keyed by pane id
- * (`%N`). This is the source of truth for spatial layout: it is **zoom
- * independent** — a zoomed window still reports the real split here, whereas the
- * per-pane `pane_left/top/width/height` fields collapse the zoomed pane to the
- * full window and leave the others overlapping it.
- *
- * Layout grammar: `checksum,WxH,X,Y<tree>`, where a leaf cell is `WxH,X,Y,paneId`
- * and a container is `WxH,X,Y{…}` (left/right) or `WxH,X,Y[…]` (top/bottom).
- * Only leaves carry the 5th (paneId) field, so the regex below matches leaves
- * exclusively — a container's `{`/`[` separator stops the 5th group. The trailing
- * integer is the pane id number (the N in `%N`), verified against non-contiguous
- * ids (after a kill-pane). X/Y are absolute window coordinates.
- */
-export function parseWindowLayout(layout: string): Map<string, { left: number; top: number; width: number; height: number }> {
-	const map = new Map<string, { left: number; top: number; width: number; height: number }>();
-	const re = /(\d+)x(\d+),(\d+),(\d+),(\d+)/g;
-	let m: RegExpExecArray | null;
-	while ((m = re.exec(layout)) !== null) {
-		const [, w, h, x, y, id] = m;
-		map.set(`%${id}`, { left: Number(x), top: Number(y), width: Number(w), height: Number(h) });
-	}
-	return map;
-}

@@ -226,7 +226,7 @@ async function main() {
 		tmuxOut(["set-hook", "-wu", "-t", legacyWindow, "pane-exited"]);
 		tmuxOut(["set-hook", "-u", "-t", session, "window-linked"]);
 		assert(!hooksOf(legacyWindow, "-w").includes("pane-exited"), "setup: the legacy tab should start without the hook");
-		await pty.installPaneExitedHooks(session, TEST_SOCKET);
+		await pty.installPaneHooks(session, TEST_SOCKET);
 		assert(hooksOf(legacyWindow, "-w").includes("pane-exited"), "reattach should hook a tab that already existed");
 		assert(hooksOf(session, "").includes("window-linked"), "reattach should restore the new-window hook");
 		tmuxOut(["select-window", "-t", legacyWindow]);
@@ -249,7 +249,7 @@ async function main() {
 			tmuxOut(["set-hook", "-w", "-t", row, "pane-exited", STALE]);
 		}
 		tmuxOut(["set-hook", "-t", session, "window-linked", `set-hook -w pane-exited "${STALE.replace(/["\\]/g, "\\$&")}"`]);
-		await pty.installPaneExitedHooks(session, TEST_SOCKET);
+		await pty.installPaneHooks(session, TEST_SOCKET);
 		assert(!hooksOf(activeWindowId(), "-w").includes("127.0.0.1:1/"), "the spawn preflight should re-point an existing window at this app");
 		await expectAgentsExitCleansUp("Agents exits in a window opened after a restart", newWindow("Agents", "bash -c 'sleep 3'"));
 
@@ -273,8 +273,8 @@ async function main() {
 		assert(otherHook().includes("127.0.0.1:1/"), "setup: the second session should start on a dead port");
 		tmuxOut(["select-window", "-t", `${otherSession}:`]);
 		const strayA = newWindow("Agents", "bash -c 'sleep 3'");
-		await pty.installPaneExitedHooks(session, TEST_SOCKET);
-		await pty.refreshStalePaneExitedHooks(TEST_SOCKET, session);
+		await pty.installPaneHooks(session, TEST_SOCKET);
+		await pty.refreshStalePaneHooks(TEST_SOCKET, session);
 		assert(!otherHook().includes("127.0.0.1:1/"), "the sweep should re-point a dead-port session at this app");
 		await expectAgentsExitCleansUp("Agents exits while another task session is the tmux fallback", strayA, true);
 		tmuxOut(["kill-session", "-t", otherSession]);
@@ -286,7 +286,7 @@ async function main() {
 			startOther();
 			const foreignPort = foreign.port!;
 			pointOtherAt(foreignPort);
-			await pty.refreshStalePaneExitedHooks(TEST_SOCKET, session);
+			await pty.refreshStalePaneHooks(TEST_SOCKET, session);
 			assert(otherHook().includes(`127.0.0.1:${foreignPort}/`), "a session served by a live foreign listener should stay untouched");
 			assert(foreignHits.length > 0, "the sweep should have probed the foreign listener");
 			console.log("PASS — a session owned by another live instance is left on its own port");

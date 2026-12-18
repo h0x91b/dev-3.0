@@ -18,6 +18,7 @@
 
 import { createLogger } from "./logger";
 import { forgetPaneExitState, forgetTaskExitState } from "./extra-agent-exit-state";
+import type { NativeMainHalfBaseline } from "../shared/main-half-layout";
 import type { SplitTree } from "../shared/split-tree";
 import { serializeSplitTree } from "../shared/split-tree";
 import { readRecord } from "./native-terminal-registry/record";
@@ -174,6 +175,8 @@ export async function startNativeTaskPanes(spec: StartNativeTaskPanesSpec): Prom
 	const backend = getBackend();
 
 	log.info("Starting native task panes", { taskId: taskId.slice(0, 8), coordId });
+	// A dead session's remembered layout must not leak into the new pane set.
+	forgetNativeMainHalf(taskId);
 
 	// Sweep any orphaned pre-multipane session before creating the coordinator.
 	await sweepLegacySingleViewSession(taskId);
@@ -294,7 +297,9 @@ export async function closeNativeTaskPane(
 	forgetPaneExitState(taskId, paneId);
 	// A null state IS the teardown signal: no pane of the set survived the close.
 	const state = await buildState(taskId);
-	return state ? { sessionTornDown: false, state } : { sessionTornDown: true, state: null };
+	if (state) return { sessionTornDown: false, state };
+	forgetNativeMainHalf(taskId);
+	return { sessionTornDown: true, state: null };
 }
 
 /** Publish a geometry-only layout change (same pane set, new ratios/shape). */
@@ -338,8 +343,25 @@ export function captureNativeTaskPane(
 	return getBackend().captureView(coordinatorId(taskId), paneId, { historyLines });
 }
 
+// The main-half layout dev3 last cut per task: lives exactly as long as the pane set.
+const mainHalfBaselines = new Map<string, NativeMainHalfBaseline>();
+
+export function nativeMainHalfBaseline(taskId: string): NativeMainHalfBaseline | undefined {
+	return mainHalfBaselines.get(taskId);
+}
+
+export function rememberNativeMainHalf(taskId: string, baseline: NativeMainHalfBaseline): void {
+	mainHalfBaselines.set(taskId, baseline);
+}
+
+/** The pane set is gone: a later one starts from a clean slate. */
+export function forgetNativeMainHalf(taskId: string): void {
+	mainHalfBaselines.delete(taskId);
+}
+
 export async function stopNativeTaskPanes(taskId: string): Promise<void> {
 	forgetTaskExitState(taskId);
+	forgetNativeMainHalf(taskId);
 	const backend = getBackend();
 	const coordId = coordinatorId(taskId);
 	await backend.cleanupSession(coordId, { ignoreMissing: true });
