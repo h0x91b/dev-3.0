@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -52,11 +52,14 @@ function writeTmux(path: string, version: string): void {
 	chmodSync(path, 0o755);
 }
 
-/** What an update, reinstall or fresh build does: delete the bundle's tmux and put a new file in its place. */
+/**
+ * What an update, reinstall or fresh build does: a new file renamed over the bundle's tmux. Written beside
+ * it first, so it cannot reuse the old inode (ext4 hands a freed one straight back to the next file).
+ */
 function replaceBundleTmux(version: string): void {
 	const before = statSync(bundleTmux).ino;
-	rmSync(bundleTmux);
-	writeTmux(bundleTmux, version);
+	writeTmux(`${bundleTmux}.new`, version);
+	renameSync(`${bundleTmux}.new`, bundleTmux);
 	expect(statSync(bundleTmux).ino).not.toBe(before);
 }
 
