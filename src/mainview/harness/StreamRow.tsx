@@ -8,7 +8,7 @@ export type RowGlyph = "you" | "agent" | "traffic";
 // Literal classes, never built from a prefix: Tailwind only generates what it reads in the source.
 // Below a 40rem pane the gutter keeps only the glyph (bible §12.3).
 const ROW = "grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-2 [@container(min-width:40rem)]:grid-cols-[3.75rem_minmax(0,1fr)] [@container(min-width:40rem)]:gap-x-3";
-const TIME = "hidden whitespace-nowrap text-micro tabular-nums text-fg-muted [@container(min-width:40rem)]:block";
+const TIME = "hidden whitespace-nowrap text-micro tabular-nums text-fg-2 [@container(min-width:40rem)]:block";
 
 const GLYPH_CLASS: Record<RowGlyph, string> = {
 	you: "bg-accent/15 text-accent",
@@ -30,12 +30,16 @@ function Glyph({ kind }: { kind: RowGlyph }) {
 	);
 }
 
-const clocks = new Map<string, { minute: Intl.DateTimeFormat; full: Intl.DateTimeFormat }>();
+const clocks = new Map<string, { minute: Intl.DateTimeFormat; day: Intl.DateTimeFormat; full: Intl.DateTimeFormat }>();
 
 function clockFor(locale: string) {
 	let clock = clocks.get(locale);
 	if (!clock) {
-		clock = { minute: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }), full: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }) };
+		clock = {
+			minute: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }),
+			day: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }),
+			full: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }),
+		};
 		clocks.set(locale, clock);
 	}
 	return clock;
@@ -46,11 +50,16 @@ function dateOf(at: string | null | undefined): Date | null {
 	return date && !Number.isNaN(date.getTime()) ? date : null;
 }
 
-function RowTimeLabel({ at }: { at: Date }) {
+function RowTimeLabel({ at, day }: { at: Date; day: boolean }) {
 	const [locale] = useLocale();
 	const clock = clockFor(locale);
 	return (
 		<time dateTime={at.toISOString()} title={clock.full.format(at)} className={TIME} data-testid="harness-row-time">
+			{day && (
+				<span className="block font-medium" data-testid="harness-row-day">
+					{clock.day.format(at)}
+				</span>
+			)}
 			{clock.minute.format(at)}
 		</time>
 	);
@@ -60,33 +69,47 @@ function RowTimeLabel({ at }: { at: Date }) {
  * One row of the conversation stream (direction C): a gutter with the time and who spoke, then the content.
  * The row reads its width from the nearest `[container-type:inline-size]` ancestor, the transcript column.
  * `at` is a string, not a formatted time, so the memoized messages that pass it on keep their props equal.
+ * The gutter follows the content in the DOM, so a screen reader meets a message's heading before its time.
  */
-export function StreamRow({ at, glyph, children }: { at?: string | null; glyph?: RowGlyph | null; children: ReactNode }) {
+export function StreamRow({ at, day = false, glyph, children }: { at?: string | null; day?: boolean; glyph?: RowGlyph | null; children: ReactNode }) {
 	const date = dateOf(at);
 	return (
 		<div className={ROW} data-testid="harness-stream-row">
-			<div className="flex flex-col items-end gap-1 pt-0.5">
-				{date && <RowTimeLabel at={date} />}
+			<div className="col-start-2 row-start-1 min-w-0">{children}</div>
+			<div className="col-start-1 row-start-1 flex flex-col items-end gap-1 pt-0.5">
+				{date && <RowTimeLabel at={date} day={day} />}
 				{glyph && <Glyph kind={glyph} />}
 			</div>
-			<div className="min-w-0">{children}</div>
 		</div>
 	);
 }
 
+/** The time a row shows in its gutter; `day` adds the date, on the first time of a day other than the last one shown. */
+export interface GutterTime {
+	at: string;
+	day: boolean;
+}
+
+const dayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+
 /**
  * Which rows of one render show their time: a row shows it only when its minute differs from the last one
- * shown, so a burst of activity reads as one moment. Call it in render order; it returns the time to show.
+ * shown, so a burst of activity reads as one moment. The first time shown carries its date unless it is today.
+ * Call it in render order and spread the result into the row's props (it stays primitive for memoized rows).
  */
-export function gutterTimes(): (at: string | null | undefined) => string | null {
-	let last = "";
+export function gutterTimes(now = new Date()): (at: string | null | undefined) => GutterTime | null {
+	let lastDay = dayKey(now);
+	let lastMinute = "";
 	return (at) => {
 		const date = dateOf(at);
 		if (!date) return null;
-		const minute = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()} ${date.getHours()}:${date.getMinutes()}`;
-		if (minute === last) return null;
-		last = minute;
-		return at as string;
+		const day = dayKey(date);
+		const minute = `${day} ${date.getHours()}:${date.getMinutes()}`;
+		if (minute === lastMinute) return null;
+		const newDay = day !== lastDay;
+		lastMinute = minute;
+		lastDay = day;
+		return { at: at as string, day: newDay };
 	};
 }
 

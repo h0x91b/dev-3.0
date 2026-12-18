@@ -143,6 +143,14 @@ export function useItemInFront(taskId: string, panelId: string): boolean {
 	});
 }
 
+/** The item tab in front of a dock the user can see, or null when another tab is, or the dock is away. */
+export function useFrontItem(taskId: string): string | null {
+	return useSyncExternalStore(subscribeTaskDocks, () => {
+		const dock = getTaskDock(taskId);
+		return dock.active && isItemPanelId(dock.active) && dock.open.includes(dock.active) && !isTaskDockAway(taskId) ? dock.active : null;
+	});
+}
+
 export function useItemTabOpen(taskId: string, panelId: string): boolean {
 	return useSyncExternalStore(subscribeTaskDocks, () => getTaskDock(taskId).open.includes(panelId));
 }

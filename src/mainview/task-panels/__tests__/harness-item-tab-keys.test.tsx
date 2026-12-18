@@ -118,6 +118,24 @@ describe("item tab keys (review 2684 delta W1)", () => {
 		expect(row("make").getAttribute("aria-current")).toBe("true");
 	});
 
+	it("keeps a stored step open while one of its rows is the tab in front (review 2692 N3)", async () => {
+		renderScreen();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		push({ runId: "run-1", kind: "turn-started", prompt: "go", at: "" });
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "a", name: "bash", args: { command: "lint" } });
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "make" } });
+		fireEvent.click(row("make"));
+		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text: "go", at: "" }, reply("a1", [bash("a", "lint", "clean"), bash("b", "make", "built")])]));
+		push({ runId: "run-1", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(getTaskDock("t1").active).toBe(itemPanelId("t1", "m:a1/b")));
+		const toggle = screen.getByTestId("harness-tool-group-toggle");
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		expect(row("make").getAttribute("aria-current")).toBe("true");
+		// Another tab in front: the settled step folds.
+		openTaskPanel("t1", "builtin:session-panel", { activate: true });
+		await waitFor(() => expect(screen.getByTestId("harness-tool-group-toggle")).toHaveAttribute("aria-expanded", "false"));
+	});
+
 	it("moves focus to the carried tab when it was on the live tab (review 2687 W1)", async () => {
 		renderScreen();
 		await screen.findByRole("heading", { name: "Start the conversation" });

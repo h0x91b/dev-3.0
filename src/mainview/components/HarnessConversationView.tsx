@@ -15,7 +15,7 @@ import { api } from "../rpc";
 import { toast } from "../toast";
 import { AgentTrafficIcon } from "./HeaderIcons";
 import { gutterSpeakers, gutterTimes, type RowGlyph, StreamRow } from "../harness/StreamRow";
-import { type ToolGroupCall, ToolGroup } from "../harness/ToolGroup";
+import { type ToolGroupCall, ToolStep } from "../harness/ToolStep";
 import { TaskRefText } from "./TaskRefText";
 import type { Route } from "../state";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
@@ -52,7 +52,7 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 	const role = from.kind === "task" ? from.role : undefined;
 	const roleKey = role ? ROLE_LABEL_KEYS[role] : undefined;
 	return (
-		<article className="min-w-0 rounded-lg border-s-2 border-agent bg-agent/5 px-3 py-2" data-testid="harness-traffic-message">
+		<article className="min-w-0 rounded-e-lg border-s-2 border-agent bg-agent/5 px-3 py-2" data-testid="harness-traffic-message">
 			<h3 className="flex min-w-0 items-center gap-1.5 text-xs text-agent">
 				<AgentTrafficIcon className="h-3.5 w-3.5 shrink-0" />
 				<span className="shrink-0 font-semibold">
@@ -74,8 +74,9 @@ interface UserMessageProps {
 	text: string;
 	/** The host's split of a turn it delivered; without it the whole text is the user's. */
 	parts?: HarnessUserPart[];
-	/** The gutter time of its first row, when it shows one. */
+	/** The gutter time of its first row, when it shows one, and whether it carries the date. */
 	at?: string | null;
+	day?: boolean;
 	projectId: string;
 	taskId: string;
 	/** The user's newest message, while it can be edited: the row offers Edit. */
@@ -87,17 +88,17 @@ interface UserMessageProps {
 }
 
 // Memoized, as are the agent's blocks: a streamed delta re-renders the view, and only the live block has changed.
-const UserMessage = memo(function UserMessage({ text, parts, at = null, projectId, taskId, onEdit, edited, editing }: UserMessageProps) {
+const UserMessage = memo(function UserMessage({ text, parts, at = null, day = false, projectId, taskId, onEdit, edited, editing }: UserMessageProps) {
 	const t = useT();
 	const shown = parts ?? [{ kind: "text" as const, text }];
 	return (
 		<>
 			{shown.map((part, index) => (
-				<StreamRow key={index} at={index === 0 ? at : null} glyph={part.kind === "agent-message" ? "traffic" : "you"}>
+				<StreamRow key={index} at={index === 0 ? at : null} day={index === 0 && day} glyph={part.kind === "agent-message" ? "traffic" : "you"}>
 					{part.kind === "agent-message" ? (
 						<TrafficCard part={part} projectId={projectId} taskId={taskId} />
 					) : (
-						<article className={`group flex min-w-0 items-start gap-2 rounded-lg border-s-2 border-accent bg-accent/5 py-1.5 pe-1.5 ps-3 ${editing ? "opacity-60" : ""}`} data-testid="harness-user-message">
+						<article className={`group flex min-w-0 items-start gap-2 rounded-e-lg border-s-2 border-accent bg-accent/5 py-1.5 pe-1.5 ps-3 ${editing ? "opacity-60" : ""}`} data-testid="harness-user-message">
 							<h3 className="sr-only">{t("harness.you")}</h3>
 							<p className="min-w-0 flex-1 whitespace-pre-wrap break-words py-0.5 text-sm text-fg">{part.text}</p>
 							{onEdit && !editing && (
@@ -346,6 +347,7 @@ export interface AgentMessageProps {
 	questionAnswer?: string;
 	/** Its gutter: the time when it shows one, and the agent's glyph where it starts speaking again. */
 	at?: string | null;
+	day?: boolean;
 	glyph?: RowGlyph | null;
 }
 
@@ -356,15 +358,14 @@ export function sameOwnTools(prev: AgentMessageProps, next: AgentMessageProps): 
 	return next.blocks.every((block) => block.kind !== "tool" || prev.tools[block.id] === next.tools[block.id]);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, streaming = false, error, stopped = false, pendingQuestion = null, questionAnswer, at = null, glyph = null }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, streaming = false, error, stopped = false, pendingQuestion = null, questionAnswer, at = null, day = false, glyph = null }: AgentMessageProps) {
 	const t = useT();
 	const answeredId = questionAnswer === undefined ? null : lastQuestionId(blocks);
 	const shown: ReactNode[] = [];
 	// Consecutive calls of one step fold into a group; a question, a subagent or the agent's words end the step.
 	let step: ToolGroupCall[] = [];
 	const endStep = () => {
-		if (step.length > 1) shown.push(<ToolGroup key={`step:${step[0].id}`} calls={step} active={toolsRun} />);
-		else if (step.length === 1) shown.push(step[0].node);
+		if (step.length) shown.push(<ToolStep key={`step:${step[0].id}`} calls={step} active={toolsRun} taskId={taskId} />);
 		step = [];
 	};
 	blocks.forEach((block, index) => {
@@ -412,7 +413,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 	});
 	endStep();
 	return (
-		<StreamRow at={at} glyph={glyph}>
+		<StreamRow at={at} day={day} glyph={glyph}>
 			<article className="flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
 				<h3 className="sr-only">{t("harness.agent")}</h3>
 				{shown}
@@ -776,12 +777,12 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		const key = messageKey(message, index);
 		if (message.role === "user") {
 			speaker("you");
-			return <UserMessage key={key} at={timeOf(message.at)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
+			return <UserMessage key={key} {...timeOf(message.at)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
 		}
 		if (message.role === "approval") {
 			return (
 				<ItemScopeContext.Provider key={key} value={storedItemScope(message.id)}>
-					<StreamRow at={timeOf(message.at)}>
+					<StreamRow {...timeOf(message.at)}>
 						<ApprovalRecord decision={message.decision} blocks={message.blocks} projectId={projectId} taskId={taskId} />
 					</StreamRow>
 				</ItemScopeContext.Provider>
@@ -810,7 +811,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 					stopped={message.stopped}
 					pendingQuestion={pendingQuestion}
 					questionAnswer={answers.get(index)}
-					at={timeOf(message.at)}
+					{...timeOf(message.at)}
 					glyph={speaker("agent")}
 					projectId={projectId}
 					taskId={taskId}
@@ -820,7 +821,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		);
 	});
 	const showLivePrompt = Boolean(live?.prompt) && !liveFolded;
-	const livePromptAt = showLivePrompt ? timeOf(live?.startedAt) : null;
+	const livePromptTime = showLivePrompt ? timeOf(live?.startedAt) : null;
 	if (showLivePrompt) speaker("you");
 	const liveGlyph = liveTurn && liveTurn.blocks.length > 0 ? speaker("agent") : null;
 
@@ -837,6 +838,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 							{shownEnd && <div className="mt-3"><TurnEndLine end={shownEnd} /></div>}
 						</div>
 					) : (
+						// The stream rows' container (StreamRow). Its size containment also makes it the containing block of fixed descendants: portal a popover.
 						<div ref={followContent} className="mx-auto flex w-full max-w-[52rem] flex-col gap-5 px-4 py-5 [container-type:inline-size]">
 							{state.conversation.truncated && (
 								<p className="text-center text-xs text-fg-muted" data-testid="harness-older-hidden">
@@ -844,7 +846,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 								</p>
 							)}
 							{messageRows}
-							{live && showLivePrompt && <UserMessage at={livePromptAt} text={live.prompt} parts={live.parts} projectId={projectId} taskId={taskId} />}
+							{live && showLivePrompt && <UserMessage {...livePromptTime} text={live.prompt} parts={live.parts} projectId={projectId} taskId={taskId} />}
 							{liveTurn && liveTurn.blocks.length > 0 && (
 								<ItemScopeContext.Provider value={liveItemScope(liveTurn.runId)}>
 									<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun heldIds={heldIds} projectId={projectId} taskId={taskId} streaming={liveTurn.open} glyph={liveGlyph} />

@@ -2338,6 +2338,27 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		expect(times[0].getAttribute("title")).toMatch(/2026/);
 		expect(times[0].className).toContain("hidden");
 		expect(times[0].className).toContain("[@container(min-width:40rem)]:block");
+		// The content comes first in the DOM: a screen reader meets the heading, then the time (review 2692 N1).
+		expect(rowOf(times[0]).firstElementChild).toContainElement(screen.getByTestId("harness-traffic-message"));
+	});
+
+	it("dates the first time of each new day, so a stream across midnight says which day it is (review 2692 N2)", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					said("u1", "2026-03-01T10:00:00"),
+					reply("a1", "2026-03-01T10:05:00", [{ kind: "text", text: "first" }]),
+					said("u2", "2026-03-02T10:05:00"),
+					reply("a2", "2026-03-02T10:06:00", [{ kind: "text", text: "second" }]),
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("second");
+		const times = screen.getAllByTestId("harness-row-time");
+		// The same minute on another day is another moment.
+		expect(times).toHaveLength(4);
+		expect(times.map((time) => within(time).queryByTestId("harness-row-day")?.textContent ?? null)).toEqual(["Mar 1", null, "Mar 2", null]);
 	});
 
 	it("shows the user's words as a full-width row, not a bubble, with Edit at its trailing edge", async () => {
@@ -2415,6 +2436,20 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "bash", ok)])] }));
 		push({ runId: "run-9", kind: "turn-ended", outcome: "settled" });
 		await waitFor(() => expect(screen.getByTestId("harness-tool-group-toggle")).toHaveAttribute("aria-expanded", "false"));
+	});
+
+	it("keeps focus on a running row when a second call joins its step (review 2692 W1)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9", runningMessage: [], messages: [said("u1", "")] }));
+		renderView();
+		await screen.findByText("u1");
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t1", name: "bash", args: { command: "sleep 30" } });
+		const first = within(await screen.findByTestId("harness-tool-card")).getAllByRole("button")[0];
+		first.focus();
+		expect(groups()).toHaveLength(0);
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t2", name: "bash", args: { command: "make" } });
+		expect(groups()).toHaveLength(1);
+		expect(first).toBeInTheDocument();
+		expect(document.activeElement).toBe(first);
 	});
 
 	it("keeps a settled step open while one of its rows is open inline", async () => {
