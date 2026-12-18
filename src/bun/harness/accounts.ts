@@ -79,7 +79,6 @@ function saveRegistry(root: string, registry: Registry): void {
 	renameSync(tmp, target);
 }
 
-/** The account's sign-ins, from its own auth.json. */
 /** dev3's own file in the account dir: pi never reads it, and it goes with the account. */
 const CONTEXT_LIMITS_FILE = "dev3-context-limits.json";
 
@@ -119,6 +118,7 @@ export function readPiCompactionReserve(id: string, root: string = defaultHarnes
 	return { global: tokenCount(compaction?.reserveTokens), models };
 }
 
+/** The account's sign-ins, from its own auth.json. */
 export function readHarnessSignIns(root: string, id: string): HarnessSignIn[] {
 	try {
 		return parseHarnessSignIns(JSON.parse(readFileSync(join(harnessAccountDir(root, id), "auth.json"), "utf8")));

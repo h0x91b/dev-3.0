@@ -286,10 +286,27 @@ describe("context limits (H10c)", () => {
 		const user = userEvent.setup();
 		renderBlock();
 		const panel = await openLimits(user);
-		await user.selectOptions(await within(panel).findByTestId("context-limits-add-model"), "anthropic/claude-x");
+		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
+		await user.click(await screen.findByRole("option", { name: "anthropic/claude-x" }));
 		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: { "anthropic/claude-x": { soft: 0.6, hard: 0.85 } } } }));
 		await user.click(await within(panel).findByRole("button", { name: "Remove the override for anthropic/claude-x" }));
 		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: {} } }));
+	});
+
+	it("adds a model the account does not list when typed as provider/id, and says so when it is not", async () => {
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
+		await user.type(await screen.findByRole("combobox"), "no-slash");
+		await user.click(screen.getByRole("option", { name: "Add “no-slash”" }));
+		expect(within(panel).getByTestId("context-limits-add-note")).toHaveTextContent("Type the model as provider/id");
+		expect(mockedApi.request.setHarnessContextLimits).not.toHaveBeenCalled();
+		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
+		await user.type(await screen.findByRole("combobox"), "local/my-model");
+		await user.click(screen.getByRole("option", { name: "Add “local/my-model”" }));
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: { "local/my-model": { soft: 0.6, hard: 0.85 } } } }));
+		expect(within(panel).getByTestId("context-limits-add-note")).toBeEmptyDOMElement();
 	});
 
 	it("says when the account's own pi settings set reserveTokens, and locks Compact at", async () => {

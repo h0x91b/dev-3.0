@@ -14,12 +14,12 @@ H10c, the last slice of model-managed context. H10b added soft and hard context 
   - The hard limit is pinned for every model with its own value.
   - The meter's soft limit follows `ctx.model`.
 - **pi's own settings.** `readPiCompactionReserve` reports the account's explicit pi `reserveTokens`, globally and per model. The panel shows it read-only and disables Compact at wherever it wins. Where the reserve floor makes pi compact earlier than Compact at on a model's window, the panel says where it really acts: per override row, and as one line listing the account's other models (`effectiveOnWindow`).
-- **Transcript.** It reads `context_edit` entries newest-first, as pi projects them. That gives `dropped` on a reply and `contextReplacement` on a result.
+- **Transcript.** It reads `context_edit` entries newest-first, as pi projects them. That gives `dropped` on a reply and `contextReplacement` on a result. pi writes the same entry when it omits a failed or stopped attempt before a retry (`_omitRecoveryAttempt`), so a target reply with `stopReason` error or aborted is pi's recovery: no marker, nothing freed (review 2691 W1).
 - **Usage.** `freedTokens` is each edited entry's original rough size minus what the agent reads now, counted once per entry over the active branch.
 
 ## Risks
 
-- Changing a limit or the model re-renders every meter line of the next request under the new values. That breaks the prompt cache once, as a model switch already does.
+- Changing a limit or the model re-renders every meter line of the next request under the new values. That breaks the prompt cache once, as a model switch already does. On Anthropic models whose thinking runs in managed mode (`drop_block`), a change to an earlier meter line also drops the thinking of every reply after it, as the agent's own context edits do (`harness-model-managed-context`). A limit change mid-task costs that once.
 - Freed tokens use the same rough four-characters-per-token count the context tools report, so they are an estimate.
 - A model an extension registers late gets no pinned hard limit (as in H10b).
 
@@ -27,5 +27,5 @@ H10c, the last slice of model-managed context. H10b added soft and hard context 
 
 - **Fields on `accounts.json` entries:** lost on an older dev3's rewrite.
 - **Writing pi's own `compaction.modelOverrides`:** it would tie dev3's percent to one window per model, and blur the user's hand-set values with ours.
-- **A popover model picker reusing `HarnessModelList`:** that list needs the conversation's overlay kit. A plain select offers the same models with less machinery in Settings.
+- **A popover model picker reusing `HarnessModelList`:** that list needs the conversation's overlay kit. Settings uses the app's `Select` with search and typed `provider/id` instead (UX bible §7); a native select was rejected in review 2691 W2.
 - **A usage section in the Session panel:** that panel is a status view, and usage is one click away on the chip and through `/usage`.

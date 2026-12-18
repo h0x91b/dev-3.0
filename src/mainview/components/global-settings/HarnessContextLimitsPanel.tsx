@@ -12,9 +12,12 @@ import type { HarnessModelOption } from "../../../shared/harness-conversation";
 import type { TFunction } from "../../i18n";
 import { api } from "../../rpc";
 import { toast } from "../../toast";
+import Select from "../Select";
 
 const pct = (fraction: number) => Math.round(fraction * 100);
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+/** The `provider/id` shape the host keeps a model override under (`parseContextLimitsSetting`). */
+const MODEL_KEY = /^[^/\s]+\/\S+$/;
 
 /** Whether the account has anything of its own: values, or a model override. */
 export function hasCustomLimits(setting: HarnessContextLimitsSetting): boolean {
@@ -121,6 +124,7 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 	const [notes, setNotes] = useState<Record<string, string | null>>({});
 	const noteId = useId();
 	const hintId = useId();
+	const addNoteId = useId();
 
 	const listModels = () => {
 		setModelsFailed(false);
@@ -153,6 +157,12 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 		const { limits, note } = applyLimit(limitsForModel(setting, key), field, percent, t);
 		setNotes((n) => ({ ...n, [key]: note }));
 		save({ ...setting, models: { ...setting.models, [key]: { soft: limits.soft, hard: limits.hard } } });
+	};
+	const addModel = (typed: string) => {
+		const key = typed.trim();
+		if (!MODEL_KEY.test(key)) return setNotes((n) => ({ ...n, add: t("harnessAccounts.modelKeyInvalid") }));
+		setNotes((n) => ({ ...n, add: null }));
+		if (!overridden.includes(key)) save({ ...setting, models: { ...setting.models, [key]: { soft: account.soft, hard: account.hard } } });
 	};
 	const removeModel = (key: string) => {
 		const { [key]: _removed, ...rest } = setting.models ?? {};
@@ -238,6 +248,9 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 						</div>
 					);
 				})}
+				<p id={addNoteId} aria-live="polite" className="text-xs text-fg-2 empty:hidden" data-testid="context-limits-add-note">
+					{notes.add ?? ""}
+				</p>
 				{!signedIn ? (
 					<p className="text-xs text-fg-muted">{t("harnessAccounts.signInForModels")}</p>
 				) : modelsFailed ? (
@@ -248,24 +261,20 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 						</button>
 					</p>
 				) : (
-					<select
+					<Select
 						value=""
-						disabled={!models || addable.length === 0}
-						aria-label={t("harnessAccounts.addModelOverride")}
-						onChange={(event) => {
-							const key = event.target.value;
-							if (key) save({ ...setting, models: { ...setting.models, [key]: { soft: account.soft, hard: account.hard } } });
-						}}
-						data-testid="context-limits-add-model"
-						className="w-fit max-w-full rounded-md border border-edge bg-raised px-2 py-1.5 text-xs text-fg focus:border-accent disabled:opacity-60 max-sm:py-3"
-					>
-						<option value="">{t("harnessAccounts.addModelOverride")}</option>
-						{addable.map((key) => (
-							<option key={key} value={key}>
-								{key}
-							</option>
-						))}
-					</select>
+						options={addable.map((key) => ({ value: key, label: key }))}
+						onChange={addModel}
+						searchable
+						allowCustom
+						placeholder={t("harnessAccounts.addModelOverride")}
+						ariaLabel={t("harnessAccounts.addModelOverride")}
+						searchPlaceholder={t("harnessAccounts.findModel")}
+						customOptionLabel={(query) => t("harnessAccounts.addCustomModel", { model: query.trim() })}
+						emptyLabel={t("harnessAccounts.noModelMatch")}
+						ariaDescribedBy={addNoteId}
+						triggerClassName="w-fit max-w-full text-xs max-sm:py-3"
+					/>
 				)}
 			</div>
 		</div>

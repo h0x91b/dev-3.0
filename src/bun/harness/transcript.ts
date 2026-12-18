@@ -117,6 +117,18 @@ class Line {
 }
 
 /** The id fields from the line's first bytes, so a tool result megabytes long is never parsed to be skipped. */
+/**
+ * pi drops a failed or stopped attempt from the context itself before it retries (`_omitRecoveryAttempt`), with the
+ * same context_edit the agent writes. Those omissions are pi's, not the agent's: no marker, nothing freed (review 2691 W1).
+ */
+function isRecoveryOmission(message: { stopReason?: unknown } | undefined): boolean {
+	return message?.stopReason === "error" || message?.stopReason === "aborted";
+}
+
+function toolCallIdsOf(content: unknown): string[] {
+	return Array.isArray(content) ? content.flatMap((block) => (block?.type === "toolCall" && typeof block.id === "string" ? [block.id] : [])) : [];
+}
+
 function headOf(line: Line): { head: EntryHead | null; parsed?: SessionEntry } {
 	const prefix = line.prefix(PREFIX_BYTES).toString("utf8");
 	const match = ENTRY_PREFIX.exec(prefix);
@@ -304,7 +316,7 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 		} else if (head.type === "message" && (head.role === undefined || head.role === "user" || head.role === "assistant")) {
 			const entry = parsed ?? parseLine(line);
 			const message = entry ? toMessage(entry, results) : null;
-			if (message?.role === "assistant" && contextEdits.get(head.id) === null) message.dropped = true;
+			if (message?.role === "assistant" && contextEdits.get(head.id) === null && !isRecoveryOmission(entry?.message)) message.dropped = true;
 			if (message) newestFirst.push(message);
 			if (message?.role === "user") childUser = message;
 			if (newestFirst.length >= limit) {
@@ -379,6 +391,8 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 	let calledCost = 0;
 	// Context edits by target, newest first, as the transcript reads them: the target comes later in this walk.
 	const contextEdits = new Map<string, unknown>();
+	// What an edited tool result freed, until its reply says whether pi omitted the pair as a failed attempt.
+	const pendingFreed = new Map<string, number>();
 	for await (const line of linesFromEnd(file)) {
 		const { head } = headOf(line);
 		if (!head || head.type === "session") continue;
@@ -388,10 +402,19 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 		if (head.type === "context_edit") {
 			const entry = parseLine(line, true);
 			if (typeof entry?.targetId === "string" && !contextEdits.has(entry.targetId)) contextEdits.set(entry.targetId, entry.replacement ? entry.replacement.content : null);
-		} else if (contextEdits.has(head.id)) {
+		} else if (contextEdits.has(head.id) || (pendingFreed.size > 0 && head.type === "message" && head.role === "assistant")) {
+			const message = parseLine(line)?.message as (SessionEntry["message"] & { stopReason?: unknown; toolCallId?: unknown }) | undefined;
 			const replacement = contextEdits.get(head.id);
-			const content = parseLine(line)?.message?.content;
-			usage.freedTokens += Math.max(0, tokensOf(content) - (replacement === null ? 0 : tokensOf(replacement)));
+			const freed = contextEdits.has(head.id) ? Math.max(0, tokensOf(message?.content) - (replacement == null ? 0 : tokensOf(replacement))) : 0;
+			if (message?.role === "toolResult" && typeof message.toolCallId === "string") pendingFreed.set(message.toolCallId, freed);
+			else if (message?.role === "assistant") {
+				const recovery = isRecoveryOmission(message);
+				for (const id of toolCallIdsOf(message.content)) {
+					if (!recovery) usage.freedTokens += pendingFreed.get(id) ?? 0;
+					pendingFreed.delete(id);
+				}
+				if (!recovery) usage.freedTokens += freed;
+			} else usage.freedTokens += freed;
 		}
 		if (SPENDING_ENTRIES.has(head.type) && line.whole().includes('"usage"')) {
 			const entry = parseLine(line) as (SessionEntry & { usage?: UsageRecord; provider?: unknown }) | null;
@@ -435,6 +458,7 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 		}
 		if (wanted === null) break;
 	}
+	for (const freed of pendingFreed.values()) usage.freedTokens += freed;
 	return usage;
 }
 

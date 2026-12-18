@@ -191,8 +191,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 
 	it("keeps requests append-only through a retried priced failure and a compaction, and knows no context right after one (review 2662 D1, D2)", () => {
 		type Calls = { outcome: string; requests: { raw: string[]; meter: string }[] };
-		const out = output<{ retried: Calls; compacted: Calls; after: Calls; contextEdits: number; compactions: number }>("meter-edges");
+		const out = output<{ retried: Calls; recovery: { dropped: number; failed: number; freedTokens: number }; compacted: Calls; after: Calls; contextEdits: number; compactions: number }>("meter-edges");
 		expect(out.contextEdits).toBe(1);
+		expect(out.recovery).toEqual({ dropped: 0, failed: 1, freedTokens: 0 });
 		expect(out.compactions).toBe(2);
 		// Up to its fresh meter, every call starts with the whole call before it.
 		const extend = (calls: { raw: string[] }[]) => calls.slice(1).map((call, index) => calls[index].raw.slice(0, -1).every((message, at) => call.raw[at] === message));

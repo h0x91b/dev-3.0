@@ -570,6 +570,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const turn = (prompt: string, model = "fake-text") => observe(worker, request({ sessionId: "edges", prompt, model: { provider: "fake", id: model } }));
 		const retried = await turn("one", "fake-flaky");
 		await turn("two");
+		// Review 2691 W1: pi's omission of the failed attempt is not the agent's edit.
+		const recovery = {
+			dropped: (await readHarnessTranscript(sessionDir, "edges")).messages.filter((m) => m.role === "assistant" && m.dropped === true).length,
+			failed: (await readHarnessTranscript(sessionDir, "edges")).messages.filter((m) => m.role === "assistant" && m.error !== undefined).length,
+			freedTokens: (await readHarnessUsage(sessionDir, "edges")).freedTokens,
+		};
 		// The next turn compacts before its prompt: the threshold sits below what the last reply reported.
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: { baseDelayMs: 1 }, compaction: { reserveTokens: 127_990, keepRecentTokens: 1 } }));
 		// The summary is asked of the session's model: fake-text answers it with text.
@@ -582,6 +588,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const branch = readdirSync(sessionDir).filter((name) => name.endsWith("_edges.jsonl")).map((name) => readFileSync(join(sessionDir, name), "utf8")).join("\n");
 		return {
 			retried: calls(retried),
+			recovery,
 			compacted: calls(compacted),
 			after: calls(after),
 			contextEdits: branch.split("\n").filter((line) => line.includes('"type":"context_edit"')).length,
