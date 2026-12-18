@@ -245,6 +245,8 @@ export interface HarnessConversation {
 	runningMessage: HarnessStreamBlock[] | null;
 	/** The running turn is the user's `/compact`. */
 	runningCompact?: true;
+	/** When each run of this conversation started (ledger `run-start.at`), by run id: what tells stored messages apart by run. */
+	runStarts: Record<string, string>;
 	/** The last turn started and never ended, and no dev3 runs it now: it died with the dev3 that ran it. */
 	interrupted: boolean;
 	/** A newer dev3 continued this conversation: this one refuses its turns, so the composer is disabled. */
