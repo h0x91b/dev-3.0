@@ -106,6 +106,8 @@ class ContextView {
 	readonly edited = new Set<string>();
 	/** Tool results already replaced, committed or queued: the one edit a later drop of their exchange may stack on. */
 	readonly replaced = new Set<string>();
+	/** What a queued replacement puts in place: pi projects it only once it is committed. */
+	readonly queuedContent = new Map<string, string>();
 	/** Entries from here on are the model's latest step: its latest reply, that reply's results, and anything after. */
 	readonly tailStart: number;
 
@@ -124,8 +126,13 @@ class ContextView {
 		});
 		for (const draft of pending) {
 			this.edited.add(draft.targetId);
-			if (draft.replacement) this.replaced.add(draft.targetId);
-			else this.replaced.delete(draft.targetId);
+			if (draft.replacement) {
+				this.replaced.add(draft.targetId);
+				this.queuedContent.set(draft.targetId, draft.replacement.content);
+			} else {
+				this.replaced.delete(draft.targetId);
+				this.queuedContent.delete(draft.targetId);
+			}
 		}
 		this.tailStart = tailStart;
 	}
@@ -165,8 +172,10 @@ class ContextView {
 			?.sourceEntry.id;
 	}
 
-	/** What it costs in context now: a replaced result counts as its replacement. */
+	/** What it costs in context now: a replaced result, committed or queued, counts as its replacement. */
 	tokens(id: string): number {
+		const queued = this.queuedContent.get(id);
+		if (queued !== undefined) return tokensOf(queued);
 		const entry = this.byId.get(id);
 		const projected = entry?.messages[0] as { content?: unknown } | undefined;
 		return tokensOf(projected?.content ?? entry?.sourceEntry.message?.content);

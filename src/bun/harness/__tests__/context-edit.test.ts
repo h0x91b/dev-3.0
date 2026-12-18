@@ -98,6 +98,8 @@ describe("context_edit plan (H10a)", () => {
 		expect("drafts" in committed && committed.freedTokens).toBeLessThan(50);
 		const queued = plan([{ id: "a1", action: "drop" }], history(), [{ type: "context_edit", targetId: "r1", replacement: { content: "short" } }]);
 		expect("drafts" in queued && queued.drafts.map((draft) => draft.targetId)).toEqual(["a1", "r1"]);
+		// A queued replacement is not projected yet, but it is what the drop frees (review 2686 delta N-a).
+		expect("drafts" in queued && queued.freedTokens).toBe("drafts" in committed && committed.freedTokens);
 		// Replacing twice, or dropping over a drop, still stacks.
 		expect(refusals(plan([{ id: "r1", action: "replace", text: "s" }], replaced))).toEqual(["[r1]: it is already dropped or replaced"]);
 		const dropped = [...history(), { sourceEntry: { id: "e2", type: "context_edit", targetId: "r1", replacement: null }, messages: [] }];

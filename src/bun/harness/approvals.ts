@@ -14,6 +14,7 @@ export const ASK_USER_EXTENSION = "dev3-ask-user";
 export const TOOL_SEARCH_EXTENSION = "tool-search";
 export const SUBAGENT_EXTENSION = "dev3-subagent";
 export const CONTEXT_EXTENSION = "dev3-context";
+export const COMPACT_EXTENSION = "dev3-compact";
 
 /**
  * The tools that never wait for an approval, by identity: pi's own read-only built-ins, dev3's question and pi's
@@ -32,6 +33,8 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	// They change only what the model is sent, never a file: the session file and the user's history keep everything.
 	["context_list", `<inline:${CONTEXT_EXTENSION}>`],
 	["context_edit", `<inline:${CONTEXT_EXTENSION}>`],
+	// Summarises what the model is sent, never a file; it runs once the turn settles.
+	["compact", `<inline:${COMPACT_EXTENSION}>`],
 ]);
 
 const ASK_USER_TOOL_NAME = "ask_user";
