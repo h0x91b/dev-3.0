@@ -251,8 +251,8 @@ const MODEL_VERSION_GATE_TIMEOUT_SECONDS = 20;
  * Wrapper shown when the installed agent CLI predates the model the preset
  * pins. It explains the mismatch and then runs the launch anyway.
  *
- * Deliberately a notice and not a block. The probe can be stale or wrong (a
- * `--version` read once per app run, a binary swapped underneath it), and the
+ * Deliberately a notice and not a block. The probe can still be wrong (a
+ * wrapper that reports a version other than what it runs), and the
  * failure this fixes is opacity, not the launch itself: the reporter's pane died
  * on an upstream 400 that named neither dev3 nor an upgrade path (#1667).
  */

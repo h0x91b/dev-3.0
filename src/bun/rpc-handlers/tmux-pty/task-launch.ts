@@ -331,7 +331,11 @@ export async function applyModelVersionNotice(
 	// The binary the launch execs (a custom path included), the same one the
 	// model picker asks, so the two never disagree about the version.
 	const binary = opts.binary ?? launchBinaryFor(opts.agentId ?? "", opts.baseCmd, await loadSettings());
-	const support = evaluateCodexModelSupport(opts.launchModel, await agents.getCodexVersionCached(binary));
+	let support = evaluateCodexModelSupport(opts.launchModel, await agents.getCodexVersionCached(binary));
+	if (support.status !== "too-old") return command;
+	// A cached "too old" is re-read before it costs a paused launch: a version
+	// manager's shim can upgrade Codex without the file on disk changing.
+	support = evaluateCodexModelSupport(opts.launchModel, await agents.getCodexVersionCached(binary, { fresh: true }));
 	if (support.status !== "too-old") return command;
 
 	log.warn("Codex CLI predates the launch model", {

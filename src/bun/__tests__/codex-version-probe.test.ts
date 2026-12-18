@@ -1,4 +1,7 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { detectCodexVersion, resetCodexVersionProbe, detectCodexProfileLaunchFlag, detectCodexHookTrustBypass, resetCodexHelpProbe } from "../codex-config";
 
 beforeEach(() => { resetCodexVersionProbe(); resetCodexHelpProbe(); });
@@ -45,6 +48,63 @@ it("probes and caches each binary on its own", async () => {
 	expect(await detectCodexVersion("/opt/old/codex")).toBe("codex-cli 0.152.0");
 	expect(await detectCodexVersion("/opt/old/codex")).toBe("codex-cli 0.152.0");
 	expect(probe.mock.calls.map((call) => (call[0] as string[])[0])).toEqual(["codex", "/opt/old/codex"]);
+});
+
+function spawnReporting(versions: string[]) {
+	let call = 0;
+	return vi.spyOn(Bun, "spawn").mockImplementation((() => ({
+		pid: 0, kill: vi.fn(), exited: Promise.resolve(0),
+		stdout: new Response(`codex-cli ${versions[call++]}\n`).body,
+		stderr: new Response("").body,
+	})) as never);
+}
+
+it.skipIf(process.platform === "win32")("re-probes after an upgrade re-points the same path at a new versioned binary", async () => {
+	// Homebrew keeps /opt/homebrew/bin/codex and re-points it into a new Caskroom dir.
+	const root = mkdtempSync(join(tmpdir(), "codex-upgrade-"));
+	try {
+		for (const v of ["0.174.0", "0.179.0"]) {
+			mkdirSync(join(root, v));
+			writeFileSync(join(root, v, "codex"), `#!/bin/sh\necho ${v}\n`, { mode: 0o755 });
+		}
+		const link = join(root, "codex");
+		symlinkSync(join(root, "0.174.0", "codex"), link);
+		const probe = spawnReporting(["0.174.0", "0.179.0"]);
+
+		expect(await detectCodexVersion(link)).toBe("codex-cli 0.174.0");
+		expect(await detectCodexVersion(link)).toBe("codex-cli 0.174.0");
+		unlinkSync(link);
+		symlinkSync(join(root, "0.179.0", "codex"), link);
+		expect(await detectCodexVersion(link)).toBe("codex-cli 0.179.0");
+		expect(probe).toHaveBeenCalledTimes(2);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+it.skipIf(process.platform === "win32")("re-probes after the binary is rewritten in place", async () => {
+	const root = mkdtempSync(join(tmpdir(), "codex-upgrade-"));
+	try {
+		const bin = join(root, "codex");
+		writeFileSync(bin, "#!/bin/sh\necho old\n", { mode: 0o755 });
+		const probe = spawnReporting(["0.174.0", "0.179.0"]);
+
+		expect(await detectCodexVersion(bin)).toBe("codex-cli 0.174.0");
+		unlinkSync(bin);
+		writeFileSync(bin, "#!/bin/sh\necho the new release\n", { mode: 0o755 });
+		expect(await detectCodexVersion(bin)).toBe("codex-cli 0.179.0");
+		expect(probe).toHaveBeenCalledTimes(2);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+it("re-probes an unchanged binary when asked for a fresh answer", async () => {
+	const probe = spawnReporting(["0.174.0", "0.179.0"]);
+	expect(await detectCodexVersion("/opt/shim/codex")).toBe("codex-cli 0.174.0");
+	expect(await detectCodexVersion("/opt/shim/codex", { fresh: true })).toBe("codex-cli 0.179.0");
+	expect(await detectCodexVersion("/opt/shim/codex")).toBe("codex-cli 0.179.0");
+	expect(probe).toHaveBeenCalledTimes(2);
 });
 
 it("returns unknown when the binary is missing or the process fails", async () => {
