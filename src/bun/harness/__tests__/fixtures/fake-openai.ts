@@ -79,6 +79,7 @@ export const FAKE_MODELS = [
 	"fake-flaky",
 	"fake-subagent",
 	"fake-reasoning",
+	"fake-context",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -119,6 +120,9 @@ export const FAKE_ASK_GHOST_FILE = "ghost-proof.txt";
 /** What `fake-park` asks to run (H4b-2a): every run appends a line, so a count is a proof of how often it ran. */
 export const FAKE_PARK_FILE = "park-proof.txt";
 export const FAKE_PARK_COMMAND = `echo parked-ran >> ${FAKE_PARK_FILE}`;
+
+/** What `fake-context`'s loop step runs before it edits its own output. */
+export const FAKE_CONTEXT_LOOP_COMMAND = "echo loop-output-in-this-turn";
 
 type ChatMessage = { role: string; content: unknown };
 
@@ -249,6 +253,29 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 								};
 							}),
 						);
+			} else if (body.model === "fake-context") {
+				// H10a: the prompt `context <drop|replace> <needle>[ :: <text>]` lists the context, then edits the first listed
+				// entry whose line holds the needle, then answers.
+				// `context-loop …` runs a bash step first, so the edit lands on a finished step of the same turn (review 2686 W2).
+				// `context-pair …` sends the edit with a bash call beside it (`-slow`: one that sleeps), for the park and stop paths.
+				const matched = messageText(messages[promptIndex]).match(/^context(-loop|-pair-slow|-pair)?\s+(\S+)\s+(.*)$/s);
+				const [, mode, action = "drop", rest = ""] = matched ?? [];
+				const loop = mode === "-loop";
+				const beside = mode === "-pair" ? [{ name: "bash", args: { command: "echo pair-ran" } }] : mode === "-pair-slow" ? [{ name: "bash", args: { command: "sleep 5; echo slow-ran" } }] : [];
+				const [needle, replacement] = rest.split(" :: ");
+				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
+				const step = tools.length - (loop ? 1 : 0);
+				const listed = step === 1 ? messageText(tools[tools.length - 1]).split("\n").find((line) => line.includes(needle.trim())) : undefined;
+				const id = listed?.match(/^\[([^\]]+)\]/)?.[1] ?? "missing";
+				parts = !matched
+					? text("noted")
+					: step < 0
+						? toolCalls([{ name: "bash", args: { command: FAKE_CONTEXT_LOOP_COMMAND } }])
+						: step === 0
+							? toolCalls([{ name: "context_list", args: {} }])
+							: step === 1
+								? toolCalls([{ name: "context_edit", args: { edits: [{ id, action, ...(replacement ? { text: replacement } : {}) }] } }, ...beside])
+								: text(`edited: ${messageText(tools[tools.length - 1])}`);
 			} else if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
 				// Review 2577 W1: calls in a message cut at the token limit (pi fails them), or under a plain `stop` (pi runs them).
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;

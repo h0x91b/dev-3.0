@@ -13,6 +13,7 @@ import type { ExtensionFactory } from "./turn";
 export const ASK_USER_EXTENSION = "dev3-ask-user";
 export const TOOL_SEARCH_EXTENSION = "tool-search";
 export const SUBAGENT_EXTENSION = "dev3-subagent";
+export const CONTEXT_EXTENSION = "dev3-context";
 
 /**
  * The tools that never wait for an approval, by identity: pi's own read-only built-ins, dev3's question and pi's
@@ -28,6 +29,9 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["tool_search", `<inline:${TOOL_SEARCH_EXTENSION}>`],
 	// Starting a subagent changes nothing by itself; each of its own changing calls is gated in its turn.
 	["subagent", `<inline:${SUBAGENT_EXTENSION}>`],
+	// They change only what the model is sent, never a file: the session file and the user's history keep everything.
+	["context_list", `<inline:${CONTEXT_EXTENSION}>`],
+	["context_edit", `<inline:${CONTEXT_EXTENSION}>`],
 ]);
 
 const ASK_USER_TOOL_NAME = "ask_user";
@@ -56,6 +60,17 @@ type ToolCallBlock = { type: "toolCall"; id: string; name: string; arguments: un
 export function isGatedTool(name: string, sourcePath: string | undefined): boolean {
 	return sourcePath === undefined || UNGATED_TOOLS.get(name) !== sourcePath;
 }
+
+/**
+ * dev3's context tools queue edits for the run they are called in; an approved batch runs before the next run starts,
+ * which would drop them unseen (review 2686 W1). dev3 does not run them for the model: it is told to call them again.
+ */
+export function runsOnlyInItsTurn(name: string, sourcePath: string | undefined): boolean {
+	return (name === "context_list" || name === "context_edit") && sourcePath === UNGATED_TOOLS.get(name);
+}
+
+/** What dev3 reports for a parked call it did not run on approval. */
+export const CALL_AGAIN_TEXT = "Not run: context tools only work inside your own turn. Call it again if you still need it.";
 
 function canonical(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(canonical);
