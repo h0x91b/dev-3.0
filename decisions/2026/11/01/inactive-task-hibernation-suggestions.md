@@ -1,3 +1,5 @@
+> Superseded on 2026-12-17 by `decisions/2026/12/17/persist-auto-hibernate-snoozes.md`: snoozes now persist across restarts; pending batches stay in memory.
+
 # Inactive-task hibernation suggestions
 
 ## Context

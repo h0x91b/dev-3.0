@@ -2822,7 +2822,7 @@ describe("ui.show-artifact", () => {
 			"/tmp/report.html",
 			["/tmp/app.css", "/tmp/app.js", "/tmp/chart.png"],
 			"Metrics",
-			{ artifactId: undefined, forceNew: false },
+			expect.objectContaining({ artifactId: undefined, forceNew: false }),
 		);
 		expect(pushFn).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ projectId: project.id }));
 		expect(pushFn).toHaveBeenCalledWith(
@@ -2872,6 +2872,49 @@ describe("ui.show-artifact", () => {
 		expect(merged?.version).toBe(2);
 		expect(merged?.name).toBe("report.html");
 		expect(merged?.previousVersions?.map((entry) => entry.storedPath)).toEqual(["/wt/shared-artifacts/existing/old.html"]);
+	});
+
+	it("offers the same artifact's stored assets, newest version first, for reuse and reports what was reused", async () => {
+		const project = makeProject();
+		const asset = (dir: string) => ({ name: "clip.mp4", storedPath: `/wt/shared-artifacts/${dir}/clip.mp4`, originalPath: "/tmp/clip.mp4", mime: "video/mp4", bytes: 9 });
+		const task = makeTask({
+			sharedArtifacts: [
+				{
+					id: "metrics", groupKey: "title:metrics", version: 2, kind: "html", title: "Metrics", name: "r.html",
+					storedPath: "/wt/shared-artifacts/v2/r.html", originalPath: "/tmp/r.html", bytes: 5, createdAt: 2, assets: [asset("v2")],
+					previousVersions: [{ version: 1, name: "r.html", storedPath: "/wt/shared-artifacts/v1/r.html", originalPath: "/tmp/r.html", bytes: 5, createdAt: 1, assets: [asset("v1")] }],
+				},
+				{
+					id: "other", groupKey: "title:other", version: 1, kind: "html", title: "Other", name: "o.html",
+					storedPath: "/wt/shared-artifacts/o/o.html", originalPath: "/tmp/o.html", bytes: 5, createdAt: 3, assets: [asset("o")],
+				},
+			],
+		});
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockResolvedValue([task]);
+		vi.mocked(data.updateTaskWith).mockImplementation(async (_project, _taskId, mutator) => {
+			const { updates, result } = await (mutator as (t: Task) => { updates: Partial<Task>; result: unknown })(task);
+			return { task: { ...task, ...updates }, result } as never;
+		});
+		let offered: string[] = [];
+		vi.mocked(saveSharedArtifact).mockImplementationOnce((_project, htmlPath, _assets, title, options) => {
+			offered = (options?.reuseFrom?.("title:metrics") ?? []).map((entry) => entry.storedPath);
+			options?.onReuse?.({ name: "clip.mp4", bytes: 9 });
+			return {
+				id: "artifact-new", groupKey: "title:metrics", version: 1, kind: "html", title: title ?? "Metrics", name: "r.html",
+				storedPath: "/wt/shared-artifacts/v3/r.html", originalPath: htmlPath, bytes: 5, createdAt: 4, assets: [],
+			};
+		});
+
+		const response = await handleRequest(makeRequest("ui.show-artifact", {
+			taskId: task.id,
+			projectId: project.id,
+			htmlPath: "/tmp/r.html",
+			title: "Metrics",
+		}));
+
+		expect(offered).toEqual(["/wt/shared-artifacts/v2/clip.mp4", "/wt/shared-artifacts/v1/clip.mp4"]);
+		expect(response.data).toMatchObject({ version: 3, reusedAssets: 1, reusedBytes: 9 });
 	});
 
 	it("collapses pre-versioning rows sharing a title on the next publish", async () => {
@@ -2954,7 +2997,7 @@ describe("ui.show-artifact", () => {
 			"/tmp/report.html",
 			[],
 			"Metrics",
-			{ artifactId: undefined, forceNew: true },
+			expect.objectContaining({ artifactId: undefined, forceNew: true }),
 		);
 		expect(persisted?.sharedArtifacts?.map((artifact) => artifact.id)).toEqual(["existing", "artifact-1"]);
 	});

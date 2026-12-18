@@ -48,6 +48,7 @@ function renderViewer(images: SharedImage[], initialIndex: number, extra: Record
 const key = (k: string, code: string) => fireEvent.keyDown(window, { key: k, code });
 
 beforeEach(() => {
+	localStorage.removeItem("dev3-media-annotate");
 	for (const name of ["addReviewComment", "setReviewCommentStill", "updateReviewComment", "deleteReviewComment", "markReviewCommentsSent", "reopenReviewComment", "sendAgentMessageNow"]) {
 		reviewApi()[name] = vi.fn().mockResolvedValue({ spilledPath: null });
 	}
@@ -74,6 +75,63 @@ describe("TaskImageViewer A/B compare — images", () => {
 		expect(screen.getByTestId("viewer-compare-captions")).toHaveTextContent("second take");
 		// No task to store comments on, so no comment toggle.
 		expect(screen.queryByTestId("image-viewer-comment")).toBeNull();
+	});
+
+	describe("a --vs pair arriving while the viewer is open", () => {
+		const ONE = img("one", "v1.png");
+		const TWO = img("two", "v2.png", { compareWith: "one" });
+		const viewer = (images: SharedImage[], newIds: string[]) => (
+			<I18nProvider>
+				<TaskImageViewer images={images} initialIndex={0} onClose={vi.fn()} newIds={newIds} taskId="t1" projectId="p1" task={{ id: "t1", review: [] } as never} />
+			</I18nProvider>
+		);
+
+		it("enters compare when the comments aside is merely open, with nothing drafted", async () => {
+			const { rerender } = render(viewer([ONE], []));
+			await screen.findByTestId("viewer-main-image");
+			await userEvent.click(screen.getByTestId("image-viewer-comment"));
+			expect(screen.getByTestId("image-viewer-comment")).toHaveAttribute("aria-pressed", "true");
+			rerender(viewer([ONE, TWO], ["two"]));
+			expect(await screen.findByTestId("compare-stage")).toBeInTheDocument();
+		});
+
+		it("keeps the aside and its typed reply when a pair lands mid-sentence", async () => {
+			const user = userEvent.setup();
+			const sent = { id: "r1", body: "tighten the header", createdAt: "2026-12-17T00:00:00.000Z", sentAt: "2026-12-17T00:01:00.000Z", anchor: { kind: "image-region", imageId: "one", name: "v1.png", path: "/wt/shared-images/one.png", caption: null, x: 0.1, y: 0.1, w: 0.2, h: 0.2 } };
+			const withReview = (images: SharedImage[], newIds: string[]) => (
+				<I18nProvider>
+					<TaskImageViewer images={images} initialIndex={0} onClose={vi.fn()} newIds={newIds} taskId="t1" projectId="p1" task={{ id: "t1", review: [sent] } as never} />
+				</I18nProvider>
+			);
+			const { rerender } = render(withReview([ONE], []));
+			await screen.findByTestId("viewer-main-image");
+			await user.click(screen.getByTestId("image-viewer-comment"));
+			const reply = await screen.findByPlaceholderText("Add to this comment…");
+			await user.type(reply, "and the footer");
+			rerender(withReview([ONE, TWO], ["two"]));
+			await act(async () => {});
+			expect(screen.queryByTestId("compare-stage")).toBeNull();
+			expect(screen.getByPlaceholderText("Add to this comment…")).toHaveValue("and the footer");
+		});
+
+		it("keeps the stage while a marker is drafted on the picture", async () => {
+			const { rerender } = render(viewer([ONE], []));
+			const picture = (await screen.findByTestId("viewer-main-image")) as HTMLImageElement;
+			const rect = () => ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+			Object.defineProperty(picture, "naturalWidth", { value: 400, configurable: true });
+			Object.defineProperty(picture, "naturalHeight", { value: 300, configurable: true });
+			picture.getBoundingClientRect = rect;
+			(picture.parentElement as HTMLElement).getBoundingClientRect = rect;
+			fireEvent.load(picture);
+			const layer = screen.getByTestId("review-markers");
+			layer.getBoundingClientRect = rect;
+			fireEvent.pointerDown(layer, { button: 0, clientX: 100, clientY: 60 });
+			expect(screen.getAllByTestId("review-marker")).toHaveLength(1);
+			rerender(viewer([ONE, TWO], ["two"]));
+			await act(async () => {});
+			expect(screen.queryByTestId("compare-stage")).toBeNull();
+			expect(screen.getAllByTestId("review-marker")).toHaveLength(1);
+		});
 	});
 
 	it("wipes with a divider that the keyboard moves, clipping B to its right", async () => {
@@ -299,6 +357,22 @@ describe("TaskImageViewer A/B compare — video", () => {
 		expect(screen.getByTestId("compare-a-video")).toBeInTheDocument();
 	});
 
+	it("recovers a side whose URL failed once the host hands out a fresh one, on the master's moment", async () => {
+		renderViewer(PAIR, 0, { newIds: ["a", "b"] });
+		const master = (await screen.findByTestId("compare-a-video")) as HTMLVideoElement;
+		const follower = await screen.findByTestId("compare-b-video");
+		act(() => { master.currentTime = 6; });
+		const FRESH = "http://127.0.0.1:4242/shared-media/fresh-b";
+		(mockedApi.request.getSharedMediaUrl as ReturnType<typeof vi.fn>).mockImplementation(async ({ path }: { path: string }) => (
+			path.endsWith("b.mp4") ? { url: FRESH, path: "/shared-media/fresh-b" } : { url: `http://127.0.0.1:4242${path}`, path }
+		));
+		act(() => { follower.dispatchEvent(new Event("error")); });
+		await waitFor(() => expect(screen.getByTestId("compare-b-video")).toHaveAttribute("src", FRESH));
+		expect(screen.queryByText("Video unavailable")).toBeNull();
+		act(() => { screen.getByTestId("compare-b-video").dispatchEvent(new Event("loadedmetadata")); });
+		expect((screen.getByTestId("compare-b-video") as HTMLVideoElement).currentTime).toBeCloseTo(6);
+	});
+
 	it("does not open compared for a pair the reviewer has already seen", async () => {
 		renderViewer(PAIR, 1);
 		await screen.findByTestId("viewer-main-video");
@@ -354,7 +428,6 @@ describe("TaskImageViewer A/B compare — video", () => {
 		act(() => { master.currentTime = 6; });
 		key("c", "KeyC");
 		expect(await screen.findByTestId("compare-review-composer")).toHaveTextContent("A/B · 0:06.000");
-		key("m", "KeyM");
 		// Each version's layer is clipped to its own side of the divider, which also limits where it takes clicks.
 		expect(sideLayerWrapper("a")).toHaveStyle({ clipPath: "inset(0 50% 0 0)" });
 		expect(sideLayerWrapper("b")).toHaveStyle({ clipPath: "inset(0 0 0 50%)" });

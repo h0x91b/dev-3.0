@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { taskLinkSlot, taskTitleSlot } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
@@ -77,6 +77,53 @@ describe("confirm service", () => {
 		});
 		await screen.findByText("Complete task?");
 		expect(screen.queryByTestId("approval-reason")).not.toBeInTheDocument();
+	});
+
+	it("runs onShown when a dialog reaches the screen, not while it waits in the queue", async () => {
+		const user = userEvent.setup();
+		renderHost();
+		const events: string[] = [];
+		const track = (name: string) => () => {
+			events.push(`${name} shown`);
+			return () => events.push(`${name} gone`);
+		};
+		act(() => {
+			void confirm({ title: "First", message: "m", confirmLabel: "OK", onShown: track("first") });
+			void confirm({ title: "Second", message: "m", confirmLabel: "OK", onShown: track("second") });
+		});
+		expect(await screen.findByText("First")).toBeInTheDocument();
+		expect(events).toEqual(["first shown"]);
+		await user.click(screen.getByRole("button", { name: "OK" }));
+		expect(await screen.findByText("Second")).toBeInTheDocument();
+		expect(events).toEqual(["first shown", "first gone", "second shown"]);
+	});
+
+	it("runs onCancelClick for the cancel button, not for Esc", async () => {
+		const user = userEvent.setup();
+		renderHost();
+		const onCancelClick = vi.fn();
+		let result!: Promise<boolean>;
+		act(() => { result = confirm({ title: "Ask", message: "m", confirmLabel: "OK", cancelLabel: "Keep", onCancelClick }); });
+		await screen.findByText("Ask");
+		await user.keyboard("{Escape}");
+		await expect(result).resolves.toBe(false);
+		expect(onCancelClick).not.toHaveBeenCalled();
+		act(() => { result = confirm({ title: "Ask", message: "m", confirmLabel: "OK", cancelLabel: "Keep", onCancelClick }); });
+		await user.click(await screen.findByRole("button", { name: "Keep" }));
+		await expect(result).resolves.toBe(false);
+		expect(onCancelClick).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not run onCancelClick when Enter activates the focused cancel button", async () => {
+		const user = userEvent.setup();
+		renderHost();
+		const onCancelClick = vi.fn();
+		let result!: Promise<boolean>;
+		act(() => { result = confirm({ title: "Ask", message: "m", confirmLabel: "OK", cancelLabel: "Keep", focusCancel: true, onCancelClick }); });
+		await waitFor(() => expect(screen.getByRole("button", { name: "Keep" })).toHaveFocus());
+		await user.keyboard("{Enter}");
+		await expect(result).resolves.toBe(false);
+		expect(onCancelClick).not.toHaveBeenCalled();
 	});
 
 	it("resolves false on cancel", async () => {
