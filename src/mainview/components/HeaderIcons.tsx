@@ -185,6 +185,22 @@ export function PullAlertIcon({ className }: HeaderIconProps) {
 	);
 }
 
+// 12b — Stale tmux server: a terminal window instead of the pull triangle, so the two
+// amber alerts never look alike; the frame quakes, the exclamation blinks.
+export function TmuxServerAlertIcon({ className }: HeaderIconProps) {
+	return (
+		<svg {...svgBase(className)}>
+			<g className="hdr hdr-quake">
+				<rect x="3" y="4" width="18" height="16" rx="2" />
+				<g className="hdr-bang">
+					<path d="M12 8.5v5" />
+					<path d="M12 16.5h.01" />
+				</g>
+			</g>
+		</svg>
+	);
+}
+
 // 13 — Remote / QR: the inner marks flicker like a scanner sweeping the code.
 export function RemoteQRIcon({ className }: HeaderIconProps) {
 	return (

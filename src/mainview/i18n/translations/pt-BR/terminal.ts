@@ -317,7 +317,7 @@ const terminal = {
 	// File path links in terminal output (Cmd/Ctrl+Click)
 	"terminal.pathLinkFolderBrowser": "Pastas não podem ser abertas pelo navegador — use o app de desktop.",
 	"terminal.pathLinkOpenFailed": "Não foi possível abrir o caminho: {error}",
-	"terminal.legacyTmuxServer": "Os terminais das tarefas ainda rodam em um servidor tmux de uma execução anterior do dev-3.0, então podem perder o acesso a Documentos ou Mesa. Eles passam para a configuração corrigida quando esse servidor reiniciar: feche todos os terminais de tarefas ou encerre a sessão do usuário.",
+	"terminal.legacyTmuxServer": "Os terminais das tarefas ainda rodam em um servidor tmux de uma execução anterior do dev-3.0, então podem perder o acesso a Documentos ou Mesa. Reinicie os terminais quando nenhum agente estiver no meio de um turno para passá-los à configuração corrigida.",
 	"terminal.staleTmuxServerDeleted": "Os terminais das tarefas rodam em um servidor tmux cuja cópia do dev-3.0 foi excluída ou substituída por uma atualização, então o macOS pode cortar o acesso deles a Documentos, Mesa e Acesso Total ao Disco na próxima verificação. Reinicie os terminais quando nenhum agente estiver no meio de um turno.",
 	"terminal.staleTmuxServerElsewhere": "Os terminais das tarefas rodam em um servidor tmux de outra cópia do dev-3.0. Eles perdem o acesso a Documentos e Mesa quando essa cópia for excluída. Reinicie os terminais para movê-los para esta.",
 	"terminal.staleTmuxServerIncompatible": "Os terminais das tarefas rodam em um servidor tmux de uma versão do tmux que este dev-3.0 não consegue controlar, então novos terminais podem falhar ao abrir. Reinicie os terminais quando nenhum agente estiver no meio de um turno.",
