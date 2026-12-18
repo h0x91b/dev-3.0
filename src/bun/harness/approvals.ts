@@ -11,6 +11,7 @@ import type { ExtensionFactory } from "./turn";
 /** The names dev3 gives its own extensions in a turn; pi loads each as `<inline:name>`. */
 export const ASK_USER_EXTENSION = "dev3-ask-user";
 export const TOOL_SEARCH_EXTENSION = "tool-search";
+export const SUBAGENT_EXTENSION = "dev3-subagent";
 
 /**
  * The tools that never wait for an approval, by identity: pi's own read-only built-ins, dev3's question and pi's
@@ -24,7 +25,11 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["ls", "builtin:ls"],
 	["ask_user", `<inline:${ASK_USER_EXTENSION}>`],
 	["tool_search", `<inline:${TOOL_SEARCH_EXTENSION}>`],
+	// Starting a subagent changes nothing by itself; each of its own changing calls is gated in its turn.
+	["subagent", `<inline:${SUBAGENT_EXTENSION}>`],
 ]);
+
+const ASK_USER_TOOL_NAME = "ask_user";
 
 export const PARKED_REASON =
 	"Not run: it waits for the user's approval. If they approve, dev3 runs it itself and its output arrives as a message: do not call it again.";
@@ -156,8 +161,10 @@ export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confi
 			const message = event.message as { role?: string; content?: unknown; stopReason?: string };
 			if (message.role !== "assistant" || !piRunsCalls(message) || parked.size > 0) return;
 			const calls = toolCalls(message);
-			if (calls.length === 0 || calls.some((call) => call.name === "ask_user")) return;
+			if (calls.length === 0) return;
 			const sources = new Map(pi.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
+			// Left to dev3's own question, which blocks its siblings; a call merely named so (a subagent has none) is not (review 2665 B1).
+			if (calls.some((call) => call.name === ASK_USER_TOOL_NAME && sources.get(call.name) === UNGATED_TOOLS.get(ASK_USER_TOOL_NAME))) return;
 			const gated = calls.map((call) => isGatedTool(call.name, sources.get(call.name)));
 			if (!gated.some(Boolean)) return;
 			const batch = calls.map((call, index) => ({ toolCallId: call.id, name: call.name, argsHash: argsHash(call.arguments), gated: gated[index], summary: callSummary(call.name, call.arguments) }));
