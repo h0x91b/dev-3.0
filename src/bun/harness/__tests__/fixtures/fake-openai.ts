@@ -67,6 +67,7 @@ export const FAKE_MODELS = [
 	"fake-park-unknown",
 	"fake-park-length",
 	"fake-park-stop",
+	"fake-subagent",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -185,7 +186,18 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const reasoning = (...chunks: string[]) =>
 				chunks.map((reasoning_content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", reasoning_content }, finish_reason: null }] }));
 			let parts: Uint8Array[];
-			if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
+			if (body.model === "fake-subagent") {
+				// H9: the prompt `spawn <model>[:<role>] …` starts one subagent per word in one message; after them it echoes their results.
+				const spawns = messageText(messages[promptIndex]).replace(/^.*?spawn\s*/s, "").split(/\s+/).filter(Boolean);
+				parts = afterTool
+					? text(`parent got: ${messages.slice(promptIndex + 1).filter((m) => m.role === "tool").map(messageText).join(" || ")}`)
+					: toolCalls(
+							spawns.map((spawn, index) => {
+								const [model, role] = spawn.split(":");
+								return { name: "subagent", args: { task: `child task ${index}`, label: `child ${index}`, model: `fake/${model}`, ...(role ? { role } : {}) } };
+							}),
+						);
+			} else if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
 				// Review 2577 W1: calls in a message cut at the token limit (pi fails them), or under a plain `stop` (pi runs them).
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
 				parts =
@@ -262,7 +274,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			} else if (body.model === "fake-sleep") {
 				parts = toolCalls([{ name: "bash", args: { command: "sleep 5; echo slept" } }]);
 			} else if (body.model === "fake-env") {
-				const vars = ["PI_CODING_AGENT_DIR", "ACCOUNT_ONLY", "TASK_ONLY", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY"];
+				const vars = ["PI_CODING_AGENT_DIR", "ACCOUNT_ONLY", "TASK_ONLY", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY", "DEV3_SUBAGENT"];
 				parts = toolCalls([{ name: "bash", args: { command: `echo ${vars.map((v) => `${v}=$${v}`).join(" ")}` } }]);
 			} else {
 				parts = toolCalls([{ name: "bash", args: { command: "echo hello-from-tool task=$DEV3_TASK_ID" } }]);

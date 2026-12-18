@@ -11,7 +11,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
@@ -1189,6 +1189,96 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			stopped: await live("live-stopped", [null], { abort: true }),
 			// Review 2590 W1: an extension rewrites the approved bash before it runs; the gate blocks it instead.
 			rewritten: await live("live-rewritten", [true, false], { extensionPaths: [join(extDir, "rewrite-bash.ts")] }),
+		};
+		await worker.terminate();
+		return out;
+	},
+
+	async subagents() {
+		// H9: a child pi session inside the parent's turn, in the same worker; clean context, depth 1, own session file.
+		const worker = spawnWorker();
+		const model = { provider: "fake", id: "fake-subagent" };
+		const childDir = join(sessionDir, "subagents");
+		const requestsSince = (before: number) => fake.requests.slice(before).map((r) => ({ model: r.model, tools: r.tools, system: r.system.includes("one-shot subagent") }));
+		/** The parent's stored tool results: what its transcript keeps of each child. */
+		const storedResults = (sessionId: string) => {
+			const file = findHarnessSessionFile(sessionDir, sessionId);
+			if (!file) return [];
+			return readFileSync(file, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; message?: { role?: string; toolName?: string; isError?: boolean; details?: Record<string, unknown> } })
+				.filter((entry) => entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolName === "subagent")
+				.map((entry) => ({ isError: entry.message?.isError === true, details: entry.message?.details ?? {} }));
+		};
+		const childHeader = (relativeFile: unknown) => {
+			if (typeof relativeFile !== "string") return null;
+			const path = join(sessionDir, relativeFile);
+			if (!existsSync(path)) return null;
+			return JSON.parse(readFileSync(path, "utf8").split("\n")[0]) as { id?: string; parentSession?: string };
+		};
+		/** What the child's own tools printed, from its session file. */
+		const childToolTexts = (relativeFile: unknown) => {
+			if (typeof relativeFile !== "string" || !existsSync(join(sessionDir, relativeFile))) return [];
+			return readFileSync(join(sessionDir, relativeFile), "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; message?: { role?: string; content?: { type: string; text?: string }[] } })
+				.filter((entry) => entry.type === "message" && entry.message?.role === "toolResult")
+				.map((entry) => (entry.message?.content ?? []).map((c) => c.text ?? "").join(""));
+		};
+		const out: Record<string, unknown> = {};
+
+		let before = fake.requests.length;
+		const basic = await observe(worker, request({ sessionId: "sub-basic", model, prompt: "spawn fake-env" }));
+		const basicStored = storedResults("sub-basic");
+		out.basic = {
+			outcome: basic.result.outcome,
+			lastText: basic.result.lastText,
+			toolResults: basic.toolResults,
+			requests: requestsSince(before),
+			stored: basicStored,
+			childHeader: childHeader(basicStored[0]?.details.sessionFile),
+			childToolTexts: childToolTexts(basicStored[0]?.details.sessionFile),
+			parentFile: basename(findHarnessSessionFile(sessionDir, "sub-basic") ?? ""),
+			childFiles: existsSync(childDir) ? readdirSync(childDir) : [],
+			topLevelFiles: readdirSync(sessionDir).filter((name) => name.endsWith(".jsonl")),
+		};
+
+		before = fake.requests.length;
+		const scout = await observe(worker, request({ sessionId: "sub-scout", model, prompt: "spawn fake-bash:scout" }));
+		out.scout = { outcome: scout.result.outcome, requests: requestsSince(before), stored: storedResults("sub-scout") };
+
+		const parallel = await observe(worker, request({ sessionId: "sub-parallel", model, prompt: "spawn fake-slow fake-slow" }));
+		out.parallel = { outcome: parallel.result.outcome, durationMs: parallel.result.durationMs, stored: storedResults("sub-parallel") };
+
+		before = fake.requests.length;
+		let abortedAfterMs = 0;
+		const stopped = await observe(worker, request({ sessionId: "sub-abort", model, prompt: "spawn fake-sleep" }), async (runId) => {
+			// The child's bash sleeps 5 s once its model asked for it: stop the parent then.
+			await waitFor(() => fake.requests.slice(before).some((r) => r.model === "fake-sleep"), "the child's model request");
+			await Bun.sleep(500);
+			const t0 = performance.now();
+			worker.abort(runId, 5_000);
+			abortedAfterMs = Math.round(performance.now() - t0);
+		});
+		out.abort = {
+			outcome: stopped.result.outcome,
+			durationMs: stopped.result.durationMs,
+			abortedAfterMs,
+			childModelRequests: fake.requests.slice(before).filter((r) => r.model === "fake-sleep").length,
+			stats: await worker.stats(),
+		};
+
+		const proofPath = join(worktree, FAKE_PARK_FILE);
+		rmSync(proofPath, { force: true });
+		const gated = await observe(worker, request({ sessionId: "sub-approvals", model, prompt: "spawn fake-park", approvals: true }));
+		out.approvals = {
+			outcome: gated.result.outcome,
+			parentParked: gated.result.parked ?? null,
+			stored: storedResults("sub-approvals"),
+			toolResults: gated.toolResults,
+			ran: existsSync(proofPath),
 		};
 		await worker.terminate();
 		return out;
