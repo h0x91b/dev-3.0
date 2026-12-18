@@ -282,6 +282,15 @@ describe("msUntilQuiet", () => {
 });
 
 describe("late and spurious releases", () => {
+	it("does not count a moving pointer that only drops an expired modifier hold", () => {
+		down("AltLeft", { altKey: true });
+		const pressedAt = userInput.lastWorkInputAt;
+		advance(HELD_KEY_MAX_MS + 1_000);
+		act(() => { window.dispatchEvent(new MouseEvent("pointermove", { screenX: 11, screenY: 11, altKey: false })); });
+		expect(userInput.lastWorkInputAt).toBe(pressedAt);
+		expect(msUntilQuiet(15_000, Date.now(), { includeAnswers: false })).toBe(0);
+	});
+
 	it("does not count the keyup of a hold that already expired", () => {
 		down("KeyA");
 		const pressedAt = userInput.lastWorkInputAt;

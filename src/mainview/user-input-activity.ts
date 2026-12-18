@@ -91,15 +91,16 @@ function releaseKey(e: KeyboardEvent): void {
 function dropReleasedModifiers(e: Event): void {
 	const flags = e as Partial<KeyboardEvent>;
 	if (typeof flags.altKey !== "boolean") return;
-	let dropped = false;
-	for (const code of heldKeys.keys()) {
+	const now = Date.now();
+	let droppedLive = false;
+	for (const [code, since] of heldKeys) {
 		const flag = MODIFIER_FLAG_OF_CODE[code];
 		if (flag && flags[flag] === false) {
 			heldKeys.delete(code);
-			dropped = true;
+			if (now - since < HELD_KEY_MAX_MS) droppedLive = true;
 		}
 	}
-	if (dropped) stampRelease(Date.now());
+	if (droppedLive) stampRelease(now);
 }
 
 function onInput(e: Event): void {
