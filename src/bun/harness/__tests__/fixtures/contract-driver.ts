@@ -243,12 +243,24 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const high = await effort({ model: reasoning, thinkingLevel: "high", sessionId: "thinking" });
 		const resumed = await effort({ model: reasoning, sessionId: "thinking" });
 		const plain = await effort({ model: { provider: "fake", id: "fake-text" }, thinkingLevel: "high" });
+		// H9: a subagent runs at the effort its call asked for, else at the task's; one its model does not take is refused.
+		const before = fake.requests.length;
+		const delegated = await observe(
+			worker,
+			request({ sessionId: "thinking-sub", model: { provider: "fake", id: "fake-subagent" }, thinkingLevel: "low", prompt: "spawn fake-reasoning fake-reasoning@high fake-reasoning@max fake-text@high" }),
+		);
+		const childEfforts = fake.requests
+			.slice(before)
+			.filter((r) => r.model !== "fake-subagent")
+			.map((r) => `${r.model}:${r.reasoningEffort ?? "none"}`)
+			.sort();
 		await worker.terminate();
 		return {
 			levels: Object.fromEntries(listed.filter((model) => model.id === "fake-reasoning" || model.id === "fake-text").map((model) => [model.id, model.thinkingLevels ?? null])),
 			high,
 			resumed,
 			plain,
+			subagents: { outcome: delegated.result.outcome, childEfforts, toolResults: delegated.toolResults },
 		};
 	},
 	/** H8 items 1 and 2: only the account's own providers, and the ChatGPT list from the backend it signs in to. */

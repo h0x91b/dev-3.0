@@ -234,15 +234,19 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 								])
 							: text("done after a retry");
 			} else if (body.model === "fake-subagent") {
-				// H9: the prompt `spawn <model>[:<role>] …` starts one subagent per word in one message; after them it echoes their results.
+				// H9: the prompt `spawn <model>[:<role>][@<effort>] …` starts one subagent per word in one message; after them it echoes their results.
 				// A word naming its provider (`openai-codex/x`) is passed as is; a bare one is a fake model.
 				const spawns = messageText(messages[promptIndex]).replace(/^.*?spawn\s*/s, "").split(/\s+/).filter(Boolean);
 				parts = afterTool
 					? text(`parent got: ${messages.slice(promptIndex + 1).filter((m) => m.role === "tool").map(messageText).join(" || ")}`)
 					: toolCalls(
 							spawns.map((spawn, index) => {
-								const [model, role] = spawn.split(":");
-								return { name: "subagent", args: { task: `child task ${index}`, label: `child ${index}`, model: model.includes("/") ? model : `fake/${model}`, ...(role ? { role } : {}) } };
+								const [named, thinkingLevel] = spawn.split("@");
+								const [model, role] = named.split(":");
+								return {
+									name: "subagent",
+									args: { task: `child task ${index}`, label: `child ${index}`, model: model.includes("/") ? model : `fake/${model}`, ...(role ? { role } : {}), ...(thinkingLevel ? { thinkingLevel } : {}) },
+								};
 							}),
 						);
 			} else if (body.model === "fake-park-length" || body.model === "fake-park-stop") {

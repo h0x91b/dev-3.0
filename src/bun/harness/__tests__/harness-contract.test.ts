@@ -249,6 +249,18 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.plain).toEqual({ outcome: "settled", efforts: [null] });
 	});
 
+	it("runs a subagent at the effort its call asked for, else at the task's, and refuses one its model does not take (H9)", () => {
+		const { subagents } = output<{ subagents: { outcome: string; childEfforts: string[]; toolResults: string[] } }>("thinking-level");
+		expect(subagents.outcome).toBe("settled");
+		// Only the two runnable children reach the provider: the task's "low" by default, "high" when asked.
+		expect(subagents.childEfforts).toEqual(["fake-reasoning:high", "fake-reasoning:low"]);
+		expect(subagents.toolResults.filter((line) => line.startsWith("subagent (error)"))).toEqual([
+			'subagent (error): subagent: thinkingLevel "max" is not available on fake/fake-reasoning: it takes off, minimal, low, medium, high',
+			'subagent (error): subagent: thinkingLevel "high" is not available on fake/fake-text: it takes off',
+		]);
+		expect(subagents.toolResults.filter((line) => line.startsWith("subagent: done"))).toHaveLength(2);
+	});
+
 	it("resolves a prompt an extension command handles with no run and no model request", () => {
 		const turn = output<Turn>("handled-prompt");
 		expect(turn.result.outcome).toBe("settled");

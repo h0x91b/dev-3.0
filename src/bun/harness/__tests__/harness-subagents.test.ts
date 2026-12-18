@@ -15,6 +15,7 @@ import {
 	type SubagentToolHost,
 	subagentRequest,
 	subagentSessionId,
+	subagentThinkingLevelError,
 	subagentToolResult,
 	subagentWallMs,
 } from "../subagents";
@@ -158,6 +159,36 @@ describe("subagentRequest", () => {
 	it("adds DEV3_SUBAGENT to the task env, and uses the model it was given", () => {
 		expect(request.taskEnv).toEqual({ DEV3_TASK_ID: "task-1", DEV3_SUBAGENT: "1" });
 		expect(request.model).toEqual({ provider: "fake", id: "child-model" });
+	});
+
+	it("runs at the effort the call asked for, else at the task's", () => {
+		expect(subagentRequest(PARENT, 1, { task: "t", thinkingLevel: "low" }, undefined, undefined).thinkingLevel).toBe("low");
+		expect(subagentRequest(PARENT, 1, { task: "t" }, undefined, undefined).thinkingLevel).toBe("high");
+		expect(subagentRequest({ ...PARENT, thinkingLevel: undefined }, 1, { task: "t" }, undefined, undefined)).not.toHaveProperty("thinkingLevel");
+	});
+});
+
+describe("subagentThinkingLevelError", () => {
+	const levelsOf = (model: { provider: string; id: string }) => (model.id === "reasoner" ? ["off", "minimal", "low", "medium", "high"] : model.id === "plain" ? ["off"] : undefined);
+	const reasoner = { provider: "fake", id: "reasoner" };
+
+	it("accepts no level, and a level the child's model takes", () => {
+		expect(subagentThinkingLevelError(undefined, reasoner, levelsOf)).toBeNull();
+		expect(subagentThinkingLevelError("low", reasoner, levelsOf)).toBeNull();
+	});
+
+	it("refuses a level the child's model does not take, naming the ones it does", () => {
+		expect(subagentThinkingLevelError("max", reasoner, levelsOf)).toBe('thinkingLevel "max" is not available on fake/reasoner: it takes off, minimal, low, medium, high');
+		expect(subagentThinkingLevelError("high", { provider: "fake", id: "plain" }, levelsOf)).toBe('thinkingLevel "high" is not available on fake/plain: it takes off');
+	});
+
+	it("refuses a word that is no effort at all, even with no model to check against", () => {
+		expect(subagentThinkingLevelError("extreme", undefined, levelsOf)).toBe("thinkingLevel must be one of off, minimal, low, medium, high, xhigh, max");
+	});
+
+	it("leaves a model the account does not know to the child's turn", () => {
+		expect(subagentThinkingLevelError("max", { provider: "fake", id: "unknown" }, levelsOf)).toBeNull();
+		expect(subagentThinkingLevelError("max", undefined, levelsOf)).toBeNull();
 	});
 });
 
