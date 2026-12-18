@@ -482,6 +482,58 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/**
+	 * H10b. A provider with a 100-token window on the fake endpoint, so its 15- and 25-token replies cross the limits:
+	 * the soft-limit words, pi's auto-compaction at the hard limit, and the model's own `compact`.
+	 */
+	async "context-limits"() {
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-bash", "fake-text"].map((id) => ({ id, contextWindow: 100 })) };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		// pi keeps 20k recent tokens by default, which would leave nothing this small to compact.
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const worker = spawnWorker();
+		const turn = (sessionId: string, prompt: string, model: { provider: string; id: string }, contextLimits?: HarnessTurnRequest["contextLimits"]) =>
+			observe(worker, request({ sessionId, prompt, model, ...(contextLimits ? { contextLimits } : {}) }));
+		const small = (id: string) => ({ provider: "small", id });
+		const entries = (sessionId: string) =>
+			readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; summary?: string });
+		// Soft limit at 20 %, hard out of reach: a 15-token reading is under, a 25-token one over.
+		const soft = { soft: 0.2, hard: 0.95 };
+		const softTurns = [await turn("soft", "one", small("fake-bash"), soft), await turn("soft", "two", small("fake-bash"), soft), await turn("soft", "three", small("fake-bash"), soft)];
+		// The same session read under the default limits: no words, as 25 % is under 60 %.
+		const plain = await turn("plain", "one", small("fake-bash"));
+		const plainAgain = await turn("plain", "two", small("fake-bash"));
+		// Hard limit at 15 %: pi compacts once the context passes it; under the defaults it does not.
+		const hardTurns = [await turn("hard", "one", small("fake-text"), { soft: 0.1, hard: 0.15 }), await turn("hard", "two", small("fake-text"), { soft: 0.1, hard: 0.15 })];
+		const undersized = [await turn("roomy", "one", small("fake-text")), await turn("roomy", "two", small("fake-text"))];
+		// The model's own compact: queued once, refused the second time, run once the turn settles.
+		const before = fake.requests.length;
+		const compacted = await turn("own", "please compact", { provider: "fake", id: "fake-compact" });
+		// Read as the turn reports: it waits for the compaction it started.
+		const summaries = entries("own").filter((entry) => entry.type === "compaction").map((entry) => entry.summary ?? "");
+		const summaryAsks = fake.requests.slice(before).filter((r) => r.model === "fake-compact" && r.tools.length === 0);
+		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		return {
+			softMeters: softTurns.map((observed) => observed.requests.map((r) => r.meters)),
+			softRaw: softTurns.map((observed) => observed.requests.map((r) => r.raw)),
+			plainMeters: [plain, plainAgain].map((observed) => observed.requests.map((r) => r.meters)),
+			hard: { outcomes: hardTurns.map((observed) => observed.result.outcome), compactions: entries("hard").filter((entry) => entry.type === "compaction").length },
+			roomy: { outcomes: undersized.map((observed) => observed.result.outcome), compactions: entries("roomy").filter((entry) => entry.type === "compaction").length },
+			own: {
+				outcome: compacted.result.outcome,
+				toolResults: compacted.toolResults,
+				summaries,
+				askedWith: summaryAsks.map((r) => r.lastText.includes("keep the open task list")),
+			},
+		};
+	},
+
 	async "one-turn"() {
 		const worker = spawnWorker();
 		const turn = await observe(worker, request());

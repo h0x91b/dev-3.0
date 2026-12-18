@@ -82,6 +82,7 @@ const SCENARIOS = [
 	"composer-commands",
 	"thinking-level",
 	"edit-message",
+	"context-limits",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -322,6 +323,61 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			]);
 			expect(out.transcriptText).toContain("hello-from-tool");
 			expect(out.transcriptText).toContain("# contract worktree");
+		});
+	});
+
+	describe("H10b: soft and hard context limits, and the model's own compact", () => {
+		type Out = {
+			softMeters: string[][][];
+			plainMeters: string[][][];
+			hard: { outcomes: string[]; compactions: number };
+			roomy: { outcomes: string[]; compactions: number };
+			own: { outcome: string; toolResults: string[]; summaries: string[]; askedWith: boolean[] };
+		};
+		const WORDS = " · over the 20% soft limit: free space with context_list and context_edit, or compact (pi compacts at 95%)";
+		const percentOf = (line: string) => Number(line.match(/\((\d+)%\)/)?.[1] ?? Number.NaN);
+
+		it("names the soft limit on the line where the context first crosses it, and only there", () => {
+			const { softMeters } = output<Out>("context-limits");
+			const last = softMeters.flat().pop() as string[];
+			last.forEach((line, at) => {
+				const crossed = percentOf(line) >= 20 && !(at > 0 && percentOf(last[at - 1]) >= 20);
+				expect(line.endsWith(WORDS)).toBe(crossed);
+			});
+			expect(last.filter((line) => line.endsWith(WORDS))).toHaveLength(2);
+		});
+
+		it("keeps every earlier meter line byte-identical: the words are a function of the lines before them", () => {
+			const { softMeters } = output<Out>("context-limits");
+			const calls = softMeters.flat();
+			calls.slice(1).forEach((meters, index) => expect(meters.slice(0, calls[index].length)).toEqual(calls[index]));
+		});
+
+		it("adds nothing else: under the default limits the same readings carry no words", () => {
+			const { softMeters, plainMeters } = output<Out>("context-limits");
+			const plain = plainMeters.flat().pop() as string[];
+			expect(plain.some((line) => line.includes("soft limit"))).toBe(false);
+			expect((softMeters.flat().pop() as string[]).slice(0, plain.length).map((line) => line.replace(WORDS, ""))).toEqual(plain);
+		});
+
+		it("has pi compact past the hard limit, and not under it", () => {
+			const { hard, roomy } = output<Out>("context-limits");
+			expect(hard.outcomes).toEqual(["settled", "settled"]);
+			expect(hard.compactions).toBeGreaterThan(0);
+			expect(roomy).toEqual({ outcomes: ["settled", "settled"], compactions: 0 });
+		});
+
+		it("runs the model's compact once, when it settles, with its instructions, and refuses a second call", () => {
+			const { own } = output<Out>("context-limits");
+			expect(own.outcome).toBe("settled");
+			expect(own.toolResults).toEqual([
+				"compact: Compaction is queued: it runs when you finish this turn, and your next turn starts from a summary of the conversation so far. To free space now, use context_edit.",
+				"compact: compact was already called in this turn; it runs once, when you finish.",
+			]);
+			expect(own.summaries).toHaveLength(1);
+			expect(own.summaries[0]).toContain("Summary: the user asked twice");
+			expect(own.askedWith.length).toBeGreaterThan(0);
+			expect(own.askedWith).not.toContain(false);
 		});
 	});
 

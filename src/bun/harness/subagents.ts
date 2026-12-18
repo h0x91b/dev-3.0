@@ -172,6 +172,8 @@ export function subagentRequest(
 		...(parent.trustedExtensions ? { trustedExtensions: parent.trustedExtensions } : {}),
 		appendSystemPrompt: [SUBAGENT_PREAMBLE],
 		...(parent.defaultTools ? { defaultTools: parent.defaultTools } : {}),
+		// The hard limit holds for a child's session too; it gets no soft-limit words, having no context tools.
+		...(parent.contextLimits ? { contextLimits: parent.contextLimits } : {}),
 		// A child asks live through the parent's card; unanswered, its batch parks, which for a one-shot child means not run.
 		...(parent.approvals ? { approvals: true, ...(parent.liveConfirmMs ? { liveConfirmMs: parent.liveConfirmMs } : {}) } : {}),
 		subagent: {

@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+import { contextLimits, DEFAULT_CONTEXT_LIMITS, reserveTokensFor } from "../../../shared/harness-context-limits";
+import { isGatedTool } from "../approvals";
+import { formatMeter, type MeterMessage, type MeterPricing, withMeters } from "../meter";
+import { hardLimitOverrides } from "../turn";
+
+describe("contextLimits (H10b)", () => {
+	it("defaults to 60 % soft and 85 % hard", () => {
+		expect(contextLimits()).toEqual({ soft: 0.6, hard: 0.85 });
+		expect(DEFAULT_CONTEXT_LIMITS).toEqual({ soft: 0.6, hard: 0.85 });
+	});
+
+	it("keeps the hard limit above the soft one, raising it when it is not (coordinator ruling)", () => {
+		expect(contextLimits({ soft: 0.7, hard: 0.5 })).toEqual({ soft: 0.7, hard: 0.75 });
+		expect(contextLimits({ soft: 0.8, hard: 0.8 })).toEqual({ soft: 0.8, hard: 0.85 });
+		expect(contextLimits({ soft: 0.9 })).toEqual({ soft: 0.9, hard: 0.95 });
+	});
+
+	it("clamps each value into range and replaces what is not a number", () => {
+		expect(contextLimits({ soft: 0, hard: 2 })).toEqual({ soft: 0.1, hard: 0.95 });
+		expect(contextLimits({ soft: 1 })).toEqual({ soft: 0.9, hard: 0.95 });
+		expect(contextLimits({ soft: Number.NaN, hard: "0.9" as never })).toEqual(DEFAULT_CONTEXT_LIMITS);
+		expect(contextLimits({ soft: 0.333, hard: 0.777 })).toEqual({ soft: 0.33, hard: 0.78 });
+	});
+
+	it("turns the hard fraction into pi's reserveTokens, for every model of the account", () => {
+		expect(reserveTokensFor(200_000, 0.85)).toBe(30_000);
+		expect(reserveTokensFor(100, 0.15)).toBe(85);
+		expect(reserveTokensFor(3, 0.95)).toBe(1);
+		expect(
+			hardLimitOverrides(
+				[
+					{ provider: "anthropic", id: "big", contextWindow: 1_000_000 },
+					{ provider: "openai", id: "unknown-window", contextWindow: 0 },
+				],
+				0.85,
+			),
+		).toEqual({ "anthropic/big": { reserveTokens: 150_000 } });
+	});
+
+	it("leaves the threshold to the account's own pi settings where they set one explicitly", () => {
+		const models = [
+			{ provider: "anthropic", id: "a", contextWindow: 1_000 },
+			{ provider: "anthropic", id: "b", contextWindow: 1_000 },
+		];
+		expect(hardLimitOverrides(models, 0.85, { reserveTokens: 10 })).toEqual({});
+		expect(hardLimitOverrides(models, 0.85, { modelOverrides: { "anthropic/a": { reserveTokens: 10 } } })).toEqual({ "anthropic/b": { reserveTokens: 150 } });
+		expect(hardLimitOverrides(models, 0.85, { modelOverrides: { "anthropic/a": {} } })).toEqual({ "anthropic/a": { reserveTokens: 150 }, "anthropic/b": { reserveTokens: 150 } });
+	});
+});
+
+describe("the soft-limit words in the meter (H10b)", () => {
+	const PRICING: MeterPricing = { subscriptions: new Set(), subagentTool: null };
+	const LIMITS = { soft: 0.6, hard: 0.85 };
+	const user = (timestamp: number): MeterMessage => ({ role: "user", timestamp });
+	const reply = (timestamp: number, totalTokens: number): MeterMessage => ({ role: "assistant", timestamp, stopReason: "toolUse", provider: "fake", usage: { totalTokens } });
+	const tool = (timestamp: number): MeterMessage => ({ role: "toolResult", timestamp });
+	const lines = (context: MeterMessage[], limits = LIMITS) =>
+		withMeters(context, [], 1_000, PRICING, limits)
+			.filter((message) => message.role === "custom")
+			.map((message) => (message as { content: string }).content);
+	const over = (line: string) => line.includes("soft limit");
+
+	it("says it on the first line past the limit, not on the lines after, and again after the context fell back", () => {
+		const context = [user(1), reply(2, 500), tool(3), reply(4, 650), tool(5), reply(6, 700), tool(7), reply(8, 400), tool(9), reply(10, 900), tool(11)];
+		expect(lines(context).map(over)).toEqual([false, false, true, false, false, true]);
+		expect(lines(context)[2]).toBe(
+			"[dev3 meter] message 1 · call 3 · context 650 of 1.0k tokens (65%) · over the 60% soft limit: free space with context_list and context_edit, or compact (pi compacts at 85%)",
+		);
+	});
+
+	it("is a function of the messages before it: each request's earlier lines are the previous request's, byte for byte", () => {
+		const context = [user(1), reply(2, 500), tool(3), reply(4, 650), tool(5), reply(6, 700), tool(7)];
+		for (let end = 2; end <= context.length; end++) {
+			const shorter = lines(context.slice(0, end - 1));
+			expect(lines(context.slice(0, end)).slice(0, shorter.length - 1)).toEqual(shorter.slice(0, -1));
+		}
+	});
+
+	it("is said again once a compaction left the size unknown, and never without limits", () => {
+		const context = [user(1), reply(2, 700), tool(3), reply(4, 700), tool(5), { role: "compactionSummary", timestamp: 6 }, user(7), reply(8, 650), tool(9)];
+		expect(lines(context).map(over)).toEqual([false, true, false, true]);
+		expect(withMeters(context, [], 1_000, PRICING).some((message) => message.role === "custom" && over((message as { content: string }).content))).toBe(false);
+		expect(formatMeter({ message: 1, call: 1, contextTokens: 900, contextWindow: 1_000, costUsd: null })).toBe("[dev3 meter] message 1 · call 1 · context 900 of 1.0k tokens (90%)");
+	});
+});
+
+describe("compact under approvals (H10b)", () => {
+	it("never waits for the user as dev3 loads it, and does under any other source", () => {
+		expect(isGatedTool("compact", "<inline:dev3-compact>")).toBe(false);
+		expect(isGatedTool("compact", "/somewhere/else.ts")).toBe(true);
+	});
+});
