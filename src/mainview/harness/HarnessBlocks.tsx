@@ -4,6 +4,7 @@ import Tooltip from "../components/Tooltip";
 import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
 import { useT } from "../i18n";
 import { copyTextToClipboard } from "../utils/clipboard";
+import { itemPanelId, openHarnessItem, publishHarnessItem, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
 
 /** Lines of a running tool's output shown under its header while it runs. */
 export const RUNNING_TAIL_LINES = 8;
@@ -119,95 +120,148 @@ function StatusGlyph({ state }: { state: ToolState }) {
 	return <span aria-hidden="true" className={`w-3 shrink-0 text-center text-xs ${tone}`}>{glyph}</span>;
 }
 
-const BOX = "max-h-80 overflow-auto whitespace-pre rounded-md bg-raised px-2.5 py-2 font-mono text-xs leading-relaxed text-fg-2";
+const BOX = "overflow-auto rounded-md bg-raised px-2.5 py-2 font-mono text-xs leading-relaxed text-fg-2";
+const CARD_BOX = `max-h-80 whitespace-pre ${BOX}`;
+/** A tab has the height to show it all, so its long lines wrap instead of scrolling sideways. */
+const TAB_BOX = `whitespace-pre-wrap break-words pr-9 ${BOX}`;
 
-/** One tool call, collapsed to a line; its output and diff open below the header (H3 UX plan). */
-export const ToolCard = memo(function ToolCard({ id, name, args, result, tail, state, shortened = false, projectId, taskId }: ToolCardProps) {
+/** The state as a word, for every state but `done`. */
+export function useToolStateWord(state: ToolState): string | null {
 	const t = useT();
-	const bodyId = useId();
-	const shared = useContext(OpenToolsContext);
-	const [ownOpen, setOwnOpen] = useState(false);
-	const open = shared ? shared.open.has(id) : ownOpen;
-	const toggle = () => (shared ? shared.toggle(id) : setOwnOpen((value) => !value));
+	return state === "running" ? t("harness.toolRunning") : state === "failed" ? t("harness.toolFailed") : state === "unfinished" ? t("harness.toolNoResult") : state === "not-run" ? t("harness.toolNotRun") : null;
+}
+
+/** A tool call's glyph, state word, name, summary and diff count: the row's one line, and the item tab's heading. */
+export function ToolHeadline({ name, args, result, state, wrap = false }: Pick<ToolCardProps, "name" | "args" | "result" | "state"> & { wrap?: boolean }) {
+	const t = useT();
+	const word = useToolStateWord(state);
 	const summary = toolSummary(name, args);
 	const diff = diffLines(name, args, result);
 	const stat = diff ? diffStat(diff.join("\n")) : null;
-	const word = state === "running" ? t("harness.toolRunning") : state === "failed" ? t("harness.toolFailed") : state === "unfinished" ? t("harness.toolNoResult") : state === "not-run" ? t("harness.toolNotRun") : null;
+	return (
+		<>
+			<StatusGlyph state={state} />
+			{word && <span className="dev3-ui shrink-0"><span className={`pill ${TOOL_STATE_PILL[state]}`}>{word}</span></span>}
+			<span className="shrink-0 font-mono text-xs text-fg-3">{name}</span>
+			<span className={`min-w-0 flex-1 font-mono text-xs text-fg-2 ${wrap ? "break-all" : "truncate"}`}>{summary}</span>
+			{stat && (
+				<span className="shrink-0 font-mono text-xs tabular-nums">
+					<span className="text-success">+{stat.added}</span> <span className="text-danger">−{stat.removed}</span>
+					{stat.partial && <span className="text-fg-muted" title={t("harness.diffPartial")}> …</span>}
+				</span>
+			)}
+		</>
+	);
+}
+
+/** What a tool call did in full: its path, command or arguments, then its diff or output with Copy. */
+export function ToolDetail({ name, args, result, tail, state, shortened = false, projectId, taskId, fill = false }: Omit<ToolCardProps, "id"> & { fill?: boolean }) {
+	const t = useT();
+	const box = fill ? TAB_BOX : CARD_BOX;
+	const diff = diffLines(name, args, result);
 	const output = result?.text ?? tail ?? "";
 	const copy = toolCopyText(name, args, result, tail);
 	const path = PATH_TOOLS.has(name) ? str(args.path) : "";
+	return (
+		<>
+			{path && (
+				<TaskRefScopeContext.Provider value={{ projectId, taskId }}>
+					<p className="min-w-0 text-xs">
+						<PathLink path={path}>
+							<span className="font-mono text-fg-2">{path}</span>
+						</PathLink>
+					</p>
+				</TaskRefScopeContext.Provider>
+			)}
+			{shortened && <p className="text-xs text-fg-muted" data-testid="harness-shortened">{t("harness.shortened")}</p>}
+			{name === "bash" && str(args.command) && <pre className={box}>{`$ ${str(args.command)}`}</pre>}
+			{!PATH_TOOLS.has(name) && name !== "bash" && <pre className={box}>{JSON.stringify(args, null, 2)}</pre>}
+			<div className="relative">
+				{diff ? (
+					<pre className={box} data-testid="harness-tool-diff">
+						{diff.map((line, index) => (
+							<span key={index} className={`block ${diffLineClass(line)}`}>
+								{line || " "}
+							</span>
+						))}
+					</pre>
+				) : (
+					<pre className={`${box} ${state === "failed" ? "text-danger" : ""}`} data-testid="harness-tool-output">
+						{output || (state === "running" ? "" : t("harness.toolNoOutput"))}
+					</pre>
+				)}
+				{copy && (
+					<CopyButton
+						text={copy}
+						label={copy.split("\n").some((line) => CLIP_MARKER.test(line)) ? t("harness.copyShortened") : diff ? t("harness.copyDiff") : t("harness.copyOutput")}
+					/>
+				)}
+			</div>
+		</>
+	);
+}
+
+/**
+ * One tool call, collapsed to a line (H3 UX plan). Where the task shows a dock, the line opens the
+ * call as a dock tab and stays selected while that tab is in front; elsewhere it opens below the header.
+ */
+export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
+	const { id, name, args, result, tail, state, shortened = false, projectId, taskId } = props;
+	const bodyId = useId();
+	const shared = useContext(OpenToolsContext);
+	const [ownOpen, setOwnOpen] = useState(false);
+	const panelId = itemPanelId(taskId, id);
+	const asTab = useItemTabsAvailable(taskId);
+	const tabOpen = useItemTabOpen(taskId, panelId);
+	const selected = useItemInFront(taskId, panelId) && asTab;
+	const open = !asTab && (shared ? shared.open.has(id) : ownOpen);
+	const onClick = () => {
+		if (asTab && openHarnessItem({ ...props, shortened })) return;
+		if (shared) shared.toggle(id);
+		else setOwnOpen((value) => !value);
+	};
+	// The open tab follows the call: a running tool's output, then its result.
+	useEffect(() => {
+		if (tabOpen) publishHarnessItem(panelId, { id, name, args, result, tail, state, shortened, projectId, taskId });
+	}, [tabOpen, panelId, id, name, args, result, tail, state, shortened, projectId, taskId]);
+	const output = result?.text ?? tail ?? "";
 	const runningTail = state === "running" && !open && tail ? lines(tail).slice(-RUNNING_TAIL_LINES).join("\n") : "";
 	const firstError = state === "failed" && !open ? lines(output).find((line) => line.trim()) : undefined;
 
 	return (
-		<div className="min-w-0 rounded-lg bg-base text-sm shadow-[0_0_0_1px_rgb(var(--border-default))]" data-testid="harness-tool-card" data-tool={name} data-state={state}>
+		<div
+			className={`min-w-0 rounded-lg text-sm ${selected ? "bg-accent/10 shadow-[0_0_0_1px_rgb(var(--accent)/0.5)]" : "bg-base shadow-[0_0_0_1px_rgb(var(--border-default))]"}`}
+			data-testid="harness-tool-card"
+			data-tool={name}
+			data-state={state}
+			data-tool-call-id={id}
+			data-selected={selected || undefined}
+		>
 			<button
 				type="button"
-				aria-expanded={open}
-				aria-controls={bodyId}
-				onClick={toggle}
+				aria-expanded={asTab ? undefined : open}
+				aria-controls={asTab ? undefined : bodyId}
+				aria-current={selected || undefined}
+				onClick={onClick}
 				className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-raised-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
 			>
-				<StatusGlyph state={state} />
-				{word && <span className="dev3-ui shrink-0"><span className={`pill ${TOOL_STATE_PILL[state]}`}>{word}</span></span>}
-				<span className="shrink-0 font-mono text-xs text-fg-3">{name}</span>
-				<span className="min-w-0 flex-1 truncate font-mono text-xs text-fg-2">{summary}</span>
-				{stat && (
-					<span className="shrink-0 font-mono text-xs tabular-nums">
-						<span className="text-success">+{stat.added}</span> <span className="text-danger">−{stat.removed}</span>
-						{stat.partial && <span className="text-fg-muted" title={t("harness.diffPartial")}> …</span>}
-					</span>
-				)}
+				<ToolHeadline name={name} args={args} result={result} state={state} />
 				<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 shrink-0 text-fg-muted transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5">
 					<path d="M6 4l4 4-4 4" />
 				</svg>
 			</button>
 			{firstError && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-danger">{firstError}</p>}
 			{runningTail && (
-				<pre className={`${BOX} mx-2.5 mb-2`} data-testid="harness-tool-tail">
+				<pre className={`${CARD_BOX} mx-2.5 mb-2`} data-testid="harness-tool-tail">
 					{runningTail}
 				</pre>
 			)}
 			{/* No display class while hidden: Tailwind's `flex` would override the attribute and leave the padding showing. */}
-			<div id={bodyId} hidden={!open} className={open ? "flex flex-col gap-2 px-2.5 pb-2.5" : undefined} data-testid="harness-tool-body">
-				{open && (
-					<>
-						{path && (
-							<TaskRefScopeContext.Provider value={{ projectId, taskId }}>
-								<p className="min-w-0 text-xs">
-									<PathLink path={path}>
-										<span className="font-mono text-fg-2">{path}</span>
-									</PathLink>
-								</p>
-							</TaskRefScopeContext.Provider>
-						)}
-						{shortened && <p className="text-xs text-fg-muted" data-testid="harness-shortened">{t("harness.shortened")}</p>}
-						{name === "bash" && str(args.command) && <pre className={BOX}>{`$ ${str(args.command)}`}</pre>}
-						{!PATH_TOOLS.has(name) && name !== "bash" && <pre className={BOX}>{JSON.stringify(args, null, 2)}</pre>}
-						<div className="relative">
-							{diff ? (
-								<pre className={BOX} data-testid="harness-tool-diff">
-									{diff.map((line, index) => (
-										<span key={index} className={`block ${diffLineClass(line)}`}>
-											{line || " "}
-										</span>
-									))}
-								</pre>
-							) : (
-								<pre className={`${BOX} ${state === "failed" ? "text-danger" : ""}`} data-testid="harness-tool-output">
-									{output || (state === "running" ? "" : t("harness.toolNoOutput"))}
-								</pre>
-							)}
-							{copy && (
-								<CopyButton
-									text={copy}
-									label={copy.split("\n").some((line) => CLIP_MARKER.test(line)) ? t("harness.copyShortened") : diff ? t("harness.copyDiff") : t("harness.copyOutput")}
-								/>
-							)}
-						</div>
-					</>
-				)}
-			</div>
+			{!asTab && (
+				<div id={bodyId} hidden={!open} className={open ? "flex flex-col gap-2 px-2.5 pb-2.5" : undefined} data-testid="harness-tool-body">
+					{open && <ToolDetail name={name} args={args} result={result} tail={tail} state={state} shortened={shortened} projectId={projectId} taskId={taskId} />}
+				</div>
+			)}
 		</div>
 	);
 });

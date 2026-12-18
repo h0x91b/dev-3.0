@@ -54,13 +54,15 @@ function storedWidth(key: string): number | null {
 
 /**
  * Tab order and budget, the `placeSlotItems` rule (bible §5.12): built-ins first by
- * their `order`, then extensions in opening order. Built-ins are never folded into
- * More; extensions share what is left of the four, and an active one past that room
- * takes the last extension spot (or shows anyway when built-ins fill the strip).
+ * their `order`, then extensions in opening order. Built-ins are never folded into More
+ * (a `foldable` one counts as an extension); extensions share what is left of the four,
+ * and an active one past that room takes the last extension spot (or shows anyway when
+ * built-ins fill the strip).
  */
-export function splitDockTabs<T extends { def: { id: string; order?: number } }>(tabs: readonly T[], active: string | null): { visible: T[]; more: T[] } {
-	const builtins = tabs.filter((tab) => isBuiltinItem(tab.def.id)).sort((a, b) => (a.def.order ?? 0) - (b.def.order ?? 0));
-	const extensions = tabs.filter((tab) => !isBuiltinItem(tab.def.id));
+export function splitDockTabs<T extends { def: { id: string; order?: number; foldable?: boolean } }>(tabs: readonly T[], active: string | null): { visible: T[]; more: T[] } {
+	const fixed = (tab: T) => isBuiltinItem(tab.def.id) && !tab.def.foldable;
+	const builtins = tabs.filter(fixed).sort((a, b) => (a.def.order ?? 0) - (b.def.order ?? 0));
+	const extensions = tabs.filter((tab) => !fixed(tab));
 	const room = Math.max(0, MAX_VISIBLE_TABS - builtins.length);
 	const shown = extensions.slice(0, room);
 	const activeExtension = extensions.find((tab) => tab.def.id === active);
