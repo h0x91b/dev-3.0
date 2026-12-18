@@ -30,11 +30,13 @@ makes pi fold mid-conversation system patches (task notes) into a rebuilt head.
   replies measured the old context, D2).
 - Cost sums what pi records as spend (D3): replies, a tool result's own `usage` (codemode `models.*`), a subagent's
   `details.usage.cost` unless it ran on a subscription or unpriced (H9), and the `usage` of compaction, branch-summary
-  and `usage` entries. Compaction spend counts, as pi's `getUsageCostBreakdown` does; it lands in the lines after the
+  and `usage` entries. The subagent's cost is read only from dev3's own `subagent` tool, checked by pi's
+  `sourceInfo.path`, so another tool's `details` cannot inflate it (review 2665 D7). Compaction spend counts, as pi's `getUsageCostBreakdown` does; it lands in the lines after the
   compaction, so it never upsets the prefix.
-- No cost segment for a provider the account reaches through a subscription (`isSubscriptionSignIn`, `meterCostRule`):
+- No cost for a provider the account reaches through a subscription (`isSubscriptionSignIn`, `subscriptionProviders`):
   pi's catalog carries API list prices the user does not pay. API-key accounts keep it, and so does OpenRouter, whose
-  sign-in issues a pay-as-you-go key. Credentials that cannot be read show the cost rather than fail the turn.
+  sign-in issues a pay-as-you-go key. Credentials that cannot be read show the cost rather than fail the turn. Under
+  a subscription parent the meter still shows what a subagent billed `api` spent: that is real money (review 2665 D6).
 - `meterAt` is the seam H10 reads soft and hard limits from.
 
 ## Risks

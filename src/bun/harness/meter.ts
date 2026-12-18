@@ -8,6 +8,7 @@
  */
 
 import { isSubscriptionSignIn } from "../../shared/harness-accounts";
+import { SUBAGENT_EXTENSION, SUBAGENT_TOOL } from "./subagents";
 import type { ExtensionFactory } from "./turn";
 
 export const METER_CUSTOM_TYPE = "dev3-meter";
@@ -20,7 +21,7 @@ export interface Meter {
 	/** Tokens the context held at the last reply before this call; null when there is none in view. */
 	contextTokens: number | null;
 	contextWindow: number | null;
-	/** What the session's replies cost so far, in USD; null when unpriced or on a subscription. */
+	/** What the session cost the user so far, in USD; null when nothing shown was priced. */
 	costUsd: number | null;
 }
 
@@ -40,8 +41,18 @@ export interface MeterMessage {
 	stopReason?: string;
 	/** A reply's usage; on a tool result, what the tool spent on models itself (codemode's `models.*`). */
 	usage?: Usage;
+	/** A tool result's tool. */
+	toolName?: string;
 	/** A tool result's details: a subagent puts its own run's usage here (H9). */
 	details?: unknown;
+}
+
+/** Which spend the meter shows. */
+export interface MeterPricing {
+	/** False when the session's own model is on a subscription: its list prices are not what the user pays (review 2662 W3). */
+	ownCost: boolean;
+	/** The name of dev3's own subagent tool in this session; null when another extension holds the name (review 2665 D7). */
+	subagentTool: string | null;
 }
 
 interface BranchEntry {
@@ -71,15 +82,22 @@ interface SubagentUsage {
 	billing?: unknown;
 }
 
-/** A subagent's run on a subscription, or on a model with no prices, has no cost to show (H9). */
-function subagentCost(details: unknown): number {
-	const usage = (details as { usage?: SubagentUsage } | undefined)?.usage;
-	return usage && usage.billing !== "subscription" && usage.priced !== false ? count(usage.cost) : 0;
+/**
+ * A subagent's spend, read only from dev3's own subagent tool (review 2665 D7). It counts where it is the user's bill:
+ * per token at real prices (W4), and then even under a parent whose own cost is hidden, as the child's key pays it (D6).
+ */
+function subagentCost(message: MeterMessage, pricing: MeterPricing): number {
+	if (pricing.subagentTool === null || message.toolName !== pricing.subagentTool) return 0;
+	const usage = (message.details as { usage?: SubagentUsage } | undefined)?.usage;
+	if (!usage || usage.billing === "subscription" || usage.priced === false) return 0;
+	return usage.billing === "api" || pricing.ownCost ? count(usage.cost) : 0;
 }
 
-function costOf(message: MeterMessage): number {
-	if (message.role === "assistant") return count(message.usage?.cost?.total);
-	if (message.role === "toolResult") return count(message.usage?.cost?.total) + subagentCost(message.details);
+/** What a message cost that the meter shows. */
+function costOf(message: MeterMessage, pricing: MeterPricing): number {
+	const own = pricing.ownCost ? count(message.usage?.cost?.total) : 0;
+	if (message.role === "assistant") return own;
+	if (message.role === "toolResult") return own + subagentCost(message, pricing);
 	return 0;
 }
 
@@ -96,7 +114,7 @@ function contextOf(message: MeterMessage): number {
 const key = (message: MeterMessage) => `${message.role}:${message.timestamp ?? ""}`;
 
 /** The branch's user messages and spend that `context` does not show, each placed by its position on the branch. */
-export function meterHidden(branch: readonly BranchEntry[], context: readonly MeterMessage[]): MeterHidden[] {
+export function meterHidden(branch: readonly BranchEntry[], context: readonly MeterMessage[], pricing: MeterPricing): MeterHidden[] {
 	const shownAt = new Map<string, number>();
 	context.forEach((message, index) => {
 		if (!shownAt.has(key(message))) shownAt.set(key(message), index);
@@ -113,14 +131,14 @@ export function meterHidden(branch: readonly BranchEntry[], context: readonly Me
 			continue;
 		}
 		const user = message?.role === "user";
-		const costUsd = message ? costOf(message) : SPENDING_ENTRIES.has(entry.type) ? count(entry.usage?.cost?.total) : 0;
+		const costUsd = message ? costOf(message, pricing) : SPENDING_ENTRIES.has(entry.type) && pricing.ownCost ? count(entry.usage?.cost?.total) : 0;
 		if (user || costUsd > 0) hidden.push({ at: next, user, costUsd });
 	}
 	return hidden.reverse();
 }
 
 /** The meter of the call whose request ends just before `context[end]`; it reads nothing at or after `end`. */
-export function meterAt(context: readonly MeterMessage[], end: number, hidden: readonly MeterHidden[], contextWindow: number | null, showCost: boolean): Meter {
+export function meterAt(context: readonly MeterMessage[], end: number, hidden: readonly MeterHidden[], contextWindow: number | null, pricing: MeterPricing): Meter {
 	let message = 0;
 	let cost = 0;
 	let priced = false;
@@ -148,13 +166,13 @@ export function meterAt(context: readonly MeterMessage[], end: number, hidden: r
 			call += 1;
 			if ((each.timestamp ?? -Infinity) > summarizedAt) contextTokens = contextOf(each) || contextTokens;
 		}
-		const spent = costOf(each);
+		const spent = costOf(each, pricing);
 		if (spent > 0) {
 			cost += spent;
 			priced = true;
 		}
 	}
-	return { message, call, contextTokens, contextWindow, costUsd: showCost && priced ? cost : null };
+	return { message, call, contextTokens, contextWindow, costUsd: priced ? cost : null };
 }
 
 function tokens(value: number): string {
@@ -192,11 +210,11 @@ export interface MeterLine {
  * `context` with a meter before every reply (the line that call saw) and a fresh one last. Same input, same bytes:
  * each line takes its timestamp from the message before it, and its numbers from what precedes it.
  */
-export function withMeters<M extends MeterMessage>(context: readonly M[], hidden: readonly MeterHidden[], contextWindow: number | null, showCost: boolean): (M | MeterLine)[] {
+export function withMeters<M extends MeterMessage>(context: readonly M[], hidden: readonly MeterHidden[], contextWindow: number | null, pricing: MeterPricing): (M | MeterLine)[] {
 	const line = (end: number): MeterLine => ({
 		role: "custom",
 		customType: METER_CUSTOM_TYPE,
-		content: formatMeter(meterAt(context, end, hidden, contextWindow, showCost)),
+		content: formatMeter(meterAt(context, end, hidden, contextWindow, pricing)),
 		display: false,
 		timestamp: context[end - 1]?.timestamp ?? 0,
 	});
@@ -210,18 +228,17 @@ export function withMeters<M extends MeterMessage>(context: readonly M[], hidden
 }
 
 /**
- * Which providers' cost the meter shows: none the account reaches through a subscription. Credentials that cannot be
- * read never fail the turn over a cost label (review 2662 N-b): the cost shows.
+ * The providers the account reaches through a subscription. Credentials that cannot be read never fail the turn over
+ * a cost label (review 2662 N-b): none counts as a subscription, and the cost shows at list price.
  */
-export async function meterCostRule(listCredentials: () => Promise<readonly { providerId: string; type: string }[]>): Promise<(provider: string | undefined) => boolean> {
+export async function subscriptionProviders(listCredentials: () => Promise<readonly { providerId: string; type: string }[]>): Promise<Set<string>> {
 	let credentials: readonly { providerId: string; type: string }[] = [];
 	try {
 		credentials = await listCredentials();
 	} catch {
-		// Shown at list price: wrong only for a subscription, and only in the cost segment.
+		// Wrong only for a subscription, and only in the cost segment.
 	}
-	const subscriptions = new Set(credentials.filter((credential) => isSubscriptionSignIn(credential.providerId, credential.type)).map((credential) => credential.providerId));
-	return (provider) => provider === undefined || !subscriptions.has(provider);
+	return new Set(credentials.filter((credential) => isSubscriptionSignIn(credential.providerId, credential.type)).map((credential) => credential.providerId));
 }
 
 export interface MeterOptions {
@@ -239,8 +256,13 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 		pi.on("context_with_system", (event, ctx) => {
 			const context = event.messages as unknown as MeterMessage[];
 			const window = ctx.model && ctx.model.contextWindow > 0 ? ctx.model.contextWindow : null;
-			const hidden = meterHidden(ctx.sessionManager.getBranch() as unknown as BranchEntry[], context);
-			return { messages: withMeters(context, hidden, window, options.showCost(ctx.model?.provider)) as unknown as typeof event.messages };
+			const subagent = pi.getAllTools().find((tool) => tool.name === SUBAGENT_TOOL);
+			const pricing: MeterPricing = {
+				ownCost: options.showCost(ctx.model?.provider),
+				subagentTool: subagent?.sourceInfo?.path === `<inline:${SUBAGENT_EXTENSION}>` ? SUBAGENT_TOOL : null,
+			};
+			const hidden = meterHidden(ctx.sessionManager.getBranch() as unknown as BranchEntry[], context, pricing);
+			return { messages: withMeters(context, hidden, window, pricing) as unknown as typeof event.messages };
 		});
 	};
 }
