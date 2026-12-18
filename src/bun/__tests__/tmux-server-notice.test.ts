@@ -56,7 +56,25 @@ describe("createTmuxServerNotice", () => {
 		expect(warn).toHaveBeenLastCalledWith(expect.stringContaining("another tmux version"), SKEWED.versionSkew);
 		set(HEALTHY);
 		await notice.get();
+		advance(TMUX_SERVER_NOTICE_TTL_MS);
 		expect(warn).toHaveBeenCalledTimes(1);
+		set(SKEWED);
+		await notice.get();
+		expect(warn).toHaveBeenCalledTimes(2);
+	});
+
+	it("ignores a reading that settles after invalidate, so a restart never logs the old server's skew last", async () => {
+		let release: (notice: TmuxServerNotice) => void = () => {};
+		const reads = [new Promise<TmuxServerNotice>((resolve) => (release = resolve)), Promise.resolve(HEALTHY)];
+		const warn = vi.fn();
+		const notice = createTmuxServerNotice({ read: () => reads.shift() as Promise<TmuxServerNotice>, now: () => 0, warn });
+		const stale = notice.get();
+		notice.invalidate();
+		expect(await notice.get()).toEqual(HEALTHY);
+		release(SKEWED);
+		await stale;
+		await Promise.resolve();
+		expect(warn).not.toHaveBeenCalled();
 	});
 
 	it("answers quiet when the reading fails, never a false alarm", async () => {

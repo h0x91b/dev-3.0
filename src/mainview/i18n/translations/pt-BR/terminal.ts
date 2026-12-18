@@ -317,7 +317,7 @@ const terminal = {
 	// File path links in terminal output (Cmd/Ctrl+Click)
 	"terminal.pathLinkFolderBrowser": "Pastas não podem ser abertas pelo navegador — use o app de desktop.",
 	"terminal.pathLinkOpenFailed": "Não foi possível abrir o caminho: {error}",
-	"terminal.staleTmuxServerIncompatible": "Os terminais das tarefas rodam em um servidor tmux de uma versão do tmux que este dev-3.0 não consegue controlar, então novos terminais podem falhar ao abrir. Reinicie os terminais quando nenhum agente estiver no meio de um turno.",
+	"terminal.tmuxVersionChanged": "Os terminais das tarefas rodam no tmux {server}, mas este dev-3.0 usa o tmux {client}, então novos terminais podem falhar ao abrir. Reinicie os terminais quando nenhum agente estiver no meio de um turno.",
 	"terminal.restartTerminals": "Reiniciar terminais",
 	"terminal.restartTerminalsTitle": "Reiniciar todos os terminais das tarefas?",
 	"terminal.restartTerminalsMessage": "Isso para o servidor tmux compartilhado por todas as cópias abertas do dev-3.0. Os agentes em execução hibernam antes e acordam sozinhos depois, de dois em dois.",

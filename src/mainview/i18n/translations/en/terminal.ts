@@ -317,7 +317,7 @@ const terminal = {
 	// File path links in terminal output (Cmd/Ctrl+Click)
 	"terminal.pathLinkFolderBrowser": "Folders can't be opened from the browser — use the desktop app.",
 	"terminal.pathLinkOpenFailed": "Couldn't open path: {error}",
-	"terminal.staleTmuxServerIncompatible": "Task terminals run on a tmux server from a tmux version this dev-3.0 can't drive, so new terminals may fail to open. Restart terminals once no agent is mid-turn.",
+	"terminal.tmuxVersionChanged": "Task terminals run on tmux {server}, but this dev-3.0 uses tmux {client}, so new terminals may fail to open. Restart terminals once no agent is mid-turn.",
 	"terminal.restartTerminals": "Restart terminals",
 	"terminal.restartTerminalsTitle": "Restart all task terminals?",
 	"terminal.restartTerminalsMessage": "This stops the tmux server shared by every open dev-3.0 copy. Running agents are hibernated first and woken again afterwards, a couple at a time.",

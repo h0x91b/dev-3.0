@@ -318,7 +318,7 @@ const terminal = {
 	// File path links in terminal output (Cmd/Ctrl+Click)
 	"terminal.pathLinkFolderBrowser": "Las carpetas no se pueden abrir desde el navegador — usa la aplicación de escritorio.",
 	"terminal.pathLinkOpenFailed": "No se pudo abrir la ruta: {error}",
-	"terminal.staleTmuxServerIncompatible": "Las terminales de las tareas usan un servidor tmux de una versión que este dev-3.0 no puede controlar, así que es posible que no se abran terminales nuevas. Reinicia las terminales cuando ningún agente esté a mitad de un turno.",
+	"terminal.tmuxVersionChanged": "Las terminales de las tareas usan tmux {server}, pero este dev-3.0 usa tmux {client}, así que es posible que no se abran terminales nuevas. Reinicia las terminales cuando ningún agente esté a mitad de un turno.",
 	"terminal.restartTerminals": "Reiniciar terminales",
 	"terminal.restartTerminalsTitle": "¿Reiniciar todas las terminales de tareas?",
 	"terminal.restartTerminalsMessage": "Esto detiene el servidor tmux que comparten todas las copias abiertas de dev-3.0. Los agentes en marcha se hibernan antes y se despiertan solos después, de dos en dos.",

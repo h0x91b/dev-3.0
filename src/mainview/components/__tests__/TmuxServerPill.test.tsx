@@ -47,13 +47,13 @@ describe("TmuxServerPill", () => {
 	it("names a tmux version change as the reason the terminals need a restart", async () => {
 		notice.mockResolvedValue(SKEWED);
 		renderPill();
-		expect(await screen.findByRole("button", { name: /can't drive/ })).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: /tmux 3.6a, but this dev-3.0 uses tmux 3.7/ })).toBeInTheDocument();
 	});
 
 	it.each([false, true])("is icon-only at every width, keeping the label and reason for screen readers (narrow: %s)", async (narrow) => {
 		notice.mockResolvedValue(SKEWED);
 		renderPill(narrow);
-		expect(await screen.findByRole("button", { name: /^Restart terminals: .*can't drive/ })).toHaveTextContent("");
+		expect(await screen.findByRole("button", { name: /^Restart terminals: .*tmux 3.6a, but this dev-3.0 uses tmux 3.7/ })).toHaveTextContent("");
 	});
 
 	it("asks first, with the reason and what a restart would cut off, and stays when the user cancels", async () => {
@@ -68,7 +68,7 @@ describe("TmuxServerPill", () => {
 		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
 		const options = vi.mocked(confirm).mock.lastCall![0];
 		expect(options).toMatchObject({ title: "Restart all task terminals?", danger: true, focusCancel: true, cancelLabel: "Restart later" });
-		expect(options.message).toMatch(/can't drive[\s\S]*\n\nThis stops the tmux server[\s\S]*hibernated first and woken again/);
+		expect(options.message).toMatch(/run on tmux 3.6a, but this dev-3.0 uses tmux 3.7[\s\S]*\n\nThis stops the tmux server[\s\S]*hibernated first and woken again/);
 		expect(options.deferred?.gateConfirm).toBe(true);
 		await expect(options.deferred?.promise).resolves.toBe(
 			"3 task terminals close.\nThis agent is mid-turn and gets cut off:\n• #1801 Coordinate the board · dev-3.0",

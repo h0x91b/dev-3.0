@@ -15,6 +15,8 @@ const QUIET: TmuxServerNotice = { versionSkew: null };
 export function createTmuxServerNotice(deps: TmuxServerNoticeDeps) {
 	let cached: { at: number; notice: Promise<TmuxServerNotice> } | null = null;
 	let lastLogged = JSON.stringify(QUIET);
+	// A reading started before invalidate() may settle after the fresh one; only the latest may log.
+	let generation = 0;
 
 	function logChange(notice: TmuxServerNotice): void {
 		const key = JSON.stringify(notice);
@@ -31,12 +33,16 @@ export function createTmuxServerNotice(deps: TmuxServerNoticeDeps) {
 			// Callers inside the TTL share the reading in flight instead of probing again.
 			const notice = deps.read().catch(() => QUIET);
 			cached = { at: deps.now(), notice };
-			void notice.then(logChange);
+			const mine = ++generation;
+			void notice.then((reading) => {
+				if (mine === generation) logChange(reading);
+			});
 			return notice;
 		},
 		/** After a restart the next reading must be fresh, or the pill would outlive the old server. */
 		invalidate(): void {
 			cached = null;
+			generation++;
 		},
 	};
 }
