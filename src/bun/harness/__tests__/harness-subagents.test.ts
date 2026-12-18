@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmQueue, isGatedTool, SUBAGENT_EXTENSION } from "../approvals";
-import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "../protocol";
+import { type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT } from "../protocol";
 import {
 	DEFAULT_SUBAGENT_LIMITS,
 	MAX_LIVE_SUBAGENTS,
@@ -274,6 +274,17 @@ describe("ConfirmQueue", () => {
 		expect(await broken).toBe("park");
 		expect(await next).toBe("run");
 	});
+
+	it("fails closed when a confirm throws before it returns a promise, and frees the queue (review 2674 N1)", async () => {
+		const queue = new ConfirmQueue();
+		const signal = new AbortController().signal;
+		const broken = queue.run(signal, "park", () => {
+			throw new Error("boom");
+		});
+		const next = queue.run(signal, "park", async () => "run");
+		expect(await broken).toBe("park");
+		expect(await next).toBe("run");
+	});
 });
 
 describe("SubagentPool.answerConfirm", () => {
@@ -425,6 +436,18 @@ describe("runSubagent", () => {
 		await vi.advanceTimersByTimeAsync(5_000);
 		expect(children[0].aborts).toEqual([]);
 		children[0].onEvent({ type: "tool_execution_end" });
+		await vi.advanceTimersByTimeAsync(1_001);
+		expect((await running).details).toMatchObject({ outcome: "aborted", stopCause: "idle-deadline" });
+	});
+
+	it("pauses the idle deadline while the child waits for the user, queued or asked (review 2674 N2)", async () => {
+		const children: FakeChild[] = [];
+		const running = runSubagent(hostWith(children, { limits: { idleMs: 1_000 } }), "call_1", { task: "t" }, undefined, undefined);
+		await vi.waitFor(() => expect(children).toHaveLength(1));
+		children[0].onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true });
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(children[0].aborts).toEqual([]);
+		children[0].onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: false });
 		await vi.advanceTimersByTimeAsync(1_001);
 		expect((await running).details).toMatchObject({ outcome: "aborted", stopCause: "idle-deadline" });
 	});

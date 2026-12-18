@@ -23,6 +23,7 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 	const [error, setError] = useState<string | null>(null);
 	const first = approval.calls[0]?.toolCallId ?? "";
 	const headingId = `harness-approval-${first}`;
+	const subagentId = `${headingId}-subagent`;
 	useEffect(() => setError(null), [first]);
 	const decide = async (run: boolean) => {
 		if (inFlight.current) return;
@@ -40,9 +41,9 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 	};
 	const button = "min-h-9 text-sm max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
 	return (
-		<section className="dev3-ui card" aria-labelledby={headingId} data-testid="harness-approval">
+		<section className="dev3-ui card" aria-labelledby={approval.subagent ? `${subagentId} ${headingId}` : headingId} data-testid="harness-approval">
 			{approval.subagent && (
-				<p className="mb-1 text-xs text-fg-3 text-pretty" data-testid="harness-approval-subagent">
+				<p id={subagentId} className="mb-1 text-xs text-fg-3 text-pretty" data-testid="harness-approval-subagent">
 					{t("harness.approvalFromSubagent", { label: approval.subagent.label })}
 				</p>
 			)}

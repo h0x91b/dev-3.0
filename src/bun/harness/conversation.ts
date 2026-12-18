@@ -593,14 +593,18 @@ export class HarnessConversations {
 			};
 			entry.live = { confirmId: message.confirmId, approval, answered: false };
 			this.deps.push({ ...ids, runId, kind: "approval", approval });
-			this.board(ids, (target) => this.deps.turnStatus(target, { kind: "confirm", approval: approvalSummary(calls) ?? "" }));
+			// The board names a subagent that asks, so a helper's question never reads as the agent's own (review 2674 N3).
+			const summary = approvalSummary(calls) ?? "";
+			const reason = message.subagent ? `subagent “${visibleSummary(message.subagent.label)}”: ${summary}` : summary;
+			this.board(ids, (target) => this.deps.turnStatus(target, { kind: "confirm", approval: reason }));
 			return;
 		}
 		if (entry.live?.confirmId !== message.confirmId) return;
 		entry.live = null;
 		this.deps.push({ ...ids, runId, kind: "approval", approval: null });
-		// A parked batch ends the turn, whose end moves the card; an answer lets the turn go on.
-		if (message.outcome !== "parked") this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started" }));
+		// A parked batch ends the turn, whose end moves the card; an answer lets the turn go on, and so does a
+		// subagent's park, which ends only that subagent (review 2674 W1).
+		if (message.outcome !== "parked" || message.subagent) this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started" }));
 	}
 
 	/** The parked batch as its card shows it: every call in full, as the session stored it, or null where it cannot be. */

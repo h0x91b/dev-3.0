@@ -1183,7 +1183,9 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		push({ runId: "run-9", kind: "approval", approval: live });
 		const asked = await screen.findByTestId("harness-approval");
 		expect(within(asked).getByTestId("harness-approval-subagent")).toHaveTextContent("Asked by subagent “scan the logs”");
-		expect(within(asked).getByTestId("harness-approval-live")).toHaveTextContent(/The subagent waits for your answer until .+; after that these calls do not run and it goes on without them\./);
+		expect(within(asked).getByTestId("harness-approval-live")).toHaveTextContent(/The subagent waits for your answer until .+; after that these calls do not run and the subagent stops; its agent is told\./);
+		// A screen reader names the card by who asks as well as what (review 2674 W3).
+		expect(screen.getByRole("region", { name: /^Asked by subagent “scan the logs” Run these? (call|calls)\?$/ })).toBe(asked);
 		fireEvent.click(within(asked).getByRole("button", { name: "Run" }));
 		await waitFor(() => expect(request.decideHarnessApproval).toHaveBeenCalledWith({ ...ids, ...binding, run: true }));
 	});
@@ -1193,7 +1195,9 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		renderView();
 		await screen.findByText("clean up");
 		push({ runId: "run-9", kind: "approval", approval: { ...approval, live: { until: "2026-12-12T00:02:00.000Z" } } });
-		expect(within(await screen.findByTestId("harness-approval")).queryByTestId("harness-approval-subagent")).toBeNull();
+		const own = await screen.findByTestId("harness-approval");
+		expect(within(own).queryByTestId("harness-approval-subagent")).toBeNull();
+		expect(screen.getByRole("region", { name: /^Run these? (call|calls)\?$/ })).toBe(own);
 	});
 
 	it("words the wait's end in the app's language, not the browser's (review 2590 N1)", async () => {

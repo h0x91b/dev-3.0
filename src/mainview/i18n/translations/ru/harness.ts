@@ -46,7 +46,7 @@ const harness = {
 	"harness.approvalWriteDeclines": "Если вместо этого написать агенту, это засчитается как «Не запускать».",
 	"harness.approvalLiveWaits": "Агент ждёт ответа до {time}, потом остановится, а эта карточка останется здесь.",
 	"harness.approvalFromSubagent": "Спрашивает сабагент «{label}»",
-	"harness.approvalSubagentLiveWaits": "Сабагент ждёт ответа до {time}; после этого эти вызовы не выполнятся, и он продолжит без них.",
+	"harness.approvalSubagentLiveWaits": "Сабагент ждёт ответа до {time}; после этого эти вызовы не выполнятся и сабагент остановится; его агенту об этом сообщат.",
 	"harness.approvalArgsLabel": "Вызов {tool} целиком",
 	"harness.approvalLines_one": "{count} строка",
 	"harness.approvalLines_few": "{count} строки",

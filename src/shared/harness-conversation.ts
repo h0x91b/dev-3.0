@@ -120,7 +120,7 @@ export interface HarnessApproval {
 	reviewable: boolean;
 	/** Asked inside the running turn (H4b-2b): answered there, or parked once `until` passes unanswered. */
 	live?: { until: string };
-	/** Asked by one of the turn's subagents (H9): unanswered, its calls do not run and the subagent goes on. */
+	/** Asked by one of the turn's subagents (H9): unanswered, its calls do not run and the subagent stops; Don't run lets it go on. */
 	subagent?: { id: string; label: string };
 }
 

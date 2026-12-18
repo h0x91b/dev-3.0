@@ -15,7 +15,7 @@ import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeS
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
-import type { HarnessConfirmAnswer, HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult, HarnessTurnUsage } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { withoutTerminalSkills } from "./skills";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
@@ -362,8 +362,10 @@ export function startHarnessTurn(
 	const liveConfirmMs = request.liveConfirmMs ?? 0;
 	const confirm: LiveConfirm | undefined =
 		onConfirm && liveConfirmMs > 0
-			? (calls) =>
-					confirmQueue.run(cancel.signal, "park" as LiveConfirmAnswer, () => new Promise<LiveConfirmAnswer>((resolve) => {
+			? (calls) => {
+					// A subagent's idle deadline pauses while it waits for the user, queued or asked (review 2674 N2).
+					if (request.subagent) onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true });
+					const asked = confirmQueue.run(cancel.signal, "park" as LiveConfirmAnswer, () => new Promise<LiveConfirmAnswer>((resolve) => {
 						if (cancel.signal.aborted || waiting) return resolve("park");
 						const confirmId = randomUUID();
 						let timer: ReturnType<typeof setTimeout> | undefined;
@@ -381,7 +383,9 @@ export function startHarnessTurn(
 						timer = setTimeout(() => settle("park"), liveConfirmMs);
 						cancel.signal.addEventListener("abort", onAbort, { once: true });
 						onConfirm({ type: "confirm", confirmId, calls });
-					}))
+					}));
+					return request.subagent ? asked.finally(() => onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: false })) : asked;
+				}
 			: undefined;
 
 	// As pi prepares a call before its `tool_call` hooks: what a live Run approved is hashed in this form.

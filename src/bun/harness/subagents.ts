@@ -9,7 +9,7 @@ import { join, relative } from "node:path";
 import { callSummary, SUBAGENT_EXTENSION } from "./approvals";
 
 export { SUBAGENT_EXTENSION };
-import type { HarnessConfirmAnswer, HarnessConfirmSubagent, HarnessEvent, HarnessSubagentRole, HarnessTurnUsage, HarnessTurnOutcome, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmSubagent, type HarnessEvent, type HarnessSubagentRole, type HarnessTurnUsage, type HarnessTurnOutcome, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import type { ExtensionFactory, HarnessTurnHandle } from "./turn";
 
 export const SUBAGENT_TOOL = "subagent";
@@ -329,6 +329,7 @@ export async function runSubagent(
 	const startedAt = performance.now();
 	const request = subagentRequest(host.parent, spawn, { ...params, role }, model, host.parentSessionFile());
 	let toolsRunning = 0;
+	let waitingForUser = false;
 	let stopCause: SubagentDetails["stopCause"];
 	let idleTimer: ReturnType<typeof setTimeout> | null = null;
 	const progress: string[] = [];
@@ -339,9 +340,10 @@ export async function runSubagent(
 	};
 	const armIdle = () => {
 		if (idleTimer) clearTimeout(idleTimer);
-		idleTimer = toolsRunning > 0 ? null : setTimeout(() => stop("idle-deadline"), limits.idleMs);
+		idleTimer = toolsRunning > 0 || waitingForUser ? null : setTimeout(() => stop("idle-deadline"), limits.idleMs);
 	};
 	const onEvent = (event: HarnessEvent) => {
+		if (event.type === SUBAGENT_CONFIRM_WAIT) waitingForUser = event.waiting === true;
 		if (event.type === "tool_execution_start") toolsRunning += 1;
 		else if (event.type === "tool_execution_end") toolsRunning = Math.max(0, toolsRunning - 1);
 		armIdle();

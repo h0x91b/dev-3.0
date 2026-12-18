@@ -1207,6 +1207,17 @@ describe("harness conversations", () => {
 					await ended(1);
 				});
 
+				it("names the subagent in the board's reason, and moves the card back once its confirm parks: only the subagent ended (review 2674 W1, N3)", async () => {
+					const fromChild: HarnessConfirmMessage = { ...asked(), subagent: { subagentId: "call_7", label: "scan logs" } };
+					const { conversations } = service({}, undefined, null, { confirm: fromChild });
+					await conversations.send(project, task, "clean up");
+					await vi.waitFor(() => expect(boardChanges[boardChanges.length - 1]?.change).toEqual({ kind: "confirm", approval: "subagent “scan logs”: bash: rm -rf build (+1 more)" }));
+					confirmTo?.({ type: "confirm-closed", confirmId: "k1", outcome: "parked", subagent: { subagentId: "call_7", label: "scan logs" } });
+					await vi.waitFor(() => expect(boardChanges.map((change) => change.change.kind)).toEqual(["started", "confirm", "started"]));
+					release();
+					await ended(1);
+				});
+
 				it("offers no Run for a call whose arguments do not hash back, and Don't run still answers", async () => {
 					const tampered = [stored[0], { ...stored[1], arguments: { command: "rm -rf /" } }];
 					const { conversations, answerConfirm } = service({}, undefined, null, { confirm: asked(tampered) });

@@ -144,7 +144,9 @@ export class ConfirmQueue {
 			const start = () => {
 				signal.removeEventListener("abort", onAbort);
 				this.busy = true;
-				show()
+				// A show() that throws at once fails closed like one that rejects, and frees the queue (review 2674 N1).
+				Promise.resolve()
+					.then(show)
 					.then(resolve, () => resolve(fallback))
 					.finally(() => {
 						this.busy = false;

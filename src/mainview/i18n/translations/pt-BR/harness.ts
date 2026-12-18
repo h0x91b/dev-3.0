@@ -46,7 +46,7 @@ const harness = {
 	"harness.approvalWriteDeclines": "Escrever para o agente em vez disso conta como Não executar.",
 	"harness.approvalLiveWaits": "O agente espera sua resposta até {time}; depois para e deixa este cartão aqui.",
 	"harness.approvalFromSubagent": "Pedido pelo subagente “{label}”",
-	"harness.approvalSubagentLiveWaits": "O subagente espera sua resposta até {time}; depois disso estas chamadas não rodam e ele segue sem elas.",
+	"harness.approvalSubagentLiveWaits": "O subagente espera sua resposta até {time}; depois disso estas chamadas não rodam e o subagente para; o agente dele é avisado.",
 	"harness.approvalArgsLabel": "Chamada de {tool} completa",
 	"harness.approvalLines_one": "{count} linha",
 	"harness.approvalLines_other": "{count} linhas",

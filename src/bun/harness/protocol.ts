@@ -51,6 +51,9 @@ export interface HarnessTurnRequest {
 /** `worker` has the parent's tools; `scout` only reads. */
 export type HarnessSubagentRole = "worker" | "scout";
 
+/** A subagent's own event, to its runner only: it waits for the user (queued or asked), or stopped waiting. */
+export const SUBAGENT_CONFIRM_WAIT = "dev3_confirm_wait";
+
 export interface HarnessSubagentRun {
 	role: HarnessSubagentRole;
 	/** The parent's session file relative to the child's folder: pi's `parentSession` header. */
