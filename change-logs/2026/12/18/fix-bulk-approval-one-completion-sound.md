@@ -1,3 +1,3 @@
-Short: One chime for a bulk completion
+Short: One chime for a bulk task move
 
-Approving a bulk completion or cancellation in the batch approval dialog now plays the sound once instead of once per task; a single task's completion still chimes as before.
+A bulk `dev3 task move --task a,b,c` now plays its sound once instead of once per task: an approved bulk completion or cancellation, a bulk `--status completed --force`, and a bulk move into Your Review or Has Questions all chime once per call; a single task's move still chimes as before.

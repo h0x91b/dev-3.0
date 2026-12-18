@@ -547,6 +547,16 @@ describe("task.requestCompletion with --force", () => {
 		expect(listPendingAgentRequests("complete")).toHaveLength(0);
 	});
 
+	it("hands a bulk --force row's sound batch to the move, so the whole call chimes once", async () => {
+		const task = makeTask({ selfCompletion: true });
+		setupTask(task);
+		vi.mocked(moveTask).mockResolvedValue({ ...task, status: "completed" });
+
+		await handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1", force: true, soundBatchId: "sound-12345678" }));
+
+		expect(moveTask).toHaveBeenCalledWith({ taskId: task.id, projectId: "proj-1", newStatus: "completed", soundBatchId: "sound-12345678" });
+	});
+
 	it("refuses a task that never opted in, and moves nothing", async () => {
 		setupTask(makeTask());
 		const pushFn = vi.fn();

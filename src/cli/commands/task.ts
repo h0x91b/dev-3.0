@@ -19,7 +19,7 @@ import { readStdin } from "../stdin";
 import { singleTextInput } from "../text-input";
 import { launchAndPrepareTimeoutMs, launchApprovalTimeoutMs, withWaitHeartbeat } from "../launch-approval";
 import { readReasonFlag } from "../approval-reason";
-import { BULK_FLAGS, currentApprovalBatch, readBulkTaskRefs, implicitTaskRef, runBulk } from "../bulk";
+import { BULK_FLAGS, currentApprovalBatch, currentSoundBatch, readBulkTaskRefs, implicitTaskRef, runBulk } from "../bulk";
 import { describeDryRunTask, dryRunResolver, findCallerAmong } from "../bulk-resolve";
 import type { LaunchPreparationOutcome } from "../../shared/launch-preparation";
 import { handleTasks } from "./tasks";
@@ -964,7 +964,7 @@ async function requestDestructiveApproval(
 	context: CliContext | null,
 	codexStopHook: boolean,
 ): Promise<void> {
-	const params: Record<string, unknown> = { taskId, ...readReasonFlag(args), ...currentApprovalBatch() };
+	const params: Record<string, unknown> = { taskId, ...readReasonFlag(args), ...currentApprovalBatch(), ...currentSoundBatch() };
 	const projectId = resolveProjectId(args.flags.project, context);
 	if (projectId) params.projectId = projectId;
 	// Lets the server park the target's own agent and attribute a --reason from a peer task.
@@ -1020,7 +1020,7 @@ async function completeWithoutApproval(
 	context: CliContext | null,
 	codexStopHook: boolean,
 ): Promise<void> {
-	const params: Record<string, unknown> = { taskId, force: true };
+	const params: Record<string, unknown> = { taskId, force: true, ...currentSoundBatch() };
 	const projectId = resolveProjectId(args.flags.project, context);
 	if (projectId) params.projectId = projectId;
 	const spec = approvalSpecFor(COMPLETION_APPROVAL, projectId, taskId);
@@ -1317,7 +1317,7 @@ async function moveTask(args: ParsedArgs, socketPath: string, context: CliContex
 	const handoffNote = readHandoffFile(args);
 	if (handoffNote) params.handoffNote = handoffNote;
 	if (suggestion) Object.assign(params, suggestion);
-	Object.assign(params, readReasonFlag(args), currentApprovalBatch());
+	Object.assign(params, readReasonFlag(args), currentApprovalBatch(), currentSoundBatch());
 
 	// The approval dialog can sit open for minutes, so a move that might turn
 	// into one waits on the long timeout. A silent move still answers instantly.

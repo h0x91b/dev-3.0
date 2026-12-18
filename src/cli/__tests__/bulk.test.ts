@@ -161,6 +161,34 @@ describe("task move with several tasks", () => {
 		expect(moves.every((c) => c[2].batch === undefined)).toBe(true);
 	});
 
+	// The app chimes once per call: every row of a bulk move, asking or not, shares one sound batch.
+	it("gives every row of one bulk move the same sound batch, a new one per call", async () => {
+		mockSend.mockImplementation(async (_s, method, params) => method === "task.move"
+			? ok(task(`${(params as { taskId: string }).taskId}-1111`, 1, "review-by-user"))
+			: ok({ approved: true, task: task(`${(params as { taskId: string }).taskId}-x`, 1, "completed") }));
+		const soundBatchesOf = (method: string) => callsOf(method).map((c) => c[2].soundBatchId as string | undefined);
+
+		await expect(handleTask("move", cli(["--task", "aaaaaaaa,bbbbbbbb", "--status", "review-by-user"]), SOCKET, null)).rejects.toThrow("EXIT_0");
+		const plain = soundBatchesOf("task.move");
+		expect(plain[0]).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+		expect(plain).toEqual([plain[0], plain[0]]);
+
+		await expect(handleTask("move", cli(["--task", "aaaaaaaa,bbbbbbbb", "--status", "completed", "--force"]), SOCKET, null)).rejects.toThrow("EXIT_0");
+		const forced = soundBatchesOf("task.requestCompletion");
+		expect(forced[0]).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+		expect(forced).toEqual([forced[0], forced[0]]);
+		expect(forced[0]).not.toBe(plain[0]);
+
+		mockSend.mockClear();
+		await expect(handleTask("move", cli(["--task", "aaaaaaaa,bbbbbbbb", "--status", "completed"]), SOCKET, null)).rejects.toThrow("EXIT_0");
+		const asked = callsOf("task.requestCompletion").map((c) => c[2]);
+		expect(asked.map((p) => p.soundBatchId)).toEqual(asked.map((p) => approvalBatchFromParams(p)?.id));
+
+		mockSend.mockClear();
+		await handleTask("move", cli(["--task", "aaaaaaaa", "--status", "review-by-user"]), SOCKET, null).catch(() => {});
+		expect(callsOf("task.move")[0]?.[2].soundBatchId).toBeUndefined();
+	});
+
 	it("marks agent-asked launches as one batch", async () => {
 		mockSend.mockImplementation(async (_s, method) => method === "approval.policy" ? ok({ autoApproveMs: 60_000 }) : ok({ approved: false }));
 		await expect(handleTask("move", cli(["--task", "aaaaaaaa,bbbbbbbb", "--status", "in-progress"]), SOCKET, CTX)).rejects.toThrow();

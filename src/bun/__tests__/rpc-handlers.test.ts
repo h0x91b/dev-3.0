@@ -3937,6 +3937,20 @@ describe("handlers.moveTask", () => {
 		expect(sounds()).toHaveLength(4);
 	});
 
+	it("moveTask: a bulk move into Your Review chimes once for the batch", async () => {
+		const push = vi.fn();
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(data.getTask).mockImplementation(async (_p, taskId) => makeTask({ id: taskId, status: "in-progress" }));
+		vi.mocked(data.updateTask).mockImplementation(async (_p, taskId) => makeTask({ id: taskId, status: "review-by-user" }));
+		vi.mocked(loadSettingsSync).mockReturnValue({ playSoundOnTaskReview: true } as any);
+		setPushMessage(push);
+
+		await Promise.all(["review-a1", "review-a2", "review-a3"].map((taskId) =>
+			handlers.moveTask({ taskId, projectId: "proj-1", newStatus: "review-by-user", soundBatchId: "sound-batch-review" })));
+
+		expect(push.mock.calls.filter((call) => call[0] === "taskSound")).toEqual([["taskSound", { status: "review-by-user", taskId: expect.any(String) }]]);
+	});
+
 	it("moveTask: skips the taskSound push when the client already played it (remote double-sound fix)", async () => {
 		const project = makeProject();
 		const task = makeTask({ status: "in-progress", worktreePath: "/tmp/wt" });
