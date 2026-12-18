@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { editableMessageId, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessQuestion, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { editableMessageId, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessQuestion, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
@@ -14,6 +14,8 @@ import { type TranslationKey, useT } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
 import { AgentTrafficIcon } from "./HeaderIcons";
+import { gutterSpeakers, gutterTimes, type RowGlyph, StreamRow } from "../harness/StreamRow";
+import { type ToolGroupCall, ToolGroup } from "../harness/ToolGroup";
 import { TaskRefText } from "./TaskRefText";
 import type { Route } from "../state";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
@@ -50,7 +52,7 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 	const role = from.kind === "task" ? from.role : undefined;
 	const roleKey = role ? ROLE_LABEL_KEYS[role] : undefined;
 	return (
-		<article className="w-full max-w-[85%] self-end rounded-xl bg-agent/5 px-3.5 py-2.5 ring-1 ring-inset ring-agent/30" data-testid="harness-traffic-message">
+		<article className="min-w-0 rounded-lg border-s-2 border-agent bg-agent/5 px-3 py-2" data-testid="harness-traffic-message">
 			<h3 className="flex min-w-0 items-center gap-1.5 text-xs text-agent">
 				<AgentTrafficIcon className="h-3.5 w-3.5 shrink-0" />
 				<span className="shrink-0 font-semibold">
@@ -68,13 +70,15 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 	);
 }
 
-interface UserBubbleProps {
+interface UserMessageProps {
 	text: string;
 	/** The host's split of a turn it delivered; without it the whole text is the user's. */
 	parts?: HarnessUserPart[];
+	/** The gutter time of its first row, when it shows one. */
+	at?: string | null;
 	projectId: string;
 	taskId: string;
-	/** The user's newest message, while it can be edited: the bubble offers Edit. */
+	/** The user's newest message, while it can be edited: the row offers Edit. */
 	onEdit?: () => void;
 	/** It replaced an earlier message (H8 item 8). */
 	edited?: boolean;
@@ -83,41 +87,44 @@ interface UserBubbleProps {
 }
 
 // Memoized, as are the agent's blocks: a streamed delta re-renders the view, and only the live block has changed.
-const UserBubble = memo(function UserBubble({ text, parts, projectId, taskId, onEdit, edited, editing }: UserBubbleProps) {
+const UserMessage = memo(function UserMessage({ text, parts, at = null, projectId, taskId, onEdit, edited, editing }: UserMessageProps) {
 	const t = useT();
+	const shown = parts ?? [{ kind: "text" as const, text }];
 	return (
-		<div className="flex flex-col items-end gap-2">
-			{(parts ?? [{ kind: "text", text }]).map((part, index) =>
-				part.kind === "agent-message" ? (
-					<TrafficCard key={index} part={part} projectId={projectId} taskId={taskId} />
-				) : (
-					<article key={index} className="group flex w-full items-center justify-end gap-1" data-testid="harness-user-message">
-						<h3 className="sr-only">{t("harness.you")}</h3>
-						{onEdit && !editing && (
-							// Shown on hover or focus; always on touch, where there is no hover.
-							<button
-								type="button"
-								onClick={onEdit}
-								aria-label={t("harness.editMessage")}
-								title={t("harness.editMessage")}
-								className={`ghost flex shrink-0 items-center justify-center rounded-md p-1.5 text-fg-muted opacity-0 transition-opacity hover:text-fg focus-visible:opacity-100 group-hover:opacity-100 max-sm:opacity-100 [@media(pointer:coarse)]:opacity-100 ${TOUCH_TARGET}`}
-								data-testid="harness-edit-message"
-							>
-								<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-									<path d="M11.5 2.5l2 2L6 12l-2.75.75L4 10l7.5-7.5z" />
-								</svg>
-							</button>
-						)}
-						<p className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-raised px-3.5 py-2 text-sm text-fg ${editing ? "opacity-60" : ""}`}>{part.text}</p>
-					</article>
-				),
-			)}
-			{edited && (
-				<span className="text-xs text-fg-muted" data-testid="harness-edited">
-					{t("harness.edited")}
-				</span>
-			)}
-		</div>
+		<>
+			{shown.map((part, index) => (
+				<StreamRow key={index} at={index === 0 ? at : null} glyph={part.kind === "agent-message" ? "traffic" : "you"}>
+					{part.kind === "agent-message" ? (
+						<TrafficCard part={part} projectId={projectId} taskId={taskId} />
+					) : (
+						<article className={`group flex min-w-0 items-start gap-2 rounded-lg border-s-2 border-accent bg-accent/5 py-1.5 pe-1.5 ps-3 ${editing ? "opacity-60" : ""}`} data-testid="harness-user-message">
+							<h3 className="sr-only">{t("harness.you")}</h3>
+							<p className="min-w-0 flex-1 whitespace-pre-wrap break-words py-0.5 text-sm text-fg">{part.text}</p>
+							{onEdit && !editing && (
+								// Shown on hover or focus; always on touch, where there is no hover.
+								<button
+									type="button"
+									onClick={onEdit}
+									aria-label={t("harness.editMessage")}
+									title={t("harness.editMessage")}
+									className={`ghost flex shrink-0 items-center justify-center rounded-md p-1.5 text-fg-muted opacity-0 transition-opacity hover:text-fg focus-visible:opacity-100 group-hover:opacity-100 max-sm:opacity-100 [@media(pointer:coarse)]:opacity-100 ${TOUCH_TARGET}`}
+									data-testid="harness-edit-message"
+								>
+									<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+										<path d="M11.5 2.5l2 2L6 12l-2.75.75L4 10l7.5-7.5z" />
+									</svg>
+								</button>
+							)}
+						</article>
+					)}
+					{edited && index === shown.length - 1 && (
+						<span className="mt-1 block text-xs text-fg-muted" data-testid="harness-edited">
+							{t("harness.edited")}
+						</span>
+					)}
+				</StreamRow>
+			))}
+		</>
 	);
 });
 
@@ -337,6 +344,9 @@ export interface AgentMessageProps {
 	pendingQuestion?: HarnessQuestion | null;
 	/** How the user answered this message's question, when they did (H8 item 9). */
 	questionAnswer?: string;
+	/** Its gutter: the time when it shows one, and the agent's glyph where it starts speaking again. */
+	at?: string | null;
+	glyph?: RowGlyph | null;
 }
 
 /** A progress push renews the whole overlay; a message re-renders only when one of its own tools changed (review 2571 n6). */
@@ -346,42 +356,70 @@ export function sameOwnTools(prev: AgentMessageProps, next: AgentMessageProps): 
 	return next.blocks.every((block) => block.kind !== "tool" || prev.tools[block.id] === next.tools[block.id]);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, streaming = false, error, stopped = false, pendingQuestion = null, questionAnswer }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, streaming = false, error, stopped = false, pendingQuestion = null, questionAnswer, at = null, glyph = null }: AgentMessageProps) {
 	const t = useT();
 	const answeredId = questionAnswer === undefined ? null : lastQuestionId(blocks);
+	const shown: ReactNode[] = [];
+	// Consecutive calls of one step fold into a group; a question, a subagent or the agent's words end the step.
+	let step: ToolGroupCall[] = [];
+	const endStep = () => {
+		if (step.length > 1) shown.push(<ToolGroup key={`step:${step[0].id}`} calls={step} active={toolsRun} />);
+		else if (step.length === 1) shown.push(step[0].node);
+		step = [];
+	};
+	blocks.forEach((block, index) => {
+		const open = streaming && index === blocks.length - 1;
+		if (block.kind === "text") {
+			if (!block.text) return;
+			endStep();
+			shown.push(<TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} />);
+			return;
+		}
+		if (block.kind === "thinking") {
+			endStep();
+			shown.push(<ThinkingCard key={index} text={block.text} redacted={block.redacted} shortened={"shortened" in block && block.shortened} streaming={open} />);
+			return;
+		}
+		const live = tools[block.id];
+		const result = shownResult(("result" in block ? block.result : undefined) ?? live?.result, heldIds?.has(block.id) === true);
+		const question = result?.isError ? null : askedQuestion(block);
+		if (question) {
+			endStep();
+			// The question it waits on sits in the decision dock; the stream marks where it was asked.
+			if (pendingQuestion?.toolCallId === block.id) shown.push(<DecisionMarker key={block.id} taskId={taskId} decisionKey={questionDecision(block.id)} />);
+			else shown.push(<QuestionCard key={block.id} question={question} answer={answeredId === block.id ? questionAnswer : undefined} projectId={projectId} taskId={taskId} />);
+			return;
+		}
+		const state = toolState(result, toolsRun);
+		const card = (
+			<ToolCardChain
+				key={block.id}
+				id={block.id}
+				name={block.name}
+				args={block.args}
+				result={result}
+				tail={live?.tail}
+				state={state}
+				shortened={"shortened" in block && block.shortened}
+				projectId={projectId}
+				taskId={taskId}
+			/>
+		);
+		if (block.name === SUBAGENT_TOOL) {
+			endStep();
+			shown.push(card);
+		} else step.push({ id: block.id, state, node: card });
+	});
+	endStep();
 	return (
-		<article className="flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
-			<h3 className="sr-only">{t("harness.agent")}</h3>
-			{blocks.map((block, index) => {
-				const open = streaming && index === blocks.length - 1;
-				if (block.kind === "text") return block.text ? <TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} /> : null;
-				if (block.kind === "thinking") return <ThinkingCard key={index} text={block.text} redacted={block.redacted} shortened={"shortened" in block && block.shortened} streaming={open} />;
-				const live = tools[block.id];
-				const result = shownResult(("result" in block ? block.result : undefined) ?? live?.result, heldIds?.has(block.id) === true);
-				const question = result?.isError ? null : askedQuestion(block);
-				if (question) {
-					// The question it waits on sits in the decision dock; the stream marks where it was asked.
-					if (pendingQuestion?.toolCallId === block.id) return <DecisionMarker key={block.id} taskId={taskId} decisionKey={questionDecision(block.id)} />;
-					return <QuestionCard key={block.id} question={question} answer={answeredId === block.id ? questionAnswer : undefined} projectId={projectId} taskId={taskId} />;
-				}
-				return (
-					<ToolCardChain
-						key={block.id}
-						id={block.id}
-						name={block.name}
-						args={block.args}
-						result={result}
-						tail={live?.tail}
-						state={toolState(result, toolsRun)}
-						shortened={"shortened" in block && block.shortened}
-						projectId={projectId}
-						taskId={taskId}
-					/>
-				);
-			})}
-			{error && <p className="text-xs text-danger">{t("harness.replyFailed", { error })}</p>}
-			{stopped && <p className="text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
-		</article>
+		<StreamRow at={at} glyph={glyph}>
+			<article className="flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
+				<h3 className="sr-only">{t("harness.agent")}</h3>
+				{shown}
+				{error && <p className="text-xs text-danger">{t("harness.replyFailed", { error })}</p>}
+				{stopped && <p className="text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
+			</article>
+		</StreamRow>
 	);
 }, sameOwnTools);
 
@@ -531,7 +569,10 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	// When each run began, as the host's ledger says; a run started since the last read, from its push.
 	// How stored messages are told apart by run (`run-scope.ts`).
 	const pushedStarts = useRef(new Map<string, string>()).current;
-	if (live?.startedAt !== undefined && !pushedStarts.has(live.runId)) pushedStarts.set(live.runId, live.startedAt);
+	if (live?.startedAt !== undefined && !pushedStarts.has(live.runId)) {
+		pushedStarts.set(live.runId, live.startedAt);
+		if (pushedStarts.size > MAX_RUN_STARTS) pushedStarts.delete(pushedStarts.keys().next().value as string);
+	}
 	const ledgerStarts = state.status === "ready" ? state.conversation.runStarts : undefined;
 	const runStarts = useMemo(() => new Map([...pushedStarts, ...Object.entries(ledgerStarts ?? {})]), [pushedStarts, ledgerStarts, live?.runId]);
 	// pi stores a message with its tool calls at its end, before the first starts: a view that opened in between
@@ -727,6 +768,62 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 			: []),
 	];
 
+	// In reading order: each row's gutter depends on the rows above it.
+	const timeOf = gutterTimes();
+	const speaker = gutterSpeakers();
+	const messageRows = messages.map((message, index) => {
+		if (folded.has(index)) return null;
+		const key = messageKey(message, index);
+		if (message.role === "user") {
+			speaker("you");
+			return <UserMessage key={key} at={timeOf(message.at)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
+		}
+		if (message.role === "approval") {
+			return (
+				<ItemScopeContext.Provider key={key} value={storedItemScope(message.id)}>
+					<StreamRow at={timeOf(message.at)}>
+						<ApprovalRecord decision={message.decision} blocks={message.blocks} projectId={projectId} taskId={taskId} />
+					</StreamRow>
+				</ItemScopeContext.Provider>
+			);
+		}
+		if (message.role === "compaction") {
+			speaker(null);
+			return <CompactionDivider key={key} tokensBefore={message.tokensBefore} />;
+		}
+		const waitsHere = pendingApproval && message.blocks.some((block) => block.kind === "tool" && block.id === pendingApproval.calls[0]?.toolCallId);
+		return (
+			<ItemScopeContext.Provider key={key} value={storedItemScope(message.id)}>
+				{dividers.has(index) && (
+					<div className="flex items-center gap-3 text-xs text-fg-muted" data-testid="harness-model-divider">
+						<span aria-hidden className="h-px flex-1 bg-edge" />
+						<span>{t("harness.modelChanged", { model: dividers.get(index) as string })}</span>
+						<span aria-hidden className="h-px flex-1 bg-edge" />
+					</div>
+				)}
+				<AgentMessage
+					blocks={message.blocks}
+					tools={tools}
+					toolsRun={storedToolsRun && index > lastPrompt}
+					heldIds={heldIds}
+					error={message.error}
+					stopped={message.stopped}
+					pendingQuestion={pendingQuestion}
+					questionAnswer={answers.get(index)}
+					at={timeOf(message.at)}
+					glyph={speaker("agent")}
+					projectId={projectId}
+					taskId={taskId}
+				/>
+				{waitsHere && <StreamRow>{pendingApproval.expired ? <ApprovalCard approval={pendingApproval} onDecide={decideApproval} /> : <DecisionMarker taskId={taskId} decisionKey={APPROVAL_DECISION} />}</StreamRow>}
+			</ItemScopeContext.Provider>
+		);
+	});
+	const showLivePrompt = Boolean(live?.prompt) && !liveFolded;
+	const livePromptAt = showLivePrompt ? timeOf(live?.startedAt) : null;
+	if (showLivePrompt) speaker("you");
+	const liveGlyph = liveTurn && liveTurn.blocks.length > 0 ? speaker("agent") : null;
+
 	return (
 		<section data-testid="harness-conversation-view" aria-label={t("harness.conversationLabel")} className="relative flex h-full w-full min-h-0 flex-col bg-base">
 			<div className="relative min-h-0 flex-1">
@@ -740,69 +837,42 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 							{shownEnd && <div className="mt-3"><TurnEndLine end={shownEnd} /></div>}
 						</div>
 					) : (
-						<div ref={followContent} className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-5">
+						<div ref={followContent} className="mx-auto flex w-full max-w-[52rem] flex-col gap-5 px-4 py-5 [container-type:inline-size]">
 							{state.conversation.truncated && (
 								<p className="text-center text-xs text-fg-muted" data-testid="harness-older-hidden">
 									{t("harness.olderHidden")}
 								</p>
 							)}
-							{messages.map((message, index) =>
-								folded.has(index) ? null : message.role === "user" ? (
-									<UserBubble key={messageKey(message, index)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />
-								) : message.role === "approval" ? (
-									<ItemScopeContext.Provider key={messageKey(message, index)} value={storedItemScope(message.id)}>
-										<ApprovalRecord decision={message.decision} blocks={message.blocks} projectId={projectId} taskId={taskId} />
-									</ItemScopeContext.Provider>
-								) : message.role === "compaction" ? (
-									<CompactionDivider key={messageKey(message, index)} tokensBefore={message.tokensBefore} />
-								) : (
-									<ItemScopeContext.Provider key={messageKey(message, index)} value={storedItemScope(message.id)}>
-									{dividers.has(index) && (
-										<div className="flex items-center gap-3 text-xs text-fg-muted" data-testid="harness-model-divider">
-											<span aria-hidden className="h-px flex-1 bg-edge" />
-											<span>{t("harness.modelChanged", { model: dividers.get(index) as string })}</span>
-											<span aria-hidden className="h-px flex-1 bg-edge" />
-										</div>
-									)}
-									<AgentMessage
-										blocks={message.blocks}
-										tools={tools}
-										toolsRun={storedToolsRun && index > lastPrompt}
-										heldIds={heldIds}
-										error={message.error}
-										stopped={message.stopped}
-										pendingQuestion={pendingQuestion}
-										questionAnswer={answers.get(index)}
-										projectId={projectId}
-										taskId={taskId}
-									/>
-									{pendingApproval && message.blocks.some((block) => block.kind === "tool" && block.id === pendingApproval.calls[0]?.toolCallId) && (
-										pendingApproval.expired ? <ApprovalCard approval={pendingApproval} onDecide={decideApproval} /> : <DecisionMarker taskId={taskId} decisionKey={APPROVAL_DECISION} />
-									)}
-									</ItemScopeContext.Provider>
-								),
-							)}
-							{live?.prompt && !liveFolded && <UserBubble text={live.prompt} parts={live.parts} projectId={projectId} taskId={taskId} />}
+							{messageRows}
+							{live && showLivePrompt && <UserMessage at={livePromptAt} text={live.prompt} parts={live.parts} projectId={projectId} taskId={taskId} />}
 							{liveTurn && liveTurn.blocks.length > 0 && (
 								<ItemScopeContext.Provider value={liveItemScope(liveTurn.runId)}>
-									<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun heldIds={heldIds} projectId={projectId} taskId={taskId} streaming={liveTurn.open} />
+									<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun heldIds={heldIds} projectId={projectId} taskId={taskId} streaming={liveTurn.open} glyph={liveGlyph} />
 								</ItemScopeContext.Provider>
 							)}
-							{liveApproval && (liveApproval.expired ? <ApprovalCard approval={liveApproval} onDecide={decideApproval} /> : <DecisionMarker taskId={taskId} decisionKey={APPROVAL_DECISION} />)}
+							{liveApproval && <StreamRow>{liveApproval.expired ? <ApprovalCard approval={liveApproval} onDecide={decideApproval} /> : <DecisionMarker taskId={taskId} decisionKey={APPROVAL_DECISION} />}</StreamRow>}
 							{activity && !liveApproval && (
-								<p className="dev3-ui" data-testid="harness-working">
-									<span className="status text-xs">
-										<span aria-hidden="true" className="dot motion-safe:animate-pulse" />
-										{liveTurn?.compact ? t("harness.compacting") : activity === "working" ? t("harness.working") : activity === "thinking" ? t("harness.activityThinking") : t("harness.activityTool", { tool: activity.tool })}
-									</span>
-								</p>
+								<StreamRow>
+									<p className="dev3-ui" data-testid="harness-working">
+										<span className="status text-xs">
+											<span aria-hidden="true" className="dot motion-safe:animate-pulse" />
+											{liveTurn?.compact ? t("harness.compacting") : activity === "working" ? t("harness.working") : activity === "thinking" ? t("harness.activityThinking") : t("harness.activityTool", { tool: activity.tool })}
+										</span>
+									</p>
+								</StreamRow>
 							)}
 							{interrupted && !live && !ended && (
-								<p className="text-xs text-fg-muted text-pretty" data-testid="harness-interrupted">
-									{t("harness.interrupted")}
-								</p>
+								<StreamRow>
+									<p className="text-xs text-fg-muted text-pretty" data-testid="harness-interrupted">
+										{t("harness.interrupted")}
+									</p>
+								</StreamRow>
 							)}
-							{!live && shownEnd && !(shownEnd.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && <TurnEndLine end={shownEnd} />}
+							{!live && shownEnd && !(shownEnd.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && (
+								<StreamRow>
+									<TurnEndLine end={shownEnd} />
+								</StreamRow>
+							)}
 						</div>
 					)}
 					</OpenToolsContext.Provider>

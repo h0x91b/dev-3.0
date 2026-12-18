@@ -234,6 +234,9 @@ export interface FailedAgentExtension {
 	error: string;
 }
 
+/** How many of the newest run starts the host sends and the view keeps: an older run settled long ago. */
+export const MAX_RUN_STARTS = 50;
+
 export interface HarnessConversation {
 	/** The newest messages only, oldest first. */
 	messages: HarnessTranscriptMessage[];
@@ -245,7 +248,7 @@ export interface HarnessConversation {
 	runningMessage: HarnessStreamBlock[] | null;
 	/** The running turn is the user's `/compact`. */
 	runningCompact?: true;
-	/** When each run of this conversation started (ledger `run-start.at`), by run id: what tells stored messages apart by run. */
+	/** When the newest runs of this conversation started (ledger `run-start.at`), by run id: what tells stored messages apart by run. */
 	runStarts: Record<string, string>;
 	/** The last turn started and never ended, and no dev3 runs it now: it died with the dev3 that ran it. */
 	interrupted: boolean;
