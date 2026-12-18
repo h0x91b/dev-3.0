@@ -122,6 +122,8 @@ describe("subagentRequest", () => {
 		sessionDir: "own",
 		sessionId: "own",
 		prompt: "own",
+		// A child runs its task; a compaction is the parent's own turn (H8 item 6).
+		compact: "excluded",
 		model: "own",
 		foreignCode: "copied",
 		projectTrusted: "copied",
@@ -134,7 +136,6 @@ describe("subagentRequest", () => {
 		approvals: "copied",
 		liveConfirmMs: "copied",
 		decision: "excluded",
-		compact: "excluded",
 		subagent: "own",
 	};
 
