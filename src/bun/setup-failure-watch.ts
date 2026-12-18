@@ -45,11 +45,17 @@ export function stopSetupFailureWatch(taskId: string): void {
 	timers.delete(taskId);
 }
 
-// Reruns can overlap startup. Each wrapper replaces its own pending marker with exit code zero.
+// A retry supersedes a failed startup only after its own pending marker is in place.
 export function beginForeignSetup(taskId: string, run: "startup" | "rerun"): string {
 	const path = run === "startup" ? setupSuccessPath(taskId) : dev3TaskTempPath(taskId, "setup-rerun-ready");
 	rmSync(path, { force: true });
 	writeFileSync(path, "pending", { flag: "wx" });
+	if (run === "rerun") {
+		const startup = setupSuccessPath(taskId);
+		if (existsSync(startup) && /^-?[1-9]\d*$/.test(readFileSync(startup, "utf8").trim())) {
+			rmSync(startup, { force: true });
+		}
+	}
 	return path;
 }
 

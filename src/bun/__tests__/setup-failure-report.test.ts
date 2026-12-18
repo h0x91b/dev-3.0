@@ -76,7 +76,10 @@ describe("setup wrapper — recording a failed setupScript", () => {
 			launchMode: "blocking",
 		});
 		const lines = script.split("\n").map((line) => line.trim());
-		const marker = lines.findIndex((line) => line === `printf '%s' "$S" > '/tmp/dev3-T-setup-ready'`);
+		const writeMarker = `printf '%s' "$S" > '/tmp/dev3-T-setup-ready'`;
+		const failure = lines.indexOf(`printf '%s' "$S" > '/tmp/dev3-T-setup-exit'`);
+		expect(lines[failure - 1]).toBe(writeMarker);
+		const marker = lines.lastIndexOf(writeMarker);
 		const launch = lines.findIndex((line) => line === `exec '/bin/zsh' '/tmp/dev3-T-cmd.sh'`);
 		expect(marker).toBeGreaterThan(lines.findIndex((line) => line.includes("✓ Setup done")));
 		expect(launch).toBeGreaterThan(marker);
@@ -192,6 +195,16 @@ describe("watchSetupFailure", () => {
 	const successPath = () => join(dir, `dev3-${TASK}-setup-ready`);
 	const agentPanePath = () => join(dir, `dev3-${TASK}-setup-agent-pane`);
 	const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+
+	it("allows trust after a successful retry of a failed initial setup", () => {
+		const startup = watch.beginForeignSetup(TASK, "startup");
+		writeFileSync(startup, "17");
+		expect(watch.isSetupPending(TASK)).toBe(true);
+		const rerun = watch.beginForeignSetup(TASK, "rerun");
+		expect(watch.isSetupPending(TASK)).toBe(true);
+		writeFileSync(rerun, "0");
+		expect(watch.isSetupPending(TASK)).toBe(false);
+	});
 
 	it("requires both startup and an overlapping rerun to finish before trust", () => {
 		const startup = watch.beginForeignSetup(TASK, "startup");
