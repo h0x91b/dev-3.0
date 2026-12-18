@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import TaskImageViewer from "../TaskImageViewer";
 import { I18nProvider } from "../../i18n";
@@ -252,6 +252,46 @@ describe("TaskImageViewer — a --vs pair is one item of the history", () => {
 		expect(bLabel()).toHaveTextContent("three.png");
 		expect(cell(0)).toHaveAttribute("aria-current", "true");
 
+		await userEvent.click(cell(2));
+		expect(aLabel()).toHaveTextContent("before.png");
+		expect(bLabel()).toHaveTextContent("after.png");
+	});
+
+	it("treats an arrow or Home/End past either end as no step: compare and a picked side stay", async () => {
+		renderViewer(HISTORY, 0);
+		await screen.findByTestId("viewer-main-image");
+		key("v", "KeyV");
+		expect(await screen.findByTestId("compare-stage")).toBeInTheDocument();
+		key("ArrowLeft", "ArrowLeft");
+		key("Home", "Home");
+		expect(screen.getByTestId("compare-stage")).toBeInTheDocument();
+		expect(aLabel()).toHaveTextContent("one.png");
+
+		const tail = [img("one", "one.png"), img("before", "before.png"), img("after", "after.png", { compareWith: "before" })];
+		cleanup();
+		renderViewer(tail, 2);
+		await screen.findByTestId("compare-stage");
+		fireEvent.change(screen.getByTestId("compare-pick-b"), { target: { value: "one" } });
+		key("ArrowRight", "ArrowRight");
+		key("End", "End");
+		expect(aLabel()).toHaveTextContent("before.png");
+		expect(bLabel()).toHaveTextContent("one.png");
+	});
+
+	it("labels rail cells by their role on the stage, so a hand-picked B is the only B", async () => {
+		renderViewer(HISTORY, 2);
+		await screen.findByTestId("compare-stage");
+		fireEvent.change(screen.getByTestId("compare-pick-b"), { target: { value: "three" } });
+		const badges = () => Array.from(document.querySelectorAll("[data-testid='viewer-thumb-side']")).map((badge) => badge.textContent);
+		expect(badges()).toEqual(["A", "B"]);
+		expect(cell(3).querySelector("[data-testid='viewer-thumb-side']")).toHaveTextContent("B");
+	});
+
+	it("brings the published order back when the pair's cell is clicked after a swap", async () => {
+		renderViewer(HISTORY, 2);
+		await screen.findByTestId("compare-stage");
+		key("x", "KeyX");
+		expect(aLabel()).toHaveTextContent("after.png");
 		await userEvent.click(cell(2));
 		expect(aLabel()).toHaveTextContent("before.png");
 		expect(bLabel()).toHaveTextContent("after.png");

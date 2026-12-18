@@ -459,7 +459,6 @@ interface MediaCompareToolbarProps {
 	durations: { a: number; b: number } | null;
 }
 
-/** The strip above the compare stage: layout, which version is B, swap, sound and loop. */
 /** One side's version: a picker when there is anything else to pick, else just its name. */
 function VersionPicker({ item, choices, onPick, label, testId }: { item: SharedImage; choices: SharedImage[]; onPick: (id: string) => void; label: string; testId: string }) {
 	if (choices.length < 2) return <span className="max-w-[14rem] truncate" title={item.originalPath}>{item.name}</span>;
@@ -479,6 +478,7 @@ function VersionPicker({ item, choices, onPick, label, testId }: { item: SharedI
 	);
 }
 
+/** The strip above the compare stage: layout, which versions are A and B, swap, sound and loop. */
 export function MediaCompareToolbar(props: MediaCompareToolbarProps) {
 	const { kind, layout, onLayout, audible, onAudible, loop, onToggleLoop, a, b, candidates, aCandidates, onPickA, onPickB, onSwap, zoomed, onResetZoom, durations } = props;
 	const t = useT();

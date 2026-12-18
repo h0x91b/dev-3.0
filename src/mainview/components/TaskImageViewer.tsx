@@ -327,8 +327,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		const entry = entries[Math.max(0, Math.min(entries.length - 1, target))];
 		if (!entry) return;
 		if (entry.b) {
-			const shown = comparing && current && compareB ? [current.id, compareB.id] : [];
-			if (!(shown.includes(entry.a.id) && shown.includes(entry.b.id))) openPair(entry.a, entry.b);
+			if (!(comparing && current?.id === entry.a.id && compareB?.id === entry.b.id)) openPair(entry.a, entry.b);
 			return;
 		}
 		setIndex(media.indexOf(entry.a));
@@ -709,7 +708,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		return () => { cancelled = true; };
 	}, [images, loadImage]);
 
-	const go = useCallback((delta: number) => selectEntry(entryIndex + delta), [selectEntry, entryIndex]);
+	// Past either end is no step at all: re-selecting the current entry would end a compare or drop a picked side.
+	const go = useCallback((delta: number) => {
+		const target = entryIndex + delta;
+		if (target >= 0 && target < entries.length) selectEntry(target);
+	}, [selectEntry, entryIndex, entries.length]);
 
 	// Hide the WebGL terminal behind the viewer (see the class docstring).
 	useEffect(() => {
@@ -803,8 +806,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			if (toolKey) { consume(); chooseMarkTool(toolKey.kind); return; }
 			if (e.key === "ArrowRight") { consume(); go(1); }
 			else if (e.key === "ArrowLeft") { consume(); go(-1); }
-			else if (e.key === "Home") { consume(); selectEntry(0); }
-			else if (e.key === "End") { consume(); selectEntry(entries.length - 1); }
+			else if (e.key === "Home") { consume(); if (entryIndex > 0) selectEntry(0); }
+			else if (e.key === "End") { consume(); if (entryIndex < entries.length - 1) selectEntry(entries.length - 1); }
 			else if (e.key === "f" || e.key === "F") { consume(); setFullscreen((v) => !v); }
 		}
 		function onKeyUp(e: KeyboardEvent) {
@@ -818,7 +821,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			window.removeEventListener("keydown", onKey, { capture: true });
 			window.removeEventListener("keyup", onKeyUp, { capture: true });
 		};
-	}, [go, selectEntry, onClose, entries.length, fullscreen, fps, canComment, clip, commentAtPlayhead, frameHold, toggleAnnotate, chooseMarkTool, canCompare, compare, comparing, toggleCompare, swapCompare, toggleCompareLoop]);
+	}, [go, selectEntry, onClose, entryIndex, entries.length, fullscreen, fps, canComment, clip, commentAtPlayhead, frameHold, toggleAnnotate, chooseMarkTool, canCompare, compare, comparing, toggleCompare, swapCompare, toggleCompareLoop]);
 
 	useEffect(() => {
 		thumbStripRef.current?.querySelector<HTMLElement>(`[data-thumb-index="${entryIndex}"]`)?.scrollIntoView({ inline: "center", block: "nearest" });
@@ -1565,16 +1568,20 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 									} ${isNew ? "ring-2 ring-success/60 ring-offset-1 ring-offset-raised" : ""}`}
 								>
 									{entry.b ? (
-										([["A", entry.a], ["B", entry.b]] as const).map(([letter, item]) => (
+										([["A", entry.a], ["B", entry.b]] as const).map(([published, item]) => {
+											// Comparing, a half is labelled by its role on the stage, so the rail never shows two Bs.
+											const letter = !comparing ? published : item.id === current.id ? "A" : item.id === compareB?.id ? "B" : null;
+											return (
 											<span key={item.id} data-testid="viewer-thumb-pair-half" className="relative h-full min-w-0 flex-1 overflow-hidden">
-												<span aria-hidden="true" className="absolute left-0.5 top-0.5 z-10 rounded bg-black/75 px-1 text-micro font-semibold text-white">{letter}</span>
+												{letter && <span aria-hidden="true" data-testid="viewer-thumb-side" className="absolute left-0.5 top-0.5 z-10 rounded bg-black/75 px-1 text-micro font-semibold text-white">{letter}</span>}
 												{thumbFace(item)}
 											</span>
-										))
+											);
+										})
 									) : (
 										<>
 											{side && (
-												<span aria-hidden="true" className="absolute left-0.5 top-0.5 z-10 rounded bg-black/75 px-1 text-micro font-semibold text-white">{side === "b" ? "B" : "A"}</span>
+												<span aria-hidden="true" data-testid="viewer-thumb-side" className="absolute left-0.5 top-0.5 z-10 rounded bg-black/75 px-1 text-micro font-semibold text-white">{side === "b" ? "B" : "A"}</span>
 											)}
 											{thumbFace(entry.a)}
 										</>
