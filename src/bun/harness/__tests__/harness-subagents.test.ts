@@ -28,6 +28,7 @@ const PARENT: HarnessTurnRequest = {
 	sessionId: "dev3-task-1",
 	prompt: "the parent's own prompt",
 	model: { provider: "fake", id: "parent-model" },
+	thinkingLevel: "high",
 	foreignCode: true,
 	projectTrusted: true,
 	taskEnv: { DEV3_TASK_ID: "task-1" },
@@ -125,6 +126,7 @@ describe("subagentRequest", () => {
 		// A child runs its task; a compaction is the parent's own turn (H8 item 6).
 		compact: "excluded",
 		model: "own",
+		thinkingLevel: "copied",
 		foreignCode: "copied",
 		projectTrusted: "copied",
 		taskEnv: "own",

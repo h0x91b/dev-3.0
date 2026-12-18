@@ -23,6 +23,8 @@ export interface FakeRequestLog {
 	meters: string[];
 	/** Every message exactly as sent, meters included: shows whether each request extends the one before it. */
 	raw: string[];
+	/** The effort pi asked for (`reasoning_effort`); absent when it sent none. */
+	reasoningEffort?: string;
 }
 
 export interface FakeOpenAI {
@@ -76,6 +78,7 @@ export const FAKE_MODELS = [
 	"fake-park-stop",
 	"fake-flaky",
 	"fake-subagent",
+	"fake-reasoning",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -86,7 +89,9 @@ export function fakeModelsJson(baseUrl: string, apiKey = "fake"): string {
 			: id === "fake-flaky"
 				? // Priced, so the attempt pi retries carries a cost (review 2662 D1): $1000 per million tokens.
 					{ id, contextWindow: 128_000, cost: { input: 1000, output: 1000, cacheRead: 0, cacheWrite: 0 } }
-				: { id, contextWindow: 128_000 },
+				: id === "fake-reasoning"
+					? { id, contextWindow: 128_000, reasoning: true }
+					: { id, contextWindow: 128_000 },
 	);
 	return JSON.stringify({ providers: { fake: { baseUrl, api: "openai-completions", apiKey, models } } }, null, 2);
 }
@@ -154,6 +159,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				model: string;
 				messages?: ChatMessage[];
 				tools?: { function?: { name?: string } }[];
+				reasoning_effort?: string;
 			};
 			// dev3's meters ride on every call as user messages: logged, then set aside so the scripts below see the
 			// conversation as a model would read it.
@@ -169,6 +175,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				authorization: req.headers.get("authorization") ?? "",
 				meters,
 				raw: (body.messages ?? []).map((message) => JSON.stringify(message)),
+				...(body.reasoning_effort ? { reasoningEffort: body.reasoning_effort } : {}),
 				system: messages
 					.filter((m) => m.role === "system" || m.role === "developer")
 					.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
@@ -296,7 +303,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = [...reasoning(...FAKE_THINKING), ...toolCalls([{ name: "bash", args: { command: FAKE_THINK_COMMAND } }])];
 			} else if (body.model === "fake-markdown") {
 				parts = text(...FAKE_MARKDOWN_REPLY);
-			} else if (afterTool || body.model === "fake-text" || body.model === "fake-slow") {
+			} else if (afterTool || body.model === "fake-text" || body.model === "fake-slow" || body.model === "fake-reasoning") {
 				parts = text(`done after ${messages.length} messages`);
 			} else if (body.model === "fake-ext") {
 				parts = toolCalls([{ name: "contract_echo", args: { text: "hi" } }]);

@@ -23,6 +23,7 @@ import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SubagentPool, subagentExtension } from
 export type PiModule = typeof import("./pi-entry");
 type AgentSession = Awaited<ReturnType<PiModule["createAgentSession"]>>["session"];
 type SettingsManager = ReturnType<PiModule["SettingsManager"]["create"]>;
+type ThinkingLevelOption = NonNullable<Parameters<PiModule["createAgentSession"]>[0]>["thinkingLevel"];
 
 export interface HarnessTurnHandle {
 	readonly done: Promise<HarnessTurnResult>;
@@ -280,6 +281,19 @@ export interface HarnessTurnHooks {
 	prepareRuntime?: (runtime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>) => Promise<void>;
 	/** Shared with the turn's subagents: one live confirm open at a time. Absent: the turn makes its own. */
 	confirmQueue?: ConfirmQueue;
+}
+
+/**
+ * The turn's effort: the task's pick, else the account's default (per model, then global), else pi's. Never left to pi
+ * on a resumed session, which would restore the last pick and outlive a switch back to the default (H8 item 4).
+ */
+export function thinkingLevelFor(
+	picked: string | undefined,
+	settings: { getModelThinkingLevel(provider: string, id: string): string | undefined; getDefaultThinkingLevel(): string | undefined },
+	model: { provider: string; id: string } | undefined,
+	fallback: string,
+): string {
+	return picked ?? (model ? settings.getModelThinkingLevel(model.provider, model.id) : undefined) ?? settings.getDefaultThinkingLevel() ?? fallback;
 }
 
 export function startHarnessTurn(
@@ -570,6 +584,7 @@ export function startHarnessTurn(
 			resourceLoader,
 			sessionManager,
 			settingsManager,
+			thinkingLevel: thinkingLevelFor(request.thinkingLevel, settingsManager, model ?? undefined, pi.DEFAULT_THINKING_LEVEL) as ThinkingLevelOption,
 			customTools: [bash],
 			...(request.subagent?.role === "scout" ? { tools: [...SCOUT_TOOLS] } : {}),
 		});

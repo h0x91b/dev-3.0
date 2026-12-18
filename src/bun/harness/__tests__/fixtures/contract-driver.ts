@@ -226,6 +226,27 @@ async function unwrappedAccountControl(markers: { npmCommand: string; mcp: strin
 }
 
 const scenarios: Record<string, () => Promise<unknown>> = {
+	"thinking-level": async () => {
+		// H8 item 4: the task's effort reaches the provider; without one the account's default does, never a past pick.
+		const worker = spawnWorker();
+		const listed = await worker.models();
+		const effort = async (overrides: Partial<HarnessTurnRequest>) => {
+			const before = fake.requests.length;
+			const turn = await observe(worker, request(overrides));
+			return { outcome: turn.result.outcome, efforts: fake.requests.slice(before).map((r) => r.reasoningEffort ?? null) };
+		};
+		const reasoning = { provider: "fake", id: "fake-reasoning" };
+		const high = await effort({ model: reasoning, thinkingLevel: "high", sessionId: "thinking" });
+		const resumed = await effort({ model: reasoning, sessionId: "thinking" });
+		const plain = await effort({ model: { provider: "fake", id: "fake-text" }, thinkingLevel: "high" });
+		await worker.terminate();
+		return {
+			levels: Object.fromEntries(listed.filter((model) => model.id === "fake-reasoning" || model.id === "fake-text").map((model) => [model.id, model.thinkingLevels ?? null])),
+			high,
+			resumed,
+			plain,
+		};
+	},
 	/** H8 items 1 and 2: only the account's own providers, and the ChatGPT list from the backend it signs in to. */
 	async "account-models"() {
 		const origin = new URL(fake.baseUrl).origin;

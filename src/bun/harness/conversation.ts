@@ -13,6 +13,7 @@ import type {
 	HarnessConversation,
 	HarnessConversationEvent,
 	HarnessModelOption,
+	HarnessThinkingLevel,
 	HarnessUsage,
 	HarnessModelRef,
 	HarnessStreamBlock,
@@ -24,6 +25,7 @@ import type {
 	HarnessUserPart,
 	FailedAgentExtension,
 } from "../../shared/harness-conversation";
+import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -214,6 +216,8 @@ export interface ConversationTask {
 	accountLabel?: string | null;
 	/** `dev3ConfigId`: the approval mode and the model picked over the account's default. */
 	configId?: string | null;
+	/** The effort picked over the account's default. */
+	harnessThinkingLevel?: string | null;
 }
 
 export interface ConversationDeps {
@@ -242,6 +246,8 @@ export interface ConversationDeps {
 	dropped?: (ids: TaskIds, drop: InboxDrop) => void;
 	/** Stores the variant's new `configId` (a model picked in the composer). */
 	saveConfigId?: (ids: TaskIds, configId: string) => Promise<void>;
+	/** Stores the variant's effort (null: back to the account's default). */
+	saveThinkingLevel?: (ids: TaskIds, level: HarnessThinkingLevel | null) => Promise<void>;
 	/** Fixes the variant's account for its life, with the label that names it once removed. */
 	saveAccount?: (ids: TaskIds, account: { accountId: string; accountLabel: string }) => Promise<void>;
 	/** The worktree's commit, checked again before an approved batch runs. */
@@ -307,7 +313,8 @@ export class HarnessConversations {
 		const account = { id: accountId, label, email: found?.email ?? null, signedIn: found?.signedIn === true, status } as const;
 		if (status !== "ready") return { account, choice: null };
 		const model = parseDev3ConfigId(task.configId)?.model ?? this.deps.defaultModel(accountId);
-		return { account, choice: { accountId, model } };
+		const thinkingLevel = isHarnessThinkingLevel(task.harnessThinkingLevel) ? task.harnessThinkingLevel : null;
+		return { account, choice: { accountId, model, thinkingLevel } };
 	}
 
 	/** The first turn fixes an unfixed variant on the account it runs on: a later default change never moves it. */
@@ -380,7 +387,11 @@ export class HarnessConversations {
 	async models(accountId: string): Promise<HarnessModelOption[]> {
 		this.assertEnabled();
 		// Listing models loads no extension: the plain worker answers, and the extension store stays off this read path.
-		return this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: "" }).models();
+		const models = await this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: "" }).models();
+		return models.map(({ thinkingLevels, ...model }) => {
+			const levels = (thinkingLevels ?? []).filter(isHarnessThinkingLevel);
+			return levels.length > 1 ? { ...model, thinkingLevels: levels } : model;
+		});
 	}
 
 	/**
@@ -408,6 +419,15 @@ export class HarnessConversations {
 		const configId = dev3ConfigId(mode, model);
 		await this.deps.saveConfigId({ projectId: project.id, taskId: task.id }, configId);
 		return this.composer({ ...task, configId });
+	}
+
+	/** The effort for the variant's next turns, like the model: pi clamps it to what the model offers. */
+	async setThinkingLevel(project: StorageProject & { id: string }, task: ConversationTask, level: HarnessThinkingLevel | null): Promise<HarnessComposerState> {
+		this.assertEnabled();
+		if (level !== null && !isHarnessThinkingLevel(level)) throw new Error("Unknown effort level");
+		if (!this.deps.saveThinkingLevel) throw new Error("This dev3 cannot store a harness task's effort");
+		await this.deps.saveThinkingLevel({ projectId: project.id, taskId: task.id }, level);
+		return this.composer({ ...task, harnessThinkingLevel: level });
 	}
 
 	/** The messages waiting in the task's inbox, oldest first; a file that can never be sent is dropped on the way. */
@@ -755,6 +775,7 @@ export class HarnessConversations {
 			inboxIds,
 			stoppedBy: () => entry.stoppedBy,
 			model: choice.model ?? undefined,
+			...(choice.thinkingLevel ? { thinkingLevel: choice.thinkingLevel } : {}),
 			approvals: this.approvalsOn(task),
 			liveConfirmMs: this.deps.liveConfirmMs ?? HARNESS_LIVE_CONFIRM_MS,
 			onConfirm: (message) => this.onConfirm(ids, entry, message),

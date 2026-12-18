@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
 	HarnessBlock,
 	HarnessModelRef,
+	HarnessThinkingLevel,
 	HarnessConversation,
 	HarnessConversationEvent,
 	HarnessToolResult,
@@ -154,5 +155,13 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		[projectId, taskId],
 	);
 
-	return { state, live, tools, ended, reload, setModel };
+	const setThinkingLevel = useCallback(
+		async (level: HarnessThinkingLevel | null) => {
+			const composer = await api.request.setHarnessThinkingLevel({ projectId, taskId, level });
+			setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, composer } } : current));
+		},
+		[projectId, taskId],
+	);
+
+	return { state, live, tools, ended, reload, setModel, setThinkingLevel };
 }

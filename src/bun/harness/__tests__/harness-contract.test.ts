@@ -79,6 +79,7 @@ const SCENARIOS = [
 	"meter-edges",
 	"meter-subscription",
 	"composer-commands",
+	"thinking-level",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -236,6 +237,16 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			{ role: "assistant" },
 		]);
 		expect(out.usage.replies).toBe(3);
+	});
+
+	it("lists a reasoning model's effort levels and sends the task's effort, else the account's default even on a resumed session (H8 item 4)", () => {
+		type Effort = { outcome: string; efforts: (string | null)[] };
+		const out = output<{ levels: Record<string, string[] | null>; high: Effort; resumed: Effort; plain: Effort }>("thinking-level");
+		expect(out.levels).toEqual({ "fake-reasoning": ["off", "minimal", "low", "medium", "high"], "fake-text": null });
+		expect(out.high).toEqual({ outcome: "settled", efforts: ["high"] });
+		// Same session, no pick: pi would restore "high"; dev3 sends the default instead.
+		expect(out.resumed).toEqual({ outcome: "settled", efforts: ["medium"] });
+		expect(out.plain).toEqual({ outcome: "settled", efforts: [null] });
 	});
 
 	it("resolves a prompt an extension command handles with no run and no model request", () => {
@@ -793,7 +804,7 @@ describe("conversation (H2b)", () => {
 	it("sends three messages and reads them back from pi's session as text-only user and assistant turns", () => {
 		const out = output<Conversation>("conversation");
 		expect(out.before.messages).toEqual([]);
-		expect(out.before.composer.choice).toEqual({ accountId: "contract", model: { provider: "fake", id: "fake-text" } });
+		expect(out.before.composer.choice).toEqual({ accountId: "contract", model: { provider: "fake", id: "fake-text" }, thinkingLevel: null });
 		expect(out.after.runningRunId).toBeNull();
 		expect(out.after.messages.map((m) => ({ role: m.role, text: plain(m), model: m.role === "assistant" ? m.model : undefined }))).toEqual([
 			{ role: "user", text: "hello", model: undefined },

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN, CANCELLED_TOOL_REASON, askUserExtension, cancelGuard, contextFilesFor, isInsideDir, projectSessionEvent, projectTrustFor } from "../turn";
+import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN, CANCELLED_TOOL_REASON, askUserExtension, cancelGuard, contextFilesFor, isInsideDir, projectSessionEvent, projectTrustFor, thinkingLevelFor } from "../turn";
 import { withoutTerminalSkills } from "../skills";
 
 describe("projectTrustFor", () => {
@@ -160,5 +160,17 @@ describe("withoutTerminalSkills (H4c)", () => {
 	it("drops the terminal agent's dev3 skills and keeps every other skill and diagnostic", () => {
 		const base = { skills: [{ name: "dev3" }, { name: "dev3-tmux" }, { name: "dev3-artifact" }, { name: "review" }], diagnostics: [{ message: "x" }] };
 		expect(withoutTerminalSkills(base)).toEqual({ skills: [{ name: "dev3-artifact" }, { name: "review" }], diagnostics: [{ message: "x" }] });
+	});
+});
+
+describe("thinkingLevelFor (H8 item 4)", () => {
+	const settings = (perModel?: string, global?: string) => ({ getModelThinkingLevel: () => perModel, getDefaultThinkingLevel: () => global });
+	const model = { provider: "p", id: "m" };
+	it("takes the task's pick, else the account's per-model then global default, else pi's, never the session's last one", () => {
+		expect(thinkingLevelFor("high", settings("low", "minimal"), model, "medium")).toBe("high");
+		expect(thinkingLevelFor(undefined, settings("low", "minimal"), model, "medium")).toBe("low");
+		expect(thinkingLevelFor(undefined, settings(undefined, "minimal"), model, "medium")).toBe("minimal");
+		expect(thinkingLevelFor(undefined, settings(), model, "medium")).toBe("medium");
+		expect(thinkingLevelFor(undefined, settings("low"), undefined, "medium")).toBe("medium");
 	});
 });

@@ -138,6 +138,8 @@ export function subagentRequest(
 		sessionId: subagentSessionId(parent.sessionId, parent.runId, spawn),
 		prompt: params.task,
 		...(model ? { model } : {}),
+		// The task's effort holds for its helpers too; pi clamps it to the child's model.
+		...(parent.thinkingLevel ? { thinkingLevel: parent.thinkingLevel } : {}),
 		foreignCode: parent.foreignCode,
 		...(parent.projectTrusted !== undefined ? { projectTrusted: parent.projectTrusted } : {}),
 		taskEnv: { ...parent.taskEnv, DEV3_SUBAGENT: "1" },

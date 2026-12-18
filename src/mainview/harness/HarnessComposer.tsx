@@ -1,12 +1,12 @@
 import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { HarnessAccountStatus, HarnessComposerState, HarnessModelOption, HarnessModelRef, HarnessUsage } from "../../shared/harness-conversation";
+import type { HarnessAccountStatus, HarnessComposerState, HarnessModelOption, HarnessModelRef, HarnessThinkingLevel, HarnessUsage } from "../../shared/harness-conversation";
 import type { AgentSkillInfo } from "../../shared/types";
 import { useT, type TranslationKey } from "../i18n";
 import { api } from "../rpc";
 import type { Route } from "../state";
 import { isTouchPrimary } from "../utils/platform";
-import { composerSuggestions, formatTokens, formatUsd, matchModel, parseComposerCommand, suggestionQuery, type ComposerSuggestion } from "./composer-commands";
-import HarnessModelMenu from "./HarnessModelMenu";
+import { type ComposerCommandName, composerSuggestions, matchModel, matchThinkingLevel, parseComposerCommand, suggestionQuery, type ComposerSuggestion } from "./composer-commands";
+import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
 
 const NO_ACCOUNT_MESSAGE = {
@@ -63,12 +63,14 @@ interface HarnessComposerProps {
 	onWake?: () => Promise<void>;
 	/** A model for the next turns (null: the account's default); the account is fixed per variant. */
 	onModel: (model: HarnessModelRef | null) => Promise<void>;
+	/** An effort for the next turns (null: the account's default). */
+	onThinkingLevel: (level: HarnessThinkingLevel | null) => Promise<void>;
 	navigate: (route: Route) => void;
 	/** The message box, for the view to focus (an ask_user question answered in the user's own words). */
 	inputRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
-function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, navigate, inputRef: givenInputRef }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, onThinkingLevel, navigate, inputRef: givenInputRef }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => drafts.get(taskId) ?? "");
 	const [sending, setSending] = useState(false);
@@ -78,11 +80,13 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	const [models, setModels] = useState<HarnessModelOption[] | null>(null);
 	const [modelsFailed, setModelsFailed] = useState(false);
 	const [usage, setUsage] = useState<HarnessUsage | null>(null);
+	const [usageError, setUsageError] = useState<string | null>(null);
 	const [skills, setSkills] = useState<AgentSkillInfo[]>([]);
 	const [caret, setCaret] = useState(0);
 	const [activeIndex, setActiveIndex] = useState(0);
 	const [dismissedAt, setDismissedAt] = useState<string | null>(null);
-	const [modelMenuSignal, setModelMenuSignal] = useState(0);
+	const [chipOpen, setChipOpen] = useState<SettingsChipOpen | null>(null);
+	const openChip = (view: SettingsChipOpen["view"], focus?: SettingsChipOpen["focus"]) => setChipOpen((current) => ({ view, focus, n: (current?.n ?? 0) + 1 }));
 	const listId = useId();
 	const ownInputRef = useRef<HTMLTextAreaElement>(null);
 	const inputRef = givenInputRef ?? ownInputRef;
@@ -131,19 +135,24 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		updateText(typed.trim() ? `${mine.text}\n\n${typed}` : mine.text);
 	}, [lastEnd, sentRunId, taskId]);
 
-	// An open usage notice follows the conversation: each turn's end reads it again.
-	const showingUsage = usage !== null;
-	useEffect(() => {
-		if (!showingUsage || !lastEnd) return;
-		let current = true;
+	// The chip shows how full the context is: read when the task opens and again at each turn's end.
+	const readUsage = (current = () => true) =>
 		api.request.getHarnessUsage({ projectId, taskId }).then(
-			(next) => current && setUsage(next),
-			() => {},
+			(next) => {
+				if (!current()) return;
+				setUsage(next);
+				setUsageError(null);
+			},
+			(err) => current() && setUsageError(String((err as Error)?.message ?? err)),
 		);
+	useEffect(() => {
+		if (!choice) return;
+		let current = true;
+		void readUsage(() => current);
 		return () => {
 			current = false;
 		};
-	}, [lastEnd]);
+	}, [taskId, lastEnd, choice?.accountId]);
 
 	const loadModels = (): Promise<HarnessModelOption[] | null> => {
 		if (!choice) return Promise.resolve(null);
@@ -165,6 +174,17 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	const chooseModel = (model: HarnessModelRef | null) => {
 		onModel(model).catch((err) => setError(t("harness.modelChangeFailed", { error: String((err as Error)?.message ?? err) })));
 	};
+	const chooseThinkingLevel = (level: HarnessThinkingLevel | null) => {
+		onThinkingLevel(level).catch((err) => setError(t("harness.effortChangeFailed", { error: String((err as Error)?.message ?? err) })));
+	};
+	// The chip needs the model's name, window and effort levels: listed once per account, then on each open.
+	useEffect(() => {
+		if (choice && !modelCache.has(choice.accountId)) void loadModels();
+	}, [choice?.accountId]);
+	const openedChip = () => {
+		void loadModels();
+		void readUsage();
+	};
 
 	const writable = !!choice && !newerVersion && !hibernated;
 
@@ -182,7 +202,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	};
 	const canSend = writable && !running && !sending && text.trim().length > 0;
 	const command = parseComposerCommand(text);
-	// Reading usage or picking a model touches no turn, so they work while one runs.
+	// Reading usage or picking a model or effort touches no turn, so they work while one runs.
 	const canRun = command !== null && writable && !sending && (command.name !== "compact" || !running);
 
 	const query = writable ? suggestionQuery(text, caret) : null;
@@ -208,7 +228,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		});
 	};
 
-	const runCommand = async (name: "compact" | "usage" | "model", args: string) => {
+	const runCommand = async (name: ComposerCommandName, args: string) => {
 		setSending(true);
 		setError(null);
 		try {
@@ -220,24 +240,26 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 					setError(t("harness.compactFailed", { error: String((err as Error)?.message ?? err) }));
 				}
 			} else if (name === "usage") {
-				try {
-					setUsage(await api.request.getHarnessUsage({ projectId, taskId }));
+				updateText("");
+				openChip("main", "usage");
+			} else if (name === "thinking") {
+				const level = args ? matchThinkingLevel(args) : undefined;
+				if (level === "none") setError(t("harness.effortNoMatch", { query: args }));
+				else {
 					updateText("");
-					// The context window comes with the model list.
-					if (!models) void loadModels();
-				} catch (err) {
-					setError(t("harness.usageFailed", { error: String((err as Error)?.message ?? err) }));
+					if (level === undefined) openChip("main", "effort");
+					else chooseThinkingLevel(level);
 				}
 			} else if (!args) {
 				updateText("");
-				setModelMenuSignal((signal) => signal + 1);
+				openChip("model");
 			} else {
 				const list = (await loadModels()) ?? models ?? [];
 				const match = matchModel(list, args);
 				if (match === "none") setError(t("harness.modelNoMatch", { query: args }));
 				else if (match === "many") {
 					setError(t("harness.modelManyMatch", { query: args }));
-					setModelMenuSignal((signal) => signal + 1);
+					openChip("model");
 				} else {
 					updateText("");
 					chooseModel(match);
@@ -347,7 +369,6 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						)}
 					</div>
 				)}
-				{usage && <UsageNotice usage={usage} models={models} onDismiss={() => setUsage(null)} />}
 				<div className="flex items-end gap-2">
 					<div className="relative flex min-w-0 flex-1">
 						{suggesting && (
@@ -423,31 +444,34 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						</button>
 					)}
 				</div>
-				{account && (
-					<div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-						{account.label !== null && (
-							<span className="flex min-w-0 items-center gap-1.5 text-fg-muted" data-testid="harness-account">
-								{t("harness.account")}
-								<span className="streamer-private truncate text-fg-2">
-									{account.label}
-									{account.email && account.email !== account.label && <span className="text-fg-muted"> · {account.email}</span>}
-								</span>
-							</span>
-						)}
-						{choice && (
-							<div className="min-w-0 max-w-[18rem]">
-								<HarnessModelMenu
-									model={choice.model}
-									models={models}
-									failed={modelsFailed}
-									triggerClassName={TOUCH_TARGET}
-									onOpen={() => void loadModels()}
-									onChange={chooseModel}
-									openSignal={modelMenuSignal}
-								/>
-							</div>
-						)}
+				{choice ? (
+					<div className="flex min-w-0 items-center text-xs">
+						<HarnessSettingsChip
+							account={account}
+							choice={choice}
+							models={models}
+							modelsFailed={modelsFailed}
+							usage={usage}
+							usageError={usageError}
+							running={running}
+							disabled={!writable}
+							onOpen={openedChip}
+							onModel={chooseModel}
+							onThinkingLevel={chooseThinkingLevel}
+							open={chipOpen}
+							triggerClassName={TOUCH_TARGET}
+						/>
 					</div>
+				) : (
+					account?.label != null && (
+						<span className="flex min-w-0 items-center gap-1.5 text-xs text-fg-muted" data-testid="harness-account">
+							{t("harness.account")}
+							<span className="streamer-private truncate text-fg-2">
+								{account.label}
+								{account.email && account.email !== account.label && <span className="text-fg-muted"> · {account.email}</span>}
+							</span>
+						</span>
+					)
 				)}
 				{error && (
 					<p id="harness-send-error" role="status" className="text-xs text-danger" data-testid="harness-send-error">
@@ -456,38 +480,6 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 				)}
 			</div>
 		</div>
-	);
-}
-
-/** What `/usage` read, until dismissed: tokens, the context against the model's window, and cost. */
-function UsageNotice({ usage, models, onDismiss }: { usage: HarnessUsage; models: HarnessModelOption[] | null; onDismiss: () => void }) {
-	const t = useT();
-	const contextWindow = usage.model ? models?.find((model) => model.provider === usage.model?.provider && model.id === usage.model?.id)?.contextWindow : undefined;
-	const lines: string[] = [];
-	if (usage.replies === 0) lines.push(t("harness.usageNone"));
-	else {
-		const { input, output, cacheRead } = usage.tokens;
-		lines.push(t("harness.usageTokens", { input: formatTokens(input), output: formatTokens(output), cacheRead: formatTokens(cacheRead) }));
-		if (usage.contextTokens === null) lines.push(t("harness.usageContextUnknown"));
-		else if (contextWindow) lines.push(t("harness.usageContext", { used: formatTokens(usage.contextTokens), window: formatTokens(contextWindow), percent: String(Math.round((usage.contextTokens / contextWindow) * 100)) }));
-		else lines.push(t("harness.usageContextUsed", { used: formatTokens(usage.contextTokens) }));
-		if (usage.costUsd !== null) lines.push(t(usage.subscription ? "harness.usageCostPartial" : "harness.usageCost", { cost: formatUsd(usage.costUsd) }));
-		else if (usage.subscription) lines.push(t("harness.usageSubscription"));
-	}
-	return (
-		<section aria-label={t("harness.usageHeading")} className="flex items-start gap-3 rounded-lg border border-edge bg-raised px-3 py-2 text-xs" data-testid="harness-usage">
-			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-				<h3 className="font-medium text-fg">{t("harness.usageHeading")}</h3>
-				{lines.map((line) => (
-					<p key={line} className="tabular-nums text-fg-2">
-						{line}
-					</p>
-				))}
-			</div>
-			<button type="button" className="ghost px-2 py-0.5 text-xs" onClick={onDismiss} data-testid="harness-usage-dismiss">
-				{t("harness.dismiss")}
-			</button>
-		</section>
 	);
 }
 
