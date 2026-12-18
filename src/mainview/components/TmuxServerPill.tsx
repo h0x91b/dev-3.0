@@ -7,7 +7,7 @@ import type { TranslationKey } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
 import { STALE_TMUX_SERVER_MESSAGE, describeTmuxRestartImpact } from "../tmux-restart-impact";
-import { PullAlertIcon } from "./HeaderIcons";
+import { TmuxServerAlertIcon } from "./HeaderIcons";
 import Tooltip from "./Tooltip";
 
 /** A remote tab stays open for days, and an update can replace the app under it at any time. */
@@ -95,7 +95,7 @@ export default function TmuxServerPill({ compact, narrow }: { compact: boolean; 
 					narrow ? "size-9" : "h-7 px-1.5"
 				}`}
 			>
-				<PullAlertIcon className="size-[1.125rem] shrink-0" />
+				<TmuxServerAlertIcon className="size-[1.125rem] shrink-0" />
 				{!compact && !narrow && <span className="text-micro font-medium whitespace-nowrap">{t("terminal.restartTerminals")}</span>}
 			</button>
 		</Tooltip>
