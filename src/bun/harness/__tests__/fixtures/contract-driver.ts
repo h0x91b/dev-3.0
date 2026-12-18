@@ -1388,6 +1388,53 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return out;
 	},
 
+	async "subagent-confirms"() {
+		// H9 slice 2: a child's gated batch asks through the parent's live confirm, labelled, one card at a time.
+		const worker = spawnWorker();
+		const proofPath = join(worktree, FAKE_PARK_FILE);
+		const ghostPath = join(worktree, FAKE_ASK_GHOST_FILE);
+		const ran = () => (existsSync(proofPath) ? readFileSync(proofPath, "utf8").split("\n").filter(Boolean).length : 0);
+		const model = { provider: "fake", id: "fake-subagent" };
+		const live = async (sessionId: string, answers: Record<string, boolean[]>, stopOnFirst = false) => {
+			rmSync(proofPath, { force: true });
+			rmSync(ghostPath, { force: true });
+			const req = request({ sessionId, model, prompt: "spawn fake-park fake-park", approvals: true, liveConfirmMs: 30_000 });
+			const asked: { label: string | null; calls: string[] }[] = [];
+			const closed: string[] = [];
+			let open = 0;
+			let overlapped = 0;
+			const answered: Record<string, number> = {};
+			const observed = await observe(worker, req, undefined, undefined, (message) => {
+				if (message.type === "confirm-closed") {
+					open -= 1;
+					closed.push(`${message.subagent?.label ?? "parent"}:${message.outcome}`);
+					return;
+				}
+				open += 1;
+				if (open > 1) overlapped += 1;
+				const label = message.subagent?.label ?? null;
+				asked.push({ label, calls: message.calls.map((call) => `${call.name}${call.gated ? "*" : ""}`) });
+				if (stopOnFirst) {
+					worker.abort(req.runId, 5_000);
+					return;
+				}
+				const index = answered[label ?? ""] ?? 0;
+				answered[label ?? ""] = index + 1;
+				const run = answers[label ?? ""]?.[index] ?? false;
+				worker.answerConfirm(req.runId, { confirmId: message.confirmId, argsHashes: message.calls.map((call) => call.argsHash), run });
+			});
+			return { outcome: observed.result.outcome, asked, closed: closed.sort(), overlapped, ran: ran(), ghost: existsSync(ghostPath), toolResults: observed.toolResults };
+		};
+		const out = {
+			answered: await live("sub-confirm", { "child 0": [true, false], "child 1": [false, false] }),
+			stopped: await live("sub-confirm-stop", {}, true),
+		};
+		rmSync(proofPath, { force: true });
+		rmSync(ghostPath, { force: true });
+		await worker.terminate();
+		return out;
+	},
+
 	async "host-in-worker"() {
 		// The desktop app's shape: Electrobun runs dev3 inside a Worker, so the host is not the main thread.
 		const host = async (boot: boolean): Promise<HostWorkerOutput> => {

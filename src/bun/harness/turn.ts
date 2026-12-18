@@ -14,8 +14,8 @@ import { isSubscriptionSignIn } from "../../shared/harness-accounts";
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
-import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
-import type { HarnessConfirmAnswer, HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult, HarnessTurnUsage } from "./protocol";
+import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
+import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { withoutTerminalSkills } from "./skills";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
@@ -279,6 +279,8 @@ export interface HarnessTurnHooks {
 	onConfirm?: (message: HarnessConfirmMessage) => void;
 	/** Runs on the account's runtime before the model is resolved: the worker puts the live model list in. */
 	prepareRuntime?: (runtime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>) => Promise<void>;
+	/** Shared with the turn's subagents: one live confirm open at a time. Absent: the turn makes its own. */
+	confirmQueue?: ConfirmQueue;
 }
 
 export function startHarnessTurn(
@@ -289,6 +291,7 @@ export function startHarnessTurn(
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
 	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime } = hooks;
+	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
 	let session: AgentSession | null = null;
 	let sessionFile: string | undefined;
@@ -359,8 +362,10 @@ export function startHarnessTurn(
 	const liveConfirmMs = request.liveConfirmMs ?? 0;
 	const confirm: LiveConfirm | undefined =
 		onConfirm && liveConfirmMs > 0
-			? (calls) =>
-					new Promise((resolve) => {
+			? (calls) => {
+					// A subagent's idle deadline pauses while it waits for the user, queued or asked (review 2674 N2).
+					if (request.subagent) onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true });
+					const asked = confirmQueue.run(cancel.signal, "park" as LiveConfirmAnswer, () => new Promise<LiveConfirmAnswer>((resolve) => {
 						if (cancel.signal.aborted || waiting) return resolve("park");
 						const confirmId = randomUUID();
 						let timer: ReturnType<typeof setTimeout> | undefined;
@@ -378,7 +383,9 @@ export function startHarnessTurn(
 						timer = setTimeout(() => settle("park"), liveConfirmMs);
 						cancel.signal.addEventListener("abort", onAbort, { once: true });
 						onConfirm({ type: "confirm", confirmId, calls });
-					})
+					}));
+					return request.subagent ? asked.finally(() => onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: false })) : asked;
+				}
 			: undefined;
 
 	// As pi prepares a call before its `tool_call` hooks: what a live Run approved is hashed in this form.
@@ -441,6 +448,12 @@ export function startHarnessTurn(
 		await prepareRuntime?.(modelRuntime);
 		// A subscription's list prices are not what the user pays: its meter shows no cost (review 2662 W3).
 		subscriptions = new Set((await modelRuntime.listCredentials()).filter((credential) => isSubscriptionSignIn(credential.providerId, credential.type)).map((credential) => credential.providerId));
+		// A model the parent picked for its child must be the account's own sign-in, refused before any file or extension
+		// load (review 2665 W2, D2). The parent's model is one the Launch dialog listed; nothing re-checks it at turn time.
+		if (request.subagent && request.model && signedInModels([request.model], (provider) => modelRuntime.getProviderAuthStatus(provider)).length === 0) {
+			finish("error", `model ${request.model.provider}/${request.model.id} is not signed in for this account`);
+			return;
+		}
 		const existing = pi.SessionManager.findById(request.cwd, request.sessionId, request.sessionDir);
 		// Before open(): opening migrates an older header in place, and must never touch a newer one.
 		sessionHeaderVersion = existing ? readSessionHeaderVersion(existing) : undefined;
@@ -504,7 +517,19 @@ export function startHarnessTurn(
 									parent: request,
 									pool: children,
 									parentSessionFile: () => sessionFile,
-									startChild: (child, onChildEvent) => startHarnessTurn(pi, agentDir, child, onChildEvent, { onSession, whileLoadingCode, prepareRuntime }),
+									startChild: (child, onChildEvent, source) => {
+										// Every hook, decided once: a new one fails to compile here until it says what a child gets (review 2665 D3).
+										const childHooks: { [K in keyof Required<HarnessTurnHooks>]: HarnessTurnHooks[K] } = {
+											onSession,
+											whileLoadingCode,
+											prepareRuntime,
+											// Shared: one card open at a time across the turn and its children.
+											confirmQueue,
+											// Wrapped: the child asks through the parent's card, labelled with who is asking.
+											onConfirm: onConfirm ? (message: HarnessConfirmMessage) => onConfirm({ ...message, subagent: source }) : undefined,
+										};
+										return startHarnessTurn(pi, agentDir, child, onChildEvent, childHooks);
+									},
 								}),
 							},
 						]
@@ -533,11 +558,6 @@ export function startHarnessTurn(
 		const model = request.model ? modelRuntime.getModel(request.model.provider, request.model.id) : undefined;
 		if (request.model && !model) {
 			finish("error", `model ${request.model.provider}/${request.model.id} is not configured for this account`);
-			return;
-		}
-		// The parent's model passed this check in the host; a model the parent picked for its child did not (review 2665 W2).
-		if (request.subagent && model && signedInModels([model], (provider) => modelRuntime.getProviderAuthStatus(provider)).length === 0) {
-			finish("error", `model ${model.provider}/${model.id} is not signed in for this account`);
 			return;
 		}
 		const bash = pi.createBashTool(request.cwd, {
@@ -608,7 +628,7 @@ export function startHarnessTurn(
 		},
 		answerConfirm(answer) {
 			const now = waiting;
-			if (!now || now.confirmId !== answer.confirmId) return false;
+			if (!now || now.confirmId !== answer.confirmId) return children?.answerConfirm(answer) ?? false;
 			const same = now.argsHashes.length === answer.argsHashes.length && now.argsHashes.every((hash, index) => hash === answer.argsHashes[index]);
 			if (!same) return false;
 			now.settle(answer.run ? "run" : "deny");
