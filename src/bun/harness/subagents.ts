@@ -250,6 +250,8 @@ function clipTail(text: string, limit: number): { text: string; truncated: boole
 
 /** Dollars only for what the account pays per token: a subscription's list price is not the user's bill. */
 function formatCost(usage: HarnessTurnUsage): string {
+	// Nothing spent: a child that never reached its model has no price to show (review 2665 D5).
+	if (usage.input + usage.output + usage.cacheRead + usage.cacheWrite === 0) return "";
 	if (usage.billing === "subscription") return ", on a subscription";
 	if (!usage.priced) return ", unpriced";
 	return `, $${usage.cost.toFixed(4)}`;

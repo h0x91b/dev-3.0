@@ -134,6 +134,7 @@ describe("subagentRequest", () => {
 		approvals: "copied",
 		liveConfirmMs: "copied",
 		decision: "excluded",
+		compact: "excluded",
 		subagent: "own",
 	};
 
@@ -490,6 +491,12 @@ describe("subagentToolResult", () => {
 		).content[0].text;
 		expect(text).toContain("did not run: bash: make, and these waited with them: read: a.ts.");
 		expect(text).toContain("· 2 s (after 4 s waiting for a slot) ·");
+	});
+
+	it("shows no cost clause when the child used no tokens, priced model or not (review 2665 D5)", () => {
+		const text = subagentToolResult({ ...details, outcome: "error", error: "model x/y is not signed in for this account", usage: NO_USAGE }, "").content[0].text;
+		expect(text).toMatch(/· 0 in \/ 0 out tokens\]$/);
+		expect(text).not.toContain("unpriced");
 	});
 
 	it("says when the task was cut (review 2665 N2)", () => {
