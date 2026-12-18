@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranch } from "../../shared/types";
-import type { HarnessConversation } from "../../shared/harness-conversation";
+import type { HarnessApproval, HarnessConversation } from "../../shared/harness-conversation";
 import { useLocale, useT } from "../i18n";
 import { useVisit } from "../harness/last-seen";
 import { formatAway, sinceYouLeft } from "../harness/since-you-left";
@@ -9,6 +9,7 @@ import { branchStatusCacheKey, readLatestTaskBranchStatus, subscribeBranchStatus
 import { BRANCH_STATUS_POLL_TIMEOUT_MS, getDefaultTaskCompareRef, requestBranchStatus } from "../components/task-info-panel/branchStatusRequest";
 import { taskHasGitBar } from "../task-header/builtin-git";
 import type { TaskPanelProps } from "./registry";
+import { APPROVAL_DECISION, focusDecisionCard, questionDecision, showDecision } from "../harness/DecisionDock";
 
 export const SESSION_PANEL_ID = "builtin:session-panel";
 
@@ -19,9 +20,6 @@ export const SINCE_MAX_ROWS = 5;
 
 /** Only one approval is pending at a time; question cards stay as records, so a question is found by its call. */
 type Decision = { kind: "approval" } | { kind: "question"; toolCallId: string };
-
-/** Lets a card focused from the keyboard keep its ring, which `tabindex="-1"` otherwise drops. */
-const REVEAL_FOCUS_ATTR = "data-reveal-focus";
 
 /** The pending decision's card in this task's conversation, so a row can bring it into view. */
 function decisionCard(taskId: string, decision: Decision): HTMLElement | null {
@@ -34,18 +32,16 @@ function decisionCard(taskId: string, decision: Decision): HTMLElement | null {
 	return matches && matches.length > 0 ? matches[matches.length - 1] : null;
 }
 
-/**
- * Brings the card into view and focuses the card itself, never one of its actions: a stray Space or
- * Enter after the click must not run a gated call or pick an answer.
- */
+/** Brings the card to the front of the decision dock, or into view where no dock shows it, and focuses the card itself. */
 export function revealDecision(taskId: string, decision: Decision): void {
+	if (showDecision(taskId, decision.kind === "approval" ? APPROVAL_DECISION : questionDecision(decision.toolCallId))) return;
 	const card = decisionCard(taskId, decision);
-	if (!card) return;
-	const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-	card.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
-	if (!card.hasAttribute("tabindex")) card.tabIndex = -1;
-	card.setAttribute(REVEAL_FOCUS_ATTR, "");
-	card.focus({ preventScroll: true });
+	if (card) focusDecisionCard(card);
+}
+
+/** An expired batch has no Run left: it is a record in the stream, not something to act on. */
+function waitingApproval(conversation: HarnessConversation): HarnessApproval | null {
+	return conversation.approval && !conversation.approval.expired ? conversation.approval : null;
 }
 
 /**
@@ -65,7 +61,7 @@ function SessionBody({ task, project }: { task: Task; project: Project | undefin
 	const hasGit = !!project && taskHasGitBar(project, task);
 	const files = useBranchFiles(task, project, hasGit);
 	// A pending decision is the one thing to act on, so the summary never pushes it down.
-	const waitsOnUser = !!conversation && (!!conversation.approval || !!conversation.question);
+	const waitsOnUser = !!conversation && (!!waitingApproval(conversation) || !!conversation.question);
 	const since = conversation && <SinceSection taskId={task.id} conversation={conversation} />;
 
 	return (
@@ -162,7 +158,8 @@ function WaitingSection({ taskId, conversation, running }: { taskId: string; con
 			</Section>
 		);
 	}
-	const { approval, question, queued } = conversation;
+	const { question, queued } = conversation;
+	const approval = waitingApproval(conversation);
 	const pending = (approval ? 1 : 0) + (question ? 1 : 0);
 	const call = approval?.calls.find((c) => c.gated) ?? approval?.calls[0];
 	return (
