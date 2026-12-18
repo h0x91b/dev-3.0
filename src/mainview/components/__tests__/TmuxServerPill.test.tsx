@@ -102,6 +102,25 @@ describe("TmuxServerPill", () => {
 		expect(toast.success).not.toHaveBeenCalled();
 	});
 
+	it("is busy while the restart runs, so a second click cannot start another one", async () => {
+		notice.mockResolvedValue(DELETED);
+		vi.mocked(confirm).mockResolvedValue(true);
+		let finish!: () => void;
+		vi.mocked(api.request.restartTmuxServer).mockReturnValueOnce(new Promise((resolve) => {
+			finish = () => resolve({ ok: true, restoring: 2 });
+		}));
+		renderPill();
+		await userEvent.click(await screen.findByTestId("tmux-server-pill"));
+		await waitFor(() => expect(pill()).toBeDisabled());
+		expect(pill()).toHaveAttribute("aria-busy", "true");
+		await userEvent.click(pill()!);
+		expect(confirm).toHaveBeenCalledTimes(1);
+
+		await act(async () => finish());
+		await waitFor(() => expect(pill()).not.toBeDisabled());
+		expect(api.request.restartTmuxServer).toHaveBeenCalledTimes(1);
+	});
+
 	it("reports a failed restart and stays", async () => {
 		notice.mockResolvedValue(DELETED);
 		vi.mocked(confirm).mockResolvedValue(true);

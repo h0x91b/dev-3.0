@@ -124,7 +124,12 @@ export type LifecycleEvent =
 	 */
 	| { type: "resetRequested"; consent: TaskResetConsent }
 	| { type: "resetFailed"; error: string }
-	| { type: "hibernateRequested"; inactivity?: { lastActivityAt: number; timeoutMinutes: number } }
+	| {
+		type: "hibernateRequested";
+		inactivity?: { lastActivityAt: number; timeoutMinutes: number };
+		/** Restart terminals parks the task around a tmux restart: only its tmux children may die. */
+		forTerminalRestart?: true;
+	}
 	| { type: "wakeRequested" }
 	| {
 		type: "preparationStageChanged";

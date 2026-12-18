@@ -28,6 +28,8 @@ function noticeMessage({ staleBinary, predatesLaunchd }: TmuxServerNotice): Tran
 export default function TmuxServerPill({ narrow }: { narrow: boolean }) {
 	const t = useT();
 	const [message, setMessage] = useState<TranslationKey | null>(null);
+	// Hibernating every agent first can take a while; a second click would restart under the wake-ups.
+	const [busy, setBusy] = useState(false);
 
 	const check = useCallback(() => {
 		api.request
@@ -76,12 +78,15 @@ export default function TmuxServerPill({ narrow }: { narrow: boolean }) {
 			},
 		});
 		if (!ok) return;
+		setBusy(true);
 		try {
 			const { restoring } = await api.request.restartTmuxServer();
 			if (restoring > 0) toast.info(t.plural("terminal.restartTerminalsRestoring", restoring), { source: "terminal" });
 			else toast.success(t("terminal.restartTerminalsDone"), { source: "terminal" });
 		} catch (err) {
 			toast.error(t("terminal.restartTerminalsFailed", { error: String(err) }), { source: "terminal" });
+		} finally {
+			setBusy(false);
 		}
 		check();
 	}
@@ -91,9 +96,11 @@ export default function TmuxServerPill({ narrow }: { narrow: boolean }) {
 			<button
 				type="button"
 				onClick={() => void restart()}
+				disabled={busy}
+				aria-busy={busy}
 				aria-label={`${t("terminal.restartTerminals")}: ${t(reason)}`}
 				data-testid="tmux-server-pill"
-				className={`header-anim flex shrink-0 items-center justify-center rounded-lg border border-warning/40 bg-warning/15 text-warning-strong hover:bg-warning/25 transition-[background-color,transform] duration-150 active:scale-[0.96] ${
+				className={`header-anim flex shrink-0 items-center justify-center rounded-lg border border-warning/40 bg-warning/15 text-warning-strong transition-[background-color,transform] duration-150 ${busy ? "cursor-wait motion-safe:animate-pulse" : "hover:bg-warning/25 active:scale-[0.96]"} ${
 					narrow ? "size-9" : "size-7"
 				}`}
 			>

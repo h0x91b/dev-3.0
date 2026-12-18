@@ -25,7 +25,7 @@ import * as repoConfig from "../repo-config";
 import * as pty from "../pty-server";
 import { SESSION_OVERVIEW_FORMAT, tmux } from "../tmux";
 import { tmuxRestartImpact } from "../tmux-restart-impact";
-import { describeRestoreFailures, restoreTaskSessions, tasksToRestore, type RestoreOutcome, type RestoreTarget } from "../tmux-restart-restore";
+import { describeRestoreFailures, RESTORE_STAGGER_MS, restoreTaskSessions, tasksToRestore, type RestoreOutcome, type RestoreTarget } from "../tmux-restart-restore";
 import { createTmuxServerNotice } from "../tmux-server-notice";
 import { setTmuxBeigeTone, setTmuxPaneDimming, setTmuxPaneTitles, tmuxThemeFor, writeTmuxConfigs, type TmuxTheme } from "../tmux/config";
 import { clampBeigeTone } from "../../shared/beige-palette";
@@ -919,16 +919,31 @@ let resumeModule: Promise<typeof import("./tmux-pty/resume")> | null = null;
 let lifecycleModule: Promise<typeof import("./task-lifecycle")> | null = null;
 
 /**
- * Park every target the way the Hibernate button does, all at once: the agent gets its graceful
- * exit, and a task the restore never reaches stays Hibernated with its Wake button. A task that
- * refuses is still resumed afterwards: kill-server ends its terminal either way.
+ * Park every target the way the Hibernate button does, all at once, minus its worktree reaper:
+ * the agent gets its graceful exit, and a task the restore never reaches stays Hibernated with its
+ * Wake button. A task that refuses is still resumed afterwards: kill-server ends its terminal anyway.
  */
 async function hibernateForRestart(targets: RestoreTarget[]): Promise<void> {
 	const { hibernateTask } = await (lifecycleModule ??= import("./task-lifecycle"));
-	const results = await Promise.allSettled(targets.map((t) => hibernateTask({ taskId: t.taskId, projectId: t.projectId })));
+	const results = await Promise.allSettled(targets.map((t) => hibernateTask({ taskId: t.taskId, projectId: t.projectId, forTerminalRestart: true })));
 	results.forEach((result, i) => {
 		if (result.status === "rejected") log.warn("Could not hibernate a task before the tmux restart", { taskId: targets[i].taskId.slice(0, 8), error: String(result.reason) });
 	});
+}
+
+/**
+ * Hibernation parked a working card in Has Questions; put it back once its agent runs again.
+ * Guarded on Has Questions so a hook that already moved it wins. Re-entering AI Review restarts
+ * its review agent, which a resume does not bring back.
+ */
+async function returnToColumn(target: RestoreTarget): Promise<void> {
+	if (!target.returnTo) return;
+	const { moveTask } = await (lifecycleModule ??= import("./task-lifecycle"));
+	try {
+		await moveTask({ taskId: target.taskId, projectId: target.projectId, newStatus: target.returnTo, customColumnId: null, ifStatus: "user-questions", skipQuestionsBadge: true });
+	} catch (err) {
+		log.warn("Could not move a woken task back to its column", { taskId: target.taskId.slice(0, 8), returnTo: target.returnTo, error: String(err) });
+	}
 }
 
 /** Wake --resume without a dialog: never replaces a live terminal, never re-runs a task brief. */
@@ -937,12 +952,13 @@ async function resumeAfterRestart(target: RestoreTarget): Promise<RestoreOutcome
 	const outcome = await resumeTaskSession(target.taskId, { refuseLive: true, refuseFresh: true });
 	if (outcome.kind === "already-running") return { kind: "already-running" };
 	const panes = outcome.result.panes;
+	if (panes[0]?.status === "resumed") await returnToColumn(target);
 	const restored = panes.filter((pane) => pane.status === "resumed").length;
 	return restored === panes.length ? { kind: "resumed" } : { kind: "partial", detail: `${restored} of ${panes.length} agent panes came back` };
 }
 
 async function restoreAfterRestart(targets: RestoreTarget[]): Promise<void> {
-	const summary = await restoreTaskSessions(targets, { resume: resumeAfterRestart });
+	const summary = await restoreTaskSessions(targets, { resume: resumeAfterRestart, staggerMs: RESTORE_STAGGER_MS });
 	log.info("Task sessions restored after the tmux restart", { total: summary.total, resumed: summary.resumed, failed: summary.failed.map((f) => ({ taskId: f.taskId.slice(0, 8), reason: f.reason })) });
 	const params = { resumed: summary.resumed, total: summary.total };
 	if (summary.failed.length === 0) {
@@ -957,23 +973,40 @@ async function restoreAfterRestart(targets: RestoreTarget[]): Promise<void> {
 	});
 }
 
+/** Set from the first hibernation until the last wake-up: a second restart would kill agents mid-boot. */
+let restartInFlight = false;
+
 /**
  * Hibernate every task whose agent runs on the default server, stop the server, then wake
  * them again a few at a time in the background. The next terminal starts from this bundle.
  */
 async function restartTmuxServer(): Promise<{ ok: true; restoring: number }> {
-	log.warn("Restarting the tmux server at the user's request");
-	const targets = await liveTasksOnTmuxServer();
-	if (targets.length) await hibernateForRestart(targets);
+	if (restartInFlight) throw new Error("Terminals are already restarting. Wait for the resume summary.");
+	restartInFlight = true;
+	let restoring: Promise<void> | null = null;
 	try {
-		await tmux.stopServer();
+		log.warn("Restarting the tmux server at the user's request");
+		const targets = await liveTasksOnTmuxServer();
+		if (targets.length) await hibernateForRestart(targets);
+		const wake = () => {
+			restoring = restoreAfterRestart(targets).catch((err) => log.error("Restoring task sessions after the tmux restart failed", { error: String(err) }));
+		};
+		try {
+			await tmux.stopServer();
+		} catch (err) {
+			// Their terminals are already gone: wake them on the old server rather than leave them parked.
+			if (targets.length) wake();
+			throw err;
+		} finally {
+			tmuxServerNotice.invalidate();
+		}
+		if (targets.length) wake();
+		return { ok: true, restoring: targets.length };
 	} finally {
-		tmuxServerNotice.invalidate();
+		const pending = restoring as Promise<void> | null;
+		if (pending) void pending.finally(() => { restartInFlight = false; });
+		else restartInFlight = false;
 	}
-	if (targets.length) {
-		restoreAfterRestart(targets).catch((err) => log.error("Restoring task sessions after the tmux restart failed", { error: String(err) }));
-	}
-	return { ok: true, restoring: targets.length };
 }
 
 async function checkGhAvailable(): Promise<{ available: boolean; notInstalled: boolean }> {

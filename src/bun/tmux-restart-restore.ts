@@ -1,4 +1,4 @@
-import type { Project, Task } from "../shared/types";
+import type { Project, Task, TaskStatus } from "../shared/types";
 import { ACTIVE_STATUSES, isCoordinatorTask, isTaskAgentExited, taskSeqLabel } from "../shared/types";
 import { parseDev3SessionName, sessionShortId } from "./tmux/session-names";
 
@@ -10,6 +10,14 @@ export interface RestoreTarget {
 	taskId: string;
 	projectId: string;
 	seqLabel: string;
+	/** The working column hibernation parks in Has Questions; the wake puts the card back there. */
+	returnTo: TaskStatus | null;
+}
+
+/** Hibernation parks exactly these (machine.ts `parkedColumn`): a working status outside a custom column. */
+function parkedFrom(task: Task): TaskStatus | null {
+	const working = task.status === "in-progress" || task.status === "review-by-ai";
+	return working && !task.customColumnId ? task.status : null;
 }
 
 export type RestoreOutcome = { kind: "resumed" } | { kind: "already-running" } | { kind: "partial"; detail: string };
@@ -35,9 +43,9 @@ export function tasksToRestore(sessionNames: string[], boards: Array<{ project: 
 	for (const { project, tasks } of boards) {
 		for (const task of tasks) {
 			if (!live.has(sessionShortId(task.id))) continue;
-			if (task.hibernated || task.draft || !task.worktreePath || !ACTIVE_STATUSES.includes(task.status)) continue;
+			if (task.hibernated || task.draft || task.preparing || task.shuttingDown || !task.worktreePath || !ACTIVE_STATUSES.includes(task.status)) continue;
 			if (!task.sessionState?.panes?.length || isTaskAgentExited(task)) continue;
-			picked.push({ taskId: task.id, projectId: project.id, seqLabel: taskSeqLabel(task), coordinator: isCoordinatorTask(task) });
+			picked.push({ taskId: task.id, projectId: project.id, seqLabel: taskSeqLabel(task), returnTo: parkedFrom(task), coordinator: isCoordinatorTask(task) });
 		}
 	}
 	picked.sort((a, b) => Number(b.coordinator) - Number(a.coordinator));

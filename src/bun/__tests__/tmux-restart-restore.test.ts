@@ -21,10 +21,21 @@ describe("tasksToRestore", () => {
 		const noPanes = task("66666666-f", "in-progress", { sessionState: { panes: [] } });
 		const done = task("77777777-a", "completed");
 		const noTerminal = task("88888888-b");
-		const all = [working, waiting, hibernated, draft, exited, noPanes, done];
+		const preparing = task("99999999-c", "in-progress", { preparing: true });
+		const shuttingDown = task("aaaaaaaa-d", "in-progress", { shuttingDown: true });
+		const all = [working, waiting, hibernated, draft, exited, noPanes, done, preparing, shuttingDown];
 		const targets = tasksToRestore([...all.map(session), "dev3-pt-99999999", "scratch"], board([...all, noTerminal]));
 		expect(targets.map((t) => t.taskId)).toEqual([working.id, waiting.id]);
-		expect(targets[0]).toEqual({ taskId: working.id, projectId: "p1", seqLabel: "17" });
+		expect(targets[0]).toEqual({ taskId: working.id, projectId: "p1", seqLabel: "17", returnTo: "in-progress" });
+	});
+
+	it("remembers the working column hibernation parks, and nothing else", () => {
+		const working = task("11111111-a");
+		const reviewing = task("22222222-b", "review-by-ai");
+		const waiting = task("33333333-c", "user-questions");
+		const custom = task("44444444-d", "in-progress", { customColumnId: "col1" });
+		const targets = tasksToRestore([working, reviewing, waiting, custom].map(session), board([working, reviewing, waiting, custom]));
+		expect(targets.map((t) => t.returnTo)).toEqual(["in-progress", "review-by-ai", null, null]);
 	});
 
 	it("brings coordinators back first", () => {
@@ -35,7 +46,7 @@ describe("tasksToRestore", () => {
 	});
 });
 
-const target = (n: number): RestoreTarget => ({ taskId: `task-${n}`, projectId: "p1", seqLabel: String(n) });
+const target = (n: number): RestoreTarget => ({ taskId: `task-${n}`, projectId: "p1", seqLabel: String(n), returnTo: null });
 
 describe("restoreTaskSessions", () => {
 	it("resumes every target and never runs more than the cap at once", async () => {

@@ -1244,6 +1244,13 @@ describe("hibernation", () => {
 			expect(result.effects.map(effect => effect.type)).toContain("destroyTaskPty");
 			expect(result.effects.map(effect => effect.type)).not.toContain("reapWorktreeProcesses");
 		}
+		{
+			// Restart terminals ends only tmux children: an IDE terminal in the worktree survives.
+			const result = transition(active(), { type: "hibernateRequested", forTerminalRestart: true });
+			expect(result.next.facts.hibernated).toBe(true);
+			expect(result.effects.map(effect => effect.type)).toContain("destroyTaskPty");
+			expect(result.effects.map(effect => effect.type)).not.toContain("reapWorktreeProcesses");
+		}
 	});
 
 	it("refuses a To Do, preparing or tearing-down task", () => {
