@@ -3,6 +3,7 @@ import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { resolveDev3Home } from "./src/shared/dev3-home";
+import { resolveUserHome } from "./src/shared/user-home";
 
 function safeRealpath(path: string): string {
 	try {
@@ -175,6 +176,28 @@ export function assertDev3HomeIsSandboxed(root: string): void {
 		`Test isolation failed: dev3 home resolved to ${resolved}, outside the run root ${root}. ` +
 			`Refusing to run — a suite would write to the real user data root.`,
 	);
+}
+
+/**
+ * For a suite that deletes a store file under the dev3 data root: throws unless a
+ * Vitest config sandboxed this process. A bare `bun test` started below a
+ * `bunfig.toml` never runs `test-bun-runner-guard.ts`, so this is the last check.
+ */
+export function requireTestSandbox(env: Record<string, string | undefined> = process.env): string {
+	const root = env.DEV3_TEST_ROOT?.trim().replaceAll("\\", "/");
+	if (!root || !root.includes("/dev3-tests/")) {
+		throw new Error(
+			`Refusing to run: DEV3_TEST_ROOT is ${root ? `${root}, not a dev3-tests run root` : "unset"}, so no Vitest config sandboxed HOME. ` +
+				"Run this suite with `bunx vitest run --config <config>`, never a bare `bun test`.",
+		);
+	}
+	// Suites build store paths from HOME or from the dev3 home; both must sit in the run root.
+	for (const [name, path] of [["HOME", resolveUserHome(env)], ["dev3 home", resolveDev3Home(env)]]) {
+		if (!path.startsWith(`${root}/`)) {
+			throw new Error(`Refusing to run: ${name} resolved to ${path}, outside the run root ${root}.`);
+		}
+	}
+	return root;
 }
 
 export function cleanupTestIsolation(root: string, socketRoot?: string): void {

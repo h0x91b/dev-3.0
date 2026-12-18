@@ -214,7 +214,7 @@ describe("a prompt-submit hook and the merge-completion offer hold", () => {
 		expect(submit("a plain user prompt")).toBe("recorded");
 
 		expect(vi.mocked(releaseMergeOfferHoldOnSubmission).mock.calls).toEqual([
-			[task.id, burst], [task.id, text], [task.id, "a plain user prompt"],
+			[project, task.id, burst], [project, task.id, text], [project, task.id, "a plain user prompt"],
 		]);
 	});
 });

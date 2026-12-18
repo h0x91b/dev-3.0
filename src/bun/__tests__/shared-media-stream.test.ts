@@ -8,6 +8,9 @@ vi.mock("../paths", () => ({
 	OPS_DIR: `${TEST_HOME}/ops`,
 }));
 
+const warn = vi.hoisted(() => vi.fn());
+vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn, error: vi.fn() }) }));
+
 import { MAX_RANGE_RESPONSE_BYTES, isStoredSharedMediaPath, parseByteRange, resetSharedMediaTokens, serveFileBytes, serveSharedMedia, sharedMediaUrlPath } from "../shared-media-stream";
 
 const STORE = `${TEST_HOME}/worktrees/my-project/shared-images`;
@@ -57,6 +60,37 @@ describe("sharedMediaUrlPath", () => {
 		expect(sharedMediaUrlPath(CLIP)).toBe(path);
 		expect(sharedMediaUrlPath(`${STORE}/missing.mp4`)).toBeNull();
 		expect(sharedMediaUrlPath("/etc/hosts")).toBeNull();
+	});
+});
+
+describe("token lifetime", () => {
+	it("keeps an early clip's URL alive however many other clips are minted after it", async () => {
+		const first = sharedMediaUrlPath(CLIP)!;
+		for (let i = 0; i < 300; i++) {
+			const other = `${STORE}/shared-${i + 10}-abcd.mp4`;
+			writeFileSync(other, BYTES);
+			expect(sharedMediaUrlPath(other)).not.toBeNull();
+		}
+		expect(sharedMediaUrlPath(CLIP)).toBe(first);
+		expect((await get(first, "bytes=0-9")).status).toBe(206);
+	});
+
+	it("forgets a token once its clip is gone, and logs the miss", async () => {
+		const url = sharedMediaUrlPath(CLIP)!;
+		rmSync(CLIP);
+		expect((await get(url)).status).toBe(404);
+		writeFileSync(CLIP, BYTES);
+		expect((await get(url)).status).toBe(404);
+		expect(sharedMediaUrlPath(CLIP)).not.toBe(url);
+		expect(warn).toHaveBeenCalledWith("shared-media 404", { reason: "clip gone", token: url.slice("/shared-media/".length, "/shared-media/".length + 6) });
+	});
+
+	it("logs a request for an unknown token once, not once per range", async () => {
+		warn.mockClear();
+		await get("/shared-media/nope");
+		await get("/shared-media/nope", "bytes=0-9");
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(warn).toHaveBeenCalledWith("shared-media 404", { reason: "unknown token", token: "nope" });
 	});
 });
 

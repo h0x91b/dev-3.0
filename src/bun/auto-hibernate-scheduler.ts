@@ -1,5 +1,6 @@
 import { autoHibernateStillIdle, canAutoHibernate, normalizeAutoHibernateConfirmMinutes, normalizeAutoHibernateMinutes, taskInactivityStateAt, type AutoHibernateSuggestion } from "../shared/auto-hibernate";
 import type { Project, Task } from "../shared/types";
+import type { AutoHibernateSnoozes } from "./auto-hibernate-snoozes";
 import { lastAutoHibernatePolicyChange, lastTaskActivity, recordTaskActivity } from "./task-activity";
 
 export interface AutoHibernateDependencies {
@@ -9,6 +10,8 @@ export interface AutoHibernateDependencies {
 	outputAt(task: Task): Promise<number | null>;
 	hibernate(project: Project, task: Task, inactivity: { lastActivityAt: number; timeoutMinutes: number }, timed: boolean, authorized: () => boolean): Promise<void>;
 	changed(suggestion: AutoHibernateSuggestion | null): void;
+	loadSnoozes(): Promise<AutoHibernateSnoozes>;
+	saveSnoozes(snoozes: AutoHibernateSnoozes): Promise<void>;
 	onError(error: unknown): void;
 	now(): number;
 }
@@ -17,7 +20,9 @@ type Candidate = { project: Project; task: Task; lastActivityAt: number; timeout
 
 export class AutoHibernateScheduler {
 	private observed = new Map<string, number>();
-	private snoozed = new Map<string, { until: number; activityAt: number }>();
+	private snoozed: AutoHibernateSnoozes = new Map();
+	private snoozesLoaded = false;
+	private saving: Promise<void> = Promise.resolve();
 	private minutes = 0;
 	private confirmMinutes = 0;
 	private policyRevision = lastAutoHibernatePolicyChange();
@@ -56,6 +61,7 @@ export class AutoHibernateScheduler {
 		if (params.action === "snooze") {
 			for (const task of this.pending.tasks) this.cooldown(task);
 			this.setPending(null);
+			await this.persistSnoozes();
 			return;
 		}
 		await this.checking;
@@ -92,6 +98,8 @@ export class AutoHibernateScheduler {
 		this.confirmMinutes = confirmMinutes;
 		this.policyRevision = policyRevision;
 		if (!minutes) return [];
+		if (!await this.loadSnoozes()) return [];
+		let snoozesChanged = false;
 		const seen = new Set<string>();
 		const candidates: Candidate[] = [];
 		for (const { project, task } of await this.deps.tasks()) {
@@ -110,8 +118,10 @@ export class AutoHibernateScheduler {
 				recordTaskActivity(task.id, outputAt);
 				const lastActivityAt = Math.max(since, lastTaskActivity(task.id), taskInactivityStateAt(task));
 				const snoozed = this.snoozed.get(task.id);
-				if (snoozed && lastActivityAt > snoozed.activityAt) this.snoozed.delete(task.id);
-				else if (snoozed && now < snoozed.until) continue;
+				if (snoozed && lastActivityAt > snoozed.activityAt) {
+					this.snoozed.delete(task.id);
+					snoozesChanged = true;
+				} else if (snoozed && now < snoozed.until) continue;
 				if (now - lastActivityAt >= minutes * 60_000) candidates.push({ project, task, lastActivityAt, timeoutMinutes: minutes });
 			} catch (error) {
 				this.observed.set(task.id, this.deps.now());
@@ -119,8 +129,32 @@ export class AutoHibernateScheduler {
 			}
 		}
 		for (const id of this.observed.keys()) if (!seen.has(id)) this.observed.delete(id);
-		for (const id of this.snoozed.keys()) if (!seen.has(id)) this.snoozed.delete(id);
+		const finishedAt = this.deps.now();
+		for (const [id, snooze] of this.snoozed) {
+			if (!seen.has(id) || finishedAt >= snooze.until) {
+				this.snoozed.delete(id);
+				snoozesChanged = true;
+			}
+		}
+		if (snoozesChanged) void this.persistSnoozes();
 		return candidates;
+	}
+
+	private async loadSnoozes(): Promise<boolean> {
+		if (this.snoozesLoaded) return true;
+		try {
+			this.snoozed = await this.deps.loadSnoozes();
+			this.snoozesLoaded = true;
+		} catch (error) {
+			this.deps.onError(error);
+		}
+		return this.snoozesLoaded;
+	}
+
+	private persistSnoozes(): Promise<void> {
+		const snapshot = new Map(this.snoozed);
+		this.saving = this.saving.then(() => this.deps.saveSnoozes(snapshot)).catch(error => this.deps.onError(error));
+		return this.saving;
 	}
 
 	private async check(): Promise<void> {
@@ -147,7 +181,7 @@ export class AutoHibernateScheduler {
 				this.setPending({
 					id: crypto.randomUUID(), held: false, autoConfirmAt: null,
 					tasks: candidates.map(({ project, task, lastActivityAt, timeoutMinutes }) => ({
-						taskId: task.id, projectId: project.id, title: task.customTitle ?? task.title,
+						taskId: task.id, projectId: project.id, seq: task.seq, title: task.customTitle ?? task.title,
 						projectName: project.name, lastActivityAt, timeoutMinutes,
 					})),
 				});
@@ -171,6 +205,7 @@ export class AutoHibernateScheduler {
 		const completed = new Set<string>();
 		let failed = false;
 		let failure: unknown;
+		let saved: Promise<void> | undefined;
 		this.applying = true;
 		try {
 			const candidates = await this.candidates();
@@ -195,13 +230,18 @@ export class AutoHibernateScheduler {
 			if (this.pending?.id === pending.id && consentRevision !== lastAutoHibernatePolicyChange()) {
 				this.setPending(null);
 			} else if (this.pending?.id === pending.id) {
-				if (!timed) for (const task of pending.tasks) if (!taskIds.includes(task.taskId)) this.cooldown(task);
+				if (!timed) {
+					const unselected = pending.tasks.filter(task => !taskIds.includes(task.taskId));
+					for (const task of unselected) this.cooldown(task);
+					if (unselected.length) saved = this.persistSnoozes();
+				}
 				const remaining = selected.filter(task => !completed.has(task.taskId));
 				this.setPending(remaining.length && (failed || (timed && this.pending.held))
 					? { ...this.pending, tasks: remaining, held: true, autoConfirmAt: null } : null);
 			}
 			this.applying = false;
 		}
+		await saved;
 		if (failed && !timed) throw failure;
 	}
 }

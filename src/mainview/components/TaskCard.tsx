@@ -7,6 +7,7 @@ import { earlierPullRequests } from "../../shared/task-pull-requests";
 import { getTaskOpenMode, type AppAction, type Route } from "../state";
 import { api } from "../rpc";
 import { confirm } from "../confirm";
+import { messageNamingTask } from "../utils/taskDialogInfo";
 import { renderTaskLinks, taskLinkSlot } from "./TaskSeqLink";
 import { openTaskBySeq } from "../task-ref-open";
 import { useLocale, useT } from "../i18n";
@@ -24,6 +25,7 @@ import { useLiveSessionStats } from "../hooks/useLiveSessionStats";
 import { launchConfigDrift } from "../../shared/session-stats";
 import { agentKey } from "../../shared/agent-adapters/families";
 import LabelChip from "./LabelChip";
+import UsageLimitMark, { taskUsageLimit } from "./UsageLimitMark";
 import LabelPicker from "./LabelPicker";
 import PriorityBadge from "./PriorityBadge";
 import VariantDots from "./VariantDots";
@@ -433,7 +435,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 		setMenuOpen(false);
 		const confirmed = await confirm({
 			title: t("task.delete"),
-			message: t("task.confirmDelete", { title: displayTitle }),
+			...messageNamingTask(task, displayTitle, t, (title) => t("task.confirmDelete", { title })),
 			confirmLabel: t("task.deleteConfirmLabel"),
 			danger: true,
 		});
@@ -474,7 +476,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 		if (isTodo) {
 			const confirmed = await confirm({
 				title: t("task.cancel"),
-				message: t("task.confirmCancel", { title: displayTitle }),
+				...messageNamingTask(task, displayTitle, t, (title) => t("task.confirmCancel", { title })),
 				confirmLabel: t("task.confirmCancelLabel"),
 				danger: true,
 			});
@@ -569,6 +571,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 	}
 
 	const displayTitle = getTaskTitle(task);
+	const usageLimit = taskUsageLimit(task);
 	const hasLongDescription = task.description !== displayTitle;
 	const launchFailedText = isTodo && task.preparationError
 		? preparationBannerText(task.preparationError, t)
@@ -1098,6 +1101,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 						</Tooltip>
 					)}
 				</span>
+				{usageLimit && <UsageLimitMark limit={usageLimit} />}
 				{agent && hasLauncherIcon && <AgentLauncherBadge agent={agent} />}
 				{/* No launcher icon means the agent is unidentifiable from the glyph
 				    alone, so its name has to be spelled out. */}

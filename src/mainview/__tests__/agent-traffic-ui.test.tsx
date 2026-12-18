@@ -479,6 +479,27 @@ describe("AgentTrafficScreen live orbit", () => {
 		expect(onOpenTask).not.toHaveBeenCalled();
 	});
 
+	it("links both ends of a selected message, seq and title, while their tasks live", async () => {
+		setPage([row({ fromProjectId: "proj-1" })]);
+		renderLog();
+		await userEvent.click((await messageRows(1))[0]);
+		const inspector = within(screen.getByRole("complementary"));
+		for (const name of ["Open task #11", "Open task #22", "Open task Coordinator", "Open task Worker"])
+			expect(inspector.getByRole("button", { name })).toBeInTheDocument();
+	});
+
+	it("does not link an end whose task was removed", async () => {
+		knownTaskIds.value = ["task-a"];
+		setPage([row({ fromProjectId: "proj-1" })]);
+		renderLog();
+		await userEvent.click((await messageRows(1))[0]);
+		const inspector = within(screen.getByRole("complementary"));
+		expect(inspector.getByRole("button", { name: "Open task Coordinator" })).toBeInTheDocument();
+		expect(inspector.queryByRole("button", { name: "Open task #22" })).toBeNull();
+		expect(inspector.queryByRole("button", { name: "Open task Worker" })).toBeNull();
+		expect(inspector.getByText(/Worker/)).toBeTruthy();
+	});
+
 	it("opens the receiver only from its explicit action, not message selection", async () => {
 		setPage([row()]);
 		const onOpenTask = vi.fn();

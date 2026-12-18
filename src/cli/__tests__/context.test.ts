@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { requireTestSandbox } from "../../../test-isolation";
+
+// The hooks below delete settings.json and projects.json under HOME, so HOME must be a sandbox.
+requireTestSandbox();
 
 const HOME = process.env.HOME || "/tmp";
 const WORKTREES_DIR = `${HOME}/.dev3.0/worktrees`;

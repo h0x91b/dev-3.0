@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -14,6 +14,16 @@ vi.mock("../paths", () => ({
 	DEV3_HOME: TEST_HOME,
 	OPS_DIR: `${TEST_HOME}/ops`,
 }));
+
+const linkState = vi.hoisted(() => ({ error: null as NodeJS.ErrnoException | null }));
+vi.mock("node:fs", async (importOriginal) => {
+	const fs = await importOriginal<typeof import("node:fs")>();
+	const linkSync: typeof fs.linkSync = (existing, target) => {
+		if (linkState.error) throw linkState.error;
+		return fs.linkSync(existing, target);
+	};
+	return { ...fs, default: { ...fs, linkSync }, linkSync };
+});
 
 const SRC_DIR = mkdtempSync(join(tmpdir(), "dev3-artifact-src-"));
 
@@ -560,7 +570,7 @@ describe("bundled video assets", () => {
 
 		const huge = join(root, "huge.mp4");
 		writeFileSync(huge, Buffer.alloc(MAX_SHARED_ARTIFACT_MEDIA_BYTES + 1));
-		expect(() => saveSharedArtifact({ path: "/my/project" }, html, [huge])).toThrow(/huge\.mp4 is 16 MB \(max 16 MB per clip\)/);
+		expect(() => saveSharedArtifact({ path: "/my/project" }, html, [huge])).toThrow(/huge\.mp4 is 16,777,217 bytes \(max 16 MB per clip\)/);
 		expect(() => saveSharedArtifact({ path: "/my/project" }, html, [huge])).toThrow(/re-encode it at a lower bitrate/);
 
 		// A clip stays under the per-file cap while the set blows the combined one.
@@ -632,7 +642,7 @@ describe("bundled audio assets", () => {
 		const { root, html } = audioDir("audio-limits", "");
 		const huge = join(root, "audio", "long.wav");
 		writeFileSync(huge, Buffer.alloc(MAX_SHARED_ARTIFACT_MEDIA_BYTES + 1));
-		expect(() => saveSharedArtifact({ path: "/my/project" }, html, [huge])).toThrow(/long\.wav is 16 MB \(max 16 MB per clip\)/);
+		expect(() => saveSharedArtifact({ path: "/my/project" }, html, [huge])).toThrow(/long\.wav is 16,777,217 bytes \(max 16 MB per clip\)/);
 
 		const each = Buffer.alloc(MAX_SHARED_ARTIFACT_MEDIA_BYTES - 1);
 		const paths = ["a.mp3", "b.mp3", "c.wav", "d.webm"].map((name) => {
@@ -772,5 +782,135 @@ describe("artifact download format", () => {
 		const { mime, text } = download(saveSharedArtifact({ path: "/my/project" }, html, assets, "Escape"));
 		expect(mime).toBe("text/html");
 		expect(text).not.toContain(Buffer.from("SECRET").toString("base64"));
+	});
+});
+
+describe("large assets shared across versions", () => {
+	beforeEach(() => rmSync(TEST_HOME, { recursive: true, force: true }));
+	const MB = 1024 * 1024;
+
+	function publishPair(name: string, bytes: Buffer) {
+		const dir = join(SRC_DIR, `reuse-${name}`);
+		mkdirSync(dir, { recursive: true });
+		const html = join(dir, "index.html");
+		const clip = join(dir, "hero.png");
+		writeFileSync(html, '<!doctype html><img src="hero.png">');
+		writeFileSync(clip, bytes);
+		return { html, clip };
+	}
+
+	it("hard-links an unchanged large asset to the earlier version instead of copying it again", () => {
+		const { html, clip } = publishPair("same", Buffer.alloc(2 * MB, 7));
+		const first = saveSharedArtifact({ path: "/my/project" }, html, [clip], "Deck");
+		const reused: Array<{ name: string; bytes: number }> = [];
+		const second = saveSharedArtifact({ path: "/my/project" }, html, [clip], "Deck", {
+			reuseFrom: (groupKey) => (groupKey === first.groupKey ? first.assets : []),
+			onReuse: (asset) => reused.push(asset),
+		});
+
+		expect(reused).toEqual([{ name: "hero.png", bytes: 2 * MB }]);
+		const [a, b] = [statSync(first.assets[0].storedPath), statSync(second.assets[0].storedPath)];
+		expect(b.ino).toBe(a.ino);
+		expect(b.nlink).toBe(2);
+		// Still an ordinary file at its own path inside the new version's dir.
+		expect(dirname(second.assets[0].storedPath)).toBe(dirname(second.storedPath));
+		// Dropping the earlier version's dir leaves the new one whole.
+		rmSync(dirname(first.storedPath), { recursive: true, force: true });
+		expect(readFileSync(second.assets[0].storedPath).equals(Buffer.alloc(2 * MB, 7))).toBe(true);
+		expect(loadSharedArtifactContent(second).assets).toHaveLength(1);
+	});
+
+	it("copies a changed asset of the same size, a small asset, and anything outside the artifact store", () => {
+		const { html, clip } = publishPair("changed", Buffer.alloc(2 * MB, 1));
+		const first = saveSharedArtifact({ path: "/my/project" }, html, [clip], "Deck");
+		writeFileSync(clip, Buffer.alloc(2 * MB, 2));
+		const reused: string[] = [];
+		const second = saveSharedArtifact({ path: "/my/project" }, html, [clip], "Deck", {
+			reuseFrom: () => first.assets,
+			onReuse: (asset) => reused.push(asset.name),
+		});
+		expect(reused).toEqual([]);
+		expect(statSync(second.assets[0].storedPath).ino).not.toBe(statSync(first.assets[0].storedPath).ino);
+		expect(readFileSync(second.assets[0].storedPath)[0]).toBe(2);
+
+		const small = publishPair("small", Buffer.alloc(1024, 3));
+		const smallFirst = saveSharedArtifact({ path: "/my/project" }, small.html, [small.clip], "Small");
+		const smallSecond = saveSharedArtifact({ path: "/my/project" }, small.html, [small.clip], "Small", { reuseFrom: () => smallFirst.assets });
+		expect(statSync(smallSecond.assets[0].storedPath).nlink).toBe(1);
+
+		// A record pointing at the author's own file is never linked to: only dev3's store qualifies.
+		const outside = publishPair("outside", Buffer.alloc(2 * MB, 4));
+		const fake = [{ name: "hero.png", storedPath: outside.clip, originalPath: outside.clip, mime: "image/png", bytes: 2 * MB }];
+		const linked = saveSharedArtifact({ path: "/my/project" }, outside.html, [outside.clip], "Outside", { reuseFrom: () => fake });
+		expect(statSync(linked.assets[0].storedPath).ino).not.toBe(statSync(outside.clip).ino);
+	});
+
+	it("dates the shared file to the newest publish, so a cleanup by age never takes it early", () => {
+		const { html, clip } = publishPair("age", Buffer.alloc(2 * MB, 6));
+		const first = saveSharedArtifact({ path: "/my/project" }, html, [clip], "Deck");
+		const old = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+		utimesSync(first.assets[0].storedPath, old, old);
+		const second = saveSharedArtifact({ path: "/my/project" }, html, [clip], "Deck", { reuseFrom: () => first.assets });
+		expect(statSync(second.assets[0].storedPath).nlink).toBe(2);
+		expect(Date.now() - statSync(second.assets[0].storedPath).mtimeMs).toBeLessThan(60_000);
+	});
+
+	it("copies when the filesystem refuses the hard link (another volume, FAT, a share)", () => {
+		const { html, clip } = publishPair("exdev", Buffer.alloc(2 * MB, 8));
+		const first = saveSharedArtifact({ path: "/my/project" }, html, [clip], "Deck");
+		const reused: string[] = [];
+		linkState.error = Object.assign(new Error("EXDEV: cross-device link not permitted"), { code: "EXDEV" });
+		try {
+			const second = saveSharedArtifact({ path: "/my/project" }, html, [clip], "Deck", { reuseFrom: () => first.assets, onReuse: (asset) => reused.push(asset.name) });
+			expect(reused).toEqual([]);
+			expect(statSync(second.assets[0].storedPath).nlink).toBe(1);
+			expect(readFileSync(second.assets[0].storedPath).equals(Buffer.alloc(2 * MB, 8))).toBe(true);
+		} finally {
+			linkState.error = null;
+		}
+	});
+
+	it.each([
+		["another project's task worktree", "some-slug"],
+		["a task worktree of this same project", "my-project"],
+	])("never links to a folder that is merely named shared-artifacts, in %s", (_label, slug) => {
+		const { html, clip } = publishPair(`lookalike-${slug}`, Buffer.alloc(2 * MB, 9));
+		const lookalike = join(TEST_HOME, "worktrees", slug, "abcd1234", "worktree", "shared-artifacts", "00000000-0000-4000-8000-000000000000", "hero.png");
+		mkdirSync(dirname(lookalike), { recursive: true });
+		writeFileSync(lookalike, Buffer.alloc(2 * MB, 9));
+		const fake = [{ name: "hero.png", storedPath: lookalike, originalPath: clip, mime: "image/png", bytes: 2 * MB }];
+		const saved = saveSharedArtifact({ path: "/my/project" }, html, [clip], "Deck", { reuseFrom: () => fake });
+		expect(statSync(saved.assets[0].storedPath).ino).not.toBe(statSync(lookalike).ino);
+		expect(statSync(lookalike).nlink).toBe(1);
+	});
+
+	it("falls back to a copy when the earlier version's file has gone", () => {
+		const { html, clip } = publishPair("gone", Buffer.alloc(2 * MB, 5));
+		const first = saveSharedArtifact({ path: "/my/project" }, html, [clip], "Deck");
+		rmSync(first.assets[0].storedPath);
+		const second = saveSharedArtifact({ path: "/my/project" }, html, [clip], "Deck", { reuseFrom: () => first.assets });
+		expect(readFileSync(second.assets[0].storedPath).equals(Buffer.alloc(2 * MB, 5))).toBe(true);
+		expect(statSync(second.assets[0].storedPath).nlink).toBe(1);
+	});
+
+	it("lists every oversized file in one refusal and stores nothing", () => {
+		const dir = join(SRC_DIR, "all-at-once");
+		mkdirSync(dir, { recursive: true });
+		const html = join(dir, "index.html");
+		writeFileSync(html, "<!doctype html>");
+		const png = join(dir, "big.png");
+		const mp4 = join(dir, "big.mp4");
+		writeFileSync(png, Buffer.alloc(26 * MB));
+		writeFileSync(mp4, Buffer.alloc(17 * MB));
+		let message = "";
+		try {
+			saveSharedArtifact({ path: "/my/project" }, html, [png, mp4], "Big");
+		} catch (error) {
+			message = (error as Error).message;
+		}
+		expect(message.startsWith("artifact-too-large: ")).toBe(true);
+		expect(message).toMatch(/big\.png is 26 MB \(max 25 MB per file\)/);
+		expect(message).toMatch(/big\.mp4 is 17 MB \(max 16 MB per clip\)/);
+		expect(existsSync(`${TEST_HOME}/worktrees`)).toBe(false);
 	});
 });

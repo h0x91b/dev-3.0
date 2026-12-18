@@ -74,6 +74,7 @@ describe("buildApplicationMenu", () => {
 			MENU_ACTIONS.setLocaleEn,
 			MENU_ACTIONS.setLocaleRu,
 			MENU_ACTIONS.setLocaleEs,
+			MENU_ACTIONS.setLocalePtBR,
 		]);
 
 		const roles = findLabeledMenu(menu, "Window")?.submenu?.filter((i) => i.role).map((i) => i.role) ?? [];
