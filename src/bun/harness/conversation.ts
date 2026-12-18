@@ -583,7 +583,14 @@ export class HarnessConversations {
 			}));
 			const now = this.deps.now?.() ?? Date.now();
 			const until = new Date(now + (this.deps.liveConfirmMs ?? HARNESS_LIVE_CONFIRM_MS)).toISOString();
-			const approval: HarnessApproval = { calls, parkedAt: new Date(now).toISOString(), expired: null, reviewable: calls.length > 0 && calls.every((call) => call.detail !== null), live: { until } };
+			const approval: HarnessApproval = {
+				calls,
+				parkedAt: new Date(now).toISOString(),
+				expired: null,
+				reviewable: calls.length > 0 && calls.every((call) => call.detail !== null),
+				live: { until },
+				...(message.subagent ? { subagent: { id: message.subagent.subagentId, label: visibleSummary(message.subagent.label) } } : {}),
+			};
 			entry.live = { confirmId: message.confirmId, approval, answered: false };
 			this.deps.push({ ...ids, runId, kind: "approval", approval });
 			this.board(ids, (target) => this.deps.turnStatus(target, { kind: "confirm", approval: approvalSummary(calls) ?? "" }));

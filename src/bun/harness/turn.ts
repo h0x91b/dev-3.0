@@ -14,7 +14,7 @@ import { isSubscriptionSignIn } from "../../shared/harness-accounts";
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
-import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
+import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
 import type { HarnessConfirmAnswer, HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult, HarnessTurnUsage } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { withoutTerminalSkills } from "./skills";
@@ -279,6 +279,8 @@ export interface HarnessTurnHooks {
 	onConfirm?: (message: HarnessConfirmMessage) => void;
 	/** Runs on the account's runtime before the model is resolved: the worker puts the live model list in. */
 	prepareRuntime?: (runtime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>) => Promise<void>;
+	/** Shared with the turn's subagents: one live confirm open at a time. Absent: the turn makes its own. */
+	confirmQueue?: ConfirmQueue;
 }
 
 export function startHarnessTurn(
@@ -289,6 +291,7 @@ export function startHarnessTurn(
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
 	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime } = hooks;
+	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
 	let session: AgentSession | null = null;
 	let sessionFile: string | undefined;
@@ -360,7 +363,7 @@ export function startHarnessTurn(
 	const confirm: LiveConfirm | undefined =
 		onConfirm && liveConfirmMs > 0
 			? (calls) =>
-					new Promise((resolve) => {
+					confirmQueue.run(cancel.signal, "park" as LiveConfirmAnswer, () => new Promise<LiveConfirmAnswer>((resolve) => {
 						if (cancel.signal.aborted || waiting) return resolve("park");
 						const confirmId = randomUUID();
 						let timer: ReturnType<typeof setTimeout> | undefined;
@@ -378,7 +381,7 @@ export function startHarnessTurn(
 						timer = setTimeout(() => settle("park"), liveConfirmMs);
 						cancel.signal.addEventListener("abort", onAbort, { once: true });
 						onConfirm({ type: "confirm", confirmId, calls });
-					})
+					}))
 			: undefined;
 
 	// As pi prepares a call before its `tool_call` hooks: what a live Run approved is hashed in this form.
@@ -504,7 +507,15 @@ export function startHarnessTurn(
 									parent: request,
 									pool: children,
 									parentSessionFile: () => sessionFile,
-									startChild: (child, onChildEvent) => startHarnessTurn(pi, agentDir, child, onChildEvent, { onSession, whileLoadingCode, prepareRuntime }),
+									startChild: (child, onChildEvent, source) =>
+										startHarnessTurn(pi, agentDir, child, onChildEvent, {
+											onSession,
+											whileLoadingCode,
+											prepareRuntime,
+											confirmQueue,
+											// The child asks through the parent's card, labelled with who is asking.
+											...(onConfirm ? { onConfirm: (message: HarnessConfirmMessage) => onConfirm({ ...message, subagent: source }) } : {}),
+										}),
 								}),
 							},
 						]
@@ -608,7 +619,7 @@ export function startHarnessTurn(
 		},
 		answerConfirm(answer) {
 			const now = waiting;
-			if (!now || now.confirmId !== answer.confirmId) return false;
+			if (!now || now.confirmId !== answer.confirmId) return children?.answerConfirm(answer) ?? false;
 			const same = now.argsHashes.length === answer.argsHashes.length && now.argsHashes.every((hash, index) => hash === answer.argsHashes[index]);
 			if (!same) return false;
 			now.settle(answer.run ? "run" : "deny");

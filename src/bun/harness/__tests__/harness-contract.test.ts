@@ -70,6 +70,7 @@ const SCENARIOS = [
 	"approvals",
 	"live-approvals",
 	"subagents",
+	"subagent-confirms",
 	"memory",
 	"memory-leak",
 	"sign-in",
@@ -945,6 +946,41 @@ describe("one-shot subagents (H9)", () => {
 		// The fake serves no Codex turns: a request reaching it proves the child resolved the model and called it.
 		expect(catalog.strays).toContain("/backend-api/codex/responses");
 		expect(catalog.stored[0].details.usage).toMatchObject({ billing: "subscription" });
+	});
+});
+
+describe("subagent live confirms (H9 slice 2)", () => {
+	interface Live {
+		outcome: string;
+		asked: { label: string | null; calls: string[] }[];
+		closed: string[];
+		overlapped: number;
+		ran: number;
+		ghost: boolean;
+	}
+	const out = () => output<{ answered: Live; stopped: Live }>("subagent-confirms");
+
+	it("asks through the parent's confirm, labelled with the subagent, one card at a time", () => {
+		const { answered } = out();
+		expect(answered.outcome).toBe("settled");
+		expect(answered.overlapped).toBe(0);
+		expect(answered.asked).toHaveLength(4);
+		expect(answered.asked.every((ask) => ask.label === "child 0" || ask.label === "child 1")).toBe(true);
+		expect(answered.closed).toEqual(["child 0:deny", "child 0:run", "child 1:deny", "child 1:deny"]);
+	});
+
+	it("runs exactly what the user approved for that subagent, and nothing it declined", () => {
+		const { answered } = out();
+		expect(answered.ran).toBe(1);
+		expect(answered.ghost).toBe(false);
+	});
+
+	it("parks what is open when the parent stops, and never shows the confirm that waited behind it", () => {
+		const { stopped } = out();
+		expect(stopped.outcome).toBe("aborted");
+		expect(stopped.asked).toHaveLength(1);
+		expect(stopped.closed).toEqual(["child 0:parked"]);
+		expect(stopped.ran).toBe(0);
 	});
 });
 

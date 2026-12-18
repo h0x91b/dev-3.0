@@ -45,6 +45,8 @@ const harness = {
 	"harness.approvalTooLarge": "Too long to show here in full, so it cannot be run from this card.",
 	"harness.approvalWriteDeclines": "Writing to the agent instead counts as Don't run.",
 	"harness.approvalLiveWaits": "The agent waits for your answer until {time}, then stops and keeps this card here.",
+	"harness.approvalFromSubagent": "Asked by subagent “{label}”",
+	"harness.approvalSubagentLiveWaits": "The subagent waits for your answer until {time}; after that these calls do not run and it goes on without them.",
 	"harness.approvalArgsLabel": "{tool} call in full",
 	"harness.approvalLines_one": "{count} line",
 	"harness.approvalLines_other": "{count} lines",

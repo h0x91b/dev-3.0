@@ -79,10 +79,16 @@ export interface HarnessLiveCall extends HarnessParkedCall {
 /** How a live confirm ended: the user's Run or Don't run, or no answer in time (an abort included), so it parked. */
 export type HarnessLiveOutcome = "run" | "deny" | "parked";
 
-/** The turn's live confirm, worker to host; one `confirm-closed` follows every `confirm`. */
+/** The subagent a live confirm comes from (H9): the parent's tool call id and the label the user sees. */
+export interface HarnessConfirmSubagent {
+	subagentId: string;
+	label: string;
+}
+
+/** The turn's live confirm, worker to host; one `confirm-closed` follows every `confirm`. Sent on the parent's run id. */
 export type HarnessConfirmMessage =
-	| { type: "confirm"; confirmId: string; calls: HarnessLiveCall[] }
-	| { type: "confirm-closed"; confirmId: string; outcome: HarnessLiveOutcome };
+	| { type: "confirm"; confirmId: string; calls: HarnessLiveCall[]; subagent?: HarnessConfirmSubagent }
+	| { type: "confirm-closed"; confirmId: string; outcome: HarnessLiveOutcome; subagent?: HarnessConfirmSubagent };
 
 /** The user's answer to a live confirm, bound to its id and the ordered argument hashes it showed. */
 export interface HarnessConfirmAnswer {

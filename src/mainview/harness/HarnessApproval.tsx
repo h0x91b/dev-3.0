@@ -41,6 +41,11 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 	const button = "min-h-9 text-sm max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
 	return (
 		<section className="dev3-ui card" aria-labelledby={headingId} data-testid="harness-approval">
+			{approval.subagent && (
+				<p className="mb-1 text-xs text-fg-3 text-pretty" data-testid="harness-approval-subagent">
+					{t("harness.approvalFromSubagent", { label: approval.subagent.label })}
+				</p>
+			)}
 			<h4 id={headingId} className="text-xs font-semibold text-fg-3">
 				{/* "this" or "these" follows exactly one call, not a CLDR category (Russian "one" also covers 21). */}
 				{t(approval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading")}
@@ -95,7 +100,9 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 					</div>
 					<p className="mt-2 text-xs text-fg-3 text-pretty" data-testid={approval.live ? "harness-approval-live" : "harness-approval-write"}>
 						{approval.live
-							? t("harness.approvalLiveWaits", { time: new Date(approval.live.until).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) })
+							? t(approval.subagent ? "harness.approvalSubagentLiveWaits" : "harness.approvalLiveWaits", {
+									time: new Date(approval.live.until).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }),
+								})
 							: t("harness.approvalWriteDeclines")}
 					</p>
 				</>

@@ -1192,6 +1192,21 @@ describe("harness conversations", () => {
 					expect(requests).toHaveLength(1);
 				});
 
+				it("labels a subagent's confirm with its id and label, shown as visible text (H9)", async () => {
+					const fromChild: HarnessConfirmMessage = { ...asked(), subagent: { subagentId: "call_7", label: "scan\u202Elogs" } };
+					const { conversations, answerConfirm } = service({ liveConfirmMs: 60_000 }, undefined, null, { confirm: fromChild });
+					await conversations.send(project, task, "clean up");
+					await vi.waitFor(() => expect(approvalPushes()).toHaveLength(1));
+					const approval = (await conversations.conversation(project, task)).approval;
+					expect(approval?.subagent).toEqual({ id: "call_7", label: "scan⟨U+202E⟩logs" });
+					const binding = { parkedAt: approval?.parkedAt ?? "", argsHashes: calls.map((call) => call.argsHash) };
+					await expect(conversations.decide(project, task, binding, true)).resolves.toEqual({ decided: true });
+					// The answer goes to the parent's run: the worker hands it to the child waiting on that confirm.
+					expect(answerConfirm).toHaveBeenCalledWith(requests[0].runId, { confirmId: "k1", argsHashes: binding.argsHashes, run: true });
+					release();
+					await ended(1);
+				});
+
 				it("offers no Run for a call whose arguments do not hash back, and Don't run still answers", async () => {
 					const tampered = [stored[0], { ...stored[1], arguments: { command: "rm -rf /" } }];
 					const { conversations, answerConfirm } = service({}, undefined, null, { confirm: asked(tampered) });

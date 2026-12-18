@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isGatedTool, SUBAGENT_EXTENSION } from "../approvals";
+import { ConfirmQueue, isGatedTool, SUBAGENT_EXTENSION } from "../approvals";
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "../protocol";
 import {
 	DEFAULT_SUBAGENT_LIMITS,
@@ -100,11 +100,10 @@ describe("subagentRequest", () => {
 		});
 	});
 
-	it("starts clean: only the task, the helper preamble instead of the task protocol, no parked decision, no live confirm yet", () => {
+	it("starts clean: only the task, the helper preamble instead of the task protocol, no parked decision", () => {
 		expect(request.prompt).toBe("find the bug");
 		expect(request.appendSystemPrompt).toEqual([SUBAGENT_PREAMBLE]);
 		expect(request.decision).toBeUndefined();
-		expect(request.liveConfirmMs).toBeUndefined();
 		expect(request.newestLedgerPiVersion).toBeUndefined();
 	});
 
@@ -133,7 +132,7 @@ describe("subagentRequest", () => {
 		defaultTools: "copied",
 		newestLedgerPiVersion: "excluded",
 		approvals: "copied",
-		liveConfirmMs: "excluded",
+		liveConfirmMs: "copied",
 		decision: "excluded",
 		subagent: "own",
 	};
@@ -143,6 +142,13 @@ describe("subagentRequest", () => {
 		if (kind === "copied") expect(request[key]).toEqual(PARENT[key]);
 		else if (kind === "excluded") expect(request[key]).toBeUndefined();
 		else expect(request[key]).not.toEqual(PARENT[key]);
+	});
+
+	it("asks live for as long as the parent does, and not at all when approvals are off", () => {
+		expect(request.liveConfirmMs).toBe(120_000);
+		const off = subagentRequest({ ...PARENT, approvals: false }, 1, { task: "t" }, undefined, undefined);
+		expect(off.approvals).toBeUndefined();
+		expect(off.liveConfirmMs).toBeUndefined();
 	});
 
 	it("adds DEV3_SUBAGENT to the task env, and uses the model it was given", () => {
@@ -214,6 +220,74 @@ describe("SubagentPool", () => {
 		expect(children[0].aborts).toEqual([5_000]);
 		expect(await waiting).toBe(false);
 		expect(await pool.acquire()).toBe(false);
+	});
+});
+
+describe("ConfirmQueue", () => {
+	const deferred = <T,>() => {
+		let resolve!: (value: T) => void;
+		let reject!: (error: unknown) => void;
+		const promise = new Promise<T>((res, rej) => {
+			resolve = res;
+			reject = rej;
+		});
+		return { promise, resolve, reject };
+	};
+
+	it("opens one confirm at a time, in order", async () => {
+		const queue = new ConfirmQueue();
+		const signal = new AbortController().signal;
+		const first = deferred<string>();
+		const shown: string[] = [];
+		const a = queue.run(signal, "park", () => (shown.push("a"), first.promise));
+		const b = queue.run(signal, "park", async () => (shown.push("b"), "deny"));
+		await Promise.resolve();
+		expect(shown).toEqual(["a"]);
+		first.resolve("run");
+		expect(await a).toBe("run");
+		expect(await b).toBe("deny");
+		expect(shown).toEqual(["a", "b"]);
+	});
+
+	it("answers a waiting confirm whose turn stopped at once, and never shows it", async () => {
+		const queue = new ConfirmQueue();
+		const open = deferred<string>();
+		void queue.run(new AbortController().signal, "park", () => open.promise);
+		const stop = new AbortController();
+		let shown = false;
+		const waiting = queue.run(stop.signal, "park", async () => ((shown = true), "run"));
+		stop.abort();
+		expect(await waiting).toBe("park");
+		open.resolve("run");
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(shown).toBe(false);
+	});
+
+	it("fails closed when a confirm throws, and moves on to the next", async () => {
+		const queue = new ConfirmQueue();
+		const signal = new AbortController().signal;
+		const broken = queue.run(signal, "park", () => Promise.reject(new Error("boom")));
+		const next = queue.run(signal, "park", async () => "run");
+		expect(await broken).toBe("park");
+		expect(await next).toBe("run");
+	});
+});
+
+describe("SubagentPool.answerConfirm", () => {
+	it("hands the answer to the live child that takes it", () => {
+		const pool = new SubagentPool();
+		const taken: string[] = [];
+		const child = (name: string, takes: boolean): HarnessTurnHandle => ({
+			done: new Promise(() => {}),
+			abort: async () => "aborted",
+			answerConfirm: (answer) => (takes ? (taken.push(`${name}:${answer.confirmId}`), true) : false),
+		});
+		pool.track(child("a", false));
+		pool.track(child("b", true));
+		expect(pool.answerConfirm({ confirmId: "c1", argsHashes: [], run: true })).toBe(true);
+		expect(taken).toEqual(["b:c1"]);
+		expect(new SubagentPool().answerConfirm({ confirmId: "c1", argsHashes: [], run: true })).toBe(false);
 	});
 });
 

@@ -130,6 +130,40 @@ function toolCalls(message: { content?: unknown }): ToolCallBlock[] {
 
 /** The user's answer to a live confirm; any failure to get one (a timeout, an abort, an error) is `park`. */
 export type LiveConfirmAnswer = "run" | "deny" | "park";
+
+/**
+ * One live confirm open at a time across a turn and its subagents (H9): the host shows one card per task. The rest
+ * wait in order; one whose turn stops while it waits gets `fallback` at once, never after the open one.
+ */
+export class ConfirmQueue {
+	private busy = false;
+	private readonly waiting: (() => void)[] = [];
+
+	run<T>(signal: AbortSignal, fallback: T, show: () => Promise<T>): Promise<T> {
+		return new Promise<T>((resolve) => {
+			const start = () => {
+				signal.removeEventListener("abort", onAbort);
+				this.busy = true;
+				show()
+					.then(resolve, () => resolve(fallback))
+					.finally(() => {
+						this.busy = false;
+						this.waiting.shift()?.();
+					});
+			};
+			const onAbort = () => {
+				const index = this.waiting.indexOf(start);
+				if (index < 0) return;
+				this.waiting.splice(index, 1);
+				resolve(fallback);
+			};
+			if (signal.aborted) return resolve(fallback);
+			if (!this.busy) return start();
+			signal.addEventListener("abort", onAbort, { once: true });
+			this.waiting.push(start);
+		});
+	}
+}
 export type LiveConfirm = (calls: HarnessLiveCall[]) => Promise<LiveConfirmAnswer>;
 /** A call's arguments as pi will hand them to `tool_call` (prepared, coerced, validated); throws where pi would fail the call. */
 export type ValidateArgs = (name: string, args: unknown) => unknown;
