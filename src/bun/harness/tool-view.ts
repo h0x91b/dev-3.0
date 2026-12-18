@@ -2,7 +2,8 @@
  * What of a pi tool call reaches the renderer (H3a): clipped text, never pi's raw payloads. A tool's output and
  * a write's content can run to megabytes, and every push goes to every connected renderer.
  */
-import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON, visibleApprovalText, visibleSummary } from "./approvals";
+import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON, visibleSummary } from "./approvals";
+import { visibleApprovalText } from "../../shared/visible-text";
 import { SUBAGENT_TOOL } from "./protocol";
 import type { HarnessBlock, HarnessSubagentSummary, HarnessSubagentUsage, HarnessToolResult, HarnessTranscriptMessage, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "./turn";

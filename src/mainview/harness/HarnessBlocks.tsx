@@ -3,6 +3,7 @@ import type { HarnessToolResult } from "../../shared/harness-conversation";
 import Tooltip from "../components/Tooltip";
 import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
 import { useT } from "../i18n";
+import { visibleApprovalText, visibleBidi } from "../../shared/visible-text";
 import { copyTextToClipboard } from "../utils/clipboard";
 import { itemPanelId, openHarnessItem, publishHarnessItem, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
 
@@ -43,12 +44,12 @@ export interface ToolCardProps {
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 const lines = (text: string): string[] => text.replace(/\n$/, "").split("\n");
 
-/** The header's one line: what the call did, never the whole payload. */
+/** The header's one line: what the call did, never the whole payload, and no control that could reorder it. */
 export function toolSummary(name: string, args: Record<string, unknown>): string {
-	if (name === "bash") return lines(str(args.command))[0] ?? "";
-	if (PATH_TOOLS.has(name) && str(args.path)) return str(args.path);
+	if (name === "bash") return visibleApprovalText(lines(str(args.command))[0] ?? "");
+	if (PATH_TOOLS.has(name) && str(args.path)) return visibleApprovalText(str(args.path));
 	const json = JSON.stringify(args);
-	return json === "{}" ? "" : json;
+	return json === "{}" ? "" : visibleApprovalText(json);
 }
 
 /** Added and removed lines of a unified patch, its file headers left out; `partial` when part of it was cut. */
@@ -142,7 +143,7 @@ export function ToolHeadline({ name, args, result, state, wrap = false }: Pick<T
 		<>
 			<StatusGlyph state={state} />
 			{word && <span className="dev3-ui shrink-0"><span className={`pill ${TOOL_STATE_PILL[state]}`}>{word}</span></span>}
-			<span className="shrink-0 font-mono text-xs text-fg-3">{name}</span>
+			<span className="shrink-0 font-mono text-xs text-fg-3">{visibleApprovalText(name)}</span>
 			<span className={`min-w-0 flex-1 font-mono text-xs text-fg-2 ${wrap ? "break-all" : "truncate"}`}>{summary}</span>
 			{stat && (
 				<span className="shrink-0 font-mono text-xs tabular-nums">
@@ -168,26 +169,26 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 				<TaskRefScopeContext.Provider value={{ projectId, taskId }}>
 					<p className="min-w-0 text-xs">
 						<PathLink path={path}>
-							<span className="font-mono text-fg-2">{path}</span>
+							<span className="font-mono text-fg-2">{visibleApprovalText(path)}</span>
 						</PathLink>
 					</p>
 				</TaskRefScopeContext.Provider>
 			)}
 			{shortened && <p className="text-xs text-fg-muted" data-testid="harness-shortened">{t("harness.shortened")}</p>}
-			{name === "bash" && str(args.command) && <pre className={box}>{`$ ${str(args.command)}`}</pre>}
-			{!PATH_TOOLS.has(name) && name !== "bash" && <pre className={box}>{JSON.stringify(args, null, 2)}</pre>}
+			{name === "bash" && str(args.command) && <pre className={box}>{visibleBidi(`$ ${str(args.command)}`)}</pre>}
+			{!PATH_TOOLS.has(name) && name !== "bash" && <pre className={box}>{visibleBidi(JSON.stringify(args, null, 2))}</pre>}
 			<div className="relative">
 				{diff ? (
 					<pre className={box} data-testid="harness-tool-diff">
 						{diff.map((line, index) => (
 							<span key={index} className={`block ${diffLineClass(line)}`}>
-								{line || " "}
+								{visibleBidi(line) || " "}
 							</span>
 						))}
 					</pre>
 				) : (
 					<pre className={`${box} ${state === "failed" ? "text-danger" : ""}`} data-testid="harness-tool-output">
-						{output || (state === "running" ? "" : t("harness.toolNoOutput"))}
+						{visibleBidi(output) || (state === "running" ? "" : t("harness.toolNoOutput"))}
 					</pre>
 				)}
 				{copy && (
@@ -215,8 +216,9 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 	const tabOpen = useItemTabOpen(taskId, panelId);
 	const selected = useItemInFront(taskId, panelId) && asTab;
 	const open = !asTab && (shared ? shared.open.has(id) : ownOpen);
-	const onClick = () => {
-		if (asTab && openHarnessItem({ ...props, shortened })) return;
+	// `detail` is 0 for a click from Enter or Space: the keyboard user is taken to the tab.
+	const onClick = (event: React.MouseEvent<HTMLButtonElement>) => {
+		if (asTab && openHarnessItem({ ...props, shortened }, { from: event.currentTarget, keyboard: event.detail === 0 })) return;
 		if (shared) shared.toggle(id);
 		else setOwnOpen((value) => !value);
 	};
@@ -246,14 +248,17 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 				className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-raised-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
 			>
 				<ToolHeadline name={name} args={args} result={result} state={state} />
-				<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 shrink-0 text-fg-muted transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5">
-					<path d="M6 4l4 4-4 4" />
-				</svg>
+				{/* The chevron promises an inline body; a row that opens a tab has none. */}
+				{!asTab && (
+					<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 shrink-0 text-fg-muted transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5">
+						<path d="M6 4l4 4-4 4" />
+					</svg>
+				)}
 			</button>
-			{firstError && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-danger">{firstError}</p>}
+			{firstError && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-danger">{visibleBidi(firstError)}</p>}
 			{runningTail && (
 				<pre className={`${CARD_BOX} mx-2.5 mb-2`} data-testid="harness-tool-tail">
-					{runningTail}
+					{visibleBidi(runningTail)}
 				</pre>
 			)}
 			{/* No display class while hidden: Tailwind's `flex` would override the attribute and leave the padding showing. */}

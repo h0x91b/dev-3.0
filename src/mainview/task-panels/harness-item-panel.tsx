@@ -1,4 +1,5 @@
 import type { Context } from "cordis";
+import { visibleApprovalText } from "../../shared/visible-text";
 import { ToolDetail, ToolHeadline, toolSummary } from "../harness/HarnessBlocks";
 import { getHarnessItem, setHarnessItemRegistrar, useHarnessItem } from "../harness/item-tabs";
 import type { TaskPanelDef } from "./registry";
@@ -7,14 +8,23 @@ import type { TaskPanelDef } from "./registry";
 const ITEM_PANEL_ORDER = 100;
 const TITLE_SUMMARY_CHARS = 40;
 
-function itemTitle(panelId: string): string {
+/** Cut from the middle by code point, so a file keeps its extension and no surrogate pair splits. */
+export function clipMiddle(text: string, max: number): string {
+	const chars = [...text];
+	if (chars.length <= max) return text;
+	const tail = Math.floor((max - 1) / 2);
+	return `${chars.slice(0, max - 1 - tail).join("")}…${chars.slice(chars.length - tail).join("")}`;
+}
+
+/** The tab's name, also its close button's label and its More row: no control may reorder it. */
+export function itemTitle(panelId: string): string {
 	const item = getHarnessItem(panelId);
 	if (!item) return panelId;
 	// A file's tab names the file; its full path is in the panel.
 	const path = typeof item.args.path === "string" ? item.args.path : "";
-	const summary = path ? (path.split("/").filter(Boolean).pop() ?? path) : toolSummary(item.name, item.args);
-	const clipped = summary.length > TITLE_SUMMARY_CHARS ? `${summary.slice(0, TITLE_SUMMARY_CHARS - 1)}…` : summary;
-	return clipped ? `${item.name} · ${clipped}` : item.name;
+	const summary = path ? visibleApprovalText(path.split("/").filter(Boolean).pop() ?? path) : toolSummary(item.name, item.args);
+	const name = visibleApprovalText(item.name);
+	return summary ? `${name} · ${clipMiddle(summary, TITLE_SUMMARY_CHARS)}` : name;
 }
 
 function HarnessItemPanel({ panelId }: { panelId: string }) {

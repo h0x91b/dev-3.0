@@ -7,7 +7,7 @@ import { paletteShortcutKeys } from "../keymap";
 import { useKeymapVersion } from "../keymap-store";
 import { isMac, isRemote } from "../utils/platform";
 import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
-import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_REGION_ATTR, dockedPanelIds, isTaskDockDrawerOpen, isTaskDockDrawerUnseen, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, resolveActiveTab, setTaskDockDrawerOpen, setTaskDockSeat, setTaskDockShown, subscribeTaskDocks, useTaskDock, useTaskDockHidden } from "./dock-store";
+import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_REGION_ATTR, dockedPanelIds, isTaskDockDrawerOpen, isTaskDockDrawerUnseen, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, resolveActiveTab, setTaskDockDrawerOpen, setTaskDockSeat, setTaskDockShown, subscribeTaskDocks, takeTaskDockDrawerReturn, useTaskDock, useTaskDockHidden } from "./dock-store";
 import { TOGGLE_DOCK_SHORTCUT } from "./side-panels-shortcut";
 import { getTaskPanelsRegistry, panelOpenable, panelTitle, type TaskPanelDef } from "./registry";
 
@@ -341,7 +341,9 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 				onKeyDown={(event) => {
 					if (event.key !== "Escape" || event.defaultPrevented) return;
 					event.preventDefault();
-					setTaskDockDrawerOpen(taskId, false, { moveFocus: true });
+					const back = takeTaskDockDrawerReturn(taskId);
+					setTaskDockDrawerOpen(taskId, false, { moveFocus: !back });
+					back?.focus();
 				}}
 				className="absolute right-0 top-0 bottom-0 z-30 flex min-h-0 flex-col overflow-hidden bg-base shadow-[-1px_0_0_rgb(var(--border-default)),-16px_0_32px_-16px_rgb(0_0_0/0.45)]"
 				style={{ width: "min(520px, 62%)" }}
@@ -450,7 +452,7 @@ function DockTabs({ taskId, tabs, active, addable }: { taskId: string; tabs: rea
 								aria-selected={selected}
 								aria-controls={selected ? `task-dock-panel-${taskId}` : undefined}
 								tabIndex={selected ? 0 : -1}
-								onClick={() => activateTaskPanel(taskId, tab.def.id)}
+								onClick={() => activateTaskPanel(taskId, tab.def.id, { remember: !tab.def.foldable })}
 								className="min-w-0 truncate px-2.5 py-1 text-xs font-medium"
 							>
 								{title}
@@ -626,7 +628,7 @@ function MoreTabs({ taskId, tabs }: { taskId: string; tabs: readonly SlotEntry<T
 				<OverflowDotsIcon className="h-4 w-4" />
 			</button>
 			{open && <PanelMenu items={tabs} triggerRef={triggerRef} onDismiss={() => setOpen(false)} onPick={(id) => {
-				activateTaskPanel(taskId, id);
+				activateTaskPanel(taskId, id, { remember: !tabs.find((tab) => tab.def.id === id)?.def.foldable });
 				requestTaskDockTabFocus(taskId, id);
 			}} />}
 		</div>

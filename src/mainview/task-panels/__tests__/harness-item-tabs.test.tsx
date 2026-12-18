@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { I18nProvider } from "../../i18n";
 import { ToolCard, type ToolCardProps } from "../../harness/HarnessBlocks";
-import { MAX_ITEM_TABS, itemPanelId } from "../../harness/item-tabs";
+import { MAX_ITEM_TABS, itemPanelId, setHarnessItemRegistrar } from "../../harness/item-tabs";
 import { getAppRoot } from "../../plugins/root";
 import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
-import { activateTaskPanel, getTaskDock, isTaskDockDrawerOpen, openTaskPanel } from "../dock-store";
+import { activateTaskPanel, getTaskDock, isTaskDockDrawerOpen, openTaskPanel, setTaskDockHidden } from "../dock-store";
+import { clipMiddle } from "../harness-item-panel";
 import { SESSION_PANEL_ID } from "../session-panel";
 import { installTaskPanelBuiltins } from "./install-builtins";
 
@@ -116,6 +117,85 @@ describe("conversation items as dock tabs", () => {
 		expect(isTaskDockDrawerOpen("t1")).toBe(true);
 		expect(screen.getByRole("tab", { name: "bash · npm test" }).getAttribute("aria-selected")).toBe("true");
 		expect(screen.getByTestId("harness-item-panel")).toBeTruthy();
+	});
+
+	it("takes a keyboard open in a drawer to the new tab, and Escape back to the row (review 2681 W1)", () => {
+		act(() => openTaskPanel("t1", SESSION_PANEL_ID));
+		render(<Screen cards={[BASH]} paneWidth={1000} />);
+		row("call-1").focus();
+		fireEvent.click(row("call-1"), { detail: 0 });
+		const tab = screen.getByRole("tab", { name: "bash · npm test" });
+		expect(document.activeElement).toBe(tab);
+		fireEvent.keyDown(tab, { key: "Escape" });
+		expect(isTaskDockDrawerOpen("t1")).toBe(false);
+		expect(document.activeElement).toBe(row("call-1"));
+	});
+
+	it("takes a keyboard open to the tab in a docked column too, but leaves a mouse click's focus alone", () => {
+		render(<Screen cards={[BASH, EDIT]} />);
+		row("call-1").focus();
+		fireEvent.click(row("call-1"), { detail: 1 });
+		expect(document.activeElement).toBe(row("call-1"));
+		fireEvent.click(row("call-2"), { detail: 0 });
+		expect(document.activeElement).toBe(screen.getByRole("tab", { name: "edit · main.ts" }));
+	});
+
+	it("shows a bidi override as its escape in the title, close label, heading, path and output (review 2681 W2)", () => {
+		const rlo = "\u202E";
+		const tricky: ToolCardProps = { ...EDIT, id: "call-3", name: "write", args: { path: `docs/invoice${rlo}fdp.exe`, content: `${rlo}esrever` }, result: { text: "", isError: false } };
+		render(<Screen cards={[tricky]} />);
+		fireEvent.click(row("call-3"));
+		const tab = screen.getByRole("tab", { name: "write · invoice⟨U+202E⟩fdp.exe" });
+		expect(screen.getByRole("button", { name: /Close write · invoice⟨U\+202E⟩fdp\.exe/ })).toBeTruthy();
+		const panel = screen.getByTestId("harness-item-panel");
+		expect(panel.textContent).toContain("docs/invoice⟨U+202E⟩fdp.exe");
+		expect(panel.textContent).toContain("+⟨U+202E⟩esrever");
+		expect(panel.textContent).not.toContain(rlo);
+		expect(tab.textContent).not.toContain(rlo);
+		expect(document.querySelector('[data-tool-call-id="call-3"]')?.textContent).not.toContain(rlo);
+	});
+
+	it("shows a bidi override in a command's output as its escape", () => {
+		render(<Screen cards={[{ ...BASH, result: { text: "\u202Eesrever", isError: false } }]} />);
+		fireEvent.click(row("call-1"));
+		expect(within(screen.getByTestId("harness-item-panel")).getByTestId("harness-tool-output").textContent).toBe("⟨U+202E⟩esrever");
+	});
+
+	it("names a long file by its middle, keeping the extension and whole code points", () => {
+		expect(clipMiddle("very-long-component-file-name-number-1.tsx", 20)).toBe("very-long-…ber-1.tsx");
+		expect([...clipMiddle("😀".repeat(30), 9)].length).toBe(9);
+		expect(clipMiddle("short.ts", 20)).toBe("short.ts");
+	});
+
+	it("unmarks the row while its tab is out of sight behind Hide (review 2681 W3)", () => {
+		render(<Screen cards={[BASH]} />);
+		fireEvent.click(row("call-1"));
+		expect(row("call-1").getAttribute("aria-current")).toBe("true");
+		act(() => setTaskDockHidden(true));
+		expect(row("call-1").hasAttribute("aria-current")).toBe(false);
+		act(() => setTaskDockHidden(false));
+		expect(row("call-1").getAttribute("aria-current")).toBe("true");
+	});
+
+	it("drops every item panel when its owner goes away, and opens them again once it is back (review 2681 W3)", async () => {
+		render(<Screen cards={[BASH]} />);
+		fireEvent.click(row("call-1"));
+		const panelId = itemPanelId("t1", "call-1");
+		expect(getAppRoot().taskPanels.get(panelId)).toBeDefined();
+		act(() => setHarnessItemRegistrar(null));
+		expect(getAppRoot().taskPanels.get(panelId)).toBeUndefined();
+		act(() => setHarnessItemRegistrar((id) => getAppRoot().taskPanels.register({ id, title: () => id, component: () => <p data-testid="again" /> })));
+		fireEvent.click(row("call-1"));
+		expect(getAppRoot().taskPanels.get(panelId)).toBeDefined();
+	});
+
+	it("never remembers an item tab as the task's last pick: it is gone after a reload", () => {
+		act(() => openTaskPanel("t1", SESSION_PANEL_ID));
+		render(<Screen cards={[BASH]} />);
+		fireEvent.click(row("call-1"));
+		fireEvent.click(screen.getByRole("tab", { name: "Session" }));
+		fireEvent.click(screen.getByRole("tab", { name: "bash · npm test" }));
+		expect(localStorage.getItem("dev3-task-dock-active") ?? "").not.toContain("harness-item");
 	});
 
 	it("opens the row in place when the task has no room for a dock", () => {
