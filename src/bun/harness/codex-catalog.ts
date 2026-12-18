@@ -41,6 +41,19 @@ export const CODEX_FLOOR_MODELS: readonly { id: string; name: string; from: stri
 	{ id: "gpt-6.3-astra", name: "GPT-6.3 Astra", from: "gpt-6.2-astra" },
 ];
 
+/**
+ * Why a listing failed, safe for the log: an HTTP status, a known cause, or the error's class name. Never its message,
+ * which could carry a URL (review 2661 N3).
+ */
+export function catalogFailureReason(error: unknown): string {
+	const message = error instanceof Error ? error.message : "";
+	const status = message.match(/^ChatGPT model list: (HTTP \d{3})$/);
+	if (status) return status[1];
+	if (message === "ChatGPT model list: no models array") return "unexpected answer";
+	if (message === "ChatGPT model list: the account has no usable sign-in") return "no usable sign-in";
+	return error instanceof Error ? error.name : typeof error;
+}
+
 /** The listed models of a `/codex/models` answer; anything malformed is left out, never guessed. */
 export function parseCodexModels(body: unknown): CodexModel[] {
 	const models = (body as { models?: unknown })?.models;

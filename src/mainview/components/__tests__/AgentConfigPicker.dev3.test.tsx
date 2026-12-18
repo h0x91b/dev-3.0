@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
@@ -27,6 +27,7 @@ vi.mock("../ConnectProviderModal", () => ({ default: () => <div data-testid="con
 
 import AgentConfigPicker, { type AgentConfigSelection } from "../AgentConfigPicker";
 import { I18nProvider } from "../../i18n";
+import { setStreamerMode } from "../../streamer-mode";
 import { DEV3_AGENT } from "../../../shared/dev3-agent";
 import type { CodingAgent } from "../../../shared/types";
 
@@ -83,6 +84,27 @@ describe("AgentConfigPicker — dev3", () => {
 		expect(label).toHaveClass("streamer-private");
 		// A tooltip is not blurred: the email must not sit in one.
 		expect(label.getAttribute("title")).toBeNull();
+	});
+
+	it("keeps a row's email out of the popover's native tooltip in streamer mode (review 2661 S1)", async () => {
+		const user = userEvent.setup();
+		listHarnessAccounts.mockResolvedValue({
+			accounts: [{ id: "acct-home", label: "ChatGPT", signIns: [{ provider: "openai-codex", type: "oauth", email: "me@example.com" }], createdAt: 2 }],
+			defaultId: "acct-home",
+		});
+		const emailTooltip = () => document.querySelector('[role="menu"] [title*="me@example.com"]');
+		try {
+			setStreamerMode(true);
+			render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} />);
+			await user.click(await screen.findByTestId("agent-account-trigger"));
+			const menu = await screen.findByRole("menu");
+			expect(within(menu).getByText("ChatGPT (Codex) (me@example.com)")).toHaveClass("streamer-private");
+			expect(emailTooltip()).toBeNull();
+			act(() => setStreamerMode(false));
+			expect(emailTooltip()).not.toBeNull();
+		} finally {
+			setStreamerMode(false);
+		}
 	});
 
 	it("asks the chosen harness account for its models", async () => {

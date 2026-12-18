@@ -99,6 +99,16 @@ function compareVersionsDesc(a: number[], b: number[]): number {
 	return 0;
 }
 
+/**
+ * The order a dev3 account's models are offered in: its own startup model first, then newest first. The Launch
+ * dialog preselects the head and a turn with no model runs it, so the two never disagree (review 2661 S3).
+ */
+export function dev3ModelOrder<T extends LiveModel>(models: readonly T[], startup: { provider: string; id: string } | null): T[] {
+	const lead = startup ? models.find((model) => model.provider === startup.provider && model.id === startup.id) : undefined;
+	const rest = sortLiveModelsNewestFirst(models.filter((model) => model !== lead)) as T[];
+	return lead ? [lead, ...rest] : rest;
+}
+
 /** Newest first. Models group into families by their id up to the first digit
  *  (`gpt-`, `claude-opus-`); families order by the newest release date dev3
  *  knows for any member, models inside one by version number. A model dev3 has

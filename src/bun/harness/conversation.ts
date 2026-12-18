@@ -5,6 +5,7 @@
  */
 import { mkdirSync } from "node:fs";
 import { dev3FallbackAccount } from "../../shared/harness-accounts";
+import { dev3ModelOrder } from "../../shared/agent-live-models";
 import type {
 	HarnessComposerAccount,
 	HarnessComposerChoice,
@@ -377,6 +378,20 @@ export class HarnessConversations {
 		return this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: "" }).models();
 	}
 
+	/**
+	 * The model a turn with no model of its own runs: the head of the list the Launch dialog preselects from, never
+	 * pi's per-provider default, which may be an older model (review 2661 S3). Null when the list cannot be read.
+	 */
+	private async launchDefault(worker: HarnessAccountWorker, accountId: string): Promise<HarnessModelRef | null> {
+		try {
+			const listed = (await worker.models()).map((model) => ({ ...model, selector: `${model.provider}/${model.id}` }));
+			const head = dev3ModelOrder(listed, this.deps.defaultModel(accountId))[0];
+			return head ? { provider: head.provider, id: head.id } : null;
+		} catch {
+			return null;
+		}
+	}
+
 	/** The model for the variant's next turns, like `/model`: the account stays, and the mode is kept. */
 	async setModel(project: StorageProject & { id: string }, task: ConversationTask, model: HarnessModelRef | null): Promise<HarnessComposerState> {
 		this.assertEnabled();
@@ -622,8 +637,9 @@ export class HarnessConversations {
 			await this.fixAccount(project, task, account);
 			entry.extensions = await turnAgentExtensions(task, this.activeAgentExtensions);
 			entry.worker = this.deps.worker({ ...(await this.deps.account(choice.accountId)), extensionSet: entry.extensions.set });
+			const model = choice.model ?? (await this.launchDefault(entry.worker, choice.accountId));
 			const decide = (records: LedgerRecord[]) => this.turnDecision(task, records, inboxIds !== undefined, approval);
-			return await this.start(project, task, prompt, choice, entry, release, inboxIds, parts, decide);
+			return await this.start(project, task, prompt, { ...choice, model }, entry, release, inboxIds, parts, decide);
 		} catch (error) {
 			release();
 			throw error;
