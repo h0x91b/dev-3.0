@@ -152,6 +152,14 @@ export function closeTaskPanel(taskId: string, panelId: string): void {
 	setDock(taskId, { open, active, floating });
 }
 
+/** Swaps one open panel for another in place: same position, same front and floating state. */
+export function replaceTaskPanel(taskId: string, from: string, to: string): void {
+	const dock = getTaskDock(taskId);
+	if (!dock.open.includes(from) || dock.open.includes(to)) return;
+	const swap = (id: string) => (id === from ? to : id);
+	setDock(taskId, { open: dock.open.map(swap), active: dock.active === from ? to : dock.active, floating: dock.floating.map(swap) });
+}
+
 /** The user picked a tab: it goes in front and, unless `remember` is false (a tab gone after a reload), is remembered for this task. */
 export function activateTaskPanel(taskId: string, panelId: string, { remember: keep = true }: { remember?: boolean } = {}): void {
 	const dock = getTaskDock(taskId);

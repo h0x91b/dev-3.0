@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { HarnessConversationEvent, HarnessSubagentSummary, HarnessToolResult } from "../../../shared/harness-conversation";
 import { I18nProvider } from "../../i18n";
 import type { ToolCardProps } from "../../harness/HarnessBlocks";
-import { itemPanelId, subagentItemId } from "../../harness/item-tabs";
+import { ItemScopeContext, itemPanelId, subagentItemId } from "../../harness/item-tabs";
 import { SubagentCard } from "../../harness/SubagentCard";
 import { _resetSubagentLive, applySubagentEvent } from "../../harness/subagent-live";
 import TaskDock from "../TaskDock";
@@ -19,14 +19,18 @@ const summary: HarnessSubagentSummary = { subagentId: "run-1:sub:1", cardId: "ru
 const props: ToolCardProps = { id: "call_1", name: "subagent", args: { task: "find the bug", label: "scan logs" }, state: "done", ...ids };
 const stored = (over: Partial<HarnessSubagentSummary> = {}, text = "the bug is in x.ts"): HarnessToolResult => ({ text, isError: false, subagent: { ...summary, ...over } });
 
-function Screen({ cards }: { cards: readonly ToolCardProps[] }) {
+type Card = ToolCardProps & { scope?: string };
+
+function Screen({ cards }: { cards: readonly Card[] }) {
 	return (
 		<I18nProvider>
 			<TaskPanelInstances tasks={[]} />
 			<div data-task-workspace="t1" className="relative flex">
 				<div data-testid="chat">
-					{cards.map((card, index) => (
-						<SubagentCard key={index} {...card} />
+					{cards.map(({ scope = null, ...card }, index) => (
+						<ItemScopeContext.Provider key={index} value={scope}>
+							<SubagentCard {...card} />
+						</ItemScopeContext.Provider>
 					))}
 				</div>
 				<TaskDock taskId="t1" covered={false} canDock dev3 paneWidth={1600} />
@@ -70,23 +74,30 @@ describe("a subagent card as a dock tab", () => {
 		expect(within(step).getByTestId("harness-tool-body").textContent).toContain("x.ts:3");
 	});
 
-	it("gives old cards that repeat a subagent id their own tabs and their own child (review 2679 W1)", async () => {
-		request.getHarnessSubagentTranscript.mockImplementation(async ({ entryId }: { entryId?: string }) => ({
+	it("gives cards whose parents repeat a call id in two messages their own tabs and their own child (review 2684 delta W1)", async () => {
+		request.getHarnessSubagentTranscript.mockImplementation(async ({ subagentId }: { subagentId: string }) => ({
 			truncated: false,
-			messages: [{ id: "a", at: "x", role: "assistant", blocks: [{ kind: "tool", id: "k1", name: "bash", args: { command: `echo FROM-${entryId}` }, result: { text: "", isError: false } }] }],
+			messages: [{ id: "a", at: "x", role: "assistant", blocks: [{ kind: "tool", id: "k1", name: "bash", args: { command: `echo FROM-${subagentId}` }, result: { text: "", isError: false } }] }],
 		}));
-		const old = (entryId: string, label: string) => stored({ subagentId: "subagent-1", entryId, cardId: `entry:${entryId}`, label }, `answer of ${label}`);
-		// Old sessions may repeat the parent's call id too: the entry is the only name that tells them apart.
-		render(<Screen cards={[{ ...props, id: "call_1", result: old("r2", "child A") }, { ...props, id: "call_1", result: old("r3", "child B") }]} />);
+		const child = (subagentId: string, label: string) => stored({ subagentId, cardId: subagentId, label }, `answer of ${label}`);
+		render(<Screen cards={[{ ...props, id: "call_0", scope: "m:a1", result: child("run-1:sub:1", "child A") }, { ...props, id: "call_0", scope: "m:a2", result: child("run-2:sub:1", "child B") }]} />);
 		fireEvent.click(header("child A"));
 		fireEvent.click(header("child B"));
-		expect(getTaskDock("t1").open).toEqual([itemPanelId("t1", subagentItemId("entry:r2")), itemPanelId("t1", subagentItemId("entry:r3"))]);
+		expect(getTaskDock("t1").open).toEqual([itemPanelId("t1", subagentItemId("m:a1/call_0")), itemPanelId("t1", subagentItemId("m:a2/call_0"))]);
 		expect(header("child A").hasAttribute("aria-current")).toBe(false);
 		expect(header("child B").getAttribute("aria-current")).toBe("true");
 		const panels = screen.getAllByTestId("harness-item-panel");
+		expect(panels.some((panel) => panel.textContent?.includes("answer of child A") && !panel.textContent.includes("child B"))).toBe(true);
 		const front = panels.find((panel) => panel.textContent?.includes("answer of child B"));
-		expect(front).toBeDefined();
-		expect(await within(front!).findByText(/FROM-r3/)).toBeInTheDocument();
+		expect(await within(front!).findByText(/FROM-run-2:sub:1/)).toBeInTheDocument();
+	});
+
+	it("gives old cards that repeat both ids their own tabs by their message (review 2679 W1)", () => {
+		const old = (entryId: string, label: string) => stored({ subagentId: "subagent-1", entryId, cardId: `entry:${entryId}`, label }, `answer of ${label}`);
+		render(<Screen cards={[{ ...props, scope: "m:r1", result: old("r2", "child A") }, { ...props, scope: "m:r3", result: old("r4", "child B") }]} />);
+		fireEvent.click(header("child A"));
+		fireEvent.click(header("child B"));
+		expect(getTaskDock("t1").open).toEqual([itemPanelId("t1", subagentItemId("m:r1/call_1")), itemPanelId("t1", subagentItemId("m:r3/call_1"))]);
 	});
 
 	it("keeps one tab when the card is opened before its child starts (review 2684 W1)", () => {
