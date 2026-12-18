@@ -123,6 +123,24 @@ describe("Session panel", () => {
 		expect(focused.textContent).not.toContain("Old question?");
 	});
 
+	it("takes the newest card when a provider reused the waiting question's call id", async () => {
+		const old: HarnessQuestion = { toolCallId: "call_0", question: "Old question?", options: ["Yes", "No"] };
+		const waiting: HarnessQuestion = { toolCallId: "call_0", question: "Which fix should I ship?", options: ["A", "B"] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ question: waiting }));
+		request.getBranchStatus.mockResolvedValue(branch([]));
+		renderPanel({
+			cards: (
+				<>
+					<QuestionCard question={old} answer="Yes" projectId="p1" taskId="t1" />
+					<QuestionCard question={waiting} onAnswer={async () => {}} projectId="p1" taskId="t1" />
+				</>
+			),
+		});
+
+		fireEvent.click(await screen.findByTestId("session-question"));
+		expect((document.activeElement as HTMLElement).textContent).toContain("Which fix should I ship?");
+	});
+
 	it("leaves focus alone when the waiting question has no card on screen", async () => {
 		const old: HarnessQuestion = { toolCallId: "q-old", question: "Old question?", options: ["Yes", "No"] };
 		request.getHarnessConversation.mockResolvedValue(conversation({ question: { toolCallId: "q-new", question: "Which fix should I ship?", options: [] } }));

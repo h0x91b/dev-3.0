@@ -84,7 +84,7 @@ function mirror(ctx: Context, entry: SlotEntry<HarnessPanelDef>): () => void {
 			// Only for a dev3 task shown with room for a dock (not narrow, not immersive), and only when the extension's own rule says yes.
 			when: (cmd) => cmd.harnessTask && !!cmd.taskId && taskCanDock(cmd.taskId) && (!when || when(Object.freeze({ projectId: cmd.projectId ?? "", taskId: cmd.taskId ?? "", locale: cmd.locale })) === true),
 			run: (cmd) => {
-				if (cmd.taskId && cmd.harnessTask) openTaskPanel(cmd.taskId, id, { activate: true });
+				if (cmd.taskId && cmd.harnessTask) openTaskPanel(cmd.taskId, id, { activate: true, reveal: true });
 			},
 		};
 		disposers.push(ctx.commands.register(open));

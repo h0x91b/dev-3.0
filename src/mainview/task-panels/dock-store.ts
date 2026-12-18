@@ -46,6 +46,8 @@ let seatsVersion = 0;
 let hidden = readHidden();
 /** Tasks whose drawer is open. Never stored: a narrow pane starts with the chat at full width. */
 const openDrawers = new Set<string>();
+/** Tasks whose closed drawer got a panel brought to the front without the user asking (an agent's artifact). */
+const unseenDrawers = new Set<string>();
 
 function readHidden(): boolean {
 	try {
@@ -111,12 +113,15 @@ export function getTaskDocks(): ReadonlyMap<string, TaskDockState> {
 /**
  * Opens a panel's tab for a task. `activate` brings it to the front; otherwise it
  * goes in front only when the user last picked it here, or nothing else is open.
+ * `reveal`: the user asked for it. Only that opens a drawer over the chat; anything
+ * else (an agent's artifact) marks the drawer's Show pill instead.
  */
-export function openTaskPanel(taskId: string, panelId: string, { activate = true, floating = false }: { activate?: boolean; floating?: boolean } = {}): void {
-	// Bringing a panel to the front is asking to see it: a hidden dock shows again, a drawer opens.
+export function openTaskPanel(taskId: string, panelId: string, { activate = true, floating = false, reveal = false }: { activate?: boolean; floating?: boolean; reveal?: boolean } = {}): void {
+	// Bringing a panel to the front is asking to see it: a hidden dock shows again.
 	if (activate && !floating) {
-		setTaskDockHidden(false);
-		if (isTaskDockDrawer(taskId)) setTaskDockDrawerOpen(taskId, true);
+		if (!isTaskDockDrawer(taskId)) setTaskDockHidden(false);
+		else if (reveal) setTaskDockDrawerOpen(taskId, true);
+		else if (!openDrawers.has(taskId)) markDrawerUnseen(taskId);
 	}
 	const dock = getTaskDock(taskId);
 	const open = dock.open.includes(panelId) ? dock.open : [...dock.open, panelId];
@@ -194,14 +199,28 @@ export function setTaskDockHidden(next: boolean, { moveFocus }: { moveFocus?: bo
 export function setTaskDockDrawerOpen(taskId: string, open: boolean, { moveFocus }: { moveFocus?: boolean } = {}): void {
 	if (openDrawers.has(taskId) === open) return;
 	if (moveFocus ?? focusIsInDock()) pendingFocus = open ? { target: "tab", taskId } : { target: "show" };
-	if (open) openDrawers.add(taskId);
-	else openDrawers.delete(taskId);
+	if (open) {
+		openDrawers.add(taskId);
+		unseenDrawers.delete(taskId);
+	} else openDrawers.delete(taskId);
+	seatsVersion++;
+	for (const listener of listeners) listener();
+}
+
+function markDrawerUnseen(taskId: string): void {
+	if (unseenDrawers.has(taskId)) return;
+	unseenDrawers.add(taskId);
 	seatsVersion++;
 	for (const listener of listeners) listener();
 }
 
 export function isTaskDockDrawerOpen(taskId: string): boolean {
 	return openDrawers.has(taskId);
+}
+
+/** Something came to the front of this task's closed drawer that the user has not looked at yet. */
+export function isTaskDockDrawerUnseen(taskId: string): boolean {
+	return unseenDrawers.has(taskId);
 }
 
 export function isTaskDockDrawer(taskId: string): boolean {
@@ -302,6 +321,7 @@ export function resetTaskDocksForTests(): void {
 	seatsVersion = 0;
 	hidden = false;
 	openDrawers.clear();
+	unseenDrawers.clear();
 	pendingFocus = null;
 	changed();
 }

@@ -7,7 +7,7 @@ import { paletteShortcutKeys } from "../keymap";
 import { useKeymapVersion } from "../keymap-store";
 import { isMac, isRemote } from "../utils/platform";
 import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
-import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_REGION_ATTR, dockedPanelIds, isTaskDockDrawerOpen, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, resolveActiveTab, setTaskDockDrawerOpen, setTaskDockSeat, setTaskDockShown, subscribeTaskDocks, useTaskDock, useTaskDockHidden } from "./dock-store";
+import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_REGION_ATTR, dockedPanelIds, isTaskDockDrawerOpen, isTaskDockDrawerUnseen, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, resolveActiveTab, setTaskDockDrawerOpen, setTaskDockSeat, setTaskDockShown, subscribeTaskDocks, useTaskDock, useTaskDockHidden } from "./dock-store";
 import { TOGGLE_DOCK_SHORTCUT } from "./side-panels-shortcut";
 import { getTaskPanelsRegistry, panelOpenable, panelTitle, type TaskPanelDef } from "./registry";
 
@@ -314,7 +314,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 
 	if (!show) {
 		if (covered || !canDock || tabs.length === 0 || !away) return null;
-		return <ShowDockButton taskId={taskId} buttonRef={showRef} floating={dev3} />;
+		return <ShowDockButton taskId={taskId} buttonRef={showRef} floating={dev3} drawer={drawer} />;
 	}
 	const strip = showStrip && <DockTabs taskId={taskId} tabs={stripTabs} active={active} addable={addable} />;
 	const bodyElement = (
@@ -333,6 +333,8 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 				ref={columnRef}
 				data-testid="task-dock"
 				data-drawer=""
+				role="complementary"
+				aria-label={t("taskDock.tabs")}
 				{...{ [DOCK_REGION_ATTR]: "" }}
 				onKeyDown={(event) => {
 					if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -385,7 +387,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 				style={{ width }}
 			>
 				{pinnedTab && (
-					<div data-testid="task-dock-pinned" className="flex min-h-0 flex-shrink-0 flex-col border-r border-edge" style={{ width: PINNED_WIDTH }}>
+					<div data-testid="task-dock-pinned" role="region" aria-label={panelTitle(pinnedTab.def, t)} className="flex min-h-0 flex-shrink-0 flex-col border-r border-edge" style={{ width: PINNED_WIDTH }}>
 						<div className="flex flex-shrink-0 items-center border-b border-edge bg-raised px-1.5 py-1">
 							<span className="flex h-7 items-center truncate px-2.5 text-xs font-medium text-fg">{panelTitle(pinnedTab.def, t)}</span>
 						</div>
@@ -519,9 +521,11 @@ function HideDockButton({ taskId }: { taskId: string }) {
  * floats top right in the empty margin; beside a terminal it takes a thin rail of its own, so it never
  * covers terminal cells.
  */
-function ShowDockButton({ taskId, buttonRef, floating }: { taskId: string; buttonRef: React.RefObject<HTMLButtonElement | null>; floating: boolean }) {
+function ShowDockButton({ taskId, buttonRef, floating, drawer }: { taskId: string; buttonRef: React.RefObject<HTMLButtonElement | null>; floating: boolean; drawer: boolean }) {
 	const t = useT();
 	const keys = useToggleKeys();
+	// An agent brought a panel to the front of the closed drawer: a dot says so, the drawer stays shut.
+	const unseen = useSyncExternalStore(subscribeTaskDocks, () => drawer && isTaskDockDrawerUnseen(taskId));
 	const label = withKeys(t("taskDock.show"), keys);
 	const show = () => setTaskDockShown(taskId, true, { moveFocus: true });
 	if (!floating) {
@@ -538,7 +542,8 @@ function ShowDockButton({ taskId, buttonRef, floating }: { taskId: string; butto
 			ref={buttonRef}
 			type="button"
 			onClick={show}
-			aria-label={t("taskDock.show")}
+			aria-label={unseen ? t("taskDock.showUnseen") : t("taskDock.show")}
+			aria-expanded={drawer ? false : undefined}
 			title={label}
 			data-testid="task-dock-show"
 			{...{ [DOCK_REGION_ATTR]: "" }}
@@ -547,6 +552,7 @@ function ShowDockButton({ taskId, buttonRef, floating }: { taskId: string; butto
 			<PanelGlyph />
 			{t("taskDock.showShort")}
 			{keys && <kbd className="rounded border border-edge px-1 font-sans text-micro text-fg-3">{keys}</kbd>}
+			{unseen && <span aria-hidden="true" data-testid="task-dock-show-unseen" className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-accent shadow-[0_0_0_2px_rgb(var(--surface-raised))]" />}
 		</button>
 	);
 }
@@ -582,7 +588,7 @@ function AddPanel({ taskId, panels }: { taskId: string; panels: readonly SlotEnt
 					triggerRef={triggerRef}
 					onDismiss={() => setOpen(false)}
 					onPick={(id) => {
-						openTaskPanel(taskId, id);
+						openTaskPanel(taskId, id, { reveal: true });
 						requestTaskDockTabFocus(taskId, id);
 					}}
 				/>
@@ -633,7 +639,13 @@ function PanelMenu({ items, triggerRef, onDismiss, onPick }: {
 }) {
 	const t = useT();
 	const menuRef = useRef<HTMLDivElement>(null);
-	useOverlayLayer(menuRef, { onDismiss, triggerRef, autoFocus: true });
+	// Escape leaves focus in the menu it removes: hand it to the trigger, or a drawer is left with focus on <body>.
+	const dismiss = useCallback(() => {
+		const hadFocus = !!menuRef.current?.contains(document.activeElement);
+		onDismiss();
+		if (hadFocus) triggerRef.current?.focus();
+	}, [onDismiss, triggerRef]);
+	useOverlayLayer(menuRef, { onDismiss: dismiss, triggerRef, autoFocus: true });
 	useEffect(() => {
 		function onMouseDown(event: MouseEvent) {
 			const target = event.target as Node;

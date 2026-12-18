@@ -941,6 +941,7 @@ const common = {
 	"taskDock.openPanel": "Abrir um painel",
 	"taskDock.hide": "Ocultar os painéis laterais",
 	"taskDock.show": "Mostrar os painéis laterais",
+	"taskDock.showUnseen": "Mostrar painéis laterais: há algo novo",
 	"taskDock.showShort": "Painéis",
 	"sessionPanel.title": "Sessão",
 	"sessionPanel.waiting": "Aguardando você",

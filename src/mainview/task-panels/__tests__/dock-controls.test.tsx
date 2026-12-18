@@ -229,11 +229,36 @@ describe("dev3 dock across pane widths", () => {
 		expect(isTaskDockDrawerOpen("t1")).toBe(false);
 	});
 
-	it("opens the drawer when a panel is brought to the front", () => {
-		act(() => openTaskPanel("t1", "ext:open", { activate: false }));
+	it("opens the drawer only for a panel the user asked for; an agent's push marks the Show pill and leaves Hide alone", () => {
+		act(() => {
+			openTaskPanel("t1", "ext:open", { activate: false });
+			setTaskDockHidden(true);
+		});
 		render(<Screen dev3 paneWidth={1000} />);
 		act(() => openTaskPanel("t1", "ext:addable"));
+		expect(screen.queryByTestId("task-dock")).toBeNull();
+		expect(getTaskDock("t1").active).toBe("ext:addable");
+		expect(screen.getByTestId("task-dock-show-unseen")).toBeTruthy();
+		expect(screen.getByTestId("task-dock-show").getAttribute("aria-label")).toBe("Show side panels: something new");
+		expect(isTaskDockHidden()).toBe(true);
+
+		act(() => openTaskPanel("t1", "ext:open", { reveal: true }));
 		expect(screen.getByTestId("task-dock").hasAttribute("data-drawer")).toBe(true);
+		expect(isTaskDockHidden()).toBe(true);
+		act(() => toggleTaskDockHiddenFor("t1"));
+		expect(screen.queryByTestId("task-dock-show-unseen")).toBeNull();
+	});
+
+	it("gives focus back to + when its menu is dismissed with Escape, so the drawer keeps it", () => {
+		act(() => openTaskPanel("t1", "ext:open"));
+		render(<Screen dev3 paneWidth={1000} />);
+		act(() => toggleTaskDockHiddenFor("t1"));
+		fireEvent.click(screen.getByTestId("task-dock-add"));
+		expect(document.activeElement?.getAttribute("role")).toBe("menuitem");
+		fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+		expect(screen.queryByRole("menu")).toBeNull();
+		expect(document.activeElement).toBe(screen.getByTestId("task-dock-add"));
+		expect(isTaskDockDrawerOpen("t1")).toBe(true);
 	});
 
 	it("keeps a narrow terminal task's dock beside it, never a drawer", () => {

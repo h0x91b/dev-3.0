@@ -34,7 +34,11 @@ already hosts the artifact and agent-output panels in the same place, with tabs,
 - **Narrow and wide panes (dev3 conversations only).** Under 1180 px the dock is a drawer over the chat,
   min(520 px, 62 %), with no resize handle. It starts closed and its open state lives in memory per task
   (`setTaskDockDrawerOpen`), apart from the Hide flag, so crossing 1180 px never flips the wide-screen choice. Show,
-  ⌘\ and a panel brought to the front open it; Escape inside it, a pointer down or focus elsewhere in the pane close it
+  ⌘\ and a panel the user asked for (`openTaskPanel(..., { reveal: true })`: a `+` pick, an artifact badge or toast
+  click, a script or dev-server run, the palette) open it. **An agent's push never opens it over the chat** (ruling on
+  the review of PR #2677): `dev3 show-artifact` fronts the tab in the closed drawer and puts a dot on the Show pill
+  (`isTaskDockDrawerUnseen`), and only the user opens it. It never clears Hide either. A docked column keeps the old
+  rule: any panel brought to the front shows it; Escape inside it, a pointer down or focus elsewhere in the pane close it
   (so a Session row that focuses a card in the chat also uncovers it). From 900 px of dock (1900 px of pane at the auto
   width) a `pinned` panel, Session, gets a 380 px column of its own: a second seat for the same live instance, and the
   strip carries the other tabs. Terminal tasks keep the side dock as it was: an artifact beside a TUI is not drawn
