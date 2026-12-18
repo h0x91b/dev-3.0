@@ -8,7 +8,8 @@
  */
 
 import { isSubscriptionSignIn } from "../../shared/harness-accounts";
-import { SUBAGENT_EXTENSION, SUBAGENT_TOOL } from "./subagents";
+import { SUBAGENT_EXTENSION } from "./subagents";
+import { SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory } from "./turn";
 
 export const METER_CUSTOM_TYPE = "dev3-meter";

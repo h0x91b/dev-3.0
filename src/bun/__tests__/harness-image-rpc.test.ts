@@ -65,6 +65,33 @@ describe("decideHarnessApproval", () => {
 	});
 });
 
+describe("getHarnessSubagentTranscript (review 2676 W3)", () => {
+	const ask = (subagentId: unknown) => harnessConversationHandlers.getHarnessSubagentTranscript({ projectId: "p1", taskId: "t1", subagentId } as never);
+
+	it("passes on only a plain id of at most 200 characters, with the task it was asked for", async () => {
+		const read = vi.spyOn(HarnessConversations.prototype, "subagentTranscript").mockResolvedValue({ messages: [], truncated: false });
+		for (const bad of [undefined, 7, { id: "x" }, "", "x".repeat(201)]) expect(await ask(bad)).toBeNull();
+		expect(read).not.toHaveBeenCalled();
+		expect(await ask("run-1:sub:1")).toEqual({ messages: [], truncated: false });
+		expect(await ask("x".repeat(200))).toEqual({ messages: [], truncated: false });
+		expect(read.mock.calls.map((call) => [(call[1] as { id: string }).id, call[2]])).toEqual([
+			["t1", "run-1:sub:1"],
+			["t1", "x".repeat(200)],
+		]);
+		read.mockRestore();
+	});
+
+	it("refuses a task that is not a harness task, and reads nothing while the setting is off", async () => {
+		const read = vi.spyOn(HarnessConversations.prototype, "subagentTranscript");
+		vi.mocked(data.getTask).mockResolvedValueOnce({ id: "t1", worktreePath: worktree } as never);
+		await expect(ask("run-1:sub:1")).rejects.toThrow(/Only a harness task/);
+		expect(read).not.toHaveBeenCalled();
+		setOwnHarnessEnabled(false);
+		await expect(ask("run-1:sub:1")).rejects.toThrow(/own harness is off/);
+		read.mockRestore();
+	});
+});
+
 describe("bundledVersionOf", () => {
 	it("reads the bundled chunk's version once per path, not on every conversation read (review 2572 n8)", () => {
 		const dir = mkdtempSync(join(tmpdir(), "harness-chunk-"));

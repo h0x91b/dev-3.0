@@ -516,6 +516,7 @@ export function startHarnessTurn(
 									parent: request,
 									pool: children,
 									parentSessionFile: () => sessionFile,
+									emit: onEvent,
 									startChild: (child, onChildEvent, source) => {
 										// Every hook, decided once: a new one fails to compile here until it says what a child gets (review 2665 D3).
 										const childHooks: { [K in keyof Required<HarnessTurnHooks>]: HarnessTurnHooks[K] } = {

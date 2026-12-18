@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -6,7 +6,8 @@ import type { HarnessTranscriptMessage } from "../../../shared/harness-conversat
 import { fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "../turn";
 import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON } from "../approvals";
-import { collapseSkillCommand, findHarnessSessionFile, readHarnessTranscript as readPage, readHarnessUsage, withoutQuestionCuts } from "../transcript";
+import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, subagentFileIn, withoutQuestionCuts } from "../transcript";
+import { SUBAGENT_DIR } from "../protocol";
 
 const readHarnessTranscript = async (dir: string, sessionId: string) => (await readPage(dir, sessionId)).messages;
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
@@ -456,5 +457,69 @@ describe("readHarnessUsage (/usage)", () => {
 			assistant("a2", "r4", [{ type: "text", text: "Done" }], usage(200, 20, 0, 1)),
 		]);
 		expect(await readHarnessUsage(dir, SESSION)).toMatchObject({ tokens: { input: 321, output: 39 }, costByProvider: { fake: 1.5 }, apiCost: 0.25, subagentOnSubscription: true });
+	});
+});
+
+describe("findSubagentSessionFile (H9 slice 3)", () => {
+	const result = (id: string, parentId: string, details: object, toolName = "subagent") =>
+		JSON.stringify({ type: "message", id, parentId, timestamp: at(3), message: { role: "toolResult", toolCallId: id, toolName, content: [{ type: "text", text: "answer" }], details } });
+	const childName = "2026-12-12T00-00-01-000Z_dev3-t1-sub-abc.jsonl";
+	const withChild = (lines: string[]) => {
+		const dir = session(lines);
+		mkdirSync(join(dir, SUBAGENT_DIR));
+		writeFileSync(join(dir, SUBAGENT_DIR, childName), `${[header, user("cu", null, "child task"), assistant("ca", "cu", [{ type: "text", text: "child answer" }])].join("\n")}\n`);
+		return dir;
+	};
+
+	it("finds the newest result naming the subagent, and reads the child's own transcript from it", async () => {
+		const dir = withChild([
+			header,
+			user("u1", null, "go"),
+			result("r-old", "u1", { subagentId: "call_1", sessionFile: `${SUBAGENT_DIR}/missing.jsonl` }),
+			result("r-other", "r-old", { subagentId: "call_2", sessionFile: `${SUBAGENT_DIR}/${childName}` }),
+			result("r-new", "r-other", { subagentId: "call_1", sessionFile: `${SUBAGENT_DIR}/${childName}` }),
+		]);
+		const file = await findSubagentSessionFile(dir, SESSION, "call_1");
+		expect(file).toBe(join(dir, SUBAGENT_DIR, childName));
+		const { messages } = await readHarnessTranscriptFile(file as string);
+		expect(messages.map(plain)).toEqual(["child task", "child answer"]);
+	});
+
+	it("is null for an unknown id, or one only another tool's result names", async () => {
+		const dir = withChild([header, user("u1", null, "go"), result("r", "u1", { subagentId: "call_1", sessionFile: `${SUBAGENT_DIR}/${childName}` }, "bash")]);
+		expect(await findSubagentSessionFile(dir, SESSION, "call_1")).toBeNull();
+		expect(await findSubagentSessionFile(dir, SESSION, "nope")).toBeNull();
+	});
+
+	it("never reads a file outside the task's subagent folder, nor through a link", async () => {
+		const dir = withChild([header]);
+		writeFileSync(join(dir, "elsewhere.jsonl"), "{}\n");
+		symlinkSync(join(dir, "elsewhere.jsonl"), join(dir, SUBAGENT_DIR, "link.jsonl"));
+		expect(subagentFileIn(dir, `${SUBAGENT_DIR}/${childName}`)).toBe(join(dir, SUBAGENT_DIR, childName));
+		expect(subagentFileIn(dir, `${SUBAGENT_DIR}/../elsewhere.jsonl`)).toBeNull();
+		expect(subagentFileIn(dir, join(dir, "elsewhere.jsonl"))).toBeNull();
+		expect(subagentFileIn(dir, "/etc/passwd")).toBeNull();
+		expect(subagentFileIn(dir, `${SUBAGENT_DIR}/link.jsonl`)).toBeNull();
+		expect(subagentFileIn(dir, `${SUBAGENT_DIR}/nested/${childName}`)).toBeNull();
+		expect(subagentFileIn(dir, `${SUBAGENT_DIR}/notes.txt`)).toBeNull();
+	});
+
+	it("finds a live child by its session id, through the same check: a linked file is refused (review 2676 W2)", () => {
+		const dir = withChild([header]);
+		writeFileSync(join(dir, "elsewhere.jsonl"), "{}\n");
+		symlinkSync(join(dir, "elsewhere.jsonl"), join(dir, SUBAGENT_DIR, "2026-12-12T00-00-02-000Z_dev3-t1-sub-link.jsonl"));
+		expect(liveSubagentSessionFile(dir, "dev3-t1-sub-abc")).toBe(join(dir, SUBAGENT_DIR, childName));
+		expect(liveSubagentSessionFile(dir, "dev3-t1-sub-link")).toBeNull();
+		expect(liveSubagentSessionFile(dir, "dev3-t1-sub-none")).toBeNull();
+	});
+
+	it("refuses a subagent folder that is itself a link, stored or live (review 2676 W2)", async () => {
+		const dir = withChild([header, user("u1", null, "go"), result("r", "u1", { subagentId: "run-1:sub:1", sessionFile: `${SUBAGENT_DIR}/${childName}` })]);
+		const outside = mkdtempSync(join(tmpdir(), "dev3-outside-"));
+		renameSync(join(dir, SUBAGENT_DIR), join(outside, SUBAGENT_DIR));
+		symlinkSync(join(outside, SUBAGENT_DIR), join(dir, SUBAGENT_DIR));
+		expect(await findSubagentSessionFile(dir, SESSION, "run-1:sub:1")).toBeNull();
+		expect(liveSubagentSessionFile(dir, "dev3-t1-sub-abc")).toBeNull();
+		expect(subagentFileIn(dir, `${SUBAGENT_DIR}/${childName}`)).toBeNull();
 	});
 });
