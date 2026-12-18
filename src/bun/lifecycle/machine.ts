@@ -697,8 +697,9 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 					// touch the worktree until the task's terminal tree is confirmed gone.
 					effect({ type: "destroyTaskPty" }, "abort"),
 					effect({ type: "killDevServer" }),
-					// Only manual confirmation authorizes killing unrelated cwd holders.
-					...(event.inactivity ? [] : [effect({ type: "reapWorktreeProcesses" })]),
+					// Only a manual Hibernate authorizes killing unrelated cwd holders; a terminal
+					// restart must spare an IDE terminal or a dev server started by hand.
+					...(event.inactivity || event.forTerminalRestart ? [] : [effect({ type: "reapWorktreeProcesses" })]),
 					effect({ type: "releasePorts" }),
 					effect({
 						type: "persistRuntime",

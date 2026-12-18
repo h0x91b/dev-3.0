@@ -567,12 +567,13 @@ async function setTaskHidden(params: { taskId: string; projectId: string; hidden
  * from the resource monitor's last poll (up to 10s stale), which is why the
  * toast quoting it says "about".
  */
-export async function hibernateTask(params: { taskId: string; projectId: string }): Promise<{ task: Task; freedRssBytes: number | null }> {
+export async function hibernateTask(params: { taskId: string; projectId: string; forTerminalRestart?: true }): Promise<{ task: Task; freedRssBytes: number | null }> {
 	log.info("→ hibernateTask", params);
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
 	const freedRssBytes = getResourceUsage(task.id)?.rss ?? null;
-	const updated = await dispatchLifecycleEvent(project.id, task.id, { type: "hibernateRequested" }, { project, task });
+	const event = params.forTerminalRestart ? { type: "hibernateRequested" as const, forTerminalRestart: true as const } : { type: "hibernateRequested" as const };
+	const updated = await dispatchLifecycleEvent(project.id, task.id, event, { project, task });
 	log.info("← hibernateTask done", { taskId: task.id.slice(0, 8), freedRssBytes });
 	return { task: updated, freedRssBytes };
 }
