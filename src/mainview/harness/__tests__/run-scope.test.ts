@@ -15,8 +15,8 @@ describe("runCallMessages", () => {
 		expect([...runCallMessages(messages, "run-2", starts)]).toEqual([["b", "a3"]]);
 	});
 
-	it("starts a run the view never saw start at the newest user message", () => {
-		expect([...runCallMessages(messages, "run-x", new Map())]).toEqual([["b", "a3"]]);
+	it("gives a run with no known start no messages", () => {
+		expect([...runCallMessages(messages, "run-x", new Map([["run-1", T(5)]]))]).toEqual([]);
 	});
 
 	it("keeps a run open-ended when no later run started", () => {

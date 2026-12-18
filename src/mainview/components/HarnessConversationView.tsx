@@ -4,7 +4,7 @@ import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { useLastSeenMarker } from "../harness/last-seen";
-import { lastUserAt, runCallMessages } from "../harness/run-scope";
+import { runCallMessages } from "../harness/run-scope";
 import { carryLiveItemTabs, ItemScopeContext, liveItemScope, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
@@ -538,10 +538,12 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		return cut >= 0 ? transcript.slice(0, cut) : transcript;
 	}, [stored, replaces]);
 	const [editing, setEditing] = useState<HarnessEdit | null>(null);
-	// When each run the view saw began: how stored messages are told apart by run (`run-scope.ts`).
-	const runStarts = useRef(new Map<string, string>()).current;
-	// A run met mid-run starts at the prompt of that first read: a later read's newest prompt may be the next run's.
-	if (live && !runStarts.has(live.runId)) runStarts.set(live.runId, live.startedAt ?? lastUserAt(messages));
+	// When each run began, as the host's ledger says; a run started since the last read, from its push.
+	// How stored messages are told apart by run (`run-scope.ts`).
+	const pushedStarts = useRef(new Map<string, string>()).current;
+	if (live?.startedAt !== undefined && !pushedStarts.has(live.runId)) pushedStarts.set(live.runId, live.startedAt);
+	const ledgerStarts = state.status === "ready" ? state.conversation.runStarts : undefined;
+	const runStarts = useMemo(() => new Map([...pushedStarts, ...Object.entries(ledgerStarts ?? {})]), [pushedStarts, ledgerStarts, live?.runId]);
 	// pi stores a message with its tool calls at its end, before the first starts: a view that opened in between
 	// already shows those calls from the transcript, so their live starts add nothing (review 2571 W1). Only this
 	// run's messages count: a provider may repeat a call id from an earlier turn (review 2687 W2).
@@ -562,7 +564,9 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const [openTools, setOpenTools] = useState<ReadonlySet<string>>(() => new Set());
 	// On each transcript read, a row opened (in place or as a tab) while its run streamed moves to where that run
 	// stored its call, and a tab of a run that ended unstored stops spinning. Before paint: no frame shows it closed.
+	// Only a read counts: the loading render after a task switch has no transcript, and a run's push is no read.
 	useLayoutEffect(() => {
+		if (stored === null) return;
 		const byRun = new Map<string, Map<string, string>>();
 		const storedMessageOf = (runId: string, callId: string) => {
 			let calls = byRun.get(runId);
@@ -575,7 +579,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 			const carried = [...current].map((key) => storedItemIdOf(key, storedMessageOf) ?? key);
 			return carried.some((key) => !current.has(key)) ? new Set(carried) : current;
 		});
-	}, [taskId, messages, runStarts]);
+	}, [taskId, stored]);
 	const openToolsValue = useMemo<OpenTools>(
 		() => ({
 			open: openTools,

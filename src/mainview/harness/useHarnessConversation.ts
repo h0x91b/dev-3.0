@@ -23,7 +23,7 @@ export interface HarnessLiveTurn {
 	blocks: HarnessLiveBlock[];
 	/** The last text or thinking block is still arriving; a delta of its kind continues it. */
 	open: boolean;
-	/** When the host started it (`turn-started.at`); absent when the view opened onto it mid-run. */
+	/** When the host started it (`turn-started.at`); absent when the view opened onto it mid-run (the ledger says then). */
 	startedAt?: string;
 	/** A `/compact` turn: it summarizes the conversation, it answers no message. */
 	compact?: boolean;
@@ -106,7 +106,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			if (event.projectId !== projectId || event.taskId !== taskId) return;
 			if (event.kind === "turn-started") {
 				setEnded(null);
-				setLive({ runId: event.runId, prompt: event.prompt, ...(event.at ? { startedAt: event.at } : {}), ...(event.parts ? { parts: event.parts } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}) });
+				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}) });
 				return;
 			}
 			if (event.kind === "turn-ended") {

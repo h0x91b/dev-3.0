@@ -2,7 +2,7 @@ import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { appendLedger, harnessSessionId, isHarnessSessionFile, LEDGER_FILE, lastRunHeld, newestLedgerPiVersion, pendingApproval, pendingQuestion, readLedger, unfinishedRuns } from "../ledger";
+import { appendLedger, harnessSessionId, isHarnessSessionFile, LEDGER_FILE, lastRunHeld, newestLedgerPiVersion, pendingApproval, pendingQuestion, readLedger, runStarts, unfinishedRuns } from "../ledger";
 import { compareVersions, readSessionHeaderVersion, versionRefusal } from "../versions";
 
 const at = "2026-12-12T00:00:00.000Z";
@@ -28,6 +28,13 @@ describe("runs.jsonl ledger", () => {
 
 	it("reads an absent ledger as empty", () => {
 		expect(readLedger(mkdtempSync(join(tmpdir(), "harness-ledger-")))).toEqual([]);
+	});
+
+	it("lists when each run of the current conversation started, by run id", () => {
+		const at2 = "2026-12-12T00:05:00.000Z";
+		const restart = { type: "new-conversation" as const, at, generation: 1 };
+		expect(runStarts([start("old"), end("old", "1.7.0"), restart, start("a"), end("a", "1.7.0"), { ...start("b"), at: at2 }])).toEqual({ a: at, b: at2 });
+		expect(runStarts([])).toEqual({});
 	});
 
 	it("finds turns that started and never ended", () => {

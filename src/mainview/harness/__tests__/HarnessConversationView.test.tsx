@@ -58,6 +58,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		truncated: false,
 		runningRunId: null,
 		runningMessage: null,
+		runStarts: {},
 		interrupted: false,
 		newerVersion: false,
 		queued: 0,
@@ -1400,6 +1401,7 @@ describe("HarnessConversationView review 2571 fixes", () => {
 			conversation({
 				runningRunId: "run-9",
 				runningMessage: [],
+				runStarts: { "run-9": "" },
 				messages: [
 					{ id: "u1", role: "user", text: "two steps", at: "" },
 					toolMessage("a1", [
