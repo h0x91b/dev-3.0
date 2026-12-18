@@ -4,13 +4,17 @@ import { I18nProvider } from "../../i18n";
 import { getAppRoot } from "../../plugins/root";
 import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
-import { getTaskDock, isTaskDockHidden, openTaskPanel, setTaskDockHidden, toggleTaskDockHiddenFor } from "../dock-store";
+import { getTaskDock, isTaskDockDrawerOpen, isTaskDockHidden, openTaskPanel, setTaskDockHidden, toggleTaskDockHiddenFor } from "../dock-store";
 import { handleSidePanelsShortcut } from "../side-panels-shortcut";
 import type { TaskPanelProps } from "../registry";
 import { installTaskPanelBuiltins } from "./install-builtins";
 
 function Probe({ taskId, presentation }: TaskPanelProps) {
 	return <div data-testid={`probe-${taskId}`} data-presentation={presentation} />;
+}
+
+function PinProbe({ taskId, presentation }: TaskPanelProps) {
+	return <div data-testid={`pin-${taskId}`} data-presentation={presentation} />;
 }
 
 async function registerPanels() {
@@ -21,18 +25,32 @@ async function registerPanels() {
 			ctx.taskPanels.register({ id: "ext:open", order: 1, title: () => "Open one", component: Probe });
 			ctx.taskPanels.register({ id: "ext:addable", order: 2, title: () => "Addable", component: Probe, openable: () => true });
 			ctx.taskPanels.register({ id: "ext:never", order: 3, title: () => "Never", component: Probe, openable: () => false });
+			ctx.taskPanels.register({ id: "ext:pin", order: 0, title: () => "Pinned", component: PinProbe, pinned: true });
 		},
 	});
 	for (let tick = 0; tick < 50 && !getAppRoot().taskPanels.get("ext:never"); tick++) await Promise.resolve();
 }
 
-function Screen({ dev3 = false }: { dev3?: boolean }) {
+function Screen({ dev3 = false, paneWidth }: { dev3?: boolean; paneWidth?: number }) {
 	return (
 		<I18nProvider>
 			<TaskPanelInstances tasks={[]} />
-			<div className="relative flex"><TaskDock taskId="t1" covered={false} canDock dev3={dev3} /></div>
+			<div data-task-workspace="t1" className="relative flex">
+				<div data-testid="chat" tabIndex={-1} />
+				<TaskDock taskId="t1" covered={false} canDock dev3={dev3} paneWidth={paneWidth} />
+			</div>
 		</I18nProvider>
 	);
+}
+
+function withWindowWidth(width: number, run: () => void) {
+	const original = window.innerWidth;
+	Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+	try {
+		run();
+	} finally {
+		Object.defineProperty(window, "innerWidth", { value: original, configurable: true });
+	}
 }
 
 beforeEach(async () => {
@@ -167,6 +185,117 @@ describe("task dock controls", () => {
 		expect(screen.getByTestId("task-dock-show").className).not.toContain("absolute");
 		rerender(<Screen dev3 />);
 		expect(screen.getByTestId("task-dock-show").className).toContain("absolute");
+	});
+});
+
+describe("dev3 dock across pane widths", () => {
+	it("is a closed drawer under 1180 px: Show opens it over the chat without touching Hide", () => {
+		act(() => openTaskPanel("t1", "ext:open", { activate: false }));
+		render(<Screen dev3 paneWidth={1000} />);
+		expect(screen.queryByTestId("task-dock")).toBeNull();
+		expect(screen.getByTestId("probe-t1").dataset.presentation).toBe("offscreen");
+
+		fireEvent.click(screen.getByTestId("task-dock-show"));
+		const drawer = screen.getByTestId("task-dock");
+		expect(drawer.hasAttribute("data-drawer")).toBe(true);
+		expect(screen.queryByRole("separator")).toBeNull();
+		expect(screen.getByTestId("probe-t1").dataset.presentation).toBe("docked");
+		expect(isTaskDockHidden()).toBe(false);
+		expect(localStorage.getItem("dev3-task-dock-hidden")).toBeNull();
+	});
+
+	it("closes the drawer on Escape (focus back on Show), on Cmd+Backslash, and once the user works in the chat", () => {
+		act(() => openTaskPanel("t1", "ext:open"));
+		render(<Screen dev3 paneWidth={1000} />);
+		// No drawer yet when the panel opened, so it starts closed.
+		act(() => toggleTaskDockHiddenFor("t1"));
+		expect(isTaskDockDrawerOpen("t1")).toBe(true);
+
+		fireEvent.keyDown(screen.getByRole("tab", { name: "Open one" }), { key: "Escape" });
+		expect(isTaskDockDrawerOpen("t1")).toBe(false);
+		expect(document.activeElement).toBe(screen.getByTestId("task-dock-show"));
+
+		act(() => toggleTaskDockHiddenFor("t1"));
+		act(() => toggleTaskDockHiddenFor("t1"));
+		expect(isTaskDockDrawerOpen("t1")).toBe(false);
+		expect(isTaskDockHidden()).toBe(false);
+
+		act(() => toggleTaskDockHiddenFor("t1"));
+		fireEvent.pointerDown(screen.getByTestId("chat"));
+		expect(isTaskDockDrawerOpen("t1")).toBe(false);
+
+		act(() => toggleTaskDockHiddenFor("t1"));
+		act(() => screen.getByTestId("chat").focus());
+		expect(isTaskDockDrawerOpen("t1")).toBe(false);
+	});
+
+	it("opens the drawer only for a panel the user asked for; an agent's push marks the Show pill and leaves Hide alone", () => {
+		act(() => {
+			openTaskPanel("t1", "ext:open", { activate: false });
+			setTaskDockHidden(true);
+		});
+		render(<Screen dev3 paneWidth={1000} />);
+		act(() => openTaskPanel("t1", "ext:addable"));
+		expect(screen.queryByTestId("task-dock")).toBeNull();
+		expect(getTaskDock("t1").active).toBe("ext:addable");
+		expect(screen.getByTestId("task-dock-show-unseen")).toBeTruthy();
+		expect(screen.getByTestId("task-dock-show").getAttribute("aria-label")).toBe("Show side panels: something new");
+		expect(isTaskDockHidden()).toBe(true);
+
+		act(() => openTaskPanel("t1", "ext:open", { reveal: true }));
+		expect(screen.getByTestId("task-dock").hasAttribute("data-drawer")).toBe(true);
+		expect(isTaskDockHidden()).toBe(true);
+		act(() => toggleTaskDockHiddenFor("t1"));
+		expect(screen.queryByTestId("task-dock-show-unseen")).toBeNull();
+	});
+
+	it("gives focus back to + when its menu is dismissed with Escape, so the drawer keeps it", () => {
+		act(() => openTaskPanel("t1", "ext:open"));
+		render(<Screen dev3 paneWidth={1000} />);
+		act(() => toggleTaskDockHiddenFor("t1"));
+		fireEvent.click(screen.getByTestId("task-dock-add"));
+		expect(document.activeElement?.getAttribute("role")).toBe("menuitem");
+		fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+		expect(screen.queryByRole("menu")).toBeNull();
+		expect(document.activeElement).toBe(screen.getByTestId("task-dock-add"));
+		expect(isTaskDockDrawerOpen("t1")).toBe(true);
+	});
+
+	it("keeps a narrow terminal task's dock beside it, never a drawer", () => {
+		act(() => openTaskPanel("t1", "ext:open"));
+		render(<Screen paneWidth={1000} />);
+		expect(screen.getByTestId("task-dock").hasAttribute("data-drawer")).toBe(false);
+		expect(screen.getByRole("separator")).toBeTruthy();
+	});
+
+	it("stops the chat growing past 1000 px on a wide pane and pins the Session-like panel in a column of its own", () => {
+		withWindowWidth(2560, () => {
+			act(() => {
+				openTaskPanel("t1", "ext:pin");
+				openTaskPanel("t1", "ext:open");
+			});
+			render(<Screen dev3 paneWidth={2560} />);
+			expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(1560);
+			const pinned = screen.getByTestId("task-dock-pinned");
+			expect(pinned.contains(screen.getByTestId("pin-t1"))).toBe(true);
+			expect(screen.getByTestId("pin-t1").dataset.presentation).toBe("docked");
+			expect(screen.getByTestId("probe-t1").dataset.presentation).toBe("docked");
+			expect(screen.queryByRole("tab", { name: "Pinned" })).toBeNull();
+			expect(screen.getByRole("tab", { name: "Open one" }).getAttribute("aria-selected")).toBe("true");
+		});
+	});
+
+	it("keeps the pinned panel a tab when it is the only one, or the dock is too narrow for two columns", () => {
+		withWindowWidth(1440, () => {
+			act(() => {
+				openTaskPanel("t1", "ext:pin");
+				openTaskPanel("t1", "ext:open");
+			});
+			render(<Screen dev3 paneWidth={1440} />);
+			expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBeCloseTo(1440 * 0.42, 0);
+			expect(screen.queryByTestId("task-dock-pinned")).toBeNull();
+			expect(screen.getByRole("tab", { name: "Pinned" })).toBeTruthy();
+		});
 	});
 });
 

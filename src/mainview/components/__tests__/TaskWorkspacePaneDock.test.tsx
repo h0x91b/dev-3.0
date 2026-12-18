@@ -196,6 +196,29 @@ describe("TaskWorkspacePane — harness task", () => {
 		expect(screen.getByRole("tab", { name: "Session" })).toBeInTheDocument();
 	});
 
+	it("hands the pane's measured width to the dock: under 1180 px a dev3 task's panels wait in a closed drawer", () => {
+		const original = HTMLElement.prototype.getBoundingClientRect;
+		let paneWidth = 1000;
+		vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+		const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			return this.hasAttribute("data-task-workspace") ? ({ width: paneWidth, height: 800, top: 0, left: 0, right: paneWidth, bottom: 800, x: 0, y: 0, toJSON() {} } as DOMRect) : original.call(this);
+		});
+		try {
+			const dev3Task = { ...task, agentId: "builtin-dev3" };
+			const { unmount } = renderPane({ tasks: [dev3Task] });
+			expect(screen.queryByTestId("task-dock")).toBeNull();
+			expect(screen.getByTestId("task-dock-show")).toBeInTheDocument();
+			unmount();
+
+			paneWidth = 1400;
+			renderPane({ tasks: [dev3Task] });
+			expect(screen.getByTestId("task-dock")).not.toHaveAttribute("data-drawer");
+		} finally {
+			spy.mockRestore();
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("tells a hibernated dev3 task's conversation so, and its Wake wakes the task and updates the board", async () => {
 		const { api } = await import("../../rpc");
 		const dispatch = vi.fn();

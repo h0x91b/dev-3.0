@@ -5,15 +5,17 @@ import { createPortal } from "react-dom";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
 import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
-import { closeTaskPanel, dockedPanelIds, getTaskDocks, resolveActiveTab, getTaskDockSeat, getTaskDockSeatsVersion, isTaskDockHidden, subscribeTaskDocks, taskCanDock } from "./dock-store";
+import { closeTaskPanel, dockedPanelIds, getTaskDockPinnedSeat, getTaskDocks, resolveActiveTab, getTaskDockSeat, getTaskDockSeatsVersion, isTaskDockAway, subscribeTaskDocks } from "./dock-store";
 import { getTaskPanelsRegistry, type TaskPanelDef, type TaskPanelPresentation } from "./registry";
 
 function presentationOf(taskId: string, panelId: string, active: string | null, floating: boolean): { presentation: TaskPanelPresentation; seat: HTMLElement | null } {
 	if (floating) return { presentation: "floating", seat: null };
 	const seat = getTaskDockSeat(taskId);
-	// A dock the user hid waits like an offscreen one: no popup takes its place.
-	if (seat === undefined || (isTaskDockHidden() && taskCanDock(taskId))) return { presentation: "offscreen", seat: null };
+	// A dock the user hid (or a drawer left closed) waits like an offscreen one: no popup takes its place.
+	if (seat === undefined || isTaskDockAway(taskId)) return { presentation: "offscreen", seat: null };
 	if (seat === null) return { presentation: "undocked", seat: null };
+	const pinned = getTaskDockPinnedSeat(taskId);
+	if (pinned?.panelId === panelId) return { presentation: "docked", seat: pinned.element };
 	return { presentation: active === panelId ? "docked" : "inactive", seat };
 }
 
@@ -103,7 +105,9 @@ export default function TaskPanelInstances({ tasks, projects = [] }: { tasks: re
 	const byId = new Map(entries.map((entry) => [entry.def.id, entry]));
 	const instances = [];
 	for (const [taskId, dock] of docks) {
-		const active = resolveActiveTab(taskId, dockedPanelIds(dock).filter((id) => byId.has(id)), dock.active);
+		// A pinned panel has its own column, so the tab in front is picked among the others.
+		const pinnedId = getTaskDockPinnedSeat(taskId)?.panelId;
+		const active = resolveActiveTab(taskId, dockedPanelIds(dock).filter((id) => byId.has(id) && id !== pinnedId), dock.active);
 		const task = tasks.find((candidate) => candidate.id === taskId);
 		const project = task ? projects.find((candidate) => candidate.id === task.projectId) : undefined;
 		for (const panelId of dock.open) {

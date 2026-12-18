@@ -7,7 +7,7 @@ import { paletteShortcutKeys } from "../keymap";
 import { useKeymapVersion } from "../keymap-store";
 import { isMac, isRemote } from "../utils/platform";
 import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
-import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_REGION_ATTR, dockedPanelIds, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, resolveActiveTab, setTaskDockHidden, setTaskDockSeat, useTaskDock, useTaskDockHidden } from "./dock-store";
+import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_REGION_ATTR, dockedPanelIds, isTaskDockDrawerOpen, isTaskDockDrawerUnseen, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, resolveActiveTab, setTaskDockDrawerOpen, setTaskDockSeat, setTaskDockShown, subscribeTaskDocks, useTaskDock, useTaskDockHidden } from "./dock-store";
 import { TOGGLE_DOCK_SHORTCUT } from "./side-panels-shortcut";
 import { getTaskPanelsRegistry, panelOpenable, panelTitle, type TaskPanelDef } from "./registry";
 
@@ -16,6 +16,13 @@ const MIN_WIDTH = 360;
 /** A dev3 task's dock starts at this share of the pane, never under 420 px, until the user drags it. */
 const DEV3_DEFAULT_RATIO = 0.42;
 const DEV3_MIN_DEFAULT = 420;
+/** Past this the chat stops growing and the dock takes the rest (2K screens). */
+const DEV3_CHAT_CAP = 1000;
+/** A dev3 pane narrower than this shows its dock as a drawer over the chat. */
+export const DEV3_DRAWER_BELOW = 1180;
+/** A pinned panel's column, and the dock width from which it gets one (its column plus room for the tab in front). */
+const PINNED_WIDTH = 380;
+export const PIN_FROM_WIDTH = 900;
 const MAX_RATIO = 0.8;
 /** Predates the dock (it was the artifact panel's), kept so nobody's width resets. */
 const WIDTH_KEY = "dev3-artifact-panel-width";
@@ -73,6 +80,13 @@ interface TaskDockProps {
 	/** The task's record, for the panels "+" may open; a dev3 task also gets the wider default. */
 	task?: Task;
 	dev3?: boolean;
+	/** The workspace pane's width, 0 before it is measured. A dev3 dock turns into a drawer below 1180 px. */
+	paneWidth?: number;
+}
+
+/** A dev3 dock's width until the user drags it: 42 % (420 px at least), and once the chat reaches its cap, the rest. */
+function dev3AutoWidth(total: number): number {
+	return Math.max(DEV3_MIN_DEFAULT, total * DEV3_DEFAULT_RATIO, total - DEV3_CHAT_CAP);
 }
 
 /**
@@ -81,30 +95,45 @@ interface TaskDockProps {
  * panel itself: it publishes the body as the task's seat, and `TaskPanelInstances`
  * moves the open panels into it.
  */
-export default function TaskDock({ taskId, covered, canDock, task, dev3 = false }: TaskDockProps) {
+export default function TaskDock({ taskId, covered, canDock, task, dev3 = false, paneWidth = 0 }: TaskDockProps) {
 	const t = useT();
 	const dock = useTaskDock(taskId);
 	const hidden = useTaskDockHidden();
+	const drawer = dev3 && paneWidth > 0 && paneWidth < DEV3_DRAWER_BELOW;
+	const drawerOpen = useSyncExternalStore(subscribeTaskDocks, () => isTaskDockDrawerOpen(taskId));
+	const away = drawer ? !drawerOpen : hidden;
 	const registry = getTaskPanelsRegistry();
 	const entries = useSyncExternalStore(registry.subscribe, registry.list);
 	const tabs = dockedPanelIds(dock).map((id) => entries.find((entry) => entry.def.id === id)).filter((entry): entry is SlotEntry<TaskPanelDef> => !!entry);
-	const active = resolveActiveTab(taskId, tabs.map((tab) => tab.def.id), dock.active);
 	const addable = entries.filter((entry) => !dock.open.includes(entry.def.id) && panelOpenable(entry.def, task));
-	const show = !covered && canDock && tabs.length > 0 && !hidden;
-	// A lone panel needs no strip unless it is closable or "+" has more to open: then the strip carries them.
-	const showStrip = tabs.length > 1 || tabs.some((tab) => tab.def.closable !== false) || addable.length > 0;
-
-	const [owner] = useState(() => ({}));
-	const [body, setBody] = useState<HTMLDivElement | null>(null);
-	useLayoutEffect(() => {
-		setTaskDockSeat(taskId, owner, covered ? undefined : show ? body : null, canDock);
-	}, [taskId, owner, covered, show, body, canDock]);
-	useLayoutEffect(() => () => setTaskDockSeat(taskId, owner, undefined), [taskId, owner]);
+	const show = !covered && canDock && tabs.length > 0 && !away;
 
 	// `dev3` can turn true after mount (the task record arrives later), so the key follows the prop.
 	const widthKey = dev3 ? DEV3_WIDTH_KEY : WIDTH_KEY;
 	const autoWidth = dev3 && storedWidth(DEV3_WIDTH_KEY) === null;
 	const [width, setWidth] = useState(() => storedWidth(widthKey) ?? DEFAULT_WIDTH);
+
+	// A wide dev3 dock gives its pinned panel (Session) a column of its own; the strip carries the rest.
+	const pinnedTab = dev3 && !drawer && width >= PIN_FROM_WIDTH && tabs.length > 1 ? tabs.find((tab) => tab.def.pinned) : undefined;
+	const stripTabs = pinnedTab ? tabs.filter((tab) => tab !== pinnedTab) : tabs;
+	const active = resolveActiveTab(taskId, stripTabs.map((tab) => tab.def.id), dock.active);
+	// A lone panel needs no strip unless it is closable or "+" has more to open: then the strip carries them.
+	const showStrip = stripTabs.length > 1 || stripTabs.some((tab) => tab.def.closable !== false) || addable.length > 0;
+
+	const [owner] = useState(() => ({}));
+	const [body, setBody] = useState<HTMLDivElement | null>(null);
+	const [pinnedBody, setPinnedBody] = useState<HTMLDivElement | null>(null);
+	const pinnedId = pinnedTab?.def.id;
+	useLayoutEffect(() => {
+		const pinned = show && pinnedId && pinnedBody ? { panelId: pinnedId, element: pinnedBody } : null;
+		setTaskDockSeat(taskId, owner, covered ? undefined : show ? body : null, { dockable: canDock, drawer, pinned });
+	}, [taskId, owner, covered, show, body, canDock, drawer, pinnedId, pinnedBody]);
+	useLayoutEffect(() => () => setTaskDockSeat(taskId, owner, undefined), [taskId, owner]);
+	// A pane that widens past the drawer leaves it closed, so narrowing again starts with the chat at full width.
+	useEffect(() => {
+		if (!drawer) setTaskDockDrawerOpen(taskId, false, { moveFocus: false });
+	}, [drawer, taskId]);
+
 	const userSized = useRef(false);
 	const loadedKey = useRef(widthKey);
 	useLayoutEffect(() => {
@@ -129,7 +158,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false 
 		return Math.min(total * MAX_RATIO, Math.max(MIN_WIDTH, next));
 	}, []);
 
-	/** Double-click on the handle: the default width back, and for a dev3 task the 42 % that follows the pane. */
+	/** Double-click on the handle: the default width back, and for a dev3 task the auto width that follows the pane. */
 	const resetWidth = useCallback(() => {
 		if (!dev3) {
 			setWidth(clampWidth(DEFAULT_WIDTH));
@@ -138,7 +167,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false 
 		userSized.current = false;
 		try { localStorage.removeItem(DEV3_WIDTH_KEY); } catch { /* ignore */ }
 		const total = columnRef.current?.parentElement?.clientWidth || window.innerWidth;
-		setWidth(clampWidth(Math.max(DEV3_MIN_DEFAULT, total * DEV3_DEFAULT_RATIO)));
+		setWidth(clampWidth(dev3AutoWidth(total)));
 	}, [dev3, clampWidth]);
 
 	const finishResize = useCallback((releaseCapture: boolean) => {
@@ -244,11 +273,11 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false 
 	});
 
 	useEffect(() => {
-		if (!show) return;
+		if (!show || drawer) return;
 		const container = columnRef.current?.parentElement;
 		const clamp = () => {
 			const total = container?.clientWidth || window.innerWidth;
-			const share = autoWidth && !userSized.current ? Math.max(DEV3_MIN_DEFAULT, total * DEV3_DEFAULT_RATIO) : null;
+			const share = autoWidth && !userSized.current ? dev3AutoWidth(total) : null;
 			setWidth((current) => Math.min(total * MAX_RATIO, Math.max(MIN_WIDTH, share ?? current)));
 		};
 		clamp();
@@ -262,11 +291,63 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false 
 			window.removeEventListener("resize", clamp);
 			observer?.disconnect();
 		};
-	}, [show, autoWidth]);
+	}, [show, autoWidth, drawer]);
+
+	// A drawer closes on Escape inside it, and once the user works outside it (a click or focus in the chat).
+	useEffect(() => {
+		if (!drawer || !show) return;
+		const pane = columnRef.current?.closest("[data-task-workspace]");
+		const outside = (target: EventTarget | null) => {
+			const node = target as Node | null;
+			return !!node && !!pane?.contains(node) && !columnRef.current?.contains(node);
+		};
+		const close = (event: Event) => {
+			if (outside(event.target)) setTaskDockDrawerOpen(taskId, false, { moveFocus: false });
+		};
+		document.addEventListener("pointerdown", close, true);
+		document.addEventListener("focusin", close);
+		return () => {
+			document.removeEventListener("pointerdown", close, true);
+			document.removeEventListener("focusin", close);
+		};
+	}, [drawer, show, taskId]);
 
 	if (!show) {
-		if (covered || !canDock || tabs.length === 0 || !hidden) return null;
-		return <ShowDockButton buttonRef={showRef} floating={dev3} />;
+		if (covered || !canDock || tabs.length === 0 || !away) return null;
+		return <ShowDockButton taskId={taskId} buttonRef={showRef} floating={dev3} drawer={drawer} />;
+	}
+	const strip = showStrip && <DockTabs taskId={taskId} tabs={stripTabs} active={active} addable={addable} />;
+	const bodyElement = (
+		<div
+			ref={setBody}
+			data-testid="task-dock-body"
+			role={showStrip ? "tabpanel" : undefined}
+			id={showStrip ? `task-dock-panel-${taskId}` : undefined}
+			aria-labelledby={showStrip && active ? tabDomId(taskId, active) : undefined}
+			className="min-h-0 flex-1 flex flex-col"
+		/>
+	);
+	if (drawer) {
+		return (
+			<div
+				ref={columnRef}
+				data-testid="task-dock"
+				data-drawer=""
+				role="complementary"
+				aria-label={t("taskDock.tabs")}
+				{...{ [DOCK_REGION_ATTR]: "" }}
+				onKeyDown={(event) => {
+					if (event.key !== "Escape" || event.defaultPrevented) return;
+					event.preventDefault();
+					setTaskDockDrawerOpen(taskId, false, { moveFocus: true });
+				}}
+				className="absolute right-0 top-0 bottom-0 z-30 flex min-h-0 flex-col overflow-hidden bg-base shadow-[-1px_0_0_rgb(var(--border-default)),-16px_0_32px_-16px_rgb(0_0_0/0.45)]"
+				style={{ width: "min(520px, 62%)" }}
+			>
+				{strip}
+				{bodyElement}
+			</div>
+		);
 	}
 	return (
 		<>
@@ -302,18 +383,21 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false 
 				ref={columnRef}
 				data-testid="task-dock"
 				{...{ [DOCK_REGION_ATTR]: "" }}
-				className="min-h-0 min-w-0 flex-shrink-0 overflow-hidden flex flex-col"
+				className="min-h-0 min-w-0 flex-shrink-0 overflow-hidden flex"
 				style={{ width }}
 			>
-				{showStrip && <DockTabs taskId={taskId} tabs={tabs} active={active} addable={addable} />}
-				<div
-					ref={setBody}
-					data-testid="task-dock-body"
-					role={showStrip ? "tabpanel" : undefined}
-					id={showStrip ? `task-dock-panel-${taskId}` : undefined}
-					aria-labelledby={showStrip && active ? tabDomId(taskId, active) : undefined}
-					className="min-h-0 flex-1 flex flex-col"
-				/>
+				{pinnedTab && (
+					<div data-testid="task-dock-pinned" role="region" aria-label={panelTitle(pinnedTab.def, t)} className="flex min-h-0 flex-shrink-0 flex-col border-r border-edge" style={{ width: PINNED_WIDTH }}>
+						<div className="flex flex-shrink-0 items-center border-b border-edge bg-raised px-1.5 py-1">
+							<span className="flex h-7 items-center truncate px-2.5 text-xs font-medium text-fg">{panelTitle(pinnedTab.def, t)}</span>
+						</div>
+						<div ref={setPinnedBody} className="min-h-0 flex-1 flex flex-col" />
+					</div>
+				)}
+				<div className="flex min-h-0 min-w-0 flex-1 flex-col">
+					{strip}
+					{bodyElement}
+				</div>
 			</div>
 		</>
 	);
@@ -388,7 +472,7 @@ function DockTabs({ taskId, tabs, active, addable }: { taskId: string; tabs: rea
 			</div>
 			{more.length > 0 && <MoreTabs taskId={taskId} tabs={more} />}
 			{addable.length > 0 && <AddPanel taskId={taskId} panels={addable} />}
-			<HideDockButton />
+			<HideDockButton taskId={taskId} />
 		</div>
 	);
 }
@@ -421,12 +505,12 @@ function withKeys(label: string, keys: string): string {
 	return keys ? `${label} (${keys})` : label;
 }
 
-function HideDockButton() {
+function HideDockButton({ taskId }: { taskId: string }) {
 	const t = useT();
 	const keys = useToggleKeys();
 	const label = t("taskDock.hide");
 	return (
-		<button type="button" onClick={() => setTaskDockHidden(true, { moveFocus: true })} aria-label={label} title={withKeys(label, keys)} data-testid="task-dock-hide" className={STRIP_ICON_BUTTON}>
+		<button type="button" onClick={() => setTaskDockShown(taskId, false, { moveFocus: true })} aria-label={label} title={withKeys(label, keys)} data-testid="task-dock-hide" className={STRIP_ICON_BUTTON}>
 			<PanelGlyph />
 		</button>
 	);
@@ -437,11 +521,13 @@ function HideDockButton() {
  * floats top right in the empty margin; beside a terminal it takes a thin rail of its own, so it never
  * covers terminal cells.
  */
-function ShowDockButton({ buttonRef, floating }: { buttonRef: React.RefObject<HTMLButtonElement | null>; floating: boolean }) {
+function ShowDockButton({ taskId, buttonRef, floating, drawer }: { taskId: string; buttonRef: React.RefObject<HTMLButtonElement | null>; floating: boolean; drawer: boolean }) {
 	const t = useT();
 	const keys = useToggleKeys();
+	// An agent brought a panel to the front of the closed drawer: a dot says so, the drawer stays shut.
+	const unseen = useSyncExternalStore(subscribeTaskDocks, () => drawer && isTaskDockDrawerUnseen(taskId));
 	const label = withKeys(t("taskDock.show"), keys);
-	const show = () => setTaskDockHidden(false, { moveFocus: true });
+	const show = () => setTaskDockShown(taskId, true, { moveFocus: true });
 	if (!floating) {
 		return (
 			<div className="flex w-9 flex-shrink-0 justify-center border-l border-edge pt-1.5">
@@ -456,7 +542,8 @@ function ShowDockButton({ buttonRef, floating }: { buttonRef: React.RefObject<HT
 			ref={buttonRef}
 			type="button"
 			onClick={show}
-			aria-label={t("taskDock.show")}
+			aria-label={unseen ? t("taskDock.showUnseen") : t("taskDock.show")}
+			aria-expanded={drawer ? false : undefined}
 			title={label}
 			data-testid="task-dock-show"
 			{...{ [DOCK_REGION_ATTR]: "" }}
@@ -465,6 +552,7 @@ function ShowDockButton({ buttonRef, floating }: { buttonRef: React.RefObject<HT
 			<PanelGlyph />
 			{t("taskDock.showShort")}
 			{keys && <kbd className="rounded border border-edge px-1 font-sans text-micro text-fg-3">{keys}</kbd>}
+			{unseen && <span aria-hidden="true" data-testid="task-dock-show-unseen" className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-accent shadow-[0_0_0_2px_rgb(var(--surface-raised))]" />}
 		</button>
 	);
 }
@@ -500,7 +588,7 @@ function AddPanel({ taskId, panels }: { taskId: string; panels: readonly SlotEnt
 					triggerRef={triggerRef}
 					onDismiss={() => setOpen(false)}
 					onPick={(id) => {
-						openTaskPanel(taskId, id);
+						openTaskPanel(taskId, id, { reveal: true });
 						requestTaskDockTabFocus(taskId, id);
 					}}
 				/>
@@ -551,7 +639,13 @@ function PanelMenu({ items, triggerRef, onDismiss, onPick }: {
 }) {
 	const t = useT();
 	const menuRef = useRef<HTMLDivElement>(null);
-	useOverlayLayer(menuRef, { onDismiss, triggerRef, autoFocus: true });
+	// Escape leaves focus in the menu it removes: hand it to the trigger, or a drawer is left with focus on <body>.
+	const dismiss = useCallback(() => {
+		const hadFocus = !!menuRef.current?.contains(document.activeElement);
+		onDismiss();
+		if (hadFocus) triggerRef.current?.focus();
+	}, [onDismiss, triggerRef]);
+	useOverlayLayer(menuRef, { onDismiss: dismiss, triggerRef, autoFocus: true });
 	useEffect(() => {
 		function onMouseDown(event: MouseEvent) {
 			const target = event.target as Node;

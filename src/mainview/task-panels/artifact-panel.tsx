@@ -43,17 +43,18 @@ function notify(): void {
  * Opening or republishing brings it to the front of the dock; under the popup preference,
  * or paneless, it floats instead of taking a tab.
  */
-function setViewer(next: ArtifactViewerState | null): void {
+function setViewer(next: ArtifactViewerState | null, reveal = false): void {
 	const previous = viewer;
 	viewer = next;
 	if (next) shown++;
 	if (previous && previous.taskId !== next?.taskId) closeTaskPanel(previous.taskId, ARTIFACT_PANEL_ID);
-	if (next) openTaskPanel(next.taskId, ARTIFACT_PANEL_ID, { floating: floats(next) });
+	if (next) openTaskPanel(next.taskId, ARTIFACT_PANEL_ID, { floating: floats(next), reveal });
 	notify();
 }
 
-export function showArtifactViewer(next: ArtifactViewerState | ((previous: ArtifactViewerState | null) => ArtifactViewerState)): void {
-	setViewer(typeof next === "function" ? next(viewer) : next);
+/** `reveal`: the user opened it (a badge, a toast), so a closed drawer opens; an agent's publish only marks it. */
+export function showArtifactViewer(next: ArtifactViewerState | ((previous: ArtifactViewerState | null) => ArtifactViewerState), { reveal = false }: { reveal?: boolean } = {}): void {
+	setViewer(typeof next === "function" ? next(viewer) : next, reveal);
 }
 
 /** Closes the viewer and hands the keyboard back: the task's terminal when it is on screen, else the badge. */
