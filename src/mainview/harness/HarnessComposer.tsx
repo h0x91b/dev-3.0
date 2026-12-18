@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { HarnessAccountStatus, HarnessComposerState, HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
 import { useT, type TranslationKey } from "../i18n";
 import { api } from "../rpc";
@@ -51,9 +51,11 @@ interface HarnessComposerProps {
 	/** A model for the next turns (null: the account's default); the account is fixed per variant. */
 	onModel: (model: HarnessModelRef | null) => Promise<void>;
 	navigate: (route: Route) => void;
+	/** The message box, for the view to focus (an ask_user question answered in the user's own words). */
+	inputRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
-function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, navigate }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, navigate, inputRef: givenInputRef }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => drafts.get(taskId) ?? "");
 	const [sending, setSending] = useState(false);
@@ -62,7 +64,8 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	const [error, setError] = useState<string | null>(null);
 	const [models, setModels] = useState<HarnessModelOption[] | null>(null);
 	const [modelsFailed, setModelsFailed] = useState(false);
-	const inputRef = useRef<HTMLTextAreaElement>(null);
+	const ownInputRef = useRef<HTMLTextAreaElement>(null);
+	const inputRef = givenInputRef ?? ownInputRef;
 	const { choice, account } = composer;
 	const running = runningRunId !== null;
 

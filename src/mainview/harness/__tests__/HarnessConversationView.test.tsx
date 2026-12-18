@@ -918,11 +918,11 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
 		renderView();
 		const options = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement).getAllByRole("button");
-		expect(options.map((option) => option.textContent)).toEqual(["Postgres", "SQLite"]);
+		expect(options.map((option) => option.textContent)).toEqual(["Postgres", "SQLite", "Other…"]);
 		const [older, pending] = screen.getAllByTestId("harness-question");
 		expect(older).toHaveTextContent("Which port?");
 		expect(within(older).queryByRole("button")).toBeNull();
-		expect(within(older).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["3000", "8080"]);
+		expect(within(older).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["3000 (your answer)", "8080"]);
 		expect(pending).toHaveTextContent("Which database?");
 		expect(screen.queryByTestId("harness-tool-card")).toBeNull();
 		expect(input().placeholder).toBe("Answer the agent's question");
@@ -995,6 +995,68 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		renderView();
 		await screen.findByRole("group", { name: "The agent asks" });
 		await waitFor(() => expect(document.querySelector("[aria-live]")).toHaveTextContent("The agent asks: Which database?"));
+	});
+
+	it("folds an answered question and its answer into one record, the chosen option marked (H8 item 9)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored }));
+		renderView();
+		const [older] = await screen.findAllByTestId("harness-question");
+		expect(older).toHaveAttribute("data-answered", "true");
+		expect(within(older).getByTestId("harness-question-chosen")).toHaveTextContent("3000");
+		expect(within(older).queryByTestId("harness-question-answer")).toBeNull();
+		// The answer is not shown a second time as a bubble of its own; the opening message still is.
+		expect(screen.getAllByTestId("harness-user-message").map((bubble) => bubble.querySelector("p")?.textContent)).toEqual(["set it up"]);
+	});
+
+	it("shows an answer in the user's own words under the question, with no option marked (H8 item 9)", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ messages: [asking("ask-1", "Which port?", ["3000", "8080"]), { id: "u2", role: "user" as const, text: "whatever is free", at: "" }] }),
+		);
+		renderView();
+		const card = await screen.findByTestId("harness-question");
+		expect(within(card).getByTestId("harness-question-answer")).toHaveTextContent("whatever is free");
+		expect(within(card).queryByTestId("harness-question-chosen")).toBeNull();
+		expect(screen.queryByTestId("harness-user-message")).toBeNull();
+	});
+
+	it("leaves another agent's message after a question as its own card, not an answer", async () => {
+		const traffic = { kind: "agent-message" as const, from: { kind: "task" as const, ref: "seq:7" }, subject: "status", body: "done" };
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ messages: [asking("ask-1", "Which port?", ["3000"]), { id: "u2", role: "user" as const, text: "done", at: "", parts: [traffic] }] }),
+		);
+		renderView();
+		const card = await screen.findByTestId("harness-question");
+		expect(card).not.toHaveAttribute("data-answered");
+		expect(screen.getByTestId("harness-traffic-message")).toHaveTextContent("done");
+	});
+
+	it("shows the running answer inside the question's card, not as a new bubble (H8 item 9)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored.slice(0, 2), question: { toolCallId: "ask-1", question: "Which port?", options: ["3000", "8080"] } }));
+		renderView();
+		fireEvent.click(within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement).getByRole("button", { name: "8080" }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalled());
+		push({ runId: "run-1", kind: "turn-started", prompt: "8080", at: "" });
+		expect(screen.getByTestId("harness-question-chosen")).toHaveTextContent("8080");
+		expect(screen.getAllByTestId("harness-user-message").map((bubble) => bubble.querySelector("p")?.textContent)).toEqual(["set it up"]);
+	});
+
+	it("offers Other…, which moves to the message box for an answer in the user's own words (H8 item 7)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		const group = (await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement;
+		fireEvent.click(within(group).getByRole("button", { name: "Other…" }));
+		expect(document.activeElement).toBe(input());
+		expect(request.answerHarnessQuestion).not.toHaveBeenCalled();
+	});
+
+	it("offers Write an answer for a question with no options (H8 item 7)", async () => {
+		const free = { toolCallId: "ask-3", question: "What should it be called?", options: [] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [asking("ask-3", free.question, undefined)], question: free }));
+		renderView();
+		const group = (await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement;
+		expect(within(group).getAllByRole("button").map((button) => button.textContent)).toEqual(["Write an answer"]);
+		fireEvent.click(within(group).getByRole("button", { name: "Write an answer" }));
+		expect(document.activeElement).toBe(input());
 	});
 
 	it("shows an ask_user call pi refused as a failed tool, not a question", async () => {
