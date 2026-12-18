@@ -152,6 +152,9 @@ export interface Task {
 	accountId?: string | null;
 	/** A dev3 task's harness account label, stamped with `accountId` at launch, so a removed account can still be named. */
 	accountLabel?: string | null;
+	/** A dev3 task's reasoning effort (`HarnessThinkingLevel`); absent = the account's default. Its own field, never in
+	 *  `configId`, which an older dev3 would then fail to parse and lose the approval mode with it. */
+	harnessThinkingLevel?: string | null;
 	/** AWS profile entry picked for a Bedrock agent (see LaunchVariant). Persisted so
 	 *  Retry, respawn and recovery launch on the same AWS account. */
 	bedrockProfile?: string | null;
