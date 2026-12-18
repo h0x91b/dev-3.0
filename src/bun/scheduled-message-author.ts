@@ -340,6 +340,23 @@ export async function liveAgentPaneIds(task: Task): Promise<string[] | null> {
 	return live;
 }
 
+/**
+ * Of `paneIds`, the panes whose agent provably exited: the root is the shell it handed over
+ * to, running no agent again. Anything a probe cannot establish is left out, never guessed.
+ */
+export async function exitedAgentPaneIds(task: Task, paneIds: readonly string[]): Promise<string[]> {
+	if (process.platform === "win32" || paneIds.length === 0) return [];
+	const table = await processTable().catch(() => null);
+	if (!table) return [];
+	const exited: string[] = [];
+	for (const paneId of paneIds) {
+		const root = await paneRoot(task, paneId);
+		if (!root || !table.cmdlines.has(root.rootPid)) continue;
+		if (isHandedOverShell(table, root.rootPid) && !relaunchedAgentPid(task, paneId, table, root.rootPid)) exited.push(paneId);
+	}
+	return exited;
+}
+
 /** What the keep-alive watchdog may conclude about a task's main agent. */
 export type MainAgentLiveness = "alive" | "exited" | "unknown";
 

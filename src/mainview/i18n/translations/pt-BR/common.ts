@@ -199,6 +199,14 @@ const common = {
 	"agentLaunch.closeAgent": "Fechar agente",
 	"agentLaunch.closingAgent": "Fechando…",
 	"agentLaunch.autoCloseAgentIn": "Fecha sozinho em {time}",
+	"agentLaunch.spawnHandoffFrom": "O novo agente receberá a conversa de {agent} (painel {pane}).",
+	"agentLaunch.spawnAsMain": "O novo agente assume como agente principal da tarefa.",
+	"agentLaunch.spawnCloseSource": "O agente substituído fecha após o turno atual. A conversa dele continua salva.",
+	"agentLaunch.titleMakeMain": "O agente quer trocar o agente principal",
+	"agentLaunch.makeMainNote": "{agent} (painel {pane}) se torna o agente principal da tarefa: as mensagens da tarefa chegam a ele, e o fim do turno dele move o cartão. O agente principal atual continua rodando como agente extra.",
+	"agentLaunch.makeMain": "Tornar agente principal",
+	"agentLaunch.makingMain": "Trocando…",
+	"agentLaunch.autoMakeMainIn": "Troca sozinho em {time}",
 	"agentLaunch.autoApproveHeld": "Aguardando sua resposta",
 
 	// Vimium-style hint navigation

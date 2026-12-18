@@ -55,6 +55,7 @@ export const CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED = 53;
 export const CLI_EXIT_CODE_HARNESS_TASK_HIDDEN = 54;
 export const CLI_EXIT_CODE_ARTIFACT_TOO_LARGE = 55;
 export const CLI_EXIT_CODE_BULK_PARTIAL_FAILURE = 56;
+export const CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED = 57;
 
 export const CLI_EXIT_CODE_DEFINITIONS = [
 	{
@@ -393,5 +394,11 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		code: CLI_EXIT_CODE_BULK_PARTIAL_FAILURE,
 		description:
 			"A bulk command (`--task a,b,c`, a repeated `--task` or `--tasks-from`) finished every task, but not all of them succeeded. Each task ran exactly as its single-task command would, one failure never stopped the rest, and the per-task results (`--json` for machine-readable rows) say which ones failed and why. When every task failed with the same code, the bulk command exits with that code instead (\"Decline all\" exits 6 like a single declined completion), so this code always means a mixed outcome.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED",
+		code: CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED,
+		description:
+			"`dev3 agent promote` found no agent pane that can become the task's main agent, so **nothing** changed and no dialog was shown: the calling shell has no pane id, the `--agent` handle names no live agent, the pane is a bug hunter or the AI Review agent, its agent has exited, or the task runs on the native terminal backend (which keeps its main agent in its first pane). Distinct from exit 1 so an agent picks another pane instead of retrying.",
 	},
 ] as const;

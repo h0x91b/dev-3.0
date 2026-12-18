@@ -24,7 +24,9 @@ export type AgentSessionAction =
 	/** A hibernated dev3 task wakes: its agent answers what waited in its inbox. */
 	| { kind: "wake-dev3" }
 	/** An extra agent ends its session; `agentLabel` names it as the user knows it. */
-	| { kind: "close-agent"; paneId: string; agentLabel: string };
+	| { kind: "close-agent"; paneId: string; agentLabel: string }
+	/** Another agent of the task takes over as its main agent. */
+	| { kind: "make-main"; paneId: string; agentLabel: string };
 
 /** The first line of a task woken with a plain shell: the agent did not start, and its conversation is still saved. */
 /** The app's answer to a bare `task wake` on a terminal task; the CLI reports it as a usage error, exit 3. */

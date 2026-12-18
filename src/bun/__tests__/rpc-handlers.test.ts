@@ -12263,6 +12263,34 @@ describe("handlers.spawnAgentInTask", () => {
 		expect(write[2].sessionState.panes[0]).toHaveProperty("main", false);
 	});
 
+	it("puts the new pane first as the only main agent when it takes over", async () => {
+		const project = makeProject();
+		const main = { paneId: "%1", main: true, agentCmd: "claude", sessionId: "s1", agentId: "builtin-claude", configId: "claude-default" };
+		const task = makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", sessionState: { panes: [main] } as never });
+		(data.getProject as any).mockResolvedValue(project);
+		(data.getTask as any).mockResolvedValue(task);
+		(agents.resolveCommandForAgent as any).mockResolvedValue({ command: "codex", extraEnv: {} });
+		mockSpawn.mockReturnValue({ stderr: new Response(""), stdout: "%7\n", exited: Promise.resolve(0) });
+
+		const result = await handlers.spawnAgentInTask({ taskId: "abcd1234-full-id", projectId: "proj-1", agentId: "builtin-codex", configId: null, asMain: true });
+
+		expect(result).toMatchObject({ main: true, closingSource: null });
+		const write = (data.updateTask as any).mock.calls.find((c: any[]) => c[2]?.sessionState);
+		expect(write[2].sessionState.panes.map((p: any) => [p.paneId, p.main])).toEqual([["%7", true], ["%1", false]]);
+	});
+
+	it("refuses a handoff source or a close without a handoff, before any pane opens", async () => {
+		const task = makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt" });
+		(data.getProject as any).mockResolvedValue(makeProject());
+		(data.getTask as any).mockResolvedValue(task);
+
+		await expect(handlers.spawnAgentInTask({ taskId: task.id, projectId: "proj-1", agentId: null, configId: null, closeSource: true }))
+			.rejects.toThrow(/needs a handoff/);
+		await expect(handlers.spawnAgentInTask({ taskId: task.id, projectId: "proj-1", agentId: null, configId: null, handoffFromPaneId: "%1" }))
+			.rejects.toThrow(/needs a handoff/);
+		expect(mockSpawn.mock.calls.some((c) => Array.isArray(c[0]) && c[0].includes("split-window"))).toBe(false);
+	});
+
 	it("flags the lone agent a closed main pane left behind as main before the new one joins, and splits beside it", async () => {
 		const project = makeProject();
 		const lone = { paneId: "%4", main: false, agentCmd: "claude", sessionId: "s-lone", agentId: "builtin-claude", configId: "claude-default" };

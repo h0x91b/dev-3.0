@@ -350,6 +350,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							: sessionAction?.kind === "wake-shell" ? t("agentLaunch.titleWakeShell")
 							: sessionAction?.kind === "wake-dev3" ? t("agentLaunch.titleWakeDev3")
 							: sessionAction?.kind === "close-agent" ? t("agentLaunch.titleCloseAgent")
+							: sessionAction?.kind === "make-main" ? t("agentLaunch.titleMakeMain")
 							: request.resume ? t("agentLaunch.titleResume") : request.spawn ? t("agentLaunch.titleSpawn") : request.scratch ? t("agentLaunch.titleScratch") : t("agentLaunch.title")}
 					</h2>
 
@@ -395,7 +396,15 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							<pre className={`text-fg-2 text-sm whitespace-pre-wrap break-words max-h-40 overflow-y-auto ${mask}`}>{request.spawn.prompt}</pre>
 						</div>
 					)}
-					{request.spawn?.handoff && <p className="text-fg-3 text-xs">{t("agentLaunch.spawnHandoff")}</p>}
+					{request.spawn?.handoff && (
+						<p className="text-fg-3 text-xs">
+							{request.spawn.handoffFrom
+								? t("agentLaunch.spawnHandoffFrom", { agent: request.spawn.handoffFrom.agent, pane: request.spawn.handoffFrom.paneId })
+								: t("agentLaunch.spawnHandoff")}
+						</p>
+					)}
+					{request.spawn?.asMain && <p className="text-fg-3 text-xs">{t("agentLaunch.spawnAsMain")}</p>}
+					{request.spawn?.closeSource && <p className="text-fg-3 text-xs">{t("agentLaunch.spawnCloseSource")}</p>}
 					{request.spawn?.window && <p className={`text-fg-3 text-xs ${mask}`}>{t("agentLaunch.spawnWindow", { name: request.spawn.window })}</p>}
 
 					{/* Only speaks up under real pressure, and the forecast scales with
@@ -415,6 +424,8 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 								? t("agentLaunch.wakeDev3Note")
 								: sessionAction.kind === "close-agent"
 								? t("agentLaunch.closeAgentNote", { agent: sessionAction.agentLabel, pane: sessionAction.paneId })
+								: sessionAction.kind === "make-main"
+								? t("agentLaunch.makeMainNote", { agent: sessionAction.agentLabel, pane: sessionAction.paneId })
 								: sessionAction.dev3
 								? t("task.hibernateConfirmBodyDev3")
 								: sessionAction.paneCount > 1
@@ -575,6 +586,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							{t(sessionAction?.kind === "hibernate" ? "agentLaunch.autoHibernateIn"
 								: sessionAction?.kind === "wake-shell" || sessionAction?.kind === "wake-dev3" ? "agentLaunch.autoWakeIn"
 								: sessionAction?.kind === "close-agent" ? "agentLaunch.autoCloseAgentIn"
+								: sessionAction?.kind === "make-main" ? "agentLaunch.autoMakeMainIn"
 								: request.resume ? "agentLaunch.autoResumeIn" : "agentLaunch.autoApproveIn", { time: formatCountdown(secondsLeft) })}
 						</p>
 					)}
@@ -622,11 +634,13 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							? sessionAction?.kind === "hibernate" ? t("agentLaunch.hibernating")
 								: sessionAction?.kind === "wake-shell" || sessionAction?.kind === "wake-dev3" ? t("agentLaunch.waking")
 								: sessionAction?.kind === "close-agent" ? t("agentLaunch.closingAgent")
+								: sessionAction?.kind === "make-main" ? t("agentLaunch.makingMain")
 								: request.resume ? t("agentLaunch.resuming") : t("agentLaunch.launching")
 							: sessionAction?.kind === "hibernate" ? t("task.hibernateConfirmCta")
 							: sessionAction?.kind === "wake-shell" ? t("terminal.wakeShell")
 							: sessionAction?.kind === "wake-dev3" ? t("agentLaunch.wakeDev3")
 							: sessionAction?.kind === "close-agent" ? t("agentLaunch.closeAgent")
+							: sessionAction?.kind === "make-main" ? t("agentLaunch.makeMain")
 							: request.resume ? t("agentLaunch.resume")
 							: variants.length > 1
 								? t.plural("agentLaunch.launchVariants", variants.length)

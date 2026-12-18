@@ -32,6 +32,17 @@ import { parkFailedTurn, raiseTurnAttention } from "../turn-attention";
 import { claudeUsageLimit, codexUsageLimit } from "../usage-limit";
 import { assertTaskHasTerminal, NO_RESUME_REFUSAL } from "../dev3-task-terminal";
 
+/** `--from <handle>` on a spawn: the pane it names, with the agent as the approval dialog shows it. */
+async function handoffSourceOf(task: Task, handle: string): Promise<{ paneId: string; agent: string }> {
+	const { paneOfAgentHandle } = await import("../cli-agent-promote");
+	const pane = await paneOfAgentHandle(task, handle);
+	if ("error" in pane) throw new Error(`--from: ${pane.error}`);
+	const entry = task.sessionState?.panes.find((candidate) => candidate.paneId === pane.paneId);
+	if (!entry) throw new Error(`--from: pane ${pane.paneId} is not an agent pane dev3 launched for this task.`);
+	const { extraAgentLabel } = await import("../extra-agent-exit");
+	return { paneId: pane.paneId, agent: await extraAgentLabel(entry) };
+}
+
 async function claudeReturnedToInput(event: ClaudeIdleEvent): Promise<void> {
 	await agentPromptLedger.run(event.taskId, async () => {
 		const { project, task } = await resolveTaskFromParams({ projectId: event.projectId, taskId: event.taskId });
@@ -205,12 +216,17 @@ export const agentHandlers: Record<string, Handler> = {
 		}
 		if (typeof params.prompt === "string" && !params.prompt.trim()) throw new Error("prompt must not be empty.");
 		if (params.configId && !params.agentId) throw new Error("configId requires agentId.");
+		if (params.handoffFrom !== undefined && (typeof params.handoffFrom !== "string" || !params.handoffFrom.trim())) throw new Error("handoffFrom must be an agent handle.");
+		const handoffFrom = typeof params.handoffFrom === "string" ? await handoffSourceOf(task, params.handoffFrom.trim()) : undefined;
 		const { spawnCliAgent } = await import("../cli-agent-spawn");
 		return spawnCliAgent({
 			project, task, requester,
 			choice: { agentId: (params.agentId as string | null) ?? null, configId: (params.configId as string | null) ?? null },
 			prompt: typeof params.prompt === "string" ? params.prompt : undefined, handoff: params.handoff === true,
 			...(window ? { window } : {}),
+			...(handoffFrom ? { handoffFrom } : {}),
+			...(params.asMain === true ? { asMain: true } : {}),
+			...(params.closeSource === true ? { closeSource: true } : {}),
 			...approvalReasonFromParams(params),
 		});
 	},
@@ -229,6 +245,21 @@ export const agentHandlers: Record<string, Handler> = {
 			selfPaneId: typeof params.selfPaneId === "string" && params.selfPaneId.trim() ? params.selfPaneId.trim() : null,
 			agentHandle: typeof params.agentHandle === "string" && params.agentHandle.trim() ? params.agentHandle.trim() : null,
 			now: params.now === true,
+			...approvalReasonFromParams(params),
+		});
+	},
+	// Another agent pane takes over as the task's main agent.
+	"agent.promote": async (params) => {
+		for (const key of ["selfPaneId", "agentHandle"]) {
+			if (params[key] !== undefined && params[key] !== null && typeof params[key] !== "string") throw new Error(`${key} must be a string.`);
+		}
+		const { project, task } = await requirePaneTask(params);
+		const requester = await resolveRequesterTask(params, "main-agent request");
+		const { promoteCliAgent } = await import("../cli-agent-promote");
+		return promoteCliAgent({
+			project, task, requester,
+			selfPaneId: typeof params.selfPaneId === "string" && params.selfPaneId.trim() ? params.selfPaneId.trim() : null,
+			agentHandle: typeof params.agentHandle === "string" && params.agentHandle.trim() ? params.agentHandle.trim() : null,
 			...approvalReasonFromParams(params),
 		});
 	},
