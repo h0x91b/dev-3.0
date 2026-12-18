@@ -10,7 +10,11 @@ import {
 const BUNDLED = "/Applications/dev-3.0.app/Contents/Resources/app/tmux/tmux";
 const SHIM = "/Users/u/.dev3.0/bin/tmux";
 const MIRRORS = "/Users/u/.dev3.0/tmux-host";
-const MIRRORED = (key: number) => `${MIRRORS}/${key}/dev-3.0.app/Contents/Resources/app/tmux/tmux`;
+const KEY = "cd-6487b4885297af1a6ee61ad987d82962bc89b209";
+const HOST = (key: string, app = "dev-3.0.app") => `${MIRRORS}/${key}/${app}`;
+const HOSTED = (key: string, app = "dev-3.0.app") => `${HOST(key, app)}/Contents/Resources/app/tmux/tmux`;
+/** The tmux build cannot be read, so no host is cloned and the server runs from the bundle. */
+const NO_HOST = { buildKeys: { [BUNDLED]: null } };
 const OPTS = { binary: BUNDLED, socket: "dev3", configFile: "/tmp/dev3-tmux.conf", cwd: "/Users/u/.dev3.0", env: { PATH: "/bin" } };
 
 type Probe = "alive" | "absent" | "timeout" | "weird";
@@ -27,11 +31,20 @@ function fakeDeps(over: {
 	fileLimits?: { soft: number; hard: number | null } | null;
 	/** Inodes by path; a path not listed has none. */
 	inodes?: Record<string, number>;
-	linkThrows?: boolean;
-	/** Entries of the mirror root; `inUse` puts the name, as an inode, in a running tmux's program text. */
-	mirrors?: Record<string, { ageMs: number; inUse: boolean }>;
-	/** Mirror keys whose build finished (their completion marker exists). */
-	completeMirrors?: number[];
+	/** The tmux build key of each binary; defaults to KEY for any path. */
+	buildKeys?: Record<string, string | null>;
+	cloneThrows?: boolean;
+	/** The bundle's volume; the data root is on volume 1. */
+	bundleDevice?: number | null;
+	/** Paths that do not exist (only consulted for host files). */
+	missing?: string[];
+	/**
+	 * Entries of the host root. A legacy numeric mirror is in use when a running tmux maps its name as an
+	 * inode; a host dir lists `apps`, each tmux with inode `inode`, in use when `inUse`.
+	 */
+	mirrors?: Record<string, { ageMs: number; inUse: boolean; apps?: string[]; inode?: number | null }>;
+	/** Host bundles whose clone finished (their completion marker exists). */
+	completeHosts?: string[];
 	tmuxScan?: "timeout" | "error";
 	removeThrows?: string;
 } = {}) {
@@ -81,18 +94,27 @@ function fakeDeps(over: {
 		signal: (pid, signal) => signals.push([pid, signal]),
 		fileLimits: () => over.fileLimits === undefined ? { soft: 1050880, hard: null } : over.fileLimits,
 		realpath: (path) => (path === SHIM ? BUNDLED : path.startsWith("/") ? path : null),
-		pathExists: (path) =>
-			path.endsWith("/complete")
-				? files.has(path) || (over.completeMirrors ?? []).some((key) => path === `${MIRRORS}/${key}/complete`)
-				: true,
-		inode: (path) => inodes.get(path) ?? null,
-		mirrorRoot: () => MIRRORS,
-		linkTree: (src, dst) => {
-			if (over.linkThrows) throw new Error("EXDEV: cross-device link not permitted");
-			links.push([src, dst]);
-			inodes.set(dst + "/Contents/Resources/app/tmux/tmux", inodes.get(BUNDLED)!);
+		pathExists: (path) => {
+			if (path.endsWith(".complete")) return files.has(path) || (over.completeHosts ?? []).some((host) => path === `${host}.complete`);
+			return !(over.missing ?? []).includes(path);
 		},
-		listDir: (path) => (path === MIRRORS ? Object.keys(over.mirrors ?? {}) : []),
+		inode: (path) => {
+			const [, name, app] = /^\/Users\/u\/\.dev3\.0\/tmux-host\/([^/]+)\/([^/]+)\/Contents/.exec(path) ?? [];
+			const host = name ? over.mirrors?.[name] : undefined;
+			if (host?.apps?.includes(app)) return host.inode === undefined ? 1000 + Object.keys(over.mirrors!).indexOf(name) : host.inode;
+			return inodes.get(path) ?? null;
+		},
+		mirrorRoot: () => MIRRORS,
+		buildKey: (path) => (over.buildKeys && path in over.buildKeys ? over.buildKeys[path] : KEY),
+		device: (path) => (path === "/Users/u/.dev3.0" ? 1 : over.bundleDevice === undefined ? 1 : over.bundleDevice),
+		cloneTree: (src, dst) => {
+			if (over.cloneThrows) throw new Error("ENOSPC: no space left on device");
+			links.push([src, dst]);
+		},
+		listDir: (path) => {
+			if (path === MIRRORS) return Object.keys(over.mirrors ?? {});
+			return over.mirrors?.[path.slice(MIRRORS.length + 1)]?.apps ?? [];
+		},
 		mtimeMs: (path) => {
 			const mirror = over.mirrors?.[path.slice(MIRRORS.length + 1)];
 			return mirror ? clock - mirror.ageMs : null;
@@ -102,7 +124,8 @@ function fakeDeps(over: {
 			lsofCalls.push([args, timeoutMs]);
 			if (over.tmuxScan === "timeout") return null;
 			if (over.tmuxScan === "error") return { exitCode: 1, stdout: "" };
-			const inUse = Object.entries(over.mirrors ?? {}).filter(([, m]) => m.inUse).map(([name]) => `ftxt\ni${name}\n`);
+			const inUse = Object.entries(over.mirrors ?? {}).filter(([, m]) => m.inUse)
+				.map(([name, m]) => `ftxt\ni${m.apps ? (m.inode ?? 1000 + Object.keys(over.mirrors!).indexOf(name)) : name}\n`);
 			return { exitCode: 0, stdout: `p4242\n${inUse.join("")}ftxt\ni9\n` };
 		},
 	};
@@ -167,7 +190,7 @@ describe("ensureLaunchdServer", () => {
 	});
 
 	it("follows the ~/.dev3.0/bin shim into the bundle and launches the real binary", () => {
-		const f = fakeDeps({ probes: ["absent", "alive"] });
+		const f = fakeDeps({ probes: ["absent", "alive"], ...NO_HOST });
 		expect(ensureLaunchdServer({ ...OPTS, binary: SHIM }, f.deps)).toBe("started");
 		const plist = [...f.files.values()][0];
 		expect(plist).toContain(`<string>${BUNDLED}</string>`);
@@ -183,7 +206,7 @@ describe("ensureLaunchdServer", () => {
 	});
 
 	it("clears a stale job, bootstraps from a private dir, waits for the server and removes the dir", () => {
-		const f = fakeDeps({ probes: ["absent", "absent", "alive"] });
+		const f = fakeDeps({ probes: ["absent", "absent", "alive"], ...NO_HOST });
 		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("started");
 		expect(f.launchctl()).toEqual(["launchctl print", "launchctl bootout", "launchctl bootstrap"]);
 		const bootstrap = f.calls.find((c) => c[1] === "bootstrap")!;
@@ -204,12 +227,12 @@ describe("ensureLaunchdServer", () => {
 	});
 
 	it("falls back, unloads the job and removes the plist when bootstrap times out or fails", () => {
-		const f = fakeDeps({ bootstrapTimesOut: true });
+		const f = fakeDeps({ bootstrapTimesOut: true, ...NO_HOST });
 		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("fallback");
 		expect(f.launchctl()).toEqual(["launchctl print", "launchctl bootout", "launchctl bootstrap", "launchctl bootout"]);
 		expect(f.removed).toHaveLength(1);
 
-		const failed = fakeDeps({ bootstrapExit: 5 });
+		const failed = fakeDeps({ bootstrapExit: 5, ...NO_HOST });
 		expect(ensureLaunchdServer(OPTS, failed.deps)).toBe("fallback");
 		expect(failed.removed).toHaveLength(1);
 	});
@@ -239,94 +262,132 @@ describe("ensureLaunchdServer", () => {
 	});
 });
 
-describe("ensureLaunchdServer bundle mirror", () => {
+describe("ensureLaunchdServer bundle host", () => {
 	const plistOf = (f: ReturnType<typeof fakeDeps>) => [...f.files.entries()].find(([path]) => path.endsWith(".plist"))![1];
 
-	it("runs the server from a hardlink tree of the whole bundle, keyed by the tmux inode", () => {
-		const f = fakeDeps({ inodes: { [BUNDLED]: 42 } });
+	it("runs the server from a clone of the whole bundle, keyed by the tmux build", () => {
+		const f = fakeDeps({ missing: [HOSTED(KEY)] });
 		expect(ensureLaunchdServer({ ...OPTS, binary: SHIM }, f.deps)).toBe("started");
-		expect(f.links).toEqual([["/Applications/dev-3.0.app", `${MIRRORS}/42/dev-3.0.app`]]);
-		expect(f.files.has(`${MIRRORS}/42/complete`)).toBe(true);
-		expect(plistOf(f)).toContain(`<string>${MIRRORED(42)}</string>`);
+		expect(f.links).toEqual([["/Applications/dev-3.0.app", HOST(KEY)]]);
+		expect(f.files.has(`${HOST(KEY)}.complete`)).toBe(true);
+		expect(plistOf(f)).toContain(`<string>${HOSTED(KEY)}</string>`);
 		expect(plistOf(f)).not.toContain(`<string>${BUNDLED}</string>`);
 	});
 
-	it("reuses a finished mirror of the same tmux instead of relinking it", () => {
-		const f = fakeDeps({ inodes: { [BUNDLED]: 42, [MIRRORED(42)]: 42 }, completeMirrors: [42] });
-		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("started");
-		expect(f.links).toEqual([]);
-		expect(plistOf(f)).toContain(`<string>${MIRRORED(42)}</string>`);
+	// The point of the key: an update replaces the bundle (new inodes, re-signed tmux) but ships the same build.
+	it("reuses the host of the same tmux build untouched, whatever the bundle's inode", () => {
+		for (const inode of [42, 43]) {
+			const f = fakeDeps({ inodes: { [BUNDLED]: inode }, completeHosts: [HOST(KEY)] });
+			expect(ensureLaunchdServer(OPTS, f.deps)).toBe("started");
+			expect(f.links).toEqual([]);
+			expect(f.removed.filter((p) => p.startsWith(MIRRORS))).toEqual([]);
+			expect(plistOf(f)).toContain(`<string>${HOSTED(KEY)}</string>`);
+		}
 	});
 
-	// readdir order links tmux long before Info.plist, so tmux alone does not prove a finished build.
+	it("clones a new host for a different tmux build and leaves the old one to the prune", () => {
+		const f = fakeDeps({ buildKeys: { [BUNDLED]: "cd-ffff" }, completeHosts: [HOST(KEY)], missing: [HOSTED("cd-ffff")] });
+		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("started");
+		expect(f.links).toEqual([["/Applications/dev-3.0.app", HOST("cd-ffff")]]);
+		expect(f.removed).not.toContain(`${MIRRORS}/${KEY}`);
+	});
+
+	it("keeps two apps that share a tmux build in separate bundles of one host dir", () => {
+		const dev = "/Users/u/src/build/dev-3.0-dev.app/Contents/Resources/app/tmux/tmux";
+		const f = fakeDeps({ completeHosts: [HOST(KEY)], missing: [HOSTED(KEY, "dev-3.0-dev.app")] });
+		expect(ensureLaunchdServer({ ...OPTS, binary: dev }, f.deps)).toBe("started");
+		expect(f.links).toEqual([["/Users/u/src/build/dev-3.0-dev.app", HOST(KEY, "dev-3.0-dev.app")]]);
+		expect(plistOf(f)).toContain(`<string>${HOSTED(KEY, "dev-3.0-dev.app")}</string>`);
+	});
+
+	// readdir order clones tmux long before Info.plist, so tmux alone does not prove a finished clone.
 	it.each([
-		["a wrong tmux", { [BUNDLED]: 42, [MIRRORED(42)]: 7 }],
-		["the right tmux but no completion marker", { [BUNDLED]: 42, [MIRRORED(42)]: 42 }],
-	])("rebuilds an interrupted mirror holding %s", (_name, inodes) => {
-		const f = fakeDeps({ inodes });
+		["no completion marker", { missing: [] as string[] }],
+		["a marker but no tmux", { completeHosts: [HOST(KEY)], missing: [HOSTED(KEY)] }],
+	])("rebuilds an interrupted host with %s", (_name, over) => {
+		const f = fakeDeps(over);
 		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("started");
-		expect(f.removed[0]).toBe(`${MIRRORS}/42`);
+		expect(f.removed.slice(0, 2)).toEqual([`${HOST(KEY)}.complete`, HOST(KEY)]);
 		expect(f.links).toHaveLength(1);
-		expect(plistOf(f)).toContain(`<string>${MIRRORED(42)}</string>`);
+		expect(plistOf(f)).toContain(`<string>${HOSTED(KEY)}</string>`);
 	});
 
-	it("runs from the bundle itself when no mirror can be built (another volume)", () => {
-		const f = fakeDeps({ inodes: { [BUNDLED]: 42 }, linkThrows: true });
+	it("runs from the bundle itself when the clone fails", () => {
+		const f = fakeDeps({ cloneThrows: true });
 		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("started");
 		expect(plistOf(f)).toContain(`<string>${BUNDLED}</string>`);
-		expect(f.removed).toContain(`${MIRRORS}/42`);
+		expect(f.removed).toContain(HOST(KEY));
+		expect(f.deferred).toHaveLength(0);
 	});
 
-	const OLD_MIRRORS = {
-		"42": { ageMs: 86_400_000, inUse: true },
-		"7": { ageMs: 86_400_000, inUse: false },
-		"8": { ageMs: 86_400_000, inUse: true },
-		"9": { ageMs: 60_000, inUse: false },
-		stray: { ageMs: 86_400_000, inUse: false },
-	};
-	const pruned = (f: ReturnType<typeof fakeDeps>) => f.removed.filter((p) => p.startsWith(MIRRORS) && p !== `${MIRRORS}/42`);
+	it.each([
+		["the bundle is on another volume, where a clone would be a full copy", { bundleDevice: 2 }],
+		["the bundle's volume cannot be read", { bundleDevice: null }],
+		["the tmux build cannot be read", { buildKeys: { [BUNDLED]: null } }],
+	])("runs from the bundle without cloning when %s", (_name, over) => {
+		const f = fakeDeps(over);
+		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("started");
+		expect(f.links).toEqual([]);
+		expect(plistOf(f)).toContain(`<string>${BUNDLED}</string>`);
+	});
 
-	it("prunes after the start, with one async tmux scan: old mirrors no tmux runs go, in-use, young and foreign entries stay", async () => {
-		const f = fakeDeps({ inodes: { [BUNDLED]: 42 }, mirrors: OLD_MIRRORS });
+	const DAY = 86_400_000;
+	const OLD_HOSTS = {
+		[KEY]: { ageMs: DAY, inUse: false, apps: ["dev-3.0.app"] },
+		"cd-0001": { ageMs: DAY, inUse: true, apps: ["dev-3.0.app"] },
+		"cd-0002": { ageMs: DAY, inUse: false, apps: ["dev-3.0.app"] },
+		"cd-0003": { ageMs: DAY, inUse: false, apps: ["dev-3.0.app", "dev-3.0-dev.app"], inode: null },
+		"cd-0004": { ageMs: 60_000, inUse: false, apps: ["dev-3.0.app"] },
+		"sha-0005": { ageMs: DAY, inUse: false, apps: ["dev-3.0.app"] },
+		"7": { ageMs: DAY, inUse: false },
+		"8": { ageMs: DAY, inUse: true },
+		stray: { ageMs: DAY, inUse: false },
+	};
+	const pruned = (f: ReturnType<typeof fakeDeps>) =>
+		f.removed.filter((p) => p.startsWith(MIRRORS) && !p.startsWith(`${MIRRORS}/${KEY}`));
+
+	it("prunes after the start, with one async tmux scan: old hosts and mirrors no tmux runs go; current, in-use, unreadable, young and foreign entries stay", async () => {
+		const f = fakeDeps({ mirrors: OLD_HOSTS, completeHosts: [HOST(KEY)] });
 		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("started");
 		expect(pruned(f)).toEqual([]);
 		expect(f.lsofCalls).toEqual([]);
 		await f.runDeferred();
-		expect(pruned(f)).toEqual([`${MIRRORS}/7`]);
+		expect(pruned(f).sort()).toEqual([`${MIRRORS}/7`, `${MIRRORS}/cd-0002`, `${MIRRORS}/sha-0005`]);
+		expect(f.removed).not.toContain(`${MIRRORS}/${KEY}`);
 		expect(f.lsofCalls).toEqual([[["-c", "tmux", "-a", "-d", "txt", "-Fi"], 10_000]]);
 		// The scan never goes through spawnSync, which would stall the main process event loop.
 		expect(f.calls.some((c) => c.some((arg) => arg.includes("lsof")))).toBe(false);
 	});
 
-	it("keeps every mirror when the tmux scan times out or fails, and never rejects out of the deferred prune", async () => {
+	it("keeps every host when the tmux scan times out or fails, and never rejects out of the deferred prune", async () => {
 		for (const tmuxScan of ["timeout", "error"] as const) {
-			const failed = fakeDeps({ inodes: { [BUNDLED]: 42 }, mirrors: OLD_MIRRORS, tmuxScan });
+			const failed = fakeDeps({ mirrors: OLD_HOSTS, completeHosts: [HOST(KEY)], tmuxScan });
 			ensureLaunchdServer(OPTS, failed.deps);
 			await failed.runDeferred();
 			expect(failed.lsofCalls).toHaveLength(1);
 			expect(pruned(failed)).toEqual([]);
 		}
 
-		const throwing = fakeDeps({ inodes: { [BUNDLED]: 42 }, mirrors: OLD_MIRRORS, removeThrows: `${MIRRORS}/7` });
+		const throwing = fakeDeps({ mirrors: OLD_HOSTS, completeHosts: [HOST(KEY)], removeThrows: `${MIRRORS}/cd-0002` });
 		ensureLaunchdServer(OPTS, throwing.deps);
 		await expect(throwing.runDeferred()).resolves.toBeDefined();
 
-		const rejecting = fakeDeps({ inodes: { [BUNDLED]: 42 }, mirrors: OLD_MIRRORS });
+		const rejecting = fakeDeps({ mirrors: OLD_HOSTS, completeHosts: [HOST(KEY)] });
 		rejecting.deps.lsof = () => Promise.reject(new Error("spawn failed"));
 		ensureLaunchdServer(OPTS, rejecting.deps);
 		await expect(rejecting.runDeferred()).resolves.toBeDefined();
 		expect(pruned(rejecting)).toEqual([]);
 	});
 
-	it("skips the scan without old mirrors, and leaves every mirror alone when the server runs from the bundle", async () => {
-		const young = fakeDeps({ inodes: { [BUNDLED]: 42 }, mirrors: { "9": { ageMs: 60_000, inUse: false } } });
+	it("skips the scan without old hosts, and leaves every host alone when the server runs from the bundle", async () => {
+		const young = fakeDeps({ completeHosts: [HOST(KEY)], mirrors: { "cd-0004": { ageMs: 60_000, inUse: false, apps: ["dev-3.0.app"] } } });
 		ensureLaunchdServer(OPTS, young.deps);
 		await young.runDeferred();
 		expect(young.lsofCalls).toEqual([]);
 
-		const unmirrored = fakeDeps({ inodes: { [BUNDLED]: 42 }, linkThrows: true, mirrors: { "7": { ageMs: 86_400_000, inUse: false } } });
-		ensureLaunchdServer(OPTS, unmirrored.deps);
-		expect(unmirrored.deferred).toHaveLength(0);
-		expect(unmirrored.removed).not.toContain(`${MIRRORS}/7`);
+		const unhosted = fakeDeps({ cloneThrows: true, mirrors: { "7": { ageMs: DAY, inUse: false } } });
+		ensureLaunchdServer(OPTS, unhosted.deps);
+		expect(unhosted.deferred).toHaveLength(0);
+		expect(unhosted.removed).not.toContain(`${MIRRORS}/7`);
 	});
 });
