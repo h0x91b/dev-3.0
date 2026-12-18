@@ -1,5 +1,7 @@
 # A mirror that outlived its bundle is stale, and the warning is a header pill
 
+Superseded in part on 2026-12-18 by `decisions/2026/12/18/tmux-restart-restores-live-sessions.md`: the pill is icon-only at every width, and a restart resumes the agents it ends.
+
 ## Context
 
 On 2026-12-02, 12-08 and 12-10 the user's Macs lost `~/Documents` in every task terminal after

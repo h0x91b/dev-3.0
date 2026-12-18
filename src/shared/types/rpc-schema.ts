@@ -84,7 +84,9 @@ export type CliToastMessageKey =
 	| "kanban.cleanupNoStatusDeleted"
 	| "kanban.cleanupCouldNotStart"
 	| "kanban.cleanupCouldNotStartDeleted"
-	| "kanban.openCodeSetupWatchExpired";
+	| "kanban.openCodeSetupWatchExpired"
+	| "terminal.restoreDone"
+	| "terminal.restorePartial";
 
 export type RendererLogLevel = "debug" | "info" | "warn" | "error";
 
@@ -1369,10 +1371,10 @@ export type AppRPCSchema = {
 				params: void;
 				response: TmuxRestartImpact | null;
 			};
-			/** Kill the default tmux server; open task terminals end and offer to resume. */
+			/** Kill the default tmux server, then resume in the background the `restoring` tasks whose agent ran on it. */
 			restartTmuxServer: {
 				params: void;
-				response: { ok: true };
+				response: { ok: true; restoring: number };
 			};
 			checkGhAvailable: {
 				params: void;

@@ -20,7 +20,7 @@ export interface TmuxServerDeps extends Pick<RepoAccessDeps, "platform" | "home"
 const LABEL = "tmux server";
 const RESTART_HINTS = [
 	"An update, reinstall or uninstall replaced the dev-3.0 copy this server runs, so macOS can cut every pane's folder access at its next check.",
-	"Click \"Restart terminals\" in dev-3.0's header once no agent is mid-turn; agents come back with `dev3 agent resume`.",
+	"Click the yellow ! (Restart terminals) in dev-3.0's header once no agent is mid-turn; agents that were running resume on their own.",
 ];
 // This check cannot tell a launchd server from one an older dev3 daemonized, and a restart is the fix for the latter.
 const DENIED_HINTS = [

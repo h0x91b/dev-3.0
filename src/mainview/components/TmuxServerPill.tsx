@@ -21,10 +21,11 @@ function noticeMessage({ staleBinary, predatesLaunchd }: TmuxServerNotice): Tran
 /**
  * Header warning while the tmux server has lost, or can lose, folder access for every task
  * terminal. A state, not an event: re-checked on a timer and after a reconnect, gone once the
- * check clears. Never restarts on its own. See decisions/2026/12/11/stale-tmux-server-pill.md.
- * `compact` drops the label; `narrow` also sizes it like the narrow header kebab beside it.
+ * check clears. Never restarts on its own; a restart resumes the agents it ends.
+ * Icon-only at every width: it is rare, and the tooltip carries the words.
+ * See decisions/2026/12/18/tmux-restart-restores-live-sessions.md.
  */
-export default function TmuxServerPill({ compact, narrow }: { compact: boolean; narrow: boolean }) {
+export default function TmuxServerPill({ narrow }: { narrow: boolean }) {
 	const t = useT();
 	const [message, setMessage] = useState<TranslationKey | null>(null);
 
@@ -76,8 +77,9 @@ export default function TmuxServerPill({ compact, narrow }: { compact: boolean; 
 		});
 		if (!ok) return;
 		try {
-			await api.request.restartTmuxServer();
-			toast.success(t("terminal.restartTerminalsDone"), { source: "terminal" });
+			const { restoring } = await api.request.restartTmuxServer();
+			if (restoring > 0) toast.info(t.plural("terminal.restartTerminalsRestoring", restoring), { source: "terminal" });
+			else toast.success(t("terminal.restartTerminalsDone"), { source: "terminal" });
 		} catch (err) {
 			toast.error(t("terminal.restartTerminalsFailed", { error: String(err) }), { source: "terminal" });
 		}
@@ -91,12 +93,11 @@ export default function TmuxServerPill({ compact, narrow }: { compact: boolean; 
 				onClick={() => void restart()}
 				aria-label={`${t("terminal.restartTerminals")}: ${t(reason)}`}
 				data-testid="tmux-server-pill"
-				className={`header-anim flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-warning/40 bg-warning/15 text-warning-strong hover:bg-warning/25 transition-colors ${
-					narrow ? "size-9" : "h-7 px-1.5"
+				className={`header-anim flex shrink-0 items-center justify-center rounded-lg border border-warning/40 bg-warning/15 text-warning-strong hover:bg-warning/25 transition-[background-color,transform] duration-150 active:scale-[0.96] ${
+					narrow ? "size-9" : "size-7"
 				}`}
 			>
 				<TmuxServerAlertIcon className="size-[1.125rem] shrink-0" />
-				{!compact && !narrow && <span className="text-micro font-medium whitespace-nowrap">{t("terminal.restartTerminals")}</span>}
 			</button>
 		</Tooltip>
 	);

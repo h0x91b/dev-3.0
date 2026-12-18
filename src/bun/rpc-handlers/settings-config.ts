@@ -25,6 +25,7 @@ import * as repoConfig from "../repo-config";
 import * as pty from "../pty-server";
 import { SESSION_OVERVIEW_FORMAT, tmux } from "../tmux";
 import { tmuxRestartImpact } from "../tmux-restart-impact";
+import { describeRestoreFailures, restoreTaskSessions, tasksToRestore, type RestoreOutcome, type RestoreTarget } from "../tmux-restart-restore";
 import { createTmuxServerNotice } from "../tmux-server-notice";
 import { setTmuxBeigeTone, setTmuxPaneDimming, setTmuxPaneTitles, tmuxThemeFor, writeTmuxConfigs, type TmuxTheme } from "../tmux/config";
 import { clampBeigeTone } from "../../shared/beige-palette";
@@ -50,7 +51,7 @@ import { projectTasksFile, storesInProject } from "../../shared/project-storage"
 import { withFileLock } from "../file-lock";
 import { recordStorageSwitch } from "../project-storage-live";
 import { projectClaudeFolderSupported } from "../../shared/agent-env-defaults";
-import { extractConfigFromParams, getPushMessage, getSystemRequirements, log, resolveBinaryPath, setFocusMode } from "./shared";
+import { extractConfigFromParams, getPushMessage, getSystemRequirements, log, pushCliToast, resolveBinaryPath, setFocusMode } from "./shared";
 import { binaryCandidatesOnPath, tmuxSearchPaths } from "./shared-pure";
 import { agentBinaryPathOverride, brokenCustomPath, enforcedCustomBinaryPaths, isExecutableFile, staleCustomPath } from "../executable";
 import { agentAlternativeInstallCommand, agentInstallCommand } from "../../shared/agent-install";
@@ -887,11 +888,9 @@ async function getTmuxServerNotice(): Promise<TmuxServerNotice> {
 async function getTmuxRestartImpact(): Promise<TmuxRestartImpact | null> {
 	try {
 		const sessions = await tmux.listSessions(SESSION_OVERVIEW_FORMAT);
-		const projects = [...(await data.loadProjects()), ...(await data.loadVirtualProjects())];
-		const boards = await Promise.all(projects.map(async (project) => ({ project, tasks: await data.loadTasks(project) })));
 		return tmuxRestartImpact(
 			sessions.map((s) => s.name),
-			boards,
+			await loadAllBoards(),
 		);
 	} catch (err) {
 		log.warn("Could not read what a tmux restart would end", { error: String(err) });
@@ -899,15 +898,67 @@ async function getTmuxRestartImpact(): Promise<TmuxRestartImpact | null> {
 	}
 }
 
-/** Stop the default tmux server; the next terminal open starts a fresh one from this bundle. */
-async function restartTmuxServer(): Promise<{ ok: true }> {
+async function loadAllBoards() {
+	const projects = [...(await data.loadProjects()), ...(await data.loadVirtualProjects())];
+	return Promise.all(projects.map(async (project) => ({ project, tasks: await data.loadTasks(project) })));
+}
+
+/** Tasks whose agent runs on the default server right now; empty (nothing restored) when it cannot be read. */
+async function liveTasksOnTmuxServer(): Promise<RestoreTarget[]> {
+	try {
+		const sessions = await tmux.listSessions(SESSION_OVERVIEW_FORMAT);
+		return tasksToRestore(sessions.map((s) => s.name), await loadAllBoards());
+	} catch (err) {
+		log.warn("Could not read which task sessions to restore after the tmux restart", { error: String(err) });
+		return [];
+	}
+}
+
+// Loaded on first use: the resume module pulls the whole terminal stack into this file's graph.
+let resumeModule: Promise<typeof import("./tmux-pty/resume")> | null = null;
+
+/** The Resume Session path without a dialog: never replaces a live terminal, never re-runs a task brief. */
+async function resumeAfterRestart(target: RestoreTarget): Promise<RestoreOutcome> {
+	const { resumeTaskSession } = await (resumeModule ??= import("./tmux-pty/resume"));
+	const outcome = await resumeTaskSession(target.taskId, { refuseLive: true, refuseFresh: true });
+	if (outcome.kind === "already-running") return { kind: "already-running" };
+	const panes = outcome.result.panes;
+	const restored = panes.filter((pane) => pane.status === "resumed").length;
+	return restored === panes.length ? { kind: "resumed" } : { kind: "partial", detail: `${restored} of ${panes.length} agent panes came back` };
+}
+
+async function restoreAfterRestart(targets: RestoreTarget[]): Promise<void> {
+	const summary = await restoreTaskSessions(targets, { resume: resumeAfterRestart });
+	log.info("Task sessions restored after the tmux restart", { total: summary.total, resumed: summary.resumed, failed: summary.failed.map((f) => ({ taskId: f.taskId.slice(0, 8), reason: f.reason })) });
+	const params = { resumed: summary.resumed, total: summary.total };
+	if (summary.failed.length === 0) {
+		pushCliToast({ taskId: null, projectId: null, level: "success", message: `Task sessions resumed: ${summary.resumed} of ${summary.total}.`, messageKey: "terminal.restoreDone", messageParams: params });
+		return;
+	}
+	const failed = describeRestoreFailures(summary.failed);
+	pushCliToast({
+		taskId: null, projectId: null, level: "error", durationMs: 30_000,
+		message: `Task sessions resumed: ${summary.resumed} of ${summary.total}. Not resumed — ${failed}`,
+		messageKey: "terminal.restorePartial", messageParams: { ...params, failed },
+	});
+}
+
+/**
+ * Stop the default tmux server, then bring back every task whose agent was running on it,
+ * a few at a time in the background. The next terminal open starts a fresh server from this bundle.
+ */
+async function restartTmuxServer(): Promise<{ ok: true; restoring: number }> {
 	log.warn("Restarting the tmux server at the user's request");
+	const targets = await liveTasksOnTmuxServer();
 	try {
 		await tmux.stopServer();
 	} finally {
 		tmuxServerNotice.invalidate();
 	}
-	return { ok: true };
+	if (targets.length) {
+		restoreAfterRestart(targets).catch((err) => log.error("Restoring task sessions after the tmux restart failed", { error: String(err) }));
+	}
+	return { ok: true, restoring: targets.length };
 }
 
 async function checkGhAvailable(): Promise<{ available: boolean; notInstalled: boolean }> {
