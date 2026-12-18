@@ -81,7 +81,6 @@ const SCENARIOS = [
 	"composer-commands",
 	"thinking-level",
 	"edit-message",
-	"edit-stop",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -306,14 +305,14 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 	});
 
 	it("restores the old branch when an edit is stopped before its message lands, and still ends the turn if that fails (review 2683 D2, D3)", () => {
-		const out = output<{
+		const { stop: out } = output<{ stop: {
 			landed: { outcome: string; promptSent?: boolean; requests: number };
 			afterLanded: string[];
 			stopped: { outcome: string; promptSent?: boolean; requests: number };
 			afterStop: string[];
 			failed: { outcome: string; promptSent?: boolean; error?: string };
 			undone: number;
-		}>("edit-stop");
+		} }>("edit-message");
 		// A stop during an input hook does not keep pi from starting the run: the edited message lands, unanswered.
 		expect(out.landed).toEqual({ outcome: "aborted", promptSent: true, requests: 0 });
 		expect(out.afterLanded).toEqual(["one", "two, landed"]);

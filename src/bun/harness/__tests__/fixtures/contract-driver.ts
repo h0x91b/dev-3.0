@@ -407,7 +407,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			if (entry) between.push(entry.type);
 		}
 		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		// In this process, not a scenario of its own: every scenario runs at once, and CI's timing-bound ones feel each extra one.
+		const stop = await scenarios["edit-stop"]();
 		return {
+			stop,
 			stale: { outcome: stale.result.outcome, error: stale.result.error, promptSent: stale.result.promptSent, requests: stale.requests.length },
 			edited: { outcome: edited.result.outcome, promptSent: edited.result.promptSent },
 			afterEdit: afterEdit.map(({ text, edited: flag }) => ({ text, edited: flag })),
