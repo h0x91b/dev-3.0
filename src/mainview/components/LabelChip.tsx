@@ -2,14 +2,14 @@ import type { Label } from "../../shared/types";
 
 interface LabelChipProps {
 	label: Label;
-	size?: "sm" | "xs";
+	size?: "sm" | "xs" | "compact";
 	active?: boolean;
 	onClick?: (e: React.MouseEvent) => void;
 	onRemove?: (e: React.MouseEvent) => void;
 }
 
 function LabelChip({ label, size = "xs", active = false, onClick, onRemove }: LabelChipProps) {
-	const isSmall = size === "xs";
+	const isSmall = size !== "sm";
 
 	return (
 		<span
@@ -31,7 +31,7 @@ function LabelChip({ label, size = "xs", active = false, onClick, onRemove }: La
 				type="button"
 				onClick={onClick}
 				className={`touch-inline inline-flex items-center justify-center gap-[3px] rounded-full transition-colors ${
-					isSmall ? "pl-1 py-px" : "pl-2 py-0.5"
+					size === "compact" ? "pl-1" : isSmall ? "pl-1 py-px" : "pl-2 py-0.5"
 				} ${onRemove ? (isSmall ? "pr-0.5 [@media(hover:none)]:pr-1" : "pr-1 [@media(hover:none)]:pr-2") : (isSmall ? "pr-1" : "pr-2")} ${
 					onClick ? "cursor-pointer" : "cursor-default"
 				}`}
@@ -45,7 +45,7 @@ function LabelChip({ label, size = "xs", active = false, onClick, onRemove }: La
 						background: active ? "rgba(255,255,255,0.8)" : label.color,
 					}}
 				/>
-				<span className="font-medium leading-none truncate max-w-[5rem]">{label.name}</span>
+				<span className={`font-medium ${size === "compact" ? "leading-[12px] relative bottom-[0.5px]" : "leading-none"} truncate max-w-[5rem]`}>{label.name}</span>
 			</button>
 
 			{/* Remove button — only rendered when onRemove is provided. Dropped

@@ -253,9 +253,16 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "media-markers", primary: [{ code: "KeyM", mods: [] }], descKey: "keymap.shortcut.mediaMarkers", category: "create", conflictGroup: "media-viewer" },
 	{ id: "media-marker-point", primary: [{ code: "KeyP", mods: [] }], descKey: "keymap.shortcut.mediaMarkerPoint", category: "create", conflictGroup: "media-viewer" },
 	{ id: "media-marker-box", primary: [{ code: "KeyB", mods: [] }], descKey: "keymap.shortcut.mediaMarkerBox", category: "create", conflictGroup: "media-viewer" },
+	{ id: "media-marker-ellipse", primary: [{ code: "KeyE", mods: [] }], descKey: "keymap.shortcut.mediaMarkerEllipse", category: "create", conflictGroup: "media-viewer" },
 	{ id: "media-marker-arrow", primary: [{ code: "KeyA", mods: [] }], descKey: "keymap.shortcut.mediaMarkerArrow", category: "create", conflictGroup: "media-viewer" },
 	{ id: "media-seek-start", primary: [{ code: "Home", mods: [] }], descKey: "keymap.shortcut.mediaSeekStart", category: "view", conflictGroup: "media-viewer" },
 	{ id: "media-seek-end", primary: [{ code: "End", mods: [] }], descKey: "keymap.shortcut.mediaSeekEnd", category: "view", conflictGroup: "media-viewer" },
+	// A/B compare (`dev3 show-media a --vs b`): V for versus; the rest act only while comparing.
+	{ id: "media-compare", primary: [{ code: "KeyV", mods: [] }], descKey: "keymap.shortcut.mediaCompare", category: "view", conflictGroup: "media-viewer" },
+	{ id: "media-compare-layout", primary: [{ code: "KeyW", mods: [] }], descKey: "keymap.shortcut.mediaCompareLayout", category: "view", conflictGroup: "media-viewer" },
+	{ id: "media-compare-swap", primary: [{ code: "KeyX", mods: [] }], descKey: "keymap.shortcut.mediaCompareSwap", category: "view", conflictGroup: "media-viewer" },
+	{ id: "media-compare-audio", primary: [{ code: "KeyS", mods: [] }], descKey: "keymap.shortcut.mediaCompareAudio", category: "view", conflictGroup: "media-viewer" },
+	{ id: "media-compare-loop", primary: [{ code: "KeyO", mods: [] }], descKey: "keymap.shortcut.mediaCompareLoop", category: "view", conflictGroup: "media-viewer" },
 
 	// A stack of waiting agent requests shares one dialog; only it listens, never in a field.
 	{ id: "agent-request-previous", primary: [{ code: "ArrowLeft", mods: [] }], descKey: "keymap.shortcut.agentRequestPrevious", category: "navigation", conflictGroup: "agent-request" },

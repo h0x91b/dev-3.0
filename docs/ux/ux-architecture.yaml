@@ -338,7 +338,7 @@ ux_architecture:
       note: "This panel is the densest surface (34K). It is the main complexity-budget risk in the app."
       evidence: ["src/mainview/components/TaskHeader.tsx", "src/mainview/components/task-info-panel/*"]
       completion_strip:
-        rule: "Merge/agent completion asks follow completionOfferStyle: 'dialog' (default) asks via confirm() with the pre-setting dialogs (CompletionOfferDialogHost); 'inline' floats a one-line bar at the bottom-right of the agent's pane (+ Show agent if hidden; an inspector row without a live terminal), two rows max, note/git warning open upward on hover, terminal never resized. No focus, 600 ms arming, Complete gated on the unsaved-work check. Inline only: marker, bell, toast, merge replay. To Dialog keeps waiting offers on their task; to inline closes the modal; its card title moves all the task's asks (and a retry) to the bar unanswered; Keep open settles all the task's offers. The user's own Complete/Cancel is not an offer (popover.own_click_confirm)."
+        rule: "Merge/agent asks follow completionOfferStyle: 'dialog' (default) asks via confirm(); 'inline' floats a one-line bar bottom-right in the agent's pane (+ Show agent if hidden; inspector row if no terminal), note/git warning opens up on hover, terminal not resized. Focus only after title hand-off, 600 ms arming, Complete gated on the unsaved-work check. Inline only: marker, bell, toast, merge replay. Dialog lights the asked task's row; Keep session opens it. To Dialog keeps waiting offers on their task; to inline closes the modal; its title moves the task's asks (and a retry) to the bar unanswered, Complete there returns to the prior task; Keep open settles all the task's offers. Own Complete/Cancel is not an offer (popover.own_click_confirm)."
         actions: { complete: "destructive", keep_open: "secondary", manual_completion: "ghost (merge)", settings: "icon (merge)" }
         evidence: ["src/mainview/completion-offers.ts", "src/mainview/components/task-info-panel/TaskCompletionStrip.tsx", "src/mainview/components/CompletionOfferDialogHost.tsx"]
       bar_model:
@@ -460,7 +460,7 @@ ux_architecture:
       forbidden: ["primary_navigation", "persistent_dashboard"]
       observed: ["CreateTaskModal", "AddProjectModal", "TaskDetailModal", "LaunchVariantsModal", "SpawnAgentModal", "AgentLaunchRequestModal", "SecretRequestModal", "GitPullErrorModal", "FolderPickerModal", "AccountLoginModal", "HarnessSignInModal"]
       agent_request:
-        rule: "Agent requests share an accent border, AI badge and autofocused decline. Severity follows the action: destructive only for destroying state. Input beyond yes/no uses its own modal; confirm() stays boolean. Requests queue, one dialog at a time; agent confirms waiting together page in it (N of M, ‹ ›/←→), no bulk accept. Completion asks: task_info_panel.completion_strip."
+        rule: "Look: identity. Severity follows the action: destructive only for destroying state. Input beyond yes/no uses its own modal; confirm() stays boolean. Requests queue, one dialog at a time; agent confirms waiting together page (N of M), no bulk accept. A CLI batch: one checklist, dirty rows unticked. Completion asks: task_info_panel.completion_strip."
         identity: ["accent border", "AI agent request badge", "autofocused decline"]
         severity_by_action: { destroys_state: "destructive", creates_state: "primary" }
         observed: ["agentCompletionRequested → confirm() (destructive)", "agentLaunchRequested → AgentLaunchRequestModal (primary)", "secretRequested → SecretRequestModal (primary; explicit approval only, masked input, no output)"]
@@ -508,7 +508,7 @@ ux_architecture:
       queue_policy: "Tiers: headerless coordinators (non-hibernated) → NEEDS YOU (review-by-user, user-questions, review-by-colleague) → project custom columns → WAITING (in-progress, review-by-ai). Per-task bells are visual notifications and never alter tier membership."
       evidence: ["src/mainview/components/ActiveTasksSidebar.tsx"]
     identity_markers:
-      native_backend_mark: "One shared non-interactive glyph (bolt in a rounded frame): before the title on task_card, between the #seq badge and the title in the breadcrumb task segment, and between the priority and agent badges in the sidebar row's top badge row. It states only the task's PERSISTED terminal-backend identity (explicit `native`): never liveness, health, focus or writer lease. Explicit tmux and legacy records without the field render nothing; an unknown value never guesses. Read only through the shared terminal-backend-identity codec. Accent-toned, no new token, no action slot, no shortcut/setting/tip. Localized tooltip + accessible name (en/ru/es); the sidebar row is role=button with its own aria-label, so the backend label is appended to THAT name."
+      native_backend_mark: "One shared non-interactive glyph (bolt in a rounded frame): before the title on task_card, between the #seq badge and the title in the breadcrumb task segment, and between the priority and agent badges in the sidebar row's top badge row. It states only the task's PERSISTED terminal-backend identity (explicit `native`): never liveness, health, focus or writer lease. Explicit tmux and legacy records without the field render nothing; an unknown value never guesses. Read only through the shared terminal-backend-identity codec. Accent-toned, no new token, no action slot, no shortcut/setting/tip. Localized tooltip + accessible name (every locale); the sidebar row is role=button with its own aria-label, so the backend label is appended to THAT name."
       status: "observed"
       evidence: ["src/mainview/components/NativeBackendMark.tsx", "src/mainview/components/TaskCard.tsx", "src/mainview/components/ActiveTasksSidebar.tsx", "src/mainview/components/GlobalHeader.tsx"]
     stats_dashboard:
@@ -534,7 +534,7 @@ ux_architecture:
         dismiss: "swipe right (pointer+touch) AND the X button AND auto-timeout — swipe is never the only way (mobile_doctrine.gesture law)."
         stack_dismiss: "ONE ghost `Clear all (n)` under the stack, only at 2+ visible toasts (n counts cards; a burst is one) — a stack-level dismiss that arrives and leaves with the pile. Hover/focus pauses every timer. The sweep skips onTaskOverflow: badges for toasts just swept would defeat the button."
       identity_resolution: "CENTRAL. A call site passes ONE token - `taskId`, `projectId` or `source` - and ToastHost composes the line plus the default click target through the `resolveOrigin` prop injected by App.tsx; app areas need no state and are localized in the host (`toast.source.<id>`). Resolution happens ONCE when the toast is raised, never per render: the resolver reads the current project's tasks, so a live toast would otherwise lose its line and its click target the moment the user navigates away. toast.tsx imports no app state. ~180 call sites stay one field long and future toasts are correct by default; explicitly passed context/onClick always win (e.g. cliShowImage opens the lightbox, not the task). An app area gets NO click target - a label is not a destination."
-      a11y: "The clickable overlay's accessible name is `context — message`, not the message alone: a screen reader must hear WHICH task it navigates to. Dismiss button label localized (en/ru/es)."
+      a11y: "The clickable overlay's accessible name is `context — message`, not the message alone: a screen reader must hear WHICH task it navigates to. Dismiss button label localized in every locale."
       narrow: "max-w-[calc(100vw-2rem)] + NARROW_MAX_VISIBLE_TOASTS=1 bound total height; the source line adds one truncated line, not a wrap."
       evidence: ["src/mainview/toast.tsx", "src/mainview/App.tsx (ToastHost mount, openTaskFromNotification)", "PRODUCT_UX_BIBLE §5.7"]
     inline_help:
@@ -563,7 +563,7 @@ ux_architecture:
         responsive: "clamps to max-w-[calc(100vw-2rem)]; prefers-reduced-motion honoured; HelpSpot is a focusable button (Enter pins, Esc closes); aria-describedby / role=dialog when pinned"
       registry:
         file: "src/mainview/help.ts (HELP_TOPICS: id, titleKey, bodyKey, bullets?, shortcutIds?, link?)"
-        i18n_domain: "help.ts in en/ru/es"
+        i18n_domain: "help.ts in every locale"
         rule: "help copy is never hardcoded in components; topics may crosslink tips instead of duplicating text; field.* namespace for form-field topics"
       evidence: ["docs/ux/PRODUCT_UX_BIBLE.md §5.4", "UX_DECISIONS 2026-07-03 (inline help)", "UX_DECISIONS 2026-07-17 (coverage law + correlation invariant)"]
     guided_tour:
@@ -625,16 +625,16 @@ ux_architecture:
       observed: ["ProjectQuickSwitchModal", "CommandPaletteModal", "PaletteShell", "commands/", "utils/fuzzyMatch.ts"]
       evidence: ["src/mainview/components/PaletteShell.tsx", "src/mainview/components/ProjectQuickSwitchModal.tsx", "src/mainview/components/CommandPaletteModal.tsx", "src/mainview/commands/", "src/mainview/menuRouter.ts", "src/mainview/App.tsx (Cmd+K + Cmd+Shift+P handlers)", "UX_DECISIONS 2026-06-18"]
     task_image_viewer:
-      purpose: "Task-bound lightbox for images (and, via `dev3 show-media`, MP4/WebM video and MP3/M4A/WAV/OGG audio played in the same stage -- no autoplay; audio keeps native controls, video gets the viewer-owned review transport) an agent surfaced via `dev3 show-image`, with a clickable history (thumbnail rail, newest first). One large image + prev/next + Esc; opens for a taskId on any route. Read/view only -- no git/lifecycle mutation."
+      purpose: "Task-bound lightbox for images (and, via `dev3 show-media`, video and audio played in the same stage -- no autoplay; audio keeps native controls, video gets the viewer-owned review transport) an agent surfaced via `dev3 show-image`, with a clickable history (thumbnail rail, newest first). One large image + prev/next + Esc; opens for a taskId on any route. Read/view only -- no git/lifecycle mutation."
       feature_class: ["overlay_viewer", "object_action", "notification"]
       reached_from: ["arrival_push (rpc:cliShowImage -- auto-open only when focused on that task + window foreground; else toast + attention badge)", "inspector:image_count_badge (Context bar, count>0, next to diff_summary_badge)", "archived_task_modal:shared-outputs row (per image)", "command_palette ⇧⌘P (Show shared images, scope task)", "application_menu.Task"]
-      allowed: ["image_display", "history_nav (rail + prev/next + arrows)", "copy_image", "download_image (header icon + own right-click menu; WKWebView Save Image As is dead)", "reveal_original_path", "delete_clip|older (danger+confirm; menu; older: rail too)", "comment_mode (header toggle; numbered point/box/arrow markers -> image-region anchor, region = their bounds; same aside as artifact viewer)", "video_transport (frame step, speed, mute, marker scrubber; Comment pins a video-time anchor)", "marker_tools (P/B/A picker on stage while marking)"]
+      allowed: ["image_display", "history_nav (rail + prev/next + arrows)", "copy_image", "download_image (header + own right-click menu; WKWebView Save Image As is dead)", "reveal_original_path", "delete_clip|older (danger+confirm; menu; older: rail too)", "annotate_strip (above stage, on by default, M; Comments opens the artifact-viewer aside; point/box/ellipse/arrow -> image-region, region = bounds)", "video_transport (frame step, speed, mute, marker scrubber; Comment pins a video-time anchor)", "marker_tools (P/B/E/A in the strip, never on the picture)", "compare_mode (V/header; --vs opens; side|wipe, swap, A/B sound, loop, review)"]
       forbidden: ["global_destination", "task_lifecycle_action", "git_mutation", "persistent_inspector_button (badge is conditional on count>0)", "native_os_dialog", "svg_render (v1 — webview XSS)"]
       transport: "Reuses the notify/attention socket+pushMessage path: CLI `ui.show-image` -> bun copies files -> getPushMessage()('cliShowImage') -> rpc:cliShowImage CustomEvent -> App.tsx listener (badge + toast + auto-open rule)."
       persistence:
         store: "~/.dev3.0/worktrees/{slug}/shared-images/ -- copied by bun (src/bun/shared-images.ts), sibling of the DnD uploads/ dir (decision 036), inside the worktree so it shares its lifecycle. Model: Task.sharedImages in tasks.json (atomic write)."
         rationale: "Worktree location per the user's call (not data/). ADDITIVE -- no rename/move/delete of on-disk state (frozen ~/.dev3.0/ invariants). Works in remote/browser because bun reads the file and returns base64; the renderer never reads a local path."
-        bytes_to_webview: "Reuses readImageBase64(path) -> { dataUrl } (base64) on both transports. Follow-up: a custom protocol or static route if base64 is heavy."
+        bytes_to_webview: "Reuses readImageBase64(path) -> { dataUrl } (base64) on both transports. Clips stream via getSharedMediaUrl."
         retention: "Unbounded -- every image a task shares is kept (artifacts differ: same-title republishes group into one record capped at MAX_ARTIFACT_VERSIONS=20, the picker naming what it dropped); stored files live in the worktree and go with it."
       arrival_policy:
         always: "copy+persist images, mark unseen, raise attention badge (cliAttention/addBell) + toast (cliToast with custom onClick -> open viewer)."
@@ -992,7 +992,7 @@ ux_architecture:
     - id: "hardcoded-colors"
       description: "Using raw hex/rgb in components instead of semantic Tailwind tokens. Forbidden by AGENTS.md except STATUS_COLORS."
     - id: "untranslated-strings"
-      description: "Hardcoding user-facing strings instead of using t() from useT(). All UI strings must exist in en/ru/es."
+      description: "Hardcoding user-facing strings instead of using t() from useT(). All UI strings must exist in every locale."
     - id: "actions-in-breadcrumbs"
       description: "Putting task/project commands into the GlobalHeader breadcrumb area, which is for location + switching only."
     - id: "debug-surface-leak"

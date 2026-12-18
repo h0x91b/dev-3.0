@@ -696,9 +696,11 @@ describe("bundled artifact starter contract", () => {
 		// cap moved again for the gold/viz palette and the tone classes, and once
 		// more for the full standard-control set (textarea, plain select caret,
 		// file, color, invalid and disabled states), and again for the overlap fixes
-		// (card widget spacing, wrapping segmented groups, slider pip room).
-		expect(statSync(cssPath).size).toBeLessThan(55_000);
-		expect(statSync(appPath).size).toBeLessThan(34_000);
+		// (card widget spacing, wrapping segmented groups, slider pip room). The
+		// script cap moved for the shared UI kit's overlay module (H7), which the app imports too,
+		// and the style cap for the kit's anchor button and ink/fill tokens.
+		expect(statSync(cssPath).size).toBeLessThan(56_000);
+		expect(statSync(appPath).size).toBeLessThan(36_000);
 		expect(statSync(reportPath).size).toBeLessThan(15_000);
 	});
 });

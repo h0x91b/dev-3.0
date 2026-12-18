@@ -199,3 +199,48 @@ describe("show-media", () => {
 		expect(stderrText()).toContain("dev3 show-media demo.mp4");
 	});
 });
+
+describe("--vs compare pairs", () => {
+	function stderrText(): string {
+		return stderrSpy.mock.calls.map((c: unknown[]) => String(c[0])).join("");
+	}
+
+	it("sends the B version under its A, each with its own caption", async () => {
+		mockSend.mockResolvedValue(okResp({ delivered: true, stored: 3, taskId: CTX.taskId }));
+		await handleShowMedia([MP4, "-c", "v1", "--vs", WEBM, "--caption", "v2", MP3], SOCKET, CTX);
+		expect(mockSend.mock.calls[0][2]).toMatchObject({
+			images: [{ path: MP4, caption: "v1", vs: { path: WEBM, caption: "v2" } }, { path: MP3 }],
+		});
+	});
+
+	it("binds a caption after the B path to B, leaving A uncaptioned", async () => {
+		mockSend.mockResolvedValue(okResp({ delivered: true, stored: 2, taskId: CTX.taskId }));
+		await handleShowImage([PNG, "--vs=" + PNG2, "-c", "after"], SOCKET, CTX);
+		expect(mockSend.mock.calls[0][2]).toMatchObject({ images: [{ path: PNG, vs: { path: PNG2, caption: "after" } }] });
+		expect((mockSend.mock.calls[0][2] as { images: Array<{ caption?: string }> }).images[0].caption).toBeUndefined();
+	});
+
+	it("rejects audio, mixed kinds, an orphan or doubled --vs and a missing B before sending", async () => {
+		const cases: Array<[string[], string]> = [
+			[[MP3, "--vs", MP3], "not audio"],
+			[[MP4, "--vs", MP3], "not audio"],
+			[["--vs", MP4], "must follow a media file path"],
+			[[MP4, "--vs", WEBM, "--vs", MP4], "Only one `--vs`"],
+			[[MP4, "--vs"], "needs the path of the version"],
+			[[MP4, "--vs", join(DIR, "gone.mp4")], "File not found"],
+		];
+		for (const [argv, message] of cases) {
+			stderrSpy.mockClear();
+			await expect(handleShowMedia(argv, SOCKET, CTX), argv.join(" ")).rejects.toThrow("EXIT_3");
+			expect(stderrText(), argv.join(" ")).toContain(message);
+		}
+		expect(mockSend).not.toHaveBeenCalled();
+	});
+
+	it("counts both halves of a pair against the per-call cap", async () => {
+		const argv = Array.from({ length: 11 }, () => [PNG, "--vs", PNG2]).flat();
+		await expect(handleShowImage(argv, SOCKET, CTX)).rejects.toThrow("EXIT_3");
+		expect(stderrText()).toContain("Too many images (22)");
+		expect(mockSend).not.toHaveBeenCalled();
+	});
+});

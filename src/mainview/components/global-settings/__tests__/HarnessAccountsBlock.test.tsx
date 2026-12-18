@@ -175,6 +175,9 @@ describe("HarnessSignInModal", () => {
 		const link = screen.getByRole("link", { name: "Open the sign-in page" }) as HTMLAnchorElement;
 		expect(link.href).toBe("https://fake.example/authorize?x=1");
 		expect(link.target).toBe("_blank");
+		// The kit's anchor button, not a hand copy of it (review 2654 S6).
+		expect(link).toHaveClass("button", "primary");
+		expect(link.closest(".dev3-ui")).not.toBeNull();
 		expect(screen.getByText("AB12-CD34")).toBeTruthy();
 		await user.click(screen.getByRole("button", { name: "Paste a code" }));
 		expect(mockedApi.request.answerHarnessSignIn).toHaveBeenCalledWith({ sessionId: "s1", promptId: "p2", value: "code" });
