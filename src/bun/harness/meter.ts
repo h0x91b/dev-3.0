@@ -39,6 +39,8 @@ export interface MeterMessage {
 	role: string;
 	timestamp?: number;
 	stopReason?: string;
+	/** A reply's provider: whether its spend is the user's bill depends on that sign-in (review 2671 W1). */
+	provider?: string;
 	/** A reply's usage; on a tool result, what the tool spent on models itself (codemode's `models.*`). */
 	usage?: Usage;
 	/** A tool result's tool. */
@@ -49,8 +51,11 @@ export interface MeterMessage {
 
 /** Which spend the meter shows. */
 export interface MeterPricing {
-	/** False when the session's own model is on a subscription: its list prices are not what the user pays (review 2662 W3). */
-	ownCost: boolean;
+	/**
+	 * Providers the account reaches through a subscription: their list prices are not what the user pays (review 2662
+	 * W3). Each spend is judged by its own provider, so a model switch changes no past line (review 2671 W1).
+	 */
+	subscriptions: ReadonlySet<string>;
 	/** The name of dev3's own subagent tool in this session; null when another extension holds the name (review 2665 D7). */
 	subagentTool: string | null;
 }
@@ -60,6 +65,8 @@ interface BranchEntry {
 	message?: MeterMessage;
 	/** What a compaction, branch summary or `usage` entry spent on its own model call. */
 	usage?: Usage;
+	/** A `usage` entry's own provider; a compaction or branch summary names none and takes the reply's before it. */
+	provider?: string;
 }
 
 /**
@@ -86,19 +93,31 @@ interface SubagentUsage {
  * A subagent's spend, read only from dev3's own subagent tool (review 2665 D7). It counts where it is the user's bill:
  * per token at real prices (W4), and then even under a parent whose own cost is hidden, as the child's key pays it (D6).
  */
-function subagentCost(message: MeterMessage, pricing: MeterPricing): number {
+function subagentCost(message: MeterMessage, pricing: MeterPricing, billed: boolean): number {
 	if (pricing.subagentTool === null || message.toolName !== pricing.subagentTool) return 0;
 	const usage = (message.details as { usage?: SubagentUsage } | undefined)?.usage;
 	if (!usage || usage.billing === "subscription" || usage.priced === false) return 0;
-	return usage.billing === "api" || pricing.ownCost ? count(usage.cost) : 0;
+	return usage.billing === "api" || billed ? count(usage.cost) : 0;
 }
 
-/** What a message cost that the meter shows. */
-function costOf(message: MeterMessage, pricing: MeterPricing): number {
-	const own = pricing.ownCost ? count(message.usage?.cost?.total) : 0;
-	if (message.role === "assistant") return own;
-	if (message.role === "toolResult") return own + subagentCost(message, pricing);
-	return 0;
+/** Whether spend on `provider` is the user's bill; a spend that names none is. */
+const billedOn = (pricing: MeterPricing, provider: string | undefined) => provider === undefined || !pricing.subscriptions.has(provider);
+
+/**
+ * What a message cost that the meter shows. A reply is judged by its own provider; a tool result by `before`, the
+ * provider of the reply that called it, as `/usage` attributes it.
+ */
+function costOf(message: MeterMessage, pricing: MeterPricing, before: string | undefined): number {
+	if (message.role === "assistant") return billedOn(pricing, message.provider) ? count(message.usage?.cost?.total) : 0;
+	if (message.role !== "toolResult") return 0;
+	const billed = billedOn(pricing, before);
+	return (billed ? count(message.usage?.cost?.total) : 0) + subagentCost(message, pricing, billed);
+}
+
+/** A spending entry's cost the meter shows: a `usage` entry by its own provider, a summary by the reply's before it. */
+function entryCost(entry: BranchEntry, pricing: MeterPricing, before: string | undefined): number {
+	if (!SPENDING_ENTRIES.has(entry.type)) return 0;
+	return billedOn(pricing, entry.type === "usage" ? entry.provider : before) ? count(entry.usage?.cost?.total) : 0;
 }
 
 /** Entries that are not messages but record a model call's spend: a compaction's summary, a branch summary, `usage`. */
@@ -119,6 +138,13 @@ export function meterHidden(branch: readonly BranchEntry[], context: readonly Me
 	context.forEach((message, index) => {
 		if (!shownAt.has(key(message))) shownAt.set(key(message), index);
 	});
+	// The provider of the newest reply before each entry, for spend that names none of its own.
+	const before: (string | undefined)[] = [];
+	let provider: string | undefined;
+	for (const entry of branch) {
+		before.push(provider);
+		if (entry.type === "message" && entry.message?.role === "assistant") provider = entry.message.provider;
+	}
 	const hidden: MeterHidden[] = [];
 	let next = context.length;
 	// Backwards, so each hidden entry knows the first shown message after it.
@@ -131,7 +157,7 @@ export function meterHidden(branch: readonly BranchEntry[], context: readonly Me
 			continue;
 		}
 		const user = message?.role === "user";
-		const costUsd = message ? costOf(message, pricing) : SPENDING_ENTRIES.has(entry.type) && pricing.ownCost ? count(entry.usage?.cost?.total) : 0;
+		const costUsd = message ? costOf(message, pricing, before[index]) : entryCost(entry, pricing, before[index]);
 		if (user || costUsd > 0) hidden.push({ at: next, user, costUsd });
 	}
 	return hidden.reverse();
@@ -154,6 +180,7 @@ export function meterAt(context: readonly MeterMessage[], end: number, hidden: r
 	let contextTokens: number | null = null;
 	// Replies kept through a compaction measured the context before it: none counts until one newer than the summary.
 	let summarizedAt = -Infinity;
+	let replyProvider: string | undefined;
 	for (let index = 0; index < end; index++) {
 		const each = context[index];
 		if (each.role === "user") {
@@ -165,8 +192,9 @@ export function meterAt(context: readonly MeterMessage[], end: number, hidden: r
 		} else if (each.role === "assistant") {
 			call += 1;
 			if ((each.timestamp ?? -Infinity) > summarizedAt) contextTokens = contextOf(each) || contextTokens;
+			replyProvider = each.provider;
 		}
-		const spent = costOf(each, pricing);
+		const spent = costOf(each, pricing, replyProvider);
 		if (spent > 0) {
 			cost += spent;
 			priced = true;
@@ -242,8 +270,8 @@ export async function subscriptionProviders(listCredentials: () => Promise<reado
 }
 
 export interface MeterOptions {
-	/** False for a provider the account reaches through a subscription: its list prices are not what the user pays. */
-	showCost: (provider: string | undefined) => boolean;
+	/** The providers the account reaches through a subscription, read on each call. */
+	subscriptions: () => ReadonlySet<string>;
 }
 
 /**
@@ -258,7 +286,7 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 			const window = ctx.model && ctx.model.contextWindow > 0 ? ctx.model.contextWindow : null;
 			const subagent = pi.getAllTools().find((tool) => tool.name === SUBAGENT_TOOL);
 			const pricing: MeterPricing = {
-				ownCost: options.showCost(ctx.model?.provider),
+				subscriptions: options.subscriptions(),
 				subagentTool: subagent?.sourceInfo?.path === `<inline:${SUBAGENT_EXTENSION}>` ? SUBAGENT_TOOL : null,
 			};
 			const hidden = meterHidden(ctx.sessionManager.getBranch() as unknown as BranchEntry[], context, pricing);

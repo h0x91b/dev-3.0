@@ -316,8 +316,8 @@ function addTokens(usage: SessionUsage, record: UsageRecord): void {
 	usage.tokens.cacheWrite += count(record.cacheWrite);
 }
 
-/** Entries that record a model call of their own: a compaction's summary and a branch summary (review 2669 S1). */
-const SUMMARY_ENTRIES = new Set(["compaction", "branch_summary"]);
+/** Entries that record a model call of their own: summaries (review 2669 S1) and pi's `usage` entries, as the meter counts them. */
+const SPENDING_ENTRIES = new Set(["compaction", "branch_summary", "usage"]);
 
 /**
  * Sums every reply on the active branch, compacted ones included. What a codemode call, a compaction or a branch
@@ -338,11 +338,13 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 		if (wanted !== undefined && head.id !== wanted) continue;
 		wanted = head.parentId;
 		if (head.type === "compaction" && !contextFound) compactedSince = true;
-		if (SUMMARY_ENTRIES.has(head.type) && line.whole().includes('"usage"')) {
-			const entry = parseLine(line) as (SessionEntry & { usage?: UsageRecord }) | null;
+		if (SPENDING_ENTRIES.has(head.type) && line.whole().includes('"usage"')) {
+			const entry = parseLine(line) as (SessionEntry & { usage?: UsageRecord; provider?: unknown }) | null;
 			if (entry?.usage) {
 				addTokens(usage, entry.usage);
-				calledCost += costOf(entry.usage.cost);
+				// A `usage` entry (pi's cache warm) names its provider; a summary takes the reply's before it.
+				if (entry.type === "usage" && typeof entry.provider === "string") usage.costByProvider[entry.provider] = (usage.costByProvider[entry.provider] ?? 0) + costOf(entry.usage.cost);
+				else calledCost += costOf(entry.usage.cost);
 			}
 		} else if (head.type === "message" && head.role === "toolResult" && line.whole().includes('"usage"')) {
 			const message = parseLine(line, true)?.message as (SessionEntry["message"] & { usage?: UsageRecord; toolName?: string }) | undefined;

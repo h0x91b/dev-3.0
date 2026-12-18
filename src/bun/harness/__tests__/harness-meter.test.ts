@@ -3,13 +3,15 @@ import { formatMeter, type MeterMessage, METER_CUSTOM_TYPE, meterAt, meterExtens
 import type { MeterPricing } from "../meter";
 
 const NO_BASE: never[] = [];
-const PRICED: MeterPricing = { ownCost: true, subagentTool: "subagent" };
-const SUBSCRIPTION: MeterPricing = { ownCost: false, subagentTool: "subagent" };
+const PRICED: MeterPricing = { subscriptions: new Set(), subagentTool: "subagent" };
+/** Every reply below runs on `fake` unless it says otherwise. */
+const SUBSCRIPTION: MeterPricing = { subscriptions: new Set(["fake"]), subagentTool: "subagent" };
 const user = (timestamp: number): MeterMessage => ({ role: "user", timestamp });
-const reply = (timestamp: number, usage: { totalTokens?: number; cost?: number } = {}, stopReason = "toolUse"): MeterMessage => ({
+const reply = (timestamp: number, usage: { totalTokens?: number; cost?: number } = {}, stopReason = "toolUse", provider = "fake"): MeterMessage => ({
 	role: "assistant",
 	timestamp,
 	stopReason,
+	provider,
 	usage: { totalTokens: usage.totalTokens, cost: { total: usage.cost } },
 });
 const toolResult = (timestamp: number, details?: unknown, cost?: number, toolName = "subagent"): MeterMessage => ({
@@ -61,7 +63,7 @@ describe("meterAt", () => {
 	it("shows what an API-key subagent spent under a subscription parent, and nothing else (review 2665 D6)", () => {
 		const context = [user(1), reply(2, { cost: 0.4 }), toolResult(3, { usage: { cost: 0.25, priced: true, billing: "api" } }, 0.5), toolResult(4, { usage: { cost: 9, priced: true } })];
 		expect(meterAt(context, context.length, [{ at: 1, user: false, costUsd: 0.1 }], null, SUBSCRIPTION).costUsd).toBe(0.35);
-		expect(meterHidden([{ type: "compaction", usage: { cost: { total: 0.3 } } }, ...entries(context)], context, SUBSCRIPTION)).toEqual([]);
+		expect(meterHidden([...entries(context.slice(0, 2)), { type: "compaction", usage: { cost: { total: 0.3 } } }, ...entries(context.slice(2))], context, SUBSCRIPTION)).toEqual([]);
 	});
 
 	it("reads a subagent's spend from dev3's own subagent tool only (review 2665 D7)", () => {
@@ -69,7 +71,44 @@ describe("meterAt", () => {
 		const spent = (message: MeterMessage, pricing = PRICED) => meterAt([user(1), message], 2, NO_BASE, null, pricing).costUsd;
 		expect(spent(toolResult(2, usage))).toBe(0.25);
 		expect(spent(toolResult(2, usage, undefined, "mcp_lookup"))).toBeNull();
-		expect(spent(toolResult(2, usage), { ownCost: true, subagentTool: null })).toBeNull();
+		expect(spent(toolResult(2, usage), { subscriptions: new Set(), subagentTool: null })).toBeNull();
+	});
+});
+
+describe("a model switch (review 2671 W1)", () => {
+	it("judges each spend by its own provider, so switching between a subscription and an API key moves no past line", () => {
+		const pricing: MeterPricing = { subscriptions: new Set(["openai-codex"]), subagentTool: "subagent" };
+		const codex = (timestamp: number, cost: number) => reply(timestamp, { totalTokens: 100, cost }, "toolUse", "openai-codex");
+		const keyed = (timestamp: number, cost: number) => reply(timestamp, { totalTokens: 100, cost }, "toolUse", "anthropic");
+		// Codex on a subscription, then an API-key model, then back; the codemode spend follows the reply that called it.
+		const steps = [
+			[user(1), codex(2, 3), toolResult(3, undefined, 1)],
+			[user(4), keyed(5, 0.25), toolResult(6, undefined, 0.125)],
+			[user(7), codex(8, 5), toolResult(9)],
+		];
+		const calls = steps.map((_, index) => [system, ...steps.slice(0, index + 1).flat()]);
+		// A new user message follows the fresh meter, so each request keeps the one before it but for that line.
+		const requests = calls.map((context) => withMeters(context, NO_BASE, 128_000, pricing).map((message) => JSON.stringify(message)));
+		expect(requests.slice(1).map((request, index) => requests[index].slice(0, -1).every((message, at) => request[at] === message))).toEqual([true, true]);
+		const last = withMeters(calls[2], NO_BASE, 128_000, pricing).filter(isLine).map(text);
+		expect(last).toEqual([
+			"[dev3 meter] message 1 · call 1 · context unknown of 128k tokens",
+			"[dev3 meter] message 2 · call 1 · context 100 of 128k tokens (0%)",
+			"[dev3 meter] message 3 · call 1 · context 100 of 128k tokens (0%) · cost so far $0.375",
+			"[dev3 meter] message 3 · call 2 · context 100 of 128k tokens (0%) · cost so far $0.375",
+		]);
+	});
+
+	it("judges a compaction by the reply before it and a `usage` entry by its own provider", () => {
+		const pricing: MeterPricing = { subscriptions: new Set(["openai-codex"]), subagentTool: "subagent" };
+		const branch = [
+			...entries([user(1), reply(2, { cost: 1 }, "stop", "openai-codex")]),
+			{ type: "compaction", usage: { cost: { total: 0.5 } } },
+			{ type: "usage", provider: "anthropic", usage: { cost: { total: 0.25 } } },
+			...entries([user(3), reply(4, { cost: 0.125 }, "stop", "anthropic")]),
+			{ type: "branch_summary", usage: { cost: { total: 2 } } },
+		];
+		expect(meterHidden(branch, [summary(9), user(3)], pricing).map((entry) => entry.costUsd)).toEqual([0, 0.25, 0.125, 2]);
 	});
 });
 
@@ -150,12 +189,14 @@ describe("meterExtension", () => {
 	it("re-creates the meters from context_with_system, with no cost for a subscription provider", () => {
 		type Handler = (event: { messages: unknown[] }, ctx: unknown) => { messages: unknown[] } | undefined;
 		const handlers = new Map<string, Handler>();
-		meterExtension({ showCost: (provider) => provider !== "openai-codex" })({ on: (event: string, fn: Handler) => handlers.set(event, fn), getAllTools: () => [] } as never);
+		meterExtension({ subscriptions: () => new Set(["openai-codex"]) })({ on: (event: string, fn: Handler) => handlers.set(event, fn), getAllTools: () => [] } as never);
 		expect([...handlers.keys()]).toEqual(["context_with_system"]);
-		const messages = [system, user(1), reply(2, { totalTokens: 100, cost: 0.5 }), toolResult(3)];
-		const run = (provider: string) =>
-			handlers.get("context_with_system")?.({ messages }, { model: { provider, contextWindow: 1_000 }, sessionManager: { getBranch: () => [] } })?.messages ?? [];
-		expect(messages).toHaveLength(4);
+		const run = (provider: string) => {
+			const messages = [system, user(1), reply(2, { totalTokens: 100, cost: 0.5 }, "toolUse", provider), toolResult(3)];
+			const out = handlers.get("context_with_system")?.({ messages }, { model: { provider, contextWindow: 1_000 }, sessionManager: { getBranch: () => [] } })?.messages ?? [];
+			expect(messages).toHaveLength(4);
+			return out;
+		};
 		const codex = run("openai-codex");
 		expect(codex).toHaveLength(6);
 		expect(codex[codex.length - 1]).toEqual({ role: "custom", customType: METER_CUSTOM_TYPE, content: "[dev3 meter] message 1 · call 2 · context 100 of 1.0k tokens (10%)", display: false, timestamp: 3 });
@@ -167,7 +208,7 @@ describe("meterExtension", () => {
 		type Handler = (event: { messages: unknown[] }, ctx: unknown) => { messages: unknown[] } | undefined;
 		const meter = (path: string) => {
 			let handler: Handler | undefined;
-			meterExtension({ showCost: () => false })({ on: (_: string, fn: Handler) => (handler = fn), getAllTools: () => [{ name: "subagent", sourceInfo: { path } }] } as never);
+			meterExtension({ subscriptions: () => new Set(["fake"]) })({ on: (_: string, fn: Handler) => (handler = fn), getAllTools: () => [{ name: "subagent", sourceInfo: { path } }] } as never);
 			const messages = [user(1), reply(2), toolResult(3, { usage: { cost: 0.25, priced: true, billing: "api" } })];
 			const out = handler?.({ messages }, { model: { provider: "openai-codex", contextWindow: 0 }, sessionManager: { getBranch: () => [] } })?.messages ?? [];
 			return text(out[out.length - 1]);

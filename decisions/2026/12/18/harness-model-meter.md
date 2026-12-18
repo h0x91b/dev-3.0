@@ -37,6 +37,9 @@ makes pi fold mid-conversation system patches (task notes) into a rebuilt head.
   pi's catalog carries API list prices the user does not pay. API-key accounts keep it, and so does OpenRouter, whose
   sign-in issues a pay-as-you-go key. Credentials that cannot be read show the cost rather than fail the turn. Under
   a subscription parent the meter still shows what a subagent billed `api` spent: that is real money (review 2665 D6).
+- Each spend is judged by its own provider, never by the current model (review 2671 W1): a reply by its `provider`, a
+  tool result, compaction or branch summary by the reply before it, a `usage` entry by its own. A model switch
+  between a subscription and an API key therefore changes no past line, and `/usage` agrees.
 - `meterAt` is the seam H10 reads soft and hard limits from.
 
 ## Risks
@@ -49,7 +52,8 @@ makes pi fold mid-conversation system patches (task notes) into a rebuilt head.
 - Anything that rewrites a message must keep its timestamp or branch the session (H8 E): a replacement with a new
   timestamp reads as an omission plus a new message, and shifts every line after it.
 - The contract suite pins the property: each call's raw message list extends the previous one, within a run, across
-  resumed turns, through a retried priced failure and after a compaction (`meter-edges`), and ends with the meter.
+  resumed turns and after a compaction (`meter-edges`), and ends with the meter. A retry keeps every line but the
+  failed call's fresh meter, which already counts the failed attempt: one step of cache per retry.
 
 ## Alternatives considered
 

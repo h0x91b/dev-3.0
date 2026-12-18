@@ -428,17 +428,18 @@ describe("readHarnessUsage (/usage)", () => {
 		expect(await readHarnessUsage(mkdtempSync(join(tmpdir(), "harness-usage-")), SESSION)).toEqual({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, apiCost: 0, subagentOnSubscription: false, replies: 0 });
 	});
 
-	it("counts what a compaction and a branch summary spent, on the provider of the reply before them (review 2669 S1)", async () => {
+	it("counts what a compaction and a branch summary spent on the reply before them, and a `usage` entry on its own provider (review 2669 S1, review 2671 nit 2)", async () => {
 		const dir = session([
 			header,
 			user("u1", null, "One"),
 			assistant("a1", "u1", [{ type: "text", text: "x" }], usage(100, 10, 0, 0.5)),
 			JSON.stringify({ type: "compaction", id: "c1", parentId: "a1", timestamp: at(4), summary: "s", firstKeptEntryId: "u1", tokensBefore: 110, usage: { input: 110, output: 20, cost: { total: 0.25 } } }),
 			JSON.stringify({ type: "branch_summary", id: "b1", parentId: "c1", timestamp: at(5), fromId: "a1", summary: "b", usage: { input: 5, output: 5, cost: { total: 0.125 } } }),
-			user("u2", "b1", "Two", 6),
+			JSON.stringify({ type: "usage", id: "w1", parentId: "b1", timestamp: at(5), kind: "cache_warm", provider: "warm", model: "m", usage: { input: 1, output: 0, cost: { total: 0.0625 } } }),
+			user("u2", "w1", "Two", 6),
 			assistant("a2", "u2", [{ type: "text", text: "y" }], { ...usage(50, 5, 0, 1), provider: "other", model: "m2" }, 7),
 		]);
-		expect(await readHarnessUsage(dir, SESSION)).toMatchObject({ tokens: { input: 265, output: 40, cacheRead: 0, cacheWrite: 0 }, costByProvider: { fake: 0.875, other: 1 }, replies: 2 });
+		expect(await readHarnessUsage(dir, SESSION)).toMatchObject({ tokens: { input: 266, output: 40, cacheRead: 0, cacheWrite: 0 }, costByProvider: { fake: 0.875, other: 1, warm: 0.0625 }, replies: 2 });
 	});
 
 	it("follows a subagent's own billing, and reads it from the subagent tool only (review 2669 S3)", async () => {
