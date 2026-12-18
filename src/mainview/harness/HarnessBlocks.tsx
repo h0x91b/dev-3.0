@@ -5,7 +5,7 @@ import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
 import { useT } from "../i18n";
 import { visibleApprovalText, visibleBidi } from "../../shared/visible-text";
 import { copyTextToClipboard } from "../utils/clipboard";
-import { InlineToolsContext, itemPanelId, openHarnessItem, publishHarnessItem, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
+import { InlineToolsContext, ItemScopeContext, itemPanelId, openHarnessItem, publishHarnessItem, scopedItemId, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
 
 /** Lines of a running tool's output shown under its header while it runs. */
 export const RUNNING_TAIL_LINES = 8;
@@ -211,22 +211,23 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 	const bodyId = useId();
 	const shared = useContext(OpenToolsContext);
 	const [ownOpen, setOwnOpen] = useState(false);
-	const panelId = itemPanelId(taskId, id);
+	const itemId = scopedItemId(useContext(ItemScopeContext), id);
+	const panelId = itemPanelId(taskId, itemId);
 	const inTab = useContext(InlineToolsContext);
 	const asTab = useItemTabsAvailable(taskId) && !inTab;
 	const tabOpen = useItemTabOpen(taskId, panelId);
 	const selected = useItemInFront(taskId, panelId) && asTab;
-	const open = !asTab && (shared ? shared.open.has(id) : ownOpen);
+	const open = !asTab && (shared ? shared.open.has(itemId) : ownOpen);
 	// `detail` is 0 for a click from Enter or Space: the keyboard user is taken to the tab.
 	const onClick = (event: React.MouseEvent<HTMLButtonElement>) => {
-		if (asTab && openHarnessItem({ ...props, shortened }, { from: event.currentTarget, keyboard: event.detail === 0 })) return;
-		if (shared) shared.toggle(id);
+		if (asTab && openHarnessItem({ ...props, id: itemId, shortened }, { from: event.currentTarget, keyboard: event.detail === 0 })) return;
+		if (shared) shared.toggle(itemId);
 		else setOwnOpen((value) => !value);
 	};
 	// The open tab follows the call: a running tool's output, then its result.
 	useEffect(() => {
-		if (tabOpen) publishHarnessItem(panelId, { id, name, args, result, tail, state, shortened, projectId, taskId });
-	}, [tabOpen, panelId, id, name, args, result, tail, state, shortened, projectId, taskId]);
+		if (tabOpen) publishHarnessItem(panelId, { id: itemId, name, args, result, tail, state, shortened, projectId, taskId });
+	}, [tabOpen, panelId, itemId, name, args, result, tail, state, shortened, projectId, taskId]);
 	const output = result?.text ?? tail ?? "";
 	const runningTail = state === "running" && !open && tail ? lines(tail).slice(-RUNNING_TAIL_LINES).join("\n") : "";
 	const firstError = state === "failed" && !open ? lines(output).find((line) => line.trim()) : undefined;

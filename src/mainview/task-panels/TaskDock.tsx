@@ -7,7 +7,7 @@ import { paletteShortcutKeys } from "../keymap";
 import { useKeymapVersion } from "../keymap-store";
 import { isMac, isRemote } from "../utils/platform";
 import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
-import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_REGION_ATTR, dockedPanelIds, isTaskDockDrawerOpen, isTaskDockDrawerUnseen, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, resolveActiveTab, setTaskDockDrawerOpen, setTaskDockSeat, setTaskDockShown, subscribeTaskDocks, takeTaskDockDrawerReturn, useTaskDock, useTaskDockHidden } from "./dock-store";
+import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_BODY_ATTR, DOCK_REGION_ATTR, dockedPanelIds, isTaskDockDrawerOpen, isTaskDockDrawerUnseen, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, resolveActiveTab, setTaskDockDrawerOpen, setTaskDockSeat, setTaskDockShown, subscribeTaskDocks, tabDomId, takeTaskDockDrawerReturn, useTaskDock, useTaskDockHidden } from "./dock-store";
 import { TOGGLE_DOCK_SHORTCUT } from "./side-panels-shortcut";
 import { getTaskPanelsRegistry, panelOpenable, panelTitle, type TaskPanelDef } from "./registry";
 
@@ -323,6 +323,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 		<div
 			ref={setBody}
 			data-testid="task-dock-body"
+			{...{ [DOCK_BODY_ATTR]: taskId }}
 			role={showStrip ? "tabpanel" : undefined}
 			id={showStrip ? `task-dock-panel-${taskId}` : undefined}
 			aria-labelledby={showStrip && active ? tabDomId(taskId, active) : undefined}
@@ -407,9 +408,6 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	);
 }
 
-function tabDomId(taskId: string, panelId: string): string {
-	return `task-dock-tab-${taskId}-${panelId.replace(/[^\w-]/g, "_")}`;
-}
 
 function DockTabs({ taskId, tabs, active, addable }: { taskId: string; tabs: readonly SlotEntry<TaskPanelDef>[]; active: string | null; addable: readonly SlotEntry<TaskPanelDef>[] }) {
 	const t = useT();

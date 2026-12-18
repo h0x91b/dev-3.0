@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { editableMessageId, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessQuestion, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
@@ -6,6 +6,7 @@ import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { useLastSeenMarker } from "../harness/last-seen";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { APPROVAL_DECISION, DecisionDock, DecisionMarker, type DockedDecision, questionDecision } from "../harness/DecisionDock";
+import { carryLiveItemTabs, ItemScopeContext, liveItemScope, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useT } from "../i18n";
@@ -541,7 +542,26 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		() => live && { ...live, blocks: live.blocks.filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id)) },
 		[live, storedToolIds],
 	);
+	// The newest stored message holding each call: where a call's rows, and a tab opened on the live turn, belong.
+	const callMessages = useMemo(() => {
+		const byCall = new Map<string, string>();
+		for (const message of messages) if (message.role === "assistant") for (const block of message.blocks) if (block.kind === "tool") byCall.set(block.id, message.id);
+		return byCall;
+	}, [messages]);
+
+	const turnLive = live !== null;
 	const [openTools, setOpenTools] = useState<ReadonlySet<string>>(() => new Set());
+	// A row opened, in place or as a tab, while its message streamed stays open once that message is stored.
+	// Before paint, so the row never shows a frame closed.
+	useLayoutEffect(() => {
+		const storedMessageOf = (callId: string) => callMessages.get(callId);
+		carryLiveItemTabs(taskId, storedMessageOf);
+		if (!turnLive) settleLiveItemTabs(taskId);
+		setOpenTools((current) => {
+			const carried = [...current].map((key) => storedItemIdOf(key, storedMessageOf) ?? key);
+			return carried.some((key) => !current.has(key)) ? new Set(carried) : current;
+		});
+	}, [taskId, callMessages, turnLive]);
 	const openToolsValue = useMemo<OpenTools>(
 		() => ({
 			open: openTools,
@@ -722,11 +742,13 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 								folded.has(index) ? null : message.role === "user" ? (
 									<UserBubble key={messageKey(message, index)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />
 								) : message.role === "approval" ? (
-									<ApprovalRecord key={messageKey(message, index)} decision={message.decision} blocks={message.blocks} projectId={projectId} taskId={taskId} />
+									<ItemScopeContext.Provider key={messageKey(message, index)} value={storedItemScope(message.id)}>
+										<ApprovalRecord decision={message.decision} blocks={message.blocks} projectId={projectId} taskId={taskId} />
+									</ItemScopeContext.Provider>
 								) : message.role === "compaction" ? (
 									<CompactionDivider key={messageKey(message, index)} tokensBefore={message.tokensBefore} />
 								) : (
-									<Fragment key={messageKey(message, index)}>
+									<ItemScopeContext.Provider key={messageKey(message, index)} value={storedItemScope(message.id)}>
 									{dividers.has(index) && (
 										<div className="flex items-center gap-3 text-xs text-fg-muted" data-testid="harness-model-divider">
 											<span aria-hidden className="h-px flex-1 bg-edge" />
@@ -735,7 +757,6 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 										</div>
 									)}
 									<AgentMessage
-										key={messageKey(message, index)}
 										blocks={message.blocks}
 										tools={tools}
 										toolsRun={storedToolsRun && index > lastPrompt}
@@ -750,12 +771,14 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 									{pendingApproval && message.blocks.some((block) => block.kind === "tool" && block.id === pendingApproval.calls[0]?.toolCallId) && (
 										pendingApproval.expired ? <ApprovalCard approval={pendingApproval} onDecide={decideApproval} /> : <DecisionMarker taskId={taskId} decisionKey={APPROVAL_DECISION} />
 									)}
-									</Fragment>
+									</ItemScopeContext.Provider>
 								),
 							)}
 							{live?.prompt && !liveFolded && <UserBubble text={live.prompt} parts={live.parts} projectId={projectId} taskId={taskId} />}
 							{liveTurn && liveTurn.blocks.length > 0 && (
-								<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun heldIds={heldIds} projectId={projectId} taskId={taskId} streaming={liveTurn.open} />
+								<ItemScopeContext.Provider value={liveItemScope(liveTurn.runId)}>
+									<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun heldIds={heldIds} projectId={projectId} taskId={taskId} streaming={liveTurn.open} />
+								</ItemScopeContext.Provider>
 							)}
 							{liveApproval && (liveApproval.expired ? <ApprovalCard approval={liveApproval} onDecide={decideApproval} /> : <DecisionMarker taskId={taskId} decisionKey={APPROVAL_DECISION} />)}
 							{activity && !liveApproval && (
