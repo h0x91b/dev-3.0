@@ -185,6 +185,29 @@ describe("SubagentPool", () => {
 	});
 });
 
+describe("SubagentPool.drain", () => {
+	it("stops the live children and resolves only once each has closed", async () => {
+		const pool = new SubagentPool();
+		const child = new FakeChild({ ...PARENT, runId: "c" }, () => {});
+		let closed!: () => void;
+		const closing = new Promise<void>((resolve) => (closed = resolve));
+		const done = child.handle.done.then(async (result) => {
+			await closing;
+			return result;
+		});
+		pool.track({ ...child.handle, done });
+		let drained = false;
+		const draining = pool.drain(5_000).then(() => (drained = true));
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(child.aborts).toEqual([5_000]);
+		expect(drained).toBe(false);
+		closed();
+		await draining;
+		expect(drained).toBe(true);
+	});
+});
+
 describe("runSubagent", () => {
 	beforeEach(() => vi.useFakeTimers());
 	afterEach(() => vi.useRealTimers());

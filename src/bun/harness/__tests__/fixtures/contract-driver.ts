@@ -1267,7 +1267,15 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			durationMs: stopped.result.durationMs,
 			abortedAfterMs,
 			childModelRequests: fake.requests.slice(before).filter((r) => r.model === "fake-sleep").length,
-			stats: await worker.stats(),
+			// Finalizers run on a later tick after a collection (the memory scenario allows for that): a leak never reaches 0.
+			stats: await (async () => {
+				let stats = await worker.stats();
+				for (let attempt = 1; attempt < 10 && stats.liveSessions > 0; attempt++) {
+					await Bun.sleep(200);
+					stats = await worker.stats();
+				}
+				return stats;
+			})(),
 		};
 
 		const proofPath = join(worktree, FAKE_PARK_FILE);

@@ -317,8 +317,6 @@ export function startHarnessTurn(
 		finished = true;
 		markStopped();
 		unsubscribe?.();
-		// A turn that ends while a child still runs (an error mid-tool) never leaves it running.
-		void children?.stopAll(SHUTDOWN_GRACE_MS);
 		// A subagent's answer is what it said last, never a tool's output.
 		const last = session ? lastAssistantText(session, request.subagent !== undefined) : { text: "" };
 		const usage = session ? usageOf(session) : undefined;
@@ -344,7 +342,8 @@ export function startHarnessTurn(
 			resolveDone(result);
 			return;
 		}
-		const closing = closeSession(session, SHUTDOWN_GRACE_MS).then((closeError) => {
+		// The turn is over only once no child of it runs or holds a session (an abort ends the parent first).
+		const closing = Promise.all([closeSession(session, SHUTDOWN_GRACE_MS), children?.drain(SHUTDOWN_GRACE_MS)]).then(([closeError]) => {
 			if (closeError) result.error ??= closeError;
 		});
 		// A hung turn is dropped, not awaited: its session closes in the background.

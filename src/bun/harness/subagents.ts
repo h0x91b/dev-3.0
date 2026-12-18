@@ -198,6 +198,15 @@ export class SubagentPool {
 		for (const waiter of this.waiting.splice(0)) waiter.cancel();
 		await Promise.all([...this.live].map((handle) => handle.abort(graceMs)));
 	}
+
+	/** Stops every child, then waits until each has closed its session, at most `graceMs` past the stop. */
+	async drain(graceMs: number): Promise<void> {
+		const live = [...this.live];
+		await this.stopAll(graceMs);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		await Promise.race([Promise.all(live.map((handle) => handle.done)), new Promise((resolve) => (timer = setTimeout(resolve, graceMs)))]);
+		clearTimeout(timer);
+	}
 }
 
 function clipTail(text: string, limit: number): { text: string; truncated: boolean } {

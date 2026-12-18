@@ -811,7 +811,7 @@ describe("one-shot subagents (H9)", () => {
 		expect(parallel.durationMs).toBeLessThan(9_000);
 	});
 
-	it("stops the child with the parent's Stop, and leaves no session behind", () => {
+	it("stops the child with the parent's Stop, and leaves no session behind once collected", () => {
 		const { abort } = out();
 		expect(abort.outcome).toBe("aborted");
 		expect(abort.childModelRequests).toBe(1);
