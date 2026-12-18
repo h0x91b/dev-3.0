@@ -126,6 +126,11 @@ interface TaskTurn {
 /** Joins a subagent's id and its tool call's into one progress key; a turn's own tool call ids never hold it. */
 const SUBAGENT_KEY = "\u0000";
 
+/** A child's model as its card names it: shown, never able to reorder what is read around it. */
+function subagentModel(model: string | null): string | null {
+	return model === null ? null : visibleSummary(model);
+}
+
 function text(value: unknown, max = 200): string | null {
 	return typeof value === "string" && value !== "" ? clip(value, max) : null;
 }
@@ -776,7 +781,7 @@ export class HarnessConversations {
 				const role = subagentRole(event.role);
 				// Clipped again once visible: each invisible character grows about tenfold (review 2676 R3).
 				const task = clip(visibleApprovalText(clip(typeof event.task === "string" ? event.task : "", SUBAGENT_EVENT_TASK_CHARS)), SUBAGENT_EVENT_TASK_CHARS);
-				this.deps.push({ ...ids, runId, kind: "subagent-started", subagentId, toolCallId: text(event.toolCallId) ?? "", label: visibleSummary(text(event.label, 80) ?? "subagent"), role, model: text(event.model), task, startedAt: text(event.startedAt) ?? new Date().toISOString() });
+				this.deps.push({ ...ids, runId, kind: "subagent-started", subagentId, toolCallId: text(event.toolCallId) ?? "", label: visibleSummary(text(event.label, 80) ?? "subagent"), role, model: subagentModel(text(event.model)), task, startedAt: text(event.startedAt) ?? new Date().toISOString() });
 			} else if (event.type === "subagent_end") {
 				// A tail still waiting for its throttle would land after the end and reopen a closed card (review 2676 N2).
 				progress.endAll(`${subagentId}${SUBAGENT_KEY}`);

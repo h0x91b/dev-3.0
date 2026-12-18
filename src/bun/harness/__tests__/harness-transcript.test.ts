@@ -461,7 +461,7 @@ describe("readHarnessUsage (/usage)", () => {
 });
 
 describe("toolResultView: a subagent's summary (H9 slice 4)", () => {
-	const details = { subagentId: "run-1:sub:2", toolCallId: "call_1", label: "scan\u202Elogs", role: "scout", model: "fake/m", outcome: "settled", usage: { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, cost: 0.5, priced: true, billing: "api" }, durationMs: 1200, queuedMs: 0, notRun: [{ name: "bash" }, { name: "edit" }], sessionFile: "subagents/x.jsonl" };
+	const details = { subagentId: "run-1:sub:2", toolCallId: "call_1", label: "scan\u202Elogs", role: "scout", model: "fake\u202E/m", outcome: "settled", usage: { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, cost: 0.5, priced: true, billing: "api" }, durationMs: 1200, queuedMs: 0, notRun: [{ name: "bash" }, { name: "edit" }], sessionFile: "subagents/x.jsonl" };
 	const result = (over: object = {}) => ({ content: [{ type: "text", text: "answer" }], details: { ...details, ...over } });
 
 	it("carries the child's card from a subagent result, every field checked and no path", () => {
@@ -471,7 +471,7 @@ describe("toolResultView: a subagent's summary (H9 slice 4)", () => {
 			cardId: "run-1:sub:2",
 			label: "scan⟨U+202E⟩logs",
 			role: "scout",
-			model: "fake/m",
+			model: "fake⟨U+202E⟩/m",
 			outcome: "settled",
 			usage: details.usage,
 			durationMs: 1200,
