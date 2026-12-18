@@ -7,8 +7,6 @@ import { visibleApprovalText, visibleBidi } from "../../shared/visible-text";
 import { copyTextToClipboard } from "../utils/clipboard";
 import { InlineToolsContext, ItemScopeContext, itemPanelId, openHarnessItem, publishHarnessItem, scopedItemId, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
 
-/** Lines of a running tool's output shown under its header while it runs. */
-export const RUNNING_TAIL_LINES = 8;
 const COPIED_MS = 1500;
 const PATH_TOOLS = new Set(["read", "edit", "write"]);
 
@@ -229,7 +227,8 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 		if (tabOpen) publishHarnessItem(panelId, { id: itemId, name, args, result, tail, state, shortened, projectId, taskId });
 	}, [tabOpen, panelId, itemId, name, args, result, tail, state, shortened, projectId, taskId]);
 	const output = result?.text ?? tail ?? "";
-	const runningTail = state === "running" && !open && tail ? lines(tail).slice(-RUNNING_TAIL_LINES).join("\n") : "";
+	// A folded row keeps one line of what matters: the newest output line while it runs, the first one once it failed.
+	const latestLine = state === "running" && !open && tail ? lines(tail).filter((line) => line.trim()).pop() : undefined;
 	const firstError = state === "failed" && !open ? lines(output).find((line) => line.trim()) : undefined;
 
 	return (
@@ -258,11 +257,7 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 				)}
 			</button>
 			{firstError && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-danger">{visibleBidi(firstError)}</p>}
-			{runningTail && (
-				<pre className={`${CARD_BOX} mx-2.5 mb-2`} data-testid="harness-tool-tail">
-					{visibleBidi(runningTail)}
-				</pre>
-			)}
+			{latestLine && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-fg-3" data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
 			{/* No display class while hidden: Tailwind's `flex` would override the attribute and leave the padding showing. */}
 			{!asTab && (
 				<div id={bodyId} hidden={!open} className={open ? "flex flex-col gap-2 px-2.5 pb-2.5" : undefined} data-testid="harness-tool-body">

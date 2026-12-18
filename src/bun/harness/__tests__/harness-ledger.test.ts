@@ -2,6 +2,7 @@ import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { MAX_RUN_STARTS } from "../../../shared/harness-conversation";
 import { appendLedger, harnessSessionId, isHarnessSessionFile, LEDGER_FILE, lastRunHeld, newestLedgerPiVersion, pendingApproval, pendingQuestion, readLedger, runStarts, unfinishedRuns } from "../ledger";
 import { compareVersions, readSessionHeaderVersion, versionRefusal } from "../versions";
 
@@ -35,6 +36,11 @@ describe("runs.jsonl ledger", () => {
 		const restart = { type: "new-conversation" as const, at, generation: 1 };
 		expect(runStarts([start("old"), end("old", "1.7.0"), restart, start("a"), end("a", "1.7.0"), { ...start("b"), at: at2 }])).toEqual({ a: at, b: at2 });
 		expect(runStarts([])).toEqual({});
+	});
+
+	it("sends only the newest run starts: an older run settled long ago", () => {
+		const runs = Array.from({ length: MAX_RUN_STARTS + 2 }, (_, index) => start(`r${index}`));
+		expect(Object.keys(runStarts(runs))).toEqual(runs.slice(2).map((record) => record.runId));
 	});
 
 	it("finds turns that started and never ended", () => {
