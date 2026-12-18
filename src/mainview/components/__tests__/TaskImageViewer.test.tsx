@@ -599,6 +599,32 @@ describe("TaskImageViewer comment mode", () => {
 		expect(screen.getByTestId("image-review-composer")).toHaveTextContent("one.png · 1 marker");
 	});
 
+	it("keeps the spot just marked on a scrolled tall picture under the pointer when the first marker opens the aside", async () => {
+		renderCommentable({ id: "t1" });
+		const img = (await screen.findByTestId("viewer-main-image")) as HTMLImageElement;
+		Object.defineProperty(img, "naturalWidth", { value: 400, configurable: true });
+		Object.defineProperty(img, "naturalHeight", { value: 1600, configurable: true });
+		const stage = img.parentElement as HTMLElement;
+		stage.getBoundingClientRect = RECT(800, 600);
+		// Fit-width: the picture fills the stage's width, so the aside narrows it from 800 to 600 px.
+		const pictureRect = () => {
+			const width = document.querySelector('[data-testid="image-review"]') ? 600 : 800;
+			const top = 10 - stage.scrollTop;
+			return { left: 0, top, width, height: width * 4, right: width, bottom: top + width * 4, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+		};
+		img.getBoundingClientRect = pictureRect;
+		fireEvent.load(img);
+		stage.scrollTop = 1000;
+		const layer = screen.getByTestId("review-markers");
+		layer.getBoundingClientRect = pictureRect;
+		layer.setPointerCapture = () => {};
+		drag(layer, [300, 450], [300, 450]);
+		expect(screen.getByTestId("image-review")).toBeInTheDocument();
+		// Marked at (450 + 990) / 3200 = 45% down the picture; after the rescale that spot sits at 10 - scrollTop + 0.45 × 2400.
+		expect(stage.scrollTop).toBeCloseTo(640, 0);
+		expect(10 - stage.scrollTop + 0.45 * 2400).toBeCloseTo(450, 0);
+	});
+
 	it("hands focus back to the stage after a marker, so the next tool key switches tools instead of typing", async () => {
 		const user = await openMarking();
 		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });

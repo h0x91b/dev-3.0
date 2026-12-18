@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { spawn as defaultSpawn } from "../spawn";
 import {
+	clearTmuxServerVersionMismatch,
 	dereferenceTmuxShim,
 	getTmuxBinary,
 	getTmuxServerVersionMismatch,
@@ -25,6 +26,7 @@ import {
 	selectTmuxBinary,
 } from "./binary";
 import { type BoundedRunResult, type SpawnBounds, runBounded } from "./bounded-spawn";
+import type { TmuxCustomLayout } from "../../shared/main-half-layout";
 import type { StaleTmuxServer } from "../../shared/types";
 import { DEFAULT_TMUX_SOCKET } from "./constants";
 import { withoutLaunchTaskWiring } from "../pane-launch-env";
@@ -277,6 +279,7 @@ export class TmuxClient {
 			throw new TmuxError(["kill-server"], result.exitCode, result.stderr);
 		}
 		removeTmuxSocketFile(socket);
+		if (socket === DEFAULT_TMUX_SOCKET) clearTmuxServerVersionMismatch();
 	}
 
 	/** `list-sessions -F` parsed through a typed format declaration. */
@@ -587,8 +590,11 @@ export class TmuxClient {
 		return this.runCommand(opts?.socket, ["select-window", "-t", target], opts);
 	}
 
-	/** `select-layout -t <target> <layout>`. */
-	selectLayout(target: string, layout: TmuxLayoutName, opts?: CommandOpts): Promise<void> {
+	/**
+	 * `select-layout -t <target> <layout>`: a preset name or a full layout string. tmux gives a
+	 * layout string's cells to panes in pane-index order and ignores the ids inside; focus stays.
+	 */
+	selectLayout(target: string, layout: TmuxLayoutName | TmuxCustomLayout, opts?: CommandOpts): Promise<void> {
 		return this.runCommand(opts?.socket, ["select-layout", "-t", target, layout], opts);
 	}
 

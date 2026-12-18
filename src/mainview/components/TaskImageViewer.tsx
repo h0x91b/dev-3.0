@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isDeletableSharedMedia, isSharedAudio, isSharedClip, taskSharedMedia, type SharedImage, type Task } from "../../shared/types";
 import { clipReviewExcerpt, compareExcerpt, formatReviewMoment, markerBounds, nextMarkerNumber, videoMomentExcerpt, type ReviewComment, type ReviewCompareSide, type ReviewImageRegionAnchor, type ReviewMarker, type ReviewMarkerKind, type ReviewMediaCompareAnchor, type ReviewVideoTimeAnchor } from "../../shared/review";
 import { ReviewAside } from "../review/ReviewAside";
@@ -465,14 +465,35 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		setSelectedMark(null);
 		focusStage();
 	}, [pendingMoment, fps, returnToDraftFrame, focusStage]);
+	// The first marker opens the aside, which narrows the stage and rescales a fit-width picture under an
+	// unchanged scroll offset. Remember where the marked spot sat on screen so it can be put back there.
+	const markAnchorRef = useRef<{ y: number; screenY: number } | null>(null);
+	const spotOnScreen = useCallback((y: number) => {
+		const img = imgRef.current;
+		if (!img) return null;
+		const rect = pictureContentRect(img, true);
+		return rect.top + y * rect.height;
+	}, []);
+	useLayoutEffect(() => {
+		const anchor = markAnchorRef.current;
+		markAnchorRef.current = null;
+		const stage = stageRef.current;
+		if (!anchor || !commentMode || !stage) return;
+		const now = spotOnScreen(anchor.y);
+		if (now !== null) stage.scrollTop += now - anchor.screenY;
+	}, [commentMode, spotOnScreen]);
 	const addImageMark = useCallback((shape: MarkerShape & { side?: CompareSide }) => {
+		if (!commentMode && fit === "width" && !shape.side) {
+			const screenY = spotOnScreen(shape.y);
+			if (screenY !== null) markAnchorRef.current = { y: shape.y, screenY };
+		}
 		if (!imageDraft) setActiveCommentId(null);
 		setImageDraft(true);
 		setCommentMode(true);
 		setDraftMarks((prev) => [...prev, { n: nextMarkerNumber(prev), ...shape }]);
 		setSelectedMark(null);
 		focusStage();
-	}, [imageDraft, focusStage]);
+	}, [imageDraft, focusStage, commentMode, fit, spotOnScreen]);
 	const removeMark = useCallback((n: number) => {
 		setDraftMarks((prev) => prev.filter((marker) => marker.n !== n));
 		setSelectedMark(null);

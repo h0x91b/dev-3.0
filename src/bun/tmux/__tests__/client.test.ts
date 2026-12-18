@@ -452,6 +452,7 @@ describe("command methods build the documented argv", () => {
 		["selectPane with title", (c) => c.selectPane("%1", { title: "Shell" }), ["select-pane", "-t", "%1", "-T", "Shell"]],
 		["selectWindow", (c) => c.selectWindow("dev3-a:+"), ["select-window", "-t", "dev3-a:+"]],
 		["selectLayout", (c) => c.selectLayout("dev3-a", "tiled"), ["select-layout", "-t", "dev3-a", "tiled"]],
+		["selectLayout (custom layout)", (c) => c.selectLayout("@2", "af2e,332x93,0,0{166x93,0,0,0,165x93,167,0,1}"), ["select-layout", "-t", "@2", "af2e,332x93,0,0{166x93,0,0,0,165x93,167,0,1}"]],
 		["nextLayout", (c) => c.nextLayout("dev3-a"), ["next-layout", "-t", "dev3-a"]],
 		["resizePane height", (c) => c.resizePane("%4", { height: 12 }), ["resize-pane", "-t", "%4", "-y", "12"]],
 		["resizePane both", (c) => c.resizePane("%4", { width: 80, height: 12 }), ["resize-pane", "-t", "%4", "-x", "80", "-y", "12"]],

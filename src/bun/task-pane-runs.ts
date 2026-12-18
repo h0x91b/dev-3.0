@@ -3,7 +3,7 @@
  * task's own terminal, and of reading what it printed (seq 1538).
  *
  * ONE story for every backend and every platform. It sits on the existing
- * backend-neutral primitive (`splitTaskPane`), so a tmux task splits a tmux pane
+ * backend-neutral primitive (`splitTaskPaneRaw`), so a tmux task splits a tmux pane
  * and a native task splits a SplitTree pane, and neither path knows about the
  * other. Nothing here spawns tmux, and nothing here asks which OS it is on except
  * `paneRunShell`, where the answer genuinely changes the command.
@@ -53,7 +53,8 @@ import {
 	paneRunSpecPath,
 	paneRunStatusPath,
 } from "./pane-run-store";
-import { closeTaskPane, openTaskPaneWindow, splitTaskPane, type AuxPaneHandle, type AuxPanePlacement } from "./task-aux-panes";
+import { appendTargetFor, withMainHalfLayout, type MainHalfWindow } from "./main-half-layout";
+import { closeTaskPane, openTaskPaneWindow, splitTaskPaneRaw, type AuxPaneHandle, type AuxPanePlacement } from "./task-aux-panes";
 import { decidePaneRunSplit } from "./pane-run-placement";
 import { describeNoRoom } from "../shared/pane-split-plan";
 import { nativeTaskPaneCommands, nativeTaskPanesState } from "./native-task-panes";
@@ -171,29 +172,29 @@ export async function startPaneRun(spec: StartPaneRunSpec): Promise<StartedPaneR
 	const argv = [PANE_RUN_VERB, dir, runId];
 	let handle: AuxPaneHandle;
 	try {
-		const where = await placePaneRun(spec);
-		const launch = {
-			task: spec.task,
-			placement: where.placement,
-			size: "50%",
-			cwd: spec.cwd,
-			env: spec.env,
-			socket: socketOf(spec.task),
-			title: label || "Run",
-			// The run id sits in the launch command on BOTH backends, which is how a pane
-			// is re-found later without anything being remembered in RAM (the same trick
-			// the auxiliary panes use with their script paths).
-			tmuxCommand: [cli, ...argv].map(posixQuote).join(" "),
-			nativeLaunch: { executable: cli, argv },
-		};
-		handle = where.newWindow
-			? await openTaskPaneWindow({ ...launch, windowName: PANE_RUN_WINDOW_NAME })
-			: await splitTaskPane({
-					...launch,
-					tmuxTarget: where.tmuxTarget,
-					nativeAnchor: where.nativeAnchor,
-					// No `focus`: a run an agent started never takes its keyboard.
-				});
+		const socket = socketOf(spec.task);
+		// One queue pass: the room check, the split and the re-cut see the same window, so two parallel runs cannot both claim the last row.
+		handle = await withMainHalfLayout(spec.task, socket, async (window) => {
+			const where = await placePaneRun(spec, window);
+			const launch = {
+				task: spec.task,
+				placement: where.placement,
+				size: "50%",
+				cwd: spec.cwd,
+				env: spec.env,
+				socket,
+				title: label || "Run",
+				// The run id sits in the launch command on BOTH backends, which is how a pane
+				// is re-found later without anything being remembered in RAM (the same trick
+				// the auxiliary panes use with their script paths).
+				tmuxCommand: [cli, ...argv].map(posixQuote).join(" "),
+				nativeLaunch: { executable: cli, argv },
+			};
+			// No `focus`: a run an agent started never takes its keyboard.
+			return where.newWindow
+				? openTaskPaneWindow({ ...launch, windowName: PANE_RUN_WINDOW_NAME })
+				: splitTaskPaneRaw({ ...launch, tmuxTarget: where.tmuxTarget, nativeAnchor: where.nativeAnchor });
+		});
 	} catch (err) {
 		// No pane means no run. A spec left behind would show up as a phantom run with
 		// an unknowable outcome in every later `dev3 pane list`.
@@ -218,14 +219,14 @@ export async function startPaneRun(spec: StartPaneRunSpec): Promise<StartedPaneR
  */
 async function placePaneRun(
 	spec: StartPaneRunSpec,
+	window: MainHalfWindow,
 ): Promise<{ placement: AuxPanePlacement; tmuxTarget?: string; nativeAnchor?: string; newWindow?: true }> {
 	const below = spec.placement === "below";
-	const decision = await decidePaneRunSplit({
-		task: spec.task,
-		socket: socketOf(spec.task),
-		selfPaneId: spec.selfPaneId ?? null,
-		below,
-	});
+	const decision = await decidePaneRunSplit(
+		{ task: spec.task, socket: socketOf(spec.task), selfPaneId: spec.selfPaneId ?? null, below },
+		window,
+	);
+	if (decision.kind === "append") return { placement: decision.alone ? "right" : "below", tmuxTarget: decision.paneId, nativeAnchor: decision.paneId };
 	if (decision.kind === "no-room") throw new PaneRunNoRoomError(describeNoRoom(decision.plan));
 	if (decision.kind === "new-window") {
 		log.info("Pane run placement: no window has room, opening a new one", {
@@ -236,7 +237,8 @@ async function placePaneRun(
 	}
 	if (decision.kind === "unplanned") {
 		log.warn("Pane run placement fell back to the default split", { taskId: spec.task.id.slice(0, 8), reason: decision.reason });
-		return { placement: below ? "below" : "right" };
+		const append = appendTargetFor(window);
+		return { placement: below ? "below" : "right", tmuxTarget: append, nativeAnchor: append };
 	}
 	const { target } = decision;
 	log.info("Pane run placement", {

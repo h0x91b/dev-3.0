@@ -38,3 +38,14 @@ export function executableDeleted(executable: ServerExecutable, inodeAt: (path: 
 	const onDisk = inodeAt(executable.path);
 	return onDisk !== null && onDisk !== executable.inode;
 }
+
+/**
+ * The bundle mirror the server runs from (its dir is named by the inode, whatever path lsof names), or null.
+ * `orphaned`: the mirror holds the file's only link, so an update or reinstall replaced its bundle, and
+ * tccd stops crediting the server. See decisions/2026/12/11/stale-tmux-server-pill.md.
+ */
+export function serverMirror(executable: ServerExecutable, mirrorRoot: string, exists: (path: string) => boolean): { dir: string; orphaned: boolean } | null {
+	if (executable.inode === null) return null;
+	const dir = `${mirrorRoot}/${executable.inode}`;
+	return exists(dir) ? { dir, orphaned: executable.links === 1 } : null;
+}

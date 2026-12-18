@@ -19,7 +19,7 @@ import { ROUTABLE_ACCOUNT_KINDS, isAgentDirAccountKind, isAutoAccountId, isRouta
 import { autoDefaultApplies, exclusionKey, systemLoginExclusionKey, type AutoAccountPreview } from "../../shared/account-routing";
 import { previewAutoAccount as previewAutoAccountNow } from "../account-router";
 import { loadSettings, saveSettings } from "../settings";
-import { pinnedClaudeConfigDir } from "../../shared/claude-config-dir";
+import { explicitClaudeConfigDir, pinnedClaudeConfigDir } from "../../shared/claude-config-dir";
 import * as accounts from "../agent-accounts";
 import { ACCOUNT_LOGIN_SESSION_PREFIX, accountLogins } from "../account-login-terminal";
 import { getPtyPort } from "../pty-server";
@@ -271,11 +271,12 @@ function projectClaudeBackend(env: Record<string, string>): ProjectClaudeBackend
 
 /** Which Claude login a project's sessions use. Read on demand so an edit to
  *  `.dev3/config*.json` shows on the next open of the launch dialog. */
-async function getProjectClaudeLogin(params: { projectId: string }): Promise<ProjectClaudeLogin> {
+async function getProjectClaudeLogin(params: { projectId: string; purpose: "launch" | "usage" }): Promise<ProjectClaudeLogin> {
 	try {
 		const project = await data.getProject(params.projectId);
 		const env = await resolveProjectEnv(project);
-		const configDir = pinnedClaudeConfigDir(env.CLAUDE_CONFIG_DIR, homedir(), project.path);
+		const resolveDir = params.purpose === "usage" ? explicitClaudeConfigDir : pinnedClaudeConfigDir;
+		const configDir = resolveDir(env.CLAUDE_CONFIG_DIR, homedir(), project.path);
 		if (!configDir) return { configDir: null, identity: null };
 		return { configDir, identity: accounts.readClaudeConfigDirIdentity(configDir) };
 	} catch (err) {
@@ -319,14 +320,13 @@ async function getClaudePickLaunches(params: { projectId: string; taskId?: strin
 	}
 }
 
-/** Every login some project pins via `CLAUDE_CONFIG_DIR`, one entry per
- *  directory. Global surfaces list these beside `~/.claude`, because those
- *  projects' sessions never use the system login. */
+/** Explicit config dirs have their own .claude.json, even when the dir is ~/.claude. */
 async function listPinnedClaudeLogins(): Promise<PinnedClaudeLogin[]> {
 	const byDir = new Map<string, PinnedClaudeLogin>();
 	for (const project of await data.loadProjects()) {
 		try {
-			const configDir = pinnedClaudeConfigDir((await resolveProjectEnv(project)).CLAUDE_CONFIG_DIR, homedir(), project.path);
+			const env = await resolveProjectEnv(project);
+			const configDir = explicitClaudeConfigDir(env.CLAUDE_CONFIG_DIR, homedir(), project.path);
 			if (!configDir) continue;
 			const entry = byDir.get(configDir);
 			if (entry) entry.projectNames.push(project.name);
