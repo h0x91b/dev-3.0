@@ -11,6 +11,7 @@ import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, toolResu
 
 interface SessionEntry {
 	type: string;
+	tokensBefore?: unknown;
 	customType?: string;
 	details?: unknown;
 	id?: string;
@@ -167,12 +168,19 @@ async function* linesFromEnd(path: string): AsyncGenerator<Line> {
 	}
 }
 
+/** pi stores `/skill:name args` expanded into the skill's whole file; the user wrote, and sees, the command. */
+const EXPANDED_SKILL = /^<skill name="([^"]+)" location="[^"]*">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]*))?$/;
+export function collapseSkillCommand(text: string): string {
+	const match = EXPANDED_SKILL.exec(text);
+	return match ? `/skill:${match[1]}${match[2] ? ` ${match[2]}` : ""}` : text;
+}
+
 function toMessage(entry: SessionEntry, results: Map<string, HarnessToolResult>): HarnessTranscriptMessage | null {
 	const { message } = entry;
 	if (entry.type !== "message" || !message) return null;
 	const base = { id: entry.id as string, at: entry.timestamp ?? "" };
 	if (message.role === "user") {
-		const text = textOf(message.content);
+		const text = collapseSkillCommand(textOf(message.content));
 		return text ? { ...base, role: "user", text } : null;
 	}
 	if (message.role !== "assistant") return null;
@@ -260,6 +268,13 @@ export async function readHarnessTranscript(
 			const message = entry ? toMessage(entry, results) : null;
 			if (message) newestFirst.push(message);
 			if (newestFirst.length >= limit) return page(wanted !== null);
+		} else if (head.type === "compaction") {
+			const entry = parsed ?? parseLine(line, true);
+			if (typeof entry?.id === "string") {
+				const tokensBefore = typeof entry.tokensBefore === "number" && Number.isFinite(entry.tokensBefore) ? entry.tokensBefore : null;
+				newestFirst.push({ id: entry.id, at: entry.timestamp ?? "", role: "compaction", tokensBefore });
+			}
+			if (newestFirst.length >= limit) return page(wanted !== null);
 		} else if (head.type === "custom_message") {
 			const entry = parsed ?? parseLine(line, true);
 			const approval = entry ? toApproval(entry) : null;
@@ -269,6 +284,72 @@ export async function readHarnessTranscript(
 		if (wanted === null) break;
 	}
 	return page(false);
+}
+
+/** A conversation's totals as the session file holds them, with cost per provider so a subscription can be left out. */
+export interface SessionUsage {
+	tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	contextTokens: number | null;
+	model: { provider: string; id: string } | null;
+	costByProvider: Record<string, number>;
+	replies: number;
+}
+
+type UsageRecord = { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; totalTokens?: unknown; cost?: unknown };
+
+const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
+
+/** pi stores a reply's cost as `{total}`; a subagent's tool result carries its run's cost as a plain number. */
+function costOf(cost: unknown): number {
+	return typeof cost === "number" ? count(cost) : cost && typeof cost === "object" ? count((cost as { total?: unknown }).total) : 0;
+}
+
+/**
+ * Sums every reply on the active branch, compacted ones included; a subagent's cost goes to the reply that called it.
+ * The context is the newest answered reply's request, unknown when a compaction is newer than it.
+ */
+export async function readHarnessUsage(dir: string, sessionId: string): Promise<SessionUsage> {
+	const usage: SessionUsage = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, replies: 0 };
+	const file = findHarnessSessionFile(dir, sessionId);
+	if (!file) return usage;
+	let wanted: string | null | undefined;
+	let compactedSince = false;
+	let contextFound = false;
+	let calledCost = 0;
+	for await (const line of linesFromEnd(file)) {
+		const { head } = headOf(line);
+		if (!head || head.type === "session") continue;
+		if (wanted !== undefined && head.id !== wanted) continue;
+		wanted = head.parentId;
+		if (head.type === "compaction" && !contextFound) compactedSince = true;
+		else if (head.type === "message" && head.role === "toolResult" && line.whole().includes('"usage"')) {
+			// A codemode call stores its model's usage on the result; a subagent stores its run's in `details`.
+			const message = parseLine(line, true)?.message as (SessionEntry["message"] & { usage?: UsageRecord }) | undefined;
+			calledCost += costOf(message?.usage?.cost) + costOf((message?.details as { usage?: UsageRecord } | undefined)?.usage?.cost);
+		} else if (head.type === "message" && (head.role === undefined || head.role === "assistant")) {
+			const message = parseLine(line)?.message as (SessionEntry["message"] & { usage?: UsageRecord }) | undefined;
+			if (message?.role === "assistant" && message.usage) {
+				const { input, output, cacheRead, cacheWrite, totalTokens, cost } = message.usage;
+				usage.tokens.input += count(input);
+				usage.tokens.output += count(output);
+				usage.tokens.cacheRead += count(cacheRead);
+				usage.tokens.cacheWrite += count(cacheWrite);
+				const provider = message.provider ?? "";
+				usage.costByProvider[provider] = (usage.costByProvider[provider] ?? 0) + costOf(cost) + calledCost;
+				calledCost = 0;
+				if (usage.replies === 0 && message.provider && message.model) usage.model = { provider: message.provider, id: message.model };
+				// A reply that failed before the model answered holds no tokens: the context is the one before it.
+				const total = count(totalTokens) || count(input) + count(output) + count(cacheRead) + count(cacheWrite);
+				if (!contextFound && total > 0) {
+					contextFound = true;
+					if (!compactedSince) usage.contextTokens = total;
+				}
+				usage.replies++;
+			}
+		}
+		if (wanted === null) break;
+	}
+	return usage;
 }
 
 /** A tool call exactly as the session stored it: the arguments an approved call would run with. */

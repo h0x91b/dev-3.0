@@ -80,6 +80,12 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				/** The calls dev3 ran after the user approved them, with their results; empty otherwise. */
 				blocks: HarnessBlock[];
 		  }
+		| {
+				/** pi summarized what came before for the model (`/compact`, or its own limit); the messages stay here. */
+				role: "compaction";
+				/** The context's size before, when pi recorded it. */
+				tokensBefore: number | null;
+		  }
 	);
 
 /** What the user decided about a parked batch, or why it could not run. */
@@ -137,6 +143,22 @@ export interface HarnessModelRef {
 
 export interface HarnessModelOption extends HarnessModelRef {
 	name: string;
+	/** The model's context window in tokens, when the runtime knows it. */
+	contextWindow?: number;
+}
+
+/** A conversation's token and cost totals (`/usage`), over the whole active branch, compacted turns included. */
+export interface HarnessUsage {
+	tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	/** What the newest reply's request held; null before the first reply and after a compaction until the next one. */
+	contextTokens: number | null;
+	/** The model of the newest reply. */
+	model: HarnessModelRef | null;
+	/** USD at list prices, without replies on a subscription sign-in (list price is not what the user pays there). */
+	costUsd: number | null;
+	/** Some replies ran on a subscription sign-in, so their cost is left out. */
+	subscription: boolean;
+	replies: number;
 }
 
 export interface HarnessComposerAccount {
@@ -182,6 +204,8 @@ export interface HarnessConversation {
 	runningRunId: string | null;
 	/** The running turn's unstored assistant message as streamed so far; later pushes continue it. Null with no turn. */
 	runningMessage: HarnessStreamBlock[] | null;
+	/** The running turn is the user's `/compact`. */
+	runningCompact?: true;
 	/** The last turn started and never ended, and no dev3 runs it now: it died with the dev3 that ran it. */
 	interrupted: boolean;
 	/** A newer dev3 continued this conversation: this one refuses its turns, so the composer is disabled. */
@@ -207,7 +231,7 @@ interface HarnessConversationEventBase {
 
 export type HarnessConversationEvent = HarnessConversationEventBase &
 	(
-		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[] }
+		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; compact?: true }
 		| { kind: "assistant-delta"; delta: string }
 		| { kind: "thinking-delta"; delta: string }
 		/** One assistant message finished; the next delta starts a new one. */

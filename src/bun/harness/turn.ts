@@ -17,6 +17,7 @@ import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-co
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
 import type { HarnessConfirmAnswer, HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult, HarnessTurnUsage } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
+import { withoutTerminalSkills } from "./skills";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SubagentPool, subagentExtension } from "./subagents";
 
@@ -73,13 +74,6 @@ export function cancelGuard(signal: AbortSignal): ExtensionFactory {
 			if (signal.aborted) ctx.abort();
 		});
 	};
-}
-
-/** dev3 skills written for a terminal agent: a harness turn gets its own protocol instead (H4c). */
-const TERMINAL_ONLY_SKILLS: ReadonlySet<string> = new Set(["dev3", "dev3-tmux"]);
-
-export function withoutTerminalSkills<T extends { skills: { name: string }[] }>(base: T): T {
-	return { ...base, skills: base.skills.filter((skill) => !TERMINAL_ONLY_SKILLS.has(skill.name)) };
 }
 
 /**
@@ -579,7 +573,8 @@ export function startHarnessTurn(
 			return;
 		}
 		promptSent = true;
-		await session.prompt(request.prompt);
+		if (request.compact) await session.compact(request.compact.instructions || undefined);
+		else await session.prompt(request.prompt);
 		finish(aborted ? "aborted" : "settled");
 	};
 

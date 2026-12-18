@@ -101,7 +101,7 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
 		await applyCodexCatalog(runtime, codexCatalog, { refresh: true, onError: onCatalogError });
 		const available = await runtime.getAvailable();
-		return { models: signedInModels(available, (provider) => runtime.getProviderAuthStatus(provider)).map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id })) };
+		return { models: signedInModels(available, (provider) => runtime.getProviderAuthStatus(provider)).map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id, ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}) })) };
 	} catch (error) {
 		return { error: String((error as Error)?.message ?? error) };
 	}

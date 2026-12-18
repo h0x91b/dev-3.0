@@ -6,12 +6,12 @@ import type { HarnessTranscriptMessage } from "../../../shared/harness-conversat
 import { fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "../turn";
 import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON } from "../approvals";
-import { findHarnessSessionFile, readHarnessTranscript as readPage, withoutQuestionCuts } from "../transcript";
+import { collapseSkillCommand, findHarnessSessionFile, readHarnessTranscript as readPage, readHarnessUsage, withoutQuestionCuts } from "../transcript";
 
 const readHarnessTranscript = async (dir: string, sessionId: string) => (await readPage(dir, sessionId)).messages;
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
 const plain = (message: HarnessTranscriptMessage) =>
-	message.role === "user" ? message.text : message.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n\n");
+	message.role === "user" ? message.text : message.role === "compaction" ? "[compaction]" : message.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n\n");
 
 const SESSION = "dev3-t1";
 const at = (n: number) => `2026-12-12T00:00:0${n}.000Z`;
@@ -369,5 +369,60 @@ describe("withoutQuestionCuts (review 2576 B1)", () => {
 			assistant("a2", "r", [], { stopReason: "aborted" }, 4),
 		]);
 		expect((await readHarnessTranscript(dir, SESSION)).map((message) => message.id)).toEqual(["u1", "a1"]);
+	});
+});
+
+describe("compaction and skill commands in the transcript (H8 item 6)", () => {
+	const compaction = (id: string, parentId: string, tokensBefore: unknown) =>
+		JSON.stringify({ type: "compaction", id, parentId, timestamp: at(4), summary: "short", firstKeptEntryId: "u2", tokensBefore });
+
+	it("marks where pi compacted, with the size it compacted from, and keeps the messages above it", async () => {
+		const dir = session([header, user("u1", null, "One"), assistant("a1", "u1", [{ type: "text", text: "Two" }]), compaction("c1", "a1", 42000), user("u2", "c1", "Three")]);
+		const messages = await readHarnessTranscript(dir, SESSION);
+		expect(messages.map(plain)).toEqual(["One", "Two", "[compaction]", "Three"]);
+		expect(messages[2]).toEqual({ id: "c1", at: at(4), role: "compaction", tokensBefore: 42000 });
+	});
+
+	it("shows a skill command as the user typed it, not the skill file pi expanded it into", async () => {
+		const expanded = '<skill name="tdd" location="/h/.agents/skills/tdd/SKILL.md">\nReferences are relative to /h/.agents/skills/tdd.\n\nBody\n</skill>';
+		const dir = session([header, user("u1", null, `${expanded}\n\nfix the parser`), assistant("a1", "u1", [{ type: "text", text: "ok" }]), user("u2", "a1", expanded)]);
+		expect((await readHarnessTranscript(dir, SESSION)).map(plain)).toEqual(["/skill:tdd fix the parser", "ok", "/skill:tdd"]);
+	});
+
+	it("leaves text that only mentions a skill tag alone", () => {
+		expect(collapseSkillCommand('see <skill name="x" location="y">\nb\n</skill>')).toBe('see <skill name="x" location="y">\nb\n</skill>');
+	});
+});
+
+describe("readHarnessUsage (/usage)", () => {
+	const usage = (input: number, output: number, cacheRead: number, cost: number) => ({ usage: { input, output, cacheRead, cacheWrite: 0, totalTokens: input + output + cacheRead, cost: { total: cost } } });
+
+	it("sums the active branch, gives a subagent's and a codemode call's cost to the reply that called it, and reads the newest context", async () => {
+		const dir = session([
+			header,
+			user("u1", null, "One"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "c", name: "subagent", arguments: {} }], usage(100, 10, 0, 0.5)),
+			JSON.stringify({ type: "message", id: "r", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "c", content: [], details: { usage: { input: 1, output: 1, cost: 0.25 } }, usage: { cost: { total: 0.125 } } } }),
+			assistant("a-old", "u1", [{ type: "text", text: "abandoned" }], usage(9999, 9999, 0, 99)),
+			assistant("a2", "r", [{ type: "text", text: "Done" }], { ...usage(200, 20, 1000, 1), provider: "other", model: "m2" }),
+		]);
+		expect(await readHarnessUsage(dir, SESSION)).toEqual({
+			tokens: { input: 300, output: 30, cacheRead: 1000, cacheWrite: 0 },
+			contextTokens: 1220,
+			model: { provider: "other", id: "m2" },
+			costByProvider: { fake: 0.875, other: 1 },
+			replies: 2,
+		});
+	});
+
+	it("knows no context after a compaction until the next reply, and skips a reply that failed before the model answered", async () => {
+		const compacted = session([header, user("u1", null, "One"), assistant("a1", "u1", [{ type: "text", text: "x" }], usage(500, 5, 0, 0)), JSON.stringify({ type: "compaction", id: "c1", parentId: "a1", timestamp: at(4), summary: "s", firstKeptEntryId: "u1", tokensBefore: 505 })]);
+		expect((await readHarnessUsage(compacted, SESSION)).contextTokens).toBeNull();
+		const failed = session([header, user("u1", null, "One"), assistant("a1", "u1", [{ type: "text", text: "x" }], usage(500, 5, 0, 0)), user("u2", "a1", "Two"), assistant("a2", "u2", [], { stopReason: "error", errorMessage: "boom", ...usage(0, 0, 0, 0) })]);
+		expect((await readHarnessUsage(failed, SESSION)).contextTokens).toBe(505);
+	});
+
+	it("is empty with no session file", async () => {
+		expect(await readHarnessUsage(mkdtempSync(join(tmpdir(), "harness-usage-")), SESSION)).toEqual({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, replies: 0 });
 	});
 });
