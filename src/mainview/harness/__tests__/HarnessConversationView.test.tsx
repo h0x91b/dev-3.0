@@ -2425,6 +2425,27 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		expect(toggle).toHaveAttribute("aria-expanded", "false");
 	});
 
+	it("says on a folded step's line how many results the agent reads as a summary, unless the reply was dropped", async () => {
+		const summary = { text: "the whole log", isError: false, contextReplacement: "log: 2 errors" };
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					said("u1", ""),
+					reply("a1", "", [tool("t1", "bash", ok), tool("t2", "read", summary), tool("t3", "read", summary)]),
+					said("u2", ""),
+					{ ...reply("a2", "", [tool("t4", "bash", ok), tool("t5", "read", summary)]), dropped: true as const },
+				],
+			}),
+		);
+		renderView();
+		await waitFor(() => expect(groups()).toHaveLength(2));
+		const [kept, dropped] = groups().map((group) => within(group).getByTestId("harness-tool-group-toggle"));
+		expect(kept).toHaveTextContent("3 tool calls · 2 summarized");
+		expect(kept).toHaveAttribute("aria-expanded", "false");
+		expect(dropped).toHaveTextContent("2 tool calls");
+		expect(dropped).not.toHaveTextContent("summarized");
+	});
+
 	it("keeps a step open while a call failed and says how many, and never groups a lone call", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({ messages: [said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "bash", boom), { kind: "text", text: "then" }, tool("t3", "read", ok)])] }),

@@ -134,6 +134,8 @@ const harness = {
 	"harness.toolGroupCalls_other": "{count} chamadas de ferramentas",
 	"harness.toolGroupFailed_one": "{count} falhou",
 	"harness.toolGroupFailed_other": "{count} falharam",
+	"harness.toolGroupSummarized_one": "{count} resumida",
+	"harness.toolGroupSummarized_other": "{count} resumidas",
 	"harness.toolGroupRunning_one": "{count} em execução",
 	"harness.toolGroupRunning_other": "{count} em execução",
 	"harness.thinkingHidden": "Pensamento oculto pelo provedor",

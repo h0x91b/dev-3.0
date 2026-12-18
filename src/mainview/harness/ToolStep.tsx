@@ -18,6 +18,8 @@ const DOT_CLASS: Record<ToolState, string> = {
 export interface ToolGroupCall {
 	id: string;
 	state: ToolState;
+	/** The agent reads a summary of its result instead (H10c): a folded step still says so. */
+	summarized?: boolean;
 	node: ReactNode;
 }
 
@@ -38,6 +40,7 @@ export function ToolStep({ calls, active, taskId }: { calls: readonly ToolGroupC
 	const grouped = calls.length > 1;
 	const failed = calls.filter((call) => call.state === "failed").length;
 	const running = calls.filter((call) => call.state === "running").length;
+	const summarized = calls.filter((call) => call.summarized).length;
 	const needsLook = calls.some((call) => call.state !== "done");
 	const openInline = shared !== null && calls.some((call) => shared.open.has(scopedItemId(scope, call.id)));
 	const inFront = front !== null && calls.some((call) => itemPanelId(taskId, scopedItemId(scope, call.id)) === front);
@@ -46,6 +49,7 @@ export function ToolStep({ calls, active, taskId }: { calls: readonly ToolGroupC
 		t.plural("harness.toolGroupCalls", calls.length),
 		...(failed ? [t.plural("harness.toolGroupFailed", failed)] : []),
 		...(running ? [t.plural("harness.toolGroupRunning", running)] : []),
+		...(summarized ? [t.plural("harness.toolGroupSummarized", summarized)] : []),
 	].join(" · ");
 	return (
 		<div className="min-w-0" data-testid={grouped ? "harness-tool-group" : "harness-tool-step"} data-open={(grouped && open) || undefined}>
