@@ -61,6 +61,17 @@ export function isGatedTool(name: string, sourcePath: string | undefined): boole
 	return sourcePath === undefined || UNGATED_TOOLS.get(name) !== sourcePath;
 }
 
+/**
+ * dev3's context tools queue edits for the run they are called in; an approved batch runs before the next run starts,
+ * which would drop them unseen (review 2686 W1). dev3 does not run them for the model: it is told to call them again.
+ */
+export function runsOnlyInItsTurn(name: string, sourcePath: string | undefined): boolean {
+	return (name === "context_list" || name === "context_edit") && sourcePath === UNGATED_TOOLS.get(name);
+}
+
+/** What dev3 reports for a parked call it did not run on approval. */
+export const CALL_AGAIN_TEXT = "Not run: context tools only work inside your own turn. Call it again if you still need it.";
+
 function canonical(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(canonical);
 	if (value && typeof value === "object") {

@@ -64,9 +64,46 @@ describe("context_edit plan (H10a)", () => {
 		expect(refusals(plan([{ id: "u1", action: "replace", text: "f" }]))).toEqual(["[u1]: user messages are never edited"]);
 	});
 
-	it("never edits the current turn", () => {
-		expect(refusals(plan([{ id: "r3", action: "replace", text: "l" }]))).toEqual(["[r3]: it belongs to the current turn"]);
-		expect(refusals(plan([{ id: "a3", action: "drop" }]))).toEqual(["[a3]: it belongs to the current turn"]);
+	it("never edits the latest reply or its results (review 2686 W2)", () => {
+		expect(refusals(plan([{ id: "r3", action: "replace", text: "l" }]))).toEqual(["[r3]: it is your latest reply or one of its results"]);
+		expect(refusals(plan([{ id: "a3", action: "drop" }]))).toEqual(["[a3]: it is your latest reply or one of its results"]);
+	});
+
+	it("edits finished steps of the current turn, as whole exchanges, in one prompt's tool loop (review 2686 W2)", () => {
+		const loop = [
+			message("u1", "user", "do the task"),
+			message("a1", "assistant", [{ type: "thinking", thinking: "plan" }, call("c1", "bash")]),
+			message("r1", "toolResult", [{ type: "text", text: big }], { toolCallId: "c1", toolName: "bash" }),
+			message("a2", "assistant", [call("c2", "bash")]),
+			message("r2", "toolResult", [{ type: "text", text: big }], { toolCallId: "c2", toolName: "bash" }),
+			message("a3", "assistant", [call("c3", "context_edit")]),
+		];
+		expect(listContext(loop, []).items.map((item) => item.id)).toEqual(["a1", "r1", "a2", "r2"]);
+		const result = plan([{ id: "a1", action: "drop" }, { id: "r2", action: "replace", text: "build passed" }], loop);
+		expect("drafts" in result && result.drafts.map((draft) => draft.targetId)).toEqual(["a1", "r1", "r2"]);
+		// Still never a reply's thinking alone, nor a result without its call.
+		expect(refusals(plan([{ id: "a1", action: "replace", text: "x" }], loop))).toEqual(["[a1]: a reply with thinking cannot be replaced; drop it"]);
+		expect(refusals(plan([{ id: "r1", action: "drop" }], loop))).toEqual(["[r1]: a tool result is dropped with the reply that called it ([a1]); or replace it"]);
+		expect(refusals(plan([{ id: "u1", action: "drop" }], loop))).toEqual(["[u1]: user messages are never edited"]);
+	});
+
+	it("drops an exchange whose result was replaced, the one edit a drop may stack on (review 2686 N3)", () => {
+		const replaced = [
+			...history().map((entry) => (entry.sourceEntry.id === "r1" ? { ...entry, messages: [{ role: "toolResult", content: [{ type: "text", text: "short" }] }] } : entry)),
+			{ sourceEntry: { id: "e1", type: "context_edit", targetId: "r1", replacement: { content: "short" } }, messages: [] },
+		];
+		const committed = plan([{ id: "a1", action: "drop" }], replaced);
+		expect("drafts" in committed && committed.drafts.map((draft) => draft.targetId)).toEqual(["a1", "r1"]);
+		// What it frees is what the result costs now, its replacement.
+		expect("drafts" in committed && committed.freedTokens).toBeLessThan(50);
+		const queued = plan([{ id: "a1", action: "drop" }], history(), [{ type: "context_edit", targetId: "r1", replacement: { content: "short" } }]);
+		expect("drafts" in queued && queued.drafts.map((draft) => draft.targetId)).toEqual(["a1", "r1"]);
+		// Replacing twice, or dropping over a drop, still stacks.
+		expect(refusals(plan([{ id: "r1", action: "replace", text: "s" }], replaced))).toEqual(["[r1]: it is already dropped or replaced"]);
+		const dropped = [...history(), { sourceEntry: { id: "e2", type: "context_edit", targetId: "r1", replacement: null }, messages: [] }];
+		expect(refusals(plan([{ id: "a1", action: "drop" }], dropped.map((entry) => (entry.sourceEntry.id === "r1" ? { ...entry, messages: [] } : entry))))).toEqual([
+			"[a1]: its tool result [r1] cannot go with it: it is already dropped or replaced",
+		]);
 	});
 
 	it("refuses to drop a tool result alone, and names the reply to drop instead", () => {

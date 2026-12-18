@@ -33,6 +33,7 @@ export interface ContextSourceEntry {
 	id: string;
 	type: string;
 	targetId?: string;
+	replacement?: unknown;
 	message?: { role?: string; content?: unknown; toolCallId?: unknown; toolName?: unknown };
 }
 
@@ -103,20 +104,30 @@ class ContextView {
 	readonly byId = new Map<string, ContextProjectedEntry>();
 	readonly position = new Map<string, number>();
 	readonly edited = new Set<string>();
-	/** Entries from here on belong to the current user turn: the latest user message and everything after it. */
-	readonly turnStart: number;
+	/** Tool results already replaced, committed or queued: the one edit a later drop of their exchange may stack on. */
+	readonly replaced = new Set<string>();
+	/** Entries from here on are the model's latest step: its latest reply, that reply's results, and anything after. */
+	readonly tailStart: number;
 
 	constructor(entries: readonly ContextProjectedEntry[], pending: readonly ContextEditDraft[]) {
-		let turnStart = entries.length;
+		let tailStart = entries.length;
 		entries.forEach((entry, index) => {
 			const source = entry.sourceEntry;
 			this.byId.set(source.id, entry);
 			this.position.set(source.id, index);
-			if (source.type === "context_edit" && source.targetId) this.edited.add(source.targetId);
-			if (source.type === "message" && source.message?.role === "user") turnStart = index;
+			if (source.type === "context_edit" && source.targetId) {
+				this.edited.add(source.targetId);
+				if (source.replacement) this.replaced.add(source.targetId);
+				else this.replaced.delete(source.targetId);
+			}
+			if (source.type === "message" && source.message?.role === "assistant") tailStart = index;
 		});
-		for (const draft of pending) this.edited.add(draft.targetId);
-		this.turnStart = turnStart;
+		for (const draft of pending) {
+			this.edited.add(draft.targetId);
+			if (draft.replacement) this.replaced.add(draft.targetId);
+			else this.replaced.delete(draft.targetId);
+		}
+		this.tailStart = tailStart;
 	}
 
 	role(id: string): string | undefined {
@@ -124,8 +135,8 @@ class ContextView {
 		return entry?.type === "message" ? entry.message?.role : entry?.type;
 	}
 
-	/** Why the model may not touch this entry at all, or null when it may. */
-	offLimits(id: string): string | null {
+	/** Why the model may not touch this entry at all, or null when it may. `overReplace`: a drop may take a replaced result. */
+	offLimits(id: string, overReplace = false): string | null {
 		const entry = this.byId.get(id);
 		if (!entry || entry.messages.length === 0) {
 			return this.edited.has(id) ? "it is already dropped or replaced" : "it is not in your context (compacted away, or never there)";
@@ -133,8 +144,8 @@ class ContextView {
 		const role = this.role(id);
 		if (role === "user") return "user messages are never edited";
 		if (role !== "assistant" && role !== "toolResult") return "only your own replies and tool results can be edited";
-		if ((this.position.get(id) ?? 0) >= this.turnStart) return "it belongs to the current turn";
-		if (this.edited.has(id)) return "it is already dropped or replaced";
+		if ((this.position.get(id) ?? 0) >= this.tailStart) return "it is your latest reply or one of its results";
+		if (this.edited.has(id) && !(overReplace && this.replaced.has(id))) return "it is already dropped or replaced";
 		return null;
 	}
 
@@ -154,8 +165,11 @@ class ContextView {
 			?.sourceEntry.id;
 	}
 
+	/** What it costs in context now: a replaced result counts as its replacement. */
 	tokens(id: string): number {
-		return tokensOf(this.byId.get(id)?.sourceEntry.message?.content);
+		const entry = this.byId.get(id);
+		const projected = entry?.messages[0] as { content?: unknown } | undefined;
+		return tokensOf(projected?.content ?? entry?.sourceEntry.message?.content);
 	}
 }
 
@@ -185,7 +199,7 @@ export function listContext(entries: readonly ContextProjectedEntry[], pending: 
 }
 
 export function formatContextList(list: ReturnType<typeof listContext>): string {
-	if (list.editable === 0) return "Nothing in your context can be edited yet: only your replies and tool results from earlier turns can.";
+	if (list.editable === 0) return "Nothing in your context can be edited yet: only replies and tool results before your latest reply can.";
 	const head = `${list.editable} entries (~${list.editableTokens} tokens) can be edited; the ${list.items.length} largest, oldest first:`;
 	const lines = list.items.map((item) => `[${item.id}] ${item.kind} · ~${item.tokens} tokens · ${item.preview}`);
 	const tail =
@@ -262,7 +276,7 @@ export function planContextEdits(
 			continue;
 		}
 		const results = view.resultsOf(edit.id);
-		const blocked = results.map((id) => [id, view.offLimits(id)] as const).find(([, why]) => why !== null);
+		const blocked = results.map((id) => [id, view.offLimits(id, true)] as const).find(([, why]) => why !== null);
 		if (blocked) {
 			refused.push(`[${edit.id}]: its tool result [${blocked[0]}] cannot go with it: ${blocked[1]}`);
 			continue;
@@ -315,7 +329,7 @@ export function contextExtension(): ExtensionFactory {
 			label: "Edit context",
 			exposure: "model-only",
 			description:
-				"Free context space: drop an earlier reply together with its tool results, or replace an earlier tool result with a shorter summary. Ids come from context_list. User messages and the current turn cannot be edited. The edits take effect from your next call; the user's history is kept.",
+				"Free context space: drop an earlier reply together with its tool results, or replace an earlier tool result with a shorter summary. Ids come from context_list. User messages, and your latest reply with its results, cannot be edited. The edits take effect from your next call; the user's history is kept.",
 			promptSnippet: "Drop or shorten earlier replies and tool results to free context",
 			promptGuidelines: ["Use context_edit only on entries you no longer need word for word, and send all your edits in one call."],
 			parameters: {

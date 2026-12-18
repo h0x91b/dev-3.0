@@ -401,27 +401,52 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	/** H10a: the model lists its context, replaces an old tool result, is refused a stacked edit, then drops a whole exchange. */
 	async "context-edit"() {
 		const worker = spawnWorker();
-		const turn = (prompt: string, model: string) => observe(worker, request({ sessionId: "ctx", prompt, model: { provider: "fake", id: model } }));
+		const turn = (prompt: string, model: string, sessionId = "ctx", extra: Partial<HarnessTurnRequest> = {}, during?: Parameters<typeof observe>[2]) =>
+			observe(worker, request({ sessionId, prompt, model: { provider: "fake", id: model }, ...extra }), during);
 		await turn("first", "fake-bash");
 		await turn("second", "fake-batch");
 		const replaced = await turn("context replace hello-from-tool :: bash printed a greeting", "fake-context");
-		const stacked = await turn("context drop calls bash", "fake-context");
+		// A drop over a replaced result is the one stacking allowed (review 2686 N3).
+		const overReplaced = await turn("context drop calls bash", "fake-context");
+		const refused = await turn("context replace calls read :: a reply", "fake-context");
 		const dropped = await turn("context drop calls read", "fake-context");
+		// One prompt, then a tool loop: a finished step of the same turn is editable (review 2686 W2).
+		const loop = await turn("context-loop replace loop-output-in-this-turn :: loop ok", "fake-context");
+		// Review 2686 W1: a context_edit parked beside a gated call is not run on approval; the model is told to call it again.
+		await turn("first", "fake-bash", "ctx-park");
+		const parked = await turn("context-pair drop calls bash", "fake-context", "ctx-park", { approvals: true });
+		const approved = await turn("go on", "fake-context", "ctx-park", { approvals: true, decision: { decision: "run", calls: parked.result.parked ?? [] } });
+		const approval = (await readHarnessTranscript(sessionDir, "ctx-park")).messages.find((message) => message.role === "approval") ?? null;
+		// Review 2686 N4: a stop while a sibling call runs still commits what context_edit queued.
+		await turn("first", "fake-bash", "ctx-stop");
+		const stopped = await turn("context-pair-slow drop calls bash", "fake-context", "ctx-stop", {}, async (runId, events) => {
+			await waitFor(() => (events.tool_execution_start ?? 0) >= 3, "the slow bash beside context_edit");
+			await Bun.sleep(300);
+			worker.abort(runId, 10_000);
+		});
 		await worker.terminate();
-		const file = readdirSync(sessionDir).filter((name) => name.endsWith("_ctx.jsonl")).map((name) => readFileSync(join(sessionDir, name), "utf8")).join("\n");
-		const view = (observed: TurnObservation) => ({ outcome: observed.result.outcome, toolResults: observed.toolResults, raw: observed.requests.map((r) => r.raw), meters: observed.requests.map((r) => r.meters) });
-		const transcript = (await readHarnessTranscript(sessionDir, "ctx")).messages;
-		return {
-			replaced: view(replaced),
-			stacked: view(stacked),
-			dropped: view(dropped),
-			contextEdits: file
+		const edits = (sessionId: string) =>
+			readdirSync(sessionDir)
+				.filter((name) => name.endsWith(`_${sessionId}.jsonl`))
+				.map((name) => readFileSync(join(sessionDir, name), "utf8"))
+				.join("\n")
 				.split("\n")
 				.filter(Boolean)
 				.map((line) => JSON.parse(line) as { type: string; targetId?: string; replacement?: unknown })
 				.filter((entry) => entry.type === "context_edit")
-				.map((entry) => ({ targetId: entry.targetId, replacement: entry.replacement })),
+				.map((entry) => ({ targetId: entry.targetId, replacement: entry.replacement }));
+		const view = (observed: TurnObservation) => ({ outcome: observed.result.outcome, toolResults: observed.toolResults, raw: observed.requests.map((r) => r.raw), meters: observed.requests.map((r) => r.meters) });
+		const transcript = (await readHarnessTranscript(sessionDir, "ctx")).messages;
+		return {
+			replaced: view(replaced),
+			overReplaced: view(overReplaced),
+			refused: view(refused),
+			dropped: view(dropped),
+			loop: view(loop),
+			contextEdits: edits("ctx"),
 			transcriptText: JSON.stringify(transcript),
+			park: { parkedOutcome: parked.result.outcome, parked: (parked.result.parked ?? []).map((call) => call.name), approvedOutcome: approved.result.outcome, approval, edits: edits("ctx-park") },
+			stop: { outcome: stopped.result.outcome, toolResults: stopped.toolResults, edits: edits("ctx-stop") },
 		};
 	},
 
