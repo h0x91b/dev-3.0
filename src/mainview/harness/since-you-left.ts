@@ -3,6 +3,7 @@ import { visibleApprovalText } from "../../shared/visible-text";
 
 const FILE_TOOLS = new Set(["edit", "write"]);
 const FENCE = /^(```|~~~)/;
+const THEMATIC_BREAK = /^([-*_])(\s*\1){2,}$/;
 const HEADING = /^#{1,6}\s+/;
 const LINE_MARKUP = /^(>\s*|[-*+]\s+|\d+[.)]\s+)/;
 
@@ -27,7 +28,7 @@ export function firstProseLine(text: string): string | null {
 			fenced = !fenced;
 			continue;
 		}
-		if (fenced) continue;
+		if (fenced || THEMATIC_BREAK.test(line)) continue;
 		const isHeading = HEADING.test(line);
 		const plain = line.replace(HEADING, "").replace(LINE_MARKUP, "").replace(/\*\*|__|`/g, "").trim();
 		if (!plain) continue;

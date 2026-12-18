@@ -49,7 +49,8 @@ already hosts the artifact and agent-output panels in the same place, with tabs,
   200 tasks at most) and names the newest stored message the user had on screen, not a time, so a browser whose clock
   disagrees with the host still counts the same messages; the time is kept only for "away for". A visit counts from
   that message up to the newest one once the conversation loaded on arrival, so a reply watched live never joins it.
-  A glance away that missed nothing keeps the visit; StrictMode's second mount keeps it too. Nothing goes to
+  A glance away that missed nothing keeps the visit; StrictMode's second mount keeps it too. The conversation view is
+  keyed by task, so a switch in place never hands the next task this one's newest message as its bound. Nothing goes to
   `~/.dev3.0`. Every window and tab of one origin shares the map, the last to leave winning.
 - **Conversation items as tabs.** Where the task has a dock, a tool row (bash, read, a change with its diff) opens as a
   tab of its own instead of expanding in place (`openHarnessItem`, `src/mainview/harness/item-tabs.ts`); without a dock

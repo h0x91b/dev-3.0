@@ -74,12 +74,14 @@ describe("sinceYouLeft", () => {
 		expect(firstProseLine("## Summary\nThe **setup** script changed.")).toBe("The setup script changed.");
 		expect(firstProseLine("## Summary")).toBe("Summary");
 		expect(firstProseLine("- first point")).toBe("first point");
+		expect(firstProseLine("---\n***\nAfter the rule.")).toBe("After the rule.");
 		expect(firstProseLine("```\nonly code\n```")).toBeNull();
 	});
 
 	it("names the time away in minutes, then hours, then days, never rounding up", () => {
 		expect(formatAway(20_000, "en")).toBe("1 min");
 		expect(formatAway(14 * 60_000, "en")).toBe("14 min");
+		expect(formatAway(59 * 60_000 + 40_000, "en")).toBe("59 min");
 		expect(formatAway(90 * 60_000, "en")).toBe("1 hr");
 		expect(formatAway(3 * 3_600_000, "en")).toBe("3 hr");
 		expect(formatAway(3 * 86_400_000, "en")).toBe("3 days");
