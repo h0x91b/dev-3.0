@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TmuxClient } from "../client";
 import { TmuxError } from "../errors";
+import { parseLayoutCells, planMainHalfLayout } from "../../../shared/main-half-layout";
 import {
 	PANE_ID_FORMAT,
 	PANE_PID_FORMAT,
@@ -32,7 +33,6 @@ import {
 	STATUS_GEOMETRY_FORMAT,
 	ALT_CLICK_PANE_FORMAT,
 	PANE_IN_MODE_FORMAT,
-	parseWindowLayout,
 } from "../formats";
 
 function tmuxOnPath(): string | null {
@@ -47,6 +47,7 @@ function tmuxOnPath(): string | null {
 const TMUX_VERSION = tmuxOnPath();
 const SOCKET = `dev3-live-test-${process.pid}`;
 const SESSION = "dev3-livetest";
+const LAYOUT_SESSION = "dev3-layoutcheck";
 
 // Bun-spawn-shaped adapter over node:child_process for the injected seam.
 function liveSpawn(cmd: string[], opts?: { cwd?: string }) {
@@ -71,7 +72,7 @@ describe.skipIf(!TMUX_VERSION)("TmuxClient against a live tmux server", () => {
 
 	afterAll(async () => {
 		// Killing every session shuts the throwaway server down with it.
-		for (const name of [SESSION, "dev3-livetest2"]) {
+		for (const name of [SESSION, "dev3-livetest2", LAYOUT_SESSION]) {
 			await client.killSession(name, { bestEffort: true }).catch(() => {});
 		}
 		// The pid-keyed socket FILE outlives the server unless we unlink it.
@@ -122,17 +123,33 @@ describe.skipIf(!TMUX_VERSION)("TmuxClient against a live tmux server", () => {
 		expect(rows.some((r) => r.sessionName === SESSION)).toBe(true);
 	});
 
-	it("pane geometry + window overview agree with parseWindowLayout", async () => {
+	it("pane geometry + window overview agree with parseLayoutCells", async () => {
 		const windows = await client.listWindows(WINDOW_OVERVIEW_FORMAT, { target: SESSION });
 		expect(windows.length).toBeGreaterThanOrEqual(1);
 		expect(windows[0].panes).toBe(2);
-		const geometry = parseWindowLayout(windows[0].layout);
+		const geometry = parseLayoutCells(windows[0].layout)!.panes;
 		expect(geometry.size).toBe(2);
 
 		const panes = await client.listPanes(PANE_GEOMETRY_FORMAT, { target: SESSION, scope: "session" });
 		for (const pane of panes) {
 			expect(geometry.has(pane.paneId)).toBe(true);
 		}
+	});
+
+	it("selectLayout takes a main-half layout string: tmux accepts it and reports it back unchanged", async () => {
+		await client.newSessionDetached({ sessionName: LAYOUT_SESSION, cwd: workDir, command: "sh" });
+		for (let i = 0; i < 3; i++) await client.splitWindow({ target: LAYOUT_SESSION, orientation: "vertical", cwd: workDir, command: "sh" });
+		const window = (await client.listWindows(WINDOW_OVERVIEW_FORMAT, { target: LAYOUT_SESSION }))[0];
+		const size = parseLayoutCells(window.layout)!;
+		const paneIds = (await client.listPanes(PANE_ID_FORMAT, { target: LAYOUT_SESSION })).map((pane) => pane.paneId);
+		const plan = planMainHalfLayout({ width: size.width, height: size.height, paneIds })!;
+
+		await client.selectLayout(LAYOUT_SESSION, plan.layout);
+
+		const after = (await client.listWindows(WINDOW_OVERVIEW_FORMAT, { target: LAYOUT_SESSION }))[0];
+		expect(after.layout).toBe(plan.layout);
+		// Cells go to panes in index order: the first pane (main) holds the left half.
+		expect(parseLayoutCells(after.layout)!.panes.get(paneIds[0])).toEqual(plan.rects.get(paneIds[0]));
 	});
 
 	it("switcher formats parse live output", async () => {

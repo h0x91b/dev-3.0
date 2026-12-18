@@ -376,6 +376,19 @@ describe("Codex model/CLI version notice (issue #1667)", () => {
 		expect(sharedPure.buildModelVersionGateWrapper).toHaveBeenCalledWith(expect.objectContaining({ installedVersion: "0.152.0" }));
 	});
 
+	it("re-reads a cached \"too old\" before pausing the launch, and stays quiet once the upgrade shows", async () => {
+		// The binary was upgraded while dev3 kept running (a shim whose file never changed).
+		resolveAsCodex("gpt-6-astra");
+		vi.mocked(agents.getCodexVersionCached)
+			.mockResolvedValueOnce("codex-cli 0.144.4")
+			.mockResolvedValueOnce("codex-cli 0.179.0");
+
+		await launchTaskPty(makeProject(), makeTask(), WORKTREE);
+
+		expect(agents.getCodexVersionCached).toHaveBeenLastCalledWith(expect.any(String), { fresh: true });
+		expect(sharedPure.buildModelVersionGateWrapper).not.toHaveBeenCalled();
+	});
+
 	it("says nothing on a Codex new enough to run the model, or when the version could not be read", async () => {
 		resolveAsCodex("gpt-6-astra");
 		for (const version of ["codex-cli 0.153.4", null]) {

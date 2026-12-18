@@ -39,8 +39,8 @@ import { tmux } from "../tmux";
 import { AGENT_PROMPT_ENTER_DELAY_MS } from "../agent-prompt";
 import { flushHeldAgentMessagesForTask, pendingAgentMessageHoldCount, resetAgentMessageHolds } from "../agent-message-hold";
 import { AGENT_MESSAGE_HOLD_IDLE_MS } from "../../shared/agent-message-hold-timing";
+import { NATIVE_FIRST_PANE_ID } from "../../shared/split-tree";
 import {
-	NATIVE_AGENT_PANE_ID,
 	NATIVE_PROMPT_DELIVERY_METHOD,
 	deliverNativePromptAsOwner,
 	resolveNativeAgentPane,
@@ -73,7 +73,7 @@ function fakeTerminal(role: "writer" | "observer" = "writer") {
 	const writes: string[] = [];
 	const terminal = {
 		sessionId: `dev3-task-${TASK_ID}-pane-1`,
-		paneId: NATIVE_AGENT_PANE_ID,
+		paneId: NATIVE_FIRST_PANE_ID,
 		hostPid: 10,
 		shellPid: 11,
 		write: vi.fn((data: string) => void writes.push(data)),
@@ -94,7 +94,7 @@ beforeEach(() => {
 	vi.mocked(ensureNativePanePtySession).mockResolvedValue(undefined);
 	vi.mocked(resolvePaneOwner).mockResolvedValue({ kind: "local" });
 	vi.mocked(forwardToOwner).mockResolvedValue({ delivered: true });
-	vi.mocked(nativeTaskPanesState).mockResolvedValue(panesState([pane(NATIVE_AGENT_PANE_ID)]));
+	vi.mocked(nativeTaskPanesState).mockResolvedValue(panesState([pane(NATIVE_FIRST_PANE_ID)]));
 });
 
 afterEach(() => {
@@ -104,18 +104,18 @@ afterEach(() => {
 
 describe("resolveNativeAgentPane — discovery", () => {
 	it("finds the agent pane in a single- or multi-pane task, never following focus to a shell split", async () => {
-		await expect(resolveNativeAgentPane(TASK_ID), "single pane").resolves.toBe(NATIVE_AGENT_PANE_ID);
+		await expect(resolveNativeAgentPane(TASK_ID), "single pane").resolves.toBe(NATIVE_FIRST_PANE_ID);
 		// pane-2 is a plain shell AND the active pane — discovery must still land on
 		// the agent rather than following focus (the live seq 1371 repro).
-		const state = panesState([pane("pane-2"), pane(NATIVE_AGENT_PANE_ID)]);
+		const state = panesState([pane("pane-2"), pane(NATIVE_FIRST_PANE_ID)]);
 		vi.mocked(nativeTaskPanesState).mockResolvedValue({ ...state, activePaneId: "pane-2" });
-		await expect(resolveNativeAgentPane(TASK_ID), "multi pane").resolves.toBe(NATIVE_AGENT_PANE_ID);
+		await expect(resolveNativeAgentPane(TASK_ID), "multi pane").resolves.toBe(NATIVE_FIRST_PANE_ID);
 	});
 
 	it("returns null when only shells survive, the agent pane is dead, or a stopped task has no pane set", async () => {
 		const cases: Array<[string, NativeTaskPanesState | null]> = [
 			["only shells", panesState([pane("pane-2"), pane("pane-3")])],
-			["agent pane dead", panesState([pane(NATIVE_AGENT_PANE_ID, false)])],
+			["agent pane dead", panesState([pane(NATIVE_FIRST_PANE_ID, false)])],
 			["no pane set", null],
 		];
 		for (const [name, state] of cases) {
@@ -145,7 +145,7 @@ describe("sendPromptToNativeAgentPane — this process owns the lease", () => {
 	it("adds a second carriage return for Cursor, which steers its queued follow-up into the turn", async () => {
 		const { terminal, writes } = fakeTerminal("writer");
 		vi.mocked(nativePaneTerminal).mockReturnValue(terminal);
-		const cursor = { paneId: NATIVE_AGENT_PANE_ID, agentCmd: "agent", sessionId: null, agentId: null, configId: null };
+		const cursor = { paneId: NATIVE_FIRST_PANE_ID, agentCmd: "agent", sessionId: null, agentId: null, configId: null };
 
 		await sendPromptToNativeAgentPane(task({ sessionState: { panes: [cursor] } } as Partial<Task>), "check CI");
 		await vi.advanceTimersByTimeAsync(AGENT_PROMPT_ENTER_DELAY_MS * 3);
@@ -180,7 +180,7 @@ describe("sendPromptToNativeAgentPane — this process owns the lease", () => {
 	it("ends the wait when the pane died while a prompt kept the message held", async () => {
 		const { terminal, writes } = fakeTerminal("writer");
 		vi.mocked(nativePaneTerminal).mockReturnValue(terminal);
-		agentPromptLedger.claudePermissionRequest({ taskId: TASK_ID, sessionId: "s1", paneId: NATIVE_AGENT_PANE_ID, toolName: "Bash" });
+		agentPromptLedger.claudePermissionRequest({ taskId: TASK_ID, sessionId: "s1", paneId: NATIVE_FIRST_PANE_ID, toolName: "Bash" });
 		vi.mocked(inspectNativeTaskPane).mockResolvedValue({ kind: "observed", sessionId: "s", host: { pid: 1, startSignature: "a" }, shell: { pid: 2, startSignature: "b" }, ownership: "live" } as never);
 
 		await expect(sendPromptToNativeAgentPane(task(), "one", { hold: true })).resolves.toMatchObject({ status: "held", reason: "behind-prompt" });
@@ -190,7 +190,7 @@ describe("sendPromptToNativeAgentPane — this process owns the lease", () => {
 
 		vi.mocked(inspectNativeTaskPane).mockResolvedValue({ kind: "pane-absent" });
 		await vi.advanceTimersByTimeAsync(AGENT_MESSAGE_HOLD_IDLE_MS);
-		expect(agentPromptLedger.isPromptOpen(TASK_ID, NATIVE_AGENT_PANE_ID)).toBe(false);
+		expect(agentPromptLedger.isPromptOpen(TASK_ID, NATIVE_FIRST_PANE_ID)).toBe(false);
 		expect(pendingAgentMessageHoldCount()).toBe(0);
 		await vi.advanceTimersByTimeAsync(AGENT_PROMPT_ENTER_DELAY_MS);
 		expect(writes).toEqual([]);
@@ -248,7 +248,7 @@ describe("sendPromptToNativeAgentPane — another app process owns the lease", (
 		expect(forwardToOwner).toHaveBeenCalledWith(
 			{ kind: "peer", pid: 4242, endpoint: "/sock/4242.sock" },
 			NATIVE_PROMPT_DELIVERY_METHOD,
-			{ taskId: TASK_ID, paneId: NATIVE_AGENT_PANE_ID, text: "check CI", hold: false },
+			{ taskId: TASK_ID, paneId: NATIVE_FIRST_PANE_ID, text: "check CI", hold: false },
 		);
 
 		// Exactly once: no local paste, and no local Enter after the delay either.
@@ -329,7 +329,7 @@ describe("sendPromptToNativePane — binding on demand", () => {
 
 	it("registers a non-agent pane through its own PTY session, not the task reattach", async () => {
 		const { terminal, writes } = fakeTerminal("writer");
-		vi.mocked(nativeTaskPanesState).mockResolvedValue(panesState([pane(NATIVE_AGENT_PANE_ID), pane("pane-2")]));
+		vi.mocked(nativeTaskPanesState).mockResolvedValue(panesState([pane(NATIVE_FIRST_PANE_ID), pane("pane-2")]));
 		vi.mocked(nativePaneTerminal).mockReturnValueOnce(null).mockReturnValue(terminal);
 
 		await expect(sendPromptToNativePane(task(), "pane-2", "ls")).resolves.toMatchObject({ status: "unconfirmed" });
@@ -352,7 +352,7 @@ describe("sendPromptToNativePane — binding on demand", () => {
 });
 
 describe("deliverNativePromptAsOwner — the owner-side dead end", () => {
-	const params = { taskId: TASK_ID, paneId: NATIVE_AGENT_PANE_ID, text: "check CI" };
+	const params = { taskId: TASK_ID, paneId: NATIVE_FIRST_PANE_ID, text: "check CI" };
 
 	it("writes and submits once, and never forwards onward", async () => {
 		const { terminal, writes } = fakeTerminal("writer");

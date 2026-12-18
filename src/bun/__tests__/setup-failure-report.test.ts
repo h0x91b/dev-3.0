@@ -93,6 +93,20 @@ describe("setup wrapper — recording a failed setupScript", () => {
 		expect(script).toContain("split-window -d -v -b -P -F '#{pane_id}' > \"/tmp/dev3-T-agent-pane\"");
 	});
 
+	it("marks the window pending in the same tmux command chain as the split, in both launch modes", async () => {
+		const { buildSetupStartupWrapper } = await import("../rpc-handlers/shared-pure");
+		for (const launchMode of ["parallel", "blocking"] as const) {
+			const script = buildSetupStartupWrapper({ ...WRAPPER_ARGS, setupAgentPanePath: "/tmp/dev3-T-agent-pane", nativeBackend: false, launchMode });
+			const split = script.split("\n").find((line) => line.startsWith("tmux split-window"))!;
+			expect(split).toMatch(/\\; select-pane -U \\; set-option -w @dev3_main_half_layout pending$/);
+		}
+	});
+
+	it("leaves the native wrapper free of tmux, so there is nothing to mark", async () => {
+		const { buildSetupStartupWrapper } = await import("../rpc-handlers/shared-pure");
+		expect(buildSetupStartupWrapper({ ...WRAPPER_ARGS, nativeBackend: true, launchMode: "parallel" })).not.toContain("set-option");
+	});
+
 	// Windows has no `printf ... >`, and PowerShell 5.1's `>` would write UTF-16LE.
 	// Assert the PowerShell spelling, not just that "some" recording happens.
 	it("uses the PowerShell spelling on win32", async () => {
