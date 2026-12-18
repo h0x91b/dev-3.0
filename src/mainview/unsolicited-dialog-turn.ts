@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { artifactActivity } from "./artifact-activity";
-import { keyHeldAsWork, userInput } from "./user-input-activity";
+import { msUntilQuiet } from "./user-input-activity";
 import { UNSOLICITED_DIALOG_IDLE_MS } from "../shared/agent-approval";
 
 export { UNSOLICITED_DIALOG_IDLE_MS };
@@ -36,16 +35,9 @@ export function resetUnsolicitedDialogTurn(ms: number = UNSOLICITED_DIALOG_IDLE_
 	idleMs = ms;
 }
 
-/**
- * Milliseconds until the user has been quiet long enough; 0 = now. A key held down is the
- * user at work: the full window, until it is released. Input inside an artifact
- * frame counts too; with `includeAnswers`, so do keys and clicks answering an agent's dialog.
- */
+/** Milliseconds until the user has been quiet long enough; 0 = now. See {@link msUntilQuiet}. */
 export function msUntilUserIdle(now: number = clock(), { includeAnswers = false }: { includeAnswers?: boolean } = {}): number {
-	if (keyHeldAsWork(now)) return idleMs;
-	const own = includeAnswers ? userInput.lastDeliberateInputAt : userInput.lastWorkInputAt;
-	const last = Math.max(own, artifactActivity.lastInputAt);
-	return last === 0 ? 0 : Math.max(0, last + idleMs - now);
+	return msUntilQuiet(idleMs, now, { includeAnswers });
 }
 
 /**

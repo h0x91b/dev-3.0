@@ -1,8 +1,8 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AgentRequestDialogScope from "../components/AgentRequestDialogScope";
-import { HELD_KEY_MAX_MS, keyHeldAsWork, resetUserInputActivity, userInput } from "../user-input-activity";
-import { resetArtifactActivity } from "../artifact-activity";
+import { HELD_KEY_MAX_MS, keyHeldAsWork, msUntilQuiet, noteAgentRequestInput, resetUserInputActivity, userInput } from "../user-input-activity";
+import { artifactActivity, resetArtifactActivity } from "../artifact-activity";
 import { UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 
 function Probe({ id }: { id: string | null }) {
@@ -185,5 +185,98 @@ describe("keys that are not held work", () => {
 		keyEvent("keydown", { code: "Enter", key: "Enter" }, screen.getByRole("button", { name: "Approve" }));
 		expect(keyHeldAsWork(Date.now())).toBe(false);
 		expect(userInput.lastWorkInputAt).toBe(0);
+	});
+});
+
+describe("a held key's age and release", () => {
+	it("starts a fresh press from now even when a lost keyup left an expired entry behind", () => {
+		down("KeyA");
+		advance(HELD_KEY_MAX_MS + 1_000);
+		expect(keyHeldAsWork(Date.now())).toBe(false);
+		down("KeyA");
+		expect(keyHeldAsWork(Date.now())).toBe(true);
+		advance(HELD_KEY_MAX_MS - 1_000);
+		expect(keyHeldAsWork(Date.now())).toBe(true);
+	});
+
+	it("counts a modifier cleared by a later event as a release: the quiet window restarts from it", () => {
+		down("AltLeft", { altKey: true });
+		render(<Probe id="a" />);
+		advance(20_000);
+		act(() => { window.dispatchEvent(new MouseEvent("pointermove", { screenX: 7, screenY: 7, altKey: false })); });
+		expect(keyHeldAsWork(Date.now())).toBe(false);
+		expect(userInput.lastWorkInputAt).toBe(Date.now());
+		advance(UNSOLICITED_DIALOG_IDLE_MS - 100);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(200);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("does not start a hold for a key pressed with Cmd down, but holds Cmd itself", () => {
+		down("KeyK", { metaKey: true });
+		expect(keyHeldAsWork(Date.now())).toBe(false);
+		down("MetaLeft", { metaKey: true });
+		expect(keyHeldAsWork(Date.now())).toBe(true);
+	});
+
+	it("takes back only the hold of the event it reclaims from an agent-request dialog", () => {
+		down("KeyB");
+		const answer = new KeyboardEvent("keydown", { code: "KeyA", key: "a", bubbles: true });
+		act(() => { document.body.dispatchEvent(answer); });
+		act(() => { noteAgentRequestInput(answer); });
+		up("KeyB");
+		expect(keyHeldAsWork(Date.now())).toBe(false);
+		expect(userInput.lastWorkInputAt).toBe(Date.now());
+	});
+
+	it("leaves no hold, and the work clock where it was, for a lone key reclaimed from an agent-request dialog", () => {
+		const answer = new KeyboardEvent("keydown", { code: "KeyA", key: "a", bubbles: true });
+		act(() => { document.body.dispatchEvent(answer); });
+		expect(keyHeldAsWork(Date.now())).toBe(true);
+		act(() => { noteAgentRequestInput(answer); });
+		expect(keyHeldAsWork(Date.now())).toBe(false);
+		expect(userInput.lastWorkInputAt).toBe(0);
+	});
+});
+
+describe("msUntilQuiet", () => {
+	const NOW = 1_000_000;
+	const quiet = (includeAnswers = true) => msUntilQuiet(30_000, NOW, { includeAnswers });
+
+	it("is 0 on a page nobody has touched", () => {
+		expect(quiet()).toBe(0);
+	});
+
+	it("counts the window down from the last input, and is 0 once it has passed", () => {
+		userInput.lastDeliberateInputAt = NOW - 12_500;
+		expect(quiet()).toBe(17_500);
+		userInput.lastDeliberateInputAt = NOW - 30_001;
+		expect(quiet()).toBe(0);
+	});
+
+	it("reads the answers clock only with includeAnswers", () => {
+		userInput.lastDeliberateInputAt = NOW - 1_000;
+		expect(quiet(true)).toBe(29_000);
+		expect(quiet(false)).toBe(0);
+		userInput.lastWorkInputAt = NOW - 2_000;
+		expect(quiet(false)).toBe(28_000);
+	});
+
+	it("ignores pointer movement and scrolling", () => {
+		userInput.lastInputAt = NOW;
+		expect(quiet()).toBe(0);
+	});
+
+	it("takes the later of the page's input and input inside an artifact frame", () => {
+		userInput.lastDeliberateInputAt = NOW - 25_000;
+		artifactActivity.lastInputAt = NOW - 5_000;
+		expect(quiet()).toBe(25_000);
+	});
+
+	it("is the full window while a key is held, however long ago the last input was", () => {
+		const pressedAt = Date.now();
+		down("AltLeft", { altKey: true });
+		userInput.lastDeliberateInputAt = pressedAt - 120_000;
+		expect(msUntilQuiet(30_000, pressedAt + 60_000, { includeAnswers: true })).toBe(30_000);
 	});
 });

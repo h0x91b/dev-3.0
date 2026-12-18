@@ -1,3 +1,5 @@
+import { artifactActivity } from "./artifact-activity";
+
 /**
  * The page's one record of when the user last touched it. The heartbeat reports it
  * to the host (`renderer-heartbeat.ts`), and dialogs nobody asked for wait on it
@@ -55,7 +57,7 @@ let lastWorkEvent: Event | null = null;
 let workInputBefore = 0;
 /** `KeyboardEvent.code` of each key pressed as work and not yet released, with its press time. */
 const heldKeys = new Map<string, number>();
-/** The code `lastWorkEvent` added to {@link heldKeys}, if any. */
+/** The code `lastWorkEvent` added or refreshed in {@link heldKeys}, if any. */
 let heldByLastWorkEvent: string | null = null;
 
 function insideAgentRequestDialog(target: EventTarget | null): boolean {
@@ -79,14 +81,16 @@ function releaseKey(e: KeyboardEvent): void {
 	}
 }
 
-/** An event whose modifier flag is off proves that modifier is up, whatever happened to its `keyup`. */
+/** An event whose modifier flag is off proves that modifier is up, whatever happened to its `keyup`: that is a release too. */
 function dropReleasedModifiers(e: Event): void {
 	const flags = e as Partial<KeyboardEvent>;
 	if (typeof flags.altKey !== "boolean") return;
+	let dropped = false;
 	for (const code of heldKeys.keys()) {
 		const flag = MODIFIER_FLAG_OF_CODE[code];
-		if (flag && flags[flag] === false) heldKeys.delete(code);
+		if (flag && flags[flag] === false) dropped = heldKeys.delete(code) || dropped;
 	}
+	if (dropped) stampRelease(Date.now());
 }
 
 function onInput(e: Event): void {
@@ -116,15 +120,30 @@ function onInput(e: Event): void {
 }
 
 function holdKey(e: KeyboardEvent, now: number): void {
-	if (e.repeat || !e.code || LOCK_KEY_CODES.has(e.code) || heldKeys.has(e.code)) return;
+	if (e.repeat || !e.code || LOCK_KEY_CODES.has(e.code)) return;
+	// A Cmd chord is a shortcut, and macOS sends no keyup for it.
+	if (e.metaKey && !(e.code in MODIFIER_FLAG_OF_CODE)) return;
+	// A fresh press restarts the age: an entry left by a lost keyup must not make it start old.
 	heldKeys.set(e.code, now);
 	heldByLastWorkEvent = e.code;
 }
 
 /** Whether a key pressed as work is still down, so the user is typing, dictating or shortcutting right now. */
-export function keyHeldAsWork(now: number = Date.now()): boolean {
+export function keyHeldAsWork(now: number): boolean {
 	for (const since of heldKeys.values()) if (now - since < HELD_KEY_MAX_MS) return true;
 	return false;
+}
+
+/**
+ * Milliseconds until the user has been quiet for `windowMs`; 0 = now. A held key is the user
+ * at work: the full window. Input inside an artifact frame counts too; with `includeAnswers`,
+ * so do keys and clicks answering an agent's dialog.
+ */
+export function msUntilQuiet(windowMs: number, now: number, { includeAnswers }: { includeAnswers: boolean }): number {
+	if (keyHeldAsWork(now)) return windowMs;
+	const own = includeAnswers ? userInput.lastDeliberateInputAt : userInput.lastWorkInputAt;
+	const last = Math.max(own, artifactActivity.lastInputAt);
+	return last === 0 ? 0 : Math.max(0, last + windowMs - now);
 }
 
 /**

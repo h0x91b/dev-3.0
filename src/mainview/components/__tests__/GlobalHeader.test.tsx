@@ -1288,14 +1288,14 @@ describe("GlobalHeader — update countdown", () => {
 			act(() => { document.body.dispatchEvent(new KeyboardEvent("keyup", { key: "a", code: "KeyA", bubbles: true })); });
 		}
 
-		async function countdownAt12() {
+		function countdownAt12() {
 			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
 			act(() => { vi.advanceTimersByTime(288_000); });
 			expect(screen.getByText(/\(12s\)/)).toBeInTheDocument();
 		}
 
 		it("lifts the countdown to the 30 s left of the quiet window on typing, and again on every later input", async () => {
-			await countdownAt12();
+			countdownAt12();
 			type();
 			act(() => { vi.advanceTimersByTime(1000); });
 			expect(screen.getByText(/\(29s\)/)).toBeInTheDocument();
@@ -1309,7 +1309,7 @@ describe("GlobalHeader — update countdown", () => {
 		});
 
 		it("restarts 30 s after the last input, not before", async () => {
-			await countdownAt12();
+			countdownAt12();
 			type();
 			await act(async () => { await vi.advanceTimersByTimeAsync(28_000); });
 			expect(mockedApi.request.applyUpdate).not.toHaveBeenCalled();
@@ -1318,7 +1318,7 @@ describe("GlobalHeader — update countdown", () => {
 		});
 
 		it("holds the countdown at 30 s while a key stays down, and releases it afterwards", async () => {
-			await countdownAt12();
+			countdownAt12();
 			act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true, bubbles: true })); });
 			await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
 			expect(screen.getByText(/\(30s\)/)).toBeInTheDocument();
@@ -1329,8 +1329,25 @@ describe("GlobalHeader — update countdown", () => {
 			expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
 		});
 
+		it("waits out the quiet window when the restart context resolves only after the user started typing", async () => {
+			let resolveContext: (context: { headless: boolean; remoteActive: boolean; workingTasks: number }) => void = () => {};
+			mockedApi.request.getUpdateRestartContext.mockImplementation(() => new Promise((resolve) => { resolveContext = resolve; }));
+			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
+			await act(async () => { await vi.advanceTimersByTimeAsync(300_000); });
+			expect(screen.getByText(/Restart to Update/)).toBeInTheDocument();
+
+			type();
+			await act(async () => { resolveContext({ headless: false, remoteActive: false, workingTasks: 0 }); await vi.advanceTimersByTimeAsync(0); });
+			expect(mockedApi.request.applyUpdate).not.toHaveBeenCalled();
+
+			await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+			expect(mockedApi.request.applyUpdate).not.toHaveBeenCalled();
+			await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+			expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
+		});
+
 		it("does not slow the countdown for pointer movement alone", async () => {
-			await countdownAt12();
+			countdownAt12();
 			act(() => { window.dispatchEvent(new MouseEvent("pointermove", { screenX: 9, screenY: 9 })); });
 			act(() => { vi.advanceTimersByTime(1000); });
 			expect(screen.getByText(/\(11s\)/)).toBeInTheDocument();

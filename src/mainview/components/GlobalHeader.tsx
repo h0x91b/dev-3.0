@@ -19,7 +19,7 @@ import { HighlightedText } from "./PaletteShell";
 import { lastProjectForSpace } from "../utils/spaceBoardMemory";
 import { useCompact } from "../utils/useCompact";
 import { useEscapeKey } from "../hooks/useEscapeKey";
-import { secondsUntilUpdateQuiet } from "../update-restart-quiet";
+import { msUntilQuiet } from "../user-input-activity";
 import { useUpdateDownloadProgress } from "../hooks/useUpdateDownloadProgress";
 import { api, isElectrobun } from "../rpc";
 import { digitKeyLabel, isMac, isRemote } from "../utils/platform";
@@ -142,6 +142,9 @@ interface BreadcrumbSegment {
 /** Cache TTL for project task counts (30 seconds) */
 const COUNTS_CACHE_TTL = 30_000;
 
+/** The update countdown never restarts the app sooner than this after the user's last input. */
+const UPDATE_RESTART_QUIET_MS = 30_000;
+
 /** How often the update toast re-reads remote/headless state while it is on screen. */
 const RESTART_CONTEXT_POLL_MS = 5_000;
 
@@ -261,7 +264,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 		setCountdown(300);
 		const id = setInterval(() => {
 			// The restart is never sooner than 30 s after the user's last input, and the number shown stays true.
-			const quiet = secondsUntilUpdateQuiet();
+			const quiet = Math.ceil(msUntilQuiet(UPDATE_RESTART_QUIET_MS, Date.now(), { includeAnswers: true }) / 1000);
 			setCountdown((prev) => (prev === null ? null : Math.max(0, prev - 1, quiet)));
 		}, 1000);
 		countdownRef.current = id;
@@ -286,6 +289,12 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	// server unattended. Not knowing means not restarting; the button still works.
 	useEffect(() => {
 		if (countdown === 0 && showToast && restartContext?.headless === false && !remoteEngaged) {
+			// The context may have resolved after the user started typing: wait out the quiet window instead.
+			const quietMs = msUntilQuiet(UPDATE_RESTART_QUIET_MS, Date.now(), { includeAnswers: true });
+			if (quietMs > 0) {
+				setCountdown(Math.ceil(quietMs / 1000));
+				return;
+			}
 			if (countdownRef.current) clearInterval(countdownRef.current);
 			// Consume the expiry: a later re-render (the 5 s context poll) must not fire it again.
 			setCountdown(null);
