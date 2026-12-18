@@ -8,6 +8,8 @@
 export interface HarnessSignIn {
 	provider: string;
 	type: "oauth" | "api_key";
+	/** The provider account's email, when its sign-in carries one (a ChatGPT token does). Personal: streamer-masked. */
+	email?: string;
 }
 
 export interface HarnessAccountInfo {
@@ -132,9 +134,38 @@ export function parseHarnessSignIns(json: unknown): HarnessSignIn[] {
 	const signIns: HarnessSignIn[] = [];
 	for (const [provider, credential] of Object.entries(json as Record<string, unknown>)) {
 		const type = credential && typeof credential === "object" ? (credential as { type?: unknown }).type : undefined;
-		if (type === "oauth" || type === "api_key") signIns.push({ provider, type });
+		if (type !== "oauth" && type !== "api_key") continue;
+		const email = type === "oauth" ? signInEmail(credential as Record<string, unknown>) : null;
+		signIns.push(email ? { provider, type, email } : { provider, type });
 	}
 	return signIns;
+}
+
+/** Claims of a JWT, without checking it: only read for display. */
+function jwtClaims(token: unknown): Record<string, unknown> | null {
+	if (typeof token !== "string") return null;
+	const payload = token.split(".")[1];
+	if (!payload) return null;
+	try {
+		const base64 = payload.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(payload.length / 4) * 4, "=");
+		const claims = JSON.parse(atob(base64)) as unknown;
+		return claims && typeof claims === "object" ? (claims as Record<string, unknown>) : null;
+	} catch {
+		return null;
+	}
+}
+
+/** An OAuth sign-in's email: a field pi stored, else the token's own claim (OpenAI keeps it under its profile claim). */
+function signInEmail(credential: Record<string, unknown>): string | null {
+	const claims = jwtClaims(credential.access) ?? jwtClaims(credential.idToken);
+	const profile = claims?.["https://api.openai.com/profile"] as { email?: unknown } | undefined;
+	const email = [credential.email, profile?.email, claims?.email].find((value) => typeof value === "string" && value.includes("@"));
+	return typeof email === "string" ? email : null;
+}
+
+/** The email the account is signed in with, for telling two accounts of one provider apart; null when none carries one. */
+export function harnessAccountEmail(account: { signIns: readonly HarnessSignIn[] }): string | null {
+	return account.signIns.find((signIn) => signIn.email)?.email ?? null;
 }
 
 /** A signed-in provider's name on an account row; the runtime's provider list is not at hand there. */

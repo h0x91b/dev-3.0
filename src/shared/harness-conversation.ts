@@ -142,6 +142,8 @@ export interface HarnessModelOption extends HarnessModelRef {
 export interface HarnessComposerAccount {
 	id: string;
 	label: string;
+	/** The email its sign-in carries, to tell two accounts of one provider apart; null when none does. */
+	email: string | null;
 	/** False when its last verification found no provider sign-in: it cannot run a turn. */
 	signedIn: boolean;
 }
@@ -159,7 +161,7 @@ export interface HarnessComposerState {
 	 * The variant's account: fixed at launch or by its first turn, the registry default until then; null when there is
 	 * none. `label` is the stored one once removed. `not-harness`: an id dev3 never fixed (a pre-#2578 pi account).
 	 */
-	account: { id: string; label: string | null; signedIn: boolean; status: HarnessAccountStatus } | null;
+	account: { id: string; label: string | null; email: string | null; signedIn: boolean; status: HarnessAccountStatus } | null;
 	/** Null when that account cannot run a turn: the composer is disabled and names it. */
 	choice: HarnessComposerChoice | null;
 }

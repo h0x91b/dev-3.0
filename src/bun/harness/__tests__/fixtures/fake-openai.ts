@@ -26,8 +26,19 @@ export interface FakeRequestLog {
 export interface FakeOpenAI {
 	baseUrl: string;
 	requests: FakeRequestLog[];
+	/** Every `GET …/codex/models` (the ChatGPT model list), with the headers the account sent. */
+	codexModelRequests: { url: string; authorization: string; accountId: string }[];
 	stop(): void;
 }
+
+/** What `GET …/codex/models` answers: one model pi's catalog lacks, one it has, and one the account must not see. */
+export const FAKE_CODEX_MODELS = {
+	models: [
+		{ slug: "gpt-6.3-astra", display_name: "GPT-6.3 Astra", visibility: "list", context_window: 500_000 },
+		{ slug: "gpt-6.2-sol", display_name: "GPT-6.2 Sol", visibility: "list" },
+		{ slug: "gpt-6-luna", display_name: "GPT-6 Luna", visibility: "hide" },
+	],
+};
 
 export interface FakeOpenAIOptions {
 	/** What the `fake-image` model asks `read` to open. */
@@ -106,11 +117,20 @@ function messageText(message: ChatMessage | undefined): string {
 
 export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 	const requests: FakeRequestLog[] = [];
+	const codexModelRequests: FakeOpenAI["codexModelRequests"] = [];
 	const encoder = new TextEncoder();
 	const server = Bun.serve({
 		port: 0,
 		hostname: "127.0.0.1",
 		async fetch(req) {
+			if (req.method === "GET" && new URL(req.url).pathname.endsWith("/codex/models")) {
+				codexModelRequests.push({
+					url: req.url,
+					authorization: req.headers.get("authorization") ?? "",
+					accountId: req.headers.get("chatgpt-account-id") ?? "",
+				});
+				return Response.json(FAKE_CODEX_MODELS);
+			}
 			const body = (await req.json()) as {
 				model: string;
 				messages?: ChatMessage[];
@@ -279,6 +299,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 	});
 	return {
 		baseUrl: `http://127.0.0.1:${server.port}/v1`,
+		codexModelRequests,
 		requests,
 		stop: () => server.stop(true),
 	};

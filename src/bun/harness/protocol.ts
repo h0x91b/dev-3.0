@@ -185,4 +185,6 @@ export interface HarnessWorkerData {
 	agentDir: string;
 	/** The chunk's own copy of QuickJS (codemode); absent when pi runs from node_modules. */
 	quickjsWasmPath?: string;
+	/** The shell credentials pi must not see, for the commands a turn runs (`harnessToolEnv`). */
+	toolEnv?: Record<string, string>;
 }
