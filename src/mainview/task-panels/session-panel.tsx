@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranch } from "../../shared/types";
-import type { HarnessConversation } from "../../shared/harness-conversation";
+import type { HarnessApproval, HarnessConversation } from "../../shared/harness-conversation";
 import { useLocale, useT } from "../i18n";
 import { useVisit } from "../harness/last-seen";
 import { formatAway, sinceYouLeft } from "../harness/since-you-left";
@@ -39,6 +39,11 @@ export function revealDecision(taskId: string, decision: Decision): void {
 	if (card) focusDecisionCard(card);
 }
 
+/** An expired batch has no Run left: it is a record in the stream, not something to act on. */
+function waitingApproval(conversation: HarnessConversation): HarnessApproval | null {
+	return conversation.approval && !conversation.approval.expired ? conversation.approval : null;
+}
+
 /**
  * A dev3 task's Session tab: what needs the user, whether the agent is busy, and what the
  * branch changed. Read-only. It loads only while it is the tab on screen.
@@ -56,7 +61,7 @@ function SessionBody({ task, project }: { task: Task; project: Project | undefin
 	const hasGit = !!project && taskHasGitBar(project, task);
 	const files = useBranchFiles(task, project, hasGit);
 	// A pending decision is the one thing to act on, so the summary never pushes it down.
-	const waitsOnUser = !!conversation && (!!conversation.approval || !!conversation.question);
+	const waitsOnUser = !!conversation && (!!waitingApproval(conversation) || !!conversation.question);
 	const since = conversation && <SinceSection taskId={task.id} conversation={conversation} />;
 
 	return (
@@ -153,7 +158,8 @@ function WaitingSection({ taskId, conversation, running }: { taskId: string; con
 			</Section>
 		);
 	}
-	const { approval, question, queued } = conversation;
+	const { question, queued } = conversation;
+	const approval = waitingApproval(conversation);
 	const pending = (approval ? 1 : 0) + (question ? 1 : 0);
 	const call = approval?.calls.find((c) => c.gated) ?? approval?.calls[0];
 	return (

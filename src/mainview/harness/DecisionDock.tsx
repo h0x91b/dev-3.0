@@ -16,17 +16,15 @@ export const REVEAL_FOCUS_ATTR = "data-reveal-focus";
 
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
 
-const shows = new Map<string, (key: string) => void>();
+const shows = new Map<string, (key: string) => boolean>();
 
 /**
- * Brings a waiting decision to the front of its task's dock and focuses its card. False when no dock of
- * that task is on screen, so the caller can look for the card elsewhere.
+ * Brings a waiting decision to the front of its task's dock and focuses its card. False when that task's dock
+ * does not hold it (none on screen, or the decision is inline: expired, or the session is newer), so the
+ * caller can look for the card elsewhere.
  */
 export function showDecision(taskId: string, key: string): boolean {
-	const show = shows.get(taskId);
-	if (!show) return false;
-	show(key);
-	return true;
+	return shows.get(taskId)?.(key) ?? false;
 }
 
 /** Focuses the card itself, never one of its actions: a stray Space or Enter must not run a gated call or pick an answer. */
@@ -44,7 +42,7 @@ export function DecisionMarker({ taskId, decisionKey }: { taskId: string; decisi
 	return (
 		<p data-testid="harness-decision-marker" data-decision={decisionKey}>
 			<button type="button" className={`${FOCUS_RING} rounded-md text-xs text-accent hover:text-accent-emphasis`} onClick={() => showDecision(taskId, decisionKey)}>
-				{t("harness.decisionMarker")}
+				{t(decisionKey === APPROVAL_DECISION ? "harness.decisionMarkerApproval" : "harness.decisionMarker")}
 			</button>
 		</p>
 	);
@@ -65,11 +63,20 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 	const keys = decisions.map((decision) => decision.key);
 	const active = picked !== null && keys.includes(picked) ? picked : (keys[0] ?? null);
 	const previous = useRef<{ keys: string[]; active: string | null }>({ keys, active });
+	const docked = useRef(keys);
+	docked.current = keys;
+
+	// The one in front stays there: a decision that arrives later never swaps the panel under the pointer.
+	useLayoutEffect(() => {
+		if (active !== picked) setPicked(active);
+	}, [active, picked]);
 
 	useEffect(() => {
 		shows.set(taskId, (key) => {
+			if (!docked.current.includes(key)) return false;
 			setPicked(key);
 			setFocusKey({ key });
+			return true;
 		});
 		return () => {
 			shows.delete(taskId);
@@ -97,10 +104,11 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 
 	if (decisions.length === 0) return null;
 	const onTabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-		const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-		if (!step) return;
+		const last = decisions.length - 1;
+		const to = event.key === "ArrowRight" ? (index + 1) % decisions.length : event.key === "ArrowLeft" ? (index + last) % decisions.length : event.key === "Home" ? 0 : event.key === "End" ? last : -1;
+		if (to < 0) return;
 		event.preventDefault();
-		const next = decisions[(index + step + decisions.length) % decisions.length];
+		const next = decisions[to];
 		setPicked(next.key);
 		root.current?.querySelector<HTMLElement>(`[data-decision-tab="${CSS.escape(next.key)}"]`)?.focus();
 	};
@@ -115,7 +123,16 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 				focusInside.current = true;
 			}}
 			onBlur={(event) => {
-				if (event.relatedTarget && !root.current?.contains(event.relatedTarget as Node)) focusInside.current = false;
+				const to = event.relatedTarget as Node | null;
+				if (to) {
+					if (!root.current?.contains(to)) focusInside.current = false;
+					return;
+				}
+				// Nowhere: a click on plain text, or the focused card going away. Only a removed card is gone by now.
+				const from = event.target;
+				queueMicrotask(() => {
+					if (from.isConnected) focusInside.current = false;
+				});
 			}}
 		>
 			<div className="flex min-w-0 items-center gap-3">
@@ -136,7 +153,7 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 									aria-controls={`${id}-panel-${index}`}
 									tabIndex={selected ? 0 : -1}
 									data-decision-tab={decision.key}
-									className={`${FOCUS_RING} min-w-0 truncate rounded-md px-2 py-0.5 text-xs ${selected ? "bg-accent/15 text-fg" : "text-fg-3 hover:bg-raised-hover hover:text-fg-2"}`}
+									className={`${FOCUS_RING} ${decision.key === APPROVAL_DECISION ? "shrink-0" : "min-w-0"} truncate rounded-md px-2 py-0.5 text-xs ${selected ? "bg-accent/15 text-fg" : "text-fg-3 hover:bg-raised-hover hover:text-fg-2"}`}
 									onClick={() => setPicked(decision.key)}
 									onKeyDown={(event) => onTabKey(event, index)}
 								>

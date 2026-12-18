@@ -9,6 +9,7 @@ const harness = {
 	"harness.trafficFrom": "De",
 	"harness.questionHeading": "El agente pregunta",
 	"harness.decisionMarker": "Esperando tu respuesta · responde encima del cuadro de mensaje",
+	"harness.decisionMarkerApproval": "Esperando tu respuesta · Ejecutar o No ejecutar, encima del cuadro de mensaje",
 	"harness.dockTitle": "Te necesita",
 	"harness.dockTitleCount": "Te necesita · {count}",
 	"harness.dockApproval": "¿Ejecutar las llamadas?",

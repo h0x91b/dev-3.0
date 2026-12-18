@@ -9,6 +9,7 @@ const harness = {
 	"harness.trafficFrom": "От",
 	"harness.questionHeading": "Агент спрашивает",
 	"harness.decisionMarker": "Ждёт вас · ответ над полем сообщения",
+	"harness.decisionMarkerApproval": "Ждёт вас · «Запустить» или «Не запускать» — над полем сообщения",
 	"harness.dockTitle": "Ждёт вас",
 	"harness.dockTitleCount": "Ждёт вас · {count}",
 	"harness.dockApproval": "Запустить вызовы?",

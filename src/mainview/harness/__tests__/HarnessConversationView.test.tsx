@@ -10,6 +10,7 @@ import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta } from "../useHarnessC
 import { _resetComposerMemory } from "../HarnessComposer";
 import { overlayKit } from "../../ui-kit/usePopover";
 import { markSeen, readLastSeen, resetLastSeenForTests, useVisit } from "../last-seen";
+import { APPROVAL_DECISION, questionDecision, showDecision } from "../DecisionDock";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -2216,5 +2217,77 @@ describe("HarnessConversationView decision dock (slice 3a)", () => {
 		expect(document.activeElement).toBe(outside);
 		expect(older).toBeTruthy();
 		outside.remove();
+	});
+
+	it("brings to the front only what the dock holds (review 2688 W1)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval }));
+		renderView();
+		await screen.findByTestId("harness-decision-dock");
+		expect(showDecision("t1", questionDecision("ask-2"))).toBe(false);
+		expect(showDecision("t1", APPROVAL_DECISION)).toBe(true);
+		cleanup();
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: { ...approval, expired: "head" } }));
+		renderView();
+		await screen.findByTestId("harness-approval");
+		expect(showDecision("t1", APPROVAL_DECISION)).toBe(false);
+	});
+
+	it("leaves focus alone when the user clicked away before the decision left on its own (review 2688 W2)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval }));
+		renderView();
+		const docked = await screen.findByTestId("harness-decision-dock");
+		const run = within(docked).getByRole("button", { name: "Run" });
+		run.focus();
+		act(() => run.blur());
+		await act(async () => {});
+		expect(document.activeElement).toBe(document.body);
+		push({ runId: "", kind: "approval", approval: null } as EventBody);
+		await waitFor(() => expect(dock()).toBeNull());
+		expect(document.activeElement).toBe(document.body);
+	});
+
+	it("keeps the decision in front when another one arrives ahead of it", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		const docked = await screen.findByTestId("harness-decision-dock");
+		push({ runId: "", kind: "approval", approval } as EventBody);
+		await waitFor(() => expect(within(docked).getAllByRole("tab")).toHaveLength(2));
+		expect(screen.getByRole("tab", { name: "Which database?" }).getAttribute("aria-selected")).toBe("true");
+		expect(within(docked).getByRole("tabpanel")).toContainElement(within(docked).getByTestId("harness-question"));
+	});
+
+	it("roves one tab stop over the tabs, with Left, Right, Home and End", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
+		renderView();
+		const docked = await screen.findByTestId("harness-decision-dock");
+		const tabs = within(docked).getAllByRole("tab");
+		expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1]);
+		tabs[0].focus();
+		fireEvent.keyDown(tabs[0], { key: "ArrowLeft" });
+		expect(document.activeElement).toBe(tabs[1]);
+		expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0]);
+		fireEvent.keyDown(tabs[1], { key: "Home" });
+		expect(document.activeElement).toBe(tabs[0]);
+		fireEvent.keyDown(tabs[0], { key: "End" });
+		expect(document.activeElement).toBe(tabs[1]);
+		expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+	});
+
+	it("moves focus from a tab to the remaining card when the tabs go with the decision in front", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
+		renderView();
+		const docked = await screen.findByTestId("harness-decision-dock");
+		screen.getByRole("tab", { name: "Which database?" }).focus();
+		expect(screen.getByRole("tab", { name: "Run the calls?" }).getAttribute("aria-selected")).toBe("true");
+		push({ runId: "", kind: "approval", approval: null } as EventBody);
+		await waitFor(() => expect(within(docked).queryByRole("tablist")).toBeNull());
+		await waitFor(() => expect((document.activeElement as HTMLElement).dataset.testid).toBe("harness-question"));
+	});
+
+	it("says which kind of decision a marker stands for", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
+		renderView();
+		await screen.findByTestId("harness-decision-dock");
+		expect(screen.getAllByTestId("harness-decision-marker").map((marker) => marker.textContent)).toEqual(["Waiting on you · answer above the message box", "Waiting on you · Run or Don't run, above the message box"]);
 	});
 });
