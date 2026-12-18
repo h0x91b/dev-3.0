@@ -96,7 +96,7 @@ interface TurnObservation {
 	result: HarnessTurnResult;
 	events: Record<string, number>;
 	toolResults: string[];
-	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean }[];
+	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[] }[];
 }
 
 /** Waits for a turn to reach a state; a fixed sleep races the chunk load on a slow CI box. */
@@ -135,6 +135,7 @@ async function observe(
 		messages: r.messages,
 		authorization: r.authorization,
 		worktreeContext: r.system.includes(WORKTREE_CONTEXT_MARKER),
+		meters: r.meters,
 	}));
 	return { result, events, toolResults, requests };
 }

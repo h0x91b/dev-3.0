@@ -19,6 +19,8 @@ export interface FakeRequestLog {
 	authorization: string;
 	/** The system prompt, which carries the context files pi loaded. */
 	system: string;
+	/** The dev3 meter lines the call carried (`meter.ts`). */
+	meters: string[];
 }
 
 export interface FakeOpenAI {
@@ -92,6 +94,10 @@ export const FAKE_PARK_COMMAND = `echo parked-ran >> ${FAKE_PARK_FILE}`;
 
 type ChatMessage = { role: string; content: unknown };
 
+function isMeter(message: ChatMessage): boolean {
+	return message.role === "user" && messageText(message).startsWith("[dev3 meter]");
+}
+
 function messageText(message: ChatMessage | undefined): string {
 	if (!message) return "";
 	if (typeof message.content === "string") return message.content;
@@ -110,7 +116,10 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				messages?: ChatMessage[];
 				tools?: { function?: { name?: string } }[];
 			};
-			const messages = body.messages ?? [];
+			// dev3's meter rides on every call as a trailing user message: logged, then set aside so the scripts below see the
+			// conversation as a model would read it.
+			const meters = (body.messages ?? []).filter(isMeter).map(messageText);
+			const messages = (body.messages ?? []).filter((m) => !isMeter(m));
 			const last = messages[messages.length - 1];
 			requests.push({
 				model: body.model,
@@ -119,6 +128,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				lastText: messageText(last),
 				tools: (body.tools ?? []).map((t) => t.function?.name ?? ""),
 				authorization: req.headers.get("authorization") ?? "",
+				meters,
 				system: messages
 					.filter((m) => m.role === "system" || m.role === "developer")
 					.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))

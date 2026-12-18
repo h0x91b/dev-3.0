@@ -30,7 +30,7 @@ interface Turn {
 	result: HarnessTurnResult;
 	events: Record<string, number>;
 	toolResults: string[];
-	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean }[];
+	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[] }[];
 }
 
 const SCENARIOS = [
@@ -150,6 +150,18 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(turns.map((t) => t.requests[0]?.messages)).toEqual([2, 6, 10]);
 		expect(sessionFiles).toHaveLength(1);
 		expect(sessionFiles[0]).toMatch(/_resumed\.jsonl$/);
+	});
+
+	it("shows the model a meter on every call, never stored: one line per call, its turn counted from the session", () => {
+		const one = output<Turn>("one-turn");
+		expect(one.requests.map((r) => r.meters.length)).toEqual([1, 1]);
+		expect(one.requests[0]?.meters[0]).toMatch(/^\[dev3 meter\] turn 1 · context (unknown|\S+) of 128k tokens/);
+		const { turns } = output<{ turns: Turn[] }>("resume");
+		expect(turns.map((t) => t.requests[0]?.meters)).toEqual([
+			[expect.stringMatching(/^\[dev3 meter\] turn 1 /)],
+			[expect.stringMatching(/^\[dev3 meter\] turn 2 /)],
+			[expect.stringMatching(/^\[dev3 meter\] turn 3 /)],
+		]);
 	});
 
 	it("resolves a prompt an extension command handles with no run and no model request", () => {

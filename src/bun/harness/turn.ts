@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { meterExtension } from "./meter";
 import { AccountFilesRefused, createAccountRuntime, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
@@ -56,6 +57,7 @@ export type ExtensionFactory = ConstructorParameters<PiModule["DefaultResourceLo
 	: never;
 
 export const CANCELLED_TOOL_REASON = "The turn was cancelled.";
+export const METER_EXTENSION = "dev3-meter";
 
 /**
  * dev3's cancel guard, loaded first in every turn. pi stops a run only once it exists, and
@@ -464,6 +466,7 @@ export function startHarnessTurn(
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
 				{ name: ASK_USER_EXTENSION, factory: askUserExtension((asked) => (question = asked)) },
+				{ name: METER_EXTENSION, factory: meterExtension() },
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => (parked = calls), confirm, validateArgs) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },

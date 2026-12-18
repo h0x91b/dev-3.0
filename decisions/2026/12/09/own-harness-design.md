@@ -558,7 +558,7 @@ archive (H4c). *Built: see `decisions/2026/12/12/dev3-conversation-retention.md`
   - make the shared skill harness-aware;
   - state precedence in the body.
 
-  A meter line (turn, context, cost) comes from dev3's extension.
+  A meter line (turn, context, cost) comes from dev3's extension (built: `decisions/2026/12/18/harness-model-meter.md`).
 - **tmux (W6):** the agent itself needs no terminal. `dev3 dev-server` and `dev3 pane run` keep working through a
   terminal session created on demand (tmux or native) that is not attached to the agent. A user terminal is a plain
   shell opened on demand.
