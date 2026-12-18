@@ -968,6 +968,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; src: string };
 				response: { dataUrl: string | null };
 			};
+			/** Replaces the newest user message `entryId` with `text` (H8 item 8): the session branches, files stay as they are. */
+			editHarnessMessage: {
+				params: { taskId: string; projectId: string; entryId: string; text: string };
+				response: { runId: string };
+			};
 			/** The composer's `/compact [instructions]`: a turn that summarizes the conversation for the model; refused while a question or approval waits. */
 			compactHarnessConversation: {
 				params: { taskId: string; projectId: string; instructions: string };

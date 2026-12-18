@@ -54,7 +54,7 @@ export type ShortcutScope = "both" | "desktop" | "remote";
  * a combo because only one of them can be focused at a time — ⌘F is the terminal
  * search inside a terminal and the artifact search inside an artifact.
  */
-export type ShortcutConflictGroup = "app" | "terminal" | "artifact" | "file-preview" | "review-composer" | "media-viewer" | "agent-request";
+export type ShortcutConflictGroup = "app" | "terminal" | "artifact" | "file-preview" | "review-composer" | "harness-composer" | "media-viewer" | "agent-request";
 
 export interface ShortcutSpec {
 	/** Stable, unique id. Also the persistence key for a user override. */
@@ -245,6 +245,8 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "file-preview-search", primary: [mod("KeyF")], descKey: "keymap.shortcut.filePreviewSearch", category: "view", conflictGroup: "file-preview" },
 	// Only the focused review composer listens, so it cannot shadow an app combo.
 	{ id: "review-comment-send", primary: [mod("Enter")], descKey: "keymap.shortcut.reviewCommentSend", category: "create", conflictGroup: "review-composer" },
+	// Only an empty dev3 composer listens (H8 item 8): typed text keeps ↑ for moving the caret.
+	{ id: "harness-edit-last", primary: [{ code: "ArrowUp", mods: [] }], descKey: "keymap.shortcut.harnessEditLast", category: "create", conflictGroup: "harness-composer" },
 
 	// Bare keys of the open media viewer, the YouTube convention: only that overlay
 	// listens, and never while a field has focus.

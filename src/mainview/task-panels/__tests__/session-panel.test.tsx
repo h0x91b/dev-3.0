@@ -8,6 +8,7 @@ import { ApprovalCard } from "../../harness/HarnessApproval";
 import { QuestionCard } from "../../components/HarnessConversationView";
 import { branchStatusCacheKey, clearBranchStatusCache, writeCachedBranchStatus } from "../../components/task-info-panel/branchStatusCache";
 import { SESSION_MAX_FILES, SessionPanel } from "../session-panel";
+import { markSeen, resetLastSeenForTests, useLastSeenMarker } from "../../harness/last-seen";
 import type { TaskPanelPresentation } from "../registry";
 
 const { request } = vi.hoisted(() => ({
@@ -53,12 +54,18 @@ function branch(paths: string[]): BranchStatus {
 const TASK = { id: "t1", projectId: "p1", worktreePath: "/wt/t1", baseBranch: "main" } as Task;
 const PROJECT = { id: "p1", defaultBaseBranch: "main", defaultCompareRef: "origin/develop" } as Project;
 
-function renderPanel({ presentation = "docked", withApproval = false, project = PROJECT, cards }: { presentation?: TaskPanelPresentation; withApproval?: boolean; project?: Project; cards?: ReactNode } = {}) {
-	return render(
+type PanelOptions = { presentation?: TaskPanelPresentation; withApproval?: boolean; project?: Project; cards?: ReactNode };
+
+function renderPanel(options: PanelOptions = {}) {
+	return render(panelTree(options));
+}
+
+function panelTree({ presentation = "docked", withApproval = false, project = PROJECT, cards }: PanelOptions = {}) {
+	return (
 		<I18nProvider>
 			<div data-task-workspace="t1">{withApproval && <ApprovalCard approval={APPROVAL} onDecide={async () => {}} />}{cards}</div>
 			<SessionPanel ctx={{} as Context} taskId="t1" task={TASK} project={project} presentation={presentation} close={() => {}} />
-		</I18nProvider>,
+		</I18nProvider>
 	);
 }
 
@@ -209,6 +216,73 @@ describe("Session panel", () => {
 		expect(await screen.findByTestId("session-idle")).toBeTruthy();
 		expect(screen.queryByTestId("session-files")).toBeNull();
 		expect(request.getBranchStatus).not.toHaveBeenCalled();
+	});
+
+	describe("since you left", () => {
+		function Conversation({ newest }: { newest: string }) {
+			useLastSeenMarker("t1", newest);
+			return null;
+		}
+		const fileEdit = (n: number) => ({ kind: "tool" as const, id: `e${n}`, name: "edit", args: { path: `src/f${n}.ts` }, result: { text: "", isError: false } });
+		const spawn = (n: number) => ({ kind: "tool" as const, id: `s${n}`, name: "subagent", args: { label: `scan ${n}` } });
+
+		beforeEach(() => {
+			localStorage.clear();
+			resetLastSeenForTests();
+		});
+
+		it("opens with what the agent did since the user left, and says nothing on a first visit", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({
+				messages: [
+					{ id: "u0", at: "x", role: "user", text: "Fix the cleanup" },
+					{ id: "a1", at: "x", role: "assistant", blocks: [fileEdit(1), { kind: "text", text: "Found the cause: the terminal still holds the folder." }] },
+				],
+			}));
+			request.getBranchStatus.mockResolvedValue(branch([]));
+			const first = renderPanel({ cards: <Conversation newest="a1" /> });
+			await screen.findByTestId("session-waiting");
+			expect(screen.queryByTestId("session-since")).toBeNull();
+			first.unmount();
+			resetLastSeenForTests();
+
+			markSeen("t1", "u0", Date.now() - 14 * 60_000 - 5_000);
+			const view = renderPanel({ cards: <Conversation newest="a1" /> });
+			const since = await screen.findByTestId("session-since");
+			expect(since.querySelector("h3")?.textContent).toBe("Since you left · 14 min");
+			// The time away ends at arrival: staying on the page does not stretch it.
+			const now = Date.now();
+			vi.spyOn(Date, "now").mockReturnValue(now + 3 * 3_600_000);
+			view.rerender(panelTree({ cards: <Conversation newest="a1" /> }));
+			expect(screen.getByTestId("session-since").querySelector("h3")?.textContent).toBe("Since you left · 14 min");
+			vi.mocked(Date.now).mockRestore();
+			expect(screen.getByTestId("session-since-reply").textContent).toBe("Found the cause: the terminal still holds the folder.");
+			expect(since.textContent).toContain("1 reply · 1 file changed");
+			expect(screen.getByTestId("session-since-file").textContent).toBe("src/f1.ts");
+			expect(screen.queryByTestId("session-since-partial")).toBeNull();
+			// Nothing waits on the user, so the summary leads.
+			expect(screen.getByTestId("session-panel").querySelector("section")?.dataset.testid).toBe("session-since");
+		});
+
+		it("names five files and five subagents, counts the rest, and puts a pending decision above it", async () => {
+			const many = [1, 2, 3, 4, 5, 6, 7];
+			request.getHarnessConversation.mockResolvedValue(conversation({
+				approval: APPROVAL,
+				truncated: true,
+				messages: [{ id: "a1", at: "x", role: "assistant", blocks: [...many.map(fileEdit), ...many.map(spawn), { kind: "text", text: "Done." }] }],
+			}));
+			request.getBranchStatus.mockResolvedValue(branch([]));
+			markSeen("t1", "scrolled-out", Date.now() - 60_000);
+			renderPanel({ cards: <Conversation newest="a1" /> });
+
+			const since = await screen.findByTestId("session-since");
+			expect(screen.getAllByTestId("session-since-file")).toHaveLength(5);
+			expect(screen.getAllByTestId("session-since-subagent")).toHaveLength(5);
+			expect(since.textContent).toContain("+2 more files");
+			expect(since.textContent).toContain("+2 more subagents");
+			expect(screen.getByTestId("session-since-partial")).toBeTruthy();
+			const order = [...screen.getByTestId("session-panel").querySelectorAll("section")].map((section) => section.dataset.testid);
+			expect(order.indexOf("session-waiting")).toBeLessThan(order.indexOf("session-since"));
+		});
 	});
 
 	it("loads nothing while it is not the tab on screen", () => {

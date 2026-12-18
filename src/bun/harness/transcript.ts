@@ -7,6 +7,7 @@ import { open } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
+import { EDIT_ENTRY_TYPE } from "./edit";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
 import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, toolResultView } from "./tool-view";
 
@@ -259,13 +260,30 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 	const results = new Map<string, HarnessToolResult>();
 	// Parents are always written before their children, so one backward pass walks the active branch.
 	let wanted: string | null | undefined;
+	// The user message just walked past: an edit's marker is its parent (H8 item 8), or sits behind the model and
+	// thinking-level changes pi records at the start of a run (review 2683 W2).
+	let childUser: HarnessTranscriptMessage | null = null;
+	// A full page that ends on a user message waits for the entry before it, which says whether it was edited (N1).
+	let fullPage: boolean | null = null;
 	for await (const line of linesFromEnd(file)) {
 		const { head, parsed } = headOf(line);
 		// The session header is the tree's root, never a leaf; pi's own index skips it too.
 		if (!head || head.type === "session") continue;
 		if (wanted !== undefined && head.id !== wanted) continue;
 		wanted = head.parentId;
-		if (head.type === "message" && head.role === "toolResult") {
+		if (head.type === "model_change" || head.type === "thinking_level_change") {
+			if (wanted === null) break;
+			continue;
+		}
+		const child = childUser;
+		childUser = null;
+		if (head.type === "custom" && child?.role === "user" && line.whole().includes(`"${EDIT_ENTRY_TYPE}"`)) {
+			if ((parsed ?? parseLine(line, true))?.customType === EDIT_ENTRY_TYPE) child.edited = true;
+		}
+		if (fullPage !== null) return page(fullPage);
+		if (head.type === "custom") {
+			// Edit markers and other custom entries carry no message.
+		} else if (head.type === "message" && head.role === "toolResult") {
 			const entry = parsed ?? parseLine(line, true);
 			const result = entry?.message;
 			if (typeof result?.toolCallId === "string") results.set(result.toolCallId, toolResultView(result, result.isError === true, typeof result.toolName === "string" ? result.toolName : undefined, head.id));
@@ -273,7 +291,11 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 			const entry = parsed ?? parseLine(line);
 			const message = entry ? toMessage(entry, results) : null;
 			if (message) newestFirst.push(message);
-			if (newestFirst.length >= limit) return page(wanted !== null);
+			if (message?.role === "user") childUser = message;
+			if (newestFirst.length >= limit) {
+				if (message?.role !== "user" || wanted === null) return page(wanted !== null);
+				fullPage = true;
+			}
 		} else if (head.type === "compaction") {
 			const entry = parsed ?? parseLine(line, true);
 			if (typeof entry?.id === "string") {

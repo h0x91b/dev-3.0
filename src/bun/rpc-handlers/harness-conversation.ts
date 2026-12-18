@@ -233,6 +233,13 @@ export const harnessConversationHandlers = {
 		conversations.reopen(task.id);
 		return conversations.send(project, task, params.text);
 	},
+	async editHarnessMessage(params: { projectId: string; taskId: string; entryId: string; text: string }) {
+		const { project, task } = await harnessTask(params);
+		assertAwake(task);
+		if (typeof params.entryId !== "string" || params.entryId === "" || typeof params.text !== "string") throw new Error("An edit names a message and its new text");
+		conversations.reopen(task.id);
+		return conversations.edit(project, task, params.entryId, params.text);
+	},
 	async answerHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string; option: number }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
