@@ -4,7 +4,7 @@ import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { useLastSeenMarker } from "../harness/last-seen";
-import { carryLiveItemTabs, ItemScopeContext, liveItemScope, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
+import { carryLiveItemTabs, ItemScopeContext, liveItemScope, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useT } from "../i18n";
@@ -559,17 +559,19 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		return byCall;
 	}, [messages]);
 
+	const turnLive = live !== null;
 	const [openTools, setOpenTools] = useState<ReadonlySet<string>>(() => new Set());
 	// A row opened, in place or as a tab, while its message streamed stays open once that message is stored.
 	// Before paint, so the row never shows a frame closed.
 	useLayoutEffect(() => {
 		const storedMessageOf = (callId: string) => callMessages.get(callId);
 		carryLiveItemTabs(taskId, storedMessageOf);
+		if (!turnLive) settleLiveItemTabs(taskId);
 		setOpenTools((current) => {
 			const carried = [...current].map((key) => storedItemIdOf(key, storedMessageOf) ?? key);
 			return carried.some((key) => !current.has(key)) ? new Set(carried) : current;
 		});
-	}, [taskId, callMessages]);
+	}, [taskId, callMessages, turnLive]);
 	const openToolsValue = useMemo<OpenTools>(
 		() => ({
 			open: openTools,

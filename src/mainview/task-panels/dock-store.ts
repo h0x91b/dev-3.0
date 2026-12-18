@@ -157,6 +157,8 @@ export function replaceTaskPanel(taskId: string, from: string, to: string): void
 	const dock = getTaskDock(taskId);
 	if (!dock.open.includes(from) || dock.open.includes(to)) return;
 	const swap = (id: string) => (id === from ? to : id);
+	// The tab and its panel remount under the new id; focus inside either would drop to the page.
+	if (focusIsOnPanel(taskId, from, dock.active)) pendingFocus = { target: "tab", taskId, panelId: to };
 	setDock(taskId, { open: dock.open.map(swap), active: dock.active === from ? to : dock.active, floating: dock.floating.map(swap) });
 }
 
@@ -185,6 +187,21 @@ let pendingFocus: DockFocus | null = null;
 function focusIsInDock(): boolean {
 	const el = typeof document === "undefined" ? null : document.activeElement;
 	return !!el?.closest?.(`[${DOCK_REGION_ATTR}]`);
+}
+
+/** Marks the task dock's panel body; its value is the task id. */
+export const DOCK_BODY_ATTR = "data-task-dock-body";
+
+export function tabDomId(taskId: string, panelId: string): string {
+	return `task-dock-tab-${taskId}-${panelId.replace(/[^\w-]/g, "_")}`;
+}
+
+/** Focus is on the panel's tab, or inside its body while it is the one in front. */
+function focusIsOnPanel(taskId: string, panelId: string, active: string | null): boolean {
+	const el = typeof document === "undefined" ? null : document.activeElement;
+	const tab = el?.closest?.('[role="tab"]');
+	if (tab) return tab.id === tabDomId(taskId, panelId);
+	return active === panelId && el?.closest?.(`[${DOCK_BODY_ATTR}]`)?.getAttribute(DOCK_BODY_ATTR) === taskId;
 }
 
 /**

@@ -66,7 +66,9 @@ already hosts the artifact and agent-output panels in the same place, with tabs,
   An item is keyed by its message and its call id (`ItemScopeContext`: `m:<entry id>` once stored, `run:<run id>`
   while streaming), because a provider may repeat a call id across turns. When pi stores the streaming message, the
   view moves an open live tab to the stored key in place (`carryLiveItemTabs`, `replaceTaskPanel`), and a row opened
-  inline stays open the same way. A subagent card is an item too, keyed the same way by the parent's call id, which
+  inline stays open the same way. The swap remounts the tab and its panel, so focus on either moves to the new tab.
+  A live tab whose call never got stored (the turn failed or stopped first) says "No result" once no turn runs
+  (`settleLiveItemTabs`). Two calls with one id inside one turn still share a tab, as the live tool state does. A subagent card is an item too, keyed the same way by the parent's call id, which
   exists before the child starts. Never by `subagentId`, which old sessions repeat and which is unknown until the
   child starts. Its tab reads the child's steps itself and opens them in place (`InlineToolsContext`), so a step
   never spawns a tab of its own.

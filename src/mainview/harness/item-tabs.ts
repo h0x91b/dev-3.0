@@ -192,6 +192,22 @@ export function carryLiveItemTabs(taskId: string, storedMessageOf: (callId: stri
 	}
 }
 
+/**
+ * Once no turn runs, a live turn's tab whose call never reached the transcript (a turn that failed or stopped
+ * first) has no row left to update it: it stops showing Running and says there is no result.
+ */
+export function settleLiveItemTabs(taskId: string): void {
+	const prefix = itemPanelId(taskId, "");
+	let changed = false;
+	for (const panelId of getTaskDock(taskId).open) {
+		const item = items.get(panelId);
+		if (!item || item.state !== "running" || !panelId.startsWith(prefix) || !LIVE_ITEM.test(panelId.slice(prefix.length))) continue;
+		items.set(panelId, { ...item, state: "unfinished" });
+		changed = true;
+	}
+	if (changed) notifyItems();
+}
+
 export function resetHarnessItemsForTests(): void {
 	setHarnessItemRegistrar(null);
 }

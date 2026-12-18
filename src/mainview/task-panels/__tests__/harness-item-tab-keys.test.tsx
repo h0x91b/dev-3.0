@@ -7,7 +7,7 @@ import { itemPanelId } from "../../harness/item-tabs";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
-import { getTaskDock, openTaskPanel } from "../dock-store";
+import { getTaskDock, openTaskPanel, tabDomId } from "../dock-store";
 import { installTaskPanelBuiltins } from "./install-builtins";
 
 const request = vi.hoisted(() => ({
@@ -116,5 +116,149 @@ describe("item tab keys (review 2684 delta W1)", () => {
 		expect(getTaskDock("t1").open).not.toContain(live);
 		await waitFor(() => expect(screen.getAllByTestId("harness-item-panel").some((panel) => panel.textContent?.includes("built"))).toBe(true));
 		expect(row("make").getAttribute("aria-current")).toBe("true");
+	});
+
+	it("moves focus to the carried tab when it was on the live tab (review 2687 W1)", async () => {
+		renderScreen();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		push({ runId: "run-1", kind: "turn-started", prompt: "go", at: "" });
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "make" } });
+		fireEvent.click(row("make"), { detail: 0 });
+		await waitFor(() => expect(document.activeElement?.id).toBe(tabDomId("t1", itemPanelId("t1", "run:run-1/b"))));
+
+		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text: "go", at: "" }, reply("a1", [bash("b", "make", "built")])]));
+		push({ runId: "run-1", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(getTaskDock("t1").active).toBe(itemPanelId("t1", "m:a1/b")));
+		await waitFor(() => expect(document.activeElement?.id).toBe(tabDomId("t1", itemPanelId("t1", "m:a1/b"))));
+	});
+
+	it("moves focus to the carried tab when it was inside the live tab's panel", async () => {
+		renderScreen();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		push({ runId: "run-1", kind: "turn-started", prompt: "go", at: "" });
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "make" } });
+		fireEvent.click(row("make"));
+		const panel = await screen.findByTestId("harness-item-panel");
+		panel.tabIndex = -1;
+		panel.focus();
+		expect(document.activeElement).toBe(panel);
+
+		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text: "go", at: "" }, reply("a1", [bash("b", "make", "built")])]));
+		push({ runId: "run-1", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(document.activeElement?.id).toBe(tabDomId("t1", itemPanelId("t1", "m:a1/b"))));
+	});
+
+	it("leaves focus alone when it was outside the dock at the handover", async () => {
+		renderScreen();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		push({ runId: "run-1", kind: "turn-started", prompt: "go", at: "" });
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "make" } });
+		fireEvent.click(row("make"));
+		const composer = screen.getByRole("textbox");
+		composer.focus();
+
+		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text: "go", at: "" }, reply("a1", [bash("b", "make", "built")])]));
+		push({ runId: "run-1", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(getTaskDock("t1").active).toBe(itemPanelId("t1", "m:a1/b")));
+		expect(document.activeElement).toBe(composer);
+	});
+
+	it("carries a tab to the newest stored message holding its call", async () => {
+		renderScreen();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		push({ runId: "run-1", kind: "turn-started", prompt: "go", at: "" });
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "make" } });
+		fireEvent.click(row("make"));
+
+		request.getHarnessConversation.mockResolvedValue(conversation([reply("a0", [bash("b", "make old", "old")]), { id: "u1", role: "user", text: "go", at: "" }, reply("a1", [bash("b", "make", "built")])]));
+		push({ runId: "run-1", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(getTaskDock("t1").active).toBe(itemPanelId("t1", "m:a1/b")));
+		expect(getTaskDock("t1").open).not.toContain(itemPanelId("t1", "m:a0/b"));
+	});
+
+	it("stops a live tab from spinning when its turn fails before the call is stored (review 2687 W3)", async () => {
+		renderScreen();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		push({ runId: "run-1", kind: "turn-started", prompt: "go", at: "" });
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "make" } });
+		push({ runId: "run-1", kind: "tool-progress", toolCallId: "b", tail: "half way" });
+		fireEvent.click(row("make"));
+		const live = itemPanelId("t1", "run:run-1/b");
+		await waitFor(() => expect(screen.getByTestId("harness-item-panel").textContent).toContain("Running"));
+
+		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text: "go", at: "" }]));
+		push({ runId: "run-1", kind: "turn-ended", outcome: "failed", error: "boom" });
+		await waitFor(() => expect(screen.getByTestId("harness-item-panel").textContent).toContain("No result"));
+		const text = screen.getByTestId("harness-item-panel").textContent ?? "";
+		expect(text).not.toContain("Running");
+		expect(text).toContain("half way");
+		expect(getTaskDock("t1").open).toContain(live);
+	});
+
+	it("keeps a live tab running while its turn still runs", async () => {
+		renderScreen();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		push({ runId: "run-1", kind: "turn-started", prompt: "go", at: "" });
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "make" } });
+		fireEvent.click(row("make"));
+		await waitFor(() => expect(screen.getByTestId("harness-item-panel").textContent).toContain("Running"));
+		push({ runId: "run-1", kind: "tool-progress", toolCallId: "b", tail: "more" });
+		await waitFor(() => expect(screen.getByTestId("harness-item-panel").textContent).toContain("more"));
+		expect(screen.getByTestId("harness-item-panel").textContent).toContain("Running");
+	});
+
+	it("leaves focus on another tab, or in another panel's body, at the handover", async () => {
+		renderScreen();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		openTaskPanel("t1", "builtin:session-panel", { activate: false });
+		push({ runId: "run-1", kind: "turn-started", prompt: "go", at: "" });
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "make" } });
+		fireEvent.click(row("make"));
+		const session = await waitFor(() => {
+			const tab = document.getElementById(tabDomId("t1", "builtin:session-panel"));
+			if (!tab) throw new Error("no session tab");
+			return tab;
+		});
+		session.focus();
+
+		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text: "go", at: "" }, reply("a1", [bash("b", "make", "built")])]));
+		push({ runId: "run-1", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(getTaskDock("t1").open).toContain(itemPanelId("t1", "m:a1/b")));
+		expect(document.activeElement).toBe(session);
+	});
+
+	it("leaves focus in the body when another panel is in front at the handover", async () => {
+		renderScreen();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		openTaskPanel("t1", "builtin:session-panel", { activate: false });
+		push({ runId: "run-1", kind: "turn-started", prompt: "go", at: "" });
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "make" } });
+		fireEvent.click(row("make"));
+		act(() => openTaskPanel("t1", "builtin:session-panel", { activate: true }));
+		const body = screen.getByTestId("task-dock-body");
+		body.tabIndex = -1;
+		body.focus();
+
+		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text: "go", at: "" }, reply("a1", [bash("b", "make", "built")])]));
+		push({ runId: "run-1", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(getTaskDock("t1").open).toContain(itemPanelId("t1", "m:a1/b")));
+		expect(document.activeElement).toBe(body);
+	});
+
+	it("keeps a finished call's result on its tab when the turn fails before storing it", async () => {
+		renderScreen();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		push({ runId: "run-1", kind: "turn-started", prompt: "go", at: "" });
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "make" } });
+		push({ runId: "run-1", kind: "tool-ended", toolCallId: "b", result: { text: "all built", isError: false } });
+		fireEvent.click(row("make"));
+		await waitFor(() => expect(screen.getByTestId("harness-item-panel").textContent).toContain("all built"));
+
+		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text: "go", at: "" }]));
+		push({ runId: "run-1", kind: "turn-ended", outcome: "failed", error: "boom" });
+		await waitFor(() => expect(screen.queryAllByTestId("harness-tool-card")).toHaveLength(0));
+		const text = screen.getByTestId("harness-item-panel").textContent ?? "";
+		expect(text).toContain("all built");
+		expect(text).not.toContain("No result");
 	});
 });
