@@ -42,6 +42,7 @@ import { OPEN_AGENT_TRAFFIC_LOG_EVENT } from "../agent-traffic-events";
 import ConnectionQualityIndicator from "./ConnectionQualityIndicator";
 import BottomSheet from "./BottomSheet";
 import Tooltip from "./Tooltip";
+import TmuxServerPill from "./TmuxServerPill";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
 import { useProjectTerminalRunning } from "../hooks/useProjectTerminalRunning";
 import { useMobileBrowser } from "../hooks/useMobileBrowser";
@@ -1435,6 +1436,10 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 						onOpenLog={() => window.dispatchEvent(new CustomEvent(OPEN_AGENT_TRAFFIC_LOG_EVENT))}
 					/>
 				</HideableControl>
+
+				{/* A server that lost folder access breaks every terminal, so this warning never
+				    folds into the kebab: the phone is where the old launch toast went unseen. */}
+				<TmuxServerPill compact={compact} narrow={isNarrow} />
 
 				{/* Prevent-sleep lives in the kebab sheet only, at every width: it is on for
 				    everyone and practically never switched off, so a permanent header slot
