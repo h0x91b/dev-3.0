@@ -94,7 +94,10 @@ function dropReleasedModifiers(e: Event): void {
 	let dropped = false;
 	for (const code of heldKeys.keys()) {
 		const flag = MODIFIER_FLAG_OF_CODE[code];
-		if (flag && flags[flag] === false) dropped = heldKeys.delete(code) || dropped;
+		if (flag && flags[flag] === false) {
+			heldKeys.delete(code);
+			dropped = true;
+		}
 	}
 	if (dropped) stampRelease(Date.now());
 }
