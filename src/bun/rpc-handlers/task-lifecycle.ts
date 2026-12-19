@@ -432,6 +432,11 @@ async function debugEmitTaskSound(params: { status: "completed" | "cancelled" })
 	return { pushed };
 }
 
+/** A dev3 variant's effort pick for the task patch; a launch that picked none keeps the task's own. */
+function launchEffort(variant: LaunchVariant): Pick<Task, "harnessThinkingLevel"> {
+	return variant.harnessThinkingLevel !== undefined ? { harnessThinkingLevel: variant.harnessThinkingLevel } : {};
+}
+
 /**
  * Activate a task with the variants the user composed in the agent-request
  * dialog, the way the launch modal does. Used by the approved agent-initiated
@@ -447,11 +452,6 @@ async function debugEmitTaskSound(params: { status: "completed" | "cancelled" })
  * asynchronously, exactly like a launch from the board. The returned array is
  * in variant order and always holds at least one task.
  */
-/** A dev3 variant's effort pick for the task patch; a launch that picked none keeps the task's own. */
-function launchEffort(variant: LaunchVariant): Pick<Task, "harnessThinkingLevel"> {
-	return variant.harnessThinkingLevel !== undefined ? { harnessThinkingLevel: variant.harnessThinkingLevel } : {};
-}
-
 export async function launchTaskWithAgentChoice(params: {
 	taskId: string;
 	projectId: string;

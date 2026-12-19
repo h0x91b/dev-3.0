@@ -333,6 +333,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		type Out = {
 			softMeters: string[][][];
 			plainMeters: string[][][];
+			changed: { meters: string[][][]; records: unknown[]; plainRecords: unknown[]; softRecords: number; users: string[] };
+			astra: Record<"wide" | "mini" | "miniAccount" | "account" | "override" | "switch", unknown[]>;
+			astraSwitchMeters: string[][][];
 			hard: { outcomes: string[]; compactions: number };
 			roomy: { outcomes: string[]; compactions: number };
 			own: { outcome: string; toolResults: string[]; summaries: string[]; askedWith: boolean[] };
@@ -362,6 +365,56 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			const plain = plainMeters.flat().pop() as string[];
 			expect(plain.some((line) => line.includes("soft limit"))).toBe(false);
 			expect((softMeters.flat().pop() as string[]).slice(0, plain.length).map((line) => line.replace(WORDS, ""))).toEqual(plain);
+		});
+
+		it("rewrites no line already sent when the limits change mid-session: only the next turn's lines use them", () => {
+			const { changed } = output<Out>("context-limits");
+			const calls = changed.meters.flat();
+			calls.slice(1).forEach((meters, index) => expect(meters.slice(0, calls[index].length)).toEqual(calls[index]));
+			// The 20 % words from the first turns stay in the third turn's request, under the default limits.
+			expect((calls[calls.length - 1] as string[]).filter((line) => line.endsWith(WORDS)).length).toBeGreaterThan(0);
+			// One entry per change, the first with what came before it; unchanged limits add none.
+			expect(changed.records).toEqual([
+				{ soft: 0.2, compactsAt: 0.75, before: { soft: 0.2, compactsAt: 0.75 } },
+				{ soft: 0.7, compactsAt: 0.75 },
+			]);
+			expect(changed.softRecords).toBe(1);
+			// Under the defaults the lines before the first entry keep the old 60 % default they were written with.
+			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, before: { soft: 0.6, compactsAt: 0.75 } }]);
+			expect(changed.users).toEqual(["one", "two", "three"]);
+		});
+
+		it("pins GPT Astra's token limits as a share of a window large enough for them: they beat the account's values, an override beats them", () => {
+			const { astra } = output<Out>("context-limits");
+			const only = (records: unknown[]) => {
+				expect(records).toHaveLength(1);
+				return records[0] as { soft: number; compactsAt: number; before?: { soft: number; compactsAt: number } };
+			};
+			// 1.05M: warns at 220k, compacts at 300k. What came before is the old default, without family limits.
+			const wide = only(astra.wide);
+			expect(wide.soft * 1_050_000).toBeCloseTo(220_000, -1);
+			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
+			expect(wide.before).toEqual({ soft: 0.6, compactsAt: 0.85 });
+			// 272k: no family default (review 2697 N2), so 70/85, or the account's values.
+			expect(only(astra.mini)).toEqual({ soft: 0.7, compactsAt: 0.85, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(only(astra.miniAccount)).toMatchObject({ soft: 0.5, compactsAt: 0.6 });
+			expect(only(astra.account).soft * 1_050_000).toBeCloseTo(220_000, -1);
+			expect(only(astra.override)).toMatchObject({ soft: 0.3, compactsAt: 0.4 });
+		});
+
+		it("records each window's limits as one conversation moves between 272k and 1.05M, and resends each model the lines it saw unchanged", () => {
+			const { astra, astraSwitchMeters } = output<Out>("context-limits");
+			const [mini, wide, ...back] = astra.switch as { soft: number; compactsAt: number; before?: unknown }[];
+			expect(mini).toEqual({ soft: 0.7, compactsAt: 0.85, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(wide.soft * 1_050_000).toBeCloseTo(220_000, -1);
+			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
+			expect(back).toEqual([{ soft: 0.7, compactsAt: 0.85 }, wide]);
+			// Lines render against the window in use, so each model's own requests extend each other; its cache is its own.
+			for (const turns of [[0, 2], [1, 3]]) {
+				const calls = turns.flatMap((index) => astraSwitchMeters[index]);
+				expect(calls.length).toBeGreaterThan(2);
+				calls.slice(1).forEach((meters, index) => expect(meters.slice(0, calls[index].length)).toEqual(calls[index]));
+			}
 		});
 
 		it("has pi compact past the hard limit, and not under it", () => {
