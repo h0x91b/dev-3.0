@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { resolveDev3Home } from "../../shared/dev3-home";
-import { TMUX_MIRROR_DIR, executableDeleted, parseLsofExecutable, serverMirror } from "../../shared/tmux-server-executable";
+import { TMUX_MIRROR_DIR } from "../../shared/tmux-server-executable";
 import { createLogger } from "../logger";
 import { type LsofResult, runLsof } from "../lsof-scan";
 import { spawnSync as defaultSpawnSync } from "../spawn";
@@ -32,8 +32,6 @@ const log = createLogger("tmux");
 const PROBE_TIMEOUT_MS = 3_000;
 const READY_TIMEOUT_MS = 2_000;
 const READY_POLL_MS = 20;
-/** `launchctl print` exits with this when the job is not loaded. */
-const LAUNCHCTL_NO_SUCH_SERVICE = 113;
 /** A younger mirror may be another instance's, built a moment before it starts its server. */
 const MIRROR_PRUNE_MIN_AGE_MS = 10 * 60_000;
 /** Written once every file of a mirror is linked. */
@@ -383,76 +381,4 @@ export function ensureLaunchdServer(
 	launchctl(["bootout", target], deps);
 	log.warn("launchd tmux server did not come up; tmux will start its own server", { label });
 	return "fallback";
-}
-
-/**
- * True when a bundled-tmux server is running on `socket` but launchd does not
- * own it — a server an older dev3 daemonized, still exposed to the TCC loss
- * until it restarts. Any doubt answers false: this only drives a hint.
- */
-export function predatesLaunchdServer(
-	opts: { binary: string; socket: string; env?: Record<string, string | undefined> },
-	deps: LaunchdServerDeps = defaultDeps,
-): boolean {
-	const binary = deps.realpath(opts.binary);
-	if (!binary || !usesLaunchdServer(deps.platform, binary)) return false;
-	const serverPid = liveServerPid(binary, opts.socket, deps);
-	if (serverPid === null) return false;
-
-	const label = launchdLabel(tmuxSocketPath(opts.socket, opts.env ?? process.env, deps.uid));
-	const job = launchctl(["print", `gui/${deps.uid}/${label}`], deps, "pipe");
-	if (job.exitedDueToTimeout) return false;
-	if (job.exitCode === LAUNCHCTL_NO_SUCH_SERVICE) return true;
-	if (job.exitCode !== 0) return false;
-	const jobPid = Number(/^\s*pid = (\d+)/m.exec(new TextDecoder().decode(job.stdout ?? new Uint8Array()))?.[1]);
-	return jobPid !== serverPid;
-}
-
-function liveServerPid(binary: string, socket: string, deps: LaunchdServerDeps): number | null {
-	const server = deps.spawnSync([binary, "-L", socket, "display-message", "-p", "#{pid}"], {
-		stdout: "pipe",
-		stderr: "ignore",
-		timeout: PROBE_TIMEOUT_MS,
-	});
-	if (server.exitCode !== 0 || server.exitedDueToTimeout) return null;
-	const pid = Number(new TextDecoder().decode(server.stdout ?? new Uint8Array()).trim());
-	return Number.isInteger(pid) && pid > 0 ? pid : null;
-}
-
-/** The program text of `pid` as lsof sees it now: it follows a move, unlike argv or `ps -o comm=`. */
-function processExecutable(pid: number, deps: LaunchdServerDeps) {
-	const result = deps.spawnSync(["/usr/sbin/lsof", "-a", "-p", String(pid), "-d", "txt", "-Fikn"], {
-		stdout: "pipe",
-		stderr: "ignore",
-		timeout: PROBE_TIMEOUT_MS,
-	});
-	if (result.exitCode !== 0 || result.exitedDueToTimeout) return null;
-	return parseLsofExecutable(new TextDecoder().decode(result.stdout ?? new Uint8Array()));
-}
-
-/**
- * Whether the live server on `socket` is at risk of losing folder access. `deleted`: its file has no
- * links left (an update replaced or removed the bundle it ran from), which macOS 27 answers by denying
- * every pane at its next check. A server running from this bundle, or from a mirror (`mirrorBundle`)
- * whose bundle is still installed, is fine; a mirror that outlived its bundle is `deleted` too.
- * `elsewhere`: another dev3 bundle, lost once that copy is deleted. Any doubt answers null:
- * this only drives a hint.
- */
-export function staleServerBinary(
-	opts: { binary: string; socket: string },
-	deps: LaunchdServerDeps = defaultDeps,
-): "deleted" | "elsewhere" | null {
-	const binary = deps.realpath(opts.binary);
-	if (!binary || !usesLaunchdServer(deps.platform, binary)) return null;
-	const serverPid = liveServerPid(binary, opts.socket, deps);
-	if (serverPid === null) return null;
-	const executable = processExecutable(serverPid, deps);
-	if (!executable) return null;
-	if (executableDeleted(executable, deps.inode)) return "deleted";
-	const mirror = serverMirror(executable, deps.mirrorRoot(), deps.pathExists);
-	if (mirror) return mirror.orphaned ? "deleted" : null;
-	if (executable.path === binary) return null;
-	// A file that still has a link is not gone, even when lsof is left with a bare `/tmux` for it.
-	if (executable.links === null && !deps.pathExists(executable.path)) return "deleted";
-	return usesLaunchdServer(deps.platform, executable.path) && deps.pathExists(executable.path) ? "elsewhere" : null;
 }

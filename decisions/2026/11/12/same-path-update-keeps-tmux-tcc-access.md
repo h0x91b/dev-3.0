@@ -1,5 +1,8 @@
 # A same-path update keeps the tmux server's folder access
 
+> Its notice invariant (a replaced file is no reason to restart) is restored on 2026-12-18 by
+> `decisions/2026/12/18/restart-terminals-only-on-tmux-version-change.md`, now pinned by a test.
+
 > Superseded on 2026-11-24 by `decisions/2026/11/24/tmux-server-runs-from-a-hardlink-mirror.md`: on macOS 27 the
 > path fallback did not hold, so the server now runs from a hardlink mirror and a `k0` executable is `deleted` again.
 

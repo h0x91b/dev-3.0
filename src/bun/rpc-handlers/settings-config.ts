@@ -875,7 +875,7 @@ async function getRosettaWarning(): Promise<RosettaWarningInfo> {
 }
 
 const tmuxServerNotice = createTmuxServerNotice({
-	read: () => ({ predatesLaunchd: tmux.serverPredatesLaunchd(), staleBinary: tmux.serverBinaryStale() }),
+	read: async () => ({ versionSkew: await tmux.serverVersionSkew() }),
 	now: Date.now,
 	warn: (message, data) => log.warn(message, data),
 });
