@@ -15,6 +15,8 @@ export interface LiveModel {
 	provider: string;
 	id: string;
 	name: string;
+	/** dev3's own harness only: the efforts a reasoning model takes, listed when there is a choice. */
+	thinkingLevels?: string[];
 }
 
 export type AgentLiveModels = { status: "unknown" } | { status: "resolved"; models: LiveModel[] };

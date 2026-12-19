@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import type { AgentLaunchRequest, CodingAgent, GlobalSettings } from "../../shared/types";
@@ -56,13 +56,17 @@ vi.mock("../rpc", () => ({
 let pickerHooks: {
 	onChange?: (next: { agentId: string | null; configId: string | null }) => void;
 	onAccountChange?: (accountId: string | null | undefined) => void;
+	onThinkingLevelChange?: (level: string | null | undefined) => void;
+	taskThinkingLevel?: string | null;
 } = {};
 vi.mock("../components/AgentConfigPicker", () => ({
 	default: (props: {
 		onChange?: (next: { agentId: string | null; configId: string | null }) => void;
 		onAccountChange?: (accountId: string | null | undefined) => void;
+		onThinkingLevelChange?: (level: string | null | undefined) => void;
+		taskThinkingLevel?: string | null;
 	}) => {
-		pickerHooks = { onChange: props.onChange, onAccountChange: props.onAccountChange };
+		pickerHooks = { onChange: props.onChange, onAccountChange: props.onAccountChange, onThinkingLevelChange: props.onThinkingLevelChange, taskThinkingLevel: props.taskThinkingLevel };
 		return <div data-testid="agent-config-picker" />;
 	},
 }));
@@ -934,6 +938,27 @@ describe("AgentLaunchRequestModal — dev3", () => {
 		await waitFor(() => expect(accept).toBeEnabled());
 		await user.click(accept);
 		expect(onRespond).toHaveBeenCalledWith(true, expect.objectContaining({ variants: [{ agentId: "builtin-dev3", configId: "dev3-ask-changes" }] }));
+	});
+
+	it("sends the effort picked in the row with the launch (review 2680 S2)", async () => {
+		const user = userEvent.setup();
+		const { onRespond } = renderModal();
+		const accept = screen.getByTestId("agent-launch-accept");
+		await waitFor(() => expect(accept).toBeEnabled());
+		act(() => pickerHooks.onThinkingLevelChange?.("high"));
+		await user.click(accept);
+		expect(onRespond).toHaveBeenCalledWith(true, expect.objectContaining({ variants: [{ agentId: "builtin-dev3", configId: "dev3-ask-changes", harnessThinkingLevel: "high" }] }));
+	});
+
+	it("starts the effort row on the task's stored level, not Default (review 2680 delta N-b)", async () => {
+		renderModal(makeRequest({ taskThinkingLevel: "high" }));
+		await waitFor(() => expect(pickerHooks.taskThinkingLevel).toBe("high"));
+	});
+
+	it("offers Default when the task stores no level (review 2680 delta N-b)", async () => {
+		renderModal();
+		await waitFor(() => expect(screen.getByTestId("agent-config-picker")).toBeInTheDocument());
+		expect(pickerHooks.taskThinkingLevel).toBeNull();
 	});
 
 	it("blocks approval and holds the countdown while a dev3 row has no signed-in account (review-2583 W5)", async () => {

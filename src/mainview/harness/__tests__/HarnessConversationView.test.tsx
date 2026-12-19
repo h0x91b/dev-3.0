@@ -1874,7 +1874,9 @@ describe("composer commands and skills (H8 item 6)", () => {
 			await screen.findByTestId("harness-composer");
 			fireEvent.click(screen.getByTestId("harness-settings-chip"));
 			await waitFor(() => expect(screen.getByTestId("harness-effort")).toBeInTheDocument());
-			expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("Account default");
+			// The default names the model the % and the levels belong to (review 2678 D2).
+			expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("Account default · Fake");
+			expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("Account default · Fake");
 		});
 
 		it("shows no effort for a model without reasoning levels", async () => {

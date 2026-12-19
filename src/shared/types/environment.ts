@@ -47,18 +47,14 @@ export type LaunchLocationIssue = {
 	reason: string;
 } | null;
 
-/**
- * macOS: why task terminals on the live tmux server can lose folder access, or
- * cannot be driven. `deleted`: nothing is left at the server tmux's path, so
- * access goes at macOS's next check; `elsewhere`: another dev3 bundle, lost once
- * that copy is deleted; `incompatible`: this app's tmux cannot speak its protocol.
- */
-export type StaleTmuxServer = "deleted" | "elsewhere" | "incompatible";
+/** The live tmux server runs another tmux version than the binary dev3 drives it with now. */
+export type TmuxServerVersionSkew = { serverVersion: string; clientVersion: string };
 
-export type TmuxServerNotice = {
-	predatesLaunchd: boolean;
-	staleBinary: StaleTmuxServer | null;
-};
+/**
+ * What the header's "Restart terminals" pill shows. Only a tmux version change asks for a restart;
+ * a replaced, moved or deleted tmux file never does (decisions/2026/12/18/restart-terminals-only-on-tmux-version-change.md).
+ */
+export type TmuxServerNotice = { versionSkew: TmuxServerVersionSkew | null };
 
 /** What restarting the default tmux server would end, so its confirm can name it. */
 export type TmuxRestartImpact = {

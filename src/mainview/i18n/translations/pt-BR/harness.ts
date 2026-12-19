@@ -114,6 +114,7 @@ const harness = {
 	"harness.accountSignedOut": "Desconectada. Entre de novo nesta conta para continuar.",
 	"harness.model": "Modelo",
 	"harness.modelDefault": "Padrão da conta",
+	"harness.modelDefaultNamed": "Padrão da conta · {model}",
 	"harness.searchModels": "Buscar modelos",
 	"harness.modelsLoading": "Carregando modelos…",
 	"harness.modelsFailed": "Não foi possível listar os modelos desta conta",
