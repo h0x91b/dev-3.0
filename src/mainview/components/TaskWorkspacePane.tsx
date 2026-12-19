@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { Dispatch, MutableRefObject } from "react";
+import type { Dispatch, DragEvent, MutableRefObject } from "react";
 import type { Project, Task } from "../../shared/types";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { getTaskOpenMode, taskClosedHomeRoute, type AppAction, type Route } from "../state";
@@ -18,6 +18,11 @@ import { openTaskPanel } from "../task-panels/dock-store";
 import { SESSION_PANEL_ID } from "../task-panels/session-panel";
 import { TerminalCompanion } from "../terminal-companion/TerminalCompanion";
 import { useYaziLauncher } from "./task-info-panel/useYaziLauncher";
+import { hasFiles } from "../harness/composer-images";
+
+function swallowFileDrop(e: DragEvent<HTMLDivElement>): void {
+	if (hasFiles(e.dataTransfer)) e.preventDefault();
+}
 
 interface TaskWorkspacePaneProps {
 	projectId: string;
@@ -118,7 +123,13 @@ function TaskWorkspacePane({
 
 	return (
 		<div ref={workspaceRef} className="h-full w-full relative overflow-hidden" data-task-workspace={taskId} data-help-id={immersive ? undefined : "terminal.task"} data-tour-anchor={immersive ? undefined : "task.terminal"}>
-			<div className={inlineDiffRequest ? "h-full hidden" : "h-full flex min-w-0"}>
+			<div
+				className={inlineDiffRequest ? "h-full hidden" : "h-full flex min-w-0"}
+				// A dev3 task has no worktree upload: a file that misses the conversation and lands on the dock must not
+				// leave the app for the browser's own view of it (review 2693 N8).
+				onDragOver={harness ? swallowFileDrop : undefined}
+				onDrop={harness ? swallowFileDrop : undefined}
+			>
 				{/* key={taskId} forces a fresh TaskTerminal instance per task.
 				   Without it, the previous task's cached `ptyUrl` state is
 				   still in scope when `taskId` changes, so TerminalView

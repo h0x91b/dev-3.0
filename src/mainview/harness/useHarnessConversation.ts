@@ -20,6 +20,8 @@ export interface HarnessLiveTurn {
 	prompt: string;
 	/** The host's split of a turn it delivered from the inbox: who sent each piece. */
 	parts?: HarnessUserPart[];
+	/** How many images its prompt carries (A1). */
+	images?: number;
 	blocks: HarnessLiveBlock[];
 	/** The last text or thinking block is still arriving; a delta of its kind continues it. */
 	open: boolean;
@@ -106,7 +108,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			if (event.projectId !== projectId || event.taskId !== taskId) return;
 			if (event.kind === "turn-started") {
 				setEnded(null);
-				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}) });
+				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), ...(event.images ? { images: event.images } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}) });
 				return;
 			}
 			if (event.kind === "turn-ended") {

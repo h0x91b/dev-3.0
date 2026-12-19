@@ -17,6 +17,7 @@ const request = vi.hoisted(() => ({
 	listExtensions: vi.fn(),
 	getHarnessUsage: vi.fn(),
 	readFilePreview: vi.fn(),
+	readHarnessMessageImage: vi.fn(async ({ index }: { index: number }) => ({ dataUrl: index === 0 ? "data:image/png;base64,aW1n" : null })),
 }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 
@@ -78,6 +79,43 @@ beforeEach(async () => {
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [] });
 	request.getHarnessUsage.mockResolvedValue({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0 });
 	await installTaskPanelBuiltins();
+});
+
+describe("image tabs (A1)", () => {
+	it("opens an attached image as a dock tab named for its place, and says so when the session lost it", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text: "look", at: "", images: [{ index: 0, mimeType: "image/png" }, { index: 1, mimeType: "image/png" }] }]));
+		renderScreen();
+		const [first, second] = await screen.findAllByTestId("harness-message-image");
+		fireEvent.click(first);
+		const panelId = itemPanelId("t1", "image:u1/0");
+		expect(getTaskDock("t1").active).toBe(panelId);
+		expect(await screen.findByRole("tab", { name: /Image 1/ })).toBeInTheDocument();
+		await waitFor(() => expect(screen.getByTestId("harness-image-panel").getAttribute("src")).toBe("data:image/png;base64,aW1n"));
+		expect(first.getAttribute("aria-current")).toBe("true");
+		// A lost image is not drawn like one still loading (review 2693 N2).
+		await waitFor(() => expect(within(second).getByTestId("harness-message-image-gone")).toBeInTheDocument());
+		expect(within(first).queryByTestId("harness-message-image-gone")).toBeNull();
+		fireEvent.click(second);
+		expect(await screen.findByText("This image is no longer in the conversation.")).toBeInTheDocument();
+	});
+
+	it("names two messages' first images apart by when each was sent (review 2693 N1)", async () => {
+		const at = (hour: number) => new Date(2026, 11, 18, hour, 5).toISOString();
+		request.getHarnessConversation.mockResolvedValue(
+			conversation([
+				{ id: "u1", role: "user", text: "one", at: at(9), images: [{ index: 0, mimeType: "image/png" }] },
+				{ id: "u2", role: "user", text: "two", at: at(11), images: [{ index: 0, mimeType: "image/png" }] },
+			]),
+		);
+		renderScreen();
+		const [first, second] = await screen.findAllByTestId("harness-message-image");
+		fireEvent.click(first);
+		fireEvent.click(second);
+		const names = (await screen.findAllByRole("tab", { name: /Image 1/ })).map((tab) => tab.textContent);
+		expect(names).toHaveLength(2);
+		expect(new Set(names).size).toBe(2);
+		expect(names[0]).toMatch(/09:05|9:05/);
+	});
 });
 
 describe("item tab keys (review 2684 delta W1)", () => {

@@ -538,6 +538,28 @@ describe("harness conversations", () => {
 		expect(Math.max(...sent.map((delta) => delta.length))).toBeLessThan(DELTA_FLUSH_CHARS + 16);
 	});
 
+	it("sends attached images to the worker, typed by their bytes, with or without words, and counts them in the start push (A1)", async () => {
+		const { conversations } = service();
+		const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]).toString("base64");
+		await expect(conversations.send(project, task, "look", { images: [{ data: "%%%", mimeType: "image/png" }] })).rejects.toThrow("base64");
+		await expect(conversations.send(project, task, "   ")).rejects.toThrow();
+		expect(requests).toEqual([]);
+		const { runId } = await conversations.send(project, task, "  ", { images: [{ data: png, mimeType: "image/gif" }] });
+		expect(requests[0]).toMatchObject({ runId, prompt: "", images: [{ data: png, mimeType: "image/png" }] });
+		release();
+		await settledPushes();
+		expect(pushes.find((push) => push.kind === "turn-started")).toMatchObject({ images: 1 });
+	});
+
+	it("sends no images field when none are attached", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "plain");
+		expect(requests[0]).not.toHaveProperty("images");
+		release();
+		await settledPushes();
+		expect(pushes.find((push) => push.kind === "turn-started")).not.toHaveProperty("images");
+	});
+
 	it("bounds what a message and its pushes may carry", async () => {
 		const { conversations } = service({}, undefined, null, { result: { outcome: "error", error: "e".repeat(50_000) } });
 		await expect(conversations.send(project, task, "x".repeat(MAX_MESSAGE_CHARS + 1))).rejects.toThrow("limited");
@@ -1018,7 +1040,7 @@ describe("harness conversations", () => {
 			mkdirSync(taskDir(), { recursive: true });
 			appendLedger(taskDir(), { type: "run-start", runId: "other", at: "x", pid: 1, instance: "gone", inbox: ["m1"] });
 			const { conversations } = service();
-			await expect(conversations.send(project, task, "stale batch", ["m1"])).rejects.toBeInstanceOf(HarnessInboxTakenError);
+			await expect(conversations.send(project, task, "stale batch", { inboxIds: ["m1"] })).rejects.toBeInstanceOf(HarnessInboxTakenError);
 			expect(requests).toEqual([]);
 			expect(existsSync(join(taskDir(), LOCK_FILE))).toBe(false);
 		});
@@ -1695,6 +1717,16 @@ describe("editing the newest message (H8 item 8)", () => {
 		// A plain message never replaces anything.
 		await conversations.send(project, task, "three");
 		expect(requests[1].edit).toBeUndefined();
+		release();
+		await settledPushes();
+	});
+
+	it("carries an edit's images to the turn, typed by their bytes (review 2693 W2)", async () => {
+		writeSession();
+		const { conversations } = service();
+		const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]).toString("base64");
+		const { runId } = await conversations.edit(project, task, "u2", "two, edited", [{ data: png, mimeType: "image/gif" }]);
+		expect(requests[0]).toMatchObject({ runId, edit: { entryId: "u2" }, images: [{ data: png, mimeType: "image/png" }] });
 		release();
 		await settledPushes();
 	});

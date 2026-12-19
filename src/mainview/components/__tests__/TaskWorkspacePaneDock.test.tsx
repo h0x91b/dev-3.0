@@ -187,6 +187,20 @@ describe("TaskWorkspacePane — harness task", () => {
 		expect(api.request.exitCopyModeAllPanes).not.toHaveBeenCalled();
 	});
 
+	it("keeps a file dropped on a dev3 task's dock from leaving the app, and leaves a terminal task's drops alone (review 2693 N8)", () => {
+		const files = { types: ["Files"], files: [] };
+		const { unmount } = renderPane({ tasks: [{ ...task, agentId: "builtin-dev3" }] });
+		const tab = screen.getByRole("tab", { name: "Session" });
+		expect(fireEvent.dragOver(tab, { dataTransfer: files })).toBe(false);
+		expect(fireEvent.drop(tab, { dataTransfer: files })).toBe(false);
+		expect(fireEvent.drop(tab, { dataTransfer: { types: ["text/plain"], files: [] } })).toBe(true);
+		unmount();
+		renderPane();
+		// A terminal task's own drop goes on to the terminal's worktree upload.
+		const row = document.querySelector("[data-task-workspace] > div") as HTMLElement;
+		expect(fireEvent.drop(row, { dataTransfer: files })).toBe(true);
+	});
+
 	it("opens the Session tab behind the conversation on a dev3 task, and never on a terminal task", () => {
 		const { unmount } = renderPane();
 		expect(getTaskDock("t1").open).not.toContain(SESSION_PANEL_ID);

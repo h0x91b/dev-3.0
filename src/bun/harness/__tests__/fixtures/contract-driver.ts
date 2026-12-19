@@ -979,6 +979,21 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return turn;
 	},
 
+	/** A1: images the user attaches reach a model that reads them, become pi's note for one that does not, and stay out of the transcript's text. */
+	async "prompt-images"() {
+		writePng(join(workDir, "small.png"), 8);
+		const images = [{ data: readFileSync(join(workDir, "small.png")).toString("base64"), mimeType: "image/png" }];
+		const worker = spawnWorker();
+		const vision = await observe(worker, request({ sessionId: "pics", model: { provider: "fake", id: "fake-vision" }, prompt: "what is this", images }));
+		const blind = await observe(worker, request({ sessionId: "pics-blind", model: { provider: "fake", id: "fake-text" }, prompt: "", images }));
+		const users = async (sessionId: string) =>
+			(await readHarnessTranscript(sessionDir, sessionId)).messages.flatMap((m) => (m.role === "user" ? [{ text: m.text, images: m.images ?? [] }] : []));
+		const stored = readFileSync(findHarnessSessionFile(sessionDir, "pics") as string, "utf8").includes(images[0].data);
+		const result = { data: images[0].data, vision: vision.result.outcome, visionRaw: vision.requests[0]?.raw ?? [], blind: blind.result.outcome, blindRaw: blind.requests[0]?.raw ?? [], users: await users("pics"), blindUsers: await users("pics-blind"), stored };
+		await worker.terminate();
+		return result;
+	},
+
 	async "foreign-trust"() {
 		// A branch from someone else, carrying pi project config that must never load.
 		const marker = join(workDir, "evil-loaded.txt");

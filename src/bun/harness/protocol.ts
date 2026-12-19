@@ -4,7 +4,7 @@
  * Design: `decisions/2026/12/09/own-harness-design.md`, D1.
  */
 import type { TrustedExtensionRef } from "./trusted-extensions";
-import type { HarnessApprovalDecision, HarnessParkedCall, HarnessQuestion, HarnessTurnOutcome } from "../../shared/harness-conversation";
+import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessQuestion, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 
@@ -20,6 +20,8 @@ export interface HarnessTurnRequest {
 	/** pi session id; the same id resumes the same session file. */
 	sessionId: string;
 	prompt: string;
+	/** Images sent with `prompt` (pi's `PromptOptions.images`), checked by the host. */
+	images?: HarnessPromptImage[];
 	/** Compacts the session (pi's `AgentSession.compact`) instead of sending `prompt`; the user's `/compact`. */
 	compact?: { instructions?: string };
 	/**
@@ -214,6 +216,8 @@ export interface HarnessModelInfo {
 	contextWindow?: number;
 	/** pi's `getSupportedThinkingLevels`, only for a model with reasoning. */
 	thinkingLevels?: string[];
+	/** The model takes image input (pi's `input` names "image"). */
+	images?: true;
 }
 
 /** Taken after a full GC. `heapUsedMb` is informational: JIT code makes it swing by tens of MB. */

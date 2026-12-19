@@ -47,6 +47,8 @@ export interface HarnessTaskTurn {
 	task: { id: string; worktreePath: string; foreignCode?: boolean };
 	worker: HarnessAccountWorker;
 	prompt: string;
+	/** Images sent with `prompt`, checked by the host. */
+	images?: HarnessTurnRequest["images"];
 	/** Compacts the session instead of sending `prompt` (the user's `/compact`). */
 	compact?: HarnessTurnRequest["compact"];
 	/** Replaces the newest user message instead of answering after it (the user's edit). */
@@ -142,6 +144,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				sessionDir: dir,
 				sessionId: harnessSessionId(turn.task.id, records),
 				prompt: turn.prompt,
+				...(turn.images?.length ? { images: turn.images } : {}),
 				...(turn.compact ? { compact: turn.compact } : {}),
 				...(turn.edit ? { edit: turn.edit } : {}),
 				model: turn.model,

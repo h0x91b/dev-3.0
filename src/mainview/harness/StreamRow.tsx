@@ -45,6 +45,12 @@ function clockFor(locale: string) {
 	return clock;
 }
 
+/** A time as the gutter shows it, or null for a missing or bad one. */
+export function clockMinute(at: string | null | undefined, locale: string): string | null {
+	const date = dateOf(at);
+	return date ? clockFor(locale).minute.format(date) : null;
+}
+
 function dateOf(at: string | null | undefined): Date | null {
 	const date = at ? new Date(at) : null;
 	return date && !Number.isNaN(date.getTime()) ? date : null;
