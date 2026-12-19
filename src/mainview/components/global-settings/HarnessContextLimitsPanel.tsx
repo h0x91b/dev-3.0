@@ -201,8 +201,8 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 	};
 	const overridden = Object.keys(setting.models ?? {});
 	const piOnlyModels = Object.keys(piReserve.models).filter((key) => !overridden.includes(key));
-	// A listed model of a family dev3 ships token limits for gets its row without an override: it does not run on the account's values.
-	const familyRows = (models ?? []).map((model) => `${model.provider}/${model.id}`).filter((key) => !overridden.includes(key) && modelFamily(key) !== null && Boolean(windowOf(key)));
+	// A listed model on a family's token limits gets its row without an override: it does not run on the account's values.
+	const familyRows = (models ?? []).map((model) => `${model.provider}/${model.id}`).filter((key) => !overridden.includes(key) && modelFamily(key, windowOf(key)) !== null);
 	const addable = (models ?? []).map((model) => `${model.provider}/${model.id}`).filter((key) => !overridden.includes(key) && !familyRows.includes(key));
 	const custom = setting.soft !== undefined || setting.hard !== undefined;
 	const isDefault = account.soft === DEFAULT_CONTEXT_LIMITS.soft && account.hard === DEFAULT_CONTEXT_LIMITS.hard;
@@ -257,7 +257,7 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 					const window = windowOf(key);
 					const limits = limitsOf(key);
 					const tokensLine = window ? modelTokensLine(limits, window, piReserveFor(key), t) : null;
-					const family = familyRows.includes(key) ? modelFamily(key) : null;
+					const family = familyRows.includes(key) ? modelFamily(key, window) : null;
 					const describedBy = [rowNote, family && `${rowNote}-family`, tokensLine && `${rowNote}-tokens`].filter(Boolean).join(" ");
 					return (
 						<div key={key} className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid={`context-limits-model-${key}`}>

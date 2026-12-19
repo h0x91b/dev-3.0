@@ -185,6 +185,19 @@ describe("limits pinned in the session, so a changed setting or default rewrites
 		expect(said[1][0]).toMatch(/^over the 21% soft limit.*pi compacts at 29%/);
 	});
 
+	it("keeps every line as sent while one GPT Astra model moves between a 272k and a 1.05M window (review 2697 N2)", () => {
+		const acting = (window: number): SoftLimit => {
+			const { soft, hard } = limitsOnWindow(limitsForModel(undefined, "openai/gpt-astra", { contextWindow: window }), window);
+			return { soft, compactsAt: hard };
+		};
+		const [small, wide] = [acting(272_000), acting(1_050_000)];
+		expect(small).toEqual({ soft: 0.7, compactsAt: 0.85 });
+		const said = turns([[240, 250], [260, 270], [280, 300], [310, 320], [720, 730]], [small, wide, small, wide, small]);
+		expect(said.map((words) => words.length)).toEqual([0, 1, 0, 1, 1]);
+		expect(said[1][0]).toMatch(/^over the 21% soft limit.*pi compacts at 29%/);
+		expect(said[4][0]).toMatch(/^over the 70% soft limit.*pi compacts at 85%/);
+	});
+
 	it("keeps every line written before the new default byte-identical, and uses it from the next turn on", () => {
 		const tool = (timestamp: number): MeterMessage => ({ role: "toolResult", timestamp });
 		// The last request before the upgrade: its fresh line saw 65 %, past the old 60 % soft limit.
@@ -304,11 +317,19 @@ describe("GPT Astra's built-in limits in tokens", () => {
 	const tokens = (fraction: number, window: number) => Math.round(fraction * window);
 
 	it("belongs to every model id containing astra, from any provider, and never by the provider's name", () => {
-		expect(modelFamily("openai/gpt-astra")?.family).toBe("GPT Astra");
-		expect(modelFamily("openrouter/openai/GPT-Astra-mini")?.family).toBe("GPT Astra");
-		expect(modelFamily("astra/gpt-5")).toBeNull();
-		expect(modelFamily("gpt-astra")).toBeNull();
-		expect(modelFamily(null)).toBeNull();
+		expect(modelFamily("openai/gpt-astra", 1_050_000)?.family).toBe("GPT Astra");
+		expect(modelFamily("openrouter/openai/GPT-Astra-mini", 1_050_000)?.family).toBe("GPT Astra");
+		expect(modelFamily("astra/gpt-5", 1_050_000)).toBeNull();
+		expect(modelFamily("gpt-astra", 1_050_000)).toBeNull();
+		expect(modelFamily(null, 1_050_000)).toBeNull();
+	});
+
+	it("applies only on a window larger than its 300k hard limit (review 2697 N2)", () => {
+		expect(modelFamily("openai/gpt-astra", 300_001)?.family).toBe("GPT Astra");
+		expect(modelFamily("openai/gpt-astra", 300_000)).toBeNull();
+		expect(modelFamily("openai/gpt-astra", 272_000)).toBeNull();
+		expect(modelFamily("openai/gpt-astra", 0)).toBeNull();
+		expect(modelFamily("openai/gpt-astra", null)).toBeNull();
 	});
 
 	it("warns at 220k and compacts at 300k on a 1.05M window", () => {
@@ -322,13 +343,14 @@ describe("GPT Astra's built-in limits in tokens", () => {
 		});
 	});
 
-	it("on 272k keeps the 220k warning, clamps 300k to 95 %, and pi compacts at about 256k by its reserve floor", () => {
+	it("on 272k runs on the account's values, else 70/85: about 190k and 231k (review 2697 N2)", () => {
 		const limits = limitsForModel(undefined, "openai/gpt-astra", { contextWindow: 272_000 });
-		expect(tokens(limits.soft, 272_000)).toBe(220_000);
-		expect(limits.hard).toBe(0.95);
-		const acting = limitsOnWindow(limits, 272_000);
-		expect(tokens(acting.hard, 272_000)).toBe(272_000 - MIN_RESERVE_TOKENS);
-		expect(tokens(acting.soft, 272_000)).toBe(220_000);
+		expect(limits).toEqual(DEFAULT_CONTEXT_LIMITS);
+		expect([tokens(limits.soft, 272_000), tokens(limits.hard, 272_000)]).toEqual([190_400, 231_200]);
+		expect(limitsForModel({ soft: 0.5, hard: 0.6 }, "openai/gpt-astra", { contextWindow: 272_000 })).toEqual({ soft: 0.5, hard: 0.6 });
+		expect(hardLimitOverrides([{ provider: "openai", id: "gpt-astra", contextWindow: 272_000 }], (key, window) => limitsForModel(undefined, key, { contextWindow: window }))).toEqual({
+			"openai/gpt-astra": { reserveTokens: 40_800 },
+		});
 	});
 
 	it("loses to the user's model override, field by field, and beats the account's values", () => {

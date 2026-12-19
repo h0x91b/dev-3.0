@@ -339,7 +339,7 @@ describe("context limits (H10c)", () => {
 		expect(within(panel).getByLabelText("wide/m: Compact at")).toHaveAccessibleDescription(/170k of its 200k-token window/);
 	});
 
-	it("gives each listed GPT Astra model a row on its built-in token limits, with no Remove, until an override replaces it", async () => {
+	it("gives a GPT Astra model on a window over 300k a row on its built-in token limits, with no Remove, until an override replaces it", async () => {
 		mockedApi.request.listHarnessModels.mockResolvedValue([
 			{ provider: "vercel", id: "openai/gpt-astra", name: "Astra", contextWindow: 1_050_000 },
 			{ provider: "openai", id: "gpt-astra", name: "Astra", contextWindow: 272_000 },
@@ -350,19 +350,20 @@ describe("context limits (H10c)", () => {
 		renderBlock();
 		const panel = await openLimits(user);
 		const wide = await within(panel).findByTestId("context-limits-model-vercel/openai/gpt-astra");
-		expect(within(wide).getByTestId("context-limits-family-vercel/openai/gpt-astra")).toHaveTextContent("dev3 default for GPT Astra: warns at 220k and compacts at 300k tokens, whatever the window.");
+		expect(within(wide).getByTestId("context-limits-family-vercel/openai/gpt-astra")).toHaveTextContent("dev3 default for GPT Astra on windows over 300k tokens: warns at 220k and compacts at 300k.");
 		// The account's 50 / 95 do not apply: 220k and 300k of a 1.05M window.
 		expect(within(wide).getByLabelText("vercel/openai/gpt-astra: Warn the agent at")).toHaveValue(21);
 		expect(within(wide).getByTestId("context-limits-tokens-vercel/openai/gpt-astra")).toHaveTextContent("Warns at 21% = 220k and compacts at 29% = 300k of its 1.05M-token window.");
 		expect(within(wide).queryByRole("button", { name: /Remove the override/ })).toBeNull();
-		// On 272k, 300k clamps to 95 % and pi really compacts at about 256k.
-		expect(within(panel).getByTestId("context-limits-tokens-openai/gpt-astra")).toHaveTextContent("On its 272k-token window pi compacts earlier, at 94% = 256k, and warns at 81% = 220k");
-		// Neither is named as running on the account's values (on 272k the account's 95 % would compact earlier), nor offered as a new override.
-		expect(within(panel).getByTestId("context-limits-effective")).toHaveTextContent("small/m");
-		expect(within(panel).getByTestId("context-limits-effective")).not.toHaveTextContent("astra");
+		// On 272k there is no family default (review 2697 N2): no row, it runs on the account's values and can get an override.
+		expect(within(panel).queryByTestId("context-limits-model-openai/gpt-astra")).toBeNull();
+		const effective = within(panel).getByTestId("context-limits-effective");
+		expect(effective).toHaveTextContent("small/m");
+		expect(effective).toHaveTextContent("openai/gpt-astra");
+		expect(effective).not.toHaveTextContent("vercel/");
 		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
 		expect(await screen.findByRole("option", { name: "small/m" })).toBeInTheDocument();
-		expect(screen.queryByRole("option", { name: /astra/ })).toBeNull();
+		expect(screen.queryByRole("option", { name: "vercel/openai/gpt-astra" })).toBeNull();
 		await user.keyboard("{Escape}");
 		// Editing one value stores an override; the other keeps its exact 300k, and no note claims it moved (review 2697 W1).
 		const warn = within(wide).getByLabelText("vercel/openai/gpt-astra: Warn the agent at");
@@ -372,11 +373,15 @@ describe("context limits (H10c)", () => {
 			expect(mockedApi.request.setHarnessContextLimits).toHaveBeenCalledWith({ accountId: "a1", setting: { soft: 0.5, hard: 0.95, models: { "vercel/openai/gpt-astra": { soft: 0.22, hard: 300_000 / 1_050_000 } } } }),
 		);
 		expect(within(wide).queryByText(/moved to/)).toBeNull();
-		// On 272k, editing Compact keeps the 220k warning exact.
-		const compact = within(panel).getByLabelText("openai/gpt-astra: Compact at");
-		await user.clear(compact);
-		await user.type(compact, "90{Enter}");
-		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { soft: 0.5, hard: 0.95, models: { "vercel/openai/gpt-astra": { soft: 0.22, hard: 300_000 / 1_050_000 }, "openai/gpt-astra": { soft: 220_000 / 272_000, hard: 0.9 } } } }));
+		// The 272k one's override starts from the account's values, not from 220k / 300k.
+		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
+		await user.click(await screen.findByRole("option", { name: "openai/gpt-astra" }));
+		await waitFor(() =>
+			expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({
+				accountId: "a1",
+				setting: { soft: 0.5, hard: 0.95, models: { "vercel/openai/gpt-astra": { soft: 0.22, hard: 300_000 / 1_050_000 }, "openai/gpt-astra": { soft: 0.5, hard: 0.95 } } },
+			}),
+		);
 	});
 
 	it("moves the other GPT Astra value only when the 5-point gap forces it, and says so then", async () => {

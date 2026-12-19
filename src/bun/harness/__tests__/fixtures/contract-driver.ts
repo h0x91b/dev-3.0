@@ -520,10 +520,14 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const plainAgain = await turn("plain", "two", small("fake-bash"));
 		// The limits change mid-session (a setting, or a new default): no line already sent may change, only later ones.
 		const changedTurns = [await turn("changed", "one", small("fake-bash"), soft), await turn("changed", "two", small("fake-bash"), soft), await turn("changed", "three", small("fake-bash"))];
-		// GPT Astra's built-in token limits on both windows; they beat the account's values, and a model override beats them.
+		// GPT Astra's built-in token limits apply on windows over 300k only; they beat the account's values, and a model override beats them.
 		const big = (id: string) => ({ provider: "big", id });
 		await turn("astra-wide", "one", big("gpt-astra"));
 		await turn("astra-mini", "one", big("gpt-astra-mini"));
+		await turn("astra-miniAccount", "one", big("gpt-astra-mini"), { soft: 0.5, hard: 0.6 });
+		// One conversation moves between the 272k and the 1.05M window, twice.
+		const astraSwitch: Awaited<ReturnType<typeof turn>>[] = [];
+		for (const [prompt, id] of [["one", "gpt-astra-mini"], ["two", "gpt-astra"], ["three", "gpt-astra-mini"], ["four", "gpt-astra"]]) astraSwitch.push(await turn("astra-switch", prompt, big(id)));
 		await turn("astra-account", "one", big("gpt-astra"), { soft: 0.5, hard: 0.6 });
 		await turn("astra-override", "one", big("gpt-astra"), { soft: 0.5, hard: 0.6, models: { "big/gpt-astra": { soft: 0.3, hard: 0.4 } } });
 		// Hard limit at 15 %: pi compacts once the context passes it; under the defaults it does not.
@@ -558,8 +562,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				users: (await readHarnessTranscript(sessionDir, "changed")).messages.filter((m) => m.role === "user").map((m) => (m.role === "user" ? m.text : "")),
 			},
 			astra: Object.fromEntries(
-				["wide", "mini", "account", "override"].map((name) => [name, entries(`astra-${name}`).filter((entry) => entry.type === "custom" && entry.customType === "dev3-context-limits").map((entry) => (entry as { data?: unknown }).data)]),
+				["wide", "mini", "miniAccount", "account", "override", "switch"].map((name) => [name, entries(`astra-${name}`).filter((entry) => entry.type === "custom" && entry.customType === "dev3-context-limits").map((entry) => (entry as { data?: unknown }).data)]),
 			),
+			astraSwitchMeters: astraSwitch.map((observed) => observed.requests.map((r) => r.meters)),
 			hard: { outcomes: hardTurns.map((observed) => observed.result.outcome), compactions: entries("hard").filter((entry) => entry.type === "compaction").length },
 			roomy: { outcomes: undersized.map((observed) => observed.result.outcome), compactions: entries("roomy").filter((entry) => entry.type === "compaction").length },
 			own: {

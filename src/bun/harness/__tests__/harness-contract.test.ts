@@ -333,7 +333,8 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			softMeters: string[][][];
 			plainMeters: string[][][];
 			changed: { meters: string[][][]; records: unknown[]; plainRecords: unknown[]; softRecords: number; users: string[] };
-			astra: Record<"wide" | "mini" | "account" | "override", unknown[]>;
+			astra: Record<"wide" | "mini" | "miniAccount" | "account" | "override" | "switch", unknown[]>;
+			astraSwitchMeters: string[][][];
 			hard: { outcomes: string[]; compactions: number };
 			roomy: { outcomes: string[]; compactions: number };
 			own: { outcome: string; toolResults: string[]; summaries: string[]; askedWith: boolean[] };
@@ -382,7 +383,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(changed.users).toEqual(["one", "two", "three"]);
 		});
 
-		it("pins GPT Astra's token limits as a share of each window: they beat the account's values, an override beats them", () => {
+		it("pins GPT Astra's token limits as a share of a window over 300k: they beat the account's values, an override beats them", () => {
 			const { astra } = output<Out>("context-limits");
 			const only = (records: unknown[]) => {
 				expect(records).toHaveLength(1);
@@ -393,12 +394,26 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(wide.soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
 			expect(wide.before).toEqual({ soft: 0.6, compactsAt: 0.85 });
-			// 272k: 300k clamps to 95 %, and pi's reserve floor compacts at about 256k; the 220k warning stays.
-			const mini = only(astra.mini);
-			expect(mini.soft * 272_000).toBeCloseTo(220_000, -1);
-			expect(mini.compactsAt * 272_000).toBeCloseTo(272_000 - 16_384, -1);
+			// 272k: no family default (review 2697 N2), so 70/85, or the account's values.
+			expect(only(astra.mini)).toEqual({ soft: 0.7, compactsAt: 0.85, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(only(astra.miniAccount)).toMatchObject({ soft: 0.5, compactsAt: 0.6 });
 			expect(only(astra.account).soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(only(astra.override)).toMatchObject({ soft: 0.3, compactsAt: 0.4 });
+		});
+
+		it("records each window's limits as one conversation moves between 272k and 1.05M, and resends each model the lines it saw unchanged", () => {
+			const { astra, astraSwitchMeters } = output<Out>("context-limits");
+			const [mini, wide, ...back] = astra.switch as { soft: number; compactsAt: number; before?: unknown }[];
+			expect(mini).toEqual({ soft: 0.7, compactsAt: 0.85, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(wide.soft * 1_050_000).toBeCloseTo(220_000, -1);
+			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
+			expect(back).toEqual([{ soft: 0.7, compactsAt: 0.85 }, wide]);
+			// Lines render against the window in use, so each model's own requests extend each other; its cache is its own.
+			for (const turns of [[0, 2], [1, 3]]) {
+				const calls = turns.flatMap((index) => astraSwitchMeters[index]);
+				expect(calls.length).toBeGreaterThan(2);
+				calls.slice(1).forEach((meters, index) => expect(meters.slice(0, calls[index].length)).toEqual(calls[index]));
+			}
 		});
 
 		it("has pi compact past the hard limit, and not under it", () => {

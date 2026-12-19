@@ -49,12 +49,15 @@ export const MODEL_FAMILY_LIMITS: readonly ModelFamilyLimits[] = [
 	{ family: "GPT Astra", matches: (id) => id.toLowerCase().includes("astra"), softTokens: 220_000, hardTokens: 300_000 },
 ];
 
-/** The family a `provider/id` model belongs to, if dev3 ships limits for it. */
-export function modelFamily(modelKey: string | null): ModelFamilyLimits | null {
+/**
+ * The family whose token limits a `provider/id` model runs on in a window: only one larger than the family's hard
+ * limit, so on the 272k listings of GPT Astra the model runs on the account's values like any other.
+ */
+export function modelFamily(modelKey: string | null, contextWindow: number | null | undefined): ModelFamilyLimits | null {
 	const slash = modelKey?.indexOf("/") ?? -1;
-	if (!modelKey || slash < 0) return null;
+	if (!modelKey || slash < 0 || !contextWindow) return null;
 	const id = modelKey.slice(slash + 1);
-	return MODEL_FAMILY_LIMITS.find((family) => family.matches(id)) ?? null;
+	return MODEL_FAMILY_LIMITS.find((family) => family.matches(id) && contextWindow > family.hardTokens) ?? null;
 }
 
 /** One account's limits as the user set them (H10c): its own values, and per `provider/id` model values that win over them. */
@@ -63,7 +66,7 @@ export interface HarnessContextLimitsSetting extends Partial<HarnessContextLimit
 }
 
 export interface ModelLimitsOptions {
-	/** The model's window: a family's token limits apply only where it is known. */
+	/** The model's window: a family's token limits apply only where it is known and larger than their hard limit. */
 	contextWindow?: number | null;
 	defaults?: HarnessContextLimits;
 	/** False for the limits a session ran on before it recorded any: those were written without family limits. */
@@ -72,12 +75,12 @@ export interface ModelLimitsOptions {
 
 /**
  * The limits one model runs with, field by field: its own override, else its family's built-in token limits as a share
- * of its window, else the account's values, else the defaults, clamped.
+ * of a window larger than them, else the account's values, else the defaults, clamped.
  */
 export function limitsForModel(setting: HarnessContextLimitsSetting | null | undefined, modelKey: string | null, options: ModelLimitsOptions = {}): HarnessContextLimits {
 	const { contextWindow, defaults = DEFAULT_CONTEXT_LIMITS, families = true } = options;
 	const own = modelKey ? setting?.models?.[modelKey] : undefined;
-	const family = families && contextWindow && contextWindow > 0 ? modelFamily(modelKey) : null;
+	const family = families ? modelFamily(modelKey, contextWindow) : null;
 	const fromFamily = family && contextWindow ? { soft: family.softTokens / contextWindow, hard: family.hardTokens / contextWindow } : undefined;
 	const exact = fromFamily !== undefined && (own?.soft === undefined || own?.hard === undefined);
 	return contextLimits({ soft: own?.soft ?? fromFamily?.soft ?? setting?.soft, hard: own?.hard ?? fromFamily?.hard ?? setting?.hard }, defaults, exact);
