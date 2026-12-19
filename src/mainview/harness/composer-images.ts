@@ -14,7 +14,7 @@ export interface TrayImage extends HarnessPromptImage {
  * Why something stayed out of the tray, an edited message's attachment is missing, or a draft lost its attachments;
  * the tray says so instead of dropping it silently.
  */
-export type TrayRefusal = "type" | "count" | "size" | "total" | "unreadable" | "gone" | "pasteCount" | "pasteTotal" | "cleared";
+export type TrayRefusal = "type" | "count" | "size" | "total" | "unreadable" | "gone" | "pasteCount" | "pasteTotal" | "messageTotal" | "cleared";
 
 const ACCEPTED: ReadonlySet<string> = new Set(HARNESS_PROMPT_IMAGE_TYPES);
 const MB = 1024 * 1024;

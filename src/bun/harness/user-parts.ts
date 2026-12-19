@@ -5,10 +5,10 @@
  * gets its recorded sender or becomes a chip. Nothing is parsed out of the text, so a body that imitates an envelope
  * or a paste's header, the user's own words and the task's description can never become a card or a chip.
  */
-import { type HarnessTranscriptMessage, type HarnessUserPart, pastedLineCount } from "../../shared/harness-conversation";
+import { type HarnessTranscriptMessage, type HarnessUserPart, PROMPT_SEPARATOR, pastedLineCount } from "../../shared/harness-conversation";
 import { INBOX_SEPARATOR, type InboxLogRecord, inboxTextHash } from "./inbox";
 import type { LedgerRecord, PromptPiece } from "./ledger";
-import { pastedBody, PROMPT_SEPARATOR } from "./prompt-pastes";
+import { pastedBody } from "./prompt-pastes";
 
 /** pi's timestamps and the ledger's come from the same clock, a few milliseconds apart at most. */
 const CLOCK_SLACK_MS = 1_000;
@@ -90,7 +90,7 @@ function recordedTurns(ledger: readonly LedgerRecord[], log: ReadonlyMap<string,
 				const parts = splitRecordedPrompt(message.text, recorded);
 				return parts && { ...message, parts };
 			} });
-		} else if (record.prompt?.length) {
+		} else if (Array.isArray(record.prompt) && record.prompt.length) {
 			const pieces = record.prompt;
 			// The wire carries the typed text only: each paste's text is read on demand (`pastedTextOf`).
 			turns.push({ ...window, pastes: pieces, split: (message) => {

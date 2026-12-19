@@ -11,7 +11,7 @@ import { TOUCH_TARGET } from "./touch-target";
 import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
 import { admitImages, hasFiles, filesOf, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
-import { chipText, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage } from "./composer-pastes";
+import { chipText, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage } from "./composer-pastes";
 import { AttachmentTray } from "./AttachmentTray";
 
 const NO_ACCOUNT_MESSAGE = {
@@ -202,7 +202,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 					const kept = [...loadedPastes.pastes];
 					const pasteRefused: TrayRefusal[] = [];
 					for (const paste of pastesRef.current) {
-						const reason = pasteRefusal(kept, inputRef.current?.value.length ?? 0, paste.text);
+						const reason = pasteRefusal(kept, inputRef.current?.value ?? "", paste.text);
 						if (reason) pasteRefused.push(reason);
 						else kept.push(paste);
 					}
@@ -301,10 +301,26 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		sent.delete(taskId);
 		if (!lastEnd.notRun) return;
 		const typed = drafts.get(taskId) ?? "";
-		updateText(typed.trim() ? `${mine.text}\n\n${typed}` : mine.text);
+		const restored = typed.trim() ? `${mine.text}\n\n${typed}` : mine.text;
+		updateText(restored);
+		// The draft's own attachments join only where the limits leave room, as during an edit's load (review 2701 N3).
 		const draft = attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS;
-		if (mine.images.length) updateImages([...mine.images, ...draft.images]);
-		if (mine.pastes.length) updatePastes([...mine.pastes, ...draft.pastes]);
+		const why: TrayRefusal[] = [];
+		if (mine.images.length) {
+			const admitted = admitImages(mine.images, draft.images.map((image) => ({ type: image.mimeType, size: image.bytes })));
+			updateImages([...mine.images, ...admitted.admitted.map((index) => draft.images[index])]);
+			why.push(...admitted.refused);
+		}
+		if (mine.pastes.length) {
+			const kept = [...mine.pastes];
+			for (const paste of draft.pastes) {
+				const reason = pasteRefusal(kept, restored, paste.text);
+				if (reason) why.push(reason);
+				else kept.push(paste);
+			}
+			updatePastes(kept);
+		}
+		if (why.length) setRefused([...new Set(why)]);
 	}, [lastEnd, sentRunId, taskId]);
 
 	// The chip shows how full the context is: read when the task opens and again at each turn's end.
@@ -372,7 +388,9 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 			setWaking(false);
 		}
 	};
-	const canSend = writable && !running && !sending && !loadingAttachments && (text.trim().length > 0 || images.length > 0 || pastes.length > 0);
+	// Text typed after a paste can still pass the limit: Send waits, and the tray says why (review 2701 W1).
+	const overLimit = pastes.length > 0 && overMessageLimit(text, pastes);
+	const canSend = writable && !running && !sending && !loadingAttachments && !overLimit && (text.trim().length > 0 || images.length > 0 || pastes.length > 0);
 	// An edit is a message, and so is anything with attachments: `/compact` and the other commands are not offered in its place.
 	const command = editing || images.length > 0 || pastes.length > 0 ? null : parseComposerCommand(text);
 	const chosenModel = choice?.model ? models?.find((model) => model.provider === choice.model?.provider && model.id === choice.model?.id) : models?.[0];
@@ -569,7 +587,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		const pasted = chipText(e.clipboardData?.getData("text/plain") ?? "");
 		if (pasted === null) return;
 		e.preventDefault();
-		const reason = pasteRefusal(pastesRef.current, text.length, pasted);
+		const reason = pasteRefusal(pastesRef.current, text, pasted);
 		if (reason) return setRefused([reason]);
 		updatePastes([...pastesRef.current, trayPaste(pasted)]);
 		setRefused([]);
@@ -641,7 +659,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						</button>
 					</div>
 				)}
-				<AttachmentTray images={images} pastes={pastes} refused={refused} blindModel={blindModel} onRemoveImage={removeImage} onRemovePaste={removePaste} />
+				<AttachmentTray images={images} pastes={pastes} refused={overLimit ? [...refused, "messageTotal"] : refused} blindModel={blindModel} onRemoveImage={removeImage} onRemovePaste={removePaste} />
 				<div className="flex items-end gap-2">
 					<div className={`relative flex min-w-0 flex-1 rounded-lg ${dragging ? "ring-2 ring-accent/60" : ""}`} data-testid="harness-composer-box" data-dragging={dragging || undefined}>
 						{suggesting && (

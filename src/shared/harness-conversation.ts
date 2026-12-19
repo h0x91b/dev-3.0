@@ -110,6 +110,36 @@ export function isChipPaste(text: string): boolean {
 	return text.length >= PASTE_CHIP_MIN_CHARS || pastedLineCount(text) >= PASTE_CHIP_MIN_LINES;
 }
 
+/** Between the typed text and each paste in the prompt the host builds: fixed, so the split walks exact lengths. */
+export const PROMPT_SEPARATOR = "\n\n";
+
+function fenceFor(text: string): string {
+	let longest = 0;
+	for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
+	return "`".repeat(Math.max(3, longest + 1));
+}
+
+function pasteHeader(text: string): string {
+	const lines = pastedLineCount(text);
+	return `Pasted text (${lines === 1 ? "1 line" : `${lines} lines`}):\n`;
+}
+
+/** A paste as the model reads it: under a header, fenced longer than any backtick run inside it. */
+export function pastedPiece(text: string): string {
+	const fence = fenceFor(text);
+	return `${pasteHeader(text)}${fence}\n${text}\n${fence}`;
+}
+
+/**
+ * The length of the prompt the host builds from `typed` (trimmed) and `pastes`: the one count both the composer and
+ * the host hold against `MAX_MESSAGE_CHARS`, taken without building or hashing anything.
+ */
+export function composedPromptLength(typed: string, pastes: readonly string[]): number {
+	const pieces = (typed ? 1 : 0) + pastes.length;
+	const pasted = pastes.reduce((sum, text) => sum + pasteHeader(text).length + 2 * fenceFor(text).length + 2 + text.length, 0);
+	return typed.length + pasted + Math.max(0, pieces - 1) * PROMPT_SEPARATOR.length;
+}
+
 /** An image the user attaches to a message: pi takes it as base64 (`ImageContent`) and stores it in the session. */
 export interface HarnessPromptImage {
 	/** Base64 of the file's bytes, no `data:` prefix. */

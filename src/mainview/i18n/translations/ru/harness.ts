@@ -124,6 +124,7 @@ const harness = {
 	"harness.imagesSent_other": "{count} изображения",
 	"harness.pasteRefusedCount": "В сообщении может быть не больше {max} вставленных текстов.",
 	"harness.pasteRefusedTotal": "С этой вставкой сообщение станет длиннее {max} символов.",
+	"harness.messageRefusedTotal": "Сообщение длиннее {max} символов: сократите его или уберите вставленный текст.",
 	"harness.attachmentsCleared": "Вложения этого черновика удалены, чтобы освободить память.",
 	"harness.attachments": "Вложения",
 	"harness.pastedText": "Вставленный текст",

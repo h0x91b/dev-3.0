@@ -4,12 +4,9 @@
  * fence. Each piece's length and hash go into the turn's `run-start`; `user-parts.ts` splits a stored message back
  * only where every piece matches that record.
  */
-import { MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES, pastedLineCount } from "../../shared/harness-conversation";
+import { MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES, PROMPT_SEPARATOR, pastedPiece } from "../../shared/harness-conversation";
 import { inboxTextHash } from "./inbox";
 import type { PromptPiece } from "./ledger";
-
-/** Between the typed text and each paste: fixed, so the split walks exact lengths and never searches. */
-export const PROMPT_SEPARATOR = "\n\n";
 
 /** The pasted texts as sent over RPC; throws a message the composer can show. */
 export function checkPromptPastes(pastes: unknown): string[] {
@@ -25,19 +22,6 @@ export function checkPromptPastes(pastes: unknown): string[] {
 		if (!paste.trim()) throw new Error("A pasted text is empty");
 	}
 	return pastes;
-}
-
-function fenceFor(text: string): string {
-	let longest = 0;
-	for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
-	return "`".repeat(Math.max(3, longest + 1));
-}
-
-/** A paste as the model reads it. */
-export function pastedPiece(text: string): string {
-	const fence = fenceFor(text);
-	const lines = pastedLineCount(text);
-	return `Pasted text (${lines === 1 ? "1 line" : `${lines} lines`}):\n${fence}\n${text}\n${fence}`;
 }
 
 /** The paste inside a piece `pastedPiece` built: called only on a piece whose hash matched the record. */

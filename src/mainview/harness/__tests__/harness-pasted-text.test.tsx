@@ -138,6 +138,26 @@ describe("pasted text chips in the composer (A2)", () => {
 		expect(refusals()).toEqual(["pasteTotal"]);
 	});
 
+	it("counts the typed words and each paste's header and fence, as the host does (review 2701 W1, W3)", async () => {
+		await renderView();
+		const box = screen.getByTestId("harness-composer-input");
+		// Typed, the separator and the raw paste are exactly the limit; the paste's header and fence take it past.
+		fireEvent.change(box, { target: { value: "a".repeat(MAX_MESSAGE_CHARS - PASTE_CHIP_MIN_CHARS - "\n\n".length) } });
+		expect(paste("z".repeat(PASTE_CHIP_MIN_CHARS))).toBe(false);
+		expect(chips()).toHaveLength(0);
+		expect(refusals()).toEqual(["pasteTotal"]);
+		// Words typed after a paste count too: Send waits, and the tray says why.
+		fireEvent.change(box, { target: { value: "" } });
+		paste("z".repeat(PASTE_CHIP_MIN_CHARS));
+		expect(chips()).toHaveLength(1);
+		fireEvent.change(box, { target: { value: "a".repeat(MAX_MESSAGE_CHARS - PASTE_CHIP_MIN_CHARS) } });
+		expect(screen.getByTestId("harness-send")).toBeDisabled();
+		expect(refusals()).toContain("messageTotal");
+		fireEvent.change(box, { target: { value: "short" } });
+		expect(screen.getByTestId("harness-send")).toBeEnabled();
+		expect(refusals()).not.toContain("messageTotal");
+	});
+
 	it("shows the running prompt's chips before the session stores the message", async () => {
 		await renderView();
 		paste(lines(42));
@@ -219,6 +239,33 @@ describe("attachments, review 2693 delta", () => {
 		await act(async () => pending.splice(0).forEach((resolve) => resolve()));
 		await waitFor(() => expect(screen.queryAllByTestId("harness-tray-image")).toHaveLength(MAX_PROMPT_IMAGES));
 		expect(refusals()).toEqual(["count"]);
+	});
+
+	it("admits pastes added during an edit's load only where the stored ones leave room, and says so (review 2701 W3)", async () => {
+		const stored = Array.from({ length: MAX_PROMPT_PASTES }, (_, index) => ({ kind: "pasted" as const, index, lines: 21, chars: 300 }));
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", at: "", text: "look", parts: [{ kind: "text", text: "look" }, ...stored] }] }));
+		const pending: Array<() => void> = [];
+		request.readHarnessPastedText.mockImplementation(({ index }: { index: number }) => new Promise((resolve) => pending.push(() => resolve({ text: `stored ${index}\n${lines(PASTE_CHIP_MIN_LINES)}` }))));
+		await renderView();
+		await screen.findAllByTestId("harness-message-paste");
+		fireEvent.click(screen.getByTestId("harness-edit-message"));
+		paste(lines(33));
+		expect(chips()).toHaveLength(1);
+		await act(async () => pending.splice(0).forEach((resolve) => resolve()));
+		await waitFor(() => expect(chips()).toHaveLength(MAX_PROMPT_PASTES));
+		expect(refusals()).toEqual(["pasteCount"]);
+	});
+
+	it("gives a not-run message back with the draft's pastes only where the limits leave room (review 2701 N3)", async () => {
+		await renderView();
+		for (let n = 0; n < MAX_PROMPT_PASTES; n++) paste(lines(20 + n));
+		fireEvent.click(screen.getByTestId("harness-send"));
+		await waitFor(() => expect(chips()).toHaveLength(0));
+		paste(lines(55));
+		expect(chips()).toHaveLength(1);
+		push({ runId: "run-1", kind: "turn-ended", outcome: "aborted", notRun: true });
+		await waitFor(() => expect(chips()).toHaveLength(MAX_PROMPT_PASTES));
+		expect(refusals()).toEqual(["pasteCount"]);
 	});
 
 	it("says so when the draft bound cleared a task's attachments, once (n5)", async () => {

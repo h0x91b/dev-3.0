@@ -15,12 +15,13 @@ const REFUSAL_KEY: Record<TrayRefusal, TranslationKey> = {
 	gone: "harness.attachmentRefusedGone",
 	pasteCount: "harness.pasteRefusedCount",
 	pasteTotal: "harness.pasteRefusedTotal",
+	messageTotal: "harness.messageRefusedTotal",
 	cleared: "harness.attachmentsCleared",
 };
 
 function refusalParams(reason: TrayRefusal): Record<string, string> {
 	if (reason === "pasteCount") return { max: String(MAX_PROMPT_PASTES) };
-	if (reason === "pasteTotal") return { max: new Intl.NumberFormat(currentLocale()).format(MAX_MESSAGE_CHARS) };
+	if (reason === "pasteTotal" || reason === "messageTotal") return { max: new Intl.NumberFormat(currentLocale()).format(MAX_MESSAGE_CHARS) };
 	return { max: String(IMAGE_LIMITS.count), size: String(reason === "total" ? IMAGE_LIMITS.totalMb : IMAGE_LIMITS.eachMb) };
 }
 

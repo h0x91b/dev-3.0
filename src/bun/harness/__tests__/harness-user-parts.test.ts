@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { wrapAgentMessage } from "../../../shared/agent-message-envelope";
-import { type HarnessAgentMessagePart, type HarnessTranscriptMessage, pastedLineCount } from "../../../shared/harness-conversation";
+import { composedPromptLength, type HarnessAgentMessagePart, type HarnessTranscriptMessage, pastedLineCount } from "../../../shared/harness-conversation";
 import { enqueueInbox, inboxPrompt, readInboxLog } from "../inbox";
-import { appendLedger, readLedger } from "../ledger";
+import { appendLedger, type LedgerRecord, readLedger } from "../ledger";
 import { composePrompt } from "../prompt-pastes";
 import { collapseSkillCommand } from "../transcript";
 import { pastedTextOf, withUserParts } from "../user-parts";
@@ -121,6 +121,19 @@ describe("pasted text split back by its record (A2)", () => {
 	it("still splits a /skill message with pastes once pi's expansion is collapsed (trap 7)", () => {
 		const turn = pastedTurn("r1", "/skill:review check it", [paste], { stored: (prompt) => collapseSkillCommand(`<skill name="review" location="/s/review">\nThe skill body.\n</skill>\n\n${prompt.slice("/skill:review ".length)}`) });
 		expect(split([turn])[0]).toMatchObject({ text: "/skill:review check it", parts: [{ kind: "text" }, { kind: "pasted", index: 0, lines: 22 }] });
+	});
+
+	it("leaves a turn as text when its record holds a piece of an unknown kind, or is not a list at all (review 2701 N2)", () => {
+		const unknownKind = pastedTurn("r1", "look", [paste]);
+		const ledger = readLedger(dir).map((record) => (record.type === "run-start" ? { ...record, prompt: record.prompt?.map((piece, index) => (index === 1 ? { ...piece, kind: "image" } : piece)) } : record));
+		expect(withUserParts([unknownKind], ledger as LedgerRecord[], readInboxLog(dir))).toEqual([unknownKind]);
+		const notAList = ledger.map((record) => (record.type === "run-start" ? { ...record, prompt: "corrupt" } : record));
+		expect(withUserParts([unknownKind], notAList as unknown as LedgerRecord[], readInboxLog(dir))).toEqual([unknownKind]);
+	});
+
+	it("measures a prompt exactly as it is built, without building it (review 2701 W1)", () => {
+		const cases: Array<[string, string[]]> = [["", [paste]], ["typed", [paste, "x".repeat(2_500)]], ["t", ["one line", "ends\n", "```ts\na\n```", "a ````` run\nb"]], ["only typed", []]];
+		for (const [typed, pastes] of cases) expect(composedPromptLength(typed, pastes)).toBe(pastes.length ? composePrompt(typed, pastes).prompt.length : typed.length);
 	});
 
 	it("counts lines the way a chip shows them", () => {

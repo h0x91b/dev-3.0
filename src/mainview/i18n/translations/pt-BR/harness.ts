@@ -120,6 +120,7 @@ const harness = {
 	"harness.imagesSent_other": "{count} imagens",
 	"harness.pasteRefusedCount": "Uma mensagem aceita no máximo {max} textos colados.",
 	"harness.pasteRefusedTotal": "Com esse texto colado, a mensagem passaria de {max} caracteres.",
+	"harness.messageRefusedTotal": "Esta mensagem passa de {max} caracteres: encurte-a ou remova um texto colado.",
 	"harness.attachmentsCleared": "Os anexos deste rascunho foram removidos para liberar memória.",
 	"harness.attachments": "Anexos",
 	"harness.pastedText": "Texto colado",

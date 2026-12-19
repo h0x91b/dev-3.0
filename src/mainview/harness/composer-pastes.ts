@@ -1,4 +1,4 @@
-import { type HarnessPastedPart, isChipPaste, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES, pastedLineCount } from "../../shared/harness-conversation";
+import { composedPromptLength, type HarnessPastedPart, isChipPaste, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES, pastedLineCount } from "../../shared/harness-conversation";
 import { api } from "../rpc";
 import type { TrayRefusal } from "./composer-images";
 import { type AttachmentRead, boundedReadCache } from "./read-cache";
@@ -15,14 +15,17 @@ export function trayPaste(text: string): TrayPaste {
 	return { key: `paste-${++nextKey}`, text, lines: pastedLineCount(text) };
 }
 
+/** Whether the prompt the host would build from the box and the tray is past the message limit, counted as it counts. */
+export const overMessageLimit = (typed: string, pastes: readonly { text: string }[]): boolean =>
+	composedPromptLength(typed.trim(), pastes.map((paste) => paste.text)) > MAX_MESSAGE_CHARS;
+
 /**
  * Why a chip of `text` cannot join the tray, or null when it can. The host checks again; this names the limit before
  * Send does.
  */
-export function pasteRefusal(current: readonly { text: string }[], typedChars: number, text: string): TrayRefusal | null {
+export function pasteRefusal(current: readonly { text: string }[], typed: string, text: string): TrayRefusal | null {
 	if (current.length >= MAX_PROMPT_PASTES) return "pasteCount";
-	const total = current.reduce((sum, paste) => sum + paste.text.length, typedChars + text.length);
-	return total > MAX_MESSAGE_CHARS ? "pasteTotal" : null;
+	return overMessageLimit(typed, [...current, { text }]) ? "pasteTotal" : null;
 }
 
 /** The clipboard's text as the composer gets it: one newline convention, and whether it is long enough to be a chip. */
