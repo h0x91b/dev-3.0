@@ -141,6 +141,7 @@ vi.mock("../task-sounds", () => ({
 	playTaskSoundFromPush: vi.fn(),
 	playTaskCompletionSound: vi.fn(),
 	claimTaskCompletionSound: vi.fn(() => ({ clientPlayedSound: false })),
+	leaveCompletionSoundBatch: vi.fn(),
 	setTaskCompletionSoundEnabled: vi.fn(),
 }));
 
