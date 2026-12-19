@@ -9,6 +9,8 @@ import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
 import { getTaskDock, openTaskPanel, tabDomId } from "../dock-store";
 import { installTaskPanelBuiltins } from "./install-builtins";
+import { _resetComposerImages } from "../../harness/composer-images";
+import { _resetComposerPastes } from "../../harness/composer-pastes";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -17,7 +19,8 @@ const request = vi.hoisted(() => ({
 	listExtensions: vi.fn(),
 	getHarnessUsage: vi.fn(),
 	readFilePreview: vi.fn(),
-	readHarnessMessageImage: vi.fn(async ({ index }: { index: number }) => ({ dataUrl: index === 0 ? "data:image/png;base64,aW1n" : null })),
+	readHarnessMessageImage: vi.fn(),
+	readHarnessPastedText: vi.fn(),
 }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 
@@ -79,6 +82,10 @@ beforeEach(async () => {
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [] });
 	request.getHarnessUsage.mockResolvedValue({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0 });
 	await installTaskPanelBuiltins();
+	_resetComposerImages();
+	_resetComposerPastes();
+	request.readHarnessMessageImage.mockReset().mockImplementation(async ({ index }: { index: number }) => ({ dataUrl: index === 0 ? "data:image/png;base64,aW1n" : null }));
+	request.readHarnessPastedText.mockReset().mockImplementation(async ({ index }: { index: number }) => ({ text: index === 0 ? "pasted body\nsecond line" : null }));
 });
 
 describe("image tabs (A1)", () => {
@@ -115,6 +122,66 @@ describe("image tabs (A1)", () => {
 		expect(names).toHaveLength(2);
 		expect(new Set(names).size).toBe(2);
 		expect(names[0]).toMatch(/09:05|9:05/);
+	});
+
+	it("names apart two messages' first images sent within the same minute (review 2693 n1)", async () => {
+		const at = (second: number) => new Date(2026, 11, 18, 11, 5, second).toISOString();
+		request.getHarnessConversation.mockResolvedValue(
+			conversation([
+				{ id: "u1", role: "user", text: "one", at: at(4), images: [{ index: 0, mimeType: "image/png" }] },
+				{ id: "u2", role: "user", text: "two", at: at(41), images: [{ index: 0, mimeType: "image/png" }] },
+			]),
+		);
+		renderScreen();
+		const [first, second] = await screen.findAllByTestId("harness-message-image");
+		fireEvent.click(first);
+		fireEvent.click(second);
+		const names = (await screen.findAllByRole("tab", { name: /Image 1/ })).map((tab) => tab.textContent);
+		expect(new Set(names).size).toBe(2);
+		expect(names[1]).toMatch(/05:41/);
+	});
+
+	it("tells a failed read from a gone image, and retries it on click instead of opening a tab (review 2693 n2)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text: "look", at: "", images: [{ index: 0, mimeType: "image/png" }] }]));
+		let fail = true;
+		request.readHarnessMessageImage.mockImplementation(async () => {
+			if (fail) throw new Error("timed out");
+			return { dataUrl: "data:image/png;base64,aW1n" };
+		});
+		renderScreen();
+		const thumb = await screen.findByTestId("harness-message-image");
+		await waitFor(() => expect(within(thumb).getByTestId("harness-message-image-failed")).toBeInTheDocument());
+		expect(within(thumb).queryByTestId("harness-message-image-gone")).toBeNull();
+		expect(thumb.getAttribute("aria-label")).toMatch(/try again/i);
+		fail = false;
+		fireEvent.click(thumb);
+		await waitFor(() => expect(thumb.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,aW1n"));
+		expect(getTaskDock("t1").open.some((id) => id.includes("harness-item"))).toBe(false);
+		expect(request.readHarnessMessageImage).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("pasted text tabs (A2)", () => {
+	it("opens a message's pasted text as a dock tab with its whole text, and says so when the session lost it", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation([
+				{ id: "u1", role: "user", text: "see", at: new Date(2026, 11, 18, 11, 5, 9).toISOString(), parts: [{ kind: "text", text: "see" }, { kind: "pasted", index: 0, lines: 42, chars: 900 }, { kind: "pasted", index: 1, lines: 1, chars: 2400 }] },
+			]),
+		);
+		renderScreen();
+		const [first, second] = await screen.findAllByTestId("harness-message-paste");
+		expect(first).toHaveTextContent("42 lines");
+		expect(second).toHaveTextContent("2,400 characters");
+		// Only the sizes came with the transcript: nothing is read until a chip opens.
+		expect(request.readHarnessPastedText).not.toHaveBeenCalled();
+		fireEvent.click(first);
+		expect(getTaskDock("t1").active).toBe(itemPanelId("t1", "pasted:u1/0"));
+		expect(await screen.findByRole("tab", { name: /Pasted text 1 · .*05:09/ })).toBeInTheDocument();
+		expect(await screen.findByTestId("harness-paste-panel")).toHaveTextContent("pasted body second line");
+		expect(request.readHarnessPastedText).toHaveBeenCalledWith({ ...ids, entryId: "u1", index: 0 });
+		expect(first.getAttribute("aria-current")).toBe("true");
+		fireEvent.click(second);
+		expect(await screen.findByText("This pasted text is no longer in the conversation.")).toBeInTheDocument();
 	});
 });
 

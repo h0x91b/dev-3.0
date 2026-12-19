@@ -75,7 +75,70 @@ export interface HarnessAgentMessagePart {
  * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
  * delivered that message; text that merely looks like an envelope stays `text`.
  */
-export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart;
+export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart | HarnessPastedPart;
+
+/**
+ * Text the user pasted as a chip (A2): it went to the model inside the prompt, and the host matched it against its own
+ * record of what it sent. Only its size travels; `readHarnessPastedText` reads the text by `index`.
+ */
+export interface HarnessPastedPart {
+	kind: "pasted";
+	/** Its place among the message's pasted texts. */
+	index: number;
+	lines: number;
+	chars: number;
+}
+
+export const isPastedPart = (part: HarnessUserPart): part is HarnessPastedPart => part.kind === "pasted";
+
+/** A message longer than this is refused rather than sent; pasted text counts, as part of the prompt. */
+export const MAX_MESSAGE_CHARS = 100_000;
+
+/** A paste this long becomes a chip instead of filling the message box. */
+export const PASTE_CHIP_MIN_LINES = 20;
+export const PASTE_CHIP_MIN_CHARS = 2_000;
+/** Per message; their text counts toward the message's own character limit. */
+export const MAX_PROMPT_PASTES = 8;
+
+/** Lines as the chip counts them: a trailing newline ends the last line, it does not start one. */
+export function pastedLineCount(text: string): number {
+	if (text === "") return 0;
+	return text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+}
+
+export function isChipPaste(text: string): boolean {
+	return text.length >= PASTE_CHIP_MIN_CHARS || pastedLineCount(text) >= PASTE_CHIP_MIN_LINES;
+}
+
+/** Between the typed text and each paste in the prompt the host builds: fixed, so the split walks exact lengths. */
+export const PROMPT_SEPARATOR = "\n\n";
+
+function fenceFor(text: string): string {
+	let longest = 0;
+	for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
+	return "`".repeat(Math.max(3, longest + 1));
+}
+
+function pasteHeader(text: string): string {
+	const lines = pastedLineCount(text);
+	return `Pasted text (${lines === 1 ? "1 line" : `${lines} lines`}):\n`;
+}
+
+/** A paste as the model reads it: under a header, fenced longer than any backtick run inside it. */
+export function pastedPiece(text: string): string {
+	const fence = fenceFor(text);
+	return `${pasteHeader(text)}${fence}\n${text}\n${fence}`;
+}
+
+/**
+ * The length of the prompt the host builds from `typed` (trimmed) and `pastes`: the one count both the composer and
+ * the host hold against `MAX_MESSAGE_CHARS`, taken without building or hashing anything.
+ */
+export function composedPromptLength(typed: string, pastes: readonly string[]): number {
+	const pieces = (typed ? 1 : 0) + pastes.length;
+	const pasted = pastes.reduce((sum, text) => sum + pasteHeader(text).length + 2 * fenceFor(text).length + 2 + text.length, 0);
+	return typed.length + pasted + Math.max(0, pieces - 1) * PROMPT_SEPARATOR.length;
+}
 
 /** An image the user attaches to a message: pi takes it as base64 (`ImageContent`) and stores it in the session. */
 export interface HarnessPromptImage {

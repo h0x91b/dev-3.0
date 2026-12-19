@@ -1,5 +1,5 @@
 import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessModelRef, type HarnessThinkingLevel, type HarnessUsage } from "../../shared/harness-conversation";
+import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessThinkingLevel, type HarnessUsage } from "../../shared/harness-conversation";
 import type { AgentSkillInfo } from "../../shared/types";
 import { useT, type TranslationKey } from "../i18n";
 import { api } from "../rpc";
@@ -10,8 +10,9 @@ import { type ComposerCommandName, composerSuggestions, matchModel, matchThinkin
 import { TOUCH_TARGET } from "./touch-target";
 import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
-import { hasFiles, type ImageRefusal, filesOf, readImageFiles, rememberSentImages, type TrayImage, trayFromMessage } from "./composer-images";
-import { ImageTray } from "./ImageTray";
+import { admitImages, hasFiles, filesOf, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
+import { chipText, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage } from "./composer-pastes";
+import { AttachmentTray } from "./AttachmentTray";
 
 const NO_ACCOUNT_MESSAGE = {
 	none: "harness.noAccount",
@@ -23,31 +24,44 @@ const NO_ACCOUNT_MESSAGE = {
 
 /** Drafts outlive switching tasks, never the app. */
 const drafts = new Map<string, string>();
-/** Attached images wait with the draft, the oldest tasks' dropped past a size bound (review 2693 W3). */
-const imageDrafts = new Map<string, TrayImage[]>();
-export const MAX_DRAFT_IMAGE_BYTES = 32 * 1024 * 1024;
-export function rememberImageDraft(taskId: string, images: TrayImage[]): void {
-	imageDrafts.delete(taskId);
-	if (images.length === 0) return;
-	imageDrafts.set(taskId, images);
-	let total = [...imageDrafts.values()].reduce((sum, list) => sum + list.reduce((bytes, image) => bytes + image.bytes, 0), 0);
-	for (const [key, list] of imageDrafts) {
-		if (total <= MAX_DRAFT_IMAGE_BYTES || key === taskId) break;
-		imageDrafts.delete(key);
-		total -= list.reduce((bytes, image) => bytes + image.bytes, 0);
+/** What a message carries besides its words. */
+interface Attachments {
+	images: TrayImage[];
+	pastes: TrayPaste[];
+}
+const NO_ATTACHMENTS: Attachments = { images: [], pastes: [] };
+/** Attachments wait with the draft, the oldest tasks' dropped past a size bound (review 2693 W3). */
+const attachmentDrafts = new Map<string, Attachments>();
+/** Tasks whose draft attachments that bound dropped: their tray says so when they show again (review 2693 n5). */
+const clearedDrafts = new Set<string>();
+export const MAX_DRAFT_ATTACHMENT_BYTES = 32 * 1024 * 1024;
+/** Pasted text counts as it sits in memory: two bytes a character. */
+const draftBytes = ({ images, pastes }: Attachments) => images.reduce((bytes, image) => bytes + image.bytes, 0) + pastes.reduce((bytes, paste) => bytes + paste.text.length * 2, 0);
+export function rememberAttachmentDraft(taskId: string, draft: Attachments): void {
+	attachmentDrafts.delete(taskId);
+	clearedDrafts.delete(taskId);
+	if (draft.images.length === 0 && draft.pastes.length === 0) return;
+	attachmentDrafts.set(taskId, draft);
+	let total = [...attachmentDrafts.values()].reduce((sum, each) => sum + draftBytes(each), 0);
+	for (const [key, each] of attachmentDrafts) {
+		if (total <= MAX_DRAFT_ATTACHMENT_BYTES || key === taskId) break;
+		attachmentDrafts.delete(key);
+		clearedDrafts.add(key);
+		total -= draftBytes(each);
 	}
 }
-/** Tests only: whether a task's draft still holds images. */
-export function _hasImageDraft(taskId: string): boolean {
-	return imageDrafts.has(taskId);
+/** Tests only: whether a task's draft still holds attachments. */
+export function _hasAttachmentDraft(taskId: string): boolean {
+	return attachmentDrafts.has(taskId);
 }
 /** The message this window last sent per task, until its turn shows whether the prompt reached the model. */
-const sent = new Map<string, { text: string; images: TrayImage[]; runId: string | null }>();
+const sent = new Map<string, { text: string; runId: string | null } & Attachments>();
 
 /** Tests only: what the composer remembers lives for the app, so each test starts without it. */
 export function _resetComposerMemory(): void {
 	drafts.clear();
-	imageDrafts.clear();
+	attachmentDrafts.clear();
+	clearedDrafts.clear();
 	sent.clear();
 	modelCache.clear();
 	skillList = null;
@@ -71,6 +85,7 @@ export interface HarnessEdit {
 	entryId: string;
 	text: string;
 	images?: HarnessMessageImage[];
+	pastes?: HarnessPastedPart[];
 }
 
 interface HarnessComposerProps {
@@ -108,14 +123,17 @@ interface HarnessComposerProps {
 function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, dropRef }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => drafts.get(taskId) ?? "");
-	const [images, setImages] = useState<TrayImage[]>(() => imageDrafts.get(taskId) ?? []);
+	const [images, setImages] = useState<TrayImage[]>(() => attachmentDrafts.get(taskId)?.images ?? []);
 	const imagesRef = useRef(images);
 	imagesRef.current = images;
-	const [refused, setRefused] = useState<ImageRefusal[]>([]);
+	const [pastes, setPastes] = useState<TrayPaste[]>(() => attachmentDrafts.get(taskId)?.pastes ?? []);
+	const pastesRef = useRef(pastes);
+	pastesRef.current = pastes;
+	const [refused, setRefused] = useState<TrayRefusal[]>([]);
 	const [dragging, setDragging] = useState(false);
 	const fileInput = useRef<HTMLInputElement>(null);
 	const [sending, setSending] = useState(false);
-	const [loadingImages, setLoadingImages] = useState(false);
+	const [loadingAttachments, setLoadingAttachments] = useState(false);
 	const [sentRunId, setSentRunId] = useState<string | null>(null);
 	const [waking, setWaking] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -136,16 +154,18 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	const running = runningRunId !== null;
 
 	useEffect(() => {
+		const draft = attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS;
 		setText(drafts.get(taskId) ?? "");
-		setImages(imageDrafts.get(taskId) ?? []);
-		setRefused([]);
+		setImages(draft.images);
+		setPastes(draft.pastes);
+		setRefused(clearedDrafts.delete(taskId) ? ["cleared"] : []);
 		setError(null);
 		setUsage(null);
 	}, [taskId]);
 
 	// Editing borrows the box: the draft waits and comes back when the edit is sent or cancelled.
 	const stash = useRef<string | null>(null);
-	const stashedImages = useRef<TrayImage[] | null>(null);
+	const stashedAttachments = useRef<Attachments | null>(null);
 	const original = useRef("");
 	const endedHere = useRef(false);
 	const endEdit = () => {
@@ -155,22 +175,39 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	useEffect(() => {
 		if (editing) {
 			stash.current ??= drafts.get(taskId) ?? "";
-			stashedImages.current ??= imageDrafts.get(taskId) ?? [];
+			stashedAttachments.current ??= attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS;
 			original.current = editing.text;
 			endedHere.current = false;
 			setText(editing.text);
 			updateImages([]);
+			updatePastes([]);
 			setRefused([]);
 			setError(null);
 			const entryId = editing.entryId;
-			if (editing.images?.length) {
+			const storedImages = editing.images ?? [];
+			const storedPastes = editing.pastes ?? [];
+			if (storedImages.length || storedPastes.length) {
 				// Send waits for them: an edit sent before they land would drop them (review 2693 N5).
-				setLoadingImages(true);
-				void trayFromMessage(projectId, taskId, entryId, editing.images).then(({ images: loaded, lost }) => {
+				setLoadingAttachments(true);
+				void Promise.all([
+					storedImages.length ? trayFromMessage(projectId, taskId, entryId, storedImages) : { images: [], reads: [] },
+					storedPastes.length ? trayPastesFromMessage(projectId, taskId, entryId, storedPastes) : { pastes: [], reads: [] },
+				]).then(([loaded, loadedPastes]) => {
 					if (editingId.current !== entryId) return;
-					setLoadingImages(false);
-					updateImages([...loaded, ...imagesRef.current]);
-					if (lost > 0) setRefused(["gone"]);
+					setLoadingAttachments(false);
+					// The stored ones first; what was attached meanwhile only where the limits leave room (review 2693 n4).
+					const meanwhile = imagesRef.current;
+					const admitted = admitImages(loaded.images, meanwhile.map((image) => ({ type: image.mimeType, size: image.bytes })));
+					updateImages([...loaded.images, ...admitted.admitted.map((index) => meanwhile[index])]);
+					const kept = [...loadedPastes.pastes];
+					const pasteRefused: TrayRefusal[] = [];
+					for (const paste of pastesRef.current) {
+						const reason = pasteRefusal(kept, inputRef.current?.value ?? "", paste.text);
+						if (reason) pasteRefused.push(reason);
+						else kept.push(paste);
+					}
+					updatePastes(kept);
+					setRefused([...new Set([...missedReads([...loaded.reads, ...loadedPastes.reads]), ...admitted.refused, ...pasteRefused])]);
 				});
 			}
 			requestAnimationFrame(() => {
@@ -185,10 +222,11 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 			setText(restored);
 			drafts.set(taskId, restored);
 			stash.current = null;
-			setImages(stashedImages.current ?? []);
+			setImages(stashedAttachments.current?.images ?? []);
+			setPastes(stashedAttachments.current?.pastes ?? []);
 			setRefused([]);
-			setLoadingImages(false);
-			stashedImages.current = null;
+			setLoadingAttachments(false);
+			stashedAttachments.current = null;
 		}
 	}, [editing?.entryId]);
 	const editingId = useRef<string | null>(null);
@@ -214,10 +252,16 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		input.style.height = `${Math.min(input.scrollHeight, MAX_INPUT_HEIGHT_PX)}px`;
 	}, [text]);
 
+	// An edit's attachments are not the draft: the draft is what comes back afterwards.
 	const updateImages = (next: TrayImage[]) => {
 		setImages(next);
 		imagesRef.current = next;
-		if (!editing) rememberImageDraft(taskId, next);
+		if (!editing) rememberAttachmentDraft(taskId, { images: next, pastes: pastesRef.current });
+	};
+	const updatePastes = (next: TrayPaste[]) => {
+		setPastes(next);
+		pastesRef.current = next;
+		if (!editing) rememberAttachmentDraft(taskId, { images: imagesRef.current, pastes: next });
 	};
 	const attach = async (files: File[]) => {
 		if (files.length === 0) return;
@@ -228,6 +272,11 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	const removeImage = (key: string) => {
 		updateImages(imagesRef.current.filter((image) => image.key !== key));
 		setRefused([]);
+	};
+	const removePaste = (key: string) => {
+		updatePastes(pastesRef.current.filter((paste) => paste.key !== key));
+		setRefused([]);
+		inputRef.current?.focus();
 	};
 	const attachable = !!choice && !newerVersion && !hibernated;
 	useEffect(() => {
@@ -252,8 +301,26 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		sent.delete(taskId);
 		if (!lastEnd.notRun) return;
 		const typed = drafts.get(taskId) ?? "";
-		updateText(typed.trim() ? `${mine.text}\n\n${typed}` : mine.text);
-		if (mine.images.length) updateImages([...mine.images, ...(imageDrafts.get(taskId) ?? [])]);
+		const restored = typed.trim() ? `${mine.text}\n\n${typed}` : mine.text;
+		updateText(restored);
+		// The draft's own attachments join only where the limits leave room, as during an edit's load (review 2701 N3).
+		const draft = attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS;
+		const why: TrayRefusal[] = [];
+		if (mine.images.length) {
+			const admitted = admitImages(mine.images, draft.images.map((image) => ({ type: image.mimeType, size: image.bytes })));
+			updateImages([...mine.images, ...admitted.admitted.map((index) => draft.images[index])]);
+			why.push(...admitted.refused);
+		}
+		if (mine.pastes.length) {
+			const kept = [...mine.pastes];
+			for (const paste of draft.pastes) {
+				const reason = pasteRefusal(kept, restored, paste.text);
+				if (reason) why.push(reason);
+				else kept.push(paste);
+			}
+			updatePastes(kept);
+		}
+		if (why.length) setRefused([...new Set(why)]);
 	}, [lastEnd, sentRunId, taskId]);
 
 	// The chip shows how full the context is: read when the task opens and again at each turn's end.
@@ -321,12 +388,17 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 			setWaking(false);
 		}
 	};
-	const canSend = writable && !running && !sending && !loadingImages && (text.trim().length > 0 || images.length > 0);
-	// An edit is a message, and so is anything with images: `/compact` and the other commands are not offered in its place.
-	const command = editing || images.length > 0 ? null : parseComposerCommand(text);
+	// Text typed after a paste can still pass the limit: Send waits, and the tray says why (review 2701 W1).
+	const overLimit = pastes.length > 0 && overMessageLimit(text, pastes);
+	const canSend = writable && !running && !sending && !loadingAttachments && !overLimit && (text.trim().length > 0 || images.length > 0 || pastes.length > 0);
+	// An edit is a message, and so is anything with attachments: `/compact` and the other commands are not offered in its place.
+	const command = editing || images.length > 0 || pastes.length > 0 ? null : parseComposerCommand(text);
 	const chosenModel = choice?.model ? models?.find((model) => model.provider === choice.model?.provider && model.id === choice.model?.id) : models?.[0];
 	const blindModel = chosenModel && !chosenModel.images ? chosenModel.name : null;
-	const payload = () => (images.length ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {});
+	const payload = () => ({
+		...(images.length ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}),
+		...(pastes.length ? { pastes: pastes.map((paste) => paste.text) } : {}),
+	});
 	// Reading usage or picking a model or effort touches no turn, so they work while one runs.
 	const canRun = command !== null && writable && !sending && (command.name !== "compact" || !running);
 
@@ -398,7 +470,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	const sendEdit = async (edit: HarnessEdit) => {
 		setSending(true);
 		setError(null);
-		sent.set(taskId, { text, images, runId: null });
+		sent.set(taskId, { text, images, pastes, runId: null });
 		// Its own turn may start before the answer lands: that end is a send, not an interruption.
 		endedHere.current = true;
 		try {
@@ -431,12 +503,13 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		if (!canSend) return;
 		setSending(true);
 		setError(null);
-		sent.set(taskId, { text, images, runId: null });
+		sent.set(taskId, { text, images, pastes, runId: null });
 		try {
 			const { runId } = await api.request.sendHarnessMessage({ projectId, taskId, text, ...payload() });
 			rememberSentImages(taskId, runId, images);
 			updateText("");
 			updateImages([]);
+			updatePastes([]);
 			setRefused([]);
 			const mine = sent.get(taskId);
 			if (mine?.text === text) mine.runId = runId;
@@ -500,12 +573,24 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 
 	const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
 		const files = filesOf(e.clipboardData?.files);
-		if (files.length === 0 || !attachable) return;
+		if (files.length === 0) return pasteText(e);
+		if (!attachable) return;
 		// A page's caption still pastes; a copied file's own name is not text the user meant (review 2693 N6).
 		const pasted = e.clipboardData.types.includes("text/plain") ? e.clipboardData.getData("text/plain").trim() : "";
 		const names = new Set(files.map((file) => file.name));
 		if (!pasted || pasted.split(/\r?\n/).every((line) => names.has(line.trim()))) e.preventDefault();
 		void attach(files);
+	};
+	// A long paste becomes a chip instead of filling the box (A2); a short one types as always.
+	const pasteText = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+		if (!attachable) return;
+		const pasted = chipText(e.clipboardData?.getData("text/plain") ?? "");
+		if (pasted === null) return;
+		e.preventDefault();
+		const reason = pasteRefusal(pastesRef.current, text, pasted);
+		if (reason) return setRefused([reason]);
+		updatePastes([...pastesRef.current, trayPaste(pasted)]);
+		setRefused([]);
 	};
 	// Its own drop: never the worktree upload the terminal does, and never the browser opening the file.
 	const onDragOver = (e: DragEvent<HTMLDivElement>) => {
@@ -574,7 +659,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						</button>
 					</div>
 				)}
-				<ImageTray images={images} refused={refused} blindModel={blindModel} onRemove={removeImage} />
+				<AttachmentTray images={images} pastes={pastes} refused={overLimit ? [...refused, "messageTotal"] : refused} blindModel={blindModel} onRemoveImage={removeImage} onRemovePaste={removePaste} />
 				<div className="flex items-end gap-2">
 					<div className={`relative flex min-w-0 flex-1 rounded-lg ${dragging ? "ring-2 ring-accent/60" : ""}`} data-testid="harness-composer-box" data-dragging={dragging || undefined}>
 						{suggesting && (

@@ -11,7 +11,7 @@ Direction C's attachments slice A1: the user can attach images to a message in t
 - **A model without image input is named before send.** Models list `images: true` from pi's `model.input`; the tray warns when the chosen model lacks it.
 - **Drops never reach the browser or the worktree upload.** The conversation view and the composer handle file drops themselves and forward them to the tray; a file that lands on the dock is swallowed by `TaskWorkspacePane`. The terminal's worktree upload is not on this path.
 - **The running prompt shows what this window sent** (`rememberSentImages`, one run per task, forgotten once no run is live); another window sees only how many (`turn-started.images`).
-- **Renderer caches are bounded by size.** The stored-image read cache keeps 32 MB of base64, least recently read dropped first; unsent drafts' images keep 32 MB across tasks, never the task being written in. Nothing uses object URLs, so nothing needs revoking.
+- **Renderer caches are bounded by size.** The stored-image read cache keeps 32 MB of base64, least recently read dropped first; unsent drafts' attachments (images and, since A2, pasted text) keep 32 MB across tasks, never the task being written in; a task whose draft lost them says so in its tray when it shows again. A failed read is told apart from a gone image and retried on click. Nothing uses object URLs, so nothing needs revoking.
 - **Stored thumbnails load as their row nears the screen** and open as a dock tab (item kind `image`, id `image:<entryId>/<index>`), inline where no dock fits.
 
 ## Risks

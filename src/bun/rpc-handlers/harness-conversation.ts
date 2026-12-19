@@ -228,19 +228,19 @@ export const harnessConversationHandlers = {
 		const { project, task } = await harnessTask(params);
 		return conversations.setThinkingLevel(project, task, params.level ?? null);
 	},
-	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[] }) {
+	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
 		// The user's own message: a task they still write to is not being torn down.
 		conversations.reopen(task.id);
-		return conversations.send(project, task, params.text, { images: params.images });
+		return conversations.send(project, task, params.text, { images: params.images, pastes: params.pastes });
 	},
-	async editHarnessMessage(params: { projectId: string; taskId: string; entryId: string; text: string; images?: HarnessPromptImage[] }) {
+	async editHarnessMessage(params: { projectId: string; taskId: string; entryId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
 		if (typeof params.entryId !== "string" || params.entryId === "" || typeof params.text !== "string") throw new Error("An edit names a message and its new text");
 		conversations.reopen(task.id);
-		return conversations.edit(project, task, params.entryId, params.text, params.images);
+		return conversations.edit(project, task, params.entryId, params.text, params.images, params.pastes);
 	},
 	async answerHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string; option: number }) {
 		const { project, task } = await harnessTask(params);
@@ -265,6 +265,10 @@ export const harnessConversationHandlers = {
 	async readHarnessMessageImage(params: { projectId: string; taskId: string; entryId: string; index: number }) {
 		const { project, task } = await harnessTask(params);
 		return { dataUrl: await conversations.messageImage(project, task, params.entryId, params.index) };
+	},
+	async readHarnessPastedText(params: { projectId: string; taskId: string; entryId: string; index: number }) {
+		const { project, task } = await harnessTask(params);
+		return { text: await conversations.pastedText(project, task, params.entryId, params.index) };
 	},
 	/** Wakes a hibernated dev3 task: it takes messages again, and what waited in its inbox goes now. */
 	async wakeDev3Task(params: { projectId: string; taskId: string }): Promise<Task> {

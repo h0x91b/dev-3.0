@@ -5,7 +5,7 @@ import HarnessConversationView from "../../components/HarnessConversationView";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT } from "../useHarnessConversation";
-import { _hasImageDraft, _resetComposerMemory, MAX_DRAFT_IMAGE_BYTES, rememberImageDraft } from "../HarnessComposer";
+import { _hasAttachmentDraft, _resetComposerMemory, MAX_DRAFT_ATTACHMENT_BYTES, rememberAttachmentDraft } from "../HarnessComposer";
 import { _cachedImageChars, _hasSentImages, _resetComposerImages, admitImages, base64Bytes, MAX_CACHED_IMAGE_CHARS, messageImageUrl, type TrayImage } from "../composer-images";
 
 const request = vi.hoisted(() => ({
@@ -126,13 +126,13 @@ describe("attaching images to a message (A1)", () => {
 		await renderView();
 		pick(new File(["<svg/>"], "logo.svg", { type: "image/svg+xml" }), ...Array.from({ length: MAX_PROMPT_IMAGES + 1 }, (_, n) => png(`${n}.png`)));
 		await waitFor(() => expect(trayImages()).toHaveLength(MAX_PROMPT_IMAGES));
-		const refused = screen.getAllByTestId("harness-image-refused");
+		const refused = screen.getAllByTestId("harness-tray-refused");
 		expect(refused.map((line) => line.dataset.reason)).toEqual(["type", "count"]);
 		expect(refused[1]).toHaveTextContent(`at most ${MAX_PROMPT_IMAGES} images`);
 		// Removing one clears the notes and frees a place.
 		fireEvent.click(screen.getAllByTestId("harness-tray-remove")[0]);
 		expect(trayImages()).toHaveLength(MAX_PROMPT_IMAGES - 1);
-		expect(screen.queryAllByTestId("harness-image-refused")).toHaveLength(0);
+		expect(screen.queryAllByTestId("harness-tray-refused")).toHaveLength(0);
 	});
 
 	it("warns before send when the chosen model cannot see images", async () => {
@@ -267,7 +267,7 @@ describe("attachments, review 2693", () => {
 		await screen.findAllByTestId("harness-message-image");
 		fireEvent.click(screen.getByTestId("harness-edit-message"));
 		await waitFor(() => expect(trayImages()).toHaveLength(1));
-		expect(screen.getByTestId("harness-image-refused").dataset.reason).toBe("gone");
+		expect(screen.getByTestId("harness-tray-refused").dataset.reason).toBe("gone");
 	});
 
 	it("gives a not-run edit back with its images (N5)", async () => {
@@ -313,16 +313,16 @@ describe("attachments, review 2693", () => {
 	});
 
 	it("bounds the images waiting in drafts by size, keeping the task being written in (W3)", () => {
-		const images = (mb: number): TrayImage[] => [{ key: "k", name: "x", data: "", mimeType: "image/png", bytes: mb * 1024 * 1024 }];
-		const each = MAX_DRAFT_IMAGE_BYTES / (1024 * 1024) / 2;
-		rememberImageDraft("a", images(each));
-		rememberImageDraft("b", images(each));
-		expect(_hasImageDraft("a")).toBe(true);
-		rememberImageDraft("c", images(each));
-		expect(_hasImageDraft("a")).toBe(false);
-		expect(_hasImageDraft("b") && _hasImageDraft("c")).toBe(true);
-		rememberImageDraft("c", []);
-		expect(_hasImageDraft("c")).toBe(false);
+		const images = (mb: number) => ({ images: [{ key: "k", name: "x", data: "", mimeType: "image/png", bytes: mb * 1024 * 1024 }] as TrayImage[], pastes: [] });
+		const each = MAX_DRAFT_ATTACHMENT_BYTES / (1024 * 1024) / 2;
+		rememberAttachmentDraft("a", images(each));
+		rememberAttachmentDraft("b", images(each));
+		expect(_hasAttachmentDraft("a")).toBe(true);
+		rememberAttachmentDraft("c", images(each));
+		expect(_hasAttachmentDraft("a")).toBe(false);
+		expect(_hasAttachmentDraft("b") && _hasAttachmentDraft("c")).toBe(true);
+		rememberAttachmentDraft("c", { images: [], pastes: [] });
+		expect(_hasAttachmentDraft("c")).toBe(false);
 	});
 });
 

@@ -29,6 +29,13 @@ export interface HarnessParked {
 	worktree: string;
 }
 
+/** One piece of a prompt dev3 built from typed and pasted text (A2): the exact substring's length and hash. */
+export interface PromptPiece {
+	kind: "text" | "pasted";
+	chars: number;
+	sha256: string;
+}
+
 export type LedgerRecord =
 	| {
 			type: "run-start";
@@ -40,6 +47,8 @@ export type LedgerRecord =
 			piVersion?: string;
 			/** The inbox messages this turn took (H4a-2): never sent again unless its run-end hands them back. */
 			inbox?: string[];
+			/** The prompt's pieces, in order, when it carries pasted text: the only source of a pasted chip. */
+			prompt?: PromptPiece[];
 	  }
 	| {
 			type: "run-end";
