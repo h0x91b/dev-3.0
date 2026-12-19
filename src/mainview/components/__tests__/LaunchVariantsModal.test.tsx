@@ -905,6 +905,23 @@ describe("LaunchVariantsModal — dev3", () => {
 			expect.objectContaining({ variants: [expect.objectContaining({ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=anthropic/fable-5", harnessThinkingLevel: "low" })] }),
 		);
 	});
+	it("brings the task's effort back when a row returns to dev3 from another agent (review 2680 delta N-a)", async () => {
+		const user = userEvent.setup();
+		mockedApi.request.getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [{ selector: "anthropic/fable-5", provider: "anthropic", id: "fable-5", name: "Fable 5", thinkingLevels: ["off", "low", "high"] }] });
+		mockedApi.request.spawnVariants.mockResolvedValue([]);
+		renderModal(makeProject(), { globalSettings: dev3Default(true), agents: [claudeAgent, DEV3_AGENT, codexAgent], task: { ...baseTask, harnessThinkingLevel: "high" } });
+		await screen.findByLabelText("Effort");
+		// Claude drops the row's dev3 pick, so on the way back only the task's own level can fill it.
+		await selectOption(user, getHarnessButtons()[0], "Claude");
+		await vi.waitFor(() => expect(screen.queryByLabelText("Effort")).toBeNull());
+		await selectOption(user, getHarnessButtons()[0], "dev3");
+		const effort = await screen.findByLabelText("Effort");
+		await vi.waitFor(() => expect(getSelectedText(effort as HTMLButtonElement)).toBe("High"));
+		await user.click(screen.getByRole("button", { name: "Launch" }));
+		expect(mockedApi.request.spawnVariants).toHaveBeenCalledWith(
+			expect.objectContaining({ variants: [expect.objectContaining({ agentId: DEV3_AGENT.id, harnessThinkingLevel: "high" })] }),
+		);
+	});
 });
 
 describe("LaunchVariantsModal — memory notice", () => {

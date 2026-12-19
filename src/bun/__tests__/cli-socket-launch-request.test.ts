@@ -242,6 +242,8 @@ describe("task.move — agent-initiated launch approval", () => {
 		// Streamer mode masks the asker's text by its own board, and the dialog's #3 opens it there.
 		expect(payload.requesterProjectId).toBe("proj-asker");
 		expect(payload.requesterTaskId).toBe(REQUESTER_ID);
+		// No stored effort: the dialog's effort row offers Default.
+		expect(payload).not.toHaveProperty("taskThinkingLevel");
 
 		const launch = { variants: [{ agentId: "builtin-claude", configId: "claude-auto", accountId: null }] };
 		resolveAgentRequest(payload.requestId as string, { approved: true, launch });
@@ -266,6 +268,20 @@ describe("task.move — agent-initiated launch approval", () => {
 			// No --handoff-file: the child still gets dev3's own default note.
 			launcherNote: null,
 		}));
+	});
+
+	it("hands the dialog the target's stored effort so a kept pick does not wipe it (review 2680 delta N-b)", async () => {
+		setupBoard(makeTask({ harnessThinkingLevel: "high" }));
+		const pushFn = vi.fn();
+		vi.mocked(getPushMessage).mockReturnValue(pushFn);
+
+		const respPromise = handleRequest(moveRequest({ taskId: TARGET_ID, newStatus: "in-progress", projectId: "proj-1", sourceTaskId: REQUESTER_ID }));
+		await vi.waitFor(() => expect(pushFn).toHaveBeenCalled());
+		const payload = pushFn.mock.calls[0]![1] as Record<string, unknown>;
+		expect(payload.taskThinkingLevel).toBe("high");
+
+		resolveAgentRequest(payload.requestId as string, { approved: false });
+		expect((await respPromise).data).toEqual({ approved: false });
 	});
 
 	it("gives the child no handoff note when the caller says the requester cannot take a report", async () => {

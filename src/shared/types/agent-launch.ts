@@ -254,6 +254,8 @@ export interface AgentLaunchRequest {
 	 * An urgent agent's helpers inherit its urgency instead of sinking to P3.
 	 */
 	defaultPriority: TaskPriority;
+	/** The target's stored dev3 effort: a kept Effort pick starts on it instead of Default (review 2680 delta N-b). */
+	taskThinkingLevel?: HarnessThinkingLevel;
 	/**
 	 * May the user turn this launch into a variant group? Only a plain `todo`
 	 * task that is not already in a group can be spawned as variants; anything

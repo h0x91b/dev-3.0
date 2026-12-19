@@ -514,6 +514,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 											prev.map((v, i) => (i === index ? { ...v, bedrockProfile } : v)),
 										)}
 										thinkingLevel={variant.harnessThinkingLevel}
+										taskThinkingLevel={request.taskThinkingLevel ?? null}
 										onThinkingLevelChange={(harnessThinkingLevel) => updateVariants((prev) =>
 											prev.map((v, i) => (i === index ? { ...v, harnessThinkingLevel } : v)),
 										)}
