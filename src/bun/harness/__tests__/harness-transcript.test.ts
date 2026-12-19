@@ -415,6 +415,7 @@ describe("readHarnessUsage (/usage)", () => {
 			apiCost: 0,
 			subagentOnSubscription: false,
 			replies: 2,
+			freedTokens: 0,
 		});
 	});
 
@@ -426,7 +427,7 @@ describe("readHarnessUsage (/usage)", () => {
 	});
 
 	it("is empty with no session file", async () => {
-		expect(await readHarnessUsage(mkdtempSync(join(tmpdir(), "harness-usage-")), SESSION)).toEqual({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, apiCost: 0, subagentOnSubscription: false, replies: 0 });
+		expect(await readHarnessUsage(mkdtempSync(join(tmpdir(), "harness-usage-")), SESSION)).toEqual({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, apiCost: 0, subagentOnSubscription: false, replies: 0, freedTokens: 0 });
 	});
 
 	it("counts what a compaction and a branch summary spent on the reply before them, and a `usage` entry on its own provider (review 2669 S1, review 2671 nit 2)", async () => {
@@ -461,7 +462,7 @@ describe("readHarnessUsage (/usage)", () => {
 });
 
 describe("toolResultView: a subagent's summary (H9 slice 4)", () => {
-	const details = { subagentId: "run-1:sub:2", toolCallId: "call_1", label: "scan\u202Elogs", role: "scout", model: "fake/m", outcome: "settled", usage: { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, cost: 0.5, priced: true, billing: "api" }, durationMs: 1200, queuedMs: 0, notRun: [{ name: "bash" }, { name: "edit" }], sessionFile: "subagents/x.jsonl" };
+	const details = { subagentId: "run-1:sub:2", toolCallId: "call_1", label: "scan\u202Elogs", role: "scout", model: "fake\u202E/m", outcome: "settled", usage: { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, cost: 0.5, priced: true, billing: "api" }, durationMs: 1200, queuedMs: 0, notRun: [{ name: "bash" }, { name: "edit" }], sessionFile: "subagents/x.jsonl" };
 	const result = (over: object = {}) => ({ content: [{ type: "text", text: "answer" }], details: { ...details, ...over } });
 
 	it("carries the child's card from a subagent result, every field checked and no path", () => {
@@ -471,7 +472,7 @@ describe("toolResultView: a subagent's summary (H9 slice 4)", () => {
 			cardId: "run-1:sub:2",
 			label: "scan⟨U+202E⟩logs",
 			role: "scout",
-			model: "fake/m",
+			model: "fake⟨U+202E⟩/m",
 			outcome: "settled",
 			usage: details.usage,
 			durationMs: 1200,
@@ -637,5 +638,134 @@ describe("findSubagentSessionFile (H9 slice 3)", () => {
 		expect(await findSubagentSessionFile(dir, SESSION, "run-1:sub:1")).toBeNull();
 		expect(liveSubagentSessionFile(dir, "dev3-t1-sub-abc")).toBeNull();
 		expect(subagentFileIn(dir, `${SUBAGENT_DIR}/${childName}`)).toBeNull();
+	});
+});
+
+describe("edited messages in the transcript (H8 item 8, review 2683)", () => {
+	const custom = (id: string, parentId: string, customType: string, n = 3) => JSON.stringify({ type: "custom", id, parentId, timestamp: at(n), customType, data: {} });
+	const change = (id: string, parentId: string, type: string) => JSON.stringify({ type, id, parentId, timestamp: at(3), ...(type === "model_change" ? { provider: "fake", modelId: "fake-reasoning" } : { thinkingLevel: "high" }) });
+	const edited = [
+		header,
+		user("u1", null, "one"),
+		assistant("a1", "u1", [{ type: "text", text: "first reply" }]),
+		user("u2", "a1", "two", 3),
+		assistant("a2", "u2", [{ type: "text", text: "replaced reply" }], {}, 4),
+		custom("m1", "a1", "dev3-edit", 5),
+		change("t1", "m1", "thinking_level_change"),
+		change("c1", "t1", "model_change"),
+		user("u3", "c1", "two, deeper", 6),
+		assistant("a3", "u3", [{ type: "text", text: "new reply" }], {}, 7),
+	];
+
+	it("marks a message edited when pi recorded a model or effort change after the marker (W2)", async () => {
+		const messages = await readHarnessTranscript(session(edited), SESSION);
+		expect(messages.map((m) => [plain(m), m.role === "user" ? m.edited === true : null])).toEqual([
+			["one", false],
+			["first reply", null],
+			["two, deeper", true],
+			["new reply", null],
+		]);
+	});
+
+	it("keeps the mark when the edited message is the oldest on a page (N1)", async () => {
+		const page = await readPage(session(edited), SESSION, 2);
+		expect(page.truncated).toBe(true);
+		expect(page.messages.map((m) => [plain(m), m.role === "user" ? m.edited === true : null])).toEqual([
+			["two, deeper", true],
+			["new reply", null],
+		]);
+	});
+
+	it("follows an undone edit back to the message it meant to replace (W1)", async () => {
+		const undone = [...edited.slice(0, 6), custom("x1", "a2", "dev3-edit-undone", 6)];
+		const messages = await readHarnessTranscript(session(undone), SESSION);
+		expect(messages.map((m) => [plain(m), m.role === "user" ? m.edited === true : null])).toEqual([
+			["one", false],
+			["first reply", null],
+			["two", false],
+			["replaced reply", null],
+		]);
+	});
+});
+
+describe("the agent's own context edits (H10c)", () => {
+	const result = (id: string, parentId: string, toolCallId: string, text: string) =>
+		JSON.stringify({ type: "message", id, parentId, timestamp: at(3), message: { role: "toolResult", toolCallId, content: [{ type: "text", text }] } });
+	const edit = (id: string, parentId: string, targetId: string, replacement: string | null) =>
+		JSON.stringify({ type: "context_edit", id, parentId, timestamp: at(4), targetId, replacement: replacement === null ? null : { content: [{ type: "text", text: replacement }] } });
+	const big = "x".repeat(400);
+	const edited = () =>
+		session([
+			header,
+			user("u1", null, "Go"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "c1", name: "read", arguments: {} }]),
+			result("r1", "a1", "c1", big),
+			assistant("a2", "r1", [{ type: "text", text: "t" }, { type: "toolCall", id: "c2", name: "read", arguments: {} }]),
+			result("r2", "a2", "c2", big),
+			assistant("a3", "r2", [{ type: "text", text: "done" }]),
+			edit("e1", "a3", "r1", "short"),
+			// Shortened first, then dropped with its reply: the newest edit wins.
+			edit("e2", "e1", "r2", "tiny"),
+			edit("e3", "e2", "a2", null),
+			edit("e4", "e3", "r2", null),
+			user("u2", "e4", "More"),
+		]);
+
+	it("marks a dropped reply and a shortened result with what the agent reads instead", async () => {
+		const messages = await readHarnessTranscript(edited(), SESSION);
+		const byId = new Map(messages.map((message) => [message.id, message]));
+		const a1 = byId.get("a1");
+		const a2 = byId.get("a2");
+		expect(a1?.role === "assistant" && a1.dropped).toBeFalsy();
+		expect(a1?.role === "assistant" && a1.blocks[0]?.kind === "tool" && a1.blocks[0].result?.contextReplacement).toBe("short");
+		expect(a2?.role === "assistant" && a2.dropped).toBe(true);
+		expect(a2?.role === "assistant" && a2.blocks[1]?.kind === "tool" && a2.blocks[1].result?.contextReplacement).toBeUndefined();
+		expect(byId.get("a3")?.role === "assistant" && (byId.get("a3") as { dropped?: true }).dropped).toBeFalsy();
+	});
+
+	it("sums what the edits freed in the usage, each entry once by its newest edit", async () => {
+		// r1: 100 tokens to "short" (2) frees 98; a2 frees its 2; r2 frees all 100 (its earlier shortening is superseded).
+		expect((await readHarnessUsage(edited(), SESSION)).freedTokens).toBe(200);
+	});
+
+	// Review 2691 W1: pi omits a failed attempt and its results with the same null edit, right after them, before it retries:
+	// on an error, and on a `length` stop in overflow recovery. The agent's edit comes after the newer reply that asked for it.
+	const omittedByPi = (stopReason: string) =>
+		session([
+			header,
+			user("u1", null, "Go"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "c1", name: "read", arguments: {} }], { stopReason, errorMessage: "overloaded" }),
+			result("r1", "a1", "c1", big),
+			edit("e1", "r1", "a1", null),
+			edit("e2", "e1", "r1", null),
+			assistant("a2", "e2", [{ type: "text", text: "done after a retry" }]),
+			user("u2", "a2", "More"),
+		]);
+	const droppedByAgent = (stopReason: string) =>
+		session([
+			header,
+			user("u1", null, "Go"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "c1", name: "read", arguments: {} }], { stopReason, errorMessage: "stopped" }),
+			result("r1", "a1", "c1", big),
+			user("u2", "r1", "Tidy up"),
+			assistant("a2", "u2", [{ type: "toolCall", id: "c2", name: "context_edit", arguments: {} }]),
+			edit("e1", "a2", "a1", null),
+			edit("e2", "e1", "r1", null),
+			user("u3", "e2", "More"),
+		]);
+	const markedAndFreed = async (file: string) => {
+		const a1 = (await readHarnessTranscript(file, SESSION)).find((message) => message.id === "a1") as { dropped?: true };
+		return { dropped: a1.dropped === true, freed: (await readHarnessUsage(file, SESSION)).freedTokens };
+	};
+
+	it.each(["error", "length"])("leaves pi's own omission of a %s attempt unmarked and uncounted", async (stopReason) => {
+		expect(await markedAndFreed(omittedByPi(stopReason))).toEqual({ dropped: false, freed: 0 });
+	});
+
+	it.each(["aborted", "error", "stop"])("marks and counts the agent's own drop of a reply that ended with %s", async (stopReason) => {
+		const { dropped, freed } = await markedAndFreed(droppedByAgent(stopReason));
+		expect(dropped).toBe(true);
+		// The 100-token result goes with its reply.
+		expect(freed).toBeGreaterThanOrEqual(100);
 	});
 });

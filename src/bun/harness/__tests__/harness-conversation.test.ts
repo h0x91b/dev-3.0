@@ -20,7 +20,8 @@ import {
 	DENIED_PROMPT,
 	type ConversationDeps,
 } from "../conversation";
-import { argsHash, visibleApprovalText } from "../approvals";
+import { argsHash } from "../approvals";
+import { visibleApprovalText } from "../../../shared/visible-text";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
 import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
 import { appendLedger, readLedger } from "../ledger";
@@ -181,6 +182,17 @@ describe("harness conversations", () => {
 		release();
 		await settledPushes();
 		expect(requests[0].model).toEqual({ provider: "openai-codex", id: "gpt-6.3-astra" });
+	});
+
+	it("sends the turn's account's context limits, read as the turn starts (H10c)", async () => {
+		const setting = { soft: 0.5, models: { "default/model-of-acc-1": { hard: 0.7 } } };
+		const asked: string[] = [];
+		const { conversations } = service({ contextLimits: (accountId) => (asked.push(accountId), setting) });
+		await conversations.send(project, task, "hi");
+		release();
+		await settledPushes();
+		expect(asked).toEqual(["acc-1"]);
+		expect(requests[0].contextLimits).toEqual(setting);
 	});
 
 	it("lists the models in that order, so the composer reads a no-model task's levels off the head (review 2678 S2)", async () => {
@@ -635,7 +647,7 @@ describe("harness conversations", () => {
 		const { conversations } = service({}, undefined, null, {
 			deltas: [],
 			events: [
-				{ type: "subagent_start", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan\u202Elogs", role: "admin", model: "fake/m", task: "find\u202Eit\n  then report", startedAt: "2026-12-18T00:00:00.000Z", sessionId: "dev3-t-sub-1" },
+				{ type: "subagent_start", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan\u202Elogs", role: "admin", model: "fake\u202E/m", task: "find\u202Eit\n  then report", startedAt: "2026-12-18T00:00:00.000Z", sessionId: "dev3-t-sub-1" },
 				child({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "child text" } }),
 				child({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "ls" } }),
 				child({ type: "tool_execution_update", toolCallId: "c1", toolName: "bash", partialResult: { content: [{ type: "text", text: "a b" }] } }),
@@ -658,7 +670,7 @@ describe("harness conversations", () => {
 		const ids = { projectId: project.id, taskId: task.id, runId };
 		expect(pushes.filter((push) => push.kind.startsWith("subagent-"))).toEqual([
 			// The task keeps its lines; only what would hide or reorder text is made visible (review 2676 N4).
-			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan⟨U+202E⟩logs", role: "worker", model: "fake/m", task: "find⟨U+202E⟩it\n  then report", startedAt: "2026-12-18T00:00:00.000Z" },
+			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan⟨U+202E⟩logs", role: "worker", model: "fake⟨U+202E⟩/m", task: "find⟨U+202E⟩it\n  then report", startedAt: "2026-12-18T00:00:00.000Z" },
 			{ ...ids, kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "c1", name: "bash", args: { command: "ls" } },
 			{ ...ids, kind: "subagent-tool-progress", subagentId: "run-1:sub:1", toolCallId: "c1", tail: "a b" },
 			{ ...ids, kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "a b", isError: false } },
@@ -1663,6 +1675,51 @@ describe("the trusted tier in a turn (H5b-2)", () => {
 });
 
 
+describe("editing the newest message (H8 item 8)", () => {
+	const message = (id: string, parentId: string | null, role: "user" | "assistant", text: string) =>
+		({ type: "message", id, parentId, timestamp: "2026-12-18T00:00:00.000Z", message: role === "user" ? { role, content: text } : { role, content: [{ type: "text", text }] } });
+	function writeSession() {
+		mkdirSync(taskDir(), { recursive: true });
+		const entries = [{ type: "session", version: 3, id: "s" }, message("u1", null, "user", "one"), message("a1", "u1", "assistant", "ok"), message("u2", "a1", "user", "two"), message("a2", "u2", "assistant", "ok")];
+		writeFileSync(join(taskDir(), `2026-12-12T00-00-00-000Z_${harnessSessionId(task.id)}.jsonl`), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+	}
+
+	it("runs the edit as a turn that names the replaced message, pushed so the view can drop it", async () => {
+		writeSession();
+		const { conversations } = service();
+		const { runId } = await conversations.edit(project, task, "u2", "  two, edited  ");
+		expect(requests[0]).toMatchObject({ runId, prompt: "two, edited", edit: { entryId: "u2" } });
+		expect(pushes[0]).toMatchObject({ kind: "turn-started", runId, prompt: "two, edited", replaces: "u2" });
+		release();
+		await settledPushes();
+		// A plain message never replaces anything.
+		await conversations.send(project, task, "three");
+		expect(requests[1].edit).toBeUndefined();
+		release();
+		await settledPushes();
+	});
+
+	it("refuses an older message, and starts no turn", async () => {
+		writeSession();
+		const { conversations } = service();
+		await expect(conversations.edit(project, task, "u1", "one, edited")).rejects.toThrow("Only your newest message can be edited");
+		expect(requests).toEqual([]);
+	});
+
+	it("refuses while a turn runs or an approval waits", async () => {
+		writeSession();
+		const { conversations } = service();
+		await conversations.send(project, task, "busy");
+		await expect(conversations.edit(project, task, "u2", "x")).rejects.toMatchObject({ name: "HarnessTaskBusyError" });
+		release();
+		await settledPushes();
+		appendLedger(taskDir(), { type: "run-start", runId: "held", at: "x", pid: 1, instance: "gone" });
+		appendLedger(taskDir(), { type: "run-end", runId: "held", at: "2026-12-18T00:00:00.000Z", outcome: "settled", piVersion: "1.7.0", parked: { calls: [], head: null, worktree: "/w" } });
+		await expect(conversations.edit(project, task, "u2", "x")).rejects.toThrow("approval");
+		expect(requests).toHaveLength(1);
+	});
+});
+
 describe("composer commands (H8 item 6)", () => {
 	it("runs /compact as a turn that compacts with the user's instructions, pushed as a compaction, not a message", async () => {
 		const { conversations } = service();
@@ -1708,7 +1765,7 @@ describe("composer commands (H8 item 6)", () => {
 		it("counts the list price of API-key replies only: a subscription's replies are left out and said to be", async () => {
 			writeSession(entries);
 			const { conversations } = service({ signIns: () => [{ provider: "anthropic", type: "oauth" }, { provider: "openrouter-key", type: "api_key" }] });
-			expect(await conversations.usage(project, task)).toEqual({ tokens: { input: 20, output: 2, cacheRead: 0, cacheWrite: 0 }, contextTokens: 11, model: { provider: "openrouter-key", id: "m" }, costUsd: 0.5, subscription: true, replies: 2 });
+			expect(await conversations.usage(project, task)).toEqual({ tokens: { input: 20, output: 2, cacheRead: 0, cacheWrite: 0 }, contextTokens: 11, model: { provider: "openrouter-key", id: "m" }, costUsd: 0.5, subscription: true, replies: 2, freedTokens: 0 });
 		});
 
 		it("has no cost at all when every reply ran on a subscription, and the full cost on API keys", async () => {

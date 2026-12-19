@@ -5,6 +5,7 @@
  */
 import { mkdirSync } from "node:fs";
 import { dev3FallbackAccount, type HarnessSignIn, isSubscriptionSignIn } from "../../shared/harness-accounts";
+import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import { dev3ModelOrder } from "../../shared/agent-live-models";
 import type {
 	HarnessComposerAccount,
@@ -26,15 +27,16 @@ import type {
 	HarnessSubagentTranscript,
 	FailedAgentExtension,
 } from "../../shared/harness-conversation";
-import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
+import { editableMessageId, isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessTurnDecision, type HarnessTurnOutcome, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
-import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, unfinishedRuns, unsentRun } from "./ledger";
-import { approvalSummary, argsHash, visibleApprovalText, visibleSummary } from "./approvals";
+import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, runStarts, unfinishedRuns, unsentRun } from "./ledger";
+import { approvalSummary, argsHash, visibleSummary } from "./approvals";
+import { visibleApprovalText } from "../../shared/visible-text";
 import { runLockLive } from "./lock";
 import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox, readInboxLog, removeInboxMessages } from "./inbox";
 import { batchParts, withUserParts } from "./user-parts";
@@ -118,12 +120,19 @@ interface TaskTurn {
 	settled: Promise<void>;
 	/** The user's `/compact`: this turn compacts the session instead of prompting. */
 	compact?: { instructions?: string };
+	/** The user's edit: this turn replaces their newest message, entry `entryId`. */
+	edit?: { entryId: string };
 	/** This turn's subagents by id, each to its pi session id: its transcript is found before the parent's result is stored. */
 	subagents: Map<string, string>;
 }
 
 /** Joins a subagent's id and its tool call's into one progress key; a turn's own tool call ids never hold it. */
 const SUBAGENT_KEY = "\u0000";
+
+/** A child's model as its card names it: shown, never able to reorder what is read around it. */
+function subagentModel(model: string | null): string | null {
+	return model === null ? null : visibleSummary(model);
+}
 
 function text(value: unknown, max = 200): string | null {
 	return typeof value === "string" && value !== "" ? clip(value, max) : null;
@@ -239,6 +248,8 @@ export interface ConversationDeps {
 	dev3Home: string;
 	/** dev3 harness accounts (not any terminal agent's) and the default one. */
 	harnessAccounts: () => Promise<{ accounts: HarnessComposerAccount[]; activeId: string | null }>;
+	/** The account's context limits (H10c), read at every turn's start. */
+	contextLimits?: (accountId: string) => HarnessContextLimitsSetting | null;
 	/** The account's startup model (its settings.json), when set. */
 	defaultModel: (accountId: string) => HarnessModelRef | null;
 	/** The account's agent dir and env. */
@@ -368,7 +379,7 @@ export class HarnessConversations {
 			const messages = withUserParts(transcript.messages, ledger, readInboxLog(dir));
 			const asked = runningRunId ? (now as TaskTurn).live : null;
 			const approval = runningRunId ? (asked && !asked.answered ? asked.approval : null) : await this.approvalView(project, task, ledger);
-			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
+			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
 		}
 	}
 
@@ -524,6 +535,23 @@ export class HarnessConversations {
 	}
 
 	/**
+	 * The user's edit of their newest message (H8 item 8): the session branches at the message's parent and `text` is
+	 * sent there. Only while idle: a running turn refuses it as any send does, and a waiting approval must be decided
+	 * first. Files the agent changed stay changed.
+	 */
+	async edit(project: StorageProject & { id: string }, task: ConversationTask, entryId: string, text: string): Promise<{ runId: string }> {
+		this.assertEnabled();
+		const busy = this.turns.get(task.id);
+		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
+		const dir = this.dir(project, task.id);
+		const ledger = readLedger(dir);
+		if (pendingApproval(ledger)) throw new Error("Decide the waiting approval before editing");
+		const { messages } = await readHarnessTranscript(dir, harnessSessionId(task.id, ledger));
+		if (editableMessageId(messages) !== entryId) throw new Error("Only your newest message can be edited");
+		return this.send(project, task, text, undefined, undefined, undefined, undefined, { entryId });
+	}
+
+	/**
 	 * The user's `/compact`: pi summarizes the conversation for the model, with the user's instructions if any. The
 	 * messages stay in the transcript. Refused while a question or a parked batch waits: the next turn decides those.
 	 */
@@ -559,7 +587,7 @@ export class HarnessConversations {
 		const priced = Object.entries(read.costByProvider).filter(([provider]) => !subscription(provider));
 		const onSubscription = priced.length < Object.keys(read.costByProvider).length || read.subagentOnSubscription;
 		const costUsd = priced.length > 0 || read.apiCost > 0 ? priced.reduce((sum, [, cost]) => sum + cost, read.apiCost) : null;
-		return { tokens: read.tokens, contextTokens: read.contextTokens, model: read.model, costUsd, subscription: onSubscription, replies: read.replies };
+		return { tokens: read.tokens, contextTokens: read.contextTokens, model: read.model, costUsd, subscription: onSubscription, replies: read.replies, freedTokens: read.freedTokens };
 	}
 
 	/**
@@ -708,6 +736,7 @@ export class HarnessConversations {
 		parts?: HarnessUserPart[],
 		approval?: { run: boolean; binding: HarnessApprovalBinding },
 		compact?: { instructions?: string },
+		edit?: { entryId: string },
 	): Promise<{ runId: string }> {
 		this.assertEnabled();
 		const prompt = text.trim();
@@ -718,7 +747,7 @@ export class HarnessConversations {
 		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
 		// Claimed before the first await: a second send while this one starts is refused, never raced.
 		let settle: () => void = () => {};
-		const entry: TaskTurn = { runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), subagents: new Map() };
+		const entry: TaskTurn = { runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), subagents: new Map() };
 		this.turns.set(task.id, entry);
 		const release = () => {
 			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);
@@ -775,7 +804,7 @@ export class HarnessConversations {
 				const role = subagentRole(event.role);
 				// Clipped again once visible: each invisible character grows about tenfold (review 2676 R3).
 				const task = clip(visibleApprovalText(clip(typeof event.task === "string" ? event.task : "", SUBAGENT_EVENT_TASK_CHARS)), SUBAGENT_EVENT_TASK_CHARS);
-				this.deps.push({ ...ids, runId, kind: "subagent-started", subagentId, toolCallId: text(event.toolCallId) ?? "", label: visibleSummary(text(event.label, 80) ?? "subagent"), role, model: text(event.model), task, startedAt: text(event.startedAt) ?? new Date().toISOString() });
+				this.deps.push({ ...ids, runId, kind: "subagent-started", subagentId, toolCallId: text(event.toolCallId) ?? "", label: visibleSummary(text(event.label, 80) ?? "subagent"), role, model: subagentModel(text(event.model)), task, startedAt: text(event.startedAt) ?? new Date().toISOString() });
 			} else if (event.type === "subagent_end") {
 				// A tail still waiting for its throttle would land after the end and reopen a closed card (review 2676 N2).
 				progress.endAll(`${subagentId}${SUBAGENT_KEY}`);
@@ -840,10 +869,12 @@ export class HarnessConversations {
 			trustedExtensions: entry.extensions.extensions.map((ext) => ({ id: ext.id, name: ext.name, path: ext.path, sha256: ext.agentSha256 })),
 			prompt,
 			...(entry.compact ? { compact: entry.compact } : {}),
+			...(entry.edit ? { edit: entry.edit } : {}),
 			inboxIds,
 			stoppedBy: () => entry.stoppedBy,
 			model: choice.model ?? undefined,
 			...(choice.thinkingLevel ? { thinkingLevel: choice.thinkingLevel } : {}),
+			contextLimits: this.deps.contextLimits?.(choice.accountId) ?? undefined,
 			approvals: this.approvalsOn(task),
 			liveConfirmMs: this.deps.liveConfirmMs ?? HARNESS_LIVE_CONFIRM_MS,
 			onConfirm: (message) => this.onConfirm(ids, entry, message),
@@ -860,6 +891,7 @@ export class HarnessConversations {
 					at: new Date().toISOString(),
 					...(parts ? { parts: parts.map(clipPart) } : {}),
 					...(entry.compact ? { compact: true as const } : {}),
+					...(entry.edit ? { replaces: entry.edit.entryId } : {}),
 				});
 				// Stop pressed while the turn was starting: the worker already has it, so this reaches pi's cancel guard.
 				if (entry.stoppedBy) worker.abort(runId);

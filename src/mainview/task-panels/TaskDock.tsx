@@ -7,7 +7,7 @@ import { paletteShortcutKeys } from "../keymap";
 import { useKeymapVersion } from "../keymap-store";
 import { isMac, isRemote } from "../utils/platform";
 import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
-import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_REGION_ATTR, dockedPanelIds, isTaskDockDrawerOpen, isTaskDockDrawerUnseen, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, resolveActiveTab, setTaskDockDrawerOpen, setTaskDockSeat, setTaskDockShown, subscribeTaskDocks, useTaskDock, useTaskDockHidden } from "./dock-store";
+import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_BODY_ATTR, DOCK_REGION_ATTR, dockedPanelIds, isTaskDockDrawerOpen, isTaskDockDrawerUnseen, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, resolveActiveTab, setTaskDockDrawerOpen, setTaskDockSeat, setTaskDockShown, subscribeTaskDocks, tabDomId, takeTaskDockDrawerReturn, useTaskDock, useTaskDockHidden } from "./dock-store";
 import { TOGGLE_DOCK_SHORTCUT } from "./side-panels-shortcut";
 import { getTaskPanelsRegistry, panelOpenable, panelTitle, type TaskPanelDef } from "./registry";
 
@@ -54,13 +54,15 @@ function storedWidth(key: string): number | null {
 
 /**
  * Tab order and budget, the `placeSlotItems` rule (bible §5.12): built-ins first by
- * their `order`, then extensions in opening order. Built-ins are never folded into
- * More; extensions share what is left of the four, and an active one past that room
- * takes the last extension spot (or shows anyway when built-ins fill the strip).
+ * their `order`, then extensions in opening order. Built-ins are never folded into More
+ * (a `foldable` one counts as an extension); extensions share what is left of the four,
+ * and an active one past that room takes the last extension spot (or shows anyway when
+ * built-ins fill the strip).
  */
-export function splitDockTabs<T extends { def: { id: string; order?: number } }>(tabs: readonly T[], active: string | null): { visible: T[]; more: T[] } {
-	const builtins = tabs.filter((tab) => isBuiltinItem(tab.def.id)).sort((a, b) => (a.def.order ?? 0) - (b.def.order ?? 0));
-	const extensions = tabs.filter((tab) => !isBuiltinItem(tab.def.id));
+export function splitDockTabs<T extends { def: { id: string; order?: number; foldable?: boolean } }>(tabs: readonly T[], active: string | null): { visible: T[]; more: T[] } {
+	const fixed = (tab: T) => isBuiltinItem(tab.def.id) && !tab.def.foldable;
+	const builtins = tabs.filter(fixed).sort((a, b) => (a.def.order ?? 0) - (b.def.order ?? 0));
+	const extensions = tabs.filter((tab) => !fixed(tab));
 	const room = Math.max(0, MAX_VISIBLE_TABS - builtins.length);
 	const shown = extensions.slice(0, room);
 	const activeExtension = extensions.find((tab) => tab.def.id === active);
@@ -321,6 +323,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 		<div
 			ref={setBody}
 			data-testid="task-dock-body"
+			{...{ [DOCK_BODY_ATTR]: taskId }}
 			role={showStrip ? "tabpanel" : undefined}
 			id={showStrip ? `task-dock-panel-${taskId}` : undefined}
 			aria-labelledby={showStrip && active ? tabDomId(taskId, active) : undefined}
@@ -339,7 +342,9 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 				onKeyDown={(event) => {
 					if (event.key !== "Escape" || event.defaultPrevented) return;
 					event.preventDefault();
-					setTaskDockDrawerOpen(taskId, false, { moveFocus: true });
+					const back = takeTaskDockDrawerReturn(taskId);
+					setTaskDockDrawerOpen(taskId, false, { moveFocus: !back });
+					back?.focus();
 				}}
 				className="absolute right-0 top-0 bottom-0 z-30 flex min-h-0 flex-col overflow-hidden bg-base shadow-[-1px_0_0_rgb(var(--border-default)),-16px_0_32px_-16px_rgb(0_0_0/0.45)]"
 				style={{ width: "min(520px, 62%)" }}
@@ -403,9 +408,6 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	);
 }
 
-function tabDomId(taskId: string, panelId: string): string {
-	return `task-dock-tab-${taskId}-${panelId.replace(/[^\w-]/g, "_")}`;
-}
 
 function DockTabs({ taskId, tabs, active, addable }: { taskId: string; tabs: readonly SlotEntry<TaskPanelDef>[]; active: string | null; addable: readonly SlotEntry<TaskPanelDef>[] }) {
 	const t = useT();
@@ -448,7 +450,7 @@ function DockTabs({ taskId, tabs, active, addable }: { taskId: string; tabs: rea
 								aria-selected={selected}
 								aria-controls={selected ? `task-dock-panel-${taskId}` : undefined}
 								tabIndex={selected ? 0 : -1}
-								onClick={() => activateTaskPanel(taskId, tab.def.id)}
+								onClick={() => activateTaskPanel(taskId, tab.def.id, { remember: !tab.def.foldable })}
 								className="min-w-0 truncate px-2.5 py-1 text-xs font-medium"
 							>
 								{title}
@@ -624,7 +626,7 @@ function MoreTabs({ taskId, tabs }: { taskId: string; tabs: readonly SlotEntry<T
 				<OverflowDotsIcon className="h-4 w-4" />
 			</button>
 			{open && <PanelMenu items={tabs} triggerRef={triggerRef} onDismiss={() => setOpen(false)} onPick={(id) => {
-				activateTaskPanel(taskId, id);
+				activateTaskPanel(taskId, id, { remember: !tabs.find((tab) => tab.def.id === id)?.def.foldable });
 				requestTaskDockTabFocus(taskId, id);
 			}} />}
 		</div>

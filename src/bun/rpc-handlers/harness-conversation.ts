@@ -12,7 +12,7 @@ import { isDev3Variant } from "../../shared/dev3-agent";
 import { dev3FallbackAccount } from "../../shared/harness-accounts";
 import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
 import { chunkPiVersion } from "../harness/account-worker";
-import { defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessSignIns } from "../harness/accounts";
+import { defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns } from "../harness/accounts";
 import { listHarnessSkills } from "../harness/skills";
 import { dev3ModelOrder, type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
@@ -70,6 +70,7 @@ export function bundledVersionOf(chunkPath: string): string | null {
 const defaultDeps: ConversationDeps = {
 	dev3Home: DEV3_HOME,
 	harnessAccounts: async () => harnessComposerAccounts(),
+	contextLimits: (accountId) => readHarnessContextLimits(accountId),
 	defaultModel: (accountId) => harnessAccountDefaultModel(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
 	account: (accountId) => harnessAccount(accountId),
 	signIns: (accountId) => readHarnessSignIns(defaultHarnessAccountsRoot(), accountId),
@@ -232,6 +233,13 @@ export const harnessConversationHandlers = {
 		// The user's own message: a task they still write to is not being torn down.
 		conversations.reopen(task.id);
 		return conversations.send(project, task, params.text);
+	},
+	async editHarnessMessage(params: { projectId: string; taskId: string; entryId: string; text: string }) {
+		const { project, task } = await harnessTask(params);
+		assertAwake(task);
+		if (typeof params.entryId !== "string" || params.entryId === "" || typeof params.text !== "string") throw new Error("An edit names a message and its new text");
+		conversations.reopen(task.id);
+		return conversations.edit(project, task, params.entryId, params.text);
 	},
 	async answerHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string; option: number }) {
 		const { project, task } = await harnessTask(params);

@@ -627,6 +627,15 @@ export const SETTINGS_ENTRIES = [
 		storage: "surface",
 	},
 	{
+		id: "harness-context-limits",
+		category: "accounts",
+		section: "accounts",
+		titleKey: "settings.harnessContextLimits",
+		descriptionKey: "settings.harnessContextLimitsDesc",
+		anchor: "agent-accounts",
+		storage: "sidecar",
+	},
+	{
 		id: "clone-directory",
 		category: "workspace",
 		section: "workspace",

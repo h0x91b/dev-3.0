@@ -6,6 +6,7 @@
 import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessApprovalDecision, HarnessParkedCall, HarnessQuestion, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
+import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 
 /** One harness turn: one user message, run to settle, then everything task-specific is dropped. */
 export interface HarnessTurnRequest {
@@ -21,6 +22,13 @@ export interface HarnessTurnRequest {
 	prompt: string;
 	/** Compacts the session (pi's `AgentSession.compact`) instead of sending `prompt`; the user's `/compact`. */
 	compact?: { instructions?: string };
+	/**
+	 * Sends `prompt` in place of the user message `entryId`, the newest one on the active branch: pi's session moves to
+	 * that message's parent first, so the old message and its replies stay in the file on a branch of their own.
+	 */
+	edit?: { entryId: string };
+	/** The account's soft and hard context limits, per model too (`limitsForModel`); omitted: the defaults (60 % and 85 %). */
+	contextLimits?: HarnessContextLimitsSetting;
 	/** Omitted: pi's own default from the account's settings. */
 	model?: { provider: string; id: string };
 	/** Reasoning effort for this turn; absent = the account's default, else pi's (never the session's last one). */

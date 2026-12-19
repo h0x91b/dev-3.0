@@ -79,6 +79,8 @@ export const FAKE_MODELS = [
 	"fake-flaky",
 	"fake-subagent",
 	"fake-reasoning",
+	"fake-context",
+	"fake-compact",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -119,6 +121,14 @@ export const FAKE_ASK_GHOST_FILE = "ghost-proof.txt";
 /** What `fake-park` asks to run (H4b-2a): every run appends a line, so a count is a proof of how often it ran. */
 export const FAKE_PARK_FILE = "park-proof.txt";
 export const FAKE_PARK_COMMAND = `echo parked-ran >> ${FAKE_PARK_FILE}`;
+
+/** What `fake-context`'s loop step runs before it edits its own output. */
+export const FAKE_CONTEXT_LOOP_COMMAND = "echo loop-output-in-this-turn";
+/** `fake-compact`: what it asks the summary to keep, and the summary it writes when pi asks for one. */
+export const FAKE_COMPACT_INSTRUCTIONS = "keep the open task list";
+export const FAKE_COMPACT_SUMMARY = "Summary: the user asked twice; nothing is open.";
+/** Asked for by a prompt that says "slowly": its summary request waits `slowMs`, so a stop lands during it. */
+export const FAKE_COMPACT_SLOW_INSTRUCTIONS = "keep it slow";
 
 type ChatMessage = { role: string; content: unknown };
 
@@ -234,17 +244,53 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 								])
 							: text("done after a retry");
 			} else if (body.model === "fake-subagent") {
-				// H9: the prompt `spawn <model>[:<role>] …` starts one subagent per word in one message; after them it echoes their results.
+				// H9: the prompt `spawn <model>[:<role>][@<effort>] …` starts one subagent per word in one message; after them it echoes their results.
 				// A word naming its provider (`openai-codex/x`) is passed as is; a bare one is a fake model.
 				const spawns = messageText(messages[promptIndex]).replace(/^.*?spawn\s*/s, "").split(/\s+/).filter(Boolean);
 				parts = afterTool
 					? text(`parent got: ${messages.slice(promptIndex + 1).filter((m) => m.role === "tool").map(messageText).join(" || ")}`)
 					: toolCalls(
 							spawns.map((spawn, index) => {
-								const [model, role] = spawn.split(":");
-								return { name: "subagent", args: { task: `child task ${index}`, label: `child ${index}`, model: model.includes("/") ? model : `fake/${model}`, ...(role ? { role } : {}) } };
+								const [named, thinkingLevel] = spawn.split("@");
+								const [model, role] = named.split(":");
+								return {
+									name: "subagent",
+									args: { task: `child task ${index}`, label: `child ${index}`, model: model.includes("/") ? model : `fake/${model}`, ...(role ? { role } : {}), ...(thinkingLevel ? { thinkingLevel } : {}) },
+								};
 							}),
 						);
+			} else if (body.model === "fake-context") {
+				// H10a: the prompt `context <drop|replace> <needle>[ :: <text>]` lists the context, then edits the first listed
+				// entry whose line holds the needle, then answers.
+				// `context-loop …` runs a bash step first, so the edit lands on a finished step of the same turn (review 2686 W2).
+				// `context-pair …` sends the edit with a bash call beside it (`-slow`: one that sleeps), for the park and stop paths.
+				const matched = messageText(messages[promptIndex]).match(/^context(-loop|-pair-slow|-pair)?\s+(\S+)\s+(.*)$/s);
+				const [, mode, action = "drop", rest = ""] = matched ?? [];
+				const loop = mode === "-loop";
+				const beside = mode === "-pair" ? [{ name: "bash", args: { command: "echo pair-ran" } }] : mode === "-pair-slow" ? [{ name: "bash", args: { command: "sleep 5; echo slow-ran" } }] : [];
+				const [needle, replacement] = rest.split(" :: ");
+				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
+				const step = tools.length - (loop ? 1 : 0);
+				const listed = step === 1 ? messageText(tools[tools.length - 1]).split("\n").find((line) => line.includes(needle.trim())) : undefined;
+				const id = listed?.match(/^\[([^\]]+)\]/)?.[1] ?? "missing";
+				parts = !matched
+					? text("noted")
+					: step < 0
+						? toolCalls([{ name: "bash", args: { command: FAKE_CONTEXT_LOOP_COMMAND } }])
+						: step === 0
+							? toolCalls([{ name: "context_list", args: {} }])
+							: step === 1
+								? toolCalls([{ name: "context_edit", args: { edits: [{ id, action, ...(replacement ? { text: replacement } : {}) }] } }, ...beside])
+								: text(`edited: ${messageText(tools[tools.length - 1])}`);
+			} else if (body.model === "fake-compact") {
+				// H10b: calls `compact` twice (the second is refused), then answers; a summary request has no tools.
+				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
+				parts =
+					(body.tools ?? []).length === 0
+						? text(FAKE_COMPACT_SUMMARY)
+						: rounds < 2
+							? toolCalls([{ name: "compact", args: { instructions: messageText(messages[promptIndex]).includes("slowly") ? FAKE_COMPACT_SLOW_INSTRUCTIONS : FAKE_COMPACT_INSTRUCTIONS } }])
+							: text("done");
 			} else if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
 				// Review 2577 W1: calls in a message cut at the token limit (pi fails them), or under a plain `stop` (pi runs them).
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
@@ -329,7 +375,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			} else {
 				parts = toolCalls([{ name: "bash", args: { command: "echo hello-from-tool task=$DEV3_TASK_ID" } }]);
 			}
-			const delay = body.model === "fake-slow" ? (options.slowMs ?? 5_000) : 0;
+			const slowSummary = body.model === "fake-compact" && (body.tools ?? []).length === 0 && messages.some((m) => messageText(m).includes(`Additional focus: ${FAKE_COMPACT_SLOW_INSTRUCTIONS}`));
+			const delay = body.model === "fake-slow" || slowSummary ? (options.slowMs ?? 5_000) : 0;
 			const gap = body.model === "fake-markdown" ? (options.markdownChunkMs ?? 0) : 0;
 			const stream = new ReadableStream({
 				async start(controller) {

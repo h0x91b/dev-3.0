@@ -43,6 +43,47 @@ already hosts the artifact and agent-output panels in the same place, with tabs,
   width) a `pinned` panel, Session, gets a 380 px column of its own: a second seat for the same live instance, and the
   strip carries the other tabs. Terminal tasks keep the side dock as it was: an artifact beside a TUI is not drawn
   over.
+- **Since you left.** The Session tab opens with what the agent did while the user was away: the messages that said
+  something (tool-only steps are not replies), the files it changed, the subagents it ran and the first line of its
+  last reply. The marker is renderer-only (`src/mainview/harness/last-seen.ts`, localStorage `dev3-harness-last-seen`,
+  200 tasks at most) and names the newest stored message the user had on screen, not a time, so a browser whose clock
+  disagrees with the host still counts the same messages; the time is kept only for "away for". A visit counts from
+  that message up to the newest one once the conversation loaded on arrival, so a reply watched live never joins it.
+  A glance away that missed nothing keeps the visit; StrictMode's second mount keeps it too. The conversation view is
+  keyed by task, so a switch in place never hands the next task this one's newest message as its bound. Nothing goes to
+  `~/.dev3.0`. Every window and tab of one origin shares the map, the last to leave winning.
+- **Conversation items as tabs.** Where the task has a dock, a tool row (bash, read, a change with its diff) opens as a
+  tab of its own instead of expanding in place (`openHarnessItem`, `src/mainview/harness/item-tabs.ts`); without a dock
+  it still expands inline. Each item is a task panel registered on demand by the task-panels built-in
+  (`harness-item-panel.tsx`) and dropped with its data when its tab closes, so nothing reaches disk. The row
+  re-publishes its props while its tab is open, so a running tool's tab follows it, and the row is marked
+  (`aria-current`) while its tab is in front. Item ids start with `builtin:` but carry `foldable`, so they fold into
+  More like extension tabs; a task keeps six at most, the oldest closing first. A keyboard open, or any open into a
+  drawer, moves focus to the new tab, and Escape in the drawer returns it to the row. Every surface showing tool text
+  passes it through `src/shared/visible-text.ts` (moved there from the host's approvals so the renderer can use it):
+  one-line names escape every invisible code point, bodies escape bidi controls only, so a U+202E file name never
+  reads reversed. An item tab is never remembered as the task's last pick, since it is gone after a reload.
+  An item is keyed by its message and its call id (`ItemScopeContext`: `m:<entry id>` once stored, `run:<run id>`
+  while streaming), because a provider may repeat a call id across turns. When pi stores the streaming message, the
+  view moves an open live tab to the stored key in place (`carryLiveItemTabs`, `replaceTaskPanel`), and a row opened
+  inline stays open the same way. The swap remounts the tab and its panel, so focus on either moves to the new tab.
+  A live tab whose call never got stored (the turn failed or stopped first) says "No result" after the next
+  transcript read, unless its run still runs (`settleLiveItemTabs`). The transcript has no run ids, so a run owns
+  the assistant messages stored from its start up to the next run's (`run-scope.ts`). Starts come with every read
+  from the ledger's `run-start.at` (`runStarts`), written before pi sees the prompt, so a view remounted after a task
+  switch still knows runs that started or ended while it was away; both clocks are the host's. Only a transcript
+  read carries or settles, never the loading render, and a settled tab never moves. That bounds the live-row dedup, so a call id an
+  earlier turn used still shows while it runs, and the carry, so a tab never lands on another run's row. A tab on a
+  row an edit replaced keeps the old branch's content, like any removed row. Two calls with one id inside one turn still share a tab, as the live tool state does. A subagent card is an item too, keyed the same way by the parent's call id, which
+  exists before the child starts. Never by `subagentId`, which old sessions repeat and which is unknown until the
+  child starts. Its tab reads the child's steps itself and opens them in place (`InlineToolsContext`), so a step
+  never spawns a tab of its own.
+- **Decision dock.** A waiting `ask_user` question and a non-expired parked batch leave the stream for a section above
+  the composer (`src/mainview/harness/DecisionDock.tsx`), not for the task dock: an answer belongs next to the box it
+  is typed in, and a drawer closed on a 13-inch pane would hide it. One shows at a time, a tab each when two wait; the
+  stream keeps a one-line marker that fronts it. It never takes focus on its own; deciding one moves focus to the
+  next, or to the composer. Session's waiting rows front it through `showDecision`, with the DOM lookup as a fallback.
+  Answered questions and expired batches stay inline as records.
 - The copy says "Panels" / "side panels", never "Inspector": the UX bible already uses that word for the task info
   panel.
 
@@ -50,6 +91,9 @@ already hosts the artifact and agent-output panels in the same place, with tabs,
 
 - The hidden flag is global, like the file explorer's mode: hiding on one task hides every task's dock.
 - The drawer has no scrim and no focus trap: the chat stays live under its edge, and Tab can leave it (which closes it).
+- The away marker is per origin: windows and tabs of one origin share it (two writing at once can drop an entry), the
+  desktop app and a remote browser each keep their own, and a crash that skips `pagehide` leaves the older marker.
+- An item tab lives only as long as the page: a reload closes it, like every open dock tab.
 - ⌘\ is claimed on every task route, terminal tasks included, where it also hides the artifact panel.
 
 ## Alternatives considered

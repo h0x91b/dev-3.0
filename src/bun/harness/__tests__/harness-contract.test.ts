@@ -79,8 +79,11 @@ const SCENARIOS = [
 	"shell-credentials",
 	"meter-edges",
 	"meter-subscription",
+	"context-edit",
 	"composer-commands",
 	"thinking-level",
+	"edit-message",
+	"context-limits",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -189,8 +192,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 
 	it("keeps requests append-only through a retried priced failure and a compaction, and knows no context right after one (review 2662 D1, D2)", () => {
 		type Calls = { outcome: string; requests: { raw: string[]; meter: string }[] };
-		const out = output<{ retried: Calls; compacted: Calls; after: Calls; contextEdits: number; compactions: number }>("meter-edges");
+		const out = output<{ retried: Calls; recovery: { dropped: number; failed: number; freedTokens: number }; compacted: Calls; after: Calls; contextEdits: number; compactions: number }>("meter-edges");
 		expect(out.contextEdits).toBe(1);
+		expect(out.recovery).toEqual({ dropped: 0, failed: 1, freedTokens: 0 });
 		expect(out.compactions).toBe(2);
 		// Up to its fresh meter, every call starts with the whole call before it.
 		const extend = (calls: { raw: string[] }[]) => calls.slice(1).map((call, index) => calls[index].raw.slice(0, -1).every((message, at) => call.raw[at] === message));
@@ -209,6 +213,183 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			"[dev3 meter] message 4 · call 1 · context unknown of 128k tokens · cost so far $0.055",
 			"[dev3 meter] message 4 · call 2 · context 15 of 128k tokens (0%) · cost so far $0.055",
 		]);
+	});
+
+	describe("H10a: the model edits its own context", () => {
+		type View = { outcome: string; toolResults: string[]; raw: string[][]; meters: string[][] };
+		type Out = {
+			replaced: View;
+			overReplaced: View;
+			refused: View;
+			dropped: View;
+			loop: View;
+			contextEdits: { targetId: string; replacement: unknown }[];
+			transcriptText: string;
+			park: { parkedOutcome: string; parked: string[]; approvedOutcome: string; approval: { ran?: { name: string; isError?: boolean; output?: string }[] } & Record<string, unknown>; edits: unknown[] };
+			stop: { outcome: string; toolResults: string[]; edits: { targetId: string; replacement: unknown }[] };
+		};
+		const content = (raw: string) => {
+			const message = JSON.parse(raw) as { content?: unknown };
+			return typeof message.content === "string" ? message.content : JSON.stringify(message.content);
+		};
+		/** Up to its fresh meter, every call starts with the whole call before it. */
+		const extend = (calls: string[][]) => calls.slice(1).map((call, index) => calls[index].slice(0, -1).every((message, at) => call[at] === message));
+		/** Every earlier meter line keeps its bytes; the soft-limit work builds on this. */
+		const metersKept = (meters: string[][], from: number, to: number) => meters[to].slice(0, meters[from].length);
+
+		it("changes nothing before the edit's commit, then exactly the replaced tool result, in place", () => {
+			const { replaced } = output<Out>("context-edit");
+			expect(replaced.outcome).toBe("settled");
+			expect(replaced.toolResults[1]).toBe("context_edit: Queued 1 edit (~3 tokens freed). They take effect from your next call.");
+			const [, listed, edited] = replaced.raw;
+			expect(extend(replaced.raw.slice(0, 2))).toEqual([true]);
+			const before = listed.slice(0, -1);
+			const changed = before.flatMap((message, at) => (edited[at] === message ? [] : [at]));
+			expect(changed).toHaveLength(1);
+			expect(content(before[changed[0]])).toContain("hello-from-tool");
+			expect(content(edited[changed[0]])).toBe("bash printed a greeting");
+			expect(metersKept(replaced.meters, 1, 2)).toEqual(replaced.meters[1]);
+		});
+
+		it("drops an exchange whose result it already replaced, the one stacking allowed (review 2686 N3)", () => {
+			const { overReplaced } = output<Out>("context-edit");
+			expect(overReplaced.toolResults[1]).toMatch(/^context_edit: Queued 2 edits /);
+			const [, listed, edited] = overReplaced.raw;
+			expect(listed.some((message) => content(message) === "bash printed a greeting")).toBe(true);
+			expect(edited.some((message) => content(message) === "bash printed a greeting")).toBe(false);
+		});
+
+		it("refuses an edit it does not allow, and edits nothing", () => {
+			const { refused } = output<Out>("context-edit");
+			expect(refused.toolResults[1]).toMatch(/^context_edit: Nothing was edited:\n\[\w+\]: a reply cannot be replaced; drop it, with its tool results$/);
+			expect(extend(refused.raw)).toEqual([true, true]);
+		});
+
+		it("drops a whole exchange, its tool results with it, and leaves everything before it byte-identical, meter lines too (N1)", () => {
+			const { dropped } = output<Out>("context-edit");
+			const [, listed, edited] = dropped.raw;
+			const before = listed.slice(0, -1);
+			const first = before.findIndex((message, at) => edited[at] !== message);
+			expect(JSON.parse(before[first]).tool_calls.map((c: { function: { name: string } }) => c.function.name)).toEqual(["read", "bash"]);
+			expect(edited.slice(0, first)).toEqual(before.slice(0, first));
+			// The batch's own results; a later context_list only quotes them.
+			const isBatchResult = (message: string) => JSON.parse(message).role === "tool" && (content(message).startsWith("# contract worktree") || content(message) === "batch\n");
+			expect(before.filter(isBatchResult)).toHaveLength(2);
+			expect(edited.filter(isBatchResult)).toEqual([]);
+			// The meter lines: the dropped exchange's own line goes with it, every other keeps its bytes and order (N1).
+			const [was, now] = [dropped.meters[1], dropped.meters[2].slice(0, -1)];
+			const gone = was.findIndex((line, at) => now[at] !== line);
+			expect(was[gone]).toBe("[dev3 meter] message 2 · call 2 · context 15 of 128k tokens (0%)");
+			expect(now).toEqual([...was.slice(0, gone), ...was.slice(gone + 1)]);
+		});
+
+		it("edits a finished step of the same turn, after one prompt, and nothing else (review 2686 W2)", () => {
+			const { loop } = output<Out>("context-edit");
+			expect(loop.outcome).toBe("settled");
+			expect(loop.toolResults[2]).toMatch(/^context_edit: Queued 1 edit /);
+			const [, , listed, edited] = loop.raw;
+			const before = listed.slice(0, -1);
+			const changed = before.flatMap((message, at) => (edited[at] === message ? [] : [at]));
+			expect(changed).toHaveLength(1);
+			expect(content(before[changed[0]])).toBe("loop-output-in-this-turn\n");
+			expect(content(edited[changed[0]])).toBe("loop ok");
+			expect(metersKept(loop.meters, 2, 3)).toEqual(loop.meters[2]);
+		});
+
+		it("does not run a parked context_edit on approval, and tells the model to call it again (review 2686 W1)", () => {
+			const { park } = output<Out>("context-edit");
+			expect(park.parkedOutcome).toBe("settled");
+			expect(park.parked).toEqual(["context_edit", "bash"]);
+			expect(park.approvedOutcome).toBe("settled");
+			expect(JSON.stringify(park.approval)).toContain("context tools only work inside your own turn");
+			expect(JSON.stringify(park.approval)).toContain("pair-ran");
+			expect(park.edits).toEqual([]);
+		});
+
+		it("commits what context_edit queued when the turn is stopped during a sibling call (review 2686 N4)", () => {
+			const { stop } = output<Out>("context-edit");
+			expect(stop.outcome).toBe("aborted");
+			expect(stop.edits.map((edit) => edit.replacement)).toEqual([null, null]);
+		});
+
+		it("stores the edits append-only and keeps the raw history for the user", () => {
+			const out = output<Out>("context-edit");
+			expect(out.contextEdits.map((edit) => edit.replacement)).toEqual([
+				{ content: [{ type: "text", text: "bash printed a greeting" }] },
+				null,
+				null,
+				null,
+				null,
+				null,
+				{ content: [{ type: "text", text: "loop ok" }] },
+			]);
+			expect(out.transcriptText).toContain("hello-from-tool");
+			expect(out.transcriptText).toContain("# contract worktree");
+		});
+	});
+
+	describe("H10b: soft and hard context limits, and the model's own compact", () => {
+		type Out = {
+			softMeters: string[][][];
+			plainMeters: string[][][];
+			hard: { outcomes: string[]; compactions: number };
+			roomy: { outcomes: string[]; compactions: number };
+			own: { outcome: string; toolResults: string[]; summaries: string[]; askedWith: boolean[] };
+			ownStop: { outcome: string; compactions: number; notices: string[]; toldNext: boolean };
+		};
+		const WORDS = " · over the 20% soft limit: free space with context_list and context_edit, or compact (pi compacts at 75%)";
+		const percentOf = (line: string) => Number(line.match(/\((\d+)%\)/)?.[1] ?? Number.NaN);
+
+		it("names the soft limit on the line where the context first crosses it, and only there", () => {
+			const { softMeters } = output<Out>("context-limits");
+			const last = softMeters.flat().pop() as string[];
+			last.forEach((line, at) => {
+				const crossed = percentOf(line) >= 20 && !(at > 0 && percentOf(last[at - 1]) >= 20);
+				expect(line.endsWith(WORDS)).toBe(crossed);
+			});
+			expect(last.filter((line) => line.endsWith(WORDS))).toHaveLength(2);
+		});
+
+		it("keeps every earlier meter line byte-identical: the words are a function of the lines before them", () => {
+			const { softMeters } = output<Out>("context-limits");
+			const calls = softMeters.flat();
+			calls.slice(1).forEach((meters, index) => expect(meters.slice(0, calls[index].length)).toEqual(calls[index]));
+		});
+
+		it("adds nothing else: under the default limits the same readings carry no words", () => {
+			const { softMeters, plainMeters } = output<Out>("context-limits");
+			const plain = plainMeters.flat().pop() as string[];
+			expect(plain.some((line) => line.includes("soft limit"))).toBe(false);
+			expect((softMeters.flat().pop() as string[]).slice(0, plain.length).map((line) => line.replace(WORDS, ""))).toEqual(plain);
+		});
+
+		it("has pi compact past the hard limit, and not under it", () => {
+			const { hard, roomy } = output<Out>("context-limits");
+			expect(hard.outcomes).toEqual(["settled", "settled"]);
+			expect(hard.compactions).toBeGreaterThan(0);
+			expect(roomy).toEqual({ outcomes: ["settled", "settled"], compactions: 0 });
+		});
+
+		it("runs the model's compact once, when it settles, with its instructions, and refuses a second call", () => {
+			const { own } = output<Out>("context-limits");
+			expect(own.outcome).toBe("settled");
+			expect(own.toolResults).toEqual([
+				"compact: Compaction requested: dev3 runs it when you finish this turn, unless pi has compacted by then. Your next turn then starts from a summary of the conversation so far. To free space now, use context_edit.",
+				"compact: compact was already called in this turn; it runs once, when you finish.",
+			]);
+			expect(own.summaries).toHaveLength(1);
+			expect(own.summaries[0]).toContain("Summary: the user asked twice");
+			expect(own.askedWith.length).toBeGreaterThan(0);
+			expect(own.askedWith).not.toContain(false);
+		});
+
+		it("stops the model's compaction with the turn, and tells the next turn it did not happen (review 2690 W1, N4)", () => {
+			const { ownStop } = output<Out>("context-limits");
+			expect(ownStop.outcome).toBe("aborted");
+			expect(ownStop.compactions).toBe(0);
+			expect(ownStop.notices).toEqual(["Your compact request from the last turn was stopped before it finished, so nothing was compacted. Call compact again if you still need it."]);
+			expect(ownStop.toldNext).toBe(true);
+		});
 	});
 
 	it("shows a priced model's cost on an API key and none on a subscription sign-in (review 2662 N-d)", () => {
@@ -248,6 +429,98 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		// Same session, no pick: pi would restore "high"; dev3 sends the default instead.
 		expect(out.resumed).toEqual({ outcome: "settled", efforts: ["medium"] });
 		expect(out.plain).toEqual({ outcome: "settled", efforts: [null] });
+	});
+
+	it("edits the newest message on a branch of its own, keeping earlier requests and the replaced reply's spend (H8 item 8)", () => {
+		type Users = { text: string; edited: boolean }[];
+		const out = output<{
+			stale: { outcome: string; error?: string; promptSent?: boolean; requests: number };
+			edited: { outcome: string; promptSent?: boolean };
+			afterEdit: Users;
+			storedUserTexts: string[];
+			carried: { kind: string; provider: string; cost: number }[];
+			spentBefore: number;
+			spentAfterEdit: number;
+			newReplyCost: number;
+			secondRaw: string[];
+			editedRaw: string[];
+			editedMeter: string;
+			handled: { outcome: string; promptSent?: boolean; requests: number };
+			afterHandled: Users;
+			keyless: { outcome: string; error?: string; promptSent?: boolean; requests: number };
+			afterKeyless: Users;
+			switched: { outcome: string; promptSent?: boolean };
+			switchEntries: string[];
+			afterSwitch: Users;
+			afterNext: Users;
+			nextOutcome: string;
+		}>("edit-message");
+		// Only the newest message: the worker checks under the lock, and nothing reaches the model.
+		expect(out.stale).toEqual({ outcome: "error", error: "Only the newest message can be edited", promptSent: false, requests: 0 });
+		expect(out.edited).toEqual({ outcome: "settled", promptSent: true });
+		expect(out.afterEdit).toEqual([{ text: "one", edited: false }, { text: "two, edited", edited: true }]);
+		// Append-only: the replaced message is still in the file, on its own branch.
+		expect(out.storedUserTexts).toEqual(["one", "two", "two, edited"]);
+		// The request is the earlier one up to the replaced message (review 2662): same bytes, meter line included.
+		const at = out.secondRaw.findIndex((message) => message.includes('"text":"two"'));
+		expect(at).toBeGreaterThan(0);
+		expect(out.editedRaw.slice(0, at)).toEqual(out.secondRaw.slice(0, at));
+		// The replaced reply's spend is carried onto the new branch: /usage and the meter still count it.
+		expect(out.carried[0]).toEqual({ kind: "dev3-edit", provider: "fake", cost: out.spentBefore / 2 });
+		expect(out.spentAfterEdit).toBeCloseTo(out.spentBefore + out.newReplyCost, 10);
+		expect(out.editedMeter).toBe("[dev3 meter] message 2 · call 1 · context 25 of 128k tokens (0%) · cost so far $0.050");
+		const kept = [{ text: "one", edited: false }, { text: "two, edited", edited: true }];
+		// A command an extension handled did run, like a plain send of it, and the conversation it edited stays (review 2683 W1, N2).
+		expect(out.handled).toEqual({ outcome: "settled", promptSent: true, requests: 0 });
+		expect(out.afterHandled).toEqual(kept);
+		// pi's preflight failed after the branch: not sent, and the message it meant to replace is still there (W1).
+		expect(out.keyless).toMatchObject({ outcome: "error", promptSent: false, requests: 0 });
+		expect(out.keyless.error).toMatch(/keyless/i);
+		expect(out.afterKeyless).toEqual(kept);
+		// A model and effort switch lands between the marker and the message, and the message still reads as edited (W2).
+		expect(out.switchEntries).toEqual(expect.arrayContaining(["thinking_level_change"]));
+		expect(out.switched).toEqual({ outcome: "settled", promptSent: true });
+		expect(out.afterSwitch).toEqual([{ text: "one", edited: false }, { text: "two, deeper", edited: true }]);
+		expect(out.nextOutcome).toBe("settled");
+		expect(out.afterNext).toEqual([{ text: "one", edited: false }, { text: "two, deeper", edited: true }, { text: "three", edited: false }]);
+	});
+
+	it("restores the old branch when an edit is stopped before its message lands, and still ends the turn if that fails (review 2683 D2, D3)", () => {
+		const { stop: out } = output<{ stop: {
+			landed: { outcome: string; promptSent?: boolean; requests: number };
+			afterLanded: string[];
+			stopped: { outcome: string; promptSent?: boolean; requests: number };
+			afterStop: string[];
+			failed: { outcome: string; promptSent?: boolean; error?: string };
+			undone: number;
+		} }>("edit-message");
+		// A stop during an input hook does not keep pi from starting the run: the edited message lands, unanswered.
+		expect(out.landed).toEqual({ outcome: "aborted", promptSent: true, requests: 0 });
+		expect(out.afterLanded).toEqual(["one", "two, landed"]);
+		// Stopped and then refused by the preflight: never landed, so not sent, and the message it meant to replace is back.
+		expect(out.stopped).toEqual({ outcome: "aborted", promptSent: false, requests: 0 });
+		expect(out.afterStop).toEqual(["one", "two, landed"]);
+		// The session file refuses the restore's append: the turn resolves anyway and says why.
+		expect(out.failed.outcome).toBe("error");
+		expect(out.failed.error).toMatch(/keyless/i);
+		expect(out.failed.error).toMatch(/could not restore the earlier message/);
+		expect(out.undone).toBe(1);
+	});
+
+
+	it("runs a subagent at the effort its call asked for, else at the task's, and refuses one its model does not take (H9)", () => {
+		const { subagents } = output<{ subagents: { outcome: string; childEfforts: string[]; toolResults: string[]; started: string[]; childFiles: number } }>("thinking-level");
+		expect(subagents.outcome).toBe("settled");
+		// Only the two runnable children reach the provider: the task's "low" by default, "high" when asked.
+		expect(subagents.childEfforts).toEqual(["fake-reasoning:high", "fake-reasoning:low"]);
+		expect(subagents.toolResults.filter((line) => line.startsWith("subagent (error)"))).toEqual([
+			'subagent (error): thinkingLevel "max" is not available on fake/fake-reasoning; supported levels: off, minimal, low, medium, high',
+			'subagent (error): thinkingLevel "high" is not available on fake/fake-text; supported levels: off',
+		]);
+		expect(subagents.toolResults.filter((line) => line.startsWith("subagent: done"))).toHaveLength(2);
+		// A refused call takes no spawn number, starts nothing and writes no session (review 2682 N1).
+		expect(subagents.started).toEqual([":sub:1", ":sub:2"]);
+		expect(subagents.childFiles).toBe(2);
 	});
 
 	it("resolves a prompt an extension command handles with no run and no model request", () => {

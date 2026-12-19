@@ -9,7 +9,7 @@
  * no network, an isolated agent dir, and nothing under `~/.pi`.
  */
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -247,12 +247,34 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const high = await effort({ model: reasoning, thinkingLevel: "high", sessionId: "thinking" });
 		const resumed = await effort({ model: reasoning, sessionId: "thinking" });
 		const plain = await effort({ model: { provider: "fake", id: "fake-text" }, thinkingLevel: "high" });
+		// H9: a subagent runs at the effort its call asked for, else at the task's; one its model does not take is refused.
+		const before = fake.requests.length;
+		const delegatedRequest = request({
+			sessionId: "thinking-sub",
+			model: { provider: "fake", id: "fake-subagent" },
+			thinkingLevel: "low",
+			prompt: "spawn fake-reasoning fake-reasoning@high fake-reasoning@max fake-text@high",
+		});
+		const delegated = await observe(worker, delegatedRequest);
+		const childEfforts = fake.requests
+			.slice(before)
+			.filter((r) => r.model !== "fake-subagent")
+			.map((r) => `${r.model}:${r.reasoningEffort ?? "none"}`)
+			.sort();
+		// A refused level takes no spawn number, emits no start and writes no session (review 2682 N1).
+		const started = delegated.subagentEvents
+			.filter((event) => event.type === "subagent_start")
+			.map((event) => String(event.subagentId).replace(delegatedRequest.runId, ""))
+			.sort();
+		const subagentDir = join(sessionDir, "subagents");
+		const childFiles = existsSync(subagentDir) ? readdirSync(subagentDir).filter((name) => name.includes(`${delegatedRequest.sessionId}-sub-`)).length : 0;
 		await worker.terminate();
 		return {
 			levels: Object.fromEntries(listed.filter((model) => model.id === "fake-reasoning" || model.id === "fake-text").map((model) => [model.id, model.thinkingLevels ?? null])),
 			high,
 			resumed,
 			plain,
+			subagents: { outcome: delegated.result.outcome, childEfforts, toolResults: delegated.toolResults, started, childFiles },
 		};
 	},
 	/** H8 items 1 and 2: only the account's own providers, and the ChatGPT list from the backend it signs in to. */
@@ -344,6 +366,197 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/**
+	 * H8 item 8: editing the newest message branches the session. The old message stays in the file, earlier requests
+	 * keep their bytes, and what the replaced reply spent still counts. An edit pi never got is reported as not sent.
+	 */
+	async "edit-message"() {
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		const priced = { input: 1000, output: 1000, cacheRead: 0, cacheWrite: 0 };
+		models.providers.fake.models = models.providers.fake.models.map((model: { id: string }) => (model.id === "fake-text" ? { ...model, cost: priced } : model));
+		// No key: pi's prompt preflight throws after the edit branched (review 2683 W1).
+		models.providers.keyless = { baseUrl: fake.baseUrl, api: "openai-completions", models: [{ id: "fake-text", contextWindow: 128_000 }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const worker = spawnWorker();
+		const turn = (overrides: Partial<HarnessTurnRequest>) => observe(worker, request({ sessionId: "edit", model: { provider: "fake", id: "fake-text" }, ...overrides }));
+		const users = async () => (await readHarnessTranscript(sessionDir, "edit")).messages.filter((m) => m.role === "user").map((m) => ({ id: m.id, text: m.role === "user" ? m.text : "", edited: m.role === "user" && m.edited === true }));
+		await turn({ prompt: "one" });
+		const second = await turn({ prompt: "two" });
+		const [first, last] = await users();
+		const spentBefore = (await readHarnessUsage(sessionDir, "edit")).costByProvider.fake ?? 0;
+		const stale = await turn({ prompt: "nope", edit: { entryId: first.id } });
+		const edited = await turn({ prompt: "two, edited", edit: { entryId: last.id } });
+		const afterEdit = await users();
+		const file = findHarnessSessionFile(sessionDir, "edit") as string;
+		const entries = readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+		const replies = entries.filter((entry) => entry.type === "message" && entry.message.role === "assistant");
+		const newReplyCost = replies[replies.length - 1].message.usage.cost.total;
+		const usageAfterEdit = await readHarnessUsage(sessionDir, "edit");
+		// An extension command handles the edited text: it ran, pi appends no message, and the edited branch stays (W1, N2).
+		const handled = await turn({ prompt: "/hello", edit: { entryId: afterEdit[1].id }, extensionPaths: [join(extDir, "echo.ts")] });
+		const afterHandled = await users();
+		// pi's preflight refuses the keyless provider after the branch: the conversation must still show "two, edited" (W1).
+		const keyless = await turn({ prompt: "two, offline", edit: { entryId: afterEdit[1].id }, model: { provider: "keyless", id: "fake-text" } });
+		const afterKeyless = await users();
+		// Another model and effort: pi records the switch between the marker and the message (W2).
+		const switched = await turn({ prompt: "two, deeper", edit: { entryId: afterEdit[1].id }, model: { provider: "fake", id: "fake-reasoning" }, thinkingLevel: "high" });
+		const afterSwitch = await users();
+		const next = await turn({ prompt: "three" });
+		await worker.terminate();
+		const finalEntries = readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; id: string; parentId: string | null; customType?: string; message?: { role?: string; content?: unknown } });
+		const switchedMarker = finalEntries.filter((entry) => entry.type === "custom" && entry.customType === "dev3-edit").pop();
+		const between: string[] = [];
+		for (let entry = finalEntries.find((e) => e.type === "message" && e.message?.role === "user" && JSON.stringify(e.message.content).includes("two, deeper")); entry && entry.parentId !== switchedMarker?.id; ) {
+			entry = finalEntries.find((e) => e.id === entry?.parentId);
+			if (entry) between.push(entry.type);
+		}
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		// In this process, not a scenario of its own: every scenario runs at once, and CI's timing-bound ones feel each extra one.
+		const stop = await scenarios["edit-stop"]();
+		return {
+			stop,
+			stale: { outcome: stale.result.outcome, error: stale.result.error, promptSent: stale.result.promptSent, requests: stale.requests.length },
+			edited: { outcome: edited.result.outcome, promptSent: edited.result.promptSent },
+			afterEdit: afterEdit.map(({ text, edited: flag }) => ({ text, edited: flag })),
+			storedUserTexts: entries.filter((entry) => entry.type === "message" && entry.message.role === "user").map((entry) => entry.message.content.map((c: { text?: string }) => c.text ?? "").join("")),
+			carried: entries.filter((entry) => entry.type === "usage").map((entry) => ({ kind: entry.kind, provider: entry.provider, cost: entry.usage.cost.total })),
+			spentBefore,
+			spentAfterEdit: usageAfterEdit.costByProvider.fake ?? 0,
+			newReplyCost,
+			secondRaw: second.requests[0]?.raw ?? [],
+			editedRaw: edited.requests[0]?.raw ?? [],
+			editedMeter: edited.requests[0]?.meters[edited.requests[0].meters.length - 1],
+			handled: { outcome: handled.result.outcome, promptSent: handled.result.promptSent, requests: handled.requests.length },
+			afterHandled: afterHandled.map(({ text, edited: flag }) => ({ text, edited: flag })),
+			keyless: { outcome: keyless.result.outcome, error: keyless.result.error, promptSent: keyless.result.promptSent, requests: keyless.requests.length },
+			afterKeyless: afterKeyless.map(({ text, edited: flag }) => ({ text, edited: flag })),
+			switched: { outcome: switched.result.outcome, promptSent: switched.result.promptSent },
+			switchEntries: between,
+			afterSwitch: afterSwitch.map(({ text, edited: flag }) => ({ text, edited: flag })),
+			afterNext: (await users()).map(({ text, edited: flag }) => ({ text, edited: flag })),
+			nextOutcome: next.result.outcome,
+		};
+	},
+
+	/**
+	 * Review 2683 delta D2/D3. pi's input hooks run before its preflight, so holding one gives a window: a stop there on a
+	 * keyed model still lands the message (pi starts the run anyway); on a keyless one the preflight throws after it, so
+	 * the edit never lands and the old branch must come back, even when restoring it cannot be written.
+	 */
+	async "edit-stop"() {
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.keyless = { baseUrl: fake.baseUrl, api: "openai-completions", models: [{ id: "fake-text", contextWindow: 128_000 }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const marker = join(workDir, "held-edit-stop");
+		const flag = join(workDir, "hold-edit-stop");
+		const worker = spawnWorker({ CONTRACT_HOLD_STAGE: "input", CONTRACT_HOLD_MARKER: marker, CONTRACT_HOLD_FLAG: flag });
+		const extensionPaths = [join(extDir, "hold.ts")];
+		const fakeText = { provider: "fake", id: "fake-text" };
+		const turn = (overrides: Partial<HarnessTurnRequest>, whileHeld?: (runId: string) => void) =>
+			observe(worker, request({ sessionId: "edit-stop", model: fakeText, extensionPaths, ...overrides }), whileHeld && (async (runId) => {
+				await waitFor(() => existsSync(marker), "the held input stage");
+				rmSync(marker);
+				whileHeld(runId);
+			}));
+		const users = async () => (await readHarnessTranscript(sessionDir, "edit-stop")).messages.filter((m) => m.role === "user");
+		const texts = async () => (await users()).map((m) => (m.role === "user" ? m.text : ""));
+		const newest = async () => (await users()).pop()?.id as string;
+		await turn({ prompt: "one" });
+		await turn({ prompt: "two" });
+		writeFileSync(flag, "");
+		const stop = (runId: string) => void worker.abort(runId, 10_000);
+		const landed = await turn({ prompt: "two, landed", edit: { entryId: await newest() } }, stop);
+		const afterLanded = await texts();
+		const keyless = { provider: "keyless", id: "fake-text" };
+		const stopped = await turn({ prompt: "two, stopped", edit: { entryId: await newest() }, model: keyless }, stop);
+		const afterStop = await texts();
+		const file = findHarnessSessionFile(sessionDir, "edit-stop") as string;
+		const failed = await turn({ prompt: "two, unrestorable", edit: { entryId: await newest() }, model: keyless }, () => chmodSync(file, 0o444));
+		chmodSync(file, 0o644);
+		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		const undone = readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((entry) => entry.type === "custom" && entry.customType === "dev3-edit-undone").length;
+		return {
+			landed: { outcome: landed.result.outcome, promptSent: landed.result.promptSent, requests: landed.requests.length },
+			afterLanded,
+			stopped: { outcome: stopped.result.outcome, promptSent: stopped.result.promptSent, requests: stopped.requests.length },
+			afterStop,
+			failed: { outcome: failed.result.outcome, promptSent: failed.result.promptSent, error: failed.result.error },
+			undone,
+		};
+	},
+
+	/**
+	 * H10b. A provider with a 100-token window on the fake endpoint, so its 15- and 25-token replies cross the limits:
+	 * the soft-limit words, pi's auto-compaction at the hard limit, and the model's own `compact`.
+	 */
+	async "context-limits"() {
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-bash", "fake-text"].map((id) => ({ id, contextWindow: 100 })) };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		// pi keeps 20k recent tokens by default, which would leave nothing this small to compact.
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const worker = spawnWorker();
+		const turn = (
+			sessionId: string,
+			prompt: string,
+			model: { provider: string; id: string },
+			contextLimits?: HarnessTurnRequest["contextLimits"],
+			during?: (runId: string, events: Record<string, number>) => Promise<void>,
+		) => observe(worker, request({ sessionId, prompt, model, ...(contextLimits ? { contextLimits } : {}) }), during);
+		const small = (id: string) => ({ provider: "small", id });
+		const entries = (sessionId: string) =>
+			readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; summary?: string; customType?: string; content?: unknown });
+		// Soft limit at 20 %, hard out of reach: a 15-token reading is under, a 25-token one over.
+		const soft = { soft: 0.2, hard: 0.95 };
+		const softTurns = [await turn("soft", "one", small("fake-bash"), soft), await turn("soft", "two", small("fake-bash"), soft), await turn("soft", "three", small("fake-bash"), soft)];
+		// The same session read under the default limits: no words, as 25 % is under 60 %.
+		const plain = await turn("plain", "one", small("fake-bash"));
+		const plainAgain = await turn("plain", "two", small("fake-bash"));
+		// Hard limit at 15 %: pi compacts once the context passes it; under the defaults it does not.
+		const hardTurns = [await turn("hard", "one", small("fake-text"), { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.1, hard: 0.15 } } }), await turn("hard", "two", small("fake-text"), { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.1, hard: 0.15 } } })];
+		const undersized = [await turn("roomy", "one", small("fake-text")), await turn("roomy", "two", small("fake-text"))];
+		// The model's own compact: queued once, refused the second time, run once the turn settles.
+		const before = fake.requests.length;
+		const compacted = await turn("own", "please compact", { provider: "fake", id: "fake-compact" });
+		// Read as the turn reports: it waits for the compaction it started.
+		const summaries = entries("own").filter((entry) => entry.type === "compaction").map((entry) => entry.summary ?? "");
+		const summaryAsks = fake.requests.slice(before).filter((r) => r.model === "fake-compact" && r.tools.length === 0);
+		// Review 2690 N4: a stop while that compaction runs; the next turn is told it did not happen (W1).
+		const stopFrom = fake.requests.length;
+		const stoppedCompact = await turn("own-stop", "please compact slowly", { provider: "fake", id: "fake-compact" }, undefined, async (runId) => {
+			await waitFor(() => fake.requests.slice(stopFrom).some((r) => r.model === "fake-compact" && r.tools.length === 0), "the slow summary request");
+			worker.abort(runId, 10_000);
+		});
+		const notices = entries("own-stop").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice");
+		const afterStop = await turn("own-stop", "and now?", { provider: "fake", id: "fake-text" });
+		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		return {
+			softMeters: softTurns.map((observed) => observed.requests.map((r) => r.meters)),
+			softRaw: softTurns.map((observed) => observed.requests.map((r) => r.raw)),
+			plainMeters: [plain, plainAgain].map((observed) => observed.requests.map((r) => r.meters)),
+			hard: { outcomes: hardTurns.map((observed) => observed.result.outcome), compactions: entries("hard").filter((entry) => entry.type === "compaction").length },
+			roomy: { outcomes: undersized.map((observed) => observed.result.outcome), compactions: entries("roomy").filter((entry) => entry.type === "compaction").length },
+			own: {
+				outcome: compacted.result.outcome,
+				toolResults: compacted.toolResults,
+				summaries,
+				askedWith: summaryAsks.map((r) => r.lastText.includes("Additional focus: keep the open task list")),
+			},
+			ownStop: {
+				outcome: stoppedCompact.result.outcome,
+				compactions: entries("own-stop").filter((entry) => entry.type === "compaction").length,
+				notices: notices.map((entry) => String(entry.content)),
+				toldNext: afterStop.requests.some((r) => r.raw.some((text) => text.includes("Your compact request from the last turn was stopped"))),
+			},
+		};
+	},
+
 	async "one-turn"() {
 		const worker = spawnWorker();
 		const turn = await observe(worker, request());
@@ -361,6 +574,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const turn = (prompt: string, model = "fake-text") => observe(worker, request({ sessionId: "edges", prompt, model: { provider: "fake", id: model } }));
 		const retried = await turn("one", "fake-flaky");
 		await turn("two");
+		// Review 2691 W1: pi's omission of the failed attempt is not the agent's edit.
+		const recovery = {
+			dropped: (await readHarnessTranscript(sessionDir, "edges")).messages.filter((m) => m.role === "assistant" && m.dropped === true).length,
+			failed: (await readHarnessTranscript(sessionDir, "edges")).messages.filter((m) => m.role === "assistant" && m.error !== undefined).length,
+			freedTokens: (await readHarnessUsage(sessionDir, "edges")).freedTokens,
+		};
 		// The next turn compacts before its prompt: the threshold sits below what the last reply reported.
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: { baseDelayMs: 1 }, compaction: { reserveTokens: 127_990, keepRecentTokens: 1 } }));
 		// The summary is asked of the session's model: fake-text answers it with text.
@@ -373,10 +592,63 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const branch = readdirSync(sessionDir).filter((name) => name.endsWith("_edges.jsonl")).map((name) => readFileSync(join(sessionDir, name), "utf8")).join("\n");
 		return {
 			retried: calls(retried),
+			recovery,
 			compacted: calls(compacted),
 			after: calls(after),
 			contextEdits: branch.split("\n").filter((line) => line.includes('"type":"context_edit"')).length,
 			compactions: branch.split("\n").filter((line) => line.includes('"type":"compaction"')).length,
+		};
+	},
+
+	/** H10a: the model lists its context, replaces an old tool result, is refused a stacked edit, then drops a whole exchange. */
+	async "context-edit"() {
+		const worker = spawnWorker();
+		const turn = (prompt: string, model: string, sessionId = "ctx", extra: Partial<HarnessTurnRequest> = {}, during?: Parameters<typeof observe>[2]) =>
+			observe(worker, request({ sessionId, prompt, model: { provider: "fake", id: model }, ...extra }), during);
+		await turn("first", "fake-bash");
+		await turn("second", "fake-batch");
+		const replaced = await turn("context replace hello-from-tool :: bash printed a greeting", "fake-context");
+		// A drop over a replaced result is the one stacking allowed (review 2686 N3).
+		const overReplaced = await turn("context drop calls bash", "fake-context");
+		const refused = await turn("context replace calls read :: a reply", "fake-context");
+		const dropped = await turn("context drop calls read", "fake-context");
+		// One prompt, then a tool loop: a finished step of the same turn is editable (review 2686 W2).
+		const loop = await turn("context-loop replace loop-output-in-this-turn :: loop ok", "fake-context");
+		// Review 2686 W1: a context_edit parked beside a gated call is not run on approval; the model is told to call it again.
+		await turn("first", "fake-bash", "ctx-park");
+		const parked = await turn("context-pair drop calls bash", "fake-context", "ctx-park", { approvals: true });
+		const approved = await turn("go on", "fake-context", "ctx-park", { approvals: true, decision: { decision: "run", calls: parked.result.parked ?? [] } });
+		const approval = (await readHarnessTranscript(sessionDir, "ctx-park")).messages.find((message) => message.role === "approval") ?? null;
+		// Review 2686 N4: a stop while a sibling call runs still commits what context_edit queued.
+		await turn("first", "fake-bash", "ctx-stop");
+		const stopped = await turn("context-pair-slow drop calls bash", "fake-context", "ctx-stop", {}, async (runId, events) => {
+			await waitFor(() => (events.tool_execution_start ?? 0) >= 3, "the slow bash beside context_edit");
+			await Bun.sleep(300);
+			worker.abort(runId, 10_000);
+		});
+		await worker.terminate();
+		const edits = (sessionId: string) =>
+			readdirSync(sessionDir)
+				.filter((name) => name.endsWith(`_${sessionId}.jsonl`))
+				.map((name) => readFileSync(join(sessionDir, name), "utf8"))
+				.join("\n")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; targetId?: string; replacement?: unknown })
+				.filter((entry) => entry.type === "context_edit")
+				.map((entry) => ({ targetId: entry.targetId, replacement: entry.replacement }));
+		const view = (observed: TurnObservation) => ({ outcome: observed.result.outcome, toolResults: observed.toolResults, raw: observed.requests.map((r) => r.raw), meters: observed.requests.map((r) => r.meters) });
+		const transcript = (await readHarnessTranscript(sessionDir, "ctx")).messages;
+		return {
+			replaced: view(replaced),
+			overReplaced: view(overReplaced),
+			refused: view(refused),
+			dropped: view(dropped),
+			loop: view(loop),
+			contextEdits: edits("ctx"),
+			transcriptText: JSON.stringify(transcript),
+			park: { parkedOutcome: parked.result.outcome, parked: (parked.result.parked ?? []).map((call) => call.name), approvedOutcome: approved.result.outcome, approval, edits: edits("ctx-park") },
+			stop: { outcome: stopped.result.outcome, toolResults: stopped.toolResults, edits: edits("ctx-stop") },
 		};
 	},
 

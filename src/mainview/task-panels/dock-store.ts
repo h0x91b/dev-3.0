@@ -152,11 +152,21 @@ export function closeTaskPanel(taskId: string, panelId: string): void {
 	setDock(taskId, { open, active, floating });
 }
 
-/** The user picked a tab: it goes in front and is remembered for this task. */
-export function activateTaskPanel(taskId: string, panelId: string): void {
+/** Swaps one open panel for another in place: same position, same front and floating state. */
+export function replaceTaskPanel(taskId: string, from: string, to: string): void {
+	const dock = getTaskDock(taskId);
+	if (!dock.open.includes(from) || dock.open.includes(to)) return;
+	const swap = (id: string) => (id === from ? to : id);
+	// The tab and its panel remount under the new id; focus inside either would drop to the page.
+	if (focusIsOnPanel(taskId, from, dock.active)) pendingFocus = { target: "tab", taskId, panelId: to };
+	setDock(taskId, { open: dock.open.map(swap), active: dock.active === from ? to : dock.active, floating: dock.floating.map(swap) });
+}
+
+/** The user picked a tab: it goes in front and, unless `remember` is false (a tab gone after a reload), is remembered for this task. */
+export function activateTaskPanel(taskId: string, panelId: string, { remember: keep = true }: { remember?: boolean } = {}): void {
 	const dock = getTaskDock(taskId);
 	if (!dock.open.includes(panelId) || dock.floating.includes(panelId)) return;
-	remember(taskId, panelId);
+	if (keep) remember(taskId, panelId);
 	if (dock.active !== panelId) setDock(taskId, { ...dock, active: panelId });
 }
 
@@ -179,6 +189,21 @@ function focusIsInDock(): boolean {
 	return !!el?.closest?.(`[${DOCK_REGION_ATTR}]`);
 }
 
+/** Marks the task dock's panel body; its value is the task id. */
+export const DOCK_BODY_ATTR = "data-task-dock-body";
+
+export function tabDomId(taskId: string, panelId: string): string {
+	return `task-dock-tab-${taskId}-${panelId.replace(/[^\w-]/g, "_")}`;
+}
+
+/** Focus is on the panel's tab, or inside its body while it is the one in front. */
+function focusIsOnPanel(taskId: string, panelId: string, active: string | null): boolean {
+	const el = typeof document === "undefined" ? null : document.activeElement;
+	const tab = el?.closest?.('[role="tab"]');
+	if (tab) return tab.id === tabDomId(taskId, panelId);
+	return active === panelId && el?.closest?.(`[${DOCK_BODY_ATTR}]`)?.getAttribute(DOCK_BODY_ATTR) === taskId;
+}
+
 /**
  * `moveFocus`: the dock's own controls pass true; otherwise focus moves only when it is inside the
  * dock, which hiding would strand offscreen. Focus elsewhere (the composer) stays put.
@@ -195,9 +220,24 @@ export function setTaskDockHidden(next: boolean, { moveFocus }: { moveFocus?: bo
 	for (const listener of listeners) listener();
 }
 
+/** Where Escape sends focus when it closes a task's drawer: the row whose keyboard open brought the drawer up. */
+const drawerReturns = new Map<string, HTMLElement>();
+
+export function setTaskDockDrawerReturn(taskId: string, element: HTMLElement): void {
+	drawerReturns.set(taskId, element);
+}
+
+/** The element Escape should focus, if it is still on screen; asking forgets it. */
+export function takeTaskDockDrawerReturn(taskId: string): HTMLElement | null {
+	const element = drawerReturns.get(taskId);
+	drawerReturns.delete(taskId);
+	return element?.isConnected ? element : null;
+}
+
 /** A drawer opens and closes on its own; it never touches the Hide choice wider panes keep. */
 export function setTaskDockDrawerOpen(taskId: string, open: boolean, { moveFocus }: { moveFocus?: boolean } = {}): void {
 	if (openDrawers.has(taskId) === open) return;
+	if (!open) drawerReturns.delete(taskId);
 	if (moveFocus ?? focusIsInDock()) pendingFocus = open ? { target: "tab", taskId } : { target: "show" };
 	if (open) {
 		openDrawers.add(taskId);
@@ -316,6 +356,7 @@ export function useTaskDock(taskId: string): TaskDockState {
 }
 
 export function resetTaskDocksForTests(): void {
+	drawerReturns.clear();
 	docks.clear();
 	seats.clear();
 	seatsVersion = 0;

@@ -51,6 +51,7 @@ const keymap = {
 	"keymap.shortcut.terminalFullscreen": "Alternar pantalla inmersiva del terminal (solo en terminal de tarea)",
 	"keymap.shortcut.artifactSearch": "Buscar en el artefacto HTML abierto",
 	"keymap.shortcut.filePreviewSearch": "Buscar en la vista previa del archivo",
+	"keymap.shortcut.harnessEditLast": "Editar tu último mensaje (conversación de dev3, cuadro de mensaje vacío)",
 	"keymap.shortcut.reviewCommentSend": "Enviar el comentario de review al agente",
 	"keymap.shortcut.mediaFrameBack": "Visor de medios: retroceder un fotograma",
 	"keymap.shortcut.mediaFrameForward": "Visor de medios: avanzar un fotograma",
