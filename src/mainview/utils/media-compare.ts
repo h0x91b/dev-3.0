@@ -23,6 +23,45 @@ export function pairedPartner(media: SharedImage[], item: SharedImage): SharedIm
 	return candidates.find((other) => other.id === item.compareWith || other.compareWith === item.id) ?? null;
 }
 
+/** One cell of the viewer's history: a lone item, or a `--vs` pair (`b` set) that counts, steps and opens as one. */
+export interface MediaEntry {
+	a: SharedImage;
+	b: SharedImage | null;
+}
+
+/**
+ * The history grouped into entries, in history order: a recorded `--vs` pair sits at
+ * its first member's place, A first. A pair that can no longer compare (a side deleted,
+ * kinds differ) falls apart into two lone entries.
+ */
+export function mediaEntries(media: SharedImage[]): MediaEntry[] {
+	const byId = new Map(media.map((item) => [item.id, item]));
+	const partner = new Map<string, SharedImage>();
+	for (const b of media) {
+		const a = b.compareWith ? byId.get(b.compareWith) : undefined;
+		const kind = compareKind(b);
+		if (!a || a === b || !kind || compareKind(a) !== kind || partner.has(a.id) || partner.has(b.id)) continue;
+		partner.set(a.id, b);
+		partner.set(b.id, a);
+	}
+	const entries: MediaEntry[] = [];
+	const placed = new Set<string>();
+	for (const item of media) {
+		if (placed.has(item.id)) continue;
+		const other = partner.get(item.id);
+		const entry = !other ? { a: item, b: null } : item.compareWith === other.id ? { a: other, b: item } : { a: item, b: other };
+		entries.push(entry);
+		placed.add(entry.a.id);
+		if (entry.b) placed.add(entry.b.id);
+	}
+	return entries;
+}
+
+/** The entry holding the item with this id, or -1. */
+export function entryIndexOf(entries: MediaEntry[], id: string | undefined): number {
+	return id === undefined ? -1 : entries.findIndex((entry) => entry.a.id === id || entry.b?.id === id);
+}
+
 /**
  * The pair compare mode opens on: the recorded `--vs` partner, else the nearest
  * earlier version, else the nearest later one. A is always the older of the two
