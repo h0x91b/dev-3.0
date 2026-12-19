@@ -373,12 +373,21 @@ export const DEFAULT_AGENTS: CodingAgent[] = [
 		installUrl: "https://github.com/openai/codex",
 		configurations: [
 			// Newest generation first: the picker lists model groups in this order.
-			// --- GPT-6.3 Astra ---
+			// --- GPT-6.3 Astra (default: the newest model every current ChatGPT-account catalog lists) ---
+			{
+				id: "codex-default",
+				name: "GPT-6.3 Astra Bypass [Medium] — Default",
+				model: "gpt-6.3-astra",
+				groupLabel: "GPT-6.3 Astra",
+				modeLabel: "Bypass [Medium] — Default",
+				version: 13,
+				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "--sandbox", "danger-full-access", "-c", 'model_reasoning_effort="medium"'],
+			},
 			...createCodexReasoningPresets(
 				"gpt-6.3-astra",
 				"GPT-6.3 Astra",
 				"codex-6.3-astra",
-				["medium", "low", "high", "xhigh", "max", "ultra"],
+				["low", "high", "xhigh", "max", "ultra"],
 				["medium", "low", "high", "xhigh", "max", "ultra"],
 			),
 			// --- GPT-6.2 Astra ---
@@ -405,21 +414,12 @@ export const DEFAULT_AGENTS: CodingAgent[] = [
 				["medium", "low", "high", "xhigh", "max", "ultra"],
 				["medium", "low", "high", "xhigh", "max", "ultra"],
 			),
-			// --- GPT-6 Astra (default: Sol is rejected under a ChatGPT-account login) ---
-			{
-				id: "codex-default",
-				name: "GPT-6 Astra Bypass [Medium] — Default",
-				model: "gpt-6-astra",
-				groupLabel: "GPT-6 Astra",
-				modeLabel: "Bypass [Medium] — Default",
-				version: 12,
-				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "--sandbox", "danger-full-access", "-c", 'model_reasoning_effort="medium"'],
-			},
+			// --- GPT-6 Astra ---
 			...createCodexReasoningPresets(
 				"gpt-6-astra",
 				"GPT-6 Astra",
 				"codex-6-astra",
-				["low", "high", "xhigh", "max", "ultra"],
+				["medium", "low", "high", "xhigh", "max", "ultra"],
 				["medium", "low", "high", "xhigh", "max", "ultra"],
 			),
 			// --- GPT-6 Sol (frontier coding and agentic workflows) ---
@@ -718,9 +718,8 @@ export const DEPRECATED_DEFAULT_CONFIG_REMAP: Record<string, string> = {
 	// Bypass/Default effort tiers — the old preset skipped permissions, so map it to
 	// the Bypass Medium tier (its closest surviving behavioral + effort equivalent).
 	"claude-fable5-cost-trick": "claude-fable5-cost-trick-bypass-medium",
-	// Shipped for one release while GPT-6 Sol held `codex-default`; Astra Bypass
-	// Medium is `codex-default` again.
-	"codex-6-astra-medium-bypass": "codex-default",
+	// Duplicate of `codex-default` since GPT-6.3 Astra Bypass Medium became the default.
+	"codex-6.3-astra-medium-bypass": "codex-default",
 };
 
 /**

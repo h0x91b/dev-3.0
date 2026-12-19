@@ -271,7 +271,7 @@ describe("buildPickerGroups", () => {
 			expect(groups.filter((g) => g.unavailable).map((g) => g.label)).toEqual(["GPT-5.5"]);
 			const ids = groups.flatMap((g) => g.configs.map((c) => c.id));
 			expect([...ids].sort()).toEqual(fossil.configurations.map((c) => c.id).sort());
-			expect(groupLabelForConfig(fossil, "codex-default")).toBe("GPT-6 Astra");
+			expect(groupLabelForConfig(fossil, "codex-default")).toBe("GPT-6.3 Astra");
 		});
 
 		it("puts the newest Claude model on top and the proxy-gated group last", () => {
