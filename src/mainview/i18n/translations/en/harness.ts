@@ -112,6 +112,7 @@ const harness = {
 	"harness.imageRefusedSize": "An image can be at most {size} MB.",
 	"harness.imageRefusedTotal": "A message's images can be at most {size} MB together.",
 	"harness.imageRefusedUnreadable": "An image could not be read.",
+	"harness.imageRefusedGone": "An image of this message is no longer in the conversation, so the edit leaves it out.",
 	"harness.imagesBlind": "{model} can't see images. They are left out of what it reads.",
 	"harness.imageLabel": "Image {n}",
 	"harness.imageGone": "This image is no longer in the conversation.",

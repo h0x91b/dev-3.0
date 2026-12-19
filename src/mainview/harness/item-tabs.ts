@@ -14,7 +14,7 @@ export const MAX_ITEM_TABS = 6;
  * What an item tab shows: a tool call's props, a subagent card's, or an image the user attached. `id` is the item
  * id (scoped, see `ItemScopeContext`); a subagent's `callId` is the parent's tool call, which its live pushes are found by.
  */
-export type HarnessItem = ToolCardProps & { kind?: "subagent" | "image"; callId?: string; image?: { entryId: string; index: number; position: number } };
+export type HarnessItem = ToolCardProps & { kind?: "subagent" | "image"; callId?: string; image?: { entryId: string; index: number; position: number; at?: string } };
 
 export function itemPanelId(taskId: string, itemId: string): string {
 	return `${ITEM_PANEL_PREFIX}${taskId}:${itemId}`;

@@ -9,8 +9,8 @@ export interface TrayImage extends HarnessPromptImage {
 	bytes: number;
 }
 
-/** Why a file stayed out of the tray; the tray says so instead of dropping it silently. */
-export type ImageRefusal = "type" | "count" | "size" | "total" | "unreadable";
+/** Why a file stayed out of the tray, or an edited message's image is missing; the tray says so instead of dropping it silently. */
+export type ImageRefusal = "type" | "count" | "size" | "total" | "unreadable" | "gone";
 
 const ACCEPTED: ReadonlySet<string> = new Set(HARNESS_PROMPT_IMAGE_TYPES);
 const MB = 1024 * 1024;
@@ -93,52 +93,96 @@ export function hasFiles(transfer: DataTransfer | null): boolean {
 	return !!transfer && Array.from(transfer.types ?? []).includes("Files");
 }
 
-/** Stored images, kept per message for the app's life: a row re-renders without reading the session again. */
-const MAX_CACHED = 32;
-const cache = new Map<string, Promise<string | null>>();
+/**
+ * Stored images, kept per message so a row re-renders without reading the session again. Bounded by size, not
+ * count: a few large screenshots must not pin hundreds of MB of base64 for the app's life (review 2693 W3).
+ */
+export const MAX_CACHED_IMAGE_CHARS = 32 * MB;
+const cache = new Map<string, { url: Promise<string | null>; chars: number }>();
+let cachedChars = 0;
+
+function trimCache(): void {
+	for (const [key, entry] of cache) {
+		if (cachedChars <= MAX_CACHED_IMAGE_CHARS) return;
+		cache.delete(key);
+		cachedChars -= entry.chars;
+	}
+}
 
 export function messageImageUrl(projectId: string, taskId: string, entryId: string, index: number): Promise<string | null> {
 	const key = `${taskId}/${entryId}/${index}`;
-	let url = cache.get(key);
-	if (!url) {
-		url = api.request.readHarnessMessageImage({ projectId, taskId, entryId, index }).then(
-			(answer) => answer.dataUrl,
-			() => {
-				cache.delete(key);
-				return null;
-			},
-		);
-		cache.set(key, url);
-		if (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value as string);
+	const hit = cache.get(key);
+	if (hit) {
+		// Most recently used last: the trim drops the oldest first.
+		cache.delete(key);
+		cache.set(key, hit);
+		return hit.url;
 	}
-	return url;
+	const entry = { url: Promise.resolve<string | null>(null), chars: 0 };
+	entry.url = api.request.readHarnessMessageImage({ projectId, taskId, entryId, index }).then(
+		(answer) => {
+			if (cache.get(key) === entry && answer.dataUrl) {
+				entry.chars = answer.dataUrl.length;
+				cachedChars += entry.chars;
+				trimCache();
+			}
+			return answer.dataUrl;
+		},
+		() => {
+			if (cache.get(key) === entry) cache.delete(key);
+			return null;
+		},
+	);
+	cache.set(key, entry);
+	return entry.url;
 }
 
-/** A stored message's images back into tray images, for an edit; an image the session lost is left out. */
-export async function trayFromMessage(projectId: string, taskId: string, entryId: string, images: readonly HarnessMessageImage[]): Promise<TrayImage[]> {
+/** Tests only: how much base64 the read cache holds. */
+export function _cachedImageChars(): number {
+	return cachedChars;
+}
+
+/** A stored message's images back into tray images, for an edit, and how many the session no longer has. */
+export async function trayFromMessage(projectId: string, taskId: string, entryId: string, images: readonly HarnessMessageImage[]): Promise<{ images: TrayImage[]; lost: number }> {
 	const urls = await Promise.all(images.map((image) => messageImageUrl(projectId, taskId, entryId, image.index)));
-	return urls.flatMap((url, position) => {
+	const loaded = urls.flatMap((url, position) => {
 		const match = url ? /^data:([^;]+);base64,(.*)$/s.exec(url) : null;
 		return match ? [{ key: keyOf(), name: `${images[position].index + 1}`, mimeType: match[1], data: match[2], bytes: base64Bytes(match[2]) }] : [];
 	});
+	return { images: loaded, lost: images.length - loaded.length };
 }
 
-/** The images this window sent per run, so the running turn's prompt row shows them before the session stores it. */
-const sentImages = new Map<string, string[]>();
-const MAX_SENT_RUNS = 4;
+/**
+ * The images this window sent, per task, so the running turn's prompt row shows them before the session stores
+ * them; the view forgets a task's once no run of it is live.
+ */
+const sentImages = new Map<string, { runId: string; urls: string[] }>();
+const MAX_SENT_TASKS = 4;
 
-export function rememberSentImages(runId: string, images: readonly HarnessPromptImage[]): void {
+export function rememberSentImages(taskId: string, runId: string, images: readonly HarnessPromptImage[]): void {
+	sentImages.delete(taskId);
 	if (!images.length) return;
-	sentImages.set(runId, images.map(imageSrc));
-	if (sentImages.size > MAX_SENT_RUNS) sentImages.delete(sentImages.keys().next().value as string);
+	sentImages.set(taskId, { runId, urls: images.map(imageSrc) });
+	if (sentImages.size > MAX_SENT_TASKS) sentImages.delete(sentImages.keys().next().value as string);
 }
 
-export function sentImagesOf(runId: string): string[] | undefined {
-	return sentImages.get(runId);
+export function sentImagesOf(taskId: string, runId: string): string[] | undefined {
+	const sent = sentImages.get(taskId);
+	return sent?.runId === runId ? sent.urls : undefined;
+}
+
+export function forgetSentImages(taskId: string): void {
+	sentImages.delete(taskId);
+}
+
+/** Tests only: whether a task still holds sent images. */
+export function _hasSentImages(taskId: string): boolean {
+	return sentImages.has(taskId);
 }
 
 /** Tests only. */
 export function _resetComposerImages(): void {
 	cache.clear();
+	cachedChars = 0;
 	sentImages.clear();
 }

@@ -114,6 +114,7 @@ const harness = {
 	"harness.imageRefusedSize": "Одно изображение — не больше {size} МБ.",
 	"harness.imageRefusedTotal": "Изображения в сообщении — не больше {size} МБ вместе.",
 	"harness.imageRefusedUnreadable": "Не удалось прочитать изображение.",
+	"harness.imageRefusedGone": "Одного изображения этого сообщения больше нет в разговоре, поэтому правка уйдёт без него.",
 	"harness.imagesBlind": "{model} не видит изображения. Они не попадут в то, что модель прочитает.",
 	"harness.imageLabel": "Изображение {n}",
 	"harness.imageGone": "Этого изображения больше нет в разговоре.",

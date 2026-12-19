@@ -6,11 +6,12 @@ Direction C's attachments slice A1: the user can attach images to a message in t
 
 ## Decision
 
-- **The host trusts nothing about an image.** `checkPromptImages` (`src/bun/harness/prompt-images.ts`) types each image by its bytes (`imageMimeOf`), not by the declared type, and enforces the limits in `src/shared/harness-conversation.ts`: 8 images, 4 MB each, 16 MB together (one RPC carries them). The composer applies the same limits first and names each refusal in its tray.
-- **No reader loads image bytes except one.** The transcript parses user lines with the base64 cut before `JSON.parse` (the same `IMAGE_DATA` cut tool results had) and returns `images: [{ index, mimeType }]`. `readUserMessageImage` is the only reader that parses an image, one line at a time, behind `readHarnessMessageImage`. The usage readers never parse user lines. So a session full of screenshots costs the 200-message read only the regex pass over those lines.
+- **The host trusts nothing about an image.** `checkPromptImages` (`src/bun/harness/prompt-images.ts`) refuses an over-long string before decoding it, types each image by its bytes (`imageMimeOf`), not by the declared type, and enforces the limits in `src/shared/harness-conversation.ts`: 8 images, 4 MB each, 16 MB together (one RPC carries them). The composer applies the same limits first and names each refusal in its tray.
+- **No reader loads image bytes except one.** The transcript parses user lines with the base64 cut before `JSON.parse` (the `IMAGE_DATA` cut tool results had, anchored to `"type":"image"` so a tool argument named `data` survives) and returns `images: [{ index, mimeType }]`. `readUserMessageImage` is the only reader that parses an image, one line at a time, behind `readHarnessMessageImage`. The usage readers never parse user lines. So a session full of screenshots costs the 200-message read only the regex pass over those lines.
 - **A model without image input is named before send.** Models list `images: true` from pi's `model.input`; the tray warns when the chosen model lacks it.
-- **Drops never reach the browser or the worktree upload.** The conversation view and the composer handle file drops themselves and forward them to the tray; the terminal's worktree upload is not on this path.
-- **The running prompt shows what this window sent** (`rememberSentImages`, kept for 4 runs); another window sees only how many (`turn-started.images`).
+- **Drops never reach the browser or the worktree upload.** The conversation view and the composer handle file drops themselves and forward them to the tray; a file that lands on the dock is swallowed by `TaskWorkspacePane`. The terminal's worktree upload is not on this path.
+- **The running prompt shows what this window sent** (`rememberSentImages`, one run per task, forgotten once no run is live); another window sees only how many (`turn-started.images`).
+- **Renderer caches are bounded by size.** The stored-image read cache keeps 32 MB of base64, least recently read dropped first; unsent drafts' images keep 32 MB across tasks, never the task being written in. Nothing uses object URLs, so nothing needs revoking.
 - **Stored thumbnails load as their row nears the screen** and open as a dock tab (item kind `image`, id `image:<entryId>/<index>`), inline where no dock fits.
 
 ## Risks

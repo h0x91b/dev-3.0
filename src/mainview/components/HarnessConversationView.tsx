@@ -23,7 +23,7 @@ import { modelDividers } from "../harness/model-dividers";
 import { TOUCH_TARGET } from "../harness/touch-target";
 import type { HarnessEdit } from "../harness/HarnessComposer";
 import { formatTokens } from "../harness/composer-commands";
-import { filesOf, hasFiles, sentImagesOf } from "../harness/composer-images";
+import { filesOf, forgetSentImages, hasFiles, sentImagesOf } from "../harness/composer-images";
 import { MessageImages } from "../harness/MessageImages";
 
 /** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
@@ -87,8 +87,9 @@ interface UserMessageProps {
 	edited?: boolean;
 	/** The composer is editing it now. */
 	editing?: boolean;
-	/** The stored message's id and the images on it (A1). */
+	/** The stored message's id, when it was sent, and the images on it (A1). */
 	entryId?: string;
+	sentAt?: string;
 	images?: HarnessMessageImage[];
 	/** The running turn's prompt: what this window sent, or how many images another window did. */
 	sentImages?: string[];
@@ -96,7 +97,7 @@ interface UserMessageProps {
 }
 
 // Memoized, as are the agent's blocks: a streamed delta re-renders the view, and only the live block has changed.
-const UserMessage = memo(function UserMessage({ text, parts, at = null, day = false, projectId, taskId, onEdit, edited, editing, entryId, images, sentImages, imageCount }: UserMessageProps) {
+const UserMessage = memo(function UserMessage({ text, parts, at = null, day = false, projectId, taskId, onEdit, edited, editing, entryId, sentAt, images, sentImages, imageCount }: UserMessageProps) {
 	const t = useT();
 	const shown = parts ?? [{ kind: "text" as const, text }];
 	const imagesAt = shown.map((part) => part.kind).lastIndexOf("text");
@@ -111,7 +112,7 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 							<h3 className="sr-only">{t("harness.you")}</h3>
 							<div className="min-w-0 flex-1 py-0.5">
 								{part.text && <p className="whitespace-pre-wrap break-words text-sm text-fg">{part.text}</p>}
-								{index === imagesAt && <MessageImages projectId={projectId} taskId={taskId} entryId={entryId} images={images} sent={sentImages} count={imageCount} />}
+								{index === imagesAt && <MessageImages projectId={projectId} taskId={taskId} entryId={entryId} at={sentAt} images={images} sent={sentImages} count={imageCount} />}
 							</div>
 							{onEdit && !editing && (
 								// Shown on hover or focus; always on touch, where there is no hover.
@@ -610,6 +611,11 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		[live, storedToolIds],
 	);
 
+	// The window's own copy of a sent run's images is only for the prompt row before the session stores it.
+	useEffect(() => {
+		if (!liveRunId) forgetSentImages(taskId);
+	}, [taskId, liveRunId, stored]);
+
 	const latestRunId = useRef(liveRunId);
 	latestRunId.current = liveRunId;
 	const [openTools, setOpenTools] = useState<ReadonlySet<string>>(() => new Set());
@@ -796,7 +802,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		const key = messageKey(message, index);
 		if (message.role === "user") {
 			speaker("you");
-			return <UserMessage key={key} {...timeOf(message.at)} text={message.text} parts={message.parts} entryId={message.id} images={message.images} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
+			return <UserMessage key={key} {...timeOf(message.at)} text={message.text} parts={message.parts} entryId={message.id} sentAt={message.at} images={message.images} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
 		}
 		if (message.role === "approval") {
 			return (
@@ -877,7 +883,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 								</p>
 							)}
 							{messageRows}
-							{live && showLivePrompt && <UserMessage {...livePromptTime} text={live.prompt} parts={live.parts} sentImages={sentImagesOf(live.runId)} imageCount={live.images} projectId={projectId} taskId={taskId} />}
+							{live && showLivePrompt && <UserMessage {...livePromptTime} text={live.prompt} parts={live.parts} sentImages={sentImagesOf(taskId, live.runId)} imageCount={live.images} projectId={projectId} taskId={taskId} />}
 							{liveTurn && liveTurn.blocks.length > 0 && (
 								<ItemScopeContext.Provider value={liveItemScope(liveTurn.runId)}>
 									<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun heldIds={heldIds} projectId={projectId} taskId={taskId} streaming={liveTurn.open} glyph={liveGlyph} />

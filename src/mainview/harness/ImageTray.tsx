@@ -9,6 +9,7 @@ const REFUSAL_KEY: Record<ImageRefusal, TranslationKey> = {
 	size: "harness.imageRefusedSize",
 	total: "harness.imageRefusedTotal",
 	unreadable: "harness.imageRefusedUnreadable",
+	gone: "harness.imageRefusedGone",
 };
 
 /**

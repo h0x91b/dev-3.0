@@ -3,7 +3,8 @@ import { visibleApprovalText } from "../../shared/visible-text";
 import { ToolDetail, ToolHeadline, toolSummary } from "../harness/HarnessBlocks";
 import { SubagentDetail } from "../harness/SubagentCard";
 import { MessageImagePanel } from "../harness/MessageImages";
-import { type TFunction, useT } from "../i18n";
+import { currentLocale, type TFunction, useT } from "../i18n";
+import { clockMinute } from "../harness/StreamRow";
 import { getHarnessItem, setHarnessItemRegistrar, useHarnessItem } from "../harness/item-tabs";
 import type { TaskPanelDef } from "./registry";
 
@@ -23,7 +24,12 @@ export function clipMiddle(text: string, max: number): string {
 export function itemTitle(panelId: string, t: TFunction): string {
 	const item = getHarnessItem(panelId);
 	if (!item) return panelId;
-	if (item.kind === "image" && item.image) return t("harness.imageLabel", { n: String(item.image.position + 1) });
+	if (item.kind === "image" && item.image) {
+		// Two messages each have an Image 1: the time tells their tabs apart (review 2693 N1).
+		const label = t("harness.imageLabel", { n: String(item.image.position + 1) });
+		const time = clockMinute(item.image.at, currentLocale());
+		return time ? `${label} · ${time}` : label;
+	}
 	if (item.kind === "subagent") {
 		const label = item.result?.subagent?.label ?? (typeof item.args.label === "string" ? item.args.label : "");
 		const kind = t("harnessSubagent.kind");

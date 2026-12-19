@@ -42,7 +42,7 @@ function useNearScreen<T extends Element>(): [React.RefObject<T | null>, boolean
 
 const THUMB = "img-edge size-16 rounded-md object-cover";
 
-function StoredThumb({ projectId, taskId, entryId, image, position }: { projectId: string; taskId: string; entryId: string; image: HarnessMessageImage; position: number }) {
+function StoredThumb({ projectId, taskId, entryId, at, image, position }: { projectId: string; taskId: string; entryId: string; at?: string; image: HarnessMessageImage; position: number }) {
 	const t = useT();
 	const [ref, near] = useNearScreen<HTMLButtonElement>();
 	const url = useMessageImage(projectId, taskId, entryId, image.index, near);
@@ -54,7 +54,7 @@ function StoredThumb({ projectId, taskId, entryId, image, position }: { projectI
 	const [inline, setInline] = useState(false);
 	const label = t("harness.imageLabel", { n: String(position + 1) });
 	const open = (event: React.MouseEvent<HTMLButtonElement>) => {
-		const item = { id: itemId, name: "image", args: {}, state: "done" as const, projectId, taskId, kind: "image" as const, image: { entryId, index: image.index, position } };
+		const item = { id: itemId, name: "image", args: {}, state: "done" as const, projectId, taskId, kind: "image" as const, image: { entryId, index: image.index, position, at } };
 		if (asTab && openHarnessItem(item, { from: event.currentTarget, keyboard: event.detail === 0 })) return;
 		setInline((value) => !value);
 	};
@@ -64,13 +64,25 @@ function StoredThumb({ projectId, taskId, entryId, image, position }: { projectI
 				ref={ref}
 				type="button"
 				onClick={open}
-				aria-label={label}
+				aria-label={url === null ? `${label}: ${t("harness.imageGone")}` : label}
 				aria-current={selected || undefined}
 				aria-expanded={asTab ? undefined : inline}
 				className={`ghost shrink-0 rounded-md p-0 ${selected ? "ring-2 ring-accent/60" : ""} ${TOUCH_TARGET}`}
 				data-testid="harness-message-image"
 			>
-				{url ? <img src={url} alt="" className={THUMB} /> : <span aria-hidden="true" className="block size-16 rounded-md bg-raised" />}
+				{url ? (
+					<img src={url} alt="" className={THUMB} />
+				) : url === null ? (
+					// Gone from the session: unlike the loading box, it says so (review 2693 N2).
+					<span title={t("harness.imageGone")} className="flex size-16 items-center justify-center rounded-md border border-dashed border-edge-active text-fg-muted" data-testid="harness-message-image-gone">
+						<svg viewBox="0 0 16 16" aria-hidden="true" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+							<rect x="2.5" y="3" width="11" height="10" rx="1.5" />
+							<path d="M2.5 10.5l3-3 2.5 2.5M3 3.5l10 9" />
+						</svg>
+					</span>
+				) : (
+					<span aria-hidden="true" className="block size-16 rounded-md border border-edge bg-raised" />
+				)}
 			</button>
 			{inline && !asTab && url && <img src={url} alt={label} className="img-edge basis-full rounded-md" data-testid="harness-message-image-inline" />}
 		</>
@@ -82,13 +94,13 @@ function StoredThumb({ projectId, taskId, entryId, image, position }: { projectI
  * as a dock tab, like a tool row; the running turn's prompt shows what this window sent, or how many when it
  * was another window.
  */
-export function MessageImages({ projectId, taskId, entryId, images, sent, count = 0 }: { projectId: string; taskId: string; entryId?: string; images?: readonly HarnessMessageImage[]; sent?: readonly string[]; count?: number }) {
+export function MessageImages({ projectId, taskId, entryId, at, images, sent, count = 0 }: { projectId: string; taskId: string; entryId?: string; at?: string; images?: readonly HarnessMessageImage[]; sent?: readonly string[]; count?: number }) {
 	const t = useT();
 	if (entryId && images?.length) {
 		return (
 			<div className="flex flex-wrap gap-2 pt-1" data-testid="harness-message-images">
 				{images.map((image, position) => (
-					<StoredThumb key={image.index} projectId={projectId} taskId={taskId} entryId={entryId} image={image} position={position} />
+					<StoredThumb key={image.index} projectId={projectId} taskId={taskId} entryId={entryId} at={at} image={image} position={position} />
 				))}
 			</div>
 		);

@@ -5,8 +5,8 @@ import HarnessConversationView from "../../components/HarnessConversationView";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT } from "../useHarnessConversation";
-import { _resetComposerMemory } from "../HarnessComposer";
-import { _resetComposerImages, admitImages, base64Bytes } from "../composer-images";
+import { _hasImageDraft, _resetComposerMemory, MAX_DRAFT_IMAGE_BYTES, rememberImageDraft } from "../HarnessComposer";
+import { _cachedImageChars, _hasSentImages, _resetComposerImages, admitImages, base64Bytes, MAX_CACHED_IMAGE_CHARS, messageImageUrl, type TrayImage } from "../composer-images";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -19,6 +19,7 @@ const request = vi.hoisted(() => ({
 	getHarnessUsage: vi.fn(),
 	readHarnessMessageImage: vi.fn(),
 	readHarnessImage: vi.fn(async () => ({ dataUrl: null })),
+	compactHarnessConversation: vi.fn(),
 }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 vi.mock("../../toast", () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
@@ -158,10 +159,14 @@ describe("attaching images to a message (A1)", () => {
 		// A bare image paste is the composer's: the box itself pastes nothing.
 		expect(image).toBe(false);
 		await waitFor(() => expect(trayImages()).toHaveLength(1));
-		// An image with a caption (copied from a page, or a file's name): the text still pastes.
-		const captioned = fireEvent.paste(box, { clipboardData: { files: [png()], types: ["Files", "text/plain"] } });
+		// An image with a caption copied from a page: the caption still pastes.
+		const captioned = fireEvent.paste(box, { clipboardData: { files: [png()], types: ["Files", "text/plain"], getData: () => "A chart of last week" } });
 		expect(captioned).toBe(true);
 		await waitFor(() => expect(trayImages()).toHaveLength(2));
+		// A file copied in Finder carries its own name as text: that is not typed into the message (review 2693 N6).
+		const named = fireEvent.paste(box, { clipboardData: { files: [png("shot.png")], types: ["Files", "text/plain"], getData: () => "shot.png" } });
+		expect(named).toBe(false);
+		await waitFor(() => expect(trayImages()).toHaveLength(3));
 	});
 
 	it("takes images dropped anywhere on the conversation into the tray, never letting the page open them", async () => {
@@ -176,6 +181,8 @@ describe("attaching images to a message (A1)", () => {
 		expect(screen.getByTestId("harness-composer-box").dataset.dragging).toBeDefined();
 		expect(fireEvent.drop(composer, { dataTransfer: { types: ["Files"], files: [png("b.png")] } })).toBe(false);
 		await waitFor(() => expect(trayImages()).toHaveLength(2));
+		// The drop ends the drag: the box loses its ring (review 2693 N9, R3).
+		expect(screen.getByTestId("harness-composer-box").dataset.dragging).toBeUndefined();
 		// A drag of text is none of the composer's business.
 		expect(fireEvent.drop(view, { dataTransfer: { types: ["text/plain"], files: [] } })).toBe(true);
 	});
@@ -213,5 +220,137 @@ describe("attaching images to a message (A1)", () => {
 		await renderView();
 		expect(await screen.findAllByTestId("harness-message-image")).toHaveLength(1);
 		expect(screen.getByTestId("harness-user-message")).toHaveTextContent("this");
+	});
+});
+
+describe("attachments, review 2693", () => {
+	const storedConversation = () =>
+		conversation({
+			messages: [
+				{ id: "u1", role: "user", at: "", text: "look", images: [{ index: 0, mimeType: "image/png" }, { index: 1, mimeType: "image/png" }] },
+				{ id: "a1", role: "assistant", at: "", blocks: [{ kind: "text", text: "seen" }] },
+			],
+		});
+
+	it("runs no command when the message carries images: /compact with an image is a message (N9, R8)", async () => {
+		await renderView();
+		fireEvent.change(screen.getByTestId("harness-composer-input"), { target: { value: "/compact" } });
+		pick(png());
+		await waitFor(() => expect(trayImages()).toHaveLength(1));
+		fireEvent.click(screen.getByTestId("harness-send"));
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ text: "/compact" })));
+		expect(request.compactHarnessConversation).not.toHaveBeenCalled();
+	});
+
+	it("holds an edit's Send until its stored images land, and keeps one attached meanwhile (N5)", async () => {
+		request.getHarnessConversation.mockResolvedValue(storedConversation());
+		const pending: Array<() => void> = [];
+		request.readHarnessMessageImage.mockImplementation(
+			({ index }: { index: number }) => new Promise((resolve) => pending.push(() => resolve({ dataUrl: `data:image/png;base64,c3RvcmVk${index}` }))),
+		);
+		await renderView();
+		await screen.findAllByTestId("harness-message-image");
+		fireEvent.click(screen.getByTestId("harness-edit-message"));
+		const send = screen.getByTestId("harness-send");
+		await waitFor(() => expect(send).toBeDisabled());
+		pick(png("added.png"));
+		await waitFor(() => expect(trayImages()).toHaveLength(1));
+		await act(async () => pending.splice(0).forEach((resolve) => resolve()));
+		await waitFor(() => expect(trayImages()).toHaveLength(3));
+		expect(send).toBeEnabled();
+	});
+
+	it("says when an edited message's image is gone, rather than dropping it silently (N5)", async () => {
+		request.getHarnessConversation.mockResolvedValue(storedConversation());
+		request.readHarnessMessageImage.mockImplementation(async ({ index }: { index: number }) => ({ dataUrl: index === 0 ? "data:image/png;base64,c3RvcmVk" : null }));
+		await renderView();
+		await screen.findAllByTestId("harness-message-image");
+		fireEvent.click(screen.getByTestId("harness-edit-message"));
+		await waitFor(() => expect(trayImages()).toHaveLength(1));
+		expect(screen.getByTestId("harness-image-refused").dataset.reason).toBe("gone");
+	});
+
+	it("gives a not-run edit back with its images (N5)", async () => {
+		request.getHarnessConversation.mockResolvedValue(storedConversation());
+		await renderView();
+		await screen.findAllByTestId("harness-message-image");
+		fireEvent.click(screen.getByTestId("harness-edit-message"));
+		await waitFor(() => expect(trayImages()).toHaveLength(2));
+		fireEvent.click(screen.getByTestId("harness-send"));
+		await waitFor(() => expect(request.editHarnessMessage).toHaveBeenCalled());
+		await waitFor(() => expect(screen.queryByTestId("harness-editing")).toBeNull());
+		push({ runId: "run-e", kind: "turn-ended", outcome: "aborted", notRun: true });
+		await waitFor(() => expect(trayImages()).toHaveLength(2));
+	});
+
+	it("forgets this window's copy of a run's images once no run is live (W3)", async () => {
+		await renderView();
+		pick(png());
+		await waitFor(() => expect(trayImages()).toHaveLength(1));
+		fireEvent.click(screen.getByTestId("harness-send"));
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalled());
+		push({ runId: "run-1", kind: "turn-started", prompt: "", at: "", images: 1 });
+		await screen.findByTestId("harness-message-images");
+		expect(_hasSentImages(ids.taskId)).toBe(true);
+		push({ runId: "run-1", kind: "turn-ended", outcome: "completed" });
+		await waitFor(() => expect(_hasSentImages(ids.taskId)).toBe(false));
+	});
+
+	it("bounds the stored-image cache by size, dropping the least recently read first (W3)", async () => {
+		const big = "A".repeat(6 * 1024 * 1024);
+		request.readHarnessMessageImage.mockImplementation(async () => ({ dataUrl: `data:image/png;base64,${big}` }));
+		const readsOf = (entryId: string) => request.readHarnessMessageImage.mock.calls.filter(([args]) => args.entryId === entryId).length;
+		await messageImageUrl("p1", "t1", "u0", 0);
+		for (let n = 1; n < 10; n++) {
+			await messageImageUrl("p1", "t1", `u${n}`, 0);
+			// Read again each time, so it is never the least recently used.
+			await messageImageUrl("p1", "t1", "u0", 0);
+		}
+		expect(_cachedImageChars()).toBeLessThanOrEqual(MAX_CACHED_IMAGE_CHARS);
+		expect(readsOf("u0")).toBe(1);
+		await messageImageUrl("p1", "t1", "u1", 0);
+		expect(readsOf("u1")).toBe(2);
+	});
+
+	it("bounds the images waiting in drafts by size, keeping the task being written in (W3)", () => {
+		const images = (mb: number): TrayImage[] => [{ key: "k", name: "x", data: "", mimeType: "image/png", bytes: mb * 1024 * 1024 }];
+		const each = MAX_DRAFT_IMAGE_BYTES / (1024 * 1024) / 2;
+		rememberImageDraft("a", images(each));
+		rememberImageDraft("b", images(each));
+		expect(_hasImageDraft("a")).toBe(true);
+		rememberImageDraft("c", images(each));
+		expect(_hasImageDraft("a")).toBe(false);
+		expect(_hasImageDraft("b") && _hasImageDraft("c")).toBe(true);
+		rememberImageDraft("c", []);
+		expect(_hasImageDraft("c")).toBe(false);
+	});
+});
+
+describe("stored thumbnails load lazily (review 2693 N9, R6)", () => {
+	it("reads no image until its row nears the screen", async () => {
+		const observers: IntersectionObserverCallback[] = [];
+		const original = globalThis.IntersectionObserver;
+		class Watching {
+			constructor(callback: IntersectionObserverCallback) {
+				observers.push(callback);
+			}
+			observe() {}
+			disconnect() {}
+			unobserve() {}
+			takeRecords() {
+				return [];
+			}
+		}
+		Object.defineProperty(globalThis, "IntersectionObserver", { configurable: true, writable: true, value: Watching });
+		try {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", at: "", text: "look", images: [{ index: 0, mimeType: "image/png" }] }] }));
+			await renderView();
+			const thumb = await screen.findByTestId("harness-message-image");
+			expect(request.readHarnessMessageImage).not.toHaveBeenCalled();
+			act(() => observers.forEach((callback) => callback([{ isIntersecting: true, target: thumb } as unknown as IntersectionObserverEntry], {} as IntersectionObserver)));
+			await waitFor(() => expect(request.readHarnessMessageImage).toHaveBeenCalledWith({ ...ids, entryId: "u1", index: 0 }));
+		} finally {
+			Object.defineProperty(globalThis, "IntersectionObserver", { configurable: true, writable: true, value: original });
+		}
 	});
 });

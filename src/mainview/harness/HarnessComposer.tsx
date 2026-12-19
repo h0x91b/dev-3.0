@@ -23,8 +23,24 @@ const NO_ACCOUNT_MESSAGE = {
 
 /** Drafts outlive switching tasks, never the app. */
 const drafts = new Map<string, string>();
-/** Attached images wait with the draft. */
+/** Attached images wait with the draft, the oldest tasks' dropped past a size bound (review 2693 W3). */
 const imageDrafts = new Map<string, TrayImage[]>();
+export const MAX_DRAFT_IMAGE_BYTES = 32 * 1024 * 1024;
+export function rememberImageDraft(taskId: string, images: TrayImage[]): void {
+	imageDrafts.delete(taskId);
+	if (images.length === 0) return;
+	imageDrafts.set(taskId, images);
+	let total = [...imageDrafts.values()].reduce((sum, list) => sum + list.reduce((bytes, image) => bytes + image.bytes, 0), 0);
+	for (const [key, list] of imageDrafts) {
+		if (total <= MAX_DRAFT_IMAGE_BYTES || key === taskId) break;
+		imageDrafts.delete(key);
+		total -= list.reduce((bytes, image) => bytes + image.bytes, 0);
+	}
+}
+/** Tests only: whether a task's draft still holds images. */
+export function _hasImageDraft(taskId: string): boolean {
+	return imageDrafts.has(taskId);
+}
 /** The message this window last sent per task, until its turn shows whether the prompt reached the model. */
 const sent = new Map<string, { text: string; images: TrayImage[]; runId: string | null }>();
 
@@ -99,6 +115,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	const [dragging, setDragging] = useState(false);
 	const fileInput = useRef<HTMLInputElement>(null);
 	const [sending, setSending] = useState(false);
+	const [loadingImages, setLoadingImages] = useState(false);
 	const [sentRunId, setSentRunId] = useState<string | null>(null);
 	const [waking, setWaking] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -142,13 +159,18 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 			original.current = editing.text;
 			endedHere.current = false;
 			setText(editing.text);
-			setImages([]);
+			updateImages([]);
 			setRefused([]);
 			setError(null);
 			const entryId = editing.entryId;
 			if (editing.images?.length) {
-				void trayFromMessage(projectId, taskId, entryId, editing.images).then((loaded) => {
-					if (editingId.current === entryId) setImages(loaded);
+				// Send waits for them: an edit sent before they land would drop them (review 2693 N5).
+				setLoadingImages(true);
+				void trayFromMessage(projectId, taskId, entryId, editing.images).then(({ images: loaded, lost }) => {
+					if (editingId.current !== entryId) return;
+					setLoadingImages(false);
+					updateImages([...loaded, ...imagesRef.current]);
+					if (lost > 0) setRefused(["gone"]);
 				});
 			}
 			requestAnimationFrame(() => {
@@ -165,6 +187,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 			stash.current = null;
 			setImages(stashedImages.current ?? []);
 			setRefused([]);
+			setLoadingImages(false);
 			stashedImages.current = null;
 		}
 	}, [editing?.entryId]);
@@ -194,7 +217,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	const updateImages = (next: TrayImage[]) => {
 		setImages(next);
 		imagesRef.current = next;
-		if (!editing) imageDrafts.set(taskId, next);
+		if (!editing) rememberImageDraft(taskId, next);
 	};
 	const attach = async (files: File[]) => {
 		if (files.length === 0) return;
@@ -207,7 +230,13 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		setRefused([]);
 	};
 	const attachable = !!choice && !newerVersion && !hibernated;
-	if (dropRef) dropRef.current = attachable ? (files) => void attach(files) : null;
+	useEffect(() => {
+		if (!dropRef) return;
+		dropRef.current = attachable ? (files) => void attach(files) : null;
+		return () => {
+			dropRef.current = null;
+		};
+	});
 
 	const updateText = (value: string) => {
 		setText(value);
@@ -292,7 +321,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 			setWaking(false);
 		}
 	};
-	const canSend = writable && !running && !sending && (text.trim().length > 0 || images.length > 0);
+	const canSend = writable && !running && !sending && !loadingImages && (text.trim().length > 0 || images.length > 0);
 	// An edit is a message, and so is anything with images: `/compact` and the other commands are not offered in its place.
 	const command = editing || images.length > 0 ? null : parseComposerCommand(text);
 	const chosenModel = choice?.model ? models?.find((model) => model.provider === choice.model?.provider && model.id === choice.model?.id) : models?.[0];
@@ -369,12 +398,12 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	const sendEdit = async (edit: HarnessEdit) => {
 		setSending(true);
 		setError(null);
-		sent.set(taskId, { text, images: [], runId: null });
+		sent.set(taskId, { text, images, runId: null });
 		// Its own turn may start before the answer lands: that end is a send, not an interruption.
 		endedHere.current = true;
 		try {
 			const { runId } = await api.request.editHarnessMessage({ projectId, taskId, entryId: edit.entryId, text, ...payload() });
-			rememberSentImages(runId, images);
+			rememberSentImages(taskId, runId, images);
 			const mine = sent.get(taskId);
 			if (mine?.text === text) mine.runId = runId;
 			setSentRunId(runId);
@@ -405,7 +434,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		sent.set(taskId, { text, images, runId: null });
 		try {
 			const { runId } = await api.request.sendHarnessMessage({ projectId, taskId, text, ...payload() });
-			rememberSentImages(runId, images);
+			rememberSentImages(taskId, runId, images);
 			updateText("");
 			updateImages([]);
 			setRefused([]);
@@ -472,8 +501,10 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
 		const files = filesOf(e.clipboardData?.files);
 		if (files.length === 0 || !attachable) return;
-		// Text that came along (a page's caption, a file's name) still pastes; a bare image would paste nothing.
-		if (!e.clipboardData.types.includes("text/plain")) e.preventDefault();
+		// A page's caption still pastes; a copied file's own name is not text the user meant (review 2693 N6).
+		const pasted = e.clipboardData.types.includes("text/plain") ? e.clipboardData.getData("text/plain").trim() : "";
+		const names = new Set(files.map((file) => file.name));
+		if (!pasted || pasted.split(/\r?\n/).every((line) => names.has(line.trim()))) e.preventDefault();
 		void attach(files);
 	};
 	// Its own drop: never the worktree upload the terminal does, and never the browser opening the file.
