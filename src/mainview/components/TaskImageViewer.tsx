@@ -388,12 +388,15 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		return () => videoEl.removeEventListener("play", armClip);
 	}, [videoEl, armClip]);
 	const freshFrame = clip === "video" && pausedTime !== null && pausedTime < FRESH_FRAME_TIME && armedClipId !== current?.id;
+	// True when a marker click opened the draft; one opened with Comment on purpose never cancels itself.
+	const draftFromMarkRef = useRef(false);
 	const commentAtPlayhead = useCallback(() => {
 		const video = playerRef.current;
 		if (!canComment || clip !== "video" || !(video instanceof HTMLVideoElement)) return;
 		video.pause();
 		armClip();
 		const time = video.currentTime;
+		draftFromMarkRef.current = false;
 		setPendingMoment({ time, frame: fps === null ? null : frameAt(time, fps), fps });
 		setActiveCommentId(null);
 		setCommentMode(true);
@@ -480,6 +483,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		if (!pendingMoment) {
 			if (!draftStartedRef.current) setDraftMarks([]);
 			draftStartedRef.current = true;
+			draftFromMarkRef.current = true;
 			const time = video.currentTime;
 			setPendingMoment({ time, frame: fps === null ? null : frameAt(time, fps), fps });
 			setActiveCommentId(null);
@@ -511,7 +515,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			const screenY = spotOnScreen(shape.y);
 			if (screenY !== null) markAnchorRef.current = { y: shape.y, screenY };
 		}
-		if (!imageDraft) setActiveCommentId(null);
+		if (!imageDraft) { setActiveCommentId(null); draftFromMarkRef.current = true; }
 		setImageDraft(true);
 		setCommentMode(true);
 		setDraftMarks((prev) => [...prev, { n: nextMarkerNumber(prev), ...shape }]);
@@ -522,12 +526,13 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const draftTextRef = useRef("");
 	const onDraftText = useCallback((text: string) => { draftTextRef.current = text; }, []);
 	const cancelDraft = useCallback(() => { setPendingMoment(null); clearMarks(); }, [clearMarks]);
-	// A draft left with no marker and no text is nothing: it cancels itself and frees the frame, as Cancel would.
+	// A marker-born draft left with no marker and no text is nothing: it cancels itself and frees the frame, as Cancel would.
 	const removeMark = useCallback((n: number) => {
 		const rest = draftMarks.filter((marker) => marker.n !== n);
 		const draftOpen = pendingMoment !== null || imageDraft;
-		if (draftOpen && rest.length === 0 && rest.length < draftMarks.length && draftTextRef.current.trim() === "") cancelDraft();
-		else setDraftMarks((prev) => prev.filter((marker) => marker.n !== n));
+		const lastMarker = rest.length === 0 && draftMarks.some((marker) => marker.n === n);
+		if (draftOpen && draftFromMarkRef.current && lastMarker && draftTextRef.current.trim() === "") cancelDraft();
+		else setDraftMarks(rest);
 		setSelectedMark(null);
 		focusStage();
 	}, [draftMarks, pendingMoment, imageDraft, cancelDraft, focusStage]);

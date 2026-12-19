@@ -1724,6 +1724,20 @@ describe("TaskImageViewer video review", () => {
 			expect(screen.getByTestId("video-review-composer")).toHaveTextContent("1:20.000 · 1 marker");
 		});
 
+		it("keeps a draft opened with Comment when a point is added and deleted before any text", async () => {
+			const { video, at } = await renderClip();
+			at(70.25);
+			stageVideo(video);
+			fireEvent.keyDown(window, { key: "c", code: "KeyC" });
+			expect(await screen.findByTestId("video-review-composer")).toHaveTextContent("demo.mp4 · 1:10.250");
+			fireEvent(video, new Event("seeked"));
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 200, clientY: 90 });
+			expect(markerNumbers()).toEqual([1]);
+			fireEvent.keyDown(screen.getByRole("button", { name: "Point 1" }), { key: "Delete" });
+			expect(markerNumbers()).toEqual([]);
+			expect(screen.getByTestId("video-review-composer")).toHaveTextContent("demo.mp4 · 1:10.250");
+		});
+
 		it("keeps the draft on its frame when one of two markers is deleted", async () => {
 			const { video, at } = await renderClip();
 			at(70.25);
@@ -1747,7 +1761,7 @@ describe("TaskImageViewer video review", () => {
 			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 200, clientY: 90 });
 			await user.type(await screen.findByPlaceholderText("Leave a comment on this line..."), "Jank here");
 			await user.click(screen.getByRole("button", { name: "Point 1" }));
-		await user.click(screen.getByRole("button", { name: "Remove marker 1" }));
+			await user.click(screen.getByRole("button", { name: "Remove marker 1" }));
 			expect(markerNumbers()).toEqual([]);
 			expect(screen.getByTestId("video-review-composer")).toHaveTextContent("demo.mp4 · 1:10.250");
 			expect(screen.getByPlaceholderText("Leave a comment on this line...")).toHaveValue("Jank here");
