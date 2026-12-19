@@ -1144,6 +1144,7 @@ export async function addTask(
 		configId?: string | null;
 		accountId?: string | null;
 		bedrockProfile?: string | null;
+		harnessThinkingLevel?: string | null;
 		seq?: number;
 		/** Overrides the title derived from the description (blank-description drafts). */
 		title?: string;
@@ -1226,6 +1227,7 @@ export async function addTask(
 			configId: extras?.configId ?? null,
 			...(extras?.accountId !== undefined ? { accountId: extras.accountId } : {}),
 			...(extras?.bedrockProfile !== undefined ? { bedrockProfile: extras.bedrockProfile } : {}),
+			...(extras?.harnessThinkingLevel != null ? { harnessThinkingLevel: extras.harnessThinkingLevel } : {}),
 			createdAt: now,
 			updatedAt: now,
 			...(status === "in-progress" ? { lifecycleStartedAt: now } : {}),

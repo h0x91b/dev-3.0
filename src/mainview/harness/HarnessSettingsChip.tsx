@@ -1,8 +1,9 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import type { HarnessComposerChoice, HarnessModelOption, HarnessModelRef, HarnessThinkingLevel, HarnessUsage } from "../../shared/harness-conversation";
-import { useT, type TranslationKey } from "../i18n";
+import { useT } from "../i18n";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
 import { formatTokens, formatUsd } from "./composer-commands";
+import { effortLabelKey } from "./effort-labels";
 import HarnessModelList from "./HarnessModelList";
 import { TOUCH_TARGET } from "./touch-target";
 
@@ -12,16 +13,6 @@ export interface SettingsChipOpen {
 	focus?: "effort" | "usage";
 	n: number;
 }
-
-const EFFORT_LABEL: Record<HarnessThinkingLevel, TranslationKey> = {
-	off: "harness.effortOff",
-	minimal: "harness.effortMinimal",
-	low: "harness.effortLow",
-	medium: "harness.effortMedium",
-	high: "harness.effortHigh",
-	xhigh: "harness.effortXhigh",
-	max: "harness.effortMax",
-};
 
 const sameModel = (a: HarnessModelRef | null | undefined, b: HarnessModelRef | null | undefined) => !!a && !!b && a.provider === b.provider && a.id === b.id;
 
@@ -110,7 +101,11 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, usage, usa
 	const picked = modelInfo(models, choice.model);
 	// The model the next turn runs: the pick, else the launch default, which `listHarnessModels` puts first.
 	const next = choice.model ? picked : models?.[0];
-	const modelName = choice.model ? (picked?.name ?? `${choice.model.provider}/${choice.model.id}`) : t("harness.modelDefault");
+	const modelName = choice.model
+		? (picked?.name ?? `${choice.model.provider}/${choice.model.id}`)
+		: next
+			? t("harness.modelDefaultNamed", { model: next.name || `${next.provider}/${next.id}` })
+			: t("harness.modelDefault");
 	const levels = next?.thinkingLevels ?? [];
 	const percent = contextPercent(usage, next?.contextWindow);
 	const chipLabel = percent === null ? t("harness.settingsLabel", { model: modelName }) : t("harness.settingsLabelContext", { model: modelName, percent: String(percent) });
@@ -202,7 +197,7 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, usage, usa
 												className={`!w-auto gap-1 px-2 py-1 text-xs ${TOUCH_TARGET} ${checked ? "font-medium text-fg" : "text-fg-2"}`}
 											>
 												{checked && <span aria-hidden>✓</span>}
-												{t(level ? EFFORT_LABEL[level] : "harness.effortDefault")}
+												{t(effortLabelKey(level))}
 											</button>
 										);
 									})}

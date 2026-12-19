@@ -115,6 +115,7 @@ const harness = {
 	"harness.accountSignedOut": "Sin sesión. Vuelve a iniciar sesión en esta cuenta para continuar.",
 	"harness.model": "Modelo",
 	"harness.modelDefault": "Predeterminado de la cuenta",
+	"harness.modelDefaultNamed": "Predeterminado de la cuenta · {model}",
 	"harness.searchModels": "Buscar modelos",
 	"harness.modelsLoading": "Cargando modelos…",
 	"harness.modelsFailed": "No se pudieron listar los modelos de esta cuenta",
