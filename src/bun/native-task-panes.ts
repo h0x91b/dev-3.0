@@ -175,9 +175,6 @@ export async function startNativeTaskPanes(spec: StartNativeTaskPanesSpec): Prom
 	const backend = getBackend();
 
 	log.info("Starting native task panes", { taskId: taskId.slice(0, 8), coordId });
-	// A dead session's remembered layout must not leak into the new pane set.
-	forgetNativeMainHalf(taskId);
-
 	// Sweep any orphaned pre-multipane session before creating the coordinator.
 	await sweepLegacySingleViewSession(taskId);
 
@@ -228,6 +225,26 @@ export async function nativeTaskPaneLayout(taskId: string): Promise<SplitTree | 
 	return backend.paneLayout(coordId);
 }
 
+/** Recovers the pane set via readPaneSet and returns the tree, live pane snapshots and baseline together. */
+export async function nativeTaskPaneWindow(taskId: string): Promise<{
+	tree: SplitTree;
+	panes: NonNullable<ReadPaneSet>["panes"];
+	mainHalf?: NativeMainHalfBaseline;
+} | null> {
+	const set = await getBackend().readPaneSet(coordinatorId(taskId));
+	return set ? { tree: set.layout, panes: set.panes, mainHalf: set.mainHalf } : null;
+}
+
+/** For automatic layout after the pane set has already been reconciled. */
+export function storedNativeTaskPaneLayout(taskId: string): ReturnType<NativeTerminalBackend["storedPaneLayout"]> {
+	return getBackend().storedPaneLayout(coordinatorId(taskId));
+}
+
+/** Writes only the main-half baseline in the pane set's record; `undefined` clears a marker only on a lone main pane. */
+export function setNativeMainHalf(taskId: string, baseline: NativeMainHalfBaseline | undefined): Promise<void> {
+	return getBackend().setPaneMainHalf(coordinatorId(taskId), baseline);
+}
+
 /**
  * Split an existing pane, spawning a new independent shell in the task's own
  * cwd and env — both required, so a split can never land in `/tmp` with an empty
@@ -237,7 +254,7 @@ export async function splitNativeTaskPane(
 	taskId: string,
 	fromPaneId: string,
 	orientation: SplitOrientation,
-	spec: { cwd: string; env: Record<string, string>; launch?: TerminalLaunchSpec; cols?: number; rows?: number; outputLogPath?: string; background?: boolean },
+	spec: { cwd: string; env: Record<string, string>; launch?: TerminalLaunchSpec; cols?: number; rows?: number; outputLogPath?: string; background?: boolean; mainHalf?: "manual" },
 ): Promise<{ paneId: string; state: NativeTaskPanesState }> {
 	const { cwd } = spec;
 	const env = { ...dev3ShellPromptEnv(cwd), ...spec.env };
@@ -282,7 +299,7 @@ export async function splitNativeTaskPane(
 		};
 	}
 
-	const second = await backend.splitView(coordId, fromPaneId, viewSpec);
+	const second = await backend.splitView(coordId, fromPaneId, viewSpec, { mainHalf: spec.mainHalf });
 	return { paneId: second.id, state: await requireState(taskId, "split") };
 }
 
@@ -298,15 +315,16 @@ export async function closeNativeTaskPane(
 	// A null state IS the teardown signal: no pane of the set survived the close.
 	const state = await buildState(taskId);
 	if (state) return { sessionTornDown: false, state };
-	forgetNativeMainHalf(taskId);
 	return { sessionTornDown: true, state: null };
 }
 
-/** Publish a geometry-only layout change (same pane set, new ratios/shape). */
-export async function setNativeTaskPaneLayout(taskId: string, tree: SplitTree): Promise<NativeTaskPanesState> {
-	const backend = getBackend();
-	const coordId = coordinatorId(taskId);
-	await backend.publishPaneGeometry(coordId, tree);
+/** Publish a geometry-only layout change (same pane set, new ratios/shape); `mainHalf` sets the baseline in the same write. */
+export function publishNativeTaskPaneLayout(taskId: string, tree: SplitTree, options: { mainHalf?: NativeMainHalfBaseline }): Promise<void> {
+	return getBackend().publishPaneGeometry(coordinatorId(taskId), tree, options);
+}
+
+export async function setNativeTaskPaneLayout(taskId: string, tree: SplitTree, options: { mainHalf?: NativeMainHalfBaseline } = {}): Promise<NativeTaskPanesState> {
+	await publishNativeTaskPaneLayout(taskId, tree, options);
 	return requireState(taskId, "setLayout");
 }
 
@@ -343,25 +361,8 @@ export function captureNativeTaskPane(
 	return getBackend().captureView(coordinatorId(taskId), paneId, { historyLines });
 }
 
-// The main-half layout dev3 last cut per task: lives exactly as long as the pane set.
-const mainHalfBaselines = new Map<string, NativeMainHalfBaseline>();
-
-export function nativeMainHalfBaseline(taskId: string): NativeMainHalfBaseline | undefined {
-	return mainHalfBaselines.get(taskId);
-}
-
-export function rememberNativeMainHalf(taskId: string, baseline: NativeMainHalfBaseline): void {
-	mainHalfBaselines.set(taskId, baseline);
-}
-
-/** The pane set is gone: a later one starts from a clean slate. */
-export function forgetNativeMainHalf(taskId: string): void {
-	mainHalfBaselines.delete(taskId);
-}
-
 export async function stopNativeTaskPanes(taskId: string): Promise<void> {
 	forgetTaskExitState(taskId);
-	forgetNativeMainHalf(taskId);
 	const backend = getBackend();
 	const coordId = coordinatorId(taskId);
 	await backend.cleanupSession(coordId, { ignoreMissing: true });
