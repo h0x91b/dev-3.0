@@ -644,16 +644,51 @@ describe("TaskImageViewer comment mode", () => {
 		expect(screen.getByTestId("marker-tool-arrow")).toHaveAttribute("aria-pressed", "true");
 	});
 
-	it("keeps the draft as a whole-image comment when its last marker is removed, with focus on the stage", async () => {
+	it("cancels an empty draft when its last marker is removed, with focus on the stage", async () => {
 		const user = await openMarking();
 		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });
 		await user.click(screen.getByRole("button", { name: "Point 1" }));
 		await user.keyboard("{Delete}");
 		expect(markerNumbers()).toEqual([]);
-		expect(screen.getByTestId("image-review-composer")).toHaveTextContent("one.png · Whole image");
+		expect(screen.queryByTestId("image-review-composer")).toBeNull();
 		expect(document.activeElement).toBe(screen.getByRole("dialog"));
 		await user.keyboard("b");
 		expect(screen.getByTestId("marker-tool-box")).toHaveAttribute("aria-pressed", "true");
+		// The next marker opens a fresh draft numbered from 1.
+		drag(markerLayer(), [200, 30], [300, 120]);
+		expect(markerNumbers()).toEqual([1]);
+		expect(screen.getByTestId("image-review-composer")).toHaveTextContent("one.png · 1 marker");
+	});
+
+	it("keeps a draft whose last marker is removed as a whole-image comment once it has text", async () => {
+		const user = await openMarking();
+		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });
+		await user.type(await screen.findByPlaceholderText("Leave a comment on this line..."), "Whole layout is off");
+		await user.click(screen.getByRole("button", { name: "Point 1" }));
+		await user.click(screen.getByRole("button", { name: "Remove marker 1" }));
+		expect(markerNumbers()).toEqual([]);
+		expect(screen.getByTestId("image-review-composer")).toHaveTextContent("one.png · Whole image");
+		expect(screen.getByPlaceholderText("Leave a comment on this line...")).toHaveValue("Whole layout is off");
+	});
+
+	it("treats a whitespace-only text as empty when the last marker goes", async () => {
+		const user = await openMarking();
+		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });
+		await user.type(await screen.findByPlaceholderText("Leave a comment on this line..."), "   ");
+		await user.click(screen.getByRole("button", { name: "Point 1" }));
+		await user.click(screen.getByRole("button", { name: "Remove marker 1" }));
+		expect(screen.queryByTestId("image-review-composer")).toBeNull();
+	});
+
+	it("keeps an empty draft while another marker remains", async () => {
+		const user = await openMarking();
+		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });
+		drag(markerLayer(), [200, 30], [300, 120]);
+		await user.keyboard("b");
+		await user.click(screen.getByRole("button", { name: "Point 1" }));
+		await user.click(screen.getByRole("button", { name: "Remove marker 1" }));
+		expect(markerNumbers()).toEqual([2]);
+		expect(screen.getByTestId("image-review-composer")).toHaveTextContent("one.png · 1 marker");
 	});
 
 	it("sends an image comment to the agent on the send shortcut, after its still", async () => {
@@ -1665,6 +1700,57 @@ describe("TaskImageViewer video review", () => {
 			at(90);
 			fireEvent.keyDown(window, { key: "m", code: "KeyM" });
 			expect(video.currentTime).toBe(70.25);
+		});
+
+		it("cancels an empty draft when its only marker is deleted, so the playhead is free again", async () => {
+			const { video, at } = await renderClip();
+			const play = vi.spyOn(video, "play").mockResolvedValue(undefined);
+			at(70.25);
+			stageVideo(video);
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 200, clientY: 90 });
+			expect(await screen.findByTestId("video-review-composer")).toHaveTextContent("1:10.250 · 1 marker");
+			fireEvent.keyDown(screen.getByRole("button", { name: "Point 1" }), { key: "Delete" });
+			expect(markerNumbers()).toEqual([]);
+			expect(screen.queryByTestId("video-review-composer")).toBeNull();
+			// Space reaches the player instead of the closed composer.
+			fireEvent.keyDown(window, { key: " " });
+			expect(play).toHaveBeenCalledTimes(1);
+			// Off the old frame a click starts a new draft there instead of seeking back.
+			at(80);
+			fireEvent(video, new Event("seeked"));
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 400, clientY: 225 });
+			expect(video.currentTime).toBe(80);
+			expect(screen.queryByTestId("video-stage-status")).toBeNull();
+			expect(screen.getByTestId("video-review-composer")).toHaveTextContent("1:20.000 · 1 marker");
+		});
+
+		it("keeps the draft on its frame when one of two markers is deleted", async () => {
+			const { video, at } = await renderClip();
+			at(70.25);
+			stageVideo(video);
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 200, clientY: 90 });
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 400, clientY: 225 });
+			fireEvent.keyDown(screen.getByRole("button", { name: "Point 1" }), { key: "Delete" });
+			expect(markerNumbers()).toEqual([2]);
+			expect(screen.getByTestId("video-review-composer")).toHaveTextContent("1:10.250 · 1 marker");
+			at(80);
+			fireEvent(video, new Event("seeked"));
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 400, clientY: 225 });
+			expect(video.currentTime).toBe(70.25);
+		});
+
+		it("keeps a draft with text when its only marker is deleted", async () => {
+			const user = userEvent.setup();
+			const { video, at } = await renderClip();
+			at(70.25);
+			stageVideo(video);
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 200, clientY: 90 });
+			await user.type(await screen.findByPlaceholderText("Leave a comment on this line..."), "Jank here");
+			await user.click(screen.getByRole("button", { name: "Point 1" }));
+		await user.click(screen.getByRole("button", { name: "Remove marker 1" }));
+			expect(markerNumbers()).toEqual([]);
+			expect(screen.getByTestId("video-review-composer")).toHaveTextContent("demo.mp4 · 1:10.250");
+			expect(screen.getByPlaceholderText("Leave a comment on this line...")).toHaveValue("Jank here");
 		});
 
 		it("drops the draft's markers when the Comments toggle closes the review", async () => {

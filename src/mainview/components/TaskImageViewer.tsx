@@ -518,11 +518,19 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		setSelectedMark(null);
 		focusStage();
 	}, [imageDraft, focusStage, commentMode, fit, spotOnScreen]);
+	// The open draft's text as typed in its composer, so removing its last marker can tell an empty draft.
+	const draftTextRef = useRef("");
+	const onDraftText = useCallback((text: string) => { draftTextRef.current = text; }, []);
+	const cancelDraft = useCallback(() => { setPendingMoment(null); clearMarks(); }, [clearMarks]);
+	// A draft left with no marker and no text is nothing: it cancels itself and frees the frame, as Cancel would.
 	const removeMark = useCallback((n: number) => {
-		setDraftMarks((prev) => prev.filter((marker) => marker.n !== n));
+		const rest = draftMarks.filter((marker) => marker.n !== n);
+		const draftOpen = pendingMoment !== null || imageDraft;
+		if (draftOpen && rest.length === 0 && rest.length < draftMarks.length && draftTextRef.current.trim() === "") cancelDraft();
+		else setDraftMarks((prev) => prev.filter((marker) => marker.n !== n));
 		setSelectedMark(null);
 		focusStage();
-	}, [focusStage]);
+	}, [draftMarks, pendingMoment, imageDraft, cancelDraft, focusStage]);
 	const measureVideo = useCallback(() => {
 		const video = videoEl;
 		const stage = stageRef.current;
@@ -1464,7 +1472,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						labelFor={(comment, i) => `${i + 1} · ${formatReviewMoment(comment.anchor as ReviewVideoTimeAnchor)}`}
 						pendingLabel={pendingMoment ? `${current.name} · ${formatReviewMoment(pendingMoment)}${draftMarks.length ? ` · ${t.plural("imageViewer.markerCount", draftMarks.length)}` : ""}` : null}
 						onSubmitPick={(body, andSend) => { void addMomentComment(body, andSend); }}
-						onCancelPick={() => { setPendingMoment(null); clearMarks(); }}
+						onCancelPick={cancelDraft}
+						onPickTextChange={onDraftText}
 						hint={t("imageViewer.videoCommentModeHint")}
 						empty={t("imageViewer.videoReviewEmpty")}
 					/>
@@ -1488,7 +1497,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 							? `A/B${pendingMoment ? ` · ${formatReviewMoment(pendingMoment)}` : ""}${draftMarks.length ? ` · ${t.plural("imageViewer.markerCount", draftMarks.length)}` : ""}`
 							: null}
 						onSubmitPick={(body, andSend) => { void addCompareComment(body, andSend); }}
-						onCancelPick={() => { setPendingMoment(null); clearMarks(); }}
+						onCancelPick={cancelDraft}
+						onPickTextChange={onDraftText}
 						hint={t("imageViewer.compareCommentHint")}
 						empty={t(clip === "video" ? "imageViewer.videoReviewEmpty" : "imageViewer.reviewEmpty")}
 					/>
@@ -1508,7 +1518,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						}}
 						pendingLabel={imageDraft ? `${current.name} · ${draftMarks.length ? t.plural("imageViewer.markerCount", draftMarks.length) : t("imageViewer.wholeImage")}` : null}
 						onSubmitPick={(body, andSend) => { void addImageComment(body, andSend); }}
-						onCancelPick={clearMarks}
+						onCancelPick={cancelDraft}
+						onPickTextChange={onDraftText}
 						hint={t("imageViewer.commentModeHint")}
 						empty={t("imageViewer.reviewEmpty")}
 					/>

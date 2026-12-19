@@ -25,6 +25,8 @@ export interface ReviewAsideProps {
 	pendingLabel: string | null;
 	onSubmitPick: (body: string, andSend: boolean) => void;
 	onCancelPick: () => void;
+	/** The pending pick's text as typed, reported whenever the composer opens or changes. */
+	onPickTextChange?: (text: string) => void;
 	hint: string;
 	empty: string;
 	/** Extra content under the header, e.g. a caption strip. */
@@ -49,6 +51,7 @@ export function ReviewAside({
 	pendingLabel,
 	onSubmitPick,
 	onCancelPick,
+	onPickTextChange,
 	hint,
 	empty,
 	children,
@@ -93,6 +96,7 @@ export function ReviewAside({
 							onCancel={onCancelPick}
 							onSubmit={(body) => onSubmitPick(body, false)}
 							onSubmitAndSend={(body) => onSubmitPick(body, true)}
+							onTextChange={onPickTextChange}
 						/>
 					</div>
 				)}
