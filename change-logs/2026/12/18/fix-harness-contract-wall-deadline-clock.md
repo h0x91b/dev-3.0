@@ -1,0 +1,1 @@
+The harness contract test now checks the wall deadline's lower bound against time measured on the host, where the deadline is armed. Before, it used the worker's turn duration, which starts only once the worker picks the turn up, so a loaded CI box made "never counts a running tool as idle" fail at about 2390 ms instead of 2400 ms.

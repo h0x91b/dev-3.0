@@ -28,6 +28,7 @@ const DRIVER = resolve(__dirname, "fixtures/contract-driver.ts");
 
 interface Turn {
 	result: HarnessTurnResult;
+	hostElapsedMs: number;
 	events: Record<string, number>;
 	toolResults: string[];
 	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[]; raw: string[] }[];
@@ -867,7 +868,9 @@ describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment,
 		expect(wall.events.tool_execution_start).toBe(1);
 		expect(wall.result.outcome).toBe("aborted");
 		expect(wall.result.stopCause).toBe("wall-deadline");
-		expect(wall.result.durationMs).toBeGreaterThanOrEqual(2_400);
+		// The host arms the deadline before the worker picks the turn up and starts durationMs, so only the
+		// host's clock is held to it: on a loaded box durationMs runs short by that hand-over.
+		expect(wall.hostElapsedMs).toBeGreaterThanOrEqual(2_500);
 		expect(wall.result.durationMs).toBeLessThan(5_000);
 		expect(after.result.outcome).toBe("settled");
 	});
