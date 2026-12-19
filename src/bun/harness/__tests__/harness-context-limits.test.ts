@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextLimits, DEFAULT_CONTEXT_LIMITS, effectiveHard, limitsForModel, limitsOnWindow, MIN_RESERVE_TOKENS, parseContextLimitsSetting, reserveTokensFor } from "../../../shared/harness-context-limits";
+import { contextLimits, DEFAULT_CONTEXT_LIMITS, effectiveHard, limitsForModel, limitsOnWindow, MIN_RESERVE_TOKENS, modelFamily, parseContextLimitsSetting, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../../shared/harness-context-limits";
 import { COMPACT_REFUSED, COMPACT_REQUESTED, compactExtension } from "../compact-tool";
 import { isGatedTool } from "../approvals";
 import { formatMeter, LIMITS_ENTRY_TYPE, limitsAtLines, type MeterMessage, type MeterPricing, recordMeterLimits, type SoftLimit, softLimitWords, withMeters } from "../meter";
@@ -38,7 +38,7 @@ describe("contextLimits (H10b)", () => {
 					{ provider: "anthropic", id: "big", contextWindow: 1_000_000 },
 					{ provider: "openai", id: "unknown-window", contextWindow: 0 },
 				],
-				() => 0.85,
+				() => ({ soft: 0.7, hard: 0.85 }),
 			),
 		).toEqual({ "anthropic/big": { reserveTokens: 150_000 } });
 	});
@@ -48,9 +48,9 @@ describe("contextLimits (H10b)", () => {
 			{ provider: "anthropic", id: "a", contextWindow: 1_000 },
 			{ provider: "anthropic", id: "b", contextWindow: 1_000 },
 		];
-		expect(hardLimitOverrides(models, () => 0.85, { reserveTokens: 10 })).toEqual({});
-		expect(hardLimitOverrides(models, () => 0.85, { modelOverrides: { "anthropic/a": { reserveTokens: 10 } } })).toEqual({ "anthropic/b": { reserveTokens: 250 } });
-		expect(hardLimitOverrides(models, () => 0.85, { modelOverrides: { "anthropic/a": {} } })).toEqual({ "anthropic/a": { reserveTokens: 250 }, "anthropic/b": { reserveTokens: 250 } });
+		expect(hardLimitOverrides(models, () => ({ soft: 0.7, hard: 0.85 }), { reserveTokens: 10 })).toEqual({});
+		expect(hardLimitOverrides(models, () => ({ soft: 0.7, hard: 0.85 }), { modelOverrides: { "anthropic/a": { reserveTokens: 10 } } })).toEqual({ "anthropic/b": { reserveTokens: 250 } });
+		expect(hardLimitOverrides(models, () => ({ soft: 0.7, hard: 0.85 }), { modelOverrides: { "anthropic/a": {} } })).toEqual({ "anthropic/a": { reserveTokens: 250 }, "anthropic/b": { reserveTokens: 250 } });
 	});
 });
 
@@ -248,6 +248,55 @@ describe("an account's limits per model (H10c)", () => {
 			hard: 0.8,
 			models: { "a/b": { soft: 0.3 }, "a/c": {} },
 		});
+	});
+});
+
+describe("GPT Astra's built-in limits in tokens", () => {
+	const tokens = (fraction: number, window: number) => Math.round(fraction * window);
+
+	it("belongs to every model id containing astra, from any provider, and never by the provider's name", () => {
+		expect(modelFamily("openai/gpt-astra")?.family).toBe("GPT Astra");
+		expect(modelFamily("openrouter/openai/GPT-Astra-mini")?.family).toBe("GPT Astra");
+		expect(modelFamily("astra/gpt-5")).toBeNull();
+		expect(modelFamily("gpt-astra")).toBeNull();
+		expect(modelFamily(null)).toBeNull();
+	});
+
+	it("warns at 220k and compacts at 300k on a 1.05M window", () => {
+		const limits = limitsForModel(undefined, "openrouter/openai/gpt-astra", { contextWindow: 1_050_000 });
+		expect(tokens(limits.soft, 1_050_000)).toBe(220_000);
+		expect(tokens(limits.hard, 1_050_000)).toBe(300_000);
+		expect(tokens(limitsOnWindow(limits, 1_050_000).hard, 1_050_000)).toBe(300_000);
+		// pi's reserve for it: the rest of the window, so it compacts at 300k too.
+		expect(hardLimitOverrides([{ provider: "openrouter", id: "openai/gpt-astra", contextWindow: 1_050_000 }], (key, window) => limitsForModel(undefined, key, { contextWindow: window }))).toEqual({
+			"openrouter/openai/gpt-astra": { reserveTokens: 750_000 },
+		});
+	});
+
+	it("on 272k keeps the 220k warning, clamps 300k to 95 %, and pi compacts at about 256k by its reserve floor", () => {
+		const limits = limitsForModel(undefined, "openai/gpt-astra", { contextWindow: 272_000 });
+		expect(tokens(limits.soft, 272_000)).toBe(220_000);
+		expect(limits.hard).toBe(0.95);
+		const acting = limitsOnWindow(limits, 272_000);
+		expect(tokens(acting.hard, 272_000)).toBe(272_000 - MIN_RESERVE_TOKENS);
+		expect(tokens(acting.soft, 272_000)).toBe(220_000);
+	});
+
+	it("loses to the user's model override, field by field, and beats the account's values", () => {
+		const window = { contextWindow: 1_050_000 };
+		const account = { soft: 0.5, hard: 0.6 };
+		expect(tokens(limitsForModel(account, "openai/gpt-astra", window).soft, 1_050_000)).toBe(220_000);
+		expect(limitsForModel({ ...account, models: { "openai/gpt-astra": { soft: 0.3, hard: 0.4 } } }, "openai/gpt-astra", window)).toEqual({ soft: 0.3, hard: 0.4 });
+		const softOnly = limitsForModel({ ...account, models: { "openai/gpt-astra": { soft: 0.15 } } }, "openai/gpt-astra", window);
+		expect(softOnly.soft).toBe(0.15);
+		expect(tokens(softOnly.hard, 1_050_000)).toBe(300_000);
+		// Another model still runs on the account's values.
+		expect(limitsForModel(account, "openai/gpt-5", window)).toEqual(account);
+	});
+
+	it("applies only where the window is known, and never to the limits a session ran on before it recorded any", () => {
+		expect(limitsForModel({ soft: 0.5, hard: 0.6 }, "openai/gpt-astra")).toEqual({ soft: 0.5, hard: 0.6 });
+		expect(limitsForModel(undefined, "openai/gpt-astra", { contextWindow: 1_050_000, defaults: PRE_RECORD_CONTEXT_LIMITS, families: false })).toEqual(PRE_RECORD_CONTEXT_LIMITS);
 	});
 });
 

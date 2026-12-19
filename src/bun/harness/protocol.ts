@@ -27,7 +27,7 @@ export interface HarnessTurnRequest {
 	 * that message's parent first, so the old message and its replies stay in the file on a branch of their own.
 	 */
 	edit?: { entryId: string };
-	/** The account's soft and hard context limits, per model too (`limitsForModel`); omitted: the defaults (60 % and 85 %). */
+	/** The account's soft and hard context limits, per model too (`limitsForModel`); omitted: the defaults (70 % and 85 %, family token limits first). */
 	contextLimits?: HarnessContextLimitsSetting;
 	/** Omitted: pi's own default from the account's settings. */
 	model?: { provider: string; id: string };

@@ -493,6 +493,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	async "context-limits"() {
 		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
 		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-bash", "fake-text"].map((id) => ({ id, contextWindow: 100 })) };
+		// GPT Astra as a 1.05M-window provider lists it, and as openai lists it at 272k.
+		models.providers.big = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "gpt-astra", contextWindow: 1_050_000 }, { id: "gpt-astra-mini", contextWindow: 272_000 }] };
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
 		// pi keeps 20k recent tokens by default, which would leave nothing this small to compact.
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
@@ -518,6 +520,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const plainAgain = await turn("plain", "two", small("fake-bash"));
 		// The limits change mid-session (a setting, or a new default): no line already sent may change, only later ones.
 		const changedTurns = [await turn("changed", "one", small("fake-bash"), soft), await turn("changed", "two", small("fake-bash"), soft), await turn("changed", "three", small("fake-bash"))];
+		// GPT Astra's built-in token limits on both windows; they beat the account's values, and a model override beats them.
+		const big = (id: string) => ({ provider: "big", id });
+		await turn("astra-wide", "one", big("gpt-astra"));
+		await turn("astra-mini", "one", big("gpt-astra-mini"));
+		await turn("astra-account", "one", big("gpt-astra"), { soft: 0.5, hard: 0.6 });
+		await turn("astra-override", "one", big("gpt-astra"), { soft: 0.5, hard: 0.6, models: { "big/gpt-astra": { soft: 0.3, hard: 0.4 } } });
 		// Hard limit at 15 %: pi compacts once the context passes it; under the defaults it does not.
 		const hardTurns = [await turn("hard", "one", small("fake-text"), { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.1, hard: 0.15 } } }), await turn("hard", "two", small("fake-text"), { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.1, hard: 0.15 } } })];
 		const undersized = [await turn("roomy", "one", small("fake-text")), await turn("roomy", "two", small("fake-text"))];
@@ -549,6 +557,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				softRecords: entries("soft").filter((entry) => entry.type === "custom" && entry.customType === "dev3-context-limits").length,
 				users: (await readHarnessTranscript(sessionDir, "changed")).messages.filter((m) => m.role === "user").map((m) => (m.role === "user" ? m.text : "")),
 			},
+			astra: Object.fromEntries(
+				["wide", "mini", "account", "override"].map((name) => [name, entries(`astra-${name}`).filter((entry) => entry.type === "custom" && entry.customType === "dev3-context-limits").map((entry) => (entry as { data?: unknown }).data)]),
+			),
 			hard: { outcomes: hardTurns.map((observed) => observed.result.outcome), compactions: entries("hard").filter((entry) => entry.type === "compaction").length },
 			roomy: { outcomes: undersized.map((observed) => observed.result.outcome), compactions: entries("roomy").filter((entry) => entry.type === "compaction").length },
 			own: {

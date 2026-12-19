@@ -209,6 +209,7 @@ const harness = {
 	"harnessAccounts.piReserveModels": "Настройки pi задают reserveTokens для {models}, и это заменяет для них «Сжимать при».",
 	"harnessAccounts.effectiveModel": "На окне этой модели в {window} токенов pi сжимает раньше, при {hard}% = {hardTokens}, и предупреждает при {soft}% = {softTokens}, чтобы осталось место для ответа.",
 	"harnessAccounts.tokensModel": "Предупреждает при {soft}% = {softTokens} и сжимает при {hard}% = {hardTokens} из окна в {window} токенов.",
+	"harnessAccounts.familyDefault": "Стандарт dev3 для {family}: предупреждает при {soft} и сжимает при {hard} токенов, какое бы ни было окно. Измените значение, чтобы задать своё.",
 	"harnessAccounts.tokensWarnOnly": "Предупреждает при {soft}% = {softTokens} из окна в {window} токенов.",
 	"harnessAccounts.percentOfWindow": "% окна контекста",
 	"harnessAccounts.effectiveAccount": "Модели с окном поменьше сжимаются раньше, чтобы осталось место для ответа: {models}.",

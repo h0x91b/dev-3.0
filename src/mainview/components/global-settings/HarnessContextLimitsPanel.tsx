@@ -7,6 +7,7 @@ import {
 	type HarnessContextLimitsState,
 	limitsForModel,
 	limitsOnWindow,
+	modelFamily,
 } from "../../../shared/harness-context-limits";
 import type { HarnessModelOption } from "../../../shared/harness-conversation";
 import type { TFunction } from "../../i18n";
@@ -53,7 +54,8 @@ export function applyLimit(current: HarnessContextLimits, field: Field, percent:
  */
 export function modelTokensLine(limits: HarnessContextLimits, contextWindow: number, piDecides: boolean, t: TFunction): string {
 	const at = (fraction: number) => ({ percent: String(pct(fraction)), tokens: formatTokens(Math.round(contextWindow * fraction)) });
-	const window = formatTokens(contextWindow);
+	// Two decimals for a million-token window: "1.1M" would make 21% = 220k read wrong on 1.05M.
+	const window = contextWindow >= 1_000_000 ? `${Number((contextWindow / 1_000_000).toFixed(2))}M` : formatTokens(contextWindow);
 	if (piDecides) return t("harnessAccounts.tokensWarnOnly", { soft: at(limits.soft).percent, softTokens: at(limits.soft).tokens, window });
 	const earlier = effectiveOnWindow(limits, contextWindow);
 	const acting = earlier ?? limits;
@@ -163,13 +165,15 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 		);
 	};
 	const account = limitsForModel(setting, null);
+	const windowOf = (key: string) => models?.find((model) => `${model.provider}/${model.id}` === key)?.contextWindow;
+	const limitsOf = (key: string) => limitsForModel(setting, key, { contextWindow: windowOf(key) });
 	const saveAccount = (field: Field, percent: number) => {
 		const { limits, note } = applyLimit(account, field, percent, t);
 		setNotes((n) => ({ ...n, account: note }));
 		save({ ...setting, soft: limits.soft, hard: limits.hard });
 	};
 	const saveModel = (key: string, field: Field, percent: number) => {
-		const { limits, note } = applyLimit(limitsForModel(setting, key), field, percent, t);
+		const { limits, note } = applyLimit(limitsOf(key), field, percent, t);
 		setNotes((n) => ({ ...n, [key]: note }));
 		save({ ...setting, models: { ...setting.models, [key]: { soft: limits.soft, hard: limits.hard } } });
 	};
@@ -177,7 +181,8 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 		const key = typed.trim();
 		if (!MODEL_KEY.test(key)) return setNotes((n) => ({ ...n, add: t("harnessAccounts.modelKeyInvalid") }));
 		setNotes((n) => ({ ...n, add: null }));
-		if (!overridden.includes(key)) save({ ...setting, models: { ...setting.models, [key]: { soft: account.soft, hard: account.hard } } });
+		const seed = limitsOf(key);
+		if (!overridden.includes(key)) save({ ...setting, models: { ...setting.models, [key]: { soft: seed.soft, hard: seed.hard } } });
 	};
 	const removeModel = (key: string) => {
 		const { [key]: _removed, ...rest } = setting.models ?? {};
@@ -185,14 +190,15 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 	};
 	const overridden = Object.keys(setting.models ?? {});
 	const piOnlyModels = Object.keys(piReserve.models).filter((key) => !overridden.includes(key));
-	const addable = (models ?? []).map((model) => `${model.provider}/${model.id}`).filter((key) => !overridden.includes(key));
+	// A listed model of a family dev3 ships token limits for gets its row without an override: it does not run on the account's values.
+	const familyRows = (models ?? []).map((model) => `${model.provider}/${model.id}`).filter((key) => !overridden.includes(key) && modelFamily(key) !== null && Boolean(windowOf(key)));
+	const addable = (models ?? []).map((model) => `${model.provider}/${model.id}`).filter((key) => !overridden.includes(key) && !familyRows.includes(key));
 	const custom = setting.soft !== undefined || setting.hard !== undefined;
 	const isDefault = account.soft === DEFAULT_CONTEXT_LIMITS.soft && account.hard === DEFAULT_CONTEXT_LIMITS.hard;
-	const windowOf = (key: string) => models?.find((model) => `${model.provider}/${model.id}` === key)?.contextWindow;
 	const piSetsReserve = (key: string) => piReserve.global !== null || piReserve.models[key] !== undefined;
 	const earlier = (models ?? [])
 		.map((model) => `${model.provider}/${model.id}`)
-		.filter((key) => !overridden.includes(key) && !piSetsReserve(key))
+		.filter((key) => !overridden.includes(key) && !familyRows.includes(key) && !piSetsReserve(key))
 		.flatMap((key) => {
 			const acting = effectiveOnWindow(account, windowOf(key));
 			return acting ? [`${key} (${pct(acting.hard)}%)`] : [];
@@ -231,27 +237,37 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 
 			<div className="flex flex-col gap-2">
 				<h4 className="text-xs font-medium text-fg-2">{t("harnessAccounts.modelOverrides")}</h4>
-				{overridden.map((key) => {
+				{[...overridden, ...familyRows].map((key) => {
 					const piModel = piReserve.models[key];
 					const rowNote = `${noteId}-${key}`;
 					const listed = !models || models.some((model) => `${model.provider}/${model.id}` === key);
 					const window = windowOf(key);
-					const tokensLine = window ? modelTokensLine(limitsForModel(setting, key), window, piSetsReserve(key), t) : null;
+					const limits = limitsOf(key);
+					const tokensLine = window ? modelTokensLine(limits, window, piSetsReserve(key), t) : null;
+					const family = familyRows.includes(key) ? modelFamily(key) : null;
+					const describedBy = [rowNote, family && `${rowNote}-family`, tokensLine && `${rowNote}-tokens`].filter(Boolean).join(" ");
 					return (
 						<div key={key} className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid={`context-limits-model-${key}`}>
 							<span className="min-w-0 basis-full font-mono text-xs text-fg-2 sm:basis-64 sm:truncate">
 								{key}
 								{!listed && <span className="ml-2 font-sans text-fg-muted">{t("harnessAccounts.notListed")}</span>}
 							</span>
-							<LimitInputs limits={limitsForModel(setting, key)} onSave={(field, percent) => saveModel(key, field, percent)} compactLocked={piReserve.global !== null || piModel !== undefined} describedBy={tokensLine ? `${rowNote} ${rowNote}-tokens` : rowNote} compact label={key} t={t} />
-							<button
-								type="button"
-								onClick={() => removeModel(key)}
-								aria-label={t("harnessAccounts.removeOverrideFor", { model: key })}
-								className="rounded px-1.5 py-0.5 text-xs text-fg-3 hover:bg-elevated-hover hover:text-fg"
-							>
-								{t("harnessAccounts.removeOverride")}
-							</button>
+							<LimitInputs limits={limits} onSave={(field, percent) => saveModel(key, field, percent)} compactLocked={piReserve.global !== null || piModel !== undefined} describedBy={describedBy} compact label={key} t={t} />
+							{!family && (
+								<button
+									type="button"
+									onClick={() => removeModel(key)}
+									aria-label={t("harnessAccounts.removeOverrideFor", { model: key })}
+									className="rounded px-1.5 py-0.5 text-xs text-fg-3 hover:bg-elevated-hover hover:text-fg"
+								>
+									{t("harnessAccounts.removeOverride")}
+								</button>
+							)}
+							{family && (
+								<p id={`${rowNote}-family`} className="basis-full text-xs text-fg-2" data-testid={`context-limits-family-${key}`}>
+									{t("harnessAccounts.familyDefault", { family: family.family, soft: formatTokens(family.softTokens), hard: formatTokens(family.hardTokens) })}
+								</p>
+							)}
 							<p id={rowNote} aria-live="polite" className="basis-full text-xs text-fg-2 empty:hidden">
 								{piModel !== undefined && piReserve.global === null ? t("harnessAccounts.piReserveModel", { tokens: piModel.toLocaleString() }) : (notes[key] ?? "")}
 							</p>

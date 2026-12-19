@@ -339,6 +339,53 @@ describe("context limits (H10c)", () => {
 		expect(within(panel).getByLabelText("wide/m: Compact at")).toHaveAccessibleDescription(/170k of its 200k-token window/);
 	});
 
+	it("gives each listed GPT Astra model a row on its built-in token limits, with no Remove, until an override replaces it", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([
+			{ provider: "vercel", id: "openai/gpt-astra", name: "Astra", contextWindow: 1_050_000 },
+			{ provider: "openai", id: "gpt-astra", name: "Astra", contextWindow: 272_000 },
+			{ provider: "small", id: "m", name: "Small", contextWindow: 64_000 },
+		]);
+		mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: { soft: 0.5, hard: 0.95 }, piReserve: { global: null, models: {} } });
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		const wide = await within(panel).findByTestId("context-limits-model-vercel/openai/gpt-astra");
+		expect(within(wide).getByTestId("context-limits-family-vercel/openai/gpt-astra")).toHaveTextContent("dev3 default for GPT Astra: warns at 220k and compacts at 300k tokens, whatever the window.");
+		// The account's 50 / 95 do not apply: 220k and 300k of a 1.05M window.
+		expect(within(wide).getByLabelText("vercel/openai/gpt-astra: Warn the agent at")).toHaveValue(21);
+		expect(within(wide).getByTestId("context-limits-tokens-vercel/openai/gpt-astra")).toHaveTextContent("Warns at 21% = 220k and compacts at 29% = 300k of its 1.05M-token window.");
+		expect(within(wide).queryByRole("button", { name: /Remove the override/ })).toBeNull();
+		// On 272k, 300k clamps to 95 % and pi really compacts at about 256k.
+		expect(within(panel).getByTestId("context-limits-tokens-openai/gpt-astra")).toHaveTextContent("On its 272k-token window pi compacts earlier, at 94% = 256k, and warns at 81% = 220k");
+		// Neither is named as running on the account's values (on 272k the account's 95 % would compact earlier), nor offered as a new override.
+		expect(within(panel).getByTestId("context-limits-effective")).toHaveTextContent("small/m");
+		expect(within(panel).getByTestId("context-limits-effective")).not.toHaveTextContent("astra");
+		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
+		expect(await screen.findByRole("option", { name: "small/m" })).toBeInTheDocument();
+		expect(screen.queryByRole("option", { name: /astra/ })).toBeNull();
+		await user.keyboard("{Escape}");
+		// Editing the row stores an override from the values it shows.
+		const warn = within(wide).getByLabelText("vercel/openai/gpt-astra: Warn the agent at");
+		await user.clear(warn);
+		await user.type(warn, "15{Enter}");
+		await waitFor(() =>
+			expect(mockedApi.request.setHarnessContextLimits).toHaveBeenCalledWith({ accountId: "a1", setting: { soft: 0.5, hard: 0.95, models: { "vercel/openai/gpt-astra": { soft: 0.15, hard: 0.29 } } } }),
+		);
+	});
+
+	it("shows an overridden GPT Astra model as an ordinary override: the user's values, and Remove", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "openai", id: "gpt-astra", name: "Astra", contextWindow: 272_000 }]);
+		mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: { models: { "openai/gpt-astra": { soft: 0.5, hard: 0.6 } } }, piReserve: { global: null, models: {} } });
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		const row = await within(panel).findByTestId("context-limits-model-openai/gpt-astra");
+		await waitFor(() => expect(within(row).getByTestId("context-limits-tokens-openai/gpt-astra")).toHaveTextContent("Warns at 50% = 136k and compacts at 60% = 163k"));
+		expect(within(row).queryByTestId("context-limits-family-openai/gpt-astra")).toBeNull();
+		expect(within(row).getByRole("button", { name: "Remove the override for openai/gpt-astra" })).toBeInTheDocument();
+		expect(within(panel).getAllByTestId(/^context-limits-model-/)).toHaveLength(1);
+	});
+
 	it("leaves the effective point out where pi's own reserveTokens decides it", async () => {
 		mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "small", id: "m", name: "Small", contextWindow: 64_000 }]);
 		mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: { models: { "small/m": { soft: 0.6, hard: 0.85 } } }, piReserve: { global: null, models: { "small/m": 4096 } } });

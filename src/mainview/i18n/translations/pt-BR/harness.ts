@@ -197,6 +197,7 @@ const harness = {
 	"harnessAccounts.piReserveModels": "As configurações do pi definem reserveTokens para {models}, que substitui Compactar em para eles.",
 	"harnessAccounts.effectiveModel": "Na janela de {window} tokens, o pi compacta antes, em {hard}% = {hardTokens}, e avisa em {soft}% = {softTokens}, para deixar espaço para a resposta.",
 	"harnessAccounts.tokensModel": "Avisa em {soft}% = {softTokens} e compacta em {hard}% = {hardTokens} da janela de {window} tokens.",
+	"harnessAccounts.familyDefault": "Padrão do dev3 para {family}: avisa em {soft} e compacta em {hard} tokens, seja qual for a janela. Mude um valor para substituí-lo.",
 	"harnessAccounts.tokensWarnOnly": "Avisa em {soft}% = {softTokens} da janela de {window} tokens.",
 	"harnessAccounts.percentOfWindow": "% da janela de contexto",
 	"harnessAccounts.effectiveAccount": "Janelas menores compactam antes, para deixar espaço para a resposta: {models}.",
