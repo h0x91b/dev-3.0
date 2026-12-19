@@ -10,11 +10,17 @@ import { useOverlayLayer } from "../utils/useOverlayLayer";
 import AgentRequestDialogScope from "../components/AgentRequestDialogScope";
 import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { artifactInputSeen, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
-import { UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
+import { UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, unsolicitedDialogOnScreen, useHoldUnsolicitedDialogs, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 
-function Probe({ id, enabled = true }: { id: string | null; enabled?: boolean }) {
-	const turn = useUnsolicitedDialogTurn(id, enabled);
+function Probe({ id, enabled = true, waitForQuiet = true }: { id: string | null; enabled?: boolean; waitForQuiet?: boolean }) {
+	const turn = useUnsolicitedDialogTurn(id, enabled, false, { waitForQuiet });
 	return turn ? <div role="dialog">{id}</div> : null;
+}
+
+/** A full-screen viewer as the lightbox and the modal artifact viewer hold the turn. */
+function Viewer({ open = true }: { open?: boolean }) {
+	useHoldUnsolicitedDialogs(open);
+	return open ? <div data-testid="viewer" /> : null;
 }
 
 /** A keystroke in the terminal: the xterm/ghostty textarea eats it and stops propagation. */
@@ -424,5 +430,69 @@ describe("ConfirmHost with an agent's dialog", () => {
 		press(screen.getByRole("button", { name: "Complete" }));
 		await act(async () => { await answer; });
 		expect(screen.getByText("launch")).toBeInTheDocument();
+	});
+});
+
+describe("while a full-screen viewer is open", () => {
+	it("keeps a dialog off screen on an untouched page, and opens it once the viewer closes", () => {
+		const { rerender } = render(<><Viewer /><Probe id="complete" /></>);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(UNSOLICITED_DIALOG_IDLE_MS * 10);
+		expect(screen.queryByRole("dialog")).toBeNull();
+
+		rerender(<><Viewer open={false} /><Probe id="complete" /></>);
+		expect(screen.getByRole("dialog")).toHaveTextContent("complete");
+	});
+
+	it("does not poll while held: the viewer closing is what lets the dialog ask again", () => {
+		render(<><Viewer /><Probe id="complete" /></>);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("sends released dialogs through the ordinary quiet window when the user was just active", () => {
+		const { rerender } = render(<><Viewer /><Probe id="complete" /></>);
+		click();
+		rerender(<><Viewer open={false} /><Probe id="complete" /></>);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(UNSOLICITED_DIALOG_IDLE_MS);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("holds even a dialog that skips the quiet window (the merged-branch list)", () => {
+		const { rerender } = render(<><Viewer /><Probe id="merge-batch" waitForQuiet={false} /></>);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		rerender(<><Viewer open={false} /><Probe id="merge-batch" waitForQuiet={false} /></>);
+		expect(screen.getByRole("dialog")).toHaveTextContent("merge-batch");
+	});
+
+	it("waits for the last of two viewers to close", () => {
+		const { rerender } = render(<><Viewer /><Viewer /><Probe id="complete" /></>);
+		rerender(<><Viewer /><Viewer open={false} /><Probe id="complete" /></>);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		rerender(<><Viewer open={false} /><Viewer open={false} /><Probe id="complete" /></>);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("never takes away a dialog that was already on screen when the viewer opened", () => {
+		const { rerender } = render(<><Viewer open={false} /><Probe id="complete" /></>);
+		expect(unsolicitedDialogOnScreen()).toBe(true);
+		rerender(<><Viewer /><Probe id="complete" /></>);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("opens queued dialogs one at a time after the viewer closes", () => {
+		const { rerender } = render(<><Viewer /><Probe id="a" /><Probe id="b" /></>);
+		rerender(<><Viewer open={false} /><Probe id="a" /><Probe id="b" /></>);
+		expect(screen.getAllByRole("dialog").map((el) => el.textContent)).toEqual(["a"]);
+	});
+
+	it("keeps queued launch requests from approving themselves unseen, though the user is idle", () => {
+		queuedAgentRequests.ids = ["launch-1"];
+		queuedAgentRequests.batchIds = ["batch-launch-2"];
+		const { rerender } = render(<Viewer />);
+		advance(UNSOLICITED_DIALOG_IDLE_MS * 10);
+		expect(agentRequestsHeldForInput()).toEqual(["launch-1", "batch-launch-2"]);
+		rerender(<Viewer open={false} />);
+		expect(agentRequestsHeldForInput()).toEqual([]);
 	});
 });

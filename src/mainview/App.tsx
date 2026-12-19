@@ -8,7 +8,7 @@ import { digitCoordinator, hasListedActiveTask } from "./utils/coordinatorFinder
 import { useDigitSpacesFile } from "./mixed-order-store";
 import { api, isElectrobun, getRpcConnectionState } from "./rpc";
 import { onScreen } from "./renderer-heartbeat";
-import { queuedAgentRequests, useUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
+import { queuedAgentRequests, unsolicitedDialogOnScreen, useUnsolicitedDialogTurn, useViewerHoldsUnsolicitedDialogs } from "./unsolicited-dialog-turn";
 import AgentRequestDialogScope from "./components/AgentRequestDialogScope";
 import { pageScreen } from "./page-memory-report";
 import { ignoreStartupReadFailure, startupRead } from "./startup-read";
@@ -406,7 +406,10 @@ function App() {
 	const [agentRequests, setAgentRequests] = useState<(AgentLaunchRequest | SecretRequest)[]>([]);
 	const [confirmBusy, setConfirmBusy] = useState(false);
 	const pendingAgentRequest = agentRequests[0];
-	const agentRequestTurn = useUnsolicitedDialogTurn(pendingAgentRequest?.requestId ?? null, !confirmBusy);
+	// These modals draw below a full-screen viewer, so one already up gives its turn back while
+	// a viewer covers it: queued again, its auto-approval is held, and it re-arms when shown.
+	const viewerHoldsDialogs = useViewerHoldsUnsolicitedDialogs();
+	const agentRequestTurn = useUnsolicitedDialogTurn(viewerHoldsDialogs ? null : pendingAgentRequest?.requestId ?? null, !confirmBusy);
 	const agentRequestOnScreen = !confirmBusy && agentRequestTurn ? pendingAgentRequest : undefined;
 	// Queued but not drawn: while the user's typing is what keeps them off screen,
 	// the heartbeat tells the host, which then keeps their auto-approval from firing.
@@ -2235,8 +2238,10 @@ function App() {
 			const autoOpen = localStorage.getItem("dev3-auto-open-shared-images") !== "off";
 			const foreground = typeof document === "undefined" || (document.visibilityState === "visible" && document.hasFocus());
 			const alreadyOpenForTask = imageViewerRef.current?.taskId === taskId;
+			// Never drop the lightbox over an agent's dialog the user may be reading: the toast below opens it instead.
+			const dialogUp = unsolicitedDialogOnScreen();
 
-			if (alreadyOpenForTask || (viewingThisTask && autoOpen && foreground)) {
+			if (alreadyOpenForTask || (viewingThisTask && autoOpen && foreground && !dialogUp)) {
 				openImageViewer(projectId, taskId, images);
 				return;
 			}
@@ -2293,7 +2298,7 @@ function App() {
 			// would update a panel nobody can see and swallow the toast that is the
 			// only signal left.
 			const alreadyOpenForTask = isArtifactViewerShowing(taskId);
-			if (alreadyOpenForTask || (viewingThisTask && foreground)) {
+			if (alreadyOpenForTask || (viewingThisTask && foreground && !unsolicitedDialogOnScreen())) {
 				markSharedItemsRead(projectId, taskId, "artifacts", artifacts);
 				// A republish keeps the presentation the open viewer already had; a
 				// fresh one lands on the task the user is looking at, so it can dock.
