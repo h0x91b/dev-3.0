@@ -5,6 +5,7 @@ import { useT, type TranslationKey } from "../i18n";
 import { api } from "../rpc";
 import type { Route } from "../state";
 import { isTouchPrimary } from "../utils/platform";
+import { matchesShortcut } from "../keymap";
 import { type ComposerCommandName, composerSuggestions, matchModel, matchThinkingLevel, parseComposerCommand, suggestionQuery, type ComposerSuggestion } from "./composer-commands";
 import { TOUCH_TARGET } from "./touch-target";
 import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
@@ -44,6 +45,12 @@ function harnessSkills(): Promise<AgentSkillInfo[]> {
 
 const MAX_INPUT_HEIGHT_PX = 200;
 
+/** The user's newest message, being edited in the composer (H8 item 8). */
+export interface HarnessEdit {
+	entryId: string;
+	text: string;
+}
+
 interface HarnessComposerProps {
 	projectId: string;
 	taskId: string;
@@ -67,9 +74,14 @@ interface HarnessComposerProps {
 	navigate: (route: Route) => void;
 	/** The message box, for the view to focus (an ask_user question answered in the user's own words). */
 	inputRef?: RefObject<HTMLTextAreaElement | null>;
+	/** The message being edited: Send replaces it, Cancel or Escape gives the draft back. */
+	editing?: HarnessEdit | null;
+	/** Edit the newest message (↑ in an empty box); absent while it cannot be edited. */
+	onEditLast?: () => void;
+	onEditEnd?: () => void;
 }
 
-function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, onThinkingLevel, navigate, inputRef: givenInputRef }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => drafts.get(taskId) ?? "");
 	const [sending, setSending] = useState(false);
@@ -98,6 +110,36 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		setUsage(null);
 	}, [taskId]);
 
+	// Editing borrows the box: the draft waits and comes back when the edit is sent or cancelled.
+	const stash = useRef<string | null>(null);
+	const original = useRef("");
+	const endedHere = useRef(false);
+	const endEdit = () => {
+		endedHere.current = true;
+		onEditEnd?.();
+	};
+	useEffect(() => {
+		if (editing) {
+			stash.current ??= drafts.get(taskId) ?? "";
+			original.current = editing.text;
+			endedHere.current = false;
+			setText(editing.text);
+			setError(null);
+			requestAnimationFrame(() => {
+				const input = inputRef.current;
+				input?.focus();
+				input?.setSelectionRange(editing.text.length, editing.text.length);
+			});
+		} else if (stash.current !== null) {
+			// An edit ended from outside (a turn started) keeps its typed text, merged like a not-run send.
+			const kept = !endedHere.current && text.trim() && text !== original.current;
+			const restored = kept && stash.current.trim() ? `${text}\n\n${stash.current}` : kept ? text : stash.current;
+			setText(restored);
+			drafts.set(taskId, restored);
+			stash.current = null;
+		}
+	}, [editing?.entryId]);
+
 	useEffect(() => {
 		let live = true;
 		void harnessSkills().then((list) => live && setSkills(list));
@@ -120,7 +162,8 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 
 	const updateText = (value: string) => {
 		setText(value);
-		drafts.set(taskId, value);
+		// An edit's text is not the draft: the draft is what comes back afterwards.
+		if (!editing) drafts.set(taskId, value);
 		if (error) setError(null);
 	};
 
@@ -200,7 +243,8 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		}
 	};
 	const canSend = writable && !running && !sending && text.trim().length > 0;
-	const command = parseComposerCommand(text);
+	// An edit is a message: `/compact` and the other commands are not offered in its place.
+	const command = editing ? null : parseComposerCommand(text);
 	// Reading usage or picking a model or effort touches no turn, so they work while one runs.
 	const canRun = command !== null && writable && !sending && (command.name !== "compact" || !running);
 
@@ -269,7 +313,34 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		}
 	};
 
+	const sendEdit = async (edit: HarnessEdit) => {
+		setSending(true);
+		setError(null);
+		sent.set(taskId, { text, runId: null });
+		// Its own turn may start before the answer lands: that end is a send, not an interruption.
+		endedHere.current = true;
+		try {
+			const { runId } = await api.request.editHarnessMessage({ projectId, taskId, entryId: edit.entryId, text });
+			const mine = sent.get(taskId);
+			if (mine?.text === text) mine.runId = runId;
+			setSentRunId(runId);
+			endEdit();
+		} catch (err) {
+			sent.delete(taskId);
+			endedHere.current = false;
+			// Still editing: the edited text is not lost.
+			setError(t("harness.editFailed", { error: String((err as Error)?.message ?? err) }));
+		} finally {
+			setSending(false);
+			inputRef.current?.focus();
+		}
+	};
+
 	const send = async () => {
+		if (editing) {
+			if (canSend) await sendEdit(editing);
+			return;
+		}
 		if (command) {
 			if (canRun) await runCommand(command.name, command.args);
 			return;
@@ -321,6 +392,17 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 				return;
 			}
 		}
+		if (editing && e.key === "Escape" && !e.nativeEvent.isComposing) {
+			e.preventDefault();
+			endEdit();
+			return;
+		}
+		// typing: false — this box is the field; its own bare ↑ is meant for it, not left to typing.
+		if (!editing && onEditLast && text === "" && !e.nativeEvent.isComposing && matchesShortcut(e.nativeEvent, "harness-edit-last", { typing: false })) {
+			e.preventDefault();
+			onEditLast();
+			return;
+		}
 		if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
 		const explicit = e.metaKey || e.ctrlKey;
 		// On a phone Enter is a newline; Send sends. Elsewhere Shift+Enter is the newline.
@@ -368,6 +450,14 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						)}
 					</div>
 				)}
+				{editing && (
+					<div className="flex items-center gap-2 text-xs text-fg-2" data-testid="harness-editing">
+						<span id="harness-editing-note" className="min-w-0 flex-1 text-pretty">{t("harness.editing")}</span>
+						<button type="button" onClick={endEdit} className={`ghost shrink-0 px-2 py-1 text-xs ${TOUCH_TARGET}`} data-testid="harness-edit-cancel">
+							{t("harness.editCancel")}
+						</button>
+					</div>
+				)}
 				<div className="flex items-end gap-2">
 					<div className="relative flex min-w-0 flex-1">
 						{suggesting && (
@@ -412,7 +502,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 							onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
 							onKeyDown={onKeyDown}
 							aria-label={t("harness.composerLabel")}
-							aria-describedby={error ? "harness-send-error" : undefined}
+							aria-describedby={[editing ? "harness-editing-note" : "", error ? "harness-send-error" : ""].filter(Boolean).join(" ") || undefined}
 							aria-autocomplete="list"
 							aria-controls={suggesting ? listId : undefined}
 							aria-activedescendant={suggesting ? `${listId}-${active}` : undefined}

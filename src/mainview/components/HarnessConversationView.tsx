@@ -1,18 +1,27 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { HarnessAgentMessagePart, HarnessApprovalBinding, HarnessBlock, HarnessQuestion, HarnessToolResult, HarnessTranscriptMessage, HarnessUserPart } from "../../shared/harness-conversation";
+import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { editableMessageId, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessQuestion, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
+import { useLastSeenMarker } from "../harness/last-seen";
+import { runCallMessages } from "../harness/run-scope";
+import { visibleApprovalText } from "../../shared/visible-text";
+import { APPROVAL_DECISION, DecisionDock, DecisionMarker, type DockedDecision, questionDecision } from "../harness/DecisionDock";
+import { carryLiveItemTabs, ItemScopeContext, liveItemScope, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useT } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
 import { AgentTrafficIcon } from "./HeaderIcons";
+import { gutterSpeakers, gutterTimes, type RowGlyph, StreamRow } from "../harness/StreamRow";
+import { type ToolGroupCall, ToolStep } from "../harness/ToolStep";
 import { TaskRefText } from "./TaskRefText";
 import type { Route } from "../state";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
 import { modelDividers } from "../harness/model-dividers";
+import { TOUCH_TARGET } from "../harness/touch-target";
+import type { HarnessEdit } from "../harness/HarnessComposer";
 import { formatTokens } from "../harness/composer-commands";
 
 /** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
@@ -43,7 +52,7 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 	const role = from.kind === "task" ? from.role : undefined;
 	const roleKey = role ? ROLE_LABEL_KEYS[role] : undefined;
 	return (
-		<article className="w-full max-w-[85%] self-end rounded-xl bg-agent/5 px-3.5 py-2.5 ring-1 ring-inset ring-agent/30" data-testid="harness-traffic-message">
+		<article className="min-w-0 rounded-e-lg border-s-2 border-agent bg-agent/5 px-3 py-2" data-testid="harness-traffic-message">
 			<h3 className="flex min-w-0 items-center gap-1.5 text-xs text-agent">
 				<AgentTrafficIcon className="h-3.5 w-3.5 shrink-0" />
 				<span className="shrink-0 font-semibold">
@@ -61,30 +70,62 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 	);
 }
 
-interface UserBubbleProps {
+interface UserMessageProps {
 	text: string;
 	/** The host's split of a turn it delivered; without it the whole text is the user's. */
 	parts?: HarnessUserPart[];
+	/** The gutter time of its first row, when it shows one, and whether it carries the date. */
+	at?: string | null;
+	day?: boolean;
 	projectId: string;
 	taskId: string;
+	/** The user's newest message, while it can be edited: the row offers Edit. */
+	onEdit?: () => void;
+	/** It replaced an earlier message (H8 item 8). */
+	edited?: boolean;
+	/** The composer is editing it now. */
+	editing?: boolean;
 }
 
 // Memoized, as are the agent's blocks: a streamed delta re-renders the view, and only the live block has changed.
-const UserBubble = memo(function UserBubble({ text, parts, projectId, taskId }: UserBubbleProps) {
+const UserMessage = memo(function UserMessage({ text, parts, at = null, day = false, projectId, taskId, onEdit, edited, editing }: UserMessageProps) {
 	const t = useT();
+	const shown = parts ?? [{ kind: "text" as const, text }];
 	return (
-		<div className="flex flex-col items-end gap-2">
-			{(parts ?? [{ kind: "text", text }]).map((part, index) =>
-				part.kind === "agent-message" ? (
-					<TrafficCard key={index} part={part} projectId={projectId} taskId={taskId} />
-				) : (
-					<article key={index} className="flex w-full justify-end" data-testid="harness-user-message">
-						<h3 className="sr-only">{t("harness.you")}</h3>
-						<p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-raised px-3.5 py-2 text-sm text-fg">{part.text}</p>
-					</article>
-				),
-			)}
-		</div>
+		<>
+			{shown.map((part, index) => (
+				<StreamRow key={index} at={index === 0 ? at : null} day={index === 0 && day} glyph={part.kind === "agent-message" ? "traffic" : "you"}>
+					{part.kind === "agent-message" ? (
+						<TrafficCard part={part} projectId={projectId} taskId={taskId} />
+					) : (
+						<article className={`group flex min-w-0 items-start gap-2 rounded-e-lg border-s-2 border-accent bg-accent/5 py-1.5 pe-1.5 ps-3 ${editing ? "opacity-60" : ""}`} data-testid="harness-user-message">
+							<h3 className="sr-only">{t("harness.you")}</h3>
+							<p className="min-w-0 flex-1 whitespace-pre-wrap break-words py-0.5 text-sm text-fg">{part.text}</p>
+							{onEdit && !editing && (
+								// Shown on hover or focus; always on touch, where there is no hover.
+								<button
+									type="button"
+									onClick={onEdit}
+									aria-label={t("harness.editMessage")}
+									title={t("harness.editMessage")}
+									className={`ghost flex shrink-0 items-center justify-center rounded-md p-1.5 text-fg-muted opacity-0 transition-opacity hover:text-fg focus-visible:opacity-100 group-hover:opacity-100 max-sm:opacity-100 [@media(pointer:coarse)]:opacity-100 ${TOUCH_TARGET}`}
+									data-testid="harness-edit-message"
+								>
+									<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+										<path d="M11.5 2.5l2 2L6 12l-2.75.75L4 10l7.5-7.5z" />
+									</svg>
+								</button>
+							)}
+						</article>
+					)}
+					{edited && index === shown.length - 1 && (
+						<span className="mt-1 block text-xs text-fg-muted" data-testid="harness-edited">
+							{t("harness.edited")}
+						</span>
+					)}
+				</StreamRow>
+			))}
+		</>
 	);
 });
 
@@ -300,13 +341,16 @@ export interface AgentMessageProps {
 	streaming?: boolean;
 	error?: string;
 	stopped?: boolean;
-	/** The `ask_user` question the conversation waits on, as the host recorded it: it alone takes an answer. */
+	/** The agent dropped this reply from its own context (H10a). */
+	dropped?: boolean;
+	/** The `ask_user` question the conversation waits on: the decision dock shows it, this message marks where. */
 	pendingQuestion?: HarnessQuestion | null;
-	onAnswer?: (toolCallId: string, option: number) => Promise<void>;
-	/** Focuses the composer, where a waiting question takes an answer in the user's own words (H8 item 7). */
-	onWriteAnswer?: () => void;
 	/** How the user answered this message's question, when they did (H8 item 9). */
 	questionAnswer?: string;
+	/** Its gutter: the time when it shows one, and the agent's glyph where it starts speaking again. */
+	at?: string | null;
+	day?: boolean;
+	glyph?: RowGlyph | null;
 }
 
 /** A progress push renews the whole overlay; a message re-renders only when one of its own tools changed (review 2571 n6). */
@@ -316,51 +360,71 @@ export function sameOwnTools(prev: AgentMessageProps, next: AgentMessageProps): 
 	return next.blocks.every((block) => block.kind !== "tool" || prev.tools[block.id] === next.tools[block.id]);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, streaming = false, error, stopped = false, pendingQuestion = null, onAnswer, onWriteAnswer, questionAnswer }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, streaming = false, error, stopped = false, dropped = false, pendingQuestion = null, questionAnswer, at = null, day = false, glyph = null }: AgentMessageProps) {
 	const t = useT();
 	const answeredId = questionAnswer === undefined ? null : lastQuestionId(blocks);
+	const shown: ReactNode[] = [];
+	// Consecutive calls of one step fold into a group; a question, a subagent or the agent's words end the step.
+	let step: ToolGroupCall[] = [];
+	const endStep = () => {
+		if (step.length) shown.push(<ToolStep key={`step:${step[0].id}`} calls={step} active={toolsRun} taskId={taskId} />);
+		step = [];
+	};
+	blocks.forEach((block, index) => {
+		const open = streaming && index === blocks.length - 1;
+		if (block.kind === "text") {
+			if (!block.text) return;
+			endStep();
+			shown.push(<TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} />);
+			return;
+		}
+		if (block.kind === "thinking") {
+			endStep();
+			shown.push(<ThinkingCard key={index} text={block.text} redacted={block.redacted} shortened={"shortened" in block && block.shortened} streaming={open} />);
+			return;
+		}
+		const live = tools[block.id];
+		const result = shownResult(("result" in block ? block.result : undefined) ?? live?.result, heldIds?.has(block.id) === true);
+		const question = result?.isError ? null : askedQuestion(block);
+		if (question) {
+			endStep();
+			// The question it waits on sits in the decision dock; the stream marks where it was asked.
+			if (pendingQuestion?.toolCallId === block.id) shown.push(<DecisionMarker key={block.id} taskId={taskId} decisionKey={questionDecision(block.id)} />);
+			else shown.push(<QuestionCard key={block.id} question={question} answer={answeredId === block.id ? questionAnswer : undefined} projectId={projectId} taskId={taskId} />);
+			return;
+		}
+		const state = toolState(result, toolsRun);
+		const card = (
+			<ToolCardChain
+				key={block.id}
+				id={block.id}
+				name={block.name}
+				args={block.args}
+				result={result}
+				tail={live?.tail}
+				state={state}
+				shortened={"shortened" in block && block.shortened}
+				dropped={dropped}
+				projectId={projectId}
+				taskId={taskId}
+			/>
+		);
+		if (block.name === SUBAGENT_TOOL) {
+			endStep();
+			shown.push(card);
+		} else step.push({ id: block.id, state, summarized: !dropped && !!result?.contextReplacement, node: card });
+	});
+	endStep();
 	return (
-		<article className="flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
-			<h3 className="sr-only">{t("harness.agent")}</h3>
-			{blocks.map((block, index) => {
-				const open = streaming && index === blocks.length - 1;
-				if (block.kind === "text") return block.text ? <TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} /> : null;
-				if (block.kind === "thinking") return <ThinkingCard key={index} text={block.text} redacted={block.redacted} shortened={"shortened" in block && block.shortened} streaming={open} />;
-				const live = tools[block.id];
-				const result = shownResult(("result" in block ? block.result : undefined) ?? live?.result, heldIds?.has(block.id) === true);
-				const question = result?.isError ? null : askedQuestion(block);
-				if (question) {
-					const pending = pendingQuestion?.toolCallId === block.id ? pendingQuestion : null;
-					return (
-						<QuestionCard
-							key={block.id}
-							question={pending ?? question}
-							onAnswer={pending ? onAnswer : undefined}
-							onWriteAnswer={pending ? onWriteAnswer : undefined}
-							answer={answeredId === block.id ? questionAnswer : undefined}
-							projectId={projectId}
-							taskId={taskId}
-						/>
-					);
-				}
-				return (
-					<ToolCardChain
-						key={block.id}
-						id={block.id}
-						name={block.name}
-						args={block.args}
-						result={result}
-						tail={live?.tail}
-						state={toolState(result, toolsRun)}
-						shortened={"shortened" in block && block.shortened}
-						projectId={projectId}
-						taskId={taskId}
-					/>
-				);
-			})}
-			{error && <p className="text-xs text-danger">{t("harness.replyFailed", { error })}</p>}
-			{stopped && <p className="text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
-		</article>
+		<StreamRow at={at} day={day} glyph={glyph}>
+			<article className="flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
+				<h3 className="sr-only">{t("harness.agent")}</h3>
+				{shown}
+				{error && <p className="text-xs text-danger">{t("harness.replyFailed", { error })}</p>}
+				{stopped && <p className="text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
+				{dropped && <p className="text-xs text-fg-muted" data-testid="harness-dropped">{t("harness.droppedFromContext")}</p>}
+			</article>
+		</StreamRow>
 	);
 }, sameOwnTools);
 
@@ -461,10 +525,19 @@ function messageKey(message: HarnessTranscriptMessage, index: number): string {
 	return `${message.id}:${index}`;
 }
 
-/** A harness task's conversation, where other tasks have a terminal (design D4, bible §5). */
-function HarnessConversationView({ projectId, taskId, navigate, hibernated = false, onWake }: HarnessConversationViewProps) {
+/**
+ * A harness task's conversation, where other tasks have a terminal (design D4, bible §5). One instance per
+ * task: a switch in place must not show the next task this one's messages for a render (review 2685 delta B1).
+ */
+export default function HarnessConversationView(props: HarnessConversationViewProps) {
+	return <TaskConversation key={props.taskId} {...props} />;
+}
+
+function TaskConversation({ projectId, taskId, navigate, hibernated = false, onWake }: HarnessConversationViewProps) {
 	const t = useT();
 	const { state, live, tools, ended, reload, setModel, setThinkingLevel } = useHarnessConversation(projectId, taskId);
+	const stored = state.status === "ready" ? state.conversation.messages : null;
+	useLastSeenMarker(taskId, stored ? (stored[stored.length - 1]?.id ?? null) : undefined);
 	const decideApproval = useCallback(
 		async (binding: HarnessApprovalBinding, run: boolean) => {
 			const { decided } = await api.request.decideHarnessApproval({ projectId, taskId, ...binding, run });
@@ -490,13 +563,28 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 	const lastScrollTop = useRef(0);
 	const [announcement, setAnnouncement] = useState("");
 
-	const messages = useMemo(() => (state.status === "ready" ? state.conversation.messages : []), [state]);
+	// An edit's turn hides the message it replaces and everything after it, until the new branch is read back.
+	const replaces = live?.replaces;
+	const messages = useMemo(() => {
+		const transcript = stored ?? [];
+		const cut = replaces ? transcript.findIndex((message) => message.id === replaces) : -1;
+		return cut >= 0 ? transcript.slice(0, cut) : transcript;
+	}, [stored, replaces]);
+	const [editing, setEditing] = useState<HarnessEdit | null>(null);
+	// When each run began, as the host's ledger says; a run started since the last read, from its push.
+	// How stored messages are told apart by run (`run-scope.ts`).
+	const pushedStarts = useRef(new Map<string, string>()).current;
+	if (live?.startedAt !== undefined && !pushedStarts.has(live.runId)) {
+		pushedStarts.set(live.runId, live.startedAt);
+		if (pushedStarts.size > MAX_RUN_STARTS) pushedStarts.delete(pushedStarts.keys().next().value as string);
+	}
+	const ledgerStarts = state.status === "ready" ? state.conversation.runStarts : undefined;
+	const runStarts = useMemo(() => new Map([...pushedStarts, ...Object.entries(ledgerStarts ?? {})]), [pushedStarts, ledgerStarts, live?.runId]);
 	// pi stores a message with its tool calls at its end, before the first starts: a view that opened in between
-	// already shows those calls from the transcript, so their live starts add nothing (review 2571 W1).
-	const storedToolIds = useMemo(
-		() => new Set(messages.flatMap((message) => (message.role === "assistant" ? message.blocks.flatMap((block) => (block.kind === "tool" ? [block.id] : [])) : []))),
-		[messages],
-	);
+	// already shows those calls from the transcript, so their live starts add nothing (review 2571 W1). Only this
+	// run's messages count: a provider may repeat a call id from an earlier turn (review 2687 W2).
+	const liveRunId = live?.runId ?? null;
+	const storedToolIds = useMemo(() => (liveRunId ? new Set(runCallMessages(messages, liveRunId, runStarts).keys()) : new Set<string>()), [messages, liveRunId, runStarts]);
 	const livePrompt = live?.prompt ? live : null;
 	const { answers, folded, liveFolded } = useMemo(
 		() => questionAnswers(messages, livePrompt && { text: livePrompt.prompt, parts: livePrompt.parts }),
@@ -506,7 +594,28 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 		() => live && { ...live, blocks: live.blocks.filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id)) },
 		[live, storedToolIds],
 	);
+
+	const latestRunId = useRef(liveRunId);
+	latestRunId.current = liveRunId;
 	const [openTools, setOpenTools] = useState<ReadonlySet<string>>(() => new Set());
+	// On each transcript read, a row opened (in place or as a tab) while its run streamed moves to where that run
+	// stored its call, and a tab of a run that ended unstored stops spinning. Before paint: no frame shows it closed.
+	// Only a read counts: the loading render after a task switch has no transcript, and a run's push is no read.
+	useLayoutEffect(() => {
+		if (stored === null) return;
+		const byRun = new Map<string, Map<string, string>>();
+		const storedMessageOf = (runId: string, callId: string) => {
+			let calls = byRun.get(runId);
+			if (!calls) byRun.set(runId, (calls = runCallMessages(messages, runId, runStarts)));
+			return calls.get(callId);
+		};
+		carryLiveItemTabs(taskId, storedMessageOf);
+		settleLiveItemTabs(taskId, latestRunId.current);
+		setOpenTools((current) => {
+			const carried = [...current].map((key) => storedItemIdOf(key, storedMessageOf) ?? key);
+			return carried.some((key) => !current.has(key)) ? new Set(carried) : current;
+		});
+	}, [taskId, stored]);
 	const openToolsValue = useMemo<OpenTools>(
 		() => ({
 			open: openTools,
@@ -645,6 +754,81 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 	const empty = messages.length === 0 && !live;
 	const model = composer.choice?.model ? `${composer.choice.model.provider}/${composer.choice.model.id}` : t("harness.modelDefault");
 	const dividers = modelDividers(messages);
+	// Only while idle, nothing waits for a decision, and the message is shown as its own bubble.
+	const editableId = running === null && !newerVersion && !hibernated && composer.choice && !state.conversation.approval ? editableMessageId(messages) : null;
+	const editableIndex = editableId ? messages.findIndex((message) => message.id === editableId) : -1;
+	const editable = editableIndex >= 0 && !folded.has(editableIndex) ? (messages[editableIndex] as Extract<HarnessTranscriptMessage, { role: "user" }>) : null;
+	const startEdit = editable ? () => setEditing({ entryId: editable.id, text: editable.text }) : undefined;
+	// Only while its message can still be edited: a turn that started meanwhile ends the edit (W3).
+	const activeEdit = editing && editing.entryId === editable?.id ? editing : null;
+	const dockedApproval = [pendingApproval, liveApproval].find((approval) => approval && !approval.expired) ?? null;
+	const decisions: DockedDecision[] = [
+		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t("harness.dockApproval"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} /> }] : []),
+		...(pendingQuestion
+			? [{
+					key: questionDecision(pendingQuestion.toolCallId),
+					label: visibleApprovalText(pendingQuestion.question),
+					card: <QuestionCard question={pendingQuestion} onAnswer={answerQuestion} onWriteAnswer={writeAnswer} projectId={projectId} taskId={taskId} />,
+				}]
+			: []),
+	];
+
+	// In reading order: each row's gutter depends on the rows above it.
+	const timeOf = gutterTimes();
+	const speaker = gutterSpeakers();
+	const messageRows = messages.map((message, index) => {
+		if (folded.has(index)) return null;
+		const key = messageKey(message, index);
+		if (message.role === "user") {
+			speaker("you");
+			return <UserMessage key={key} {...timeOf(message.at)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
+		}
+		if (message.role === "approval") {
+			return (
+				<ItemScopeContext.Provider key={key} value={storedItemScope(message.id)}>
+					<StreamRow {...timeOf(message.at)}>
+						<ApprovalRecord decision={message.decision} blocks={message.blocks} projectId={projectId} taskId={taskId} />
+					</StreamRow>
+				</ItemScopeContext.Provider>
+			);
+		}
+		if (message.role === "compaction") {
+			speaker(null);
+			return <CompactionDivider key={key} tokensBefore={message.tokensBefore} />;
+		}
+		const waitsHere = pendingApproval && message.blocks.some((block) => block.kind === "tool" && block.id === pendingApproval.calls[0]?.toolCallId);
+		return (
+			<ItemScopeContext.Provider key={key} value={storedItemScope(message.id)}>
+				{dividers.has(index) && (
+					<div className="flex items-center gap-3 text-xs text-fg-muted" data-testid="harness-model-divider">
+						<span aria-hidden className="h-px flex-1 bg-edge" />
+						<span>{t("harness.modelChanged", { model: dividers.get(index) as string })}</span>
+						<span aria-hidden className="h-px flex-1 bg-edge" />
+					</div>
+				)}
+				<AgentMessage
+					blocks={message.blocks}
+					tools={tools}
+					toolsRun={storedToolsRun && index > lastPrompt}
+					heldIds={heldIds}
+					error={message.error}
+					stopped={message.stopped}
+					dropped={message.dropped}
+					pendingQuestion={pendingQuestion}
+					questionAnswer={answers.get(index)}
+					{...timeOf(message.at)}
+					glyph={speaker("agent")}
+					projectId={projectId}
+					taskId={taskId}
+				/>
+				{waitsHere && <StreamRow>{pendingApproval.expired ? <ApprovalCard approval={pendingApproval} onDecide={decideApproval} /> : <DecisionMarker taskId={taskId} decisionKey={APPROVAL_DECISION} />}</StreamRow>}
+			</ItemScopeContext.Provider>
+		);
+	});
+	const showLivePrompt = Boolean(live?.prompt) && !liveFolded;
+	const livePromptTime = showLivePrompt ? timeOf(live?.startedAt) : null;
+	if (showLivePrompt) speaker("you");
+	const liveGlyph = liveTurn && liveTurn.blocks.length > 0 ? speaker("agent") : null;
 
 	return (
 		<section data-testid="harness-conversation-view" aria-label={t("harness.conversationLabel")} className="relative flex h-full w-full min-h-0 flex-col bg-base">
@@ -659,68 +843,43 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 							{shownEnd && <div className="mt-3"><TurnEndLine end={shownEnd} /></div>}
 						</div>
 					) : (
-						<div ref={followContent} className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-5">
+						// The stream rows' container (StreamRow). Its size containment also makes it the containing block of fixed descendants: portal a popover.
+						<div ref={followContent} className="mx-auto flex w-full max-w-[52rem] flex-col gap-5 px-4 py-5 [container-type:inline-size]">
 							{state.conversation.truncated && (
 								<p className="text-center text-xs text-fg-muted" data-testid="harness-older-hidden">
 									{t("harness.olderHidden")}
 								</p>
 							)}
-							{messages.map((message, index) =>
-								folded.has(index) ? null : message.role === "user" ? (
-									<UserBubble key={messageKey(message, index)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} />
-								) : message.role === "approval" ? (
-									<ApprovalRecord key={messageKey(message, index)} decision={message.decision} blocks={message.blocks} projectId={projectId} taskId={taskId} />
-								) : message.role === "compaction" ? (
-									<CompactionDivider key={messageKey(message, index)} tokensBefore={message.tokensBefore} />
-								) : (
-									<Fragment key={messageKey(message, index)}>
-									{dividers.has(index) && (
-										<div className="flex items-center gap-3 text-xs text-fg-muted" data-testid="harness-model-divider">
-											<span aria-hidden className="h-px flex-1 bg-edge" />
-											<span>{t("harness.modelChanged", { model: dividers.get(index) as string })}</span>
-											<span aria-hidden className="h-px flex-1 bg-edge" />
-										</div>
-									)}
-									<AgentMessage
-										key={messageKey(message, index)}
-										blocks={message.blocks}
-										tools={tools}
-										toolsRun={storedToolsRun && index > lastPrompt}
-										heldIds={heldIds}
-										error={message.error}
-										stopped={message.stopped}
-										pendingQuestion={pendingQuestion}
-										onAnswer={answerQuestion}
-										onWriteAnswer={writeAnswer}
-										questionAnswer={answers.get(index)}
-										projectId={projectId}
-										taskId={taskId}
-									/>
-									{pendingApproval && message.blocks.some((block) => block.kind === "tool" && block.id === pendingApproval.calls[0]?.toolCallId) && (
-										<ApprovalCard approval={pendingApproval} onDecide={decideApproval} />
-									)}
-									</Fragment>
-								),
-							)}
-							{live?.prompt && !liveFolded && <UserBubble text={live.prompt} parts={live.parts} projectId={projectId} taskId={taskId} />}
+							{messageRows}
+							{live && showLivePrompt && <UserMessage {...livePromptTime} text={live.prompt} parts={live.parts} projectId={projectId} taskId={taskId} />}
 							{liveTurn && liveTurn.blocks.length > 0 && (
-								<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun heldIds={heldIds} projectId={projectId} taskId={taskId} streaming={liveTurn.open} />
+								<ItemScopeContext.Provider value={liveItemScope(liveTurn.runId)}>
+									<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun heldIds={heldIds} projectId={projectId} taskId={taskId} streaming={liveTurn.open} glyph={liveGlyph} />
+								</ItemScopeContext.Provider>
 							)}
-							{liveApproval && <ApprovalCard approval={liveApproval} onDecide={decideApproval} />}
+							{liveApproval && <StreamRow>{liveApproval.expired ? <ApprovalCard approval={liveApproval} onDecide={decideApproval} /> : <DecisionMarker taskId={taskId} decisionKey={APPROVAL_DECISION} />}</StreamRow>}
 							{activity && !liveApproval && (
-								<p className="dev3-ui" data-testid="harness-working">
-									<span className="status text-xs">
-										<span aria-hidden="true" className="dot motion-safe:animate-pulse" />
-										{liveTurn?.compact ? t("harness.compacting") : activity === "working" ? t("harness.working") : activity === "thinking" ? t("harness.activityThinking") : t("harness.activityTool", { tool: activity.tool })}
-									</span>
-								</p>
+								<StreamRow>
+									<p className="dev3-ui" data-testid="harness-working">
+										<span className="status text-xs">
+											<span aria-hidden="true" className="dot motion-safe:animate-pulse" />
+											{liveTurn?.compact ? t("harness.compacting") : activity === "working" ? t("harness.working") : activity === "thinking" ? t("harness.activityThinking") : t("harness.activityTool", { tool: activity.tool })}
+										</span>
+									</p>
+								</StreamRow>
 							)}
 							{interrupted && !live && !ended && (
-								<p className="text-xs text-fg-muted text-pretty" data-testid="harness-interrupted">
-									{t("harness.interrupted")}
-								</p>
+								<StreamRow>
+									<p className="text-xs text-fg-muted text-pretty" data-testid="harness-interrupted">
+										{t("harness.interrupted")}
+									</p>
+								</StreamRow>
 							)}
-							{!live && shownEnd && !(shownEnd.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && <TurnEndLine end={shownEnd} />}
+							{!live && shownEnd && !(shownEnd.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && (
+								<StreamRow>
+									<TurnEndLine end={shownEnd} />
+								</StreamRow>
+							)}
 						</div>
 					)}
 					</OpenToolsContext.Provider>
@@ -741,9 +900,9 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>
-			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} onThinkingLevel={setThinkingLevel} navigate={navigate} />
+			<DecisionDock taskId={taskId} decisions={decisions} onEmpty={writeAnswer} />
+			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} onThinkingLevel={setThinkingLevel} navigate={navigate} editing={activeEdit} onEditLast={startEdit} onEditEnd={() => setEditing(null)} />
 		</section>
 	);
 }
 
-export default HarnessConversationView;

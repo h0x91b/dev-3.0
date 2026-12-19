@@ -465,7 +465,7 @@ const CASES: CrashCase[] = [
 		render() {
 			if (callback === "when") {
 				// The Open command is offered only to a task shown with room for a dock.
-				setTaskDockSeat("t1", {}, null, true);
+				setTaskDockSeat("t1", {}, null, { dockable: true });
 				mount(<CommandPaletteModal context={{ hasProject: true, hasTask: true, projectId: "p1", taskId: "t1", harnessTask: true }} onRun={vi.fn()} onClose={vi.fn()} />);
 				return;
 			}

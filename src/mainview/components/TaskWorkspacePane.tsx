@@ -12,6 +12,7 @@ import TaskDiffViewer from "./TaskDiffViewer";
 import type { TaskInlineDiffRequest } from "./task-inline-diff";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
+import { useContainerWidth } from "../hooks/useContainerWidth";
 import TaskDock from "../task-panels/TaskDock";
 import { openTaskPanel } from "../task-panels/dock-store";
 import { SESSION_PANEL_ID } from "../task-panels/session-panel";
@@ -55,6 +56,7 @@ function TaskWorkspacePane({
 	const isNarrow = useNarrowViewport(CAROUSEL_MAX_WIDTH);
 	const yazi = useYaziLauncher(task, project);
 	const workspaceRef = useRef<HTMLDivElement>(null);
+	const paneWidth = useContainerWidth(workspaceRef);
 	const inlineDiffWasOpenRef = useRef(false);
 
 	// The open task was deleted or moved away: leave its dead screen for the board. Asks the
@@ -171,7 +173,7 @@ function TaskWorkspacePane({
 						{yazi.dialog}
 					</div>
 				)}
-				<TaskDock taskId={taskId} covered={!!inlineDiffRequest || immersive} canDock={!isNarrow} task={task} dev3={harness} />
+				<TaskDock taskId={taskId} covered={!!inlineDiffRequest || immersive} canDock={!isNarrow} task={task} dev3={harness} paneWidth={paneWidth} />
 			</div>
 
 			{inlineDiffRequest && task && project && (

@@ -1,6 +1,7 @@
 import type { Context, Fiber } from "cordis";
 import type { BuiltinPlugin } from "../plugins/runtime";
 import { ARTIFACT_PANEL_ID, ArtifactPanel } from "./artifact-panel";
+import { installHarnessItemTabs } from "./harness-item-panel";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { OUTPUT_PANEL_ID, OutputPanel } from "./output-panel";
 import { SESSION_PANEL_ID, SessionPanel } from "./session-panel";
@@ -24,6 +25,7 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					component: SessionPanel,
 					closable: false,
 					openable: isDev3Variant,
+					pinned: true,
 				});
 				// The viewer closes itself (its own Close), so its tab has no ✕.
 				pluginCtx.taskPanels.register({
@@ -41,6 +43,8 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					component: OutputPanel,
 					openable: isDev3Variant,
 				});
+				// A conversation row (a tool call, its diff) opened as a tab of its own.
+				installHarnessItemTabs(pluginCtx);
 			},
 		});
 	},

@@ -23,8 +23,12 @@ export interface HarnessLiveTurn {
 	blocks: HarnessLiveBlock[];
 	/** The last text or thinking block is still arriving; a delta of its kind continues it. */
 	open: boolean;
+	/** When the host started it (`turn-started.at`); absent when the view opened onto it mid-run (the ledger says then). */
+	startedAt?: string;
 	/** A `/compact` turn: it summarizes the conversation, it answers no message. */
 	compact?: boolean;
+	/** The user's edit: the stored message it replaces, hidden with everything after it while the turn runs. */
+	replaces?: string;
 }
 
 /** What the pushes said about one tool call: its running output, then its result. */
@@ -102,7 +106,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			if (event.projectId !== projectId || event.taskId !== taskId) return;
 			if (event.kind === "turn-started") {
 				setEnded(null);
-				setLive({ runId: event.runId, prompt: event.prompt, ...(event.parts ? { parts: event.parts } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}) });
+				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}) });
 				return;
 			}
 			if (event.kind === "turn-ended") {
@@ -134,7 +138,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				setTools((current) => ({ ...current, [event.toolCallId]: { ...current[event.toolCallId], ...update } }));
 				return;
 			}
-			// A subagent's events (H9) feed its own block, which this view does not draw yet.
+			// A subagent's events (H9) feed its card through `subagent-live.ts`, not this turn's blocks.
 			if (event.kind !== "assistant-delta" && event.kind !== "thinking-delta" && event.kind !== "assistant-done" && event.kind !== "tool-started") return;
 			setLive((current) => {
 				if (!current || current.runId !== event.runId) return current;

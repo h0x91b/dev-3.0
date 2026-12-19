@@ -54,6 +54,7 @@ const keymap = {
 	"keymap.shortcut.terminalFullscreen": "Toggle terminal immersive fullscreen (task terminal only)",
 	"keymap.shortcut.artifactSearch": "Find in the focused HTML artifact",
 	"keymap.shortcut.filePreviewSearch": "Find in the open file preview",
+	"keymap.shortcut.harnessEditLast": "Edit your last message (dev3 conversation, empty message box)",
 	"keymap.shortcut.reviewCommentSend": "Send the review comment to the agent",
 	"keymap.shortcut.mediaFrameBack": "Media viewer: step one frame back",
 	"keymap.shortcut.mediaFrameForward": "Media viewer: step one frame forward",

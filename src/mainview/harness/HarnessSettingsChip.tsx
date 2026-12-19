@@ -34,6 +34,7 @@ export function usageLines(t: ReturnType<typeof useT>, usage: HarnessUsage, cont
 	if (usage.contextTokens === null) lines.push(t("harness.usageContextUnknown"));
 	else if (percent !== null && contextWindow) lines.push(t("harness.usageContext", { used: formatTokens(usage.contextTokens), window: formatTokens(contextWindow), percent: String(percent) }));
 	else lines.push(t("harness.usageContextUsed", { used: formatTokens(usage.contextTokens) }));
+	if (usage.freedTokens > 0) lines.push(t("harness.usageFreed", { tokens: formatTokens(usage.freedTokens) }));
 	if (usage.costUsd !== null) lines.push(t(usage.subscription ? "harness.usageCostPartial" : "harness.usageCost", { cost: formatUsd(usage.costUsd) }));
 	else if (usage.subscription) lines.push(t("harness.usageSubscription"));
 	return lines;

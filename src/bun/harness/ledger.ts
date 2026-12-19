@@ -5,7 +5,7 @@
  */
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { FailedAgentExtension, HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
+import { type FailedAgentExtension, type HarnessParkedCall, type HarnessQuestion, MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 import { compareVersions } from "./versions";
 
@@ -201,6 +201,12 @@ export function failedExtensionRun(records: LedgerRecord[]): (FailedAgentExtensi
 	if (!last) return null;
 	const end = current.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === last);
 	return end?.extension ? { ...end.extension, runId: last } : null;
+}
+
+/** When each run of the current conversation started, by run id: written before pi sees the prompt. */
+export function runStarts(records: LedgerRecord[]): Record<string, string> {
+	const starts = currentConversation(records).flatMap((record) => (record.type === "run-start" ? [[record.runId, record.at] as const] : []));
+	return Object.fromEntries(starts.slice(-MAX_RUN_STARTS));
 }
 
 /** Turns that started and never ended: they died with the dev3 that ran them. */

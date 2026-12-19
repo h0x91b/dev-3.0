@@ -32,6 +32,7 @@ this page and the website all read from it.
 | Find in an HTML artifact | ⌘F | Ctrl+F |
 | Find in an open file preview | ⌘F | Ctrl+F |
 | Send a review comment to the agent (in the comment box) | ⌘Enter | Ctrl+Enter |
+| Edit your last message (in an empty dev3 message box) | ↑ | ↑ |
 | Media viewer, video: previous / next frame (hold to keep stepping) | , / . | , / . |
 | Media viewer, video: go to the start / end | Home / End | Home / End |
 | Media viewer, video: back / forward 15 seconds | J / L | J / L |
