@@ -30,7 +30,7 @@ describe("withWaitHeartbeat", () => {
 		expect(stderr).not.toHaveBeenCalled();
 		await vi.advanceTimersByTimeAsync(1);
 		expect(stderr).toHaveBeenCalledTimes(1);
-		expect(String(stderr.mock.calls[0]![0])).toBe("The app shows the dialog once nobody has typed or clicked in it for 15 seconds.\n");
+		expect(String(stderr.mock.calls[0]![0])).toBe("The app shows the dialog once nobody has typed, clicked or held a key in it for 15 seconds.\n");
 		await vi.advanceTimersByTimeAsync(WAIT_HEARTBEAT_MS - IDLE_HINT_AFTER_MS);
 		expect(stderr.mock.calls.filter((call: unknown[]) => String(call[0]).startsWith("The app shows"))).toHaveLength(1);
 		void wait;
