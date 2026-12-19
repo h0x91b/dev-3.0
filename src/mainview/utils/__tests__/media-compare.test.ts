@@ -7,11 +7,13 @@ import {
 	compareCandidates,
 	compareKind,
 	defaultComparePair,
+	entryIndexOf,
 	followerTarget,
 	formatCompareTime,
 	isInsideLoop,
 	loopAround,
 	loopWrap,
+	mediaEntries,
 	pairedPartner,
 	stepWipe,
 	syncStep,
@@ -192,5 +194,38 @@ describe("compare pairing", () => {
 		const b = { ...vid3, compareWith: "gone" };
 		expect(pairedPartner([gone, vid2, b], b)).toBeNull();
 		expect(defaultComparePair([gone, vid2, b], b)).toEqual({ a: vid2, b });
+	});
+});
+
+describe("mediaEntries", () => {
+	const png = (id: string, extra: Partial<SharedImage> = {}) => item(id, "image/png", extra);
+
+	it("folds a --vs pair into one entry at A's place, A first, and leaves the rest alone", () => {
+		const one = png("one");
+		const a = png("a");
+		const b = png("b", { compareWith: "a" });
+		const two = png("two");
+		const entries = mediaEntries([one, a, b, two]);
+		expect(entries).toEqual([{ a: one, b: null }, { a, b }, { a: two, b: null }]);
+		expect(entryIndexOf(entries, "b")).toBe(1);
+		expect(entryIndexOf(entries, "two")).toBe(2);
+		expect(entryIndexOf(entries, "missing")).toBe(-1);
+		expect(entryIndexOf(entries, undefined)).toBe(-1);
+	});
+
+	it("keeps A as the recorded side even when B comes first in the list", () => {
+		const a = png("a");
+		const b = png("b", { compareWith: "a" });
+		expect(mediaEntries([b, a])).toEqual([{ a, b }]);
+	});
+
+	it("splits a pair that can no longer compare: a deleted side, mixed kinds, a missing partner", () => {
+		const a = png("a");
+		const deleted = png("b", { compareWith: "a", removedAt: 1 });
+		expect(mediaEntries([a, deleted])).toHaveLength(2);
+		const clip = item("v", "video/mp4", { compareWith: "a" });
+		expect(mediaEntries([a, clip])).toHaveLength(2);
+		const orphan = png("o", { compareWith: "gone" });
+		expect(mediaEntries([orphan])).toEqual([{ a: orphan, b: null }]);
 	});
 });
