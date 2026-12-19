@@ -32,7 +32,8 @@ import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./ch
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
-import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef } from "../harness-conversation";
+import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
+import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessUsage } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -883,6 +884,16 @@ export type AppRPCSchema = {
 				params: { accountId: string };
 				response: HarnessAccountsState;
 			};
+			/** One account's context limits (H10c) and the reserveTokens its own pi settings set, which win. */
+			getHarnessContextLimits: {
+				params: { accountId: string };
+				response: HarnessContextLimitsState;
+			};
+			/** Stores the limits cleaned; tasks read them as their next turn starts. */
+			setHarnessContextLimits: {
+				params: { accountId: string; setting: HarnessContextLimitsSetting };
+				response: HarnessContextLimitsState;
+			};
 			removeHarnessAccount: {
 				params: { accountId: string };
 				response: HarnessAccountsState;
@@ -931,6 +942,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; model: HarnessModelRef | null };
 				response: HarnessComposerState;
 			};
+			/** The effort for the variant's next turns (null: the account's default); stored in `Task.harnessThinkingLevel`. */
+			setHarnessThinkingLevel: {
+				params: { taskId: string; projectId: string; level: HarnessThinkingLevel | null };
+				response: HarnessComposerState;
+			};
 			/** Wakes a hibernated dev3 task; what waited in its inbox is sent to its agent. */
 			wakeDev3Task: {
 				params: { taskId: string; projectId: string };
@@ -962,6 +978,32 @@ export type AppRPCSchema = {
 			readHarnessImage: {
 				params: { taskId: string; projectId: string; src: string };
 				response: { dataUrl: string | null };
+			};
+			/** Replaces the newest user message `entryId` with `text` (H8 item 8): the session branches, files stay as they are. */
+			editHarnessMessage: {
+				params: { taskId: string; projectId: string; entryId: string; text: string };
+				response: { runId: string };
+			};
+			/** The composer's `/compact [instructions]`: a turn that summarizes the conversation for the model; refused while a question or approval waits. */
+			compactHarnessConversation: {
+				params: { taskId: string; projectId: string; instructions: string };
+				response: { runId: string };
+			};
+			/** The composer's `/usage`: token and cost totals from the task's session file. */
+			getHarnessUsage: {
+				params: { taskId: string; projectId: string };
+				response: HarnessUsage;
+			};
+			/** One subagent's own transcript (H9), by the `subagentId` its events carry; null when the conversation has none such. */
+			getHarnessSubagentTranscript: {
+				/** `entryId`: the stored result's own entry, which a stored card passes so an old repeated id reads its own child. */
+				params: { taskId: string; projectId: string; subagentId: string; entryId?: string };
+				response: HarnessSubagentTranscript | null;
+			};
+			/** The skills a dev3 turn loads, offered after `/skill:` in the composer. */
+			listHarnessSkills: {
+				params: Record<string, never>;
+				response: AgentSkillInfo[];
 			};
 			/** False when no turn of this task runs in this dev3. */
 			abortHarnessTurn: {

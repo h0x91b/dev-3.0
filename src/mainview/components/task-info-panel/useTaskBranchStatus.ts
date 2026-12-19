@@ -16,6 +16,7 @@ import { api } from "../../rpc";
 import { useT, type TranslationKey } from "../../i18n";
 import type { AgentPromptDelivery } from "../../../shared/agent-prompt-delivery";
 import { branchStatusCacheKey, readCachedBranchStatus, writeCachedBranchStatus } from "./branchStatusCache";
+import { BRANCH_STATUS_POLL_TIMEOUT_MS, BRANCH_STATUS_REFRESH_TIMEOUT_MS, getDefaultTaskCompareRef, requestBranchStatus } from "./branchStatusRequest";
 import { mergeCompletionBlocker } from "./mergeCompletionBlocker";
 import { moveTaskToStatus } from "../../utils/moveTaskToStatus";
 import { offerMergeCompletion } from "../../utils/offerMergeCompletion";
@@ -35,41 +36,6 @@ interface UseTaskBranchStatusParams {
 	 */
 	enabled?: boolean;
 }
-
-// The global RPC timeout is 6 minutes; a lost status request must surface as an error much sooner.
-const BRANCH_STATUS_POLL_TIMEOUT_MS = 20_000;
-const BRANCH_STATUS_REFRESH_TIMEOUT_MS = 45_000;
-
-function requestBranchStatus(
-	params: { taskId: string; projectId: string; compareRef?: string; refresh?: boolean },
-	timeoutMs: number,
-): Promise<BranchStatus> {
-	let timer: ReturnType<typeof setTimeout>;
-	const timeout = new Promise<never>((_, reject) => {
-		timer = setTimeout(
-			() => reject(new Error(`Branch status request timed out after ${timeoutMs / 1000} s`)),
-			timeoutMs,
-		);
-	});
-	return Promise.race([api.request.getBranchStatus(params), timeout]).finally(() => clearTimeout(timer));
-}
-
-function getDefaultTaskCompareRef(taskBaseBranch: string, project: Project): string {
-	// An Operations task's base is its own repo's, stored on the task; the backend resolves the ref.
-	if (project.kind === "virtual") return "";
-	const projectBaseBranch = project.defaultBaseBranch || "main";
-	const projectDefaultCompareRef = project.defaultCompareRef;
-
-	if (taskBaseBranch !== projectBaseBranch) {
-		return taskBaseBranch;
-	}
-
-	if (!projectDefaultCompareRef) {
-		return project.defaultCompareRefMode === "local" ? taskBaseBranch : "";
-	}
-	return projectDefaultCompareRef;
-}
-
 
 /**
  * A hand-off refused because a peer message sits unsent in the agent's input box is

@@ -1,4 +1,4 @@
-import { approvalBatchField } from "../../shared/approval-batch";
+import { approvalBatchField, soundBatchField } from "../../shared/approval-batch";
 import { WAKE_MODE_REQUIRED_ERROR } from "../../shared/task-hibernate";
 import type { AgentMessageSource, CustomColumn, LaunchAfterUntil, LaunchVariant, PresetPromptSource, Project, Task, TaskOrigin, TaskStatus, TaskType } from "../../shared/types";
 import { ACTIVE_STATUSES, ALL_STATUSES, LAUNCH_AFTER_UNTIL, TASK_TYPES, getTaskTitle, agentLaunchAutoApproveMs, isStatusGuardBlocked, normalizePriority, normalizeTaskType, presetPromptForTaskType, presetPromptSourceForTaskType, withPresetPrompt, withoutPresetPrompt } from "../../shared/types";
@@ -792,6 +792,8 @@ export const taskHandlers: Record<string, Handler> = {
 			// a script). It keeps today's plain-move trust to start a To Do card and
 			// nothing more — it is never reset consent (that is `task.requestReset`).
 			...(sourceTaskId ? {} : { explicitLaunch: true }),
+			// A bulk move into Your Review / Has Questions chimes once, not per task.
+			...soundBatchField(params),
 		});
 		return openDependencies.length && moved.status !== "todo" ? { ...moved, startedBlockedBy: openDependencies } : moved;
 	}),

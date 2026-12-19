@@ -47,6 +47,7 @@ exports[`command palette parity > lists the same commands for every context-flag
     "terminal command.tmuxCheatSheet",
     "app command.keyboardShortcuts",
     "app command.toggleFileExplorer",
+    "app command.toggleSidePanels",
   ],
   "{"traffic":false,"hasProject":false,"hasTask":false,"gitless":true,"remote":false}": [
     "create command.newTask",
@@ -455,6 +456,7 @@ exports[`command palette parity > lists the same commands for every context-flag
     "terminal command.tmuxCheatSheet",
     "app command.keyboardShortcuts",
     "app command.toggleFileExplorer",
+    "app command.toggleSidePanels",
   ],
   "{"traffic":false,"hasProject":true,"hasTask":true,"gitless":true,"remote":true}": [
     "create command.newTask",
@@ -500,6 +502,7 @@ exports[`command palette parity > lists the same commands for every context-flag
     "terminal command.tmuxCheatSheet",
     "app command.keyboardShortcuts",
     "app command.toggleFileExplorer",
+    "app command.toggleSidePanels",
   ],
   "{"traffic":false,"hasProject":true,"hasTask":true,"isVirtual":true,"remote":false}": [
     "create command.newTask",
@@ -540,6 +543,7 @@ exports[`command palette parity > lists the same commands for every context-flag
     "terminal command.tmuxCheatSheet",
     "app command.keyboardShortcuts",
     "app command.toggleFileExplorer",
+    "app command.toggleSidePanels",
   ],
   "{"traffic":false,"hasProject":true,"hasTask":true,"isVirtual":true,"remote":true}": [
     "create command.newTask",
@@ -579,6 +583,7 @@ exports[`command palette parity > lists the same commands for every context-flag
     "terminal command.tmuxCheatSheet",
     "app command.keyboardShortcuts",
     "app command.toggleFileExplorer",
+    "app command.toggleSidePanels",
   ],
   "{"traffic":false,"hasProject":true,"hasTask":true,"remote":false}": [
     "create command.newTask",
@@ -628,6 +633,7 @@ exports[`command palette parity > lists the same commands for every context-flag
     "terminal command.tmuxCheatSheet",
     "app command.keyboardShortcuts",
     "app command.toggleFileExplorer",
+    "app command.toggleSidePanels",
   ],
   "{"traffic":false,"hasProject":true,"hasTask":true,"remote":true}": [
     "create command.newTask",
@@ -676,6 +682,7 @@ exports[`command palette parity > lists the same commands for every context-flag
     "terminal command.tmuxCheatSheet",
     "app command.keyboardShortcuts",
     "app command.toggleFileExplorer",
+    "app command.toggleSidePanels",
   ],
   "{"traffic":true,"hasProject":false,"hasTask":false,"gitless":true,"remote":false}": [
     "create command.newTask",
@@ -1091,6 +1098,7 @@ exports[`command palette parity > lists the same commands for every context-flag
     "app command.keyboardShortcuts",
     "app command.agentTrafficLog",
     "app command.toggleFileExplorer",
+    "app command.toggleSidePanels",
   ],
   "{"traffic":true,"hasProject":true,"hasTask":true,"gitless":true,"remote":true}": [
     "create command.newTask",
@@ -1137,6 +1145,7 @@ exports[`command palette parity > lists the same commands for every context-flag
     "app command.keyboardShortcuts",
     "app command.agentTrafficLog",
     "app command.toggleFileExplorer",
+    "app command.toggleSidePanels",
   ],
   "{"traffic":true,"hasProject":true,"hasTask":true,"isVirtual":true,"remote":false}": [
     "create command.newTask",
@@ -1178,6 +1187,7 @@ exports[`command palette parity > lists the same commands for every context-flag
     "app command.keyboardShortcuts",
     "app command.agentTrafficLog",
     "app command.toggleFileExplorer",
+    "app command.toggleSidePanels",
   ],
   "{"traffic":true,"hasProject":true,"hasTask":true,"isVirtual":true,"remote":true}": [
     "create command.newTask",
@@ -1218,6 +1228,7 @@ exports[`command palette parity > lists the same commands for every context-flag
     "app command.keyboardShortcuts",
     "app command.agentTrafficLog",
     "app command.toggleFileExplorer",
+    "app command.toggleSidePanels",
   ],
   "{"traffic":true,"hasProject":true,"hasTask":true,"remote":false}": [
     "create command.newTask",
@@ -1268,6 +1279,7 @@ exports[`command palette parity > lists the same commands for every context-flag
     "app command.keyboardShortcuts",
     "app command.agentTrafficLog",
     "app command.toggleFileExplorer",
+    "app command.toggleSidePanels",
   ],
   "{"traffic":true,"hasProject":true,"hasTask":true,"remote":true}": [
     "create command.newTask",
@@ -1317,6 +1329,7 @@ exports[`command palette parity > lists the same commands for every context-flag
     "app command.keyboardShortcuts",
     "app command.agentTrafficLog",
     "app command.toggleFileExplorer",
+    "app command.toggleSidePanels",
   ],
 }
 `;

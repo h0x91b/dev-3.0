@@ -23,6 +23,8 @@ export interface FakeRequestLog {
 	meters: string[];
 	/** Every message exactly as sent, meters included: shows whether each request extends the one before it. */
 	raw: string[];
+	/** The effort pi asked for (`reasoning_effort`); absent when it sent none. */
+	reasoningEffort?: string;
 }
 
 export interface FakeOpenAI {
@@ -74,12 +76,24 @@ export const FAKE_MODELS = [
 	"fake-park-unknown",
 	"fake-park-length",
 	"fake-park-stop",
+	"fake-flaky",
+	"fake-subagent",
+	"fake-reasoning",
+	"fake-context",
+	"fake-compact",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
 export function fakeModelsJson(baseUrl: string, apiKey = "fake"): string {
 	const models = FAKE_MODELS.map((id) =>
-		id === "fake-image" ? { id, contextWindow: 128_000, input: ["text", "image"] } : { id, contextWindow: 128_000 },
+		id === "fake-image"
+			? { id, contextWindow: 128_000, input: ["text", "image"] }
+			: id === "fake-flaky"
+				? // Priced, so the attempt pi retries carries a cost (review 2662 D1): $1000 per million tokens.
+					{ id, contextWindow: 128_000, cost: { input: 1000, output: 1000, cacheRead: 0, cacheWrite: 0 } }
+				: id === "fake-reasoning"
+					? { id, contextWindow: 128_000, reasoning: true }
+					: { id, contextWindow: 128_000 },
 	);
 	return JSON.stringify({ providers: { fake: { baseUrl, api: "openai-completions", apiKey, models } } }, null, 2);
 }
@@ -108,6 +122,14 @@ export const FAKE_ASK_GHOST_FILE = "ghost-proof.txt";
 export const FAKE_PARK_FILE = "park-proof.txt";
 export const FAKE_PARK_COMMAND = `echo parked-ran >> ${FAKE_PARK_FILE}`;
 
+/** What `fake-context`'s loop step runs before it edits its own output. */
+export const FAKE_CONTEXT_LOOP_COMMAND = "echo loop-output-in-this-turn";
+/** `fake-compact`: what it asks the summary to keep, and the summary it writes when pi asks for one. */
+export const FAKE_COMPACT_INSTRUCTIONS = "keep the open task list";
+export const FAKE_COMPACT_SUMMARY = "Summary: the user asked twice; nothing is open.";
+/** Asked for by a prompt that says "slowly": its summary request waits `slowMs`, so a stop lands during it. */
+export const FAKE_COMPACT_SLOW_INSTRUCTIONS = "keep it slow";
+
 type ChatMessage = { role: string; content: unknown };
 
 function isMeter(message: ChatMessage): boolean {
@@ -125,6 +147,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 	const codexModelRequests: FakeOpenAI["codexModelRequests"] = [];
 	const strayRequests: string[] = [];
 	const encoder = new TextEncoder();
+	// `fake-flaky` fails its second call once, after streaming and reporting usage, as a dropped stream does.
+	let flakyFailed = false;
 	const server = Bun.serve({
 		port: 0,
 		hostname: "127.0.0.1",
@@ -145,6 +169,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				model: string;
 				messages?: ChatMessage[];
 				tools?: { function?: { name?: string } }[];
+				reasoning_effort?: string;
 			};
 			// dev3's meters ride on every call as user messages: logged, then set aside so the scripts below see the
 			// conversation as a model would read it.
@@ -160,6 +185,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				authorization: req.headers.get("authorization") ?? "",
 				meters,
 				raw: (body.messages ?? []).map((message) => JSON.stringify(message)),
+				...(body.reasoning_effort ? { reasoningEffort: body.reasoning_effort } : {}),
 				system: messages
 					.filter((m) => m.role === "system" || m.role === "developer")
 					.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
@@ -206,7 +232,66 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const reasoning = (...chunks: string[]) =>
 				chunks.map((reasoning_content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", reasoning_content }, finish_reason: null }] }));
 			let parts: Uint8Array[];
-			if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
+			if (body.model === "fake-flaky") {
+				const calls = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
+				parts =
+					calls === 0
+						? toolCalls([{ name: "bash", args: { command: "echo flaky" } }])
+						: !flakyFailed && calls === 1
+							? (flakyFailed = true, [
+									sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "half" }, finish_reason: null }] }),
+									sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "error" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
+								])
+							: text("done after a retry");
+			} else if (body.model === "fake-subagent") {
+				// H9: the prompt `spawn <model>[:<role>][@<effort>] …` starts one subagent per word in one message; after them it echoes their results.
+				// A word naming its provider (`openai-codex/x`) is passed as is; a bare one is a fake model.
+				const spawns = messageText(messages[promptIndex]).replace(/^.*?spawn\s*/s, "").split(/\s+/).filter(Boolean);
+				parts = afterTool
+					? text(`parent got: ${messages.slice(promptIndex + 1).filter((m) => m.role === "tool").map(messageText).join(" || ")}`)
+					: toolCalls(
+							spawns.map((spawn, index) => {
+								const [named, thinkingLevel] = spawn.split("@");
+								const [model, role] = named.split(":");
+								return {
+									name: "subagent",
+									args: { task: `child task ${index}`, label: `child ${index}`, model: model.includes("/") ? model : `fake/${model}`, ...(role ? { role } : {}), ...(thinkingLevel ? { thinkingLevel } : {}) },
+								};
+							}),
+						);
+			} else if (body.model === "fake-context") {
+				// H10a: the prompt `context <drop|replace> <needle>[ :: <text>]` lists the context, then edits the first listed
+				// entry whose line holds the needle, then answers.
+				// `context-loop …` runs a bash step first, so the edit lands on a finished step of the same turn (review 2686 W2).
+				// `context-pair …` sends the edit with a bash call beside it (`-slow`: one that sleeps), for the park and stop paths.
+				const matched = messageText(messages[promptIndex]).match(/^context(-loop|-pair-slow|-pair)?\s+(\S+)\s+(.*)$/s);
+				const [, mode, action = "drop", rest = ""] = matched ?? [];
+				const loop = mode === "-loop";
+				const beside = mode === "-pair" ? [{ name: "bash", args: { command: "echo pair-ran" } }] : mode === "-pair-slow" ? [{ name: "bash", args: { command: "sleep 5; echo slow-ran" } }] : [];
+				const [needle, replacement] = rest.split(" :: ");
+				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
+				const step = tools.length - (loop ? 1 : 0);
+				const listed = step === 1 ? messageText(tools[tools.length - 1]).split("\n").find((line) => line.includes(needle.trim())) : undefined;
+				const id = listed?.match(/^\[([^\]]+)\]/)?.[1] ?? "missing";
+				parts = !matched
+					? text("noted")
+					: step < 0
+						? toolCalls([{ name: "bash", args: { command: FAKE_CONTEXT_LOOP_COMMAND } }])
+						: step === 0
+							? toolCalls([{ name: "context_list", args: {} }])
+							: step === 1
+								? toolCalls([{ name: "context_edit", args: { edits: [{ id, action, ...(replacement ? { text: replacement } : {}) }] } }, ...beside])
+								: text(`edited: ${messageText(tools[tools.length - 1])}`);
+			} else if (body.model === "fake-compact") {
+				// H10b: calls `compact` twice (the second is refused), then answers; a summary request has no tools.
+				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
+				parts =
+					(body.tools ?? []).length === 0
+						? text(FAKE_COMPACT_SUMMARY)
+						: rounds < 2
+							? toolCalls([{ name: "compact", args: { instructions: messageText(messages[promptIndex]).includes("slowly") ? FAKE_COMPACT_SLOW_INSTRUCTIONS : FAKE_COMPACT_INSTRUCTIONS } }])
+							: text("done");
+			} else if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
 				// Review 2577 W1: calls in a message cut at the token limit (pi fails them), or under a plain `stop` (pi runs them).
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
 				parts =
@@ -264,7 +349,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = [...reasoning(...FAKE_THINKING), ...toolCalls([{ name: "bash", args: { command: FAKE_THINK_COMMAND } }])];
 			} else if (body.model === "fake-markdown") {
 				parts = text(...FAKE_MARKDOWN_REPLY);
-			} else if (afterTool || body.model === "fake-text" || body.model === "fake-slow") {
+			} else if (afterTool || body.model === "fake-text" || body.model === "fake-slow" || body.model === "fake-reasoning") {
 				parts = text(`done after ${messages.length} messages`);
 			} else if (body.model === "fake-ext") {
 				parts = toolCalls([{ name: "contract_echo", args: { text: "hi" } }]);
@@ -285,12 +370,13 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			} else if (body.model === "fake-shell-env") {
 				parts = toolCalls([{ name: "bash", args: { command: "echo GEMINI_API_KEY=$GEMINI_API_KEY" } }]);
 			} else if (body.model === "fake-env") {
-				const vars = ["PI_CODING_AGENT_DIR", "ACCOUNT_ONLY", "TASK_ONLY", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY"];
+				const vars = ["PI_CODING_AGENT_DIR", "ACCOUNT_ONLY", "TASK_ONLY", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY", "DEV3_SUBAGENT"];
 				parts = toolCalls([{ name: "bash", args: { command: `echo ${vars.map((v) => `${v}=$${v}`).join(" ")}` } }]);
 			} else {
 				parts = toolCalls([{ name: "bash", args: { command: "echo hello-from-tool task=$DEV3_TASK_ID" } }]);
 			}
-			const delay = body.model === "fake-slow" ? (options.slowMs ?? 5_000) : 0;
+			const slowSummary = body.model === "fake-compact" && (body.tools ?? []).length === 0 && messages.some((m) => messageText(m).includes(`Additional focus: ${FAKE_COMPACT_SLOW_INSTRUCTIONS}`));
+			const delay = body.model === "fake-slow" || slowSummary ? (options.slowMs ?? 5_000) : 0;
 			const gap = body.model === "fake-markdown" ? (options.markdownChunkMs ?? 0) : 0;
 			const stream = new ReadableStream({
 				async start(controller) {

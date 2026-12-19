@@ -13,7 +13,7 @@ import {
 	MERGE_COMPLETE_ELIGIBLE_STATUSES,
 	type TaskStatus,
 } from "../../shared/types";
-import { isNeedsYouSoundStatus } from "../../shared/task-sound-statuses";
+import { isNeedsYouSoundStatus, type TaskSoundStatus } from "../../shared/task-sound-statuses";
 import {
 	MERGE_PROMPT_RETRY_SUPPRESS_MS,
 	shouldSuppressMergePrompt,
@@ -172,6 +172,13 @@ function mergePromptBlocked(
 	);
 }
 
+function taskSoundEffect(
+	status: TaskSoundStatus,
+	event: Extract<LifecycleEvent, { type: "moveRequested" }>,
+): LifecycleEffect {
+	return effect({ type: "emitTaskSound", status, ...(event.soundBatchId ? { batchId: event.soundBatchId } : {}) });
+}
+
 /**
  * The needs-you chime, for a move that newly lands in Your Review or User
  * questions. Placed after the column write, which aborts the chain when a guard
@@ -183,7 +190,7 @@ function needsYouSoundEffects(
 	event: Extract<LifecycleEvent, { type: "moveRequested" }>,
 ): LifecycleEffect[] {
 	if (event.clientPlayedSound || target.status === oldStatus || !isNeedsYouSoundStatus(target.status)) return [];
-	return [effect({ type: "emitTaskSound", status: target.status as "review-by-user" | "user-questions" })];
+	return [taskSoundEffect(target.status as "review-by-user" | "user-questions", event)];
 }
 
 /**
@@ -394,7 +401,7 @@ function moveTransition(
 			// effect chain when they fail — a sound emitted at the end arrives long
 			// after the card left the column, or never (issue: silent completions
 			// from the CLI / agent approval / branch-merge auto-complete).
-			...(event.clientPlayedSound ? [] : [effect({ type: "emitTaskSound", status: terminalStatus })]),
+			...(event.clientPlayedSound ? [] : [taskSoundEffect(terminalStatus, event)]),
 			effect({ type: "clearTaskRuntime" }),
 			...(state.runtime.phase === "preparing"
 				? [effect({ type: "cancelPreparationProcesses" })]

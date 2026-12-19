@@ -4,8 +4,9 @@
  * Design: `decisions/2026/12/09/own-harness-design.md`, D1.
  */
 import type { TrustedExtensionRef } from "./trusted-extensions";
-import type { HarnessApprovalDecision, HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
+import type { HarnessApprovalDecision, HarnessParkedCall, HarnessQuestion, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
+import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 
 /** One harness turn: one user message, run to settle, then everything task-specific is dropped. */
 export interface HarnessTurnRequest {
@@ -19,8 +20,19 @@ export interface HarnessTurnRequest {
 	/** pi session id; the same id resumes the same session file. */
 	sessionId: string;
 	prompt: string;
+	/** Compacts the session (pi's `AgentSession.compact`) instead of sending `prompt`; the user's `/compact`. */
+	compact?: { instructions?: string };
+	/**
+	 * Sends `prompt` in place of the user message `entryId`, the newest one on the active branch: pi's session moves to
+	 * that message's parent first, so the old message and its replies stay in the file on a branch of their own.
+	 */
+	edit?: { entryId: string };
+	/** The account's soft and hard context limits, per model too (`limitsForModel`); omitted: the defaults (60 % and 85 %). */
+	contextLimits?: HarnessContextLimitsSetting;
 	/** Omitted: pi's own default from the account's settings. */
 	model?: { provider: string; id: string };
+	/** Reasoning effort for this turn; absent = the account's default, else pi's (never the session's last one). */
+	thinkingLevel?: string;
 	/** Branch code from someone else (a PR review): the project is never trusted. */
 	foreignCode: boolean;
 	/** The account's saved trust decision for this project; ignored for foreign code. Default false. */
@@ -42,6 +54,62 @@ export interface HarnessTurnRequest {
 	liveConfirmMs?: number;
 	/** What becomes of the batch the last turn parked, as the host decided it after its checks. */
 	decision?: HarnessTurnDecision;
+	/** Set on a one-shot subagent's turn (H9): no `ask_user`, no subagents of its own, its role's tools. */
+	subagent?: HarnessSubagentRun;
+}
+
+/** `worker` has the parent's tools; `scout` only reads. */
+export type HarnessSubagentRole = "worker" | "scout";
+
+/** A subagent's own event, to its runner only: it waits for the user (queued or asked), or stopped waiting. */
+export const SUBAGENT_CONFIRM_WAIT = "dev3_confirm_wait";
+
+export { SUBAGENT_TOOL } from "../../shared/harness-conversation";
+/** A task's subagent sessions live in this folder inside its conversation folder. */
+export const SUBAGENT_DIR = "subagents";
+/** How much of the task the start event carries: enough for a card, never the whole brief. */
+export const SUBAGENT_EVENT_TASK_CHARS = 2_000;
+
+/**
+ * Worker → host, on the parent's run: a child's lifecycle and its own tool events (H9 slice 3). `subagent_event`
+ * carries one of the child's `tool_execution_*` events as pi projected it, or its `SUBAGENT_CONFIRM_WAIT`; nothing
+ * else of the child is forwarded.
+ */
+export type HarnessSubagentEvent =
+	| {
+			type: "subagent_start";
+			subagentId: string;
+			toolCallId: string;
+			label: string;
+			role: HarnessSubagentRole;
+			model?: string;
+			/** Clipped; the full task is the first message of the child's transcript. */
+			task: string;
+			startedAt: string;
+			/** The child's pi session id, so the host finds its transcript before the parent's tool result is stored. */
+			sessionId: string;
+	  }
+	| { type: "subagent_event"; subagentId: string; event: HarnessEvent }
+	| { type: "subagent_end"; subagentId: string; outcome: HarnessTurnOutcome; usage: HarnessTurnUsage; durationMs: number };
+
+export interface HarnessSubagentRun {
+	role: HarnessSubagentRole;
+	/** The parent's session file relative to the child's folder: pi's `parentSession` header. */
+	parentSession?: string;
+}
+
+/** A turn's token use and cost, as pi totals its session; `cost` is a plain USD total. */
+export interface HarnessTurnUsage {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	/** USD at the model's list prices; only the user's bill when `priced` and billed per token. */
+	cost: number;
+	/** The model has list prices at all: a custom endpoint's model may have none. */
+	priced: boolean;
+	/** How the provider's sign-in pays: a subscription's list price is not what the user pays. */
+	billing: "subscription" | "api";
 }
 
 /** A gated batch shown to the user while the turn waits: every call with the arguments it would run with. */
@@ -52,10 +120,16 @@ export interface HarnessLiveCall extends HarnessParkedCall {
 /** How a live confirm ended: the user's Run or Don't run, or no answer in time (an abort included), so it parked. */
 export type HarnessLiveOutcome = "run" | "deny" | "parked";
 
-/** The turn's live confirm, worker to host; one `confirm-closed` follows every `confirm`. */
+/** The subagent a live confirm comes from (H9): the parent's tool call id and the label the user sees. */
+export interface HarnessConfirmSubagent {
+	subagentId: string;
+	label: string;
+}
+
+/** The turn's live confirm, worker to host; one `confirm-closed` follows every `confirm`. Sent on the parent's run id. */
 export type HarnessConfirmMessage =
-	| { type: "confirm"; confirmId: string; calls: HarnessLiveCall[] }
-	| { type: "confirm-closed"; confirmId: string; outcome: HarnessLiveOutcome };
+	| { type: "confirm"; confirmId: string; calls: HarnessLiveCall[]; subagent?: HarnessConfirmSubagent }
+	| { type: "confirm-closed"; confirmId: string; outcome: HarnessLiveOutcome; subagent?: HarnessConfirmSubagent };
 
 /** The user's answer to a live confirm, bound to its id and the ordered argument hashes it showed. */
 export interface HarnessConfirmAnswer {
@@ -70,17 +144,7 @@ export interface HarnessTurnDecision {
 	calls: HarnessParkedCall[];
 }
 
-export type HarnessTurnOutcome =
-	/** `prompt()` resolved: the run settled, or an extension handled the input. */
-	| "settled"
-	/** Aborted on request and `abort()` returned. */
-	| "aborted"
-	/** `abort()` never returned (a hung extension); the session was dropped without waiting. */
-	| "interrupted"
-	/** Setup or the run failed; `error` says why. */
-	| "error"
-	/** Never started: the session or its ledger was written by a newer pi (D2 version refusal). */
-	| "refused";
+export type { HarnessTurnOutcome } from "../../shared/harness-conversation";
 
 /** Why a turn ended early, when the host or a deadline ended it. */
 export type HarnessStopCause = "wall-deadline" | "idle-deadline" | "unresponsive-worker" | "worker-stopped";
@@ -108,6 +172,10 @@ export interface HarnessTurnResult {
 	question?: HarnessQuestion;
 	/** The batch the turn parked for the user's approval. */
 	parked?: HarnessParkedCall[];
+	/** The session's token use and cost after the turn. */
+	usage?: HarnessTurnUsage;
+	/** A subagent of this turn did not stop in time and may still run: the worker is not safe to reuse. */
+	childrenHung?: true;
 }
 
 /** A pi session event, projected to plain data (`projectSessionEvent`). */
@@ -143,6 +211,9 @@ export interface HarnessModelInfo {
 	provider: string;
 	id: string;
 	name: string;
+	contextWindow?: number;
+	/** pi's `getSupportedThinkingLevels`, only for a model with reasoning. */
+	thinkingLevels?: string[];
 }
 
 /** Taken after a full GC. `heapUsedMb` is informational: JIT code makes it swing by tens of MB. */

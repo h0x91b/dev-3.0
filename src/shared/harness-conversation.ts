@@ -12,6 +12,31 @@ export interface HarnessToolResult {
 	patch?: string;
 	/** dev3 held the call back (the `ask_user` batch rule, a cancel): it never ran, and nothing failed. */
 	notRun?: true;
+	/** A `subagent` call's child, as its stored result recorded it (H9). */
+	subagent?: HarnessSubagentSummary;
+	/** The agent shortened this result in its own context (H10a): it reads this instead of the text here. */
+	contextReplacement?: string;
+}
+
+/** dev3's own tool that starts a subagent: the host and the renderer name it from here. */
+export const SUBAGENT_TOOL = "subagent";
+
+/** One subagent as its parent's stored result describes it: what its card shows once the turn is over. */
+export interface HarnessSubagentSummary {
+	/** `<parent run>:sub:<spawn>`: the transcript RPC's key and the inspector's tab id. Results stored before v1.67 may repeat theirs. */
+	subagentId: string;
+	/** The stored result's pi entry id; absent on a result pushed before it was stored. Names that one result even when an old id repeats. */
+	entryId?: string;
+	/** The card's identity: `subagentId`, or `entry:<entryId>` for a result stored before ids were unique. */
+	cardId: string;
+	label: string;
+	role: "worker" | "scout";
+	model: string | null;
+	outcome: HarnessTurnOutcome;
+	usage: HarnessSubagentUsage;
+	durationMs: number;
+	/** Calls it asked to run that never ran: gated and unanswered, or waiting beside those. */
+	notRun: number;
 }
 
 export type HarnessBlock =
@@ -60,6 +85,8 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				text: string;
 				/** Set when dev3 delivered this turn from its inbox and every piece matches what it recorded. */
 				parts?: HarnessUserPart[];
+				/** The user edited it: it replaced an earlier message, which stays in the session on its own branch. */
+				edited?: true;
 		  }
 		| {
 				role: "assistant";
@@ -70,6 +97,8 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				error?: string;
 				/** Set when the user stopped it: whatever it has is all it wrote. */
 				stopped?: true;
+				/** The agent dropped this reply, with its tool results, from its own context (H10a); it stays here. */
+				dropped?: true;
 		  }
 		| {
 				/** What came of a parked batch (H4b-2a), as dev3's extension recorded it in the session. */
@@ -79,6 +108,12 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				parked: string[];
 				/** The calls dev3 ran after the user approved them, with their results; empty otherwise. */
 				blocks: HarnessBlock[];
+		  }
+		| {
+				/** pi summarized what came before for the model (`/compact`, or its own limit); the messages stay here. */
+				role: "compaction";
+				/** The context's size before, when pi recorded it. */
+				tokensBefore: number | null;
 		  }
 	);
 
@@ -114,6 +149,8 @@ export interface HarnessApproval {
 	reviewable: boolean;
 	/** Asked inside the running turn (H4b-2b): answered there, or parked once `until` passes unanswered. */
 	live?: { until: string };
+	/** Asked by one of the turn's subagents (H9): unanswered, its calls do not run and the subagent stops; Don't run lets it go on. */
+	subagent?: { id: string; label: string };
 }
 
 /** What a decision names: the batch parked at `parkedAt` with exactly these argument hashes, in order. */
@@ -137,6 +174,34 @@ export interface HarnessModelRef {
 
 export interface HarnessModelOption extends HarnessModelRef {
 	name: string;
+	/** The model's context window in tokens, when the runtime knows it. */
+	contextWindow?: number;
+	/** The effort levels pi offers for it, `off` first; absent for a model without reasoning. */
+	thinkingLevels?: HarnessThinkingLevel[];
+}
+
+/** pi's reasoning effort levels (`ThinkingLevel`), lowest first. */
+export const HARNESS_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export type HarnessThinkingLevel = (typeof HARNESS_THINKING_LEVELS)[number];
+
+export function isHarnessThinkingLevel(value: unknown): value is HarnessThinkingLevel {
+	return typeof value === "string" && (HARNESS_THINKING_LEVELS as readonly string[]).includes(value);
+}
+
+/** A conversation's token and cost totals (`/usage`), over the whole active branch, compacted turns included. */
+export interface HarnessUsage {
+	tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	/** What the newest reply's request held; null before the first reply and after a compaction until the next one. */
+	contextTokens: number | null;
+	/** The model of the newest reply. */
+	model: HarnessModelRef | null;
+	/** USD at list prices, without replies on a subscription sign-in (list price is not what the user pays there). */
+	costUsd: number | null;
+	/** Some replies ran on a subscription sign-in, so their cost is left out. */
+	subscription: boolean;
+	replies: number;
+	/** Roughly what the agent's own context edits took out of its context (H10a), over the whole active branch. */
+	freedTokens: number;
 }
 
 export interface HarnessComposerAccount {
@@ -152,6 +217,8 @@ export interface HarnessComposerChoice {
 	accountId: string;
 	/** Null: pi starts on the account's own default. */
 	model: HarnessModelRef | null;
+	/** Null: the account's default effort (its settings), else pi's. */
+	thinkingLevel: HarnessThinkingLevel | null;
 }
 
 export type HarnessAccountStatus = "ready" | "signed-out" | "removed" | "not-harness";
@@ -173,6 +240,9 @@ export interface FailedAgentExtension {
 	error: string;
 }
 
+/** How many of the newest run starts the host sends and the view keeps: an older run settled long ago. */
+export const MAX_RUN_STARTS = 50;
+
 export interface HarnessConversation {
 	/** The newest messages only, oldest first. */
 	messages: HarnessTranscriptMessage[];
@@ -182,6 +252,10 @@ export interface HarnessConversation {
 	runningRunId: string | null;
 	/** The running turn's unstored assistant message as streamed so far; later pushes continue it. Null with no turn. */
 	runningMessage: HarnessStreamBlock[] | null;
+	/** The running turn is the user's `/compact`. */
+	runningCompact?: true;
+	/** When the newest runs of this conversation started (ledger `run-start.at`), by run id: what tells stored messages apart by run. */
+	runStarts: Record<string, string>;
 	/** The last turn started and never ended, and no dev3 runs it now: it died with the dev3 that ran it. */
 	interrupted: boolean;
 	/** A newer dev3 continued this conversation: this one refuses its turns, so the composer is disabled. */
@@ -205,9 +279,39 @@ interface HarnessConversationEventBase {
 	runId: string;
 }
 
+/** How a harness turn ended, a subagent's included. */
+export type HarnessTurnOutcome =
+	/** `prompt()` resolved: the run settled, or an extension handled the input. */
+	| "settled"
+	/** Aborted on request and `abort()` returned. */
+	| "aborted"
+	/** `abort()` never returned (a hung extension); the session was dropped without waiting. */
+	| "interrupted"
+	/** Setup or the run failed; `error` says why. */
+	| "error"
+	/** Never started: the session or its ledger was written by a newer pi (D2 version refusal). */
+	| "refused";
+
+/** A subagent's token use and cost (H9); `cost` is the user's bill only when `priced` and billed per token. */
+export interface HarnessSubagentUsage {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	cost: number;
+	priced: boolean;
+	billing: "subscription" | "api";
+}
+
+/** A subagent's own transcript, read from its session file by `subagentId`; the renderer never sees the path. */
+export interface HarnessSubagentTranscript {
+	messages: HarnessTranscriptMessage[];
+	truncated: boolean;
+}
+
 export type HarnessConversationEvent = HarnessConversationEventBase &
 	(
-		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[] }
+		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; compact?: true; replaces?: string }
 		| { kind: "assistant-delta"; delta: string }
 		| { kind: "thinking-delta"; delta: string }
 		/** One assistant message finished; the next delta starts a new one. */
@@ -228,4 +332,28 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "restarted" }
 		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
 		| { kind: "approval"; approval: HarnessApproval | null }
+		/**
+		 * One of the turn's subagents (H9) started, as the parent's `subagent` call `toolCallId`. `subagentId` names it
+		 * in the events below and in `getHarnessSubagentTranscript`; `task` is clipped, the transcript has it whole.
+		 */
+		| { kind: "subagent-started"; subagentId: string; toolCallId: string; label: string; role: "worker" | "scout"; model: string | null; task: string; startedAt: string }
+		/** A subagent's own tool calls, shaped like the turn's own `tool-*` events. */
+		| { kind: "subagent-tool-started"; subagentId: string; toolCallId: string; name: string; args: Record<string, unknown> }
+		| { kind: "subagent-tool-progress"; subagentId: string; toolCallId: string; tail: string }
+		| { kind: "subagent-tool-ended"; subagentId: string; toolCallId: string; result: HarnessToolResult }
+		| { kind: "subagent-ended"; subagentId: string; outcome: HarnessTurnOutcome; usage: HarnessSubagentUsage; durationMs: number }
 	);
+
+/**
+ * The message the user can edit (H8 item 8): the newest user message, when they wrote it themselves and no compaction
+ * came after it. Null otherwise. The host checks the same rule again before it branches the session.
+ */
+export function editableMessageId(messages: readonly HarnessTranscriptMessage[]): string | null {
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index];
+		if (message.role === "compaction") return null;
+		if (message.role !== "user") continue;
+		return message.parts?.some((part) => part.kind === "agent-message") ? null : message.id;
+	}
+	return null;
+}

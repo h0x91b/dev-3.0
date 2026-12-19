@@ -9,19 +9,26 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { METER_CUSTOM_TYPE, meterExtension } from "./meter";
-import { isSubscriptionSignIn } from "../../shared/harness-accounts";
-import { AccountFilesRefused, createAccountRuntime, withoutCodeSettings } from "./account-dir";
+import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
+import { METER_CUSTOM_TYPE, meterExtension, subscriptionProviders } from "./meter";
+import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
-import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
-import type { HarnessConfirmAnswer, HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
+import { ASK_USER_EXTENSION, COMPACT_EXTENSION, type ApprovalDetails, approvalGate, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
+import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
+import { withoutTerminalSkills } from "./skills";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
+import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SubagentPool, subagentExtension } from "./subagents";
+import { branchForEdit, undoUnsentEdit } from "./edit";
+import { COMPACT_NOTICE_TYPE, type CompactHandle, compactExtension } from "./compact-tool";
+import { type HarnessContextLimits, limitsForModel, limitsOnWindow, reserveTokensFor } from "../../shared/harness-context-limits";
+import type { SoftLimit } from "./meter";
 
 export type PiModule = typeof import("./pi-entry");
 type AgentSession = Awaited<ReturnType<PiModule["createAgentSession"]>>["session"];
 type SettingsManager = ReturnType<PiModule["SettingsManager"]["create"]>;
+type ThinkingLevelOption = NonNullable<Parameters<PiModule["createAgentSession"]>[0]>["thinkingLevel"];
 
 export interface HarnessTurnHandle {
 	readonly done: Promise<HarnessTurnResult>;
@@ -29,6 +36,53 @@ export interface HarnessTurnHandle {
 	abort(graceMs: number): Promise<"aborted" | "interrupted" | "not-running">;
 	/** The user's answer to the live confirm; false (and ignored) unless it names the one waiting, with its hashes. */
 	answerConfirm(answer: HarnessConfirmAnswer): boolean;
+}
+
+/** The compaction settings an account's own pi settings may hold. */
+export interface OwnCompactionSettings {
+	enabled?: unknown;
+	reserveTokens?: unknown;
+	modelOverrides?: Record<string, { reserveTokens?: unknown } | undefined>;
+}
+
+/**
+ * pi's per-model `reserveTokens` for the hard limit, for every model the account has. A threshold the account's own pi
+ * settings set explicitly wins: for every model when set globally, for one model when set for it.
+ */
+export function hardLimitOverrides(
+	models: readonly { provider: string; id: string; contextWindow: number }[],
+	hardFor: (modelKey: string) => number,
+	own: OwnCompactionSettings = {},
+): Record<string, { reserveTokens: number }> {
+	if (typeof own.reserveTokens === "number") return {};
+	return Object.fromEntries(
+		models
+			.map((model) => ({ key: `${model.provider}/${model.id}`, window: model.contextWindow }))
+			.filter(({ key, window }) => window > 0 && typeof own.modelOverrides?.[key]?.reserveTokens !== "number")
+			.map(({ key, window }) => [key, { reserveTokens: reserveTokensFor(window, hardFor(key)) }]),
+	);
+}
+
+/** Where pi compacts for one model: the hard limit, or null when the account's own pi settings decide (off, or their own threshold). */
+export function compactsAt(modelKey: string | null, hard: number, own: OwnCompactionSettings = {}): number | null {
+	if (own.enabled === false || typeof own.reserveTokens === "number") return null;
+	return modelKey && typeof own.modelOverrides?.[modelKey]?.reserveTokens === "number" ? null : hard;
+}
+
+/** The meter's soft limit; none for a subagent, which has no context tools to act on it. */
+export function meterLimits(
+	request: Pick<HarnessTurnRequest, "subagent">,
+	limitsFor: (modelKey: string | null) => HarnessContextLimits,
+	own: OwnCompactionSettings = {},
+): ((modelKey: string | null, contextWindow: number | null) => SoftLimit) | null {
+	if (request.subagent) return null;
+	return (modelKey, contextWindow) => {
+		const set = limitsFor(modelKey);
+		if (compactsAt(modelKey, set.hard, own) === null) return { soft: set.soft, compactsAt: null };
+		// The words name where pi really compacts on this window, and warn before it (review 2690 N-b).
+		const acting = limitsOnWindow(set, contextWindow ?? 0);
+		return { soft: acting.soft, compactsAt: acting.hard };
+	};
 }
 
 /**
@@ -72,13 +126,6 @@ export function cancelGuard(signal: AbortSignal): ExtensionFactory {
 			if (signal.aborted) ctx.abort();
 		});
 	};
-}
-
-/** dev3 skills written for a terminal agent: a harness turn gets its own protocol instead (H4c). */
-const TERMINAL_ONLY_SKILLS: ReadonlySet<string> = new Set(["dev3", "dev3-tmux"]);
-
-export function withoutTerminalSkills<T extends { skills: { name: string }[] }>(base: T): T {
-	return { ...base, skills: base.skills.filter((skill) => !TERMINAL_ONLY_SKILLS.has(skill.name)) };
 }
 
 /**
@@ -215,13 +262,29 @@ export function projectSessionEvent(event: { type: string } & Record<string, unk
 	}
 }
 
-function lastAssistantText(session: AgentSession): { text: string; stopReason?: string } {
-	const last = session.messages[session.messages.length - 1] as { content?: unknown; stopReason?: string } | undefined;
+/** The last message's text; `assistantOnly` skips to the last assistant message (a parked batch ends on tool results). */
+function lastAssistantText(session: AgentSession, assistantOnly = false): { text: string; stopReason?: string } {
+	const messages = session.messages as { role?: string; content?: unknown; stopReason?: string }[];
+	const last = assistantOnly ? [...messages].reverse().find((message) => message.role === "assistant") : messages[messages.length - 1];
 	const content = Array.isArray(last?.content) ? (last.content as { type: string; text?: string }[]) : [];
 	return {
 		text: content.filter((c) => c.type === "text").map((c) => c.text ?? "").join(""),
 		stopReason: last?.stopReason,
 	};
+}
+
+/** Priced and billed from this turn's own model and credentials, so a parent never guesses a child's (review 2665 W4). */
+function usageOf(session: AgentSession, subscriptions: ReadonlySet<string>): HarnessTurnUsage | undefined {
+	try {
+		const { tokens, cost } = session.getSessionStats();
+		const model = session.model;
+		const prices = model?.cost;
+		const priced = prices !== undefined && (prices.input > 0 || prices.output > 0 || prices.cacheRead > 0 || prices.cacheWrite > 0);
+		const billing = model && subscriptions.has(model.provider) ? "subscription" : "api";
+		return { input: tokens.input, output: tokens.output, cacheRead: tokens.cacheRead, cacheWrite: tokens.cacheWrite, cost, priced, billing };
+	} catch {
+		return undefined;
+	}
 }
 
 function describe(error: unknown): string {
@@ -268,6 +331,21 @@ export interface HarnessTurnHooks {
 	onConfirm?: (message: HarnessConfirmMessage) => void;
 	/** Runs on the account's runtime before the model is resolved: the worker puts the live model list in. */
 	prepareRuntime?: (runtime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>) => Promise<void>;
+	/** Shared with the turn's subagents: one live confirm open at a time. Absent: the turn makes its own. */
+	confirmQueue?: ConfirmQueue;
+}
+
+/**
+ * The turn's effort: the task's pick, else the account's default (per model, then global), else pi's. Never left to pi
+ * on a resumed session, which would restore the last pick and outlive a switch back to the default (H8 item 4).
+ */
+export function thinkingLevelFor(
+	picked: string | undefined,
+	settings: { getModelThinkingLevel(provider: string, id: string): string | undefined; getDefaultThinkingLevel(): string | undefined },
+	model: { provider: string; id: string } | undefined,
+	fallback: string,
+): string {
+	return picked ?? (model ? settings.getModelThinkingLevel(model.provider, model.id) : undefined) ?? settings.getDefaultThinkingLevel() ?? fallback;
 }
 
 export function startHarnessTurn(
@@ -278,6 +356,7 @@ export function startHarnessTurn(
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
 	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime } = hooks;
+	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
 	let session: AgentSession | null = null;
 	let sessionFile: string | undefined;
@@ -287,9 +366,17 @@ export function startHarnessTurn(
 	let finished = false;
 	let aborted = false;
 	let promptSent = false;
+	/** An edit's marker: while it is still the session's leaf, the edited message never reached pi. */
+	let edit: { markerId: string; previousLeaf: string } | null = null;
 	let question: HarnessQuestion | null = null;
+	// A compaction the model asked for, running after its run settled: the turn reports once it ends.
+	let compaction: Promise<void> | null = null;
+	const compact: CompactHandle | null = request.subagent ? null : compactExtension((done) => (compaction = done));
 	let parked: HarnessParkedCall[] | null = null;
 	const cancel = new AbortController();
+	// A subagent's turn starts none of its own (depth 1).
+	const children = request.subagent ? null : new SubagentPool();
+	let subscriptions: ReadonlySet<string> = new Set();
 	let resolveDone!: (result: HarnessTurnResult) => void;
 	const done = new Promise<HarnessTurnResult>((resolve) => {
 		resolveDone = resolve;
@@ -305,7 +392,26 @@ export function startHarnessTurn(
 		finished = true;
 		markStopped();
 		unsubscribe?.();
-		const last = session ? lastAssistantText(session) : { text: "" };
+		// An edited message that never landed: the old branch is the conversation again, and a handled command did run.
+		let undone = false;
+		try {
+			undone = session && edit ? undoUnsentEdit(session, edit) : false;
+		} catch (err) {
+			// A failed append must not leave the turn unresolved: the edit's branch simply stays.
+			error = [error, `could not restore the earlier message: ${(err as Error)?.message ?? err}`].filter(Boolean).join("; ");
+		}
+		// A compact the model asked for that never ran or failed: the next turn is told (review 2690 W1).
+		const notice = session ? compact?.notice() : null;
+		if (session && notice) {
+			try {
+				session.sessionManager.appendCustomMessageEntry(COMPACT_NOTICE_TYPE, notice, false);
+			} catch (err) {
+				error = [error, `could not store the compact notice: ${(err as Error)?.message ?? err}`].filter(Boolean).join("; ");
+			}
+		}
+		// A subagent's answer is what it said last, never a tool's output.
+		const last = session ? lastAssistantText(session, request.subagent !== undefined) : { text: "" };
+		const usage = session ? usageOf(session, subscriptions) : undefined;
 		const result: HarnessTurnResult = {
 			runId: request.runId,
 			outcome,
@@ -319,16 +425,19 @@ export function startHarnessTurn(
 			lastText: last.text,
 			activeTools: session?.getActiveToolNames() ?? [],
 			durationMs: Math.round(performance.now() - startedAt),
-			promptSent,
+			promptSent: promptSent && !(undone && outcome !== "settled"),
 			...(question ? { question } : {}),
 			...(parked ? { parked } : {}),
+			...(usage ? { usage } : {}),
 		};
 		if (!session) {
 			resolveDone(result);
 			return;
 		}
-		const closing = closeSession(session, SHUTDOWN_GRACE_MS).then((closeError) => {
+		// The turn is over only once no child of it runs or holds a session (an abort ends the parent first).
+		const closing = Promise.all([closeSession(session, SHUTDOWN_GRACE_MS), children?.drain(SHUTDOWN_GRACE_MS)]).then(([closeError]) => {
 			if (closeError) result.error ??= closeError;
+			if (children?.hung) result.childrenHung = true;
 		});
 		// A hung turn is dropped, not awaited: its session closes in the background.
 		if (outcome === "interrupted") resolveDone(result);
@@ -340,8 +449,10 @@ export function startHarnessTurn(
 	const liveConfirmMs = request.liveConfirmMs ?? 0;
 	const confirm: LiveConfirm | undefined =
 		onConfirm && liveConfirmMs > 0
-			? (calls) =>
-					new Promise((resolve) => {
+			? (calls) => {
+					// A subagent's idle deadline pauses while it waits for the user, queued or asked (review 2674 N2).
+					if (request.subagent) onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true });
+					const asked = confirmQueue.run(cancel.signal, "park" as LiveConfirmAnswer, () => new Promise<LiveConfirmAnswer>((resolve) => {
 						if (cancel.signal.aborted || waiting) return resolve("park");
 						const confirmId = randomUUID();
 						let timer: ReturnType<typeof setTimeout> | undefined;
@@ -359,7 +470,9 @@ export function startHarnessTurn(
 						timer = setTimeout(() => settle("park"), liveConfirmMs);
 						cancel.signal.addEventListener("abort", onAbort, { once: true });
 						onConfirm({ type: "confirm", confirmId, calls });
-					})
+					}));
+					return request.subagent ? asked.finally(() => onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: false })) : asked;
+				}
 			: undefined;
 
 	// As pi prepares a call before its `tool_call` hooks: what a live Run approved is hashed in this form.
@@ -382,9 +495,14 @@ export function startHarnessTurn(
 		const matched = matchParkedCalls(live.agent.state.messages, decision.calls);
 		if (!matched) return { decision: "changed", parked: parkedIds, ran: [] };
 		const ran: ApprovalDetails["ran"] = [];
+		const sources = new Map(live.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
 		for (const call of matched.calls) {
 			if (cancel.signal.aborted) break;
 			const id = `${call.id}:approved`;
+			if (runsOnlyInItsTurn(call.name, sources.get(call.name))) {
+				ran.push({ id, name: call.name, args: call.arguments, result: { content: [{ type: "text", text: CALL_AGAIN_TEXT }] }, isError: true });
+				continue;
+			}
 			const tools = live.agent.state.tools;
 			emit({ type: "tool_execution_start", toolCallId: id, toolName: call.name, args: call.arguments });
 			const outcome = await pi.runToolCall({ ...call, id } as never, {
@@ -421,7 +539,13 @@ export function startHarnessTurn(
 		}
 		await prepareRuntime?.(modelRuntime);
 		// A subscription's list prices are not what the user pays: its meter shows no cost (review 2662 W3).
-		const subscriptions = new Set((await modelRuntime.listCredentials()).filter((credential) => isSubscriptionSignIn(credential.providerId, credential.type)).map((credential) => credential.providerId));
+		subscriptions = await subscriptionProviders(() => modelRuntime.listCredentials());
+		// A model the parent picked for its child must be the account's own sign-in, refused before any file or extension
+		// load (review 2665 W2, D2). The parent's model is one the Launch dialog listed; nothing re-checks it at turn time.
+		if (request.subagent && request.model && signedInModels([request.model], (provider) => modelRuntime.getProviderAuthStatus(provider)).length === 0) {
+			finish("error", `model ${request.model.provider}/${request.model.id} is not signed in for this account`);
+			return;
+		}
 		const existing = pi.SessionManager.findById(request.cwd, request.sessionId, request.sessionDir);
 		// Before open(): opening migrates an older header in place, and must never touch a newer one.
 		sessionHeaderVersion = existing ? readSessionHeaderVersion(existing) : undefined;
@@ -436,9 +560,14 @@ export function startHarnessTurn(
 			finish("refused", refusal);
 			return;
 		}
+		// Every spawn gets a fresh session: appending to another child's would mix two runs (review 2665 W1).
+		if (existing && request.subagent) {
+			finish("error", `subagent session ${request.sessionId} already exists`);
+			return;
+		}
 		const sessionManager = existing
 			? pi.SessionManager.open(existing, request.sessionDir)
-			: pi.SessionManager.create(request.cwd, request.sessionDir, { id: request.sessionId });
+			: pi.SessionManager.create(request.cwd, request.sessionDir, { id: request.sessionId, ...(request.subagent?.parentSession ? { parentSession: request.subagent.parentSession } : {}) });
 		sessionFile = sessionManager.getSessionFile();
 		sessionHeaderVersion = sessionManager.getHeader()?.version;
 
@@ -446,9 +575,13 @@ export function startHarnessTurn(
 		// before trust is resolved (the SDK default is `?? true`).
 		// Built over pi's own file storage, without the settings that load or run code (`withoutCodeSettings`).
 		const settingsManager = pi.SettingsManager.fromStorage(withoutCodeSettings(new pi.FileSettingsStorage(request.cwd, agentDir)), { projectTrusted: false });
+		const limitsFor = (modelKey: string | null) => limitsForModel(request.contextLimits, modelKey);
+		const ownCompaction = (settingsManager.getGlobalSettings().compaction ?? {}) as OwnCompactionSettings;
 		pinSettingsOverrides(settingsManager, {
 			...PI_PRIVACY_SETTINGS,
 			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
+			// The hard limit: pi's auto-compaction fires past `hard` of each model's window, whichever model the turn uses.
+			compaction: { modelOverrides: hardLimitOverrides(modelRuntime.getModels(), (key) => limitsFor(key).hard, ownCompaction) },
 		});
 		// The trusted tier: verified here again, and never on someone else's code (review 2593 W2b, W3).
 		const trustedTier = verifyTrustedExtensions(request.trustedExtensions ?? [], request.foreignCode);
@@ -470,15 +603,49 @@ export function startHarnessTurn(
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
-				{ name: ASK_USER_EXTENSION, factory: askUserExtension((asked) => (question = asked)) },
+				// A subagent cannot ask the user: a question is its answer to the parent.
+				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((asked) => (question = asked)) }]),
+				...(children
+					? [
+							{
+								name: SUBAGENT_EXTENSION,
+								factory: subagentExtension({
+									parent: request,
+									pool: children,
+									parentSessionFile: () => sessionFile,
+									emit: onEvent,
+									thinkingLevels: (wanted) => {
+										const known = modelRuntime.getModel(wanted.provider, wanted.id);
+										return known ? pi.getSupportedThinkingLevels(known) : undefined;
+									},
+									startChild: (child, onChildEvent, source) => {
+										// Every hook, decided once: a new one fails to compile here until it says what a child gets (review 2665 D3).
+										const childHooks: { [K in keyof Required<HarnessTurnHooks>]: HarnessTurnHooks[K] } = {
+											onSession,
+											whileLoadingCode,
+											prepareRuntime,
+											// Shared: one card open at a time across the turn and its children.
+											confirmQueue,
+											// Wrapped: the child asks through the parent's card, labelled with who is asking.
+											onConfirm: onConfirm ? (message: HarnessConfirmMessage) => onConfirm({ ...message, subagent: source }) : undefined,
+										};
+										return startHarnessTurn(pi, agentDir, child, onChildEvent, childHooks);
+									},
+								}),
+							},
+						]
+					: []),
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => (parked = calls), confirm, validateArgs) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
 				{ name: "mcp", factory: pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },
 				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: verifiedPartFactory(pi, part) as ExtensionFactory })),
+				// A subagent runs one short task: it has no long history to manage.
+				...(request.subagent ? [] : [{ name: CONTEXT_EXTENSION, factory: contextExtension() }]),
+				...(compact ? [{ name: COMPACT_EXTENSION, factory: compact.factory }] : []),
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
-				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ showCost: (provider) => provider === undefined || !subscriptions.has(provider) }) },
+				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterLimits(request, limitsFor, ownCompaction) }) },
 			],
 		});
 		const trusted = projectTrustFor(request);
@@ -508,7 +675,9 @@ export function startHarnessTurn(
 			resourceLoader,
 			sessionManager,
 			settingsManager,
+			thinkingLevel: thinkingLevelFor(request.thinkingLevel, settingsManager, model ?? undefined, pi.DEFAULT_THINKING_LEVEL) as ThinkingLevelOption,
 			customTools: [bash],
+			...(request.subagent?.role === "scout" ? { tools: [...SCOUT_TOOLS] } : {}),
 		});
 		onSession?.(created.session);
 		if (finished) {
@@ -528,8 +697,18 @@ export function startHarnessTurn(
 			finish("aborted");
 			return;
 		}
+		if (request.edit) {
+			const branched = await branchForEdit(session, request.edit.entryId);
+			if ("refused" in branched) {
+				finish("error", branched.refused);
+				return;
+			}
+			edit = branched;
+		}
 		promptSent = true;
-		await session.prompt(request.prompt);
+		if (request.compact) await session.compact(request.compact.instructions || undefined);
+		else await session.prompt(request.prompt);
+		if (compaction) await compaction;
 		finish(aborted ? "aborted" : "settled");
 	};
 
@@ -541,6 +720,8 @@ export function startHarnessTurn(
 			if (finished) return "not-running";
 			aborted = true;
 			cancel.abort();
+			// Children first, with half the grace: the parent's stop is theirs too, and it waits for them.
+			void children?.stopAll(graceMs / 2);
 			if (!session) {
 				finish("aborted");
 				return "aborted";
@@ -561,7 +742,7 @@ export function startHarnessTurn(
 		},
 		answerConfirm(answer) {
 			const now = waiting;
-			if (!now || now.confirmId !== answer.confirmId) return false;
+			if (!now || now.confirmId !== answer.confirmId) return children?.answerConfirm(answer) ?? false;
 			const same = now.argsHashes.length === answer.argsHashes.length && now.argsHashes.every((hash, index) => hash === answer.argsHashes[index]);
 			if (!same) return false;
 			now.settle(answer.run ? "run" : "deny");
