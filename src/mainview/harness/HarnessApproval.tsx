@@ -23,6 +23,7 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 	const [error, setError] = useState<string | null>(null);
 	const first = approval.calls[0]?.toolCallId ?? "";
 	const headingId = `harness-approval-${first}`;
+	const subagentId = `${headingId}-subagent`;
 	useEffect(() => setError(null), [first]);
 	const decide = async (run: boolean) => {
 		if (inFlight.current) return;
@@ -38,10 +39,14 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 			setSending(false);
 		}
 	};
-	const secondary = "bg-elevated text-fg shadow-[0_0_0_1px_rgb(var(--border-default))] hover:bg-elevated-hover";
-	const button = "min-h-9 rounded-lg px-3 py-1.5 text-sm active:scale-[0.96] transition-transform disabled:cursor-not-allowed disabled:opacity-60 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
+	const button = "min-h-9 text-sm max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
 	return (
-		<section className="rounded-xl bg-raised px-3.5 py-3 shadow-[0_0_0_1px_rgb(var(--border-default))]" aria-labelledby={headingId} data-testid="harness-approval">
+		<section className="dev3-ui card" aria-labelledby={approval.subagent ? `${subagentId} ${headingId}` : headingId} data-testid="harness-approval">
+			{approval.subagent && (
+				<p id={subagentId} className="mb-1 text-xs text-fg-3 text-pretty" data-testid="harness-approval-subagent">
+					{t("harness.approvalFromSubagent", { label: approval.subagent.label })}
+				</p>
+			)}
 			<h4 id={headingId} className="text-xs font-semibold text-fg-3">
 				{/* "this" or "these" follows exactly one call, not a CLDR category (Russian "one" also covers 21). */}
 				{t(approval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading")}
@@ -74,7 +79,7 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 								type="button"
 								disabled={sending}
 								onClick={() => void decide(true)}
-								className={`${button} ${secondary}`}
+								className={button}
 							>
 								{t("harness.approvalRun")}
 							</button>
@@ -88,7 +93,7 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 							type="button"
 							disabled={sending}
 							onClick={() => void decide(false)}
-							className={`${button} ${approval.reviewable ? "text-fg-2 hover:bg-raised-hover hover:text-fg" : secondary}`}
+							className={approval.reviewable ? `ghost ${button}` : button}
 							data-testid="harness-approval-deny"
 						>
 							{t("harness.approvalDeny")}
@@ -96,7 +101,9 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 					</div>
 					<p className="mt-2 text-xs text-fg-3 text-pretty" data-testid={approval.live ? "harness-approval-live" : "harness-approval-write"}>
 						{approval.live
-							? t("harness.approvalLiveWaits", { time: new Date(approval.live.until).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) })
+							? t(approval.subagent ? "harness.approvalSubagentLiveWaits" : "harness.approvalLiveWaits", {
+									time: new Date(approval.live.until).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }),
+								})
 							: t("harness.approvalWriteDeclines")}
 					</p>
 				</>

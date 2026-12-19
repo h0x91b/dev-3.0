@@ -40,6 +40,9 @@ const FLAT_COUNT_KEYS: Record<string, string> = {
 	"activity.yearsAgo": "abbreviated unit",
 	"artifactViewer.versionOf": "count is the total in 'Version N of M', never a subject",
 	"nativePaneLab.pager": "count is the total in 'Pane N of M'",
+	"sessionPanel.waitingCount": "a section heading's tally after a dot, attached to no noun",
+	"harness.dockTitleCount": "a section heading's tally after a dot, attached to no noun",
+	"sessionPanel.filesCount": "a section heading's tally after a dot, attached to no noun",
 	"infoPanel.prShowResolved": "count sits alone in parentheses",
 	"updateSim.windowFiles": "count sits alone in parentheses",
 	"task.hibernateConfirmMulti":

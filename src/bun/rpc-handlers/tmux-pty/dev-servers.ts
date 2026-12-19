@@ -17,6 +17,7 @@ import { dev3TaskTempPath } from "../../temp-paths";
 import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
 import { nativeTaskPaneCommands } from "../../native-task-panes";
 import { auxPaneAlive, auxPaneTitle, closeAuxPane, findAuxPane, nativeAuxPaneShellPid, openAuxPane } from "../../task-aux-panes";
+import { appendTargetFor, reapplyMainHalfLayout, withMainHalfLayout } from "../../main-half-layout";
 import { buildTaskLifecycleEnv, shellQuote, generatedScriptLaunch, generatedScriptName, log, writeLaunchScript } from "../shared-pure";
 import { assertPosixLaunchDialect } from "../../../shared/platform-launch";
 import { buildDevServerScript, scriptArgsProblem } from "../../dev-server-script";
@@ -220,12 +221,15 @@ async function findDevServerViewerPaneId(
 	}
 }
 
-async function killDevServerViewerPane(taskId: string, taskSession: string, devSession: string, socket: string): Promise<void> {
+async function killDevServerViewerPane(task: Task, taskSession: string, devSession: string, socket: string): Promise<void> {
+	const taskId = task.id;
 	const viewerPaneId = await findDevServerViewerPaneId(taskId, taskSession, devSession, socket);
 	if (!viewerPaneId) return;
 
-	await tmux.killPane(viewerPaneId, { socket, bestEffort: true });
-	devViewerPaneIds.delete(`${taskId}::${devSession}`);
+	await reapplyMainHalfLayout(task, socket, async () => {
+		await tmux.killPane(viewerPaneId, { socket, bestEffort: true });
+		devViewerPaneIds.delete(`${taskId}::${devSession}`);
+	});
 	log.info("Killed dev server viewer pane", { taskId: taskId.slice(0, 8), viewerPaneId });
 }
 
@@ -451,7 +455,7 @@ export async function killDevServerSession(
 			// below finishes off anything it left behind. No tmux is touched.
 			await closeAuxPane(task, "devServer", socket, opId, devServerScriptBase(name));
 		} else {
-			await killDevServerViewerPane(taskId, taskSession, devSession, socket);
+			await killDevServerViewerPane(task, taskSession, devSession, socket);
 			await tmux.killSession(devSession, { socket, bestEffort: true });
 		}
 		clearDevServerStart(taskId, name);
@@ -1028,19 +1032,23 @@ async function startOneDevServer(
 	// so a failed split (task session gone, pane too small) is not fatal.
 	let viewerPaneId: string | null = null;
 	try {
-		({ paneId: viewerPaneId } = await tmux.splitWindow({
-			target: anchor.tmuxTarget ?? taskSession,
-			// A second server splits the column the first one holds, rather than
-			// halving the agent's pane again.
-			orientation: anchor.tmuxTarget ? "vertical" : "horizontal",
-			size: "50%",
-			printPaneId: true,
-			focus,
-			env: paneEnv,
-			cwd: worktreePath,
-			command: attachCmd,
-			socket,
-		}));
+		const viewer = await withMainHalfLayout(task, socket, async (window) => {
+			const { paneId } = await tmux.splitWindow({
+				target: anchor.tmuxTarget ?? appendTargetFor(window) ?? taskSession,
+				// A second server splits the column the first one holds, rather than
+				// halving the agent's pane again.
+				orientation: anchor.tmuxTarget ? "vertical" : "horizontal",
+				size: "50%",
+				printPaneId: true,
+				focus,
+				env: paneEnv,
+				cwd: worktreePath,
+				command: attachCmd,
+				socket,
+			});
+			return { paneId: paneId ?? "" };
+		});
+		viewerPaneId = viewer.paneId || null;
 	} catch (err) {
 		if (!(err instanceof TmuxError)) throw err;
 	}

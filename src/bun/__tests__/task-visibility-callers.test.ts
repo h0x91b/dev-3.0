@@ -36,6 +36,7 @@ const CALLERS: Record<string, Classification> = {
 	"src/bun/project-config-dir.ts": { filtered: "config writes into visible tasks' worktrees only" },
 	"src/bun/rate-limit-monitor.ts": { filtered: "the sessions screen lists visible tasks" },
 	"src/bun/resource-monitor.ts": { unfiltered: "resource attribution: a hidden task's process must not look orphaned" },
+	"src/bun/rpc-handlers/agent-usage.ts": { filtered: "Claude API-profile billing lookup; a hidden harness task runs no Claude pane" },
 	"src/bun/rpc-handlers/artifact-messages.ts": { filtered: "RPC surface" },
 	"src/bun/rpc-handlers/conversation-import-handlers.ts": { filtered: "RPC surface; harness tasks import no terminal sessions" },
 	"src/bun/rpc-handlers/conversation-search-handlers.ts": { filtered: "search must not surface hidden tasks" },

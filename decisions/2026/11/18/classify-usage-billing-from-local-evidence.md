@@ -1,5 +1,7 @@
 # Classify usage billing from evidence inside each log
 
+> Superseded in part on 2026-12-02 by `decisions/2026/12/02/classify-api-key-usage-from-launch-record.md`: dev3 API-profile Claude sessions and dual-login providers with no plan login on file now count as API spend.
+
 ## Context
 Stats priced all agent usage at API rates in one "~API cost" figure, mixing real API-key spend with plan-covered usage. Every dev3 Claude account (API profiles included) symlinks `projects/` onto `~/.claude/projects`, so a transcript's location says nothing about which login produced it, and today's login says nothing about last month's sessions.
 

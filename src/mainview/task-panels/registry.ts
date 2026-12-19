@@ -1,6 +1,6 @@
 import type { Context } from "cordis";
 import type { ComponentType } from "react";
-import type { Task } from "../../shared/types";
+import type { Project, Task } from "../../shared/types";
 import type { TFunction } from "../i18n";
 import { defineAppSlot } from "../plugins/root";
 import { SlotRegistry, type SlotItem } from "../plugins/slot-registry";
@@ -30,6 +30,8 @@ export interface TaskPanelProps {
 	taskId: string;
 	/** The task's record when it is in the loaded project, for panels that read it (review, live artifact, worktree). */
 	task: Task | undefined;
+	/** The task's project, when it is loaded. */
+	project: Project | undefined;
 	presentation: TaskPanelPresentation;
 	/** Closes this panel's tab for this task. */
 	close: () => void;
@@ -41,6 +43,12 @@ export interface TaskPanelDef extends SlotItem {
 	component: ComponentType<TaskPanelProps>;
 	/** False: the tab has no ✕ and the panel closes itself (the artifact viewer's own Close). */
 	closable?: boolean;
+	/** True when the dock's "+" menu may open this panel for the task. Absent: only its own trigger opens it. */
+	openable?: (task: Task | undefined) => boolean;
+	/** On a dock wide enough for two columns, keeps a column of its own beside the tab in front (Session). */
+	pinned?: boolean;
+	/** A built-in tab that still folds into More when the strip is full, like an extension's (a conversation item). */
+	foldable?: boolean;
 }
 
 export class TaskPanelsRegistry extends SlotRegistry<TaskPanelDef> {
@@ -53,6 +61,17 @@ export const getTaskPanelsRegistry = defineAppSlot((root) => new TaskPanelsRegis
 
 // Keyed on the def, so a reloaded panel with the same id reports again.
 const reportedTitleFailures = new WeakSet<TaskPanelDef>();
+
+/** Whether "+" offers the panel for this task; a throwing `openable` counts as no. */
+export function panelOpenable(def: TaskPanelDef, task: Task | undefined): boolean {
+	if (!def.openable) return false;
+	try {
+		return def.openable(task);
+	} catch (err) {
+		reportSlotItemFailure("taskPanels", def.id, "callback", "openable() threw", err);
+		return false;
+	}
+}
 
 /** A panel's tab label; a throwing `title` falls back to its id (logged once), so the tab stays closable. */
 export function panelTitle(def: TaskPanelDef, t: TFunction): string {

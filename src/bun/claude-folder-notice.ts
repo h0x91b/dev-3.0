@@ -15,7 +15,7 @@ import { isAutoAccountId } from "../shared/agent-accounts";
 import * as data from "./data";
 import { claudeAccountRegistered } from "./agent-accounts";
 import { findConfig, getAllAgents, isClaudeCommand, resolveClaudePickLaunch } from "./agents";
-import { claudeLoginKeptOutOfGit } from "./claude-config-git";
+import { claudeLoginGitState } from "./claude-config-git";
 import { createLogger } from "./logger";
 import { resolveProjectEnv } from "./repo-config";
 import { loadSettings } from "./settings";
@@ -89,7 +89,7 @@ const realProbe: LoginProbe = {
 	platform: process.platform,
 	fileExists: existsSync,
 	keychainHasItem: (service) => keychainHasItem(service),
-	loginKeptOutOfGit: (dir) => claudeLoginKeptOutOfGit(dir),
+	loginKeptOutOfGit: (dir) => claudeLoginGitState(dir) === "out-of-git",
 };
 
 /**

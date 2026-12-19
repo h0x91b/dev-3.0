@@ -8,7 +8,8 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type HarnessAccountInfo, type HarnessAccountsState, parseHarnessSignIns, type HarnessSignIn } from "../../shared/harness-accounts";
+import { type HarnessContextLimitsSetting, type HarnessContextLimitsState, parseContextLimitsSetting } from "../../shared/harness-context-limits";
+import { harnessAccountEmail, type HarnessAccountInfo, type HarnessAccountsState, parseHarnessSignIns, type HarnessSignIn } from "../../shared/harness-accounts";
 import { DEV3_HOME } from "../paths";
 import type { HarnessAccount } from "./runner";
 
@@ -76,6 +77,45 @@ function saveRegistry(root: string, registry: Registry): void {
 	const tmp = `${target}.${process.pid}.tmp`;
 	writeFileSync(tmp, JSON.stringify(registry, null, 2), { mode: 0o600 });
 	renameSync(tmp, target);
+}
+
+/** dev3's own file in the account dir: pi never reads it, and it goes with the account. */
+const CONTEXT_LIMITS_FILE = "dev3-context-limits.json";
+
+function readJson(file: string): unknown {
+	try {
+		return JSON.parse(readFileSync(file, "utf8"));
+	} catch {
+		return null;
+	}
+}
+
+/** The account's context limits (H10c); a missing or unreadable file reads as none set. */
+export function readHarnessContextLimits(id: string, root: string = defaultHarnessAccountsRoot()): HarnessContextLimitsSetting {
+	return parseContextLimitsSetting(readJson(join(harnessAccountDir(root, id), CONTEXT_LIMITS_FILE)));
+}
+
+export function writeHarnessContextLimits(id: string, setting: HarnessContextLimitsSetting, root: string = defaultHarnessAccountsRoot()): HarnessContextLimitsSetting {
+	const clean = parseContextLimitsSetting(setting);
+	const target = join(harnessAccountDir(root, id), CONTEXT_LIMITS_FILE);
+	const tmp = `${target}.${process.pid}.tmp`;
+	writeFileSync(tmp, JSON.stringify(clean, null, 2), { mode: 0o600 });
+	renameSync(tmp, target);
+	return clean;
+}
+
+const tokenCount = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+
+/** The thresholds the account's own pi settings set explicitly, which win over dev3's hard limit (H10b). */
+export function readPiCompactionReserve(id: string, root: string = defaultHarnessAccountsRoot()): HarnessContextLimitsState["piReserve"] {
+	const settings = readJson(join(harnessAccountDir(root, id), "settings.json")) as { compaction?: { reserveTokens?: unknown; modelOverrides?: Record<string, { reserveTokens?: unknown } | undefined> } } | null;
+	const compaction = settings && typeof settings === "object" ? settings.compaction : undefined;
+	const models: Record<string, number> = {};
+	for (const [key, value] of Object.entries(compaction?.modelOverrides ?? {})) {
+		const reserve = tokenCount(value?.reserveTokens);
+		if (reserve !== null) models[key] = reserve;
+	}
+	return { global: tokenCount(compaction?.reserveTokens), models };
 }
 
 /** The account's sign-ins, from its own auth.json. */
@@ -195,7 +235,12 @@ export async function harnessAccount(accountId: string, root: string = defaultHa
 export function harnessComposerAccounts(root: string = defaultHarnessAccountsRoot()) {
 	const { accounts, defaultId } = listHarnessAccounts(root);
 	return {
-		accounts: accounts.map((account) => ({ id: account.id, label: account.label, signedIn: account.signIns.length > 0 })),
+		accounts: accounts.map((account) => ({
+			id: account.id,
+			label: account.label,
+			email: harnessAccountEmail(account),
+			signedIn: account.signIns.length > 0,
+		})),
 		activeId: defaultId,
 	};
 }

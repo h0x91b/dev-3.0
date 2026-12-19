@@ -51,6 +51,8 @@ export interface CompletionOffer {
 	 * `onChecked` once that check succeeded; only that repo is approved for removal.
 	 */
 	attachedWorktree?: AttachedWorktreeCheck;
+	/** Epoch ms the offer was made: the merged-branch list marks rows that arrive while it is open. */
+	offeredAt: number;
 	answer: (answer: CompletionOfferAnswer) => void;
 }
 
@@ -157,6 +159,7 @@ export function offerCompletion(params: OfferCompletionParams): Promise<Completi
 			...(params.noTaskView ? { noTaskView: true } : {}),
 			...(!params.noTaskView && staysOnTaskFor(params.taskId) ? { staysOnTask: true } : {}),
 			...(params.attachedWorktree ? { attachedWorktree: params.attachedWorktree } : {}),
+			offeredAt: Date.now(),
 			answer,
 		}];
 		emit();
@@ -356,7 +359,37 @@ export function isCompletionStripMounted(taskId: string): boolean {
 	return mountedStrips.has(taskId);
 }
 
+export interface CompletionAskTarget {
+	taskId: string;
+	projectId: string;
+}
+
+let askOnScreen: CompletionAskTarget | null = null;
+
+/**
+ * Marks the task whose ask is the dialog on screen, so its sidebar row can light up.
+ * Returns the release; a release for a task no longer on screen does nothing.
+ */
+export function showCompletionAskOnScreen(target: CompletionAskTarget): () => void {
+	askOnScreen = target;
+	emit();
+	return () => {
+		if (askOnScreen !== target) return;
+		askOnScreen = null;
+		emit();
+	};
+}
+
+function askOnScreenSnapshot() {
+	return askOnScreen;
+}
+
+export function useCompletionAskOnScreen(): CompletionAskTarget | null {
+	return useSyncExternalStore(subscribe, askOnScreenSnapshot, askOnScreenSnapshot);
+}
+
 export function _resetCompletionOffersForTests(): void {
+	askOnScreen = null;
 	offers = [];
 	answeredOnTask.clear();
 	handOff = null;

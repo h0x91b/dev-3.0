@@ -12,7 +12,15 @@ import { MAX_MESSAGE_SUBJECT_LENGTH, MESSAGE_SUBJECT_WORD_GUIDANCE } from "../sh
 import type { CliCommandSpec } from "../shared/codex-exec-policy";
 import { PANE_RUN_VERB } from "../bun/pane-run-store";
 import { DEV_SERVER_LOG_SINK_VERB } from "../shared/dev-server-log";
-import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
+import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA, CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED, CLI_EXIT_CODE_BULK_PARTIAL_FAILURE, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
+
+/** The bulk selectors every multi-task command shares (`src/cli/bulk.ts`). */
+const BULK_HELP = [
+	"Several tasks: --task a,b,c (repeatable) or --tasks-from <file|-> (one per line).",
+	"  Each runs exactly like the single command; one failing never stops the rest.",
+	"  Approval moves land in ONE dialog. --dry-run previews, --json prints a row",
+	`  per task. Exit 0 = all ok; a uniform failure keeps its code; mixed = ${CLI_EXIT_CODE_BULK_PARTIAL_FAILURE}.`,
+];
 
 /** One subcommand of a command group (e.g. `task create`). */
 export interface SubcommandHelp {
@@ -99,7 +107,7 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "spawn",
-				usage: "dev3 agent spawn [--task <id>] [--project <id>] [--agent <id>] [--config <id>] [--prompt <text>|-] [--handoff] [--window [name]] [--reason <text>] [--json]",
+				usage: "dev3 agent spawn [--task <id>] [--project <id>] [--agent <id>] [--config <id>] [--prompt <text>|-] [--handoff [--from <handle>] [--close-source]] [--as-main] [--window [name]] [--reason <text>] [--json]",
 				summary: "Add one agent pane to a running task, sharing its existing folder.",
 				details: [
 					"--task <id>     Target task, or the current task. Supports seq:<N>.",
@@ -109,8 +117,12 @@ const COMMANDS: CommandHelp[] = [
 					"Preset-defined credentials and provider routing still apply.",
 					"--prompt <text> Initial instructions; - reads stdin, @file reads a file.",
 					"--handoff       Also retell the target task's latest conversation.",
+					"--from <handle> With --handoff: retell this agent's own conversation instead (handle from `dev3 pane list`).",
+					"--as-main       The new agent becomes the task's main agent: task messages and the card follow it.",
+					"--close-source  With --handoff: the agent it came from quits after its current turn; its conversation stays on disk.",
+					"                Closing the main agent implies --as-main. --from, --as-main and --close-source are tmux only.",
 					"--window [name] Open the agent in its own tab (default Agents, shared; found or created) instead of a split. tmux only.",
-					"--json          Print pane ID, backend, agent/config IDs and handoff result.",
+					"--json          Print pane ID, backend, agent/config IDs, handoff result, main and the closing source.",
 					"--reason <text> Why you ask, shown in the approval dialog (plain text, max 500 chars).",
 					"From a task worktree, asks the user to approve and pick the agent in the app.",
 					"The configured launch auto-approval policy applies; decline exits 10.",
@@ -149,7 +161,7 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "exit",
-				usage: "dev3 agent exit [--agent <handle>] [--task <id>] [--project <id>] [--reason <text>] [--json]",
+				usage: "dev3 agent exit [--agent <handle> [--now]] [--task <id>] [--project <id>] [--reason <text>] [--json]",
 				summary: "End an extra agent's session after its current turn; the task and its main agent keep running.",
 				details: [
 					"Without --agent it closes the agent that runs this command; end your turn right after it returns.",
@@ -158,7 +170,22 @@ const COMMANDS: CommandHelp[] = [
 					"the conversation stays on disk, and a task note records how to resume it.",
 					"Asks the user first; Settings -> Tasks & Board can turn it off for the agent's own task only. Decline exits 10. A pane with no turn end within 5 minutes is closed hard.",
 					`The task's main agent or the AI Review agent cannot be closed: the main agent exits ${CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT}, anything that is not an extra agent exits ${CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA}.`,
-					"Asking twice for the same pane is harmless: the second call says the exit is already scheduled.",
+					"Another agent that is idle (or was just resumed) closes at once; the reply says what any wait is for.",
+					"--now (with --agent) Skip the wait for an agent with no reported turn: it is asked to quit at once. A reported turn still runs to its end.",
+					"Asking twice for the same pane is harmless: the second call says the exit is already scheduled; with --now it hurries it.",
+				],
+			},
+			{
+				name: "promote",
+				usage: "dev3 agent promote [--agent <handle>] [--task <id>] [--project <id>] [--reason <text>] [--json]",
+				summary: "Make an agent pane the task's main agent; the previous main keeps running as an extra agent.",
+				details: [
+					"Without --agent it promotes the agent that runs this command.",
+					"--agent <handle> Promote another agent of the task; the handle is the one `dev3 pane list` prints.",
+					"The main agent receives task messages sent without --agent, its turn end moves the card, and resume relaunches it first.",
+					`From a task worktree, asks the user to approve in the app; decline exits ${CLI_EXIT_CODE_LAUNCH_DECLINED}.`,
+					`A pane that cannot be the main agent (bug hunter, AI Review, exited, native terminal backend) exits ${CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED}.`,
+					"Promoting the current main agent is harmless: it says so and changes nothing.",
 				],
 			},
 		],
@@ -257,9 +284,11 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "update",
-				usage: 'dev3 task update [<id>] [--title "..."] [--description "..." | --description -] [--priority P0..P4] [--manual-completion on|off] [--self-completion on|off] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--no-depends-on [<id>[,<id>...]]] [--start-after <id> [--until completed|merged] [--agent <id> [--config <id>]] | --no-start-after] [--branch <ref> | --no-branch]',
+				usage: 'dev3 task update [<id>|--task <id>[,<id>...]|--tasks-from <file|->] [--title "..."] [--description "..." | --description -] [--priority P0..P4] [--manual-completion on|off] [--self-completion on|off] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--no-depends-on [<id>[,<id>...]]] [--start-after <id> [--until completed|merged] [--agent <id> [--config <id>]] | --no-start-after] [--branch <ref> | --no-branch]',
 				summary: "Update a task's title, description, priority, completion policy, type, epic, dependencies, start-after condition, or start branch.",
 				details: [
+					...BULK_HELP,
+					"  In bulk, --title/--description/--force/--branch are refused: per-task fields.",
 					"--title <text>        New title (cannot be empty).",
 					'--description <text>  New description ("" clears it); use - to read it from stdin.',
 					"                      A running agent never sees this — the description is its first prompt at",
@@ -297,10 +326,11 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "move",
-				usage: "dev3 task move [<id>] --status <status> [--force] [--agent <id> [--config <id>]] [--as-sender <id>] [--reason <text>]",
+				usage: "dev3 task move [<id>|--task <id>[,<id>...]|--tasks-from <file|->] --status <status> [--force] [--agent <id> [--config <id>]] [--as-sender <id>] [--reason <text>] [--dry-run] [--json]",
 				summary: "Change a task's status / column.",
 				details: [
 					"--status <status>        Target status or custom column id (required).",
+					...BULK_HELP,
 					"--if-status <status>     Only move if the current status matches.",
 					"--if-status-not <s>      Only move if the current status differs.",
 					"--tolerate-app-offline   Exit 0 (with a stderr warning) when the app is not",
@@ -345,7 +375,7 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "hibernate",
-				usage: "dev3 task hibernate [<id>] [--task <id>] [--reason <text>] [--json]",
+				usage: "dev3 task hibernate [<id>|--task <id>[,<id>...]|--tasks-from <file|->] [--reason <text>] [--dry-run] [--json]",
 				summary: "Park a task to free memory — the session bar's Hibernate button.",
 				details: [
 					"Stops the agent, the terminal and the dev server and releases the ports. Keeps the",
@@ -362,7 +392,7 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "wake",
-				usage: "dev3 task wake [<id>] [--task <id>] --resume [--allow-agent-latest] [--account <id|system>] | --shell [--reason <text>] [--json]   (a dev3 task: no flag)",
+				usage: "dev3 task wake [<id>|--task <id>[,<id>...]|--tasks-from <file|->] --resume [--allow-agent-latest] [--account <id|system>] | --shell [--reason <text>] [--dry-run] [--json]   (a dev3 task: no flag)",
 				summary: "Wake a hibernated task — the wake screen's two buttons.",
 				details: [
 					"--resume        Wake and resume the agent's saved conversation; same outcome, output",
@@ -410,9 +440,10 @@ const COMMANDS: CommandHelp[] = [
 		subcommands: [
 			{
 				name: "add",
-				usage: 'dev3 note add ("..." | --content "..." | --content - | --content @file) [--task <id>] [--source user|ai]',
+				usage: 'dev3 note add ("..." | --content "..." | --content - | --content @file) [--task <id>[,<id>...]|--tasks-from <file|->] [--source user|ai] [--dry-run] [--json]',
 				summary: "Add a note to a task.",
 				details: [
+					...BULK_HELP,
 					"--content <text>  Instead of the positional text, never together with it; - reads stdin, @file a file.",
 					"                  Text with backticks or $ is safest via - or @file: a shell expands those before dev3 runs.",
 					"--source user|ai   Note author (default ai).",
@@ -659,8 +690,9 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "add",
-				usage: "dev3 label add <id> [<id>...] [--task <id>]",
+				usage: "dev3 label add <id> [<id>...] [--task <id>[,<id>...]|--tasks-from <file|->] [--dry-run] [--json]",
 				summary: "Add labels to a task, keeping the ones it already has.",
+				details: BULK_HELP,
 			},
 			{
 				name: "remove",
@@ -1250,10 +1282,12 @@ const COMMANDS: CommandHelp[] = [
 		name: "show-media",
 		summary: "Play video and audio clips in the task's image viewer.",
 		subcommands: [],
-		usage: 'dev3 show-media <file.mp4|.webm|.mp3|.m4a|.wav|.ogg> [--caption "..."] [<path> ...] [--task <id>]',
+		usage: 'dev3 show-media <file.mp4|.webm|.mp3|.m4a|.wav|.ogg> [--caption "..."] [--vs <path> [--caption "..."]] [<path> ...] [--task <id>]',
 		details: [
 			"Same history, badge and viewer as show-image: the viewer switches to a player for a clip.",
 			"Each --caption annotates the clip it immediately follows. Up to 20 files per call; video and audio may mix.",
+			"--vs <path>  After a video: a second version of it, opened A/B compared (side by side or wipe, synced playback).",
+			"             A --caption after the --vs path describes B. Two videos only; show-image takes --vs for two images.",
 			"Video: MP4 or WebM. Audio: MP3, M4A, WAV or OGG. Anything else (FLAC, Opus in WebM, MOV, MKV) — convert it first.",
 			`Up to ${formatMediaCap(MAX_SHARED_MEDIA_BYTES)} (${MAX_SHARED_MEDIA_BYTES.toLocaleString("en-US")} bytes) per file — trim or re-encode larger clips.`,
 			"The extension picks the container; the codec inside is the engine's call. H.264/AAC MP4 and MP3 are the safest.",
@@ -1277,10 +1311,14 @@ const COMMANDS: CommandHelp[] = [
 			"--assets <paths...>   Name local CSS, classic JS, raster, video and audio assets by hand; all following paths belong to the artifact until the next flag.",
 			"                      A bundled video or audio file is capped at 16 MB, and all of them together at 48 MB; poster images count as ordinary rasters.",
 			"                      A player or link to a local media file that is not bundled or not a supported format stops the publish, naming the fix.",
+			"Size limits           Checked over every file before anything is sent or stored: 25 MB per image, CSS or JS file, 16 MB per clip,",
+			"                      48 MB for all clips, 100 MB for all bundled files, 50 MB for the page. Any file over: nothing is published, exit 55",
+			"                      lists each offending file with its size and cap. A directory bundles every matching file under it, raw renders included.",
 			"--title <text>        Viewer title (defaults to the HTML filename).",
 			"--artifact-id <slug>  Group versions under a stable id, so re-wording the title does not fork a second artifact.",
 			"--new                 Publish a separate artifact instead of a new version of the matching one.",
 			"Re-publishing adds a VERSION to the artifact with the same id (or title) — one row, switchable in the viewer.",
+			"A large file (1 MB+) that did not change since the previous version is stored as a link to that copy, not a second copy.",
 			"Artifacts with local assets download as ZIP; standalone artifacts download as HTML.",
 		],
 	},
@@ -1367,9 +1405,12 @@ const COMMANDS: CommandHelp[] = [
 					"Placement is automatic: the first run takes the right half of your pane; each later run",
 					"halves the biggest of dev3's own output panes, side by side or stacked, whichever shape",
 					"is roomier. Your pane, other agents and panes you opened are never resized.",
+					"In the task's main window, which dev3 lays out (the main agent keeps the left half), the run",
+					"instead joins the right half and every pane there is re-cut into even rows.",
 					"When nothing can be halved into two panes of at least 40x8, tmux opens the run in a new",
 					`\`Runs\` window (not switched to); native, which has no windows, exits ${CLI_EXIT_CODE_PANE_NO_ROOM} and opens nothing.`,
-					"--below          Only stack vertically (never side by side).",
+					"--below          Only stack vertically (never side by side). In a window dev3 lays out, the run",
+					"                 joins the right half either way.",
 					"--label <name>   Short human label for the pane (letters, digits, space, . _ -).",
 					"The command runs through the platform's own shell (sh -c on POSIX, Windows PowerShell",
 					"on Windows) with the task's worktree as cwd and the task's lifecycle env.",

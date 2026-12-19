@@ -9,6 +9,7 @@ vi.mock("../paths", () => ({
 	OPS_DIR: `${TEST_HOME}/ops`,
 }));
 
+import { sharedMediaUrlPath } from "../shared-media-stream";
 import { deleteSharedMedia, freeableBytes, isInProjectSharedMediaPool, planSharedMediaDelete, previewSharedMediaDelete, SharedMediaDeleteError } from "../shared-media-delete";
 
 const STORE = `${TEST_HOME}/worktrees/my-project/shared-images`;
@@ -156,6 +157,17 @@ describe("deleteSharedMedia", () => {
 		expect(removed).toMatchObject({ removedAt: 42, storedPath: a.storedPath, name: "a.mp4" });
 		expect(task.sharedVideos?.find((item) => item.id === "b")?.removedAt).toBeUndefined();
 		expect(summary).toMatchObject({ count: 1, bytes: 100, failed: [], skipped: [] });
+	});
+
+	it("forgets a deleted clip's stream token, so it does not outlive the file", async () => {
+		const a = clip("a");
+		writeFileSync(a.storedPath, "x");
+		const url = sharedMediaUrlPath(a.storedPath);
+		expect(url).not.toBeNull();
+		await deleteSharedMedia(project, "t1", ["a"], board([taskWith([a])]));
+		// A file at the same path again gets a new token: the old pair is gone.
+		writeFileSync(a.storedPath, "x");
+		expect(sharedMediaUrlPath(a.storedPath)).not.toBe(url);
 	});
 
 	it("revives the record when the unlink fails, so the user can retry", async () => {

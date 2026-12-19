@@ -18,18 +18,22 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { spawn as defaultSpawn } from "../spawn";
 import {
+	clearTmuxServerVersionMismatch,
 	dereferenceTmuxShim,
 	getTmuxBinary,
 	getTmuxServerVersionMismatch,
 	probeTmuxVersion,
+	readTmuxServerVersion,
 	selectTmuxBinary,
+	tmuxVersionMismatch,
 } from "./binary";
 import { type BoundedRunResult, type SpawnBounds, runBounded } from "./bounded-spawn";
-import type { StaleTmuxServer } from "../../shared/types";
+import type { TmuxCustomLayout } from "../../shared/main-half-layout";
+import type { TmuxServerVersionSkew } from "../../shared/types";
 import { DEFAULT_TMUX_SOCKET } from "./constants";
 import { withoutLaunchTaskWiring } from "../pane-launch-env";
 import { activeTmuxConfigPath, tmuxClientCwd } from "./config";
-import { ensureLaunchdServer, predatesLaunchdServer, staleServerBinary } from "./launchd-server";
+import { ensureLaunchdServer } from "./launchd-server";
 import { TmuxError, TmuxSpawnError, TmuxTimeoutError } from "./errors";
 import type { TmuxFormat } from "./formats";
 import { PANE_ID_FORMAT, PANE_SIGHTING_FORMAT } from "./formats";
@@ -170,18 +174,18 @@ export class TmuxClient {
 		return dereferenceTmuxShim(binaryPath);
 	}
 
-	/** A running server an older dev3 daemonized, outside launchd (macOS bundled tmux only). */
-	serverPredatesLaunchd(opts?: SocketOpt): boolean {
-		return predatesLaunchdServer({ binary: getTmuxBinary(), socket: opts?.socket ?? this.defaultSocket });
-	}
-
 	/**
-	 * A running server no known tmux can drive (`incompatible`), or whose tmux
-	 * is gone or belongs to another dev3 bundle (macOS bundled tmux only).
+	 * The live server's tmux version against the binary dev3 drives it with now; null when they match
+	 * or either cannot be read. Only a version change needs "Restart terminals": a replaced or deleted
+	 * file never does. See decisions/2026/12/18/restart-terminals-only-on-tmux-version-change.md.
 	 */
-	serverBinaryStale(opts?: SocketOpt): StaleTmuxServer | null {
-		if (getTmuxServerVersionMismatch()) return "incompatible";
-		return staleServerBinary({ binary: getTmuxBinary(), socket: opts?.socket ?? this.defaultSocket });
+	async serverVersionSkew(opts?: SocketOpt): Promise<TmuxServerVersionSkew | null> {
+		const binary = getTmuxBinary();
+		const [server, client] = await Promise.all([
+			readTmuxServerVersion(binary, opts?.socket ?? this.defaultSocket),
+			probeTmuxVersion(binary),
+		]);
+		return tmuxVersionMismatch(server, client);
 	}
 
 	/** Version skew detected against the live server, when no compatible client was found. */
@@ -277,6 +281,7 @@ export class TmuxClient {
 			throw new TmuxError(["kill-server"], result.exitCode, result.stderr);
 		}
 		removeTmuxSocketFile(socket);
+		if (socket === DEFAULT_TMUX_SOCKET) clearTmuxServerVersionMismatch();
 	}
 
 	/** `list-sessions -F` parsed through a typed format declaration. */
@@ -587,8 +592,11 @@ export class TmuxClient {
 		return this.runCommand(opts?.socket, ["select-window", "-t", target], opts);
 	}
 
-	/** `select-layout -t <target> <layout>`. */
-	selectLayout(target: string, layout: TmuxLayoutName, opts?: CommandOpts): Promise<void> {
+	/**
+	 * `select-layout -t <target> <layout>`: a preset name or a full layout string. tmux gives a
+	 * layout string's cells to panes in pane-index order and ignores the ids inside; focus stays.
+	 */
+	selectLayout(target: string, layout: TmuxLayoutName | TmuxCustomLayout, opts?: CommandOpts): Promise<void> {
 		return this.runCommand(opts?.socket, ["select-layout", "-t", target, layout], opts);
 	}
 

@@ -97,6 +97,7 @@ import {
 	providerLoginsIdentity,
 	shortCodexWorkspaceId,
 } from "../shared/agent-accounts";
+import { claudeLoginDigest } from "../shared/claude-config-dir";
 import { ENV_KEY_RE } from "../shared/env-text";
 import { posixShellQuote } from "../shared/platform-launch";
 import { writePiLoginExtension } from "../shared/pi-login-extension";
@@ -837,6 +838,15 @@ export function listClaudeAccountDirs(paths: AccountPaths = defaultAccountPaths(
 	}
 }
 
+/** Ids of every Claude API-key profile. Best-effort: empty when the registry is unreadable. */
+export function listClaudeApiProfileIds(paths: AccountPaths = defaultAccountPaths()): Set<string> {
+	try {
+		return new Set(loadRegistry(paths).claude.accounts.filter((e) => e.auth === "api").map((e) => e.id));
+	} catch {
+		return new Set();
+	}
+}
+
 /** Absolute dirs of every managed omp/pi account (each a per-account agent dir
  * with private sessions). Best-effort: [] when the registry is unreadable. */
 export function listAgentDirAccountDirs(kind: AgentDirAccountKind, paths: AccountPaths = defaultAccountPaths()): string[] {
@@ -937,11 +947,20 @@ export function claudeAccountRegistered(id: string, paths: AccountPaths = defaul
 /** The subscription account `configDir` is signed in to (same person, same org), if any:
  *  a session in that folder spends this account's quota. */
 export function claudeAccountForConfigDir(configDir: string, paths: AccountPaths = defaultAccountPaths()): string | null {
-	const identity = readClaudeConfigDirIdentity(configDir);
-	if (!identity?.accountId) return null;
-	const entry = loadRegistry(paths).claude.accounts.find(
-		(e) => e.auth !== "api" && sameClaudeLogin(claudeAccountIdentity(e.id, paths), identity),
-	);
+	return claudeAccountForIdentity(readClaudeConfigDirIdentity(configDir), undefined, paths);
+}
+
+export function claudeAccountForIdentity(
+	identity: AgentAccountIdentity | null,
+	savedDigest: string | undefined,
+	paths: AccountPaths = defaultAccountPaths(),
+): string | null {
+	if (!identity?.accountId && !savedDigest) return null;
+	const entry = loadRegistry(paths).claude.accounts.find((account) => {
+		if (account.auth === "api") return false;
+		const managed = claudeAccountIdentity(account.id, paths);
+		return identity?.accountId ? sameClaudeLogin(managed, identity) : claudeLoginDigest(managed) === savedDigest;
+	});
 	return entry?.id ?? null;
 }
 

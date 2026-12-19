@@ -28,11 +28,11 @@ export function findSkillToken(text: string, caret: number, invocationPrefixes =
 }
 
 /** Filter skills by query: prefix matches first, then substring matches. */
-export function filterSkills(skills: AgentSkillInfo[], query: string): AgentSkillInfo[] {
+export function filterSkills<T extends { name: string }>(skills: readonly T[], query: string): T[] {
 	const q = query.toLowerCase();
 	if (!q) return skills.slice(0, MAX_SUGGESTIONS);
-	const prefix: AgentSkillInfo[] = [];
-	const substring: AgentSkillInfo[] = [];
+	const prefix: T[] = [];
+	const substring: T[] = [];
 	for (const skill of skills) {
 		const name = skill.name.toLowerCase();
 		if (name.startsWith(q)) prefix.push(skill);

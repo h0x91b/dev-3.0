@@ -114,13 +114,27 @@ export function createLiveHandlers(deps: LiveHandlerDeps): Record<string, Handle
 				: [];
 			const title = typeof params.title === "string" && params.title.trim() ? params.title.trim() : task.liveArtifact?.page.title;
 			let page: SharedArtifact;
+			const reused = { assets: 0, bytes: 0 };
 			try {
-				page = saveSharedArtifact(project, str(params, "htmlPath"), assetPaths, title, { forceNew: true });
+				page = saveSharedArtifact(project, str(params, "htmlPath"), assetPaths, title, {
+					forceNew: true,
+					// Each publish replaces the page, so the current page is the earlier version.
+					reuseFrom: () => task.liveArtifact?.page.assets ?? [],
+					onReuse: ({ bytes }) => {
+						reused.assets += 1;
+						reused.bytes += bytes;
+					},
+				});
 			} catch (error) {
 				if (error instanceof SharedArtifactError) throw new LiveStoreError(error.message);
 				throw error;
 			}
-			return { taskId: task.id, liveArtifact: await setLivePage(project, task, page, deps.push()) };
+			return {
+				taskId: task.id,
+				liveArtifact: await setLivePage(project, task, page, deps.push()),
+				reusedAssets: reused.assets,
+				reusedBytes: reused.bytes,
+			};
 		},
 
 		"live.adopt": async (params) => {

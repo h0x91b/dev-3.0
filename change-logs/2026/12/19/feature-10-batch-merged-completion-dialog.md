@@ -1,0 +1,3 @@
+Short: One checklist for many merged tasks
+
+When several tasks' branches have merged, dev3 now asks about them all in one dialog: a checklist grouped by project, where each row shows the task's number, priority, title, result, labels and merged branch, unfolds to the full description, and offers "I'll complete it myself" from its menu. Complete finishes the ticked tasks with a single chime and leaves the unticked ones to ask again after their next merge; a merge that lands while the list is open joins it instead of opening another dialog, and a lone merge still gets the familiar single dialog.

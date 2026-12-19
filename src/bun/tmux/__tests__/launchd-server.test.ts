@@ -4,8 +4,6 @@ import {
 	buildLaunchdPlist,
 	ensureLaunchdServer,
 	launchdLabel,
-	predatesLaunchdServer,
-	staleServerBinary,
 	usesLaunchdServer,
 } from "../launchd-server";
 
@@ -330,107 +328,5 @@ describe("ensureLaunchdServer bundle mirror", () => {
 		ensureLaunchdServer(OPTS, unmirrored.deps);
 		expect(unmirrored.deferred).toHaveLength(0);
 		expect(unmirrored.removed).not.toContain(`${MIRRORS}/7`);
-	});
-});
-
-describe("predatesLaunchdServer", () => {
-	function deps(server: { exitCode: number; pid?: string }, job: { exitCode: number; out?: string }): LaunchdServerDeps {
-		const enc = (text: string) => new TextEncoder().encode(text);
-		return {
-			...fakeDeps().deps,
-			spawnSync: (cmd) => cmd[0] === "launchctl"
-				? { exitCode: job.exitCode, stdout: enc(job.out ?? "") }
-				: { exitCode: server.exitCode, stdout: enc(server.pid ?? "") },
-		};
-	}
-	const JOB = (pid: number) => `gui/502/${LABEL} = {\n\tstate = running\n\tpid = ${pid}\n\t\tstate = active\n}`;
-
-	it("flags a live server that launchd does not own", () => {
-		expect(predatesLaunchdServer(OPTS, deps({ exitCode: 0, pid: "16123" }, { exitCode: 113 }))).toBe(true);
-		expect(predatesLaunchdServer(OPTS, deps({ exitCode: 0, pid: "16123" }, { exitCode: 0, out: JOB(999) }))).toBe(true);
-	});
-
-	it("stays quiet for a launchd-owned, missing or unreadable server", () => {
-		expect(predatesLaunchdServer(OPTS, deps({ exitCode: 0, pid: "16123" }, { exitCode: 0, out: JOB(16123) }))).toBe(false);
-		expect(predatesLaunchdServer(OPTS, deps({ exitCode: 1 }, { exitCode: 113 }))).toBe(false);
-		expect(predatesLaunchdServer(OPTS, deps({ exitCode: 0, pid: "16123" }, { exitCode: 1 }))).toBe(false);
-		expect(predatesLaunchdServer(OPTS, deps({ exitCode: 0, pid: "garbage" }, { exitCode: 113 }))).toBe(false);
-		expect(predatesLaunchdServer({ ...OPTS, binary: "/opt/homebrew/bin/tmux" }, deps({ exitCode: 0, pid: "1" }, { exitCode: 113 }))).toBe(false);
-	});
-});
-
-describe("staleServerBinary", () => {
-	const enc = (text: string) => new TextEncoder().encode(text);
-	const LSOF = (path: string, inode = 100, links: number | null = 1) =>
-		`p16123\nftxt\ni${inode}\n${links === null ? "" : `k${links}\n`}n${path}\nftxt\ni9\nk1\nn/usr/lib/dyld\n`;
-	function deps(
-		server: { exitCode: number; pid?: string },
-		lsof: { exitCode: number; out?: string },
-		existing: string[] = [],
-		inodes: Record<string, number> = {},
-	) {
-		const calls: string[][] = [];
-		const d: LaunchdServerDeps = {
-			...fakeDeps({ inodes }).deps,
-			spawnSync: (cmd) => {
-				calls.push(cmd);
-				return cmd[0] === "/usr/sbin/lsof"
-					? { exitCode: lsof.exitCode, stdout: enc(lsof.out ?? "") }
-					: { exitCode: server.exitCode, stdout: enc(server.pid ?? "") };
-			},
-			pathExists: (path) => existing.includes(path),
-		};
-		return { d, calls };
-	}
-	const OLD = "/Users/u/dev3-app-backup.app/Contents/Resources/app/tmux/tmux";
-	const SERVER = { exitCode: 0, pid: "16123" };
-
-	// The updater, brew and a DMG reinstall put a new bundle at the old path; what matters is whether
-	// the server's own file still has a link, which lsof reports as its link count.
-	it("reads the executable, inode and link count from lsof and stays quiet for this app's own tmux, via the shim too", () => {
-		const { d, calls } = deps(SERVER, { exitCode: 0, out: LSOF(BUNDLED) }, [BUNDLED], { [BUNDLED]: 100 });
-		expect(staleServerBinary(OPTS, d)).toBeNull();
-		expect(calls[1]).toEqual(["/usr/sbin/lsof", "-a", "-p", "16123", "-d", "txt", "-Fikn"]);
-		expect(staleServerBinary({ ...OPTS, binary: SHIM }, deps(SERVER, { exitCode: 0, out: LSOF(BUNDLED) }, [BUNDLED]).d)).toBeNull();
-	});
-
-	// macOS 27: tccd denies a server whose file is gone even when an update put a new tmux at the same path.
-	it("reports this app's own tmux once it has no links (k0), or without a link count, once its path holds another inode", () => {
-		const stale = (links: number | null, onDisk: number) =>
-			staleServerBinary(OPTS, deps(SERVER, { exitCode: 0, out: LSOF(BUNDLED, 100, links) }, [BUNDLED], { [BUNDLED]: onDisk }).d);
-		expect(stale(0, 200)).toBe("deleted");
-		expect(stale(null, 200)).toBe("deleted");
-		expect(stale(null, 100)).toBeNull();
-		// A file that keeps a link elsewhere is not gone, even if its reported path was replaced.
-		expect(stale(1, 200)).toBeNull();
-	});
-
-	// lsof names a hardlinked file by the link last looked up; once the bundle is gone it prints the bare basename.
-	it("recognises a mirror-hosted server by its inode dir whatever path lsof names, and reports a deleted mirror", () => {
-		expect(staleServerBinary(OPTS, deps(SERVER, { exitCode: 0, out: LSOF(MIRRORED(7), 7) }, [MIRRORED(7), `${MIRRORS}/7`]).d)).toBeNull();
-		expect(staleServerBinary(OPTS, deps(SERVER, { exitCode: 0, out: LSOF("/tmux", 7) }, [`${MIRRORS}/7`]).d)).toBeNull();
-		expect(staleServerBinary(OPTS, deps(SERVER, { exitCode: 0, out: LSOF("/tmux", 7) }).d)).toBeNull();
-		expect(staleServerBinary(OPTS, deps(SERVER, { exitCode: 0, out: LSOF(MIRRORED(7), 7, 0) }).d)).toBe("deleted");
-	});
-
-	it("reports an executable with nothing left at its path, or in another still present dev3 bundle", () => {
-		expect(staleServerBinary(OPTS, deps(SERVER, { exitCode: 0, out: LSOF(OLD, 100, null) }).d)).toBe("deleted");
-		expect(staleServerBinary(OPTS, deps(SERVER, { exitCode: 0, out: LSOF(OLD) }, [OLD]).d)).toBe("elsewhere");
-	});
-
-	const QUIET = [
-		["a present non-bundle tmux", SERVER, { exitCode: 0, out: LSOF("/opt/homebrew/bin/tmux") }, ["/opt/homebrew/bin/tmux"], OPTS, "darwin"],
-		["a missing server", { exitCode: 1 }, { exitCode: 0, out: LSOF(OLD) }, [], OPTS, "darwin"],
-		["a failed lsof", SERVER, { exitCode: 1 }, [], OPTS, "darwin"],
-		["an lsof with no txt path", SERVER, { exitCode: 0, out: "p16123\n" }, [], OPTS, "darwin"],
-		["a non-bundled client", { exitCode: 0, pid: "1" }, { exitCode: 0, out: LSOF(OLD) }, [], { ...OPTS, binary: "/opt/homebrew/bin/tmux" }, "darwin"],
-		["Linux", SERVER, { exitCode: 0, out: LSOF(OLD) }, [], OPTS, "linux"],
-	] as const;
-
-	it("stays quiet for a non-bundle tmux, a missing server, a failed or empty lsof, a non-bundled client, and Linux", () => {
-		for (const [name, server, lsof, existing, opts, platform] of QUIET) {
-			const { d } = deps(server, lsof, [...existing]);
-			expect(staleServerBinary(opts, { ...d, platform }), name).toBeNull();
-		}
 	});
 });

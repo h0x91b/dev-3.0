@@ -4,7 +4,7 @@ import type { RPCSchema } from "electrobun/bun";
 import type { PageMemoryCounters } from "../page-memory";
 import type { ConversationMatch } from "../conversation-search-core";
 import type { ImportConversationsResult, ImportableConversationView } from "../conversation-import-model";
-import type { HandoffPreview, SpawnAgentResult } from "../conversation-handoff-model";
+import type { SpawnAgentResult, TaskHandoffOptions } from "../conversation-handoff-model";
 import type { TaskConversationView } from "../task-conversation-model";
 import type { AgentRateLimitsReport } from "../rate-limits";
 import type { LibraryReport } from "../library";
@@ -14,6 +14,7 @@ import type { AccountLoginState, AgentAccount, AgentAccountKind, AgentAccountsSt
 import type { TerminalBackendIdentity } from "../terminal-backend-identity";
 import type { SelectionQuoteResult } from "../selection-quote";
 import type { TaskPaneState, TaskPaneAction, TmuxCloseWindowResult } from "../task-panes";
+import type { MainAgentOutcome } from "../main-agent";
 import type { DeepLinkNav } from "../deep-link";
 import type { TaskPrRefPreview, TaskPrRefResolution } from "../task-refs";
 import type { GitHubRefPreview } from "../github-refs";
@@ -31,7 +32,8 @@ import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./ch
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
-import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef } from "../harness-conversation";
+import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
+import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPromptImage, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessUsage } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -71,6 +73,8 @@ import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../claude-fol
 /** Renderer translation keys a host-raised toast may carry; the English `message` stays its fallback. */
 export type CliToastMessageKey =
 	| "kanban.launchAccountRemoved"
+	| "kanban.claudeFolderLoginExposed"
+	| "kanban.claudeFolderGitError"
 	| "kanban.launchAwsProfileMissing"
 	| "kanban.awsProfilesChangedFromCli"
 	| "kanban.handoffHeldBehindPrompt"
@@ -84,7 +88,9 @@ export type CliToastMessageKey =
 	| "kanban.cleanupNoStatusDeleted"
 	| "kanban.cleanupCouldNotStart"
 	| "kanban.cleanupCouldNotStartDeleted"
-	| "kanban.openCodeSetupWatchExpired";
+	| "kanban.openCodeSetupWatchExpired"
+	| "terminal.restoreDone"
+	| "terminal.restorePartial";
 
 export type RendererLogLevel = "debug" | "info" | "warn" | "error";
 
@@ -657,7 +663,7 @@ export type AppRPCSchema = {
 			};
 			/** The Claude login a project pins via `CLAUDE_CONFIG_DIR` in its env. */
 			getProjectClaudeLogin: {
-				params: { projectId: string };
+				params: { projectId: string; purpose: "launch" | "usage" };
 				response: ProjectClaudeLogin;
 			};
 			/** Where each launch-picker row (no pick, each account) runs a Claude session. */
@@ -886,6 +892,16 @@ export type AppRPCSchema = {
 				params: { accountId: string };
 				response: HarnessAccountsState;
 			};
+			/** One account's context limits (H10c) and the reserveTokens its own pi settings set, which win. */
+			getHarnessContextLimits: {
+				params: { accountId: string };
+				response: HarnessContextLimitsState;
+			};
+			/** Stores the limits cleaned; tasks read them as their next turn starts. */
+			setHarnessContextLimits: {
+				params: { accountId: string; setting: HarnessContextLimitsSetting };
+				response: HarnessContextLimitsState;
+			};
 			removeHarnessAccount: {
 				params: { accountId: string };
 				response: HarnessAccountsState;
@@ -934,6 +950,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; model: HarnessModelRef | null };
 				response: HarnessComposerState;
 			};
+			/** The effort for the variant's next turns (null: the account's default); stored in `Task.harnessThinkingLevel`. */
+			setHarnessThinkingLevel: {
+				params: { taskId: string; projectId: string; level: HarnessThinkingLevel | null };
+				response: HarnessComposerState;
+			};
 			/** Wakes a hibernated dev3 task; what waited in its inbox is sent to its agent. */
 			wakeDev3Task: {
 				params: { taskId: string; projectId: string };
@@ -945,7 +966,7 @@ export type AppRPCSchema = {
 			};
 			/** Resolves once the turn holds the task's lock; its progress arrives as `harnessConversationEvent`. */
 			sendHarnessMessage: {
-				params: { taskId: string; projectId: string; text: string };
+				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[] };
 				response: { runId: string };
 			};
 			/**
@@ -966,6 +987,37 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; src: string };
 				response: { dataUrl: string | null };
 			};
+			/** One image the user attached to message `entryId`, by its place among that message's images; null when gone. */
+			readHarnessMessageImage: {
+				params: { taskId: string; projectId: string; entryId: string; index: number };
+				response: { dataUrl: string | null };
+			};
+			/** Replaces the newest user message `entryId` with `text` (H8 item 8): the session branches, files stay as they are. */
+			editHarnessMessage: {
+				params: { taskId: string; projectId: string; entryId: string; text: string; images?: HarnessPromptImage[] };
+				response: { runId: string };
+			};
+			/** The composer's `/compact [instructions]`: a turn that summarizes the conversation for the model; refused while a question or approval waits. */
+			compactHarnessConversation: {
+				params: { taskId: string; projectId: string; instructions: string };
+				response: { runId: string };
+			};
+			/** The composer's `/usage`: token and cost totals from the task's session file. */
+			getHarnessUsage: {
+				params: { taskId: string; projectId: string };
+				response: HarnessUsage;
+			};
+			/** One subagent's own transcript (H9), by the `subagentId` its events carry; null when the conversation has none such. */
+			getHarnessSubagentTranscript: {
+				/** `entryId`: the stored result's own entry, which a stored card passes so an old repeated id reads its own child. */
+				params: { taskId: string; projectId: string; subagentId: string; entryId?: string };
+				response: HarnessSubagentTranscript | null;
+			};
+			/** The skills a dev3 turn loads, offered after `/skill:` in the composer. */
+			listHarnessSkills: {
+				params: Record<string, never>;
+				response: AgentSkillInfo[];
+			};
 			/** False when no turn of this task runs in this dev3. */
 			abortHarnessTurn: {
 				params: { taskId: string; projectId: string };
@@ -982,7 +1034,8 @@ export type AppRPCSchema = {
 				// approval, where no renderer played locally and the push is the sound.
 				// `approvedAttachedRepo`: the attached repo the user's unsaved-work dialog checked; a close removes
 				// a git worktree in the task's own folder only when it is still this one.
-				params: { taskId: string; projectId: string; newStatus: TaskStatus; force?: boolean; clientPlayedSound?: boolean; approvedAttachedRepo?: string | null };
+				// `soundBatchId`: moves the user made with one click (the merged-branch list) share one chime.
+				params: { taskId: string; projectId: string; newStatus: TaskStatus; force?: boolean; clientPlayedSound?: boolean; soundBatchId?: string; approvedAttachedRepo?: string | null };
 				response: Task;
 			};
 			// View → Debug probe: fires the same `taskSound` push a real CLI /
@@ -1374,10 +1427,10 @@ export type AppRPCSchema = {
 				params: void;
 				response: TmuxRestartImpact | null;
 			};
-			/** Kill the default tmux server; open task terminals end and offer to resume. */
+			/** Kill the default tmux server, then resume in the background the `restoring` tasks whose agent ran on it. */
 			restartTmuxServer: {
 				params: void;
-				response: { ok: true };
+				response: { ok: true; restoring: number };
 			};
 			checkGhAvailable: {
 				params: void;
@@ -1783,6 +1836,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; action: TaskPaneAction };
 				response: TaskPaneState;
 			};
+			/** Make another live agent pane the task's main agent (tmux only). */
+			setMainAgentPane: {
+				params: { taskId: string; paneId: string };
+				response: MainAgentOutcome;
+			};
 			tmuxNewWindow: {
 				params: { taskId: string };
 				response: void;
@@ -1845,15 +1903,21 @@ export type AppRPCSchema = {
 					accountId?: string | null;
 					bedrockProfile?: string | null;
 					handoff?: boolean;
+					/** With `handoff`: retell this agent pane's own conversation. tmux only. */
+					handoffFromPaneId?: string;
+					/** The new agent becomes the task's main agent. tmux only. */
+					asMain?: boolean;
+					/** With `handoff`: close the agent it came from after its current turn. tmux only. */
+					closeSource?: boolean;
 					/** The user asked for this pane from the UI: focus moves to it. Absent → background. */
 					focus?: boolean;
 				};
 				response: SpawnAgentResult;
 			};
-			/** What a handoff from this task would retell, or null when nothing has. */
+			/** What a handoff from this task would retell (the newest conversation, and each live agent's own), or null when nothing has. */
 			previewTaskHandoff: {
 				params: { taskId: string; projectId: string };
-				response: HandoffPreview | null;
+				response: TaskHandoffOptions | null;
 			};
 			/** Extra agents of a native task (not in sessionState.panes), with their launch account. */
 			getNativeTaskAgents: {
@@ -2500,6 +2564,7 @@ export type AppRPCSchema = {
 			 * the version.
 			 */
 			updateAvailable: { version: string; changelog?: UpdateChangelog; silent?: boolean };
+			/** `branchName` is what landed: the task's branch, or a review task's reviewed PR (`#N title`). */
 			branchMerged: { taskId: string; projectId: string; taskTitle: string; branchName: string; fingerprint: string | null; subject: TaskDialogSubject; shouldPrompt?: boolean; shouldNotify?: boolean };
 			manualCompletionChanged: { taskId: string; projectId: string; manualCompletion: boolean; selfCompletion?: boolean; taskSeq?: number; taskTitle?: string; projectName?: string };
 			/**

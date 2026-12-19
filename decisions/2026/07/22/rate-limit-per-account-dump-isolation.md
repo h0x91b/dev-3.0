@@ -10,7 +10,7 @@ logins could only ever see one or two at a time.
 
 ## Investigation
 
-`dev3 statusline` (`src/cli/commands/statusline.ts`, `dumpPayload`) wrote the
+`dev3 statusline` (`src/cli/commands/statusline.ts`) wrote the
 payload to the shared `~/.dev3.0/data/rate-limits/claude.json` on **every**
 refresh, plus a per-account file only when a managed account id env was set.
 `claude.json` is a single slot keyed by whatever `accountId` it last carried, so
@@ -22,7 +22,7 @@ recently-used accounts had no surviving record.
 
 ## Decision
 
-- `claudeDumpFilePaths(accountId)` (exported, unit-tested) now routes writes:
+- `claudeDumpFilePath(accountId)` (exported, unit-tested) now routes writes:
   a managed account writes **only** its per-account file
   (`rate-limits/claude/<id>.json`); the system login (no managed id) writes
   **only** `claude.json`. No session clobbers another's slot.

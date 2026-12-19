@@ -1,5 +1,12 @@
 # The launchd tmux server runs from a hardlink mirror of the bundle
 
+> Superseded in part on 2026-12-18 by `decisions/2026/12/18/restart-terminals-only-on-tmux-version-change.md`: `staleServerBinary` is gone, so a `k0` executable no
+> longer raises "Restart terminals"; that pill fires only on a tmux version change. The mirror itself stays.
+
+> Superseded in part on 2026-12-11 by `decisions/2026/12/11/stale-tmux-server-pill.md`: in the field
+> the mirror did not keep access once an update or reinstall replaced the bundle, so a mirror that
+> holds the file's last link is now reported stale.
+>
 > Amended on 2026-12-02: the prune scan measured ~1.7 s on a loaded Mac, not ~0.15 s, and ran through
 > `spawnSync` in the main process; it now runs async through `runLsof` with a 10 s bound.
 

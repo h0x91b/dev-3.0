@@ -1,4 +1,5 @@
 import { mainPaneEntry } from "../../shared/main-pane-entry";
+import { soundBatchField } from "../../shared/approval-batch";
 import type { TaskCompletionOwner, AgentFamily, ReviewedPullRequest, AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, LaunchAfterUntil, LaunchVariant, NativeTerminalAvailability, Project, Task, TaskOrigin, TaskPriority, TaskResetConsent, TaskResetResult, TaskStatus, TaskTerminalBackendInfo, TaskType } from "../../shared/types";
 import { rememberVariantBedrockProfile } from "../bedrock-profile-pref";
 import type { TerminalBackendIdentity } from "../../shared/terminal-backend-identity";
@@ -55,15 +56,18 @@ function scratchPlaceholder(now: Date = new Date()): string {
  * from — a fork remote's `owner/x` asks for that owner's PR, never a namesake
  * branch on another fork. Null when there is none or gh cannot answer.
  */
-async function pullRequestForReviewRef(project: Project, existingBranch: string) {
+/** `headSha` is the commit the review sits on; it vouches for a PR that is no longer open. */
+async function pullRequestForReviewRef(project: Project, existingBranch: string, headSha?: string | null) {
 	const branch = await git.localBranchNameForRef(project.path, existingBranch);
 	const forkOwner = await git.forkRemoteOf(project.path, existingBranch);
-	const pr = await github.findPullRequestForHead(project, project.path, branch, { forkOwner, timeoutMs: 15_000 });
+	const sha = headSha ?? await git.resolveRef(project.path, existingBranch);
+	const pr = await github.findPullRequestForHead(project, project.path, branch, { forkOwner, headSha: sha, timeoutMs: 15_000 });
 	return { branch, pr };
 }
 
-function reviewedPrOf(pr: { number: number; url: string } | null): ReviewedPullRequest | null {
-	return pr?.url ? { number: pr.number, url: pr.url } : null;
+function reviewedPrOf(pr: { number: number; url: string; title?: string | null } | null): ReviewedPullRequest | null {
+	if (!pr?.url) return null;
+	return { number: pr.number, url: pr.url, ...(pr.title ? { title: pr.title } : {}) };
 }
 
 /**
@@ -112,7 +116,8 @@ export async function resolveReviewedPr(params: { projectId: string; taskId: str
 	if (pending) return pending;
 	const lookup = (async () => {
 		try {
-			const reviewedPr = reviewedPrOf((await pullRequestForReviewRef(project, task.existingBranch!)).pr);
+			const headSha = task.worktreePath ? await git.getHeadSha(task.worktreePath) : null;
+			const reviewedPr = reviewedPrOf((await pullRequestForReviewRef(project, task.existingBranch!, headSha)).pr);
 			if (!reviewedPr) return null;
 			const updated = await data.updateTask(project, task.id, { reviewedPr });
 			getPushMessage()?.("taskUpdated", { projectId: project.id, task: updated });
@@ -375,10 +380,13 @@ export async function moveTask(params: {
 	ifStatus?: string;
 	ifStatusNot?: string;
 	clientPlayedSound?: boolean;
+	/** See the event field of the same name. */
+	soundBatchId?: string;
 	/** The attached repo the user's dialog checked — see the event field of the same name. */
 	approvedAttachedRepo?: string | null;
 	/** The move raises no questions badge: the caller raises its own, or the user just acted. */
 	skipQuestionsBadge?: boolean;
+	usageLimit?: Task["usageLimit"];
 	enforceAllowedTransition?: boolean;
 	/** A deliberate start from outside the task — see `explicitLaunch` on the event. */
 	explicitLaunch?: boolean;
@@ -403,7 +411,10 @@ export async function moveTask(params: {
 		force: params.force,
 		approvedAttachedRepo: params.approvedAttachedRepo,
 		clientPlayedSound: params.clientPlayedSound,
+		// A remote tab is untrusted input: only a well-formed id keys the chime map.
+		...soundBatchField({ soundBatchId: params.soundBatchId }),
 		skipQuestionsBadge: params.skipQuestionsBadge,
+		usageLimit: params.usageLimit,
 		enforceAllowedTransition: params.enforceAllowedTransition,
 		explicitLaunch: params.explicitLaunch,
 	});
@@ -436,6 +447,11 @@ async function debugEmitTaskSound(params: { status: "completed" | "cancelled" })
  * asynchronously, exactly like a launch from the board. The returned array is
  * in variant order and always holds at least one task.
  */
+/** A dev3 variant's effort pick for the task patch; a launch that picked none keeps the task's own. */
+function launchEffort(variant: LaunchVariant): Pick<Task, "harnessThinkingLevel"> {
+	return variant.harnessThinkingLevel !== undefined ? { harnessThinkingLevel: variant.harnessThinkingLevel } : {};
+}
+
 export async function launchTaskWithAgentChoice(params: {
 	taskId: string;
 	projectId: string;
@@ -454,6 +470,7 @@ export async function launchTaskWithAgentChoice(params: {
 	if (!first) throw new Error("At least one variant is required");
 	if (isActive(params.targetStatus)) await assertLaunchAgentsInstalled(variants);
 	const { agentId, configId, accountId, bedrockProfile } = first;
+	const effort = launchEffort(first);
 	rememberVariantBedrockProfile(params.projectId, variants);
 
 	// Priority lands before the move so the card never appears in the wrong sort
@@ -489,7 +506,7 @@ export async function launchTaskWithAgentChoice(params: {
 		target: { status: params.targetStatus, customColumnId: null },
 		enforceAllowedTransition: true,
 		taskPatch: {
-			...(reopensSavedPanes ? {} : { agentId, configId, accountId, bedrockProfile }),
+			...(reopensSavedPanes ? {} : { agentId, configId, accountId, bedrockProfile, ...effort }),
 			existingBranch,
 			worktreePath: null,
 			branchName: null,
@@ -562,12 +579,13 @@ async function setTaskHidden(params: { taskId: string; projectId: string; hidden
  * from the resource monitor's last poll (up to 10s stale), which is why the
  * toast quoting it says "about".
  */
-export async function hibernateTask(params: { taskId: string; projectId: string }): Promise<{ task: Task; freedRssBytes: number | null }> {
+export async function hibernateTask(params: { taskId: string; projectId: string; forTerminalRestart?: true }): Promise<{ task: Task; freedRssBytes: number | null }> {
 	log.info("→ hibernateTask", params);
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
 	const freedRssBytes = getResourceUsage(task.id)?.rss ?? null;
-	const updated = await dispatchLifecycleEvent(project.id, task.id, { type: "hibernateRequested" }, { project, task });
+	const event = params.forTerminalRestart ? { type: "hibernateRequested" as const, forTerminalRestart: true as const } : { type: "hibernateRequested" as const };
+	const updated = await dispatchLifecycleEvent(project.id, task.id, event, { project, task });
 	log.info("← hibernateTask done", { taskId: task.id.slice(0, 8), freedRssBytes });
 	return { task: updated, freedRssBytes };
 }
@@ -675,6 +693,7 @@ async function spawnVariants(params: {
 			configId: firstVariant.configId,
 			accountId: firstVariant.accountId,
 			bedrockProfile: firstVariant.bedrockProfile,
+			...launchEffort(firstVariant),
 			existingBranch: srcBranch,
 			worktreePath: null,
 			branchName: null,
@@ -716,6 +735,7 @@ async function spawnVariants(params: {
 				configId: variant.configId,
 				accountId: variant.accountId,
 				bedrockProfile: variant.bedrockProfile,
+				...launchEffort(variant),
 				seq: sharedSeq,
 				existingBranch: srcBranch,
 				// Whose code the group is about is a property of the branch, so every
@@ -781,6 +801,7 @@ async function spawnVariants(params: {
 				configId: variant.configId,
 				accountId: variant.accountId,
 				bedrockProfile: variant.bedrockProfile,
+				...launchEffort(variant),
 				existingBranch: srcBranch,
 				scheduledLaunch: null,
 				preparationError: null,
@@ -860,6 +881,7 @@ async function addAttempts(params: {
 				configId: variant.configId,
 				accountId: variant.accountId,
 				bedrockProfile: variant.bedrockProfile,
+				...launchEffort(variant),
 				seq: sharedSeq,
 				existingBranch: srcBranch,
 				// Whose code the group is about is a property of the branch, so every
@@ -930,6 +952,7 @@ async function addAttempts(params: {
 				configId: variant.configId,
 				accountId: variant.accountId,
 				bedrockProfile: variant.bedrockProfile,
+				...launchEffort(variant),
 				existingBranch: task.existingBranch ?? srcBranch,
 				preparationError: null,
 			},
@@ -1153,13 +1176,14 @@ async function setTaskKeepAlive(params: { taskId: string; projectId: string; ena
 }
 
 /** The reason, asking task and task-state facts every replayed approval dialog carries. */
-function replayedDialogFacts(dialog: AgentRequestDialog): Pick<AgentCancellationRequest, "reason" | "requester" | "notRunning" | "nothingToDestroy"> {
+function replayedDialogFacts(dialog: AgentRequestDialog): Pick<AgentCancellationRequest, "reason" | "requester" | "notRunning" | "nothingToDestroy" | "batch"> {
 	const r = dialog.requester;
 	return {
 		...(dialog.reason ? { reason: dialog.reason } : {}),
 		...(r?.seq != null ? { requester: { seq: r.seq, title: r.title ?? "", ...(r.taskId ? { taskId: r.taskId } : {}), ...(r.variantIndex != null ? { variantIndex: r.variantIndex } : {}), ...(r.projectId ? { projectId: r.projectId } : {}), ...(r.projectName ? { projectName: r.projectName } : {}), ...(r.sameBoard ? { sameBoard: true } : {}) } } : {}),
 		...(dialog.notRunning ? { notRunning: true } : {}),
 		...(dialog.nothingToDestroy ? { nothingToDestroy: true } : {}),
+		...(dialog.batch ? { batch: dialog.batch } : {}),
 	};
 }
 

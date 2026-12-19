@@ -30,7 +30,7 @@ const CREDENTIAL_ENV = [
 	/^PI_/,
 ];
 
-/** A scoped QA board or a test run: the user's own provider credentials must not reach a turn. */
+/** A scoped QA board or a test run: not even a turn's own commands get the user's shell credentials back. */
 export function isolatesUserCredentials(env: NodeJS.ProcessEnv): boolean {
 	const scope = env.DEV3_QA_SCOPE?.trim();
 	return (!!scope && scope !== "0") || !!env.VITEST;

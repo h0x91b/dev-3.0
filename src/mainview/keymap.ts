@@ -54,7 +54,7 @@ export type ShortcutScope = "both" | "desktop" | "remote";
  * a combo because only one of them can be focused at a time — ⌘F is the terminal
  * search inside a terminal and the artifact search inside an artifact.
  */
-export type ShortcutConflictGroup = "app" | "terminal" | "artifact" | "file-preview" | "review-composer" | "media-viewer" | "agent-request";
+export type ShortcutConflictGroup = "app" | "terminal" | "artifact" | "file-preview" | "review-composer" | "harness-composer" | "media-viewer" | "agent-request";
 
 export interface ShortcutSpec {
 	/** Stable, unique id. Also the persistence key for a user override. */
@@ -210,6 +210,11 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "open-in", primary: [mod("KeyO")], descKey: "keymap.shortcut.openIn", category: "view", scope: "desktop" },
 	{ id: "keyboard-shortcuts", primary: [mod("Slash")], descKey: "keymap.shortcut.keyboardShortcuts", category: "view" },
 	{ id: "agent-traffic-log", primary: [mod("KeyM", "Shift")], descKey: "keymap.shortcut.agentTrafficLog", category: "view" },
+	// The task dock's hide/show. Off macOS Ctrl+\ is the terminal's SIGQUIT, so it takes Ctrl+Shift+\ there.
+	{
+		id: "toggle-side-panels", category: "view", descKey: "keymap.shortcut.toggleSidePanels",
+		primary: [{ code: "Backslash", mods: ["Mod"], platform: "mac" }, { code: "Backslash", mods: ["Ctrl", "Shift"], platform: "other" }],
+	},
 	// VS Code's ⇧⌘E on macOS. Off macOS Ctrl+Shift+E already splits a terminal pane,
 	// so the explorer takes Ctrl+Shift+B there.
 	{
@@ -240,6 +245,8 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "file-preview-search", primary: [mod("KeyF")], descKey: "keymap.shortcut.filePreviewSearch", category: "view", conflictGroup: "file-preview" },
 	// Only the focused review composer listens, so it cannot shadow an app combo.
 	{ id: "review-comment-send", primary: [mod("Enter")], descKey: "keymap.shortcut.reviewCommentSend", category: "create", conflictGroup: "review-composer" },
+	// Only an empty dev3 composer listens (H8 item 8): typed text keeps ↑ for moving the caret.
+	{ id: "harness-edit-last", primary: [{ code: "ArrowUp", mods: [] }], descKey: "keymap.shortcut.harnessEditLast", category: "create", conflictGroup: "harness-composer" },
 
 	// Bare keys of the open media viewer, the YouTube convention: only that overlay
 	// listens, and never while a field has focus.
@@ -253,9 +260,16 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "media-markers", primary: [{ code: "KeyM", mods: [] }], descKey: "keymap.shortcut.mediaMarkers", category: "create", conflictGroup: "media-viewer" },
 	{ id: "media-marker-point", primary: [{ code: "KeyP", mods: [] }], descKey: "keymap.shortcut.mediaMarkerPoint", category: "create", conflictGroup: "media-viewer" },
 	{ id: "media-marker-box", primary: [{ code: "KeyB", mods: [] }], descKey: "keymap.shortcut.mediaMarkerBox", category: "create", conflictGroup: "media-viewer" },
+	{ id: "media-marker-ellipse", primary: [{ code: "KeyE", mods: [] }], descKey: "keymap.shortcut.mediaMarkerEllipse", category: "create", conflictGroup: "media-viewer" },
 	{ id: "media-marker-arrow", primary: [{ code: "KeyA", mods: [] }], descKey: "keymap.shortcut.mediaMarkerArrow", category: "create", conflictGroup: "media-viewer" },
 	{ id: "media-seek-start", primary: [{ code: "Home", mods: [] }], descKey: "keymap.shortcut.mediaSeekStart", category: "view", conflictGroup: "media-viewer" },
 	{ id: "media-seek-end", primary: [{ code: "End", mods: [] }], descKey: "keymap.shortcut.mediaSeekEnd", category: "view", conflictGroup: "media-viewer" },
+	// A/B compare (`dev3 show-media a --vs b`): V for versus; the rest act only while comparing.
+	{ id: "media-compare", primary: [{ code: "KeyV", mods: [] }], descKey: "keymap.shortcut.mediaCompare", category: "view", conflictGroup: "media-viewer" },
+	{ id: "media-compare-layout", primary: [{ code: "KeyW", mods: [] }], descKey: "keymap.shortcut.mediaCompareLayout", category: "view", conflictGroup: "media-viewer" },
+	{ id: "media-compare-swap", primary: [{ code: "KeyX", mods: [] }], descKey: "keymap.shortcut.mediaCompareSwap", category: "view", conflictGroup: "media-viewer" },
+	{ id: "media-compare-audio", primary: [{ code: "KeyS", mods: [] }], descKey: "keymap.shortcut.mediaCompareAudio", category: "view", conflictGroup: "media-viewer" },
+	{ id: "media-compare-loop", primary: [{ code: "KeyO", mods: [] }], descKey: "keymap.shortcut.mediaCompareLoop", category: "view", conflictGroup: "media-viewer" },
 
 	// A stack of waiting agent requests shares one dialog; only it listens, never in a field.
 	{ id: "agent-request-previous", primary: [{ code: "ArrowLeft", mods: [] }], descKey: "keymap.shortcut.agentRequestPrevious", category: "navigation", conflictGroup: "agent-request" },

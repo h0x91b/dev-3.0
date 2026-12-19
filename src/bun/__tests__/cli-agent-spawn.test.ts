@@ -25,11 +25,13 @@ const push = vi.fn();
 const options = (requester: Task | null = task) => ({ project, task, requester, choice: { agentId: "agent-1", configId: "config-1" }, handoff: false, prompt: "Review only" });
 beforeEach(() => {
 	vi.clearAllMocks(); _resetAgentRequestsForTests();
+	vi.mocked(loadSettings).mockResolvedValue({ defaultAgentId: "agent-1", defaultConfigId: "config-1", agentLaunchAutoApproveMinutes: 0 } as any);
+	vi.mocked(listAgentAccounts).mockResolvedValue({ codex: { accounts: [{ id: "slot-1" }] } } as any);
 	vi.mocked(getAllAgents).mockResolvedValue([{ id: "agent-1", baseCommand: "codex", name: "Fixture", configurations: [{ id: "config-1" }], defaultConfigId: "config-1" }] as any);
 	vi.mocked(getTask).mockResolvedValue(task);
 	vi.mocked(getPushMessage).mockReturnValue(push);
 	vi.mocked(settingsConfigHandlers.checkAgentAvailability).mockResolvedValue([{ agentId: "agent-1", installed: true }] as any);
-	vi.mocked(tmuxPtyHandlers.spawnAgentInTask).mockResolvedValue({ paneId: "%9", backend: "tmux", agentId: "agent-1", configId: "config-1", handoff: null });
+	vi.mocked(tmuxPtyHandlers.spawnAgentInTask).mockResolvedValue({ paneId: "%9", backend: "tmux", agentId: "agent-1", configId: "config-1", handoff: null, main: false, closingSource: null });
 });
 afterEach(() => _resetAgentRequestsForTests());
 async function answer(approved: boolean, launch?: any) {
@@ -57,6 +59,55 @@ describe("managed CLI agent spawning", () => {
 		expect(tmuxPtyHandlers.spawnAgentInTask).toHaveBeenCalledWith({
 			taskId: task.id, projectId: project.id, agentId: "agent-1", configId: "config-1", prompt: "Review only", handoff: false,
 		});
+	});
+	it("launches a cross-harness approval pick without an account, and refuses one from the other registry (Claude ↔ Codex)", async () => {
+		vi.mocked(getAllAgents).mockResolvedValue([
+			{ id: "builtin-claude", baseCommand: "claude", name: "Claude", configurations: [{ id: "claude-default" }], defaultConfigId: "claude-default" },
+			{ id: "builtin-codex", baseCommand: "codex", name: "Codex", configurations: [{ id: "codex-astra" }], defaultConfigId: "codex-astra" },
+		] as any);
+		vi.mocked(settingsConfigHandlers.checkAgentAvailability).mockResolvedValue([
+			{ agentId: "builtin-claude", installed: true },
+			{ agentId: "builtin-codex", installed: true },
+		] as any);
+		vi.mocked(listAgentAccounts).mockResolvedValue({
+			claude: { accounts: [{ id: "claude-acct-1" }] },
+			codex: { accounts: [{ id: "codex-acct-1" }] },
+		} as any);
+
+		// Claude caller → user picks Codex in approval dialog
+		vi.mocked(loadSettings).mockResolvedValue({ defaultAgentId: "builtin-claude", defaultConfigId: "claude-default", agentLaunchAutoApproveMinutes: 0 } as any);
+		const claudeTask = { ...task, agentId: "builtin-claude", accountId: "claude-acct-1" } as Task;
+		vi.mocked(getTask).mockResolvedValue(claudeTask);
+		const pendingCodex = spawnCliAgent({ project, task: claudeTask, requester: claudeTask, choice: { agentId: null, configId: null }, handoff: false, prompt: "Review" });
+		await answer(true, { variants: [{ agentId: "builtin-codex", configId: "codex-astra" }] });
+		await pendingCodex;
+		expect(tmuxPtyHandlers.spawnAgentInTask).toHaveBeenCalledWith({
+			taskId: claudeTask.id, projectId: project.id, agentId: "builtin-codex", configId: "codex-astra", prompt: "Review", handoff: false,
+		});
+		expect(vi.mocked(tmuxPtyHandlers.spawnAgentInTask).mock.lastCall![0]).not.toHaveProperty("accountId");
+
+		// Codex caller → user picks Claude in approval dialog
+		push.mockClear();
+		vi.mocked(tmuxPtyHandlers.spawnAgentInTask).mockClear();
+		vi.mocked(loadSettings).mockResolvedValue({ defaultAgentId: "builtin-codex", defaultConfigId: "codex-astra", agentLaunchAutoApproveMinutes: 0 } as any);
+		const codexTask = { ...task, agentId: "builtin-codex", accountId: "codex-acct-1" } as Task;
+		vi.mocked(getTask).mockResolvedValue(codexTask);
+		const pendingClaude = spawnCliAgent({ project, task: codexTask, requester: codexTask, choice: { agentId: null, configId: null }, handoff: false, prompt: "Review" });
+		await answer(true, { variants: [{ agentId: "builtin-claude", configId: "claude-default" }] });
+		await pendingClaude;
+		expect(tmuxPtyHandlers.spawnAgentInTask).toHaveBeenCalledWith({
+			taskId: codexTask.id, projectId: project.id, agentId: "builtin-claude", configId: "claude-default", prompt: "Review", handoff: false,
+		});
+		expect(vi.mocked(tmuxPtyHandlers.spawnAgentInTask).mock.lastCall![0]).not.toHaveProperty("accountId");
+
+		// The dialog bug this PR fixes: a Claude account carried onto a Codex pick must not launch.
+		push.mockClear();
+		vi.mocked(tmuxPtyHandlers.spawnAgentInTask).mockClear();
+		vi.mocked(getTask).mockResolvedValue(claudeTask);
+		const leaked = spawnCliAgent({ project, task: claudeTask, requester: claudeTask, choice: { agentId: null, configId: null }, handoff: false, prompt: "Review" });
+		await answer(true, { variants: [{ agentId: "builtin-codex", configId: "codex-astra", accountId: "claude-acct-1" }] });
+		await expect(leaked).rejects.toThrow('Unknown codex account "claude-acct-1".');
+		expect(tmuxPtyHandlers.spawnAgentInTask).not.toHaveBeenCalled();
 	});
 	it("shows the tab in the dialog, passes it to the launch, and keeps it in the retry signature", async () => {
 		const pending = spawnCliAgent({ ...options(), window: "review" });
@@ -218,7 +269,7 @@ describe("managed CLI agent spawning", () => {
 		expect(push).not.toHaveBeenCalled();
 	});
 	it("runs a human CLI launch directly and preserves the native result", async () => {
-		vi.mocked(tmuxPtyHandlers.spawnAgentInTask).mockResolvedValue({ paneId: "native-9", backend: "native", agentId: "agent-1", configId: "config-1", handoff: null });
+		vi.mocked(tmuxPtyHandlers.spawnAgentInTask).mockResolvedValue({ paneId: "native-9", backend: "native", agentId: "agent-1", configId: "config-1", handoff: null, main: false, closingSource: null });
 		expect(await spawnCliAgent(options(null))).toMatchObject({ spawn: { backend: "native" } });
 		expect(push).not.toHaveBeenCalled();
 	});

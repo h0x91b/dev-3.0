@@ -169,7 +169,7 @@ describe("waking a harness task (review 2575 W2)", () => {
 		_setHarnessConversationDeps({
 			dev3Home,
 			push: () => {},
-			harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "A", signedIn: true }], activeId: "a1" }),
+			harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "A", email: null, signedIn: true }], activeId: "a1" }),
 			account: async (id) => ({ id, agentDir: "/accounts/a1" }),
 			worker: () => worker,
 			bundledPiVersion: () => null,
@@ -192,7 +192,7 @@ describe("waking a harness task (review 2575 W2)", () => {
 describe("the Launch dialog's dev3 Model column", () => {
 	const models = [
 		{ provider: "openai-codex", id: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
-		{ provider: "anthropic", id: "claude-opus-5-5", name: "Opus 5.5" },
+		{ provider: "anthropic", id: "claude-opus-5-5", name: "Opus 5.5", thinkingLevels: ["off", "low", "high"] },
 		{ provider: "openrouter", id: "meta/llama-5", name: "Llama 5" },
 	];
 	const listedFor: string[] = [];
@@ -200,7 +200,7 @@ describe("the Launch dialog's dev3 Model column", () => {
 		listedFor.length = 0;
 		_setHarnessConversationDeps({
 			dev3Home,
-			harnessAccounts: async () => ({ accounts: [{ id: "a0", label: "Off", signedIn: false }, { id: "a1", label: "A", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "a0", label: "Off", email: null, signedIn: false }, { id: "a1", label: "A", email: null, signedIn: true }], activeId: null }),
 			account: async (id) => ({ id, agentDir: `/accounts/${id}` }),
 			worker: (account) => ({ models: async () => { listedFor.push(account.id); return models; } }) as unknown as HarnessAccountWorker,
 			defaultModel: () => ({ provider: "anthropic", id: "claude-opus-5-5" }),
@@ -216,10 +216,14 @@ describe("the Launch dialog's dev3 Model column", () => {
 		const selectors = result.status === "resolved" ? result.models.map((model) => model.selector) : [];
 		expect(selectors[0]).toBe("anthropic/claude-opus-5-5");
 		expect(selectors).toContain("openrouter/meta/llama-5");
+		// The Launch dialog's Effort row offers what a reasoning model takes.
+		const listed = result.status === "resolved" ? result.models : [];
+		expect(listed.find((model) => model.id === "claude-opus-5-5")?.thinkingLevels).toEqual(["off", "low", "high"]);
+		expect(listed.find((model) => model.id === "meta/llama-5")).not.toHaveProperty("thinkingLevels");
 	});
 
 	it("reads the registry default with no account picked, else the first one signed in", async () => {
-		setDeps({ harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "A", signedIn: true }, { id: "a2", label: "B", signedIn: true }], activeId: "a2" }) });
+		setDeps({ harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "A", email: null, signedIn: true }, { id: "a2", label: "B", email: null, signedIn: true }], activeId: "a2" }) });
 		await dev3LaunchModels(undefined);
 		expect(listedFor).toEqual(["a2"]);
 		setDeps();

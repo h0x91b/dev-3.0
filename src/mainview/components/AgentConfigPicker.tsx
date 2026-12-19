@@ -1,12 +1,14 @@
-import { agentAccountKind, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../../shared/agent-accounts";
+import { isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../../shared/agent-accounts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentCheckResult, AgentConfiguration, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
 import { isFavorite } from "../../shared/favorites";
 import { useT } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { toast } from "../toast";
-import AgentAccountIndicator, { dev3LaunchAccount, useHarnessAccounts, useHarnessSignIn } from "./AgentAccountIndicator";
+import AgentAccountIndicator, { agentAccountKindFor, dev3LaunchAccount, useHarnessAccounts, useHarnessSignIn } from "./AgentAccountIndicator";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
+import { HARNESS_THINKING_LEVELS, isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { effortLabelKey } from "../harness/effort-labels";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
 import {
@@ -40,15 +42,26 @@ import { agentBedrockProfiles, preselectBedrockProfile } from "../../shared/llm-
 
 /** Select value for the "None" row: Select needs a string, and no profile name is empty. */
 const NO_AWS_PROFILE = "";
+/** Select value for dev3's Default effort: stored as null, the account's own level. */
+const DEFAULT_EFFORT = "__default_effort__";
+
+/** The level pi runs for `level` on a model offering `levels` (pi-ai's `clampThinkingLevel`): the next one up, else down. */
+export function clampEffort(level: HarnessThinkingLevel, levels: readonly HarnessThinkingLevel[]): HarnessThinkingLevel | null {
+	if (levels.includes(level)) return level;
+	const at = HARNESS_THINKING_LEVELS.indexOf(level);
+	const up = HARNESS_THINKING_LEVELS.slice(at + 1).find((candidate) => levels.includes(candidate));
+	const down = HARNESS_THINKING_LEVELS.slice(0, at).reverse().find((candidate) => levels.includes(candidate));
+	return up ?? down ?? null;
+}
 /** Select value for the inherit row (`bedrockProfileInheritLabel`): stored as undefined. */
 const INHERIT_AWS_PROFILE = "\u0000inherit";
 import ConnectProviderModal from "./ConnectProviderModal";
 import RecommendedUpdateModal from "./RecommendedUpdateModal";
 
 /** Which account registry a pick draws from; dev3 has its own, which no base command names. */
-function accountKindOf(agent: CodingAgent | undefined): AgentAccountKind | "dev3" | null {
+function accountKindOf(agent: CodingAgent | undefined, configId: string | null): AgentAccountKind | "dev3" | null {
 	if (!agent) return null;
-	return agent.id === DEV3_AGENT_ID ? "dev3" : agentAccountKind(agent.baseCommand, agent.agentFamily);
+	return agent.id === DEV3_AGENT_ID ? "dev3" : agentAccountKindFor(agent, configId);
 }
 
 export interface AgentConfigSelection {
@@ -185,6 +198,12 @@ interface AgentConfigPickerProps {
 	/** Offer an "inherit" row meaning undefined (a column agent follows the task's
 	 *  pick). Set → the picker never seeds a remembered value. */
 	bedrockProfileInheritLabel?: string;
+	/** dev3's own harness: the effort the task starts on (see LaunchVariant). The row appears only with
+	 *  `onThinkingLevelChange` and a picked model that offers a choice of levels. */
+	thinkingLevel?: HarnessThinkingLevel | null;
+	onThinkingLevelChange?: (level: HarnessThinkingLevel | null | undefined) => void;
+	/** The task's own level: what the row starts on when the pick is undefined ("keep the task's"); else Default. */
+	taskThinkingLevel?: HarnessThinkingLevel | null;
 }
 
 /**
@@ -216,6 +235,9 @@ function AgentConfigPicker({
 	bedrockProfile,
 	onBedrockProfileChange,
 	bedrockProfileInheritLabel,
+	thinkingLevel,
+	onThinkingLevelChange,
+	taskThinkingLevel,
 }: AgentConfigPickerProps) {
 	const t = useT();
 	const renderAgentOption = useAgentRenderOption(agentAvailability, t("settings.agentNotInstalled"));
@@ -323,6 +345,27 @@ function AgentConfigPicker({
 	// mode without a model. Only on a known list: loading/unknown keeps the pick.
 	const livePick = configId ? parseLiveModelConfigId(configId) : null;
 	const livePickGone = !!livePick && !!liveModels && !liveModels.some((m) => m.selector === livePick.selector);
+	// dev3's Effort row: the levels of the picked model, as its account's worker lists them.
+	const effortLevels = isDev3 && onThinkingLevelChange && livePick
+		? (liveModels?.find((m) => m.selector === livePick.selector)?.thinkingLevels ?? []).filter(isHarnessThinkingLevel)
+		: [];
+	const wantsEffort = effortLevels.length > 1;
+	// What the row shows is what the launch sends (review 2680 S1). A shown row stores its value: a level the model
+	// lacks becomes the one pi would run, and "keep the task's" becomes the task's level, clamped the same way.
+	// A pick for another agent or a listed model without levels is dropped, so the launch keeps the task's own.
+	// No model picked yet (the account's default, or auto-pick still to come) says nothing about levels.
+	const effortTarget = ((): HarnessThinkingLevel | null | undefined => {
+		if (!onThinkingLevelChange) return thinkingLevel;
+		if (!isDev3) return undefined;
+		if (!livePick || liveModels === null) return thinkingLevel;
+		if (!wantsEffort) return undefined;
+		const shown = thinkingLevel === undefined ? (taskThinkingLevel ?? null) : thinkingLevel;
+		return shown === null ? null : clampEffort(shown, effortLevels);
+	})();
+	useEffect(() => {
+		if (effortTarget !== thinkingLevel) onThinkingLevelChange?.(effortTarget);
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- runs until the stored pick matches the row
+	}, [effortTarget, thinkingLevel]);
 	useEffect(() => {
 		if (livePickGone && livePick) onChange({ agentId, configId: livePick.presetId });
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per transition, not per render
@@ -400,20 +443,25 @@ function AgentConfigPicker({
 		revision?.updates.some((update) => update.configId === editablePreset.id)
 	);
 
+	function emitSelection(nextAgentId: string | null, nextConfigId: string | null) {
+		// An account belongs to one registry, so a Claude account cannot travel to a
+		// Codex launch: crossing registries drops back to the new harness's default.
+		const nextAgent = agents.find((a) => a.id === nextAgentId);
+		const prevKind = accountKindOf(selectedAgent, configId);
+		const nextKind = accountKindOf(nextAgent, nextConfigId);
+		// Auto is not tied to one registry, so it survives a switch between harnesses it can balance.
+		const autoTravels = isAutoAccountId(accountId) && nextKind !== "dev3" && isRoutableAccountKind(nextKind);
+		if (onAccountChange && accountId !== undefined && prevKind !== nextKind && !autoTravels) onAccountChange(undefined);
+		onChange({ agentId: nextAgentId, configId: nextConfigId });
+	}
+
 	function handleProviderChange(nextAgentId: string | null) {
 		// Reset config to the new harness's default (which also picks its default
 		// Model group + Mode via decomposition on render).
 		const agent = agents.find((a) => a.id === nextAgentId);
 		const nextConfigId = agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? null;
-		// An account belongs to one registry, so a Claude account cannot travel to a
-		// Codex launch: crossing registries drops back to the new harness's default.
-		const prevKind = accountKindOf(selectedAgent);
-		const nextKind = accountKindOf(agent);
-		// Auto is not tied to one registry, so it survives a switch between harnesses it can balance.
-		const autoTravels = isAutoAccountId(accountId) && nextKind !== "dev3" && isRoutableAccountKind(nextKind);
-		if (onAccountChange && accountId !== undefined && prevKind !== nextKind && !autoTravels) onAccountChange(undefined);
 		modelPickedByHand.current = false;
-		onChange({ agentId: nextAgentId, configId: nextConfigId });
+		emitSelection(nextAgentId, nextConfigId);
 	}
 
 	function handleModelChange(groupLabel: string) {
@@ -432,11 +480,11 @@ function AgentConfigPicker({
 		if (!group) return;
 		const prev = (selectedAgent && findAgentConfig(selectedAgent, configId)) ?? null;
 		const next = pickConfigForModelChange(group, prev);
-		onChange({ agentId, configId: next?.id ?? group.configs[0]?.id ?? null });
+		emitSelection(agentId, next?.id ?? group.configs[0]?.id ?? null);
 	}
 
 	function handleModeChange(nextConfigId: string) {
-		onChange({ agentId, configId: nextConfigId || null });
+		emitSelection(agentId, nextConfigId || null);
 	}
 
 	// Favorites quick-pick: ordered/resolved chips for the popover list + whether
@@ -611,6 +659,22 @@ function AgentConfigPicker({
 					/>
 				</div>
 
+				{wantsEffort && (
+					<div className="col-span-full min-w-0 flex items-center gap-2">
+						<label htmlFor={`${idPrefix}-effort`} className="text-xs text-fg-3 shrink-0">
+							{t("harness.effort")}
+						</label>
+						<div className="min-w-0 flex-1">
+							<Select
+								id={`${idPrefix}-effort`}
+								value={thinkingLevel && effortLevels.includes(thinkingLevel) ? thinkingLevel : DEFAULT_EFFORT}
+								options={[null, ...effortLevels].map((level) => ({ value: level ?? DEFAULT_EFFORT, label: t(effortLabelKey(level)) }))}
+								onChange={(val) => onThinkingLevelChange?.(isHarnessThinkingLevel(val) ? val : null)}
+							/>
+						</div>
+					</div>
+				)}
+
 				{wantsAwsPick && (
 					<div className="col-span-full min-w-0 flex items-center gap-2">
 						<label htmlFor={`${idPrefix}-aws-profile`} className="text-xs text-fg-3 shrink-0">
@@ -644,6 +708,7 @@ function AgentConfigPicker({
 				<div className="col-span-full min-w-0 empty:hidden">
 					<AgentAccountIndicator
 						agent={selectedAgent}
+						configId={configId}
 						value={accountId}
 						onSelect={onAccountChange}
 						onAddAccount={onAddAccount}
@@ -683,7 +748,8 @@ function AgentConfigPicker({
 					anchorEl={favCaretRef.current}
 					triggerRef={favCaretRef}
 					onApply={(a, c) => {
-						onChange({ agentId: a, configId: c });
+						modelPickedByHand.current = false;
+						emitSelection(a, c);
 						setFavMenuOpen(false);
 					}}
 					onRemove={(a, c) => onToggleFavorite?.(a, c)}

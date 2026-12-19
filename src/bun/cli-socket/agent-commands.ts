@@ -25,10 +25,23 @@ import { codexTurnWatches, type CodexTurnFailure } from "../codex-turn-watch";
 import { approvalReasonFromParams } from "../../shared/approval-reason";
 import { normalizeWindowName } from "../../shared/window-name";
 import { applyClaudeHookStatus, scheduleClaudeBackgroundExpiry } from "./claude-hook-status";
+import { heldForOtherPane } from "./held-for-other-pane";
 import { claudeApprovals } from "../claude-approval-state";
 import { recordTaskActivity } from "../task-activity";
 import { parkFailedTurn, raiseTurnAttention } from "../turn-attention";
+import { claudeUsageLimit, codexUsageLimit } from "../usage-limit";
 import { assertTaskHasTerminal, NO_RESUME_REFUSAL } from "../dev3-task-terminal";
+
+/** `--from <handle>` on a spawn: the pane it names, with the agent as the approval dialog shows it. */
+async function handoffSourceOf(task: Task, handle: string): Promise<{ paneId: string; agent: string }> {
+	const { paneOfAgentHandle } = await import("../cli-agent-promote");
+	const pane = await paneOfAgentHandle(task, handle);
+	if ("error" in pane) throw new Error(`--from: ${pane.error}`);
+	const entry = task.sessionState?.panes.find((candidate) => candidate.paneId === pane.paneId);
+	if (!entry) throw new Error(`--from: pane ${pane.paneId} is not an agent pane dev3 launched for this task.`);
+	const { extraAgentLabel } = await import("../extra-agent-exit");
+	return { paneId: pane.paneId, agent: await extraAgentLabel(entry) };
+}
 
 async function claudeReturnedToInput(event: ClaudeIdleEvent): Promise<void> {
 	await agentPromptLedger.run(event.taskId, async () => {
@@ -64,7 +77,7 @@ async function codexTurnFailed(failure: CodexTurnFailure): Promise<void> {
 		// A subagent's or `codex exec`'s failed turn says nothing about the user's own conversation.
 		if (!(await isInteractiveCodexConversation(failure.sessionId, await taskCodexHomes(project, task)))) return;
 		log.info("Codex turn ended on an error", { taskId: task.id.slice(0, 8), sessionId: failure.sessionId });
-		const updated = await parkFailedTurn(project, task, describeCodexTurnError(failure.message));
+		const updated = await parkFailedTurn(project, task, describeCodexTurnError(failure.message), codexUsageLimit(failure.message));
 		if (updated.status === "user-questions") rememberResumeStatus(`${task.id}:${failure.sessionId}`, task.status);
 	});
 }
@@ -92,6 +105,7 @@ export const agentHandlers: Record<string, Handler> = {
 						? claudeApprovals.stopBesideBusyMain(task.id, current.status, sessionId)
 						: claudeApprovals.stopParent(task.id, current.status, sessionId, stopTarget);
 				}
+				if (target && heldForOtherPane(current, target, [sessionId], params.sessionEnded === true ? "SessionEnd" : "Stop")) target = null;
 				const keepCustomColumn = target !== null && hookMoveKeepsCustomColumn(false, target);
 				if (target && (target !== current.status || (current.customColumnId != null && !keepCustomColumn))) {
 					await moveTask({ projectId: task.projectId, taskId: task.id, newStatus: target, keepCustomColumn, ifStatus: current.status });
@@ -140,6 +154,7 @@ export const agentHandlers: Record<string, Handler> = {
 		const promptPane = exitedPane ?? agentSessionRecord(task.id, sessionId)?.paneId ?? null;
 		if (promptPane) {
 			agentPromptLedger.closePane(task.id, promptPane);
+			agentPromptLedger.forgetPaneQuestions(task.id, promptPane);
 			// A turn it left open would hold every other pane's Stop beside a main agent that is gone.
 			forgetPaneTurn(task.id, promptPane);
 		}
@@ -201,12 +216,17 @@ export const agentHandlers: Record<string, Handler> = {
 		}
 		if (typeof params.prompt === "string" && !params.prompt.trim()) throw new Error("prompt must not be empty.");
 		if (params.configId && !params.agentId) throw new Error("configId requires agentId.");
+		if (params.handoffFrom !== undefined && (typeof params.handoffFrom !== "string" || !params.handoffFrom.trim())) throw new Error("handoffFrom must be an agent handle.");
+		const handoffFrom = typeof params.handoffFrom === "string" ? await handoffSourceOf(task, params.handoffFrom.trim()) : undefined;
 		const { spawnCliAgent } = await import("../cli-agent-spawn");
 		return spawnCliAgent({
 			project, task, requester,
 			choice: { agentId: (params.agentId as string | null) ?? null, configId: (params.configId as string | null) ?? null },
 			prompt: typeof params.prompt === "string" ? params.prompt : undefined, handoff: params.handoff === true,
 			...(window ? { window } : {}),
+			...(handoffFrom ? { handoffFrom } : {}),
+			...(params.asMain === true ? { asMain: true } : {}),
+			...(params.closeSource === true ? { closeSource: true } : {}),
 			...approvalReasonFromParams(params),
 		});
 	},
@@ -222,6 +242,22 @@ export const agentHandlers: Record<string, Handler> = {
 		const { exitCliAgent } = await import("../cli-agent-exit");
 		return exitCliAgent({
 			project, task, requester, requestedAt,
+			selfPaneId: typeof params.selfPaneId === "string" && params.selfPaneId.trim() ? params.selfPaneId.trim() : null,
+			agentHandle: typeof params.agentHandle === "string" && params.agentHandle.trim() ? params.agentHandle.trim() : null,
+			now: params.now === true,
+			...approvalReasonFromParams(params),
+		});
+	},
+	// Another agent pane takes over as the task's main agent.
+	"agent.promote": async (params) => {
+		for (const key of ["selfPaneId", "agentHandle"]) {
+			if (params[key] !== undefined && params[key] !== null && typeof params[key] !== "string") throw new Error(`${key} must be a string.`);
+		}
+		const { project, task } = await requirePaneTask(params);
+		const requester = await resolveRequesterTask(params, "main-agent request");
+		const { promoteCliAgent } = await import("../cli-agent-promote");
+		return promoteCliAgent({
+			project, task, requester,
 			selfPaneId: typeof params.selfPaneId === "string" && params.selfPaneId.trim() ? params.selfPaneId.trim() : null,
 			agentHandle: typeof params.agentHandle === "string" && params.agentHandle.trim() ? params.agentHandle.trim() : null,
 			...approvalReasonFromParams(params),
@@ -278,10 +314,11 @@ export const agentHandlers: Record<string, Handler> = {
 		recordTaskActivity(task.id);
 		// The prompt gate first: agy's PostToolUse branch below may return before the card logic.
 		const hookPane = typeof params.paneId === "string" && params.paneId ? params.paneId : null;
+		// With no session id, one pane's events must not close another pane's prompt.
+		const gateSessionId = sessionId ?? (hookPane ? `pane:${hookPane}` : "unknown");
 		agentPromptLedger.applyStatusHookGate({
 			taskId: task.id,
-			// With no session id, one pane's events must not close another pane's prompt.
-			sessionId: sessionId ?? (hookPane ? `pane:${hookPane}` : "unknown"),
+			sessionId: gateSessionId,
 			event,
 			harness,
 			paneId: hookPane,
@@ -353,6 +390,8 @@ export const agentHandlers: Record<string, Handler> = {
 		// A To Do card has no run to report on — not even a pending question.
 		if (task.status === "todo" || agyHold) target = null;
 		if (SELF_PARKING_HARNESSES.has(harness) && task.status === "user-questions" && event !== "UserPromptSubmit") target = null;
+		// An extra pane's Stop beside a main agent still mid-turn does not end the run.
+		if (event === "Stop" && hookPane && target !== null && target !== "user-questions" && mainAgentBusyBeside(task, hookPane)) target = null;
 		const resumeStatus = (event === "PermissionRequest" || approvalHold)
 			&& (task.status === "in-progress" || task.status === "review-by-ai")
 			? task.status
@@ -360,6 +399,10 @@ export const agentHandlers: Record<string, Handler> = {
 		const clearResumeStatus = rememberedResumeStatus !== undefined
 			&& task.status === "user-questions"
 			&& target === rememberedResumeStatus;
+		// This session's own wait may be over, but the card stays parked for the other pane's.
+		// Own keys: the ledger's session keys, plus the bare pane id an agy wait is filed under.
+		const heldByOtherPane = target !== null && heldForOtherPane(task, target, [sessionId ?? "unknown", gateSessionId, hookPane], event);
+		if (heldByOtherPane) target = null;
 		let updated = task;
 		let moveAccepted = false;
 		// agy reports every model invocation as a prompt: only the first one after the pane's Stop starts a turn.
@@ -380,7 +423,7 @@ export const agentHandlers: Record<string, Handler> = {
 		}
 		if (resumeKey && resumeStatus && moveAccepted) {
 			rememberResumeStatus(resumeKey, resumeStatus);
-		} else if (resumeKey && clearResumeStatus && moveAccepted) {
+		} else if (resumeKey && clearResumeStatus && (moveAccepted || heldByOtherPane)) {
 			forgetApprovalResumeStatus(resumeKey);
 		}
 
@@ -439,8 +482,9 @@ export const agentHandlers: Record<string, Handler> = {
 			targetStatus: target,
 			actualStatus: updated.status,
 			moveAccepted,
+			heldByOtherPane,
 		};
-		if (questionState.pending || questionState.resumeStatus || event === "SessionStart" || event === "Stop") {
+		if (questionState.pending || questionState.resumeStatus || event === "SessionStart" || event === "Stop" || event === "PermissionRequest") {
 			log.info("Codex lifecycle hook", hookTrace);
 		} else {
 			log.debug("Codex lifecycle hook", hookTrace);
@@ -507,24 +551,30 @@ export const agentHandlers: Record<string, Handler> = {
 	// Claude Code's StopFailure hook: an API error ended the turn, so the agent is
 	// parked at its prompt with nothing to show for it. Park the task in front of
 	// the user too — the board would otherwise keep claiming the agent is working.
-	"task.claudeStopFailure": async (params) => {
+	"task.claudeStopFailure": (params) => agentPromptLedger.run(String(params.taskId), async () => {
 		const { project, task } = await resolveTaskFromParams(params);
 		const rawError = params.error;
 		const error: ClaudeStopFailureError = CLAUDE_STOP_FAILURE_ERRORS.includes(rawError as ClaudeStopFailureError)
 			? rawError as ClaudeStopFailureError
 			: "unknown";
-		const reason = describeClaudeStopFailure({
+		const failure = {
 			error,
 			...(typeof params.errorDetails === "string" ? { errorDetails: params.errorDetails } : {}),
 			...(typeof params.lastAssistantMessage === "string" ? { lastAssistantMessage: params.lastAssistantMessage } : {}),
-		});
+		};
+		const reason = describeClaudeStopFailure(failure);
 
 		// A To Do task has no turn to park: the failing agent outlived its run.
 		if (task.status === "completed" || task.status === "cancelled" || task.status === "todo") {
 			return { task, moved: false, reason };
 		}
 
-		const updated = await parkFailedTurn(project, task, reason);
+		let limit: Task["usageLimit"];
+		if (error === "rate_limit") {
+			limit = claudeUsageLimit(failure.lastAssistantMessage ?? "");
+			if (!limit?.resetsAt && failure.errorDetails) limit = claudeUsageLimit(failure.errorDetails) ?? limit;
+		}
+		const updated = await parkFailedTurn(project, task, reason, limit);
 		return { task: updated, moved: updated.status === "user-questions", reason };
-	},
+	}),
 };

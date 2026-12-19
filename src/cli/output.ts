@@ -1,11 +1,13 @@
 import {
 	CLI_EXIT_CODE_APP_NOT_RUNNING,
+	CLI_EXIT_CODE_ARTIFACT_TOO_LARGE,
 	CLI_EXIT_CODE_COMMAND_FAILED,
 	CLI_EXIT_CODE_HARNESS_TASK_HIDDEN,
 	CLI_EXIT_CODE_INTERNAL_ERROR,
 	CLI_EXIT_CODE_SUCCESS,
 	CLI_EXIT_CODE_USAGE_ERROR,
 } from "../shared/cli-exit-codes";
+import { ARTIFACT_TOO_LARGE_PREFIX } from "../shared/artifact-size-limits";
 import { HARNESS_TASK_HIDDEN_PREFIX } from "../shared/types/task-status";
 
 /**
@@ -43,6 +45,12 @@ export function exitError(message: string, detail?: string, code = CLI_EXIT_CODE
 	if (hidden !== -1) {
 		message = message.slice(0, hidden) + message.slice(hidden + HARNESS_TASK_HIDDEN_PREFIX.length);
 		code = CLI_EXIT_CODE_HARNESS_TASK_HIDDEN;
+	}
+	// The app re-checks artifact sizes before copying; its refusal keeps the CLI's own code.
+	const tooLarge = message.indexOf(ARTIFACT_TOO_LARGE_PREFIX);
+	if (tooLarge !== -1) {
+		message = message.slice(0, tooLarge) + message.slice(tooLarge + ARTIFACT_TOO_LARGE_PREFIX.length);
+		code = CLI_EXIT_CODE_ARTIFACT_TOO_LARGE;
 	}
 	process.stderr.write(`error: ${message}\n`);
 	if (detail) {

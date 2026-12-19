@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import type { Project, SharedImage, SharedMediaDeleteSummary, Task } from "../shared/types";
 import { isDeletableSharedMedia, taskSharedMedia } from "../shared/types";
 import { sharedImagesDirs } from "./shared-images";
-import { isStoredSharedMediaPath } from "./shared-media-stream";
+import { forgetSharedMediaToken, isStoredSharedMediaPath } from "./shared-media-stream";
 
 /**
  * User-initiated deletion of stored `dev3 show-media` clips to free disk. The
@@ -157,6 +157,7 @@ export async function deleteSharedMedia(
 	for (const item of plan) {
 		try {
 			unlink(item.storedPath);
+			forgetSharedMediaToken(item.storedPath);
 		} catch (err) {
 			failed.push({ id: item.id, reason: err instanceof Error ? err.message : String(err) });
 		}

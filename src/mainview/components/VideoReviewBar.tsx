@@ -340,8 +340,10 @@ interface VideoReviewBarProps {
 	onComment?: () => void;
 	/** Hold-to-repeat for the ±1 frame buttons; a plain step until it exists. */
 	hold?: FrameStepHold | null;
-	/** The frame-marking tool; absent where comments cannot be stored. */
-	markerTool?: { active: boolean; onToggle: () => void };
+	/** A compare loop's in/out points, drawn as a band on the timeline. */
+	loop?: { start: number; end: number } | null;
+	/** Who owns mute when the element's own `muted` is not the user's (compare silences a side with it). */
+	mute?: { muted: boolean; onToggle: () => void };
 }
 
 /**
@@ -349,9 +351,10 @@ interface VideoReviewBarProps {
  * scrubber that carries the review comments as markers. It replaces the native
  * controls because a native scrubber cannot draw markers.
  */
-export default function VideoReviewBar({ video, fps, markers, activeMarkerId, onMarker, onComment, hold = null, markerTool }: VideoReviewBarProps) {
+export default function VideoReviewBar({ video, fps, markers, activeMarkerId, onMarker, onComment, hold = null, loop = null, mute }: VideoReviewBarProps) {
 	const t = useT();
 	const state = usePlaybackState(video);
+	const muted = mute ? mute.muted : state.muted;
 	const trackRef = useRef<HTMLDivElement>(null);
 	const scrubbing = useRef(false);
 	const keys = (id: string) => paletteShortcutKeys(id, isMac(), isRemote());
@@ -476,6 +479,14 @@ export default function VideoReviewBar({ video, fps, markers, activeMarkerId, on
 					<div className="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 overflow-hidden rounded-full bg-fg-muted/25">
 						<div className="h-full bg-accent" style={{ width: `${played}%` }} />
 					</div>
+					{loop && (
+						<div
+							aria-hidden="true"
+							data-testid="video-loop-band"
+							className="pointer-events-none absolute top-1/2 h-3 -translate-y-1/2 rounded-sm border border-accent/70 bg-accent/15"
+							style={{ left: `${timelinePercent(loop.start, state.duration)}%`, width: `${timelinePercent(loop.end - loop.start, state.duration)}%` }}
+						/>
+					)}
 					<div
 						aria-hidden="true"
 						className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent shadow-[0_0_0_2px_rgb(var(--surface-raised)),0_1px_3px_rgb(0_0_0/0.35)] transition-transform group-hover:scale-110"
@@ -554,29 +565,15 @@ export default function VideoReviewBar({ video, fps, markers, activeMarkerId, on
 					</label>
 					<button
 						type="button"
-						onClick={() => { video.muted = !video.muted; }}
-						title={state.muted ? t("imageViewer.unmute") : t("imageViewer.mute")}
-						aria-label={state.muted ? t("imageViewer.unmute") : t("imageViewer.mute")}
-						aria-pressed={state.muted}
+						onClick={() => { if (mute) mute.onToggle(); else video.muted = !video.muted; }}
+						title={muted ? t("imageViewer.unmute") : t("imageViewer.mute")}
+						aria-label={muted ? t("imageViewer.unmute") : t("imageViewer.mute")}
+						aria-pressed={muted}
 						data-testid="video-mute"
 						className={iconBtn}
 					>
-						<span aria-hidden="true" className="text-sm leading-none" style={{ fontFamily: ICON }}>{state.muted ? "\uf026" : "\uf028"}</span>
+						<span aria-hidden="true" className="text-sm leading-none" style={{ fontFamily: ICON }}>{muted ? "\uf026" : "\uf028"}</span>
 					</button>
-					{markerTool && (
-						<button
-							type="button"
-							onClick={markerTool.onToggle}
-							title={withKeys(t("imageViewer.markFrame"), "media-markers")}
-							aria-label={t("imageViewer.markFrame")}
-							aria-pressed={markerTool.active}
-							aria-keyshortcuts="m"
-							data-testid="video-markers"
-							className={`${iconBtn} ${markerTool.active ? "bg-accent/10 text-accent hover:bg-accent/15 hover:text-accent" : ""}`}
-						>
-							<span aria-hidden="true" className="text-sm leading-none" style={{ fontFamily: ICON }}>{"\uf05b"}</span>
-						</button>
-					)}
 					{onComment && (
 						<button
 							type="button"

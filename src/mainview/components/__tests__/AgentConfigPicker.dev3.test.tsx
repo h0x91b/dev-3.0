@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
@@ -25,8 +25,10 @@ vi.mock("../global-settings/HarnessSignInModal", () => ({
 }));
 vi.mock("../ConnectProviderModal", () => ({ default: () => <div data-testid="connect-provider-modal" /> }));
 
-import AgentConfigPicker, { type AgentConfigSelection } from "../AgentConfigPicker";
+import AgentConfigPicker, { type AgentConfigSelection, clampEffort } from "../AgentConfigPicker";
+import type { HarnessThinkingLevel } from "../../../shared/harness-conversation";
 import { I18nProvider } from "../../i18n";
+import { setStreamerMode } from "../../streamer-mode";
 import { DEV3_AGENT } from "../../../shared/dev3-agent";
 import type { CodingAgent } from "../../../shared/types";
 
@@ -70,6 +72,40 @@ describe("AgentConfigPicker — dev3", () => {
 	it("shows the variant's harness account, falling back to the registry default", async () => {
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} />);
 		expect(await screen.findByText("Home")).toBeTruthy();
+	});
+
+	it("tells two accounts of one provider apart by the sign-in's email, masked in streamer mode", async () => {
+		listHarnessAccounts.mockResolvedValue({
+			accounts: [{ id: "acct-home", label: "ChatGPT", signIns: [{ provider: "openai-codex", type: "oauth", email: "me@example.com" }], createdAt: 2 }],
+			defaultId: "acct-home",
+		});
+		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} />);
+		const label = await screen.findByTestId("dev3-account-label");
+		expect(label).toHaveTextContent("ChatGPT · me@example.com");
+		expect(label).toHaveClass("streamer-private");
+		// A tooltip is not blurred: the email must not sit in one.
+		expect(label.getAttribute("title")).toBeNull();
+	});
+
+	it("keeps a row's email out of the popover's native tooltip in streamer mode (review 2661 S1)", async () => {
+		const user = userEvent.setup();
+		listHarnessAccounts.mockResolvedValue({
+			accounts: [{ id: "acct-home", label: "ChatGPT", signIns: [{ provider: "openai-codex", type: "oauth", email: "me@example.com" }], createdAt: 2 }],
+			defaultId: "acct-home",
+		});
+		const emailTooltip = () => document.querySelector('[role="menu"] [title*="me@example.com"]');
+		try {
+			setStreamerMode(true);
+			render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} />);
+			await user.click(await screen.findByTestId("agent-account-trigger"));
+			const menu = await screen.findByRole("menu");
+			expect(within(menu).getByText("ChatGPT (Codex) (me@example.com)")).toHaveClass("streamer-private");
+			expect(emailTooltip()).toBeNull();
+			act(() => setStreamerMode(false));
+			expect(emailTooltip()).not.toBeNull();
+		} finally {
+			setStreamerMode(false);
+		}
 	});
 
 	it("asks the chosen harness account for its models", async () => {
@@ -129,5 +165,119 @@ describe("AgentConfigPicker — dev3", () => {
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} accountId="acct-work" />);
 		await screen.findByText("Work");
 		expect(screen.queryByTestId("dev3-account-needed")).toBeNull();
+	});
+
+	describe("Effort (H8 item 4)", () => {
+		const reasoning = { selector: "anthropic/fable-5", provider: "anthropic", id: "fable-5", name: "Fable 5", thinkingLevels: ["off", "low", "high"] };
+		const plain = { selector: "openai-codex/gpt-6", provider: "openai-codex", id: "gpt-6", name: "GPT 6" };
+
+		function EffortHarness({ initial, level: start, onLevel, next, taskLevel }: { initial: AgentConfigSelection; level?: HarnessThinkingLevel | null; onLevel: (level: string | null | undefined) => void; next?: AgentConfigSelection[]; taskLevel?: HarnessThinkingLevel | null }) {
+			const [sel, setSel] = useState(initial);
+			const [level, setLevel] = useState<HarnessThinkingLevel | null | undefined>(start);
+			return (
+				<I18nProvider>
+					{next?.map((selection, index) => (
+						<button key={index} type="button" onClick={() => setSel(selection)}>{`switch ${index}`}</button>
+					))}
+					<AgentConfigPicker
+						taskThinkingLevel={taskLevel}
+						idPrefix="test"
+						agents={[claude, DEV3_AGENT]}
+						agentId={sel.agentId}
+						configId={sel.configId}
+						accountId="acct-work"
+						onAccountChange={() => {}}
+						onChange={setSel}
+						thinkingLevel={level}
+						onThinkingLevelChange={(picked) => {
+							setLevel(picked);
+							onLevel(picked);
+						}}
+					/>
+				</I18nProvider>
+			);
+		}
+
+		it("offers Default and the picked model's levels, and hands the pick back", async () => {
+			const user = userEvent.setup();
+			getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [reasoning, plain] });
+			const onLevel = vi.fn();
+			render(<EffortHarness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=anthropic/fable-5" }} onLevel={onLevel} />);
+			const effort = await screen.findByLabelText("Effort");
+			expect(effort).toHaveTextContent("Default");
+			await user.click(effort);
+			for (const name of ["Off", "Low"]) expect(await screen.findByRole("option", { name })).toBeInTheDocument();
+			await user.click(screen.getByRole("option", { name: "High" }));
+			expect(onLevel).toHaveBeenLastCalledWith("high");
+			expect(screen.getByLabelText("Effort")).toHaveTextContent("High");
+		});
+
+		it("drops the pick for a model without levels and for another agent, so the launch keeps the task's own", async () => {
+			getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [reasoning, plain] });
+			const onLevel = vi.fn();
+			const { unmount } = render(<EffortHarness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=openai-codex/gpt-6" }} level="high" onLevel={onLevel} />);
+			await waitFor(() => expect(onLevel).toHaveBeenCalledWith(undefined));
+			expect(screen.queryByLabelText("Effort")).toBeNull();
+			unmount();
+			onLevel.mockClear();
+			render(<EffortHarness initial={{ agentId: claude.id, configId: "c-default" }} level="high" onLevel={onLevel} />);
+			await waitFor(() => expect(onLevel).toHaveBeenCalledWith(undefined));
+		});
+
+		describe("the row shows exactly what the launch sends (review 2680 S1)", () => {
+			const large = { selector: "fakeai/fake-large", provider: "fakeai", id: "fake-large", name: "Fake Large", thinkingLevels: ["off", "low", "high", "xhigh"] };
+			const mid = { selector: "fakeai/fake-mid", provider: "fakeai", id: "fake-mid", name: "Fake Mid", thinkingLevels: ["off", "low", "high"] };
+			const small = { selector: "fakeai/fake-small", provider: "fakeai", id: "fake-small", name: "Fake Small" };
+			const on = (model: { selector: string }) => ({ agentId: DEV3_AGENT.id, configId: `dev3-never-ask|model=${model.selector}` });
+
+			it("stores the level pi would run when the new model lacks the picked one", async () => {
+				const user = userEvent.setup();
+				getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [large, mid, small] });
+				const onLevel = vi.fn();
+				render(<EffortHarness initial={on(large)} level="xhigh" onLevel={onLevel} next={[on(mid)]} />);
+				expect(await screen.findByLabelText("Effort")).toHaveTextContent("Extra high");
+				await user.click(screen.getByRole("button", { name: "switch 0" }));
+				await waitFor(() => expect(onLevel).toHaveBeenLastCalledWith("high"));
+				expect(screen.getByLabelText("Effort")).toHaveTextContent("High");
+			});
+
+			it("starts a kept pick on the task's own level, and comes back to it after a model without levels", async () => {
+				const user = userEvent.setup();
+				getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [large, mid, small] });
+				const onLevel = vi.fn();
+				render(<EffortHarness initial={on(large)} taskLevel="xhigh" onLevel={onLevel} next={[on(small), on(large)]} />);
+				await waitFor(() => expect(onLevel).toHaveBeenLastCalledWith("xhigh"));
+				expect(screen.getByLabelText("Effort")).toHaveTextContent("Extra high");
+				await user.click(screen.getByRole("button", { name: "switch 0" }));
+				await waitFor(() => expect(onLevel).toHaveBeenLastCalledWith(undefined));
+				expect(screen.queryByLabelText("Effort")).toBeNull();
+				await user.click(screen.getByRole("button", { name: "switch 1" }));
+				await waitFor(() => expect(onLevel).toHaveBeenLastCalledWith("xhigh"));
+				expect(screen.getByLabelText("Effort")).toHaveTextContent("Extra high");
+			});
+
+			it("stores Default when it shows Default for a task without a level", async () => {
+				getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [large] });
+				const onLevel = vi.fn();
+				render(<EffortHarness initial={on(large)} onLevel={onLevel} />);
+				await waitFor(() => expect(onLevel).toHaveBeenLastCalledWith(null));
+				expect(screen.getByLabelText("Effort")).toHaveTextContent("Default");
+			});
+
+			it("clamps like pi: the next level up, else the next one down", () => {
+				expect(clampEffort("xhigh", ["off", "low", "high"])).toBe("high");
+				expect(clampEffort("medium", ["off", "low", "high"])).toBe("high");
+				expect(clampEffort("max", ["off", "low"])).toBe("low");
+				expect(clampEffort("low", ["low", "high"])).toBe("low");
+				expect(clampEffort("high", [])).toBeNull();
+			});
+		});
+
+		it("shows no Effort row on a surface that does not take one", async () => {
+			getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [reasoning] });
+			render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=anthropic/fable-5" }} accountId="acct-work" />);
+			await waitFor(() => expect(getAgentLiveModels).toHaveBeenCalled());
+			expect(screen.queryByLabelText("Effort")).toBeNull();
+		});
 	});
 });

@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../rpc-handlers/shared", () => ({
@@ -14,7 +16,7 @@ vi.mock("../ops-worktree", () => ({
 vi.mock("../agent-accounts", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../agent-accounts")>()),
 	readClaudeConfigDirIdentity: vi.fn((dir: string) => ({
-		email: `${dir.split("/").slice(-2)[0]}@example.com`,
+		email: dir === join(homedir(), ".claude") ? "home-pin@example.com" : `${dir.split("/").slice(-2)[0]}@example.com`,
 		organization: null,
 		plan: null,
 		planLabel: null,
@@ -39,7 +41,7 @@ beforeEach(() => {
 		const env: Record<string, Record<string, string>> = {
 			a: { CLAUDE_CONFIG_DIR: "/work/shared/.claude" },
 			b: { CLAUDE_CONFIG_DIR: "/work/shared/.claude/" },
-			c: { CLAUDE_CONFIG_DIR: "~/.claude" },
+			c: { CLAUDE_CONFIG_DIR: join(homedir(), ".claude") },
 			d: {},
 			f: { CLAUDE_CONFIG_DIR: "/work/f/.claude", CLAUDE_CODE_USE_BEDROCK: "1" },
 			g: { CLAUDE_CONFIG_DIR: "/work/g/.claude", ANTHROPIC_API_KEY: "k" },
@@ -55,7 +57,11 @@ beforeEach(() => {
 });
 
 describe("listPinnedClaudeLogins", () => {
-	it("groups projects by their normalized dir, treating ~/.claude as the system login and skipping unpinned ones", async () => {
+	it("groups projects by normalized dir and keeps an explicit ~/.claude pin separate from the system login", async () => {
+		const homePin = {
+			configDir: join(homedir(), ".claude"),
+			identity: expect.objectContaining({ email: "home-pin@example.com" }),
+		};
 		const logins = await agentAccountHandlers.listPinnedClaudeLogins();
 		expect(logins).toEqual([
 			{
@@ -64,11 +70,17 @@ describe("listPinnedClaudeLogins", () => {
 				projectNames: ["a", "b"],
 				accountId: null,
 			},
+			{ ...homePin, projectNames: ["c"], accountId: null },
 		]);
 
-		// A project pinning its home .claude is the system login.
 		vi.mocked(data.getProject).mockResolvedValue(project("c"));
-		await expect(agentAccountHandlers.getProjectClaudeLogin({ projectId: "c" })).resolves.toEqual({
+		await expect(agentAccountHandlers.getProjectClaudeLogin({ projectId: "c", purpose: "usage" })).resolves.toEqual(homePin);
+		await expect(agentAccountHandlers.getProjectClaudeLogin({ projectId: "c", purpose: "launch" })).resolves.toEqual({
+			configDir: null,
+			identity: null,
+		});
+		vi.mocked(data.getProject).mockResolvedValue(project("d"));
+		await expect(agentAccountHandlers.getProjectClaudeLogin({ projectId: "d", purpose: "usage" })).resolves.toEqual({
 			configDir: null,
 			identity: null,
 		});

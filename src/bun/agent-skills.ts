@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { createLogger } from "./logger";
@@ -181,7 +181,7 @@ Run these two commands to learn about available CLI commands and your current ta
 - \`${dialect.cli} --help\` — learn all available CLI commands
 - \`${dialect.cli} current\` — see your current project, task, and status
 
-Then set \`in-progress\` and begin working.
+Then begin working. Set \`in-progress\` only under the manual status protocol; never duplicate a hook-owned transition.
 `;
 }
 
@@ -1366,13 +1366,15 @@ Several agents at once is the normal case here. Variants (step 4) fan one brief 
 - **More hands on the same task → spawn an extra agent.** Use **+ Agent**, or \`dev3 agent spawn --task seq:N --prompt "instructions"\`: a fresh agent pane in the same worktree, no extra task or setup. From a task worktree the CLI asks the user to approve and pick the agent; \`dev3 agent list\` supplies IDs for \`--agent\` / \`--config\` model-and-effort presets. The chosen harness's default account is used unless the user changes it in the approval dialog; preset-defined credentials and provider routing still apply. \`--handoff\` adds the latest conversation retelling. The command returns the pane ID; give the helper its brief with \`--prompt\`, since messages address tasks, not individual panes.
 - **Restart Codex or Claude without losing hibernation → right-click the task → Restart agent session…** Confirm **Restart and resume** to replace the task terminal and reopen its saved conversations with their managed accounts. All terminal panes close and scrollback is lost, so commands and dev servers running in them stop — start them again afterwards; files stay intact. A conversation that cannot be restored refuses before anything stops, and a native terminal must have only its main pane open.
 - **Terminal gone after a machine restart → resume it.** The task's worktree, branch and conversations survive a reboot; only the terminal does not. Open the task and click **Resume Session**, or from a terminal or another task run \`dev3 agent resume --task seq:N --json\` — the same path, every saved pane under its own agent, preset and account. It never starts a fresh agent: a task with nothing saved, or already running, exits with its own code and touches nothing. From another task it asks the user first. **Start Fresh** stays a separate, explicit choice in the app.
-- **The same work, a different agent → hand the conversation over.** In the same **+ Agent** dialog, tick **Continue this task's conversation**: dev3 writes a retelling of the session so far — your prompts and the agent's replies verbatim, its tool calls reduced to what they did — next to the task's other files, and points the new agent at it. Start in Claude Code and finish in Codex, or the reverse, in the same worktree. It is a retelling, never a resume: agents cannot read each other's sessions, and the file says so on its first line. Offered only when the task has a parseable transcript; from a terminal the same text comes out of \`dev3 conversations handoff\`.
+- **The same work, a different agent → hand the conversation over.** In the same **+ Agent** dialog, tick **Continue this task's conversation**: dev3 writes a retelling of the session so far — your prompts and the agent's replies verbatim, its tool calls reduced to what they did — next to the task's other files, and points the new agent at it. Start in Claude Code and finish in Codex, or the reverse, in the same worktree. It is a retelling, never a resume: agents cannot read each other's sessions, and the file says so on its first line. Offered only when the task has a parseable transcript; from a terminal the same text comes out of \`dev3 conversations handoff\`. With several agents in the task, **Hand off from** picks whose conversation is retold, **Make the new agent the main agent** moves the task's messages and card to it, and **Close … after the handoff** lets the old agent finish its turn and quit (closing the main agent always hands the role over). CLI: \`dev3 agent spawn --handoff --from <handle> --as-main --close-source\`.
+- **Several agents, one task → choose which is the main agent.** The main agent is the one a task message without \`--agent\` reaches and whose turn end moves the card. It starts as the agent the task launched with; open the **Layout ▾** menu in the task header and pick another agent under **Main agent**, or run \`dev3 agent promote --agent <handle>\` (handles come from \`dev3 pane list\`). The old main keeps running as an extra agent. tmux task terminals only.
 - **Agents in different tasks can talk to each other.** \`dev3 message --task seq:N --subject "<about 6 words>" "text"\` types a message straight into another task's live agent. \`--subject\` is required (one line, 80 characters at most, rejected rather than shortened if longer): it is stored with the message and it is the line the agent-traffic view (\`⇧⌘M\`) shows for it, so say what happened (\`"<pr:1577> merged, main green"\`) and never who is speaking (\`"<seq:1722> -> Coordinator: ..."\` — the row already shows the pair). \`seq:N\` is the small number on its card. In prose, name a task \`<seq:N>\` (\`<seq:proj/N>\` on another project) and a PR \`<pr:N>\` — dev3 renders both as links. A bare \`<pr:N>\` means the task's own repo, so a PR in any other repo is written GitHub's way, \`owner/repo#N\`, which dev3 links too. Sent from inside a worktree it arrives wrapped in a \`<dev3-ai-message>\` envelope carrying the sender's task, title, and the exact command that answers that one sending agent — so the receiving agent knows a colleague wrote it, not you, and can reply. When dev3 cannot prove which agent sent it (Windows, or \`dev3 message\` typed in a plain shell) the envelope says replies are unavailable instead, and the sender is told. Use it instead of relaying by hand: *"ask the agent on the API task to confirm the payload shape."* Without \`--agent\` it lands in the task's main agent, never a shell split and never whichever pane happens to be focused. To reach one agent of a task with several (an extra agent, the AI Review agent), \`dev3 pane list --task seq:N\` marks each agent pane with a handle and \`dev3 message --agent <handle>\` addresses that agent only — refused, never redirected, if it has exited or been replaced. A task on a different project needs \`--project <id>\` too: the command defaults to the sender's own board. A live variant group shares one seq, so \`seq:N\` alone is rejected as ambiguous there — add \`--variant <i>\` (the card's \`N-i\` suffix) instead of hunting for the UUID. Length is not your problem: a body too large to type into a terminal is written to a file automatically, and the envelope carries that path instead of the text — so send the whole thing rather than chopping it into parts. Every such message also raises a violet toast for the user naming both tasks and previewing the text, so cross-task traffic is visible work, not backchannel. Nothing is typed on arrival: the whole message waits for ~${AGENT_MESSAGE_HOLD_IDLE_SECONDS}s of quiet on that pane, waits ~${AGENT_MESSAGE_HOLD_HUMAN_IDLE_SECONDS}s if the user has been typing into that pane, and lands instantly when they press Enter — so a burst of messages from several peers lands as ONE turn instead of interrupting the receiver three times, nothing is ever mixed into a half-written human line, and a reply takes about ${AGENT_MESSAGE_HOLD_IDLE_SECONDS} seconds to start.
 - **A task an agent started already knows how to report back.** When a peer launches a task (\`dev3 task move --task seq:N --status in-progress\`, or \`dev3 task create --scratch --run\`), the child's first message tells it who started it, that its description is the brief, and — with no flag and no setup — to write progress and results as a file under its own task directory and message back only that path. Long bodies typed into a pane can lose their head; a path cannot. So a coordinator does **not** repeat that instruction by hand after every launch. Standing rules of its own go in a file it passes as \`--handoff-file <path>\`, appended under the default rather than replacing it.
 - **A message can also wait.** The same command with \`--in 30m\` / \`--at 14:00\` queues the text (the **Message agent** button on the task's composer does it from the UI), and an agent can aim it at itself as a wake-up — *"check the deploy in an hour."*
 - **A prompt you are not ready to send → draft it.** Write it in **Message agent** instead of the agent's input line: the text autosaves as the task's draft, so no peer message can submit it half-written. Pick **Not now** to keep it as a note (the default), **Now** to send it, or pick **When agent stops** and it goes out when the card next reaches **Your Review** (after AI Review, if one runs) — a question or permission prompt never sends it. The draft shows as a chip on the card and in the open task, with **Send now / Edit / Discard**.
 - **Start one task only after another finishes → Start after.** Open the To Do task's launch dialog, pick **Launch later… → After task**, choose the task to wait for and whether it must **Complete** or have its **PR merge**, then **Schedule** (right-click a To Do card → **Start after…** opens the dialog right there). The card shows "Starts after #N"; click it to **Start now** or **Remove start condition**. With no agent picked, it starts on the agent the awaited task used (unless the task has its own agent or is a coordinator), plus that task's account when you set the start or ticked **Start without asking**. One an agent set asks you before it starts; tick **Start without asking** in that menu to skip the question. From a terminal: \`dev3 task create|update --start-after seq:<N> [--until merged]\`. Any variant of the awaited task counts; if it is cancelled or deleted, nothing starts and the card says why.
 - **Put tasks in an order without starting them → dependencies.** From a terminal: \`dev3 task update --task seq:<N> --depends-on seq:<A>,seq:<B>\` (or on \`task create\`; \`--no-depends-on\` removes). The card shows "Blocked by #A" until those are done; \`dev3 tasks list\` and \`task show\` say blocked or ready. Starting a blocked task only warns. Nothing starts by itself: that is Start after.
+- **A coordinator acting on many tasks at once → one bulk call, one dialog.** \`dev3 task move --task seq:1,seq:2,seq:3 --status cancelled\` (or \`--tasks-from -\`, one per line) asks about every task in **one** checklist dialog: tasks with unsaved work start unticked, untick any you want kept, then approve the rest or **Decline all**. The same selector works for \`task hibernate\`, \`task wake\`, \`task update --manual-completion\`, \`note add\` and \`label add\`; \`--dry-run\` previews, \`--json\` gives a row per task, and one failing task never stops the others.
 
 ## Vocabulary underneath
 
@@ -2265,6 +2267,14 @@ function installOpenAiMetadata(home: string): void {
 	}
 }
 
+function resolvedPath(path: string): string | null {
+	try {
+		return realpathSync(path);
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Install the dev3 skill into all supported AI agent directories
  * and update ~/.agents/AGENTS.md.
@@ -2286,8 +2296,10 @@ export async function installAgentSkills(options: InstallAgentSkillsOptions = {}
 	installClaudeConfigDir(defaultClaudeDir, home);
 	// A relative pin names a different dir per worktree, so only launches can provision it.
 	const serverClaude = claudeConfigLocation(process.env, home);
+	const claudeConfigDirs = [defaultClaudeDir];
 	if (serverClaude.pinned && isAbsolute(serverClaude.dir) && serverClaude.dir !== defaultClaudeDir) {
 		installClaudeConfigDir(serverClaude.dir, home);
+		claudeConfigDirs.push(serverClaude.dir);
 	}
 
 	// Install Codex-specific skill (hook-aware + shell note)
@@ -2320,10 +2332,22 @@ export async function installAgentSkills(options: InstallAgentSkillsOptions = {}
 		});
 	}
 
+	// A generic dir symlinked onto a hook-aware one must not overwrite its SKILL.md or PROTOCOL.md.
+	const hookAwareSkillDirs = new Set(
+		[...claudeConfigDirs.map((dir) => join(dir, "skills", "dev3")), codexSkillDir, ompSkillDir]
+			.map(resolvedPath)
+			.filter((path): path is string => path !== null),
+	);
+
 	// Install generic skill for all other agents
 	for (const dir of GENERIC_SKILL_DIRS) {
 		const skillDir = `${home}/${dir}`;
 		const skillFile = `${skillDir}/SKILL.md`;
+		const resolvedSkillDir = resolvedPath(skillDir);
+		if (resolvedSkillDir && hookAwareSkillDirs.has(resolvedSkillDir)) {
+			log.info("Agent skill dir aliases a hook-aware skill; skipped", { path: skillDir, target: resolvedSkillDir });
+			continue;
+		}
 		try {
 			mkdirSync(skillDir, { recursive: true });
 			if (compact) writeFileSync(`${skillDir}/PROTOCOL.md`, getGenericSkillContent(), "utf-8");

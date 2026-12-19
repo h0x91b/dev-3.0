@@ -479,6 +479,8 @@ const settings = {
 	"settings.tipsDesc": "Control feature tips and reset their seen state.",
 	"settings.agentsDesc": "Manage agents and their configurations used to launch tasks.",
 	"settings.accountsApiProfilesDesc": "Store API keys and provider profiles for direct model access.",
+	"settings.harnessContextLimits": "dev3 harness context limits",
+	"settings.harnessContextLimitsDesc": "When a dev3 harness agent is warned that its context is filling up, and when pi compacts it. Set per account and model, under each dev3 harness account.",
 	"settings.devToolsDesc": "Install the dev3 command-line tool for terminal workflows.",
 
 	// AddProjectModal

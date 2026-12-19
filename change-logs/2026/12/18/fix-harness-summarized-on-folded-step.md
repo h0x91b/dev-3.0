@@ -1,0 +1,1 @@
+A folded tool step in a dev3 conversation now says on its summary line how many of its results the agent reads as a summary ("3 tool calls · 2 summarized"), so a context edit is visible without opening the step.

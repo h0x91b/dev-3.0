@@ -19,6 +19,8 @@ import { readStdin } from "../stdin";
 import { singleTextInput } from "../text-input";
 import { launchAndPrepareTimeoutMs, launchApprovalTimeoutMs, withWaitHeartbeat } from "../launch-approval";
 import { readReasonFlag } from "../approval-reason";
+import { BULK_FLAGS, currentApprovalBatch, currentSoundBatch, readBulkTaskRefs, implicitTaskRef, runBulk } from "../bulk";
+import { describeDryRunTask, dryRunResolver, findCallerAmong } from "../bulk-resolve";
 import type { LaunchPreparationOutcome } from "../../shared/launch-preparation";
 import { handleTasks } from "./tasks";
 import { parseResumeAccountFlag, reportResumeOutcome } from "./agent";
@@ -491,7 +493,10 @@ async function createTask(args: ParsedArgs, socketPath: string, context: CliCont
 
 async function updateTask(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
 	args = withBooleanFlags(args, ["no-epic", "no-start-after", "no-branch"]);
-	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "title", "description", "priority", "manual-completion", "self-completion", "type", "force", "print-role", "epic", "no-epic", "start-after", "until", "no-start-after", "agent", "config", "depends-on", "no-depends-on", "branch", "no-branch"]);
+	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "title", "description", "priority", "manual-completion", "self-completion", "type", "force", "print-role", "epic", "no-epic", "start-after", "until", "no-start-after", "agent", "config", "depends-on", "no-depends-on", "branch", "no-branch", ...BULK_FLAGS, "json"]);
+	const bulkRefs = await readBulkTaskRefs(args, undefined, implicitTaskRef(args, context, false));
+	if (bulkRefs) return updateTasksInBulk(bulkRefs, args, socketPath, context);
+	if ("json" in args.flags) exitUsage("--json applies to a bulk update (several --task ids); a single update prints its own lines.");
 	const taskId = resolveTaskId(args, context);
 	if (!taskId) {
 		exitUsage("Usage: dev3 task update <id|--task id|--task-id id|--id id> [--title '...'] [--description '...'] [--priority P0..P4] [--manual-completion on|off] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--no-depends-on [<id>[,<id>...]]] [--start-after <id> [--until completed|merged] | --no-start-after] [--branch <ref> | --no-branch]");
@@ -959,7 +964,7 @@ async function requestDestructiveApproval(
 	context: CliContext | null,
 	codexStopHook: boolean,
 ): Promise<void> {
-	const params: Record<string, unknown> = { taskId, ...readReasonFlag(args) };
+	const params: Record<string, unknown> = { taskId, ...readReasonFlag(args), ...currentApprovalBatch(), ...currentSoundBatch() };
 	const projectId = resolveProjectId(args.flags.project, context);
 	if (projectId) params.projectId = projectId;
 	// Lets the server park the target's own agent and attribute a --reason from a peer task.
@@ -1015,7 +1020,7 @@ async function completeWithoutApproval(
 	context: CliContext | null,
 	codexStopHook: boolean,
 ): Promise<void> {
-	const params: Record<string, unknown> = { taskId, force: true };
+	const params: Record<string, unknown> = { taskId, force: true, ...currentSoundBatch() };
 	const projectId = resolveProjectId(args.flags.project, context);
 	if (projectId) params.projectId = projectId;
 	const spec = approvalSpecFor(COMPLETION_APPROVAL, projectId, taskId);
@@ -1231,8 +1236,11 @@ async function moveTask(args: ParsedArgs, socketPath: string, context: CliContex
 	// decided before dispatch (main.ts) — accepted and ignored here.
 	rejectUnknownFlags(args, [
 		"id", "task", "task-id", "project", "status", "if-status", "if-status-not", "handoff-file", "agent", "config", "as-sender", "reason", "force",
-		CODEX_STOP_HOOK_FLAG.slice(2), TOLERATE_APP_OFFLINE_FLAG.slice(2),
+		CODEX_STOP_HOOK_FLAG.slice(2), TOLERATE_APP_OFFLINE_FLAG.slice(2), ...BULK_FLAGS, "json",
 	]);
+	const bulkRefs = await readBulkTaskRefs(args, undefined, implicitTaskRef(args, context, true));
+	if (bulkRefs) return moveTasksInBulk(bulkRefs, args, socketPath, context);
+	if ("json" in args.flags) exitUsage("--json applies to a bulk move (several --task ids); a single move prints one line.");
 	// An external sender starting a task gets the launch dialog, like an agent does.
 	const asSender = readSenderFlag(args, "as-sender", context);
 	const taskId = resolveTaskId(args, context);
@@ -1309,7 +1317,7 @@ async function moveTask(args: ParsedArgs, socketPath: string, context: CliContex
 	const handoffNote = readHandoffFile(args);
 	if (handoffNote) params.handoffNote = handoffNote;
 	if (suggestion) Object.assign(params, suggestion);
-	Object.assign(params, readReasonFlag(args));
+	Object.assign(params, readReasonFlag(args), currentApprovalBatch(), currentSoundBatch());
 
 	// The approval dialog can sit open for minutes, so a move that might turn
 	// into one waits on the long timeout. A silent move still answers instantly.
@@ -1472,7 +1480,7 @@ function sessionActionParams(args: ParsedArgs, context: CliContext | null, usage
 	const projectId = resolveProjectId(args.flags.project, context);
 	if (projectId) params.projectId = projectId;
 	if (context?.taskId) params.sourceTaskId = context.taskId;
-	return { ...params, ...readReasonFlag(args) };
+	return { ...params, ...readReasonFlag(args), ...currentApprovalBatch() };
 }
 
 /**
@@ -1481,9 +1489,11 @@ function sessionActionParams(args: ParsedArgs, context: CliContext | null, usage
  * person at a plain terminal hibernates directly.
  */
 async function hibernateTaskCommand(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
-	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "json", "reason"]);
-	const usage = "Usage: dev3 task hibernate [<id>|--task <id>] [--reason <text>] [--json]";
-	rejectFlagValues(args, ["json"], usage);
+	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "json", "reason", ...BULK_FLAGS]);
+	const usage = "Usage: dev3 task hibernate [<id>|--task <id>[,<id>...]|--tasks-from <file|->] [--reason <text>] [--dry-run] [--json]";
+	rejectFlagValues(args, ["json", "dry-run"], usage);
+	const bulkRefs = await readBulkTaskRefs(args, undefined, implicitTaskRef(args, context, true));
+	if (bulkRefs) return sessionActionInBulk("task hibernate", "hibernate", bulkRefs, args, socketPath, context, hibernateTaskCommand);
 	const json = "json" in args.flags;
 	const params = sessionActionParams(args, context, usage);
 	const ownSession = targetsOwnSession(String(params.taskId), args, context);
@@ -1509,9 +1519,11 @@ async function hibernateTaskCommand(args: ParsedArgs, socketPath: string, contex
 
 /** `dev3 task wake --resume|--shell` — the wake screen's two buttons. */
 async function wakeTaskCommand(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
-	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "resume", "shell", "allow-agent-latest", "account", "json", "reason"]);
-	const usage = "Usage: dev3 task wake [<id>|--task <id>] --resume [--allow-agent-latest] [--account <id|system>] | --shell [--reason <text>] [--json]\n(a dev3 task takes neither --resume nor --shell)";
-	rejectFlagValues(args, ["resume", "shell", "allow-agent-latest", "json"], usage);
+	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "resume", "shell", "allow-agent-latest", "account", "json", "reason", ...BULK_FLAGS]);
+	const usage = "Usage: dev3 task wake [<id>|--task <id>[,<id>...]|--tasks-from <file|->] --resume [--allow-agent-latest] [--account <id|system>] | --shell [--reason <text>] [--dry-run] [--json]\n(a dev3 task takes neither --resume nor --shell)";
+	rejectFlagValues(args, ["resume", "shell", "allow-agent-latest", "json", "dry-run"], usage);
+	const bulkRefs = await readBulkTaskRefs(args, undefined, implicitTaskRef(args, context, true));
+	if (bulkRefs) return sessionActionInBulk("task wake", "wake", bulkRefs, args, socketPath, context, wakeTaskCommand);
 	const resume = "resume" in args.flags;
 	const shell = "shell" in args.flags;
 	if (resume && shell) exitUsage(`Pass only one of --resume or --shell.\n${usage}`);
@@ -1541,6 +1553,90 @@ async function wakeTaskCommand(args: ParsedArgs, socketPath: string, context: Cl
 		case "declined":
 			return exitError(result.stale ? "The target task's run ended before approval" : "User declined the wake request", "Nothing was woken.", CLI_EXIT_CODE_LAUNCH_DECLINED);
 	}
+}
+
+/** What one bulk `task move` does to a task, for `--dry-run`. */
+const BULK_MOVE_ASKS: Record<string, string> = {
+	completed: "asks the user (one batch dialog)",
+	cancelled: "asks the user (one batch dialog)",
+	todo: "asks the user when it would reset a running task (one batch dialog)",
+};
+
+/**
+ * `dev3 task move --task a,b,c --status <s>`: the single move once per task.
+ * Moves that ask the user run at once, so their requests share one dialog.
+ */
+async function moveTasksInBulk(refs: string[], args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<never> {
+	const status = args.flags.status;
+	if (!status || status === "true") exitUsage("--status is required.");
+	if (CODEX_STOP_HOOK_FLAG.slice(2) in args.flags) exitUsage(`${CODEX_STOP_HOOK_FLAG} is for a hook's own task, never a bulk move.`);
+	if ("as-sender" in args.flags) exitUsage("--as-sender takes one task at a time.");
+	const force = args.flags.force === "true";
+	const activation = ACTIVE_STATUSES.includes(status as TaskStatus);
+	const asks = !force && (status in BULK_MOVE_ASKS || (activation && !!context?.taskId));
+	const label = STATUS_LABELS[status as TaskStatus] || `custom column ${status.slice(0, 8)}`;
+	if (status in BULK_MOVE_ASKS) await refuseCallerInBulk(`task move --status ${status}`, refs, args, socketPath, context);
+	return runBulk({
+		command: "task move",
+		args, refs,
+		positionalIsId: true,
+		approval: asks,
+		approvalNotice: `Asking the user about ${refs.length} tasks in one dialog in the dev-3.0 app (up to 10 minutes). Each task still gets its own checks; the results print when every task is settled.`,
+		run: (rowArgs) => moveTask(rowArgs, socketPath, context),
+		resolve: dryRunResolver(socketPath, args, context),
+		describe: (task) => `would move ${describeDryRunTask(task)} → ${label}${force ? " without asking (--force)" : BULK_MOVE_ASKS[status] ? ` — ${BULK_MOVE_ASKS[status]}` : activation && context?.taskId ? " — asks the user to start it (one batch dialog)" : ""}`,
+	});
+}
+
+/** A bulk call that would end the calling task's own session is refused before any row runs. */
+async function refuseCallerInBulk(command: string, refs: string[], args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
+	if (refs.length < 2) return;
+	const own = await findCallerAmong(socketPath, args, context, refs);
+	if (!own) return;
+	exitUsage(`dev3 ${command} with several tasks cannot include this task itself (${formatTaskRef(own.seq)}): approving it would end this session before the other results print. Leave it out, then run the single command for it last.`);
+}
+
+/** `dev3 task hibernate|wake --task a,b,c`. From inside a task each may ask the user: those share one dialog. */
+async function sessionActionInBulk(
+	command: string,
+	verb: "hibernate" | "wake",
+	refs: string[],
+	args: ParsedArgs,
+	socketPath: string,
+	context: CliContext | null,
+	single: (args: ParsedArgs, socketPath: string, context: CliContext | null) => Promise<void>,
+): Promise<never> {
+	if (verb === "hibernate") await refuseCallerInBulk(command, refs, args, socketPath, context);
+	return runBulk({
+		command,
+		args, refs,
+		positionalIsId: true,
+		rowJson: true,
+		approval: !!context?.taskId,
+		approvalNotice: `Asking the user about ${refs.length} tasks in one dialog in the dev-3.0 app (a task that is not running is ${verb === "hibernate" ? "refused" : "handled"} without asking).`,
+		run: (rowArgs) => single(rowArgs, socketPath, context),
+		resolve: dryRunResolver(socketPath, args, context),
+		describe: (task) => `would ${verb} ${describeDryRunTask(task)}${context?.taskId ? " — asks the user when the task is running (one batch dialog)" : ""}`,
+	});
+}
+
+/** Per-task text has no meaning across many tasks, and --force overrides a user-edited title. */
+const BULK_UPDATE_REFUSED = ["title", "description", "force", "print-role", "branch", "no-branch"] as const;
+
+/** `dev3 task update --task a,b,c --manual-completion on` and the other shared fields. */
+async function updateTasksInBulk(refs: string[], args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<never> {
+	const refused = BULK_UPDATE_REFUSED.filter((flag) => flag in args.flags);
+	if (refused.length) exitUsage(`--${refused.join(", --")} cannot be applied to several tasks at once: update them one by one.`);
+	const changes = Object.keys(args.flags).filter((key) => !["task", "task-id", "id", "project", "json", ...BULK_FLAGS].includes(key));
+	if (changes.length === 0) exitUsage("Nothing to update: pass a field such as --manual-completion on|off or --priority P0..P4.");
+	return runBulk({
+		command: "task update",
+		args, refs,
+		positionalIsId: true,
+		run: (rowArgs) => updateTask(rowArgs, socketPath, context),
+		resolve: dryRunResolver(socketPath, args, context),
+		describe: (task) => `would update ${describeDryRunTask(task)}: ${changes.map((key) => `--${key}${args.flags[key] === "true" ? "" : ` ${args.flags[key]}`}`).join(" ")}`,
+	});
 }
 
 export async function handleTask(

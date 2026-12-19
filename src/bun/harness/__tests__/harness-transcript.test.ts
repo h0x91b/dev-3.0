@@ -1,17 +1,18 @@
-import { appendFileSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessTranscriptMessage } from "../../../shared/harness-conversation";
-import { fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
+import { clipToolArgs, fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "../turn";
 import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON } from "../approvals";
-import { findHarnessSessionFile, readHarnessTranscript as readPage, withoutQuestionCuts } from "../transcript";
+import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, readUserMessageImage, subagentFileIn, withoutQuestionCuts } from "../transcript";
+import { SUBAGENT_DIR } from "../protocol";
 
 const readHarnessTranscript = async (dir: string, sessionId: string) => (await readPage(dir, sessionId)).messages;
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
 const plain = (message: HarnessTranscriptMessage) =>
-	message.role === "user" ? message.text : message.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n\n");
+	message.role === "user" ? message.text : message.role === "compaction" ? "[compaction]" : message.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n\n");
 
 const SESSION = "dev3-t1";
 const at = (n: number) => `2026-12-12T00:00:0${n}.000Z`;
@@ -55,7 +56,7 @@ describe("harness transcript", () => {
 		expect(await readHarnessTranscript(dir, SESSION)).toEqual([
 			{ id: "u1", role: "user", text: "Hello", at: at(1) },
 			{ id: "a1", role: "assistant", blocks: [{ kind: "text", text: "Hi **there**" }], at: at(2), model: "fake/fake-text" },
-			{ id: "u2", role: "user", text: "Run it", at: at(1) },
+			{ id: "u2", role: "user", text: "Run it", images: [{ index: 0, mimeType: "image/png" }], at: at(1) },
 			{
 				id: "a2",
 				role: "assistant",
@@ -292,6 +293,65 @@ describe("harness transcript", () => {
 	}, 30_000);
 });
 
+describe("images the user attached (A1)", () => {
+	const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(3000, 7)]).toString("base64");
+	const image = (data = png, mimeType = "image/png") => ({ type: "image", data, mimeType });
+
+	it("names a message's images by place and type and never ships their bytes, an image-only message included", async () => {
+		const dir = session([
+			header,
+			user("u1", null, [{ type: "text", text: "Look" }, image(), { type: "text", text: "and this" }, image(png, "image/jpeg")]),
+			assistant("a1", "u1", [{ type: "text", text: "Seen." }]),
+			user("u2", "a1", [image()]),
+		]);
+		const messages = await readHarnessTranscript(dir, SESSION);
+		expect(messages.map((message) => (message.role === "user" ? { text: message.text, images: message.images } : null))).toEqual([
+			{ text: "Look\n\nand this", images: [{ index: 0, mimeType: "image/png" }, { index: 1, mimeType: "image/jpeg" }] },
+			null,
+			{ text: "", images: [{ index: 0, mimeType: "image/png" }] },
+		]);
+		expect(JSON.stringify(messages)).not.toContain(png.slice(0, 64));
+	});
+
+	it("cuts an attached image's bytes before the parse, and keeps a tool argument that is merely named data (review 2693 W1)", async () => {
+		const big = "QUJD".repeat(500_000);
+		const blob = "QUJD".repeat(80);
+		const dir = session([
+			header,
+			user("u1", null, [{ type: "text", text: "Look" }, image(big)]),
+			assistant("a1", "u1", [{ type: "toolCall", id: "up", name: "upload_blob", arguments: { name: "x.bin", data: blob } }]),
+		]);
+		const parse = vi.spyOn(JSON, "parse");
+		try {
+			const [, reply] = await readHarnessTranscript(dir, SESSION);
+			const longest = Math.max(...parse.mock.calls.map(([text]) => String(text).length));
+			expect(longest).toBeLessThan(big.length / 10);
+			expect(reply.role === "assistant" && reply.blocks[0]).toMatchObject({ kind: "tool", args: { name: "x.bin", data: blob } });
+		} finally {
+			parse.mockRestore();
+		}
+	});
+
+	it("reads one attached image as a data URL, by entry and place, and nothing it should not", async () => {
+		const dir = session([
+			header,
+			user("u1", null, [{ type: "text", text: "Look" }, image(), image(png, "image/svg+xml")]),
+			assistant("a1", "u1", [{ type: "text", text: "Seen." }]),
+			JSON.stringify({ type: "message", id: "r1", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "t", content: [image()] } }),
+		]);
+		expect(await readUserMessageImage(dir, SESSION, "u1", 0)).toBe(`data:image/png;base64,${png}`);
+		// A type the composer never sends is not served back as one.
+		expect(await readUserMessageImage(dir, SESSION, "u1", 1)).toBeNull();
+		expect(await readUserMessageImage(dir, SESSION, "u1", 2)).toBeNull();
+		expect(await readUserMessageImage(dir, SESSION, "u1", -1)).toBeNull();
+		expect(await readUserMessageImage(dir, SESSION, "a1", 0)).toBeNull();
+		// An image a tool returned is not the user's to open from a message (review 2693 N9, M6).
+		expect(await readUserMessageImage(dir, SESSION, "r1", 0)).toBeNull();
+		expect(await readUserMessageImage(dir, SESSION, "gone", 0)).toBeNull();
+		expect(await readUserMessageImage(dir, "dev3-none", "u1", 0)).toBeNull();
+	});
+});
+
 describe("toolResultView: calls dev3 held back (review 2576 N1)", () => {
 	const result = (text: string) => ({ content: [{ type: "text", text }] });
 	it("marks a call the batch rule or a cancel kept from running as not run, and nothing else", () => {
@@ -369,5 +429,402 @@ describe("withoutQuestionCuts (review 2576 B1)", () => {
 			assistant("a2", "r", [], { stopReason: "aborted" }, 4),
 		]);
 		expect((await readHarnessTranscript(dir, SESSION)).map((message) => message.id)).toEqual(["u1", "a1"]);
+	});
+});
+
+describe("compaction and skill commands in the transcript (H8 item 6)", () => {
+	const compaction = (id: string, parentId: string, tokensBefore: unknown) =>
+		JSON.stringify({ type: "compaction", id, parentId, timestamp: at(4), summary: "short", firstKeptEntryId: "u2", tokensBefore });
+
+	it("marks where pi compacted, with the size it compacted from, and keeps the messages above it", async () => {
+		const dir = session([header, user("u1", null, "One"), assistant("a1", "u1", [{ type: "text", text: "Two" }]), compaction("c1", "a1", 42000), user("u2", "c1", "Three")]);
+		const messages = await readHarnessTranscript(dir, SESSION);
+		expect(messages.map(plain)).toEqual(["One", "Two", "[compaction]", "Three"]);
+		expect(messages[2]).toEqual({ id: "c1", at: at(4), role: "compaction", tokensBefore: 42000 });
+	});
+
+	it("shows a skill command as the user typed it, not the skill file pi expanded it into", async () => {
+		const expanded = '<skill name="tdd" location="/h/.agents/skills/tdd/SKILL.md">\nReferences are relative to /h/.agents/skills/tdd.\n\nBody\n</skill>';
+		const dir = session([header, user("u1", null, `${expanded}\n\nfix the parser`), assistant("a1", "u1", [{ type: "text", text: "ok" }]), user("u2", "a1", expanded)]);
+		expect((await readHarnessTranscript(dir, SESSION)).map(plain)).toEqual(["/skill:tdd fix the parser", "ok", "/skill:tdd"]);
+	});
+
+	it("leaves text that only mentions a skill tag alone", () => {
+		expect(collapseSkillCommand('see <skill name="x" location="y">\nb\n</skill>')).toBe('see <skill name="x" location="y">\nb\n</skill>');
+	});
+});
+
+describe("readHarnessUsage (/usage)", () => {
+	const usage = (input: number, output: number, cacheRead: number, cost: number) => ({ usage: { input, output, cacheRead, cacheWrite: 0, totalTokens: input + output + cacheRead, cost: { total: cost } } });
+
+	it("sums the active branch, gives a subagent's and a codemode call's cost to the reply that called it, and reads the newest context", async () => {
+		const dir = session([
+			header,
+			user("u1", null, "One"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "c", name: "subagent", arguments: {} }], usage(100, 10, 0, 0.5)),
+			JSON.stringify({ type: "message", id: "r", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "c", toolName: "subagent", content: [], details: { usage: { input: 1, output: 1, cost: 0.25 } }, usage: { cost: { total: 0.125 } } } }),
+			assistant("a-old", "u1", [{ type: "text", text: "abandoned" }], usage(9999, 9999, 0, 99)),
+			assistant("a2", "r", [{ type: "text", text: "Done" }], { ...usage(200, 20, 1000, 1), provider: "other", model: "m2" }),
+		]);
+		expect(await readHarnessUsage(dir, SESSION)).toEqual({
+			tokens: { input: 301, output: 31, cacheRead: 1000, cacheWrite: 0 },
+			contextTokens: 1220,
+			model: { provider: "other", id: "m2" },
+			costByProvider: { fake: 0.875, other: 1 },
+			apiCost: 0,
+			subagentOnSubscription: false,
+			replies: 2,
+			freedTokens: 0,
+		});
+	});
+
+	it("knows no context after a compaction until the next reply, and skips a reply that failed before the model answered", async () => {
+		const compacted = session([header, user("u1", null, "One"), assistant("a1", "u1", [{ type: "text", text: "x" }], usage(500, 5, 0, 0)), JSON.stringify({ type: "compaction", id: "c1", parentId: "a1", timestamp: at(4), summary: "s", firstKeptEntryId: "u1", tokensBefore: 505 })]);
+		expect((await readHarnessUsage(compacted, SESSION)).contextTokens).toBeNull();
+		const failed = session([header, user("u1", null, "One"), assistant("a1", "u1", [{ type: "text", text: "x" }], usage(500, 5, 0, 0)), user("u2", "a1", "Two"), assistant("a2", "u2", [], { stopReason: "error", errorMessage: "boom", ...usage(0, 0, 0, 0) })]);
+		expect((await readHarnessUsage(failed, SESSION)).contextTokens).toBe(505);
+	});
+
+	it("is empty with no session file", async () => {
+		expect(await readHarnessUsage(mkdtempSync(join(tmpdir(), "harness-usage-")), SESSION)).toEqual({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, apiCost: 0, subagentOnSubscription: false, replies: 0, freedTokens: 0 });
+	});
+
+	it("counts what a compaction and a branch summary spent on the reply before them, and a `usage` entry on its own provider (review 2669 S1, review 2671 nit 2)", async () => {
+		const dir = session([
+			header,
+			user("u1", null, "One"),
+			assistant("a1", "u1", [{ type: "text", text: "x" }], usage(100, 10, 0, 0.5)),
+			JSON.stringify({ type: "compaction", id: "c1", parentId: "a1", timestamp: at(4), summary: "s", firstKeptEntryId: "u1", tokensBefore: 110, usage: { input: 110, output: 20, cost: { total: 0.25 } } }),
+			JSON.stringify({ type: "branch_summary", id: "b1", parentId: "c1", timestamp: at(5), fromId: "a1", summary: "b", usage: { input: 5, output: 5, cost: { total: 0.125 } } }),
+			JSON.stringify({ type: "usage", id: "w1", parentId: "b1", timestamp: at(5), kind: "cache_warm", provider: "warm", model: "m", usage: { input: 1, output: 0, cost: { total: 0.0625 } } }),
+			user("u2", "w1", "Two", 6),
+			assistant("a2", "u2", [{ type: "text", text: "y" }], { ...usage(50, 5, 0, 1), provider: "other", model: "m2" }, 7),
+		]);
+		expect(await readHarnessUsage(dir, SESSION)).toMatchObject({ tokens: { input: 266, output: 40, cacheRead: 0, cacheWrite: 0 }, costByProvider: { fake: 0.875, other: 1, warm: 0.0625 }, replies: 2 });
+	});
+
+	it("follows a subagent's own billing, and reads it from the subagent tool only (review 2669 S3)", async () => {
+		const child = (id: string, parentId: string, details: object, toolName = "subagent") =>
+			JSON.stringify({ type: "message", id, parentId, timestamp: at(3), message: { role: "toolResult", toolCallId: id, toolName, content: [], details: { usage: { input: 7, output: 3, cacheRead: 0, cacheWrite: 0, ...details } } } });
+		const dir = session([
+			header,
+			user("u1", null, "One"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "c", name: "subagent", arguments: {} }], usage(100, 10, 0, 0.5)),
+			child("r1", "a1", { cost: 0.25, priced: true, billing: "api" }),
+			child("r2", "r1", { cost: 9, priced: true, billing: "subscription" }),
+			child("r3", "r2", { cost: 9, priced: false, billing: "api" }),
+			child("r4", "r3", { cost: 9, priced: true, billing: "api" }, "mcp_lookup"),
+			assistant("a2", "r4", [{ type: "text", text: "Done" }], usage(200, 20, 0, 1)),
+		]);
+		expect(await readHarnessUsage(dir, SESSION)).toMatchObject({ tokens: { input: 321, output: 39 }, costByProvider: { fake: 1.5 }, apiCost: 0.25, subagentOnSubscription: true });
+	});
+});
+
+describe("toolResultView: a subagent's summary (H9 slice 4)", () => {
+	const details = { subagentId: "run-1:sub:2", toolCallId: "call_1", label: "scan\u202Elogs", role: "scout", model: "fake\u202E/m", outcome: "settled", usage: { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, cost: 0.5, priced: true, billing: "api" }, durationMs: 1200, queuedMs: 0, notRun: [{ name: "bash" }, { name: "edit" }], sessionFile: "subagents/x.jsonl" };
+	const result = (over: object = {}) => ({ content: [{ type: "text", text: "answer" }], details: { ...details, ...over } });
+
+	it("carries the child's card from a subagent result, every field checked and no path", () => {
+		expect(toolResultView(result(), false, "subagent", "r9").subagent).toEqual({
+			subagentId: "run-1:sub:2",
+			entryId: "r9",
+			cardId: "run-1:sub:2",
+			label: "scan⟨U+202E⟩logs",
+			role: "scout",
+			model: "fake⟨U+202E⟩/m",
+			outcome: "settled",
+			usage: details.usage,
+			durationMs: 1200,
+			notRun: 2,
+		});
+		expect(toolResultView(result({ role: "root", outcome: "won", model: 7, label: "", durationMs: -4, notRun: "x", usage: { input: "9", cost: Number.NaN, billing: "card" } }), false, "subagent").subagent).toEqual({
+			subagentId: "run-1:sub:2",
+			cardId: "run-1:sub:2",
+			label: "subagent",
+			role: "worker",
+			model: null,
+			outcome: "error",
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" },
+			durationMs: 0,
+			notRun: 0,
+		});
+	});
+
+	it("reads an outcome only from the closed set, never from the prototype (review 2676 R2)", () => {
+		for (const outcome of ["toString", "constructor", "__proto__", "won"]) expect(toolResultView(result({ outcome }), false, "subagent").subagent?.outcome).toBe("error");
+		for (const outcome of ["settled", "aborted", "interrupted", "error", "refused"]) expect(toolResultView(result({ outcome }), false, "subagent").subagent?.outcome).toBe(outcome);
+	});
+
+	it("pairs a result stored before v1.67 with its own block: no toolCallId in it, and ids that repeat (review 2676 R1)", async () => {
+		const old = (label: string, subagentId: string) => ({ subagentId, label, role: "worker", outcome: "settled", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0 }, durationMs: 5, queuedMs: 0, notRun: [] });
+		const call = (id: string, parentId: string, callId: string) => assistant(id, parentId, [{ type: "toolCall", id: callId, name: "subagent", arguments: { task: "t" } }]);
+		const stored = (id: string, parentId: string, callId: string, details: object) =>
+			JSON.stringify({ type: "message", id, parentId, timestamp: at(3), message: { role: "toolResult", toolCallId: callId, toolName: "subagent", content: [{ type: "text", text: "a" }], details } });
+		const dir = session([
+			header,
+			user("u1", null, "one"),
+			call("a1", "u1", "call_1"),
+			stored("r1", "a1", "call_1", old("first", "call_1")),
+			user("u2", "r1", "two"),
+			call("a2", "u2", ""),
+			stored("r2", "a2", "", old("second", "subagent-1")),
+			user("u3", "r2", "three"),
+			call("a3", "u3", ""),
+			stored("r3", "a3", "", old("third", "subagent-1")),
+		]);
+		const { messages } = await readPage(dir, SESSION);
+		const cards = messages.flatMap((message) => (message.role === "assistant" ? message.blocks : [])).flatMap((block) => (block.kind === "tool" ? [block.result?.subagent] : []));
+		expect(cards.map((card) => [card?.subagentId, card?.label, card?.entryId, card?.cardId])).toEqual([
+			["call_1", "first", "r1", "entry:r1"],
+			["subagent-1", "second", "r2", "entry:r2"],
+			["subagent-1", "third", "r3", "entry:r3"],
+		]);
+		expect(cards[0]?.usage).toEqual({ input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" });
+	});
+
+	it("shows a subagent's answer, task and label with nothing hidden or reordered (review 2679 W2)", async () => {
+		const spoof = "Find the race \u202Eexe.dab\u202C then report";
+		expect(toolResultView({ content: [{ type: "text", text: `lock.ts:42 \u202Eecar\u202C` }], details }, false, "subagent").text).toBe("lock.ts:42 ⟨U+202E⟩ecar⟨U+202C⟩");
+		expect(toolResultView({ content: [{ type: "text", text: "a\u202Eb" }] }, false, "bash").text).toBe("a\u202Eb");
+		expect(clipToolArgs("subagent", { task: spoof, label: "x\u202Ey", role: "scout" })).toEqual({ task: "Find the race ⟨U+202E⟩exe.dab⟨U+202C⟩ then report", label: "x⟨U+202E⟩y", role: "scout" });
+		// Clipped again once visible: the limit plus clipMiddle's own marker, never the tenfold growth.
+		expect((clipToolArgs("subagent", { task: "\u202E".repeat(TOOL_TEXT_LIMIT) }).task as string).length).toBeLessThan(TOOL_TEXT_LIMIT + 64);
+		const dir = session([
+			header,
+			user("u1", null, "go"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "call_1", name: "subagent", arguments: { task: spoof, label: "l" } }]),
+			JSON.stringify({ type: "message", id: "r1", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "call_1", toolName: "subagent", content: [{ type: "text", text: "\u202Eecar" }], details } }),
+		]);
+		const { messages } = await readPage(dir, SESSION);
+		const block = messages.flatMap((message) => (message.role === "assistant" ? message.blocks : [])).find((b) => b.kind === "tool");
+		expect(block).toMatchObject({ args: { task: "Find the race ⟨U+202E⟩exe.dab⟨U+202C⟩ then report" }, result: { text: "⟨U+202E⟩ecar" } });
+	});
+
+	it("carries none for another tool's result, or one that names no subagent", () => {
+		expect(toolResultView(result(), false, "bash").subagent).toBeUndefined();
+		expect(toolResultView(result(), false).subagent).toBeUndefined();
+		for (const subagentId of [undefined, "", 7, "x".repeat(201)]) expect(toolResultView(result({ subagentId }), false, "subagent").subagent).toBeUndefined();
+	});
+
+	it("reaches the stored transcript's tool block", async () => {
+		const dir = session([
+			header,
+			user("u1", null, "go"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "call_1", name: "subagent", arguments: { task: "t" } }]),
+			JSON.stringify({ type: "message", id: "r1", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "call_1", toolName: "subagent", content: [{ type: "text", text: "answer" }], details } }),
+		]);
+		const { messages } = await readPage(dir, SESSION);
+		const block = messages.flatMap((message) => (message.role === "assistant" ? message.blocks : [])).find((b) => b.kind === "tool");
+		expect(block).toMatchObject({ kind: "tool", id: "call_1", name: "subagent", result: { text: "answer", subagent: { subagentId: "run-1:sub:2", notRun: 2 } } });
+	});
+});
+
+describe("findSubagentSessionFile (H9 slice 3)", () => {
+	const result = (id: string, parentId: string, details: object, toolName = "subagent") =>
+		JSON.stringify({ type: "message", id, parentId, timestamp: at(3), message: { role: "toolResult", toolCallId: id, toolName, content: [{ type: "text", text: "answer" }], details } });
+	const childName = "2026-12-12T00-00-01-000Z_dev3-t1-sub-abc.jsonl";
+	const withChild = (lines: string[]) => {
+		const dir = session(lines);
+		mkdirSync(join(dir, SUBAGENT_DIR));
+		writeFileSync(join(dir, SUBAGENT_DIR, childName), `${[header, user("cu", null, "child task"), assistant("ca", "cu", [{ type: "text", text: "child answer" }])].join("\n")}\n`);
+		return dir;
+	};
+
+	it("finds the newest result naming the subagent, and reads the child's own transcript from it", async () => {
+		const dir = withChild([
+			header,
+			user("u1", null, "go"),
+			result("r-old", "u1", { subagentId: "call_1", sessionFile: `${SUBAGENT_DIR}/missing.jsonl` }),
+			result("r-other", "r-old", { subagentId: "call_2", sessionFile: `${SUBAGENT_DIR}/${childName}` }),
+			result("r-new", "r-other", { subagentId: "call_1", sessionFile: `${SUBAGENT_DIR}/${childName}` }),
+		]);
+		const file = await findSubagentSessionFile(dir, SESSION, "call_1");
+		expect(file).toBe(join(dir, SUBAGENT_DIR, childName));
+		const { messages } = await readHarnessTranscriptFile(file as string);
+		expect(messages.map(plain)).toEqual(["child task", "child answer"]);
+	});
+
+	it("reads exactly the result its entry id names, where an old session repeats the subagent id (review 2679 W1)", async () => {
+		const other = "2026-12-12T00-00-02-000Z_dev3-t1-sub-def.jsonl";
+		const dir = withChild([
+			header,
+			user("u1", null, "go"),
+			result("r-a", "u1", { subagentId: "subagent-1", sessionFile: `${SUBAGENT_DIR}/${childName}` }),
+			result("r-b", "r-a", { subagentId: "subagent-1", sessionFile: `${SUBAGENT_DIR}/${other}` }),
+		]);
+		writeFileSync(join(dir, SUBAGENT_DIR, other), `${header}\n`);
+		expect(await findSubagentSessionFile(dir, SESSION, "subagent-1")).toBe(join(dir, SUBAGENT_DIR, other));
+		expect(await findSubagentSessionFile(dir, SESSION, "subagent-1", "r-a")).toBe(join(dir, SUBAGENT_DIR, childName));
+		expect(await findSubagentSessionFile(dir, SESSION, "subagent-1", "r-b")).toBe(join(dir, SUBAGENT_DIR, other));
+		// The entry must still name this subagent.
+		expect(await findSubagentSessionFile(dir, SESSION, "subagent-2", "r-a")).toBeNull();
+		expect(await findSubagentSessionFile(dir, SESSION, "subagent-1", "u1")).toBeNull();
+	});
+
+	it("is null for an unknown id, or one only another tool's result names", async () => {
+		const dir = withChild([header, user("u1", null, "go"), result("r", "u1", { subagentId: "call_1", sessionFile: `${SUBAGENT_DIR}/${childName}` }, "bash")]);
+		expect(await findSubagentSessionFile(dir, SESSION, "call_1")).toBeNull();
+		expect(await findSubagentSessionFile(dir, SESSION, "nope")).toBeNull();
+	});
+
+	it("never reads a file outside the task's subagent folder, nor through a link", async () => {
+		const dir = withChild([header]);
+		writeFileSync(join(dir, "elsewhere.jsonl"), "{}\n");
+		symlinkSync(join(dir, "elsewhere.jsonl"), join(dir, SUBAGENT_DIR, "link.jsonl"));
+		expect(subagentFileIn(dir, `${SUBAGENT_DIR}/${childName}`)).toBe(join(dir, SUBAGENT_DIR, childName));
+		expect(subagentFileIn(dir, `${SUBAGENT_DIR}/../elsewhere.jsonl`)).toBeNull();
+		expect(subagentFileIn(dir, join(dir, "elsewhere.jsonl"))).toBeNull();
+		expect(subagentFileIn(dir, "/etc/passwd")).toBeNull();
+		expect(subagentFileIn(dir, `${SUBAGENT_DIR}/link.jsonl`)).toBeNull();
+		expect(subagentFileIn(dir, `${SUBAGENT_DIR}/nested/${childName}`)).toBeNull();
+		expect(subagentFileIn(dir, `${SUBAGENT_DIR}/notes.txt`)).toBeNull();
+	});
+
+	it("finds a live child by its session id, through the same check: a linked file is refused (review 2676 W2)", () => {
+		const dir = withChild([header]);
+		writeFileSync(join(dir, "elsewhere.jsonl"), "{}\n");
+		symlinkSync(join(dir, "elsewhere.jsonl"), join(dir, SUBAGENT_DIR, "2026-12-12T00-00-02-000Z_dev3-t1-sub-link.jsonl"));
+		expect(liveSubagentSessionFile(dir, "dev3-t1-sub-abc")).toBe(join(dir, SUBAGENT_DIR, childName));
+		expect(liveSubagentSessionFile(dir, "dev3-t1-sub-link")).toBeNull();
+		expect(liveSubagentSessionFile(dir, "dev3-t1-sub-none")).toBeNull();
+	});
+
+	it("refuses a subagent folder that is itself a link, stored or live (review 2676 W2)", async () => {
+		const dir = withChild([header, user("u1", null, "go"), result("r", "u1", { subagentId: "run-1:sub:1", sessionFile: `${SUBAGENT_DIR}/${childName}` })]);
+		const outside = mkdtempSync(join(tmpdir(), "dev3-outside-"));
+		renameSync(join(dir, SUBAGENT_DIR), join(outside, SUBAGENT_DIR));
+		symlinkSync(join(outside, SUBAGENT_DIR), join(dir, SUBAGENT_DIR));
+		expect(await findSubagentSessionFile(dir, SESSION, "run-1:sub:1")).toBeNull();
+		expect(liveSubagentSessionFile(dir, "dev3-t1-sub-abc")).toBeNull();
+		expect(subagentFileIn(dir, `${SUBAGENT_DIR}/${childName}`)).toBeNull();
+	});
+});
+
+describe("edited messages in the transcript (H8 item 8, review 2683)", () => {
+	const custom = (id: string, parentId: string, customType: string, n = 3) => JSON.stringify({ type: "custom", id, parentId, timestamp: at(n), customType, data: {} });
+	const change = (id: string, parentId: string, type: string) => JSON.stringify({ type, id, parentId, timestamp: at(3), ...(type === "model_change" ? { provider: "fake", modelId: "fake-reasoning" } : { thinkingLevel: "high" }) });
+	const edited = [
+		header,
+		user("u1", null, "one"),
+		assistant("a1", "u1", [{ type: "text", text: "first reply" }]),
+		user("u2", "a1", "two", 3),
+		assistant("a2", "u2", [{ type: "text", text: "replaced reply" }], {}, 4),
+		custom("m1", "a1", "dev3-edit", 5),
+		change("t1", "m1", "thinking_level_change"),
+		change("c1", "t1", "model_change"),
+		user("u3", "c1", "two, deeper", 6),
+		assistant("a3", "u3", [{ type: "text", text: "new reply" }], {}, 7),
+	];
+
+	it("marks a message edited when pi recorded a model or effort change after the marker (W2)", async () => {
+		const messages = await readHarnessTranscript(session(edited), SESSION);
+		expect(messages.map((m) => [plain(m), m.role === "user" ? m.edited === true : null])).toEqual([
+			["one", false],
+			["first reply", null],
+			["two, deeper", true],
+			["new reply", null],
+		]);
+	});
+
+	it("keeps the mark when the edited message is the oldest on a page (N1)", async () => {
+		const page = await readPage(session(edited), SESSION, 2);
+		expect(page.truncated).toBe(true);
+		expect(page.messages.map((m) => [plain(m), m.role === "user" ? m.edited === true : null])).toEqual([
+			["two, deeper", true],
+			["new reply", null],
+		]);
+	});
+
+	it("follows an undone edit back to the message it meant to replace (W1)", async () => {
+		const undone = [...edited.slice(0, 6), custom("x1", "a2", "dev3-edit-undone", 6)];
+		const messages = await readHarnessTranscript(session(undone), SESSION);
+		expect(messages.map((m) => [plain(m), m.role === "user" ? m.edited === true : null])).toEqual([
+			["one", false],
+			["first reply", null],
+			["two", false],
+			["replaced reply", null],
+		]);
+	});
+});
+
+describe("the agent's own context edits (H10c)", () => {
+	const result = (id: string, parentId: string, toolCallId: string, text: string) =>
+		JSON.stringify({ type: "message", id, parentId, timestamp: at(3), message: { role: "toolResult", toolCallId, content: [{ type: "text", text }] } });
+	const edit = (id: string, parentId: string, targetId: string, replacement: string | null) =>
+		JSON.stringify({ type: "context_edit", id, parentId, timestamp: at(4), targetId, replacement: replacement === null ? null : { content: [{ type: "text", text: replacement }] } });
+	const big = "x".repeat(400);
+	const edited = () =>
+		session([
+			header,
+			user("u1", null, "Go"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "c1", name: "read", arguments: {} }]),
+			result("r1", "a1", "c1", big),
+			assistant("a2", "r1", [{ type: "text", text: "t" }, { type: "toolCall", id: "c2", name: "read", arguments: {} }]),
+			result("r2", "a2", "c2", big),
+			assistant("a3", "r2", [{ type: "text", text: "done" }]),
+			edit("e1", "a3", "r1", "short"),
+			// Shortened first, then dropped with its reply: the newest edit wins.
+			edit("e2", "e1", "r2", "tiny"),
+			edit("e3", "e2", "a2", null),
+			edit("e4", "e3", "r2", null),
+			user("u2", "e4", "More"),
+		]);
+
+	it("marks a dropped reply and a shortened result with what the agent reads instead", async () => {
+		const messages = await readHarnessTranscript(edited(), SESSION);
+		const byId = new Map(messages.map((message) => [message.id, message]));
+		const a1 = byId.get("a1");
+		const a2 = byId.get("a2");
+		expect(a1?.role === "assistant" && a1.dropped).toBeFalsy();
+		expect(a1?.role === "assistant" && a1.blocks[0]?.kind === "tool" && a1.blocks[0].result?.contextReplacement).toBe("short");
+		expect(a2?.role === "assistant" && a2.dropped).toBe(true);
+		expect(a2?.role === "assistant" && a2.blocks[1]?.kind === "tool" && a2.blocks[1].result?.contextReplacement).toBeUndefined();
+		expect(byId.get("a3")?.role === "assistant" && (byId.get("a3") as { dropped?: true }).dropped).toBeFalsy();
+	});
+
+	it("sums what the edits freed in the usage, each entry once by its newest edit", async () => {
+		// r1: 100 tokens to "short" (2) frees 98; a2 frees its 2; r2 frees all 100 (its earlier shortening is superseded).
+		expect((await readHarnessUsage(edited(), SESSION)).freedTokens).toBe(200);
+	});
+
+	// Review 2691 W1: pi omits a failed attempt and its results with the same null edit, right after them, before it retries:
+	// on an error, and on a `length` stop in overflow recovery. The agent's edit comes after the newer reply that asked for it.
+	const omittedByPi = (stopReason: string) =>
+		session([
+			header,
+			user("u1", null, "Go"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "c1", name: "read", arguments: {} }], { stopReason, errorMessage: "overloaded" }),
+			result("r1", "a1", "c1", big),
+			edit("e1", "r1", "a1", null),
+			edit("e2", "e1", "r1", null),
+			assistant("a2", "e2", [{ type: "text", text: "done after a retry" }]),
+			user("u2", "a2", "More"),
+		]);
+	const droppedByAgent = (stopReason: string) =>
+		session([
+			header,
+			user("u1", null, "Go"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "c1", name: "read", arguments: {} }], { stopReason, errorMessage: "stopped" }),
+			result("r1", "a1", "c1", big),
+			user("u2", "r1", "Tidy up"),
+			assistant("a2", "u2", [{ type: "toolCall", id: "c2", name: "context_edit", arguments: {} }]),
+			edit("e1", "a2", "a1", null),
+			edit("e2", "e1", "r1", null),
+			user("u3", "e2", "More"),
+		]);
+	const markedAndFreed = async (file: string) => {
+		const a1 = (await readHarnessTranscript(file, SESSION)).find((message) => message.id === "a1") as { dropped?: true };
+		return { dropped: a1.dropped === true, freed: (await readHarnessUsage(file, SESSION)).freedTokens };
+	};
+
+	it.each(["error", "length"])("leaves pi's own omission of a %s attempt unmarked and uncounted", async (stopReason) => {
+		expect(await markedAndFreed(omittedByPi(stopReason))).toEqual({ dropped: false, freed: 0 });
+	});
+
+	it.each(["aborted", "error", "stop"])("marks and counts the agent's own drop of a reply that ended with %s", async (stopReason) => {
+		const { dropped, freed } = await markedAndFreed(droppedByAgent(stopReason));
+		expect(dropped).toBe(true);
+		// The 100-token result goes with its reply.
+		expect(freed).toBeGreaterThanOrEqual(100);
 	});
 });

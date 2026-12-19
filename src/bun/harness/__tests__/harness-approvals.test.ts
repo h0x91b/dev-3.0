@@ -68,9 +68,10 @@ describe("which calls wait for an approval (H4b-2a)", () => {
 describe("approvalGate", () => {
 	type Handler = (event: unknown, ctx: { abort: () => void }) => unknown;
 	const builtins = ["read", "grep", "find", "ls", "bash"].map((name) => ({ name, sourceInfo: { path: `builtin:${name}` } }));
-	function load(tools: { name: string; sourceInfo?: { path: string }; annotations?: { readOnlyHint?: boolean } }[] = [], confirm?: LiveConfirm) {
+	function load(tools: { name: string; sourceInfo?: { path: string }; annotations?: { readOnlyHint?: boolean } }[] = [], confirm?: LiveConfirm, withAskUser = true) {
 		const handlers = new Map<string, Handler>();
-		const all = [...builtins.filter((tool) => !tools.some((own) => own.name === tool.name)), { name: "ask_user", sourceInfo: { path: "<inline:dev3-ask-user>" } }, ...tools];
+		const askUser = withAskUser ? [{ name: "ask_user", sourceInfo: { path: "<inline:dev3-ask-user>" } }] : [];
+		const all = [...builtins.filter((tool) => !tools.some((own) => own.name === tool.name)), ...askUser, ...tools];
 		const pi = { on: (event: string, handler: Handler) => handlers.set(event, handler), getAllTools: () => all };
 		const parked: HarnessParkedCall[][] = [];
 		(approvalGate((calls) => parked.push(calls), confirm) as unknown as (api: typeof pi) => void)(pi);
@@ -113,6 +114,22 @@ describe("approvalGate", () => {
 		expect(gate.abort).not.toHaveBeenCalled();
 	});
 
+	it("parks a call beside one merely named ask_user when dev3's question is not loaded, as in a subagent (review 2665 B1)", () => {
+		const gate = load([], undefined, false);
+		gate.assistant([{ name: "ask_user", args: { question: "?" } }, { name: "bash", args: { command: "rm -rf build" } }]);
+		expect(gate.parked[0]?.map((call) => [call.name, call.gated])).toEqual([
+			["ask_user", true],
+			["bash", true],
+		]);
+		expect(gate.call("c1")).toEqual({ block: true, reason: PARKED_REASON, terminate: true });
+	});
+
+	it("parks a call beside an extension's tool named ask_user", () => {
+		const gate = load([{ name: "ask_user", sourceInfo: { path: "/p/.pi/extensions/ask.ts" } }]);
+		gate.assistant([{ name: "ask_user" }, { name: "bash", args: { command: "rm -rf build" } }]);
+		expect(gate.parked).toHaveLength(1);
+	});
+
 	it("gates a tool that says it only reads, and an extension's tool named like a built-in (review 2577 W3)", () => {
 		const gate = load([{ name: "mcp_search", sourceInfo: { path: "builtin:mcp" }, annotations: { readOnlyHint: true } }, { name: "ls", sourceInfo: { path: "/p/.pi/extensions/ls.ts" } }]);
 		gate.assistant([{ name: "mcp_search" }, { name: "ls" }]);
@@ -137,7 +154,7 @@ describe("approvalGate", () => {
 
 describe("approvalGate with a live confirm (H4b-2b)", () => {
 	type Handler = (event: unknown, ctx: { abort: () => void }) => unknown;
-	const tools = ["read", "bash"].map((name) => ({ name, sourceInfo: { path: `builtin:${name}` } }));
+	const tools = [...["read", "bash"].map((name) => ({ name, sourceInfo: { path: `builtin:${name}` } })), { name: "ask_user", sourceInfo: { path: "<inline:dev3-ask-user>" } }];
 	function load(confirm: LiveConfirm) {
 		const handlers = new Map<string, Handler>();
 		const pi = { on: (event: string, handler: Handler) => handlers.set(event, handler), getAllTools: () => tools };
