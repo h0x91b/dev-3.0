@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useT } from "../i18n";
 import { matchesShortcut, shortcutById, shortcutKeysFor } from "../keymap";
 
@@ -10,6 +10,8 @@ interface ReviewComposerProps {
 	onCancel: () => void;
 	onSubmit: (body: string) => void;
 	onSubmitAndSend: (body: string) => void;
+	/** The text as typed, reported on mount and on every change, for a host that reacts to an empty draft. */
+	onTextChange?: (text: string) => void;
 }
 
 /**
@@ -17,11 +19,12 @@ interface ReviewComposerProps {
  * `Send now` (the one-shot lane — parked in the review AND shipped to the agent
  * in one click) and `Add comment` (parked for the batch).
  */
-export function ReviewComposer({ anchorLabel, onCancel, onSubmit, onSubmitAndSend }: ReviewComposerProps) {
+export function ReviewComposer({ anchorLabel, onCancel, onSubmit, onSubmitAndSend, onTextChange }: ReviewComposerProps) {
 	const t = useT();
 	const [value, setValue] = useState("");
 	const trimmedValue = value.trim();
 	const sendKeys = shortcutKeysFor(shortcutById("review-comment-send")!);
+	useEffect(() => { onTextChange?.(value); }, [value, onTextChange]);
 
 	const sendNow = () => {
 		if (!trimmedValue) return;
