@@ -75,7 +75,91 @@ export interface HarnessAgentMessagePart {
  * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
  * delivered that message; text that merely looks like an envelope stays `text`.
  */
-export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart;
+export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart | HarnessPastedPart;
+
+/**
+ * Text the user pasted as a chip (A2): it went to the model inside the prompt, and the host matched it against its own
+ * record of what it sent. Only its size travels; `readHarnessPastedText` reads the text by `index`.
+ */
+export interface HarnessPastedPart {
+	kind: "pasted";
+	/** Its place among the message's pasted texts. */
+	index: number;
+	lines: number;
+	chars: number;
+}
+
+export const isPastedPart = (part: HarnessUserPart): part is HarnessPastedPart => part.kind === "pasted";
+
+/** A message longer than this is refused rather than sent; pasted text counts, as part of the prompt. */
+export const MAX_MESSAGE_CHARS = 100_000;
+
+/** A paste this long becomes a chip instead of filling the message box. */
+export const PASTE_CHIP_MIN_LINES = 20;
+export const PASTE_CHIP_MIN_CHARS = 2_000;
+/** Per message; their text counts toward the message's own character limit. */
+export const MAX_PROMPT_PASTES = 8;
+
+/** Lines as the chip counts them: a trailing newline ends the last line, it does not start one. */
+export function pastedLineCount(text: string): number {
+	if (text === "") return 0;
+	return text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+}
+
+export function isChipPaste(text: string): boolean {
+	return text.length >= PASTE_CHIP_MIN_CHARS || pastedLineCount(text) >= PASTE_CHIP_MIN_LINES;
+}
+
+/** Between the typed text and each paste in the prompt the host builds: fixed, so the split walks exact lengths. */
+export const PROMPT_SEPARATOR = "\n\n";
+
+function fenceFor(text: string): string {
+	let longest = 0;
+	for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
+	return "`".repeat(Math.max(3, longest + 1));
+}
+
+function pasteHeader(text: string): string {
+	const lines = pastedLineCount(text);
+	return `Pasted text (${lines === 1 ? "1 line" : `${lines} lines`}):\n`;
+}
+
+/** A paste as the model reads it: under a header, fenced longer than any backtick run inside it. */
+export function pastedPiece(text: string): string {
+	const fence = fenceFor(text);
+	return `${pasteHeader(text)}${fence}\n${text}\n${fence}`;
+}
+
+/**
+ * The length of the prompt the host builds from `typed` (trimmed) and `pastes`: the one count both the composer and
+ * the host hold against `MAX_MESSAGE_CHARS`, taken without building or hashing anything.
+ */
+export function composedPromptLength(typed: string, pastes: readonly string[]): number {
+	const pieces = (typed ? 1 : 0) + pastes.length;
+	const pasted = pastes.reduce((sum, text) => sum + pasteHeader(text).length + 2 * fenceFor(text).length + 2 + text.length, 0);
+	return typed.length + pasted + Math.max(0, pieces - 1) * PROMPT_SEPARATOR.length;
+}
+
+/** An image the user attaches to a message: pi takes it as base64 (`ImageContent`) and stores it in the session. */
+export interface HarnessPromptImage {
+	/** Base64 of the file's bytes, no `data:` prefix. */
+	data: string;
+	mimeType: string;
+}
+
+/** The image types every vision model takes; the host checks the bytes, not the declared type. */
+export const HARNESS_PROMPT_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+/** Per message: how many images, how large each, and all of them together (one RPC carries them). */
+export const MAX_PROMPT_IMAGES = 8;
+export const MAX_PROMPT_IMAGE_BYTES = 4 * 1024 * 1024;
+export const MAX_PROMPT_IMAGES_BYTES = 16 * 1024 * 1024;
+
+/** An image on a stored user message: only what to ask for, its bytes are read one at a time on demand. */
+export interface HarnessMessageImage {
+	/** Its place among the message's images, for `readHarnessMessageImage`. */
+	index: number;
+	mimeType: string;
+}
 
 export type HarnessTranscriptMessage = HarnessMessageBase &
 	(
@@ -85,6 +169,8 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				text: string;
 				/** Set when dev3 delivered this turn from its inbox and every piece matches what it recorded. */
 				parts?: HarnessUserPart[];
+				/** Images the user attached, as metadata: never their bytes. */
+				images?: HarnessMessageImage[];
 				/** The user edited it: it replaced an earlier message, which stays in the session on its own branch. */
 				edited?: true;
 		  }
@@ -178,6 +264,8 @@ export interface HarnessModelOption extends HarnessModelRef {
 	contextWindow?: number;
 	/** The effort levels pi offers for it, `off` first; absent for a model without reasoning. */
 	thinkingLevels?: HarnessThinkingLevel[];
+	/** The model reads images; absent: pi swaps an attached image for a note that it was left out. */
+	images?: true;
 }
 
 /** pi's reasoning effort levels (`ThinkingLevel`), lowest first. */
@@ -311,7 +399,7 @@ export interface HarnessSubagentTranscript {
 
 export type HarnessConversationEvent = HarnessConversationEventBase &
 	(
-		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; compact?: true; replaces?: string }
+		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; images?: number; compact?: true; replaces?: string }
 		| { kind: "assistant-delta"; delta: string }
 		| { kind: "thinking-delta"; delta: string }
 		/** One assistant message finished; the next delta starts a new one. */

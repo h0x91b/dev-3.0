@@ -122,6 +122,7 @@ export interface PendingMergeOffer {
 	taskId: string;
 	projectId: string;
 	taskTitle: string;
+	/** What landed: the task's branch, or a review task's reviewed PR (`#N title`). */
 	branchName: string;
 	fingerprint: string;
 	subject: TaskDialogSubject;

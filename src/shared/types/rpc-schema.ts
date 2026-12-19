@@ -33,7 +33,7 @@ import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState
 import type { TaskPriority } from "./task-priority";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
-import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessUsage } from "../harness-conversation";
+import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPromptImage, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessUsage } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -958,7 +958,7 @@ export type AppRPCSchema = {
 			};
 			/** Resolves once the turn holds the task's lock; its progress arrives as `harnessConversationEvent`. */
 			sendHarnessMessage: {
-				params: { taskId: string; projectId: string; text: string };
+				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
 				response: { runId: string };
 			};
 			/**
@@ -979,9 +979,19 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; src: string };
 				response: { dataUrl: string | null };
 			};
+			/** One image the user attached to message `entryId`, by its place among that message's images; null when gone. */
+			readHarnessMessageImage: {
+				params: { taskId: string; projectId: string; entryId: string; index: number };
+				response: { dataUrl: string | null };
+			};
+			/** The text the user pasted as chip `index` on message `entryId` (A2); null when gone. */
+			readHarnessPastedText: {
+				params: { taskId: string; projectId: string; entryId: string; index: number };
+				response: { text: string | null };
+			};
 			/** Replaces the newest user message `entryId` with `text` (H8 item 8): the session branches, files stay as they are. */
 			editHarnessMessage: {
-				params: { taskId: string; projectId: string; entryId: string; text: string };
+				params: { taskId: string; projectId: string; entryId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
 				response: { runId: string };
 			};
 			/** The composer's `/compact [instructions]`: a turn that summarizes the conversation for the model; refused while a question or approval waits. */
@@ -2551,6 +2561,7 @@ export type AppRPCSchema = {
 			 * the version.
 			 */
 			updateAvailable: { version: string; changelog?: UpdateChangelog; silent?: boolean };
+			/** `branchName` is what landed: the task's branch, or a review task's reviewed PR (`#N title`). */
 			branchMerged: { taskId: string; projectId: string; taskTitle: string; branchName: string; fingerprint: string | null; subject: TaskDialogSubject; shouldPrompt?: boolean; shouldNotify?: boolean };
 			manualCompletionChanged: { taskId: string; projectId: string; manualCompletion: boolean; selfCompletion?: boolean; taskSeq?: number; taskTitle?: string; projectName?: string };
 			/**

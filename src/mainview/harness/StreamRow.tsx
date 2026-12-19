@@ -30,19 +30,26 @@ function Glyph({ kind }: { kind: RowGlyph }) {
 	);
 }
 
-const clocks = new Map<string, { minute: Intl.DateTimeFormat; day: Intl.DateTimeFormat; full: Intl.DateTimeFormat }>();
+const clocks = new Map<string, { minute: Intl.DateTimeFormat; second: Intl.DateTimeFormat; day: Intl.DateTimeFormat; full: Intl.DateTimeFormat }>();
 
 function clockFor(locale: string) {
 	let clock = clocks.get(locale);
 	if (!clock) {
 		clock = {
 			minute: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }),
+			second: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
 			day: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }),
 			full: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }),
 		};
 		clocks.set(locale, clock);
 	}
 	return clock;
+}
+
+/** A message's time for a tab's name, or null for a missing or bad one: to the second, so two sent within a minute read apart (review 2693 n1). */
+export function clockSecond(at: string | null | undefined, locale: string): string | null {
+	const date = dateOf(at);
+	return date ? clockFor(locale).second.format(date) : null;
 }
 
 function dateOf(at: string | null | undefined): Date | null {

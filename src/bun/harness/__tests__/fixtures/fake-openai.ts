@@ -25,6 +25,8 @@ export interface FakeRequestLog {
 	raw: string[];
 	/** The effort pi asked for (`reasoning_effort`); absent when it sent none. */
 	reasoningEffort?: string;
+	/** When the request landed, on this thread's `performance.now()`: a held answer's wait starts here. */
+	receivedAt: number;
 }
 
 export interface FakeOpenAI {
@@ -63,6 +65,7 @@ export const FAKE_MODELS = [
 	"fake-ext",
 	"fake-codemode",
 	"fake-image",
+	"fake-vision",
 	"fake-slow",
 	"fake-batch",
 	"fake-env",
@@ -86,7 +89,7 @@ export const FAKE_MODELS = [
 /** The account's `models.json` for this endpoint. */
 export function fakeModelsJson(baseUrl: string, apiKey = "fake"): string {
 	const models = FAKE_MODELS.map((id) =>
-		id === "fake-image"
+		id === "fake-image" || id === "fake-vision"
 			? { id, contextWindow: 128_000, input: ["text", "image"] }
 			: id === "fake-flaky"
 				? // Priced, so the attempt pi retries carries a cost (review 2662 D1): $1000 per million tokens.
@@ -110,6 +113,11 @@ export const FAKE_MARKDOWN_REPLY = [
 ];
 
 /** `fake-think`: what it thinks before its one bash call, and that call. */
+/** How long `fake-slow` holds its answer by default, from the moment its request lands. */
+export const FAKE_SLOW_MS = 5_000;
+/** How long the bash call `fake-sleep` asks for runs. */
+export const FAKE_SLEEP_MS = 5_000;
+
 export const FAKE_THINKING = ["Let me check ", "the folder first."];
 export const FAKE_THINK_COMMAND = "echo think-line-1; echo think-line-2";
 
@@ -177,6 +185,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const messages = (body.messages ?? []).filter((m) => !isMeter(m));
 			const last = messages[messages.length - 1];
 			requests.push({
+				receivedAt: performance.now(),
 				model: body.model,
 				messages: messages.length,
 				lastRole: last?.role,
@@ -349,7 +358,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = [...reasoning(...FAKE_THINKING), ...toolCalls([{ name: "bash", args: { command: FAKE_THINK_COMMAND } }])];
 			} else if (body.model === "fake-markdown") {
 				parts = text(...FAKE_MARKDOWN_REPLY);
-			} else if (afterTool || body.model === "fake-text" || body.model === "fake-slow" || body.model === "fake-reasoning") {
+			} else if (afterTool || body.model === "fake-text" || body.model === "fake-vision" || body.model === "fake-slow" || body.model === "fake-reasoning") {
 				parts = text(`done after ${messages.length} messages`);
 			} else if (body.model === "fake-ext") {
 				parts = toolCalls([{ name: "contract_echo", args: { text: "hi" } }]);
@@ -366,7 +375,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				// For a viewer: a command whose output arrives line by line, as a build's does.
 				parts = toolCalls([{ name: "bash", args: { command: "for i in $(seq 1 12); do echo build step $i; sleep 0.5; done" } }]);
 			} else if (body.model === "fake-sleep") {
-				parts = toolCalls([{ name: "bash", args: { command: "sleep 5; echo slept" } }]);
+				parts = toolCalls([{ name: "bash", args: { command: `sleep ${FAKE_SLEEP_MS / 1000}; echo slept` } }]);
 			} else if (body.model === "fake-shell-env") {
 				parts = toolCalls([{ name: "bash", args: { command: "echo GEMINI_API_KEY=$GEMINI_API_KEY" } }]);
 			} else if (body.model === "fake-env") {
@@ -376,7 +385,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = toolCalls([{ name: "bash", args: { command: "echo hello-from-tool task=$DEV3_TASK_ID" } }]);
 			}
 			const slowSummary = body.model === "fake-compact" && (body.tools ?? []).length === 0 && messages.some((m) => messageText(m).includes(`Additional focus: ${FAKE_COMPACT_SLOW_INSTRUCTIONS}`));
-			const delay = body.model === "fake-slow" || slowSummary ? (options.slowMs ?? 5_000) : 0;
+			const delay = body.model === "fake-slow" || slowSummary ? (options.slowMs ?? FAKE_SLOW_MS) : 0;
 			const gap = body.model === "fake-markdown" ? (options.markdownChunkMs ?? 0) : 0;
 			const stream = new ReadableStream({
 				async start(controller) {

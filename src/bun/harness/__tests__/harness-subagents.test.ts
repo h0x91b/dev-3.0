@@ -28,6 +28,7 @@ const PARENT: HarnessTurnRequest = {
 	sessionDir: "/data/harness/task-1",
 	sessionId: "dev3-task-1",
 	prompt: "the parent's own prompt",
+	images: [{ data: "aGk=", mimeType: "image/png" }],
 	model: { provider: "fake", id: "parent-model" },
 	thinkingLevel: "high",
 	foreignCode: true,
@@ -125,6 +126,8 @@ describe("subagentRequest", () => {
 		sessionDir: "own",
 		sessionId: "own",
 		prompt: "own",
+		// The user's images go with the parent's prompt; a child gets its task in words.
+		images: "excluded",
 		// A child runs its task; a compaction is the parent's own turn (H8 item 6).
 		compact: "excluded",
 		// Editing a message is the parent's own turn too (H8 item 8).

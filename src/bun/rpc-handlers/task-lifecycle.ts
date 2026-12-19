@@ -56,15 +56,18 @@ function scratchPlaceholder(now: Date = new Date()): string {
  * from — a fork remote's `owner/x` asks for that owner's PR, never a namesake
  * branch on another fork. Null when there is none or gh cannot answer.
  */
-async function pullRequestForReviewRef(project: Project, existingBranch: string) {
+/** `headSha` is the commit the review sits on; it vouches for a PR that is no longer open. */
+async function pullRequestForReviewRef(project: Project, existingBranch: string, headSha?: string | null) {
 	const branch = await git.localBranchNameForRef(project.path, existingBranch);
 	const forkOwner = await git.forkRemoteOf(project.path, existingBranch);
-	const pr = await github.findPullRequestForHead(project, project.path, branch, { forkOwner, timeoutMs: 15_000 });
+	const sha = headSha ?? await git.resolveRef(project.path, existingBranch);
+	const pr = await github.findPullRequestForHead(project, project.path, branch, { forkOwner, headSha: sha, timeoutMs: 15_000 });
 	return { branch, pr };
 }
 
-function reviewedPrOf(pr: { number: number; url: string } | null): ReviewedPullRequest | null {
-	return pr?.url ? { number: pr.number, url: pr.url } : null;
+function reviewedPrOf(pr: { number: number; url: string; title?: string | null } | null): ReviewedPullRequest | null {
+	if (!pr?.url) return null;
+	return { number: pr.number, url: pr.url, ...(pr.title ? { title: pr.title } : {}) };
 }
 
 /**
@@ -113,7 +116,8 @@ export async function resolveReviewedPr(params: { projectId: string; taskId: str
 	if (pending) return pending;
 	const lookup = (async () => {
 		try {
-			const reviewedPr = reviewedPrOf((await pullRequestForReviewRef(project, task.existingBranch!)).pr);
+			const headSha = task.worktreePath ? await git.getHeadSha(task.worktreePath) : null;
+			const reviewedPr = reviewedPrOf((await pullRequestForReviewRef(project, task.existingBranch!, headSha)).pr);
 			if (!reviewedPr) return null;
 			const updated = await data.updateTask(project, task.id, { reviewedPr });
 			getPushMessage()?.("taskUpdated", { projectId: project.id, task: updated });

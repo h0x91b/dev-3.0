@@ -11,10 +11,23 @@ export const ITEM_PANEL_PREFIX = "builtin:harness-item:";
 export const MAX_ITEM_TABS = 6;
 
 /**
- * What an item tab shows: a tool call's props, or a subagent card's. `id` is the item id (scoped, see
- * `ItemScopeContext`); a subagent's `callId` is the parent's tool call, which its live pushes are found by.
+ * What an item tab shows: a tool call's props, a subagent card's, or an image or a text the user attached. `id` is the item
+ * id (scoped, see `ItemScopeContext`); a subagent's `callId` is the parent's tool call, which its live pushes are found by.
  */
-export type HarnessItem = ToolCardProps & { kind?: "subagent"; callId?: string };
+export type HarnessItem = ToolCardProps & {
+	kind?: "subagent" | "image" | "pasted";
+	callId?: string;
+	/** An image or a pasted text on a stored user message: which one, and its message's time for the tab's name. */
+	image?: StoredAttachment;
+	pasted?: StoredAttachment;
+};
+
+export interface StoredAttachment {
+	entryId: string;
+	index: number;
+	position: number;
+	at?: string;
+}
 
 export function itemPanelId(taskId: string, itemId: string): string {
 	return `${ITEM_PANEL_PREFIX}${taskId}:${itemId}`;

@@ -715,7 +715,7 @@ export function startHarnessTurn(
 		}
 		promptSent = true;
 		if (request.compact) await session.compact(request.compact.instructions || undefined);
-		else await session.prompt(request.prompt);
+		else await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
 		if (compaction) await compaction;
 		finish(aborted ? "aborted" : "settled");
 	};

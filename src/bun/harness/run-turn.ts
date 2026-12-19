@@ -10,7 +10,7 @@ import type { HarnessAccountWorker, HarnessTurnDeadlines } from "./account-worke
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { HarnessUnavailableError } from "./runner";
 import { inboxLedgerState, removeInboxMessages } from "./inbox";
-import { appendLedger, harnessSessionId, type HarnessStoppedBy, type LedgerRecord, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
+import { appendLedger, harnessSessionId, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import type { TrustedExtensionRef } from "./trusted-extensions";
@@ -47,10 +47,14 @@ export interface HarnessTaskTurn {
 	task: { id: string; worktreePath: string; foreignCode?: boolean };
 	worker: HarnessAccountWorker;
 	prompt: string;
+	/** Images sent with `prompt`, checked by the host. */
+	images?: HarnessTurnRequest["images"];
 	/** Compacts the session instead of sending `prompt` (the user's `/compact`). */
 	compact?: HarnessTurnRequest["compact"];
 	/** Replaces the newest user message instead of answering after it (the user's edit). */
 	edit?: HarnessTurnRequest["edit"];
+	/** How `prompt` was built from typed and pasted text: recorded in `run-start` for the view's split. */
+	promptPieces?: readonly PromptPiece[];
 	/** The inbox messages `prompt` was built from: named in `run-start`; their files go once pi had the prompt. */
 	inboxIds?: readonly string[];
 	model?: HarnessTurnRequest["model"];
@@ -133,6 +137,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			instance: DEV3_INSTANCE,
 			piVersion: turn.worker.piVersion || undefined,
 			...(inboxIds.length ? { inbox: [...inboxIds] } : {}),
+			...(turn.promptPieces?.length ? { prompt: [...turn.promptPieces] } : {}),
 		});
 		const running = turn.worker.runTurn(
 			{
@@ -142,6 +147,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				sessionDir: dir,
 				sessionId: harnessSessionId(turn.task.id, records),
 				prompt: turn.prompt,
+				...(turn.images?.length ? { images: turn.images } : {}),
 				...(turn.compact ? { compact: turn.compact } : {}),
 				...(turn.edit ? { edit: turn.edit } : {}),
 				model: turn.model,

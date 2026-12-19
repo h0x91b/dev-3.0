@@ -1,5 +1,5 @@
 import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { editableMessageId, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessQuestion, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
@@ -23,6 +23,9 @@ import { modelDividers } from "../harness/model-dividers";
 import { TOUCH_TARGET } from "../harness/touch-target";
 import type { HarnessEdit } from "../harness/HarnessComposer";
 import { formatTokens } from "../harness/composer-commands";
+import { filesOf, forgetSentImages, hasFiles, sentImagesOf } from "../harness/composer-images";
+import { MessageImages } from "../harness/MessageImages";
+import { MessagePastes } from "../harness/MessagePastes";
 
 /** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
 const STICK_PX = 48;
@@ -85,12 +88,23 @@ interface UserMessageProps {
 	edited?: boolean;
 	/** The composer is editing it now. */
 	editing?: boolean;
+	/** The stored message's id, when it was sent, and the images on it (A1). */
+	entryId?: string;
+	sentAt?: string;
+	images?: HarnessMessageImage[];
+	/** The running turn's prompt: what this window sent, or how many images another window did. */
+	sentImages?: string[];
+	imageCount?: number;
 }
 
 // Memoized, as are the agent's blocks: a streamed delta re-renders the view, and only the live block has changed.
-const UserMessage = memo(function UserMessage({ text, parts, at = null, day = false, projectId, taskId, onEdit, edited, editing }: UserMessageProps) {
+const UserMessage = memo(function UserMessage({ text, parts, at = null, day = false, projectId, taskId, onEdit, edited, editing, entryId, sentAt, images, sentImages, imageCount }: UserMessageProps) {
 	const t = useT();
-	const shown = parts ?? [{ kind: "text" as const, text }];
+	// Pasted chips sit under the typed text, with the images; a message of pastes alone still has its row.
+	const pasted = parts?.filter(isPastedPart) ?? [];
+	const rows = (parts ?? [{ kind: "text" as const, text }]).filter((part) => part.kind !== "pasted");
+	const shown = rows.length ? rows : [{ kind: "text" as const, text: "" }];
+	const imagesAt = shown.map((part) => part.kind).lastIndexOf("text");
 	return (
 		<>
 			{shown.map((part, index) => (
@@ -100,7 +114,11 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 					) : (
 						<article className={`group flex min-w-0 items-start gap-2 rounded-e-lg border-s-2 border-accent bg-accent/5 py-1.5 pe-1.5 ps-3 ${editing ? "opacity-60" : ""}`} data-testid="harness-user-message">
 							<h3 className="sr-only">{t("harness.you")}</h3>
-							<p className="min-w-0 flex-1 whitespace-pre-wrap break-words py-0.5 text-sm text-fg">{part.text}</p>
+							<div className="min-w-0 flex-1 py-0.5">
+								{part.text && <p className="whitespace-pre-wrap break-words text-sm text-fg">{part.text}</p>}
+								{index === imagesAt && <MessagePastes projectId={projectId} taskId={taskId} entryId={entryId} at={sentAt} pasted={pasted} />}
+								{index === imagesAt && <MessageImages projectId={projectId} taskId={taskId} entryId={entryId} at={sentAt} images={images} sent={sentImages} count={imageCount} />}
+							</div>
 							{onEdit && !editing && (
 								// Shown on hover or focus; always on touch, where there is no hover.
 								<button
@@ -152,7 +170,8 @@ export function askedQuestion(block: { id: string; name: string; args: Record<st
 /** The user's message that answered a question: the next message after it, when it is the user's own text alone. */
 function answerText(message: HarnessTranscriptMessage | undefined): string | null {
 	if (message?.role !== "user") return null;
-	if (message.parts?.some((part) => part.kind !== "text")) return null;
+	// A message with images keeps its own row: the question's card has no room for them.
+	if (message.images?.length || message.parts?.some((part) => part.kind !== "text")) return null;
 	return message.text;
 }
 
@@ -175,7 +194,7 @@ function asksQuestion(message: HarnessTranscriptMessage | undefined): boolean {
  * when it is the user's own text, is the answer. Keyed by the asking message's index; the answer's own index is
  * folded into the question's card and not shown again as a bubble. A running turn's prompt answers the last one.
  */
-export function questionAnswers(messages: readonly HarnessTranscriptMessage[], livePrompt: { text: string; parts?: HarnessUserPart[] } | null): {
+export function questionAnswers(messages: readonly HarnessTranscriptMessage[], livePrompt: { text: string; parts?: HarnessUserPart[]; images?: number } | null): {
 	answers: Map<number, string>;
 	folded: Set<number>;
 	liveFolded: boolean;
@@ -190,7 +209,7 @@ export function questionAnswers(messages: readonly HarnessTranscriptMessage[], l
 		folded.add(index + 1);
 	}
 	const last = messages.length - 1;
-	const liveFolded = livePrompt !== null && asksQuestion(messages[last]) && !livePrompt.parts?.some((part) => part.kind !== "text");
+	const liveFolded = livePrompt !== null && asksQuestion(messages[last]) && !livePrompt.images && !livePrompt.parts?.some((part) => part.kind !== "text");
 	if (liveFolded) answers.set(last, livePrompt.text);
 	return { answers, folded, liveFolded };
 }
@@ -555,6 +574,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		[projectId, taskId, reload],
 	);
 	const composerInput = useRef<HTMLTextAreaElement>(null);
+	const dropImages = useRef<((files: File[]) => void) | null>(null);
 	const writeAnswer = useCallback(() => composerInput.current?.focus(), []);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const [stuck, setStuck] = useState(true);
@@ -585,15 +605,21 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	// run's messages count: a provider may repeat a call id from an earlier turn (review 2687 W2).
 	const liveRunId = live?.runId ?? null;
 	const storedToolIds = useMemo(() => (liveRunId ? new Set(runCallMessages(messages, liveRunId, runStarts).keys()) : new Set<string>()), [messages, liveRunId, runStarts]);
-	const livePrompt = live?.prompt ? live : null;
+	// A prompt of images or pastes only has no text, and is still a prompt this window knows.
+	const livePrompt = live?.prompt || live?.images || live?.parts?.length ? live : null;
 	const { answers, folded, liveFolded } = useMemo(
-		() => questionAnswers(messages, livePrompt && { text: livePrompt.prompt, parts: livePrompt.parts }),
-		[messages, livePrompt?.prompt, livePrompt?.parts],
+		() => questionAnswers(messages, livePrompt && { text: livePrompt.prompt, parts: livePrompt.parts, images: livePrompt.images }),
+		[messages, livePrompt?.prompt, livePrompt?.parts, livePrompt?.images],
 	);
 	const liveTurn = useMemo(
 		() => live && { ...live, blocks: live.blocks.filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id)) },
 		[live, storedToolIds],
 	);
+
+	// The window's own copy of a sent run's images is only for the prompt row before the session stores it.
+	useEffect(() => {
+		if (!liveRunId) forgetSentImages(taskId);
+	}, [taskId, liveRunId, stored]);
 
 	const latestRunId = useRef(liveRunId);
 	latestRunId.current = liveRunId;
@@ -740,7 +766,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const liveApproval = running !== null && state.conversation.approval?.live ? state.conversation.approval : null;
 	// Opened onto a running turn: its earlier messages are stored, and a tool after its prompt may still run.
 	const lastPrompt = messages.map((message) => message.role).lastIndexOf("user");
-	const storedToolsRun = running !== null && live !== null && !live.prompt;
+	const storedToolsRun = running !== null && live !== null && !livePrompt;
 	const openStoredTools = storedToolsRun
 		? messages
 				.slice(lastPrompt + 1)
@@ -758,7 +784,8 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const editableId = running === null && !newerVersion && !hibernated && composer.choice && !state.conversation.approval ? editableMessageId(messages) : null;
 	const editableIndex = editableId ? messages.findIndex((message) => message.id === editableId) : -1;
 	const editable = editableIndex >= 0 && !folded.has(editableIndex) ? (messages[editableIndex] as Extract<HarnessTranscriptMessage, { role: "user" }>) : null;
-	const startEdit = editable ? () => setEditing({ entryId: editable.id, text: editable.text }) : undefined;
+	const editablePastes = editable?.parts?.filter(isPastedPart);
+	const startEdit = editable ? () => setEditing({ entryId: editable.id, text: editable.text, ...(editable.images ? { images: editable.images } : {}), ...(editablePastes?.length ? { pastes: editablePastes } : {}) }) : undefined;
 	// Only while its message can still be edited: a turn that started meanwhile ends the edit (W3).
 	const activeEdit = editing && editing.entryId === editable?.id ? editing : null;
 	const dockedApproval = [pendingApproval, liveApproval].find((approval) => approval && !approval.expired) ?? null;
@@ -781,7 +808,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		const key = messageKey(message, index);
 		if (message.role === "user") {
 			speaker("you");
-			return <UserMessage key={key} {...timeOf(message.at)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
+			return <UserMessage key={key} {...timeOf(message.at)} text={message.text} parts={message.parts} entryId={message.id} sentAt={message.at} images={message.images} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
 		}
 		if (message.role === "approval") {
 			return (
@@ -825,13 +852,24 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 			</ItemScopeContext.Provider>
 		);
 	});
-	const showLivePrompt = Boolean(live?.prompt) && !liveFolded;
+	const showLivePrompt = livePrompt !== null && !liveFolded;
 	const livePromptTime = showLivePrompt ? timeOf(live?.startedAt) : null;
 	if (showLivePrompt) speaker("you");
 	const liveGlyph = liveTurn && liveTurn.blocks.length > 0 ? speaker("agent") : null;
 
 	return (
-		<section data-testid="harness-conversation-view" aria-label={t("harness.conversationLabel")} className="relative flex h-full w-full min-h-0 flex-col bg-base">
+		<section
+			data-testid="harness-conversation-view"
+			aria-label={t("harness.conversationLabel")}
+			className="relative flex h-full w-full min-h-0 flex-col bg-base"
+			// Images dropped on the stream go to the composer's tray: never the browser opening the file.
+			onDragOver={(e) => hasFiles(e.dataTransfer) && e.preventDefault()}
+			onDrop={(e) => {
+				if (!hasFiles(e.dataTransfer)) return;
+				e.preventDefault();
+				dropImages.current?.(filesOf(e.dataTransfer.files));
+			}}
+		>
 			<div className="relative min-h-0 flex-1">
 				<div ref={scrollRef} onScroll={onScroll} className="absolute inset-0 overflow-y-auto" data-testid="harness-transcript">
 					<OpenToolsContext.Provider value={openToolsValue}>
@@ -851,7 +889,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 								</p>
 							)}
 							{messageRows}
-							{live && showLivePrompt && <UserMessage {...livePromptTime} text={live.prompt} parts={live.parts} projectId={projectId} taskId={taskId} />}
+							{live && showLivePrompt && <UserMessage {...livePromptTime} text={live.prompt} parts={live.parts} sentImages={sentImagesOf(taskId, live.runId)} imageCount={live.images} projectId={projectId} taskId={taskId} />}
 							{liveTurn && liveTurn.blocks.length > 0 && (
 								<ItemScopeContext.Provider value={liveItemScope(liveTurn.runId)}>
 									<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun heldIds={heldIds} projectId={projectId} taskId={taskId} streaming={liveTurn.open} glyph={liveGlyph} />
@@ -901,7 +939,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 				{announcement}
 			</p>
 			<DecisionDock taskId={taskId} decisions={decisions} onEmpty={writeAnswer} />
-			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} onThinkingLevel={setThinkingLevel} navigate={navigate} editing={activeEdit} onEditLast={startEdit} onEditEnd={() => setEditing(null)} />
+			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} onThinkingLevel={setThinkingLevel} navigate={navigate} editing={activeEdit} onEditLast={startEdit} onEditEnd={() => setEditing(null)} dropRef={dropImages} />
 		</section>
 	);
 }
