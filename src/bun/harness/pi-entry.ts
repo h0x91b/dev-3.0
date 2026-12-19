@@ -9,6 +9,9 @@ export { FileSettingsStorage } from "../../../node_modules/@earendil-works/pi-co
 export { runToolCall } from "@earendil-works/pi-agent-core";
 // What pi hands `tool_call` handlers: the approval gate hashes it to see that a Run runs what was approved.
 export { validateToolArguments } from "@earendil-works/pi-ai";
+// The effort levels a model offers, for the composer's Effort control (H8 item 4); pi's fallback when none is set.
+export { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+export { DEFAULT_THINKING_LEVEL } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/defaults.js";
 // pi-ai loads each OAuth flow by a variable import of a file next to it, which a bundle does not
 // have: without this every account sign-in and token refresh fails with "Cannot find module".
 export { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";

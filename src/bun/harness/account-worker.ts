@@ -447,7 +447,7 @@ export class HarnessAccountWorker {
 		if (!turn) return;
 		this.live.delete(runId);
 		turn.clearDeadlines();
-		if (result.outcome === "interrupted" && !this.exited) this.tainted = true;
+		if ((result.outcome === "interrupted" || result.childrenHung) && !this.exited) this.tainted = true;
 		turn.resolve(turn.stopCause && !result.stopCause ? { ...result, stopCause: turn.stopCause } : result);
 		if (this.live.size === 0 && this.signIns.size === 0 && !this.exited) this.onIdle();
 	}

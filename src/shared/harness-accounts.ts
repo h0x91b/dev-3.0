@@ -110,9 +110,11 @@ export function harnessApiKeyOptions(providers: readonly HarnessSignInProvider[]
 
 /** The subscription sign-ins offered, in the order a user expects. Others the runtime has stay API-key only. */
 const SUBSCRIPTION_SIGN_INS = ["anthropic", "openai-codex", "openai", "github-copilot", "xai", "kimi-coding", "meta", "openrouter"];
+/** OpenRouter's sign-in issues an API key that draws on pay-as-you-go credits (pi-ai `openRouterOAuth`). */
+const PAY_AS_YOU_GO_SIGN_INS: ReadonlySet<string> = new Set(["openrouter"]);
 /** A sign-in the user pays for as a subscription, where a model's list price is not what they pay. */
 export function isSubscriptionSignIn(provider: string, type: string): boolean {
-	return type === "oauth" && SUBSCRIPTION_SIGN_INS.includes(provider);
+	return type === "oauth" && SUBSCRIPTION_SIGN_INS.includes(provider) && !PAY_AS_YOU_GO_SIGN_INS.has(provider);
 }
 
 /** Runtime-internal providers a user would not recognise (Radius is the runtime's own message gateway). */

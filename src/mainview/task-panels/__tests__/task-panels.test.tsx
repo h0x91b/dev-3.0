@@ -162,6 +162,9 @@ describe("task dock", () => {
 		expect(screen.getAllByTestId("notes-t1").map((el) => el.dataset.presentation)).toEqual(["docked", "inactive"]);
 		const inactiveHost = screen.getAllByTestId("notes-t1")[1].parentElement!;
 		expect(inactiveHost.hidden).toBe(true);
+		// The host is `flex`, which beats `[hidden]`; it must not stay drawn under the active tab.
+		expect(inactiveHost.style.display).toBe("none");
+		expect(screen.getAllByTestId("notes-t1")[0].parentElement!.style.display).toBe("");
 	});
 
 	function registerCrashing(id: string) {

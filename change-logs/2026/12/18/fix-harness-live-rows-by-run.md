@@ -1,0 +1,1 @@
+In a dev3 conversation, a tool call that reuses an id from an earlier turn now shows while it runs, and a tab opened on a run that failed stops spinning even when a queued message already started the next run, without ever showing that run's output.

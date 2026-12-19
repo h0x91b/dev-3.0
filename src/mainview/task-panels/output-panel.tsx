@@ -38,7 +38,7 @@ export function showTaskRunOutput(taskId: string, run: RunRef): boolean {
 	picked.set(taskId, run);
 	version++;
 	for (const listener of listeners) listener();
-	openTaskPanel(taskId, OUTPUT_PANEL_ID, { activate: true });
+	openTaskPanel(taskId, OUTPUT_PANEL_ID, { activate: true, reveal: true });
 	return taskCanDock(taskId);
 }
 
