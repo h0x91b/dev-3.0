@@ -19,6 +19,10 @@ import { spawn } from "./spawn";
 
 const log = createLogger("claude-folder-notice");
 
+/** A Keychain lookup slower than this counts as no login: a locked keychain may wait on an unlock dialog. */
+export const KEYCHAIN_LOOKUP_TIMEOUT_MS = 2000;
+
+
 /**
  * The macOS Keychain service Claude Code stores a login under when `CLAUDE_CONFIG_DIR` is set:
  * the first 8 hex chars of sha256 over the variable's exact value, NFC-normalized
@@ -40,17 +44,34 @@ export function claudeKeychainAccount(env: Record<string, string | undefined> = 
 	return /^[a-zA-Z0-9._-]+$/.test(name) ? name : "claude-code-user";
 }
 
-/** True when the Keychain holds the item. No `-w`: the secret is never read, so no prompt. */
-async function keychainHasItem(service: string): Promise<boolean> {
+/** True when the Keychain holds the item. No `-w`: the secret is never read, so no prompt.
+ *  Bounded by `timeoutMs`, so project add never waits on a locked keychain. */
+export async function keychainHasItem(service: string, timeoutMs: number = KEYCHAIN_LOOKUP_TIMEOUT_MS): Promise<boolean> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		const proc = spawn(["security", "find-generic-password", "-a", claudeKeychainAccount(), "-s", service], {
 			stdout: "ignore",
 			stderr: "ignore",
 		});
-		return (await proc.exited) === 0;
+		const timedOut = new Promise<"timeout">((resolve) => {
+			timer = setTimeout(() => resolve("timeout"), timeoutMs);
+		});
+		const result = await Promise.race([proc.exited, timedOut]);
+		if (result === "timeout") {
+			log.warn("Keychain lookup timed out — treating the folder as signed out", { timeoutMs });
+			try {
+				proc.kill();
+			} catch {
+				// Already gone.
+			}
+			return false;
+		}
+		return result === 0;
 	} catch (err) {
 		log.warn("Keychain lookup failed", { error: String(err) });
 		return false;
+	} finally {
+		clearTimeout(timer);
 	}
 }
 
@@ -64,7 +85,7 @@ export interface LoginProbe {
 const realProbe: LoginProbe = {
 	platform: process.platform,
 	fileExists: existsSync,
-	keychainHasItem,
+	keychainHasItem: (service) => keychainHasItem(service),
 	loginKeptOutOfGit: (dir) => claudeLoginKeptOutOfGit(dir),
 };
 

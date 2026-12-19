@@ -3,15 +3,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../shared/types";
 import { claudeFolderLabel } from "../../shared/claude-folder-notice";
 
-const { resolveProjectEnv, loadSettings, loadProjects, loadTasks } = vi.hoisted(() => ({
+const { resolveProjectEnv, loadSettings, loadProjects, loadTasks, spawn } = vi.hoisted(() => ({
 	resolveProjectEnv: vi.fn(),
 	loadSettings: vi.fn(),
 	loadProjects: vi.fn(),
 	loadTasks: vi.fn(),
+	spawn: vi.fn(),
 }));
 vi.mock("../repo-config", () => ({ resolveProjectEnv }));
 vi.mock("../settings", () => ({ loadSettings }));
 vi.mock("../data", () => ({ loadProjects, loadTasks }));
+vi.mock("../spawn", () => ({ spawn }));
 
 import {
 	claudeFolderHasLogin,
@@ -19,6 +21,7 @@ import {
 	claudeFolderSwitchImpact,
 	claudeKeychainAccount,
 	claudeKeychainService,
+	keychainHasItem,
 	type LoginProbe,
 } from "../claude-folder-notice";
 
@@ -33,6 +36,7 @@ beforeEach(() => {
 	loadSettings.mockReset().mockResolvedValue({});
 	loadProjects.mockReset();
 	loadTasks.mockReset();
+	spawn.mockReset();
 });
 
 describe("claudeKeychainService", () => {
@@ -127,6 +131,30 @@ describe("claudeFolderSwitchImpact", () => {
 		resolveProjectEnv.mockResolvedValue({});
 		expect(await claudeFolderSwitchImpact(true)).toEqual({ taskCount: 0, projectNames: [] });
 		expect(loadTasks).not.toHaveBeenCalled();
+	});
+});
+
+describe("keychainHasItem", () => {
+	it("answers from the exit code, without -w", async () => {
+		spawn.mockReturnValue({ exited: Promise.resolve(0), kill: vi.fn() });
+		expect(await keychainHasItem("svc")).toBe(true);
+		expect(spawn.mock.calls[0][0]).not.toContain("-w");
+		spawn.mockReturnValue({ exited: Promise.resolve(44), kill: vi.fn() });
+		expect(await keychainHasItem("svc")).toBe(false);
+	});
+
+	it("gives up after the timeout and kills the lookup, so add never waits on an unlock dialog", async () => {
+		vi.useFakeTimers();
+		try {
+			const kill = vi.fn();
+			spawn.mockReturnValue({ exited: new Promise(() => {}), kill });
+			const answer = keychainHasItem("svc", 2000);
+			await vi.advanceTimersByTimeAsync(2000);
+			expect(await answer).toBe(false);
+			expect(kill).toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 
