@@ -16,7 +16,7 @@ import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
-import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
+import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
 import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN } from "../turn";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
@@ -31,7 +31,7 @@ interface Turn {
 	hostElapsedMs: number;
 	events: Record<string, number>;
 	toolResults: string[];
-	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[]; raw: string[] }[];
+	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[]; raw: string[]; settledAfterMs: number }[];
 }
 
 const SCENARIOS = [
@@ -549,7 +549,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		const turn = output<Turn>("abort");
 		expect(turn.result.outcome).toBe("aborted");
 		expect(turn.result.lastStopReason).toBe("aborted");
-		expect(turn.result.durationMs).toBeLessThan(5_000);
+		// Before the fake would have answered, timed from where its hold starts: the turn's setup is not the abort's.
+		expect(turn.requests.map((r) => r.model)).toEqual(["fake-slow"]);
+		expect(turn.requests[0].settledAfterMs).toBeLessThan(FAKE_SLOW_MS);
 	});
 });
 
@@ -875,7 +877,8 @@ describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment,
 		const { idle } = output<{ idle: Turn }>("deadlines");
 		expect(idle.result.outcome).toBe("aborted");
 		expect(idle.result.stopCause).toBe("idle-deadline");
-		expect(idle.result.durationMs).toBeLessThan(5_000);
+		// Before the model would have answered; on a loaded box the deadline may even beat the request, which is fine too.
+		expect(Math.max(0, ...idle.requests.map((r) => r.settledAfterMs))).toBeLessThan(FAKE_SLOW_MS);
 	});
 
 	it("never counts a running tool as idle, and ends it at the wall deadline", () => {
@@ -1171,8 +1174,8 @@ describe("one-shot subagents (H9)", () => {
 	interface Out {
 		basic: { outcome: string; lastText: string; requests: Req[]; stored: Stored[]; childHeader: { id?: string; parentSession?: string } | null; childToolTexts: string[]; parentFile: string; childFiles: string[]; topLevelFiles: string[]; subagentEvents: ({ type: string } & Record<string, unknown>)[] };
 		scout: { outcome: string; requests: Req[]; stored: Stored[] };
-		parallel: { outcome: string; durationMs: number; stored: Stored[] };
-		abort: { outcome: string; durationMs: number; repeated: { outcome: string; durationMs: number }[]; childModelRequests: number; stats: { liveSessions: number } };
+		parallel: { outcome: string; settledAfterFirstChildMs: number; stored: Stored[] };
+		abort: { outcome: string; settledAfterChildMs: number; repeated: { outcome: string; settledAfterChildMs: number }[]; childModelRequests: number; stats: { liveSessions: number } };
 		approvals: { outcome: string; parentParked: unknown; stored: Stored[]; toolResults: string[]; ran: boolean };
 		ask: { outcome: string; stored: Stored[]; childToolTexts: string[]; ghost: boolean };
 		unsigned: { stored: Stored[]; childRequests: number; strays: string[] };
@@ -1250,16 +1253,16 @@ describe("one-shot subagents (H9)", () => {
 		const queued = parallel.stored.map((s) => s.details.queuedMs as number).sort((a, b) => a - b);
 		expect(queued.slice(0, 4).every((ms) => ms < 1_000)).toBe(true);
 		expect(queued[4]).toBeGreaterThanOrEqual(4_000);
-		// One after the other would take 25 s.
-		expect(parallel.durationMs).toBeLessThan(14_000);
+		// One after the other would take 25 s from the first child's model request.
+		expect(parallel.settledAfterFirstChildMs).toBeLessThan(14_000);
 	});
 
 	it("stops the child with the parent's Stop, and leaves no session behind once collected", () => {
 		const { abort } = out();
 		expect(abort.outcome).toBe("aborted");
 		expect(abort.childModelRequests).toBe(1);
-		// The child's bash sleeps 5 s: a parent that waited for it would take longer.
-		expect(abort.durationMs).toBeLessThan(4_500);
+		// The child's bash sleeps 5 s once its model request is answered: a parent that waited for it would settle later.
+		expect(abort.settledAfterChildMs).toBeLessThan(FAKE_SLEEP_MS);
 		expect(abort.repeated.map((run) => run.outcome)).toEqual(["aborted", "aborted", "aborted"]);
 		// Four Stops made eight sessions; the memory scenario's own allowance for what the GC has not collected yet.
 		expect(abort.stats.liveSessions).toBeLessThanOrEqual(2);

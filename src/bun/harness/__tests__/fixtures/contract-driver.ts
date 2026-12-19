@@ -30,7 +30,7 @@ import { HarnessConversations } from "../../conversation";
 import { HarnessSignIns } from "../../sign-in";
 import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
-import { FAKE_ASK_GHOST_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { FAKE_ASK_GHOST_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
 
 const [scenario, chunkPath, workDir] = process.argv.slice(2);
@@ -53,7 +53,7 @@ writeFileSync(join(worktree, "README.md"), "# contract worktree\n");
 // Outside the repo, so jiti cannot fall back to the repo's node_modules.
 for (const file of readdirSync(EXTENSIONS)) copyFileSync(join(EXTENSIONS, file), join(extDir, file));
 
-const fake = startFakeOpenAI({ imagePath: join(workDir, "big.png"), slowMs: 5_000 });
+const fake = startFakeOpenAI({ imagePath: join(workDir, "big.png"), slowMs: FAKE_SLOW_MS });
 writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 writeFileSync(join(agentDir, "auth.json"), "{}");
 
@@ -102,7 +102,8 @@ interface TurnObservation {
 	toolResults: string[];
 	/** The subagent events of the parent's run, whole (H9 slice 3). */
 	subagentEvents: HarnessEvent[];
-	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[]; raw: string[] }[];
+	/** `settledAfterMs`: from the request landing at the fake to the turn's result, both on this thread's clock. */
+	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[]; raw: string[]; settledAfterMs: number }[];
 }
 
 /** Waits for a turn to reach a state; a fixed sleep races the chunk load on a slow CI box. */
@@ -139,7 +140,8 @@ async function observe(
 	const pending = worker.runTurn(req, onEvent, deadlines, onConfirm);
 	if (during) await during(req.runId, events);
 	const result = await pending;
-	const hostElapsedMs = Math.round(performance.now() - startedAt);
+	const settledAt = performance.now();
+	const hostElapsedMs = Math.round(settledAt - startedAt);
 	const requests = fake.requests.slice(before).map((r) => ({
 		model: r.model,
 		messages: r.messages,
@@ -147,6 +149,7 @@ async function observe(
 		worktreeContext: r.system.includes(WORKTREE_CONTEXT_MARKER),
 		meters: r.meters,
 		raw: r.raw,
+		settledAfterMs: Math.round(settledAt - r.receivedAt),
 	}));
 	return { result, hostElapsedMs, events, toolResults, subagentEvents, requests };
 }
@@ -1679,7 +1682,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 
 		// One more than the four that run at once (review 2665 N8): the fifth waits for a slot.
 		const parallel = await observe(worker, request({ sessionId: "sub-parallel", model, prompt: "spawn fake-slow fake-slow fake-slow fake-slow fake-slow" }));
-		out.parallel = { outcome: parallel.result.outcome, durationMs: parallel.result.durationMs, stored: storedResults("sub-parallel") };
+		// From the first child's model request, so the parent's own setup and model call stay out of it.
+		const settledAfterFirstChildMs = Math.max(...parallel.requests.filter((r) => r.model === "fake-slow").map((r) => r.settledAfterMs));
+		out.parallel = { outcome: parallel.result.outcome, settledAfterFirstChildMs, stored: storedResults("sub-parallel") };
 
 		before = fake.requests.length;
 		const stopAfterChildStarts = async (sessionId: string) => {
@@ -1690,7 +1695,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				await Bun.sleep(500);
 				worker.abort(runId, 5_000);
 			});
-			return { outcome: stopped.result.outcome, durationMs: stopped.result.durationMs };
+			const child = stopped.requests.find((r) => r.model === "fake-sleep");
+			return { outcome: stopped.result.outcome, settledAfterChildMs: child?.settledAfterMs ?? Number.NaN };
 		};
 		const stopped = await stopAfterChildStarts("sub-abort");
 		const childModelRequests = fake.requests.slice(before).filter((r) => r.model === "fake-sleep").length;
@@ -1699,7 +1705,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		for (let i = 1; i <= 3; i++) repeated.push(await stopAfterChildStarts(`sub-abort-${i}`));
 		out.abort = {
 			outcome: stopped.outcome,
-			durationMs: stopped.durationMs,
+			settledAfterChildMs: stopped.settledAfterChildMs,
 			repeated,
 			childModelRequests,
 			stats: await (async () => {

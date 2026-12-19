@@ -388,12 +388,15 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		return () => videoEl.removeEventListener("play", armClip);
 	}, [videoEl, armClip]);
 	const freshFrame = clip === "video" && pausedTime !== null && pausedTime < FRESH_FRAME_TIME && armedClipId !== current?.id;
+	// True when a marker click opened the draft; one opened with Comment on purpose never cancels itself.
+	const draftFromMarkRef = useRef(false);
 	const commentAtPlayhead = useCallback(() => {
 		const video = playerRef.current;
 		if (!canComment || clip !== "video" || !(video instanceof HTMLVideoElement)) return;
 		video.pause();
 		armClip();
 		const time = video.currentTime;
+		draftFromMarkRef.current = false;
 		setPendingMoment({ time, frame: fps === null ? null : frameAt(time, fps), fps });
 		setActiveCommentId(null);
 		setCommentMode(true);
@@ -480,6 +483,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		if (!pendingMoment) {
 			if (!draftStartedRef.current) setDraftMarks([]);
 			draftStartedRef.current = true;
+			draftFromMarkRef.current = true;
 			const time = video.currentTime;
 			setPendingMoment({ time, frame: fps === null ? null : frameAt(time, fps), fps });
 			setActiveCommentId(null);
@@ -511,18 +515,27 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			const screenY = spotOnScreen(shape.y);
 			if (screenY !== null) markAnchorRef.current = { y: shape.y, screenY };
 		}
-		if (!imageDraft) setActiveCommentId(null);
+		if (!imageDraft) { setActiveCommentId(null); draftFromMarkRef.current = true; }
 		setImageDraft(true);
 		setCommentMode(true);
 		setDraftMarks((prev) => [...prev, { n: nextMarkerNumber(prev), ...shape }]);
 		setSelectedMark(null);
 		focusStage();
 	}, [imageDraft, focusStage, commentMode, fit, spotOnScreen]);
+	// The open draft's text as typed in its composer, so removing its last marker can tell an empty draft.
+	const draftTextRef = useRef("");
+	const onDraftText = useCallback((text: string) => { draftTextRef.current = text; }, []);
+	const cancelDraft = useCallback(() => { setPendingMoment(null); clearMarks(); }, [clearMarks]);
+	// A marker-born draft left with no marker and no text is nothing: it cancels itself and frees the frame, as Cancel would.
 	const removeMark = useCallback((n: number) => {
-		setDraftMarks((prev) => prev.filter((marker) => marker.n !== n));
+		const rest = draftMarks.filter((marker) => marker.n !== n);
+		const draftOpen = pendingMoment !== null || imageDraft;
+		const lastMarker = rest.length === 0 && draftMarks.some((marker) => marker.n === n);
+		if (draftOpen && draftFromMarkRef.current && lastMarker && draftTextRef.current.trim() === "") cancelDraft();
+		else setDraftMarks(rest);
 		setSelectedMark(null);
 		focusStage();
-	}, [focusStage]);
+	}, [draftMarks, pendingMoment, imageDraft, cancelDraft, focusStage]);
 	const measureVideo = useCallback(() => {
 		const video = videoEl;
 		const stage = stageRef.current;
@@ -1464,7 +1477,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						labelFor={(comment, i) => `${i + 1} · ${formatReviewMoment(comment.anchor as ReviewVideoTimeAnchor)}`}
 						pendingLabel={pendingMoment ? `${current.name} · ${formatReviewMoment(pendingMoment)}${draftMarks.length ? ` · ${t.plural("imageViewer.markerCount", draftMarks.length)}` : ""}` : null}
 						onSubmitPick={(body, andSend) => { void addMomentComment(body, andSend); }}
-						onCancelPick={() => { setPendingMoment(null); clearMarks(); }}
+						onCancelPick={cancelDraft}
+						onPickTextChange={onDraftText}
 						hint={t("imageViewer.videoCommentModeHint")}
 						empty={t("imageViewer.videoReviewEmpty")}
 					/>
@@ -1488,7 +1502,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 							? `A/B${pendingMoment ? ` · ${formatReviewMoment(pendingMoment)}` : ""}${draftMarks.length ? ` · ${t.plural("imageViewer.markerCount", draftMarks.length)}` : ""}`
 							: null}
 						onSubmitPick={(body, andSend) => { void addCompareComment(body, andSend); }}
-						onCancelPick={() => { setPendingMoment(null); clearMarks(); }}
+						onCancelPick={cancelDraft}
+						onPickTextChange={onDraftText}
 						hint={t("imageViewer.compareCommentHint")}
 						empty={t(clip === "video" ? "imageViewer.videoReviewEmpty" : "imageViewer.reviewEmpty")}
 					/>
@@ -1508,7 +1523,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						}}
 						pendingLabel={imageDraft ? `${current.name} · ${draftMarks.length ? t.plural("imageViewer.markerCount", draftMarks.length) : t("imageViewer.wholeImage")}` : null}
 						onSubmitPick={(body, andSend) => { void addImageComment(body, andSend); }}
-						onCancelPick={clearMarks}
+						onCancelPick={cancelDraft}
+						onPickTextChange={onDraftText}
 						hint={t("imageViewer.commentModeHint")}
 						empty={t("imageViewer.reviewEmpty")}
 					/>
