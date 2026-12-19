@@ -78,10 +78,14 @@ function HarnessModelList({ model, models, failed, onChange, onCancel }: Harness
 		else onCancel();
 	};
 
+	// One section per provider, in the order each first appears: the launch default leads, and a provider
+	// that `dev3ModelOrder` interleaves with another still gets a single header (review 2678 D1).
 	const groups: { section?: string; rows: Row[] }[] = [];
 	for (const row of rows) {
+		const same = row.section !== undefined ? groups.find((group) => group.section === row.section) : undefined;
 		const last = groups[groups.length - 1];
-		if (last && last.section === row.section) last.rows.push(row);
+		if (same) same.rows.push(row);
+		else if (row.section === undefined && last && last.section === undefined) last.rows.push(row);
 		else groups.push({ section: row.section, rows: [row] });
 	}
 	const option = (row: Row) => (
