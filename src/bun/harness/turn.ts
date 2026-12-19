@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
-import { METER_CUSTOM_TYPE, meterExtension, subscriptionProviders } from "./meter";
+import { METER_CUSTOM_TYPE, meterExtension, recordMeterLimits, subscriptionProviders } from "./meter";
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
@@ -22,7 +22,7 @@ import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } fr
 import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SubagentPool, subagentExtension } from "./subagents";
 import { branchForEdit, undoUnsentEdit } from "./edit";
 import { COMPACT_NOTICE_TYPE, type CompactHandle, compactExtension } from "./compact-tool";
-import { type HarnessContextLimits, limitsForModel, limitsOnWindow, reserveTokensFor } from "../../shared/harness-context-limits";
+import { type HarnessContextLimits, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
 
 export type PiModule = typeof import("./pi-entry");
@@ -51,7 +51,7 @@ export interface OwnCompactionSettings {
  */
 export function hardLimitOverrides(
 	models: readonly { provider: string; id: string; contextWindow: number }[],
-	hardFor: (modelKey: string) => number,
+	limitsFor: (modelKey: string, contextWindow: number) => HarnessContextLimits,
 	own: OwnCompactionSettings = {},
 ): Record<string, { reserveTokens: number }> {
 	if (typeof own.reserveTokens === "number") return {};
@@ -59,7 +59,7 @@ export function hardLimitOverrides(
 		models
 			.map((model) => ({ key: `${model.provider}/${model.id}`, window: model.contextWindow }))
 			.filter(({ key, window }) => window > 0 && typeof own.modelOverrides?.[key]?.reserveTokens !== "number")
-			.map(({ key, window }) => [key, { reserveTokens: reserveTokensFor(window, hardFor(key)) }]),
+			.map(({ key, window }) => [key, { reserveTokens: reserveTokensFor(window, limitsFor(key, window).hard) }]),
 	);
 }
 
@@ -72,12 +72,12 @@ export function compactsAt(modelKey: string | null, hard: number, own: OwnCompac
 /** The meter's soft limit; none for a subagent, which has no context tools to act on it. */
 export function meterLimits(
 	request: Pick<HarnessTurnRequest, "subagent">,
-	limitsFor: (modelKey: string | null) => HarnessContextLimits,
+	limitsFor: (modelKey: string | null, contextWindow: number | null) => HarnessContextLimits,
 	own: OwnCompactionSettings = {},
 ): ((modelKey: string | null, contextWindow: number | null) => SoftLimit) | null {
 	if (request.subagent) return null;
 	return (modelKey, contextWindow) => {
-		const set = limitsFor(modelKey);
+		const set = limitsFor(modelKey, contextWindow);
 		if (compactsAt(modelKey, set.hard, own) === null) return { soft: set.soft, compactsAt: null };
 		// The words name where pi really compacts on this window, and warn before it (review 2690 N-b).
 		const acting = limitsOnWindow(set, contextWindow ?? 0);
@@ -575,13 +575,15 @@ export function startHarnessTurn(
 		// before trust is resolved (the SDK default is `?? true`).
 		// Built over pi's own file storage, without the settings that load or run code (`withoutCodeSettings`).
 		const settingsManager = pi.SettingsManager.fromStorage(withoutCodeSettings(new pi.FileSettingsStorage(request.cwd, agentDir)), { projectTrusted: false });
-		const limitsFor = (modelKey: string | null) => limitsForModel(request.contextLimits, modelKey);
+		const limitsFor = (modelKey: string | null, contextWindow: number | null) => limitsForModel(request.contextLimits, modelKey, { contextWindow });
 		const ownCompaction = (settingsManager.getGlobalSettings().compaction ?? {}) as OwnCompactionSettings;
+		const meterNow = meterLimits(request, limitsFor, ownCompaction);
+		const meterBefore = meterLimits(request, (modelKey, contextWindow) => limitsForModel(request.contextLimits, modelKey, { contextWindow, defaults: PRE_RECORD_CONTEXT_LIMITS, families: false }), ownCompaction);
 		pinSettingsOverrides(settingsManager, {
 			...PI_PRIVACY_SETTINGS,
 			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
 			// The hard limit: pi's auto-compaction fires past `hard` of each model's window, whichever model the turn uses.
-			compaction: { modelOverrides: hardLimitOverrides(modelRuntime.getModels(), (key) => limitsFor(key).hard, ownCompaction) },
+			compaction: { modelOverrides: hardLimitOverrides(modelRuntime.getModels(), limitsFor, ownCompaction) },
 		});
 		// The trusted tier: verified here again, and never on someone else's code (review 2593 W2b, W3).
 		const trustedTier = verifyTrustedExtensions(request.trustedExtensions ?? [], request.foreignCode);
@@ -645,7 +647,7 @@ export function startHarnessTurn(
 				...(request.subagent ? [] : [{ name: CONTEXT_EXTENSION, factory: contextExtension() }]),
 				...(compact ? [{ name: COMPACT_EXTENSION, factory: compact.factory }] : []),
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
-				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterLimits(request, limitsFor, ownCompaction) }) },
+				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore }) },
 			],
 		});
 		const trusted = projectTrustFor(request);
@@ -704,6 +706,12 @@ export function startHarnessTurn(
 				return;
 			}
 			edit = branched;
+		}
+		const turnModel = session.model;
+		if (meterNow && meterBefore && turnModel) {
+			const modelKey = `${turnModel.provider}/${turnModel.id}`;
+			const window = turnModel.contextWindow > 0 ? turnModel.contextWindow : null;
+			recordMeterLimits(session.sessionManager, meterNow(modelKey, window), meterBefore(modelKey, window));
 		}
 		promptSent = true;
 		if (request.compact) await session.compact(request.compact.instructions || undefined);

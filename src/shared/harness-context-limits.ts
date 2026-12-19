@@ -7,7 +7,10 @@ export interface HarnessContextLimits {
 	hard: number;
 }
 
-export const DEFAULT_CONTEXT_LIMITS: HarnessContextLimits = { soft: 0.6, hard: 0.85 };
+export const DEFAULT_CONTEXT_LIMITS: HarnessContextLimits = { soft: 0.7, hard: 0.85 };
+
+/** The defaults before sessions recorded their limits: what a session's meter lines without a record were written with. */
+export const PRE_RECORD_CONTEXT_LIMITS: HarnessContextLimits = { soft: 0.6, hard: 0.85 };
 
 const SOFT_RANGE = [0.1, 0.9] as const;
 const HARD_MAX = 0.95;
@@ -18,11 +21,40 @@ const hundredths = (value: number) => Math.round(value * 100) / 100;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const fraction = (value: unknown, fallback: number) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
 
-/** The limits to use: missing or invalid values take the defaults, and every value is clamped into range. */
-export function contextLimits(given: Partial<HarnessContextLimits> = {}): HarnessContextLimits {
-	const soft = hundredths(clamp(fraction(given.soft, DEFAULT_CONTEXT_LIMITS.soft), SOFT_RANGE[0], SOFT_RANGE[1]));
-	const hard = hundredths(clamp(fraction(given.hard, DEFAULT_CONTEXT_LIMITS.hard), soft + MIN_GAP, HARD_MAX));
+/**
+ * The limits to use: missing or invalid values take the defaults, and every value is clamped into range. Values are
+ * rounded to whole percents, the unit Settings edits; `exact` keeps a value converted from tokens as it is.
+ */
+export function contextLimits(given: Partial<HarnessContextLimits> = {}, defaults: HarnessContextLimits = DEFAULT_CONTEXT_LIMITS, exact = false): HarnessContextLimits {
+	const round = exact ? (value: number) => value : hundredths;
+	const soft = round(clamp(fraction(given.soft, defaults.soft), SOFT_RANGE[0], SOFT_RANGE[1]));
+	const hard = round(clamp(fraction(given.hard, defaults.hard), soft + MIN_GAP, HARD_MAX));
 	return { soft, hard };
+}
+
+/**
+ * dev3's built-in limits for a model family, in tokens rather than percents: the same model is listed with very
+ * different windows by different providers, and its price steps up at a token count, not at a share of the window.
+ */
+export interface ModelFamilyLimits {
+	family: string;
+	/** Whether a model id (the part of `provider/id` after the provider) belongs to the family. */
+	matches: (modelId: string) => boolean;
+	softTokens: number;
+	hardTokens: number;
+}
+
+export const MODEL_FAMILY_LIMITS: readonly ModelFamilyLimits[] = [
+	// Input and cache cost double past 272k tokens, so 70/85 of a 1.05M window would run all of compaction's lead-in at the higher price.
+	{ family: "GPT Astra", matches: (id) => id.toLowerCase().includes("astra"), softTokens: 220_000, hardTokens: 300_000 },
+];
+
+/** The family a `provider/id` model belongs to, if dev3 ships limits for it. */
+export function modelFamily(modelKey: string | null): ModelFamilyLimits | null {
+	const slash = modelKey?.indexOf("/") ?? -1;
+	if (!modelKey || slash < 0) return null;
+	const id = modelKey.slice(slash + 1);
+	return MODEL_FAMILY_LIMITS.find((family) => family.matches(id)) ?? null;
 }
 
 /** One account's limits as the user set them (H10c): its own values, and per `provider/id` model values that win over them. */
@@ -30,10 +62,25 @@ export interface HarnessContextLimitsSetting extends Partial<HarnessContextLimit
 	models?: Record<string, Partial<HarnessContextLimits>>;
 }
 
-/** The limits one model runs with: its own values, else the account's, else the defaults, clamped. */
-export function limitsForModel(setting: HarnessContextLimitsSetting | null | undefined, modelKey: string | null): HarnessContextLimits {
+export interface ModelLimitsOptions {
+	/** The model's window: a family's token limits apply only where it is known. */
+	contextWindow?: number | null;
+	defaults?: HarnessContextLimits;
+	/** False for the limits a session ran on before it recorded any: those were written without family limits. */
+	families?: boolean;
+}
+
+/**
+ * The limits one model runs with, field by field: its own override, else its family's built-in token limits as a share
+ * of its window, else the account's values, else the defaults, clamped.
+ */
+export function limitsForModel(setting: HarnessContextLimitsSetting | null | undefined, modelKey: string | null, options: ModelLimitsOptions = {}): HarnessContextLimits {
+	const { contextWindow, defaults = DEFAULT_CONTEXT_LIMITS, families = true } = options;
 	const own = modelKey ? setting?.models?.[modelKey] : undefined;
-	return contextLimits({ soft: own?.soft ?? setting?.soft, hard: own?.hard ?? setting?.hard });
+	const family = families && contextWindow && contextWindow > 0 ? modelFamily(modelKey) : null;
+	const fromFamily = family && contextWindow ? { soft: family.softTokens / contextWindow, hard: family.hardTokens / contextWindow } : undefined;
+	const exact = fromFamily !== undefined && (own?.soft === undefined || own?.hard === undefined);
+	return contextLimits({ soft: own?.soft ?? fromFamily?.soft ?? setting?.soft, hard: own?.hard ?? fromFamily?.hard ?? setting?.hard }, defaults, exact);
 }
 
 const finiteOrNothing = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
