@@ -593,7 +593,6 @@ export class HarnessConversations {
 		return file ? readHarnessTranscriptFile(file) : null;
 	}
 
-	/** The conversation's totals for `/usage`, read from its session file; a running turn's reply counts once it ends. */
 	/** One image the user attached to message `entryId`, as a data URL; null when gone. */
 	async messageImage(project: StorageProject & { id: string }, task: ConversationTask, entryId: string, index: number): Promise<string | null> {
 		this.assertEnabled();
@@ -602,6 +601,7 @@ export class HarnessConversations {
 		return readUserMessageImage(dir, harnessSessionId(task.id, readLedger(dir)), entryId, index);
 	}
 
+	/** The conversation's totals for `/usage`, read from its session file; a running turn's reply counts once it ends. */
 	async usage(project: StorageProject & { id: string }, task: ConversationTask): Promise<HarnessUsage> {
 		this.assertEnabled();
 		const dir = this.dir(project, task.id);

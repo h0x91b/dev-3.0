@@ -13,6 +13,7 @@ import { imageMimeOf } from "./worktree-image";
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const ACCEPTED: ReadonlySet<string> = new Set(HARNESS_PROMPT_IMAGE_TYPES);
+const MAX_IMAGE_BASE64 = 4 * Math.ceil(MAX_PROMPT_IMAGE_BYTES / 3);
 
 /** The images as pi gets them, each typed by its own bytes; throws a message the composer can show. */
 export function checkPromptImages(images: unknown): HarnessPromptImage[] {
@@ -22,6 +23,8 @@ export function checkPromptImages(images: unknown): HarnessPromptImage[] {
 	let total = 0;
 	return images.map((image) => {
 		const data = typeof image?.data === "string" ? image.data : "";
+		// The cheap length check first: a crafted huge string is never scanned or decoded (review 2693 N4).
+		if (data.length > MAX_IMAGE_BASE64) throw new Error(`An image is limited to ${MAX_PROMPT_IMAGE_BYTES / (1024 * 1024)} MB`);
 		if (!data || data.length % 4 !== 0 || !BASE64.test(data)) throw new Error("An attached image is not valid base64");
 		const bytes = Buffer.from(data, "base64");
 		if (bytes.length > MAX_PROMPT_IMAGE_BYTES) throw new Error(`An image is limited to ${MAX_PROMPT_IMAGE_BYTES / (1024 * 1024)} MB`);

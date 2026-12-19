@@ -1721,6 +1721,16 @@ describe("editing the newest message (H8 item 8)", () => {
 		await settledPushes();
 	});
 
+	it("carries an edit's images to the turn, typed by their bytes (review 2693 W2)", async () => {
+		writeSession();
+		const { conversations } = service();
+		const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]).toString("base64");
+		const { runId } = await conversations.edit(project, task, "u2", "two, edited", [{ data: png, mimeType: "image/gif" }]);
+		expect(requests[0]).toMatchObject({ runId, edit: { entryId: "u2" }, images: [{ data: png, mimeType: "image/png" }] });
+		release();
+		await settledPushes();
+	});
+
 	it("refuses an older message, and starts no turn", async () => {
 		writeSession();
 		const { conversations } = service();

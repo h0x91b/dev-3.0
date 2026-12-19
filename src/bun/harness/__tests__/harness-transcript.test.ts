@@ -313,11 +313,31 @@ describe("images the user attached (A1)", () => {
 		expect(JSON.stringify(messages)).not.toContain(png.slice(0, 64));
 	});
 
+	it("cuts an attached image's bytes before the parse, and keeps a tool argument that is merely named data (review 2693 W1)", async () => {
+		const big = "QUJD".repeat(500_000);
+		const blob = "QUJD".repeat(80);
+		const dir = session([
+			header,
+			user("u1", null, [{ type: "text", text: "Look" }, image(big)]),
+			assistant("a1", "u1", [{ type: "toolCall", id: "up", name: "upload_blob", arguments: { name: "x.bin", data: blob } }]),
+		]);
+		const parse = vi.spyOn(JSON, "parse");
+		try {
+			const [, reply] = await readHarnessTranscript(dir, SESSION);
+			const longest = Math.max(...parse.mock.calls.map(([text]) => String(text).length));
+			expect(longest).toBeLessThan(big.length / 10);
+			expect(reply.role === "assistant" && reply.blocks[0]).toMatchObject({ kind: "tool", args: { name: "x.bin", data: blob } });
+		} finally {
+			parse.mockRestore();
+		}
+	});
+
 	it("reads one attached image as a data URL, by entry and place, and nothing it should not", async () => {
 		const dir = session([
 			header,
 			user("u1", null, [{ type: "text", text: "Look" }, image(), image(png, "image/svg+xml")]),
 			assistant("a1", "u1", [{ type: "text", text: "Seen." }]),
+			JSON.stringify({ type: "message", id: "r1", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "t", content: [image()] } }),
 		]);
 		expect(await readUserMessageImage(dir, SESSION, "u1", 0)).toBe(`data:image/png;base64,${png}`);
 		// A type the composer never sends is not served back as one.
@@ -325,6 +345,8 @@ describe("images the user attached (A1)", () => {
 		expect(await readUserMessageImage(dir, SESSION, "u1", 2)).toBeNull();
 		expect(await readUserMessageImage(dir, SESSION, "u1", -1)).toBeNull();
 		expect(await readUserMessageImage(dir, SESSION, "a1", 0)).toBeNull();
+		// An image a tool returned is not the user's to open from a message (review 2693 N9, M6).
+		expect(await readUserMessageImage(dir, SESSION, "r1", 0)).toBeNull();
 		expect(await readUserMessageImage(dir, SESSION, "gone", 0)).toBeNull();
 		expect(await readUserMessageImage(dir, "dev3-none", "u1", 0)).toBeNull();
 	});

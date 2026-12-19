@@ -25,6 +25,8 @@ describe("checkPromptImages", () => {
 	it("caps the count, each image and all of them together, and says which", () => {
 		expect(() => checkPromptImages(Array.from({ length: MAX_PROMPT_IMAGES + 1 }, () => image(PNG)))).toThrow(`at most ${MAX_PROMPT_IMAGES} images`);
 		expect(() => checkPromptImages([image(PNG, MAX_PROMPT_IMAGE_BYTES)])).toThrow("An image is limited to 4 MB");
+		// Too long to be one image is refused before the string is scanned or decoded (review 2693 N4).
+		expect(() => checkPromptImages([{ data: "!".repeat(4 * Math.ceil(MAX_PROMPT_IMAGE_BYTES / 3) + 4), mimeType: "image/png" }])).toThrow("An image is limited to 4 MB");
 		const big = image(PNG, MAX_PROMPT_IMAGE_BYTES - 16);
 		expect(checkPromptImages([big, big, big, big])).toHaveLength(4);
 		expect(() => checkPromptImages([big, big, big, big, big])).toThrow("16 MB together");

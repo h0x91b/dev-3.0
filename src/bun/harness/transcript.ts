@@ -60,9 +60,10 @@ function textOf(content: unknown): string {
 /** A user message's images, by place and type: the bytes were cut before the parse. */
 function imagesOf(content: unknown): HarnessMessageImage[] {
 	if (!Array.isArray(content)) return [];
+	// Indexed among every image block, as readUserMessageImage counts them.
 	return content
-		.filter((block): block is { type: "image"; mimeType: string } => block?.type === "image" && typeof block.mimeType === "string")
-		.map((block, index) => ({ index, mimeType: block.mimeType }));
+		.filter((block) => block?.type === "image")
+		.flatMap((block: { mimeType?: unknown }, index) => (typeof block.mimeType === "string" ? [{ index, mimeType: block.mimeType }] : []));
 }
 
 type ContentBlock = { type?: string; text?: unknown; thinking?: unknown; redacted?: unknown; id?: unknown; name?: unknown; arguments?: unknown };
@@ -163,13 +164,16 @@ function headOf(line: Line): { head: EntryHead | null; parsed?: SessionEntry } {
 	return { head: { type: parsed.type, id: parsed.id, parentId, role: parsed.message?.role }, parsed };
 }
 
-/** An image's base64, in a tool result or a user's attachment: the view only names it, so it is cut before the parse (review 2571 n8). */
-const IMAGE_DATA = /"data":"[A-Za-z0-9+/=]{256,}"/g;
+/**
+ * An image block's base64, in a tool result or a user's attachment: the view only names it, so it is cut before the
+ * parse (review 2571 n8). Anchored to the block's type, so a tool argument named `data` survives (review 2693 W1).
+ */
+const IMAGE_DATA = /("type":"image",(?:"mimeType":"[^"\\]*",)?)"data":"[A-Za-z0-9+/=]{256,}"/g;
 
 function parseLine(line: Line, withoutImageData = false): SessionEntry | null {
 	try {
 		const text = line.whole().toString("utf8");
-		const entry = JSON.parse(withoutImageData ? text.replace(IMAGE_DATA, '"data":""') : text) as SessionEntry;
+		const entry = JSON.parse(withoutImageData ? text.replace(IMAGE_DATA, '$1"data":""') : text) as SessionEntry;
 		return entry && typeof entry.type === "string" ? entry : null;
 	} catch {
 		// A torn last line: the write in progress, or a crash mid-write.
@@ -518,10 +522,6 @@ export interface StoredToolCall {
 }
 
 /**
- * The calls of the newest assistant message on the active branch that holds `toolCallId`, unclipped, or null when
- * there is none. The parked batch's card shows these in full (review 2577 W5).
- */
-/**
  * One image a user attached to message `entryId`, as a data URL, by its place among that message's images.
  * The only reader that parses the image bytes, and only of that one line; null when the entry or image is gone.
  */
@@ -541,6 +541,10 @@ export async function readUserMessageImage(dir: string, sessionId: string, entry
 	return null;
 }
 
+/**
+ * The calls of the newest assistant message on the active branch that holds `toolCallId`, unclipped, or null when
+ * there is none. The parked batch's card shows these in full (review 2577 W5).
+ */
 export async function readStoredToolCalls(dir: string, sessionId: string, toolCallId: string): Promise<StoredToolCall[] | null> {
 	const file = findHarnessSessionFile(dir, sessionId);
 	if (!file) return null;
