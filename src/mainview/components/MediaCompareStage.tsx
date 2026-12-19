@@ -446,7 +446,11 @@ interface MediaCompareToolbarProps {
 	onToggleLoop: () => void;
 	a: SharedImage;
 	b: SharedImage;
+	/** What B can be: every other item of the same kind but A. */
 	candidates: SharedImage[];
+	/** What A can be: every other item of the same kind but B. */
+	aCandidates: SharedImage[];
+	onPickA: (id: string) => void;
 	onPickB: (id: string) => void;
 	onSwap: () => void;
 	zoomed: boolean;
@@ -455,9 +459,28 @@ interface MediaCompareToolbarProps {
 	durations: { a: number; b: number } | null;
 }
 
-/** The strip above the compare stage: layout, which version is B, swap, sound and loop. */
+/** One side's version: a picker when there is anything else to pick, else just its name. */
+function VersionPicker({ item, choices, onPick, label, testId }: { item: SharedImage; choices: SharedImage[]; onPick: (id: string) => void; label: string; testId: string }) {
+	if (choices.length < 2) return <span className="max-w-[14rem] truncate" title={item.originalPath}>{item.name}</span>;
+	return (
+		<label className="flex min-w-0 items-center">
+			<span className="sr-only">{label}</span>
+			<select
+				value={item.id}
+				onChange={(e) => onPick(e.target.value)}
+				data-testid={testId}
+				title={item.originalPath}
+				className="h-7 max-w-[14rem] cursor-pointer truncate rounded-md border border-edge bg-base px-1.5 text-xs text-fg-2 outline-none hover:border-edge-active focus-visible:ring-2 focus-visible:ring-accent/60"
+			>
+				{choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.name}</option>)}
+			</select>
+		</label>
+	);
+}
+
+/** The strip above the compare stage: layout, which versions are A and B, swap, sound and loop. */
 export function MediaCompareToolbar(props: MediaCompareToolbarProps) {
-	const { kind, layout, onLayout, audible, onAudible, loop, onToggleLoop, a, b, candidates, onPickB, onSwap, zoomed, onResetZoom, durations } = props;
+	const { kind, layout, onLayout, audible, onAudible, loop, onToggleLoop, a, b, candidates, aCandidates, onPickA, onPickB, onSwap, zoomed, onResetZoom, durations } = props;
 	const t = useT();
 	const keys = (id: string) => paletteShortcutKeys(id, isMac(), isRemote());
 	const withKeys = (text: string, id: string) => {
@@ -488,26 +511,12 @@ export function MediaCompareToolbar(props: MediaCompareToolbarProps) {
 
 			<div className="flex min-w-0 items-center gap-1.5">
 				<span className="font-semibold text-fg">A</span>
-				<span className="max-w-[14rem] truncate" title={a.originalPath}>{a.name}</span>
+				<VersionPicker item={a} choices={aCandidates} onPick={onPickA} label={t("imageViewer.compareVersionA")} testId="compare-pick-a" />
 				<button type="button" onClick={onSwap} aria-label={t("imageViewer.compareSwap")} title={withKeys(t("imageViewer.compareSwap"), "media-compare-swap")} data-testid="compare-swap" className={iconBtn}>
 					<span aria-hidden="true" style={{ fontFamily: ICON }}>{"\uf0ec"}</span>
 				</button>
 				<span className="font-semibold text-fg">B</span>
-				{candidates.length > 1 ? (
-					<label className="flex min-w-0 items-center">
-						<span className="sr-only">{t("imageViewer.compareVersionB")}</span>
-						<select
-							value={b.id}
-							onChange={(e) => onPickB(e.target.value)}
-							data-testid="compare-pick-b"
-							className="h-7 max-w-[14rem] cursor-pointer truncate rounded-md border border-edge bg-base px-1.5 text-xs text-fg-2 outline-none hover:border-edge-active focus-visible:ring-2 focus-visible:ring-accent/60"
-						>
-							{candidates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-						</select>
-					</label>
-				) : (
-					<span className="max-w-[14rem] truncate" title={b.originalPath}>{b.name}</span>
-				)}
+				<VersionPicker item={b} choices={candidates} onPick={onPickB} label={t("imageViewer.compareVersionB")} testId="compare-pick-b" />
 			</div>
 
 			{kind === "video" && (

@@ -584,6 +584,8 @@ describe("github", () => {
 			await expect(getPullRequestSnapshot(PROJECT, "/tmp/wt", 1255)).resolves.toEqual({
 				state: "MERGED",
 				headRefName: "contributor/their-feature",
+				title: null,
+				headRefOid: null,
 			});
 		});
 
@@ -698,9 +700,9 @@ describe("github", () => {
 		});
 
 		describe("findPullRequestForHead", () => {
-			const fork = (number: number, owner: string, state = "OPEN") => ({
+			const fork = (number: number, owner: string, state = "OPEN", headRefOid = "tip") => ({
 				number, url: `https://github.com/h0x91b/dev-3.0/pull/${number}`, state,
-				isCrossRepository: true, headRepositoryOwner: { login: owner },
+				isCrossRepository: true, headRepositoryOwner: { login: owner }, headRefOid,
 			});
 			const own = (number: number, state = "OPEN") => ({
 				number, url: `https://github.com/h0x91b/dev-3.0/pull/${number}`, state,
@@ -712,13 +714,13 @@ describe("github", () => {
 			it("picks the PR from the fork the ref came from", async () => {
 				mockGhRepoView(JSON.stringify([fork(2070, "someone-else"), fork(2067, "MCaldas"), own(1990)]));
 				const { findPullRequestForHead } = await import("../github");
-				await expect(findPullRequestForHead(PROJECT, "/tmp/wt", "fix/x", { forkOwner: "mcaldas" }))
+				await expect(findPullRequestForHead(PROJECT, "/tmp/wt", "fix/x", { forkOwner: "mcaldas", headSha: "tip" }))
 					.resolves.toMatchObject({ number: 2067, url: "https://github.com/h0x91b/dev-3.0/pull/2067" });
 				const args = spawnMock.mock.calls.map(([cmd]) => (cmd as string[]).join(" ")).find((c) => c.includes("pr list"));
 				expect(args).toContain("--state all");
 			});
 
-			it("picks a same-repo PR for an origin ref (open before an older closed one), or a merged PR when nothing open shares its head", async () => {
+			it("picks a same-repo PR for an origin ref (open before an older closed one), or a merged PR on the same head commit when nothing open shares its head", async () => {
 				const cases = [
 					{ name: "origin ref", prs: [fork(2071, "mcaldas"), own(1500, "CLOSED"), own(2068)], forkOwner: null, expected: 2068 },
 					{ name: "merged only", prs: [fork(2067, "mcaldas", "MERGED")], forkOwner: "mcaldas", expected: 2067 },
@@ -726,7 +728,17 @@ describe("github", () => {
 				const { findPullRequestForHead } = await import("../github");
 				for (const c of cases) {
 					mockGhRepoView(JSON.stringify(c.prs));
-					expect(await findPullRequestForHead(PROJECT, "/tmp/wt", "fix/x", { forkOwner: c.forkOwner }), c.name).toMatchObject({ number: c.expected });
+					expect(await findPullRequestForHead(PROJECT, "/tmp/wt", "fix/x", { forkOwner: c.forkOwner, headSha: "tip" }), c.name).toMatchObject({ number: c.expected });
+				}
+			});
+
+			// A reused branch name must not tie a fresh review to an old merged PR,
+			// which would make the new review task look merged at once.
+			it("never links a merged namesake whose head is another commit", async () => {
+				const { findPullRequestForHead } = await import("../github");
+				for (const headSha of ["new-tip", null]) {
+					mockGhRepoView(JSON.stringify([fork(1800, "mcaldas", "MERGED", "old-tip")]));
+					await expect(findPullRequestForHead(PROJECT, "/tmp/wt", "fix/x", { forkOwner: "mcaldas", headSha }), String(headSha)).resolves.toBeNull();
 				}
 			});
 
@@ -734,10 +746,10 @@ describe("github", () => {
 				const { findPullRequestForHead } = await import("../github");
 				for (const [stdout, stderr, code] of [[JSON.stringify([fork(1, "other")]), "", 0], ["", "gh: not found", 1], ["not json", "", 0]] as const) {
 					mockGhRepoView(stdout, stderr, code);
-					await expect(findPullRequestForHead(PROJECT, "/tmp/wt", "fix/x", { forkOwner: "mcaldas" })).resolves.toBeNull();
+					await expect(findPullRequestForHead(PROJECT, "/tmp/wt", "fix/x", { forkOwner: "mcaldas", headSha: "tip" })).resolves.toBeNull();
 				}
 				spawnMock.mockClear();
-				await expect(findPullRequestForHead(PROJECT, "/tmp/wt", "", { forkOwner: null })).resolves.toBeNull();
+				await expect(findPullRequestForHead(PROJECT, "/tmp/wt", "", { forkOwner: null, headSha: null })).resolves.toBeNull();
 				expect(spawnMock).not.toHaveBeenCalled();
 			});
 		});

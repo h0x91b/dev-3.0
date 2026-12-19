@@ -102,7 +102,7 @@ import FilePreviewModal from "./components/FilePreviewModal";
 import { OPEN_FILE_PREVIEW_EVENT, type OpenFilePreviewDetail } from "./terminal-path-open";
 import RosettaWarningModal from "./components/RosettaWarningModal";
 import LaunchLocationGate from "./components/LaunchLocationGate";
-import { initTaskSoundPlayback, playTaskCompletionSound, playTaskSoundFromPush, setTaskCompletionSoundEnabled } from "./task-sounds";
+import { claimTaskCompletionSound, initTaskSoundPlayback, playTaskSoundFromPush, setTaskCompletionSoundEnabled } from "./task-sounds";
 import { offerMergeCompletion } from "./utils/offerMergeCompletion";
 import { taskDialogInfoFromSubject } from "./utils/taskDialogInfo";
 import { approvalDialogLinks, approvalRequesterVars, maskSilencedRequester } from "./utils/approvalRequester";
@@ -2428,7 +2428,9 @@ function App() {
 						// Sound first, exactly like `moveTaskToStatus` does for the board
 						// surfaces — this handler is a hand-rolled move and used to leave the
 						// chime to the backend push, which lands after the whole teardown.
-						const playedLocally = playTaskCompletionSound("completed");
+						// One chime for the merged-branch list's whole Complete click.
+						const { clientPlayedSound, soundBatchId } = claimTaskCompletionSound(taskId, "completed");
+						const sound = { clientPlayedSound, ...(soundBatchId ? { soundBatchId } : {}) };
 						// If the user is currently inside this task's view, leave it BEFORE
 						// the worktree is destroyed (otherwise TaskTerminal reacts to
 						// ptyDied / missing worktree and shows the "session ended / restart
@@ -2455,14 +2457,14 @@ function App() {
 							taskId,
 							projectId,
 							newStatus: "completed",
-							clientPlayedSound: playedLocally,
+							...sound,
 						}).catch(() => {
 							api.request.moveTask({
 								taskId,
 								projectId,
 								newStatus: "completed",
 								force: true,
-								clientPlayedSound: playedLocally,
+								...sound,
 							}).catch((err) => console.error("moveTask (branch-merged) failed:", err));
 						});
 					},

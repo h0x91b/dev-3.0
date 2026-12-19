@@ -1,6 +1,7 @@
 /**
  * The file a running tmux server executes, as the kernel reports it, and whether that file is gone.
- * Shared by the app's "Restart terminals" notice and `dev3 doctor`.
+ * Read only by `dev3 doctor`: the app's "Restart terminals" pill never looks at the file
+ * (decisions/2026/12/18/restart-terminals-only-on-tmux-version-change.md).
  * See decisions/2026/11/24/tmux-server-runs-from-a-hardlink-mirror.md.
  */
 

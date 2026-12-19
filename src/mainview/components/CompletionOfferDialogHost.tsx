@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useT, type TFunction } from "../i18n";
 import { confirm, whenConfirmHostMounted, type ConfirmAlternativeAction, type ConfirmOptions } from "../confirm";
 import { moveOffersToTask, offerAsksInDialog, showCompletionAskOnScreen, useCompletionOffers, useCompletionOfferStyle, type CompletionOffer } from "../completion-offers";
@@ -6,6 +6,16 @@ import { buildMergeCompletionDialogOptions } from "../utils/mergeCompletionPromp
 import { unsavedWorkWarning } from "../utils/confirmTaskCompletion";
 import { api } from "../rpc";
 import { approvalDialogLinks, approvalRequesterVars } from "../utils/approvalRequester";
+import { MergeCompletionBatchHost } from "./MergeCompletionBatchModal";
+
+/** How long a lone merge offer waits for others from the same poll before it asks alone. */
+export const MERGE_SETTLE_MS = 500;
+let mergeSettleMs = MERGE_SETTLE_MS;
+
+/** Test seam: how long a lone merge offer waits before its single dialog opens. */
+export function _setMergeSettleMsForTests(ms: number | null): void {
+	mergeSettleMs = ms ?? MERGE_SETTLE_MS;
+}
 
 /**
  * Asks merge and agent completion offers in the shared `confirm()` modal when the
@@ -27,18 +37,43 @@ export default function CompletionOfferDialogHost({ ready, onOpenTask }: {
 	const latestOpenTask = useRef(onOpenTask);
 	latestOpenTask.current = onOpenTask;
 
+	// Two or more merge offers asking in the dialog share one list, which stays until
+	// its last row is answered; a lone one asks in the single dialog, as before.
+	const mergeOffers = ready ? offers.filter((o) => o.kind === "merge" && offerAsksInDialog(o, style)) : [];
+	const [batchSession, setBatchSession] = useState<string | null>(null);
+	const [batchOnScreen, setBatchOnScreen] = useState(false);
+	if (batchSession === null && mergeOffers.length >= 2) setBatchSession(mergeOffers[0]!.id);
+	if (batchSession !== null && mergeOffers.length === 0) {
+		setBatchSession(null);
+		setBatchOnScreen(false);
+	}
+	const batching = batchSession !== null;
+	const onBatchShown = useCallback(() => setBatchOnScreen(true), []);
+	// A lone merge offer waits out the settle window, so a burst from one poll opens as one list.
+	const [settleTick, setSettleTick] = useState(0);
+	const settlingUntil = !batching && mergeOffers.length === 1 ? mergeOffers[0]!.offeredAt + mergeSettleMs : null;
+	useEffect(() => {
+		if (settlingUntil === null) return;
+		const wait = settlingUntil - Date.now();
+		if (wait <= 0) return;
+		const timer = setTimeout(() => setSettleTick((n) => n + 1), wait);
+		return () => clearTimeout(timer);
+	}, [settlingUntil]);
+
 	useEffect(() => {
 		// A modal closes when its offer settled or no longer asks in the dialog (a switch
-		// to On the task): the offer stays in the store and its bar takes over.
+		// to On the task): the offer stays in the store and its bar takes over. A merge
+		// modal also closes, unanswered, once the list that took its offer is on screen.
 		for (const [id, controller] of asked.current) {
 			const offer = offers.find((o) => o.id === id);
-			if (offer && offerAsksInDialog(offer, style)) continue;
+			if (offer && offerAsksInDialog(offer, style) && !(offer.kind === "merge" && batchOnScreen)) continue;
 			controller.abort();
 			asked.current.delete(id);
 		}
 		if (!ready) return;
 		for (const offer of offers) {
 			if (!offerAsksInDialog(offer, style) || asked.current.has(offer.id)) continue;
+			if (offer.kind === "merge" && (batching || Date.now() < offer.offeredAt + mergeSettleMs)) continue;
 			const controller = new AbortController();
 			asked.current.set(offer.id, controller);
 			// Opening a task the ask names hands the ask to its bar: the modal closes as withdrawn, never as Keep open.
@@ -60,14 +95,14 @@ export default function CompletionOfferDialogHost({ ready, onOpenTask }: {
 				: undefined;
 			void askInDialog(offer, controller.signal, latestT.current, openTask, park, goToTask);
 		}
-	}, [offers, style, ready]);
+	}, [offers, style, ready, batching, batchOnScreen, settleTick]);
 
 	useEffect(() => () => {
 		for (const controller of asked.current.values()) controller.abort();
 		asked.current.clear();
 	}, []);
 
-	return null;
+	return batchSession === null ? null : <MergeCompletionBatchHost sessionId={batchSession} offers={mergeOffers} onShown={onBatchShown} />;
 }
 
 /** The dialogs these asks opened before the setting existed, so the default style behaves exactly as it did. */

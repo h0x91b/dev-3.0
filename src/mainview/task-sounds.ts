@@ -85,6 +85,37 @@ export function playTaskCompletionSound(status: TaskSoundStatus): boolean {
 	return owned;
 }
 
+/** Tasks one answer completes together, keyed by task id: they share one chime. */
+const soundBatchOf = new Map<string, { id: string; played: boolean | null }>();
+
+/**
+ * The user completes `taskIds` with one click (the merged-branch list): the first of
+ * them to complete plays the chime, the rest stay quiet. When the UI cannot play it,
+ * every move carries the batch id and the backend chimes once (`emitTaskSound`).
+ */
+export function startCompletionSoundBatch(taskIds: readonly string[]): void {
+	if (taskIds.length < 2) return;
+	const batch = { id: `merge-${crypto.randomUUID()}`, played: null };
+	for (const taskId of taskIds) soundBatchOf.set(taskId, batch);
+}
+
+/** Drops a task that left the batch without completing, so a later completion of it chimes on its own. */
+export function leaveCompletionSoundBatch(taskId: string): void {
+	soundBatchOf.delete(taskId);
+}
+
+/**
+ * {@link playTaskCompletionSound} for a move the user just made, answering what
+ * the moveTask RPC needs: whether the UI owns the sound, and the batch id, if any.
+ */
+export function claimTaskCompletionSound(taskId: string, status: "completed" | "cancelled"): { clientPlayedSound: boolean; soundBatchId?: string } {
+	const batch = soundBatchOf.get(taskId);
+	if (!batch) return { clientPlayedSound: playTaskCompletionSound(status) };
+	soundBatchOf.delete(taskId);
+	if (batch.played === null) batch.played = playTaskCompletionSound(status);
+	return { clientPlayedSound: batch.played, soundBatchId: batch.id };
+}
+
 /**
  * Handle a bun `taskSound` push. Fired for completions no renderer played
  * locally (CLI, branch-merge, agent approval), for the ones a renderer could

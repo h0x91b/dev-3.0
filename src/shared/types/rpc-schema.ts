@@ -1026,7 +1026,8 @@ export type AppRPCSchema = {
 				// approval, where no renderer played locally and the push is the sound.
 				// `approvedAttachedRepo`: the attached repo the user's unsaved-work dialog checked; a close removes
 				// a git worktree in the task's own folder only when it is still this one.
-				params: { taskId: string; projectId: string; newStatus: TaskStatus; force?: boolean; clientPlayedSound?: boolean; approvedAttachedRepo?: string | null };
+				// `soundBatchId`: moves the user made with one click (the merged-branch list) share one chime.
+				params: { taskId: string; projectId: string; newStatus: TaskStatus; force?: boolean; clientPlayedSound?: boolean; soundBatchId?: string; approvedAttachedRepo?: string | null };
 				response: Task;
 			};
 			// View → Debug probe: fires the same `taskSound` push a real CLI /
@@ -2555,6 +2556,7 @@ export type AppRPCSchema = {
 			 * the version.
 			 */
 			updateAvailable: { version: string; changelog?: UpdateChangelog; silent?: boolean };
+			/** `branchName` is what landed: the task's branch, or a review task's reviewed PR (`#N title`). */
 			branchMerged: { taskId: string; projectId: string; taskTitle: string; branchName: string; fingerprint: string | null; subject: TaskDialogSubject; shouldPrompt?: boolean; shouldNotify?: boolean };
 			manualCompletionChanged: { taskId: string; projectId: string; manualCompletion: boolean; selfCompletion?: boolean; taskSeq?: number; taskTitle?: string; projectName?: string };
 			/**

@@ -513,6 +513,11 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 										onBedrockProfileChange={(bedrockProfile) => updateVariants((prev) =>
 											prev.map((v, i) => (i === index ? { ...v, bedrockProfile } : v)),
 										)}
+										thinkingLevel={variant.harnessThinkingLevel}
+										taskThinkingLevel={request.taskThinkingLevel ?? null}
+										onThinkingLevelChange={(harnessThinkingLevel) => updateVariants((prev) =>
+											prev.map((v, i) => (i === index ? { ...v, harnessThinkingLevel } : v)),
+										)}
 										// Labels once, above the first row only — repeating them per
 										// variant is the vertical bloat the Launch modal already rejected.
 										showLabels={index === 0}

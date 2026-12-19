@@ -338,6 +338,21 @@ describe("offerMergeCompletion", () => {
 		expect(onComplete).toHaveBeenCalledTimes(1);
 	});
 
+	it("names the reviewed PR, not the empty review branch, for a review task", async () => {
+		mockedConfirm.mockResolvedValue(true);
+		const reviewTask = {
+			...task,
+			taskType: "pr-review",
+			foreignCode: true,
+			branchName: "chore/dev3-review-pr-2672",
+			reviewedPr: { number: 2672, url: "https://github.com/o/r/pull/2672", title: "Hold the wall deadline" },
+		} as unknown as Task;
+
+		await offerMergeCompletion({ context: { task: reviewTask, project }, t, fingerprint: "fp", reserve: true, onComplete: vi.fn() });
+
+		expect(mockedConfirm).toHaveBeenCalledWith(expect.objectContaining({ branchName: "#2672 Hold the wall deadline" }));
+	});
+
 	it("forwards force to prepare and bypasses the once-guard", async () => {
 		mockedPrepare.mockResolvedValue({ shouldPrompt: true, fingerprint: "fp-server" });
 		mockedConfirm.mockResolvedValue(true);

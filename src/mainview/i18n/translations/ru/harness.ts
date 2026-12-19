@@ -130,6 +130,7 @@ const harness = {
 	"harness.accountSignedOut": "Выполнен выход. Войдите в этот аккаунт снова, чтобы продолжить.",
 	"harness.model": "Модель",
 	"harness.modelDefault": "Модель аккаунта по умолчанию",
+	"harness.modelDefaultNamed": "По умолчанию · {model}",
 	"harness.searchModels": "Найти модель",
 	"harness.modelsLoading": "Загружаю модели…",
 	"harness.modelsFailed": "Не удалось получить модели этого аккаунта",
