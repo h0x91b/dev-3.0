@@ -1,0 +1,51 @@
+import { type HarnessPastedPart, isChipPaste, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES, pastedLineCount } from "../../shared/harness-conversation";
+import { api } from "../rpc";
+import type { TrayRefusal } from "./composer-images";
+import { type AttachmentRead, boundedReadCache } from "./read-cache";
+
+/** Text pasted as a chip (A2): it goes to the host as is, and the host builds the prompt from it. */
+export interface TrayPaste {
+	key: string;
+	text: string;
+	lines: number;
+}
+
+let nextKey = 0;
+export function trayPaste(text: string): TrayPaste {
+	return { key: `paste-${++nextKey}`, text, lines: pastedLineCount(text) };
+}
+
+/**
+ * Why a chip of `text` cannot join the tray, or null when it can. The host checks again; this names the limit before
+ * Send does.
+ */
+export function pasteRefusal(current: readonly { text: string }[], typedChars: number, text: string): TrayRefusal | null {
+	if (current.length >= MAX_PROMPT_PASTES) return "pasteCount";
+	const total = current.reduce((sum, paste) => sum + paste.text.length, typedChars + text.length);
+	return total > MAX_MESSAGE_CHARS ? "pasteTotal" : null;
+}
+
+/** The clipboard's text as the composer gets it: one newline convention, and whether it is long enough to be a chip. */
+export function chipText(clipboard: string): string | null {
+	const text = clipboard.replace(/\r\n?/g, "\n");
+	return isChipPaste(text) ? text : null;
+}
+
+/** Stored pastes' text, by message and place. */
+export const MAX_CACHED_PASTE_CHARS = 4 * 1024 * 1024;
+const pasteReads = boundedReadCache(MAX_CACHED_PASTE_CHARS);
+
+export function messagePastedText(projectId: string, taskId: string, entryId: string, index: number): Promise<AttachmentRead> {
+	return pasteReads.read(`${taskId}/${entryId}/${index}`, () => api.request.readHarnessPastedText({ projectId, taskId, entryId, index }).then((answer) => answer.text));
+}
+
+/** A stored message's pastes back into tray chips, for an edit, and the reads that came back empty. */
+export async function trayPastesFromMessage(projectId: string, taskId: string, entryId: string, pasted: readonly HarnessPastedPart[]): Promise<{ pastes: TrayPaste[]; reads: AttachmentRead[] }> {
+	const reads = await Promise.all(pasted.map((part) => messagePastedText(projectId, taskId, entryId, part.index)));
+	return { pastes: reads.flatMap((text) => (typeof text === "string" ? [trayPaste(text)] : [])), reads };
+}
+
+/** Tests only. */
+export function _resetComposerPastes(): void {
+	pasteReads.clear();
+}

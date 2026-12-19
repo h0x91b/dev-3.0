@@ -541,6 +541,20 @@ export async function readUserMessageImage(dir: string, sessionId: string, entry
 	return null;
 }
 
+/** A user message's text and time exactly as the transcript gives them, for the paste reader's split; null when gone. */
+export async function readUserMessageText(dir: string, sessionId: string, entryId: string): Promise<{ text: string; at: string } | null> {
+	const file = findHarnessSessionFile(dir, sessionId);
+	if (!file) return null;
+	for await (const line of linesFromEnd(file)) {
+		const { head } = headOf(line);
+		if (head?.id !== entryId) continue;
+		const entry = parseLine(line, true);
+		if (head.type !== "message" || entry?.message?.role !== "user") return null;
+		return { text: collapseSkillCommand(textOf(entry.message.content)), at: entry.timestamp ?? "" };
+	}
+	return null;
+}
+
 /**
  * The calls of the newest assistant message on the active branch that holds `toolCallId`, unclipped, or null when
  * there is none. The parked batch's card shows these in full (review 2577 W5).

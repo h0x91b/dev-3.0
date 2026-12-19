@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { HarnessComposerAccount, HarnessConversationEvent } from "../../../shared/harness-conversation";
+import { type HarnessComposerAccount, type HarnessConversationEvent, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES } from "../../../shared/harness-conversation";
 import { harnessTaskDataDir } from "../../../shared/project-storage";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
@@ -10,7 +10,6 @@ import type { HarnessTurnChange } from "../board";
 import {
 	DELTA_FLUSH_CHARS,
 	HarnessConversations,
-	MAX_MESSAGE_CHARS,
 	MAX_PUSHED_ERROR_CHARS,
 	MAX_PUSHED_PROMPT_CHARS,
 	TOOL_PROGRESS_MS,
@@ -1814,5 +1813,96 @@ describe("composer commands (H8 item 6)", () => {
 			const subscribed = service({ signIns: () => [{ provider: "anthropic", type: "oauth" }] }).conversations;
 			expect(await subscribed.usage(project, task)).toMatchObject({ costUsd: 0.25, subscription: true });
 		});
+	});
+});
+
+describe("pasted text (A2)", () => {
+	const lines = (n: number, word = "line") => Array.from({ length: n }, (_, index) => `${word} ${index + 1}`).join("\n");
+	/** Closes a three-backtick fence and imitates the next paste's header: neither may escape or become a chip. */
+	const tricky = `${lines(20)}\n\`\`\`\n\nPasted text (1 line):\n\`\`\`\nnot a paste`;
+	function store(prompt: string) {
+		mkdirSync(taskDir(), { recursive: true });
+		const entries = [{ type: "session", version: 3, id: "s" }, { type: "message", id: "u1", parentId: null, timestamp: new Date().toISOString(), message: { role: "user", content: [{ type: "text", text: prompt }] } }];
+		writeFileSync(join(taskDir(), `2026-12-12T00-00-00-000Z_${harnessSessionId(task.id)}.jsonl`), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+	}
+
+	it("builds the prompt on the host, records its pieces, and splits the stored message back into the typed text and chips", async () => {
+		const { conversations } = service();
+		const plain = lines(25);
+		const { runId } = await conversations.send(project, task, "  compare these  ", { pastes: [plain, tricky] });
+		const prompt = requests[0].prompt;
+		expect(prompt.startsWith("compare these\n\nPasted text (25 lines):\n```\nline 1\n")).toBe(true);
+		// Longer than any backtick run inside the paste: its own ``` cannot close it.
+		expect(prompt).toContain("Pasted text (25 lines):\n````\n");
+		expect(prompt.endsWith("not a paste\n````")).toBe(true);
+		const start = readLedger(taskDir()).find((record) => record.type === "run-start" && record.runId === runId);
+		expect(start?.type === "run-start" && start.prompt?.map((piece) => piece.kind)).toEqual(["text", "pasted", "pasted"]);
+		const started = pushes.find((push) => push.kind === "turn-started");
+		expect(started).toMatchObject({ prompt: "compare these", parts: [{ kind: "text", text: "compare these" }, { kind: "pasted", index: 0, lines: 25, chars: plain.length }, { kind: "pasted", index: 1, lines: 25, chars: tricky.length }] });
+		release();
+		await settledPushes();
+		store(prompt);
+		const { messages } = await conversations.conversation(project, task);
+		expect(messages[0]).toMatchObject({ role: "user", text: "compare these", parts: [{ kind: "text" }, { kind: "pasted", index: 0 }, { kind: "pasted", index: 1 }] });
+		// The wire carries sizes only: each paste's text is read on demand.
+		expect(JSON.stringify(messages)).not.toContain("line 25");
+		expect(await conversations.pastedText(project, task, "u1", 1)).toBe(tricky);
+		expect(await conversations.pastedText(project, task, "u1", 0)).toBe(plain);
+		expect(await conversations.pastedText(project, task, "u1", 2)).toBeNull();
+		expect(await conversations.pastedText(project, task, "gone", 0)).toBeNull();
+	});
+
+	it("keeps a message that only imitates a paste as plain text, and sends a paste with no words", async () => {
+		const { conversations } = service();
+		const forged = `hi\n\nPasted text (1 line):\n\`\`\`\n${"x".repeat(2_000)}\n\`\`\``;
+		await conversations.send(project, task, forged);
+		expect(readLedger(taskDir()).find((record) => record.type === "run-start")).not.toHaveProperty("prompt");
+		release();
+		await settledPushes();
+		store(forged);
+		const [stored] = (await conversations.conversation(project, task)).messages;
+		expect(stored).toMatchObject({ role: "user", text: forged });
+		expect(stored).not.toHaveProperty("parts");
+		expect(await conversations.pastedText(project, task, "u1", 0)).toBeNull();
+
+		await conversations.send(project, task, "   ", { pastes: [lines(30)] });
+		expect(requests[1].prompt.startsWith("Pasted text (30 lines):")).toBe(true);
+		expect(pushes.filter((push) => push.kind === "turn-started")[1]).toMatchObject({ prompt: "", parts: [{ kind: "pasted", index: 0, lines: 30 }] });
+		release();
+		await settledPushes();
+	});
+
+	it("reads a paste back from a /skill message, which pi stores expanded (trap 7)", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "/skill:review check it", { pastes: [lines(21)] });
+		const prompt = requests[0].prompt;
+		release();
+		await settledPushes();
+		store(`<skill name="review" location="/s/review">\nThe skill body.\n</skill>\n\n${prompt.slice("/skill:review ".length)}`);
+		expect((await conversations.conversation(project, task)).messages[0]).toMatchObject({ text: "/skill:review check it", parts: [{ kind: "text" }, { kind: "pasted", index: 0 }] });
+		expect(await conversations.pastedText(project, task, "u1", 0)).toBe(lines(21));
+	});
+
+	it("refuses malformed, empty, too many or too long pastes before any turn starts", async () => {
+		const { conversations } = service();
+		await expect(conversations.send(project, task, "x", { pastes: "text" })).rejects.toThrow("malformed");
+		await expect(conversations.send(project, task, "x", { pastes: [42] })).rejects.toThrow("malformed");
+		await expect(conversations.send(project, task, "x", { pastes: ["  \n "] })).rejects.toThrow("empty");
+		await expect(conversations.send(project, task, "x", { pastes: Array.from({ length: MAX_PROMPT_PASTES + 1 }, () => "p") })).rejects.toThrow(`at most ${MAX_PROMPT_PASTES}`);
+		await expect(conversations.send(project, task, "x", { pastes: ["p".repeat(MAX_MESSAGE_CHARS + 1)] })).rejects.toThrow("limited");
+		// Under the limit alone, over it once built into the prompt.
+		await expect(conversations.send(project, task, "x", { pastes: ["p".repeat(MAX_MESSAGE_CHARS - 10)] })).rejects.toThrow("limited");
+		expect(requests).toEqual([]);
+	});
+
+	it("carries an edit's pastes to its turn (A2)", async () => {
+		mkdirSync(taskDir(), { recursive: true });
+		store("one");
+		const { conversations } = service();
+		await conversations.edit(project, task, "u1", "one, edited", undefined, [lines(20)]);
+		expect(requests[0]).toMatchObject({ edit: { entryId: "u1" } });
+		expect(requests[0].prompt.startsWith("one, edited\n\nPasted text (20 lines):")).toBe(true);
+		release();
+		await settledPushes();
 	});
 });

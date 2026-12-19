@@ -21,7 +21,10 @@ import { useYaziLauncher } from "./task-info-panel/useYaziLauncher";
 import { hasFiles } from "../harness/composer-images";
 
 function swallowFileDrop(e: DragEvent<HTMLDivElement>): void {
-	if (hasFiles(e.dataTransfer)) e.preventDefault();
+	if (!hasFiles(e.dataTransfer)) return;
+	// The conversation takes a drop and prevents first; anywhere else shows the no-drop cursor (review 2693 n6).
+	if (e.type === "dragover" && !e.defaultPrevented) e.dataTransfer.dropEffect = "none";
+	e.preventDefault();
 }
 
 interface TaskWorkspacePaneProps {
