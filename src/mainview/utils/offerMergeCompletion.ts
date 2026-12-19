@@ -5,6 +5,7 @@ import { isProjectSilencedForDisplay } from "../sensitive-projects";
 import type { TFunction } from "../i18n";
 import type { Project, Task, TaskDialogSubject } from "../../shared/types";
 import { getTaskTitle } from "../../shared/types";
+import { mergedSubjectLabel } from "../../shared/reviewed-pr-merge";
 import { createMergePromptAbort } from "./mergePromptAbort";
 import { runMergeCompletionPromptOnce } from "./mergeCompletionPrompt";
 import { taskDialogInfo, taskDialogInfoFromSubject } from "./taskDialogInfo";
@@ -82,7 +83,7 @@ function resolveContext(context: MergeCompletionContext) {
 			taskId: task.id,
 			projectId: project.id,
 			taskTitle: getTaskTitle(task),
-			branchName: task.branchName ?? "",
+			branchName: mergedSubjectLabel(task, task.branchName ?? ""),
 			info: taskDialogInfo(task, project),
 		};
 	}

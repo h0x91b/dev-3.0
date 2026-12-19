@@ -175,6 +175,8 @@ export type LifecycleEvent =
 	| {
 		type: "mergeDetected";
 		branchName: string;
+		/** What the offer names as landed when it is not the branch: a review task's reviewed PR. */
+		label?: string;
 		fingerprint: string;
 		precise: boolean;
 		detectedAt: string;
