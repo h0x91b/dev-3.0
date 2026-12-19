@@ -73,6 +73,8 @@ describe("launchClaudeConfigLocation", () => {
 
 });
 
+const pushCliToast = vi.fn();
+
 describe("ensureClaudeTrust / ensureClaudeConfigDir with a pinned dir", () => {
 	let home = "";
 	let worktree = "";
@@ -90,6 +92,8 @@ describe("ensureClaudeTrust / ensureClaudeConfigDir with a pinned dir", () => {
 		vi.doMock("node:os", async (importOriginal) => ({ ...(await importOriginal<typeof import("node:os")>()), homedir: () => home }));
 		vi.doMock("../logger", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 		vi.doMock("../claude-config-dirs", () => ({ rememberPinnedClaudeConfigDir: remember }));
+		pushCliToast.mockReset();
+		vi.doMock("../rpc-handlers/shared", () => ({ pushCliToast }));
 		vi.doMock("../agent-accounts", async (importOriginal) => ({
 			...(await importOriginal<typeof import("../agent-accounts")>()),
 			getActiveClaudeConfigDir: vi.fn(async () => null),
@@ -102,6 +106,7 @@ describe("ensureClaudeTrust / ensureClaudeConfigDir with a pinned dir", () => {
 		vi.unstubAllEnvs();
 		vi.doUnmock("node:os");
 		vi.doUnmock("../spawn");
+		vi.doUnmock("../rpc-handlers/shared");
 		rmSync(home, { recursive: true, force: true });
 	});
 
@@ -280,6 +285,25 @@ describe("ensureClaudeTrust / ensureClaudeConfigDir with a pinned dir", () => {
 			expect(darwin.CLAUDE_CONFIG_DIR).toBe(pinned);
 		});
 
+		it("tells the user once why the pin fell back to ~/.claude", async () => {
+			writeFileSync(join(project, ".gitignore"), "!.claude/.credentials.json\n");
+			const { ensureClaudeConfigDir } = await import("../agents");
+			ensureClaudeConfigDir({ CLAUDE_CONFIG_DIR: pinned }, project, "linux");
+			ensureClaudeConfigDir({ CLAUDE_CONFIG_DIR: pinned }, project, "linux");
+
+			await vi.waitFor(() => expect(pushCliToast).toHaveBeenCalled());
+			await new Promise((r) => setTimeout(r, 10));
+			expect(pushCliToast).toHaveBeenCalledTimes(1);
+			expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ messageKey: "kanban.claudeFolderLoginExposed", level: "info" }));
+		});
+
+		it("raises no toast when the pin is kept", async () => {
+			const { ensureClaudeConfigDir } = await import("../agents");
+			ensureClaudeConfigDir({ CLAUDE_CONFIG_DIR: pinned }, project, "linux");
+			await new Promise((r) => setTimeout(r, 10));
+			expect(pushCliToast).not.toHaveBeenCalled();
+		});
+
 		it.skipIf(process.getuid?.() === 0)("clears the pin when the exclude write fails, and writes it on the next launch", async () => {
 			const info = join(project, ".git", "info");
 			const exclude = join(info, "exclude");
@@ -312,8 +336,10 @@ describe("projectClaudeConfigDirAllowed", () => {
 		project = join(root, "project");
 		mkdirSync(project);
 		spawned.mockReset();
+		pushCliToast.mockReset();
 		gitCannotRun = false;
 		vi.resetModules();
+		vi.doMock("../rpc-handlers/shared", () => ({ pushCliToast }));
 		vi.doMock("../logger", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 		// The suite stubs Bun.spawnSync; these tests need real git answers. One mock per module:
 		// a second doMock of the same path races the first one's async factory, so tests flip a flag.
@@ -331,6 +357,7 @@ describe("projectClaudeConfigDirAllowed", () => {
 	afterEach(() => {
 		vi.doUnmock("../spawn");
 		vi.doUnmock("../logger");
+		vi.doUnmock("../rpc-handlers/shared");
 		rmSync(root, { recursive: true, force: true });
 	});
 
@@ -371,15 +398,48 @@ describe("projectClaudeConfigDirAllowed", () => {
 		expect(await allowed(join(project, ".claude"), "linux")).toBe(true);
 	});
 
-	it("never applies to an Operations board", async () => {
+	it("keeps an Operations board's folder on macOS and refuses it elsewhere, without a toast", async () => {
 		git("init", "-q");
-		expect(await allowed(join(project, ".claude"), "darwin", "virtual")).toBe(false);
+		expect(await allowed(join(project, ".claude"), "darwin", "virtual")).toBe(true);
 		expect(await allowed(join(project, ".claude"), "linux", "virtual")).toBe(false);
+		expect(await allowed(join(project, ".claude"), "win32", "virtual")).toBe(false);
+		await new Promise((r) => setTimeout(r, 10));
+		expect(pushCliToast).not.toHaveBeenCalled();
 	});
 
-	it("refuses instead of throwing when git cannot run", async () => {
+	it("refuses instead of throwing when git cannot run, and says git failed", async () => {
 		gitCannotRun = true;
 		expect(await allowed(join(project, ".claude"), "linux")).toBe(false);
 		expect(spawned).toHaveBeenCalled();
+		await vi.waitFor(() =>
+			expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ messageKey: "kanban.claudeFolderGitError" })),
+		);
+	});
+
+	it("tells the user once per project folder that a tracked login sent agents to ~/.claude", async () => {
+		mkdirSync(join(project, ".claude"));
+		writeFileSync(join(project, ".claude", ".credentials.json"), "{}");
+		git("init", "-q");
+		git("add", ".claude/.credentials.json");
+		git("commit", "-qm", "init");
+		const { projectClaudeConfigDirAllowed } = await import("../claude-config-git");
+		const board = { id: "p1", path: project, kind: undefined };
+		expect(projectClaudeConfigDirAllowed(board, join(project, ".claude"), "linux")).toBe(false);
+		expect(projectClaudeConfigDirAllowed(board, join(project, ".claude/"), "linux")).toBe(false);
+
+		await vi.waitFor(() => expect(pushCliToast).toHaveBeenCalled());
+		await new Promise((r) => setTimeout(r, 10));
+		expect(pushCliToast).toHaveBeenCalledTimes(1);
+		expect(pushCliToast).toHaveBeenCalledWith(
+			expect.objectContaining({ projectId: "p1", taskId: null, messageKey: "kanban.claudeFolderLoginExposed" }),
+		);
+	});
+
+	it("raises no toast on macOS or when the login is ignored", async () => {
+		git("init", "-q");
+		expect(await allowed(join(project, ".claude"), "darwin")).toBe(true);
+		expect(await allowed(join(project, ".claude"), "linux")).toBe(true);
+		await new Promise((r) => setTimeout(r, 10));
+		expect(pushCliToast).not.toHaveBeenCalled();
 	});
 });

@@ -52,7 +52,7 @@ import { writeCodexModelCatalog } from "./codex-model-catalog";
 import { loadModelCatalog } from "./model-catalog-store";
 import { ensureModelSidecar, preflightModelRoles } from "./model-sidecar";
 import { CLAUDE_SKILL_BODY, CLAUDE_SKILL_NAMES, CODEX_SKILL_BODY, GENERIC_SKILL_BODY, installClaudeConfigDir } from "./agent-skills";
-import { claudeLoginKeptOutOfGit, excludeClaudeRuntimeState, excludeDev3CreatedClaudeSettings, isGitTracked } from "./claude-config-git";
+import { claudeLoginGitState, excludeClaudeRuntimeState, excludeDev3CreatedClaudeSettings, isGitTracked, noticeClaudeFolderFallback } from "./claude-config-git";
 import { launchClaudeConfigLocation, pinnedClaudeConfigDir } from "../shared/claude-config-dir";
 import { rememberPinnedClaudeConfigDir } from "./claude-config-dirs";
 import { updateClaudeJson } from "./claude-json-update";
@@ -1872,7 +1872,7 @@ export async function ensureClaudeTrust(
  * startup, so they are skipped; a slot the user's own tool linked to its folder is not. `cwd` is the agent's working dir, which a relative
  * pin resolves against. Off macOS, Claude keeps its login in `.credentials.json` inside the dir, so a
  * pin from `launchEnv` that git would still not ignore after provisioning is cleared from `launchEnv`
- * (set to ENV_UNSET) and the agent falls back to ~/.claude. Never throws.
+ * (set to ENV_UNSET), the agent falls back to ~/.claude and the user gets a one-shot toast. Never throws.
  */
 export function ensureClaudeConfigDir(
 	launchEnv: Record<string, string> | undefined,
@@ -1903,10 +1903,11 @@ export function ensureClaudeConfigDir(
 	}
 	// The allow check assumed the exclude rule above; confirm against the repo as it is now.
 	const fromLaunch = !!launchEnv?.CLAUDE_CONFIG_DIR?.trim() && launchEnv.CLAUDE_CONFIG_DIR !== ENV_UNSET;
-	if (platform !== "darwin" && launchEnv && fromLaunch && !claudeLoginKeptOutOfGit(location.dir, { assumeLaunchRule: false })) {
-		launchEnv.CLAUDE_CONFIG_DIR = ENV_UNSET;
-		log.warn("Pinned Claude config dir dropped: git would not ignore its login file", { dir: location.dir });
-	}
+	if (platform === "darwin" || !launchEnv || !fromLaunch) return;
+	const state = claudeLoginGitState(location.dir, { assumeLaunchRule: false });
+	if (state === "out-of-git") return;
+	launchEnv.CLAUDE_CONFIG_DIR = ENV_UNSET;
+	noticeClaudeFolderFallback(location.dir, state);
 }
 
 /** The task folder's untracked `.claude/settings.local.json`, or null where dev3 must not write. */

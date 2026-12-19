@@ -72,6 +72,8 @@ import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
 /** Renderer translation keys a host-raised toast may carry; the English `message` stays its fallback. */
 export type CliToastMessageKey =
 	| "kanban.launchAccountRemoved"
+	| "kanban.claudeFolderLoginExposed"
+	| "kanban.claudeFolderGitError"
 	| "kanban.launchAwsProfileMissing"
 	| "kanban.awsProfilesChangedFromCli"
 	| "kanban.handoffHeldBehindPrompt"

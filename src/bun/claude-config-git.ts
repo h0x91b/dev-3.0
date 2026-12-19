@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import type { Project } from "../shared/types";
+import type { CliToastMessageKey, Project } from "../shared/types";
 import { normalizeClaudeConfigDir } from "../shared/claude-config-dir";
 import { resolveDev3Home } from "../shared/dev3-home";
 import { createLogger } from "./logger";
@@ -64,9 +64,9 @@ export function claudeRuntimeExcludeRules(prefix: string, skillNames: readonly s
 	return [...CLAUDE_RUNTIME_STATE, ...skillNames.map((name) => `skills/${name}/`)].map((entry) => `${base}${entry}`);
 }
 
-function git(args: string[], cwd: string): { ok: boolean; stdout: string; stderr: string } {
+function git(args: string[], cwd: string): { ok: boolean; exitCode: number | null; stdout: string; stderr: string } {
 	const res = spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe", env: { LC_ALL: "C" } });
-	return { ok: res.exitCode === 0, stdout: res.stdout?.toString() ?? "", stderr: res.stderr?.toString() ?? "" };
+	return { ok: res.exitCode === 0, exitCode: res.exitCode ?? null, stdout: res.stdout?.toString() ?? "", stderr: res.stderr?.toString() ?? "" };
 }
 
 /** True when `file` is tracked by the git repo it sits in. */
@@ -200,48 +200,84 @@ function loginRuleFile(): string {
 }
 
 /**
- * True when the `.credentials.json` Claude Code would write into `configDir` stays out of git:
- * no work tree holds the dir, or git ignores the file. By default the launch's exclude rule is
- * assumed present (supplied through `core.excludesFile`); `assumeLaunchRule: false` asks git about
- * the repo as it is. A tracked file or a `.gitignore` negation is not ignored. Read-only; false on any error.
+ * Whether the `.credentials.json` Claude Code would write into `configDir` stays out of git:
+ * "out-of-git" when no work tree holds the dir or git ignores the file, "exposed" when the file
+ * is tracked or un-ignored, "git-error" when git cannot answer (dubious ownership, git missing).
+ * By default the launch's exclude rule is assumed present (supplied through `core.excludesFile`);
+ * `assumeLaunchRule: false` asks git about the repo as it is. Read-only.
  */
-export function claudeLoginKeptOutOfGit(configDir: string, opts: { assumeLaunchRule?: boolean } = {}): boolean {
+export function claudeLoginGitState(configDir: string, opts: { assumeLaunchRule?: boolean } = {}): ClaudeLoginGitState {
 	try {
 		const located = nearestExisting(configDir);
-		if (!located) return false;
+		if (!located) return "git-error";
 		const base = realpathSync(located.base);
 		const workTree = git(["rev-parse", "--is-inside-work-tree"], base);
 		// Only a definite "no repo here" counts as out of git; dubious ownership and the like do not.
-		if (!workTree.ok) return /not a git repository/i.test(workTree.stderr);
-		if (workTree.stdout.trim() !== "true") return false;
+		if (!workTree.ok) return /not a git repository/i.test(workTree.stderr) ? "out-of-git" : "git-error";
+		if (workTree.stdout.trim() !== "true") return "git-error";
 		const file = located.tail ? `${located.tail}/.credentials.json` : ".credentials.json";
 		const rule = opts.assumeLaunchRule === false ? [] : ["-c", `core.excludesFile=${loginRuleFile()}`];
-		return git([...rule, "check-ignore", "-q", "--", file], base).ok;
+		const ignored = git([...rule, "check-ignore", "-q", "--", file], base);
+		// check-ignore: 0 ignored, 1 not ignored, anything else is git failing.
+		if (ignored.ok) return "out-of-git";
+		return ignored.exitCode === 1 ? "exposed" : "git-error";
 	} catch (err) {
 		log.warn("Could not check whether git ignores the Claude login (non-fatal)", { configDir, error: String(err) });
-		return false;
+		return "git-error";
 	}
 }
 
-const refused = new Set<string>();
+export type ClaudeLoginGitState = "out-of-git" | "exposed" | "git-error";
+
+const fallbackNoticed = new Set<string>();
+
+export function resetClaudeFolderFallbackNoticesForTests(): void {
+	fallbackNoticed.clear();
+}
+
+const FALLBACK_TOASTS = {
+	exposed: {
+		messageKey: "kanban.claudeFolderLoginExposed",
+		message:
+			"This project's own Claude folder is not used: git would track its login file (.claude/.credentials.json), so agents run on ~/.claude. Untrack that file and remove any .gitignore line that un-ignores it.",
+	},
+	"git-error": {
+		messageKey: "kanban.claudeFolderGitError",
+		message:
+			"This project's own Claude folder is not used: git could not check whether it ignores the login file, so agents run on ~/.claude. Run git status in the project to see why (on WSL often a safe.directory entry).",
+	},
+} as const satisfies Record<Exclude<ClaudeLoginGitState, "out-of-git">, { messageKey: CliToastMessageKey; message: string }>;
+
+/**
+ * Log, and tell the user once per folder, that a pinned Claude folder fell back to ~/.claude.
+ * Fire-and-forget: callers are synchronous and must never wait on the desktop shell.
+ */
+export function noticeClaudeFolderFallback(dir: string, state: Exclude<ClaudeLoginGitState, "out-of-git">, projectId: string | null = null): void {
+	if (fallbackNoticed.has(dir)) return;
+	fallbackNoticed.add(dir);
+	log.warn("Per-project Claude folder not used, agents fall back to ~/.claude", { dir, reason: state });
+	// Loaded on demand: ./rpc-handlers/shared pulls in the whole desktop shell, which this module must not.
+	void import("./rpc-handlers/shared")
+		.then(({ pushCliToast }) => pushCliToast({ taskId: null, projectId, level: "info", durationMs: 15_000, ...FALLBACK_TOASTS[state] }))
+		.catch((err) => log.warn("Could not show the Claude folder fallback toast", { error: String(err) }));
+}
 
 /**
  * Whether a global `CLAUDE_CONFIG_DIR` default naming a dir via `{projectPath}` applies to `project`.
- * Never on Operations boards; always on macOS (Keychain login); elsewhere only when the login stays
- * out of git (`decisions/2026/11/11/project-claude-folder-on-every-os.md`).
+ * Always on macOS (Keychain login), Operations boards included; elsewhere never on Operations boards,
+ * and otherwise only when the login stays out of git (`decisions/2026/11/11/project-claude-folder-on-every-os.md`).
  */
 export function projectClaudeConfigDirAllowed(
-	project: Pick<Project, "kind" | "path">,
+	project: Pick<Project, "kind" | "path"> & { id?: string },
 	value: string,
 	platform: string = process.platform,
 ): boolean {
-	if (project.kind === "virtual") return false;
 	if (platform === "darwin") return true;
+	if (project.kind === "virtual") return false;
 	const dir = normalizeClaudeConfigDir(value, homedir(), project.path);
-	if (dir && claudeLoginKeptOutOfGit(dir)) return true;
-	if (dir && !refused.has(dir)) {
-		refused.add(dir);
-		log.info("Per-project Claude folder not used: git would not ignore its login file", { dir });
-	}
+	if (!dir) return false;
+	const state = claudeLoginGitState(dir);
+	if (state === "out-of-git") return true;
+	noticeClaudeFolderFallback(dir, state, project.id ?? null);
 	return false;
 }
