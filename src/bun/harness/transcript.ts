@@ -9,6 +9,7 @@ import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
 import { tokensOf } from "./context-edit";
 import { EDIT_ENTRY_TYPE } from "./edit";
+import { LIMITS_ENTRY_TYPE } from "./meter";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
 import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "./tool-view";
 
@@ -300,7 +301,8 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 		if (!head || head.type === "session") continue;
 		if (wanted !== undefined && head.id !== wanted) continue;
 		wanted = head.parentId;
-		if (head.type === "model_change" || head.type === "thinking_level_change") {
+		const limitsEntry = head.type === "custom" && line.whole().includes(`"${LIMITS_ENTRY_TYPE}"`) && (parsed ?? parseLine(line, true))?.customType === LIMITS_ENTRY_TYPE;
+		if (head.type === "model_change" || head.type === "thinking_level_change" || limitsEntry) {
 			if (wanted === null) break;
 			continue;
 		}

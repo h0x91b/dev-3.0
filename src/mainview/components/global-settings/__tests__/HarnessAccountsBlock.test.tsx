@@ -263,7 +263,9 @@ describe("context limits (H10c)", () => {
 		// The panel sits beside the radio, not inside it.
 		expect(screen.getByTestId("harness-account-a2").contains(panel)).toBe(false);
 		const warn = within(panel).getByLabelText("Warn the agent at");
-		expect(warn).toHaveValue(60);
+		expect(warn).toHaveValue(70);
+		// What the percent is of, at the field itself.
+		expect(within(panel).getAllByText("% of context window")).toHaveLength(2);
 		await user.clear(warn);
 		await user.type(warn, "97{Enter}");
 		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenCalledWith({ accountId: "a2", setting: { soft: 0.9, hard: 0.95 } }));
@@ -288,7 +290,7 @@ describe("context limits (H10c)", () => {
 		const panel = await openLimits(user);
 		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
 		await user.click(await screen.findByRole("option", { name: "anthropic/claude-x" }));
-		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: { "anthropic/claude-x": { soft: 0.6, hard: 0.85 } } } }));
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: { "anthropic/claude-x": { soft: 0.7, hard: 0.85 } } } }));
 		await user.click(await within(panel).findByRole("button", { name: "Remove the override for anthropic/claude-x" }));
 		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: {} } }));
 	});
@@ -305,7 +307,7 @@ describe("context limits (H10c)", () => {
 		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
 		await user.type(await screen.findByRole("combobox"), "local/my-model");
 		await user.click(screen.getByRole("option", { name: "Add “local/my-model”" }));
-		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: { "local/my-model": { soft: 0.6, hard: 0.85 } } } }));
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: { "local/my-model": { soft: 0.7, hard: 0.85 } } } }));
 		expect(within(panel).getByTestId("context-limits-add-note")).toBeEmptyDOMElement();
 	});
 
@@ -324,13 +326,17 @@ describe("context limits (H10c)", () => {
 			{ provider: "small", id: "m", name: "Small", contextWindow: 64_000 },
 			{ provider: "big", id: "m", name: "Big", contextWindow: 1_000_000 },
 			{ provider: "mid", id: "m", name: "Mid", contextWindow: 128_000 },
+			{ provider: "wide", id: "m", name: "Wide", contextWindow: 200_000 },
 		]);
-		mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: { models: { "mid/m": { soft: 0.6, hard: 0.95 } } }, piReserve: { global: null, models: {} } });
+		mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: { models: { "mid/m": { soft: 0.6, hard: 0.95 }, "wide/m": { soft: 0.7, hard: 0.85 } } }, piReserve: { global: null, models: {} } });
 		const user = userEvent.setup();
 		renderBlock();
 		const panel = await openLimits(user);
 		expect(await within(panel).findByTestId("context-limits-effective")).toHaveTextContent("Smaller windows compact earlier, to leave room for the reply: small/m (75%).");
-		expect(within(panel).getByTestId("context-limits-effective-mid/m")).toHaveTextContent("On its 128,000-token window pi compacts at 87% and warns at 60%");
+		expect(within(panel).getByTestId("context-limits-tokens-mid/m")).toHaveTextContent("On its 128k-token window pi compacts earlier, at 87% = 112k, and warns at 60% = 77k, to leave room for the reply.");
+		// Where the window fits the limits, the row still says what its percents are in tokens.
+		expect(within(panel).getByTestId("context-limits-tokens-wide/m")).toHaveTextContent("Warns at 70% = 140k and compacts at 85% = 170k of its 200k-token window.");
+		expect(within(panel).getByLabelText("wide/m: Compact at")).toHaveAccessibleDescription(/170k of its 200k-token window/);
 	});
 
 	it("leaves the effective point out where pi's own reserveTokens decides it", async () => {
@@ -341,7 +347,8 @@ describe("context limits (H10c)", () => {
 		const panel = await openLimits(user);
 		await within(panel).findByTestId("context-limits-model-small/m");
 		await waitFor(() => expect(mockedApi.request.listHarnessModels).toHaveBeenCalled());
-		expect(within(panel).queryByTestId("context-limits-effective-small/m")).toBeNull();
+		expect(await within(panel).findByTestId("context-limits-tokens-small/m")).toHaveTextContent("Warns at 60% = 38k of its 64k-token window.");
+		expect(within(panel).getByTestId("context-limits-tokens-small/m")).not.toHaveTextContent("compacts");
 		expect(within(panel).queryByTestId("context-limits-effective")).toBeNull();
 	});
 });

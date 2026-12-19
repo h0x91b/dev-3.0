@@ -332,6 +332,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		type Out = {
 			softMeters: string[][][];
 			plainMeters: string[][][];
+			changed: { meters: string[][][]; records: unknown[]; plainRecords: unknown[]; softRecords: number; users: string[] };
 			hard: { outcomes: string[]; compactions: number };
 			roomy: { outcomes: string[]; compactions: number };
 			own: { outcome: string; toolResults: string[]; summaries: string[]; askedWith: boolean[] };
@@ -361,6 +362,23 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			const plain = plainMeters.flat().pop() as string[];
 			expect(plain.some((line) => line.includes("soft limit"))).toBe(false);
 			expect((softMeters.flat().pop() as string[]).slice(0, plain.length).map((line) => line.replace(WORDS, ""))).toEqual(plain);
+		});
+
+		it("rewrites no line already sent when the limits change mid-session: only the next turn's lines use them", () => {
+			const { changed } = output<Out>("context-limits");
+			const calls = changed.meters.flat();
+			calls.slice(1).forEach((meters, index) => expect(meters.slice(0, calls[index].length)).toEqual(calls[index]));
+			// The 20 % words from the first turns stay in the third turn's request, under the default limits.
+			expect((calls[calls.length - 1] as string[]).filter((line) => line.endsWith(WORDS)).length).toBeGreaterThan(0);
+			// One entry per change, the first with what came before it; unchanged limits add none.
+			expect(changed.records).toEqual([
+				{ soft: 0.2, compactsAt: 0.75, before: { soft: 0.2, compactsAt: 0.75 } },
+				{ soft: 0.7, compactsAt: 0.75 },
+			]);
+			expect(changed.softRecords).toBe(1);
+			// Under the defaults the lines before the first entry keep the old 60 % default they were written with.
+			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, before: { soft: 0.6, compactsAt: 0.75 } }]);
+			expect(changed.users).toEqual(["one", "two", "three"]);
 		});
 
 		it("has pi compact past the hard limit, and not under it", () => {

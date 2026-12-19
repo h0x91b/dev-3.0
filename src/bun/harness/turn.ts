@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
-import { METER_CUSTOM_TYPE, meterExtension, subscriptionProviders } from "./meter";
+import { METER_CUSTOM_TYPE, meterExtension, recordMeterLimits, subscriptionProviders } from "./meter";
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
@@ -22,7 +22,7 @@ import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } fr
 import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SubagentPool, subagentExtension } from "./subagents";
 import { branchForEdit, undoUnsentEdit } from "./edit";
 import { COMPACT_NOTICE_TYPE, type CompactHandle, compactExtension } from "./compact-tool";
-import { type HarnessContextLimits, limitsForModel, limitsOnWindow, reserveTokensFor } from "../../shared/harness-context-limits";
+import { type HarnessContextLimits, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
 
 export type PiModule = typeof import("./pi-entry");
@@ -577,6 +577,8 @@ export function startHarnessTurn(
 		const settingsManager = pi.SettingsManager.fromStorage(withoutCodeSettings(new pi.FileSettingsStorage(request.cwd, agentDir)), { projectTrusted: false });
 		const limitsFor = (modelKey: string | null) => limitsForModel(request.contextLimits, modelKey);
 		const ownCompaction = (settingsManager.getGlobalSettings().compaction ?? {}) as OwnCompactionSettings;
+		const meterNow = meterLimits(request, limitsFor, ownCompaction);
+		const meterBefore = meterLimits(request, (modelKey) => limitsForModel(request.contextLimits, modelKey, PRE_RECORD_CONTEXT_LIMITS), ownCompaction);
 		pinSettingsOverrides(settingsManager, {
 			...PI_PRIVACY_SETTINGS,
 			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
@@ -645,7 +647,7 @@ export function startHarnessTurn(
 				...(request.subagent ? [] : [{ name: CONTEXT_EXTENSION, factory: contextExtension() }]),
 				...(compact ? [{ name: COMPACT_EXTENSION, factory: compact.factory }] : []),
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
-				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterLimits(request, limitsFor, ownCompaction) }) },
+				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore }) },
 			],
 		});
 		const trusted = projectTrustFor(request);
@@ -704,6 +706,12 @@ export function startHarnessTurn(
 				return;
 			}
 			edit = branched;
+		}
+		const turnModel = session.model;
+		if (meterNow && meterBefore && turnModel) {
+			const modelKey = `${turnModel.provider}/${turnModel.id}`;
+			const window = turnModel.contextWindow > 0 ? turnModel.contextWindow : null;
+			recordMeterLimits(session.sessionManager, meterNow(modelKey, window), meterBefore(modelKey, window));
 		}
 		promptSent = true;
 		if (request.compact) await session.compact(request.compact.instructions || undefined);

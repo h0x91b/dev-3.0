@@ -13,13 +13,14 @@ H10c, the last slice of model-managed context. H10b added soft and hard context 
 - **Resolution.** The worker resolves the setting per model with `limitsForModel`: the model's own values, then the account's, then the defaults, clamped.
   - The hard limit is pinned for every model with its own value.
   - The meter's soft limit follows `ctx.model`.
+- **Units at the field.** The account's inputs read "% of context window". Each model row turns its percents into tokens of that model's window ("Warns at 70% = 140k and compacts at 85% = 170k of its 200k-token window"), using the effective point where the reserve floor moves it (`modelTokensLine`).
 - **pi's own settings.** `readPiCompactionReserve` reports the account's explicit pi `reserveTokens`, globally and per model. The panel shows it read-only and disables Compact at wherever it wins. Where the reserve floor makes pi compact earlier than Compact at on a model's window, the panel says where it really acts: per override row, and as one line listing the account's other models (`effectiveOnWindow`).
 - **Transcript.** It reads `context_edit` entries newest-first, as pi projects them. That gives `dropped` on a reply and `contextReplacement` on a result. pi writes the same null edit when it omits a failed attempt before a retry or in overflow recovery (`_omitRecoveryAttempt`), right after the attempt and its results; the agent's edit is committed after the newer reply that called `context_edit`. So a drop with no assistant reply between its target and itself is pi's: no marker, nothing freed (`ContextEdits`, review 2691 W1). `stopReason` cannot tell them apart: pi also omits `length` replies, and the agent may drop an aborted one.
 - **Usage.** `freedTokens` is each edited entry's original rough size minus what the agent reads now, counted once per entry over the active branch.
 
 ## Risks
 
-- Changing a limit or the model re-renders every meter line of the next request under the new values. That breaks the prompt cache once, as a model switch already does. On Anthropic models whose thinking runs in managed mode (`drop_block`), a change to an earlier meter line also drops the thinking of every reply after it, as the agent's own context edits do (`harness-model-managed-context`). A limit change mid-task costs that once.
+- A limit change no longer re-renders earlier meter lines: the session pins the limits each line used (`dev3-context-limits` entries, see `harness-context-limits`). A model switch still re-reads every line under the new window, which breaks the prompt cache once. On Anthropic models whose thinking runs in managed mode (`drop_block`), a change to an earlier meter line also drops the thinking of every reply after it, as the agent's own context edits do (`harness-model-managed-context`).
 - Freed tokens use the same rough four-characters-per-token count the context tools report, so they are an estimate.
 - A model an extension registers late gets no pinned hard limit (as in H10b).
 

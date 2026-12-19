@@ -667,6 +667,16 @@ describe("edited messages in the transcript (H8 item 8, review 2683)", () => {
 		]);
 	});
 
+	it("marks it edited when the turn pinned new meter limits between the marker and the message", async () => {
+		const pinned = [...edited.slice(0, 6), custom("l1", "m1", "dev3-context-limits", 5), user("u3", "l1", "two, deeper", 6)];
+		const messages = await readHarnessTranscript(session(pinned), SESSION);
+		expect(messages.map((m) => [plain(m), m.role === "user" ? m.edited === true : null])).toEqual([
+			["one", false],
+			["first reply", null],
+			["two, deeper", true],
+		]);
+	});
+
 	it("keeps the mark when the edited message is the oldest on a page (N1)", async () => {
 		const page = await readPage(session(edited), SESSION, 2);
 		expect(page.truncated).toBe(true);

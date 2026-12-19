@@ -10,6 +10,7 @@ import {
 } from "../../../shared/harness-context-limits";
 import type { HarnessModelOption } from "../../../shared/harness-conversation";
 import type { TFunction } from "../../i18n";
+import { formatTokens } from "../../harness/composer-commands";
 import { api } from "../../rpc";
 import { toast } from "../../toast";
 import Select from "../Select";
@@ -44,6 +45,20 @@ export function applyLimit(current: HarnessContextLimits, field: Field, percent:
 	}
 	if (limits.hard !== typed) return { limits, note: t(limits.hard > typed ? "harnessAccounts.clampedLow" : "harnessAccounts.clampedHigh", { value: String(pct(limits.hard)) }) };
 	return { limits, note: null };
+}
+
+/**
+ * A model row's limits in tokens of its own window, as they act: where pi really compacts (earlier on a small window)
+ * and the warning kept below it; only the warning where the account's pi settings decide compaction.
+ */
+export function modelTokensLine(limits: HarnessContextLimits, contextWindow: number, piDecides: boolean, t: TFunction): string {
+	const at = (fraction: number) => ({ percent: String(pct(fraction)), tokens: formatTokens(Math.round(contextWindow * fraction)) });
+	const window = formatTokens(contextWindow);
+	if (piDecides) return t("harnessAccounts.tokensWarnOnly", { soft: at(limits.soft).percent, softTokens: at(limits.soft).tokens, window });
+	const earlier = effectiveOnWindow(limits, contextWindow);
+	const acting = earlier ?? limits;
+	const values = { soft: at(acting.soft).percent, softTokens: at(acting.soft).tokens, hard: at(acting.hard).percent, hardTokens: at(acting.hard).tokens, window };
+	return t(earlier ? "harnessAccounts.effectiveModel" : "harnessAccounts.tokensModel", values);
 }
 
 /** Two percent inputs that save on blur or Enter and put the stored value back on Escape. */
@@ -100,7 +115,7 @@ function LimitInputs({
 					className="w-20 rounded-md border border-edge bg-raised px-2 py-1.5 text-sm tabular-nums text-fg focus:border-accent disabled:opacity-60 max-sm:py-3"
 				/>
 				<span className="text-xs text-fg-3" aria-hidden>
-					%
+					{compact ? "%" : t("harnessAccounts.percentOfWindow")}
 				</span>
 			</div>
 		</div>
@@ -221,14 +236,14 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 					const rowNote = `${noteId}-${key}`;
 					const listed = !models || models.some((model) => `${model.provider}/${model.id}` === key);
 					const window = windowOf(key);
-					const acting = piSetsReserve(key) ? null : effectiveOnWindow(limitsForModel(setting, key), window);
+					const tokensLine = window ? modelTokensLine(limitsForModel(setting, key), window, piSetsReserve(key), t) : null;
 					return (
 						<div key={key} className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid={`context-limits-model-${key}`}>
 							<span className="min-w-0 basis-full font-mono text-xs text-fg-2 sm:basis-64 sm:truncate">
 								{key}
 								{!listed && <span className="ml-2 font-sans text-fg-muted">{t("harnessAccounts.notListed")}</span>}
 							</span>
-							<LimitInputs limits={limitsForModel(setting, key)} onSave={(field, percent) => saveModel(key, field, percent)} compactLocked={piReserve.global !== null || piModel !== undefined} describedBy={rowNote} compact label={key} t={t} />
+							<LimitInputs limits={limitsForModel(setting, key)} onSave={(field, percent) => saveModel(key, field, percent)} compactLocked={piReserve.global !== null || piModel !== undefined} describedBy={tokensLine ? `${rowNote} ${rowNote}-tokens` : rowNote} compact label={key} t={t} />
 							<button
 								type="button"
 								onClick={() => removeModel(key)}
@@ -240,9 +255,9 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 							<p id={rowNote} aria-live="polite" className="basis-full text-xs text-fg-2 empty:hidden">
 								{piModel !== undefined && piReserve.global === null ? t("harnessAccounts.piReserveModel", { tokens: piModel.toLocaleString() }) : (notes[key] ?? "")}
 							</p>
-							{acting && window && (
-								<p className="basis-full text-xs text-fg-3" data-testid={`context-limits-effective-${key}`}>
-									{t("harnessAccounts.effectiveModel", { window: window.toLocaleString(), hard: String(pct(acting.hard)), soft: String(pct(acting.soft)) })}
+							{tokensLine && (
+								<p id={`${rowNote}-tokens`} className="basis-full text-xs tabular-nums text-fg-3" data-testid={`context-limits-tokens-${key}`}>
+									{tokensLine}
 								</p>
 							)}
 						</div>

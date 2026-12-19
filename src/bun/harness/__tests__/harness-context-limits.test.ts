@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import { contextLimits, DEFAULT_CONTEXT_LIMITS, effectiveHard, limitsForModel, limitsOnWindow, MIN_RESERVE_TOKENS, parseContextLimitsSetting, reserveTokensFor } from "../../../shared/harness-context-limits";
 import { COMPACT_REFUSED, COMPACT_REQUESTED, compactExtension } from "../compact-tool";
 import { isGatedTool } from "../approvals";
-import { formatMeter, type MeterMessage, type MeterPricing, type SoftLimit, softLimitWords, withMeters } from "../meter";
+import { formatMeter, LIMITS_ENTRY_TYPE, limitsAtLines, type MeterMessage, type MeterPricing, recordMeterLimits, type SoftLimit, softLimitWords, withMeters } from "../meter";
 import { compactsAt, hardLimitOverrides, meterLimits } from "../turn";
 
 describe("contextLimits (H10b)", () => {
-	it("defaults to 60 % soft and 85 % hard", () => {
-		expect(contextLimits()).toEqual({ soft: 0.6, hard: 0.85 });
-		expect(DEFAULT_CONTEXT_LIMITS).toEqual({ soft: 0.6, hard: 0.85 });
+	it("defaults to 70 % soft and 85 % hard", () => {
+		expect(contextLimits()).toEqual({ soft: 0.7, hard: 0.85 });
+		expect(DEFAULT_CONTEXT_LIMITS).toEqual({ soft: 0.7, hard: 0.85 });
 	});
 
 	it("keeps the hard limit above the soft one, raising it when it is not (coordinator ruling)", () => {
@@ -107,7 +107,53 @@ describe("the soft-limit words in the meter (H10b)", () => {
 		// H10c: each model's own limits, by its key.
 		const perModel = meterLimits({}, (key) => limitsForModel({ models: { "a/small": { soft: 0.3, hard: 0.5 } } }, key));
 		expect(perModel?.("a/small", null)).toEqual({ soft: 0.3, compactsAt: 0.5 });
-		expect(perModel?.("a/other", null)).toEqual({ soft: 0.6, compactsAt: 0.85 });
+		expect(perModel?.("a/other", null)).toEqual({ soft: 0.7, compactsAt: 0.85 });
+	});
+});
+
+describe("limits pinned in the session, so a changed setting or default rewrites no line already sent", () => {
+	const PRICING: MeterPricing = { subscriptions: new Set(), subagentTool: null };
+	const OLD = { soft: 0.6, compactsAt: 0.85 };
+	const NEW = { soft: 0.7, compactsAt: 0.85 };
+	const user = (timestamp: number): MeterMessage => ({ role: "user", timestamp });
+	const reply = (timestamp: number, totalTokens: number): MeterMessage => ({ role: "assistant", timestamp, stopReason: "toolUse", provider: "fake", usage: { totalTokens } });
+	const message = (m: MeterMessage) => ({ type: "message", message: m });
+	const store = () => {
+		const branch: { type: string; message?: MeterMessage; customType?: string; data?: unknown }[] = [];
+		return { branch, manager: { getBranch: () => branch, appendCustomEntry: (customType: string, data?: unknown) => (branch.push({ type: "custom", customType, data }), String(branch.length)) } };
+	};
+	const lines = (context: MeterMessage[], branch: unknown[], fallback: SoftLimit) =>
+		withMeters(context, [], 1_000, PRICING, limitsAtLines(branch as never, context, fallback))
+			.filter((m) => m.role === "custom")
+			.map((m) => (m as { content: string }).content);
+
+	it("records the limits only when they change, the first time with what the lines before it used", () => {
+		const { branch, manager } = store();
+		expect(recordMeterLimits(manager, NEW, OLD)).toBe(true);
+		expect(branch).toEqual([{ type: "custom", customType: LIMITS_ENTRY_TYPE, data: { ...NEW, before: OLD } }]);
+		expect(recordMeterLimits(manager, NEW, OLD)).toBe(false);
+		expect(recordMeterLimits(manager, OLD, OLD)).toBe(true);
+		expect(branch[1].data).toEqual(OLD);
+	});
+
+	it("keeps every line written before the new default byte-identical, and uses it from the next turn on", () => {
+		const tool = (timestamp: number): MeterMessage => ({ role: "toolResult", timestamp });
+		// The last request before the upgrade: its fresh line saw 65 %, past the old 60 % soft limit.
+		const first = [user(1), reply(2, 650), tool(3)];
+		const before = lines(first, [], OLD);
+		expect(before[1]).toContain("over the 60% soft limit");
+		// The default is now 70 %: the next turn records it before its prompt.
+		const { branch, manager } = store();
+		branch.push(...[...first, reply(4, 700)].map(message));
+		recordMeterLimits(manager, NEW, OLD);
+		const second = [...first, reply(4, 700), user(5), reply(6, 760), tool(7)];
+		branch.push(...second.slice(4).map(message));
+		const after = lines(second, branch, NEW);
+		expect(after.slice(0, before.length)).toEqual(before);
+		// The next turn's line reads under 70 %: 70 % with the line before at 65 % crosses it.
+		expect(after[2]).toContain("over the 70% soft limit");
+		// Without the record the same history is re-read under 70 % and the line already sent is rewritten.
+		expect(lines(second, branch.filter((entry) => entry.type === "message"), NEW)[1]).not.toEqual(before[1]);
 	});
 });
 

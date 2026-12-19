@@ -513,9 +513,11 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		// Soft limit at 20 %, hard out of reach: a 15-token reading is under, a 25-token one over.
 		const soft = { soft: 0.2, hard: 0.95 };
 		const softTurns = [await turn("soft", "one", small("fake-bash"), soft), await turn("soft", "two", small("fake-bash"), soft), await turn("soft", "three", small("fake-bash"), soft)];
-		// The same session read under the default limits: no words, as 25 % is under 60 %.
+		// The same session read under the default limits: no words, as 25 % is under 70 %.
 		const plain = await turn("plain", "one", small("fake-bash"));
 		const plainAgain = await turn("plain", "two", small("fake-bash"));
+		// The limits change mid-session (a setting, or a new default): no line already sent may change, only later ones.
+		const changedTurns = [await turn("changed", "one", small("fake-bash"), soft), await turn("changed", "two", small("fake-bash"), soft), await turn("changed", "three", small("fake-bash"))];
 		// Hard limit at 15 %: pi compacts once the context passes it; under the defaults it does not.
 		const hardTurns = [await turn("hard", "one", small("fake-text"), { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.1, hard: 0.15 } } }), await turn("hard", "two", small("fake-text"), { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.1, hard: 0.15 } } })];
 		const undersized = [await turn("roomy", "one", small("fake-text")), await turn("roomy", "two", small("fake-text"))];
@@ -540,6 +542,13 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			softMeters: softTurns.map((observed) => observed.requests.map((r) => r.meters)),
 			softRaw: softTurns.map((observed) => observed.requests.map((r) => r.raw)),
 			plainMeters: [plain, plainAgain].map((observed) => observed.requests.map((r) => r.meters)),
+			changed: {
+				meters: changedTurns.map((observed) => observed.requests.map((r) => r.meters)),
+				records: entries("changed").filter((entry) => entry.type === "custom" && entry.customType === "dev3-context-limits").map((entry) => (entry as { data?: unknown }).data),
+				plainRecords: entries("plain").filter((entry) => entry.type === "custom" && entry.customType === "dev3-context-limits").map((entry) => (entry as { data?: unknown }).data),
+				softRecords: entries("soft").filter((entry) => entry.type === "custom" && entry.customType === "dev3-context-limits").length,
+				users: (await readHarnessTranscript(sessionDir, "changed")).messages.filter((m) => m.role === "user").map((m) => (m.role === "user" ? m.text : "")),
+			},
 			hard: { outcomes: hardTurns.map((observed) => observed.result.outcome), compactions: entries("hard").filter((entry) => entry.type === "compaction").length },
 			roomy: { outcomes: undersized.map((observed) => observed.result.outcome), compactions: entries("roomy").filter((entry) => entry.type === "compaction").length },
 			own: {

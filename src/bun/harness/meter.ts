@@ -18,6 +18,8 @@ import { SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory } from "./turn";
 
 export const METER_CUSTOM_TYPE = "dev3-meter";
+/** A custom entry with the soft limit the meter used from there on; the model never sees it. */
+export const LIMITS_ENTRY_TYPE = "dev3-context-limits";
 
 export interface Meter {
 	/** The user's messages so far in the session, compacted ones included. */
@@ -73,6 +75,64 @@ interface BranchEntry {
 	usage?: Usage;
 	/** A `usage` entry's own provider; a compaction or branch summary names none and takes the reply's before it. */
 	provider?: string;
+	customType?: string;
+	data?: unknown;
+}
+
+/** What a limits entry stores; the first one on a branch also keeps what the lines before it were written with. */
+export interface LimitsRecord extends SoftLimit {
+	before?: SoftLimit;
+}
+
+function limitsRecordOf(entry: BranchEntry): LimitsRecord | null {
+	if (entry.type !== "custom" || entry.customType !== LIMITS_ENTRY_TYPE) return null;
+	const data = entry.data as Partial<LimitsRecord> | undefined;
+	return typeof data?.soft === "number" ? (data as LimitsRecord) : null;
+}
+
+const sameLimits = (a: SoftLimit, b: SoftLimit) => a.soft === b.soft && a.compactsAt === b.compactsAt;
+
+/**
+ * Pins the limits this turn's meter lines use, so a changed setting or default never rewrites a line already sent and the
+ * prompt cache holds: only lines after the entry change. Appends nothing while they still match the newest entry.
+ */
+export function recordMeterLimits(
+	manager: { getBranch(): unknown[]; appendCustomEntry(customType: string, data?: unknown): string },
+	current: SoftLimit,
+	before: SoftLimit,
+): boolean {
+	const records = (manager.getBranch() as BranchEntry[]).flatMap((entry) => limitsRecordOf(entry) ?? []);
+	const latest = records[records.length - 1];
+	if (latest && sameLimits(latest, current)) return false;
+	manager.appendCustomEntry(LIMITS_ENTRY_TYPE, latest ? { soft: current.soft, compactsAt: current.compactsAt } : { soft: current.soft, compactsAt: current.compactsAt, before });
+	return true;
+}
+
+/** The soft limit of the line that ends just before `context[end]`: the newest limits entry before it, else `fallback`. */
+export function limitsAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[], fallback: SoftLimit): (end: number) => SoftLimit {
+	const shownAt = new Map<string, number>();
+	context.forEach((message, index) => {
+		if (!shownAt.has(key(message))) shownAt.set(key(message), index);
+	});
+	const placed: { at: number; limits: SoftLimit }[] = [];
+	let first: LimitsRecord | null = null;
+	let next = context.length;
+	for (let index = branch.length - 1; index >= 0; index--) {
+		const entry = branch[index];
+		const shown = entry.type === "message" && entry.message ? shownAt.get(key(entry.message)) : undefined;
+		if (shown !== undefined) next = Math.min(next, shown);
+		const record = limitsRecordOf(entry);
+		if (record) {
+			placed.unshift({ at: next, limits: { soft: record.soft, compactsAt: record.compactsAt } });
+			first = record;
+		}
+	}
+	const start = first?.before ?? fallback;
+	return (end) => {
+		let limits = start;
+		for (const each of placed) if (each.at <= end) limits = each.limits;
+		return limits;
+	};
 }
 
 /**
@@ -262,10 +322,11 @@ export function withMeters<M extends MeterMessage>(
 	hidden: readonly MeterHidden[],
 	contextWindow: number | null,
 	pricing: MeterPricing,
-	limits: SoftLimit | null = null,
+	limitsAt: SoftLimit | null | ((end: number) => SoftLimit | null) = null,
 ): (M | MeterLine)[] {
 	let before: number | null = null;
 	const line = (end: number): MeterLine => {
+		const limits = typeof limitsAt === "function" ? limitsAt(end) : limitsAt;
 		const meter = meterAt(context, end, hidden, contextWindow, pricing);
 		const now = fullness(meter);
 		const crossed = limits !== null && now !== null && now >= limits.soft && !(before !== null && before >= limits.soft);
@@ -300,6 +361,8 @@ export interface MeterOptions {
 	subscriptions: () => ReadonlySet<string>;
 	/** The soft limit for the model in use (`provider/id`); null: no words (a subagent has no context tools). */
 	limits?: ((modelKey: string | null, contextWindow: number | null) => SoftLimit) | null;
+	/** What lines before a session's first limits entry were written with ({@link PRE_RECORD_CONTEXT_LIMITS}). */
+	before?: ((modelKey: string | null, contextWindow: number | null) => SoftLimit) | null;
 }
 
 /**
@@ -317,8 +380,12 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 				subscriptions: options.subscriptions(),
 				subagentTool: subagent?.sourceInfo?.path === `<inline:${SUBAGENT_EXTENSION}>` ? SUBAGENT_TOOL : null,
 			};
-			const hidden = meterHidden(ctx.sessionManager.getBranch() as unknown as BranchEntry[], context, pricing);
-			return { messages: withMeters(context, hidden, window, pricing, options.limits?.(ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null, window) ?? null) as unknown as typeof event.messages };
+			const branch = ctx.sessionManager.getBranch() as unknown as BranchEntry[];
+			const hidden = meterHidden(branch, context, pricing);
+			const modelKey = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null;
+			const current = options.limits?.(modelKey, window) ?? null;
+			const limitsAt = current && limitsAtLines(branch, context, options.before?.(modelKey, window) ?? current);
+			return { messages: withMeters(context, hidden, window, pricing, limitsAt) as unknown as typeof event.messages };
 		});
 	};
 }

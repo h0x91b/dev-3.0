@@ -7,7 +7,10 @@ export interface HarnessContextLimits {
 	hard: number;
 }
 
-export const DEFAULT_CONTEXT_LIMITS: HarnessContextLimits = { soft: 0.6, hard: 0.85 };
+export const DEFAULT_CONTEXT_LIMITS: HarnessContextLimits = { soft: 0.7, hard: 0.85 };
+
+/** The defaults before sessions recorded their limits: what a session's meter lines without a record were written with. */
+export const PRE_RECORD_CONTEXT_LIMITS: HarnessContextLimits = { soft: 0.6, hard: 0.85 };
 
 const SOFT_RANGE = [0.1, 0.9] as const;
 const HARD_MAX = 0.95;
@@ -19,9 +22,9 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 const fraction = (value: unknown, fallback: number) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
 
 /** The limits to use: missing or invalid values take the defaults, and every value is clamped into range. */
-export function contextLimits(given: Partial<HarnessContextLimits> = {}): HarnessContextLimits {
-	const soft = hundredths(clamp(fraction(given.soft, DEFAULT_CONTEXT_LIMITS.soft), SOFT_RANGE[0], SOFT_RANGE[1]));
-	const hard = hundredths(clamp(fraction(given.hard, DEFAULT_CONTEXT_LIMITS.hard), soft + MIN_GAP, HARD_MAX));
+export function contextLimits(given: Partial<HarnessContextLimits> = {}, defaults: HarnessContextLimits = DEFAULT_CONTEXT_LIMITS): HarnessContextLimits {
+	const soft = hundredths(clamp(fraction(given.soft, defaults.soft), SOFT_RANGE[0], SOFT_RANGE[1]));
+	const hard = hundredths(clamp(fraction(given.hard, defaults.hard), soft + MIN_GAP, HARD_MAX));
 	return { soft, hard };
 }
 
@@ -31,9 +34,13 @@ export interface HarnessContextLimitsSetting extends Partial<HarnessContextLimit
 }
 
 /** The limits one model runs with: its own values, else the account's, else the defaults, clamped. */
-export function limitsForModel(setting: HarnessContextLimitsSetting | null | undefined, modelKey: string | null): HarnessContextLimits {
+export function limitsForModel(
+	setting: HarnessContextLimitsSetting | null | undefined,
+	modelKey: string | null,
+	defaults: HarnessContextLimits = DEFAULT_CONTEXT_LIMITS,
+): HarnessContextLimits {
 	const own = modelKey ? setting?.models?.[modelKey] : undefined;
-	return contextLimits({ soft: own?.soft ?? setting?.soft, hard: own?.hard ?? setting?.hard });
+	return contextLimits({ soft: own?.soft ?? setting?.soft, hard: own?.hard ?? setting?.hard }, defaults);
 }
 
 const finiteOrNothing = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
