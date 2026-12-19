@@ -33,6 +33,8 @@ pi 1.7.0 checks its compaction threshold both mid-loop and after the run. Mid-lo
 - The context figure after a `context_edit` lags by one call, as H10a notes, so the words can come one call late.
 - An account that set only a hard limit below 0.75 now has it clamped to 0.75 by the 0.7 soft default; Settings always saves both values, so only a hand-edited file can hit this.
 - An edit that branches from before a session's first limits entry re-derives `before` from the current settings, so a setting changed in between rewrites that prefix once. It needs an edit of the very message sent right after the upgrade.
+- `before` is also read from the current settings, not from the ones the old lines were written with. So a session from an older build whose account limits changed between its last old-build turn and its first new-build turn gets one prefix rewrite. This happens once per such session and cannot be avoided: those lines carry no record.
+- A soft limit that changed between two lines counts as crossed when the context is already past it (review 2697 W1). A lowered Warn is announced on the next line, and a raised Warn that the context already passes is announced again once. This still depends only on what precedes the line, so it is prefix-stable.
 
 ## Alternatives considered
 

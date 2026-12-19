@@ -50,13 +50,18 @@ export function applyLimit(current: HarnessContextLimits, field: Field, percent:
 
 /**
  * A model row's limits in tokens of its own window, as they act: where pi really compacts (earlier on a small window)
- * and the warning kept below it; only the warning where the account's pi settings decide compaction.
+ * and the warning kept below it. Where the account's pi settings set `reserveTokens`, that sets the compaction point,
+ * and a warning at or past it can never show (review 2697 N3).
  */
-export function modelTokensLine(limits: HarnessContextLimits, contextWindow: number, piDecides: boolean, t: TFunction): string {
+export function modelTokensLine(limits: HarnessContextLimits, contextWindow: number, piReserve: number | null, t: TFunction): string {
 	const at = (fraction: number) => ({ percent: String(pct(fraction)), tokens: formatTokens(Math.round(contextWindow * fraction)) });
 	// Two decimals for a million-token window: "1.1M" would make 21% = 220k read wrong on 1.05M.
 	const window = contextWindow >= 1_000_000 ? `${Number((contextWindow / 1_000_000).toFixed(2))}M` : formatTokens(contextWindow);
-	if (piDecides) return t("harnessAccounts.tokensWarnOnly", { soft: at(limits.soft).percent, softTokens: at(limits.soft).tokens, window });
+	if (piReserve !== null) {
+		const piAt = Math.max(0, 1 - piReserve / contextWindow);
+		const values = { soft: at(limits.soft).percent, softTokens: at(limits.soft).tokens, hard: at(piAt).percent, hardTokens: at(piAt).tokens, window };
+		return t(limits.soft >= piAt ? "harnessAccounts.tokensPiBeforeWarn" : "harnessAccounts.tokensPiCompacts", values);
+	}
 	const earlier = effectiveOnWindow(limits, contextWindow);
 	const acting = earlier ?? limits;
 	const values = { soft: at(acting.soft).percent, softTokens: at(acting.soft).tokens, hard: at(acting.hard).percent, hardTokens: at(acting.hard).tokens, window };
@@ -195,7 +200,9 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 	const addable = (models ?? []).map((model) => `${model.provider}/${model.id}`).filter((key) => !overridden.includes(key) && !familyRows.includes(key));
 	const custom = setting.soft !== undefined || setting.hard !== undefined;
 	const isDefault = account.soft === DEFAULT_CONTEXT_LIMITS.soft && account.hard === DEFAULT_CONTEXT_LIMITS.hard;
-	const piSetsReserve = (key: string) => piReserve.global !== null || piReserve.models[key] !== undefined;
+	// pi reads a model's own reserveTokens before the global one.
+	const piReserveFor = (key: string): number | null => piReserve.models[key] ?? piReserve.global;
+	const piSetsReserve = (key: string) => piReserveFor(key) !== null;
 	const earlier = (models ?? [])
 		.map((model) => `${model.provider}/${model.id}`)
 		.filter((key) => !overridden.includes(key) && !familyRows.includes(key) && !piSetsReserve(key))
@@ -243,7 +250,7 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 					const listed = !models || models.some((model) => `${model.provider}/${model.id}` === key);
 					const window = windowOf(key);
 					const limits = limitsOf(key);
-					const tokensLine = window ? modelTokensLine(limits, window, piSetsReserve(key), t) : null;
+					const tokensLine = window ? modelTokensLine(limits, window, piReserveFor(key), t) : null;
 					const family = familyRows.includes(key) ? modelFamily(key) : null;
 					const describedBy = [rowNote, family && `${rowNote}-family`, tokensLine && `${rowNote}-tokens`].filter(Boolean).join(" ");
 					return (

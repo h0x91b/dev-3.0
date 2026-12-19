@@ -394,8 +394,27 @@ describe("context limits (H10c)", () => {
 		const panel = await openLimits(user);
 		await within(panel).findByTestId("context-limits-model-small/m");
 		await waitFor(() => expect(mockedApi.request.listHarnessModels).toHaveBeenCalled());
-		expect(await within(panel).findByTestId("context-limits-tokens-small/m")).toHaveTextContent("Warns at 60% = 38k of its 64k-token window.");
-		expect(within(panel).getByTestId("context-limits-tokens-small/m")).not.toHaveTextContent("compacts");
+		// pi's own reserve sets the compaction point: 64k − 4,096 is 94 %.
+		expect(await within(panel).findByTestId("context-limits-tokens-small/m")).toHaveTextContent("Warns at 60% = 38k; this account's pi settings compact at 94% = 60k of its 64k-token window.");
 		expect(within(panel).queryByTestId("context-limits-effective")).toBeNull();
+	});
+
+	it("flags a warning that pi's own reserveTokens compacts before (review 2697 N3)", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([
+			{ provider: "big", id: "m", name: "Big", contextWindow: 200_000 },
+			{ provider: "wide", id: "m", name: "Wide", contextWindow: 200_000 },
+		]);
+		mockedApi.request.getHarnessContextLimits.mockResolvedValue({
+			setting: { models: { "big/m": { soft: 0.9, hard: 0.95 }, "wide/m": { soft: 0.7, hard: 0.85 } } },
+			piReserve: { global: 10_000, models: { "big/m": 40_000 } },
+		});
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		// The model's own reserve beats the global one, as in pi: 200k − 40k is 80 %, under the 90 % warning.
+		expect(await within(panel).findByTestId("context-limits-tokens-big/m")).toHaveTextContent(
+			"This account's pi settings compact at 80% = 160k of its 200k-token window, before the warning at 90% = 180k can show. Set Warn below 80%.",
+		);
+		expect(within(panel).getByTestId("context-limits-tokens-wide/m")).toHaveTextContent("Warns at 70% = 140k; this account's pi settings compact at 95% = 190k of its 200k-token window.");
 	});
 });

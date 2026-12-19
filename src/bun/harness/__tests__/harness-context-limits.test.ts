@@ -134,6 +134,49 @@ describe("limits pinned in the session, so a changed setting or default rewrites
 		expect(recordMeterLimits(manager, NEW, OLD)).toBe(false);
 		expect(recordMeterLimits(manager, OLD, OLD)).toBe(true);
 		expect(branch[1].data).toEqual(OLD);
+		// A switch from a 200k model at 85 % to a 64k one that compacts at 75 %: same soft limit, new words (review 2697 N1).
+		expect(recordMeterLimits(manager, { soft: 0.6, compactsAt: 0.75 }, OLD)).toBe(true);
+		expect(branch[2].data).toEqual({ soft: 0.6, compactsAt: 0.75 });
+	});
+
+	/** One turn per limit: each records its limits before its prompt, and every earlier line stays as it was sent. */
+	const turns = (fills: number[][], limits: SoftLimit[]) => {
+		const tool = (timestamp: number): MeterMessage => ({ role: "toolResult", timestamp });
+		const { branch, manager } = store();
+		const context: MeterMessage[] = [];
+		let sent: string[] = [];
+		let clock = 0;
+		const perTurn = limits.map((limit, index) => {
+			recordMeterLimits(manager, limit, limits[0]);
+			const added: MeterMessage[] = [user(++clock)];
+			for (const fill of fills[index]) added.push(reply(++clock, fill), tool(++clock));
+			context.push(...added);
+			branch.push(...added.map(message));
+			// The last request's fresh line ends at its tool result; this turn's first line moves past the new user message.
+			const now = lines(context, branch, limits[0]);
+			const kept = Math.max(0, sent.length - 1);
+			expect(now.slice(0, kept)).toEqual(sent.slice(0, kept));
+			const fresh = now.slice(kept);
+			sent = now;
+			return fresh;
+		});
+		return perTurn.map((fresh) => fresh.filter((line) => line.includes("soft limit")).map((line) => line.slice(line.indexOf("over the"))));
+	};
+
+	it("announces a soft limit lowered below the context's fill on the next line, once (review 2697 W1)", () => {
+		// 65 % under 70 %: no words. Warn lowered to 50 %: the next line, at 68 %, says so; the one after does not.
+		expect(turns([[600, 650], [680, 690]], [NEW, { soft: 0.5, compactsAt: 0.85 }])).toEqual([[], ["over the 50% soft limit: free space with context_list and context_edit, or compact (pi compacts at 85%)"]]);
+	});
+
+	it("announces GPT Astra's default as the conversation switches to it, and stays quiet as it switches back under 70 %", () => {
+		const acting = (key: string): SoftLimit => {
+			const { soft, hard } = limitsOnWindow(limitsForModel(undefined, key, { contextWindow: 1_050_000 }), 1_050_000);
+			return { soft, compactsAt: hard };
+		};
+		const [astra, plain] = [acting("openai/gpt-astra"), acting("openai/gpt-5")];
+		const said = turns([[240, 250], [260, 270], [280, 300], [310, 320]], [plain, astra, plain, astra]);
+		expect(said.map((words) => words.length)).toEqual([0, 1, 0, 1]);
+		expect(said[1][0]).toMatch(/^over the 21% soft limit.*pi compacts at 29%/);
 	});
 
 	it("keeps every line written before the new default byte-identical, and uses it from the next turn on", () => {
