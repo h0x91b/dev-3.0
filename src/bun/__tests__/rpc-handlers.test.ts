@@ -7684,6 +7684,43 @@ describe("handlers.getBranchStatus", () => {
 			expect(github.isPullRequestMerged).not.toHaveBeenCalled();
 		});
 
+		describe("for a review task with a linked PR", () => {
+			const reviewTask = () => makeTask({
+				worktreePath: "/tmp/wt",
+				branchName: "dev3/t",
+				taskType: "pr-review",
+				foreignCode: true,
+				reviewedPr: { number: 2672, url: "https://github.com/o/r/pull/2672" },
+			});
+			afterEach(() => {
+				vi.mocked(github.getPullRequestSnapshot).mockReset().mockResolvedValue(null);
+			});
+
+			it("reports NOT merged while the reviewed PR is open, even though the branch looks merged", async () => {
+				vi.mocked(data.getProject).mockResolvedValue(makeProject());
+				vi.mocked(data.getTask).mockResolvedValue(reviewTask());
+				mockAheadZero(0);
+				vi.mocked(git.isContentMergedInto).mockResolvedValue(true);
+				vi.mocked(github.getPullRequestSnapshot).mockResolvedValue({ state: "OPEN", headRefName: "fix/x", title: "Fix x" });
+
+				const result = await handlers.getBranchStatus({ taskId: "task-1", projectId: "proj-1" });
+
+				expect(result.mergedByContent).toBe(false);
+				expect(result.mergeCompletionFingerprint).toBeNull();
+			});
+
+			it("reports merged once the reviewed PR merged", async () => {
+				vi.mocked(data.getProject).mockResolvedValue(makeProject());
+				vi.mocked(data.getTask).mockResolvedValue(reviewTask());
+				mockAheadZero(0);
+				vi.mocked(github.getPullRequestSnapshot).mockResolvedValue({ state: "MERGED", headRefName: "fix/x", title: "Fix x" });
+
+				const result = await handlers.getBranchStatus({ taskId: "task-1", projectId: "proj-1" });
+
+				expect(result.mergedByContent).toBe(true);
+			});
+		});
+
 		it("still uses the content strategies when the branch has commits of its own", async () => {
 			const project = makeProject();
 			const task = makeTask({ worktreePath: "/tmp/wt", branchName: "dev3/t", prNumber: 42, prUrl: "https://gh/pr/42" });
@@ -17219,6 +17256,98 @@ describe("startMergeDetectionPoller / stopMergeDetectionPoller", () => {
 		expect(git.isContentMergedInto).not.toHaveBeenCalled();
 	});
 
+	// A review task (`dev3 task create --pr N`) sits on the reviewed PR's head, and
+	// its agent renames the branch: the base is then a different name with the same
+	// commits, so every git check reads the empty review branch as merged.
+	describe("a review task follows the PR it reviews", () => {
+		const REVIEW_BRANCH = "chore/dev3-review-pr-2672";
+		function reviewTask(overrides: Partial<Task> = {}): Task {
+			return makeTask({
+				status: "review-by-user",
+				worktreePath: "/tmp/test-worktree",
+				taskType: "pr-review",
+				foreignCode: true,
+				existingBranch: "origin/fix/harness-idle-flake",
+				baseBranch: "fix/harness-idle-flake",
+				branchName: REVIEW_BRANCH,
+				reviewedPr: { number: 2672, url: "https://github.com/o/r/pull/2672" },
+				...overrides,
+			});
+		}
+		function mockEmptyBranchThatLooksMerged(task: Task) {
+			vi.mocked(data.loadProjects).mockResolvedValue([makeProject({ defaultBaseBranch: "main" })]);
+			vi.mocked(data.loadTasks).mockResolvedValue([task]);
+			vi.mocked(git.fetchOrigin).mockResolvedValue(true);
+			vi.mocked(git.getCurrentBranch).mockResolvedValue(REVIEW_BRANCH);
+			vi.mocked(git.getUnpushedCount).mockResolvedValue(-1);
+			vi.mocked(git.isContentMergedInto).mockResolvedValue(true);
+			vi.mocked(git.isBranchMergedViaGitHubPR).mockResolvedValue(true);
+		}
+
+		afterEach(() => {
+			vi.mocked(github.getPullRequestSnapshot).mockReset().mockResolvedValue(null);
+		});
+
+		it("never reads its empty review branch as merged while the reviewed PR is open", async () => {
+			const task = reviewTask();
+			const push = vi.fn();
+			mockEmptyBranchThatLooksMerged(task);
+			vi.mocked(github.getPullRequestSnapshot).mockResolvedValue({ state: "OPEN", headRefName: "fix/harness-idle-flake", title: "Hold the wall deadline" });
+			setPushMessage(push);
+
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(60_000);
+
+			expect(push).not.toHaveBeenCalledWith("branchMerged", expect.anything());
+			expect(git.isContentMergedInto).not.toHaveBeenCalled();
+			expect(github.getPullRequestSnapshot).toHaveBeenCalledWith(expect.anything(), "/tmp/test-worktree", 2672);
+		});
+
+		it("offers completion naming the reviewed PR once it merged", async () => {
+			const task = reviewTask();
+			const push = vi.fn();
+			mockEmptyBranchThatLooksMerged(task);
+			vi.mocked(github.getPullRequestSnapshot).mockResolvedValue({ state: "MERGED", headRefName: "fix/harness-idle-flake", title: "Hold the wall deadline" });
+			setPushMessage(push);
+
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(60_000);
+
+			expect(push).toHaveBeenCalledWith("branchMerged", expect.objectContaining({
+				taskId: task.id,
+				branchName: "#2672 Hold the wall deadline",
+				fingerprint: `v1:${REVIEW_BRANCH}:abc123`,
+			}));
+		});
+
+		it("offers nothing when the reviewed PR was closed without merging", async () => {
+			const task = reviewTask();
+			const push = vi.fn();
+			mockEmptyBranchThatLooksMerged(task);
+			vi.mocked(github.getPullRequestSnapshot).mockResolvedValue({ state: "CLOSED", headRefName: "fix/harness-idle-flake", title: "Hold the wall deadline" });
+			setPushMessage(push);
+
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(60_000);
+
+			expect(push).not.toHaveBeenCalledWith("branchMerged", expect.anything());
+		});
+
+		it("keeps the branch checks for a review task with no linked PR", async () => {
+			const task = reviewTask({ reviewedPr: null });
+			const push = vi.fn();
+			mockEmptyBranchThatLooksMerged(task);
+			setPushMessage(push);
+
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(60_000);
+
+			expect(github.getPullRequestSnapshot).not.toHaveBeenCalled();
+			expect(git.isContentMergedInto).toHaveBeenCalled();
+			expect(push).toHaveBeenCalledWith("branchMerged", expect.objectContaining({ branchName: REVIEW_BRANCH }));
+		});
+	});
+
 	it("notifies about merged Has Questions tasks on the first 60-second poll", async () => {
 		const project = makeProject();
 		const task = makeTask({
@@ -17831,6 +17960,29 @@ describe("listPendingMergeOffers (replay after a reload)", () => {
 		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable", taskSortOrder: "oldest-first", suggestCompletingTasksAfterMerge: false } as any);
 		vi.mocked(data.loadTasks).mockResolvedValue([offeredTask()]);
 		expect(await handlers.listPendingMergeOffers()).toEqual([]);
+	});
+	describe("for a review task", () => {
+		const reviewOffer = () => offeredTask({
+			taskType: "pr-review",
+			foreignCode: true,
+			reviewedPr: { number: 2672, url: "https://github.com/o/r/pull/2672" },
+		});
+		afterEach(() => {
+			vi.mocked(github.getPullRequestSnapshot).mockReset().mockResolvedValue(null);
+		});
+
+		// Older versions persisted an offer for the empty review branch itself.
+		it("withdraws an offer while the reviewed PR is not merged", async () => {
+			vi.mocked(data.loadTasks).mockResolvedValue([reviewOffer()]);
+			vi.mocked(github.getPullRequestSnapshot).mockResolvedValue({ state: "OPEN", headRefName: "fix/x", title: "Fix x" });
+			expect(await handlers.listPendingMergeOffers()).toEqual([]);
+		});
+
+		it("returns the offer naming the reviewed PR once it merged", async () => {
+			vi.mocked(data.loadTasks).mockResolvedValue([reviewOffer()]);
+			vi.mocked(github.getPullRequestSnapshot).mockResolvedValue({ state: "MERGED", headRefName: "fix/x", title: "Fix x" });
+			expect(await handlers.listPendingMergeOffers()).toEqual([expect.objectContaining({ branchName: "#2672 Fix x", fingerprint: FINGERPRINT })]);
+		});
 	});
 });
 
@@ -19462,7 +19614,7 @@ describe("createTask review title", () => {
 		await handlers.createTask({ projectId: "proj-1", description: "Review", existingBranch: "origin/fix/x", taskType: "pr-review" });
 
 		const extras = vi.mocked(data.addTask).mock.calls[0]?.[3];
-		expect(extras?.reviewedPr).toEqual({ number: 2067, url: "https://github.com/h0x91b/dev-3.0/pull/2067" });
+		expect(extras?.reviewedPr).toEqual({ number: 2067, url: "https://github.com/h0x91b/dev-3.0/pull/2067", title: "Start the tmux server" });
 		expect(extras?.title).toBe("Review of #2067 from Ann about Start the tmux server");
 	});
 
@@ -19502,7 +19654,9 @@ describe("resolveReviewedPr", () => {
 	it("looks the PR up once for a legacy review task, stores it and pushes the task", async () => {
 		const task = legacyReview();
 		vi.mocked(data.getTask).mockResolvedValue(task);
-		vi.mocked(data.updateTask).mockResolvedValue({ ...task, reviewedPr: reviewed });
+		// The title is kept too: the merge offer names the reviewed PR by it.
+		const stored = { ...reviewed, title: "t" };
+		vi.mocked(data.updateTask).mockResolvedValue({ ...task, reviewedPr: stored });
 		vi.mocked(github.findPullRequestForHead).mockResolvedValue({ ...reviewed, title: "t", author: "a" });
 		const push = vi.fn();
 		setPushMessage(push);
@@ -19512,11 +19666,11 @@ describe("resolveReviewedPr", () => {
 			handlers.resolveReviewedPr({ projectId: "proj-1", taskId: task.id }),
 		]);
 
-		expect(first).toEqual(reviewed);
-		expect(second).toEqual(reviewed);
+		expect(first).toEqual(stored);
+		expect(second).toEqual(stored);
 		expect(github.findPullRequestForHead).toHaveBeenCalledTimes(1);
-		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), task.id, { reviewedPr: reviewed });
-		expect(push).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ task: expect.objectContaining({ reviewedPr: reviewed }) }));
+		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), task.id, { reviewedPr: stored });
+		expect(push).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ task: expect.objectContaining({ reviewedPr: stored }) }));
 	});
 
 	it("returns the stored PR without asking GitHub", async () => {

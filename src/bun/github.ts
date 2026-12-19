@@ -566,6 +566,7 @@ export async function resolveMergeMethod(
 export interface PullRequestSnapshot {
 	state: string;
 	headRefName: string;
+	title?: string | null;
 }
 
 /**

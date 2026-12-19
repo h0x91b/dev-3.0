@@ -63,8 +63,9 @@ async function pullRequestForReviewRef(project: Project, existingBranch: string)
 	return { branch, pr };
 }
 
-function reviewedPrOf(pr: { number: number; url: string } | null): ReviewedPullRequest | null {
-	return pr?.url ? { number: pr.number, url: pr.url } : null;
+function reviewedPrOf(pr: { number: number; url: string; title?: string | null } | null): ReviewedPullRequest | null {
+	if (!pr?.url) return null;
+	return { number: pr.number, url: pr.url, ...(pr.title ? { title: pr.title } : {}) };
 }
 
 /**

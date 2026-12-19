@@ -38,6 +38,8 @@ import {
 } from "../scheduled-message-scheduler";
 import { Semaphore } from "../concurrency";
 import { syncTaskBranchName } from "../task-branch-sync";
+import { readReviewedPrMerge } from "../lifecycle/reviewed-pr-merge";
+import { mergeFollowsReviewedPr } from "../../shared/reviewed-pr-merge";
 import { getPushMessage, isActive, log } from "./shared";
 import { generatedScriptLaunch, generatedScriptName, writeLaunchScript } from "./shared-pure";
 import {
@@ -419,11 +421,16 @@ async function getBranchStatusImpl(params: { taskId: string; projectId: string; 
 	// diff of a brand-new branch as a merge. This task's own merged PR still proves
 	// the "squash-merged, then rebased away" shape that leaves no local trace.
 	const prNumberForMergeProof = prInfo?.number ?? null;
-	const mergedByContent = await git.isContentMergedInto(task.worktreePath, ref, project) === true
-		|| (status.ahead === 0
-			&& prNumberForMergeProof != null
-			&& ((savedMerged && prNumberForMergeProof === task.prNumber)
-				|| await github.isPullRequestMerged(project, task.worktreePath, prNumberForMergeProof, branchForPush || null) === true));
+	// A review task's branch has no commits of its own and always reads as merged:
+	// it is merged exactly when the PR it reviews is.
+	const reviewedPr = mergeFollowsReviewedPr(task);
+	const mergedByContent = reviewedPr
+		? (await readReviewedPrMerge(project, task.worktreePath, reviewedPr))?.merged === true
+		: (await git.isContentMergedInto(task.worktreePath, ref, project) === true
+			|| (status.ahead === 0
+				&& prNumberForMergeProof != null
+				&& ((savedMerged && prNumberForMergeProof === task.prNumber)
+					|| await github.isPullRequestMerged(project, task.worktreePath, prNumberForMergeProof, branchForPush || null) === true)));
 	const mergeCompletionFingerprint = mergedByContent
 		? (await getMergeCompletionFingerprint(task, branchForPush)).fingerprint
 		: null;

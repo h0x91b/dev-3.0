@@ -286,11 +286,11 @@ describe("shared GraphQL PR reads", () => {
 		vi.useFakeTimers(); vi.setSystemTime(0);
 		const { getPullRequestSnapshot, readTaskPullRequest } = await import("../github-pr-status");
 		query.mockResolvedValue({ repository: { known: pr({ state: "MERGED" }) } });
-		expect(await getPullRequestSnapshot({}, "/repo", 42)).toEqual({ state: "MERGED", headRefName: "feat/work" });
+		expect(await getPullRequestSnapshot({}, "/repo", 42)).toEqual({ state: "MERGED", headRefName: "feat/work", title: "Change" });
 		vi.setSystemTime(5 * 60_000 + 1);
 		run.mockResolvedValue({ ok: false, stderr: "offline" });
 		expect(await readTaskPullRequest({}, "/repo", "", 42)).toBeNull();
-		expect(await getPullRequestSnapshot({}, "/repo", 42)).toEqual({ state: "MERGED", headRefName: "feat/work" });
+		expect(await getPullRequestSnapshot({}, "/repo", 42)).toEqual({ state: "MERGED", headRefName: "feat/work", title: "Change" });
 		run.mockResolvedValue({ ok: true, stdout: JSON.stringify({ nameWithOwner: "owner/repo", url: "https://github.com/owner/repo" }) });
 		query.mockResolvedValue({ repository: { known: pr({ state: "MERGED", commits: { nodes: [] } }) } });
 		expect((await readTaskPullRequest({}, "/repo", "", 42))?.pr?.statusCheckRollup).toEqual([]);
@@ -312,7 +312,7 @@ describe("shared GraphQL PR reads", () => {
 		await vi.advanceTimersByTimeAsync(0);
 		release();
 		expect(await rich).toBeNull();
-		expect(await proof).toEqual({ state: "MERGED", headRefName: "feat/work" });
+		expect(await proof).toEqual({ state: "MERGED", headRefName: "feat/work", title: "Change" });
 	});
 });
 

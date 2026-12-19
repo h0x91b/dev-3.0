@@ -584,6 +584,7 @@ describe("github", () => {
 			await expect(getPullRequestSnapshot(PROJECT, "/tmp/wt", 1255)).resolves.toEqual({
 				state: "MERGED",
 				headRefName: "contributor/their-feature",
+				title: null,
 			});
 		});
 

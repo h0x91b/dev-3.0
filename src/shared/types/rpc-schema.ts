@@ -2551,6 +2551,7 @@ export type AppRPCSchema = {
 			 * the version.
 			 */
 			updateAvailable: { version: string; changelog?: UpdateChangelog; silent?: boolean };
+			/** `branchName` is what landed: the task's branch, or a review task's reviewed PR (`#N title`). */
 			branchMerged: { taskId: string; projectId: string; taskTitle: string; branchName: string; fingerprint: string | null; subject: TaskDialogSubject; shouldPrompt?: boolean; shouldNotify?: boolean };
 			manualCompletionChanged: { taskId: string; projectId: string; manualCompletion: boolean; selfCompletion?: boolean; taskSeq?: number; taskTitle?: string; projectName?: string };
 			/**

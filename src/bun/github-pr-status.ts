@@ -215,9 +215,9 @@ export async function getPullRequestSnapshot(project: Selection, cwd: string, pr
 			if (!repo) return null;
 			const cached = snapshots.get(`${identity(account, repo)}#${prNumber}`)?.pr;
 			// MERGED is immutable; only rich CI/review status needs to expire.
-			if (cached?.state === "MERGED") return { state: cached.state, headRefName: cached.headRefName };
+			if (cached?.state === "MERGED") return { state: cached.state, headRefName: cached.headRefName, title: cached.title || null };
 			const result = await readTaskPullRequest(project, cwd, "", prNumber, { timeoutMs: deadline - Date.now() });
-			return result?.pr ? { state: result.pr.state, headRefName: result.pr.headRefName } : null;
+			return result?.pr ? { state: result.pr.state, headRefName: result.pr.headRefName, title: result.pr.title || null } : null;
 		}, 15_000);
 	} catch (error) {
 		log.warn("PR snapshot lookup failed", { pr: prNumber, error: String(error) });
