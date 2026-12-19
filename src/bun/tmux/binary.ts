@@ -56,6 +56,11 @@ export function getTmuxServerVersionMismatch(): TmuxServerVersionMismatch | null
 	return serverVersionMismatch;
 }
 
+/** The mismatch describes the live dev3 server; once that server is stopped, the next one starts from our binary. */
+export function clearTmuxServerVersionMismatch(): void {
+	serverVersionMismatch = null;
+}
+
 function normalizeTmuxVersion(version: string): string {
 	return version.trim().replace(/^tmux\s+/, "");
 }
@@ -107,6 +112,28 @@ export async function probeTmuxVersion(binary: string): Promise<string | undefin
 	} catch {
 		return undefined;
 	}
+}
+
+/** The live server's `#{version}`; undefined when there is no server, it does not answer, or the reply is empty. */
+export async function readTmuxServerVersion(binary: string, socket: string): Promise<string | undefined> {
+	try {
+		const proc = spawn([binary, "-L", socket, "display-message", "-p", "#{version}"], { stdout: "pipe", stderr: "pipe" });
+		const outcome = await runBounded(proc, { timeoutMs: PROBE_TIMEOUT_MS });
+		if (outcome.kind === "stopped" || outcome.value.exitCode !== 0) return undefined;
+		return normalizeTmuxVersion(outcome.value.stdout) || undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Both versions when they are known and differ. A side that cannot be read answers null:
+ * the header pill this drives must never be a false alarm.
+ */
+export function tmuxVersionMismatch(serverVersion: string | undefined, clientVersion: string | undefined): TmuxServerVersionMismatch | null {
+	const server = serverVersion ? normalizeTmuxVersion(serverVersion) : "";
+	const client = clientVersion ? normalizeTmuxVersion(clientVersion) : "";
+	return server && client && server !== client ? { serverVersion: server, clientVersion: client } : null;
 }
 
 /** PATH shim kept in sync with the app-selected tmux binary (see updateTmuxShim). */

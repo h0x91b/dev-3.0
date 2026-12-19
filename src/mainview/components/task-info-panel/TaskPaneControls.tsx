@@ -22,7 +22,8 @@ import {
 	SplitVIcon,
 	ZoomPaneIcon,
 } from "../TmuxIcons";
-import { taskPaneSupports } from "../../../shared/task-panes";
+import { taskPaneSupports, type TaskAgentPane } from "../../../shared/task-panes";
+import { api } from "../../rpc";
 import { currentNativePaneFocus } from "../../native-pane-focus";
 import { fetchPaneState, runPaneAction } from "../../pane-state-bus";
 import { useTaskPaneState } from "../../hooks/useTaskPaneState";
@@ -203,6 +204,21 @@ export default function TaskPaneControls({ taskId, compact = false }: TaskPaneCo
 		}
 	};
 
+	const makeMainAgent = (pane: TaskAgentPane) => {
+		setLayoutOpen(false);
+		setLayoutVisible(false);
+		if (pane.main) return;
+		void withBusy(() =>
+			api.request.setMainAgentPane({ taskId, paneId: pane.paneId })
+				.then((outcome) => {
+					if (outcome.outcome === "refused") toast.error(outcome.message, { taskId });
+					else toast.success(t("panes.mainAgentChanged", { agent: pane.agent }), { taskId });
+				})
+				.catch((err) => toast.error(t("panes.actionFailed", { error: String(err) }), { taskId }))
+				.finally(refreshState),
+		);
+	};
+
 	const handleClosePane = (event: ReactMouseEvent<HTMLButtonElement>) => {
 		event.stopPropagation();
 		if (narrow) {
@@ -249,6 +265,8 @@ export default function TaskPaneControls({ taskId, compact = false }: TaskPaneCo
 	const canSplit = supportsSplit && !actionBusy;
 	const canZoom = !actionBusy;
 	const canSwap = paneState !== null && taskPaneSupports(paneState, "swap") && !actionBusy;
+	// Present only while two or more live agents could hold the role.
+	const agentPanes = paneState?.agentPanes ?? [];
 	const canClose = !actionBusy;
 	const closeWarnClass = "text-warning-strong hover:bg-warning/15 border-warning/30";
 	const layoutDisabled = actionBusy;
@@ -464,6 +482,38 @@ export default function TaskPaneControls({ taskId, compact = false }: TaskPaneCo
 									<kbd className="font-mono text-dense text-fg-muted flex-shrink-0">
 										{swapShortcutKeys(shortcutId)}
 									</kbd>
+								</button>
+							))}
+						</>
+					)}
+					{agentPanes.length > 1 && (
+						<>
+							<div className="my-1 border-t border-edge" />
+							<div className="px-1.5 pt-1 pb-2">
+								<div className="text-xs font-semibold text-fg">{t("panes.mainAgentMenuTitle")}</div>
+								<div className="text-dense text-fg-3 mt-0.5">{t("panes.mainAgentHint")}</div>
+							</div>
+							{agentPanes.map((pane) => (
+								<button
+									key={pane.paneId}
+									role="menuitemradio"
+									aria-checked={pane.main}
+									disabled={actionBusy}
+									onClick={() => makeMainAgent(pane)}
+									data-testid={`main-agent-${pane.paneId}`}
+									className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-left transition-colors ${
+										pane.main ? "bg-accent/10 border border-accent/20" : "hover:bg-overlay-hover border border-transparent"
+									}`}
+								>
+									<span className={`text-xs flex-1 min-w-0 truncate ${pane.main ? "text-accent font-medium" : "text-fg-2"}`}>{pane.agent}</span>
+									<span className="font-mono text-dense text-fg-muted flex-shrink-0">{pane.paneId}</span>
+									<span className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true">
+										{pane.main && (
+											<svg className="w-3.5 h-3.5 text-accent" viewBox="0 0 16 16" fill="none">
+												<path d="M3 8 L6.5 11.5 L13 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+											</svg>
+										)}
+									</span>
 								</button>
 							))}
 						</>

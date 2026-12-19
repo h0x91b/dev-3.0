@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { newUsageState } from "../../rpc-handlers/agent-usage-parse";
 import { queryReadonlySqlite, readonlySqliteTarget } from "../../sqlite-readonly";
-import { collectOpenCodeUsage, openCodeDatabases } from "../opencode";
+import { collectOpenCodeUsage, openCodeAuthFile, openCodeDatabases } from "../opencode";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
 	DatabaseSync: new (path: string) => { exec(sql: string): void; prepare(sql: string): { run(...args: unknown[]): void }; close(): void };
@@ -14,6 +14,7 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
 let home: string;
 const at = Date.parse("2026-10-25T12:00:00Z");
 const dataDir = () => join(home, ".local", "share", "opencode");
+const authFile = () => openCodeAuthFile(home, {});
 
 // The upstream 1.18 schema, reduced to the columns the collector reads.
 function createDb(path: string, rows: { messages: [string, unknown][]; parts: [string, string, unknown, number?][] }, wal = false): void {
@@ -57,7 +58,7 @@ describe("collectOpenCodeUsage", () => {
 			],
 		});
 		const state = newUsageState();
-		collectOpenCodeUsage(state, openCodeDatabases(home, {}), queryReadonlySqlite);
+		collectOpenCodeUsage(state, openCodeDatabases(home, {}), queryReadonlySqlite, authFile());
 		expect([...state.records.values()].map((r) => [r.model, r.timestamp, r.counts])).toEqual([
 			["claude-sonnet-4-6", at, { inputTokens: 100, outputTokens: 15, cacheReadInputTokens: 1_000, cacheCreationInputTokens: 200 }],
 			["claude-sonnet-4-6", at + 1_000, { inputTokens: 50, outputTokens: 20, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 }],
@@ -65,6 +66,7 @@ describe("collectOpenCodeUsage", () => {
 	});
 
 	it("tags each step with how its provider was paid, reading only the login kind from auth.json", () => {
+		// google has no plan login on file, so its key came from the environment.
 		const message = (providerID: string) => ({ ...assistant(), providerID });
 		createDb(join(dataDir(), "opencode.db"), {
 			messages: [["a", message("anthropic")], ["o", message("openai")], ["r", message("openrouter")], ["g", message("google")]],
@@ -72,10 +74,18 @@ describe("collectOpenCodeUsage", () => {
 		});
 		writeFileSync(join(dataDir(), "auth.json"), JSON.stringify({ anthropic: { type: "api", key: "sk" }, openai: { type: "oauth" } }));
 		const state = newUsageState();
-		collectOpenCodeUsage(state, openCodeDatabases(home, {}), queryReadonlySqlite);
+		collectOpenCodeUsage(state, openCodeDatabases(home, {}), queryReadonlySqlite, authFile());
 		expect(Object.fromEntries([...state.records].map(([key, r]) => [key, r.billing]))).toEqual({
-			'opencode:["pa"]': "api", 'opencode:["po"]': "subscription", 'opencode:["pr"]': "api", 'opencode:["pg"]': undefined,
+			'opencode:["pa"]': "api", 'opencode:["po"]': "subscription", 'opencode:["pr"]': "api", 'opencode:["pg"]': "api",
 		});
+	});
+
+	it("leaves an ambiguous provider unknown when auth.json cannot be read", () => {
+		createDb(join(dataDir(), "opencode.db"), { messages: [["g", { ...assistant(), providerID: "google" }]], parts: [["pg", "g", step(1, 1)]] });
+		writeFileSync(join(dataDir(), "auth.json"), "{");
+		const state = newUsageState();
+		collectOpenCodeUsage(state, openCodeDatabases(home, {}), queryReadonlySqlite, authFile());
+		expect([...state.records.values()].map((r) => r.billing)).toEqual([undefined]);
 	});
 
 	it("deduplicates parts copied into channel databases and honours an OPENCODE_DB override", () => {
@@ -86,9 +96,11 @@ describe("collectOpenCodeUsage", () => {
 		writeFileSync(join(dataDir(), "opencode.db-notes.txt"), "not a database");
 		const databases = openCodeDatabases(home, { OPENCODE_DB: join(home, "custom.db") });
 		expect(databases).toHaveLength(3);
+		// The override database still pays through the data dir's own logins.
+		writeFileSync(join(dataDir(), "auth.json"), JSON.stringify({ anthropic: { type: "oauth", refresh: "x" } }));
 		const state = newUsageState();
-		collectOpenCodeUsage(state, databases, queryReadonlySqlite);
-		expect(state.records.size).toBe(3);
+		collectOpenCodeUsage(state, databases, queryReadonlySqlite, authFile());
+		expect([...state.records.values()].map((r) => r.billing)).toEqual(["subscription", "subscription", "subscription"]);
 	});
 
 	it("skips malformed rows, negative counts and unreadable databases without dropping the rest", () => {
@@ -99,7 +111,7 @@ describe("collectOpenCodeUsage", () => {
 		writeFileSync(join(dataDir(), "opencode-broken.db"), "not sqlite");
 		const warn = vi.fn();
 		const state = newUsageState();
-		collectOpenCodeUsage(state, openCodeDatabases(home, {}), queryReadonlySqlite, warn);
+		collectOpenCodeUsage(state, openCodeDatabases(home, {}), queryReadonlySqlite, authFile(), warn);
 		expect([...state.records.values()].map((r) => r.model)).toEqual(["unknown"]);
 		expect(warn).toHaveBeenCalledTimes(1);
 	});
@@ -120,7 +132,7 @@ describe("readonlySqliteTarget", () => {
 		const path = join(dataDir(), "opencode.db");
 		createDb(path, { messages: [["msg1", assistant()]], parts: [["p1", "msg1", step(1, 1)]] }, true);
 		for (const name of readdirSync(dataDir())) if (name !== "opencode.db") rmSync(join(dataDir(), name));
-		collectOpenCodeUsage(newUsageState(), [path], queryReadonlySqlite);
+		collectOpenCodeUsage(newUsageState(), [path], queryReadonlySqlite, authFile());
 		expect(readdirSync(dataDir())).toEqual(["opencode.db"]);
 	});
 });

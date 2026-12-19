@@ -474,6 +474,8 @@ const settings = {
 	"settings.tipsDesc": "Controle as dicas de recursos e redefina o estado de vistas.",
 	"settings.agentsDesc": "Gerencie os agentes e as configurações usadas para iniciar tarefas.",
 	"settings.accountsApiProfilesDesc": "Guarde chaves de API e perfis de provedores para acesso direto a modelos.",
+	"settings.harnessContextLimits": "Limites de contexto do dev3 harness",
+	"settings.harnessContextLimitsDesc": "Quando um agente do dev3 harness é avisado de que o contexto está enchendo e quando o pi o compacta. Ajustado por conta e modelo, em cada conta do dev3 harness.",
 	"settings.devToolsDesc": "Instale a ferramenta de linha de comando do dev3 para fluxos de trabalho no terminal.",
 
 	// AddProjectModal

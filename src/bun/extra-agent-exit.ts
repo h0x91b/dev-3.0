@@ -12,7 +12,8 @@
 
 import { basename } from "node:path";
 import { getAgentAdapter } from "../shared/agent-adapters";
-import type { PaneSessionEntry, Project, Task } from "../shared/types";
+import type { ExtraAgentExitWait } from "../shared/agent-exit";
+import type { CodingAgent, PaneSessionEntry, Project, Task } from "../shared/types";
 import { agentPidsUnder, readAgentProcessEvidence, resolveAgentExitTargets, waitForPanesToEmpty, type AgentExitTarget } from "./agent-graceful-exit";
 import { addressedAgentRefusal } from "./agent-message-target";
 import { buildResumeCommand, getAllAgents } from "./agents";
@@ -20,6 +21,8 @@ import { AGENT_ACTOR } from "./board-operations/types";
 import { boardPorts } from "./board-operations/runtime";
 import * as taskNotes from "./board-operations/task-notes";
 import * as data from "./data";
+import { reapplyMainHalfLayout } from "./main-half-layout";
+import { DEFAULT_TMUX_SOCKET } from "./tmux";
 import {
 	type AgentTurnEvent,
 	type ExitBinding,
@@ -28,6 +31,7 @@ import {
 	finishPendingExit,
 	lastTurn,
 	pending,
+	rememberTurn,
 	resetExtraAgentExitStateForTests,
 	stateGeneration,
 } from "./extra-agent-exit-state";
@@ -46,8 +50,6 @@ export const EXTRA_AGENT_EXIT_DEADLINE_MS = 300_000;
 export const EXTRA_AGENT_EXIT_SETTLE_MS = 1_000;
 
 type ExitTrigger = "turn-ended" | "idle" | "deadline";
-
-const MAX_TRACKED_PANES = 500;
 
 /**
  * A Stop counts when it is proved to come from the pane's interactive agent: its session is
@@ -80,9 +82,7 @@ export async function recordAgentTurnEvent(
 		log.debug("turn report dropped: its pane or task was torn down while it was judged", { taskId: task.id.slice(0, 8), paneId });
 		return;
 	}
-	lastTurn.delete(key);
-	lastTurn.set(key, { event, at: Date.now() });
-	while (lastTurn.size > MAX_TRACKED_PANES) lastTurn.delete(lastTurn.keys().next().value!);
+	rememberTurn(key, event);
 	const exit = pending.get(key);
 	if (!exit) return;
 	if (event === "Stop") {
@@ -97,10 +97,6 @@ export async function recordAgentTurnEvent(
 /** The pane's agent reported a prompt and no Stop since: by the hooks, its turn is still open. */
 export function paneTurnOpen(taskId: string, paneId: string): boolean {
 	return lastTurn.get(exitKey(taskId, paneId))?.event === "UserPromptSubmit";
-}
-
-export function isExtraAgentExitScheduled(taskId: string, paneId: string): boolean {
-	return pending.has(exitKey(taskId, paneId));
 }
 
 /** Who runs in the pane now, so a later exit can tell it is still the same agent. */
@@ -137,14 +133,19 @@ export async function exitBindingRefusal(task: Task, paneId: string, binding: Ex
  * next Stop is its end — unless one already arrived after the request started (the turn
  * ended while a dialog was open). Another agent that is idle (its last report was a Stop)
  * is closed at once; a busy or unknown one waits for its next Stop, up to the deadline.
+ * `now` skips the wait for another agent that reported no running turn: the quit command
+ * is typed at once, and the pane is closed after the usual quit wait whether or not it was
+ * heard. A turn it did report still runs to its end: the user approved a close after it.
  */
 export function scheduleExtraAgentExit(
 	task: Task,
 	paneId: string,
-	opts: { self: boolean; binding: ExitBinding; requestedAt?: number },
-): { scheduled: true; already: boolean } {
+	opts: { self: boolean; binding: ExitBinding; requestedAt?: number; now?: boolean },
+): { scheduled: true; already: boolean; wait: ExtraAgentExitWait } {
 	const key = exitKey(task.id, paneId);
-	if (pending.has(key)) return { scheduled: true, already: true };
+	const hurry = !!opts.now && !opts.self;
+	const already = scheduledExtraAgentExitWait(task.id, paneId, { now: hurry });
+	if (already) return { scheduled: true, already: true, wait: already };
 	const exit: PendingExit = {
 		projectId: task.projectId,
 		taskId: task.id,
@@ -161,17 +162,43 @@ export function scheduleExtraAgentExit(
 		settleTimer: null,
 	};
 	pending.set(key, exit);
-	log.info("extra agent exit scheduled", { taskId: task.id.slice(0, 8), paneId, self: opts.self });
+	log.info("extra agent exit scheduled", { taskId: task.id.slice(0, 8), paneId, self: opts.self, now: hurry });
 	const report = lastTurn.get(key);
 	if (opts.self) {
 		if (report?.event === "Stop" && report.at > exit.requestedAt) armSettle(exit, 0);
+	} else if (hurry) {
+		hurryExit(exit);
 	} else if (report?.event === "Stop") {
 		begin(exit, "idle");
 	}
-	return { scheduled: true, already: false };
+	return { scheduled: true, already: false, wait: exit.phase === "running" ? "now" : pendingWait(exit) };
+}
+
+/** What the pane's already scheduled exit waits on (null: none is), hurrying it first when `now`. */
+export function scheduledExtraAgentExitWait(taskId: string, paneId: string, opts: { now?: boolean } = {}): ExtraAgentExitWait | null {
+	const exit = pending.get(exitKey(taskId, paneId));
+	if (!exit) return null;
+	if (opts.now && !exit.self) hurryExit(exit);
+	return exit.phase === "running" ? "now" : pendingWait(exit);
+}
+
+function pendingWait(exit: PendingExit): ExtraAgentExitWait {
+	if (exit.self) return "turn-end";
+	return lastTurn.has(exitKey(exit.taskId, exit.paneId)) ? "turn-end" : "unknown";
 }
 
 const lastEventIsPrompt = (exit: PendingExit) => lastTurn.get(exitKey(exit.taskId, exit.paneId))?.event === "UserPromptSubmit";
+
+/** How long the pane's scheduled exit may still wait before its pane is closed hard; the full deadline when none is pending. */
+export function extraAgentExitDeadlineMs(taskId: string, paneId: string): number {
+	const exit = pending.get(exitKey(taskId, paneId));
+	return exit ? Math.max(0, exit.deadlineAt - Date.now()) : EXTRA_AGENT_EXIT_DEADLINE_MS;
+}
+
+/** `--now`: ask an agent with no reported turn to quit at once; a reported turn is never cut. */
+function hurryExit(exit: PendingExit): void {
+	if (!lastEventIsPrompt(exit)) begin(exit, "idle");
+}
 
 /** A turn ended: type after a short settle, unless a new prompt arrives first. */
 function armSettle(exit: PendingExit, delayMs: number): void {
@@ -211,14 +238,20 @@ function afterRun(exit: PendingExit, outcome: "finished" | "wait-again"): void {
 	if (Date.now() >= exit.deadlineAt) begin(exit, "deadline");
 }
 
+type LabelledEntry = Pick<PaneSessionEntry, "agentCmd" | "agentId" | "configId">;
+
+/** The agent as the user knows it, from an already loaded registry. */
+export function agentLabelFrom(agents: readonly CodingAgent[], entry: LabelledEntry): string {
+	const agent = agents.find((candidate) => candidate.id === entry.agentId);
+	if (!agent) return basename(entry.agentCmd);
+	const config = agent.configurations.find((candidate) => candidate.id === entry.configId);
+	return config ? `${agent.name} / ${config.name}` : agent.name;
+}
+
 /** The agent as the user knows it: its name and preset, else the command it runs. */
-export async function extraAgentLabel(entry: Pick<PaneSessionEntry, "agentCmd" | "agentId" | "configId">): Promise<string> {
+export async function extraAgentLabel(entry: LabelledEntry): Promise<string> {
 	try {
-		const agent = (await getAllAgents()).find((candidate) => candidate.id === entry.agentId);
-		if (agent) {
-			const config = agent.configurations.find((candidate) => candidate.id === entry.configId);
-			return config ? `${agent.name} / ${config.name}` : agent.name;
-		}
+		return agentLabelFrom(await getAllAgents(), entry);
 	} catch (error) {
 		log.warn("could not read the agent registry for a label", { error: String(error) });
 	}
@@ -320,10 +353,10 @@ async function closePane(project: Project, exit: PendingExit): Promise<CloseOutc
 	}
 }
 
-/** The kill path cleans sessionState only when it kills; a pane that died on its own is reconciled here. tmux only: native panes keep no registry entry. */
+/** The kill path cleans sessionState only when it kills; a pane that died on its own is reconciled here. Native panes keep no registry entry, so only the window is re-cut. */
 async function reconcileClosedPane(project: Project, taskId: string, paneId: string): Promise<void> {
 	const task = await data.getTask(project, taskId);
-	if (taskTerminalBackendIdentity(task) === "native") return;
+	if (taskTerminalBackendIdentity(task) === "native") return reapplyMainHalfLayout(task, task.tmuxSocket ?? DEFAULT_TMUX_SOCKET);
 	const { handlePaneExited } = await import("./rpc-handlers/tmux-pty/task-launch");
 	await handlePaneExited(taskId, paneId);
 }

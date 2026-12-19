@@ -490,6 +490,8 @@ const settings = {
 	"settings.tipsDesc": "Управляйте подсказками и сбрасывайте их статус просмотра.",
 	"settings.agentsDesc": "Управляйте агентами и их конфигурациями для запуска задач.",
 	"settings.accountsApiProfilesDesc": "Храните API-ключи и профили провайдеров для прямого доступа к моделям.",
+	"settings.harnessContextLimits": "Лимиты контекста dev3 harness",
+	"settings.harnessContextLimitsDesc": "Когда агента dev3 harness предупреждают, что контекст заполняется, и когда pi его сжимает. Задаётся для каждого аккаунта и модели, в строке аккаунта dev3 harness.",
 	"settings.devToolsDesc": "Установите CLI dev3 для работы из терминала.",
 
 	// AddProjectModal

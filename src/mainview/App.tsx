@@ -9,6 +9,7 @@ import { useDigitSpacesFile } from "./mixed-order-store";
 import { api, isElectrobun, getRpcConnectionState } from "./rpc";
 import { onScreen } from "./renderer-heartbeat";
 import { queuedAgentRequests, useUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
+import AgentRequestDialogScope from "./components/AgentRequestDialogScope";
 import { pageScreen } from "./page-memory-report";
 import { ignoreStartupReadFailure, startupRead } from "./startup-read";
 import { setWebNotificationsSuppressed, showWebNotificationOrToast, type WebNotificationDetail } from "./utils/webNotification";
@@ -20,7 +21,7 @@ import { columnAgentFailureCopy } from "./utils/columnAgentFailureToast";
 import { preparationFailureMessage } from "./utils/preparationFailureMessage";
 import { handleMenuAction } from "./menuRouter";
 import { trackPageView, trackEvent, registerAgents } from "./analytics";
-import type { AgentLaunchChoice, ApprovalRequester, AgentsStoreNotice, AgentLaunchRequest, AppRPCSchema, CliToastMessageKey, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, StaleTmuxServer, Task, TaskDialogSubject, TaskStatus } from "../shared/types";
+import type { AgentLaunchChoice, ApprovalRequester, AgentsStoreNotice, AgentLaunchRequest, AppRPCSchema, CliToastMessageKey, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, Task, TaskDialogSubject, TaskStatus } from "../shared/types";
 import { isDev3Variant } from "../shared/dev3-agent";
 import { ACTIVE_STATUSES, DEFAULT_COMPLETION_OFFER_STYLE, hasGitWorkflow, orderProjectsForDisplay, getTaskTitle } from "../shared/types";
 import type { DeepLinkNav } from "../shared/deep-link";
@@ -60,6 +61,9 @@ import { resolveToastOriginFrom } from "./utils/toastOrigin";
 import { toastClearanceRef } from "./toast-clearance";
 import { completionOfferTitle, forgetCompletionHandOffUnlessOn, getCompletionOfferStyle, hasCompletionOffer, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle, startCompletionHandOff, takeCompletionReturnRoute } from "./completion-offers";
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
+import { AgentBatchRequestHost } from "./components/AgentBatchRequestModal";
+import { addBatchRow, type BatchAnswer, type BatchRow } from "./agent-batch-requests";
+import type { ApprovalBatch } from "../shared/approval-batch";
 import { agentMessageToast, type AgentMessageDetail, type AgentToastEnd } from "./agent-message-toast";
 import { showStaleAgentPathToast, type StaleAgentPathDetail } from "./stale-agent-path-toast";
 import { getPluginsSnapshot, subscribePlugins } from "./plugins/runtime";
@@ -88,7 +92,6 @@ import RemoteAccessDownNotice from "./components/RemoteAccessDownNotice";
 import RemoteSignIn from "./components/RemoteSignIn";
 import RemoteAccessExposedPorts from "./components/RemoteAccessExposedPorts";
 import { ConfirmHost, confirm, whenConfirmHostMounted } from "./confirm";
-import { STALE_TMUX_SERVER_MESSAGE, describeTmuxRestartImpact } from "./tmux-restart-impact";
 import SecretRequestModal from "./components/SecretRequestModal";
 import type { SecretRequest } from "../shared/secret-request";
 import AgentLaunchRequestModal from "./components/AgentLaunchRequestModal";
@@ -99,7 +102,7 @@ import FilePreviewModal from "./components/FilePreviewModal";
 import { OPEN_FILE_PREVIEW_EVENT, type OpenFilePreviewDetail } from "./terminal-path-open";
 import RosettaWarningModal from "./components/RosettaWarningModal";
 import LaunchLocationGate from "./components/LaunchLocationGate";
-import { initTaskSoundPlayback, playTaskCompletionSound, playTaskSoundFromPush, setTaskCompletionSoundEnabled } from "./task-sounds";
+import { claimTaskCompletionSound, initTaskSoundPlayback, playTaskSoundFromPush, setTaskCompletionSoundEnabled } from "./task-sounds";
 import { offerMergeCompletion } from "./utils/offerMergeCompletion";
 import { taskDialogInfoFromSubject } from "./utils/taskDialogInfo";
 import { approvalDialogLinks, approvalRequesterVars, maskSilencedRequester } from "./utils/approvalRequester";
@@ -121,6 +124,7 @@ import CoordinatorFinderModal from "./components/CoordinatorFinderModal";
 import OpenInPickerModal from "./components/OpenInPickerModal";
 import TaskImageViewer from "./components/TaskImageViewer";
 import TaskPanelInstances from "./task-panels/TaskPanelInstances";
+import { handleSidePanelsShortcut } from "./task-panels/side-panels-shortcut";
 import { isArtifactViewerShowing, setArtifactPopupPreference, showArtifactViewer } from "./task-panels/artifact-panel";
 import HintOverlay from "./components/HintOverlay";
 import HelpOverlay from "./components/HelpOverlay";
@@ -220,6 +224,15 @@ function findVisibleSearchInput(): HTMLElement | null {
 // Liquid Glass status bar instead of blurring the header. Nothing here scrolls: `sticky`
 // only satisfies WebKit's fixed/sticky heuristic. It also carries the status-bar inset.
 const MOBILE_BROWSER_TOP_BAND = "sticky top-0 z-30 w-full shrink-0 bg-base pt-[env(safe-area-inset-top,0px)]";
+
+/** A launch-kind request (start, hibernate, wake) as a row of its batch dialog. */
+function launchBatchRow(request: AgentLaunchRequest, batch: ApprovalBatch): Omit<BatchRow, "arrivedAt"> {
+	return {
+		requestId: request.requestId, kind: "launch", batch, taskId: request.taskId, projectId: request.projectId,
+		taskTitle: request.taskTitle, subject: request.subject, reason: request.reason, launch: request,
+		...(request.requesterTaskId ? { requester: { seq: request.requesterSeq, title: request.requesterTitle, taskId: request.requesterTaskId, ...(request.requesterProjectId ? { projectId: request.requesterProjectId } : {}) } } : {}),
+	};
+}
 
 function App() {
 	const [state, dispatch] = useAppState();
@@ -788,62 +801,6 @@ function App() {
 			.getLaunchLocationIssue()
 			.then(setLaunchLocationIssue)
 			.catch((err) => console.error("Failed to check the launch location:", err));
-	}, []);
-
-	// A tmux server started outside launchd, or running a tmux from another or a
-	// deleted bundle, loses folder access (decisions/2026/10/26/tmux-server-as-launchd-job.md). Once per launch.
-	useEffect(() => {
-		api.request
-			.getTmuxServerNotice()
-			.then(({ predatesLaunchd, staleBinary }) => {
-				if (staleBinary) {
-					showStaleServerNotice(staleBinary);
-				} else if (predatesLaunchd) {
-					toast.warning(t("terminal.legacyTmuxServer"), { source: "terminal", durationMs: 15_000 });
-				}
-			})
-			.catch((err) => console.error("Failed to check the tmux server:", err));
-
-		function showStaleServerNotice(staleBinary: StaleTmuxServer) {
-			toast.warning(t(STALE_TMUX_SERVER_MESSAGE[staleBinary]), {
-				source: "terminal",
-				// A coming access loss or an undrivable server waits for the user: a timed toast went
-				// unseen at launch. Another running copy legitimately shares the server, so that one must not nag forever.
-				durationMs: staleBinary === "elsewhere" ? 15_000 : Infinity,
-				actions: [{ label: t("terminal.restartTerminals"), emphasis: true, onClick: () => void restartTmuxServer(staleBinary) }],
-			});
-		}
-
-		// The action dismisses the toast before the dialog answers, so Cancel or a failure brings it back.
-		async function restartTmuxServer(staleBinary: StaleTmuxServer) {
-			const ok = await confirm({
-				title: t("terminal.restartTerminalsTitle"),
-				message: t("terminal.restartTerminalsMessage"),
-				confirmLabel: t("terminal.restartNow"),
-				cancelLabel: t("terminal.restartLater"),
-				danger: true,
-				focusCancel: true,
-				deferred: {
-					pending: t("terminal.restartImpactPending"),
-					promise: api.request.getTmuxRestartImpact().then((impact) => describeTmuxRestartImpact(impact, t)),
-					unknown: t("terminal.restartImpactUnknown"),
-					// The user decides on what is listed, so it must be on screen before Restart now works.
-					gateConfirm: true,
-					gateTimeoutMs: 5_000,
-				},
-			});
-			if (!ok) {
-				showStaleServerNotice(staleBinary);
-				return;
-			}
-			try {
-				await api.request.restartTmuxServer();
-				toast.success(t("terminal.restartTerminalsDone"), { source: "terminal" });
-			} catch (err) {
-				toast.error(t("terminal.restartTerminalsFailed", { error: String(err) }), { source: "terminal" });
-				showStaleServerNotice(staleBinary);
-			}
-		}
 	}, []);
 
 	// Navigation guard for unsaved-changes prompts (e.g. ProjectSettings, diff viewer)
@@ -1678,6 +1635,8 @@ function App() {
 				if (showQuitDialog) return;
 				// Through the router: on a board the toggle navigates to the Repo screen.
 				handleMenuBarAction("view-toggle-file-explorer");
+			} else if (matchesShortcut(e, "toggle-side-panels")) {
+				handleSidePanelsShortcut(e, routeTaskId(state.route), showQuitDialog);
 			} else if (matchesShortcut(e, "help-mode")) {
 				// Help mode ("Explain this screen"): every data-help-id zone gets an (i)
 				// badge with a HelpCard. Sibling of the shortcuts reference overlay.
@@ -2355,7 +2314,7 @@ function App() {
 					// in its pane rather than as a popup over the board it came from.
 					openTaskFromNotification(taskId, projectId);
 					markSharedItemsRead(projectId, taskId, "artifacts", artifacts);
-					showArtifactViewer({ taskId, projectId, artifacts, index: artifacts.length - 1, paneless: false });
+					showArtifactViewer({ taskId, projectId, artifacts, index: artifacts.length - 1, paneless: false }, { reveal: true });
 				},
 			});
 		}
@@ -2380,7 +2339,7 @@ function App() {
 			// pane offers a slot for it, so it lives as a popup — only a viewer that
 			// started docked may later hide itself when the route walks away from it.
 			const noPane = paneless === true || !routeShowsTaskWorkspace(routeRef.current, taskId);
-			showArtifactViewer({ taskId, projectId, taskStatus, artifacts: artifacts ?? [], index: index ?? artifacts.length - 1, paneless: noPane, live });
+			showArtifactViewer({ taskId, projectId, taskStatus, artifacts: artifacts ?? [], index: index ?? artifacts.length - 1, paneless: noPane, live }, { reveal: true });
 		}
 		window.addEventListener("dev3:openArtifactViewer", onOpenArtifactViewer);
 		return () => window.removeEventListener("dev3:openArtifactViewer", onOpenArtifactViewer);
@@ -2469,7 +2428,9 @@ function App() {
 						// Sound first, exactly like `moveTaskToStatus` does for the board
 						// surfaces — this handler is a hand-rolled move and used to leave the
 						// chime to the backend push, which lands after the whole teardown.
-						const playedLocally = playTaskCompletionSound("completed");
+						// One chime for the merged-branch list's whole Complete click.
+						const { clientPlayedSound, soundBatchId } = claimTaskCompletionSound(taskId, "completed");
+						const sound = { clientPlayedSound, ...(soundBatchId ? { soundBatchId } : {}) };
 						// If the user is currently inside this task's view, leave it BEFORE
 						// the worktree is destroyed (otherwise TaskTerminal reacts to
 						// ptyDied / missing worktree and shows the "session ended / restart
@@ -2496,14 +2457,14 @@ function App() {
 							taskId,
 							projectId,
 							newStatus: "completed",
-							clientPlayedSound: playedLocally,
+							...sound,
 						}).catch(() => {
 							api.request.moveTask({
 								taskId,
 								projectId,
 								newStatus: "completed",
 								force: true,
-								clientPlayedSound: playedLocally,
+								...sound,
 							}).catch((err) => console.error("moveTask (branch-merged) failed:", err));
 						});
 					},
@@ -2584,10 +2545,13 @@ function App() {
 			requester?: ApprovalRequester;
 			noTaskView?: boolean;
 			nothingToDestroy?: boolean;
+			batch?: ApprovalBatch;
 		}) {
 			// A startup replay can arrive before the project list: mask against the real verdict.
 			await whenSensitiveProjectsKnown();
-			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy } = maskSilencedRequester(request);
+			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy, batch } = maskSilencedRequester(request);
+			// Asked together with other tasks by one CLI call: the batch dialog shows it.
+			if (batch && addBatchRow({ requestId, kind: "complete", batch, taskId, projectId, taskTitle, subject, requester, reason, nothingToDestroy })) return;
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
 			let approved = false;
@@ -2725,10 +2689,15 @@ function App() {
 			requester?: ApprovalRequester;
 			notRunning?: boolean;
 			nothingToDestroy?: boolean;
+			batch?: ApprovalBatch;
 		}) {
 			await whenSensitiveProjectsKnown();
 			const request = maskSilencedRequester(pushed);
 			const { requestId, taskId, projectId, taskTitle, subject, branchKept } = request;
+			if (request.batch && addBatchRow({
+				requestId, kind: kind.toStatus === "cancelled" ? "cancel" : "reset", batch: request.batch, taskId, projectId, taskTitle, subject,
+				requester: request.requester, reason: request.reason, nothingToDestroy: request.nothingToDestroy,
+			})) return;
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
 			let approved = false;
@@ -2840,6 +2809,7 @@ function App() {
 		function onAgentLaunchRequested(e: Event) {
 			const request = (e as CustomEvent).detail as AgentLaunchRequest;
 			if (resolvedRequestIds.has(request.requestId)) return;
+			if (request.batch && addBatchRow(launchBatchRow(request, request.batch))) return;
 			setAgentRequests((queue) => (
 				queue.some((r) => r.requestId === request.requestId) ? queue : [...queue, request]
 			));
@@ -2854,7 +2824,10 @@ function App() {
 		let cancelled = false;
 		function restoreLaunchRequests() {
 			startupRead("pending agent launch requests", () => api.request.getPendingAgentLaunchRequests({}), { isCancelled: () => cancelled }).then((requests) => {
-				if (!cancelled) setAgentRequests((queue) => [...queue, ...requests.filter((r) => !resolvedRequestIds.has(r.requestId) && !queue.some((q) => q.requestId === r.requestId))]);
+				if (cancelled) return;
+				const fresh = requests.filter((r) => !resolvedRequestIds.has(r.requestId));
+				const single = fresh.filter((r) => !r.batch || !addBatchRow(launchBatchRow(r, r.batch)));
+				setAgentRequests((queue) => [...queue, ...single.filter((r) => !queue.some((q) => q.requestId === r.requestId))]);
 			}).catch(ignoreStartupReadFailure);
 		}
 		window.addEventListener(RPC_STATUS_EVENT, restoreLaunchRequests);
@@ -2897,6 +2870,34 @@ function App() {
 			window.removeEventListener(RPC_STATUS_EVENT, restore);
 		};
 	}, []);
+
+	// One answer per row of a batch dialog, over the same RPC its single dialog uses.
+	const answerBatchRow = useCallback<BatchAnswer>((row, approved, { attachedRepo, launch }) => {
+		const { requestId } = row;
+		if (row.kind === "launch") {
+			if (approved && !row.launch?.sessionAction && !row.launch?.resume) trackEvent("task_moved", { to_status: "in-progress", agent_requested: true });
+			api.request.respondToAgentLaunchRequest({ requestId, approved, ...(approved && launch ? { launch } : {}) })
+				.catch((err) => console.error("respondToAgentLaunchRequest (batch) failed:", err));
+			return;
+		}
+		const respond = row.kind === "complete" ? api.request.respondToAgentCompletionRequest
+			: row.kind === "cancel" ? api.request.respondToAgentCancellationRequest
+				: api.request.respondToAgentResetRequest;
+		if (approved) trackEvent("task_moved", { to_status: row.kind === "complete" ? "completed" : row.kind === "cancel" ? "cancelled" : "todo", agent_requested: true });
+		respond({ requestId, approved, attachedRepo }).catch((err) => console.error(`answering a batch ${row.kind} request failed:`, err));
+	}, []);
+
+	// Leave a task's view BEFORE its worktree goes, as the single completion and cancel dialogs do.
+	const leaveApprovedBatchTasks = useCallback((rows: BatchRow[]) => {
+		const current = routeTaskId(routeRef.current);
+		for (const row of rows) {
+			if (row.kind === "launch") continue;
+			dispatch({ type: "clearBell", taskId: row.taskId });
+			if (row.taskId !== current) continue;
+			const dest = routeAfterTaskClosed(routeRef.current, row.taskId, getTaskOpenMode());
+			if (dest) navigate(dest);
+		}
+	}, [dispatch, navigate]);
 
 	const respondToLaunchRequest = useCallback((
 		request: AgentLaunchRequest,
@@ -4154,22 +4155,26 @@ function App() {
 			)}
 			{launchLocationIssue && <LaunchLocationGate issue={launchLocationIssue} />}
 			{/* Task panels outlive immersive fullscreen: there they wait parked, still mounted. */}
-			<TaskPanelInstances tasks={state.currentProjectTasks} />
+			<TaskPanelInstances tasks={state.currentProjectTasks} projects={state.projects} />
 			{/* Agents block on these answers, and confirm() declines when no host is
 			    mounted — so the hosts stay up in immersive fullscreen too. */}
 			<ConfirmHost onBusyChange={setConfirmBusy} />
-			<AutoHibernateSuggestions blocked={!settingsLoaded || confirmBusy || !!pendingAgentRequest} />
 			<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromCompletionAsk} />
-			{agentRequestOnScreen && ("env" in agentRequestOnScreen ? (
-				<SecretRequestModal key={agentRequestOnScreen.requestId} request={agentRequestOnScreen}
-					onDone={() => setAgentRequests((queue) => queue.filter((request) => request.requestId !== agentRequestOnScreen.requestId))} />
-			) : (
-				<AgentLaunchRequestModal
-					key={agentRequestOnScreen.requestId}
-					request={agentRequestOnScreen}
-					onRespond={(approved, launch) => respondToLaunchRequest(agentRequestOnScreen, approved, launch)}
-				/>
-			))}
+			<AgentBatchRequestHost answer={answerBatchRow} onApproved={leaveApprovedBatchTasks} />
+			{/* Answering these is not the user working elsewhere: the next queued request need not wait. */}
+			<AgentRequestDialogScope>
+				<AutoHibernateSuggestions blocked={!settingsLoaded || confirmBusy || !!pendingAgentRequest} />
+				{agentRequestOnScreen && ("env" in agentRequestOnScreen ? (
+					<SecretRequestModal key={agentRequestOnScreen.requestId} request={agentRequestOnScreen}
+						onDone={() => setAgentRequests((queue) => queue.filter((request) => request.requestId !== agentRequestOnScreen.requestId))} />
+				) : (
+					<AgentLaunchRequestModal
+						key={agentRequestOnScreen.requestId}
+						request={agentRequestOnScreen}
+						onRespond={(approved, launch) => respondToLaunchRequest(agentRequestOnScreen, approved, launch)}
+					/>
+				))}
+			</AgentRequestDialogScope>
 			{/* File preview opens from Cmd/Ctrl+Click in ANY terminal, including the
 			    immersive fullscreen one, so it lives outside the chrome conditional. */}
 			{filePreview && (

@@ -55,19 +55,24 @@ const API_PROVIDERS = new Set([
 	"azure", "azure-openai", "vercel", "perplexity",
 ]);
 
+/** Providers with both a plan login and a key; a plan login always lands in the auth file. */
+const DUAL_LOGIN_PROVIDERS = new Set(["anthropic", "openai", "google"]);
+
 /**
- * OpenCode / pi provider ids. A provider with both login kinds (`anthropic`,
- * `openai`, `google`) is resolved by the harness's current auth file, which
- * reflects today's login rather than the day of the record.
+ * OpenCode / pi provider ids. A provider with both login kinds is resolved by
+ * the harness's current auth file, which reflects today's login rather than the
+ * day of the record. With no plan login there, its key came from the
+ * environment or config. `null` = the auth file could not be read: no evidence.
  */
-export function providerBilling(provider: unknown, authTypes: ReadonlyMap<string, string> = new Map()): UsageBilling | undefined {
+export function providerBilling(provider: unknown, authTypes: ReadonlyMap<string, string> | null = null): UsageBilling | undefined {
 	if (typeof provider !== "string" || !provider) return undefined;
 	const id = provider.toLowerCase();
 	if (SUBSCRIPTION_PROVIDERS.has(id)) return "subscription";
 	if (API_PROVIDERS.has(id)) return "api";
-	const auth = authTypes.get(id);
+	const auth = authTypes?.get(id);
 	if (auth === "oauth") return "subscription";
 	if (auth === "api" || auth === "api_key") return "api";
+	if (authTypes && auth === undefined && DUAL_LOGIN_PROVIDERS.has(id)) return "api";
 	return undefined;
 }
 

@@ -20,6 +20,9 @@ const panes = {
 	"panes.unsupportedOnBackend": "Não suportado neste backend",
 	"panes.resizeDivider": "Redimensionar a divisa entre {first} e {second}",
 	"panes.resizeDividerValue": "{percent}% para o primeiro painel",
+	"panes.mainAgentMenuTitle": "Agente principal",
+	"panes.mainAgentHint": "Recebe as mensagens da tarefa e move o cartão",
+	"panes.mainAgentChanged": "{agent} agora é o agente principal",
 } as const;
 
 export default panes;

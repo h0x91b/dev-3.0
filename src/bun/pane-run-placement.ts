@@ -10,13 +10,15 @@
  */
 
 import type { Task } from "../shared/types";
-import { createSplitTree, getPaneRects, listPaneIds, restoreSplitTree, type SplitOrientation } from "../shared/split-tree";
-import { planAuxiliarySplit, planPaneSplit, type PaneSplitCandidate, type PaneSplitPlan } from "../shared/pane-split-plan";
+import { NATIVE_FIRST_PANE_ID, getPaneRects, listPaneIds, restoreSplitTree, windowCellsFromPane, type SplitOrientation } from "../shared/split-tree";
+import { PANE_SPLIT_MIN_COLS, PANE_SPLIT_MIN_ROWS, planAuxiliarySplit, planPaneSplit, type PaneSplitCandidate, type PaneSplitPlan } from "../shared/pane-split-plan";
+import { planMainHalfGrid } from "../shared/main-half-layout";
+import type { MainHalfWindow } from "./main-half-layout";
 import { auxPurposeOfCommand } from "./task-aux-panes";
 import { nativeTaskPaneCommands, nativeTaskPanesState } from "./native-task-panes";
 import { PANE_RUN_VERB } from "./pane-run-store";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
-import { PANE_SPLIT_LAYOUT_FORMAT, taskSessionName, tmux, TmuxError } from "./tmux";
+import { PANE_SPLIT_LAYOUT_FORMAT, taskSessionName, tmux, TmuxError, type TmuxFormatRow } from "./tmux";
 
 export interface PaneRunSplitTarget {
 	/** The pane to split; on tmux a `%N` id, on native a SplitTree pane id. */
@@ -27,6 +29,8 @@ export interface PaneRunSplitTarget {
 
 export type PaneRunSplitDecision =
 	| { kind: "split"; target: PaneRunSplitTarget }
+	/** The main window is laid out by dev3 and has room: split `paneId`, its last pane, so the run opens last in the right half. */
+	| { kind: "append"; paneId: string; alone: boolean }
 	| { kind: "no-room"; plan: Extract<PaneSplitPlan, { kind: "no-room" }> }
 	/** tmux only: no window has room, so the run gets a window of its own. */
 	| { kind: "new-window"; plan: Extract<PaneSplitPlan, { kind: "no-room" }> }
@@ -53,13 +57,6 @@ export function isAuxiliaryOutputCommand(taskId: string, command: string): boole
 	return purpose !== null && purpose !== "columnAgent" && purpose !== "fileBrowser";
 }
 
-/**
- * The pane a native task's agent runs in: the first pane of its SplitTree
- * (`NATIVE_AGENT_PANE_ID`). Derived here because importing that constant pulls
- * the whole pty-server graph into a module the RPC layer imports.
- */
-const NATIVE_FIRST_PANE_ID = createSplitTree().root.id;
-
 function orientationsFor(below: boolean): SplitOrientation[] {
 	return below ? ["vertical"] : ["horizontal", "vertical"];
 }
@@ -76,20 +73,55 @@ function nativePaneOrdinal(paneId: string): number {
 	return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
 }
 
-export async function decidePaneRunSplit(request: PaneRunPlacementRequest): Promise<PaneRunSplitDecision> {
-	return taskTerminalBackendIdentity(request.task) === "native"
-		? decideNative(request)
-		: decideTmux(request);
+/** Whether one more pane keeps every right-half row and column at the usable minimum. */
+function mainHalfHasRoom(window: MainHalfWindow): boolean {
+	if (!window.size) return false;
+	const grid = planMainHalfGrid({ cols: window.size.cols, rows: window.size.rows, others: window.others.length + 1, separator: window.native ? 0 : 1 });
+	return !!grid && grid.columns.every((column) => column.width >= PANE_SPLIT_MIN_COLS && column.rows.every((rows) => rows >= PANE_SPLIT_MIN_ROWS));
 }
 
-async function decideTmux({ task, socket, selfPaneId, below }: PaneRunPlacementRequest): Promise<PaneRunSplitDecision> {
-	let rows;
+type SessionRows = TmuxFormatRow<typeof PANE_SPLIT_LAYOUT_FORMAT>[];
+
+/** The session's panes, or the `unplanned` answer when tmux cannot list them. */
+async function listSessionRows({ task, socket }: PaneRunPlacementRequest): Promise<SessionRows | Extract<PaneRunSplitDecision, { kind: "unplanned" }>> {
 	try {
-		rows = await tmux.listPanes(PANE_SPLIT_LAYOUT_FORMAT, { target: taskSessionName(task.id), scope: "session", socket });
+		return await tmux.listPanes(PANE_SPLIT_LAYOUT_FORMAT, { target: taskSessionName(task.id), scope: "session", socket });
 	} catch (err) {
 		if (err instanceof TmuxError) return { kind: "unplanned", reason: `tmux could not list the session's panes: ${err.stderr || err.message}` };
 		throw err;
 	}
+}
+
+/**
+ * `window` is the main window as `withMainHalfLayout` read it, so the room check and the split share one queue pass.
+ * A caller that is a confirmed pane of another window of this task keeps that window's own rules; any other
+ * pane id (absent, or from a different task) counts as the main window, and its capacity applies.
+ */
+export async function decidePaneRunSplit(request: PaneRunPlacementRequest, window: MainHalfWindow): Promise<PaneRunSplitDecision> {
+	const native = taskTerminalBackendIdentity(request.task) === "native";
+	// A zoomed window is still laid out by dev3, so it gets the same capacity check.
+	const laidOut = (window.managed || window.deferred) && !!window.size;
+	if (!laidOut) return native ? decideNative(request) : decideTmux(request, false);
+
+	let rows: SessionRows | undefined;
+	const self = request.selfPaneId;
+	if (!native && self && !window.paneIds.includes(self)) {
+		const listed = await listSessionRows(request);
+		if (!Array.isArray(listed)) return listed;
+		rows = listed;
+		// An output pane cannot anchor a split, so a run started from one counts as the main window's.
+		const caller = rows.find((row) => row.paneId === self);
+		if (caller && !isAuxiliaryOutputCommand(request.task.id, caller.startCommand)) return decideTmux(request, false, rows);
+	}
+	if (mainHalfHasRoom(window)) return { kind: "append", paneId: window.paneIds[window.paneIds.length - 1], alone: window.others.length === 0 };
+	// Never split a laid-out window locally: the re-cut would undo it. It is full, so look elsewhere.
+	return native ? { kind: "no-room", plan: { kind: "no-room", closest: null } } : decideTmux(request, true, rows);
+}
+
+async function decideTmux(request: PaneRunPlacementRequest, mainWindowFull: boolean, loaded?: SessionRows): Promise<PaneRunSplitDecision> {
+	const { task, selfPaneId, below } = request;
+	const rows = loaded ?? (await listSessionRows(request));
+	if (!Array.isArray(rows)) return rows;
 	const aux = new Set(rows.filter((row) => isAuxiliaryOutputCommand(task.id, row.startCommand)).map((row) => row.paneId));
 	const nonAux = rows.filter((row) => !aux.has(row.paneId) && !row.dead);
 	const byAge = [...nonAux].sort((a, b) => tmuxPaneOrdinal(a.paneId) - tmuxPaneOrdinal(b.paneId));
@@ -103,17 +135,17 @@ async function decideTmux({ task, socket, selfPaneId, below }: PaneRunPlacementR
 	if (!main) return { kind: "unplanned", reason: "the session has no pane that is not dev3 output" };
 
 	// Only the main pane's window: a split never lands on a tab the user is not
-	// looking at because some older output pane happens to live there.
-	const candidates: PaneSplitCandidate[] = rows
-		.filter((row) => aux.has(row.paneId) && !row.dead && row.windowId === main.windowId)
-		.map((row) => ({ paneId: row.paneId, cols: row.width, rows: row.height, order: tmuxPaneOrdinal(row.paneId) }));
-
-	const inMainWindow = planPaneSplit({
-		main: { paneId: main.paneId, cols: main.width, rows: main.height, order: tmuxPaneOrdinal(main.paneId) },
-		auxiliary: candidates,
-		orientations: orientationsFor(below),
-		separator: 1,
-	});
+	// looking at because some older output pane happens to live there. A full laid-out window plans nothing.
+	const inMainWindow: PaneSplitPlan = mainWindowFull
+		? { kind: "no-room", closest: null }
+		: planPaneSplit({
+				main: { paneId: main.paneId, cols: main.width, rows: main.height, order: tmuxPaneOrdinal(main.paneId) },
+				auxiliary: rows
+					.filter((row) => aux.has(row.paneId) && !row.dead && row.windowId === main.windowId)
+					.map((row) => ({ paneId: row.paneId, cols: row.width, rows: row.height, order: tmuxPaneOrdinal(row.paneId) })),
+				orientations: orientationsFor(below),
+				separator: 1,
+			});
 	if (inMainWindow.kind === "split") return decision(inMainWindow);
 
 	// Overflow: a window holding nothing but dev3 output is a window dev3 opened for
@@ -148,12 +180,10 @@ async function decideNative({ task, selfPaneId, below }: PaneRunPlacementRequest
 	// The SplitTree is the exact geometry; a pane's own cols/rows can be stale (a
 	// pane no view has attached to keeps its spawn size). The grid is scaled from
 	// the main pane, the one the user is actually looking at.
-	const mainRect = rects.get(main.paneId)!;
-	const gridCols = mainRect.width > 0 ? main.cols / mainRect.width : main.cols;
-	const gridRows = mainRect.height > 0 ? main.rows / mainRect.height : main.rows;
+	const grid = windowCellsFromPane(main, rects.get(main.paneId)!);
 	const cellsOf = (paneId: string) => {
 		const rect = rects.get(paneId)!;
-		return { cols: Math.round(rect.width * gridCols), rows: Math.round(rect.height * gridRows) };
+		return { cols: Math.round(rect.width * grid.cols), rows: Math.round(rect.height * grid.rows) };
 	};
 
 	const candidates: PaneSplitCandidate[] = live

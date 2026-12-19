@@ -4,15 +4,19 @@
  * sign-in sessions are `harness/sign-in.ts`.
  */
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../../shared/harness-accounts";
+import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../../shared/harness-context-limits";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import {
 	defaultHarnessAccountsRoot,
 	harnessAccountDir,
 	isRegisteredHarnessAccount,
 	listHarnessAccounts,
+	readHarnessContextLimits,
+	readPiCompactionReserve,
 	removeHarnessAccount,
 	renameHarnessAccount,
 	setDefaultHarnessAccount,
+	writeHarnessContextLimits,
 } from "../harness/accounts";
 import { harnessSignInWorker, retireHarnessAccountWorker, stopHarnessAccountWorker } from "../harness/runner";
 import { HarnessSignIns, type SignInDeps } from "../harness/sign-in";
@@ -66,6 +70,18 @@ export const harnessAccountsHandlers = {
 		requireOn();
 		renameHarnessAccount(params.accountId, params.label, deps.root);
 		return changed();
+	},
+	async getHarnessContextLimits(params: { accountId: string }): Promise<HarnessContextLimitsState> {
+		requireOn();
+		requireAccount(params.accountId);
+		return { setting: readHarnessContextLimits(params.accountId, deps.root), piReserve: readPiCompactionReserve(params.accountId, deps.root) };
+	},
+	/** Applies from each task's next turn: the host reads the limits as it starts one. */
+	async setHarnessContextLimits(params: { accountId: string; setting: HarnessContextLimitsSetting }): Promise<HarnessContextLimitsState> {
+		requireOn();
+		requireAccount(params.accountId);
+		const setting = writeHarnessContextLimits(params.accountId, params.setting, deps.root);
+		return { setting, piReserve: readPiCompactionReserve(params.accountId, deps.root) };
 	},
 	async setDefaultHarnessAccount(params: { accountId: string }): Promise<HarnessAccountsState> {
 		requireOn();

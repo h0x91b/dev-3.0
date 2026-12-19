@@ -9,7 +9,9 @@ import type { GlobalSettings } from "./global-settings";
 import { taskUsesWorktree, type Project } from "./project";
 import type { Label } from "./labels-columns";
 import { getTaskOverview, taskSeqLabel } from "./task-display";
+import type { ApprovalBatch } from "../approval-batch";
 import type { ApprovalReason } from "../approval-reason";
+import type { HarnessThinkingLevel } from "../harness-conversation";
 
 /** One row of the Launch modal: the agent + configuration to run, plus the
  *  per-launch managed account (`undefined` → the registry default; `null` → the
@@ -22,6 +24,8 @@ export interface LaunchVariant {
 	/** Per-launch AWS profile pick for a Bedrock agent: `undefined` → the agent's
 	 *  default; `null` → none; a name → that `ProviderSettings.profiles` entry. */
 	bedrockProfile?: string | null;
+	/** dev3's own harness only, saved as `Task.harnessThinkingLevel`: `undefined` keeps the task's; `null` → Default. */
+	harnessThinkingLevel?: HarnessThinkingLevel | null;
 }
 
 /**
@@ -118,6 +122,7 @@ export interface PendingMergeOffer {
 	taskId: string;
 	projectId: string;
 	taskTitle: string;
+	/** What landed: the task's branch, or a review task's reviewed PR (`#N title`). */
 	branchName: string;
 	fingerprint: string;
 	subject: TaskDialogSubject;
@@ -151,6 +156,8 @@ export interface AgentCompletionRequest {
 	subject: TaskDialogSubject;
 	/** Why the agent asks (`--reason`), plain text. */
 	reason?: ApprovalReason;
+	/** Asked together with other tasks by one CLI call: shown in one batch dialog. */
+	batch?: ApprovalBatch;
 	/** Set when another task's agent asks, not this task's own. */
 	requester?: ApprovalRequester;
 	/** Not running and no worktree: approving deletes nothing. */
@@ -179,6 +186,8 @@ export interface AgentCancellationRequest {
 	branchKept?: boolean;
 	/** Why the agent asks (`--reason`), plain text. */
 	reason?: ApprovalReason;
+	/** Asked together with other tasks by one CLI call: shown in one batch dialog. */
+	batch?: ApprovalBatch;
 	/** Set when another task's agent asks, not this task's own. */
 	requester?: ApprovalRequester;
 	/** The task is not running (To Do and the like). */
@@ -196,7 +205,18 @@ export interface AgentCancellationRequest {
  */
 export interface AgentLaunchRequest {
 	/** CLI +Agent request: one pane, not a task/variant launch. */
-	spawn?: { choice: LaunchVariant; prompt?: string; handoff: boolean; window?: string };
+	spawn?: {
+		choice: LaunchVariant;
+		prompt?: string;
+		handoff: boolean;
+		window?: string;
+		/** The handoff retells this agent's own conversation (`--from`). */
+		handoffFrom?: { paneId: string; agent: string };
+		/** The new agent takes over as the task's main agent (`--as-main`, or closing the main). */
+		asMain?: boolean;
+		/** The agent the handoff came from closes after its current turn (`--close-source`). */
+		closeSource?: boolean;
+	};
 	/** `dev3 agent resume`: restore these saved panes. The dialog offers no agent choice, only the
 	 *  Claude account; `accountId` is the current pick (undefined keeps each pane's saved account). */
 	resume?: { panes: ResumeDialogPane[]; accountId?: string | null };
@@ -235,6 +255,8 @@ export interface AgentLaunchRequest {
 	 * An urgent agent's helpers inherit its urgency instead of sinking to P3.
 	 */
 	defaultPriority: TaskPriority;
+	/** The target's stored dev3 effort: a kept Effort pick starts on it instead of Default (review 2680 delta N-b). */
+	taskThinkingLevel?: HarnessThinkingLevel;
 	/**
 	 * May the user turn this launch into a variant group? Only a plain `todo`
 	 * task that is not already in a group can be spawned as variants; anything
@@ -250,6 +272,8 @@ export interface AgentLaunchRequest {
 	autoApproveAt: number | null;
 	/** Why the requester asks (`--reason`), plain text; the dialog already names who asked. */
 	reason?: ApprovalReason;
+	/** Asked together with other tasks by one CLI call: shown in one batch dialog. */
+	batch?: ApprovalBatch;
 }
 
 /**

@@ -43,7 +43,7 @@ interface CachedPreview {
 	preview: HandoffPreview;
 }
 
-/** Newest-transcript fingerprint → preview, so reopening + Agent parses nothing unless the file moved. */
+/** Per scanned scope: newest-transcript fingerprint → preview, so reopening + Agent parses nothing unless the file moved. */
 const previewCache = new Map<string, CachedPreview>();
 /** One scan per worktree at a time: reopening the dialog joins the running one. */
 const previewsInFlight = new Map<string, Promise<HandoffPreview | null>>();
@@ -81,8 +81,8 @@ export function previewTaskHandoff(
 ): Promise<HandoffPreview | null> {
 	const worktreePath = task.worktreePath;
 	if (!worktreePath) return Promise.resolve(null);
-	// Keyed by task too: tasks sharing one folder must not share a preview.
-	const key = `${task.id}\0${worktreePath}`;
+	// Keyed by task too: tasks sharing one folder must not share a preview; by scope, so one pane's is not another's.
+	const key = `${task.id}\0${worktreePath}\0${options.sessionIds?.join(",") ?? "*"}`;
 	const running = previewsInFlight.get(key);
 	if (running) return running;
 	const scan = scanPreview(key, worktreePath, options.home ?? homedir(), options.sessionIds ?? null)

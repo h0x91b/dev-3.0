@@ -1,6 +1,7 @@
 /**
  * The file a running tmux server executes, as the kernel reports it, and whether that file is gone.
- * Shared by the app's "Restart terminals" notice and `dev3 doctor`.
+ * Read only by `dev3 doctor`: the app's "Restart terminals" pill never looks at the file
+ * (decisions/2026/12/18/restart-terminals-only-on-tmux-version-change.md).
  * See decisions/2026/11/24/tmux-server-runs-from-a-hardlink-mirror.md.
  */
 
@@ -37,4 +38,15 @@ export function executableDeleted(executable: ServerExecutable, inodeAt: (path: 
 	if (executable.inode === null) return false;
 	const onDisk = inodeAt(executable.path);
 	return onDisk !== null && onDisk !== executable.inode;
+}
+
+/**
+ * The bundle mirror the server runs from (its dir is named by the inode, whatever path lsof names), or null.
+ * `orphaned`: the mirror holds the file's only link, so an update or reinstall replaced its bundle, and
+ * tccd stops crediting the server. See decisions/2026/12/11/stale-tmux-server-pill.md.
+ */
+export function serverMirror(executable: ServerExecutable, mirrorRoot: string, exists: (path: string) => boolean): { dir: string; orphaned: boolean } | null {
+	if (executable.inode === null) return null;
+	const dir = `${mirrorRoot}/${executable.inode}`;
+	return exists(dir) ? { dir, orphaned: executable.links === 1 } : null;
 }

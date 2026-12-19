@@ -1,8 +1,10 @@
+import { type ApprovalBatch, approvalBatchField, soundBatchField } from "../../shared/approval-batch";
 import type { AgentMessageSource, Project, ResetKeptBranch, Task, TaskPriority, TaskResetConsent, TaskResetResult, TaskStatus } from "../../shared/types";
 import { agentReplyCommand, seqIsShared } from "../../shared/agent-message-envelope";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../../shared/external-senders";
 import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchAutoApproveMs, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, isAttachedRepoInTaskFolder, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
 import { coordinatorLaunchDefault } from "../../shared/coordinator-launch";
+import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
 import { createAgentRequest, getAgentRequestState, joinAgentRequest, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
 import * as data from "../data";
@@ -168,7 +170,7 @@ export async function requestDestructiveApproval(
 		if (task.selfCompletion !== true) {
 			throw new Error(SELF_COMPLETION_NOT_ALLOWED);
 		}
-		const forced = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus });
+		const forced = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, ...soundBatchField(params) });
 		return { approved: true, task: forced };
 	}
 	const push = getPushMessage();
@@ -193,6 +195,7 @@ export async function requestDestructiveApproval(
 		...(kind !== "reset" && !taskNeedsReset(task) && !isAttachedRepoInTaskFolder(task) ? { nothingToDestroy: true } : {}),
 		...(source ? { requester: { taskId: source.taskId, seq: source.seq, title: source.title ?? "", senderId: null, ...(source.variantIndex != null && source.seqShared ? { variantIndex: source.variantIndex } : {}), projectId: source.projectId ?? project.id, ...(sourceBoard ? { projectName: sourceBoard } : {}), ...(sameBoard ? { sameBoard } : {}) } } : {}),
 		...approvalReasonFromParams(params, source ? { seq: source.seq, title: source.title ?? "" } : null),
+		...approvalBatchField(params),
 	};
 
 	let request: { requestId: string; decision: Promise<{ approved: boolean; stale?: boolean; attachedRepo?: string | null }> };
@@ -265,7 +268,8 @@ export async function requestDestructiveApproval(
 	// Every caller joined to this request lands here; a repeat move to the same
 	// status is a no-op in the lifecycle machine.
 	try {
-		const updated = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, approvedAttachedRepo: attachedRepo ?? null });
+		// Rows of one bulk call are answered together: they share one chime.
+		const updated = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, approvedAttachedRepo: attachedRepo ?? null, ...soundBatchField(params) });
 		return { approved: true, task: updated };
 	} catch (err) {
 		// The lifecycle hands back only the message, so the leftover is read off disk.
@@ -379,6 +383,8 @@ export async function requestAgentLaunchApproval(opts: {
 	reason?: ApprovalReason;
 	/** The target's open dependencies: the dialog names them, the start is still the user's call. */
 	openDependencies?: ResolvedDependency[];
+	/** One CLI call asked to start several tasks: the dialog groups them. */
+	batch?: ApprovalBatch;
 	/** The user approved this start ahead of time (a start-after "Start without asking"): no dialog, `suggested` launches. */
 	preApproved?: boolean;
 }): Promise<LaunchApprovalOutcome> {
@@ -417,6 +423,7 @@ async function askLaunchApproval(opts: {
 	defaultPriority: TaskPriority;
 	reason?: ApprovalReason;
 	openDependencies?: ResolvedDependency[];
+	batch?: ApprovalBatch;
 }) {
 	const { project, task, targetStatus, requester, suggested, defaultPriority } = opts;
 	const push = getPushMessage();
@@ -461,11 +468,13 @@ async function askLaunchApproval(opts: {
 		// recognizes which task an agent wants to set running.
 		subject,
 		defaultPriority,
+		...(isHarnessThinkingLevel(task.harnessThinkingLevel) ? { taskThinkingLevel: task.harnessThinkingLevel } : {}),
 		canAddVariants: canSpawnAsVariants(task),
 		autoApproveAt,
 		...(suggested ? { suggested } : {}),
 		...(opts.reason ? { reason: opts.reason } : {}),
 		...(opts.openDependencies?.length ? { openDependencies: opts.openDependencies.map((d) => d.seq) } : {}),
+		...(opts.batch ? { batch: opts.batch } : {}),
 	});
 
 	return decision;

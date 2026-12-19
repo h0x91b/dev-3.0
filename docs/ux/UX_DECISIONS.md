@@ -12,24 +12,20 @@ else, so never compact them by deleting it.
 
 2026-12-16 - A task's priority badge is its picker everywhere but the `#ref` preview (yaml `priority_badge_picker`). Why: decisions/2026/12/16/priority-badge-is-a-picker-everywhere.md.
 
+2026-12-11 - Stale tmux server = header pill at every width, not a launch toast (yaml `global_header`). Why: decisions/2026/12/11/stale-tmux-server-pill.md.
+
 2026-11-21 - Named saved views are presets atop the board view `Select` (bible §5.11, yaml `board_view_host`). Why: decisions/2026/11/21/named-saved-views-are-presets.md.
 
-## 2026-11-09 — Completion asks: dialog by default, a bar in the agent's pane on request
-- **Rule:** bible §10 "merge/agent completion ask", yaml `task_info_panel.completion_strip`.
-- **Why:** decisions/2026/11/09/completion-offer-style-setting.md.
+2026-11-09 — Completion asks: dialog by default, a bar in the agent's pane on request: bible §10 "merge/agent completion ask", yaml `task_info_panel.completion_strip`. Why: decisions/2026/11/09/completion-offer-style-setting.md.
 
-## 2026-11-09 — The user's own Complete/Cancel confirms beside the clicked button
-- **Rule:** bible §10 "the user's own one-click Complete/Cancel", yaml `popover.own_click_confirm`.
-- **Why:** decisions/2026/11/07/user-completion-confirm-anchored-not-modal.md.
+2026-11-09 — The user's own Complete/Cancel confirms beside the clicked button: bible §10 "the user's own one-click Complete/Cancel", yaml `popover.own_click_confirm`. Why: decisions/2026/11/07/user-completion-confirm-anchored-not-modal.md.
 
 2026-11-07 — Cards and sidebar rows show created + freshness-tinted last-activity stamps (yaml `task_card.age_stamps`). Why: decisions/2026/11/07/task-age-stamps-freshness.md.
 
 ## 2026-11-04 — A gone pre-strict agent path warns, not fails
 - **Rule:** PATH fallback + toast with Reset path; record `grandfather-stale-custom-agent-paths`.
 
-## 2026-11-01 — Board views: one board, many views
-- **Rule:** a view is never a destination, switched from the filter-row Select, `V 1–9`/`V V`, ⇧⌘P and View → Board View (bible §5.11, yaml `board-view-is-not-a-destination`).
-- **Why:** decisions/2026/10/31/board-host-cordis-provision.md.
+2026-11-01 — Board views: one board, many views: a view is never a destination, switched from the filter-row Select, `V 1–9`/`V V`, ⇧⌘P and View → Board View (bible §5.11, yaml `board-view-is-not-a-destination`). Why: decisions/2026/10/31/board-host-cordis-provision.md.
 
 ## 2026-10-27 — CPU and disk pills, earned by user-set levels
 - **Rule:** yaml `global_header.ambient_resource_readout`.
@@ -141,17 +137,11 @@ One round floating button over the canvas, only while that pane is scrolled up, 
 ## 2026-08-22 — Blast-radius copy is not an info icon; the nav budget is 8, spent
 - **Rule:** a dialog acting on the user's own files or remotes states what dev3 writes, where, and what it pushes — bible §10, §4/§9. **Why:** `decisions/2026/08/22/blast-radius-copy-is-not-an-info-icon.md`.
 
-## 2026-08-22 — First run advertises help mode; the tour ban is lifted
-- **Rule:** the header `?` rests highlighted on `dashboard`/`project`/`task`/`project-settings` until help mode is opened once; the first-run panel takes the stats card's slot rather than adding one; an empty state may not name a control its column lacks; no tips at zero tasks. Bible §5.4a, §5.4, §10; tours are now §5.4b.
-- **Why:** `decisions/2026/08/22/first-run-advertises-help-mode.md`.
+2026-08-22 — First run advertises help mode; the tour ban is lifted: the header `?` rests highlighted on `dashboard`/`project`/`task`/`project-settings` until help mode is opened once; the first-run panel takes the stats card's slot rather than adding one; an empty state may not name a control its column lacks; no tips at zero tasks. Bible §5.4a, §5.4, §10; tours are now §5.4b. Why: decisions/2026/08/22/first-run-advertises-help-mode.md.
 
-## 2026-08-21 — Prompt presets share one picker under the description
-- **Rule:** preamble-injecting task types (Coordinator, PR review) live in one `Task type` radiogroup under the description, never as scattered toggles — `CreateTaskModal.tsx`.
-- **Why:** `decisions/2026/08/21/coordinator-task-type-preset.md`.
+2026-08-21 — Prompt presets share one picker under the description: preamble-injecting task types (Coordinator, PR review) live in one `Task type` radiogroup under the description, never as scattered toggles — `CreateTaskModal.tsx`. Why: decisions/2026/08/21/coordinator-task-type-preset.md.
 
-## 2026-08-21 — The manifest owns placement; the `better-*` skills own craft
-- **Rule:** `ux-principal` is mandatory only for a change that adds a destination, surface or action (or pushes a budget); craft on an existing control goes to the owning `better-*` skill. §9a keeps only dev3's deltas — bible §1/§9a.
-- **Why:** `decisions/2026/08/21/split-ux-principal-from-the-better-skills.md`.
+2026-08-21 — The manifest owns placement; the `better-*` skills own craft: `ux-principal` is mandatory only for a change that adds a destination, surface or action (or pushes a budget); craft on an existing control goes to the owning `better-*` skill. §9a keeps only dev3's deltas — bible §1/§9a. Why: decisions/2026/08/21/split-ux-principal-from-the-better-skills.md.
 
 ## 2026-08-20 — The board card carries the dev server: one split control, open | stop
 
@@ -760,7 +750,12 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-12 — Harness conversation replaces the terminal slot; one docked composer (bible §5).
 2026-12-12 — dev3 harness: Accounts block + HarnessSignInModal (Own harness on); `dev3-harness-account-kind`.
 2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, account row = its own harness accounts, no "Runs in" on New Task. Why: one launch pipeline; `decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`.
-2026-12-12 — dev3 variant: account fixed (read-only label); the model is picked like `/model`, saved on the task, divider in the transcript. Rejected: per-message account.
+2026-12-18 — dev3 composer: one settings chip (model + context %) replaces the account/model line; its popover holds model, effort, read-only account, usage. Rejected: separate model and effort controls, a usage notice. `harness-composer-settings-chip`.
 2026-12-12 — Harness UI slots: extension panels = ⇧⌘P-only dock tabs. Rejected: a strip by the composer. `harness-ui-plugin-slots`.
+2026-12-16 — Requests one CLI call bundled (`--task a,b,c`) share one checklist modal with per-row exclude; unbundled asks keep the pager. Why: the agent framed them as one decision; unsaved-work rows start excluded. A row unfolds to its task's overview, description and notes; opening a task sets the modal aside into a bottom bar until Back to request. `batch-agent-approvals`.
 2026-12-16 — Agent confirms waiting together share one dialog: pager `N of M`, ‹ › and ←/→, answering shows the next in place. Rejected: a list, a bulk accept. `stack-agent-requests-in-one-dialog`.
 2026-12-16 — A `#N` naming another task in app copy is a link; following it never answers an agent ask (bible §10). Why: `decisions/2026/12/16/task-numbers-in-app-copy-are-links.md`.
+2026-12-17 — Media viewer annotating is on by default; its switch, marker tools and Comments toggle sit in a strip between the chrome and the stage, never over the picture (a ring on the stage marks it on). Rejected: a tool rail on the stage, header icons, a tip. `media-annotate-on-by-default`.
+2026-12-18 — A dev3 conversation's side panels are the task dock: Session tab first and unclosable, `+` lists built-ins, Hide/⌘\ with a Show pill. Rejected: a new inspector column. `harness-side-panels-are-the-task-dock`.
+2026-12-18 — A dev3 conversation's waiting decisions (ask_user, parked calls) dock above the composer, one at a time, a tab each; the stream keeps a one-line marker, answered ones stay inline as records. Rejected: inline cards that scroll away, the Session tab alone. `harness-side-panels-are-the-task-dock`.
+2026-12-19 — Two or more merged-branch asks share one checklist grouped by project: Complete ticked (one chime), the rest Not now; `I'll complete it myself` in a row menu; a lone ask keeps the single dialog. Rejected: paging them, folding them into the agent batch. `batch-merged-completion-offers`.

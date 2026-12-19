@@ -104,6 +104,10 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	// One row per variant the launch will start. Exactly one until the user adds
 	// more — approving without touching anything must never mint a group.
 	const [variants, setVariants] = useState<LaunchVariant[]>([{ agentId: null, configId: null }]);
+	// Mirrors `variants` synchronously so back-to-back picker callbacks in one tick
+	// (e.g. clearing `accountId` before updating `agentId`) compose instead of overwriting.
+	const variantsRef = useRef<LaunchVariant[]>(variants);
+	variantsRef.current = variants;
 	// Seeded from the request: the target's own priority, or the requesting task's
 	// when it never had one (issue #1496). Editable — this launch is the moment to
 	// decide how urgent the new task is.
@@ -145,7 +149,9 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 				// A requester's suggestion only preselects; one naming an agent that has
 				// since disappeared falls back to the default rather than an empty picker.
 				const suggested = request.suggested && a.some((agent) => agent.id === request.suggested?.agentId) ? request.suggested : null;
-				setVariants([request.spawn?.choice ?? suggested ?? defaultVariant(a, gs)]);
+				const initial = [request.spawn?.choice ?? suggested ?? defaultVariant(a, gs)];
+				variantsRef.current = initial;
+				setVariants(initial);
 			}).catch(() => {
 				if (!cancelled && !loaded) setLoadFailed(true);
 			});
@@ -251,7 +257,9 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 		reportChoice({ variants: [], resumeAccountId: accountId });
 	}
 
-	function updateVariants(next: LaunchVariant[]) {
+	function updateVariants(nextOrUpdater: LaunchVariant[] | ((prev: LaunchVariant[]) => LaunchVariant[])) {
+		const next = typeof nextOrUpdater === "function" ? nextOrUpdater(variantsRef.current) : nextOrUpdater;
+		variantsRef.current = next;
 		setVariants(next);
 		reportChoice({ variants: next, ...(request.spawn ? {} : { priority }) });
 	}
@@ -342,6 +350,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							: sessionAction?.kind === "wake-shell" ? t("agentLaunch.titleWakeShell")
 							: sessionAction?.kind === "wake-dev3" ? t("agentLaunch.titleWakeDev3")
 							: sessionAction?.kind === "close-agent" ? t("agentLaunch.titleCloseAgent")
+							: sessionAction?.kind === "make-main" ? t("agentLaunch.titleMakeMain")
 							: request.resume ? t("agentLaunch.titleResume") : request.spawn ? t("agentLaunch.titleSpawn") : request.scratch ? t("agentLaunch.titleScratch") : t("agentLaunch.title")}
 					</h2>
 
@@ -387,7 +396,15 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							<pre className={`text-fg-2 text-sm whitespace-pre-wrap break-words max-h-40 overflow-y-auto ${mask}`}>{request.spawn.prompt}</pre>
 						</div>
 					)}
-					{request.spawn?.handoff && <p className="text-fg-3 text-xs">{t("agentLaunch.spawnHandoff")}</p>}
+					{request.spawn?.handoff && (
+						<p className="text-fg-3 text-xs">
+							{request.spawn.handoffFrom
+								? t("agentLaunch.spawnHandoffFrom", { agent: request.spawn.handoffFrom.agent, pane: request.spawn.handoffFrom.paneId })
+								: t("agentLaunch.spawnHandoff")}
+						</p>
+					)}
+					{request.spawn?.asMain && <p className="text-fg-3 text-xs">{t("agentLaunch.spawnAsMain")}</p>}
+					{request.spawn?.closeSource && <p className="text-fg-3 text-xs">{t("agentLaunch.spawnCloseSource")}</p>}
 					{request.spawn?.window && <p className={`text-fg-3 text-xs ${mask}`}>{t("agentLaunch.spawnWindow", { name: request.spawn.window })}</p>}
 
 					{/* Only speaks up under real pressure, and the forecast scales with
@@ -407,6 +424,8 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 								? t("agentLaunch.wakeDev3Note")
 								: sessionAction.kind === "close-agent"
 								? t("agentLaunch.closeAgentNote", { agent: sessionAction.agentLabel, pane: sessionAction.paneId })
+								: sessionAction.kind === "make-main"
+								? t("agentLaunch.makeMainNote", { agent: sessionAction.agentLabel, pane: sessionAction.paneId })
 								: sessionAction.dev3
 								? t("task.hibernateConfirmBodyDev3")
 								: sessionAction.paneCount > 1
@@ -475,17 +494,29 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 										agentId={variant.agentId}
 										configId={variant.configId}
 										agentAvailability={agentAvailability}
-										onChange={(next) => updateVariants(
-											variants.map((v, i) => (i === index ? { ...v, ...next } : v)),
+										onChange={(next) => updateVariants((prev) =>
+											prev.map((v, i) => (i === index ? { ...v, ...next } : v)),
 										)}
 										accountId={variant.accountId}
 										projectId={request.projectId}
-										onAccountChange={(accountId) => updateVariants(
-											variants.map((v, i) => (i === index ? { ...v, accountId } : v)),
+										onAccountChange={(accountId) => updateVariants((prev) =>
+											prev.map((v, i) => {
+												if (i !== index) return v;
+												if (accountId === undefined) {
+													const { accountId: _dropped, ...rest } = v;
+													return rest;
+												}
+												return { ...v, accountId };
+											}),
 										)}
 										bedrockProfile={variant.bedrockProfile}
-										onBedrockProfileChange={(bedrockProfile) => updateVariants(
-											variants.map((v, i) => (i === index ? { ...v, bedrockProfile } : v)),
+										onBedrockProfileChange={(bedrockProfile) => updateVariants((prev) =>
+											prev.map((v, i) => (i === index ? { ...v, bedrockProfile } : v)),
+										)}
+										thinkingLevel={variant.harnessThinkingLevel}
+										taskThinkingLevel={request.taskThinkingLevel ?? null}
+										onThinkingLevelChange={(harnessThinkingLevel) => updateVariants((prev) =>
+											prev.map((v, i) => (i === index ? { ...v, harnessThinkingLevel } : v)),
 										)}
 										// Labels once, above the first row only — repeating them per
 										// variant is the vertical bloat the Launch modal already rejected.
@@ -560,6 +591,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							{t(sessionAction?.kind === "hibernate" ? "agentLaunch.autoHibernateIn"
 								: sessionAction?.kind === "wake-shell" || sessionAction?.kind === "wake-dev3" ? "agentLaunch.autoWakeIn"
 								: sessionAction?.kind === "close-agent" ? "agentLaunch.autoCloseAgentIn"
+								: sessionAction?.kind === "make-main" ? "agentLaunch.autoMakeMainIn"
 								: request.resume ? "agentLaunch.autoResumeIn" : "agentLaunch.autoApproveIn", { time: formatCountdown(secondsLeft) })}
 						</p>
 					)}
@@ -607,11 +639,13 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							? sessionAction?.kind === "hibernate" ? t("agentLaunch.hibernating")
 								: sessionAction?.kind === "wake-shell" || sessionAction?.kind === "wake-dev3" ? t("agentLaunch.waking")
 								: sessionAction?.kind === "close-agent" ? t("agentLaunch.closingAgent")
+								: sessionAction?.kind === "make-main" ? t("agentLaunch.makingMain")
 								: request.resume ? t("agentLaunch.resuming") : t("agentLaunch.launching")
 							: sessionAction?.kind === "hibernate" ? t("task.hibernateConfirmCta")
 							: sessionAction?.kind === "wake-shell" ? t("terminal.wakeShell")
 							: sessionAction?.kind === "wake-dev3" ? t("agentLaunch.wakeDev3")
 							: sessionAction?.kind === "close-agent" ? t("agentLaunch.closeAgent")
+							: sessionAction?.kind === "make-main" ? t("agentLaunch.makeMain")
 							: request.resume ? t("agentLaunch.resume")
 							: variants.length > 1
 								? t.plural("agentLaunch.launchVariants", variants.length)

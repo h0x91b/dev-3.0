@@ -21,6 +21,16 @@ function state(
 }
 
 describe("task lifecycle transition table", () => {
+	it("publishes a late limit without repeating the status transition", () => {
+		const target = { status: "user-questions", customColumnId: null } as const;
+		for (const from of ["in-progress", "user-questions"] as const) {
+			const result = transition(state(from), { type: "moveRequested", target, usageLimit: { resetsAt: 123 } });
+			expect(result.effects).toContainEqual(expect.objectContaining({ type: "persistColumn", usageLimit: { resetsAt: 123 } }));
+			expect(result.effects).toContainEqual(expect.objectContaining({ type: "push", message: "taskUpdated" }));
+			if (from === "user-questions") expect(result.effects).toHaveLength(2);
+		}
+	});
+
 	it("keeps a late bell from overriding a Stop-hook review move", () => {
 		const reviewed = transition(state("in-progress"), {
 			type: "moveRequested",
@@ -1230,6 +1240,13 @@ describe("hibernation", () => {
 			const result = transition(active(), {
 				type: "hibernateRequested", inactivity: { lastActivityAt: 1, timeoutMinutes: 60 },
 			});
+			expect(result.next.facts.hibernated).toBe(true);
+			expect(result.effects.map(effect => effect.type)).toContain("destroyTaskPty");
+			expect(result.effects.map(effect => effect.type)).not.toContain("reapWorktreeProcesses");
+		}
+		{
+			// Restart terminals ends only tmux children: an IDE terminal in the worktree survives.
+			const result = transition(active(), { type: "hibernateRequested", forTerminalRestart: true });
 			expect(result.next.facts.hibernated).toBe(true);
 			expect(result.effects.map(effect => effect.type)).toContain("destroyTaskPty");
 			expect(result.effects.map(effect => effect.type)).not.toContain("reapWorktreeProcesses");

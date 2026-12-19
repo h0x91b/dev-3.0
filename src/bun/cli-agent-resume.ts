@@ -1,4 +1,5 @@
 import type { Project, Task } from "../shared/types";
+import type { ApprovalBatch } from "../shared/approval-batch";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { ACTIVE_STATUSES } from "../shared/types";
 import type { CliResumeOutcome, ResumeDialogPane, ResumeUnavailableReason, ResumePaneReport } from "../shared/agent-resume";
@@ -19,6 +20,8 @@ interface ResumeOptions {
 	accountId?: string | null;
 	/** Why the requester asks (`--reason`), shown in the dialog. */
 	reason?: ApprovalReason;
+	/** One CLI call asked for several tasks: the dialog groups them. */
+	batch?: ApprovalBatch;
 }
 
 function unavailable(task: Task, reason: ResumeUnavailableReason, message: string, panes?: ResumePaneReport[]): CliResumeOutcome {
@@ -57,9 +60,9 @@ async function preflight(project: Project, task: Task, accountId: string | null 
 }
 
 /** A resume restores the saved harness and config, so the dialog offers no agent choice — only the Claude account. */
-function askUser(project: Project, task: Task, requester: LaunchRequester, panes: ResumeDialogPane[], accountId: string | null | undefined, reason: ApprovalReason | undefined) {
+function askUser(project: Project, task: Task, requester: LaunchRequester, panes: ResumeDialogPane[], accountId: string | null | undefined, { reason, batch }: Pick<ResumeOptions, "reason" | "batch">) {
 	return askSessionApproval({
-		project, task, requester, reason,
+		project, task, requester, reason, batch,
 		subject: { resume: { panes, ...(accountId !== undefined ? { accountId } : {}) } },
 		alreadyPending: "Another launch approval is pending for this task — answer it before resuming.",
 	});
@@ -72,7 +75,7 @@ async function performResume(opts: ResumeOptions): Promise<CliResumeOutcome> {
 	if ("refused" in checked) return checked.refused;
 	let current = task;
 	if (requester) {
-		const answer = await askUser(project, task, requester, checked.panes, accountId, opts.reason);
+		const answer = await askUser(project, task, requester, checked.panes, accountId, opts);
 		if (!answer.approved) return { outcome: "declined", taskId: task.id, seq: task.seq, ...(answer.stale ? { stale: true } : {}) };
 		if (answer.resumeAccountId !== undefined) accountId = answer.resumeAccountId;
 		current = await sameRunAfterApproval(project, task, "The target task's run changed while waiting — nothing was resumed.");

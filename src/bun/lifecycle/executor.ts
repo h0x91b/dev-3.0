@@ -930,8 +930,25 @@ export async function captureCompletedDiffStats(
 	}
 }
 
-export function emitTaskSound(status: TaskSoundStatus, taskId: string): void {
+// Batch ids that already chimed, with when. A bulk approval answers every row
+// at once, so N completions would otherwise play N chimes back to back. Kept
+// past the CLI's 10-minute approval wait, then forgotten.
+const chimedSoundBatches = new Map<string, number>();
+const SOUND_BATCH_TTL_MS = 15 * 60_000;
+
+function firstChimeOfBatch(batchId: string): boolean {
+	const now = Date.now();
+	for (const [id, at] of chimedSoundBatches) {
+		if (now - at > SOUND_BATCH_TTL_MS) chimedSoundBatches.delete(id);
+	}
+	if (chimedSoundBatches.has(batchId)) return false;
+	chimedSoundBatches.set(batchId, now);
+	return true;
+}
+
+export function emitTaskSound(status: TaskSoundStatus, taskId: string, batchId?: string): void {
 	if (!isTaskSoundEnabled(loadSettingsSync(), status)) return;
+	if (batchId && !firstChimeOfBatch(batchId)) return;
 	const payload: BunMessagePayload<"taskSound"> = { status, taskId };
 	getPushMessage()?.("taskSound", payload);
 }
@@ -1128,7 +1145,7 @@ function pushEffect(effect: Extract<LifecycleEffect, { type: "push" }>, ctx: Lif
 				taskId: ctx.sourceTask.id,
 				projectId: ctx.project.id,
 				taskTitle: ctx.sourceTask.customTitle || ctx.sourceTask.title,
-				branchName: finding.branchName,
+				branchName: finding.label ?? finding.branchName,
 				fingerprint: finding.fingerprint,
 				subject: buildTaskDialogSubject(ctx.sourceTask, ctx.project),
 				...(noticeOnly ? { shouldPrompt: false, shouldNotify } : {}),
@@ -1592,6 +1609,7 @@ export async function executeLifecycleEffect(
 					break;
 				case "status":
 					updates = {
+						...(effect.usageLimit ? { usageLimit: effect.usageLimit } : {}),
 						status: effect.column.status,
 						customColumnId: effect.column.customColumnId,
 					};
@@ -1786,7 +1804,7 @@ export async function executeLifecycleEffect(
 			notifyWatchedTaskEvent(ctx.task, effect.reason, ctx.project.name);
 			return {};
 		case "emitTaskSound":
-			emitTaskSound(effect.status, ctx.task.id);
+			emitTaskSound(effect.status, ctx.task.id, effect.batchId);
 			return {};
 		case "raiseQuestionsAttention":
 			pushCliAttention({ taskId: ctx.task.id, projectId: ctx.task.projectId, reason: "", kind: "questions" });

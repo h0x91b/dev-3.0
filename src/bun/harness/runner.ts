@@ -9,6 +9,10 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import { HarnessAccountWorker, type HarnessWorkerPolicy } from "./account-worker";
 import { onExtensionsStateChanged } from "../extensions";
 import { markDev3HostThread } from "./lock";
+import { createLogger } from "../logger";
+
+const log = createLogger("harness");
+const logCatalogError = (reason: string) => log.warn("Could not read the ChatGPT model list; using the cached or bundled one", { reason });
 
 export interface HarnessRuntimePaths {
 	workerPath: string;
@@ -117,6 +121,7 @@ export function harnessAccountWorker(account: HarnessAccount): HarnessAccountWor
 		chunkPath: paths.chunkPath,
 		quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
 		policy: workerPolicy,
+		onCatalogError: logCatalogError,
 	});
 	const extensionSet = account.extensionSet ?? "";
 	// One set per account at a time: the old set is what the user disabled or replaced.

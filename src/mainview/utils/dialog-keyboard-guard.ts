@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
 import { claimEscape } from "../escape-claims";
 import { dismissTopOverlayLayer, hasOverlayLayerSince, overlayLayerClock } from "./overlay-layers";
 // Evaluated before this module's body, so the input tracker still sees the keys swallowed below.
-import "../user-input-activity";
+import { noteWorkInput } from "../user-input-activity";
 
 /**
  * Keeps keystrokes that were meant for something else from answering a dialog.
@@ -85,6 +85,15 @@ function block(e: KeyboardEvent): void {
 	e.stopImmediatePropagation();
 }
 
+/**
+ * Swallows a key that must not answer yet. Text typed at a dialog nobody asked for was
+ * meant for a terminal behind it: work. A hurried or held Enter/Escape is someone answering.
+ */
+function blockStray(e: KeyboardEvent, top: GuardEntry): void {
+	block(e);
+	if (top.quietMs > 0 && isCharacter(e)) noteWorkInput();
+}
+
 function onKey(e: KeyboardEvent): void {
 	const top = stack[stack.length - 1];
 	if (!top) return;
@@ -101,7 +110,7 @@ function onKey(e: KeyboardEvent): void {
 		top.onKeyActivity?.();
 		if (!top.armed) {
 			// System combos (⌘Q, ⌘W) are not typing and do not answer the dialog.
-			if (!e.metaKey && !e.ctrlKey) block(e);
+			if (!e.metaKey && !e.ctrlKey) blockStray(e, top);
 			return;
 		}
 		// Ahead of every other window listener, so a viewer behind the dialog never sees the key (repeats included).
@@ -111,12 +120,12 @@ function onKey(e: KeyboardEvent): void {
 		}
 		if (e.repeat) {
 			// A held Space in a text field keeps typing spaces; on a button it is a press.
-			if (isSpace(e) ? isPressable(e.target) : ANSWER_KEYS.has(e.key)) block(e);
+			if (isSpace(e) ? isPressable(e.target) : ANSWER_KEYS.has(e.key)) blockStray(e, top);
 			return;
 		}
 		if (top.quietMs > 0 && isCharacter(e) && !isTextField(e.target)) {
 			top.armed = false;
-			block(e);
+			blockStray(e, top);
 			return;
 		}
 		top.fresh.add(keyId(e));

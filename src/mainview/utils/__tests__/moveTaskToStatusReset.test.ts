@@ -9,7 +9,7 @@ vi.mock("../../analytics", () => ({ trackEvent: vi.fn(), agentNameFromId: vi.fn(
 vi.mock("../../posthog", () => ({ default: { capture: vi.fn() } }));
 vi.mock("../confirmTaskCompletion", () => ({ confirmTaskCompletion: vi.fn().mockResolvedValue(true) }));
 vi.mock("../confirmTaskReset", () => ({ confirmTaskReset: vi.fn() }));
-vi.mock("../../task-sounds", () => ({ playTaskCompletionSound: vi.fn(() => true) }));
+vi.mock("../../task-sounds", () => ({ claimTaskCompletionSound: vi.fn(() => ({ clientPlayedSound: true })) }));
 
 import { LAUNCH_REQUESTED_EVENT, moveTaskToStatus, requestTaskLaunch } from "../moveTaskToStatus";
 import { api } from "../../rpc";

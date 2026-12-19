@@ -1,5 +1,5 @@
 import type { TaskSoundStatus } from "../../shared/task-sound-statuses";
-import type { AppRPCSchema, CompletedDiffStats, TaskResetConsent, TaskStatus } from "../../shared/types";
+import type { AppRPCSchema, CompletedDiffStats, Task, TaskResetConsent, TaskStatus } from "../../shared/types";
 import type { LifecycleColumn, LifecycleEvent, LifecycleRuntime, LifecycleTaskPatch, PreparationLaunch } from "./events";
 
 type BunMessagePayload<Name extends keyof AppRPCSchema["bun"]["messages"]> =
@@ -109,6 +109,7 @@ export type LifecycleEffect =
 	| ({ type: "deleteTaskRecord" } & EffectPolicy)
 	| ({
 		type: "persistColumn";
+		usageLimit?: Task["usageLimit"];
 		column: LifecycleColumn;
 		patch: "status" | "statusOnly" | "custom" | "activation" | "preparation";
 		guards?: { ifStatus?: string; ifStatusNot?: string };
@@ -135,6 +136,7 @@ export type LifecycleEffect =
 	| ({ type: "queueLaunchPrompt" } & EffectPolicy)
 	| ({ type: "notifyStatusChange"; from: TaskStatus; to: TaskStatus } & EffectPolicy)
 	| ({ type: "raisePrAttention"; reason: string } & EffectPolicy)
-	| ({ type: "emitTaskSound"; status: TaskSoundStatus } & EffectPolicy)
+	/** `batchId`: moves one bulk approval made together share one chime. */
+	| ({ type: "emitTaskSound"; status: TaskSoundStatus; batchId?: string } & EffectPolicy)
 	| ({ type: "raiseQuestionsAttention" } & EffectPolicy)
 	| LifecyclePushEffect;

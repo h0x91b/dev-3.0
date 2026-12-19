@@ -26,7 +26,7 @@ import { api } from "../../rpc";
 import { confirm } from "../../confirm";
 import { I18nProvider } from "../../i18n";
 import { agentAccountKind } from "../../../shared/agent-accounts";
-import AgentAccountIndicator from "../AgentAccountIndicator";
+import AgentAccountIndicator, { agentAccountKindFor } from "../AgentAccountIndicator";
 import ResumeAccountPicker from "../ResumeAccountPicker";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../../state";
 
@@ -112,6 +112,7 @@ function renderIndicator(
 		onSelect?: (accountId: string | null | undefined) => void;
 		onAddAccount?: () => void;
 		projectId?: string;
+		configId?: string;
 		model?: string;
 	},
 ) {
@@ -119,6 +120,7 @@ function renderIndicator(
 		<I18nProvider>
 			<AgentAccountIndicator
 				agent={agent}
+				configId={opts?.configId}
 				value={opts?.value}
 				onSelect={opts?.onSelect}
 				onAddAccount={opts?.onAddAccount}
@@ -153,7 +155,7 @@ let projectBackend: ProjectClaudeBackend | null = null;
  *  counting calls: an account signed in to the project's folder runs there, and no pick keeps the env. */
 async function fakePickLaunches(): Promise<ClaudePickLaunches> {
 	const state = (await mockedApi.request.listAgentAccounts.getMockImplementation()?.()) as AgentAccountsState;
-	const login = (await mockedApi.request.getProjectClaudeLogin.getMockImplementation()?.({ projectId: "p1" })) as ProjectClaudeLogin;
+	const login = (await mockedApi.request.getProjectClaudeLogin.getMockImplementation()?.({ projectId: "p1", purpose: "launch" })) as ProjectClaudeLogin;
 	const pinned = !!login?.configDir;
 	const accounts: ClaudePickLaunches["accounts"] = {};
 	for (const account of state.claude.accounts) {
@@ -351,7 +353,30 @@ describe("agentAccountKind", () => {
 	});
 });
 
+// A Claude preset whose command override launches Codex: its accounts come from Codex's registry.
+const claudeWithCodexPreset: CodingAgent = {
+	...claudeAgent,
+	configurations: [{ id: "via-codex", name: "Via Codex", baseCommandOverride: "codex" }],
+};
+
+describe("agentAccountKindFor", () => {
+	it("resolves the registry like the launch does: preset override, then declared family", () => {
+		expect(agentAccountKindFor(claudeWithCodexPreset, "via-codex")).toBe("codex");
+		expect(agentAccountKindFor(claudeWithCodexPreset, null)).toBe("claude");
+		expect(agentAccountKindFor({ ...codexAgent, baseCommand: "my-wrapper", agentFamily: "claude" })).toBe("claude");
+		expect(agentAccountKindFor({ ...claudeAgent, agentFamily: "none" })).toBeNull();
+		expect(agentAccountKindFor(null)).toBeNull();
+	});
+});
+
 describe("AgentAccountIndicator", () => {
+	it("offers the registry of the selected preset's command override, not the agent's base command", async () => {
+		renderIndicator(claudeWithCodexPreset, { configId: "via-codex", value: undefined, onSelect: vi.fn() });
+		const trigger = await screen.findByTestId("agent-account-trigger");
+		expect(trigger.textContent).toContain("Unmanaged login");
+		expect(trigger.textContent).not.toContain("work@example.com");
+	});
+
 	it("omp: lists its own accounts with their providers and picks per launch", async () => {
 		mockedApi.request.listAgentAccounts.mockResolvedValue(
 			makeState({
@@ -1045,7 +1070,7 @@ describe("project-pinned CLAUDE_CONFIG_DIR", () => {
 		const trigger = await screen.findByTestId("agent-account-trigger");
 		await waitFor(() => expect(trigger.textContent).toContain("project@example.com"));
 		expect(trigger.textContent).not.toContain("main@example.com");
-		expect(mockedApi.request.getProjectClaudeLogin).toHaveBeenCalledWith({ projectId: "p1" });
+		expect(mockedApi.request.getProjectClaudeLogin).toHaveBeenCalledWith({ projectId: "p1", purpose: "launch" });
 
 		await userEvent.click(trigger);
 		expect(await screen.findByText("Project login (…/thumbs/.claude)")).toBeTruthy();

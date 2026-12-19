@@ -15,8 +15,9 @@ import { AUTO_ACCOUNT_ID, type ProjectClaudeBackend, agentAccountKind, codexWork
 import { agyQuotaFamily, exclusionKey, narrowAgySnapshot, type AgyQuotaFamily } from "../../shared/account-routing";
 import { autoCandidateTotal, autoReasonText, useAutoAccountPreview } from "./auto-account-ui";
 import type { CodingAgent } from "../../shared/types";
+import { findAgentConfig } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
-import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignInState, dev3FallbackAccount, harnessProviderName } from "../../shared/harness-accounts";
+import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignInState, dev3FallbackAccount, harnessAccountEmail, harnessProviderName } from "../../shared/harness-accounts";
 import HarnessSignInModal from "./global-settings/HarnessSignInModal";
 import type {
 	AgentRateLimitSnapshot,
@@ -38,6 +39,7 @@ import { toast } from "../toast";
 import { useT, type TranslationKey } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { useOverlayLayer } from "../utils/useOverlayLayer";
+import { useStreamerMode } from "../streamer-mode";
 import { CapturedAgeSuffix, LimitsNotReported, UsageBar, severityText, useSpendLimitDetail, useWindowLabel } from "./rate-limit-ui";
 
 /** Fired on window after any account mutation (switch from this popover,
@@ -64,6 +66,14 @@ export function leaveLaunchForAccountSettings(close: () => void, notice: string)
 	close();
 	openAgentAccountSettings();
 	toast.info(notice, { source: "settings" });
+}
+
+/** The registry a launch of `agent` with `configId` draws from: the config's command override,
+ *  then the declared family — the same resolution `validateChoice` applies on the bun side. */
+export function agentAccountKindFor(agent: CodingAgent | null | undefined, configId?: string | null): AgentAccountKind | null {
+	if (!agent) return null;
+	const override = configId ? findAgentConfig(agent, configId)?.baseCommandOverride : undefined;
+	return agentAccountKind(override || agent.baseCommand, agent.agentFamily);
 }
 
 export function useAgentAccountsState(enabled: boolean): AgentAccountsState | null {
@@ -94,7 +104,7 @@ function useProjectClaudeLogin(projectId: string | undefined, enabled: boolean):
 		}
 		let cancelled = false;
 		api.request
-			.getProjectClaudeLogin({ projectId })
+			.getProjectClaudeLogin({ projectId, purpose: "launch" })
 			.then((res) => {
 				if (!cancelled) setLogin(res.configDir ? res : null);
 			})
@@ -160,7 +170,7 @@ export function useClaudeLoginScope(
 		if (!projectId) return;
 		let cancelled = false;
 		Promise.resolve()
-			.then(() => api.request.getProjectClaudeLogin({ projectId }))
+			.then(() => api.request.getProjectClaudeLogin({ projectId, purpose: "usage" }))
 			.then((res) => {
 				if (!cancelled) setPin({ projectId, configDir: res?.configDir ?? null });
 			})
@@ -379,6 +389,8 @@ function SwitcherPopover({
 	triggerRef: RefObject<HTMLButtonElement | null>;
 }) {
 	const t = useT();
+	// A native tooltip is not blurred: in streamer mode a row's email must not sit in one.
+	const streamer = useStreamerMode();
 	const menuRef = useRef<HTMLDivElement>(null);
 	const [pos, setPos] = useState({ top: anchor.top, left: anchor.left });
 	const [visible, setVisible] = useState(false);
@@ -503,7 +515,7 @@ function SwitcherPopover({
 										<span className="mt-1 flex flex-wrap items-center gap-1.5 min-w-0">
 											{showSub ? (
 												<span
-													title={row.sub ?? undefined}
+													title={streamer ? undefined : (row.sub ?? undefined)}
 													className="text-fg-3 text-xs font-mono truncate max-w-full streamer-private"
 												>
 													{row.sub}
@@ -670,7 +682,10 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 	const rows: PopoverRow[] = (state?.accounts ?? []).map((account) => ({
 		key: account.id,
 		label: account.label,
-		sub: account.signIns.length > 0 ? account.signIns.map((signIn) => harnessProviderName(signIn.provider)).join(" · ") : t("harnessAccounts.notSignedIn"),
+		sub:
+			account.signIns.length > 0
+				? account.signIns.map((signIn) => (signIn.email ? `${harnessProviderName(signIn.provider)} (${signIn.email})` : harnessProviderName(signIn.provider))).join(" · ")
+				: t("harnessAccounts.notSignedIn"),
 		planLabel: null,
 		workspaceLabel: null,
 		isApi: false,
@@ -679,6 +694,7 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 		onSelect: () => void select(account),
 	}));
 	const label = active?.label ?? t("launch.dev3NoAccount");
+	const email = active ? harnessAccountEmail(active) : null;
 
 	return (
 		<>
@@ -695,8 +711,9 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 				<span aria-hidden className="text-xs leading-none shrink-0" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
 					{"\u{F0004}"}
 				</span>
-				<span title={label} className={`truncate ${active ? "streamer-private" : ""}`}>
+				<span title={email ? undefined : label} className={`truncate ${active ? "streamer-private" : ""}`} data-testid="dev3-account-label">
 					{label}
+					{email && email !== label && <span className="text-fg-muted"> · {email}</span>}
 				</span>
 				<span aria-hidden className="text-micro leading-none shrink-0 text-fg-muted" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
 					{"\u{F0140}"}
@@ -756,6 +773,7 @@ export default function AgentAccountIndicator(props: Parameters<typeof TerminalA
  */
 function TerminalAgentAccountIndicator({
 	agent,
+	configId,
 	value,
 	onSelect,
 	onAddAccount,
@@ -766,6 +784,8 @@ function TerminalAgentAccountIndicator({
 	model,
 }: {
 	agent: CodingAgent | undefined | null;
+	/** The selected preset: its command override can point the launch at another registry. */
+	configId?: string | null;
 	/** Per-launch selection: `undefined` → the registry default (the preselect);
 	 *  `null` → the system login; a string → that managed account. Local mode only. */
 	value?: string | null;
@@ -791,7 +811,7 @@ function TerminalAgentAccountIndicator({
 	model?: string | null;
 }) {
 	const t = useT();
-	const kind = agent ? agentAccountKind(agent.baseCommand, agent.agentFamily) : null;
+	const kind = agentAccountKindFor(agent, configId);
 	const state = useAgentAccountsState(kind !== null);
 	const projectLogin = useProjectClaudeLogin(projectId, kind === "claude");
 	const isLocal = !!onSelect;

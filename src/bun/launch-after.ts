@@ -1,5 +1,7 @@
 import type { AgentMessageSource, LaunchAfter, LaunchAfterUntil, LaunchVariant, Project, Task } from "../shared/types";
 import { AUTO_ACCOUNT_ID } from "../shared/agent-accounts";
+import { DEV3_AGENT_ID } from "../shared/dev3-agent";
+import { isHarnessThinkingLevel } from "../shared/harness-conversation";
 import { isCoordinatorTask } from "../shared/types/task-type";
 import { startAfterAbandonedMessage, type StartAfterAbandonReason } from "../shared/preparation-failure";
 import { dependencyWouldCycle, summarizeDependencies } from "../shared/task-dependencies";
@@ -89,11 +91,14 @@ export function prerequisiteVariant(prereq: Task, withLogin = true): LaunchVaria
 	const accountId = !withLogin ? undefined : ranOnAuto ? AUTO_ACCOUNT_ID : prereq.accountId;
 	const bedrockProfile = withLogin ? prereq.bedrockProfile : undefined;
 	if (prereq.agentId == null && prereq.configId == null && accountId === undefined && bedrockProfile === undefined) return null;
+	// A dev3 follow-up runs on the same model (in configId), so on the same effort too.
+	const effort = prereq.agentId === DEV3_AGENT_ID && isHarnessThinkingLevel(prereq.harnessThinkingLevel) ? prereq.harnessThinkingLevel : undefined;
 	return {
 		agentId: prereq.agentId ?? null,
 		configId: prereq.configId ?? null,
 		...(accountId !== undefined ? { accountId } : {}),
 		...(bedrockProfile !== undefined ? { bedrockProfile } : {}),
+		...(effort ? { harnessThinkingLevel: effort } : {}),
 	};
 }
 

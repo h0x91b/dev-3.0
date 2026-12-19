@@ -13,7 +13,7 @@ import {
 	MERGE_COMPLETE_ELIGIBLE_STATUSES,
 	type TaskStatus,
 } from "../../shared/types";
-import { isNeedsYouSoundStatus } from "../../shared/task-sound-statuses";
+import { isNeedsYouSoundStatus, type TaskSoundStatus } from "../../shared/task-sound-statuses";
 import {
 	MERGE_PROMPT_RETRY_SUPPRESS_MS,
 	shouldSuppressMergePrompt,
@@ -172,6 +172,13 @@ function mergePromptBlocked(
 	);
 }
 
+function taskSoundEffect(
+	status: TaskSoundStatus,
+	event: Extract<LifecycleEvent, { type: "moveRequested" }>,
+): LifecycleEffect {
+	return effect({ type: "emitTaskSound", status, ...(event.soundBatchId ? { batchId: event.soundBatchId } : {}) });
+}
+
 /**
  * The needs-you chime, for a move that newly lands in Your Review or User
  * questions. Placed after the column write, which aborts the chain when a guard
@@ -183,7 +190,7 @@ function needsYouSoundEffects(
 	event: Extract<LifecycleEvent, { type: "moveRequested" }>,
 ): LifecycleEffect[] {
 	if (event.clientPlayedSound || target.status === oldStatus || !isNeedsYouSoundStatus(target.status)) return [];
-	return [effect({ type: "emitTaskSound", status: target.status as "review-by-user" | "user-questions" })];
+	return [taskSoundEffect(target.status as "review-by-user" | "user-questions", event)];
 }
 
 /**
@@ -212,6 +219,15 @@ function moveTransition(
 		&& target.customColumnId === state.column.customColumnId
 	) {
 		if (event.preparation) return unchanged(state);
+		if (event.usageLimit && !state.facts.hibernated) {
+			return {
+				next: state,
+				effects: [
+					effect({ type: "persistColumn", column: target, patch: "status", guards: event.guards, usageLimit: event.usageLimit }, "abort"),
+					effect({ type: "push", message: "taskUpdated", view: "current" }),
+				],
+			};
+		}
 		if (!event.taskPatch) return unchanged(state);
 		return {
 			next: state,
@@ -385,7 +401,7 @@ function moveTransition(
 			// effect chain when they fail — a sound emitted at the end arrives long
 			// after the card left the column, or never (issue: silent completions
 			// from the CLI / agent approval / branch-merge auto-complete).
-			...(event.clientPlayedSound ? [] : [effect({ type: "emitTaskSound", status: terminalStatus })]),
+			...(event.clientPlayedSound ? [] : [taskSoundEffect(terminalStatus, event)]),
 			effect({ type: "clearTaskRuntime" }),
 			...(state.runtime.phase === "preparing"
 				? [effect({ type: "cancelPreparationProcesses" })]
@@ -444,6 +460,9 @@ function moveTransition(
 	// A status change inside the custom column the card already sits in does not enter that column.
 	const staysInCustomColumn = target.customColumnId !== null && target.customColumnId === state.column.customColumnId;
 	const launchAgentNow = state.runtime.phase !== "preparing" && event.launchColumnAgent !== false && !staysInCustomColumn;
+	const patch = event.target.status
+		? (event.target.customColumnId === undefined ? "statusOnly" : "status")
+		: "custom";
 	return {
 		next: { ...state, column: target, runtime: nextRuntime },
 		effects: [
@@ -453,9 +472,8 @@ function moveTransition(
 			effect({
 				type: "persistColumn",
 				column: target,
-				patch: event.target.status
-					? (event.target.customColumnId === undefined ? "statusOnly" : "status")
-					: "custom",
+				...(patch === "status" && event.usageLimit ? { usageLimit: event.usageLimit } : {}),
+				patch,
 				guards: event.guards,
 				runtime: nextRuntime,
 			}, "abort"),
@@ -679,8 +697,9 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 					// touch the worktree until the task's terminal tree is confirmed gone.
 					effect({ type: "destroyTaskPty" }, "abort"),
 					effect({ type: "killDevServer" }),
-					// Only manual confirmation authorizes killing unrelated cwd holders.
-					...(event.inactivity ? [] : [effect({ type: "reapWorktreeProcesses" })]),
+					// Only a manual Hibernate authorizes killing unrelated cwd holders; a terminal
+					// restart must spare an IDE terminal or a dev server started by hand.
+					...(event.inactivity || event.forTerminalRestart ? [] : [effect({ type: "reapWorktreeProcesses" })]),
 					effect({ type: "releasePorts" }),
 					effect({
 						type: "persistRuntime",
