@@ -1,5 +1,5 @@
 import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { editableMessageId, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
@@ -25,6 +25,7 @@ import type { HarnessEdit } from "../harness/HarnessComposer";
 import { formatTokens } from "../harness/composer-commands";
 import { filesOf, forgetSentImages, hasFiles, sentImagesOf } from "../harness/composer-images";
 import { MessageImages } from "../harness/MessageImages";
+import { MessagePastes } from "../harness/MessagePastes";
 
 /** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
 const STICK_PX = 48;
@@ -99,7 +100,10 @@ interface UserMessageProps {
 // Memoized, as are the agent's blocks: a streamed delta re-renders the view, and only the live block has changed.
 const UserMessage = memo(function UserMessage({ text, parts, at = null, day = false, projectId, taskId, onEdit, edited, editing, entryId, sentAt, images, sentImages, imageCount }: UserMessageProps) {
 	const t = useT();
-	const shown = parts ?? [{ kind: "text" as const, text }];
+	// Pasted chips sit under the typed text, with the images; a message of pastes alone still has its row.
+	const pasted = parts?.filter(isPastedPart) ?? [];
+	const rows = (parts ?? [{ kind: "text" as const, text }]).filter((part) => part.kind !== "pasted");
+	const shown = rows.length ? rows : [{ kind: "text" as const, text: "" }];
 	const imagesAt = shown.map((part) => part.kind).lastIndexOf("text");
 	return (
 		<>
@@ -112,6 +116,7 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 							<h3 className="sr-only">{t("harness.you")}</h3>
 							<div className="min-w-0 flex-1 py-0.5">
 								{part.text && <p className="whitespace-pre-wrap break-words text-sm text-fg">{part.text}</p>}
+								{index === imagesAt && <MessagePastes projectId={projectId} taskId={taskId} entryId={entryId} at={sentAt} pasted={pasted} />}
 								{index === imagesAt && <MessageImages projectId={projectId} taskId={taskId} entryId={entryId} at={sentAt} images={images} sent={sentImages} count={imageCount} />}
 							</div>
 							{onEdit && !editing && (
@@ -600,8 +605,8 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	// run's messages count: a provider may repeat a call id from an earlier turn (review 2687 W2).
 	const liveRunId = live?.runId ?? null;
 	const storedToolIds = useMemo(() => (liveRunId ? new Set(runCallMessages(messages, liveRunId, runStarts).keys()) : new Set<string>()), [messages, liveRunId, runStarts]);
-	// A prompt of images only has no text, and is still a prompt this window knows.
-	const livePrompt = live?.prompt || live?.images ? live : null;
+	// A prompt of images or pastes only has no text, and is still a prompt this window knows.
+	const livePrompt = live?.prompt || live?.images || live?.parts?.length ? live : null;
 	const { answers, folded, liveFolded } = useMemo(
 		() => questionAnswers(messages, livePrompt && { text: livePrompt.prompt, parts: livePrompt.parts, images: livePrompt.images }),
 		[messages, livePrompt?.prompt, livePrompt?.parts, livePrompt?.images],
@@ -779,7 +784,8 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const editableId = running === null && !newerVersion && !hibernated && composer.choice && !state.conversation.approval ? editableMessageId(messages) : null;
 	const editableIndex = editableId ? messages.findIndex((message) => message.id === editableId) : -1;
 	const editable = editableIndex >= 0 && !folded.has(editableIndex) ? (messages[editableIndex] as Extract<HarnessTranscriptMessage, { role: "user" }>) : null;
-	const startEdit = editable ? () => setEditing({ entryId: editable.id, text: editable.text, ...(editable.images ? { images: editable.images } : {}) }) : undefined;
+	const editablePastes = editable?.parts?.filter(isPastedPart);
+	const startEdit = editable ? () => setEditing({ entryId: editable.id, text: editable.text, ...(editable.images ? { images: editable.images } : {}), ...(editablePastes?.length ? { pastes: editablePastes } : {}) }) : undefined;
 	// Only while its message can still be edited: a turn that started meanwhile ends the edit (W3).
 	const activeEdit = editing && editing.entryId === editable?.id ? editing : null;
 	const dockedApproval = [pendingApproval, liveApproval].find((approval) => approval && !approval.expired) ?? null;

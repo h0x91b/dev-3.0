@@ -6,7 +6,7 @@ import type { HarnessTranscriptMessage } from "../../../shared/harness-conversat
 import { clipToolArgs, fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "../turn";
 import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON } from "../approvals";
-import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, readUserMessageImage, subagentFileIn, withoutQuestionCuts } from "../transcript";
+import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, readUserMessageImage, readUserMessageText, subagentFileIn, withoutQuestionCuts } from "../transcript";
 import { SUBAGENT_DIR } from "../protocol";
 
 const readHarnessTranscript = async (dir: string, sessionId: string) => (await readPage(dir, sessionId)).messages;
@@ -311,6 +311,20 @@ describe("images the user attached (A1)", () => {
 			{ text: "", images: [{ index: 0, mimeType: "image/png" }] },
 		]);
 		expect(JSON.stringify(messages)).not.toContain(png.slice(0, 64));
+	});
+
+	it("indexes images among every image block, as the reader counts them, so one without a type never shifts the rest (review 2693 n3)", async () => {
+		const dir = session([header, user("u1", null, [{ type: "text", text: "Look" }, image(), { type: "image", data: png }, image(png, "image/jpeg")])]);
+		const [message] = await readHarnessTranscript(dir, SESSION);
+		expect(message.role === "user" && message.images).toEqual([{ index: 0, mimeType: "image/png" }, { index: 2, mimeType: "image/jpeg" }]);
+		expect(await readUserMessageImage(dir, SESSION, "u1", 2)).toBe(`data:image/jpeg;base64,${png}`);
+	});
+
+	it("reads a user message's text and time for the paste reader, and nothing else's", async () => {
+		const dir = session([header, user("u1", null, [{ type: "text", text: "one" }, image(), { type: "text", text: "two" }]), assistant("a1", "u1", [{ type: "text", text: "ok" }])]);
+		expect(await readUserMessageText(dir, SESSION, "u1")).toEqual({ text: "one\n\ntwo", at: expect.any(String) });
+		expect(await readUserMessageText(dir, SESSION, "a1")).toBeNull();
+		expect(await readUserMessageText(dir, SESSION, "gone")).toBeNull();
 	});
 
 	it("cuts an attached image's bytes before the parse, and keeps a tool argument that is merely named data (review 2693 W1)", async () => {

@@ -28,30 +28,29 @@ import type {
 	HarnessSubagentTranscript,
 	FailedAgentExtension,
 } from "../../shared/harness-conversation";
-import { editableMessageId, isHarnessThinkingLevel } from "../../shared/harness-conversation";
+import { editableMessageId, isHarnessThinkingLevel, MAX_MESSAGE_CHARS } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessTurnDecision, type HarnessTurnOutcome, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
-import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, runStarts, unfinishedRuns, unsentRun } from "./ledger";
+import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, runStarts, unfinishedRuns, unsentRun } from "./ledger";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { runLockLive } from "./lock";
 import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox, readInboxLog, removeInboxMessages } from "./inbox";
-import { batchParts, withUserParts } from "./user-parts";
+import { batchParts, pastedTextOf, splitComposedPrompt, withUserParts } from "./user-parts";
+import { checkPromptPastes, composePrompt } from "./prompt-pastes";
 import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn } from "./run-turn";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
 import { agentExtensionFailure, failedAgentExtension, NO_AGENT_EXTENSIONS, turnAgentExtensions, type TurnAgentExtensions } from "./trusted-tier";
 import type { ActiveAgentExtension } from "../extensions";
 import { checkPromptImages } from "./prompt-images";
 import { clipMiddle, clipToolArgs, subagentRole, subagentUsage, THINKING_LIMIT, toolProgressTail, toolResultView, turnOutcome, wireCount } from "./tool-view";
-import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, readHarnessUsage, readStoredToolCalls, readUserMessageImage, type StoredToolCall } from "./transcript";
+import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, readHarnessUsage, readStoredToolCalls, readUserMessageImage, readUserMessageText, type StoredToolCall } from "./transcript";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
 
-/** A message longer than this is refused rather than sent. */
-export const MAX_MESSAGE_CHARS = 100_000;
 /** Pushes carry at most this much of a prompt or an error; the transcript has the whole text. */
 export const MAX_PUSHED_PROMPT_CHARS = 8_000;
 export const MAX_PUSHED_ERROR_CHARS = 2_000;
@@ -126,6 +125,9 @@ interface TaskTurn {
 	edit?: { entryId: string };
 	/** Images the user attached to this turn's prompt, checked. */
 	images?: HarnessPromptImage[];
+	/** The prompt's pieces when it carries pasted text, and the typed text its live row shows instead of the whole prompt. */
+	pieces?: PromptPiece[];
+	typed?: string;
 	/** This turn's subagents by id, each to its pi session id: its transcript is found before the parent's result is stored. */
 	subagents: Map<string, string>;
 }
@@ -140,6 +142,8 @@ interface SendOptions {
 	edit?: { entryId: string };
 	/** Unchecked: `send` checks them before anything starts. */
 	images?: unknown;
+	/** Text the user pasted as chips (A2), unchecked like `images`: the host builds the prompt from it. */
+	pastes?: unknown;
 }
 
 /** Joins a subagent's id and its tool call's into one progress key; a turn's own tool call ids never hold it. */
@@ -159,6 +163,7 @@ function clip(text: string, max: number): string {
 }
 
 function clipPart(part: HarnessUserPart): HarnessUserPart {
+	if (part.kind === "pasted") return part;
 	return part.kind === "text" ? { ...part, text: clip(part.text, MAX_PUSHED_PROMPT_CHARS) } : { ...part, body: clip(part.body, MAX_PUSHED_PROMPT_CHARS) };
 }
 
@@ -555,7 +560,7 @@ export class HarnessConversations {
 	 * sent there. Only while idle: a running turn refuses it as any send does, and a waiting approval must be decided
 	 * first. Files the agent changed stay changed.
 	 */
-	async edit(project: StorageProject & { id: string }, task: ConversationTask, entryId: string, text: string, images?: unknown): Promise<{ runId: string }> {
+	async edit(project: StorageProject & { id: string }, task: ConversationTask, entryId: string, text: string, images?: unknown, pastes?: unknown): Promise<{ runId: string }> {
 		this.assertEnabled();
 		const busy = this.turns.get(task.id);
 		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
@@ -564,7 +569,7 @@ export class HarnessConversations {
 		if (pendingApproval(ledger)) throw new Error("Decide the waiting approval before editing");
 		const { messages } = await readHarnessTranscript(dir, harnessSessionId(task.id, ledger));
 		if (editableMessageId(messages) !== entryId) throw new Error("Only your newest message can be edited");
-		return this.send(project, task, text, { edit: { entryId }, images });
+		return this.send(project, task, text, { edit: { entryId }, images, pastes });
 	}
 
 	/**
@@ -599,6 +604,16 @@ export class HarnessConversations {
 		if (typeof entryId !== "string" || typeof index !== "number") return null;
 		const dir = this.dir(project, task.id);
 		return readUserMessageImage(dir, harnessSessionId(task.id, readLedger(dir)), entryId, index);
+	}
+
+	/** The text the user pasted as chip `index` on message `entryId`; null when gone or no longer matching its record. */
+	async pastedText(project: StorageProject & { id: string }, task: ConversationTask, entryId: string, index: number): Promise<string | null> {
+		this.assertEnabled();
+		if (typeof entryId !== "string" || !Number.isInteger(index) || index < 0) return null;
+		const dir = this.dir(project, task.id);
+		const ledger = readLedger(dir);
+		const message = await readUserMessageText(dir, harnessSessionId(task.id, ledger), entryId);
+		return message && pastedTextOf(message, ledger, index);
 	}
 
 	/** The conversation's totals for `/usage`, read from its session file; a running turn's reply counts once it ends. */
@@ -753,10 +768,14 @@ export class HarnessConversations {
 
 	/** Starts one turn and resolves once it holds the task's lock; the turn's events arrive as pushes. */
 	async send(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: SendOptions = {}): Promise<{ runId: string }> {
-		const { inboxIds, parts, approval, compact, edit } = options;
+		const { inboxIds, approval, compact, edit } = options;
 		this.assertEnabled();
-		const prompt = text.trim();
+		const typed = text.trim();
 		const images = checkPromptImages(options.images);
+		const pastes = checkPromptPastes(options.pastes);
+		const { prompt, pieces } = pastes.length ? composePrompt(typed, pastes) : { prompt: typed, pieces: undefined };
+		// The live row shows the chips at once, from the same split the stored message gets.
+		const parts = options.parts ?? (pieces ? splitComposedPrompt(prompt, pieces)?.parts : undefined);
 		if (!prompt && images.length === 0) throw new Error("An empty message is not sent");
 		if (prompt.length > MAX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_MESSAGE_CHARS} characters`);
 		if (!task.worktreePath) throw new Error("This harness task has no worktree yet: start it first");
@@ -764,7 +783,7 @@ export class HarnessConversations {
 		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
 		// Claimed before the first await: a second send while this one starts is refused, never raced.
 		let settle: () => void = () => {};
-		const entry: TaskTurn = { runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), subagents: new Map() };
+		const entry: TaskTurn = { runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map() };
 		this.turns.set(task.id, entry);
 		const release = () => {
 			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);
@@ -886,6 +905,7 @@ export class HarnessConversations {
 			trustedExtensions: entry.extensions.extensions.map((ext) => ({ id: ext.id, name: ext.name, path: ext.path, sha256: ext.agentSha256 })),
 			prompt,
 			...(entry.images ? { images: entry.images } : {}),
+			...(entry.pieces ? { promptPieces: entry.pieces } : {}),
 			...(entry.compact ? { compact: entry.compact } : {}),
 			...(entry.edit ? { edit: entry.edit } : {}),
 			inboxIds,
@@ -905,7 +925,7 @@ export class HarnessConversations {
 					...ids,
 					runId,
 					kind: "turn-started",
-					prompt: entry.compact ? "" : clip(prompt, MAX_PUSHED_PROMPT_CHARS),
+					prompt: entry.compact ? "" : clip(entry.typed ?? prompt, MAX_PUSHED_PROMPT_CHARS),
 					at: new Date().toISOString(),
 					...(parts ? { parts: parts.map(clipPart) } : {}),
 					...(entry.images ? { images: entry.images.length } : {}),

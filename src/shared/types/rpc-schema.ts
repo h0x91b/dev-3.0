@@ -958,7 +958,7 @@ export type AppRPCSchema = {
 			};
 			/** Resolves once the turn holds the task's lock; its progress arrives as `harnessConversationEvent`. */
 			sendHarnessMessage: {
-				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[] };
+				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
 				response: { runId: string };
 			};
 			/**
@@ -984,9 +984,14 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; entryId: string; index: number };
 				response: { dataUrl: string | null };
 			};
+			/** The text the user pasted as chip `index` on message `entryId` (A2); null when gone. */
+			readHarnessPastedText: {
+				params: { taskId: string; projectId: string; entryId: string; index: number };
+				response: { text: string | null };
+			};
 			/** Replaces the newest user message `entryId` with `text` (H8 item 8): the session branches, files stay as they are. */
 			editHarnessMessage: {
-				params: { taskId: string; projectId: string; entryId: string; text: string; images?: HarnessPromptImage[] };
+				params: { taskId: string; projectId: string; entryId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
 				response: { runId: string };
 			};
 			/** The composer's `/compact [instructions]`: a turn that summarizes the conversation for the model; refused while a question or approval waits. */
