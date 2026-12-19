@@ -197,7 +197,7 @@ const harness = {
 	"harnessAccounts.piReserveModels": "pi's settings set reserveTokens for {models}, which replaces Compact at for them.",
 	"harnessAccounts.effectiveModel": "On its {window}-token window pi compacts earlier, at {hard}% = {hardTokens}, and warns at {soft}% = {softTokens}, to leave room for the reply.",
 	"harnessAccounts.tokensModel": "Warns at {soft}% = {softTokens} and compacts at {hard}% = {hardTokens} of its {window}-token window.",
-	"harnessAccounts.familyDefault": "dev3 default for {family} on windows over {hard} tokens: warns at {soft} and compacts at {hard}. Change a value to override it.",
+	"harnessAccounts.familyDefault": "dev3 default for {family} on windows of {window} tokens or more: warns at {soft} and compacts at {hard}. Change a value to override it.",
 	"harnessAccounts.tokensPiCompacts": "Warns at {soft}% = {softTokens}; this account's pi settings compact at {hard}% = {hardTokens} of its {window}-token window.",
 	"harnessAccounts.tokensPiBeforeWarn": "This account's pi settings compact at {hard}% = {hardTokens} of its {window}-token window, before the warning at {soft}% = {softTokens} can show. Set Warn below {hard}%.",
 	"harnessAccounts.percentOfWindow": "% of context window",

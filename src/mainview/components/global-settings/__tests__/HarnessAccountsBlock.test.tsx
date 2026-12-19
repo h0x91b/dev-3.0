@@ -339,7 +339,7 @@ describe("context limits (H10c)", () => {
 		expect(within(panel).getByLabelText("wide/m: Compact at")).toHaveAccessibleDescription(/170k of its 200k-token window/);
 	});
 
-	it("gives a GPT Astra model on a window over 300k a row on its built-in token limits, with no Remove, until an override replaces it", async () => {
+	it("gives a GPT Astra model on a 1.05M window a row on its built-in token limits, with no Remove, until an override replaces it", async () => {
 		mockedApi.request.listHarnessModels.mockResolvedValue([
 			{ provider: "vercel", id: "openai/gpt-astra", name: "Astra", contextWindow: 1_050_000 },
 			{ provider: "openai", id: "gpt-astra", name: "Astra", contextWindow: 272_000 },
@@ -350,7 +350,7 @@ describe("context limits (H10c)", () => {
 		renderBlock();
 		const panel = await openLimits(user);
 		const wide = await within(panel).findByTestId("context-limits-model-vercel/openai/gpt-astra");
-		expect(within(wide).getByTestId("context-limits-family-vercel/openai/gpt-astra")).toHaveTextContent("dev3 default for GPT Astra on windows over 300k tokens: warns at 220k and compacts at 300k.");
+		expect(within(wide).getByTestId("context-limits-family-vercel/openai/gpt-astra")).toHaveTextContent("dev3 default for GPT Astra on windows of 316k tokens or more: warns at 220k and compacts at 300k.");
 		// The account's 50 / 95 do not apply: 220k and 300k of a 1.05M window.
 		expect(within(wide).getByLabelText("vercel/openai/gpt-astra: Warn the agent at")).toHaveValue(21);
 		expect(within(wide).getByTestId("context-limits-tokens-vercel/openai/gpt-astra")).toHaveTextContent("Warns at 21% = 220k and compacts at 29% = 300k of its 1.05M-token window.");
@@ -373,6 +373,9 @@ describe("context limits (H10c)", () => {
 			expect(mockedApi.request.setHarnessContextLimits).toHaveBeenCalledWith({ accountId: "a1", setting: { soft: 0.5, hard: 0.95, models: { "vercel/openai/gpt-astra": { soft: 0.22, hard: 300_000 / 1_050_000 } } } }),
 		);
 		expect(within(wide).queryByText(/moved to/)).toBeNull();
+		// The saved override resolves exactly: still 300k, not 29 % = 304.5k (review 2697 round-3 W1).
+		await waitFor(() => expect(within(wide).getByTestId("context-limits-tokens-vercel/openai/gpt-astra")).toHaveTextContent("Warns at 22% = 231k and compacts at 29% = 300k of its 1.05M-token window."));
+		expect(within(wide).getByRole("button", { name: "Remove the override for vercel/openai/gpt-astra" })).toBeInTheDocument();
 		// The 272k one's override starts from the account's values, not from 220k / 300k.
 		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
 		await user.click(await screen.findByRole("option", { name: "openai/gpt-astra" }));

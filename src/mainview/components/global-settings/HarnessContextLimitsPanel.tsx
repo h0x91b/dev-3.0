@@ -7,6 +7,7 @@ import {
 	type HarnessContextLimitsState,
 	limitsForModel,
 	limitsOnWindow,
+	familyMinWindow,
 	modelFamily,
 } from "../../../shared/harness-context-limits";
 import type { HarnessModelOption } from "../../../shared/harness-conversation";
@@ -278,7 +279,7 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 							)}
 							{family && (
 								<p id={`${rowNote}-family`} className="basis-full text-xs text-fg-2" data-testid={`context-limits-family-${key}`}>
-									{t("harnessAccounts.familyDefault", { family: family.family, soft: formatTokens(family.softTokens), hard: formatTokens(family.hardTokens) })}
+									{t("harnessAccounts.familyDefault", { family: family.family, window: formatTokens(familyMinWindow(family)), soft: formatTokens(family.softTokens), hard: formatTokens(family.hardTokens) })}
 								</p>
 							)}
 							<p id={rowNote} aria-live="polite" className="basis-full text-xs text-fg-2 empty:hidden">

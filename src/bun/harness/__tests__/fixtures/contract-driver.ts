@@ -520,7 +520,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const plainAgain = await turn("plain", "two", small("fake-bash"));
 		// The limits change mid-session (a setting, or a new default): no line already sent may change, only later ones.
 		const changedTurns = [await turn("changed", "one", small("fake-bash"), soft), await turn("changed", "two", small("fake-bash"), soft), await turn("changed", "three", small("fake-bash"))];
-		// GPT Astra's built-in token limits apply on windows over 300k only; they beat the account's values, and a model override beats them.
+		// GPT Astra's built-in token limits apply only on windows where 300k is reachable; they beat the account's values, and a model override beats them.
 		const big = (id: string) => ({ provider: "big", id });
 		await turn("astra-wide", "one", big("gpt-astra"));
 		await turn("astra-mini", "one", big("gpt-astra-mini"));

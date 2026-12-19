@@ -18,12 +18,13 @@ const HARD_MAX = 0.95;
 const MIN_GAP = 0.05;
 
 const hundredths = (value: number) => Math.round(value * 100) / 100;
+const wholePercent = (value: number | undefined) => (typeof value === "number" && Number.isFinite(value) ? hundredths(value) : undefined);
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const fraction = (value: unknown, fallback: number) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
 
 /**
  * The limits to use: missing or invalid values take the defaults, and every value is clamped into range. Values are
- * rounded to whole percents, the unit Settings edits; `exact` keeps a value converted from tokens as it is.
+ * rounded to whole percents, the unit Settings edits; `exact` keeps values as given (overrides, token-converted ones).
  */
 export function contextLimits(given: Partial<HarnessContextLimits> = {}, defaults: HarnessContextLimits = DEFAULT_CONTEXT_LIMITS, exact = false): HarnessContextLimits {
 	const round = exact ? (value: number) => value : hundredths;
@@ -50,14 +51,19 @@ export const MODEL_FAMILY_LIMITS: readonly ModelFamilyLimits[] = [
 ];
 
 /**
- * The family whose token limits a `provider/id` model runs on in a window: only one larger than the family's hard
- * limit, so on the 272k listings of GPT Astra the model runs on the account's values like any other.
+ * The family whose token limits a `provider/id` model runs on in a window: only one where pi, after its reserve floor,
+ * can still compact at the family's hard limit. So the 272k listings of GPT Astra run on the account's values.
  */
 export function modelFamily(modelKey: string | null, contextWindow: number | null | undefined): ModelFamilyLimits | null {
 	const slash = modelKey?.indexOf("/") ?? -1;
 	if (!modelKey || slash < 0 || !contextWindow) return null;
 	const id = modelKey.slice(slash + 1);
-	return MODEL_FAMILY_LIMITS.find((family) => family.matches(id) && contextWindow > family.hardTokens) ?? null;
+	return MODEL_FAMILY_LIMITS.find((family) => family.matches(id) && contextWindow >= familyMinWindow(family)) ?? null;
+}
+
+/** The smallest window a family's limits apply on: its hard limit plus pi's reserve floor. */
+export function familyMinWindow(family: ModelFamilyLimits): number {
+	return family.hardTokens + MIN_RESERVE_TOKENS;
 }
 
 /** One account's limits as the user set them (H10c): its own values, and per `provider/id` model values that win over them. */
@@ -66,7 +72,7 @@ export interface HarnessContextLimitsSetting extends Partial<HarnessContextLimit
 }
 
 export interface ModelLimitsOptions {
-	/** The model's window: a family's token limits apply only where it is known and larger than their hard limit. */
+	/** The model's window: a family's token limits apply only where it is known and large enough ({@link familyMinWindow}). */
 	contextWindow?: number | null;
 	defaults?: HarnessContextLimits;
 	/** False for the limits a session ran on before it recorded any: those were written without family limits. */
@@ -75,15 +81,15 @@ export interface ModelLimitsOptions {
 
 /**
  * The limits one model runs with, field by field: its own override, else its family's built-in token limits as a share
- * of a window larger than them, else the account's values, else the defaults, clamped.
+ * of a window large enough for them, else the account's values, else the defaults, clamped.
  */
 export function limitsForModel(setting: HarnessContextLimitsSetting | null | undefined, modelKey: string | null, options: ModelLimitsOptions = {}): HarnessContextLimits {
 	const { contextWindow, defaults = DEFAULT_CONTEXT_LIMITS, families = true } = options;
 	const own = modelKey ? setting?.models?.[modelKey] : undefined;
 	const family = families ? modelFamily(modelKey, contextWindow) : null;
 	const fromFamily = family && contextWindow ? { soft: family.softTokens / contextWindow, hard: family.hardTokens / contextWindow } : undefined;
-	const exact = fromFamily !== undefined && (own?.soft === undefined || own?.hard === undefined);
-	return contextLimits({ soft: own?.soft ?? fromFamily?.soft ?? setting?.soft, hard: own?.hard ?? fromFamily?.hard ?? setting?.hard }, defaults, exact);
+	// Overrides and family values resolve exactly (Settings keeps a token-converted value exact); account values in whole percents.
+	return contextLimits({ soft: own?.soft ?? fromFamily?.soft ?? wholePercent(setting?.soft), hard: own?.hard ?? fromFamily?.hard ?? wholePercent(setting?.hard) }, defaults, true);
 }
 
 const finiteOrNothing = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);

@@ -324,9 +324,11 @@ describe("GPT Astra's built-in limits in tokens", () => {
 		expect(modelFamily(null, 1_050_000)).toBeNull();
 	});
 
-	it("applies only on a window larger than its 300k hard limit (review 2697 N2)", () => {
-		expect(modelFamily("openai/gpt-astra", 300_001)?.family).toBe("GPT Astra");
-		expect(modelFamily("openai/gpt-astra", 300_000)).toBeNull();
+	it("applies only on a window where pi can compact at 300k: 300k plus its 16,384 reserve floor (review 2697 N2, round-3 N2)", () => {
+		expect(modelFamily("openai/gpt-astra", 316_384)?.family).toBe("GPT Astra");
+		expect(tokens(limitsOnWindow(limitsForModel(undefined, "openai/gpt-astra", { contextWindow: 316_384 }), 316_384).hard, 316_384)).toBe(300_000);
+		expect(modelFamily("openai/gpt-astra", 316_383)).toBeNull();
+		expect(modelFamily("openai/gpt-astra", 300_001)).toBeNull();
 		expect(modelFamily("openai/gpt-astra", 272_000)).toBeNull();
 		expect(modelFamily("openai/gpt-astra", 0)).toBeNull();
 		expect(modelFamily("openai/gpt-astra", null)).toBeNull();
@@ -363,6 +365,17 @@ describe("GPT Astra's built-in limits in tokens", () => {
 		expect(tokens(softOnly.hard, 1_050_000)).toBe(300_000);
 		// Another model still runs on the account's values.
 		expect(limitsForModel(account, "openai/gpt-5", window)).toEqual(account);
+	});
+
+	it("resolves a saved override exactly, so an edited row still compacts at 300k, and rounds only the account's values (review 2697 round-3 W1)", () => {
+		const saved = { soft: 0.5, hard: 0.95, models: { "vercel/openai/gpt-astra": { soft: 0.22, hard: 300_000 / 1_050_000 } } };
+		const limits = limitsForModel(saved, "vercel/openai/gpt-astra", { contextWindow: 1_050_000 });
+		expect(limits.hard * 1_050_000).toBe(300_000);
+		expect(hardLimitOverrides([{ provider: "vercel", id: "openai/gpt-astra", contextWindow: 1_050_000 }], (key, window) => limitsForModel(saved, key, { contextWindow: window }))).toEqual({
+			"vercel/openai/gpt-astra": { reserveTokens: 750_000 },
+		});
+		expect(limitsForModel({ soft: 0.333, hard: 0.6 }, "a/m")).toEqual({ soft: 0.33, hard: 0.6 });
+		expect(limitsForModel({ soft: 0.333, hard: 0.6, models: { "a/m": { soft: 0.2 } } }, "a/m")).toEqual({ soft: 0.2, hard: 0.6 });
 	});
 
 	it("applies only where the window is known, and never to the limits a session ran on before it recorded any", () => {

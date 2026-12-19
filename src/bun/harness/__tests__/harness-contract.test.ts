@@ -383,7 +383,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(changed.users).toEqual(["one", "two", "three"]);
 		});
 
-		it("pins GPT Astra's token limits as a share of a window over 300k: they beat the account's values, an override beats them", () => {
+		it("pins GPT Astra's token limits as a share of a window large enough for them: they beat the account's values, an override beats them", () => {
 			const { astra } = output<Out>("context-limits");
 			const only = (records: unknown[]) => {
 				expect(records).toHaveLength(1);
