@@ -51,6 +51,8 @@ export interface CompletionOffer {
 	 * `onChecked` once that check succeeded; only that repo is approved for removal.
 	 */
 	attachedWorktree?: AttachedWorktreeCheck;
+	/** Epoch ms the offer was made: the merged-branch list marks rows that arrive while it is open. */
+	offeredAt: number;
 	answer: (answer: CompletionOfferAnswer) => void;
 }
 
@@ -157,6 +159,7 @@ export function offerCompletion(params: OfferCompletionParams): Promise<Completi
 			...(params.noTaskView ? { noTaskView: true } : {}),
 			...(!params.noTaskView && staysOnTaskFor(params.taskId) ? { staysOnTask: true } : {}),
 			...(params.attachedWorktree ? { attachedWorktree: params.attachedWorktree } : {}),
+			offeredAt: Date.now(),
 			answer,
 		}];
 		emit();

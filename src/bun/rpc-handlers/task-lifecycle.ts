@@ -1,4 +1,5 @@
 import { mainPaneEntry } from "../../shared/main-pane-entry";
+import { soundBatchField } from "../../shared/approval-batch";
 import type { TaskCompletionOwner, AgentFamily, ReviewedPullRequest, AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, LaunchAfterUntil, LaunchVariant, NativeTerminalAvailability, Project, Task, TaskOrigin, TaskPriority, TaskResetConsent, TaskResetResult, TaskStatus, TaskTerminalBackendInfo, TaskType } from "../../shared/types";
 import { rememberVariantBedrockProfile } from "../bedrock-profile-pref";
 import type { TerminalBackendIdentity } from "../../shared/terminal-backend-identity";
@@ -406,7 +407,8 @@ export async function moveTask(params: {
 		force: params.force,
 		approvedAttachedRepo: params.approvedAttachedRepo,
 		clientPlayedSound: params.clientPlayedSound,
-		...(params.soundBatchId ? { soundBatchId: params.soundBatchId } : {}),
+		// A remote tab is untrusted input: only a well-formed id keys the chime map.
+		...soundBatchField({ soundBatchId: params.soundBatchId }),
 		skipQuestionsBadge: params.skipQuestionsBadge,
 		usageLimit: params.usageLimit,
 		enforceAllowedTransition: params.enforceAllowedTransition,

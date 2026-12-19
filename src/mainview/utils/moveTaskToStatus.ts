@@ -5,7 +5,7 @@ import { trackEvent, agentNameFromId } from "../analytics";
 import posthog from "../posthog";
 import { confirmTaskCompletion } from "./confirmTaskCompletion";
 import { confirmTaskReset } from "./confirmTaskReset";
-import { playTaskCompletionSound } from "../task-sounds";
+import { claimTaskCompletionSound } from "../task-sounds";
 import { isNeedsYouSoundStatus } from "../../shared/task-sound-statuses";
 import { ACTIVE_STATUSES, isAttachedRepoInTaskFolder, taskNeedsReset, type Task, type Project, type TaskStatus } from "../../shared/types";
 
@@ -236,9 +236,12 @@ export async function moveTaskToStatus({
 	// A card the user moved into a needs-you column themselves has nothing to
 	// announce, so the UI claims that sound too and plays nothing.
 	let clientPlayedSound = isNeedsYouSoundStatus(newStatus);
+	let soundBatch: { soundBatchId?: string } = {};
 	if (terminal) {
 		dispatch({ type: "clearBell", taskId: task.id });
-		clientPlayedSound = playTaskCompletionSound(newStatus as "completed" | "cancelled");
+		const claimed = claimTaskCompletionSound(task.id, newStatus as "completed" | "cancelled");
+		clientPlayedSound = claimed.clientPlayedSound;
+		if (claimed.soundBatchId) soundBatch = { soundBatchId: claimed.soundBatchId };
 	}
 	afterOptimistic?.();
 
@@ -246,10 +249,10 @@ export async function moveTaskToStatus({
 	try {
 		let updated: Task;
 		try {
-			updated = await api.request.moveTask({ taskId: task.id, projectId: project.id, newStatus, clientPlayedSound, approvedAttachedRepo });
+			updated = await api.request.moveTask({ taskId: task.id, projectId: project.id, newStatus, clientPlayedSound, ...soundBatch, approvedAttachedRepo });
 		} catch {
 			// Environment is likely broken (missing worktree, etc.) — force it through.
-			updated = await api.request.moveTask({ taskId: task.id, projectId: project.id, newStatus, force: true, clientPlayedSound, approvedAttachedRepo });
+			updated = await api.request.moveTask({ taskId: task.id, projectId: project.id, newStatus, force: true, clientPlayedSound, ...soundBatch, approvedAttachedRepo });
 		}
 		dispatch({ type: "updateTask", task: updated });
 		trackEvent("task_moved", { from_status: fromStatus, to_status: newStatus, agent_name: agentNameFromId(task.agentId) });
