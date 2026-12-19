@@ -1,19 +1,29 @@
 import { homedir } from "node:os";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Project, Task } from "../../shared/types";
+import type { CodingAgent, Project, Task } from "../../shared/types";
 import { claudeFolderLabel } from "../../shared/claude-folder-notice";
 
-const { resolveProjectEnv, loadSettings, loadProjects, loadTasks, spawn } = vi.hoisted(() => ({
+const { resolveProjectEnv, loadSettings, loadProjects, loadTasks, getAllAgents, resolveClaudePickLaunch, claudeAccountRegistered, spawn } = vi.hoisted(() => ({
 	resolveProjectEnv: vi.fn(),
 	loadSettings: vi.fn(),
 	loadProjects: vi.fn(),
 	loadTasks: vi.fn(),
+	getAllAgents: vi.fn(),
+	resolveClaudePickLaunch: vi.fn(),
+	claudeAccountRegistered: vi.fn(),
 	spawn: vi.fn(),
 }));
 vi.mock("../repo-config", () => ({ resolveProjectEnv }));
 vi.mock("../settings", () => ({ loadSettings }));
 vi.mock("../data", () => ({ loadProjects, loadTasks }));
 vi.mock("../spawn", () => ({ spawn }));
+vi.mock("../agent-accounts", () => ({ claudeAccountRegistered }));
+vi.mock("../agents", () => ({
+	getAllAgents,
+	resolveClaudePickLaunch,
+	findConfig: (agent: CodingAgent, configId: string | null | undefined) => agent.configurations.find((c) => c.id === configId),
+	isClaudeCommand: (cmd: string, family?: string) => (family ?? cmd) === "claude",
+}));
 
 import {
 	claudeFolderHasLogin,
@@ -26,6 +36,10 @@ import {
 } from "../claude-folder-notice";
 
 const project = { id: "p1", name: "web", path: "/work/web" } as Project;
+const agents = [
+	{ id: "claude", baseCommand: "claude", configurations: [{ id: "c", name: "c" }, { id: "own-dir", name: "own", envVars: { CLAUDE_CONFIG_DIR: "/x/.claude" } }] },
+	{ id: "codex", baseCommand: "codex", configurations: [{ id: "c", name: "c" }] },
+] as unknown as CodingAgent[];
 
 function probe(over: Partial<LoginProbe> = {}): LoginProbe {
 	return { platform: "linux", fileExists: () => false, keychainHasItem: async () => false, loginKeptOutOfGit: () => true, ...over };
@@ -36,7 +50,14 @@ beforeEach(() => {
 	loadSettings.mockReset().mockResolvedValue({});
 	loadProjects.mockReset();
 	loadTasks.mockReset();
+	getAllAgents.mockReset().mockResolvedValue(agents);
+	claudeAccountRegistered.mockReset().mockReturnValue(true);
 	spawn.mockReset();
+	// The launch keeps a pinned folder unless an account (or the system login) is picked; Auto is no pick.
+	resolveClaudePickLaunch.mockReset().mockImplementation(async (accountId: string | null | undefined, launch: { projectEnv: Record<string, string> }) => {
+		const noPick = accountId === undefined || accountId === "auto";
+		return { projectFolder: !!launch.projectEnv.CLAUDE_CONFIG_DIR && noPick, keepsProjectBackend: noPick };
+	});
 });
 
 describe("claudeKeychainService", () => {
@@ -112,7 +133,9 @@ describe("claudeFolderNotice", () => {
 
 describe("claudeFolderSwitchImpact", () => {
 	const other = { id: "p2", name: "api", path: "/work/api" } as Project;
-	const tasks = (...statuses: string[]) => statuses.map((status) => ({ status }) as Task);
+	const tasks = (...statuses: string[]) => statuses.map((status) => ({ status, agentId: "claude", configId: "c", worktreePath: null }) as unknown as Task);
+	const followsDefault = async (_p: Project, _wt?: unknown, opts?: { agentEnvDefaults?: Record<string, string> }) =>
+		opts?.agentEnvDefaults?.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: "/work/web/.claude" } : {};
 
 	it("counts active tasks only in projects whose folder the switch changes", async () => {
 		loadProjects.mockResolvedValue([project, other]);
@@ -131,6 +154,32 @@ describe("claudeFolderSwitchImpact", () => {
 		resolveProjectEnv.mockResolvedValue({});
 		expect(await claudeFolderSwitchImpact(true)).toEqual({ taskCount: 0, projectNames: [] });
 		expect(loadTasks).not.toHaveBeenCalled();
+	});
+
+	it("skips tasks the switch leaves on their folder: other agents, a preset's own folder, a picked account", async () => {
+		loadProjects.mockResolvedValue([project]);
+		resolveProjectEnv.mockImplementation(followsDefault);
+		const active = { status: "in-progress", agentId: "claude", configId: "c", worktreePath: "/wt/1" };
+		loadTasks.mockResolvedValue([
+			{ ...active, agentId: "codex" },
+			{ ...active, configId: "own-dir" },
+			{ ...active, accountId: "acct-1" },
+			{ ...active, agentId: null },
+			active,
+		] as unknown as Task[]);
+		expect(await claudeFolderSwitchImpact(true)).toEqual({ taskCount: 1, projectNames: ["web"] });
+		expect(resolveClaudePickLaunch).toHaveBeenCalledWith("acct-1", expect.objectContaining({ projectPath: "/work/web", worktreePath: "/wt/1", resume: true }));
+	});
+
+	it("counts a task on Auto, and one whose stored account was removed since", async () => {
+		loadProjects.mockResolvedValue([project]);
+		resolveProjectEnv.mockImplementation(followsDefault);
+		claudeAccountRegistered.mockImplementation((id: string) => id !== "gone");
+		const active = { status: "in-progress", agentId: "claude", configId: "c", worktreePath: null };
+		loadTasks.mockResolvedValue([{ ...active, accountId: "gone" }, { ...active, accountId: "auto" }] as unknown as Task[]);
+		expect(await claudeFolderSwitchImpact(true)).toEqual({ taskCount: 2, projectNames: ["web"] });
+		expect(resolveClaudePickLaunch).toHaveBeenCalledWith(undefined, expect.objectContaining({ worktreePath: "/work/web" }));
+		expect(resolveClaudePickLaunch).toHaveBeenCalledWith("auto", expect.anything());
 	});
 });
 

@@ -6,11 +6,15 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
-import { ACTIVE_STATUSES, type Project } from "../shared/types";
+import { ACTIVE_STATUSES, type Project, type Task } from "../shared/types";
 import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../shared/claude-folder-notice";
 import { expandAgentEnvDefault, withProjectClaudeConfigDir } from "../shared/agent-env-defaults";
 import { launchClaudeConfigLocation, normalizeClaudeConfigDir, pinnedClaudeConfigDir } from "../shared/claude-config-dir";
+import { taskRunningAgentIds } from "../shared/task-running-agent";
+import { isAutoAccountId } from "../shared/agent-accounts";
 import * as data from "./data";
+import { claudeAccountRegistered } from "./agent-accounts";
+import { findConfig, getAllAgents, isClaudeCommand, resolveClaudePickLaunch } from "./agents";
 import { claudeLoginKeptOutOfGit } from "./claude-config-git";
 import { createLogger } from "./logger";
 import { resolveProjectEnv } from "./repo-config";
@@ -21,7 +25,6 @@ const log = createLogger("claude-folder-notice");
 
 /** A Keychain lookup slower than this counts as no login: a locked keychain may wait on an unlock dialog. */
 export const KEYCHAIN_LOOKUP_TIMEOUT_MS = 2000;
-
 
 /**
  * The macOS Keychain service Claude Code stores a login under when `CLAUDE_CONFIG_DIR` is set:
@@ -123,6 +126,27 @@ export async function claudeFolderNotice(project: Project, probe: LoginProbe = r
 	}
 }
 
+/**
+ * The project-pinned Claude folder an active task resumes in under `projectEnv`, or null when that env
+ * pins none the launch keeps: no pin, a non-Claude agent, a preset with its own `CLAUDE_CONFIG_DIR`, or a
+ * picked account that wins over the folder. Reads the launch's own resolver, so the two agree.
+ */
+async function taskClaudeFolder(task: Task, project: Project, projectEnv: Record<string, string>, home: string): Promise<string | null> {
+	const { agentId, configId } = taskRunningAgentIds(task);
+	if (!agentId) return null;
+	const agent = (await getAllAgents()).find((a) => a.id === agentId);
+	if (!agent) return null;
+	const config = findConfig(agent, configId);
+	if (!isClaudeCommand(config?.baseCommandOverride || agent.baseCommand, agent.agentFamily)) return null;
+	if (config?.envVars?.CLAUDE_CONFIG_DIR) return null;
+	// A stored account removed since launches on the default instead, as `accountFromStore` does.
+	const stored = task.accountId;
+	const accountId = typeof stored === "string" && !isAutoAccountId(stored) && !claudeAccountRegistered(stored) ? undefined : stored;
+	const worktreePath = task.worktreePath ?? project.path;
+	const launch = await resolveClaudePickLaunch(accountId, { projectEnv, projectPath: project.path, worktreePath, resume: true });
+	return launch.projectFolder ? launchClaudeConfigLocation(projectEnv, process.env, home, project.path).dir : null;
+}
+
 /** What turning the switch to `enabled` does to tasks that are already running or waiting. Never throws. */
 export async function claudeFolderSwitchImpact(enabled: boolean): Promise<ClaudeFolderSwitchImpact> {
 	const impact: ClaudeFolderSwitchImpact = { taskCount: 0, projectNames: [] };
@@ -134,7 +158,11 @@ export async function claudeFolderSwitchImpact(enabled: boolean): Promise<Claude
 			const before = await resolveProjectEnv(project);
 			const after = await resolveProjectEnv(project, null, { agentEnvDefaults: next });
 			if (launchClaudeConfigLocation(before, process.env, home, project.path).dir === launchClaudeConfigLocation(after, process.env, home, project.path).dir) continue;
-			const active = (await data.loadTasks(project)).filter((task) => ACTIVE_STATUSES.includes(task.status)).length;
+			let active = 0;
+			for (const task of await data.loadTasks(project)) {
+				if (!ACTIVE_STATUSES.includes(task.status)) continue;
+				if ((await taskClaudeFolder(task, project, before, home)) !== (await taskClaudeFolder(task, project, after, home))) active++;
+			}
 			if (active === 0) continue;
 			impact.taskCount += active;
 			impact.projectNames.push(project.name);
