@@ -168,6 +168,12 @@ describe("limits pinned in the session, so a changed setting or default rewrites
 		expect(turns([[600, 650], [680, 690]], [NEW, { soft: 0.5, compactsAt: 0.85 }])).toEqual([[], ["over the 50% soft limit: free space with context_list and context_edit, or compact (pi compacts at 85%)"]]);
 	});
 
+	it("announces a new compaction point under the same soft limit, as on a switch from 200k at 85 % to 64k at 75 % (review 2697 N1)", () => {
+		const said = turns([[720, 730], [740, 745]], [{ soft: 0.7, compactsAt: 0.85 }, { soft: 0.7, compactsAt: 0.75 }]);
+		expect(said.map((words) => words.length)).toEqual([1, 1]);
+		expect(said[1][0]).toContain("(pi compacts at 75%)");
+	});
+
 	it("announces GPT Astra's default as the conversation switches to it, and stays quiet as it switches back under 70 %", () => {
 		const acting = (key: string): SoftLimit => {
 			const { soft, hard } = limitsOnWindow(limitsForModel(undefined, key, { contextWindow: 1_050_000 }), 1_050_000);

@@ -35,10 +35,16 @@ export function effectiveOnWindow(limits: HarnessContextLimits, contextWindow: n
 	return acting.hard < limits.hard ? acting : null;
 }
 
-/** What a typed percent becomes once clamped, and the note that says so; null when it stood as typed. */
+/**
+ * What a typed percent becomes once clamped, and the note that says so; null when it stood as typed. The other value
+ * keeps its exact figure (a GPT Astra row's 300k stays 300k) unless the 5-point gap moves it (review 2697 W1).
+ */
 export function applyLimit(current: HarnessContextLimits, field: Field, percent: number, t: TFunction): { limits: HarnessContextLimits; note: string | null } {
 	const typed = percent / 100;
-	const limits = contextLimits(field === "soft" ? { soft: typed, hard: current.hard } : { soft: current.soft, hard: typed });
+	const whole = Math.round(percent) / 100;
+	const raw = contextLimits(field === "soft" ? { soft: whole, hard: current.hard } : { soft: current.soft, hard: whole }, DEFAULT_CONTEXT_LIMITS, true);
+	const round = (value: number) => Math.round(value * 100) / 100;
+	const limits = field === "soft" ? { soft: raw.soft, hard: raw.hard === current.hard ? current.hard : round(raw.hard) } : { soft: raw.soft, hard: round(raw.hard) };
 	if (field === "soft") {
 		const clamped = limits.soft !== typed ? t(limits.soft > typed ? "harnessAccounts.clampedLow" : "harnessAccounts.clampedHigh", { value: String(pct(limits.soft)) }) : null;
 		const moved = limits.hard !== current.hard ? t("harnessAccounts.compactMoved", { value: String(pct(limits.hard)) }) : null;

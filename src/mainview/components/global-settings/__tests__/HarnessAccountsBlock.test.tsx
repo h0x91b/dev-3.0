@@ -364,12 +364,57 @@ describe("context limits (H10c)", () => {
 		expect(await screen.findByRole("option", { name: "small/m" })).toBeInTheDocument();
 		expect(screen.queryByRole("option", { name: /astra/ })).toBeNull();
 		await user.keyboard("{Escape}");
-		// Editing the row stores an override from the values it shows.
+		// Editing one value stores an override; the other keeps its exact 300k, and no note claims it moved (review 2697 W1).
 		const warn = within(wide).getByLabelText("vercel/openai/gpt-astra: Warn the agent at");
 		await user.clear(warn);
-		await user.type(warn, "15{Enter}");
+		await user.type(warn, "22{Enter}");
 		await waitFor(() =>
-			expect(mockedApi.request.setHarnessContextLimits).toHaveBeenCalledWith({ accountId: "a1", setting: { soft: 0.5, hard: 0.95, models: { "vercel/openai/gpt-astra": { soft: 0.15, hard: 0.29 } } } }),
+			expect(mockedApi.request.setHarnessContextLimits).toHaveBeenCalledWith({ accountId: "a1", setting: { soft: 0.5, hard: 0.95, models: { "vercel/openai/gpt-astra": { soft: 0.22, hard: 300_000 / 1_050_000 } } } }),
+		);
+		expect(within(wide).queryByText(/moved to/)).toBeNull();
+		// On 272k, editing Compact keeps the 220k warning exact.
+		const compact = within(panel).getByLabelText("openai/gpt-astra: Compact at");
+		await user.clear(compact);
+		await user.type(compact, "90{Enter}");
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { soft: 0.5, hard: 0.95, models: { "vercel/openai/gpt-astra": { soft: 0.22, hard: 300_000 / 1_050_000 }, "openai/gpt-astra": { soft: 220_000 / 272_000, hard: 0.9 } } } }));
+	});
+
+	it("moves the other GPT Astra value only when the 5-point gap forces it, and says so then", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "vercel", id: "openai/gpt-astra", name: "Astra", contextWindow: 1_050_000 }]);
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		const warn = await within(panel).findByLabelText("vercel/openai/gpt-astra: Warn the agent at");
+		await user.clear(warn);
+		await user.type(warn, "29{Enter}");
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenCalledWith({ accountId: "a1", setting: { models: { "vercel/openai/gpt-astra": { soft: 0.29, hard: 0.34 } } } }));
+		expect(within(panel).getByText(/Compact at moved to 34%/)).toBeInTheDocument();
+	});
+
+	it("treats a GPT Astra model listed without a window as any other model, and seeds a typed Astra override from its family values", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([
+			{ provider: "openai", id: "gpt-astra", name: "Astra", contextWindow: 0 },
+			{ provider: "vercel", id: "openai/gpt-astra", name: "Astra", contextWindow: 1_050_000 },
+		]);
+		mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: { soft: 0.5, hard: 0.6 }, piReserve: { global: null, models: {} } });
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		await within(panel).findByTestId("context-limits-model-vercel/openai/gpt-astra");
+		// No window, no token conversion: no family row, and its override starts from the account's values.
+		expect(within(panel).queryByTestId("context-limits-model-openai/gpt-astra")).toBeNull();
+		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
+		await user.click(await screen.findByRole("option", { name: "openai/gpt-astra" }));
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { soft: 0.5, hard: 0.6, models: { "openai/gpt-astra": { soft: 0.5, hard: 0.6 } } } }));
+		// A typed key for a model with a window starts from the family's exact values.
+		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
+		await user.keyboard("vercel/openai/gpt-astra");
+		await user.click(await screen.findByRole("option", { name: "Add “vercel/openai/gpt-astra”" }));
+		await waitFor(() =>
+			expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({
+				accountId: "a1",
+				setting: { soft: 0.5, hard: 0.6, models: { "openai/gpt-astra": { soft: 0.5, hard: 0.6 }, "vercel/openai/gpt-astra": { soft: 220_000 / 1_050_000, hard: 300_000 / 1_050_000 } } },
+			}),
 		);
 	});
 

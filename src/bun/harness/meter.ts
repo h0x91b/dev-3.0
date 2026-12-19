@@ -315,8 +315,8 @@ export interface MeterLine {
  * `context` with a meter before every reply (the line that call saw) and a fresh one last. Same input, same bytes:
  * each line takes its timestamp from the message before it, and its numbers from what precedes it. With `limits`, the
  * line where the context first crosses the soft limit says so; the crossing is read from the line before, so it too
- * depends only on what precedes it, and nothing is stored. A soft limit that changed since the line before counts as
- * crossed when the context is already past it: a limit lowered below the fill is announced (review 2697 W1).
+ * depends only on what precedes it, and nothing is stored. Limits that changed since the line before count as crossed
+ * when the context is already past the soft one: a lowered limit, or pi's new compaction point, is announced (review 2697).
  */
 export function withMeters<M extends MeterMessage>(
 	context: readonly M[],
@@ -326,14 +326,14 @@ export function withMeters<M extends MeterMessage>(
 	limitsAt: SoftLimit | null | ((end: number) => SoftLimit | null) = null,
 ): (M | MeterLine)[] {
 	let before: number | null = null;
-	let beforeSoft: number | null = null;
+	let beforeLimits: SoftLimit | null = null;
 	const line = (end: number): MeterLine => {
 		const limits = typeof limitsAt === "function" ? limitsAt(end) : limitsAt;
 		const meter = meterAt(context, end, hidden, contextWindow, pricing);
 		const now = fullness(meter);
-		const crossed = limits !== null && now !== null && now >= limits.soft && !(before !== null && before >= limits.soft && beforeSoft === limits.soft);
+		const crossed = limits !== null && now !== null && now >= limits.soft && !(before !== null && before >= limits.soft && beforeLimits !== null && sameLimits(beforeLimits, limits));
 		before = now;
-		beforeSoft = limits?.soft ?? null;
+		beforeLimits = limits;
 		return { role: "custom", customType: METER_CUSTOM_TYPE, content: formatMeter(meter, crossed ? limits : null), display: false, timestamp: context[end - 1]?.timestamp ?? 0 };
 	};
 	const out: (M | MeterLine)[] = [];

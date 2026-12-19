@@ -21,7 +21,7 @@ The user asked for built-in limits for GPT Astra models: every model id containi
 - **Prompt cache.** The family limits go through the session pinning (`dev3-context-limits` entries). A running Astra conversation keeps its earlier meter lines, and only later turns change. The "before" limits are resolved with `families: false`, because lines written before this change never used them.
 - **Settings.** `HarnessContextLimitsPanel` gives each listed Astra model a row of its own without an override.
   - The row says "dev3 default for GPT Astra: warns at 220k and compacts at 300k tokens…" and shows its token line, including the real compaction point on 272k.
-  - It has no Remove button. Editing a value stores an override.
+  - It has no Remove button. Editing a value stores an override. The other value keeps its exact figure, so 300k stays 300k; it moves, with a note, only when the 5-point gap forces it (`applyLimit`).
   - These models are not offered under "Add model override". They are also left out of the account-level "smaller windows" line, since they do not run on the account's values.
 - **Tests.**
   - `harness-context-limits.test.ts` covers matching, both windows, the reserve on 1.05M, the precedence and `families: false`.
