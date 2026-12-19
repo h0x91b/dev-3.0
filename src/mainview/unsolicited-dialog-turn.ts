@@ -66,9 +66,9 @@ export function agentRequestsHeldForInput(now: number = clock()): string[] {
 	return [...queuedAgentRequests.ids, ...queuedAgentRequests.batchIds];
 }
 
-function tryTakeTurn(id: string, holdsQueue: boolean): boolean {
+function tryTakeTurn(id: string, holdsQueue: boolean, waitForQuiet = true): boolean {
 	if (owner === id) return true;
-	if (owner !== null || msUntilUserIdle() > 0) return false;
+	if (owner !== null || (waitForQuiet && msUntilUserIdle() > 0)) return false;
 	owner = id;
 	ownerHoldsQueue = holdsQueue;
 	return true;
@@ -88,9 +88,10 @@ function releaseTurn(id: string): void {
  *
  * `enabled: false` (the host is busy with a dialog the user asked for) stops a NEW
  * grant without taking back one already given. `holdsQueue` marks a stack the user
- * answers in place: see {@link agentRequestsHeldForInput}.
+ * answers in place: see {@link agentRequestsHeldForInput}. `waitForQuiet: false` takes a
+ * free turn at once, as the single dialog it replaces did (the merged-branch list).
  */
-export function useUnsolicitedDialogTurn(id: string | null, enabled = true, holdsQueue = false): boolean {
+export function useUnsolicitedDialogTurn(id: string | null, enabled = true, holdsQueue = false, { waitForQuiet = true }: { waitForQuiet?: boolean } = {}): boolean {
 	const [granted, setGranted] = useState<string | null>(null);
 	const enabledRef = useRef(enabled);
 	enabledRef.current = enabled;
@@ -103,7 +104,7 @@ export function useUnsolicitedDialogTurn(id: string | null, enabled = true, hold
 		const attempt = () => {
 			clearTimeout(timer);
 			timer = undefined;
-			if (owner === id || (enabledRef.current && tryTakeTurn(id, holdsQueueRef.current))) {
+			if (owner === id || (enabledRef.current && tryTakeTurn(id, holdsQueueRef.current, waitForQuiet))) {
 				setGranted(id);
 				return;
 			}
@@ -116,7 +117,7 @@ export function useUnsolicitedDialogTurn(id: string | null, enabled = true, hold
 			clearTimeout(timer);
 			releaseListeners.delete(attempt);
 		};
-	}, [id, enabled]);
+	}, [id, enabled, waitForQuiet]);
 
 	// Declared after the effect above so its listener is gone before the release
 	// notifies: an outgoing id must not grab the turn it is giving back.

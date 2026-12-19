@@ -1,13 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CodingAgent, UnsavedWork } from "../../shared/types";
 import { type Batch, type BatchAction, type BatchAnswer, type BatchRow, removeBatchRows, useAgentBatches } from "../agent-batch-requests";
 import { api } from "../rpc";
 import { useT, type TFunction, type TranslationKey } from "../i18n";
 import { useProjectPrivacy } from "../sensitive-projects";
 import { queuedAgentRequests, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
-import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { unsavedWorkWarnings } from "../utils/confirmTaskCompletion";
-import { useFocusTrap } from "../utils/useFocusTrap";
+import { BatchAsideBar, BatchDialogFrame, BatchRowExpandButton } from "./BatchDialogParts";
 import AgentRequestDialogScope from "./AgentRequestDialogScope";
 import ApprovalReasonNote from "./ApprovalReasonNote";
 import { AgentBatchRowDetails } from "./AgentBatchRowDetails";
@@ -232,28 +231,28 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 
 	if (aside) {
 		return (
-			<div
-				className="fixed inset-x-0 bottom-4 z-[90] mx-auto flex w-fit max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl bg-overlay py-2 pl-4 pr-2 shadow-2xl"
-				role="region"
-				aria-label={t("agentBatch.asideLabel")}
-				data-testid="agent-batch-aside"
-			>
-				<span className={`h-2 w-2 shrink-0 rounded-full ${danger ? "bg-danger" : "bg-accent"}`} aria-hidden />
-				<span className="min-w-0 truncate text-sm text-fg">{t.plural(copy.title, batch.rows.length)}</span>
-				<button
-					type="button"
-					onClick={() => setAside(false)}
-					className="shrink-0 rounded-lg bg-accent-fill px-3 py-1.5 text-sm text-white transition-[background-color,transform] duration-150 hover:bg-accent-fill-hover active:scale-[0.96]"
-					data-testid="agent-batch-resume"
-				>
-					{t("agentBatch.backToRequest")}
-				</button>
-			</div>
+			<BatchAsideBar
+				label={t.plural(copy.title, batch.rows.length)}
+				regionLabel={t("agentBatch.asideLabel")}
+				resumeLabel={t("agentBatch.backToRequest")}
+				dot={danger ? "danger" : "accent"}
+				testId="agent-batch-aside"
+				resumeTestId="agent-batch-resume"
+				onResume={() => setAside(false)}
+			/>
 		);
 	}
 
 	return (
-		<BatchDialogFrame action={batch.action} danger={danger} onEscape={() => finish(false)} onActivity={takeOver}>
+		<BatchDialogFrame
+			tone={danger ? "danger" : "accent"}
+			labelledBy="agent-batch-title"
+			describedBy="agent-batch-effect"
+			testId="agent-batch-dialog"
+			attrs={{ "data-batch-action": batch.action }}
+			onEscape={() => finish(false)}
+			onActivity={takeOver}
+		>
 				<div className="px-6 pt-6 pb-3 space-y-3 shrink-0">
 					<div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${danger ? "bg-danger/15 text-danger" : "bg-accent/15 text-accent"}`}>
 						<span className="text-sm leading-none" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }} aria-hidden>{"\u{F06A9}"}</span>
@@ -357,35 +356,6 @@ function useAgentNames(enabled: boolean): Map<string, string> {
 	return names;
 }
 
-/** The modal chrome. Its focus trap and keyboard guard exist only while it is on screen, never behind the aside bar. */
-function BatchDialogFrame({ action, danger, onEscape, onActivity, children }: { action: BatchAction; danger: boolean; onEscape: () => void; onActivity: () => void; children: ReactNode }) {
-	const trapRef = useFocusTrap<HTMLDivElement>();
-	useDialogKeyboardGuard(trapRef, { quietMs: UNSOLICITED_DIALOG_QUIET_MS, onEscape, onKeyActivity: onActivity });
-	return (
-		<div
-			className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50"
-			onMouseDown={(e) => { if (e.target === e.currentTarget) e.preventDefault(); }}
-			onPointerDownCapture={onActivity}
-		>
-			<div
-				ref={trapRef}
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby="agent-batch-title"
-				aria-describedby="agent-batch-effect"
-				tabIndex={-1}
-				data-testid="agent-batch-dialog"
-				data-batch-action={action}
-				className={`bg-overlay rounded-2xl shadow-2xl border w-[34rem] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden outline-none ${
-					danger ? "border-danger ring-2 ring-danger/30" : "border-accent/40"
-				}`}
-			>
-				{children}
-			</div>
-		</div>
-	);
-}
-
 function BatchRowItem({ row, check, checked, late, agentNames, onToggle, expanded, onToggleExpanded, onOpenTask }: {
 	row: BatchRow;
 	check: CheckState | undefined;
@@ -442,24 +412,13 @@ function BatchRowItem({ row, check, checked, late, agentNames, onToggle, expande
 					)}
 				</div>
 				{link && (
-					<button
-						type="button"
-						onClick={onToggleExpanded}
-						aria-expanded={expanded}
-						aria-controls={expanded ? detailsId : undefined}
-						aria-label={t(expanded ? "agentBatch.hideDetails" : "agentBatch.showDetails", { seq: seq ?? "" })}
-						title={t(expanded ? "agentBatch.hideDetails" : "agentBatch.showDetails", { seq: seq ?? "" })}
-						className="m-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-fg-3 transition-[color,background-color,transform] duration-150 hover:bg-overlay-hover hover:text-fg motion-safe:active:scale-[0.96] focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent"
-						data-testid="agent-batch-row-expand"
-					>
-						<span
-							aria-hidden
-							className={`text-sm leading-none transition-transform duration-150 ${expanded ? "rotate-90" : ""}`}
-							style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}
-						>
-							{"\u{F0142}"}
-						</span>
-					</button>
+					<BatchRowExpandButton
+						expanded={expanded}
+						controls={detailsId}
+						label={t(expanded ? "agentBatch.hideDetails" : "agentBatch.showDetails", { seq: seq ?? "" })}
+						testId="agent-batch-row-expand"
+						onToggle={onToggleExpanded}
+					/>
 				)}
 			</div>
 			{expanded && seqNumber !== null && <AgentBatchRowDetails id={detailsId} seq={seqNumber} projectId={row.projectId} onOpen={open} />}
