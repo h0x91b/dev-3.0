@@ -225,7 +225,7 @@ function findVisibleSearchInput(): HTMLElement | null {
 // only satisfies WebKit's fixed/sticky heuristic. It also carries the status-bar inset.
 const MOBILE_BROWSER_TOP_BAND = "sticky top-0 z-30 w-full shrink-0 bg-base pt-[env(safe-area-inset-top,0px)]";
 
-/** A launch-kind request (start, hibernate, wake) as a row of its batch dialog. */
+/** A launch-kind request as a row of its batch dialog; only a hibernate is accepted there. */
 function launchBatchRow(request: AgentLaunchRequest, batch: ApprovalBatch): Omit<BatchRow, "arrivedAt"> {
 	return {
 		requestId: request.requestId, kind: "launch", batch, taskId: request.taskId, projectId: request.projectId,
@@ -2877,11 +2877,10 @@ function App() {
 	}, []);
 
 	// One answer per row of a batch dialog, over the same RPC its single dialog uses.
-	const answerBatchRow = useCallback<BatchAnswer>((row, approved, { attachedRepo, launch }) => {
+	const answerBatchRow = useCallback<BatchAnswer>((row, approved, { attachedRepo }) => {
 		const { requestId } = row;
 		if (row.kind === "launch") {
-			if (approved && !row.launch?.sessionAction && !row.launch?.resume) trackEvent("task_moved", { to_status: "in-progress", agent_requested: true });
-			api.request.respondToAgentLaunchRequest({ requestId, approved, ...(approved && launch ? { launch } : {}) })
+			api.request.respondToAgentLaunchRequest({ requestId, approved })
 				.catch((err) => console.error("respondToAgentLaunchRequest (batch) failed:", err));
 			return;
 		}

@@ -1,4 +1,5 @@
-import { approvalBatchField, soundBatchField } from "../../shared/approval-batch";
+import { approvalBatchField, approvalBatchFromParams, approvalQueuePositionField, soundBatchField } from "../../shared/approval-batch";
+import { inBatchedLaunchQueue } from "./batched-launch-queue";
 import { WAKE_MODE_REQUIRED_ERROR } from "../../shared/task-hibernate";
 import type { AgentMessageSource, CustomColumn, LaunchAfterUntil, LaunchVariant, PresetPromptSource, Project, Task, TaskOrigin, TaskStatus, TaskType } from "../../shared/types";
 import { ACTIVE_STATUSES, ALL_STATUSES, LAUNCH_AFTER_UNTIL, TASK_TYPES, getTaskTitle, agentLaunchAutoApproveMs, isStatusGuardBlocked, normalizePriority, normalizeTaskType, presetPromptForTaskType, presetPromptSourceForTaskType, withPresetPrompt, withoutPresetPrompt } from "../../shared/types";
@@ -688,7 +689,9 @@ export const taskHandlers: Record<string, Handler> = {
 	"task.addLabels": (params) => changeTaskLabels(params, "add"),
 	"task.removeLabels": (params) => changeTaskLabels(params, "remove"),
 
-	...withSenderVariant("task.move", async (params) => {
+	// Starts one CLI call bundled under a batch id ask one at a time (`batched-launch-queue.ts`);
+	// the whole move waits, so its checks read the board as it is on its turn.
+	...withSenderVariant("task.move", (params, ctx) => inBatchedLaunchQueue(approvalBatchFromParams(params)?.id ?? null, ctx?.signal, async () => {
 		const taskId = params.taskId as string;
 		const newStatus = params.newStatus as string;
 		if (!taskId) throw new Error("taskId is required");
@@ -777,7 +780,7 @@ export const taskHandlers: Record<string, Handler> = {
 				suggested: await resolveLaunchSuggestion(params),
 				openDependencies,
 				...approvalReasonFromParams(params),
-				...approvalBatchField(params),
+				...approvalQueuePositionField(params),
 			});
 		}
 
@@ -796,7 +799,7 @@ export const taskHandlers: Record<string, Handler> = {
 			...soundBatchField(params),
 		});
 		return openDependencies.length && moved.status !== "todo" ? { ...moved, startedBlockedBy: openDependencies } : moved;
-	}),
+	})),
 
 	// `dev3 task hibernate` / `dev3 task wake`. An agent asking (sourceTaskId)
 	// gets the launch dialog with its auto-approve countdown; a person at a
@@ -808,7 +811,7 @@ export const taskHandlers: Record<string, Handler> = {
 		return hibernateCliTask({ project, task, requester, ...approvalReasonFromParams(params), ...approvalBatchField(params) });
 	},
 
-	"task.wake": async (params) => {
+	"task.wake": (params, ctx) => inBatchedLaunchQueue(approvalBatchFromParams(params)?.id ?? null, ctx?.signal, async () => {
 		const mode = params.mode;
 		const { project, task } = await resolveTaskFromParams(params);
 		// A dev3 task has neither a shell nor a session to resume: any mode, or none, wakes it.
@@ -817,8 +820,8 @@ export const taskHandlers: Record<string, Handler> = {
 		const { wakeCliTask } = await import("../cli-task-session");
 		const accountId = resumeAccountParam(params);
 		if (accountId !== undefined && mode !== "resume") throw new Error("accountId only applies to a resume.");
-		return wakeCliTask({ project, task, requester, mode: mode === "resume" ? "resume" : "shell", ...approvalReasonFromParams(params), ...approvalBatchField(params), allowAgentLatest: params.allowAgentLatest === true, ...(accountId !== undefined ? { accountId } : {}) });
-	},
+		return wakeCliTask({ project, task, requester, mode: mode === "resume" ? "resume" : "shell", ...approvalReasonFromParams(params), ...approvalQueuePositionField(params), allowAgentLatest: params.allowAgentLatest === true, ...(accountId !== undefined ? { accountId } : {}) });
+	}),
 
 	// Agent-initiated request to complete a task. Blocks until the user
 	// approves or declines in the app UI. Approval executes the move even if

@@ -9,7 +9,7 @@ import type { GlobalSettings } from "./global-settings";
 import { taskUsesWorktree, type Project } from "./project";
 import type { Label } from "./labels-columns";
 import { getTaskOverview, taskSeqLabel } from "./task-display";
-import type { ApprovalBatch } from "../approval-batch";
+import type { ApprovalBatch, ApprovalQueuePosition } from "../approval-batch";
 import type { ApprovalReason } from "../approval-reason";
 import type { HarnessThinkingLevel } from "../harness-conversation";
 
@@ -272,8 +272,10 @@ export interface AgentLaunchRequest {
 	autoApproveAt: number | null;
 	/** Why the requester asks (`--reason`), plain text; the dialog already names who asked. */
 	reason?: ApprovalReason;
-	/** Asked together with other tasks by one CLI call: shown in one batch dialog. */
+	/** A hibernate asked together with other tasks by one CLI call: shown in one batch dialog. */
 	batch?: ApprovalBatch;
+	/** A start or wake that one CLI call asked for several tasks, one at a time: the dialog shows "Task 2 of 5". */
+	queuePosition?: ApprovalQueuePosition;
 }
 
 /**

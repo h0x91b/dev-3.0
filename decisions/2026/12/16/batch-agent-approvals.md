@@ -1,5 +1,7 @@
 # Batch agent approvals: one CLI call, one dialog, every per-task check
 
+> Superseded in part on 2026-12-20 by `decisions/2026/12/20/bulk-start-asks-one-launch-dialog-at-a-time.md`: starts and wakes no longer join the batch dialog; they ask one ordinary launch dialog at a time. Completions, cancels, resets and hibernates still batch as described here.
+
 ## Context
 Coordinators change many tasks at once (cancel 19 after a triage, hibernate every idle task). Each `dev3 task move --status cancelled` blocked on its own dialog for up to 10 minutes, so 19 cancels were 19 dialogs with gaps. The paged stack (`stack-agent-requests-in-one-dialog`) shortened the gaps but deliberately refused a bulk accept for requests that merely happen to wait together.
 
