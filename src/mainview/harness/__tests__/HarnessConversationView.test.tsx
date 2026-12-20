@@ -11,6 +11,7 @@ import { _resetComposerMemory } from "../HarnessComposer";
 import { overlayKit } from "../../ui-kit/usePopover";
 import { markSeen, readLastSeen, resetLastSeenForTests, useVisit } from "../last-seen";
 import { APPROVAL_DECISION, questionDecision, showDecision } from "../DecisionDock";
+import { HARNESS_COLUMN } from "../column";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -679,6 +680,17 @@ describe("HarnessConversationView", () => {
 		expect(row.className).toContain("[@media(pointer:coarse)]:gap-[8px]");
 	});
 
+	it("opens the chip and meter panels clear of the whole card, and keeps the composer on the shared column (review 2707 W1, W2)", async () => {
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		const card = document.querySelector("[data-composer-card]");
+		expect(card).not.toBeNull();
+		for (const trigger of [screen.getByTestId("harness-settings-chip"), screen.getByTestId("harness-usage-meter")]) {
+			expect(trigger.closest(trigger.getAttribute("data-popover-edge") ?? "")).toBe(card);
+		}
+		expect(screen.getByTestId("harness-usage-meter")).toHaveAttribute("data-popover-align", "end");
+		expect(screen.getByTestId("harness-composer").firstElementChild?.className).toContain(HARNESS_COLUMN);
+	});
 
 	it("lists models when it opens and on every chip open, names the model once listed, and says when a pick is not saved", async () => {
 		request.listHarnessModels.mockResolvedValue([
@@ -717,9 +729,71 @@ describe("HarnessConversationView model switching (choice on the task)", () => {
 		fireEvent.click(screen.getByTestId("harness-settings-model"));
 		fireEvent.click(await screen.findByRole("option", { name: /Fake text/ }));
 		await waitFor(() => expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("Fake text"));
-		// Back on the main view after a pick, the panel still open.
-		expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("Fake text");
+		// Back on the main view after a pick, the panel still open, the pick checked in the shortlist.
+		expect(within(screen.getByTestId("harness-model-shortlist")).getByRole("radio", { checked: true })).toHaveTextContent("Fake text");
 		expect(screen.getByTestId("harness-settings-chip")).toHaveAttribute("aria-expanded", "true");
+		expect(request.setHarnessModel).toHaveBeenCalledWith({ ...ids, model: { provider: "fake", id: "fake-text" } });
+	});
+
+	it("returns focus to More models after a pick from outside the shortlist, never to a stale or gone row (review 2719 B1)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		const models = ["one", "two", "three", "markdown", "five", "six"].map((id) => ({ provider: "fake", id: `fake-${id}`, name: `Fake ${id}` }));
+		request.listHarnessModels.mockResolvedValue(models);
+		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", email: null, signedIn: true }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake-six" }, thinkingLevel: null } });
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		fireEvent.click(screen.getByTestId("harness-settings-chip"));
+		fireEvent.click(screen.getByTestId("harness-settings-model"));
+		fireEvent.click(await screen.findByRole("option", { name: /Fake six/ }));
+		await waitFor(() => expect(screen.getByTestId("harness-settings-model")).toHaveFocus());
+		await waitFor(() => expect(within(screen.getByTestId("harness-model-shortlist")).getByRole("radio", { checked: true })).toHaveTextContent("Fake six"));
+		expect(screen.getByTestId("harness-settings-model")).toHaveFocus();
+		// Each row keeps a 44px target on touch (bible §12).
+		for (const row of within(screen.getByTestId("harness-model-shortlist")).getAllByRole("radio")) expect(row.className).toContain("max-sm:!min-h-[44px]");
+	});
+
+	it("opens on the checked model when it is not the first row (review 2719 B2)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		request.listHarnessModels.mockResolvedValue(["one", "two", "three", "markdown", "five"].map((id) => ({ provider: "fake", id: `fake-${id}`, name: `Fake ${id}` })));
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		const chip = screen.getByTestId("harness-settings-chip");
+		await waitFor(() => expect(chip).toHaveTextContent("Fake markdown"));
+		fireEvent.click(chip);
+		const rows = await within(await screen.findByTestId("harness-model-shortlist")).findAllByRole("radio");
+		expect(rows[3]).toHaveAttribute("aria-checked", "true");
+		await waitFor(() => expect(document.activeElement).toBe(rows[3]));
+	});
+
+	it("keeps the current model checked and says why when the account's models cannot be listed", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		request.listHarnessModels.mockRejectedValue(new Error("offline"));
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		fireEvent.click(screen.getByTestId("harness-settings-chip"));
+		const shortlist = screen.getByTestId("harness-model-shortlist");
+		expect(within(shortlist).getByRole("radio", { checked: true })).toHaveTextContent("fake/fake-markdown");
+		await waitFor(() => expect(screen.getByTestId("harness-models-status")).toHaveTextContent("Could not list this account's models"));
+	});
+
+	it("moves through the shortlist with the arrow keys as one tab stop", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		request.listHarnessModels.mockResolvedValue([
+			{ provider: "fake", id: "fake-text", name: "Fake text" },
+			{ provider: "fake", id: "fake-markdown", name: "Fake markdown" },
+		]);
+		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", email: null, signedIn: true }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake-text" }, thinkingLevel: null } });
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		fireEvent.click(screen.getByTestId("harness-settings-chip"));
+		const shortlist = screen.getByTestId("harness-model-shortlist");
+		const current = await within(shortlist).findByRole("radio", { name: /Fake markdown/, checked: true });
+		const other = within(shortlist).getByRole("radio", { name: /Fake text/ });
+		expect(current).toHaveAttribute("tabindex", "0");
+		expect(other).toHaveAttribute("tabindex", "-1");
+		current.focus();
+		fireEvent.keyDown(current, { key: "ArrowDown" });
+		expect(other).toHaveFocus();
 		expect(request.setHarnessModel).toHaveBeenCalledWith({ ...ids, model: { provider: "fake", id: "fake-text" } });
 	});
 
@@ -1979,6 +2053,22 @@ describe("composer commands and skills (H8 item 6)", () => {
 			expect(chip).not.toHaveTextContent("·");
 		});
 
+		it("lays effort out in one row up to four, then two rows of at most four, never an orphan (review 2719 W1)", async () => {
+			const columns = async (thinkingLevels: string[]) => {
+				cleanup();
+				request.listHarnessModels.mockResolvedValue([{ ...reasoning, thinkingLevels }]);
+				renderView();
+				await screen.findByTestId("harness-composer");
+				fireEvent.click(screen.getByTestId("harness-settings-chip"));
+				const grid = await screen.findByTestId("harness-effort");
+				return grid.style.gridTemplateColumns.match(/^repeat\((\d), /)?.[1];
+			};
+			expect(await columns(["off", "low", "high"])).toBe("4");
+			expect(await columns(["off", "minimal", "low", "medium", "high"])).toBe("3");
+			expect(await columns(["off", "minimal", "low", "medium", "high", "xhigh"])).toBe("4");
+			expect(await columns(["off", "minimal", "low", "medium", "high", "xhigh", "max"])).toBe("4");
+		});
+
 		it("offers Default and the model's levels, saves a pick on the task, and moves with the arrow keys", async () => {
 			request.listHarnessModels.mockResolvedValue([reasoning]);
 			// Answer by the level asked, not a once-queue: clearAllMocks keeps queued values, so a CI retry leaked them into the next test.
@@ -1987,7 +2077,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 			await screen.findByTestId("harness-composer");
 			fireEvent.click(screen.getByTestId("harness-settings-chip"));
 			await waitFor(() => expect(screen.getByTestId("harness-effort")).toBeInTheDocument());
-			expect(within(screen.getByTestId("harness-effort")).getAllByRole("radio").map((option) => option.textContent)).toEqual(["✓Default", "Off", "Low", "High"]);
+			expect(within(screen.getByTestId("harness-effort")).getAllByRole("radio").map((option) => option.textContent)).toEqual(["Default", "Off", "Low", "High"]);
 			expect(radio("Default")).toHaveAttribute("aria-checked", "true");
 			// The kit caps the panel at the height it measured: a saved choice places it again.
 			const reposition = vi.spyOn(overlayKit(), "scheduleReposition");
@@ -2013,8 +2103,8 @@ describe("composer commands and skills (H8 item 6)", () => {
 			expect(radio("Off")).toHaveFocus();
 			expect(request.setHarnessThinkingLevel).toHaveBeenLastCalledWith({ ...ids, level: "off" });
 			// A 44px target on touch, like the chip (review 2678 S3).
-			expect(radio("Off").className).toContain("max-sm:min-h-[44px]");
-			expect(radio("Off").className).toContain("[@media(pointer:coarse)]:min-h-[44px]");
+			expect(radio("Off").className).toContain("max-sm:!min-h-[44px]");
+			expect(radio("Off").className).toContain("[@media(pointer:coarse)]:!min-h-[44px]");
 		});
 
 		it("offers the levels of the launch default when the task picked no model (review 2678 S2)", async () => {
@@ -2025,7 +2115,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 			fireEvent.click(screen.getByTestId("harness-settings-chip"));
 			await waitFor(() => expect(screen.getByTestId("harness-effort")).toBeInTheDocument());
 			// The default names the model the % and the levels belong to (review 2678 D2).
-			expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("Account default · Fake");
+			expect(within(screen.getByTestId("harness-model-shortlist")).getByRole("radio", { checked: true })).toHaveTextContent("Account default · Fake");
 			expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("Account default · Fake");
 		});
 
@@ -2034,7 +2124,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 			renderView();
 			await screen.findByTestId("harness-composer");
 			fireEvent.click(screen.getByTestId("harness-settings-chip"));
-			await waitFor(() => expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("Fake"));
+			await waitFor(() => expect(within(screen.getByTestId("harness-model-shortlist")).getByRole("radio", { checked: true })).toHaveTextContent("Fake"));
 			expect(screen.queryByTestId("harness-effort")).toBeNull();
 			// Says why, and a bare /thinking lands there (review 2678 N2).
 			expect(screen.getByTestId("harness-effort-none")).toHaveTextContent("This model takes no effort setting");
@@ -2054,8 +2144,10 @@ describe("composer commands and skills (H8 item 6)", () => {
 			const search = await screen.findByRole("searchbox");
 			fireEvent.keyDown(search, { key: "Escape" });
 			expect(chip).toHaveAttribute("aria-expanded", "true");
-			await waitFor(() => expect(screen.getByTestId("harness-settings-model")).toHaveFocus());
-			fireEvent.keyDown(screen.getByTestId("harness-settings-model"), { key: "Escape" });
+			// Back on the main view, focus is on the control that opened the list (review 2719 B1).
+			const more = screen.getByTestId("harness-settings-model");
+			await waitFor(() => expect(more).toHaveFocus());
+			fireEvent.keyDown(more, { key: "Escape" });
 			expect(chip).toHaveAttribute("aria-expanded", "false");
 			await waitFor(() => expect(chip).toHaveFocus());
 		});
@@ -2326,6 +2418,10 @@ describe("HarnessConversationView decision dock (slice 3a)", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
 		renderView();
 		const docked = await screen.findByTestId("harness-decision-dock");
+		// The dock, the transcript and the composer share one column, edge to edge (review 2707 W2).
+		for (const column of [docked, screen.getByTestId("harness-transcript").querySelector(".flex-col.gap-5"), screen.getByTestId("harness-composer").firstElementChild]) {
+			expect(column?.className).toContain(HARNESS_COLUMN);
+		}
 		expect(within(docked).getAllByRole("heading")[0]).toHaveTextContent("Needs you");
 		expect(within(docked).queryByRole("tablist")).toBeNull();
 		expect(within(docked).getByTestId("harness-question")).toHaveTextContent("Which database?");

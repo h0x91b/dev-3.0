@@ -7,6 +7,7 @@ import type { TrayPaste, WindowRefusal } from "./composer-pastes";
 import { formatTokens } from "./composer-commands";
 import { PastedTextLabel } from "./MessagePastes";
 import { formatBytes } from "../utils/formatBytes";
+import { TRAY_REMOVE_ICON_TOUCH, TRAY_REMOVE_TOUCH, TRAY_GAP_TOUCH } from "./touch-target";
 
 const REFUSAL_KEY: Record<TrayRefusal, TranslationKey> = {
 	type: "harness.imageRefusedType",
@@ -35,10 +36,10 @@ function RemoveButton({ label, onClick }: { label: string; onClick: () => void }
 			onClick={onClick}
 			aria-label={t("harness.removeAttachment", { name: label })}
 			title={t("harness.removeAttachment", { name: label })}
-			className="ghost absolute -end-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full !bg-overlay p-0 text-fg shadow-sm after:absolute after:-inset-x-3 after:-bottom-3 after:-top-1.5 after:content-['']"
+			className={`ghost absolute -end-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full !bg-overlay p-0 text-fg shadow-sm after:absolute after:-inset-x-3 after:-bottom-3 after:-top-1.5 after:content-[''] ${TRAY_REMOVE_TOUCH}`}
 			data-testid="harness-tray-remove"
 		>
-			<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
+			<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 ${TRAY_REMOVE_ICON_TOUCH}`} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
 				<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
 			</svg>
 		</button>
@@ -92,7 +93,7 @@ export function AttachmentTray({ images, pastes, refused, tooBig = null, blindMo
 	return (
 		<div className="flex flex-col gap-1.5" data-testid="harness-attachment-tray">
 			{(images.length > 0 || pastes.length > 0) && (
-				<ul className="flex flex-wrap gap-x-1.5 gap-y-3" aria-label={t("harness.attachments")}>
+				<ul className={`flex flex-wrap gap-x-1.5 gap-y-3 ${TRAY_GAP_TOUCH}`} aria-label={t("harness.attachments")}>
 					{pastes.map((paste, position) => {
 						const label = t("harness.pastedTextLabel", { n: String(position + 1) });
 						return (
