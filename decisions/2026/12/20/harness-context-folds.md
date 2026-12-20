@@ -1,4 +1,4 @@
-# The dev3 harness agent folds blocks inside user messages in its own context
+# The dev3 harness agent folds blocks and finished topics in its own context
 
 ## Context
 
@@ -41,17 +41,38 @@ paste's longest run, so a fence scan finds them by exact offsets.
   - Folding a block in the latest message re-sends only the current turn.
   - Folding an older message re-sends everything after it.
 
+### Topic folds (request 2)
+
+- **What a topic is:** whole finished turns only. `context_fold` takes `from` and `to`, the ids of two turn-starting
+  user messages in context, and folds everything from `from` to the end of `to`'s turn. A turn after `to` must
+  exist, so the current turn is never folded. A range holding a compaction, a branch summary, an open tool call or a
+  queued edit is refused, so a fold never splits a step.
+- **The carrier:** pi cannot insert an entry mid-history, so the topic's first user message carries it.
+  - Its content becomes a user-role marker that names itself as the agent's, then Done / Decided / Still open (each at
+    most 2,000 characters), then the user messages named in `keep`, copied by the host word for word with their images.
+  - Every other entry of the range gets a null `context_edit`.
+  - A reply is still never rewritten (H10a); the carrier is the user's message, and it says it is not their words.
+  - Anthropic merges the carrier with the next user turn, the same as pi's consecutive user messages today.
+- **Reading it back:** `context_read id="<from>/topic"` lists the topic's messages, and any of their ids reads one back
+  by lines.
+- **Record and history:** a `kind: "topic"` record joins the same boundary batch. The transcript marks every message of
+  the topic with `topic` and the carrier with `topicFold`. The view groups them under one marker with a quiet rule,
+  and a reply inside a topic shows no "dropped" line of its own.
+
 ## Risks
 
 - A fold of a message with images stores those images again inside the `context_edit` entry (pi needs the whole
   content), so the session file grows by them once per fold of that message. Folding four screenshots one per turn
   stores them about six times over, so the tool's guideline asks for every block of a message in one call.
+- Whether a model really resumes after a topic fold without redoing the closed work is a behaviour check. The fake
+  provider proves only the context it gets: summary present, closed output absent, kept words verbatim, neighbours
+  byte-identical (`context-fold-topic` contract scenario).
 - The real providers have not been tried with a rewritten user message. pi's projection sends the same shape a plain
   prompt has, and the fake endpoint accepts anything.
 - An unclosed fence is never a block. When typed text leaves a fence open, the A2 paste after it is found by its
-  `Pasted text (N lines):` header: the fence line right under that header starts the paste's block instead of closing
-  the typed one. A typed fence the paste's fence cannot close (tildes, or one longer) still hides the paste, so that
-  paste cannot be folded; the user's words are never folded either way.
+  `Pasted text (N lines):` header at the start of a piece: the fence line right under that header starts the paste's
+  block instead of closing the typed one. A typed fence the paste's fence cannot close (tildes, or one longer) still
+  hides the paste, so that paste cannot be folded; the user's words are never folded outside a fence they closed.
 - Older builds (N-2) ignore the `dev3-context-fold` entries, as pi does every plain custom entry, and never render a
   user message's edit, so the message shows whole there. A model running on an older build still sees the marker,
   which names `context_read`, a tool that build does not have.
@@ -64,4 +85,8 @@ paste's longest run, so a fence scan finds them by exact offsets.
   through the agent's words.
 - **Upload the block into the worktree and send a path.** Rejected for the same reasons as A1/A2: branch pollution,
   and the model would read it only through a tool.
+- **A topic of any message range, cut mid-turn.** Rejected: a cut through a tool call leaves the provider an
+  unanswered call, and a mid-turn summary has no clean "done".
+- **A new summary entry before the range.** Not possible: pi appends entries, and its projection only replaces
+  existing ones.
 - **Store fold records in `runs.jsonl`.** Rejected: they would outlive an edit that branches the message away.

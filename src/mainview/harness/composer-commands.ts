@@ -77,6 +77,12 @@ export function formatTokens(count: number): string {
 	return count >= 999_500 ? `${(count / 1_000_000).toFixed(1)}M` : count >= 1_000 ? `${(count / 1_000).toFixed(count >= 10_000 ? 0 : 1)}k` : String(count);
 }
 
+/** `formatTokens` rounded down to the digits it shows, for a limit that must never read higher than it is. */
+export function formatTokensDown(count: number): string {
+	const step = count >= 1_000_000 ? 100_000 : count >= 10_000 ? 1_000 : count >= 1_000 ? 100 : 1;
+	return formatTokens(Math.floor(count / step) * step);
+}
+
 export function formatUsd(cost: number): string {
 	return cost > 0 && cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2);
 }

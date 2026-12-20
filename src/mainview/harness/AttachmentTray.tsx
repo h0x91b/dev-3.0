@@ -4,7 +4,7 @@ import type { TranslationKey } from "../i18n";
 import { currentLocale, useT } from "../i18n";
 import { IMAGE_LIMITS, type TrayRefusal, imageSrc, type TrayImage } from "./composer-images";
 import type { TrayPaste, WindowRefusal } from "./composer-pastes";
-import { formatTokens } from "./composer-commands";
+import { formatTokens, formatTokensDown } from "./composer-commands";
 import { PastedTextLabel } from "./MessagePastes";
 import { formatBytes } from "../utils/formatBytes";
 import { TRAY_REMOVE_ICON_TOUCH, TRAY_REMOVE_TOUCH, TRAY_GAP_TOUCH } from "./touch-target";
@@ -116,7 +116,7 @@ export function AttachmentTray({ images, pastes, refused, tooBig = null, blindMo
 				)}
 				{tooBig && (
 					<p className="text-pretty text-danger" data-testid="harness-tray-refused" data-reason="contextWindow">
-						{t(tooBig.pasted ? "harness.messageRefusedWindow" : "harness.messageRefusedWindowTyped", { tokens: formatTokens(tooBig.tokens), limit: formatTokens(tooBig.limit), window: formatTokens(tooBig.window), model: tooBig.model })}
+						{t(tooBig.pasted ? "harness.messageRefusedWindow" : "harness.messageRefusedWindowTyped", { tokens: formatTokens(tooBig.tokens), limit: formatTokensDown(tooBig.limit), window: formatTokens(tooBig.window), model: tooBig.model })}
 					</p>
 				)}
 				{refused.map((reason) => (

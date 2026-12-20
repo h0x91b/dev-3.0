@@ -70,6 +70,20 @@ interface HarnessMessageBase {
 	id: string;
 	/** ISO time of the session entry. */
 	at: string;
+	/** The agent folded this message into a topic summary in its own context: the id of the message carrying it. */
+	topic?: string;
+}
+
+/** A finished topic the agent folded into one summary in its own context (`context_fold`); the history keeps it whole. */
+export interface HarnessTopicFold {
+	messages: number;
+	userMessages: number;
+	/** User messages it kept word for word. */
+	kept: number;
+	done: string;
+	decided: string;
+	open: string;
+	freedTokens: number;
 }
 
 /** Who sent a message dev3 delivered to the agent, as dev3 recorded it at delivery: never read back out of the text. */
@@ -226,6 +240,8 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				images?: HarnessMessageImage[];
 				/** Blocks the agent folded in its own context; this message keeps them whole. */
 				folds?: HarnessBlockFold[];
+				/** It carries a topic the agent folded, starting with it. */
+				topicFold?: HarnessTopicFold;
 				/** The user edited it: it replaced an earlier message, which stays in the session on its own branch. */
 				edited?: true;
 		  }

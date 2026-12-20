@@ -1,5 +1,7 @@
 # The dev3 meter repeats the soft-limit words on every line at or above the limit
 
+> Superseded in part on 2026-12-20 by `decisions/2026/12/20/harness-soft-limit-words-name-context-fold.md`: new lines name `context_fold` too, under a `words` version pinned like `repeat`; the words quoted below are version 1, kept byte for byte on lines already sent.
+
 ## Context
 
 H10b put the soft-limit words only on the meter line that crosses the limit (`harness-context-limits`). In a real GPT Astra run (272k window, defaults 70/85) the agent got the words once at 73 %, then saw five calls at 73–80 % with bare numbers, two of them the first calls of new user messages, and did nothing. The user ruled that from the soft limit on, every call carries the advice, and that the advice says what to do, not only that the context is over the limit.

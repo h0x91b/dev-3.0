@@ -58,6 +58,11 @@ describe("blocks in a user message", () => {
 		expect(folded.startsWith(`${open}${PROMPT_SEPARATOR}[Folded by the agent`)).toBe(true);
 	});
 
+	it("takes a paste header only where a piece starts, so a quoted one inside a fence still closes it (review 2711 N-a)", () => {
+		const quoted = "```\nlog says:\nPasted text (2 lines):\n```\nmy words after";
+		expect(fencedSpans(quoted).map((span) => quoted.slice(span.start, span.end))).toEqual(["```\nlog says:\nPasted text (2 lines):\n```"]);
+	});
+
 	it("numbers fences and images in order of appearance", () => {
 		const blocks = userBlocks([{ type: "text", text: prompt }, { type: "image", data: "AAAA", mimeType: "image/png" }]);
 		expect(blocks.map((block) => [block.n, block.kind, block.part])).toEqual([

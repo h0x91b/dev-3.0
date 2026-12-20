@@ -33,7 +33,8 @@ export interface WindowRefusal {
 export function windowRefusal(typed: string, pastes: readonly { text: string }[], model: HarnessModelOption | undefined): WindowRefusal | null {
 	if (!model?.contextWindow) return null;
 	const chars = composedPromptLength(typed.trim(), pastes.map((paste) => paste.text));
-	return overContextWindow(chars, model.contextWindow) 		? { tokens: messageTokens(chars), limit: windowMessageTokens(model.contextWindow), window: model.contextWindow, model: model.name || `${model.provider}/${model.id}`, pasted: pastes.length > 0 }
+	return overContextWindow(chars, model.contextWindow)
+		? { tokens: messageTokens(chars), limit: windowMessageTokens(model.contextWindow), window: model.contextWindow, model: model.name || `${model.provider}/${model.id}`, pasted: pastes.length > 0 }
 		: null;
 }
 
