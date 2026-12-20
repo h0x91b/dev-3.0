@@ -7,7 +7,8 @@ import type { Route } from "../state";
 import { isTouchPrimary } from "../utils/platform";
 import { matchesShortcut } from "../keymap";
 import { type ComposerCommandName, composerSuggestions, matchModel, matchThinkingLevel, parseComposerCommand, suggestionQuery, type ComposerSuggestion } from "./composer-commands";
-import { ROUND_TOUCH_TARGET, TOUCH_TARGET } from "./touch-target";
+import { HARNESS_COLUMN } from "./column";
+import { COMPOSER_ROW_GAP, HIT_ICON, PILL_HIT_TARGET, ROUND_HIT_TARGET, TOUCH_TARGET } from "./touch-target";
 import ComposerUsageMeter from "./ComposerUsageMeter";
 import HarnessAccountName from "./HarnessAccountName";
 import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
@@ -609,13 +610,13 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 
 	return (
 		<div
-			className="dev3-ui bg-base px-3 pb-3 pt-2"
+			className="dev3-ui bg-base pb-3 pt-2"
 			data-testid="harness-composer"
 			onDragOver={onDragOver}
 			onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDragging(false)}
 			onDrop={onDrop}
 		>
-			<div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+			<div className={`${HARNESS_COLUMN} flex flex-col gap-2`}>
 				{newerVersion && (
 					<p className="text-xs text-fg-2 text-pretty" data-testid="harness-newer-version">
 						{t("harness.newerVersion")}
@@ -660,8 +661,9 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 					</div>
 				)}
 				<div
-					className={`relative flex flex-col gap-1 rounded-[22px] border border-edge bg-raised p-1.5 shadow-md transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent/15 ${dragging ? "ring-2 ring-accent/60" : ""}`}
+					className={`relative flex flex-col gap-1 rounded-[22px] border border-edge bg-raised p-1.5 shadow-[0_10px_30px_rgb(var(--dev3-shadow)/0.14)] transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent/15 ${dragging ? "ring-2 ring-accent/60" : ""}`}
 					data-testid="harness-composer-box"
+					data-composer-card
 					data-dragging={dragging || undefined}
 				>
 					{suggesting && (
@@ -718,7 +720,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						className="max-h-[11rem] min-h-[2.75rem] w-full resize-none !border-0 !bg-transparent px-2 pb-1 pt-2 text-base focus:shadow-none focus-visible:outline-none sm:text-sm"
 						data-testid="harness-composer-input"
 					/>
-					<div className="flex min-w-0 items-center gap-1.5">
+					<div className={`flex min-w-0 items-center gap-1.5 ${COMPOSER_ROW_GAP}`}>
 						{choice && (
 							<>
 								<button
@@ -727,10 +729,10 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 									onClick={() => fileInput.current?.click()}
 									aria-label={t("harness.attachImages")}
 									title={t("harness.attachImages")}
-									className={`flex size-8 shrink-0 items-center justify-center !rounded-full !p-0 text-fg-2 hover:text-fg ${ROUND_TOUCH_TARGET}`}
+									className={`flex size-8 shrink-0 items-center justify-center !rounded-full !p-0 text-fg-2 hover:text-fg ${ROUND_HIT_TARGET}`}
 									data-testid="harness-attach"
 								>
-									<svg viewBox="0 0 16 16" aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+									<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-4 ${HIT_ICON}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
 										<path d="M8 3v10M3 8h10" />
 									</svg>
 								</button>
@@ -759,7 +761,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 									onModel={chooseModel}
 									onThinkingLevel={chooseThinkingLevel}
 									open={chipOpen}
-									triggerClassName={TOUCH_TARGET}
+									triggerClassName={PILL_HIT_TARGET}
 								/>
 								<ComposerUsageMeter usage={usage} usageError={usageError} contextWindow={chosenModel?.contextWindow} onOpen={() => void readUsage()} openSignal={usageOpen} />
 							</>
@@ -769,7 +771,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 							<button
 								type="button"
 								onClick={stop}
-								className={`flex h-8 shrink-0 items-center gap-1.5 !rounded-full !px-3 !py-0 text-sm ${TOUCH_TARGET}`}
+								className={`flex h-8 shrink-0 items-center gap-1.5 !rounded-full !px-3 !py-0 text-sm ${PILL_HIT_TARGET}`}
 								data-testid="harness-stop"
 							>
 								<span aria-hidden className="h-2.5 w-2.5 rounded-[2px] bg-fg-2" />
@@ -782,10 +784,10 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 								disabled={!canSend && !canRun}
 								aria-label={t("harness.send")}
 								title={t("harness.send")}
-								className={`primary flex size-8 shrink-0 items-center justify-center !rounded-full !p-0 ${ROUND_TOUCH_TARGET}`}
+								className={`primary flex size-8 shrink-0 items-center justify-center !rounded-full !p-0 ${ROUND_HIT_TARGET}`}
 								data-testid="harness-send"
 							>
-								<svg viewBox="0 0 16 16" aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+								<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-4 ${HIT_ICON}`} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
 									<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
 								</svg>
 							</button>

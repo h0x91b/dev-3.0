@@ -62,8 +62,11 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, running, d
 		},
 	});
 
+	// Opens on a new command only: a chip that mounts again later must not pop its panel open by itself.
+	const seenOpen = useRef(open?.n);
 	useEffect(() => {
-		if (!open) return;
+		if (!open || open.n === seenOpen.current) return;
+		seenOpen.current = open.n;
 		if (triggerRef.current?.getAttribute("aria-expanded") === "true") {
 			setView(open.view);
 			focusOn(open.focus);
@@ -116,12 +119,15 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, running, d
 				disabled={disabled}
 				aria-label={chipLabel}
 				aria-controls={panelId}
+				data-popover-edge="[data-composer-card]"
 				className={`flex min-w-0 max-w-[18rem] items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${triggerClassName}`}
 				data-testid="harness-settings-chip"
 			>
 				<span className="truncate text-fg">{modelName}</span>
 				{effort && <span className="shrink-0 text-fg-2">· {effort}</span>}
-				<span aria-hidden className="text-fg-muted">›</span>
+				<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3 shrink-0 text-fg-2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+					<path d="M6 3.5 10.5 8 6 12.5" />
+				</svg>
 			</button>
 			<div ref={panelRef} id={panelId} role="dialog" aria-label={t("harness.settings")} className="popover w-[20rem] max-w-[calc(100vw-1.5rem)]" data-testid="harness-settings">
 				{view === "model" ? (

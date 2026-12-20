@@ -34,7 +34,7 @@ function RemoveButton({ label, onClick }: { label: string; onClick: () => void }
 			onClick={onClick}
 			aria-label={t("harness.removeAttachment", { name: label })}
 			title={t("harness.removeAttachment", { name: label })}
-			className="ghost absolute -end-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full !bg-overlay p-0 text-fg shadow-sm after:absolute after:-inset-3 after:content-['']"
+			className="ghost absolute -end-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full !bg-overlay p-0 text-fg shadow-sm after:absolute after:-inset-x-3 after:-bottom-3 after:-top-1.5 after:content-['']"
 			data-testid="harness-tray-remove"
 		>
 			<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
@@ -89,7 +89,7 @@ export function AttachmentTray({ images, pastes, refused, blindModel, onRemoveIm
 	return (
 		<div className="flex flex-col gap-1.5" data-testid="harness-attachment-tray">
 			{(images.length > 0 || pastes.length > 0) && (
-				<ul className="flex flex-wrap gap-1.5" aria-label={t("harness.attachments")}>
+				<ul className="flex flex-wrap gap-x-1.5 gap-y-3" aria-label={t("harness.attachments")}>
 					{pastes.map((paste, position) => {
 						const label = t("harness.pastedTextLabel", { n: String(position + 1) });
 						return (

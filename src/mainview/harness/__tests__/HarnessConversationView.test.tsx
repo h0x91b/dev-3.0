@@ -648,23 +648,37 @@ describe("HarnessConversationView", () => {
 		expect(screen.queryByTestId("harness-working")).toBeNull();
 	});
 
-	it("gives Send, attach, the chip and the meter a 44px target on touch and narrow screens", async () => {
+	it("gives Send, attach, the chip and the meter a 44px target on touch and narrow screens, without swelling them", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation(),
 		);
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
-		for (const control of [screen.getByTestId("harness-settings-chip"), screen.getByTestId("harness-usage-meter")]) {
-			// In px: the app scales rem down on a phone, so a rem height would land well under 44px.
-			expect(control.className).toContain("max-sm:min-h-[44px]");
-			expect(control.className).toContain("[@media(pointer:coarse)]:min-h-[44px]");
+		// In px: the app scales rem down on a phone, so a rem size would land well under 44px.
+		const meter = screen.getByTestId("harness-usage-meter");
+		expect(meter.className).toContain("max-sm:min-h-[44px]");
+		expect(meter.className).toContain("[@media(pointer:coarse)]:min-h-[44px]");
+		// The chip stays a 36px pill and reaches 44px through an invisible hit area above and below (review 2707 W3).
+		const chip = screen.getByTestId("harness-settings-chip");
+		for (const variant of ["max-sm:", "[@media(pointer:coarse)]:"]) {
+			expect(chip.className).toContain(`${variant}!h-[36px]`);
+			expect(chip.className).toContain(`${variant}after:-inset-y-[5px]`);
 		}
-		// A round button grows both ways, so it stays a circle at 44px.
+		// Round buttons stay 36px circles with an 18px glyph; the hit area grows 4px past the border every way, to 44px.
 		for (const control of [screen.getByRole("button", { name: "Send" }), screen.getByTestId("harness-attach")]) {
-			expect(control.className).toContain("max-sm:size-[44px]");
-			expect(control.className).toContain("[@media(pointer:coarse)]:size-[44px]");
+			for (const variant of ["max-sm:", "[@media(pointer:coarse)]:"]) {
+				expect(control.className).toContain(`${variant}!size-[36px]`);
+				expect(control.className).toContain(`${variant}after:-inset-[5px]`);
+				expect(control.querySelector("svg")?.getAttribute("class")).toContain(`${variant}!size-[18px]`);
+			}
+			expect(control.className).not.toContain("size-[44px]");
 		}
+		// Two 4px extensions meet in the 8px gap between the controls and never overlap.
+		const row = screen.getByTestId("harness-attach").parentElement as HTMLElement;
+		expect(row.className).toContain("max-sm:gap-[8px]");
+		expect(row.className).toContain("[@media(pointer:coarse)]:gap-[8px]");
 	});
+
 
 	it("lists models when it opens and on every chip open, names the model once listed, and says when a pick is not saved", async () => {
 		request.listHarnessModels.mockResolvedValue([
@@ -1805,7 +1819,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 		renderView();
 		await screen.findByTestId("harness-stop");
 		const meter = screen.getByTestId("harness-usage-meter");
-		await waitFor(() => expect(meter).toHaveAccessibleName(/^53k tok\s*,\s*75% context left\s*,\s*\$0\.43$/));
+		await waitFor(() => expect(meter).toHaveAccessibleName(/^Usage: 53k tok\s*,\s*75% context left\s*,\s*\$0\.43$/));
 		// The chip names the model only: the context lives in the meter.
 		expect(screen.getByTestId("harness-settings-chip")).not.toHaveTextContent("%");
 		type("/usage");
@@ -1822,7 +1836,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 13_000, output: 900, cacheRead: 41_000, cacheWrite: 0 }, contextTokens: 60_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.5, subscription: false, replies: 4, freedTokens: 0 });
 		push({ kind: "turn-ended", runId: "run-9", outcome: "settled" });
 		await waitFor(() => expect(usage).toHaveTextContent("60k of 200k · 70% left"));
-		expect(meter).toHaveAccessibleName(/^55k tok\s*,\s*70% context left\s*,\s*\$0\.50$/);
+		expect(meter).toHaveAccessibleName(/^Usage: 55k tok\s*,\s*70% context left\s*,\s*\$0\.50$/);
 	});
 
 	it("never shows an unread or failed usage as an empty, healthy ring", async () => {
@@ -1839,7 +1853,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, tokens: { input: 1_000, output: 200, cacheRead: 0, cacheWrite: 0 }, contextTokens: 40_000, replies: 2 });
 		renderView();
 		const meter = await screen.findByTestId("harness-usage-meter");
-		await waitFor(() => expect(meter).toHaveAccessibleName(/^1\.2k tok\s*,\s*80% context left$/));
+		await waitFor(() => expect(meter).toHaveAccessibleName(/^Usage: 1\.2k tok\s*,\s*80% context left$/));
 		// " context" leaves the screen on a narrow row but stays in the name.
 		const hidden = [...meter.querySelectorAll(".sr-only")].map((node) => node.textContent);
 		expect(hidden).toContain(" context");
@@ -1909,6 +1923,19 @@ describe("composer commands and skills (H8 item 6)", () => {
 		const reasoning = { provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000, thinkingLevels: ["off", "low", "high"] };
 		const composerWith = (thinkingLevel: string | null) => ({ ...conversation().composer, choice: { ...choice, thinkingLevel } });
 		const radio = (name: string) => within(screen.getByTestId("harness-effort")).getByRole("radio", { name });
+
+		it("names no effort on the chip when the saved level is one the model lacks: it runs as the model's default (review 2707 W5)", async () => {
+			request.listHarnessModels.mockResolvedValue([reasoning]);
+			request.getHarnessConversation.mockResolvedValue({ ...conversation(), composer: composerWith("medium") });
+			renderView();
+			await screen.findByTestId("harness-composer");
+			fireEvent.click(screen.getByTestId("harness-settings-chip"));
+			await waitFor(() => expect(radio("High")).toBeInTheDocument());
+			expect(radio("Default")).toHaveAttribute("tabindex", "0");
+			const chip = screen.getByTestId("harness-settings-chip");
+			expect(chip).toHaveAccessibleName("Fake, settings");
+			expect(chip).not.toHaveTextContent("·");
+		});
 
 		it("offers Default and the model's levels, saves a pick on the task, and moves with the arrow keys", async () => {
 			request.listHarnessModels.mockResolvedValue([reasoning]);

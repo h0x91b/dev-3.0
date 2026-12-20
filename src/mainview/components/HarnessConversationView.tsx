@@ -26,6 +26,7 @@ import { formatTokens } from "../harness/composer-commands";
 import { filesOf, forgetSentImages, hasFiles, sentImagesOf } from "../harness/composer-images";
 import { MessageImages } from "../harness/MessageImages";
 import { MessagePastes } from "../harness/MessagePastes";
+import { HARNESS_COLUMN } from "../harness/column";
 
 /** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
 const STICK_PX = 48;
@@ -882,7 +883,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 						</div>
 					) : (
 						// The stream rows' container (StreamRow). Its size containment also makes it the containing block of fixed descendants: portal a popover.
-						<div ref={followContent} className="mx-auto flex w-full max-w-[52rem] flex-col gap-5 px-4 py-5 [container-type:inline-size]">
+						<div ref={followContent} className={`${HARNESS_COLUMN} flex flex-col gap-5 py-5 [container-type:inline-size]`}>
 							{state.conversation.truncated && (
 								<p className="text-center text-xs text-fg-muted" data-testid="harness-older-hidden">
 									{t("harness.olderHidden")}
@@ -931,7 +932,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 				)}
 			</div>
 			{queued > 0 && (
-				<p className="mx-auto w-full max-w-3xl px-4 pt-2 text-xs text-fg-muted tabular-nums" data-testid="harness-queued">
+				<p className={`${HARNESS_COLUMN} pt-2 text-xs text-fg-muted tabular-nums`} data-testid="harness-queued">
 					{t.plural("harness.queued", queued)}
 				</p>
 			)}

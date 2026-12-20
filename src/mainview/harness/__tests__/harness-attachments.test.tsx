@@ -119,8 +119,17 @@ describe("attaching images to a message (A1)", () => {
 		expect(card).toHaveTextContent(`${file.size} B`);
 		fireEvent.load(within(card).getByRole("img"));
 		expect(card).toHaveTextContent(`0 × 0 · ${file.size} B`);
-		// The 20px remove button reaches 44px through an invisible hit area, so it never grows into a pill on a phone.
-		expect(within(card).getByTestId("harness-tray-remove").className).toContain("after:-inset-3");
+		// The 20px remove button reaches 44px wide through an invisible hit area, so it never grows into a pill on a phone.
+		const remove = within(card).getByTestId("harness-tray-remove");
+		expect(remove.className).toContain("after:-inset-x-3");
+		// Above the card it reaches the dot's 6px plus its own 6px: exactly the 12px row gap, never the card in the
+		// row above, which a click there would remove instead (review 2707 B1).
+		const spacing = (classes: string, prefix: string) => {
+			const token = classes.split(" ").find((name) => name.startsWith(prefix));
+			return token ? Number(token.slice(prefix.length)) * 4 : Number.NaN;
+		};
+		const reachAbove = spacing(remove.className, "-top-") + spacing(remove.className, "after:-top-");
+		expect(reachAbove).toBeLessThanOrEqual(spacing((card.closest("ul") as HTMLElement).className, "gap-y-"));
 		fireEvent.click(send);
 		const data = await base64Of(file);
 		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "", images: [{ data, mimeType: "image/png" }] }));

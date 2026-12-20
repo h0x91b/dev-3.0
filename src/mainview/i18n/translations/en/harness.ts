@@ -30,6 +30,7 @@ const harness = {
 	"harness.settingsLabelEffort": "{model}, {effort} effort, settings",
 	"harness.meterFailed": "Usage unavailable",
 	"harness.meterTitle": "This session",
+	"harness.meterName": "Usage:",
 	"harness.meterTokens": "{tokens} tok",
 	"harness.meterLeft": "{percent}%[ context] left",
 	"harness.sessionContext": "Context",

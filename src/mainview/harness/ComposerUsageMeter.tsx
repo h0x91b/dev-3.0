@@ -1,4 +1,4 @@
-import { useEffect, useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import type { HarnessUsage } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
@@ -74,7 +74,7 @@ function Separator() {
 
 function Row({ label, value }: { label: string; value: string }) {
 	return (
-		<div className="flex items-baseline justify-between gap-4">
+		<div className="flex items-baseline justify-between gap-2.5 px-2.5 py-[5px]">
 			<dt className="text-fg-2">{label}</dt>
 			<dd className="text-end tabular-nums text-fg">{value}</dd>
 		</div>
@@ -101,8 +101,11 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 	const t = useT();
 	const panelId = useId();
 	const { triggerRef, panelRef } = usePopover({ haspopup: "dialog", onOpen });
+	// Opens on a new /usage only: a meter that mounts again later must not pop its panel open by itself.
+	const seenSignal = useRef(openSignal);
 	useEffect(() => {
-		if (!openSignal) return;
+		if (openSignal === seenSignal.current) return;
+		seenSignal.current = openSignal;
 		if (triggerRef.current?.getAttribute("aria-expanded") !== "true") triggerRef.current?.click();
 		requestAnimationFrame(() => panelRef.current?.focus());
 	}, [openSignal]);
@@ -125,9 +128,13 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 				ref={triggerRef}
 				type="button"
 				aria-controls={panelId}
+				data-popover-edge="[data-composer-card]"
+				data-popover-align="end"
 				className={`ghost flex min-w-0 shrink items-center gap-1.5 !border-transparent px-2 py-1 text-xs tabular-nums text-fg-2 hover:text-fg ${TOUCH_TARGET}`}
 				data-testid="harness-usage-meter"
 			>
+				{/* Says what the button is; "Usage unavailable" already does. */}
+				{!failed && <span className="sr-only">{t("harness.meterName")} </span>}
 				<ContextRing percent={percent} />
 				{usage === null && !failed && <span className="sr-only">{t("harness.usageLoading")}</span>}
 				{failed && <span className="whitespace-nowrap">{t("harness.meterFailed")}</span>}
@@ -149,23 +156,23 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 				role="dialog"
 				tabIndex={-1}
 				aria-label={t("harness.meterTitle")}
-				className="popover w-[18rem] max-w-[calc(100vw-1.5rem)] outline-none"
+				className="popover w-[20rem] max-w-[calc(100vw-1.5rem)] outline-none"
 				data-testid="harness-usage"
 			>
 				<div className="popover-title">{t("harness.meterTitle")}</div>
-				<div className="flex flex-col gap-2 px-2.5 pb-1.5 text-xs">
+				<div className="flex flex-col pb-1 text-sm-plus">
 					{usage === null ? (
-						<p className={usageError ? "text-danger" : "text-fg-2"}>{usageError ? t("harness.usageFailed", { error: usageError }) : t("harness.usageLoading")}</p>
+						<p className={`px-2.5 py-[5px] ${usageError ? "text-danger" : "text-fg-2"}`}>{usageError ? t("harness.usageFailed", { error: usageError }) : t("harness.usageLoading")}</p>
 					) : usage.replies === 0 ? (
-						<p className="text-fg-2">{t("harness.usageNone")}</p>
+						<p className="px-2.5 py-[5px] text-fg-2">{t("harness.usageNone")}</p>
 					) : (
 						<>
 							{percent !== null && (
-								<div className="h-1.5 overflow-hidden rounded-full bg-edge" aria-hidden>
+								<div className="mx-2.5 mb-2 mt-1 h-1.5 overflow-hidden rounded-full bg-edge/45" aria-hidden>
 									<div className={`h-full rounded-full ${percent >= CONTEXT_DANGER_PERCENT ? "bg-danger" : "bg-accent"}`} style={{ width: `${percent}%` }} />
 								</div>
 							)}
-							<dl className="flex flex-col gap-1.5">
+							<dl className="flex flex-col">
 								<Row
 									label={t("harness.sessionContext")}
 									value={
