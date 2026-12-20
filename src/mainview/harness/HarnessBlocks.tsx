@@ -1,6 +1,7 @@
 import { createContext, memo, useContext, useEffect, useId, useState } from "react";
 import type { HarnessToolResult } from "../../shared/harness-conversation";
 import Tooltip from "../components/Tooltip";
+import { ContextMarker } from "./ContextMarker";
 import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
 import { useT } from "../i18n";
 import { visibleApprovalText, visibleBidi } from "../../shared/visible-text";
@@ -146,7 +147,7 @@ export function ToolHeadline({ name, args, result, state, wrap = false }: Pick<T
 			<span className="shrink-0 font-mono text-xs text-fg-3">{visibleApprovalText(name)}</span>
 			<span className={`min-w-0 flex-1 font-mono text-xs text-fg-2 ${wrap ? "break-all" : "truncate"}`}>{summary}</span>
 			{result?.contextReplacement !== undefined && (
-				<span className="shrink-0 text-xs text-fg-muted" data-testid="harness-summarized">
+				<span className="shrink-0 text-xs text-fg-2" data-testid="harness-summarized">
 					{t("harness.summarized")}
 				</span>
 			)}
@@ -181,7 +182,7 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 			)}
 			{shortened && <p className="text-xs text-fg-muted" data-testid="harness-shortened">{t("harness.shortened")}</p>}
 			{dropped ? (
-				<p className="text-xs text-fg-muted" data-testid="harness-tool-dropped">{t("harness.toolDroppedFromContext")}</p>
+				<ContextMarker label={t("harness.toolDroppedFromContext")} testId="harness-tool-dropped" />
 			) : (
 				result?.contextReplacement !== undefined && <AgentView replacement={result.contextReplacement} box={box} />
 			)}
@@ -215,28 +216,7 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 /** A result the agent summarised in its own context (H10a): the output stays below, and what the agent reads opens on demand. */
 function AgentView({ replacement, box }: { replacement: string; box: string }) {
 	const t = useT();
-	const bodyId = useId();
-	const [open, setOpen] = useState(false);
-	return (
-		<div className="flex min-w-0 flex-col gap-1" data-testid="harness-agent-view">
-			<p className="text-xs text-fg-muted">{t("harness.summarizedDetail")}</p>
-			<button
-				type="button"
-				aria-expanded={open}
-				aria-controls={bodyId}
-				onClick={() => setOpen((value) => !value)}
-				className="-mx-1 flex min-h-7 w-fit items-center gap-1 rounded-md px-1 text-xs text-fg-3 hover:text-fg-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
-			>
-				<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5">
-					<path d="M6 4l4 4-4 4" />
-				</svg>
-				{t("harness.whatAgentSees")}
-			</button>
-			<div id={bodyId} hidden={!open}>
-				{open && <pre className={box}>{visibleBidi(replacement)}</pre>}
-			</div>
-		</div>
-	);
+	return <ContextMarker label={t("harness.summarizedDetail")} detail={replacement} box={box} testId="harness-agent-view" />;
 }
 
 /**

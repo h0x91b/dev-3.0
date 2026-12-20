@@ -81,6 +81,7 @@ const SCENARIOS = [
 	"meter-edges",
 	"meter-subscription",
 	"context-edit",
+	"context-fold-block",
 	"composer-commands",
 	"thinking-level",
 	"edit-message",
@@ -311,6 +312,58 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			const { stop } = output<Out>("context-edit");
 			expect(stop.outcome).toBe("aborted");
 			expect(stop.edits.map((edit) => edit.replacement)).toEqual([null, null]);
+		});
+
+		describe("a block folded in a user message (request 1)", () => {
+			type Fold = {
+				outcome: string;
+				toolResults: string[];
+				raw: string[][];
+				typed: string;
+				promptChars: number;
+				expected: { first: string; second: string };
+				folds: { kind: string; target: string; summary: string; block: { n: number; lines: number } }[];
+				edits: string[];
+				historyKeepsLog: boolean;
+				transcriptFolds: { block: number; kind: string; lines: number; summary: string; at: [number, number] }[];
+				usage: { freedTokens: number };
+			};
+			const userOf = (call: string[]) => call.map((message) => JSON.parse(message) as { role: string; content: unknown }).find((message) => message.role === "user" && JSON.stringify(message.content).includes("Do not touch package.json"));
+			const textOf = (message: { content: unknown } | undefined) =>
+				typeof message?.content === "string" ? message.content : ((message?.content ?? []) as { text?: string }[]).map((part) => part.text ?? "").join("");
+
+			it("sends the log until the fold commits, then the typed words verbatim and the marker in its place, nothing else changed", () => {
+				const out = output<Fold>("context-fold-block");
+				expect(out.outcome).toBe("settled");
+				expect(out.promptChars).toBeGreaterThan(150_000);
+				expect(out.toolResults[0]).toMatch(/^context_list: .*\n\[\w+\/b1\] block in a user message · ~\d+ tokens · a block of 3,400 lines/s);
+				expect(out.toolResults[1]).toMatch(/^context_edit: Queued 1 edit \(~\d+ tokens freed\)/);
+				const [, listed, folded] = out.raw;
+				expect(textOf(userOf(listed))).toContain("line 3400: GET");
+				const after = textOf(userOf(folded));
+				expect(after.startsWith(`${out.typed}\n\n[Folded by the agent, not the user's words: a block of 3,400 lines`)).toBe(true);
+				expect(after).toContain("Summary: build log: 3,400 GET lines, all 200; nothing failing in it");
+				expect(after).not.toContain("line 1: GET");
+				// Only the user message changed; everything before the fresh call's own messages keeps its bytes.
+				const before = listed.slice(0, -1);
+				expect(before.flatMap((message, at) => (folded[at] === message ? [] : [JSON.parse(message).role]))).toEqual(["user"]);
+			});
+
+			it("reads the original on by line ranges after the fold (the user's check)", () => {
+				const out = output<Fold>("context-fold-block");
+				expect(out.toolResults[2]).toBe(`context_read: Lines 1000-1049 of 3400:\n${out.expected.first}\n[Next: offset=1050]`);
+				expect(out.toolResults[3]).toBe(`context_read: Lines 1050-1099 of 3400:\n${out.expected.second}\n[Next: offset=1100]`);
+			});
+
+			it("records the fold beside its one edit, keeps the log in the user's history, and counts what it freed", () => {
+				const out = output<Fold>("context-fold-block");
+				expect(out.folds).toEqual([expect.objectContaining({ kind: "block", summary: "build log: 3,400 GET lines, all 200; nothing failing in it", block: expect.objectContaining({ n: 1, lines: 3_400 }) })]);
+				expect(out.edits).toEqual([out.folds[0].target]);
+				expect(out.historyKeepsLog).toBe(true);
+				// The view learns which block is folded, and what the agent holds in its place.
+				expect(out.transcriptFolds).toEqual([{ block: 1, kind: "fenced", lines: 3_400, chars: expect.any(Number), summary: out.folds[0].summary, at: [out.typed.length + 2, out.promptChars] }]);
+				expect(out.usage.freedTokens).toBeGreaterThan(30_000);
+			});
 		});
 
 		it("stores the edits append-only and keeps the raw history for the user", () => {

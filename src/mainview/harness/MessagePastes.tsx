@@ -3,6 +3,7 @@ import type { HarnessPastedPart } from "../../shared/harness-conversation";
 import { currentLocale, type TFunction, useT } from "../i18n";
 import { messagePastedText } from "./composer-pastes";
 import { InlineToolsContext, itemPanelId, openHarnessItem, useItemInFront, useItemTabsAvailable } from "./item-tabs";
+import { FoldGlyph } from "./ContextMarker";
 import { ReadFailed } from "./MessageImages";
 import { READ_FAILED, useAttachmentRead } from "./read-cache";
 import { TOUCH_TARGET } from "./touch-target";
@@ -38,7 +39,7 @@ export function PastedTextLabel({ lines, chars }: { lines: number; chars: number
 
 const CHIP = "flex h-12 max-w-[14rem] shrink-0 items-center rounded-md border border-edge bg-raised px-2.5";
 
-function StoredPaste({ projectId, taskId, entryId, at, part, position }: { projectId: string; taskId: string; entryId: string; at?: string; part: HarnessPastedPart; position: number }) {
+function StoredPaste({ projectId, taskId, entryId, at, part, position, folded }: { projectId: string; taskId: string; entryId: string; at?: string; part: HarnessPastedPart; position: number; folded: boolean }) {
 	const t = useT();
 	const itemId = messagePasteItemId(entryId, part.index);
 	const tabsAvailable = useItemTabsAvailable(taskId);
@@ -64,6 +65,12 @@ function StoredPaste({ projectId, taskId, entryId, at, part, position }: { proje
 				data-testid="harness-message-paste"
 			>
 				<PastedTextLabel lines={part.lines} chars={part.chars} />
+				{folded && (
+					<span className="ms-2.5 flex shrink-0 items-center" title={t("harness.foldedTitle")} data-testid="harness-paste-folded">
+						<FoldGlyph className="size-3.5" />
+						<span className="sr-only">{t("harness.foldedTitle")}</span>
+					</span>
+				)}
 			</button>
 			{/* Without a dock (a narrow pane, inside a tab) it opens in place, as an image does. */}
 			{inline && !asTab && (
@@ -79,13 +86,13 @@ function StoredPaste({ projectId, taskId, entryId, at, part, position }: { proje
  * The text the user pasted as chips on a message (A2), under its typed text. A stored one opens as a dock tab, like
  * an image; the running turn's prompt shows the chips before the session has the message, without opening them.
  */
-export function MessagePastes({ projectId, taskId, entryId, at, pasted }: { projectId: string; taskId: string; entryId?: string; at?: string; pasted: readonly HarnessPastedPart[] }) {
+export function MessagePastes({ projectId, taskId, entryId, at, pasted, folded }: { projectId: string; taskId: string; entryId?: string; at?: string; pasted: readonly HarnessPastedPart[]; folded?: ReadonlySet<number> }) {
 	if (pasted.length === 0) return null;
 	return (
 		<div className="flex flex-wrap gap-2 pt-1" data-testid="harness-message-pastes">
 			{pasted.map((part, position) =>
 				entryId ? (
-					<StoredPaste key={part.index} projectId={projectId} taskId={taskId} entryId={entryId} at={at} part={part} position={position} />
+					<StoredPaste key={part.index} projectId={projectId} taskId={taskId} entryId={entryId} at={at} part={part} position={position} folded={folded?.has(part.index) ?? false} />
 				) : (
 					<span key={part.index} className={CHIP} data-testid="harness-message-paste">
 						<PastedTextLabel lines={part.lines} chars={part.chars} />

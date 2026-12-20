@@ -31,6 +31,8 @@ import { HarnessSignIns } from "../../sign-in";
 import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
 import { FAKE_ASK_GHOST_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { composePrompt } from "../../prompt-pastes";
+import { FOLD_ENTRY_TYPE } from "../../context-fold";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
 
 const [scenario, chunkPath, workDir] = process.argv.slice(2);
@@ -712,6 +714,36 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			transcriptText: JSON.stringify(transcript),
 			park: { parkedOutcome: parked.result.outcome, parked: (parked.result.parked ?? []).map((call) => call.name), approvedOutcome: approved.result.outcome, approval, edits: edits("ctx-park") },
 			stop: { outcome: stopped.result.outcome, toolResults: stopped.toolResults, edits: edits("ctx-stop") },
+		};
+	},
+
+	/** Request 1: a ~150 KB pasted log is folded in the model's context, read back by line ranges, and kept in the history. */
+	async "context-fold-block"() {
+		const worker = spawnWorker();
+		const log = Array.from({ length: 3_400 }, (_, index) => `line ${index + 1}: GET /api/build/${index} 200 in ${index % 97}ms agent=ci-07`).join("\n");
+		const typed = "Find why the build fails. Do not touch package.json.";
+		const { prompt } = composePrompt(typed, [log]);
+		const observed = await observe(worker, request({ sessionId: "fold", prompt, model: { provider: "fake", id: "fake-fold" } }));
+		await worker.terminate();
+		const entries = readdirSync(sessionDir)
+			.filter((name) => name.endsWith("_fold.jsonl"))
+			.flatMap((name) => readFileSync(join(sessionDir, name), "utf8").split("\n").filter(Boolean))
+			.map((line) => JSON.parse(line) as { type: string; customType?: string; data?: unknown; targetId?: string });
+		const transcript = (await readHarnessTranscript(sessionDir, "fold")).messages;
+		const user = transcript.find((message) => message.role === "user");
+		const lines = log.split("\n");
+		return {
+			outcome: observed.result.outcome,
+			toolResults: observed.toolResults,
+			raw: observed.requests.map((r) => r.raw),
+			typed,
+			promptChars: prompt.length,
+			expected: { first: lines.slice(999, 1049).join("\n"), second: lines.slice(1049, 1099).join("\n") },
+			folds: entries.filter((entry) => entry.type === "custom" && entry.customType === FOLD_ENTRY_TYPE).map((entry) => entry.data),
+			edits: entries.filter((entry) => entry.type === "context_edit").map((entry) => entry.targetId),
+			historyKeepsLog: user?.role === "user" && user.text.includes(log),
+			transcriptFolds: user?.role === "user" ? user.folds : undefined,
+			usage: await readHarnessUsage(sessionDir, "fold"),
 		};
 	},
 

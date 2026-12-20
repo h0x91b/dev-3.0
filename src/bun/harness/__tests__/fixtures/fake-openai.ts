@@ -83,6 +83,7 @@ export const FAKE_MODELS = [
 	"fake-subagent",
 	"fake-reasoning",
 	"fake-context",
+	"fake-fold",
 	"fake-compact",
 	"fake-resume",
 	"fake-compact-ask",
@@ -134,6 +135,8 @@ export const FAKE_PARK_COMMAND = `echo parked-ran >> ${FAKE_PARK_FILE}`;
 
 /** What `fake-context`'s loop step runs before it edits its own output. */
 export const FAKE_CONTEXT_LOOP_COMMAND = "echo loop-output-in-this-turn";
+/** `fake-fold`'s summary of the block it folds. */
+export const FAKE_FOLD_SUMMARY = "build log: 3,400 GET lines, all 200; nothing failing in it";
 /** `fake-compact`: what it asks the summary to keep, and the summary it writes when pi asks for one. */
 export const FAKE_COMPACT_INSTRUCTIONS = "keep the open task list";
 export const FAKE_COMPACT_SUMMARY = "Summary: the user asked twice; nothing is open.";
@@ -302,6 +305,22 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 							: step === 1
 								? toolCalls([{ name: "context_edit", args: { edits: [{ id, action, ...(replacement ? { text: replacement } : {}) }] } }, ...beside])
 								: text(`edited: ${messageText(tools[tools.length - 1])}`);
+			} else if (body.model === "fake-fold") {
+				// Request 1: lists the context, folds the first block of a user message it lists, then reads the original
+				// back by lines twice, and answers.
+				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
+				const listed = tools[0] ? messageText(tools[0]).split("\n").find((line) => line.includes("block in a user message")) : undefined;
+				const id = listed?.match(/^\[([^\]]+)\]/)?.[1] ?? "missing";
+				parts =
+					tools.length === 0
+						? toolCalls([{ name: "context_list", args: {} }])
+						: tools.length === 1
+							? toolCalls([{ name: "context_edit", args: { edits: [{ id, action: "fold", text: FAKE_FOLD_SUMMARY }] } }])
+							: tools.length === 2
+								? toolCalls([{ name: "context_read", args: { id, offset: 1000, limit: 50 } }])
+								: tools.length === 3
+									? toolCalls([{ name: "context_read", args: { id, offset: 1050, limit: 50 } }])
+									: text("read on");
 			} else if (body.model === "fake-compact") {
 				// H10b: calls `compact` twice (the second is refused), then answers; a summary request has no tools.
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
