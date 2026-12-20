@@ -2031,6 +2031,17 @@ describe("composer commands and skills (H8 item 6)", () => {
 		expect(meter).toHaveAccessibleName("Usage unavailable");
 	});
 
+	it("shows no token figure while the context is unknown, never the session's total in its place (review 2720 W1)", async () => {
+		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000 }]);
+		// Right after a compaction the session read knows the spending but not the context.
+		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, tokens: { input: 400_000, output: 9_000, cacheRead: 8_600_000, cacheWrite: 0 }, contextTokens: null, costUsd: 2.4, replies: 40 });
+		renderView();
+		const meter = await screen.findByTestId("harness-usage-meter");
+		await waitFor(() => expect(meter).toHaveAccessibleName(/^Usage:\s*\$2\.40$/));
+		expect(meter).not.toHaveTextContent("tok");
+		expect(meter.querySelector('[data-ring="unknown"]')).not.toBeNull();
+	});
+
 	it("keeps what the meter shows in its name, even where only the short line fits", async () => {
 		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000 }]);
 		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, tokens: { input: 1_000, output: 200, cacheRead: 0, cacheWrite: 0 }, contextTokens: 40_000, replies: 2 });
