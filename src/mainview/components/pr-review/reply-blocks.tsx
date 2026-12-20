@@ -147,10 +147,6 @@ function useHiddenSides(ref: RefObject<HTMLDivElement | null>): { left: boolean;
 	return sides;
 }
 
-/**
- * A table of an agent's reply. When it is wider than the reply it scrolls inside its frame: the hidden side
- * fades out, and the scroller joins the tab order so a keyboard can scroll it (WebKit does not on its own).
- */
 /** How many columns hold prose rather than short values: a lone prose column may shrink further before the table scrolls. */
 export function proseColumns(table: HastNode | undefined): number {
 	const prose = new Set<number>();
@@ -167,6 +163,10 @@ export function proseColumns(table: HastNode | undefined): number {
 	return prose.size;
 }
 
+/**
+ * A table of an agent's reply. When it is wider than the reply it scrolls inside its frame: the hidden side
+ * fades out, and the scroller joins the tab order so a keyboard can scroll it (WebKit does not on its own).
+ */
 export function ReplyTable({ node, children, ...props }: ComponentProps<"table"> & { node?: unknown }) {
 	const t = useT();
 	const ref = useRef<HTMLDivElement>(null);
