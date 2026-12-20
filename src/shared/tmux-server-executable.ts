@@ -5,7 +5,7 @@
  * See decisions/2026/11/24/tmux-server-runs-from-a-hardlink-mirror.md.
  */
 
-/** Under the data root: hardlink mirrors of the app bundle that the launchd tmux server runs from. */
+/** Under the data root: the copies of the app bundle that the launchd tmux server runs from. */
 export const TMUX_MIRROR_DIR = "tmux-host";
 
 export type ServerExecutable = { path: string; inode: number | null; links: number | null };
@@ -40,12 +40,19 @@ export function executableDeleted(executable: ServerExecutable, inodeAt: (path: 
 	return onDisk !== null && onDisk !== executable.inode;
 }
 
+/** A host dir named by the tmux build (`cd-<cdhash>`, `sha-<sha256>`), as `ensureLaunchdServer` clones it. */
+export const TMUX_HOST_KEY = /^(?:cd|sha)-[0-9a-f-]+$/;
+
 /**
- * The bundle mirror the server runs from (its dir is named by the inode, whatever path lsof names), or null.
- * `orphaned`: the mirror holds the file's only link, so an update or reinstall replaced its bundle, and
- * tccd stops crediting the server. See decisions/2026/12/11/stale-tmux-server-pill.md.
+ * The bundle copy the server runs from, or null. A build-keyed clone is found by its path: its tmux
+ * was never linked anywhere else, so lsof names it reliably, and its single link is its normal state
+ * (decisions/2026/12/18/tmux-server-runs-from-a-cdhash-keyed-clone.md). A legacy hardlink mirror is
+ * found by its inode-named dir, whatever path lsof names; `orphaned`: it holds the file's only link,
+ * so an update or reinstall replaced its bundle (decisions/2026/12/11/stale-tmux-server-pill.md).
  */
 export function serverMirror(executable: ServerExecutable, mirrorRoot: string, exists: (path: string) => boolean): { dir: string; orphaned: boolean } | null {
+	const key = executable.path.startsWith(`${mirrorRoot}/`) ? executable.path.slice(mirrorRoot.length + 1).split("/")[0] : "";
+	if (TMUX_HOST_KEY.test(key)) return { dir: `${mirrorRoot}/${key}`, orphaned: false };
 	if (executable.inode === null) return null;
 	const dir = `${mirrorRoot}/${executable.inode}`;
 	return exists(dir) ? { dir, orphaned: executable.links === 1 } : null;
