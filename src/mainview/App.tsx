@@ -987,10 +987,10 @@ function App() {
 	const taskSnapshotsRef = useRef(state.taskSnapshots);
 	taskSnapshotsRef.current = state.taskSnapshots;
 
-	// A completion dialog's title hands its ask to the task's bar; remember the task the user left.
 	// A task panel's file row opens the inline diff of the task on screen.
 	const openPanelDiff = useCallback((request: TaskInlineDiffRequest) => dispatch({ type: "openTaskDiff", request }), [dispatch]);
 
+	// A completion dialog's title hands its ask to the task's bar; remember the task the user left.
 	const openTaskFromCompletionAsk = useCallback((taskId: string, projectId: string) => {
 		const fromTaskId = routeTaskId(routeRef.current);
 		startCompletionHandOff(taskId, fromTaskId && fromTaskId !== taskId ? routeRef.current : null);

@@ -395,8 +395,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 					<div data-testid="task-dock-pinned" role="region" aria-label={panelTitle(pinnedTab.def, t)} className="flex min-h-0 flex-shrink-0 flex-col border-r border-edge" style={{ width: PINNED_WIDTH }}>
 						<div className="flex flex-shrink-0 items-center border-b border-edge bg-raised px-1.5 py-1">
 							<span className="flex h-7 min-w-0 items-center px-2.5 text-xs font-medium text-fg">
-								<span className="truncate">{panelTitle(pinnedTab.def, t)}</span>
-								<PanelBadge def={pinnedTab.def} taskId={taskId} />
+								<PanelTitle def={pinnedTab.def} taskId={taskId} title={panelTitle(pinnedTab.def, t)} />
 							</span>
 						</div>
 						<div ref={setPinnedBody} className="min-h-0 flex-1 flex flex-col" />
@@ -456,8 +455,7 @@ function DockTabs({ taskId, tabs, active, addable }: { taskId: string; tabs: rea
 								onClick={() => activateTaskPanel(taskId, tab.def.id, { remember: !tab.def.foldable })}
 								className="flex min-w-0 items-center px-2.5 py-1 text-xs font-medium"
 							>
-								<span className="truncate">{title}</span>
-								<PanelBadge def={tab.def} taskId={taskId} />
+								<PanelTitle def={tab.def} taskId={taskId} title={title} />
 							</button>
 							{tab.def.closable !== false && (
 								// Mouse affordance only: keyboard users close the focused tab with Delete.
@@ -485,20 +483,22 @@ function DockTabs({ taskId, tabs, active, addable }: { taskId: string; tabs: rea
 
 const BADGE = "ml-1.5 flex-shrink-0 rounded-full bg-warning/20 px-1.5 text-micro font-bold leading-4 tabular-nums text-warning-strong";
 
-/** A tab's count (Session: what waits on the user), with its meaning for screen readers. */
-function PanelBadge({ def, taskId }: { def: TaskPanelDef; taskId: string }) {
-	if (!def.badge) return null;
-	return <PanelBadgeCount def={def} taskId={taskId} />;
+/** A tab's title and its count (Session: what waits on the user); the count's meaning is read with the title. */
+function PanelTitle({ def, taskId, title }: { def: TaskPanelDef; taskId: string; title: string }) {
+	if (!def.badge) return <span className="truncate">{title}</span>;
+	return <BadgedTitle def={def} taskId={taskId} title={title} />;
 }
 
-function PanelBadgeCount({ def, taskId }: { def: TaskPanelDef; taskId: string }) {
+function BadgedTitle({ def, taskId, title }: { def: TaskPanelDef; taskId: string; title: string }) {
 	const t = useT();
 	const count = useSyncExternalStore(def.badge!.subscribe, () => panelBadgeCount(def, taskId));
-	if (count === 0) return null;
 	return (
 		<>
-			<span aria-hidden="true" data-testid="task-dock-badge" className={BADGE}>{count}</span>
-			<span className="sr-only">{`, ${badgeLabel(def, t, count)}`}</span>
+			<span className="truncate">
+				{title}
+				{count > 0 && <span className="sr-only">{`, ${badgeLabel(def, t, count)}`}</span>}
+			</span>
+			{count > 0 && <span aria-hidden="true" data-testid="task-dock-badge" className={BADGE}>{count}</span>}
 		</>
 	);
 }
