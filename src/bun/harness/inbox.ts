@@ -146,7 +146,7 @@ export function inboxLedgerState(records: LedgerRecord[]): { taken: Set<string>;
 	return { taken, settled };
 }
 
-export type InboxDrop = { id: string | null; reason: "unreadable" | "oversized"; bytes: number };
+export type InboxDrop = { id: string | null; reason: "unreadable" | "oversized" | "overWindow"; bytes: number };
 
 /**
  * The waiting messages in arrival order. A taken message is never returned, and its file goes once its

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type HarnessComposerAccount, type HarnessConversationEvent, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES } from "../../../shared/harness-conversation";
 import { harnessTaskDataDir } from "../../../shared/project-storage";
+import { DEV3_MODE_NEVER_ASK, dev3ConfigId } from "../../../shared/dev3-agent";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
 import type { HarnessTurnChange } from "../board";
@@ -234,10 +235,33 @@ describe("harness conversations", () => {
 		];
 		const small = service({ defaultModel: () => ({ provider: "fake", id: "small" }) }, undefined, null, { models: () => listed });
 		// 8,001 tokens by four characters each: one past 80% of 10,000.
-		await expect(small.conversations.send(project, task, "x", { pastes: ["p".repeat(32_000)] })).rejects.toThrow(/about 8,0\d\d tokens, and fake\/small holds 10,000: pick a model with a larger context/);
+		await expect(small.conversations.send(project, task, "x", { pastes: ["p".repeat(32_000)] })).rejects.toThrow(
+			/about 8,0\d\d tokens; Small takes up to 8,000 in one message \(80% of its 10,000 window, to leave room for the answer\): pick a model with a larger context/,
+		);
+		// Under the window but past 80% of it: the words name the limit crossed, not only the window (review 2718 W1).
+		await expect(small.conversations.send(project, task, "y".repeat(36_000))).rejects.toThrow(/about 9,000 tokens; Small takes up to 8,000 in one message/);
 		expect(requests).toEqual([]);
 		const big = service({ defaultModel: () => ({ provider: "fake", id: "big" }) }, undefined, null, { models: () => listed });
 		await big.conversations.send(project, task, "x", { pastes: ["p".repeat(32_000)] });
+		release();
+		await settledPushes();
+		expect(requests).toHaveLength(1);
+	});
+
+	it("checks the window of the model the task picked, and lets a message through when the list cannot be read (review 2718 N4)", async () => {
+		const listed = [
+			{ provider: "fake", id: "big", name: "Big", contextWindow: 1_000_000 },
+			{ provider: "fake", id: "small", name: "Small", contextWindow: 10_000 },
+		];
+		const picked = { ...task, configId: dev3ConfigId(DEV3_MODE_NEVER_ASK, { provider: "fake", id: "small" }) };
+		const listing = service({ defaultModel: () => ({ provider: "fake", id: "big" }) }, undefined, null, { models: () => listed });
+		await expect(listing.conversations.send(project, picked, "y".repeat(36_000))).rejects.toThrow(/Small takes up to 8,000/);
+		const blind = service({}, undefined, null, {
+			models: () => {
+				throw new Error("worker down");
+			},
+		});
+		await blind.conversations.send(project, picked, "y".repeat(36_000));
 		release();
 		await settledPushes();
 		expect(requests).toHaveLength(1);
@@ -1288,6 +1312,40 @@ describe("harness conversations", () => {
 			writeFileSync(join(taskDir(), INBOX_DIR, "000000000000000-big.json"), JSON.stringify({ id: "big", at: "x", text: "x".repeat(MAX_INBOX_MESSAGE_CHARS + 1) }));
 			expect((await conversations.conversation(project, task)).queued).toBe(2);
 			expect(dropped).toEqual([expect.objectContaining({ id: "big", reason: "oversized" })]);
+		});
+
+		const smallWindow = { models: () => [{ provider: "fake", id: "small", name: "Small", contextWindow: 10_000 }] };
+
+		it("splits a batch past the model's window, so every message still goes out (review 2718 W2)", async () => {
+			const { conversations } = service({ defaultModel: () => ({ provider: "fake", id: "small" }) }, undefined, null, smallWindow);
+			for (const letter of ["a", "b", "c"]) conversations.enqueue(project, task, letter.repeat(15_000), { hold: true });
+			await conversations.drain(project, task);
+			// 32,000 characters fit one message on a 10k window: two of the three, then the third.
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			expect(requests[0].prompt).toBe(`${"a".repeat(15_000)}\n\n${"b".repeat(15_000)}`);
+			release();
+			await vi.waitFor(() => expect(requests).toHaveLength(2));
+			expect(requests[1].prompt).toBe("c".repeat(15_000));
+			release();
+			await settledPushes();
+		});
+
+		it("drops a message past the window even alone, says so on the card, and sends what waits behind it (review 2718 W2)", async () => {
+			const dropped: { id: string | null; reason: string }[] = [];
+			const { conversations } = service({ defaultModel: () => ({ provider: "fake", id: "small" }), dropped: (_ids, drop) => dropped.push(drop) }, undefined, null, smallWindow);
+			const big = conversations.enqueue(project, task, "x".repeat(40_000), { hold: true });
+			conversations.enqueue(project, task, "after it", { hold: true });
+			await conversations.drain(project, task);
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			expect(requests[0].prompt).toBe("after it");
+			expect(dropped).toEqual([expect.objectContaining({ id: big.id, reason: "overWindow" })]);
+			const said = boardChanges.map((entry) => entry.change).find((change) => change.kind === "ended" && change.outcome === "error") as { error: string } | undefined;
+			expect(said?.error).toBe(
+				"A queued message of about 10,000 tokens was not delivered: Small takes up to 8,000 in one message (80% of its 10,000 window, to leave room for the answer). To take messages this long, pick a model with a larger context.",
+			);
+			expect(said?.error).not.toMatch(/send less/);
+			release();
+			await settledPushes();
 		});
 
 		type RunEnd = Extract<Parameters<typeof appendLedger>[1], { type: "run-end" }>;

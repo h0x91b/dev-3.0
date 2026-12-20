@@ -167,11 +167,21 @@ describe("pasted text chips in the composer (A2)", () => {
 		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice: { ...choice, model: { provider: "fake", id: "fake-big" } } });
 		await renderView();
 		await waitFor(() => expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("Fake Vision"));
+		// Typed alone: 14k tokens is under the 16k window but past the 13k one message may take (review 2718 W1, N7).
+		const box = screen.getByTestId("harness-composer-input");
+		fireEvent.change(box, { target: { value: "y".repeat(56_000) } });
+		expect(screen.getByTestId("harness-send")).toBeDisabled();
+		expect(screen.getByTestId("harness-tray-refused")).toHaveTextContent(
+			"This message is about 14k tokens; Fake Vision takes up to 13k in one message (80% of its 16k window, to leave room for the answer). Pick a model with a larger context, or shorten the message.",
+		);
+		fireEvent.change(box, { target: { value: "" } });
 		paste("z".repeat(80_000));
 		expect(chips()).toHaveLength(1);
 		expect(screen.getByTestId("harness-send")).toBeDisabled();
 		expect(refusals()).toEqual(["contextWindow"]);
-		expect(screen.getByTestId("harness-tray-refused")).toHaveTextContent("This message is about 20k tokens, and Fake Vision holds 16k: pick a model with a larger context, or remove a pasted text.");
+		expect(screen.getByTestId("harness-tray-refused")).toHaveTextContent(
+			"This message is about 20k tokens; Fake Vision takes up to 13k in one message (80% of its 16k window, to leave room for the answer). Pick a model with a larger context, or remove a pasted text.",
+		);
 		fireEvent.click(screen.getByTestId("harness-settings-chip"));
 		fireEvent.click(screen.getByTestId("harness-settings-model"));
 		fireEvent.click(await screen.findByRole("option", { name: /Fake Big/ }));

@@ -35,10 +35,16 @@ by lines (`harness-context-folds`), the user asked for about 1 MB.
   cannot fill a turn with a megabyte.
 - **The model's window refuses instead.** A message estimated (characters / 4, the context tools' estimate) past 80%
   of the chosen model's context window is refused (`overContextWindow`).
-  - **Composer:** Send is disabled, and the tray names the estimate, the model and its window. The check runs again
-    on every model switch, so the same draft goes through on a model that holds it.
-  - **Host:** `send` refuses the same message, naming both numbers. The model list it reads now also gives the
-    window (`turnModel`).
+  - **Composer:** Send is disabled, and the tray names the estimate and the limit actually crossed: the most one message
+    may take on that model, as 80% of its window, so a draft under the window still reads as refused for a reason. It
+    offers removing a paste only when there is one. The check runs again on every model switch, so the same draft
+    goes through on a model that holds it.
+  - **Host:** `send` refuses the same message with `HarnessWindowRefusalError`, in the same words. The model list it
+    reads now also gives the window and the model's name (`turnModel`).
+  - **Inbox:** `drain` goes through `send` too. On that refusal it splits the batch to the window
+    (`windowMessageChars`), so several messages go out in turns that fit. A single message past the window even alone
+    is dropped (`onDrop`, reason `overWindow`) and the card says it was not delivered and to pick a larger model, so it
+    never blocks the queue behind it, a task's description included.
   - An unknown window passes.
 - **What the first request costs.** At a 1 MB paste, before the agent folds it:
   - pi marks the newest message for Anthropic's prompt cache, so the first call writes about 250k–330k tokens at the
@@ -54,6 +60,12 @@ by lines (`harness-context-folds`), the user asked for about 1 MB.
   limit can still overflow a 272k window.
 - The overflow behaviour above is read from pi's code, not seen on a provider.
 - A 1 MB paste opened as a dock tab renders as one `<pre>`; it has not been measured on a slow machine.
+- Images are not counted in the estimate, on either side. A message with screenshots can pass the check and still
+  crowd the window.
+- The remote websocket keeps Bun's 16 MB frame. A send of 16 MB of images is about 21 MB base64-encoded and could
+  already exceed it; 1 MB of text adds to that frame. This was true before the change and is not fixed here.
+- A dropped inbox message is gone: its sender is not told, only the card and the log say so. It can only happen on a
+  model whose window is under about 31k tokens, since the inbox holds a message to 100,000 characters.
 
 ## Alternatives considered
 

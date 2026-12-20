@@ -115,7 +115,7 @@ export function AttachmentTray({ images, pastes, refused, tooBig = null, blindMo
 				)}
 				{tooBig && (
 					<p className="text-pretty text-danger" data-testid="harness-tray-refused" data-reason="contextWindow">
-						{t("harness.messageRefusedWindow", { tokens: formatTokens(tooBig.tokens), window: formatTokens(tooBig.window), model: tooBig.model })}
+						{t(tooBig.pasted ? "harness.messageRefusedWindow" : "harness.messageRefusedWindowTyped", { tokens: formatTokens(tooBig.tokens), limit: formatTokens(tooBig.limit), window: formatTokens(tooBig.window), model: tooBig.model })}
 					</p>
 				)}
 				{refused.map((reason) => (
