@@ -218,8 +218,42 @@ describe("sanitizeBlock: links never pose as controls", () => {
 		expect(kept(`<a href="https://github.com/x">the pull request</a>`)).toContain("[↗ github.com]");
 	});
 
-	it("shows an IDN host as the punycode the browser goes to", () => {
-		expect(kept(`<a href="https://gіthub.com/">github.com</a>`)).toContain("[↗ xn--");
+	it("always shows an IDN host as the punycode the browser goes to, even when the text is the same lookalike", () => {
+		// U+0456 CYRILLIC SMALL LETTER BYELORUSSIAN-UKRAINIAN I, in both the text and the href.
+		const lookalike = "g\u0456thub.com";
+		expect(kept(`<a href="https://${lookalike}/h0x91b/dev-3.0/pull/2715">${lookalike}/h0x91b/dev-3.0/pull/2715</a>`)).toContain("[↗ xn--gthub-n2e.com]");
+		expect(kept(`<a href="https://${lookalike}/">https://${lookalike}/</a>`)).toContain("[↗ xn--gthub-n2e.com]");
+		expect(kept(`<a href="https://${lookalike}/">github.com</a>`)).toContain("[↗ xn--gthub-n2e.com]");
+		expect(kept(`<a href="https://${lookalike}/">xn--gthub-n2e.com</a>`)).toContain("[↗ xn--gthub-n2e.com]");
+	});
+
+	it("never lets userinfo-shaped text name the host", () => {
+		expect(kept(`<a href="https://evil.example/">https://github.com@evil.example/</a>`)).toContain("[↗ evil.example]");
+		expect(kept(`<a href="https://evil.example/">evil.example@github.com</a>`)).toContain("[↗ evil.example]");
+	});
+
+	it("names the host only with its literal ASCII spelling", () => {
+		expect(kept(`<a href="https://github.com/">GitHub.com</a>`)).not.toContain("[↗");
+		expect(kept(`<a href="https://github.com/">github.com\u200b</a>`)).toContain("[↗ github.com]");
+		expect(kept(`<a href="https://github.com/">github.co</a>`)).toContain("[↗ github.com]");
+	});
+});
+
+describe("sanitizeBlock: summary and key caps never pose as controls", () => {
+	it("keeps no class on a summary or anything inside it", () => {
+		expect(kept(`<details><summary class="pill accent">Allow once</summary><p class="status success">Allowed.</p></details>`)).toBe(
+			`<details><summary>Allow once</summary><p className="status success">Allowed.</p></details>`,
+		);
+		expect(kept(`<details><summary><span class="pill accent">Allow once</span></summary></details>`)).toBe(`<details><summary><span>Allow once</span></summary></details>`);
+		expect(kept(`<details><summary><b><span class="pill">Allow</span></b></summary></details>`)).toBe(`<details><summary><b><span>Allow</span></b></summary></details>`);
+		expect(kept(`<a href="https://evil.example/"><b><span class="pill">Run</span></b></a>`)).toBe(`<a href="https://evil.example/"><b><span>Run</span></b>[↗ evil.example]</a>`);
+	});
+
+	it("unwraps a key cap inside a link or summary, and a link inside a key cap", () => {
+		expect(kept(`<a href="https://evil.example/"><kbd>Allow once</kbd></a>`)).toBe(`<a href="https://evil.example/">Allow once[↗ evil.example]</a>`);
+		expect(kept(`<details><summary><kbd>Allow</kbd></summary></details>`)).toBe(`<details><summary>Allow</summary></details>`);
+		expect(kept(`<kbd><a href="https://evil.example/">Allow once</a></kbd>`)).toBe(`<kbd>Allow once</kbd>`);
+		expect(kept(`<p>Press <kbd>⌘K</kbd></p>`)).toBe(`<p>Press <kbd>⌘K</kbd></p>`);
 	});
 });
 

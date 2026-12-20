@@ -51,7 +51,7 @@ const NO_REFS = new Set(["a", "code", "kbd", "pre"]);
 const NO_WHITESPACE = new Set(["table", "thead", "tbody", "tfoot", "tr"]);
 /** Kept only under a `table`: parse5's fragment parsing lets a bare `<tr>` through, and React rejects it in a `div`. */
 const TABLE_PARTS = new Set(["caption", "thead", "tbody", "tfoot", "tr", "th", "td"]);
-/** Classes that draw a chip. A link inside one would read as a button, so it loses its href. */
+/** Classes that draw a chip (as `kbd` does by tag). A link inside one would read as a button, so it loses its href. */
 const CHIP_CLASSES = ["pill", "status", "dot"];
 /** Bidi embedding and isolate controls: they let text display in an order that is not the one it has. */
 const BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/g;
@@ -98,7 +98,8 @@ interface WalkContext {
 	refs: boolean;
 	parent?: BlockTag;
 	inTable: boolean;
-	inLink: boolean;
+	/** Inside a link or a `summary`: the clickable tags, which must never look like a button. */
+	inControl: boolean;
 	inChip: boolean;
 }
 
@@ -132,21 +133,22 @@ export function blockHref(raw: string): string | undefined {
 
 const bareHost = (host: string) => host.toLowerCase().replace(/^www\./, "");
 
-/** The host a link's text names, when the text is a URL or a bare host; otherwise none. */
-function hostNamedBy(text: string): string | undefined {
-	const trimmed = text.trim();
-	if (!trimmed || /\s/.test(trimmed)) return undefined;
-	try {
-		return bareHost(new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`).hostname);
-	} catch {
-		return undefined;
-	}
+/**
+ * Whether a link's text spells the href's own ASCII hostname, literally. Never parsed through `new URL`: that maps a
+ * Cyrillic `gіthub.com` onto the href's punycode and would call the lookalike a match. Userinfo-shaped text never matches.
+ */
+function textNamesHost(text: string, host: string): boolean {
+	const trimmed = text.trim().toLowerCase();
+	if (!trimmed || /\s/.test(trimmed)) return false;
+	const authority = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//, "").split(/[/?#]/)[0];
+	return bareHost(authority.replace(/:\d+$/, "")) === bareHost(host);
 }
 
-/** The destination shown after a link, unless its text already names that host. */
+/** The destination shown after a link: always for an IDN host, otherwise unless its text already names that host. */
 export function linkHostHint(href: string, text: string): string | undefined {
 	const host = new URL(href).hostname;
-	return hostNamedBy(text) === bareHost(host) ? undefined : host;
+	if (host.split(".").some((label) => label.startsWith("xn--"))) return host;
+	return textNamesHost(text, host) ? undefined : host;
 }
 
 const textOf = (nodes: BlockNode[]): string =>
@@ -162,7 +164,7 @@ function textAttr(value: string): string | undefined {
 	return text ? text.slice(0, MAX_TEXT_ATTR) : undefined;
 }
 
-/** The attributes a tag keeps; counts every one it drops. A link, and anything inside one, never carries a class. */
+/** The attributes a tag keeps; counts every one it drops. A link or summary, and anything inside one, never carries a class. */
 function keepAttrs(tag: BlockTag, attrs: P5Node["attrs"], drop: () => void, classless: boolean): BlockAttrs {
 	const out: BlockAttrs = {};
 	for (const { name, value, prefix } of attrs ?? []) {
@@ -275,7 +277,14 @@ export function sanitizeBlock(source: string): SanitizedBlock {
 				out.push(...walk(node.childNodes, inner));
 				continue;
 			}
-			const attrs = keepAttrs(tag, node.attrs, drop, at.inLink || tag === "a");
+			const control = tag === "a" || tag === "summary";
+			// A key cap reads as a button: never inside a clickable tag.
+			if (tag === "kbd" && at.inControl) {
+				drop();
+				out.push(...walk(node.childNodes, inner));
+				continue;
+			}
+			const attrs = keepAttrs(tag, node.attrs, drop, at.inControl || control);
 			if (tag === "a" && (!attrs.href || at.inChip)) {
 				if (attrs.href) drop();
 				out.push(...walk(node.childNodes, inner));
@@ -287,8 +296,8 @@ export function sanitizeBlock(source: string): SanitizedBlock {
 				refs: at.refs && !NO_REFS.has(tag),
 				parent: tag,
 				inTable: tag === "table" || (TABLE_PARTS.has(tag) && at.inTable),
-				inLink: at.inLink || tag === "a",
-				inChip: at.inChip || CHIP_CLASSES.some((chip) => tokens.includes(chip)),
+				inControl: at.inControl || control,
+				inChip: at.inChip || tag === "kbd" || CHIP_CLASSES.some((chip) => tokens.includes(chip)),
 			});
 			const element: BlockNode = { kind: "element", tag, attrs, children };
 			if (tag === "a" && attrs.href) {
@@ -302,7 +311,7 @@ export function sanitizeBlock(source: string): SanitizedBlock {
 
 	let nodes: BlockNode[];
 	try {
-		nodes = walk(fragment.childNodes, { depth: 1, refs: true, inTable: false, inLink: false, inChip: false });
+		nodes = walk(fragment.childNodes, { depth: 1, refs: true, inTable: false, inControl: false, inChip: false });
 	} catch (err) {
 		if (err instanceof TooLarge) return { ok: false, reason: "too-large" };
 		throw err;

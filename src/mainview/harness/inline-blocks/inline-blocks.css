@@ -239,6 +239,7 @@
 .dev3-ui.dev3-block :is(th, td).num { text-align: end; white-space: nowrap; }
 /* A cell's code and numbers keep their width; a table too wide for the column scrolls in its frame. */
 .dev3-ui.dev3-block :is(th, td) code { overflow-wrap: normal; white-space: nowrap; }
+.dev3-ui.dev3-block :is(th, td):has(code) { max-width: none; }
 .dev3-ui.dev3-block :is(th, td).pick { background: rgb(var(--dev3-accent) / .07); }
 .dev3-ui.dev3-block thead :is(th).pick { color: rgb(var(--dev3-accent-ink, var(--dev3-accent))); }
 .dev3-ui.dev3-block td.good { color: rgb(var(--dev3-success)); }
