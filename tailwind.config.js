@@ -101,6 +101,11 @@ export default {
 				},
 				"warning-strong": "rgb(var(--warning-strong) / <alpha-value>)",
 				agent: "rgb(var(--agent) / <alpha-value>)",
+				role: {
+					user: "rgb(var(--role-user) / <alpha-value>)",
+					coordinator: "rgb(var(--role-coordinator) / <alpha-value>)",
+					agent: "rgb(var(--role-agent) / <alpha-value>)",
+				},
 				"pr-merged": "rgb(var(--pr-merged) / <alpha-value>)",
 				favorite: "rgb(var(--favorite) / <alpha-value>)",
 				awake: {

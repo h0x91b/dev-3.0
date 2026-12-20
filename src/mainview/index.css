@@ -219,6 +219,11 @@ html {
 	/* Agent-to-agent traffic: violet, the only hue no state token owns, so
 	   "one agent wrote to another" never reads as status/error/success. */
 	--agent: 178 152 253;
+	/* Who speaks in a harness conversation: the user (the accent), the coordinator
+	   (teal) and this task's own agent (orange). Badge ink on its own /15 tint. */
+	--role-user: 69 150 254;
+	--role-coordinator: 45 212 191;
+	--role-agent: 251 146 60;
 	/* Merged pull request: GitHub's merged purple. Its own role, not --agent —
 	   one hue, one meaning. ≥ 5.3:1 on a pr-merged/10 chip over overlay. */
 	--pr-merged: 188 140 255;
@@ -371,6 +376,11 @@ html {
 	--warning-fill-hover: 82 67 7;
 	/* Agent-to-agent traffic — deepened so violet ink carries on tinted paper. */
 	--agent: 109 40 217;
+	/* Speaker roles, deepened past their light-theme hues: ≥ 4.5:1 as 10px badge
+	   ink on their own /15 tint over base (--accent there is only 3.2:1). */
+	--role-user: 7 88 190;
+	--role-coordinator: 13 105 98;
+	--role-agent: 166 54 9;
 	/* Merged pull request — deepened for light paper, ≥ 5.2:1 on its /10 chip. */
 	--pr-merged: 111 66 193;
 	/* Traffic wires: 16 categorical hues, one per connection, so two wires in

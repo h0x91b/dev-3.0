@@ -2520,8 +2520,11 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		);
 		renderView();
 		await screen.findByText("third part");
-		expect(glyphOf(screen.getByTestId("harness-traffic-message"))).toBe("traffic");
+		expect(glyphOf(screen.getByTestId("harness-traffic-message"))).toBe("coordinator");
 		expect(screen.getAllByTestId("harness-user-message").map(glyphOf)).toEqual(["you", "you"]);
+		// Text badges, not icons: CO / YOU / AG, each spelled out on hover.
+		expect(screen.getAllByTestId("harness-row-glyph").map((badge) => badge.textContent)).toEqual(["CO", "You", "AG", "You", "AG"]);
+		expect(screen.getAllByTestId("harness-row-glyph")[0].getAttribute("title")).toBe("Coordinator");
 		expect(screen.getAllByTestId("harness-agent-message").map(glyphOf)).toEqual(["agent", null, "agent"]);
 		const times = screen.getAllByTestId("harness-row-time");
 		expect(times.map((time) => time.getAttribute("datetime"))).toEqual(["2026-12-18T10:00:00.000Z", "2026-12-18T10:02:00.000Z"]);
@@ -2531,6 +2534,29 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		expect(times[0].className).toContain("[@container(min-width:40rem)]:block");
 		// The content comes first in the DOM: a screen reader meets the heading, then the time (review 2692 N1).
 		expect(rowOf(times[0]).firstElementChild).toContainElement(screen.getByTestId("harness-traffic-message"));
+	});
+
+	it("gives the coordinator its own hue and any other agent the traffic violet", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{
+						...said("u1", "2026-12-18T10:00:00.000Z"),
+						parts: [
+							{ kind: "agent-message", from: { kind: "task", ref: "<seq:2526>", role: "coordinator" }, subject: "go", body: "Start." },
+							{ kind: "agent-message", from: { kind: "task", ref: "<seq:2600>", role: "pr-review" }, subject: "done", body: "Reviewed." },
+						],
+					},
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("Reviewed.");
+		const [coordinator, peer] = screen.getAllByTestId("harness-traffic-message");
+		expect([glyphOf(coordinator), glyphOf(peer)]).toEqual(["coordinator", "peer"]);
+		expect(coordinator.className).toContain("border-role-coordinator");
+		expect(peer.className).toContain("border-agent");
+		expect(rowOf(peer).querySelector("[data-testid=harness-row-glyph]")?.className).toContain("text-agent");
 	});
 
 	it("dates the first time of each new day, so a stream across midnight says which day it is (review 2692 N2)", async () => {

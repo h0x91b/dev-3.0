@@ -48,6 +48,16 @@ const ROLE_LABEL_KEYS: Record<string, TranslationKey> = {
 	"board-cleanup": "createTask.taskTypeCleanup",
 };
 
+/** Who sent another agent's message: the coordinator speaks for the user, so it gets its own hue. */
+function trafficSpeaker(part: HarnessAgentMessagePart): "coordinator" | "peer" {
+	return part.from.kind === "task" && part.from.role === "coordinator" ? "coordinator" : "peer";
+}
+
+const TRAFFIC_TONE = {
+	coordinator: { card: "border-role-coordinator bg-role-coordinator/5", ink: "text-role-coordinator", pill: "bg-role-coordinator/15" },
+	peer: { card: "border-agent bg-agent/5", ink: "text-agent", pill: "bg-agent/15" },
+} as const;
+
 /**
  * Another agent's message, shown from what dev3 recorded when it delivered it (review 2575 B1): the view never
  * reads a sender out of text, so a body imitating an envelope is only ever this card's body.
@@ -57,16 +67,17 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 	const { from } = part;
 	const role = from.kind === "task" ? from.role : undefined;
 	const roleKey = role ? ROLE_LABEL_KEYS[role] : undefined;
+	const tone = TRAFFIC_TONE[trafficSpeaker(part)];
 	return (
-		<article className="min-w-0 rounded-e-lg border-s-2 border-agent bg-agent/5 px-3 py-2" data-testid="harness-traffic-message">
-			<h3 className="flex min-w-0 items-center gap-1.5 text-xs text-agent">
+		<article className={`min-w-0 rounded-e-lg border-s-2 px-3 py-2 ${tone.card}`} data-testid="harness-traffic-message" data-speaker={trafficSpeaker(part)}>
+			<h3 className={`flex min-w-0 items-center gap-1.5 text-xs ${tone.ink}`}>
 				<AgentTrafficIcon className="h-3.5 w-3.5 shrink-0" />
 				<span className="shrink-0 font-semibold">
 					{t("harness.trafficFrom")}{" "}
 					{from.kind === "task" ? <TaskRefText text={from.ref} contextProjectId={projectId} taskId={taskId} pathLinks={false} /> : from.label}
 				</span>
 				{from.kind === "task" && from.title && <span className="min-w-0 truncate text-fg-3">{from.title}</span>}
-				{role && <span className="shrink-0 rounded-full bg-agent/15 px-1.5 text-micro font-medium">{roleKey ? t(roleKey) : role}</span>}
+				{role && <span className={`shrink-0 rounded-full px-1.5 text-micro font-medium ${tone.pill}`}>{roleKey ? t(roleKey) : role}</span>}
 			</h3>
 			{part.subject && <p className="mt-1 text-sm font-medium text-fg text-pretty">{part.subject}</p>}
 			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg-2">
@@ -114,7 +125,7 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 	return (
 		<>
 			{shown.map((part, index) => (
-				<StreamRow key={index} at={index === 0 ? at : null} day={index === 0 && day} glyph={part.kind === "agent-message" ? "traffic" : "you"}>
+				<StreamRow key={index} at={index === 0 ? at : null} day={index === 0 && day} glyph={part.kind === "agent-message" ? trafficSpeaker(part) : "you"}>
 					{part.kind === "agent-message" ? (
 						<TrafficCard part={part} projectId={projectId} taskId={taskId} />
 					) : (
