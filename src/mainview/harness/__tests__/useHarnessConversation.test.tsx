@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessConversation, HarnessConversationEvent } from "../../../shared/harness-conversation";
-import { HARNESS_EVENT, useHarnessConversation } from "../useHarnessConversation";
+import { HARNESS_EVENT, addSteer, useHarnessConversation } from "../useHarnessConversation";
 
 const request = vi.hoisted(() => ({ getHarnessConversation: vi.fn() }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
@@ -42,5 +42,16 @@ describe("useHarnessConversation: thinking times (parity slice 6)", () => {
 		push({ kind: "thinking-done", durationMs: 1_200 });
 		push({ kind: "thinking-done", durationMs: 50, runId: "run-0" });
 		expect(result.current.live?.blocks).toEqual([{ kind: "thinking", text: "plan", durationMs: 1_200 }]);
+	});
+});
+
+describe("addSteer", () => {
+	const turn = { runId: "r1", prompt: "go", blocks: [{ kind: "text" as const, text: "a" }], open: true };
+
+	it("places a steer after the blocks streamed so far, closes the open block, and takes each steer once", () => {
+		const once = addSteer(turn, { id: "s1", prompt: "left", at: "" });
+		expect(once.steers).toEqual([{ id: "s1", prompt: "left", at: "", after: 1 }]);
+		expect(once.open).toBe(false);
+		expect(addSteer(once, { id: "s1", prompt: "left", at: "" })).toBe(once);
 	});
 });

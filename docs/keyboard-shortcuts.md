@@ -32,7 +32,10 @@ this page and the website all read from it.
 | Find in an HTML artifact | ⌘F | Ctrl+F |
 | Find in an open file preview | ⌘F | Ctrl+F |
 | Send a review comment to the agent (in the comment box) | ⌘Enter | Ctrl+Enter |
-| Edit your last message (in an empty dev3 message box) | ↑ | ↑ |
+| Edit your last message, or take back the last one you queued (in an empty dev3 message box) | ↑ | ↑ |
+| Steer the working dev3 agent: it reads your message after its current step | ↵ | Enter |
+| Queue your message for after the dev3 agent's run (while it works) | ⇥ | Tab |
+| Move a queued message up / down (focused row of the dev3 "Up next" tray) | ⌥↑ / ⌥↓ | Alt+↑ / Alt+↓ |
 | Media viewer, video: previous / next frame (hold to keep stepping) | , / . | , / . |
 | Media viewer, video: go to the start / end | Home / End | Home / End |
 | Media viewer, video: back / forward 15 seconds | J / L | J / L |

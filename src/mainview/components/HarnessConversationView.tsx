@@ -10,7 +10,7 @@ import { visibleApprovalText } from "../../shared/visible-text";
 import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, type DockedDecision, questionDecision } from "../harness/DecisionDock";
 import { carryLiveItemTabs, ItemScopeContext, liveItemScope, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import HarnessComposer from "../harness/HarnessComposer";
-import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
+import { type HarnessLiveBlock, type HarnessLiveSteer, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
@@ -117,10 +117,12 @@ interface UserMessageProps {
 	imageCount?: number;
 	/** Blocks the agent folded in its own context. */
 	folds?: HarnessBlockFold[];
+	/** The user steered the running turn with it: the agent read it mid-run. */
+	steered?: boolean;
 }
 
 // Memoized, as are the agent's blocks: a streamed delta re-renders the view, and only the live block has changed.
-const UserMessage = memo(function UserMessage({ text, parts, at = null, day = false, projectId, taskId, onEdit, edited, editing, entryId, sentAt, images, sentImages, imageCount, folds }: UserMessageProps) {
+const UserMessage = memo(function UserMessage({ text, parts, at = null, day = false, projectId, taskId, onEdit, edited, editing, entryId, sentAt, images, sentImages, imageCount, folds, steered = false }: UserMessageProps) {
 	const t = useT();
 	const foldedPastes = useMemo(() => new Set(folds?.flatMap((fold) => (fold.paste === undefined ? [] : [fold.paste])) ?? []), [folds]);
 	// Pasted chips sit under the typed text, with the images; a message of pastes alone still has its row.
@@ -137,9 +139,10 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 					{part.kind === "agent-message" ? (
 						<TrafficCard part={part} projectId={projectId} taskId={taskId} />
 					) : (
-						<article className={`group ${MESSAGE_CARD} flex items-start gap-2.5 border-accent bg-accent/[0.07] pe-1.5 ${editing ? "opacity-60" : ""}`} data-testid="harness-user-message">
+						<article className={`group ${MESSAGE_CARD} flex items-start gap-2.5 border-accent pe-1.5 ${steered ? "bg-gradient-to-r from-accent/12 to-accent/5" : "bg-accent/[0.07]"} ${editing ? "opacity-60" : ""}`} data-testid="harness-user-message" data-steered={steered || undefined}>
 							<h3 className="sr-only">{t("harness.you")}</h3>
 							<div className="min-w-0 flex-1">
+								{steered && index === 0 && <SteeredKicker />}
 								{(part.text || editedHere(index)) && (
 									<p className="whitespace-pre-wrap break-words text-sm text-fg">
 										{part.text}
@@ -182,6 +185,19 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 		</>
 	);
 });
+
+/** Marks a message the agent read mid-run, between two of its steps. */
+function SteeredKicker() {
+	const t = useT();
+	return (
+		<p className="mb-0.5 flex items-center gap-1 text-xs font-semibold text-accent-emphasis" data-testid="harness-steered">
+			<svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+				<path d="M3 3v4.5A2.5 2.5 0 0 0 5.5 10H13M10 7l3 3-3 3" />
+			</svg>
+			{t("harness.steered")}
+		</p>
+	);
+}
 
 interface TextBlockProps {
 	text: string;
@@ -789,6 +805,19 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		() => live && { ...live, blocks: live.blocks.filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id)) },
 		[live, storedToolIds],
 	);
+	// A steer the turn took in splits its blocks: what streamed before it, the user's row, then what came after.
+	const liveSegments = useMemo(() => {
+		if (!live) return [];
+		const unstored = (blocks: HarnessLiveBlock[]) => blocks.filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id));
+		const segments: { blocks: HarnessLiveBlock[]; steer?: HarnessLiveSteer }[] = [];
+		let from = 0;
+		for (const steer of live.steers ?? []) {
+			segments.push({ blocks: unstored(live.blocks.slice(from, steer.after)), steer });
+			from = steer.after;
+		}
+		segments.push({ blocks: unstored(live.blocks.slice(from)) });
+		return segments;
+	}, [live, storedToolIds]);
 
 	// The window's own copy of a sent run's images is only for the prompt row before the session stores it.
 	useEffect(() => {
@@ -954,7 +983,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		);
 	}
 
-	const { composer, interrupted, newerVersion, queued } = state.conversation;
+	const { composer, interrupted, newerVersion } = state.conversation;
 	const running = runningRunIdOf(state.conversation, live);
 	// The host's own record of the question, not one read from the transcript; gone once any turn starts.
 	const pendingQuestion = running === null && !newerVersion ? state.conversation.question : null;
@@ -1028,7 +1057,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		const key = messageKey(message, index);
 		if (message.role === "user") {
 			speaker("you");
-			return <UserMessage key={key} {...timeOf(message.at)} text={message.text} parts={message.parts} entryId={message.id} sentAt={message.at} images={message.images} folds={message.folds} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
+			return <UserMessage key={key} {...timeOf(message.at)} text={message.text} parts={message.parts} entryId={message.id} sentAt={message.at} images={message.images} folds={message.folds} steered={message.steered} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
 		}
 		if (message.role === "approval") {
 			return (
@@ -1085,7 +1114,23 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const showLivePrompt = livePrompt !== null && !liveFolded;
 	const livePromptTime = showLivePrompt ? timeOf(live?.startedAt) : null;
 	if (showLivePrompt) speaker("you");
-	const liveGlyph = liveTurn && liveTurn.blocks.length > 0 ? speaker("agent") : null;
+	const liveRows = liveTurn
+		? liveSegments.flatMap((segment, index) => {
+				const last = index === liveSegments.length - 1;
+				const rows: ReactNode[] = [];
+				if (segment.blocks.length > 0)
+					rows.push(
+						<ItemScopeContext.Provider key={`live:${index}`} value={liveItemScope(liveTurn.runId)}>
+							<AgentMessage blocks={segment.blocks} tools={tools} toolsRun heldIds={heldIds} waitingIds={waitingIds} projectId={projectId} taskId={taskId} streaming={last && liveTurn.open} glyph={speaker("agent")} />
+						</ItemScopeContext.Provider>,
+					);
+				if (segment.steer) {
+					speaker("you");
+					rows.push(<UserMessage key={`steer:${segment.steer.id}`} {...timeOf(segment.steer.at)} text={segment.steer.prompt} parts={segment.steer.parts} imageCount={segment.steer.images} steered projectId={projectId} taskId={taskId} />);
+				}
+				return rows;
+			})
+		: [];
 
 	return (
 		<section
@@ -1121,11 +1166,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 							)}
 							{streamRows}
 							{live && showLivePrompt && <UserMessage {...livePromptTime} text={live.prompt} parts={live.parts} sentImages={sentImagesOf(taskId, live.runId)} imageCount={live.images} projectId={projectId} taskId={taskId} />}
-							{liveTurn && liveTurn.blocks.length > 0 && (
-								<ItemScopeContext.Provider value={liveItemScope(liveTurn.runId)}>
-									<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun heldIds={heldIds} waitingIds={waitingIds} projectId={projectId} taskId={taskId} streaming={liveTurn.open} glyph={liveGlyph} />
-								</ItemScopeContext.Provider>
-							)}
+							{liveRows}
 							{liveApproval?.expired && <StreamRow><ApprovalCard approval={liveApproval} onDecide={decideApproval} /></StreamRow>}
 							{activity && !liveApproval && (
 								<StreamRow>
@@ -1158,16 +1199,11 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 					</div>
 				)}
 			</div>
-			{queued > 0 && (
-				<p className={`${HARNESS_COLUMN} pt-2 text-xs text-fg-muted tabular-nums`} data-testid="harness-queued">
-					{t.plural("harness.queued", queued)}
-				</p>
-			)}
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>
 			<DecisionDock taskId={taskId} decisions={decisions} onEmpty={writeAnswer} />
-			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} onThinkingLevel={setThinkingLevel} navigate={navigate} editing={activeEdit} onEditLast={startEdit} onEditEnd={() => setEditing(null)} dropRef={dropImages} />
+			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} queue={state.conversation.queue} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} onThinkingLevel={setThinkingLevel} navigate={navigate} editing={activeEdit} onEditLast={startEdit} onEditEnd={() => setEditing(null)} dropRef={dropImages} />
 		</section>
 	);
 }

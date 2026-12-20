@@ -51,7 +51,11 @@ const keymap = {
 	"keymap.shortcut.terminalFullscreen": "Переключить иммерсивный fullscreen терминала (только в терминале задачи)",
 	"keymap.shortcut.artifactSearch": "Поиск в открытом HTML-артефакте",
 	"keymap.shortcut.filePreviewSearch": "Поиск в открытом предпросмотре файла",
-	"keymap.shortcut.harnessEditLast": "Изменить последнее сообщение (разговор dev3, пустое поле)",
+	"keymap.shortcut.harnessEditLast": "Изменить последнее сообщение или вернуть последнее из очереди (разговор dev3, пустое поле)",
+	"keymap.shortcut.harnessQueueMoveDown": "Опустить сообщение в очереди (лоток «Дальше» в dev3)",
+	"keymap.shortcut.harnessQueueMoveUp": "Поднять сообщение в очереди (лоток «Дальше» в dev3)",
+	"keymap.shortcut.harnessQueue": "Поставить сообщение в очередь на после хода агента (разговор dev3, пока он работает)",
+	"keymap.shortcut.harnessSteer": "Подсказать работающему агенту: он прочтёт сообщение после текущего шага (разговор dev3)",
 	"keymap.shortcut.reviewCommentSend": "Отправить комментарий из ревью агенту",
 	"keymap.shortcut.mediaFrameBack": "Просмотр медиа: кадр назад",
 	"keymap.shortcut.mediaFrameForward": "Просмотр медиа: кадр вперёд",
@@ -87,6 +91,7 @@ const keymap = {
 	"keymap.fixed.reserved": "Зарезервировано — это выход из любого диалога и режима.",
 	"keymap.fixed.activatesFocused": "Пробел нажимает элемент, на котором фокус, поэтому его нельзя отдать чему-то ещё.",
 	"keymap.fixed.shellOwned": "Принадлежит оболочке приложения, а не странице.",
+	"keymap.fixed.composerSend": "Это клавиша отправки сообщения, поэтому она меняется вместе с отправкой.",
 
 	// Редактор хоткеев (Настройки → Клавиатура → Хоткеи приложения)
 	"keymap.edit.save": "Сохранить",

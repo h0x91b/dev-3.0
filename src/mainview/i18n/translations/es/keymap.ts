@@ -51,7 +51,11 @@ const keymap = {
 	"keymap.shortcut.terminalFullscreen": "Alternar pantalla inmersiva del terminal (solo en terminal de tarea)",
 	"keymap.shortcut.artifactSearch": "Buscar en el artefacto HTML abierto",
 	"keymap.shortcut.filePreviewSearch": "Buscar en la vista previa del archivo",
-	"keymap.shortcut.harnessEditLast": "Editar tu último mensaje (conversación de dev3, cuadro de mensaje vacío)",
+	"keymap.shortcut.harnessEditLast": "Editar tu último mensaje, o recuperar el último que pusiste en cola (conversación de dev3, cuadro de mensaje vacío)",
+	"keymap.shortcut.harnessQueueMoveDown": "Bajar un mensaje en cola (bandeja «A continuación» de dev3)",
+	"keymap.shortcut.harnessQueueMoveUp": "Subir un mensaje en cola (bandeja «A continuación» de dev3)",
+	"keymap.shortcut.harnessQueue": "Poner tu mensaje en cola para después de la ejecución del agente (conversación de dev3, mientras trabaja)",
+	"keymap.shortcut.harnessSteer": "Guiar al agente que trabaja: lee tu mensaje después del paso actual (conversación de dev3)",
 	"keymap.shortcut.reviewCommentSend": "Enviar el comentario de review al agente",
 	"keymap.shortcut.mediaFrameBack": "Visor de medios: retroceder un fotograma",
 	"keymap.shortcut.mediaFrameForward": "Visor de medios: avanzar un fotograma",
@@ -87,6 +91,7 @@ const keymap = {
 	"keymap.fixed.reserved": "Reservado: es la salida de cualquier diálogo o modo.",
 	"keymap.fixed.activatesFocused": "El espacio activa el control que tiene el foco, así que nada más puede reclamarlo.",
 	"keymap.fixed.shellOwned": "Pertenece al shell de la app, no a la página.",
+	"keymap.fixed.composerSend": "Es la tecla que envía el mensaje, así que cambia junto con el envío.",
 
 	// Editor de atajos (Ajustes → Teclado → Atajos de la app)
 	"keymap.edit.save": "Guardar",

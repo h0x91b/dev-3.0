@@ -30,6 +30,14 @@ const request = vi.hoisted(() => ({
 	compactHarnessConversation: vi.fn(),
 	getHarnessUsage: vi.fn(),
 	editHarnessMessage: vi.fn(),
+	steerHarnessMessage: vi.fn(),
+	queueHarnessMessage: vi.fn(),
+	getQueuedHarnessMessage: vi.fn(),
+	takeQueuedHarnessMessage: vi.fn(),
+	updateQueuedHarnessMessage: vi.fn(),
+	reorderHarnessQueue: vi.fn(),
+	setHarnessQueueTogether: vi.fn(),
+	flushHarnessQueue: vi.fn(),
 }));
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock("../../toast", () => ({ toast: { error: toastError, info: vi.fn(), success: vi.fn() } }));
@@ -95,6 +103,11 @@ function push(event: EventBody) {
 const NO_USAGE = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0, freedTokens: 0 };
 
 const input = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+
+const NO_QUEUE = { items: [], together: true, held: false, waitsFor: null } as HarnessConversation["queue"];
+function queueItem(id: string, text: string, over: Partial<HarnessConversation["queue"]["items"][number]> = {}): HarnessConversation["queue"]["items"][number] {
+	return { id, kind: "you", text, images: 0, pastes: 0, ...over };
+}
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -1193,14 +1206,15 @@ describe("HarnessConversationView run states", () => {
 		{ id: "a1", role: "assistant" as const, blocks: [{ kind: "text" as const, text: "Starting" }], at: "" },
 	];
 
-	it("says how many messages wait for the agent's next turn, and follows the queue as it changes (review 2574 W3)", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, queued: 2 }));
+	it("shows what waits for the agent's next turn in the Up next tray, and follows the queue as it changes (review 2574 W3)", async () => {
+		const two = [queueItem("q1", "first"), queueItem("q2", "second")];
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, queued: 2, queue: { ...NO_QUEUE, items: two } }));
 		renderView();
-		expect(await screen.findByTestId("harness-queued")).toHaveTextContent("2 messages queued for the agent's next turn");
-		push({ runId: "", kind: "queued", count: 1, queue: { items: [], together: true, held: false, waitsFor: null } });
-		expect(screen.getByTestId("harness-queued")).toHaveTextContent("1 message queued for the agent's next turn");
-		push({ runId: "", kind: "queued", count: 0, queue: { items: [], together: true, held: false, waitsFor: null } });
-		expect(screen.queryByTestId("harness-queued")).toBeNull();
+		expect(await screen.findAllByTestId("harness-queue-item")).toHaveLength(2);
+		push({ runId: "", kind: "queued", count: 1, queue: { ...NO_QUEUE, items: two.slice(1) } });
+		expect(screen.getAllByTestId("harness-queue-item").map((row) => row.textContent)).toEqual([expect.stringContaining("second")]);
+		push({ runId: "", kind: "queued", count: 0, queue: NO_QUEUE });
+		expect(screen.queryByTestId("harness-queue-tray")).toBeNull();
 	});
 
 	it("says the last turn was cut short at the end of the transcript, until the next turn starts", async () => {
@@ -1266,7 +1280,7 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 		push({ runId: "run-1", kind: "turn-started", prompt: "SQLite", at: "" });
 		expect(group()).toBeNull();
-		expect(input().placeholder).toBe("Message the agent");
+		expect(input().placeholder).toBe("Steer the agent… ↵ now · ⇥ after this run");
 	});
 
 	it("takes no answer for a question the host does not say is waiting, or while a turn runs", async () => {
@@ -3150,5 +3164,162 @@ describe("mergedToolSteps", () => {
 		none([reply("a1", [tool("t1")]), reply("a2", [tool("t2")])], new Set(), new Map([[1, "x/y"]]));
 		none([reply("a1", [tool("t1")]), { id: "u", at: "", role: "user" as const, text: "go" }, reply("a2", [tool("t2")])], new Set([1]));
 		none([reply("a1", [tool("t1"), { kind: "text", text: "so" }]), reply("a2", [tool("t2")])]);
+	});
+});
+
+describe("steering a running turn and queueing for after it", () => {
+	const stored = [
+		{ id: "u1", role: "user" as const, text: "fix the flake", at: "" },
+		{ id: "a1", role: "assistant" as const, blocks: [{ kind: "text" as const, text: "On it" }], at: "" },
+	];
+	const running = (over: Partial<HarnessConversation> = {}) => conversation({ messages: stored, runningRunId: "run-1", runningMessage: [], ...over });
+	const type = (text: string) => fireEvent.change(input(), { target: { value: text } });
+
+	beforeEach(() => {
+		request.steerHarnessMessage.mockResolvedValue({ mode: "steered", id: "s1" });
+		request.queueHarnessMessage.mockResolvedValue({ id: "q9" });
+		request.reorderHarnessQueue.mockResolvedValue({ ok: true });
+		request.updateQueuedHarnessMessage.mockResolvedValue({ updated: true });
+		request.setHarnessQueueTogether.mockResolvedValue({ ok: true });
+		request.flushHarnessQueue.mockResolvedValue({ ok: true });
+	});
+
+	it("steers with Enter and queues with Tab while the agent works, and the draft empties either way", async () => {
+		request.getHarnessConversation.mockResolvedValue(running());
+		renderView();
+		await screen.findByTestId("harness-stop");
+		expect(screen.queryByTestId("harness-steer")).toBeNull();
+		type("use a fake clock");
+		expect(screen.getByTestId("harness-steer")).toBeInTheDocument();
+		expect(screen.getByTestId("harness-queue")).toBeInTheDocument();
+		expect(screen.getByTestId("harness-stop")).toHaveAccessibleName("Stop");
+		fireEvent.keyDown(input(), { key: "Enter", code: "Enter" });
+		await waitFor(() => expect(request.steerHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "use a fake clock" }));
+		await waitFor(() => expect(input().value).toBe(""));
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+
+		type("then open a PR");
+		fireEvent.keyDown(input(), { key: "Tab", code: "Tab" });
+		await waitFor(() => expect(request.queueHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "then open a PR" }));
+		await waitFor(() => expect(input().value).toBe(""));
+	});
+
+	it("leaves Tab to focus when the box is empty, and sends as always when no turn runs", async () => {
+		request.getHarnessConversation.mockResolvedValue(running());
+		renderView();
+		await screen.findByTestId("harness-stop");
+		fireEvent.keyDown(input(), { key: "Tab", code: "Tab" });
+		expect(request.queueHarnessMessage).not.toHaveBeenCalled();
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored }));
+		push({ runId: "run-1", kind: "turn-ended", outcome: "completed" });
+		await waitFor(() => expect(screen.queryByTestId("harness-stop")).toBeNull());
+		type("next");
+		fireEvent.keyDown(input(), { key: "Enter", code: "Enter" });
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalled());
+		expect(request.steerHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	it("takes the newest queued message of the user's own back into an empty box with ↑", async () => {
+		const queue = { ...NO_QUEUE, items: [queueItem("q1", "older"), queueItem("q2", "newer"), queueItem("c1", "from the coordinator", { kind: "agent" })] };
+		request.getHarnessConversation.mockResolvedValue(running({ queue }));
+		request.takeQueuedHarnessMessage.mockResolvedValue({ text: "newer, whole", pastes: [], images: [] });
+		renderView();
+		await screen.findByTestId("harness-queue-tray");
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp" });
+		await waitFor(() => expect(request.takeQueuedHarnessMessage).toHaveBeenCalledWith({ ...ids, id: "q2" }));
+		await waitFor(() => expect(input().value).toBe("newer, whole"));
+	});
+
+	it("moves a focused row with Alt+arrows and announces where it went; agent rows move but cannot be edited", async () => {
+		const queue = { ...NO_QUEUE, items: [queueItem("q1", "one"), queueItem("c1", "cpu is high", { kind: "agent", from: { kind: "task", ref: "seq:2526", role: "coordinator" } }), queueItem("s1", "print the seed", { kind: "steer" })] };
+		request.getHarnessConversation.mockResolvedValue(running({ queue }));
+		renderView();
+		const rows = await screen.findAllByTestId("harness-queue-item");
+		expect(rows.map((row) => row.dataset.kind)).toEqual(["you", "agent", "steer"]);
+		expect(within(rows[1]).queryByTestId("harness-queue-item-edit")).toBeNull();
+		expect(within(rows[1]).getByText("seq:2526")).toBeInTheDocument();
+		expect(within(rows[2]).getByTestId("harness-queue-steer-pending")).toHaveTextContent("Lands after the current step");
+		expect(within(rows[2]).queryByTestId("harness-queue-handle")).toBeNull();
+		rows[0].focus();
+		fireEvent.keyDown(rows[0], { key: "ArrowDown", code: "ArrowDown", altKey: true });
+		await waitFor(() => expect(request.reorderHarnessQueue).toHaveBeenCalledWith({ ...ids, ids: ["c1", "q1"] }));
+		expect(screen.getByTestId("harness-queue-announcement")).toHaveTextContent("Moved to position 2 of 2");
+		expect(screen.getAllByTestId("harness-queue-item").map((row) => row.dataset.kind)).toEqual(["agent", "you", "steer"]);
+	});
+
+	it("edits a queued message in place: Enter saves the whole text, Escape cancels", async () => {
+		const queue = { ...NO_QUEUE, items: [queueItem("q1", "clipped…")] };
+		request.getHarnessConversation.mockResolvedValue(running({ queue }));
+		request.getQueuedHarnessMessage.mockResolvedValue({ text: "the whole message", pastes: [], images: [] });
+		renderView();
+		fireEvent.click(await screen.findByTestId("harness-queue-text"));
+		const editor = (await screen.findByTestId("harness-queue-editor")) as HTMLTextAreaElement;
+		await waitFor(() => expect(editor.value).toBe("the whole message"));
+		fireEvent.change(editor, { target: { value: "changed" } });
+		fireEvent.keyDown(editor, { key: "Escape" });
+		expect(screen.queryByTestId("harness-queue-editor")).toBeNull();
+		expect(request.updateQueuedHarnessMessage).not.toHaveBeenCalled();
+
+		const row = screen.getByTestId("harness-queue-item");
+		row.focus();
+		fireEvent.keyDown(row, { key: "Enter" });
+		const again = (await screen.findByTestId("harness-queue-editor")) as HTMLTextAreaElement;
+		await waitFor(() => expect(again.value).toBe("the whole message"));
+		fireEvent.change(again, { target: { value: "changed" } });
+		fireEvent.keyDown(again, { key: "Enter" });
+		await waitFor(() => expect(request.updateQueuedHarnessMessage).toHaveBeenCalledWith({ ...ids, id: "q1", text: "changed" }));
+	});
+
+	it("removes a row, sends it now, turns Send together off and steers the whole queue now", async () => {
+		const queue = { ...NO_QUEUE, items: [queueItem("q1", "one"), queueItem("q2", "two")] };
+		request.getHarnessConversation.mockResolvedValue(running({ queue }));
+		request.takeQueuedHarnessMessage.mockResolvedValue({ text: "one", pastes: [], images: [] });
+		renderView();
+		const rows = await screen.findAllByTestId("harness-queue-item");
+		expect(screen.getByTestId("harness-queue-hint")).toHaveTextContent("Goes as one message after this run");
+		fireEvent.click(within(rows[0]).getByTestId("harness-queue-item-remove"));
+		await waitFor(() => expect(request.takeQueuedHarnessMessage).toHaveBeenCalledWith({ ...ids, id: "q1" }));
+		fireEvent.click(within(rows[1]).getByTestId("harness-queue-item-flush"));
+		await waitFor(() => expect(request.flushHarnessQueue).toHaveBeenCalledWith({ ...ids, id: "q2" }));
+		const together = screen.getByTestId("harness-queue-together");
+		expect(together).toHaveAttribute("aria-checked", "true");
+		fireEvent.click(together);
+		await waitFor(() => expect(request.setHarnessQueueTogether).toHaveBeenCalledWith({ ...ids, together: false }));
+		fireEvent.click(screen.getByTestId("harness-queue-flush"));
+		expect(screen.getByTestId("harness-queue-flush")).toHaveTextContent("Steer all now");
+		await waitFor(() => expect(request.flushHarnessQueue).toHaveBeenCalledWith(ids));
+	});
+
+	it("says a held queue is paused and offers Send now; a queue behind a question offers nothing to send", async () => {
+		const items = [queueItem("q1", "one")];
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, queue: { ...NO_QUEUE, items, held: true } }));
+		renderView();
+		expect(await screen.findByTestId("harness-queue-tray")).toHaveAttribute("data-held", "true");
+		expect(screen.getByTestId("harness-queue-hint")).toHaveTextContent("Stop paused the queue");
+		expect(screen.getByTestId("harness-queue-flush")).toHaveTextContent("Send now");
+		push({ runId: "", kind: "queued", count: 1, queue: { ...NO_QUEUE, items, waitsFor: "question" } });
+		expect(screen.getByTestId("harness-queue-hint")).toHaveTextContent("Waits for your answer");
+		expect(screen.queryByTestId("harness-queue-flush")).toBeNull();
+	});
+
+	it("puts a delivered steer between the blocks the agent streamed before and after it, and marks a stored one", async () => {
+		request.getHarnessConversation.mockResolvedValue(running());
+		renderView();
+		await screen.findByTestId("harness-stop");
+		push({ runId: "run-1", kind: "assistant-delta", delta: "Reading the test" });
+		push({ runId: "run-1", kind: "assistant-done" });
+		push({ runId: "run-1", kind: "steer-delivered", steerId: "s1", prompt: "skip windows", at: "" });
+		push({ runId: "run-1", kind: "assistant-delta", delta: "macOS only, then" });
+		const text = screen.getByTestId("harness-transcript").textContent ?? "";
+		expect(text.indexOf("Reading the test")).toBeLessThan(text.indexOf("skip windows"));
+		expect(text.indexOf("skip windows")).toBeLessThan(text.indexOf("macOS only, then"));
+		const steered = screen.getAllByTestId("harness-user-message").find((node) => node.dataset.steered);
+		expect(steered).toHaveTextContent("Steered");
+		expect(steered).toHaveTextContent("skip windows");
+
+		cleanup();
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [...stored, { id: "u2", role: "user", text: "skip windows", at: "", steered: true }] }));
+		renderView();
+		expect(await screen.findByTestId("harness-steered")).toBeInTheDocument();
 	});
 });

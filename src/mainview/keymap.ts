@@ -247,6 +247,12 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "review-comment-send", primary: [mod("Enter")], descKey: "keymap.shortcut.reviewCommentSend", category: "create", conflictGroup: "review-composer" },
 	// Only an empty dev3 composer listens (H8 item 8): typed text keeps ↑ for moving the caret.
 	{ id: "harness-edit-last", primary: [{ code: "ArrowUp", mods: [] }], descKey: "keymap.shortcut.harnessEditLast", category: "create", conflictGroup: "harness-composer" },
+	// While the agent works: Enter steers it at its next step, Tab (with a draft) queues for after the run.
+	{ id: "harness-steer", primary: [], display: { mac: "↵", other: "Enter" }, remappable: false, fixedReasonKey: "keymap.fixed.composerSend", descKey: "keymap.shortcut.harnessSteer", category: "create", conflictGroup: "harness-composer" },
+	{ id: "harness-queue", primary: [{ code: "Tab", mods: [] }], descKey: "keymap.shortcut.harnessQueue", category: "create", conflictGroup: "harness-composer" },
+	// A focused row of the "Up next" tray.
+	{ id: "harness-queue-move-up", primary: [{ code: "ArrowUp", mods: ["Alt"] }], descKey: "keymap.shortcut.harnessQueueMoveUp", category: "create", conflictGroup: "harness-composer" },
+	{ id: "harness-queue-move-down", primary: [{ code: "ArrowDown", mods: ["Alt"] }], descKey: "keymap.shortcut.harnessQueueMoveDown", category: "create", conflictGroup: "harness-composer" },
 
 	// Bare keys of the open media viewer, the YouTube convention: only that overlay
 	// listens, and never while a field has focus.
