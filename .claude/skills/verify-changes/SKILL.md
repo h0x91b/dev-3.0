@@ -49,6 +49,11 @@ fast-tier files 1.25x over budget and `ci`-basis entries well under it; `DEV3_TE
 the same audit locally, but a loaded box reads 1.4-1.7x slow, so trust CI's numbers. Changed
 code covered by a CI-only file? Run that file by path — naming it bypasses the tier.
 
+**Locales in renderer tests.** Renderer tests load only the English dictionary; reading `ru`, `es`
+or `pt-BR` throws `This test reads the "ru" dictionary…`. A test that renders or checks another
+locale starts with `// dev3-test: real-locales`. It saves ~100 ms per file, so do not add it
+where English is enough.
+
 **Local E2E policy:** do not run the full E2E suite locally — `bun run test:full` and any
 equivalent unfiltered command are reserved for CI/PR validation. Investigating a specific
 behavior means running that one E2E file or test case.

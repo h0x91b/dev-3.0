@@ -1,3 +1,4 @@
+// dev3-test: real-locales (reads non-English dictionaries; see src/mainview/i18n/test-dictionaries.ts)
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import type { Context, Fiber } from "cordis";
 import type { HarnessConversation, HarnessTranscriptMessage } from "../../../shared/harness-conversation";

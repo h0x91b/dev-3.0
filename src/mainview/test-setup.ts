@@ -6,6 +6,18 @@ import { resetRememberedFiltersForTests } from "./hooks/useRememberedFilter";
 import { resetUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
 import { resetUserInputActivity } from "./user-input-activity";
 
+// Loading all four locale dictionaries cost ~100 ms per file, and most files only render English:
+// the others throw on access unless the file carries REAL_LOCALES_PRAGMA.
+// Measured: decisions/2026/12/20/english-only-dictionaries-in-renderer-tests.md
+vi.mock("./i18n/dictionaries", async (importOriginal) => {
+	const { REAL_LOCALES_PRAGMA, englishOnlyDictionaries } = await import("./i18n/test-dictionaries");
+	const { readFileSync } = await import("node:fs");
+	const testPath = expect.getState().testPath;
+	if (testPath && readFileSync(testPath, "utf8").includes(REAL_LOCALES_PRAGMA)) return importOriginal();
+	const { default: en } = await import("./i18n/translations/en");
+	return { LOCALE_DICTIONARIES: englishOnlyDictionaries(en) };
+});
+
 // Registered first so it runs last: the vm pool shares one window between files.
 afterAll(guardSharedRealm());
 
