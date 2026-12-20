@@ -288,6 +288,9 @@
 }
 @keyframes dev3-block-shimmer { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .dev3-ui.dev3-block-pending { animation: none; } }
+/* The size estimate grows with every chunk: tabular digits keep its width steady, the dot sits outside the copy. */
+.dev3-ui .dev3-block-pending-count { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dev3-ui .dev3-block-pending-count::before { content: "·"; margin-inline-end: 8px; }
 
 /* A task or PR ref is a <button> chip: the kit's button lift and focus offset would move it inside a line of text. */
 .dev3-ui.dev3-block button[data-task-ref],
