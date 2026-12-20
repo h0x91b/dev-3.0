@@ -300,6 +300,7 @@ const harness = {
 	"harnessSubagent.loadFailed": "Couldn’t load its steps.",
 	"harnessSubagent.noSteps": "No steps were recorded.",
 	"harnessSubagent.truncated": "Only its latest steps are shown.",
+	"harness.toolExit": "exit {code}",
 } as const;
 
 export default harness;
