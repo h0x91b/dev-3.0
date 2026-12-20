@@ -12,7 +12,12 @@
 }
 .dev3-ui.dev3-block:first-child { margin-top: 0; }
 .dev3-ui.dev3-block:last-child { margin-bottom: 0; }
-.dev3-ui.dev3-block :where(p, ul, ol, dl, h2, h3, h4, blockquote, pre, figure) { margin: 0; }
+.dev3-ui.dev3-block :where(p, ul, ol, dl, h2, h3, h4, blockquote, pre, table) { margin: 0; }
+/* The reply's Markdown rules (`.dev3-pr-md` code, pre, table, cells) reach in here too: undo what a block draws itself. */
+.dev3-ui.dev3-block :is(code, pre) { border: 0; }
+.dev3-ui.dev3-block pre { white-space: pre; }
+.dev3-ui.dev3-block table { display: table; max-width: none; overflow: visible; }
+.dev3-ui.dev3-block :is(th, td) { border: 0; background: none; }
 .dev3-ui.dev3-block > * + *,
 .dev3-ui.dev3-block .card > * + *,
 .dev3-ui.dev3-block .stack > * + *,
@@ -189,11 +194,17 @@
 .dev3-ui.dev3-block .steps > li.done:not(:last-child)::after { background: rgb(var(--dev3-success) / .5); }
 
 /* Tables scroll inside their own frame; the renderer adds the frame. */
+/* Edge shades show there is more to scroll: the `local` covers ride with the content and hide the `scroll` shades at either end. */
 .dev3-ui.dev3-block .dev3-block-table {
 	max-width: 100%;
 	overflow-x: auto;
 	border-radius: 12px;
-	background: rgb(var(--dev3-surface-raised));
+	background:
+		linear-gradient(to right, rgb(var(--dev3-surface-raised)) 40%, rgb(var(--dev3-surface-raised) / 0)) left center / 32px 100% no-repeat local,
+		linear-gradient(to left, rgb(var(--dev3-surface-raised)) 40%, rgb(var(--dev3-surface-raised) / 0)) right center / 32px 100% no-repeat local,
+		linear-gradient(to right, rgb(var(--dev3-text-primary) / .12), rgb(var(--dev3-text-primary) / 0)) left center / 12px 100% no-repeat scroll,
+		linear-gradient(to left, rgb(var(--dev3-text-primary) / .12), rgb(var(--dev3-text-primary) / 0)) right center / 12px 100% no-repeat scroll,
+		rgb(var(--dev3-surface-raised));
 	box-shadow: inset 0 0 0 1px rgb(var(--dev3-border) / .8);
 	overscroll-behavior-x: contain;
 }
