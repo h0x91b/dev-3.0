@@ -30,6 +30,7 @@ interface HastNode {
 	value?: string;
 	properties?: { className?: unknown };
 	children?: HastNode[];
+	position?: { start: { line: number }; end: { line: number } };
 }
 
 function hastText(node: HastNode | undefined): string {
@@ -38,12 +39,16 @@ function hastText(node: HastNode | undefined): string {
 	return (node.children ?? []).map(hastText).join("");
 }
 
-/** The source and fence language of a `<pre><code class="language-x">` node. */
+/**
+ * The source and fence language of a `<pre><code class="language-x">` node. While a streamed fence is still
+ * on its opening line the tag is half-typed (`t`, `ty`…), so the language stays empty until that line ends.
+ */
 export function fenceOf(pre: HastNode | undefined): { code: string; language: string } {
 	const code = pre?.children?.find((child) => child.tagName === "code");
 	const classes = code?.properties?.className;
 	const list = Array.isArray(classes) ? classes.map(String) : typeof classes === "string" ? classes.split(/\s+/) : [];
-	const language = list.find((name) => name.startsWith("language-"))?.slice("language-".length) ?? "";
+	const onOpeningLine = pre?.position !== undefined && pre.position.end.line === pre.position.start.line;
+	const language = onOpeningLine ? "" : list.find((name) => name.startsWith("language-"))?.slice("language-".length) ?? "";
 	return { code: hastText(code).replace(/\n$/, ""), language };
 }
 
@@ -55,20 +60,14 @@ function ReplyCodeCopy({ code, language }: { code: string; language: string }) {
 		const timer = setTimeout(() => setCopied(null), COPIED_MS);
 		return () => clearTimeout(timer);
 	}, [copied]);
-	const idle = t("harness.copyCode");
-	const done = t("harness.copied");
-	const failed = t("harness.copyFailed");
-	const said = copied === null ? idle : copied ? done : failed;
-	const name = copied === null
-		? language ? t("harness.copyCodeNamed", { language }) : t("harness.copyCodeAria")
-		: said;
-	// "Copy" and "Copied" share one grid cell and only the current one shows, so the button keeps its width.
+	const said = copied === null ? t("harness.copyCode") : copied ? t("harness.copied") : t("harness.copyFailed");
+	// The name stays put while the label changes; the status line beside the button announces the outcome.
 	return (
 		<>
 		<button
 			type="button"
 			className="dev3-reply-code-copy"
-			aria-label={name}
+			aria-label={language ? t("harness.copyCodeNamed", { language }) : t("harness.copyCodeAria")}
 			data-state={copied === null ? undefined : copied ? "copied" : "failed"}
 			onClick={() => void copyTextToClipboard(code).then(setCopied)}
 			data-testid="harness-reply-code-copy"
@@ -77,9 +76,7 @@ function ReplyCodeCopy({ code, language }: { code: string; language: string }) {
 				<svg viewBox="0 0 16 16" data-icon="copy"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M3 10.5V3.5a1 1 0 0 1 1-1h6.5" /></svg>
 				<svg viewBox="0 0 16 16" data-icon="copied"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
 			</span>
-			<span className="dev3-reply-code-label" aria-hidden="true">
-				{(copied === false ? [failed] : [idle, done]).map((text) => <span key={text} data-on={text === said || undefined}>{text}</span>)}
-			</span>
+			<span aria-hidden="true">{said}</span>
 		</button>
 		<span className="sr-only" role="status">{copied === null ? "" : said}</span>
 		</>

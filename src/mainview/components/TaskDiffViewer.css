@@ -240,8 +240,17 @@
 .dev3-reply-md li + li {
 	margin-top: 0.1875rem;
 }
+/* Blocks of the reply itself are spaced by the reply; the margin only separates a frame nested in a list or quote. */
+.dev3-reply-md :is(.dev3-reply-code, .dev3-reply-table) {
+	margin-block: 0.625rem;
+}
+.dev3-reply-md :is(.dev3-reply-code, .dev3-reply-table):first-child {
+	margin-top: 0;
+}
+.dev3-reply-md :is(.dev3-reply-code, .dev3-reply-table):last-child {
+	margin-bottom: 0;
+}
 .dev3-reply-md .dev3-reply-code {
-	margin: 0.625rem 0;
 	overflow: hidden;
 	border-radius: 0.625rem;
 	background: rgb(var(--surface-raised) / 0.6);
@@ -305,17 +314,11 @@
 .dev3-reply-md .dev3-reply-code-copy[data-state="failed"] {
 	color: rgb(var(--danger-strong));
 }
-.dev3-reply-md .dev3-reply-code-icon,
-.dev3-reply-md .dev3-reply-code-label {
+.dev3-reply-md .dev3-reply-code-icon {
 	display: grid;
-	justify-items: start;
 }
-.dev3-reply-md .dev3-reply-code-icon > svg,
-.dev3-reply-md .dev3-reply-code-label > span {
+.dev3-reply-md .dev3-reply-code-icon > svg {
 	grid-area: 1 / 1;
-}
-.dev3-reply-md .dev3-reply-code-label > span:not([data-on]) {
-	visibility: hidden;
 }
 .dev3-reply-md .dev3-reply-code-icon > svg {
 	width: 0.8125rem;
@@ -372,7 +375,6 @@
 	border-radius: 0;
 }
 .dev3-reply-md .dev3-reply-table {
-	margin: 0.625rem 0;
 	border-radius: 0.625rem;
 	box-shadow: 0 0 0 1px rgb(var(--border-default) / 0.55);
 }
@@ -398,9 +400,12 @@
 .dev3-reply-md .dev3-reply-table-scroll[data-hidden-left][data-hidden-right] {
 	mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
 }
+/* Short values stay on one line and prose wraps at a readable measure; a table wider than that scrolls. */
 .dev3-reply-md .dev3-reply-table table {
 	display: table;
-	width: 100%;
+	width: max-content;
+	min-width: 100%;
+	max-width: none;
 	overflow-wrap: normal;
 	font-size: 0.8125rem;
 	line-height: 1.45;
@@ -420,6 +425,7 @@
 	white-space: nowrap;
 }
 .dev3-reply-md .dev3-reply-table td {
+	max-width: 36ch;
 	border-top: 1px solid rgb(var(--border-default) / 0.4);
 }
 .dev3-pr-md ul,

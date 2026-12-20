@@ -43,12 +43,15 @@ describe("reply code blocks", () => {
 
 		expect(clipboard.copyTextToClipboard).toHaveBeenCalledWith("bun run lint\nbun run test");
 		expect(button).toHaveAttribute("data-state", "copied");
-		expect(button).toHaveAccessibleName("Copied");
+		expect(button).toHaveTextContent("Copied");
+		// The name holds still on the focused button; only the status line announces the copy, once.
+		expect(button).toHaveAccessibleName("Copy shell code");
 		expect(screen.getByRole("status")).toHaveTextContent("Copied");
 
 		await act(async () => void vi.advanceTimersByTime(1600));
 		expect(button).not.toHaveAttribute("data-state");
-		expect(button).toHaveAccessibleName("Copy shell code");
+		expect(button).toHaveTextContent("Copy");
+		expect(screen.getByRole("status")).toBeEmptyDOMElement();
 	});
 
 	it("says when the copy failed", async () => {
@@ -60,12 +63,26 @@ describe("reply code blocks", () => {
 		await act(async () => void fireEvent.click(button));
 
 		expect(button).toHaveAttribute("data-state", "failed");
-		expect(button).toHaveAccessibleName("Could not copy");
+		expect(button).toHaveTextContent("Could not copy");
+		expect(button).toHaveAccessibleName("Copy code");
+		expect(screen.getByRole("status")).toHaveTextContent("Could not copy");
 	});
 
 	it("names a fence without a language plainly", () => {
 		const reply = renderReply("```\nplain\n```");
 		expect(within(reply).getByTestId("harness-reply-code").querySelector(".dev3-reply-code-lang")).toHaveTextContent("code");
+	});
+
+	it("names a streamed fence only once its opening line is complete, never by a half-typed tag", () => {
+		const { rerender } = render(<I18nProvider><HarnessReplyMarkdown body={"Hi\n\n```typ"} projectId="p1" taskId="t1" streaming /></I18nProvider>);
+		const label = () => screen.getByTestId("harness-reply-code").querySelector(".dev3-reply-code-lang");
+		expect(label()).toHaveTextContent(/^code$/);
+
+		rerender(<I18nProvider><HarnessReplyMarkdown body={"Hi\n\n```typescript"} projectId="p1" taskId="t1" streaming /></I18nProvider>);
+		expect(label()).toHaveTextContent(/^code$/);
+
+		rerender(<I18nProvider><HarnessReplyMarkdown body={"Hi\n\n```typescript\n"} projectId="p1" taskId="t1" streaming /></I18nProvider>);
+		expect(label()).toHaveTextContent("typescript");
 	});
 
 	it("frames every fence of a reply, and leaves inline code and tables unframed", () => {
@@ -131,6 +148,12 @@ describe("fenceOf / codeLanguageName", () => {
 		const node = { type: "element", tagName: "pre", children: [{ type: "element", tagName: "code", properties: { className: ["language-rs"] }, children: [{ type: "text", value: "fn main() {}\n" }] }] };
 		expect(fenceOf(node)).toEqual({ code: "fn main() {}", language: "rs" });
 		expect(fenceOf(undefined)).toEqual({ code: "", language: "" });
+	});
+
+	it("holds the language back while the fence has not left its opening line", () => {
+		const pre = (endLine: number) => ({ type: "element", tagName: "pre", position: { start: { line: 1 }, end: { line: endLine } }, children: [{ type: "element", tagName: "code", properties: { className: ["language-ty"] }, children: [] }] });
+		expect(fenceOf(pre(1)).language).toBe("");
+		expect(fenceOf(pre(2)).language).toBe("ty");
 	});
 
 	it("spells out common short tags and keeps the rest as written, lowercased", () => {
