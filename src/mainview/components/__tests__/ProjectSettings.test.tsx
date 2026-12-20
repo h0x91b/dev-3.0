@@ -306,7 +306,8 @@ describe("ProjectSettings", () => {
 			await renderProjectSettings(mockProject, { clonePaths: ["node_modules"] });
 			await goToProjectTab();
 
-			await user.click(screen.getByText("+ Browse…"));
+			const sharedList = document.querySelector('[data-config-keys="clonePaths"]') as HTMLElement;
+			await user.click(within(sharedList).getByText("+ Browse…"));
 
 			await vi.waitFor(() => {
 				expect(screen.getByDisplayValue("packages/a")).toBeInTheDocument();
@@ -314,6 +315,63 @@ describe("ProjectSettings", () => {
 				// The row that was already there survives.
 				expect(screen.getByDisplayValue("node_modules")).toBeInTheDocument();
 			});
+		});
+	});
+
+	describe("personal clone paths", () => {
+		const configFiles = () => api.request.getProjectConfigFiles as ReturnType<typeof vi.fn>;
+		const configs = () => api.request.getProjectConfigs as ReturnType<typeof vi.fn>;
+
+		it("lists the personal paths under their own heading and saves them with the project", async () => {
+			const user = userEvent.setup();
+			await renderProjectSettings(mockProject, { clonePaths: ["node_modules"], extraClonePaths: ["CLAUDE.local.md"] });
+			await goToProjectTab();
+
+			const block = document.querySelector('[data-config-keys="extraClonePaths"]') as HTMLElement;
+			expect(within(block).getByText("Personal Clone Paths")).toBeInTheDocument();
+			expect(within(block).getByDisplayValue("CLAUDE.local.md")).toBeInTheDocument();
+
+			await user.click(within(block).getByText("+ Add personal path"));
+			const rows = within(block).getAllByRole("textbox");
+			await user.type(rows[rows.length - 1], ".claude/skills/x");
+			await user.click(screen.getByText("Save"));
+
+			await vi.waitFor(() => expect(api.request.updateProjectSettings).toHaveBeenCalledWith(
+				expect.objectContaining({ clonePaths: ["node_modules"], extraClonePaths: ["CLAUDE.local.md", ".claude/skills/x"] }),
+			));
+		});
+
+		it("is hidden when the project ignores repository config files", async () => {
+			await renderProjectSettings(mockProject, { useRepoConfig: false, extraClonePaths: ["CLAUDE.local.md"] });
+			await goToProjectTab();
+			expect(screen.queryByText("Personal Clone Paths")).not.toBeInTheDocument();
+		});
+
+		it("warns that tasks ignore a personal clonePaths beside a committed one", async () => {
+			configFiles().mockResolvedValue({ hasRepoConfig: true, hasLocalConfig: true });
+			configs().mockResolvedValue({ repo: { clonePaths: ["node_modules"] }, local: { clonePaths: ["node_modules", "CLAUDE.local.md"] } });
+			try {
+				await renderProjectSettings(mockProject, { clonePaths: ["node_modules", "CLAUDE.local.md"] });
+				await goToProjectTab();
+				await vi.waitFor(() => expect(screen.getByText(/New tasks don't get this list/)).toBeInTheDocument());
+			} finally {
+				configFiles().mockResolvedValue({ hasRepoConfig: false, hasLocalConfig: false });
+				configs().mockResolvedValue({ repo: {}, local: {} });
+			}
+		});
+
+		it("does not warn when only one file sets clonePaths", async () => {
+			configFiles().mockResolvedValue({ hasRepoConfig: true, hasLocalConfig: true });
+			configs().mockResolvedValue({ repo: { clonePaths: ["node_modules"] }, local: { extraClonePaths: ["CLAUDE.local.md"] } });
+			try {
+				await renderProjectSettings(mockProject, { clonePaths: ["node_modules"] });
+				await goToProjectTab();
+				await vi.waitFor(() => expect(configs()).toHaveBeenCalled());
+				expect(screen.queryByText(/New tasks don't get this list/)).not.toBeInTheDocument();
+			} finally {
+				configFiles().mockResolvedValue({ hasRepoConfig: false, hasLocalConfig: false });
+				configs().mockResolvedValue({ repo: {}, local: {} });
+			}
 		});
 	});
 

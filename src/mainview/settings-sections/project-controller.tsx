@@ -43,6 +43,9 @@ function sanitizeConfigPaths<T extends Dev3RepoConfig>(config: T): T {
 	if (rest.clonePaths !== undefined) {
 		result.clonePaths = rest.clonePaths.filter((p) => p.trim() !== "");
 	}
+	if (rest.extraClonePaths !== undefined) {
+		result.extraClonePaths = rest.extraClonePaths.filter((p) => p.trim() !== "");
+	}
 	if (rest.sparseCheckoutPaths !== undefined) {
 		result.sparseCheckoutPaths = rest.sparseCheckoutPaths.filter((p) => p.trim() !== "");
 	}
@@ -138,6 +141,7 @@ export function useProjectSettingsController({
 		devServers: p.devServers,
 		cleanupScript: p.cleanupScript,
 		clonePaths: p.clonePaths,
+		extraClonePaths: p.extraClonePaths,
 		defaultBaseBranch: p.defaultBaseBranch,
 		defaultCompareRef: getEffectiveCompareRef(
 			p,
@@ -187,9 +191,16 @@ export function useProjectSettingsController({
 
 	// ---- Config file presence (for override warning on Project Config tab) ----
 	const [configFileOverride, setConfigFileOverride] = useState<string | null>(null);
+	// A personal clonePaths beside a committed one shows here, yet a task's worktree
+	// checks out the committed file, which wins there.
+	const [clonePathsShadowedInTasks, setClonePathsShadowedInTasks] = useState(false);
 	const refreshConfigFileOverride = useCallback(async () => {
 		const { hasRepoConfig: hasRepo, hasLocalConfig: hasLocal } = await api.request.getProjectConfigFiles({ projectId });
 		setConfigFileOverride(hasLocal ? ".dev3/config.local.json" : hasRepo ? ".dev3/config.json" : null);
+		const { repo, local } = hasRepo && hasLocal
+			? await api.request.getProjectConfigs({ projectId })
+			: { repo: {}, local: {} };
+		setClonePathsShadowedInTasks(repo.clonePaths !== undefined && (local.clonePaths?.length ?? 0) > 0);
 	}, [projectId]);
 	useEffect(() => {
 		if (project) refreshConfigFileOverride().catch(() => {});
@@ -309,6 +320,7 @@ export function useProjectSettingsController({
 		const arrA = (a.clonePaths ?? []).join("\0");
 		const arrB = (b.clonePaths ?? []).join("\0");
 		if (arrA !== arrB) return false;
+		if ((a.extraClonePaths ?? []).join("\0") !== (b.extraClonePaths ?? []).join("\0")) return false;
 		const spA = (a.sparseCheckoutPaths ?? []).join("\0");
 		const spB = (b.sparseCheckoutPaths ?? []).join("\0");
 		if (spA !== spB) return false;
@@ -701,6 +713,7 @@ export function useProjectSettingsController({
 			initialAiReviewRef.current = { agentId: aiReviewAgentId, configId: aiReviewConfigId, prompt: aiReviewPrompt };
 			initialReviewModePromptRef.current = reviewModePrompt;
 			initialCoordinatorPromptRef.current = coordinatorPrompt;
+			refreshConfigFileOverride().catch(() => {});
 		} catch (err) {
 			toast.error(t("projectSettings.failedSave", { error: String(err) }), { projectId });
 		}
@@ -828,6 +841,7 @@ export function useProjectSettingsController({
 		envTextError,
 		setEnvTextError,
 		configFileOverride,
+		clonePathsShadowedInTasks,
 		setConfigFileOverride,
 		refreshConfigFileOverride,
 		reviewConfig,
