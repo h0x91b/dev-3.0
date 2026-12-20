@@ -443,10 +443,12 @@ export interface HarnessQueueItem {
 	/** Who sent an `agent` row, when dev3 recorded it. */
 	from?: HarnessMessageSender;
 	subject?: string;
+	/** When the user queued their own row: ↑ pulls back the newest, whatever the tray order. */
+	at?: string;
 }
 
 export interface HarnessQueue {
-	/** In the order they go; steers last, as pi takes them at the run's next step. */
+	/** In the order they go; steers last, as pi takes them at the run's next step (the tray shows them first). */
 	items: HarnessQueueItem[];
 	/** The queue goes as one turn (the default), or one turn per row. */
 	together: boolean;

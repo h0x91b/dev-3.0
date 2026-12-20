@@ -178,7 +178,7 @@ function ownMessage(message: InboxMessage): HarnessQueuedMessage {
 function queueItem(message: InboxMessage, record: InboxLogRecord | undefined): HarnessQueueItem {
 	if (message.from === "user") {
 		const own = ownMessage(message);
-		return { id: message.id, kind: "you", text: clip(own.text, QUEUE_ROW_CHARS), images: own.images.length, pastes: own.pastes.length };
+		return { id: message.id, kind: "you", text: clip(own.text, QUEUE_ROW_CHARS), images: own.images.length, pastes: own.pastes.length, at: message.at };
 	}
 	const origin = record?.origin;
 	return {
@@ -428,6 +428,8 @@ export class HarnessConversations {
 	private closing = new Set<string>();
 	/** Queued messages a starting drain already put in its turn, per task: no longer the user's to take back or edit. */
 	private claimed = new Map<string, Set<string>>();
+	/** The latest queue push per task, so a view that awaited an approval's expiry never lands over a newer one. */
+	private queueSeq = new Map<string, number>();
 
 	constructor(private deps: ConversationDeps) {}
 
@@ -501,7 +503,7 @@ export class HarnessConversations {
 			const messages = withUserParts(transcript.messages, ledger, readInboxLog(dir));
 			const asked = runningRunId ? (now as TaskTurn).live : null;
 			const approval = runningRunId ? (asked && !asked.answered ? asked.approval : null) : await this.approvalView(project, task, ledger);
-			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...this.runState(project, task), queued: this.waiting(project, task).length, queue: this.queueView(project, task), composer };
+			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...this.runState(project, task), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 
@@ -597,8 +599,11 @@ export class HarnessConversations {
 		return inQueueOrder(waiting, readQueueSettings(this.dir(project, task.id)).order);
 	}
 
-	/** The queue as the tray shows it: what waits, in order, then the running turn's steers pi has not taken yet. */
-	private queueView(project: StorageProject & { id: string }, task: ConversationTask): HarnessQueue {
+	/**
+	 * The queue as the tray shows it: what waits, in order, then the running turn's steers pi has not taken yet. Async only
+	 * while a batch is parked: an expired one holds nothing, as `drain` sends past it (review 2744 W3).
+	 */
+	private queueView(project: StorageProject & { id: string }, task: ConversationTask): HarnessQueue | Promise<HarnessQueue> {
 		const dir = this.dir(project, task.id);
 		const ledger = readLedger(dir);
 		const log = readInboxLog(dir);
@@ -608,14 +613,31 @@ export class HarnessConversations {
 			if (!steer.delivered) items.push({ id, kind: "steer", text: clip(steer.typed, QUEUE_ROW_CHARS), images: steer.images, pastes: steer.pastes });
 		}
 		const idle = !entry;
-		const waitsFor = !idle ? null : pendingQuestion(ledger) ? "question" : pendingApproval(ledger) ? "approval" : null;
-		return { items, together: readQueueSettings(dir).together, held: idle && lastRunHeld(ledger), waitsFor };
+		const view: HarnessQueue = { items, together: readQueueSettings(dir).together, held: idle && lastRunHeld(ledger), waitsFor: null };
+		if (!idle) return view;
+		if (pendingQuestion(ledger)) return { ...view, waitsFor: "question" };
+		const parked = pendingApproval(ledger);
+		if (!parked) return view;
+		return this.approvalExpiry(parked, task).then((expired) => (expired ? view : { ...view, waitsFor: "approval" }));
 	}
 
 	private pushQueued(project: StorageProject & { id: string }, task: ConversationTask): void {
-		const queue = this.queueView(project, task);
-		const count = queue.items.filter((item) => item.kind !== "steer").length;
-		this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "queued", count, queue });
+		const seq = (this.queueSeq.get(task.id) ?? 0) + 1;
+		this.queueSeq.set(task.id, seq);
+		const send = (queue: HarnessQueue) => {
+			if (this.queueSeq.get(task.id) !== seq) return;
+			const count = queue.items.filter((item) => item.kind !== "steer").length;
+			this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "queued", count, queue });
+		};
+		const view = this.queueView(project, task);
+		if (view instanceof Promise) view.then(send, () => {});
+		else send(view);
+	}
+
+	/** A parked batch the user can still Run: it holds the queue and a steer typed after it. */
+	private async approvalWaits(ledger: LedgerRecord[], task: ConversationTask): Promise<boolean> {
+		const parked = pendingApproval(ledger);
+		return !!parked && !(await this.approvalExpiry(parked, task));
 	}
 
 	/**
@@ -631,7 +653,10 @@ export class HarnessConversations {
 			const dir = this.dir(project, task.id);
 			// Typed during a run that has since ended on a question or a parked batch: it waits, it answers nothing.
 			const ledger = readLedger(dir);
-			if (runLockLive(dir) || pendingQuestion(ledger) || pendingApproval(ledger)) return { mode: "queued", id: this.file(project, task, message).id };
+			const waits = runLockLive(dir) || pendingQuestion(ledger) || (await this.approvalWaits(ledger, task));
+			// A turn that started while the expiry was checked takes the message as a steer.
+			if (this.turns.has(task.id)) return this.steer(project, task, text, options);
+			if (waits) return { mode: "queued", id: this.file(project, task, message).id };
 			const { runId } = await this.send(project, task, text, options);
 			return { mode: "sent", runId };
 		}
@@ -735,8 +760,7 @@ export class HarnessConversations {
 		if (!entry) {
 			const ledger = readLedger(this.dir(project, task.id));
 			if (pendingQuestion(ledger)) throw new HarnessQueueWaitsError("question");
-			const parked = pendingApproval(ledger);
-			if (parked && !(await this.approvalExpiry(parked, task))) throw new HarnessQueueWaitsError("approval");
+			if (await this.approvalWaits(ledger, task)) throw new HarnessQueueWaitsError("approval");
 			await this.drain(project, task, id ? { only: id } : {});
 			return;
 		}

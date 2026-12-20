@@ -297,6 +297,7 @@ const harness = {
 	"harness.queueRemoved": "Removida da fila",
 	"harness.queueEditLabel": "Editar mensagem na fila",
 	"harness.queueEditHint": "Enter salva · Esc cancela · Shift+Enter para nova linha",
+	"harness.queueEditRestored": "A mensagem foi enviada antes de salvar sua edição, então a edição voltou para a caixa",
 	"harness.queueRemove": "Remover da fila",
 	"harness.queueReadOnly": "Mensagem de agente",
 	"harness.queueImages_one": "{count} imagem",
