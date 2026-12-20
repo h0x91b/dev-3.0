@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
 import { configureTestIsolation } from "./test-isolation";
 import { ciRetry } from "./test-retry";
+import { testCpuQueuePlugin } from "./test-cpu-queue";
 import { testTierPlugin } from "./test-tier-reporter";
 import { tierExcludes } from "./test-tiers";
 import { resolveMaxWorkers, resolveVmMemoryLimit } from "./test-workers";
@@ -11,7 +12,7 @@ const repoRoot = fileURLToPath(new URL(".", import.meta.url));
 configureTestIsolation("mainview", repoRoot);
 
 export default defineConfig({
-	plugins: [react(), testTierPlugin(repoRoot)],
+	plugins: [react(), testTierPlugin(repoRoot), testCpuQueuePlugin("mainview")],
 	test: {
 		retry: ciRetry,
 		maxWorkers: resolveMaxWorkers("mainview"),

@@ -49,6 +49,11 @@ fast-tier files 1.25x over budget and `ci`-basis entries well under it; `DEV3_TE
 the same audit locally, but a loaded box reads 1.4-1.7x slow, so trust CI's numbers. Changed
 code covered by a CI-only file? Run that file by path — naming it bypasses the tier.
 
+**The machine-wide queue.** Local vitest runs from every agent share one CPU budget (`test-cpu-queue.ts`).
+A run that prints `[dev3 tests] waiting for the machine-wide test CPU budget` is queued behind
+another agent's run, not hung — it starts on its own. Do not work around it with `DEV3_TEST_QUEUE=off`
+unless the holder it names is stuck.
+
 **Locales in renderer tests.** Renderer tests load only the English dictionary; reading `ru`, `es`
 or `pt-BR` throws `This test reads the "ru" dictionary…`. A test that renders or checks another
 locale starts with `// dev3-test: real-locales`. It saves ~100 ms per file, so do not add it
