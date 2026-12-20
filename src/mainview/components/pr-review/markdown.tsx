@@ -21,6 +21,7 @@ import { parseRefUri } from "../../../shared/task-refs";
 import { parsePathRefUri, pathRefUri } from "../../../shared/path-refs";
 import { GitHubRefLink, PathLink, TaskRefLink, TaskRefScopeContext } from "../TaskRefText";
 import { useHarnessCodeRenderers } from "../../harness-slots/markdown-blocks";
+import { INLINE_BLOCK_RENDERER } from "../../harness/inline-blocks/InlineUiBlock";
 import { parseGitHubRef } from "../../../shared/github-refs";
 import { ReplyCell, ReplyTable, replyCodePre } from "./reply-blocks";
 
@@ -424,11 +425,13 @@ export function HarnessReplyMarkdown({
 		return <HarnessReplyMarkdown body={String(nested ?? "")} projectId={projectId} taskId={taskId} extensionBlocks={false} />;
 	}, [projectId, taskId]);
 	const code = useHarnessCodeRenderers(projectId, taskId, Nested, extensionBlocks);
+	// ```dev3 is dev3's own inline UI block: always first, so no extension can take the language.
+	const renderers = useMemo(() => [INLINE_BLOCK_RENDERER, ...(code.renderers ?? [])], [code.renderers]);
 	return (
 		<TaskRefScopeContext.Provider value={scope}>
 			<ReplyImagesContext.Provider value={images}>
 				<div className="dev3-pr-md dev3-task-desc-md dev3-reply-md min-w-0 text-sm leading-relaxed text-fg" data-testid="harness-reply-markdown">
-					<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} gatedImages codeFrames codeRenderers={code.renderers} codeRenderersKey={code.key} />
+					<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} gatedImages codeFrames codeRenderers={renderers} codeRenderersKey={`dev3:${code.key}`} />
 				</div>
 			</ReplyImagesContext.Provider>
 		</TaskRefScopeContext.Provider>
