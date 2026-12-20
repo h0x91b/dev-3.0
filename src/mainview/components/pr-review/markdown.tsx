@@ -22,7 +22,7 @@ import { parsePathRefUri, pathRefUri } from "../../../shared/path-refs";
 import { GitHubRefLink, PathLink, TaskRefLink, TaskRefScopeContext } from "../TaskRefText";
 import { useHarnessCodeRenderers } from "../../harness-slots/markdown-blocks";
 import { parseGitHubRef } from "../../../shared/github-refs";
-import { ReplyTable, replyCodePre } from "./reply-blocks";
+import { ReplyCell, ReplyTable, replyCodePre } from "./reply-blocks";
 
 const mermaidPlugin = createMermaidPlugin();
 const plugins = { mermaid: mermaidPlugin };
@@ -316,6 +316,7 @@ export function MarkdownContent({
 		...(codeFrames && {
 			pre: replyCodePre(new Set(codeRenderers?.flatMap((renderer) => renderer.language) ?? [])),
 			table: ReplyTable,
+			td: ReplyCell,
 		}),
 	}), [imageBaseDir, imageRootDir, lineOffset, commentedLines, rowSignature, taskText, gatedImages, codeFrames, codeRenderersKey]);
 

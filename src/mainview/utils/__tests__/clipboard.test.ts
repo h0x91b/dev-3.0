@@ -28,6 +28,19 @@ describe("copyTextToClipboard", () => {
 		expect(document.querySelector("textarea")).toBeNull();
 	});
 
+	it("cleans up and hands focus back even when the copy command throws", async () => {
+		vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
+		execCommand.mockImplementationOnce(() => { throw new Error("blocked"); });
+		const button = document.createElement("button");
+		document.body.appendChild(button);
+		button.focus();
+
+		await expect(copyTextToClipboard("x")).resolves.toBe(false);
+
+		expect(document.activeElement).toBe(button);
+		expect(document.querySelector("textarea")).toBeNull();
+	});
+
 	it("uses the Clipboard API when it is there, without touching focus", async () => {
 		const writeText = vi.fn(async () => undefined);
 		vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });

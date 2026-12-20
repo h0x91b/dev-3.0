@@ -42,15 +42,16 @@ describe("reply code blocks", () => {
 		await act(async () => void fireEvent.click(button));
 
 		expect(clipboard.copyTextToClipboard).toHaveBeenCalledWith("bun run lint\nbun run test");
+		const shown = () => button.querySelector("[data-on]");
 		expect(button).toHaveAttribute("data-state", "copied");
-		expect(button).toHaveTextContent("Copied");
+		expect(shown()).toHaveTextContent(/^Copied$/);
 		// The name holds still on the focused button; only the status line announces the copy, once.
 		expect(button).toHaveAccessibleName("Copy shell code");
 		expect(screen.getByRole("status")).toHaveTextContent("Copied");
 
 		await act(async () => void vi.advanceTimersByTime(1600));
 		expect(button).not.toHaveAttribute("data-state");
-		expect(button).toHaveTextContent("Copy");
+		expect(shown()).toHaveTextContent(/^Copy$/);
 		expect(screen.getByRole("status")).toBeEmptyDOMElement();
 	});
 
@@ -63,7 +64,7 @@ describe("reply code blocks", () => {
 		await act(async () => void fireEvent.click(button));
 
 		expect(button).toHaveAttribute("data-state", "failed");
-		expect(button).toHaveTextContent("Could not copy");
+		expect(button.querySelector("[data-on]")).toHaveTextContent(/^Could not copy$/);
 		expect(button).toHaveAccessibleName("Copy code");
 		expect(screen.getByRole("status")).toHaveTextContent("Could not copy");
 	});
@@ -115,6 +116,15 @@ describe("reply tables", () => {
 		el.scrollLeft = scrollLeft;
 		fireEvent.scroll(el);
 	}
+
+	it("marks short values so they never break, and leaves prose cells to wrap", () => {
+		const reply = renderReply("| Option | Risk |\n| --- | --- |\n| Retry rm | Hides the race; slow machines still fail after the budget runs out. |");
+		const [short, prose] = [...reply.querySelectorAll("td")];
+
+		expect(short).toHaveAttribute("data-short");
+		expect(prose).not.toHaveAttribute("data-short");
+		expect(prose).toHaveAttribute("data-streamdown", "table-cell");
+	});
 
 	it("stays out of the tab order while the table fits", () => {
 		const reply = renderReply("| A | B |\n| --- | --- |\n| 1 | 2 |");

@@ -314,11 +314,20 @@
 .dev3-reply-md .dev3-reply-code-copy[data-state="failed"] {
 	color: rgb(var(--danger-strong));
 }
-.dev3-reply-md .dev3-reply-code-icon {
+.dev3-reply-md .dev3-reply-code-icon,
+.dev3-reply-md .dev3-reply-code-label {
 	display: grid;
 }
-.dev3-reply-md .dev3-reply-code-icon > svg {
+.dev3-reply-md .dev3-reply-code-icon > svg,
+.dev3-reply-md .dev3-reply-code-label > span {
 	grid-area: 1 / 1;
+}
+/* "Copy" and "Copied" share one centred cell, so the button neither jumps on click nor leans right. */
+.dev3-reply-md .dev3-reply-code-label {
+	justify-items: center;
+}
+.dev3-reply-md .dev3-reply-code-label > span:not([data-on]) {
+	visibility: hidden;
 }
 .dev3-reply-md .dev3-reply-code-icon > svg {
 	width: 0.8125rem;
@@ -400,11 +409,10 @@
 .dev3-reply-md .dev3-reply-table-scroll[data-hidden-left][data-hidden-right] {
 	mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
 }
-/* Short values stay on one line and prose wraps at a readable measure; a table wider than that scrolls. */
+/* Short values never break and prose columns share the rest; only a table whose floors exceed the reply scrolls. */
 .dev3-reply-md .dev3-reply-table table {
 	display: table;
-	width: max-content;
-	min-width: 100%;
+	width: 100%;
 	max-width: none;
 	overflow-wrap: normal;
 	font-size: 0.8125rem;
@@ -425,8 +433,14 @@
 	white-space: nowrap;
 }
 .dev3-reply-md .dev3-reply-table td {
-	max-width: 36ch;
 	border-top: 1px solid rgb(var(--border-default) / 0.4);
+}
+.dev3-reply-md .dev3-reply-table td[data-short] {
+	white-space: nowrap;
+}
+.dev3-reply-md .dev3-reply-table td:not([data-short]) {
+	min-width: 20ch;
+	max-width: 36ch;
 }
 .dev3-pr-md ul,
 .dev3-pr-md ol {

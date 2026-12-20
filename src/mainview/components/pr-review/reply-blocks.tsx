@@ -76,7 +76,9 @@ function ReplyCodeCopy({ code, language }: { code: string; language: string }) {
 				<svg viewBox="0 0 16 16" data-icon="copy"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M3 10.5V3.5a1 1 0 0 1 1-1h6.5" /></svg>
 				<svg viewBox="0 0 16 16" data-icon="copied"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
 			</span>
-			<span aria-hidden="true">{said}</span>
+			<span className="dev3-reply-code-label" aria-hidden="true">
+				{(copied === false ? [said] : [t("harness.copyCode"), t("harness.copied")]).map((text) => <span key={text} data-on={text === said || undefined}>{text}</span>)}
+			</span>
 		</button>
 		<span className="sr-only" role="status">{copied === null ? "" : said}</span>
 		</>
@@ -109,6 +111,14 @@ export function replyCodePre(rendered: ReadonlySet<string>): NonNullable<Compone
 		if (rendered.has(fence.language)) return <>{block}</>;
 		return <ReplyCodeFrame code={fence.code} language={fence.language}>{block}</ReplyCodeFrame>;
 	};
+}
+
+const SHORT_CELL_CHARS = 24;
+
+/** A table cell of an agent's reply. A short value (a name, a number, a status) is marked so it never breaks. */
+export function ReplyCell({ node, className: _className, children, ...props }: ComponentProps<"td"> & { node?: unknown }) {
+	const short = hastText(node as HastNode | undefined).trim().length <= SHORT_CELL_CHARS;
+	return <td {...props} data-streamdown="table-cell" data-short={short || undefined}>{children}</td>;
 }
 
 /** Which sides of a sideways scroller hide content, measured physically so RTL fades the right edge. */

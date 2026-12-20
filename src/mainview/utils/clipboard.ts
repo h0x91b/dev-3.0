@@ -15,24 +15,24 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
 	} catch {
 		/* fall through to the execCommand path */
 	}
+	// The textarea has to take focus to be copied from; hand it back so a keyboard user stays put.
+	const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+	const ta = document.createElement("textarea");
 	try {
-		const ta = document.createElement("textarea");
 		ta.value = text;
 		ta.setAttribute("readonly", "");
 		ta.style.position = "fixed";
 		ta.style.top = "0";
 		ta.style.left = "0";
 		ta.style.opacity = "0";
-		// The textarea has to take focus to be copied from; hand it back so a keyboard user stays put.
-		const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		document.body.appendChild(ta);
 		ta.focus();
 		ta.select();
-		const ok = document.execCommand("copy");
-		document.body.removeChild(ta);
-		focused?.focus({ preventScroll: true });
-		return ok;
+		return document.execCommand("copy");
 	} catch {
 		return false;
+	} finally {
+		ta.remove();
+		focused?.focus({ preventScroll: true });
 	}
 }
