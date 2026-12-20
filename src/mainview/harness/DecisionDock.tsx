@@ -17,6 +17,46 @@ export const REVEAL_FOCUS_ATTR = "data-reveal-focus";
 
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
 
+/** A card in the dock, framed in the "needs you" amber with the mockup's 3px amber top edge (the frame alone is faint in light). */
+export const DOCKED_CARD = "!border-warning/60 !shadow-[0_10px_28px_rgb(var(--dev3-shadow)/0.14),inset_0_3px_0_rgb(var(--warning)/0.7)]";
+/** The card's actions stay in view while its text scrolls under them (the dock is a third of the pane at most). */
+export const DOCKED_ACTIONS =
+	"sticky bottom-0 z-[1] -mx-4 !-mb-4 px-4 pb-4 pt-2.5 [background:inherit] transition-shadow duration-150 group-data-[covered]/dock:shadow-[0_-10px_14px_-12px_rgb(var(--dev3-shadow)/0.5)]";
+/** The small amber line that says what kind of decision a docked card is. */
+export const DOCKED_EYEBROW = "text-micro font-semibold uppercase tracking-[0.07em] text-warning-strong";
+
+function ShieldIcon({ className = "size-3.5" }: { className?: string }) {
+	return (
+		<svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+			<path d="M8 1.75 2.75 3.75v4c0 3.1 2.2 5.4 5.25 6.5 3.05-1.1 5.25-3.4 5.25-6.5v-4L8 1.75Z" />
+		</svg>
+	);
+}
+
+function AskIcon({ className = "size-3.5" }: { className?: string }) {
+	return (
+		<svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+			<circle cx="8" cy="8" r="6.25" />
+			<path d="M6.25 6.25a1.75 1.75 0 1 1 2.6 1.53c-.5.28-.85.62-.85 1.22v.25" />
+			<path d="M8 11.4v.1" strokeWidth="1.8" />
+		</svg>
+	);
+}
+
+/** The icon for a decision: a shield for an approval, a question mark for a question. */
+export function DecisionIcon({ decisionKey, className }: { decisionKey: string; className?: string }) {
+	return decisionKey === APPROVAL_DECISION ? <ShieldIcon className={className} /> : <AskIcon className={className} />;
+}
+
+function InboxIcon() {
+	return (
+		<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+			<path d="M2 9.5 3.6 3.6a1 1 0 0 1 1-.85h6.8a1 1 0 0 1 1 .85L14 9.5v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-3Z" />
+			<path d="M2 9.5h3.25l.75 1.5h4l.75-1.5H14" />
+		</svg>
+	);
+}
+
 const shows = new Map<string, (key: string | null) => boolean>();
 
 /**
@@ -73,10 +113,26 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 	const id = useId();
 	const [picked, setPicked] = useState<string | null>(null);
 	const [focusKey, setFocusKey] = useState<{ key: string } | null>(null);
+	// Text scrolled under the pinned buttons: they cast a shadow up, so it reads as more, not as cut off.
+	const [covered, setCovered] = useState(false);
+	const scroller = useRef<HTMLDivElement>(null);
+	const measure = () => {
+		const box = scroller.current;
+		setCovered(!!box && box.scrollTop + box.clientHeight < box.scrollHeight - 1);
+	};
 	const focusInside = useRef(false);
 	const root = useRef<HTMLElement>(null);
 	const keys = decisions.map((decision) => decision.key);
 	const active = picked !== null && keys.includes(picked) ? picked : (keys[0] ?? null);
+	const keyList = keys.join("\n");
+	useEffect(() => {
+		const box = scroller.current;
+		if (!box || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(box);
+		for (const child of box.children) observer.observe(child);
+		return () => observer.disconnect();
+	}, [active, keyList]);
 	const previous = useRef<{ keys: string[]; active: string | null }>({ keys, active });
 	const docked = useRef(keys);
 	docked.current = keys;
@@ -136,7 +192,7 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 			ref={root}
 			aria-label={t("harness.dockTitle")}
 			data-testid="harness-decision-dock"
-			className={`${HARNESS_COLUMN} flex max-h-[45%] min-h-0 shrink-0 flex-col gap-2 overflow-y-auto pb-2 pt-3`}
+			className={`${HARNESS_COLUMN} flex max-h-[33%] min-h-0 shrink-0 flex-col gap-2 pb-2 pt-3`}
 			onFocus={() => {
 				focusInside.current = true;
 			}}
@@ -153,12 +209,13 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 				});
 			}}
 		>
-			<div className="flex min-w-0 items-center gap-3">
-				<h3 className="shrink-0 text-xs font-semibold uppercase tracking-[0.07em] text-fg-3">
+			<div className="flex min-w-0 shrink-0 items-center gap-3 [container-type:inline-size]">
+				<h3 className="flex shrink-0 items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.07em] text-warning-strong">
+					<InboxIcon />
 					{tabbed ? t("harness.dockTitleCount", { count: String(decisions.length) }) : t("harness.dockTitle")}
 				</h3>
 				{tabbed && (
-					<div role="tablist" aria-label={t("harness.dockTitle")} className="flex min-w-0 gap-1">
+					<div role="tablist" aria-label={t("harness.dockTitle")} className="flex min-w-0 gap-1.5">
 						{decisions.map((decision, index) => {
 							const selected = decision.key === active;
 							return (
@@ -171,17 +228,22 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 									aria-controls={`${id}-panel-${index}`}
 									tabIndex={selected ? 0 : -1}
 									data-decision-tab={decision.key}
-									className={`${FOCUS_RING} ${decision.key === APPROVAL_DECISION ? "shrink-0" : "min-w-0"} truncate rounded-md px-2 py-0.5 text-xs ${selected ? "bg-accent/15 text-fg" : "text-fg-3 hover:bg-raised-hover hover:text-fg-2"}`}
+									className={`${FOCUS_RING} ${decision.key === APPROVAL_DECISION ? "shrink-0" : "min-w-0"} flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${selected ? "border-warning/60 bg-warning/10 font-medium text-warning-strong" : "border-edge text-fg-2 hover:border-edge-active hover:text-fg"}`}
 									onClick={() => setPicked(decision.key)}
 									onKeyDown={(event) => onTabKey(event, index)}
 								>
-									{decision.label}
+									<DecisionIcon decisionKey={decision.key} className="size-3.5 shrink-0" />
+									<span className="min-w-0 truncate">{decision.label}</span>
 								</button>
 							);
 						})}
 					</div>
 				)}
+				<span className="hidden min-w-0 shrink text-xs text-fg-2 [@container(min-width:38rem)]:inline" data-testid="harness-dock-hint">
+					{t("harness.dockHint")}
+				</span>
 			</div>
+			<div ref={scroller} onScroll={measure} data-covered={covered || undefined} className="group/dock min-h-0 scroll-pb-[4.5rem] overflow-y-auto rounded-[16px]" data-testid="harness-dock-scroll">
 			{decisions.map((decision, index) => (
 				<div
 					key={decision.key}
@@ -192,6 +254,7 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 					{decision.card}
 				</div>
 			))}
+			</div>
 		</section>
 	);
 }

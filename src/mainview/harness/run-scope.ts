@@ -21,3 +21,22 @@ export function runCallMessages(messages: readonly HarnessTranscriptMessage[], r
 	}
 	return byCall;
 }
+
+/**
+ * Where each ended run's turn footer goes: the index of the last assistant message the run wrote, by the same
+ * start-to-next-start rule as `runCallMessages`. The running run has none yet; a run that wrote nothing has none.
+ */
+export function runLastMessages(messages: readonly HarnessTranscriptMessage[], starts: RunStarts, running: string | null): Map<number, string> {
+	const ordered = [...starts.entries()].sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+	const byIndex = new Map<number, string>();
+	ordered.forEach(([runId, from], position) => {
+		if (runId === running) return;
+		const until = ordered[position + 1]?.[1] ?? null;
+		let last = -1;
+		messages.forEach((message, index) => {
+			if (message.role === "assistant" && message.at >= from && (until === null || message.at < until)) last = index;
+		});
+		if (last >= 0) byIndex.set(last, runId);
+	});
+	return byIndex;
+}

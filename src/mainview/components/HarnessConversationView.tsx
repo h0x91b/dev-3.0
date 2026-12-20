@@ -1,12 +1,13 @@
 import { memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTopicFold, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { useLastSeenMarker } from "../harness/last-seen";
-import { runCallMessages } from "../harness/run-scope";
+import { runCallMessages, runLastMessages } from "../harness/run-scope";
+import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
-import { APPROVAL_DECISION, DecisionDock, DecisionMarker, type DockedDecision, questionDecision } from "../harness/DecisionDock";
+import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, type DockedDecision, questionDecision } from "../harness/DecisionDock";
 import { carryLiveItemTabs, ItemScopeContext, liveItemScope, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
@@ -312,6 +313,8 @@ interface QuestionCardProps {
 	answer?: string;
 	projectId: string;
 	taskId: string;
+	/** Shown in the decision dock: amber frame, its kind named, its answers pinned. */
+	docked?: boolean;
 }
 
 function CheckIcon() {
@@ -326,7 +329,7 @@ function CheckIcon() {
  * An `ask_user` question (H4b-1): an option is the user's next message, its text taken from the host's record.
  * Once answered it is one question-and-answer record (H8 item 9): the chosen option marked, or the user's own words.
  */
-export function QuestionCard({ question, onAnswer, onWriteAnswer, answer, projectId, taskId }: QuestionCardProps) {
+export function QuestionCard({ question, onAnswer, onWriteAnswer, answer, projectId, taskId, docked = false }: QuestionCardProps) {
 	const t = useT();
 	const [sending, setSending] = useState(false);
 	// A ref, not state: two clicks in one render both read the same state (review 2576 W1).
@@ -352,16 +355,24 @@ export function QuestionCard({ question, onAnswer, onWriteAnswer, answer, projec
 	};
 	const answered = answer !== undefined;
 	const chosen = answered ? question.options.findIndex((option) => option === answer.trim()) : -1;
+	const failure = error && (
+		<p role="alert" className="mt-2 text-xs text-danger">
+			{error}
+		</p>
+	);
 	return (
-		<section className="dev3-ui card" aria-labelledby={headingId} data-testid="harness-question" data-tool-call-id={question.toolCallId} data-answered={answered ? "true" : undefined}>
-			<h4 id={headingId} className="text-xs font-semibold text-fg-3">
+		<section className={`dev3-ui card ${docked ? DOCKED_CARD : ""}`} aria-labelledby={headingId} data-testid="harness-question" data-tool-call-id={question.toolCallId} data-answered={answered ? "true" : undefined}>
+			<h4 id={headingId} className={docked ? `flex items-center gap-1.5 ${DOCKED_EYEBROW}` : "text-xs font-semibold text-fg-3"}>
+				{docked && <DecisionIcon decisionKey={questionDecision(question.toolCallId)} />}
 				{t("harness.questionHeading")}
 			</h4>
 			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg text-pretty">
 				<TaskRefText text={question.question} contextProjectId={projectId} taskId={taskId} pathLinks={false} />
 			</p>
+			{/* Docked, a failure shows above the pinned answers, so nothing sits under them. */}
+			{docked && failure}
 			{onAnswer ? (
-				<div role="group" aria-labelledby={headingId} className="mt-2.5 flex flex-wrap gap-2">
+				<div role="group" aria-labelledby={headingId} className={`flex flex-wrap gap-2 ${docked ? DOCKED_ACTIONS : "mt-2.5"}`}>
 					{question.options.map((option, index) => (
 						<button
 							key={index}
@@ -412,11 +423,7 @@ export function QuestionCard({ question, onAnswer, onWriteAnswer, answer, projec
 					<p className="whitespace-pre-wrap break-words text-sm text-fg">{answer}</p>
 				</div>
 			)}
-			{error && (
-				<p role="alert" className="mt-2 text-xs text-danger">
-					{error}
-				</p>
-			)}
+			{!docked && failure}
 		</section>
 	);
 }
@@ -465,6 +472,10 @@ export interface AgentMessageProps {
 	at?: string | null;
 	day?: boolean;
 	glyph?: RowGlyph | null;
+	/** The ended turn's figures when this is the last message it wrote: its footer goes under it. */
+	turnStats?: HarnessTurnStats;
+	/** Its turn is the newest that ended: the footer shows at rest, not only on hover. */
+	newestTurn?: boolean;
 }
 
 /** A progress push renews the whole overlay; a message re-renders only when one of its own tools changed (review 2571 n6). */
@@ -474,7 +485,7 @@ export function sameOwnTools(prev: AgentMessageProps, next: AgentMessageProps): 
 	return next.blocks.every((block) => block.kind !== "tool" || prev.tools[block.id] === next.tools[block.id]);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, streaming = false, error, stopped = false, dropped = false, pendingQuestion = null, questionAnswer, at = null, day = false, glyph = null }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, streaming = false, error, stopped = false, dropped = false, pendingQuestion = null, questionAnswer, at = null, day = false, glyph = null, turnStats, newestTurn = false }: AgentMessageProps) {
 	const t = useT();
 	const ownScope = useContext(ItemScopeContext);
 	const answeredId = questionAnswer === undefined ? null : lastQuestionId(blocks);
@@ -534,25 +545,33 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 	endStep();
 	return (
 		<StreamRow at={at} day={day} glyph={glyph}>
-			<article className="flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
+			<article className="group/turn flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
 				<h3 className="sr-only">{t("harness.agent")}</h3>
 				{shown}
 				{error && <p className="text-xs text-danger">{t("harness.replyFailed", { error })}</p>}
-				{stopped && <p className="text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
+				{/* With figures, the footer says it was stopped and after how long: one line, not two. */}
+				{stopped && !turnStats && <p className="text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
 				{dropped && <ContextMarker label={t("harness.droppedFromContext")} testId="harness-dropped" />}
+				{turnStats && <TurnFooter stats={turnStats} newest={newestTurn} stopped={stopped} />}
 			</article>
 		</StreamRow>
 	);
 }, sameOwnTools);
 
 
-/** What the running turn is doing now, when its own text does not show it. */
-function activityOf(live: HarnessLiveTurn, tools: Record<string, HarnessToolLive>, runningStoredTool: string | null): "working" | "thinking" | { tool: string } | null {
+type TurnActivity = "starting" | "working" | "thinking" | "writing" | { tool: string } | { tools: number };
+
+/** What the running turn is doing now, for its status line. */
+function activityOf(live: HarnessLiveTurn, tools: Record<string, HarnessToolLive>, runningStoredTool: string | null, openedMidRun: boolean): TurnActivity {
 	const last = live.blocks[live.blocks.length - 1];
-	if (!last) return runningStoredTool ? { tool: runningStoredTool } : "working";
-	if (last.kind === "tool") return tools[last.id]?.result ? "working" : { tool: last.name };
+	if (!last) return runningStoredTool ? { tool: runningStoredTool } : openedMidRun ? "working" : "starting";
+	if (last.kind === "tool") {
+		const runningTools = live.blocks.filter((block) => block.kind === "tool" && !tools[block.id]?.result).length;
+		if (runningTools > 1) return { tools: runningTools };
+		return tools[last.id]?.result ? "working" : { tool: last.name };
+	}
 	if (!live.open) return "working";
-	return last.kind === "thinking" ? "thinking" : null;
+	return last.kind === "thinking" ? "thinking" : "writing";
 }
 
 function TurnEndLine({ end }: { end: HarnessTurnEnd }) {
@@ -680,7 +699,7 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 
 function TaskConversation({ projectId, taskId, navigate, hibernated = false, onWake }: HarnessConversationViewProps) {
 	const t = useT();
-	const { state, live, tools, ended, reload, setModel, setThinkingLevel } = useHarnessConversation(projectId, taskId);
+	const { state, live, tools, ended, liveStats, reload, setModel, setThinkingLevel } = useHarnessConversation(projectId, taskId);
 	const stored = state.status === "ready" ? state.conversation.messages : null;
 	useLastSeenMarker(taskId, stored ? (stored[stored.length - 1]?.id ?? null) : undefined);
 	const decideApproval = useCallback(
@@ -703,6 +722,8 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const dropImages = useRef<((files: File[]) => void) | null>(null);
 	const writeAnswer = useCallback(() => composerInput.current?.focus(), []);
 	const scrollRef = useRef<HTMLDivElement>(null);
+	// The clock's start when no turn-stats arrived for the running turn (never, in practice): when the view mounted.
+	const clockFallback = useRef(performance.now()).current;
 	const [stuck, setStuck] = useState(true);
 	const stuckRef = useRef(true);
 	stuckRef.current = stuck;
@@ -927,7 +948,30 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		: [];
 	const lastOpen = openStoredTools[openStoredTools.length - 1];
 	const runningStoredTool = lastOpen?.kind === "tool" ? lastOpen.name : null;
-	const activity = liveTurn ? activityOf(liveTurn, tools, runningStoredTool) : null;
+	const activity = liveTurn ? activityOf(liveTurn, tools, runningStoredTool, storedToolsRun) : null;
+	const turnClock = liveTurn && liveStats?.runId === liveTurn.runId ? liveStats : null;
+	const phase = turnClock?.stats?.phase;
+	const activityLabel = liveTurn?.compact
+		? t("harness.compacting")
+		: phase?.kind === "retrying"
+				? t("harness.activityRetrying", { attempt: String(phase.attempt), max: String(phase.maxAttempts) })
+				: phase?.kind === "compacting"
+					? t("harness.activityCompactingContext")
+					: activity === null || activity === "working"
+						? t("harness.working")
+						: activity === "starting"
+							? t("harness.activityStarting")
+							: activity === "thinking"
+								? t("harness.activityThinking")
+								: activity === "writing"
+									? t("harness.activityWriting")
+									: "tools" in activity
+										? t.plural("harness.activityTools", activity.tools)
+										: t("harness.activityTool", { tool: activity.tool });
+	// The run's ended turns, each footed under its last message; the newest shows its footer at rest.
+	const turnEnds = runLastMessages(messages, runStarts, running);
+	const runStats = state.conversation.runStats;
+	const newestEnded = [...turnEnds.values()].filter((runId) => runStats[runId]).sort((a, b) => ((runStarts.get(a) ?? "") < (runStarts.get(b) ?? "") ? 1 : -1))[0] ?? null;
 	const lastMessage = messages[messages.length - 1];
 	const empty = messages.length === 0 && !live;
 	const model = composer.choice?.model ? `${composer.choice.model.provider}/${composer.choice.model.id}` : t("harness.modelDefault");
@@ -940,12 +984,12 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	// Only while its message can still be edited: a turn that started meanwhile ends the edit (W3).
 	const activeEdit = editing && editing.entryId === editable?.id ? editing : null;
 	const decisions: DockedDecision[] = [
-		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t("harness.dockApproval"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} /> }] : []),
+		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t(dockedApproval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} docked /> }] : []),
 		...(pendingQuestion
 			? [{
 					key: questionDecision(pendingQuestion.toolCallId),
 					label: visibleApprovalText(pendingQuestion.question),
-					card: <QuestionCard question={pendingQuestion} onAnswer={answerQuestion} onWriteAnswer={writeAnswer} projectId={projectId} taskId={taskId} />,
+					card: <QuestionCard question={pendingQuestion} onAnswer={answerQuestion} onWriteAnswer={writeAnswer} projectId={projectId} taskId={taskId} docked />,
 				}]
 			: []),
 	];
@@ -1004,6 +1048,8 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 					glyph={speaker("agent")}
 					projectId={projectId}
 					taskId={taskId}
+					turnStats={turnEnds.has(index) ? runStats[turnEnds.get(index) as string] : undefined}
+					newestTurn={turnEnds.get(index) === newestEnded}
 				/>
 				{waitsHere && pendingApproval.expired && <StreamRow><ApprovalCard approval={pendingApproval} onDecide={decideApproval} /></StreamRow>}
 			</ItemScopeContext.Provider>
@@ -1057,12 +1103,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 							{liveApproval?.expired && <StreamRow><ApprovalCard approval={liveApproval} onDecide={decideApproval} /></StreamRow>}
 							{activity && !liveApproval && (
 								<StreamRow>
-									<p className="dev3-ui" data-testid="harness-working">
-										<span className="status text-xs">
-											<span aria-hidden="true" className="dot motion-safe:animate-pulse" />
-											{liveTurn?.compact ? t("harness.compacting") : activity === "working" ? t("harness.working") : activity === "thinking" ? t("harness.activityThinking") : t("harness.activityTool", { tool: activity.tool })}
-										</span>
-									</p>
+									<TurnStatus label={activityLabel} stats={turnClock?.stats ?? null} receivedAt={turnClock?.receivedAt ?? clockFallback} />
 								</StreamRow>
 							)}
 							{interrupted && !live && !ended && (

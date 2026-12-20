@@ -138,7 +138,7 @@ interface TaskTurn {
 	/** This turn's subagents by id, each to its pi session id: its transcript is found before the parent's result is stored. */
 	subagents: Map<string, string>;
 	/** Its numbers, the session's usage after its newest model call, and their pushes; set once it started. */
-	stats?: { tracker: TurnStatsTracker; usage: LiveUsage; push: TrailingThrottle };
+	stats?: { tracker: TurnStatsTracker; usage: LiveUsage; push: TrailingThrottle; before: Promise<HarnessUsage | null> };
 	/** The user's steers for this run by inbox id, in the order they were sent; `delivered` once pi took one. */
 	steers: Map<string, { delivered: boolean; typed: string; parts?: HarnessUserPart[]; images: number; pastes: number }>;
 	/** Set as the run's `run-end` is being written: a steer from then on is queued, never recorded against this run. */
@@ -1248,6 +1248,9 @@ export class HarnessConversations {
 		};
 		let started: (runId: string) => void = () => {};
 		const startedRun = new Promise<string>((resolve) => (started = resolve));
+		// The session as the turn found it, read before the worker starts: what the turn spent is every later read minus
+		// this one. An edit moves the session to another branch, where that difference means nothing: it counts events.
+		const before = entry.edit ? Promise.resolve(null) : this.usage(project, task).catch(() => null);
 		const context = this.deps.turnContext?.(ids) ?? Promise.resolve({});
 		const turn = context.then((extra) => runHarnessTaskTurn({
 			...extra,
@@ -1275,13 +1278,27 @@ export class HarnessConversations {
 			onConfirm: (message) => this.onConfirm(ids, entry, message),
 			decide,
 			headSha: this.deps.headSha,
-			stats: () => entry.stats?.tracker.snapshot(true),
+			stats: async () => {
+				const stats = entry.stats;
+				if (!stats) return undefined;
+				// The final numbers come from one more read: the last reply or compaction may not have been read yet.
+				const [before, now] = await Promise.all([stats.before, this.usage(project, task).catch(() => null)]);
+				if (before && now) stats.tracker.sessionRead(before, now);
+				return stats.tracker.snapshot(true);
+			},
 			onStarted: (runId) => {
 				entry.runId = runId;
 				const tracker = new TurnStatsTracker(() => this.deps.now?.() ?? Date.now(), this.subscription(task));
 				const push = new TrailingThrottle(() => this.deps.push({ ...ids, runId, kind: "turn-stats", stats: tracker.snapshot(), usage: usage.latest }), TURN_STATS_PUSH_MS, () => this.deps.now?.() ?? Date.now());
-				const usage = new LiveUsage(() => this.usage(project, task), () => push.now());
-				entry.stats = { tracker, usage, push };
+				const usage = new LiveUsage(
+					() => this.usage(project, task),
+					() =>
+						void before.then((start) => {
+							if (start && usage.latest) tracker.sessionRead(start, usage.latest);
+							push.now();
+						}),
+				);
+				entry.stats = { tracker, usage, push, before };
 				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started" }));
 				this.deps.push({
 					...ids,

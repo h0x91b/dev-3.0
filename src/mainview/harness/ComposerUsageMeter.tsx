@@ -114,8 +114,9 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 
 	const percent = contextPercent(usage, contextWindow);
 	const left = percent === null ? null : 100 - percent;
-	// Beside "context left" the number is what fills the context; the session's total (cache reads and all) lives in the panel.
-	const tokens = usage ? formatTokens(usage.contextTokens ?? totalTokens(usage)) : null;
+	// The number is what fills the context, or none while that is unknown (right after a compaction): the session's
+	// total, cache reads and all, lives in the panel and never stands in for it (review 2720 W1).
+	const tokens = usage?.contextTokens != null ? formatTokens(usage.contextTokens) : null;
 	const cost = usage?.costUsd != null ? `$${formatUsd(usage.costUsd)}` : null;
 	const danger = percent !== null && percent >= CONTEXT_DANGER_PERCENT;
 	const failed = usage === null && usageError !== null;
@@ -140,14 +141,14 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 				{usage === null && !failed && <span className="sr-only">{t("harness.usageLoading")}</span>}
 				{failed && <span className="whitespace-nowrap">{t("harness.meterFailed")}</span>}
 				{usage !== null && !spent && <span className="sr-only">{t("harness.usageNone")}</span>}
-				{spent && <span className={left === null ? "whitespace-nowrap" : NARROW_SR}>{t("harness.meterTokens", { tokens: tokens as string })}</span>}
-				{spent && left !== null && <Separator />}
+				{spent && tokens !== null && <span className={left === null ? "whitespace-nowrap" : NARROW_SR}>{t("harness.meterTokens", { tokens })}</span>}
+				{spent && tokens !== null && left !== null && <Separator />}
 				{left !== null && (
 					<span className={`whitespace-nowrap ${danger ? "text-danger" : ""}`}>
 						<LeftWords text={t("harness.meterLeft", { percent: String(left) })} />
 					</span>
 				)}
-				{cost !== null && spent && <Separator />}
+				{cost !== null && spent && (tokens !== null || left !== null) && <Separator />}
 				{cost !== null && spent && <span className={NARROW_SR}>{cost}</span>}
 			</button>
 			</span>
