@@ -51,6 +51,7 @@ import { codexModelCatalogArgs, modelRolesForAgent, orphanedRoleBindings, resolv
 import { writeCodexModelCatalog } from "./codex-model-catalog";
 import { loadModelCatalog } from "./model-catalog-store";
 import { ensureModelSidecar, preflightModelRoles } from "./model-sidecar";
+import { trustedAgyBinary } from "./agy-workspace-trust";
 import { CLAUDE_SKILL_BODY, CLAUDE_SKILL_NAMES, CODEX_SKILL_BODY, GENERIC_SKILL_BODY, installClaudeConfigDir } from "./agent-skills";
 import { excludeClaudeRuntimeState, isGitTracked } from "./claude-config-git";
 import { launchClaudeConfigLocation, pinnedClaudeConfigDir } from "../shared/claude-config-dir";
@@ -638,8 +639,12 @@ export interface CommandOptions {
 	leanProtocol?: boolean;
 	/** Global `agentRateLimitTracking` setting; agy's statusLine hook reads quota only while it is on. */
 	rateLimitTracking?: boolean;
-	/** The task stands on someone else's branch: nothing is pre-trusted for it (see ensureAgentTrust). */
+	/** The task stands on someone else's branch (see ensureAgentTrust). */
 	foreignCode?: boolean;
+	/** Setup can still change workspace files before the agent starts. */
+	setupPending?: boolean;
+	/** Reattachment discards the generated command, so skip workspace probes. */
+	reconnect?: boolean;
 	/** Path to the generated settings file that routes the Claude statusLine
 	 *  through `dev3 statusline` (rate-limit capture + delegation to the user's
 	 *  original statusLine). Injected as `--settings <path>` for Claude-based
@@ -733,6 +738,9 @@ export async function resolveAgentCommandDetails(
 	const launchCtx = !options?.skipSystemPrompt && !adapter.skillFamily && options?.protocolMode === "shared-folder"
 		? { ...described, taskDescription: withSharedFolderNotice(described.taskDescription) }
 		: described;
+	const trustedBinary = adapter.command === "agy" && options?.foreignCode && !options.setupPending && !options.reconnect
+		? await trustedAgyBinary(ctx.worktreePath, baseCmd)
+		: undefined;
 	const adapterOptions: AdapterLaunchOptions = {
 		opencodeProtocol: agent.opencodeProtocol,
 		resume: options?.resume,
@@ -750,7 +758,12 @@ export async function resolveAgentCommandDetails(
 		codex: adapter.command === "codex" ? await codexLaunchRuntime() : undefined,
 		// agy trusts a workspace by its resolved path only, and resolving one touches the disk.
 		agy: adapter.command === "agy"
-			? { worktreeRealPath: await realWorktreePath(ctx.worktreePath), accountHome: resolveAccountHome(), trackRateLimits: options?.rateLimitTracking, foreignCode: options?.foreignCode }
+			? {
+				worktreeRealPath: await realWorktreePath(ctx.worktreePath),
+				accountHome: resolveAccountHome(),
+				trackRateLimits: options?.rateLimitTracking,
+				requireTrustPrompt: options?.foreignCode && !trustedBinary,
+			}
 			: undefined,
 		// The protocol reaches Claude as a file on every platform: Windows cannot
 		// carry it on the command line, and POSIX argv is what `pkill -f` matches
@@ -764,7 +777,7 @@ export async function resolveAgentCommandDetails(
 	// The adapter returns argv with the binary first; only the boundary knows the
 	// command line is about to be re-parsed by a wrapper script, so the binary is
 	// spelled as a command here rather than in six adapters.
-	const [binary, ...args] = adapter.launchArgs(baseCmd, config, launchCtx, adapterOptions);
+	const [binary, ...args] = adapter.launchArgs(trustedBinary ?? baseCmd, config, launchCtx, adapterOptions);
 	const command = [commandToken(binary ?? baseCmd), ...args].join(" ");
 	return adapter.command === "opencode" && agent.opencodeProtocol === "v2"
 		? { command, openCodeLaunch: buildOpenCodeLaunchSpec(config, launchCtx, adapterOptions) }

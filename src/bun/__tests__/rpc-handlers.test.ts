@@ -12322,7 +12322,7 @@ describe("handlers.spawnAgentInTask", () => {
 		expect(agents.resolveCommandForAgent).toHaveBeenLastCalledWith("claude-bedrock", "c", expect.anything(), expect.objectContaining({ bedrockProfile: null }));
 	});
 
-	it("a spawn into a foreign-code task says so, so no agent pre-trusts the branch", async () => {
+	it("passes foreign provenance to an extra agy reviewer", async () => {
 		const project = makeProject();
 		const task = makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", foreignCode: true });
 		(data.getProject as any).mockResolvedValue(project);

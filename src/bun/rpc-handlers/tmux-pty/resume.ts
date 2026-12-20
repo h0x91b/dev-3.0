@@ -1,3 +1,4 @@
+import { isSetupPending } from "../../setup-failure-watch";
 import type { AgentFamily, CodingAgent, PaneSessionEntry, Project, Task } from "../../../shared/types";
 import { ACTIVE_STATUSES, getPrimaryStopTarget, taskProtocolMode } from "../../../shared/types";
 import * as data from "../../data";
@@ -493,7 +494,10 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					cmdOpts.projectEnv = projectEnv;
 					// Like the main pane: with no saved account Auto picks one that sees the conversation, for Claude only.
 					cmdOpts.autoRouting = await autoRoutingContext(project, reservationKey, projectEnv);
-					if (task.foreignCode) cmdOpts.foreignCode = true;
+					if (task.foreignCode) {
+						cmdOpts.foreignCode = true;
+						cmdOpts.setupPending = isSetupPending(task.id);
+					}
 					if (pane.projectLogin) cmdOpts.projectLogin = true;
 					cmdOpts.bedrockProfile = pane.bedrockProfile !== undefined ? pane.bedrockProfile : task.bedrockProfile;
 					if (paneResume) cmdOpts.sessionId = paneResume;
