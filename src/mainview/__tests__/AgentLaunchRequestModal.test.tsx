@@ -358,6 +358,20 @@ describe("AgentLaunchRequestModal", () => {
 		expect(screen.getByTestId("approval-reason")).toHaveTextContent("Triage picked these");
 	});
 
+	it("says which task of a one-at-a-time bulk wake this is, on the resume and plain-shell dialogs", async () => {
+		const resume = renderModal(makeRequest({
+			canAddVariants: false, queuePosition: { index: 0, size: 2 },
+			resume: { panes: [{ agentId: "builtin-claude", configId: "claude-auto", sessionId: null, agentCmd: "claude" }] },
+		}));
+		await screen.findByRole("heading", { name: "Agent wants to resume this task's saved session" });
+		expect(screen.getByTestId("agent-launch-queue-position")).toHaveTextContent("Task 1 of 2 in this request");
+		resume.unmount();
+
+		renderModal(makeRequest({ canAddVariants: false, sessionAction: { kind: "wake-shell" }, queuePosition: { index: 1, size: 2 } }));
+		await screen.findByRole("heading", { name: "Agent wants to wake this task with a plain shell" });
+		expect(screen.getByTestId("agent-launch-queue-position")).toHaveTextContent("Task 2 of 2 in this request");
+	});
+
 	it("shows no queue position for a single start", async () => {
 		renderModal(makeRequest());
 		await screen.findByRole("heading");

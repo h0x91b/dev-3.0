@@ -205,8 +205,12 @@ describe("task move with several tasks", () => {
 		await nextMove(1);
 		pending[0]!(ok({ approved: true, launched: [{ taskId: "aaaaaaaa-1", seq: 1 }] }));
 		await nextMove(2);
+		// Each answer is reported as it lands, long before the summary.
+		expect(stderr).toMatch(/\[1\/3\] ok\s+aaaaaaaa/);
+		expect(stdout).toBe("");
 		pending[1]!(ok({ approved: false }));
 		await nextMove(3);
+		expect(stderr).toMatch(/\[2\/3\] failed\s+bbbbbbbb/);
 		pending[2]!(ok({ approved: true, launched: [{ taskId: "dddddddd-1", seq: 3 }] }));
 		await expect(run).rejects.toThrow(`EXIT_${CLI_EXIT_CODE_BULK_PARTIAL_FAILURE}`);
 
@@ -217,6 +221,7 @@ describe("task move with several tasks", () => {
 		expect(moves.every((p) => p.reason === "triage")).toBe(true);
 		expect(stdout).toMatch(/failed\s+bbbbbbbb/);
 		expect(stderr).toContain("one at a time");
+		expect(stderr).toContain("run it in the background");
 		expect(stderr).not.toContain("in one dialog");
 	});
 

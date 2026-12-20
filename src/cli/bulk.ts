@@ -299,14 +299,21 @@ export async function runBulkRows(opts: BulkOptions, rowRun: (ref: string, index
 			} catch (err) {
 				code = codeOfThrown(err, scope);
 			}
-			results[index] = rowResult(ref, scope, code, !!opts.rowJson);
+			const result = rowResult(ref, scope, code, !!opts.rowJson);
+			results[index] = result;
 			answered++;
+			// A one-by-one queue can run for an hour: each answer is reported the moment it lands.
+			if (opts.approval === "one-by-one") process.stderr.write(`[${answered}/${refs.length}] ${rowLine(result)}\n`);
 		});
 	} finally {
 		if (heartbeat) clearInterval(heartbeat);
 		restore();
 	}
 	return results;
+}
+
+function rowLine(r: BulkRowResult): string {
+	return `${r.ok ? "ok    " : "failed"}  ${r.task}  ${r.message}${r.ok ? "" : `  [exit ${r.exitCode}]`}`;
 }
 
 function summaryLine(total: number, failed: number, dryRun: boolean): string {

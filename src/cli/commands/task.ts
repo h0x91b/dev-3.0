@@ -1557,7 +1557,7 @@ async function wakeTaskCommand(args: ParsedArgs, socketPath: string, context: Cl
 
 /** Starting or waking an agent is never bundled: one ordinary dialog per task, so each gets its own pick and the user's pace. */
 const ONE_BY_ONE_NOTICE = (verb: "start" | "wake", count: number) =>
-	`Asking the user to ${verb} ${count} tasks one at a time: each opens its own dialog in the dev-3.0 app (agent and account picked there), the next only after the previous is answered. A declined task is skipped and the rest go on; the results print when the last one is settled.`;
+	`Asking the user to ${verb} ${count} tasks one at a time: each opens its own dialog in the dev-3.0 app (agent and account picked there). The next one opens once the previous is declined, or approved and ${verb === "start" ? "its task has started (worktree prepared)" : "woken"}. A declined task is skipped and the rest go on. Each result prints as it settles and the summary at the end; this can take a long time, so run it in the background.`;
 const ONE_BY_ONE_DRY_RUN = "asks the user in its own dialog, one task at a time";
 
 /** What one bulk `task move` does to a task, for `--dry-run`. */
