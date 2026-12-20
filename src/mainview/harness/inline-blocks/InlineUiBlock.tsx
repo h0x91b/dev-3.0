@@ -3,7 +3,7 @@ import { CodeBlock, type CustomRenderer, type CustomRendererProps } from "stream
 import { useLocale, useT } from "../../i18n";
 import { TaskRefLink } from "../../components/TaskRefText";
 import { refUri } from "../../../shared/task-refs";
-import { sanitizeBlock, type BlockNode } from "./sanitize";
+import { MAX_BLOCK_SOURCE_CHARS, sanitizeBlock, type BlockNode } from "./sanitize";
 import { INLINE_BLOCK_LANGUAGE } from "./language";
 import { useStreamingBlock } from "./partial";
 import "./inline-blocks.css";
@@ -50,9 +50,11 @@ function PendingBlock({ code }: { code: string }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const tokens = estimateBlockTokens(code);
+	// Past the cap nothing more is drawn early and the finished block will be source: say so, once, not as a glitch.
+	const tooLarge = code.length > MAX_BLOCK_SOURCE_CHARS;
 	return (
-		<div className="dev3-ui dev3-block-pending" data-testid="harness-ui-block-pending">
-			<span role="status">{t("harness.uiBlockPending")}</span>
+		<div className="dev3-ui dev3-block-pending" data-testid="harness-ui-block-pending" data-too-large={tooLarge || undefined}>
+			<span role="status">{t(tooLarge ? "harness.uiBlockPendingTooLarge" : "harness.uiBlockPending")}</span>
 			{tokens > 0 && (
 				<span className="dev3-block-pending-count" aria-hidden="true" data-testid="harness-ui-block-progress" data-tokens={tokens}>
 					{t.plural("harness.uiBlockTokens", tokens, { count: tokens.toLocaleString(locale) })}

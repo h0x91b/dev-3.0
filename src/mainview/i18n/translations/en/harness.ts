@@ -253,6 +253,7 @@ const harness = {
 	"harness.copyFailedShort": "Failed",
 	"harness.imageUntitled": "Image",
 	"harness.uiBlockPending": "Drawing block…",
+	"harness.uiBlockPendingTooLarge": "Too large to draw. Its source will show when it ends.",
 	"harness.uiBlockTokens_one": "≈{count} token",
 	"harness.uiBlockTokens_other": "≈{count} tokens",
 	"harness.uiBlockRole": "agent block",
