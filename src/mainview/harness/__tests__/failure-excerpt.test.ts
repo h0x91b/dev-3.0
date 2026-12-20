@@ -45,7 +45,7 @@ describe("failureExcerpt: the one line a folded failed call shows (parity slice 
 		expect(failureExcerpt("Checking types... no errors\nBuilding bundle...\nSegmentation fault\n", 139)).toEqual(line("Segmentation fault"));
 		expect(failureExcerpt("Tests: 0 failed, 3 passed\nwrote coverage/index.html\n", 2)).toEqual(line("wrote coverage/index.html"));
 		expect(failureExcerpt("EVENT: started worker\nconnection reset by peer\n", 1)).toEqual(line("connection reset by peer"));
-		expect(failureExcerpt("status: ok\nerror: null\nlevel=info error: none\nretrying in 5s\n", 1)).toEqual(line("retrying in 5s"));
+		expect(failureExcerpt("status: ok\nerror: null\nlevel=info error: x\nworker exited\n", 1)).toEqual(line("worker exited"));
 	});
 
 	it("shows a one-line reason, the last thing a dying program printed, before ever falling back to exit N (review 2714 D1)", () => {
@@ -55,9 +55,9 @@ describe("failureExcerpt: the one line a folded failed call shows (parity slice 
 			["mkdir: /x: Permission denied", 1, "mkdir: /x: Permission denied"],
 			["  % Total    % Received\ncurl: (7) Failed to connect to localhost port 9 after 0 ms", 7, "curl: (7) Failed to connect to localhost port 9 after 0 ms"],
 			["npm error code E404\nnpm error 404 Not Found - GET https://registry/x\nnpm error A complete log of this run can be found in: /l.log", 1, "npm error code E404"],
-			["docker: Error response from daemon: pull access denied for x.\nSee 'docker run --help'.", 125, "docker: Error response from daemon: pull access denied for x."],
+			["docker: Error response from daemon: conflict.\nSee 'docker run --help'.", 125, "docker: Error response from daemon: conflict."],
 			["cc -o all all.c\nmake: *** [Makefile:3: all] Error 1", 2, "make: *** [Makefile:3: all] Error 1"],
-			["[INFO] Building x 1.0\n[ERROR] Failed to execute goal compile\n[INFO] BUILD FAILURE", 1, "[ERROR] Failed to execute goal compile"],
+			["[INFO] Building x 1.0\n[ERROR] Compilation failure\n[INFO] BUILD FAILURE", 1, "[ERROR] Compilation failure"],
 			["(pass) suite > a\n(fail) suite > x [0.12ms]\n 1 pass", 1, "(fail) suite > x [0.12ms]"],
 			["running 2 tests\ntest parse ... ok\ntest foo ... FAILED\nfailures:", 101, "test foo ... FAILED"],
 			["Building bundle...\nSegmentation fault (core dumped)", 139, "Segmentation fault (core dumped)"],
@@ -69,8 +69,31 @@ describe("failureExcerpt: the one line a folded failed call shows (parity slice 
 		expect(failureExcerpt("starting\nworker 3 exited\n", 1)).toEqual(line("worker 3 exited"));
 	});
 
+	it("takes the last reason, past early progress, log-level and retry chatter (review 2714 round 3 W1)", () => {
+		const cases: [string, number, string][] = [
+			["info: cache not found, downloading toolchain\ncompiling 212 crates\nKilled", 137, "Killed"],
+			["loading plugin foo... not found, skipping\nrendering\nSegmentation fault (core dumped)", 139, "Segmentation fault (core dumped)"],
+			["Retrying, could not connect to db (1/3)\nconnected\nmigration 004 aborted: duplicate column", 1, "migration 004 aborted: duplicate column"],
+			["npm warn config cannot read ~/.npmrc\nbuilding\nbuild exited with status 3", 3, "build exited with status 3"],
+			["(pass) returns 404 when file not found\ncoverage 71% is under the 80% threshold", 1, "coverage 71% is under the 80% threshold"],
+			["--- PASS: TestMissing (0.00s) file not found handled\nok\nbuild tag mismatch", 1, "build tag mismatch"],
+			["Checking connectivity... FAILED (will retry)\nChecking connectivity... OK\nupload rejected: 413", 1, "upload rejected: 413"],
+			["could not resolve mirror 1, using mirror 2\ndownload complete\nunpack failed to write /x: permission denied", 1, "unpack failed to write /x: permission denied"],
+			["$ node build.js\nerror Command failed with exit code 1.\ninfo Visit https://yarnpkg.com/en/docs/cli/run for documentation about this command.", 1, "error Command failed with exit code 1."],
+		];
+		for (const [output, code, shown] of cases) expect(failureExcerpt(output, code), output).toEqual(line(shown));
+	});
+
 	it("names a unittest failure and the Python exception that escaped, not the one it was raised from", () => {
-		expect(failureExcerpt("F\n======\nFAIL: test_add (t.TestMath)\n----\nAssertionError: 1 != 2\n", 1)).toEqual(line("FAIL: test_add (t.TestMath)"));
+		const unittest = (verdict: string, raised: string) =>
+			`F\n======================================================================\n${verdict}: test_add (t.TestMath.test_add)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File "/w/t.py", line 5, in test_add\n    self.assertEqual(1, 2)\n${raised}\n\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nFAILED (failures=1)\n`;
+		expect(failureExcerpt(unittest("FAIL", "AssertionError: 1 != 2"), 1)).toEqual(line("FAIL: test_add (t.TestMath.test_add)"));
+		expect(failureExcerpt(unittest("ERROR", "KeyError: 'a'"), 1)).toEqual(line("ERROR: test_add (t.TestMath.test_add)"));
+		const chainedInTest = unittest("ERROR", "KeyError: 'a'\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\nValueError: bad config");
+		expect(failureExcerpt(chainedInTest, 1)).toEqual(line("ERROR: test_add (t.TestMath.test_add)"));
+		// pytest --tb=native: each test's traceback, then the summary. The first failure is the one shown.
+		const pytest = "____ test_a ____\nTraceback (most recent call last):\n  File \"t.py\", line 2\nKeyError: 'a'\n____ test_b ____\nTraceback (most recent call last):\n  File \"t.py\", line 5\nValueError: b\n=== short test summary info ===\nFAILED t.py::test_a - KeyError: 'a'\nFAILED t.py::test_b - ValueError: b\n";
+		expect(failureExcerpt(pytest, 1)).toEqual(line("KeyError: 'a'"));
 		const chained = "Traceback (most recent call last):\n  File \"c.py\", line 2\nKeyError: 'x'\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"c.py\", line 4\nValueError: bad config\n";
 		expect(failureExcerpt(chained, 1)).toEqual(line("ValueError: bad config"));
 	});

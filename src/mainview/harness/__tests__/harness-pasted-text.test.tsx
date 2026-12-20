@@ -40,6 +40,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		runningRunId: null,
 		runningMessage: null,
 		runStarts: {},
+		runStats: {},
 		interrupted: false,
 		newerVersion: false,
 		queued: 0,

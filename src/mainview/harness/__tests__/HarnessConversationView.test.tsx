@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { HarnessBlock, HarnessConversation, HarnessConversationEvent } from "../../../shared/harness-conversation";
+import type { HarnessBlock, HarnessConversation, HarnessConversationEvent, HarnessUsage } from "../../../shared/harness-conversation";
 import HarnessConversationView, { type AgentMessageProps, sameOwnTools } from "../../components/HarnessConversationView";
 import { HarnessReplyMarkdown, remoteImageUrl } from "../../components/pr-review/markdown";
 import { ToolCard } from "../HarnessBlocks";
@@ -61,6 +61,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		runningRunId: null,
 		runningMessage: null,
 		runStarts: {},
+		runStats: {},
 		interrupted: false,
 		newerVersion: false,
 		queued: 0,
@@ -1971,7 +1972,8 @@ describe("composer commands and skills (H8 item 6)", () => {
 		renderView();
 		await screen.findByTestId("harness-stop");
 		const meter = screen.getByTestId("harness-usage-meter");
-		await waitFor(() => expect(meter).toHaveAccessibleName(/^Usage: 53k tok\s*,\s*75% context left\s*,\s*\$0\.43$/));
+		// Beside "context left" the number is the context's fill (50k), not the session's 53k with cache reads.
+		await waitFor(() => expect(meter).toHaveAccessibleName(/^Usage: 50k tok\s*,\s*75% context left\s*,\s*\$0\.43$/));
 		// The chip names the model only: the context lives in the meter.
 		expect(screen.getByTestId("harness-settings-chip")).not.toHaveTextContent("%");
 		type("/usage");
@@ -1988,7 +1990,35 @@ describe("composer commands and skills (H8 item 6)", () => {
 		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 13_000, output: 900, cacheRead: 41_000, cacheWrite: 0 }, contextTokens: 60_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.5, subscription: false, replies: 4, freedTokens: 0 });
 		push({ kind: "turn-ended", runId: "run-9", outcome: "settled" });
 		await waitFor(() => expect(usage).toHaveTextContent("60k of 200k · 70% left"));
-		expect(meter).toHaveAccessibleName(/^Usage: 55k tok\s*,\s*70% context left\s*,\s*\$0\.50$/);
+		expect(meter).toHaveAccessibleName(/^Usage: 60k tok\s*,\s*70% context left\s*,\s*\$0\.50$/);
+	});
+
+	it("moves the context after every model call of a running turn, with no read until the turn ends (parity W1)", async () => {
+		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000 }]);
+		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, contextTokens: 28_000, replies: 1 });
+		renderView();
+		const meter = await screen.findByTestId("harness-usage-meter");
+		await waitFor(() => expect(meter).toHaveTextContent("86% context left"));
+		const reads = request.getHarnessUsage.mock.calls.length;
+		const stats = { elapsedMs: 4_000, waitedMs: 0, modelCalls: 1, toolCalls: 0, failedToolCalls: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, subagentTokens: 0, costUsd: null };
+		push({ kind: "turn-stats", runId: "run-9", stats, usage: { ...NO_USAGE, contextTokens: 62_000, replies: 2 } });
+		expect(meter).toHaveTextContent("69% context left");
+		// A push before the turn's first call ended carries no usage: the meter keeps what it shows.
+		push({ kind: "turn-stats", runId: "run-9", stats, usage: null });
+		expect(meter).toHaveTextContent("69% context left");
+		expect(request.getHarnessUsage.mock.calls.length).toBe(reads);
+	});
+
+	it("drops a read that a push overtook: the push is the newer of the two", async () => {
+		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000 }]);
+		let answer: (value: HarnessUsage) => void = () => {};
+		request.getHarnessUsage.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+		renderView();
+		const meter = await screen.findByTestId("harness-usage-meter");
+		const stats = { elapsedMs: 0, waitedMs: 0, modelCalls: 1, toolCalls: 0, failedToolCalls: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, subagentTokens: 0, costUsd: null };
+		push({ kind: "turn-stats", runId: "run-9", stats, usage: { ...NO_USAGE, contextTokens: 100_000, replies: 3 } });
+		await act(async () => answer({ ...NO_USAGE, contextTokens: 20_000, replies: 2 }));
+		expect(meter).toHaveTextContent("50% context left");
 	});
 
 	it("never shows an unread or failed usage as an empty, healthy ring", async () => {
@@ -2005,7 +2035,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, tokens: { input: 1_000, output: 200, cacheRead: 0, cacheWrite: 0 }, contextTokens: 40_000, replies: 2 });
 		renderView();
 		const meter = await screen.findByTestId("harness-usage-meter");
-		await waitFor(() => expect(meter).toHaveAccessibleName(/^Usage: 1\.2k tok\s*,\s*80% context left$/));
+		await waitFor(() => expect(meter).toHaveAccessibleName(/^Usage: 40k tok\s*,\s*80% context left$/));
 		// " context" leaves the screen on a narrow row but stays in the name.
 		const hidden = [...meter.querySelectorAll(".sr-only")].map((node) => node.textContent);
 		expect(hidden).toContain(" context");

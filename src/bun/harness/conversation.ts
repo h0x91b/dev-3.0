@@ -35,7 +35,7 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessTurnDecision, type HarnessTurnOutcome, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
-import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, runStarts, unfinishedRuns, unsentRun } from "./ledger";
+import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, runStarts, runStats, unfinishedRuns, unsentRun } from "./ledger";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { runLockLive } from "./lock";
@@ -49,6 +49,7 @@ import { agentExtensionFailure, failedAgentExtension, NO_AGENT_EXTENSIONS, turnA
 import type { ActiveAgentExtension } from "../extensions";
 import { checkPromptImages } from "./prompt-images";
 import { appendThinkingTimes, ThinkingClock } from "./thinking-times";
+import { LiveUsage, TrailingThrottle, TURN_STATS_PUSH_MS, TurnStatsTracker } from "./turn-stats";
 import { clipMiddle, clipToolArgs, subagentRole, subagentUsage, THINKING_LIMIT, toolProgressTail, toolResultView, turnOutcome, wireCount } from "./tool-view";
 import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, readHarnessUsage, readStoredToolCalls, readUserMessageImage, readUserMessageText, type StoredToolCall } from "./transcript";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
@@ -132,6 +133,8 @@ interface TaskTurn {
 	typed?: string;
 	/** This turn's subagents by id, each to its pi session id: its transcript is found before the parent's result is stored. */
 	subagents: Map<string, string>;
+	/** Its numbers, the session's usage after its newest model call, and their pushes; set once it started. */
+	stats?: { tracker: TurnStatsTracker; usage: LiveUsage; push: TrailingThrottle };
 }
 
 /** What a turn is besides its text: who it came from, what it answers, and what it carries. */
@@ -426,7 +429,7 @@ export class HarnessConversations {
 			const messages = withUserParts(transcript.messages, ledger, readInboxLog(dir));
 			const asked = runningRunId ? (now as TaskTurn).live : null;
 			const approval = runningRunId ? (asked && !asked.answered ? asked.approval : null) : await this.approvalView(project, task, ledger);
-			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
+			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
 		}
 	}
 
@@ -680,12 +683,17 @@ export class HarnessConversations {
 		this.assertEnabled();
 		const dir = this.dir(project, task.id);
 		const read = await readHarnessUsage(dir, harnessSessionId(task.id, readLedger(dir)));
-		const signIns = task.accountId ? (this.deps.signIns?.(task.accountId) ?? []) : [];
-		const subscription = (provider: string) => signIns.some((signIn) => signIn.provider === provider && isSubscriptionSignIn(provider, signIn.type));
+		const subscription = this.subscription(task);
 		const priced = Object.entries(read.costByProvider).filter(([provider]) => !subscription(provider));
 		const onSubscription = priced.length < Object.keys(read.costByProvider).length || read.subagentOnSubscription;
 		const costUsd = priced.length > 0 || read.apiCost > 0 ? priced.reduce((sum, [, cost]) => sum + cost, read.apiCost) : null;
 		return { tokens: read.tokens, contextTokens: read.contextTokens, model: read.model, costUsd, subscription: onSubscription, replies: read.replies, freedTokens: read.freedTokens };
+	}
+
+	/** True for a provider whose replies the task's account pays for by subscription: a list price is not the bill there. */
+	private subscription(task: ConversationTask): (provider: string) => boolean {
+		const signIns = task.accountId ? (this.deps.signIns?.(task.accountId) ?? []) : [];
+		return (provider) => signIns.some((signIn) => signIn.provider === provider && isSubscriptionSignIn(provider, signIn.type));
 	}
 
 	/**
@@ -769,6 +777,8 @@ export class HarnessConversations {
 			};
 			entry.live = { confirmId: message.confirmId, approval, answered: false };
 			this.deps.push({ ...ids, runId, kind: "approval", approval });
+			entry.stats?.tracker.waiting(true);
+			entry.stats?.push.now();
 			// The board names a subagent that asks, so a helper's question never reads as the agent's own (review 2674 N3).
 			const summary = approvalSummary(calls) ?? "";
 			const reason = message.subagent ? `subagent “${visibleSummary(message.subagent.label)}”: ${summary}` : summary;
@@ -778,6 +788,8 @@ export class HarnessConversations {
 		if (entry.live?.confirmId !== message.confirmId) return;
 		entry.live = null;
 		this.deps.push({ ...ids, runId, kind: "approval", approval: null });
+		entry.stats?.tracker.waiting(false);
+		entry.stats?.push.now();
 		// A parked batch ends the turn, whose end moves the card; an answer lets the turn go on, and so does a
 		// subagent's park, which ends only that subagent (review 2674 W1).
 		if (message.outcome !== "parked" || message.subagent) this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started" }));
@@ -909,7 +921,10 @@ export class HarnessConversations {
 				// A tail still waiting for its throttle would land after the end and reopen a closed card (review 2676 N2).
 				progress.endAll(`${subagentId}${SUBAGENT_KEY}`);
 				const outcome = turnOutcome(event.outcome);
-				this.deps.push({ ...ids, runId, kind: "subagent-ended", subagentId, outcome, usage: subagentUsage(event.usage), durationMs: wireCount(event.durationMs) });
+				const usage = subagentUsage(event.usage);
+				this.deps.push({ ...ids, runId, kind: "subagent-ended", subagentId, outcome, usage, durationMs: wireCount(event.durationMs) });
+				entry.stats?.tracker.subagentEnded(usage);
+				entry.stats?.push.soon();
 			} else if (event.type === "subagent_event") {
 				const inner = (event.event && typeof event.event === "object" ? event.event : {}) as HarnessEvent;
 				// A call codemode makes inside the child's own is not stored with the child either (review 2571 W3).
@@ -972,6 +987,9 @@ export class HarnessConversations {
 				entry.message = [];
 				entry.messagesEnded++;
 				this.deps.push({ ...ids, runId, kind: "assistant-done" });
+				entry.stats?.tracker.reply(event.message);
+				entry.stats?.usage.refresh();
+				entry.stats?.push.soon();
 			} else if (event.type === "tool_execution_start" && toolCallId) {
 				stream.flush();
 				const name = typeof event.toolName === "string" ? event.toolName : "tool";
@@ -982,8 +1000,24 @@ export class HarnessConversations {
 				stream.flush();
 				progress.end(toolCallId);
 				this.deps.push({ ...ids, runId, kind: "tool-ended", toolCallId, result: toolResultView(event.result, event.isError === true, { toolName: typeof event.toolName === "string" ? event.toolName : undefined, durationMs: event.durationMs }) });
+				entry.stats?.tracker.toolEnded(event.isError === true);
+				entry.stats?.push.soon();
 			} else if (event.type.startsWith("subagent_")) {
 				forwardSubagent(runId, event);
+			} else if (event.type === "compaction_start") {
+				entry.stats?.tracker.setPhase({ kind: "compacting" });
+				entry.stats?.push.now();
+			} else if (event.type === "compaction_end") {
+				entry.stats?.tracker.setPhase(undefined);
+				// A compaction that went through leaves the context unknown until the next reply: the read says so.
+				if (event.aborted !== true) entry.stats?.usage.refresh();
+				entry.stats?.push.now();
+			} else if (event.type === "auto_retry_start") {
+				entry.stats?.tracker.setPhase({ kind: "retrying", attempt: wireCount(event.attempt), maxAttempts: wireCount(event.maxAttempts), delayMs: wireCount(event.delayMs) });
+				entry.stats?.push.now();
+			} else if (event.type === "auto_retry_end") {
+				entry.stats?.tracker.setPhase(undefined);
+				entry.stats?.push.now();
 			}
 		};
 		let started: (runId: string) => void = () => {};
@@ -1011,8 +1045,13 @@ export class HarnessConversations {
 			onConfirm: (message) => this.onConfirm(ids, entry, message),
 			decide,
 			headSha: this.deps.headSha,
+			stats: () => entry.stats?.tracker.snapshot(true),
 			onStarted: (runId) => {
 				entry.runId = runId;
+				const tracker = new TurnStatsTracker(() => this.deps.now?.() ?? Date.now(), this.subscription(task));
+				const push = new TrailingThrottle(() => this.deps.push({ ...ids, runId, kind: "turn-stats", stats: tracker.snapshot(), usage: usage.latest }), TURN_STATS_PUSH_MS, () => this.deps.now?.() ?? Date.now());
+				const usage = new LiveUsage(() => this.usage(project, task), () => push.now());
+				entry.stats = { tracker, usage, push };
 				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started" }));
 				this.deps.push({
 					...ids,
@@ -1120,6 +1159,10 @@ export class HarnessConversations {
 		stream.flush();
 		stream.close();
 		progress.close();
+		// The final numbers go out before the end, never dropped with a push still waiting; the view reads usage again at the end.
+		if (entry.runId) entry.stats?.push.now();
+		entry.stats?.push.close();
+		entry.stats?.usage.close();
 		release();
 		// A send refused before its run started has nothing to end: the caller got the error.
 		if (!entry.runId) return;

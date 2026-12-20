@@ -1,5 +1,5 @@
 import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessThinkingLevel, type HarnessUsage } from "../../shared/harness-conversation";
+import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { AgentSkillInfo } from "../../shared/types";
 import { useT, type TranslationKey } from "../i18n";
 import { api } from "../rpc";
@@ -10,6 +10,7 @@ import { type ComposerCommandName, composerSuggestions, matchModel, matchThinkin
 import { HARNESS_COLUMN } from "./column";
 import { COMPOSER_ROW_GAP, HIT_ICON, PILL_HIT_TARGET, ROUND_HIT_TARGET, TOUCH_TARGET } from "./touch-target";
 import ComposerUsageMeter from "./ComposerUsageMeter";
+import { _resetUsageLive, refreshHarnessUsage, useHarnessUsage } from "./usage-live";
 import HarnessAccountName from "./HarnessAccountName";
 import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
@@ -68,6 +69,7 @@ export function _resetComposerMemory(): void {
 	sent.clear();
 	modelCache.clear();
 	skillList = null;
+	_resetUsageLive();
 }
 /** Models per account as last listed: shown at once, refreshed each time the list opens. */
 const modelCache = new Map<string, HarnessModelOption[]>();
@@ -142,8 +144,6 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	const [error, setError] = useState<string | null>(null);
 	const [models, setModels] = useState<HarnessModelOption[] | null>(null);
 	const [modelsFailed, setModelsFailed] = useState(false);
-	const [usage, setUsage] = useState<HarnessUsage | null>(null);
-	const [usageError, setUsageError] = useState<string | null>(null);
 	const [skills, setSkills] = useState<AgentSkillInfo[]>([]);
 	const [caret, setCaret] = useState(0);
 	const [activeIndex, setActiveIndex] = useState(0);
@@ -165,7 +165,6 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		setPastes(draft.pastes);
 		setRefused(clearedDrafts.delete(taskId) ? ["cleared"] : []);
 		setError(null);
-		setUsage(null);
 	}, [taskId]);
 
 	// Editing borrows the box: the draft waits and comes back when the edit is sent or cancelled.
@@ -328,24 +327,8 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		if (why.length) setRefused([...new Set(why)]);
 	}, [lastEnd, sentRunId, taskId]);
 
-	// The chip shows how full the context is: read when the task opens and again at each turn's end.
-	const readUsage = (current = () => true) =>
-		api.request.getHarnessUsage({ projectId, taskId }).then(
-			(next) => {
-				if (!current()) return;
-				setUsage(next);
-				setUsageError(null);
-			},
-			(err) => current() && setUsageError(String((err as Error)?.message ?? err)),
-		);
-	useEffect(() => {
-		if (!choice) return;
-		let current = true;
-		void readUsage(() => current);
-		return () => {
-			current = false;
-		};
-	}, [taskId, lastEnd, choice?.accountId]);
+	// How full the context is: moves after every model call of a running turn, read again at each turn's end.
+	const { usage, error: usageError } = useHarnessUsage(projectId, taskId, choice?.accountId ?? null);
 
 	const loadModels = (): Promise<HarnessModelOption[] | null> => {
 		if (!choice) return Promise.resolve(null);
@@ -765,7 +748,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 									open={chipOpen}
 									triggerClassName={PILL_HIT_TARGET}
 								/>
-								<ComposerUsageMeter usage={usage} usageError={usageError} contextWindow={chosenModel?.contextWindow} onOpen={() => void readUsage()} openSignal={usageOpen} />
+								<ComposerUsageMeter usage={usage} usageError={usageError} contextWindow={chosenModel?.contextWindow} onOpen={() => void refreshHarnessUsage(projectId, taskId)} openSignal={usageOpen} />
 							</>
 						)}
 						{!choice && <span className="flex-1" />}

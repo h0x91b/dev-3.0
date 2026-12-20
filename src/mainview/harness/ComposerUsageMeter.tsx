@@ -114,7 +114,8 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 
 	const percent = contextPercent(usage, contextWindow);
 	const left = percent === null ? null : 100 - percent;
-	const tokens = usage ? formatTokens(totalTokens(usage)) : null;
+	// Beside "context left" the number is what fills the context; the session's total (cache reads and all) lives in the panel.
+	const tokens = usage ? formatTokens(usage.contextTokens ?? totalTokens(usage)) : null;
 	const cost = usage?.costUsd != null ? `$${formatUsd(usage.costUsd)}` : null;
 	const danger = percent !== null && percent >= CONTEXT_DANGER_PERCENT;
 	const failed = usage === null && usageError !== null;

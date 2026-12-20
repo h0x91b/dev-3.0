@@ -36,6 +36,7 @@ function conversation(overrides: Partial<HarnessConversation> = {}): HarnessConv
 		runningRunId: null,
 		runningMessage: null,
 		runStarts: {},
+		runStats: {},
 		interrupted: false,
 		newerVersion: false,
 		queued: 0,

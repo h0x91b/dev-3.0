@@ -13,6 +13,7 @@ const running: HarnessConversation = {
 	runningRunId: "run-1",
 	runningMessage: [],
 	runStarts: {},
+	runStats: {},
 	interrupted: false,
 	newerVersion: false,
 	queued: 0,
