@@ -195,7 +195,8 @@ export default {
   `complete` is false while the fence is still streaming, `scope` is `{ projectId, taskId, locale }`, and `Markdown`
   is dev3's own reply renderer, for Markdown inside your block. Return what to draw, or `null` to pass the block on.
   Renderers of one language run in `order`; when every one passes, or one throws or crashes, the block is the plain
-  code block it would have been.
+  code block it would have been. The `dev3` language is reserved for dev3's own inline UI block and refused at
+  registration.
 - **`harnessToolRenderers`** — `{ id, tools, order?, render(call, next) }`: draws a tool call of the agent whose
   name is in `tools`, in a reply and in the record of calls the user let run after an approval. `call` is frozen: `{ id, name, args, state, output, isError, patch, tail, scope }`; `state` is
   `running`, `done`, `failed`, `unfinished` or `not-run`. `next()` is the rest of the chain, ending at dev3's own card:
