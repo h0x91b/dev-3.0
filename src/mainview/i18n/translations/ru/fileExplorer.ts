@@ -13,6 +13,7 @@ const fileExplorer = {
 	"fileExplorer.openInYazi": "Открыть в yazi",
 	"fileExplorer.loading": "Загрузка…",
 	"fileExplorer.empty": "Пустая папка",
+	"fileExplorer.symlink": "Символическая ссылка",
 	"fileExplorer.truncated": "Слишком много элементов. Показаны первые {limit}.",
 	"fileExplorer.noRoot": "Здесь нет папки, которую можно показать.",
 	"fileExplorer.notFound": "Этой папки больше нет.",

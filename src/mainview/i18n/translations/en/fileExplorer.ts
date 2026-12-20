@@ -13,6 +13,7 @@ const fileExplorer = {
 	"fileExplorer.openInYazi": "Open in yazi",
 	"fileExplorer.loading": "Loading…",
 	"fileExplorer.empty": "Empty folder",
+	"fileExplorer.symlink": "Symlink",
 	"fileExplorer.truncated": "Too many items. Showing the first {limit}.",
 	"fileExplorer.noRoot": "There is no folder to show here.",
 	"fileExplorer.notFound": "This folder no longer exists.",

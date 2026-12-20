@@ -13,6 +13,7 @@ const fileExplorer = {
 	"fileExplorer.openInYazi": "Abrir no yazi",
 	"fileExplorer.loading": "Carregando…",
 	"fileExplorer.empty": "Pasta vazia",
+	"fileExplorer.symlink": "Link simbólico",
 	"fileExplorer.truncated": "Itens demais. Mostrando os primeiros {limit}.",
 	"fileExplorer.noRoot": "Não há pasta para mostrar aqui.",
 	"fileExplorer.notFound": "Esta pasta não existe mais.",

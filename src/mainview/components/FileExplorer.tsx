@@ -530,7 +530,7 @@ export default function FileExplorer({
 					data-key={row.key}
 					onClick={() => activate(row)}
 					onContextMenu={(event) => openContextMenu(event, row)}
-					title={entry.relPath}
+					title={entry.linkTarget !== undefined ? `${entry.relPath} → ${entry.linkTarget}` : entry.relPath}
 					className={`flex h-6 cursor-pointer select-none items-center gap-1 pr-2 text-xs ${
 						isActive ? "bg-accent/15 text-fg" : "hover:bg-raised-hover"
 					} ${ignored ? "text-fg-muted" : ""}`}
@@ -543,6 +543,12 @@ export default function FileExplorer({
 						{isDir ? <FolderGlyph open={isOpen} /> : <FileGlyph />}
 					</span>
 					<span className="whitespace-nowrap">{entry.name}</span>
+					{entry.linkTarget !== undefined && (
+						<span className="flex-shrink-0 text-fg-muted" data-testid="explorer-symlink-mark">
+							<SymlinkGlyph />
+							<span className="sr-only">{t("fileExplorer.symlink")}</span>
+						</span>
+					)}
 				</div>
 				{isOpen && dirState && dirState.status !== "ready" && !(dirState.status === "loading" && dirState.entries) &&
 					nestedNote(depth + 1, dirState.status === "error" ? dirState.message : t("fileExplorer.loading"))}
@@ -987,6 +993,15 @@ function FileGlyph() {
 		<svg {...glyph}>
 			<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
 			<polyline points="14 3 14 8 19 8" />
+		</svg>
+	);
+}
+
+function SymlinkGlyph() {
+	return (
+		<svg {...glyph} width={11} height={11} aria-hidden="true">
+			<path d="M5 5v6a4 4 0 0 0 4 4h10" />
+			<polyline points="15 11 19 15 15 19" />
 		</svg>
 	);
 }
