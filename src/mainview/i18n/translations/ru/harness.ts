@@ -25,6 +25,7 @@ const harness = {
 	"harness.questionWrite": "Написать ответ",
 	"harness.questionChosen": "ваш ответ",
 	"harness.questionYourAnswer": "Ваш ответ",
+	"harness.questionAnsweredAt": "ответ в {time}",
 	"harness.compacted": "Контекст сжат",
 	"harness.compactedFrom": "Контекст сжат, было {tokens} токенов",
 	"harness.compacting": "Сжимаю разговор…",

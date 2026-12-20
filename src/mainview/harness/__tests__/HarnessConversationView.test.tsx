@@ -1352,6 +1352,38 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		expect(screen.queryByTestId("harness-user-message")).toBeNull();
 	});
 
+	it("reads as one Q&A block: when it was answered, the other options struck through, the user's words under them (mockup C, S7)", async () => {
+		const answeredAt = "2026-12-12T10:42:00.000Z";
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					asking("ask-1", "Which port?", ["3000", "8080"]),
+					{ id: "u2", role: "user" as const, text: "8080", at: answeredAt },
+					asking("ask-2", "Which branch?", ["main", "dev"]),
+					{ id: "u3", role: "user" as const, text: "a new one", at: "" },
+					asking("ask-3", "Which host?", ["a", "b"]),
+				],
+			}),
+		);
+		renderView();
+		const [picked, free, open] = await screen.findAllByTestId("harness-question");
+		const when = within(picked).getByTestId("harness-question-when");
+		expect(when).toHaveTextContent(/^answered \d{1,2}:42/);
+		expect(when.getAttribute("datetime")).toBe(answeredAt);
+		expect(within(picked).getByRole("heading")).toHaveTextContent("The agent asks: Which port?");
+		const [other, chosen] = within(picked).getAllByRole("listitem");
+		// Accent ink, not the plain accent: it holds contrast on the tinted chip in the light theme.
+		expect(chosen.className).toContain("text-accent-emphasis");
+		expect(chosen.className).not.toContain("line-through");
+		expect(other.className).toContain("line-through");
+		// A free answer struck every option and says what the user wrote instead; no time stored, no time shown.
+		for (const option of within(free).getAllByRole("listitem")) expect(option.className).toContain("line-through");
+		expect(within(free).getByTestId("harness-question-answer")).toHaveTextContent(/^Your answer\s*a new one$/);
+		expect(within(free).queryByTestId("harness-question-when")).toBeNull();
+		// Nobody answered the last one yet (the turn ended on it): its options stay plain.
+		for (const option of within(open).getAllByRole("listitem")) expect(option.className).not.toContain("line-through");
+	});
+
 	it("leaves another agent's message after a question as its own card, not an answer", async () => {
 		const traffic = { kind: "agent-message" as const, from: { kind: "task" as const, ref: "seq:7" }, subject: "status", body: "done" };
 		request.getHarnessConversation.mockResolvedValue(

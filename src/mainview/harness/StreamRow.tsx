@@ -68,6 +68,14 @@ export function clockSecond(at: string | null | undefined, locale: string): stri
 	return date ? clockFor(locale).second.format(date) : null;
 }
 
+/** A time as the gutter shows it, with its full date for a tooltip; null for a missing or bad one. */
+export function clockMinute(at: string | null | undefined, locale: string): { iso: string; minute: string; full: string } | null {
+	const date = dateOf(at);
+	if (!date) return null;
+	const clock = clockFor(locale);
+	return { iso: date.toISOString(), minute: clock.minute.format(date), full: clock.full.format(date) };
+}
+
 function dateOf(at: string | null | undefined): Date | null {
 	const date = at ? new Date(at) : null;
 	return date && !Number.isNaN(date.getTime()) ? date : null;

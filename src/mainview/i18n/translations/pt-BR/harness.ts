@@ -23,6 +23,7 @@ const harness = {
 	"harness.questionWrite": "Escrever uma resposta",
 	"harness.questionChosen": "sua resposta",
 	"harness.questionYourAnswer": "Sua resposta",
+	"harness.questionAnsweredAt": "respondida às {time}",
 	"harness.compacted": "Contexto compactado",
 	"harness.compactedFrom": "Contexto compactado a partir de {tokens} tokens",
 	"harness.compacting": "Compactando a conversa…",

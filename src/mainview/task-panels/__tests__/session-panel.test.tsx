@@ -5,7 +5,7 @@ import type { BranchStatus, Project, Task } from "../../../shared/types";
 import type { HarnessApproval, HarnessConversation, HarnessQuestion } from "../../../shared/harness-conversation";
 import { I18nProvider } from "../../i18n";
 import { ApprovalCard } from "../../harness/HarnessApproval";
-import { QuestionCard } from "../../components/HarnessConversationView";
+import { QuestionCard, QuestionRecord } from "../../components/HarnessConversationView";
 import { branchStatusCacheKey, clearBranchStatusCache, writeCachedBranchStatus } from "../../components/task-info-panel/branchStatusCache";
 import { SESSION_MAX_FILES, SessionPanel } from "../session-panel";
 import { _resetHarnessModels, loadHarnessModels } from "../../harness/model-lists";
@@ -146,7 +146,7 @@ describe("Session panel", () => {
 		renderPanel({
 			cards: (
 				<>
-					<QuestionCard question={old} answer="Yes" projectId="p1" taskId="t1" />
+					<QuestionRecord question={old} answer="Yes" projectId="p1" taskId="t1" />
 					<QuestionCard question={waiting} onAnswer={async () => {}} projectId="p1" taskId="t1" />
 				</>
 			),
@@ -186,7 +186,7 @@ describe("Session panel", () => {
 		renderPanel({
 			cards: (
 				<>
-					<QuestionCard question={old} answer="Yes" projectId="p1" taskId="t1" />
+					<QuestionRecord question={old} answer="Yes" projectId="p1" taskId="t1" />
 					<QuestionCard question={waiting} onAnswer={async () => {}} projectId="p1" taskId="t1" />
 				</>
 			),
@@ -200,7 +200,7 @@ describe("Session panel", () => {
 		const old: HarnessQuestion = { toolCallId: "q-old", question: "Old question?", options: ["Yes", "No"] };
 		request.getHarnessConversation.mockResolvedValue(conversation({ question: { toolCallId: "q-new", question: "Which fix should I ship?", options: [] } }));
 		request.getBranchStatus.mockResolvedValue(branch([]));
-		renderPanel({ cards: <QuestionCard question={old} answer="Yes" projectId="p1" taskId="t1" /> });
+		renderPanel({ cards: <QuestionRecord question={old} answer="Yes" projectId="p1" taskId="t1" /> });
 
 		const row = await screen.findByTestId("session-question");
 		row.focus();
