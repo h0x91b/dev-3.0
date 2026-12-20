@@ -56,7 +56,9 @@ function partsOf(content: unknown): ContentPart[] {
 export function fencedSpans(text: string): { start: number; end: number; bodyStart: number; bodyEnd: number }[] {
 	const spans: { start: number; end: number; bodyStart: number; bodyEnd: number }[] = [];
 	let open: { char: string; length: number; start: number; bodyStart: number } | null = null;
-	let previous: { start: number; text: string } | null = null;
+	// An A2 paste header always starts a piece: the prompt's first line, or the line after a blank one.
+	let previous: { start: number; text: string; startsPiece: boolean } | null = null;
+	const pasteHeader = (): number | null => (previous?.startsPiece && PASTE_HEADER.test(previous.text) ? previous.start : null);
 	let at = 0;
 	while (at <= text.length) {
 		const newline = text.indexOf("\n", at);
@@ -65,22 +67,22 @@ export function fencedSpans(text: string): { start: number; end: number; bodySta
 		if (!open) {
 			const opening = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
 			if (opening && !(opening[1][0] === "`" && opening[2].includes("`"))) {
-				const header = previous && PASTE_HEADER.test(previous.text) ? previous.start : at;
-				open = { char: opening[1][0], length: opening[1].length, start: header, bodyStart: Math.min(lineEnd + 1, text.length) };
+				open = { char: opening[1][0], length: opening[1].length, start: pasteHeader() ?? at, bodyStart: Math.min(lineEnd + 1, text.length) };
 			}
 		} else {
 			const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
 			if (closing && closing[1][0] === open.char && closing[1].length >= open.length) {
-				if (previous && PASTE_HEADER.test(previous.text)) {
+				const header = pasteHeader();
+				if (header !== null) {
 					// Typed text left a fence open and an A2 paste starts here: that fence is never a block, the paste is.
-					open = { char: closing[1][0], length: closing[1].length, start: previous.start, bodyStart: Math.min(lineEnd + 1, text.length) };
+					open = { char: closing[1][0], length: closing[1].length, start: header, bodyStart: Math.min(lineEnd + 1, text.length) };
 				} else {
 					spans.push({ start: open.start, end: lineEnd, bodyStart: open.bodyStart, bodyEnd: Math.max(open.bodyStart, at - 1) });
 					open = null;
 				}
 			}
 		}
-		previous = { start: at, text: line };
+		previous = { start: at, text: line, startsPiece: !previous || previous.text === "" };
 		if (newline === -1) break;
 		at = newline + 1;
 	}
@@ -159,10 +161,15 @@ export function readBlock(content: unknown, block: UserBlock, offset = 1, limit 
 	const body = bodyOf(content, block);
 	if (body === null) return { kind: "refused", text: "The stored message no longer matches the fold's record, so it cannot be read." };
 	if (block.kind === "image") return { kind: "image", data: body, mimeType: block.mimeType };
+	return readLines(body, offset, limit, "block");
+}
+
+/** Lines `offset`… of a text, at most `limit` lines and {@link READ_MAX_CHARS} characters, with where to go on. */
+export function readLines(body: string, offset = 1, limit = READ_DEFAULT_LINES, what = "text"): BlockRead {
 	const lines = body.endsWith("\n") ? body.slice(0, -1).split("\n") : body.split("\n");
 	const total = lines.length;
 	const from = Math.max(1, Math.floor(offset));
-	if (from > total) return { kind: "refused", text: `The block has ${total} line${total === 1 ? "" : "s"}; offset ${from} is past its end.` };
+	if (from > total) return { kind: "refused", text: `The ${what} has ${total} line${total === 1 ? "" : "s"}; offset ${from} is past its end.` };
 	const wanted = Math.max(1, Math.min(READ_MAX_LINES, Math.floor(limit)));
 	const shown: string[] = [];
 	let chars = 0;
@@ -181,7 +188,7 @@ export function readBlock(content: unknown, block: UserBlock, offset = 1, limit 
 	}
 	const to = from + shown.length - 1;
 	const head = `Lines ${from}-${to} of ${total}${clipped ? ` (line ${from} clipped to ${READ_MAX_CHARS} chars)` : ""}:`;
-	const tail = to < total ? `\n[Next: offset=${to + 1}]` : "\n[End of block]";
+	const tail = to < total ? `\n[Next: offset=${to + 1}]` : `\n[End of ${what}]`;
 	return { kind: "text", text: `${head}\n${shown.join("\n")}${tail}` };
 }
 
@@ -189,3 +196,48 @@ export function isBlockFoldRecord(data: unknown): data is BlockFoldRecord {
 	const record = data as Partial<BlockFoldRecord> | undefined;
 	return record?.kind === "block" && typeof record.target === "string" && typeof record.summary === "string" && typeof record.block?.n === "number";
 }
+
+/** The longest a topic fold's Done, Decided and Still open may each be. */
+export const MAX_TOPIC_SECTION_CHARS = 2_000;
+
+/**
+ * A finished topic folded into one summary: `from` carries it, every other entry of the range is dropped. The user's
+ * instructions in `keep` are copied into the carrier by the host, word for word.
+ */
+export interface TopicFoldRecord {
+	kind: "topic";
+	from: string;
+	/** Every entry the fold took out of the context, `from` included, in order. */
+	entries: string[];
+	keep: string[];
+	done: string;
+	decided: string;
+	open: string;
+	userMessages: number;
+	freedTokens: number;
+}
+
+export const topicId = (from: string) => `${from}/topic`;
+
+export function parseTopicId(id: string): string | null {
+	return id.endsWith("/topic") ? id.slice(0, -"/topic".length) : null;
+}
+
+export function isTopicFoldRecord(data: unknown): data is TopicFoldRecord {
+	const record = data as Partial<TopicFoldRecord> | undefined;
+	return record?.kind === "topic" && typeof record.from === "string" && Array.isArray(record.entries) && Array.isArray(record.keep);
+}
+
+/** The carrier's head and summary; the kept messages follow it, then {@link TOPIC_END}. */
+export function topicHead(record: Pick<TopicFoldRecord, "from" | "entries" | "userMessages" | "done" | "decided" | "open" | "keep">): string {
+	const sections = [
+		`[Topic folded by the agent, not the user's words: ${record.entries.length} messages, ${record.userMessages} of them the user's. context_read id="${topicId(record.from)}" lists them, and any of their ids reads one back.]`,
+		`Done: ${record.done || "nothing"}`,
+		`Decided: ${record.decided || "nothing"}`,
+		`Still open: ${record.open || "nothing"}`,
+	];
+	if (record.keep.length) sections.push("[The user's instructions from that topic that still apply, word for word:]");
+	return sections.join("\n");
+}
+
+export const TOPIC_END = "[End of folded topic]";

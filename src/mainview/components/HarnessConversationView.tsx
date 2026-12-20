@@ -1,5 +1,5 @@
 import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTopicFold, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
@@ -29,6 +29,7 @@ import { MessagePastes } from "../harness/MessagePastes";
 import { HARNESS_COLUMN } from "../harness/column";
 import { MessageFolds } from "../harness/MessageFolds";
 import { ContextMarker } from "../harness/ContextMarker";
+import { TopicFoldGroup } from "../harness/TopicFold";
 
 /** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
 const STICK_PX = 48;
@@ -551,6 +552,34 @@ function messageKey(message: HarnessTranscriptMessage, index: number): string {
 	return `${message.id}:${index}`;
 }
 
+/** The rows in order, each run of messages one folded topic holds wrapped in that topic's group. */
+function groupTopics(messages: HarnessTranscriptMessage[], rows: ReactNode[]): ReactNode[] {
+	const out: ReactNode[] = [];
+	let group: { topic: string; rows: ReactNode[]; fold?: HarnessTopicFold } | null = null;
+	const flush = () => {
+		if (group) out.push(<TopicFoldGroup key={`topic:${group.topic}`} fold={group.fold}>{group.rows}</TopicFoldGroup>);
+		group = null;
+	};
+	messages.forEach((message, index) => {
+		const row = rows[index];
+		if (!row) return;
+		if (message.topic === undefined) {
+			flush();
+			out.push(row);
+			return;
+		}
+		if (group?.topic !== message.topic) {
+			flush();
+			group = { topic: message.topic, rows: [] };
+		}
+		const fold = message.role === "user" ? message.topicFold : undefined;
+		if (fold) group.fold = fold;
+		group.rows.push(row);
+	});
+	flush();
+	return out;
+}
+
 /**
  * A harness task's conversation, where other tasks have a terminal (design D4, bible §5). One instance per
  * task: a switch in place must not show the next task this one's messages for a render (review 2685 delta B1).
@@ -859,6 +888,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 			</ItemScopeContext.Provider>
 		);
 	});
+	const streamRows = groupTopics(messages, messageRows);
 	const showLivePrompt = livePrompt !== null && !liveFolded;
 	const livePromptTime = showLivePrompt ? timeOf(live?.startedAt) : null;
 	if (showLivePrompt) speaker("you");
@@ -895,7 +925,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 									{t("harness.olderHidden")}
 								</p>
 							)}
-							{messageRows}
+							{streamRows}
 							{live && showLivePrompt && <UserMessage {...livePromptTime} text={live.prompt} parts={live.parts} sentImages={sentImagesOf(taskId, live.runId)} imageCount={live.images} projectId={projectId} taskId={taskId} />}
 							{liveTurn && liveTurn.blocks.length > 0 && (
 								<ItemScopeContext.Provider value={liveItemScope(liveTurn.runId)}>

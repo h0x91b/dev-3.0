@@ -755,6 +755,29 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	async "context-fold-topic"() {
+		const worker = spawnWorker();
+		const model = { provider: "fake", id: "fake-topic" };
+		const turns: TurnObservation[] = [];
+		for (const prompt of ["topic-work 1", "topic-work 2", "topic-fold", "topic-after"]) turns.push(await observe(worker, request({ sessionId: "topic", prompt, model })));
+		await worker.terminate();
+		const entries = readdirSync(sessionDir)
+			.filter((name) => name.endsWith("_topic.jsonl"))
+			.flatMap((name) => readFileSync(join(sessionDir, name), "utf8").split("\n").filter(Boolean))
+			.map((line) => JSON.parse(line) as { type: string; id: string; customType?: string; data?: unknown; targetId?: string; replacement?: unknown; message?: { role?: string } });
+		const transcript = (await readHarnessTranscript(sessionDir, "topic")).messages;
+		return {
+			outcomes: turns.map((turn) => turn.result.outcome),
+			toolResults: turns[2].toolResults,
+			// Per turn, the raw messages of each model call.
+			raw: turns.map((turn) => turn.requests.map((r) => r.raw)),
+			folds: entries.filter((entry) => entry.type === "custom" && entry.customType === FOLD_ENTRY_TYPE).map((entry) => entry.data),
+			edits: entries.filter((entry) => entry.type === "context_edit").map((entry) => ({ targetId: entry.targetId, dropped: entry.replacement === null })),
+			userIds: entries.filter((entry) => entry.type === "message" && entry.message?.role === "user").map((entry) => entry.id),
+			transcript: transcript.map((message) => ({ id: message.id, role: message.role, topic: message.topic, ...(message.role === "user" ? { text: message.text, topicFold: message.topicFold } : {}), ...(message.role === "assistant" ? { dropped: message.dropped } : {}) })),
+		};
+	},
+
 	/** Review 2662 N-d: the same priced model shows no cost on a subscription sign-in, and shows it on an API key. */
 	async "meter-subscription"() {
 		const models = JSON.parse(fakeModelsJson(fake.baseUrl));

@@ -84,6 +84,7 @@ export const FAKE_MODELS = [
 	"fake-reasoning",
 	"fake-context",
 	"fake-fold",
+	"fake-topic",
 	"fake-compact",
 	"fake-resume",
 	"fake-compact-ask",
@@ -138,6 +139,9 @@ export const FAKE_PARK_COMMAND = `echo parked-ran >> ${FAKE_PARK_FILE}`;
 export const FAKE_CONTEXT_LOOP_COMMAND = "echo loop-output-in-this-turn";
 /** `fake-fold`'s summary of the block it folds. */
 export const FAKE_FOLD_SUMMARY = "build log: 3,400 GET lines, all 200; nothing failing in it";
+/** `fake-topic`: the summary it folds turns 1-2 into, and the command each `topic-work <n>` turn runs. */
+export const FAKE_TOPIC_SUMMARY = { done: "added the retry to the uploader and its test", decided: "three attempts, no backoff", open: "the docs still say one attempt" };
+export const fakeTopicCommand = (n: string) => `for i in $(seq 1 400); do echo topic-${n}-output-line-$i; done`;
 /** `fake-compact`: what it asks the summary to keep, and the summary it writes when pi asks for one. */
 export const FAKE_COMPACT_INSTRUCTIONS = "keep the open task list";
 export const FAKE_COMPACT_SUMMARY = "Summary: the user asked twice; nothing is open.";
@@ -322,6 +326,27 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 								: tools.length === 3
 									? toolCalls([{ name: "context_read", args: { id, offset: 1050, limit: 50 } }])
 									: text("read on");
+			} else if (body.model === "fake-topic") {
+				// Request 2: `topic-work <n>` runs one bash call and answers; `topic-fold` lists the context, folds its first two
+				// finished turns into one summary keeping the first one's words, reads the folded topic back, and answers.
+				const prompt = messageText(messages[promptIndex]);
+				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
+				const work = prompt.match(/^topic-work (\S+)/)?.[1];
+				const turns = tools[0] ? [...messageText(tools[0]).matchAll(/^\[([^\]]+)\] turn · /gm)].map((match) => match[1]) : [];
+				const [from = "missing", to = "missing"] = turns;
+				parts = work
+					? tools.length === 0
+						? toolCalls([{ name: "bash", args: { command: fakeTopicCommand(work) } }])
+						: text(`work ${work} done`)
+					: !prompt.startsWith("topic-fold")
+						? text("carrying on")
+						: tools.length === 0
+							? toolCalls([{ name: "context_list", args: {} }])
+							: tools.length === 1
+								? toolCalls([{ name: "context_fold", args: { from, to, ...FAKE_TOPIC_SUMMARY, keep: [from] } }])
+								: tools.length === 2
+									? toolCalls([{ name: "context_read", args: { id: `${from}/topic` } }])
+									: text("topic folded");
 			} else if (body.model === "fake-compact") {
 				// H10b: calls `compact` twice (the second is refused), then answers; a summary request has no tools.
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;

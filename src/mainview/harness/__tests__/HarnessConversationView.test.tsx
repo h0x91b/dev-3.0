@@ -818,6 +818,41 @@ describe("HarnessConversationView tools and thinking", () => {
 		expect(within(markers[0]).getByText("build log, all 200s")).toBeInTheDocument();
 	});
 
+	it("groups a topic the agent folded under one marker, keeps its messages whole, and leaves its neighbours outside", async () => {
+		const topicFold = { messages: 3, userMessages: 2, kept: 1, done: "fixed the flaky test", decided: "keep the retry at 3", open: "", freedTokens: 9_000 };
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "t1", role: "user", text: "fix the flaky test", at: "", topic: "t1", topicFold },
+					{ id: "r1", role: "assistant", at: "", topic: "t1", blocks: [{ kind: "text", text: "fixed it" }] },
+					{ id: "t2", role: "user", text: "thanks, ship it", at: "", topic: "t1" },
+					{ id: "t3", role: "user", text: "now the docs", at: "" },
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("now the docs");
+		const topic = screen.getByTestId("harness-topic");
+		expect(topic).toHaveAccessibleName("Folded topic");
+		expect(within(topic).getByTestId("harness-topic-marker").querySelector("p")).toHaveTextContent("Folded into one summary in the agent's context: 3 messages");
+		expect(within(topic).getByText("fix the flaky test")).toBeInTheDocument();
+		expect(within(topic).getByText("fixed it")).toBeInTheDocument();
+		expect(within(topic).queryByText("now the docs")).toBeNull();
+		expect(screen.queryByTestId("harness-dropped")).toBeNull();
+		fireEvent.click(within(topic).getByRole("button", { name: "What the agent sees" }));
+		const detail = within(topic).getByText(/Done: fixed the flaky test/);
+		expect(detail.textContent).toBe("Done: fixed the flaky test\n\nDecided: keep the retry at 3\n\n1 of your messages kept word for word");
+	});
+
+	it("marks a topic whose first message is past the loaded page without a count", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "r1", role: "assistant", at: "", topic: "t0", blocks: [{ kind: "text", text: "half of it" }] }] }));
+		renderView();
+		await screen.findByText("half of it");
+		const marker = screen.getByTestId("harness-topic-marker");
+		expect(marker).toHaveTextContent("Folded into one summary in the agent's context");
+		expect(within(marker).queryByRole("button")).toBeNull();
+	});
+
 	it("marks what the agent took out of its own context: a dropped reply, and a summarized result it can show (H10c)", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({

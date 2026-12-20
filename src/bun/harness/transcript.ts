@@ -8,7 +8,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
 import { tokensOf } from "./context-edit";
-import { type BlockFoldRecord, FOLD_ENTRY_TYPE, isBlockFoldRecord } from "./context-fold";
+import { type BlockFoldRecord, FOLD_ENTRY_TYPE, isBlockFoldRecord, isTopicFoldRecord, type TopicFoldRecord } from "./context-fold";
 import { EDIT_ENTRY_TYPE } from "./edit";
 import { LIMITS_ENTRY_TYPE } from "./meter";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
@@ -344,6 +344,18 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 	const timesOf = () => (thinkingTimes ??= readThinkingTimes(dirname(file)));
 	// Its block folds by user message: each record is written after its target, so the walk meets it first.
 	const blockFolds = new Map<string, BlockFoldRecord[]>();
+	// Its topic folds by carrier, and which topic each folded entry went into: the newest fold wins.
+	const topics = new Map<string, TopicFoldRecord>();
+	const topicOf = new Map<string, string>();
+	const markTopic = (message: HarnessTranscriptMessage) => {
+		const topic = topicOf.get(message.id);
+		if (topic === undefined) return;
+		message.topic = topic;
+		const record = topic === message.id ? topics.get(topic) : undefined;
+		if (record && message.role === "user") {
+			message.topicFold = { messages: record.entries.length, userMessages: record.userMessages, kept: record.keep.length, done: record.done, decided: record.decided, open: record.open, freedTokens: record.freedTokens };
+		}
+	};
 	for await (const line of linesFromEnd(file)) {
 		const { head, parsed } = headOf(line);
 		// The session header is the tree's root, never a leaf; pi's own index skips it too.
@@ -354,6 +366,10 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 		const foldEntry = head.type === "custom" && line.whole().includes(`"${FOLD_ENTRY_TYPE}"`) ? (parsed ?? parseLine(line, true)) : null;
 		if (foldEntry?.customType === FOLD_ENTRY_TYPE) {
 			if (isBlockFoldRecord(foldEntry.data)) blockFolds.set(foldEntry.data.target, [...(blockFolds.get(foldEntry.data.target) ?? []), foldEntry.data]);
+			if (isTopicFoldRecord(foldEntry.data)) {
+				topics.set(foldEntry.data.from, foldEntry.data);
+				for (const id of foldEntry.data.entries) if (!topicOf.has(id)) topicOf.set(id, foldEntry.data.from);
+			}
 			if (wanted === null) break;
 			continue;
 		}
@@ -383,7 +399,9 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 		} else if (head.type === "message" && (head.role === undefined || head.role === "user" || head.role === "assistant")) {
 			const entry = parsed ?? parseLine(line, true);
 			const message = entry ? toMessage(entry, results, timesOf) : null;
-			if (message?.role === "assistant" && contextEdits.agentEdit(head.id)?.replacement === null) message.dropped = true;
+			// A reply folded into a topic shows the topic's one marker, not a "dropped" line of its own.
+			if (message?.role === "assistant" && contextEdits.agentEdit(head.id)?.replacement === null && !topicOf.has(head.id)) message.dropped = true;
+			if (message) markTopic(message);
 			if (entry?.message?.role === "assistant") contextEdits.passReply();
 			if (message) newestFirst.push(message);
 			if (message?.role === "user") {
@@ -405,7 +423,10 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 		} else if (head.type === "custom_message") {
 			const entry = parsed ?? parseLine(line, true);
 			const approval = entry ? toApproval(entry) : null;
-			if (approval) newestFirst.push(approval);
+			if (approval) {
+				markTopic(approval);
+				newestFirst.push(approval);
+			}
 			if (newestFirst.length >= limit) return page(wanted !== null);
 		}
 		if (wanted === null) break;
