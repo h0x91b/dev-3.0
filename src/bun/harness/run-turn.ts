@@ -15,6 +15,7 @@ import { appendLedger, harnessSessionId, type HarnessStoppedBy, type LedgerRecor
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import type { TrustedExtensionRef } from "./trusted-extensions";
+import type { HarnessTurnStats } from "../../shared/harness-conversation";
 
 
 export class HarnessTaskBusyError extends Error {
@@ -73,6 +74,8 @@ export interface HarnessTaskTurn {
 	onEvent?: (event: HarnessEvent) => void;
 	/** Called once the worker has the turn (so `worker.abort(runId)` reaches it); a throw here never breaks the turn. */
 	onStarted?: (runId: string) => void;
+	/** The turn's numbers as it ends: recorded in its `run-end` for the view's turn footer. */
+	stats?: () => HarnessTurnStats | undefined;
 	/** Who asked the turn to stop, if anyone: recorded in its `run-end`, the one source of a held queue. */
 	stoppedBy?: () => HarnessStoppedBy | null;
 	/** Park a batch with a call that can change things for the user's approval (H4b-2a). */
@@ -177,6 +180,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		}
 		const result = await running;
 		const stoppedBy = turn.stoppedBy?.() ?? null;
+		const stats = turn.stats?.();
 		const head = result.parked ? await (turn.headSha?.(turn.task.worktreePath) ?? Promise.resolve(null)).catch(() => null) : null;
 		if (lockLost) result.error = result.error ? `${HARNESS_LOCK_TAKEN_OVER}: ${result.error}` : HARNESS_LOCK_TAKEN_OVER;
 		const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, turn.trustedExtensions ?? []) : null;
@@ -196,6 +200,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(result.question ? { question: result.question } : {}),
 				...(result.parked ? { parked: { calls: result.parked, head, worktree: turn.task.worktreePath } } : {}),
 				...(failed ? { extension: failed } : {}),
+				...(stats ? { stats } : {}),
 			});
 		} catch (error) {
 			// The turn happened (a full disk, say); its run-end is missing, so the next turn closes it as interrupted.

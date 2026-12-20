@@ -68,6 +68,8 @@ interface FakeScript {
 	events?: HarnessEvent[];
 	/** Merged into the first message's `message_end`, as pi's own message (its `timestamp`, say). */
 	endMessage?: Record<string, unknown>;
+	/** Merged into the second message's `message_end`. */
+	secondEndMessage?: Record<string, unknown>;
 	/** A live confirm the turn opens after the deltas (H4b-2b); `confirmTo` reaches the host's handler. */
 	confirm?: HarnessConfirmMessage;
 	/** What the account lists; a function may throw, as a worker that cannot list does. */
@@ -110,7 +112,7 @@ function fakeWorker(script: FakeScript = {}) {
 				});
 				for (const delta of script.secondMessage) onEvent?.(textDelta(delta));
 				await again;
-				onEvent?.({ type: "message_end", message: { role: "assistant" } });
+				onEvent?.({ type: "message_end", message: { role: "assistant", ...script.secondEndMessage } });
 			}
 			live.delete(request.runId);
 			return { runId: request.runId, outcome: "settled", piVersion: "1.7.0", ...(typeof script.result === "function" ? script.result(request) : script.result) } as HarnessTurnResult;
@@ -144,6 +146,9 @@ function service(
 	});
 	return { conversations, abort, answerConfirm };
 }
+
+/** What the stream pushes, the turn's numbers (`turn-stats`, tested on their own) left out. */
+const streamPushes = () => pushes.filter((push) => push.kind !== "turn-stats");
 
 const settledPushes = () => vi.waitFor(() => expect(pushes[pushes.length - 1]?.kind).toBe("turn-ended"));
 
@@ -303,12 +308,14 @@ describe("harness conversations", () => {
 		release();
 		await settledPushes();
 		const ids = { projectId: project.id, taskId: task.id, runId };
-		expect(pushes).toEqual([
+		expect(streamPushes()).toEqual([
 			{ ...ids, kind: "turn-started", prompt: "say hello", at: expect.any(String) },
 			{ ...ids, kind: "assistant-delta", delta: "Hello" },
 			{ ...ids, kind: "assistant-done" },
 			{ ...ids, kind: "turn-ended", outcome: "settled" },
 		]);
+		// The turn's last numbers go out right before its end.
+		expect(pushes[pushes.length - 2]).toMatchObject({ ...ids, kind: "turn-stats" });
 		expect((await conversations.conversation(project, task)).runningRunId).toBeNull();
 		expect(existsSync(join(taskDir(), LOCK_FILE))).toBe(false);
 	});
@@ -700,7 +707,8 @@ describe("harness conversations", () => {
 		const ids = { projectId: project.id, taskId: task.id, runId };
 		const started = pushes.find((push) => push.kind === "tool-started");
 		expect(started?.kind === "tool-started" && String(started.args.content).length).toBeLessThan(TOOL_TEXT_LIMIT + 100);
-		expect(pushes.map((push) => push.kind)).toEqual([
+		const stream = streamPushes();
+		expect(stream.map((push) => push.kind)).toEqual([
 			"turn-started",
 			"assistant-delta",
 			"thinking-delta",
@@ -710,9 +718,9 @@ describe("harness conversations", () => {
 			"assistant-done",
 			"turn-ended",
 		]);
-		expect(pushes[2]).toEqual({ ...ids, kind: "thinking-delta", delta: "plan more" });
-		expect(pushes[4]).toEqual({ ...ids, kind: "tool-progress", toolCallId: "t1", tail: "line 1" });
-		expect(pushes[5]).toEqual({ ...ids, kind: "tool-ended", toolCallId: "t1", result: { text: "Wrote a.txt", isError: false, patch: "+x" } });
+		expect(stream[2]).toEqual({ ...ids, kind: "thinking-delta", delta: "plan more" });
+		expect(stream[4]).toEqual({ ...ids, kind: "tool-progress", toolCallId: "t1", tail: "line 1" });
+		expect(stream[5]).toEqual({ ...ids, kind: "tool-ended", toolCallId: "t1", result: { text: "Wrote a.txt", isError: false, patch: "+x" } });
 	});
 
 	it("times each streamed thinking block, pushes it, keeps it for a view opening mid-message, and records the reply's times (parity slice 6)", async () => {
@@ -1755,7 +1763,7 @@ describe("harness conversations", () => {
 		const { runId } = await conversations.send(project, task, "quick");
 		release();
 		await settledPushes();
-		expect(pushes.map((push) => push.kind)).toEqual(["turn-started", "assistant-delta", "assistant-done", "turn-ended"]);
+		expect(streamPushes().map((push) => push.kind)).toEqual(["turn-started", "assistant-delta", "assistant-done", "turn-ended"]);
 		expect(pushes[1]).toMatchObject({ runId, delta: "Hello" });
 	});
 });
@@ -2071,5 +2079,89 @@ describe("pasted text (A2)", () => {
 		expect(requests[0].prompt.startsWith("one, edited\n\nPasted text (20 lines):")).toBe(true);
 		release();
 		await settledPushes();
+	});
+});
+
+describe("turn stats (parity W1)", () => {
+	const usageOf = (input: number, output: number, cacheRead: number, cost: number) => ({ input, output, cacheRead, cacheWrite: 0, totalTokens: input + output + cacheRead, cost: { total: cost } });
+	const reply = (id: string, parentId: string, usage: object) => ({ type: "message", id, parentId, timestamp: "t", message: { role: "assistant", content: [{ type: "text", text: "x" }], provider: "anthropic", model: "m", usage } });
+	const sessionFile = () => join(taskDir(), `2026-12-12T00-00-00-000Z_${harnessSessionId(task.id)}.jsonl`);
+	function writeSession(entries: object[]) {
+		mkdirSync(taskDir(), { recursive: true });
+		writeFileSync(sessionFile(), `${[{ type: "session", version: 3, id: "s" }, { type: "message", id: "u1", parentId: null, timestamp: "t", message: { role: "user", content: "hi" } }, ...entries].map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+	}
+	const statsPushes = () => pushes.filter((push): push is Extract<HarnessConversationEvent, { kind: "turn-stats" }> => push.kind === "turn-stats");
+	const lastStats = () => statsPushes()[statsPushes().length - 1];
+
+	it("moves the session's context after every model call, not only at the turn's end, and stores the turn's numbers", async () => {
+		const first = usageOf(10, 2, 30, 0.1);
+		const second = usageOf(5, 3, 60, 0.2);
+		writeSession([reply("a1", "u1", first)]);
+		let clock = 1_000;
+		const { conversations } = service({ now: () => clock, signIns: () => [{ provider: "anthropic", type: "api_key" }] }, undefined, null, { endMessage: { provider: "anthropic", usage: first }, secondMessage: ["more"], secondEndMessage: { provider: "anthropic", usage: second } });
+		const { runId } = await conversations.send(project, task, "go");
+		clock = 4_000;
+		release();
+		await vi.waitFor(() => expect(lastStats()?.usage?.contextTokens).toBe(42));
+		expect(lastStats().stats).toMatchObject({ elapsedMs: 3_000, modelCalls: 1, tokens: { input: 10, output: 2, cacheRead: 30, cacheWrite: 0 }, costUsd: 0.1 });
+		// The view opening mid-turn starts from the same numbers.
+		expect((await conversations.conversation(project, task)).runningStats).toMatchObject({ modelCalls: 1 });
+
+		// pi appends the second reply as it ends it: the next read finds it.
+		writeFileSync(sessionFile(), `${JSON.stringify(reply("a2", "a1", second))}\n`, { flag: "a" });
+		clock = 9_000;
+		release();
+		await settledPushes();
+		// The last numbers go out before the end; the view reads the session's usage again at the end.
+		expect(pushes[pushes.length - 2]).toMatchObject({ kind: "turn-stats", stats: { modelCalls: 2, elapsedMs: 8_000 } });
+		const stored = { elapsedMs: 8_000, waitedMs: 0, modelCalls: 2, toolCalls: 0, failedToolCalls: 0, tokens: { input: 15, output: 5, cacheRead: 90, cacheWrite: 0 }, subagentTokens: 0, costUsd: expect.closeTo(0.3, 6) };
+		expect(readLedger(taskDir()).find((record) => record.type === "run-end")).toMatchObject({ runId, stats: stored });
+		const after = await conversations.conversation(project, task);
+		expect(after.runStats[runId]).toEqual(stored);
+		expect(after.runningStats).toBeUndefined();
+	});
+
+	it("counts the turn's own tool calls and a subagent's tokens, leaves a subscription's cost out, and shows a compaction", async () => {
+		writeSession([reply("a1", "u1", usageOf(10, 1, 0, 0.5))]);
+		const subagent = { input: 4, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0.25, priced: true, billing: "api" };
+		const { conversations } = service({ signIns: () => [{ provider: "anthropic", type: "oauth" }] }, undefined, null, {
+			endMessage: { provider: "anthropic", usage: usageOf(10, 1, 0, 0.5) },
+			events: [
+				{ type: "tool_execution_end", toolCallId: "t1", toolName: "bash", result: { content: [] }, isError: false },
+				{ type: "tool_execution_end", toolCallId: "t2", toolName: "bash", result: { content: [] }, isError: true },
+				// A call codemode makes inside its own is not the turn's.
+				{ type: "tool_execution_end", toolCallId: "n1", parentToolCallId: "t1", toolName: "read", result: { content: [] }, isError: false },
+				{ type: "subagent_end", subagentId: "s1", outcome: "settled", usage: subagent, durationMs: 5 },
+			],
+		});
+		await conversations.send(project, task, "go");
+		release();
+		await settledPushes();
+		expect(lastStats().stats).toMatchObject({ toolCalls: 2, failedToolCalls: 1, modelCalls: 1, subagentTokens: 5, tokens: { input: 14, output: 2 }, costUsd: 0.25 });
+	});
+
+	it("shows a compaction while it runs and reads the context again once it is through: unknown until the next reply", async () => {
+		writeSession([reply("a1", "u1", usageOf(10, 1, 0, 0)), { type: "compaction", id: "c1", parentId: "a1", timestamp: "t", summary: "s", firstKeptEntryId: "a1", tokensBefore: 11 }]);
+		const { conversations } = service({}, undefined, null, { events: [{ type: "compaction_start", reason: "manual" }, { type: "compaction_end", reason: "manual", aborted: false, willRetry: false }] });
+		await conversations.send(project, task, "go");
+		await vi.waitFor(() => expect(lastStats()?.usage).toMatchObject({ contextTokens: null, replies: 1 }));
+		expect(statsPushes().map((push) => push.stats.phase)).toContainEqual({ kind: "compacting" });
+		expect(lastStats().stats.phase).toBeUndefined();
+		release();
+		await settledPushes();
+	});
+
+	it("keeps time spent on a live approval apart, so the turn's own time leaves it out", async () => {
+		let clock = 0;
+		const { conversations } = service({ now: () => clock });
+		const { runId } = await conversations.send(project, task, "go");
+		clock = 2_000;
+		confirmTo?.({ type: "confirm", confirmId: "k1", calls: [] });
+		clock = 7_000;
+		confirmTo?.({ type: "confirm-closed", confirmId: "k1", outcome: "run" });
+		clock = 8_000;
+		release();
+		await settledPushes();
+		expect(readLedger(taskDir()).find((record) => record.type === "run-end")).toMatchObject({ runId, stats: { elapsedMs: 8_000, waitedMs: 5_000 } });
 	});
 });

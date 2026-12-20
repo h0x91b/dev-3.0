@@ -347,6 +347,30 @@ export interface HarnessUsage {
 	freedTokens: number;
 }
 
+/** What a running turn is busy with besides its calls: pi compacting the context, or waiting to retry a failed request. */
+export type HarnessTurnPhase = { kind: "compacting" } | { kind: "retrying"; attempt: number; maxAttempts: number; delayMs: number };
+
+/** A turn's own numbers: so far while it runs (`turn-stats`, `runningStats`), in total once it ended (`runStats`). */
+export interface HarnessTurnStats {
+	/** Measured on the host: at the push while it runs, start to end once it ended. Waiting on the user included. */
+	elapsedMs: number;
+	/** The part of `elapsedMs` a live approval sat waiting on the user. */
+	waitedMs: number;
+	/** Assistant replies that reached the model and came back with tokens. */
+	modelCalls: number;
+	/** The turn's own tool calls that ended, a codemode call's nested ones and subagents' own left out. */
+	toolCalls: number;
+	failedToolCalls: number;
+	/** What the provider processed over every call, ended subagents included. */
+	tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	/** The part of `tokens` that subagents spent. */
+	subagentTokens: number;
+	/** USD at list prices over the calls billed per token; null when none was. */
+	costUsd: number | null;
+	/** Only while it runs. */
+	phase?: HarnessTurnPhase;
+}
+
 export interface HarnessComposerAccount {
 	id: string;
 	label: string;
@@ -401,6 +425,10 @@ export interface HarnessConversation {
 	runningCompact?: true;
 	/** When the newest runs of this conversation started (ledger `run-start.at`), by run id: what tells stored messages apart by run. */
 	runStarts: Record<string, string>;
+	/** The running turn's numbers so far; later `turn-stats` pushes replace them. */
+	runningStats?: HarnessTurnStats;
+	/** The ended runs' numbers (ledger `run-end.stats`), by run id; a run from before dev3 kept them has none. */
+	runStats: Record<string, HarnessTurnStats>;
 	/** The last turn started and never ended, and no dev3 runs it now: it died with the dev3 that ran it. */
 	interrupted: boolean;
 	/** A newer dev3 continued this conversation: this one refuses its turns, so the composer is disabled. */
@@ -473,6 +501,11 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		 * `notRun`: the turn ended before its prompt reached the model, so the message was never sent.
 		 */
 		| { kind: "turn-ended"; outcome: string; error?: string; extension?: { id: string; name: string }; notRun?: true }
+		/**
+		 * The running turn's numbers so far, each push replacing the last. `usage` is the whole session's after the newest
+		 * model call (its context included), null until the turn's first call ended.
+		 */
+		| { kind: "turn-stats"; stats: HarnessTurnStats; usage: HarnessUsage | null }
 		/** The inbox changed; `runId` is the running turn's, or empty. */
 		| { kind: "queued"; count: number }
 		/** The user restarted the task: what the view shows belongs to the old conversation. */
