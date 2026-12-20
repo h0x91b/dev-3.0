@@ -1169,6 +1169,22 @@ describe("harness conversations", () => {
 			expect(boardChanges.map(({ change }) => change.kind)).toEqual(["started", "ended", "started", "ended"]);
 		});
 
+		it("sends the queue one message per turn with Send together off, each after the turn before it ends", async () => {
+			const { conversations } = service();
+			conversations.setQueueTogether(project, task, false);
+			await conversations.send(project, task, "user's own");
+			conversations.enqueue(project, task, "first peer");
+			conversations.enqueue(project, task, "second peer");
+			release();
+			await vi.waitFor(() => expect(requests).toHaveLength(2));
+			expect(requests[1].prompt).toBe("first peer");
+			release();
+			await vi.waitFor(() => expect(requests).toHaveLength(3));
+			expect(requests[2].prompt).toBe("second peer");
+			release();
+			await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(3));
+		});
+
 		it("never sends again a message a turn took before dev3 died with its file still there", async () => {
 			mkdirSync(taskDir(), { recursive: true });
 			const taken = enqueueInbox(taskDir(), "already answered");
