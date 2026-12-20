@@ -1,6 +1,6 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { HarnessReplyMarkdown, TaskDescriptionMarkdown } from "../markdown";
-import { replyCodeHighlighter, tokenLines } from "../reply-syntax";
+import { cachedSyntaxChars, replyCodeHighlighter, tokenLines } from "../reply-syntax";
 import { I18nProvider } from "../../../i18n";
 
 vi.mock("../../../rpc", () => ({ api: { request: { readHarnessImage: vi.fn(async () => ({ dataUrl: null })) } }, isElectrobun: false }));
@@ -27,10 +27,17 @@ describe("replyCodeHighlighter", () => {
 		expect(diff[1]).toContainEqual({ content: "-removed", color: "rgb(var(--danger-strong))" });
 	});
 
-	it("leaves an unknown language, no language and an oversized block plain instead of guessing", () => {
-		expect(highlight("whatever", "not-a-language")).toBeNull();
-		expect(highlight("whatever", "")).toBeNull();
-		expect(highlight("x".repeat(10_001), "ts")).toBeNull();
+	it("returns plain lines, never null, for an unknown language, no language and an oversized block", () => {
+		const plain = { tokens: [[{ content: "one" }], [], [{ content: "two" }]] };
+		expect(highlight("one\n\ntwo", "not-a-language")).toEqual(plain);
+		expect(highlight("one\n\ntwo", "")).toEqual(plain);
+		expect(highlight("x".repeat(10_001), "ts")).toEqual({ tokens: [[{ content: "x".repeat(10_001) }]] });
+	});
+
+	it("bounds its cache by the code it holds, however many prefixes a streamed block passes through", () => {
+		const block = Array.from({ length: 800 }, (_, i) => `const value${i} = ${i}; // line ${i}`).join("\n");
+		for (let end = 500; end <= block.length; end += 500) highlight(block.slice(0, end), "ts");
+		expect(cachedSyntaxChars()).toBeLessThanOrEqual(256 * 1024);
 	});
 
 	it("keeps empty lines as their own lines", () => {
@@ -57,6 +64,25 @@ describe("highlighting in a reply", () => {
 			expect(keyword.getAttribute("style")).toContain("--sdm-c: rgb(var(--syntax-keyword))");
 		});
 		expect(frame.querySelector("pre")).toHaveTextContent("const a = 1;");
+	});
+
+	it("keeps an unlabeled fence growing while the reply streams", async () => {
+		const reply = (body: string) => (
+			<I18nProvider>
+				<HarnessReplyMarkdown body={body} projectId="p1" taskId="t1" streaming />
+			</I18nProvider>
+		);
+		// Streamdown loads its highlighted body lazily; until then a fallback that follows the code is on screen.
+		const { rerender } = render(reply("```ts\nconst warm = 1;\n```"));
+		await waitFor(() => expect(within(screen.getByTestId("harness-reply-code")).getByText("const").getAttribute("style")).toContain("--syntax-keyword"));
+		await act(async () => void rerender(reply("```\nalpha_one")));
+		const pre = () => screen.getByTestId("harness-reply-code").querySelector("pre");
+		await waitFor(() => expect(pre()).toHaveTextContent("alpha_one"));
+
+		for (const body of ["```\nalpha_one\nbeta_two", "```\nalpha_one\nbeta_two\ngamma"]) {
+			await act(async () => void rerender(reply(body)));
+		}
+		await waitFor(() => expect(pre()).toHaveTextContent("alpha_onebeta_twogamma"));
 	});
 
 	it("leaves a task description's fence monochrome", async () => {

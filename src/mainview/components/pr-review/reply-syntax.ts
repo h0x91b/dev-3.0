@@ -95,31 +95,53 @@ function tooBig(code: string): boolean {
 	return lines.length > SYNTAX_MAX_LINES || lines.some((line) => line.length > SYNTAX_MAX_LINE_CHARS);
 }
 
-const CACHE_LIMIT = 200;
-const cache = new Map<string, HighlightResult>();
+/** Uncoloured lines. Streamdown keeps its last result while the plugin returns null, so a streamed block would freeze. */
+export function plainLines(code: string): HighlightResult {
+	return { tokens: code.split("\n").map((line) => (line ? [{ content: line }] : [])) };
+}
 
-function highlightSync({ code, language }: Pick<HighlightOptions, "code" | "language">): HighlightResult | null {
+// Bounded by the code it holds, not by entries: a streamed block passes through as hundreds of growing prefixes.
+const CACHE_CHARS = 256 * 1024;
+const cache = new Map<string, { result: HighlightResult; chars: number }>();
+let cachedChars = 0;
+
+function remember(key: string, result: HighlightResult, chars: number): void {
+	if (chars > CACHE_CHARS / 4) return;
+	cache.set(key, { result, chars });
+	cachedChars += chars;
+	for (const [oldest, entry] of cache) {
+		if (cachedChars <= CACHE_CHARS) break;
+		cache.delete(oldest);
+		cachedChars -= entry.chars;
+	}
+}
+
+/** How much code the cache holds, in characters. */
+export function cachedSyntaxChars(): number {
+	return cachedChars;
+}
+
+export function highlightSync({ code, language }: Pick<HighlightOptions, "code" | "language">): HighlightResult {
 	const lang = String(language).toLowerCase();
-	if (!lang || !highlighter.hasRegisteredCurrentLang(lang) || tooBig(code)) return null;
+	if (!lang || !highlighter.hasRegisteredCurrentLang(lang) || tooBig(code)) return plainLines(code);
 	const key = `${lang}\u0000${code}`;
 	const hit = cache.get(key);
-	if (hit) return hit;
+	if (hit) return hit.result;
 	try {
 		const root = highlighter.getAST(code, undefined, lang) as HastNode | undefined;
-		if (!root) return null;
+		if (!root) return plainLines(code);
 		const result: HighlightResult = { tokens: tokenLines(root) };
-		if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value as string);
-		cache.set(key, result);
+		remember(key, result, code.length);
 		return result;
 	} catch {
-		return null;
+		return plainLines(code);
 	}
 }
 
 /**
  * Streamdown's code highlighter for an agent's reply, on the highlight.js engine the diff viewer already ships:
  * no extra download, synchronous, so a block never waits on a grammar. Colours are the theme's tokens, never hex.
- * An unknown language, or a block past the file preview's size caps, stays plain.
+ * An unknown language, or a block past the file preview's size caps, comes back as plain lines, never null.
  */
 export const replyCodeHighlighter: CodeHighlighterPlugin = {
 	name: "shiki",
