@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import AgentSettingsSection from "../AgentSettingsSection";
 import { I18nProvider } from "../../../i18n";
@@ -74,13 +74,21 @@ function renderSection(claudePatch: Partial<CodingAgent> = {}, onAgentsChange = 
 	return onAgentsChange;
 }
 
+/** The open Select's options. Querying the whole page by role cost ~55 ms per lookup here. */
+function openListbox() {
+	const trigger = document.querySelector('[aria-expanded="true"][aria-controls]');
+	const listbox = trigger && document.getElementById(trigger.getAttribute("aria-controls")!);
+	if (!listbox) throw new Error("no Select is open");
+	return within(listbox);
+}
+
 /** Point the library's one detail pane at an agent (its own settings, not a preset),
  *  which is what renders the provider section. */
 async function expandAgent(user: ReturnType<typeof userEvent.setup>, name: string) {
 	const trigger = document.getElementById("agent-library-agent");
 	if (!trigger) throw new Error("agent library select is missing");
 	await user.click(trigger);
-	await user.click(screen.getByRole("option", { name: new RegExp(name) }));
+	await user.click(openListbox().getByRole("option", { name: new RegExp(name) }));
 }
 
 /** Pull the patched Claude agent out of the last onAgentsChange call. */
@@ -298,7 +306,7 @@ describe("AgentSettingsSection — preset library", () => {
 		const protocol = screen.getByRole("combobox", { name: "settings.openCodeProtocol" });
 		expect(protocol.textContent).toContain("settings.openCodeProtocolV1");
 		await user.click(protocol);
-		await user.click(screen.getByRole("option", { name: "settings.openCodeProtocolV2" }));
+		await user.click(openListbox().getByRole("option", { name: "settings.openCodeProtocolV2" }));
 
 		const updated = onAgentsChange.mock.calls[onAgentsChange.mock.calls.length - 1]![0] as CodingAgent[];
 		const openCode = updated.find((agent) => agent.id === "builtin-opencode")!;
@@ -479,7 +487,7 @@ describe("AgentSettingsSection — which CLI is this", () => {
 		const user = userEvent.setup();
 		const onAgentsChange = renderSection({ baseCommand: "my-claude" });
 		await openFamilySelect(user);
-		await user.click(screen.getByRole("option", { name: "settings.family.claude" }));
+		await user.click(openListbox().getByRole("option", { name: "settings.family.claude" }));
 		expect(patchedAgent(onAgentsChange).agentFamily).toBe("claude");
 	});
 
@@ -488,7 +496,7 @@ describe("AgentSettingsSection — which CLI is this", () => {
 		renderSection({ baseCommand: "my-claude" });
 		await openFamilySelect(user);
 		for (const key of ["claude", "codex", "gemini", "agent", "opencode"]) {
-			expect(screen.getByRole("option", { name: `settings.family.${key}` })).toBeInTheDocument();
+			expect(openListbox().getByRole("option", { name: `settings.family.${key}` })).toBeInTheDocument();
 		}
 	});
 
@@ -496,7 +504,7 @@ describe("AgentSettingsSection — which CLI is this", () => {
 		const user = userEvent.setup();
 		const onAgentsChange = renderSection({ baseCommand: "my-claude", agentFamily: "codex" });
 		await openFamilySelect(user);
-		await user.click(screen.getByRole("option", { name: "settings.familyAuto" }));
+		await user.click(openListbox().getByRole("option", { name: "settings.familyAuto" }));
 		expect(patchedAgent(onAgentsChange).agentFamily).toBeUndefined();
 	});
 });
@@ -516,7 +524,7 @@ describe("AgentSettingsSection — preset fields", () => {
 		await openPreset(user, "claude-auto-fable51-medium");
 
 		await user.click(screen.getByLabelText("settings.configPermissionMode"));
-		await user.click(screen.getByRole("option", { name: "settings.permPlan" }));
+		await user.click(openListbox().getByRole("option", { name: "settings.permPlan" }));
 
 		expect(editedPreset(onAgentsChange)?.permissionMode).toBe("plan");
 	});

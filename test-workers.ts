@@ -38,8 +38,9 @@ export function concurrentShare(
 }
 
 /**
- * `undefined` means "keep the vitest default": a solo `test:bun` / `test:cli`, watch
- * mode, and CI (three sequential steps, one vitest at a time) all keep it.
+ * `undefined` means "keep the vitest default", which only CI gets: one vitest at a time
+ * on a box of its own. A local solo run takes the whole budget and the machine-wide
+ * queue in `test-cpu-queue.ts` keeps it from stacking on top of another agent's run.
  */
 export function resolveMaxWorkers(
 	suite: TestSuite,
@@ -47,7 +48,8 @@ export function resolveMaxWorkers(
 ): number | undefined {
 	const override = Number.parseInt(env.DEV3_TEST_MAX_WORKERS ?? "", 10);
 	if (Number.isFinite(override) && override > 0) return override;
-	return env.DEV3_TEST_CONCURRENT ? concurrentShare(suite) : undefined;
+	if (env.DEV3_TEST_CONCURRENT) return concurrentShare(suite);
+	return env.CI ? undefined : concurrentBudget();
 }
 
 /**
