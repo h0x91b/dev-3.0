@@ -424,12 +424,14 @@ All user-facing renderer strings are localized via `src/mainview/i18n/`; locales
 **Framework: Vitest** with `happy-dom` and React Testing Library. Three configs run as three independent processes: `vitest.config.ts` (renderer), `vitest.config.bun.ts` (backend), `vitest.config.cli.ts` (CLI).
 
 ```bash
-bun run test          # renderer + backend + cli in parallel, minus 9 slow e2e files (~6s)
-bun run test:full     # everything incl. slow e2e — what CI runs, and CI is where it runs
+bun run test          # fast tier: renderer + backend + cli in parallel, minus the CI-only files in test-tiers.ts
+bun run test:full     # everything, CI-only tier included — what CI runs, and CI is where it runs
 bun run test:bun      # backend only
 bun run test:cli      # CLI only
 bun run test:watch    # watch mode
 ```
+
+**Two tiers, one list.** `test-tiers.ts` (repo root) is the only place a file leaves the local run: a file that costs ≥ 1 s **and** averages ≥ 100 ms per test (real git, real processes, real timers, heavy mounts) is CI-only; a big file of cheap assertions stays. It is judged on CI's numbers, and also on macOS only if it spawns real git or processes. CI runs every file, sharded, and annotates any fast-tier file 1.25x past the budget — move it to the list or make it cheaper. A CI-only file still runs locally when you name it: `bunx vitest run --config vitest.config.bun.ts <path>`. Measured 2026-12-20 on a shared 16-core box: 1483 fast-tier files of 1560, ~400 s CPU against ~525 s before; numbers and rule in `decisions/2026/12/20/fast-local-test-tier.md`.
 
 Never run a bare `bun test`: Bun's runner skips these configs, so `HOME` stays real and the CLI suites delete the live `~/.dev3.0` stores. `bunfig.toml` preloads `test-bun-runner-guard.ts`, which refuses the run. A suite that deletes a store file under the data root calls `requireTestSandbox()` from `test-isolation.ts`.
 
@@ -440,7 +442,7 @@ Never run a bare `bun test`: Bun's runner skips these configs, so `HOME` stays r
 Two gates, escalating. Committing itself has no gate — commit freely, verify before the work leaves the machine.
 
 1. **Before `git push`** — `bun run lint` plus the tests covering what you touched. A push that breaks type-checking is unacceptable even if the tests pass.
-2. **Before `dev3 pr create` and before enabling auto-merge** — the full suite green **on CI**, for the head you actually pushed. **Do not run `bun run test:full` locally**: it and every other unfiltered run are reserved for CI/PR validation (the Local E2E policy in [`/verify-changes`](.claude/skills/verify-changes/SKILL.md)), and on a shared dev box it cannot be taken green at all — the box is never quiet, so its failures are load, not evidence (`decisions/2026/08/27/cap-total-vitest-worker-count.md`). What you owe locally is `bun run test` plus the suites around what you touched: the file you edited is NOT sufficient on its own, because sibling test files assert against the same components (e.g. `TaskCard.tsx` is covered by both `TaskCard.test.tsx` AND `TaskCardSeq.test.tsx`). **After any rebase, run that local set again and re-read CI on the new head** — a rebase pulls in code no earlier run ever saw. Enable auto-merge on a green CI, never on a green local run.
+2. **Before `dev3 pr create` and before enabling auto-merge** — the full suite green **on CI**, for the head you actually pushed. **Do not run `bun run test:full` locally**: it and every other unfiltered run are reserved for CI/PR validation (the Local E2E policy in [`/verify-changes`](.claude/skills/verify-changes/SKILL.md)), and on a shared dev box it cannot be taken green at all — the box is never quiet, so its failures are load, not evidence (`decisions/2026/08/27/cap-total-vitest-worker-count.md`). What you owe locally is `bun run test` plus the suites around what you touched — a CI-only file in `test-tiers.ts` that covers your change included, run by path: the file you edited is NOT sufficient on its own, because sibling test files assert against the same components (e.g. `TaskCard.tsx` is covered by both `TaskCard.test.tsx` AND `TaskCardSeq.test.tsx`). **After any rebase, run that local set again and re-read CI on the new head** — a rebase pulls in code no earlier run ever saw. Enable auto-merge on a green CI, never on a green local run.
 
 ### Manual UI QA in a browser
 

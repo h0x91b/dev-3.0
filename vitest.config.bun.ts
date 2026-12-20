@@ -1,16 +1,20 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
 import { configureTestIsolation } from "./test-isolation";
 import { ciRetry } from "./test-retry";
+import { testTierPlugin } from "./test-tier-reporter";
+import { tierExcludes } from "./test-tiers";
 import { resolveMaxWorkers, resolveVmMemoryLimit } from "./test-workers";
 
 const repoRoot = fileURLToPath(new URL(".", import.meta.url));
 configureTestIsolation("bun", repoRoot);
 
 export default defineConfig({
+	plugins: [testTierPlugin(repoRoot)],
 	test: {
 		retry: ciRetry,
 		maxWorkers: resolveMaxWorkers("bun"),
+		exclude: [...configDefaults.exclude, ...tierExcludes("bun")],
 		// See decisions/2026/11/25/renderer-tests-on-vm-threads.md; test-realm-guard.ts restores per file.
 		pool: "vmForks",
 		vmMemoryLimit: resolveVmMemoryLimit(),

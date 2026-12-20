@@ -1,0 +1,1 @@
+`bun run test` now runs a fast tier: 77 test files that cost at least a second and 100 ms per test (real git, real processes, real timers) are CI-only, listed with their measured cost and its basis in `test-tiers.ts`, while CI still runs every file and annotates fast-tier files that drift over budget.
