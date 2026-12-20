@@ -42,10 +42,37 @@ describe("failureExcerpt: the one line a folded failed call shows (parity slice 
 	});
 
 	it("never picks a line that only mentions failing or errors in passing", () => {
-		expect(failureExcerpt("Checking types... no errors\nBuilding bundle...\nSegmentation fault\n", 139)).toEqual({ kind: "exit", code: 139 });
-		expect(failureExcerpt("src/a.ts:4:  if (failed) retry();\n", 1)).toEqual({ kind: "exit", code: 1 });
-		expect(failureExcerpt("Tests: 0 failed, 3 passed\n", 2)).toEqual({ kind: "exit", code: 2 });
-		expect(failureExcerpt("EVENT: started worker\nEMAIL: queued\n", 1)).toEqual({ kind: "exit", code: 1 });
+		expect(failureExcerpt("Checking types... no errors\nBuilding bundle...\nSegmentation fault\n", 139)).toEqual(line("Segmentation fault"));
+		expect(failureExcerpt("Tests: 0 failed, 3 passed\nwrote coverage/index.html\n", 2)).toEqual(line("wrote coverage/index.html"));
+		expect(failureExcerpt("EVENT: started worker\nconnection reset by peer\n", 1)).toEqual(line("connection reset by peer"));
+		expect(failureExcerpt("status: ok\nerror: null\nlevel=info error: none\nretrying in 5s\n", 1)).toEqual(line("retrying in 5s"));
+	});
+
+	it("shows a one-line reason, the last thing a dying program printed, before ever falling back to exit N (review 2714 D1)", () => {
+		const cases: [string, number, string][] = [
+			["cat: x.txt: No such file or directory", 1, "cat: x.txt: No such file or directory"],
+			["bash: foo: command not found", 127, "bash: foo: command not found"],
+			["mkdir: /x: Permission denied", 1, "mkdir: /x: Permission denied"],
+			["  % Total    % Received\ncurl: (7) Failed to connect to localhost port 9 after 0 ms", 7, "curl: (7) Failed to connect to localhost port 9 after 0 ms"],
+			["npm error code E404\nnpm error 404 Not Found - GET https://registry/x\nnpm error A complete log of this run can be found in: /l.log", 1, "npm error code E404"],
+			["docker: Error response from daemon: pull access denied for x.\nSee 'docker run --help'.", 125, "docker: Error response from daemon: pull access denied for x."],
+			["cc -o all all.c\nmake: *** [Makefile:3: all] Error 1", 2, "make: *** [Makefile:3: all] Error 1"],
+			["[INFO] Building x 1.0\n[ERROR] Failed to execute goal compile\n[INFO] BUILD FAILURE", 1, "[ERROR] Failed to execute goal compile"],
+			["(pass) suite > a\n(fail) suite > x [0.12ms]\n 1 pass", 1, "(fail) suite > x [0.12ms]"],
+			["running 2 tests\ntest parse ... ok\ntest foo ... FAILED\nfailures:", 101, "test foo ... FAILED"],
+			["Building bundle...\nSegmentation fault (core dumped)", 139, "Segmentation fault (core dumped)"],
+			["src/a.ts:4:  if (failed) retry();", 1, "src/a.ts:4:  if (failed) retry();"],
+		];
+		for (const [output, code, shown] of cases) expect(failureExcerpt(output, code), output).toEqual(line(shown));
+		// A reason in words wins over whatever was printed after it; with none, the last line does.
+		expect(failureExcerpt("open config.json\nboom: no such file\nmore\n", 1)).toEqual(line("boom: no such file"));
+		expect(failureExcerpt("starting\nworker 3 exited\n", 1)).toEqual(line("worker 3 exited"));
+	});
+
+	it("names a unittest failure and the Python exception that escaped, not the one it was raised from", () => {
+		expect(failureExcerpt("F\n======\nFAIL: test_add (t.TestMath)\n----\nAssertionError: 1 != 2\n", 1)).toEqual(line("FAIL: test_add (t.TestMath)"));
+		const chained = "Traceback (most recent call last):\n  File \"c.py\", line 2\nKeyError: 'x'\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"c.py\", line 4\nValueError: bad config\n";
+		expect(failureExcerpt(chained, 1)).toEqual(line("ValueError: bad config"));
 	});
 
 	it("never takes a passing line, even one that names an error class", () => {
@@ -56,6 +83,10 @@ describe("failureExcerpt: the one line a folded failed call shows (parity slice 
 		const tsc = "src/bun/worktree-cleanup-implementation.ts(118,23): error TS2345: Argument of type 'string' is not assignable.";
 		expect(failureExcerpt(tsc, 2)).toEqual(line("error TS2345: Argument of type 'string' is not assignable. · worktree-cleanup-implementation.ts(118,23)"));
 		expect(failureExcerpt("cc a.c\nsrc/a.c:1:1: error: unknown type name 'x'\n", 2)).toEqual(line("error: unknown type name 'x' · a.c:1:1"));
+		expect(failureExcerpt("src/a.ts:1:7 - error TS2322: Type 'x' is not assignable.", 2)).toEqual(line("error TS2322: Type 'x' is not assignable. · a.ts:1:7"));
+		expect(failureExcerpt("C:\\w\\a.ts(1,7): error TS2322: Nope.", 2)).toEqual(line("error TS2322: Nope. · a.ts(1,7)"));
+		expect(failureExcerpt("src/app/(auth)/page.tsx(3,4): error TS1005: ';' expected.", 2)).toEqual(line("error TS1005: ';' expected. · page.tsx(3,4)"));
+		expect(failureExcerpt("a.c:1:10: fatal error: x.h: No such file or directory", 1)).toEqual(line("fatal error: x.h: No such file or directory · a.c:1:10"));
 	});
 
 	it("takes the message under a Rust panic header, and drops a Windows line ending", () => {
