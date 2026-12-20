@@ -35,6 +35,7 @@ const PARENT: HarnessTurnRequest = {
 	projectTrusted: true,
 	taskEnv: { DEV3_TASK_ID: "task-1" },
 	extensionPaths: ["/dev3/ext.ts"],
+	skillPaths: ["/dev3/harness-skills"],
 	trustedExtensions: [{ id: "ext", name: "Ext", entry: "/x/agent.ts", hash: "h" } as never],
 	appendSystemPrompt: ["the dev3 task protocol"],
 	defaultTools: ["+codemode"],
@@ -138,6 +139,8 @@ describe("subagentRequest", () => {
 		projectTrusted: "copied",
 		taskEnv: "own",
 		extensionPaths: "copied",
+		// A child's answer goes to its parent, never on screen: it has no use for the inline UI block catalog.
+		skillPaths: "excluded",
 		trustedExtensions: "copied",
 		appendSystemPrompt: "own",
 		defaultTools: "copied",

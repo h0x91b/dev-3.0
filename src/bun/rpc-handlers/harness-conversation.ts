@@ -307,7 +307,7 @@ export const harnessConversationHandlers = {
 	},
 	async listHarnessSkills() {
 		if (!isOwnHarnessEnabled()) return [];
-		return listHarnessSkills();
+		return listHarnessSkills(undefined, DEV3_HOME);
 	},
 	async abortHarnessTurn(params: { projectId: string; taskId: string }) {
 		const { task } = await harnessTask(params);
