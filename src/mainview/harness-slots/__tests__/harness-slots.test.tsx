@@ -132,6 +132,7 @@ describe("harnessMarkdownBlocks", () => {
 				{ id: "x:b", languages: ["has space"], render: () => null },
 				{ id: "x:c", languages: ["csv"] },
 				{ id: "builtin:csv", languages: ["csv"], render: () => null },
+				{ id: "x:d", languages: ["csv", "DEV3"], render: () => null },
 			]) {
 				try {
 					ctx.harnessMarkdownBlocks.register(def as never);
@@ -140,7 +141,8 @@ describe("harnessMarkdownBlocks", () => {
 				}
 			}
 		});
-		expect(errors).toHaveLength(4);
+		expect(errors).toHaveLength(5);
+		expect(String(errors[4])).toMatch(/"dev3" in languages/);
 		expect(getHarnessMarkdownBlocksRegistry().list()).toHaveLength(0);
 	});
 });

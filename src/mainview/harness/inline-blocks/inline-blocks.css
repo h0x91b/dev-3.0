@@ -1,0 +1,294 @@
+/* Inline ```dev3 blocks in a harness reply. Every rule hangs off `.dev3-ui.dev3-block`, so it beats the reply's
+   own Markdown rules and reaches nothing outside a block. Colours come only from the kit's --dev3-* tokens. */
+.dev3-ui.dev3-block {
+	container: dev3-block / inline-size;
+	min-width: 0;
+	max-width: 100%;
+	margin: 14px 0;
+	color: rgb(var(--dev3-text-primary));
+	font-size: .875rem;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+	position: relative;
+	padding-inline-start: 14px;
+	font-style: normal;
+}
+/* Provenance: a faint rail marks what the agent drew, so a card here never reads exactly like app chrome. */
+.dev3-ui.dev3-block::before {
+	content: "";
+	position: absolute;
+	inset-block: 2px;
+	inset-inline-start: 0;
+	width: 2px;
+	border-radius: 2px;
+	background: linear-gradient(to bottom, rgb(var(--dev3-accent) / .5), rgb(var(--dev3-accent) / .1));
+}
+.dev3-ui.dev3-block:first-child { margin-top: 0; }
+.dev3-ui.dev3-block:last-child { margin-bottom: 0; }
+.dev3-ui.dev3-block :where(p, ul, ol, dl, h2, h3, h4, blockquote, pre, table) { margin: 0; }
+/* The reply's Markdown rules (`.dev3-pr-md` code, pre, table, cells) reach in here too: undo what a block draws itself. */
+.dev3-ui.dev3-block :is(code, pre) { border: 0; }
+.dev3-ui.dev3-block pre { white-space: pre; }
+.dev3-ui.dev3-block table { display: table; max-width: none; overflow: visible; }
+.dev3-ui.dev3-block :is(th, td) { border: 0; background: none; }
+.dev3-ui.dev3-block > * + *,
+.dev3-ui.dev3-block .card > * + *,
+.dev3-ui.dev3-block .stack > * + *,
+.dev3-ui.dev3-block .callout > * + *,
+.dev3-ui.dev3-block details > * + * { margin-top: 10px; }
+.dev3-ui.dev3-block .stack > * + * { margin-top: 0; }
+
+/* Text */
+.dev3-ui.dev3-block :is(h2, h3, h4, .title) { color: rgb(var(--dev3-text-primary)); font-weight: 650; line-height: 1.3; letter-spacing: -.005em; text-wrap: balance; }
+.dev3-ui.dev3-block :is(h2, .title) { font-size: .9375rem; }
+.dev3-ui.dev3-block :is(h3, h4) { font-size: .875rem; }
+.dev3-ui.dev3-block .muted { color: rgb(var(--dev3-text-secondary)); }
+.dev3-ui.dev3-block small, .dev3-ui.dev3-block .small { font-size: .75rem; }
+.dev3-ui.dev3-block .eyebrow {
+	color: rgb(var(--dev3-text-secondary));
+	font-size: .6875rem;
+	font-weight: 600;
+	letter-spacing: .06em;
+	line-height: 1.3;
+	text-transform: uppercase;
+}
+.dev3-ui.dev3-block .num, .dev3-ui.dev3-block table { font-variant-numeric: tabular-nums; }
+.dev3-ui.dev3-block :is(code, kbd, .mono) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8125rem; }
+.dev3-ui.dev3-block code {
+	padding: 1px 5px;
+	border-radius: 6px;
+	background: rgb(var(--dev3-text-primary) / .07);
+	overflow-wrap: anywhere;
+}
+.dev3-ui.dev3-block kbd {
+	padding: 1px 6px;
+	border: 1px solid rgb(var(--dev3-border));
+	border-radius: 6px;
+	background: rgb(var(--dev3-surface-elevated));
+	box-shadow: inset 0 -1px 0 rgb(var(--dev3-border));
+	font-size: .75rem;
+}
+.dev3-ui.dev3-block pre {
+	overflow-x: auto;
+	padding: 10px 12px;
+	border-radius: 10px;
+	background: rgb(var(--dev3-surface-base));
+	box-shadow: inset 0 0 0 1px rgb(var(--dev3-border) / .7);
+	overflow-wrap: normal;
+}
+.dev3-ui.dev3-block pre code { padding: 0; background: none; }
+.dev3-ui.dev3-block a {
+	color: rgb(var(--dev3-accent-ink, var(--dev3-accent)));
+	text-decoration: underline;
+	text-decoration-color: rgb(var(--dev3-accent) / .45);
+	text-underline-offset: 2px;
+}
+.dev3-ui.dev3-block a:hover { text-decoration-color: currentColor; }
+/* Inline-block, so the link's underline does not run through it. */
+.dev3-ui.dev3-block .dev3-block-link-host {
+	display: inline-block;
+	margin-inline-start: 4px;
+	color: rgb(var(--dev3-text-secondary));
+	font-size: .75rem;
+	white-space: nowrap;
+}
+.dev3-ui.dev3-block hr { height: 0; margin: 12px 0; border: 0; border-top: 1px solid rgb(var(--dev3-border) / .7); }
+.dev3-ui.dev3-block blockquote { padding-inline-start: 12px; border-inline-start: 3px solid rgb(var(--dev3-border)); color: rgb(var(--dev3-text-secondary)); }
+.dev3-ui.dev3-block :is(ul, ol):not(.checklist, .steps) { padding-inline-start: 1.25rem; }
+.dev3-ui.dev3-block :is(ul, ol):not(.checklist, .steps) > li + li { margin-top: 3px; }
+.dev3-ui.dev3-block ul:not(.checklist) { list-style: disc; }
+.dev3-ui.dev3-block ol:not(.steps) { list-style: decimal; }
+.dev3-ui.dev3-block li::marker { color: rgb(var(--dev3-text-muted)); }
+
+/* Layout */
+.dev3-ui.dev3-block .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.dev3-ui.dev3-block .spread { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.dev3-ui.dev3-block .stack { display: grid; gap: 10px; }
+.dev3-ui.dev3-block .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 10px; }
+
+/* Card: the kit card, a step quieter for a chat column. */
+.dev3-ui.dev3-block .card { padding: 14px 16px; border-radius: 14px; box-shadow: 0 8px 24px rgb(var(--dev3-shadow) / .07); }
+
+/* Pills and status: the kit's, plus a neutral pill and status tones. */
+.dev3-ui.dev3-block .pill:not(.success, .warning, .accent, .danger, .tone) { background: rgb(var(--dev3-text-primary) / .07); color: rgb(var(--dev3-text-secondary)); }
+.dev3-ui.dev3-block .status { padding: 5px 10px; font-size: .75rem; }
+.dev3-ui.dev3-block .status .dot { background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 16%, transparent); }
+.dev3-ui.dev3-block :is(.status, .dot).warning { --b-tone: var(--dev3-warning); }
+.dev3-ui.dev3-block :is(.status, .dot).danger { --b-tone: var(--dev3-danger); }
+.dev3-ui.dev3-block :is(.status, .dot).accent { --b-tone: var(--dev3-accent-ink, var(--dev3-accent)); }
+.dev3-ui.dev3-block :is(.status, .dot).neutral { --b-tone: var(--dev3-text-secondary); }
+.dev3-ui.dev3-block .status:is(.warning, .danger, .accent, .neutral) {
+	border-color: rgb(var(--b-tone) / .25);
+	background: rgb(var(--b-tone) / .08);
+	color: rgb(var(--b-tone));
+}
+.dev3-ui.dev3-block .dot:is(.warning, .danger, .accent, .neutral) { background: rgb(var(--b-tone)); box-shadow: 0 0 0 3px rgb(var(--b-tone) / .14); }
+.dev3-ui.dev3-block .dot { display: inline-block; vertical-align: .05em; }
+
+/* Stats */
+.dev3-ui.dev3-block .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: 8px; }
+.dev3-ui.dev3-block .stat {
+	display: grid;
+	align-content: start;
+	gap: 2px;
+	min-width: 0;
+	padding: 11px 14px 12px;
+	border: 1px solid rgb(var(--dev3-border) / .8);
+	border-radius: 12px;
+	background: rgb(var(--dev3-surface-raised));
+}
+.dev3-ui.dev3-block .stat-label { color: rgb(var(--dev3-text-secondary)); font-size: .75rem; font-weight: 500; }
+.dev3-ui.dev3-block .stat-value { color: rgb(var(--dev3-text-primary)); font-size: 1.375rem; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 1.2; }
+.dev3-ui.dev3-block .stat-delta { color: rgb(var(--dev3-text-secondary)); font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.dev3-ui.dev3-block :is(.stat-delta, .text).up, .dev3-ui.dev3-block .text.success { color: rgb(var(--dev3-success)); }
+.dev3-ui.dev3-block :is(.stat-delta, .text).down, .dev3-ui.dev3-block .text.danger { color: rgb(var(--dev3-danger)); }
+.dev3-ui.dev3-block .text.warning { color: rgb(var(--dev3-warning)); }
+.dev3-ui.dev3-block .text.accent { color: rgb(var(--dev3-accent-ink, var(--dev3-accent))); }
+
+/* Callout */
+.dev3-ui.dev3-block .callout {
+	/* Tints take the app's fill tones: the kit's status tokens are inks, and a light-theme ink is too dark to tint with. */
+	--b-tone: var(--accent, var(--dev3-accent));
+	--b-ink: var(--dev3-accent-ink, var(--dev3-accent));
+	padding: 10px 14px 11px 16px;
+	border-radius: 12px;
+	background: rgb(var(--b-tone) / .08);
+	box-shadow: inset 3px 0 0 rgb(var(--b-tone) / .9), inset 0 0 0 1px rgb(var(--b-tone) / .18);
+}
+.dev3-ui.dev3-block .callout.success { --b-tone: var(--success, var(--dev3-success)); --b-ink: var(--dev3-success); }
+.dev3-ui.dev3-block .callout.warning { --b-tone: var(--warning, var(--dev3-warning)); --b-ink: var(--dev3-warning); }
+.dev3-ui.dev3-block .callout.danger { --b-tone: var(--danger, var(--dev3-danger)); --b-ink: var(--dev3-danger); }
+.dev3-ui.dev3-block .callout > :is(strong, b, .title):first-child { display: block; color: rgb(var(--b-ink)); font-weight: 650; }
+.dev3-ui.dev3-block .callout > :is(strong, b, .title):first-child + * { margin-top: 2px; }
+
+/* Key-value list */
+.dev3-ui.dev3-block dl.kv { display: grid; grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); column-gap: 20px; }
+.dev3-ui.dev3-block dl.kv > :is(dt, dd) { margin: 0; padding: 7px 0; border-top: 1px solid rgb(var(--dev3-border) / .55); }
+.dev3-ui.dev3-block dl.kv > dt:first-of-type, .dev3-ui.dev3-block dl.kv > dt:first-of-type + dd { padding-top: 0; border-top: 0; }
+.dev3-ui.dev3-block dl.kv > dt { color: rgb(var(--dev3-text-secondary)); font-size: .8125rem; }
+.dev3-ui.dev3-block dl.kv > dd { min-width: 0; }
+@container dev3-block (max-width: 26rem) {
+	.dev3-ui.dev3-block dl.kv { grid-template-columns: minmax(0, 1fr); }
+	.dev3-ui.dev3-block dl.kv > dd { padding-top: 0; border-top: 0; }
+}
+
+/* Checklist and steps share one 18px marker. */
+.dev3-ui.dev3-block :is(ul.checklist, ol.steps) { display: grid; gap: 7px; padding: 0; list-style: none; }
+.dev3-ui.dev3-block :is(.checklist, .steps) > li { position: relative; min-height: 20px; padding-inline-start: 28px; }
+.dev3-ui.dev3-block :is(.checklist, .steps) > li::before {
+	position: absolute;
+	top: 1px;
+	inset-inline-start: 0;
+	display: grid;
+	width: 18px;
+	height: 18px;
+	box-sizing: border-box;
+	place-items: center;
+	border: 1.5px solid rgb(var(--dev3-border));
+	border-radius: 50%;
+	background: rgb(var(--dev3-surface-raised));
+	color: rgb(var(--dev3-text-secondary));
+	content: "";
+	font-size: .6875rem;
+	font-weight: 700;
+	line-height: 1;
+}
+.dev3-ui.dev3-block .steps { counter-reset: dev3-step; gap: 0; }
+.dev3-ui.dev3-block .steps > li { padding-bottom: 12px; counter-increment: dev3-step; }
+.dev3-ui.dev3-block .steps > li:last-child { padding-bottom: 0; }
+.dev3-ui.dev3-block .steps > li::before { content: counter(dev3-step); font-variant-numeric: tabular-nums; }
+.dev3-ui.dev3-block .steps > li:not(:last-child)::after {
+	position: absolute;
+	top: 23px;
+	bottom: 3px;
+	inset-inline-start: 8.5px;
+	width: 1px;
+	background: rgb(var(--dev3-border) / .8);
+	content: "";
+}
+.dev3-ui.dev3-block :is(.checklist, .steps) > li.done::before { border-color: transparent; background: rgb(var(--dev3-success)); color: rgb(var(--dev3-surface-base)); content: "✓"; }
+.dev3-ui.dev3-block :is(.checklist, .steps) > li.failed::before { border-color: transparent; background: rgb(var(--dev3-danger)); color: rgb(var(--dev3-surface-base)); content: "✕"; font-size: .625rem; }
+.dev3-ui.dev3-block :is(.checklist, .steps) > li.active::before { border-color: rgb(var(--dev3-accent)); box-shadow: 0 0 0 3px rgb(var(--dev3-accent) / .16); color: rgb(var(--dev3-accent-ink, var(--dev3-accent))); }
+.dev3-ui.dev3-block .checklist > li.active::before { background: radial-gradient(circle, rgb(var(--dev3-accent)) 0 3px, rgb(var(--dev3-surface-raised)) 3.5px); }
+.dev3-ui.dev3-block :is(.checklist, .steps) > li.skipped { color: rgb(var(--dev3-text-muted)); }
+.dev3-ui.dev3-block :is(.checklist, .steps) > li.skipped::before { border-style: dashed; content: ""; }
+.dev3-ui.dev3-block .steps > li.done:not(:last-child)::after { background: rgb(var(--dev3-success) / .5); }
+
+/* Tables scroll inside their own frame; the renderer adds the frame. */
+/* Edge shades show there is more to scroll: the `local` covers ride with the content and hide the `scroll` shades at either end. */
+.dev3-ui.dev3-block .dev3-block-table {
+	max-width: 100%;
+	overflow-x: auto;
+	border-radius: 12px;
+	background:
+		linear-gradient(to right, rgb(var(--dev3-surface-raised)) 40%, rgb(var(--dev3-surface-raised) / 0)) left center / 32px 100% no-repeat local,
+		linear-gradient(to left, rgb(var(--dev3-surface-raised)) 40%, rgb(var(--dev3-surface-raised) / 0)) right center / 32px 100% no-repeat local,
+		linear-gradient(to right, rgb(var(--dev3-text-primary) / .12), rgb(var(--dev3-text-primary) / 0)) left center / 12px 100% no-repeat scroll,
+		linear-gradient(to left, rgb(var(--dev3-text-primary) / .12), rgb(var(--dev3-text-primary) / 0)) right center / 12px 100% no-repeat scroll,
+		rgb(var(--dev3-surface-raised));
+	box-shadow: inset 0 0 0 1px rgb(var(--dev3-border) / .8);
+	overscroll-behavior-x: contain;
+}
+.dev3-ui.dev3-block table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: .8125rem; overflow-wrap: normal; }
+.dev3-ui.dev3-block caption { padding: 10px 14px 0; caption-side: top; color: rgb(var(--dev3-text-secondary)); font-size: .75rem; text-align: start; }
+.dev3-ui.dev3-block :is(th, td) { max-width: 22rem; padding: 8px 14px; text-align: start; vertical-align: top; }
+.dev3-ui.dev3-block th { color: rgb(var(--dev3-text-secondary)); font-size: .75rem; font-weight: 600; white-space: nowrap; }
+.dev3-ui.dev3-block thead th { border-bottom: 1px solid rgb(var(--dev3-border) / .8); }
+.dev3-ui.dev3-block tbody tr + tr > :is(td, th), .dev3-ui.dev3-block tfoot tr > :is(td, th) { border-top: 1px solid rgb(var(--dev3-border) / .45); }
+.dev3-ui.dev3-block tbody th { color: rgb(var(--dev3-text-primary)); font-size: .8125rem; font-weight: 600; }
+.dev3-ui.dev3-block :is(th, td).num { text-align: end; white-space: nowrap; }
+/* A cell's code and numbers keep their width; a table too wide for the column scrolls in its frame. */
+.dev3-ui.dev3-block :is(th, td) code { overflow-wrap: normal; white-space: nowrap; }
+.dev3-ui.dev3-block :is(th, td):has(code) { max-width: none; }
+.dev3-ui.dev3-block :is(th, td).pick { background: rgb(var(--dev3-accent) / .07); }
+.dev3-ui.dev3-block thead :is(th).pick { color: rgb(var(--dev3-accent-ink, var(--dev3-accent))); }
+.dev3-ui.dev3-block td.good { color: rgb(var(--dev3-success)); }
+.dev3-ui.dev3-block td.bad { color: rgb(var(--dev3-danger)); }
+.dev3-ui.dev3-block td.muted { color: rgb(var(--dev3-text-muted)); }
+
+/* Progress */
+.dev3-ui.dev3-block progress {
+	display: block;
+	width: 100%;
+	height: 6px;
+	overflow: hidden;
+	border: 0;
+	border-radius: 999px;
+	appearance: none;
+	background: rgb(var(--dev3-text-primary) / .09);
+	color: rgb(var(--dev3-accent-fill, var(--dev3-accent)));
+}
+.dev3-ui.dev3-block progress::-webkit-progress-bar { border-radius: 999px; background: rgb(var(--dev3-text-primary) / .09); }
+.dev3-ui.dev3-block progress::-webkit-progress-value { border-radius: 999px; background: currentColor; }
+.dev3-ui.dev3-block progress::-moz-progress-bar { border-radius: 999px; background: currentColor; }
+.dev3-ui.dev3-block progress.success { color: rgb(var(--success, var(--dev3-success))); }
+.dev3-ui.dev3-block progress.warning { color: rgb(var(--warning, var(--dev3-warning))); }
+.dev3-ui.dev3-block progress.danger { color: rgb(var(--danger, var(--dev3-danger))); }
+.dev3-ui.dev3-block .spread + progress { margin-top: 6px; }
+
+/* Disclosure */
+.dev3-ui.dev3-block summary { width: fit-content; color: rgb(var(--dev3-text-secondary)); cursor: pointer; font-size: .8125rem; font-weight: 600; }
+.dev3-ui.dev3-block summary:hover { color: rgb(var(--dev3-text-primary)); }
+.dev3-ui.dev3-block summary::marker { color: rgb(var(--dev3-text-muted)); }
+
+/* While the fence is still arriving. */
+.dev3-ui.dev3-block-pending {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 52px;
+	margin: 14px 0;
+	padding: 0 16px;
+	border-radius: 12px;
+	background: linear-gradient(90deg, rgb(var(--dev3-surface-raised)) 0%, rgb(var(--dev3-surface-elevated)) 50%, rgb(var(--dev3-surface-raised)) 100%) 0 0 / 200% 100%;
+	box-shadow: inset 0 0 0 1px rgb(var(--dev3-border) / .6);
+	color: rgb(var(--dev3-text-muted));
+	font-size: .75rem;
+	animation: dev3-block-shimmer 1.6s linear infinite;
+}
+@keyframes dev3-block-shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .dev3-ui.dev3-block-pending { animation: none; } }
+
+/* A task or PR ref is a <button> chip: the kit's button lift and focus offset would move it inside a line of text. */
+.dev3-ui.dev3-block button[data-task-ref],
+.dev3-ui.dev3-block button[data-task-ref]:hover { transform: none; outline-offset: 0; }

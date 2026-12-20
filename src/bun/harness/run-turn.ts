@@ -3,6 +3,7 @@
  * ledger, the version refusal's input, and the deadlines. H4a's `harness` delivery arm calls this.
  */
 import { failedAgentExtension } from "./trusted-tier";
+import { harnessSkillsDir } from "./skills";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
@@ -157,6 +158,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				projectTrusted: turn.projectTrusted,
 				taskEnv: { DEV3_TASK_ID: turn.task.id, ...turn.taskEnv },
 				extensionPaths: turn.extensionPaths,
+				skillPaths: [harnessSkillsDir(turn.dev3Home)],
 				...(turn.trustedExtensions?.length ? { trustedExtensions: turn.trustedExtensions } : {}),
 				...(turn.approvals ? { approvals: true, ...(turn.liveConfirmMs ? { liveConfirmMs: turn.liveConfirmMs } : {}) } : {}),
 				...(decision ? { decision } : {}),

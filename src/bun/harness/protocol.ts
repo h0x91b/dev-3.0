@@ -43,6 +43,8 @@ export interface HarnessTurnRequest {
 	taskEnv: Record<string, string>;
 	/** pi extensions dev3 itself passes, loaded by pi's jiti. Never an installed extension's code. */
 	extensionPaths?: string[];
+	/** dev3's own harness-only skill dirs (`harnessSkillsDir`), loaded beside `~/.agents/skills`. */
+	skillPaths?: string[];
 	/** Installed extensions' agent parts (the trusted tier); the worker drops them on a `foreignCode` turn. */
 	trustedExtensions?: TrustedExtensionRef[];
 	appendSystemPrompt?: string[];

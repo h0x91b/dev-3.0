@@ -133,13 +133,13 @@ export function cancelGuard(signal: AbortSignal): ExtensionFactory {
  * templates, themes and a `SYSTEM.md` from the agent dir, with no consent; the harness turns all of that off.
  * Skills keep `~/.agents/skills` (HOME as pi reads it), where dev3 installs its own.
  */
-export function harnessLoaderSources(extensionPaths: string[] = [], home = process.env.HOME || homedir()) {
+export function harnessLoaderSources(extensionPaths: string[] = [], skillPaths: string[] = [], home = process.env.HOME || homedir()) {
 	const sharedSkills = join(home, ".agents", "skills");
 	return {
 		noExtensions: true,
 		additionalExtensionPaths: extensionPaths,
 		noSkills: true,
-		additionalSkillPaths: existsSync(sharedSkills) ? [sharedSkills] : [],
+		additionalSkillPaths: [...skillPaths, sharedSkills].filter((dir) => existsSync(dir)),
 		noPromptTemplates: true,
 		noThemes: true,
 		// A set source is never discovered: `<agentDir>/SYSTEM.md` would replace pi's base prompt. Empty means pi's own.
@@ -600,7 +600,7 @@ export function startHarnessTurn(
 			settingsManager,
 			// Never undefined: pi would then discover an `APPEND_SYSTEM.md` in the agent dir or the project.
 			appendSystemPrompt: request.appendSystemPrompt ?? [],
-			...harnessLoaderSources(request.extensionPaths),
+			...harnessLoaderSources(request.extensionPaths, request.skillPaths),
 			agentsFilesOverride: (base) => ({ agentsFiles: contextFilesFor(base.agentsFiles, request.cwd, request.foreignCode) }),
 			// The terminal protocol would contradict the harness body this turn carries (no panes, turns own the status).
 			skillsOverride: withoutTerminalSkills,
