@@ -180,7 +180,7 @@ const CLAUDE_IGNORED_ENTRIES = [".DS_Store", ".localized"];
 /** Files a running Claude Code holds for a moment: locks (`history.jsonl.lock`, `.oauth_refresh.lock`
  *  and its `.owner`), atomic-write temps (`*.tmp.<pid>`) and pid files. A link to one outlives it and,
  *  dangling, blocks every session of the account: a lock it can neither take nor clear. */
-const CLAUDE_TRANSIENT_PATTERNS = [/\.(lock|lck|pid)$/i, /\.lock\.owner$/i, /\.tmp(\.[\w-]+)*$/i];
+const CLAUDE_TRANSIENT_PATTERNS = [/\.(lock|lck|pid)$/i, /\.lock\.owner$/i, /\.tmp(\.[0-9a-f]+)*$/i];
 
 export function isTransientClaudeEntry(entry: string): boolean {
 	return CLAUDE_TRANSIENT_PATTERNS.some((pattern) => pattern.test(entry));
@@ -1197,11 +1197,24 @@ function removeDanglingTransientLinks(dir: string): void {
 		const linkPath = join(dir, entry);
 		try {
 			if (!lstatSync(linkPath).isSymbolicLink() || !isDanglingLink(linkPath)) continue;
-			unlinkLinkedSlot(linkPath);
-			log.info("Removed dangling link to a transient claude file", { entry });
+			if (unlinkSymlinkOnly(linkPath)) log.info("Removed dangling link to a transient claude file", { entry });
 		} catch (err) {
 			log.warn("Failed to remove dangling transient link", { entry, error: String(err) });
 		}
+	}
+}
+
+/** Plain `unlink`, never the rmdir fallback of `unlinkLinkedSlot`: in the gap after the lstat a
+ *  concurrent healer may have removed the link and Claude Code taken a mkdir-style lock in its
+ *  place. A directory there now (EISDIR/EPERM) is that live lock and stays; ENOENT means done. */
+export function unlinkSymlinkOnly(path: string): boolean {
+	try {
+		unlinkSync(path);
+		return true;
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException).code;
+		if (code === "ENOENT" || code === "EISDIR" || code === "EPERM") return false;
+		throw err;
 	}
 }
 

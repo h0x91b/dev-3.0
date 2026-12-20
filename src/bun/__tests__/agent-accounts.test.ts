@@ -9,6 +9,7 @@ import {
 	isPrivateClaudeEntry,
 	isTransientClaudeEntry,
 	healClaudeAccountDirs,
+	unlinkSymlinkOnly,
 	codexAccountDir,
 	codexAccountIdForHome,
 	completeClaudeLogin,
@@ -626,10 +627,10 @@ describe("claude account dir transient files", () => {
 	const LOCKS = [".storage-write.lock", ".oauth_refresh.lock", ".oauth_refresh.lock.owner", "history.jsonl.lock"];
 
 	it("classifies Claude Code's locks, temps and pid files as transient and nothing shared", () => {
-		for (const entry of [...LOCKS, "settings.json.tmp.68344837", "daemon.pid", "x.lck", "x.tmp"]) {
+		for (const entry of [...LOCKS, "settings.json.tmp.68344837", "x.tmp.1a2b.1734700000", "daemon.pid", "x.lck", "x.tmp"]) {
 			expect(isTransientClaudeEntry(entry), `${entry} is transient`).toBe(true);
 		}
-		for (const entry of ["history.jsonl", "settings.json", "projects", "locks-notes.md", "CLAUDE.md", "skills"]) {
+		for (const entry of ["history.jsonl", "settings.json", "projects", "locks-notes.md", "notes.tmp.md", "CLAUDE.md", "skills"]) {
 			expect(isTransientClaudeEntry(entry), `${entry} is shared`).toBe(false);
 		}
 	});
@@ -684,6 +685,32 @@ describe("claude account dir transient files", () => {
 
 		expectOnlyBrokenLocksGone(dir);
 		expect(lstatSync(join(userFolder, "history.jsonl.lock")).isSymbolicLink(), "the user's own folder is not touched").toBe(true);
+	});
+
+	it("heals a lock link whose old target was a dir and a link loop", async () => {
+		seedClaudeLogin();
+		const dir = claudeAccountDir((await importCurrentClaudeAccount(paths)).id, paths);
+		const lockDir = join(paths.claudeHome, "history.jsonl.lock");
+		mkdirSync(lockDir); // proper-lockfile takes its lock with mkdir
+		symlinkSync(lockDir, join(dir, "history.jsonl.lock"));
+		rmSync(lockDir, { recursive: true });
+		symlinkSync(join(dir, "loop.lock"), join(dir, "loop.lock"));
+
+		healClaudeAccountDirs(paths);
+
+		expect(() => lstatSync(join(dir, "history.jsonl.lock"))).toThrow();
+		expect(() => lstatSync(join(dir, "loop.lock"))).toThrow();
+	});
+
+	it("unlinks only a link: a live lock dir that took its place survives, a vanished one is done", () => {
+		const lockDir = join(root, "history.jsonl.lock");
+		mkdirSync(lockDir);
+		expect(unlinkSymlinkOnly(lockDir), "a real dir is never removed").toBe(false);
+		expect(lstatSync(lockDir).isDirectory()).toBe(true);
+		expect(unlinkSymlinkOnly(join(root, "gone.lock")), "a link another healer removed").toBe(false);
+		symlinkSync(join(root, "missing"), join(root, "dangling.lock"));
+		expect(unlinkSymlinkOnly(join(root, "dangling.lock"))).toBe(true);
+		expect(() => lstatSync(join(root, "dangling.lock"))).toThrow();
 	});
 
 	it("startup heal is a no-op when the switcher was never used", () => {
