@@ -3,7 +3,8 @@ import { MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES } from "../../shared/harness-conve
 import type { TranslationKey } from "../i18n";
 import { currentLocale, useT } from "../i18n";
 import { IMAGE_LIMITS, type TrayRefusal, imageSrc, type TrayImage } from "./composer-images";
-import type { TrayPaste } from "./composer-pastes";
+import type { TrayPaste, WindowRefusal } from "./composer-pastes";
+import { formatTokens } from "./composer-commands";
 import { PastedTextLabel } from "./MessagePastes";
 import { formatBytes } from "../utils/formatBytes";
 
@@ -76,16 +77,18 @@ const preview = (text: string) => (text.length > 300 ? `${text.slice(0, 300)}…
  * stayed out and why, and warns when the chosen model cannot see images: pi would only swap each one for a note the
  * user never sees.
  */
-export function AttachmentTray({ images, pastes, refused, blindModel, onRemoveImage, onRemovePaste }: {
+export function AttachmentTray({ images, pastes, refused, tooBig = null, blindModel, onRemoveImage, onRemovePaste }: {
 	images: readonly TrayImage[];
 	pastes: readonly TrayPaste[];
 	refused: readonly TrayRefusal[];
+	/** The draft is too big for the chosen model's context: Send waits, and this says why. */
+	tooBig?: WindowRefusal | null;
 	blindModel: string | null;
 	onRemoveImage: (key: string) => void;
 	onRemovePaste: (key: string) => void;
 }) {
 	const t = useT();
-	if (images.length === 0 && pastes.length === 0 && refused.length === 0) return null;
+	if (images.length === 0 && pastes.length === 0 && refused.length === 0 && !tooBig) return null;
 	return (
 		<div className="flex flex-col gap-1.5" data-testid="harness-attachment-tray">
 			{(images.length > 0 || pastes.length > 0) && (
@@ -108,6 +111,11 @@ export function AttachmentTray({ images, pastes, refused, blindModel, onRemoveIm
 				{images.length > 0 && blindModel && (
 					<p className="text-fg-2 text-pretty" data-testid="harness-images-blind">
 						{t("harness.imagesBlind", { model: blindModel })}
+					</p>
+				)}
+				{tooBig && (
+					<p className="text-pretty text-danger" data-testid="harness-tray-refused" data-reason="contextWindow">
+						{t(tooBig.pasted ? "harness.messageRefusedWindow" : "harness.messageRefusedWindowTyped", { tokens: formatTokens(tooBig.tokens), limit: formatTokens(tooBig.limit), window: formatTokens(tooBig.window), model: tooBig.model })}
 					</p>
 				)}
 				{refused.map((reason) => (

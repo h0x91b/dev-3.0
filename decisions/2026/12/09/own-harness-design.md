@@ -617,7 +617,7 @@ refuses while the setting is off.
   and never ends the first one's turn. `onStarted` fires once the worker holds the turn, so a Stop pressed while the
   turn starts is passed on and reaches pi's cancel guard. Lifecycle teardown (`destroyTaskPty`) ends a harness
   task's turn, waiting at most 15 s, before its worktree goes. Text deltas are coalesced (60 ms or 4 KB). A
-  message is capped at 100 000 chars, and the prompt and error a push carries are clipped.
+  message is capped at 100 000 chars (raised to about 1 MB by `decisions/2026/12/20/harness-message-limit-1mb.md`), and the prompt and error a push carries are clipped.
 - **Transcript reading:** the session file is read backwards, asynchronously, in 64 KB chunks. Each line's id,
   parent and role come from its first 512 bytes, which relies on pi's key order, with a full parse as the
   fallback. Only the user and assistant entries on the path are parsed. A line stays as the chunks it was read in and is

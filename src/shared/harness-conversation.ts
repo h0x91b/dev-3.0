@@ -118,8 +118,28 @@ export interface HarnessBlockFold {
 
 export const isPastedPart = (part: HarnessUserPart): part is HarnessPastedPart => part.kind === "pasted";
 
-/** A message longer than this is refused rather than sent; pasted text counts, as part of the prompt. */
-export const MAX_MESSAGE_CHARS = 100_000;
+/** A message longer than this is refused rather than sent; pasted text counts, as part of the prompt. About 1 MB. */
+export const MAX_MESSAGE_CHARS = 1_000_000;
+
+/**
+ * A message estimated past this share of the model's context window is refused before it is sent: it would leave no
+ * room to answer, and once stored it would stay the newest message of every later request.
+ */
+export const MESSAGE_WINDOW_SHARE = 0.8;
+
+/** A message's tokens as the context tools estimate them: four characters each. */
+export const messageTokens = (chars: number): number => Math.ceil(chars / 4);
+
+/** The most tokens one message may hold on a context window of `contextWindow` tokens. */
+export const windowMessageTokens = (contextWindow: number): number => Math.floor(contextWindow * MESSAGE_WINDOW_SHARE);
+
+/** The most characters one message may hold on that window: `overContextWindow` passes them and refuses one more. */
+export const windowMessageChars = (contextWindow: number): number => windowMessageTokens(contextWindow) * 4;
+
+/** Whether a message of `chars` characters is too big for a context window of `contextWindow` tokens; an unknown window passes. */
+export function overContextWindow(chars: number, contextWindow: number | null | undefined): boolean {
+	return typeof contextWindow === "number" && contextWindow > 0 && messageTokens(chars) > windowMessageTokens(contextWindow);
+}
 
 /** A paste this long becomes a chip instead of filling the message box. */
 export const PASTE_CHIP_MIN_LINES = 20;

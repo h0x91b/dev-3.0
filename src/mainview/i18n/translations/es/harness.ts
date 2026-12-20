@@ -133,6 +133,8 @@ const harness = {
 	"harness.pasteRefusedCount": "Un mensaje admite como máximo {max} textos pegados.",
 	"harness.pasteRefusedTotal": "Con ese texto pegado, el mensaje superaría los {max} caracteres.",
 	"harness.messageRefusedTotal": "Este mensaje supera los {max} caracteres: acórtalo o quita un texto pegado.",
+	"harness.messageRefusedWindow": "Este mensaje tiene unos {tokens} tokens; {model} admite hasta {limit} en un mensaje (el 80% de su ventana de {window}, para dejar sitio a la respuesta). Elige un modelo con más contexto o quita un texto pegado.",
+	"harness.messageRefusedWindowTyped": "Este mensaje tiene unos {tokens} tokens; {model} admite hasta {limit} en un mensaje (el 80% de su ventana de {window}, para dejar sitio a la respuesta). Elige un modelo con más contexto o acorta el mensaje.",
 	"harness.attachmentsCleared": "Los adjuntos de este borrador se quitaron para liberar memoria.",
 	"harness.attachments": "Adjuntos",
 	"harness.pastedText": "Texto pegado",

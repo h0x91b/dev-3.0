@@ -1,4 +1,4 @@
-import { composedPromptLength, type HarnessPastedPart, isChipPaste, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES, pastedLineCount } from "../../shared/harness-conversation";
+import { composedPromptLength, type HarnessModelOption, type HarnessPastedPart, isChipPaste, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES, messageTokens, overContextWindow, pastedLineCount, windowMessageTokens } from "../../shared/harness-conversation";
 import { api } from "../rpc";
 import type { TrayRefusal } from "./composer-images";
 import { type AttachmentRead, boundedReadCache } from "./read-cache";
@@ -18,6 +18,24 @@ export function trayPaste(text: string): TrayPaste {
 /** Whether the prompt the host would build from the box and the tray is past the message limit, counted as it counts. */
 export const overMessageLimit = (typed: string, pastes: readonly { text: string }[]): boolean =>
 	composedPromptLength(typed.trim(), pastes.map((paste) => paste.text)) > MAX_MESSAGE_CHARS;
+
+/** What a draft too big for the chosen model's context would be: its estimate, the window and the model; null when it fits or the window is unknown. */
+export interface WindowRefusal {
+	tokens: number;
+	/** The most one message may hold on this model: `MESSAGE_WINDOW_SHARE` of its window. */
+	limit: number;
+	window: number;
+	model: string;
+	/** Whether removing a pasted text is a way out. */
+	pasted: boolean;
+}
+
+export function windowRefusal(typed: string, pastes: readonly { text: string }[], model: HarnessModelOption | undefined): WindowRefusal | null {
+	if (!model?.contextWindow) return null;
+	const chars = composedPromptLength(typed.trim(), pastes.map((paste) => paste.text));
+	return overContextWindow(chars, model.contextWindow) 		? { tokens: messageTokens(chars), limit: windowMessageTokens(model.contextWindow), window: model.contextWindow, model: model.name || `${model.provider}/${model.id}`, pasted: pastes.length > 0 }
+		: null;
+}
 
 /**
  * Why a chip of `text` cannot join the tray, or null when it can. The host checks again; this names the limit before
