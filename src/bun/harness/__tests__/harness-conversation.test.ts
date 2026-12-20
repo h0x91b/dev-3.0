@@ -820,12 +820,12 @@ describe("harness conversations", () => {
 		const ids = { projectId: project.id, taskId: task.id, runId };
 		expect(pushes.filter((push) => push.kind.startsWith("subagent-"))).toEqual([
 			// The task keeps its lines; only what would hide or reorder text is made visible (review 2676 N4).
-			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan⟨U+202E⟩logs", role: "worker", model: "fake⟨U+202E⟩/m", task: "find⟨U+202E⟩it\n  then report", startedAt: "2026-12-18T00:00:00.000Z" },
+			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan⟨U+202E⟩logs", role: "worker", model: "fake⟨U+202E⟩/m", modelLabel: null, task: "find⟨U+202E⟩it\n  then report", startedAt: "2026-12-18T00:00:00.000Z" },
 			{ ...ids, kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "c1", name: "bash", args: { command: "ls" } },
 			{ ...ids, kind: "subagent-tool-progress", subagentId: "run-1:sub:1", toolCallId: "c1", tail: "a b" },
 			{ ...ids, kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "a b", isError: false, durationMs: 340, exitCode: 0 } },
 			{ ...ids, kind: "subagent-ended", subagentId: "run-1:sub:1", outcome: "settled", usage: { ...usage, cost: 0, billing: "api" }, durationMs: 1200 },
-			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:2", toolCallId: "call_s", label: "two", role: "scout", model: null, task: "t", startedAt: "2026-12-18T00:00:01.000Z" },
+			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:2", toolCallId: "call_s", label: "two", role: "scout", model: null, modelLabel: null, task: "t", startedAt: "2026-12-18T00:00:01.000Z" },
 			{ ...ids, kind: "subagent-tool-started", subagentId: "run-1:sub:2", toolCallId: "c2", name: "bash", args: { command: "make" } },
 			{ ...ids, kind: "subagent-tool-progress", subagentId: "run-1:sub:2", toolCallId: "c2", tail: "1" },
 			// An outcome outside the closed set reads as an error (review 2676 N3).

@@ -87,6 +87,7 @@ export type HarnessSubagentEvent =
 			label: string;
 			role: HarnessSubagentRole;
 			model?: string;
+			modelLabel?: string;
 			/** Clipped; the full task is the first message of the child's transcript. */
 			task: string;
 			startedAt: string;

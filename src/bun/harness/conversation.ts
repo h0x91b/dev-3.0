@@ -896,7 +896,7 @@ export class HarnessConversations {
 				const role = subagentRole(event.role);
 				// Clipped again once visible: each invisible character grows about tenfold (review 2676 R3).
 				const task = clip(visibleApprovalText(clip(typeof event.task === "string" ? event.task : "", SUBAGENT_EVENT_TASK_CHARS)), SUBAGENT_EVENT_TASK_CHARS);
-				this.deps.push({ ...ids, runId, kind: "subagent-started", subagentId, toolCallId: text(event.toolCallId) ?? "", label: visibleSummary(text(event.label, 80) ?? "subagent"), role, model: subagentModel(text(event.model)), task, startedAt: text(event.startedAt) ?? new Date().toISOString() });
+				this.deps.push({ ...ids, runId, kind: "subagent-started", subagentId, toolCallId: text(event.toolCallId) ?? "", label: visibleSummary(text(event.label, 80) ?? "subagent"), role, model: subagentModel(text(event.model)), modelLabel: subagentModel(text(event.modelLabel, 80)), task, startedAt: text(event.startedAt) ?? new Date().toISOString() });
 			} else if (event.type === "subagent_end") {
 				// A tail still waiting for its throttle would land after the end and reopen a closed card (review 2676 N2).
 				progress.endAll(`${subagentId}${SUBAGENT_KEY}`);

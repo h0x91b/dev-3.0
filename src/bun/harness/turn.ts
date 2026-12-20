@@ -622,6 +622,7 @@ export function startHarnessTurn(
 										const known = modelRuntime.getModel(wanted.provider, wanted.id);
 										return known ? pi.getSupportedThinkingLevels(known) : undefined;
 									},
+									modelLabel: (wanted) => modelRuntime.getModel(wanted.provider, wanted.id)?.name,
 									startChild: (child, onChildEvent, source) => {
 										// Every hook, decided once: a new one fails to compile here until it says what a child gets (review 2665 D3).
 										const childHooks: { [K in keyof Required<HarnessTurnHooks>]: HarnessTurnHooks[K] } = {

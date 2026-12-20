@@ -560,12 +560,30 @@ describe("runSubagent", () => {
 		children[0].onEvent({ type: "tool_execution_end", toolCallId: "c1", toolName: "read", result: {}, isError: false });
 		children[0].finish({ usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" } });
 		const { details } = await running;
+		expect(details.toolCalls).toBe(1);
 		expect(emitted.slice(1)).toEqual([
 			{ type: "subagent_event", subagentId: "run-1:sub:1", event: start },
 			{ type: "subagent_event", subagentId: "run-1:sub:1", event: { type: SUBAGENT_CONFIRM_WAIT, waiting: true } },
 			{ type: "subagent_event", subagentId: "run-1:sub:1", event: expect.objectContaining({ type: "tool_execution_end" }) },
 			{ type: "subagent_end", subagentId: "run-1:sub:1", outcome: "settled", usage: details.usage, durationMs: details.durationMs },
 		]);
+	});
+
+	it("names the child's model as the account does, on its start and in its details, and counts its tool calls", async () => {
+		const children: FakeChild[] = [];
+		const emitted: HarnessEvent[] = [];
+		const host = hostWith(children, { emit: (event) => emitted.push(event), modelLabel: (model) => (model.id === "parent-model" ? " Parent 5.5 " : undefined) });
+		const running = runSubagent(host, "call_1", { task: "t" }, PARENT.model, undefined);
+		await vi.waitFor(() => expect(children).toHaveLength(1));
+		expect(emitted[0]).toMatchObject({ type: "subagent_start", model: "fake/parent-model", modelLabel: "Parent 5.5" });
+		for (const id of ["c1", "c2"]) children[0].onEvent({ type: "tool_execution_start", toolCallId: id, toolName: "read", args: {} });
+		children[0].finish({});
+		expect((await running).details).toMatchObject({ modelLabel: "Parent 5.5", toolCalls: 2 });
+		// A model the account does not know keeps only its id.
+		const unknown = runSubagent(hostWith(children, { modelLabel: () => undefined }), "call_2", { task: "t" }, PARENT.model, undefined);
+		await vi.waitFor(() => expect(children).toHaveLength(2));
+		children[1].finish({});
+		expect((await unknown).details).not.toHaveProperty("modelLabel");
 	});
 
 	it("clips the task the start event carries", async () => {
