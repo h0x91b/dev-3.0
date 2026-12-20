@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useId, useState } from "react";
+import { createContext, memo, type ReactNode, useContext, useEffect, useId, useState } from "react";
 import type { HarnessToolResult } from "../../shared/harness-conversation";
 import Tooltip from "../components/Tooltip";
 import { ContextMarker } from "./ContextMarker";
@@ -109,7 +109,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 				type="button"
 				aria-label={said}
 				onClick={() => void copyTextToClipboard(text).then(setCopied)}
-				className="absolute right-1 top-1 flex size-7 items-center justify-center rounded-md bg-raised/80 text-fg-3 hover:bg-raised-hover hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:size-[44px] [@media(pointer:coarse)]:size-[44px]"
+				className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-3 hover:bg-raised-hover hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:size-[44px] [@media(pointer:coarse)]:size-[44px]"
 				data-testid="harness-tool-copy"
 			>
 				<svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
@@ -120,8 +120,6 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 	);
 }
 
-/** The kit's verdict pill per tool state that carries a word. */
-const TOOL_STATE_PILL: Record<ToolState, string> = { running: "accent", failed: "danger", unfinished: "warning", "not-run": "warning", waiting: "warning", done: "" };
 
 function StatusGlyph({ state }: { state: ToolState }) {
 	if (state === "running") return <span aria-hidden="true" className="size-3 shrink-0 rounded-full border-2 border-fg-3 border-t-transparent motion-safe:animate-spin" />;
@@ -140,7 +138,7 @@ function StatusGlyph({ state }: { state: ToolState }) {
 const BOX = "overflow-auto rounded-md bg-raised px-2.5 py-2 font-mono text-xs leading-relaxed text-fg-2";
 const CARD_BOX = `max-h-80 whitespace-pre ${BOX}`;
 /** A tab has the height to show it all, so its long lines wrap instead of scrolling sideways. */
-const TAB_BOX = `whitespace-pre-wrap break-words pr-9 ${BOX}`;
+const TAB_BOX = `whitespace-pre-wrap break-words ${BOX}`;
 
 /** The state as a word, for every state but `done`. */
 export function useToolStateWord(state: ToolState): string | null {
@@ -200,42 +198,82 @@ export function ToolMeta({ name, args, result, state }: Pick<ToolCardProps, "nam
 	);
 }
 
-/** A tool call's glyph, state word, name, summary and diff count: the row's one line, and the item tab's heading. */
+/** A tool call's glyph, tool chip, summary, and what it came to: a card's line and the item tab's heading (direction C). */
 export function ToolHeadline({ name, args, result, state, wrap = false }: Pick<ToolCardProps, "name" | "args" | "result" | "state"> & { wrap?: boolean }) {
 	const t = useT();
 	const word = useToolStateWord(state);
-	const summary = toolSummary(name, args);
-	const diff = diffLines(name, args, result);
-	const stat = diff ? diffStat(diff.join("\n")) : null;
 	return (
 		<>
 			<StatusGlyph state={state} />
-			{word && <span className="dev3-ui shrink-0"><span className={`pill ${TOOL_STATE_PILL[state]}`}>{word}</span></span>}
-			<span className="shrink-0 font-mono text-xs text-fg-3">{visibleApprovalText(name)}</span>
-			<span className={`min-w-0 flex-1 font-mono text-xs text-fg-2 ${wrap ? "break-all" : "truncate"}`}>{summary}</span>
+			<span className="shrink-0 rounded-md bg-edge/30 px-1.5 py-px font-mono text-micro font-semibold leading-4 text-fg-2">{visibleApprovalText(name)}</span>
+			<span className={`min-w-0 flex-1 font-mono text-xs text-fg ${wrap ? "break-all font-semibold" : "truncate"}`}>
+				{word && <span className="sr-only">{word}: </span>}
+				{toolSummary(name, args)}
+			</span>
 			{result?.contextReplacement !== undefined && (
-				<span className="shrink-0 text-xs text-fg-2" data-testid="harness-summarized">
+				<span className="shrink-0 text-xs text-fg-3" data-testid="harness-summarized">
 					{t("harness.summarized")}
 				</span>
 			)}
-			{stat && (
-				<span className="shrink-0 font-mono text-xs tabular-nums">
-					<span className="text-success">+{stat.added}</span> <span className="text-danger">−{stat.removed}</span>
-					{stat.partial && <span className="text-fg-muted" title={t("harness.diffPartial")}> …</span>}
-				</span>
-			)}
+			<ToolMeta name={name} args={args} result={result} state={state} />
 		</>
 	);
 }
 
-/** What a tool call did in full: its path, command or arguments, then its diff or output with Copy. */
+/** A framed block with a small heading and an optional action on its right: the command, the arguments, the output. */
+function DetailFrame({ label, action, children, testId }: { label: string; action?: ReactNode; children: ReactNode; testId?: string }) {
+	return (
+		<section className="min-w-0 overflow-hidden rounded-lg bg-raised shadow-[0_0_0_1px_rgb(var(--border-default)/0.5)]" data-testid={testId}>
+			<header className="flex min-h-8 items-center justify-between gap-2 border-b border-edge/30 py-0.5 pl-3 pr-1">
+				<h4 className="text-micro font-semibold uppercase tracking-wide text-fg-3">{label}</h4>
+				{action}
+			</header>
+			{children}
+		</section>
+	);
+}
+
+const PASSING_LINE = /^(\s*)([✓✔√])(.*)$/;
+
+/** One output line the way the mockup's block draws it: a passing line's tick in green, a failing line in red. */
+function OutputLine({ line }: { line: string }) {
+	const passing = PASSING_LINE.exec(line);
+	if (passing) {
+		return (
+			<span className="block">
+				{passing[1]}
+				<span className="text-success">{passing[2]}</span>
+				{visibleBidi(passing[3])}
+			</span>
+		);
+	}
+	return <span className={`block ${outputLineClass(line)}`}>{visibleBidi(line) || " "}</span>;
+}
+
+/** A runner's failing lines: a cross, a FAIL or ERROR verdict, a raised error, an errno. */
+function outputLineClass(line: string): string {
+	if (/^\s*(?:[✗✕✖×❌]|FAIL(?:ED)?\b|ERROR\b|error(?:\[\w+\])?:|fatal:|panic:)|\b[A-Z]\w*(?:Error|Exception):|\bE[A-Z]{3,}:/.test(line)) return "text-danger";
+	return "";
+}
+
+/** A value of an unknown tool's argument, on one line where it fits: strings bare, the rest as compact JSON. */
+function argValue(value: unknown): string {
+	return typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
+}
+
+/** What a tool call did in full: its path, command or arguments, what failed, then its diff or output, each framed. */
 export function ToolDetail({ name, args, result, tail, state, shortened = false, dropped = false, projectId, taskId, fill = false }: Omit<ToolCardProps, "id"> & { fill?: boolean }) {
 	const t = useT();
 	const box = fill ? TAB_BOX : CARD_BOX;
+	const body = fill ? "whitespace-pre-wrap break-words" : "max-h-80 whitespace-pre";
 	const diff = diffLines(name, args, result);
 	const output = result?.text ?? tail ?? "";
 	const copy = toolCopyText(name, args, result, tail);
 	const path = PATH_TOOLS.has(name) ? str(args.path) : "";
+	const failure = state === "failed" ? failureExcerpt(output, result?.exitCode) : null;
+	const failureLine = failure?.kind === "exit" ? t("harness.toolExit", { code: String(failure.code) }) : failure?.text;
+	const argRows = !PATH_TOOLS.has(name) && name !== "bash" ? Object.entries(args) : [];
+	const pre = `overflow-auto px-3 py-2 font-mono text-xs leading-relaxed text-fg-2 ${body}`;
 	return (
 		<>
 			{path && (
@@ -253,11 +291,35 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 			) : (
 				result?.contextReplacement !== undefined && <AgentView replacement={result.contextReplacement} box={box} />
 			)}
-			{name === "bash" && str(args.command) && <pre className={box}>{visibleBidi(`$ ${str(args.command)}`)}</pre>}
-			{!PATH_TOOLS.has(name) && name !== "bash" && <pre className={box}>{visibleBidi(JSON.stringify(args, null, 2))}</pre>}
-			<div className="relative">
+			{failureLine && (
+				<p className="flex min-w-0 items-start gap-2 rounded-lg bg-danger/[0.08] px-3 py-2 font-mono text-xs text-danger-strong" data-testid="harness-tool-failure-detail">
+					<span className="min-w-0 break-words">{visibleBidi(failureLine)}</span>
+				</p>
+			)}
+			{/* A tab's heading wraps the whole command already; a second copy earns its place only for a multi-line one. */}
+			{name === "bash" && str(args.command) && !(fill && !str(args.command).trim().includes("\n")) && (
+				<DetailFrame label={t("harness.toolCommand")}>
+					<pre className={pre}>{visibleBidi(`$ ${str(args.command)}`)}</pre>
+				</DetailFrame>
+			)}
+			{argRows.length > 0 && (
+				<DetailFrame label={t("harness.toolArguments")} testId="harness-tool-args">
+					<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 px-3 py-2 font-mono text-xs">
+						{argRows.map(([key, value]) => (
+							<div key={key} className="contents">
+								<dt className="text-fg-3">{visibleApprovalText(key)}</dt>
+								<dd className={`min-w-0 text-fg ${fill ? "whitespace-pre-wrap break-words" : "truncate"}`}>{visibleBidi(argValue(value))}</dd>
+							</div>
+						))}
+					</dl>
+				</DetailFrame>
+			)}
+			<DetailFrame
+				label={diff ? t("harness.toolChanges") : t("harness.toolOutput")}
+				action={copy && <CopyButton text={copy} label={copy.split("\n").some((line) => CLIP_MARKER.test(line)) ? t("harness.copyShortened") : diff ? t("harness.copyDiff") : t("harness.copyOutput")} />}
+			>
 				{diff ? (
-					<pre className={box} data-testid="harness-tool-diff">
+					<pre className={pre} data-testid="harness-tool-diff">
 						{diff.map((line, index) => (
 							<span key={index} className={`block ${diffLineClass(line)}`}>
 								{visibleBidi(line) || " "}
@@ -265,17 +327,15 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 						))}
 					</pre>
 				) : (
-					<pre className={`${box} ${state === "failed" ? "text-danger" : ""}`} data-testid="harness-tool-output">
-						{visibleBidi(output) || (state === "running" ? "" : t("harness.toolNoOutput"))}
+					<pre className={pre} data-testid="harness-tool-output">
+						{output
+							? lines(output).map((line, index) => <OutputLine key={index} line={line} />)
+							: state === "running"
+								? ""
+								: t("harness.toolNoOutput")}
 					</pre>
 				)}
-				{copy && (
-					<CopyButton
-						text={copy}
-						label={copy.split("\n").some((line) => CLIP_MARKER.test(line)) ? t("harness.copyShortened") : diff ? t("harness.copyDiff") : t("harness.copyOutput")}
-					/>
-				)}
-			</div>
+			</DetailFrame>
 		</>
 	);
 }
