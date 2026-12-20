@@ -752,6 +752,19 @@ describe("HarnessConversationView model switching (choice on the task)", () => {
 		for (const row of within(screen.getByTestId("harness-model-shortlist")).getAllByRole("radio")) expect(row.className).toContain("max-sm:!min-h-[44px]");
 	});
 
+	it("opens on the checked model when it is not the first row (review 2719 B2)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		request.listHarnessModels.mockResolvedValue(["one", "two", "three", "markdown", "five"].map((id) => ({ provider: "fake", id: `fake-${id}`, name: `Fake ${id}` })));
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		const chip = screen.getByTestId("harness-settings-chip");
+		await waitFor(() => expect(chip).toHaveTextContent("Fake markdown"));
+		fireEvent.click(chip);
+		const rows = await within(await screen.findByTestId("harness-model-shortlist")).findAllByRole("radio");
+		expect(rows[3]).toHaveAttribute("aria-checked", "true");
+		await waitFor(() => expect(document.activeElement).toBe(rows[3]));
+	});
+
 	it("keeps the current model checked and says why when the account's models cannot be listed", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation());
 		request.listHarnessModels.mockRejectedValue(new Error("offline"));

@@ -228,8 +228,8 @@
     const popoverTriggers = new Map();
 
     function popoverItems(panel) {
-      return [...panel.querySelectorAll('button, a[href], input, select, [tabindex]:not([tabindex="-1"])')]
-        .filter((item) => !item.disabled && item.offsetParent !== null);
+      return [...panel.querySelectorAll('button, a[href], input, select, [tabindex]')]
+        .filter((item) => !item.disabled && item.getAttribute("tabindex") !== "-1" && item.offsetParent !== null);
     }
 
     function closePopover(panel, restoreFocus = true) {

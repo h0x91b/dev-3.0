@@ -63,6 +63,18 @@ describe("bindPopover, as the app's React wrapper uses it", () => {
 		controller.abort();
 	});
 
+	it("opens on a roving group's tabbable member, never on a row the group took out of the tab order (review 2719 B2)", () => {
+		document.body.innerHTML = '<button id="t">Model</button><div id="p"><div role="radiogroup"><button role="radio" tabindex="-1">A</button><button role="radio" tabindex="-1">B</button><button id="c" role="radio" tabindex="0">C</button></div><a href="#x" tabindex="-1">X</a><button>More</button></div>';
+		const trigger = document.getElementById("t") as HTMLButtonElement;
+		const panel = document.getElementById("p") as HTMLDivElement;
+		const controller = new AbortController();
+		createOverlayKit(window).bindPopover(trigger, panel, controller.signal);
+		trigger.click();
+		expect(panel.dataset.open).toBe("true");
+		expect(document.activeElement).toBe(document.getElementById("c"));
+		controller.abort();
+	});
+
 	it("still opens, against the trigger, when data-popover-edge holds a selector that does not parse (review 2707 nit 3)", () => {
 		document.body.innerHTML = '<button id="t" data-popover-edge="[data-card">Usage</button><div id="p"><button>A</button></div>';
 		const trigger = document.getElementById("t") as HTMLButtonElement;
