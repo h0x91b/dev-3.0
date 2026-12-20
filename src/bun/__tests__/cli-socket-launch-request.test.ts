@@ -242,6 +242,8 @@ describe("task.move — agent-initiated launch approval", () => {
 		// Streamer mode masks the asker's text by its own board, and the dialog's #3 opens it there.
 		expect(payload.requesterProjectId).toBe("proj-asker");
 		expect(payload.requesterTaskId).toBe(REQUESTER_ID);
+		// No stored effort: the dialog's effort row offers Default.
+		expect(payload).not.toHaveProperty("taskThinkingLevel");
 
 		const launch = { variants: [{ agentId: "builtin-claude", configId: "claude-auto", accountId: null }] };
 		resolveAgentRequest(payload.requestId as string, { approved: true, launch });
@@ -266,6 +268,20 @@ describe("task.move — agent-initiated launch approval", () => {
 			// No --handoff-file: the child still gets dev3's own default note.
 			launcherNote: null,
 		}));
+	});
+
+	it("hands the dialog the target's stored effort so a kept pick does not wipe it (review 2680 delta N-b)", async () => {
+		setupBoard(makeTask({ harnessThinkingLevel: "high" }));
+		const pushFn = vi.fn();
+		vi.mocked(getPushMessage).mockReturnValue(pushFn);
+
+		const respPromise = handleRequest(moveRequest({ taskId: TARGET_ID, newStatus: "in-progress", projectId: "proj-1", sourceTaskId: REQUESTER_ID }));
+		await vi.waitFor(() => expect(pushFn).toHaveBeenCalled());
+		const payload = pushFn.mock.calls[0]![1] as Record<string, unknown>;
+		expect(payload.taskThinkingLevel).toBe("high");
+
+		resolveAgentRequest(payload.requestId as string, { approved: false });
+		expect((await respPromise).data).toEqual({ approved: false });
 	});
 
 	it("gives the child no handoff note when the caller says the requester cannot take a report", async () => {
@@ -346,6 +362,44 @@ describe("task.move — agent-initiated launch approval", () => {
 			error: "Preparation interrupted by app restart",
 		});
 		expect(data.getTask).toHaveBeenCalledTimes(2);
+	});
+
+	// A v1.67.0 CLI still fires every start of a bulk call at once, under one batch id.
+	it("asks starts sharing a batch id one at a time, and drops one whose CLI gave up before its turn", async () => {
+		const OTHER_ID = "task-oth33333-1111-2222-3333-444444444444";
+		const THIRD_ID = "task-thr44444-1111-2222-3333-444444444444";
+		const targets = [makeTask(), makeTask({ id: OTHER_ID, seq: 8, title: "Other task" }), makeTask({ id: THIRD_ID, seq: 9, title: "Third task" })];
+		const project = makeProject();
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadProjects).mockResolvedValue([project]);
+		vi.mocked(data.loadTasks).mockResolvedValue([...targets, requester]);
+		const pushFn = vi.fn();
+		vi.mocked(getPushMessage).mockReturnValue(pushFn);
+		vi.mocked(launchTaskWithAgentChoice).mockImplementation(async ({ taskId }) => [makeTask({ id: taskId, status: "in-progress" })]);
+		const start = (taskId: string, index: number, signal?: AbortSignal) => handleRequest(moveRequest({
+			taskId, newStatus: "in-progress", projectId: "proj-1", sourceTaskId: REQUESTER_ID, batch: { id: "legacy-batch-0001", size: 3, index },
+		}), signal);
+		const pushedTasks = () => pushFn.mock.calls.filter(([event]) => event === "agentLaunchRequested").map(([, p]) => (p as { taskId: string }).taskId);
+
+		const abandon = new AbortController();
+		const first = start(TARGET_ID, 0);
+		const second = start(OTHER_ID, 1, abandon.signal);
+		const third = start(THIRD_ID, 2);
+		await vi.waitFor(() => expect(pushedTasks()).toEqual([TARGET_ID]));
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(pushedTasks()).toEqual([TARGET_ID]);
+		// The pushed dialog is an ordinary one: no batch marker reaches the renderer.
+		expect(pushFn.mock.calls[0]![1]).not.toHaveProperty("batch");
+
+		abandon.abort();
+		expect((await second).ok).toBe(false);
+		resolveAgentRequest((pushFn.mock.calls[0]![1] as { requestId: string }).requestId, { approved: false });
+		expect((await first).data).toEqual({ approved: false });
+		await vi.waitFor(() => expect(pushedTasks()).toEqual([TARGET_ID, THIRD_ID]));
+
+		resolveAgentRequest((pushFn.mock.calls[1]![1] as { requestId: string }).requestId, { approved: false });
+		expect((await third).data).toEqual({ approved: false });
+		expect(launchTaskWithAgentChoice).not.toHaveBeenCalled();
 	});
 
 	it("lists the pending launch in approvals.list, and a decline launches nothing and clears it", async () => {

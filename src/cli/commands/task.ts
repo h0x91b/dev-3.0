@@ -19,7 +19,7 @@ import { readStdin } from "../stdin";
 import { singleTextInput } from "../text-input";
 import { launchAndPrepareTimeoutMs, launchApprovalTimeoutMs, withWaitHeartbeat } from "../launch-approval";
 import { readReasonFlag } from "../approval-reason";
-import { BULK_FLAGS, currentApprovalBatch, currentSoundBatch, readBulkTaskRefs, implicitTaskRef, runBulk } from "../bulk";
+import { BULK_FLAGS, currentApprovalBatch, currentQueuePosition, currentSoundBatch, readBulkTaskRefs, implicitTaskRef, runBulk } from "../bulk";
 import { describeDryRunTask, dryRunResolver, findCallerAmong } from "../bulk-resolve";
 import type { LaunchPreparationOutcome } from "../../shared/launch-preparation";
 import { handleTasks } from "./tasks";
@@ -1317,7 +1317,7 @@ async function moveTask(args: ParsedArgs, socketPath: string, context: CliContex
 	const handoffNote = readHandoffFile(args);
 	if (handoffNote) params.handoffNote = handoffNote;
 	if (suggestion) Object.assign(params, suggestion);
-	Object.assign(params, readReasonFlag(args), currentApprovalBatch(), currentSoundBatch());
+	Object.assign(params, readReasonFlag(args), currentQueuePosition(), currentSoundBatch());
 
 	// The approval dialog can sit open for minutes, so a move that might turn
 	// into one waits on the long timeout. A silent move still answers instantly.
@@ -1480,7 +1480,7 @@ function sessionActionParams(args: ParsedArgs, context: CliContext | null, usage
 	const projectId = resolveProjectId(args.flags.project, context);
 	if (projectId) params.projectId = projectId;
 	if (context?.taskId) params.sourceTaskId = context.taskId;
-	return { ...params, ...readReasonFlag(args), ...currentApprovalBatch() };
+	return { ...params, ...readReasonFlag(args), ...currentApprovalBatch(), ...currentQueuePosition() };
 }
 
 /**
@@ -1555,6 +1555,11 @@ async function wakeTaskCommand(args: ParsedArgs, socketPath: string, context: Cl
 	}
 }
 
+/** Starting or waking an agent is never bundled: one ordinary dialog per task, so each gets its own pick and the user's pace. */
+const ONE_BY_ONE_NOTICE = (verb: "start" | "wake", count: number) =>
+	`Asking the user to ${verb} ${count} tasks one at a time: each opens its own dialog in the dev-3.0 app (agent and account picked there). The next one opens once the previous is declined, or approved and ${verb === "start" ? "its task has started (worktree prepared)" : "woken"}. A declined task is skipped and the rest go on. Each result prints as it settles and the summary at the end; this can take a long time, so run it in the background.`;
+const ONE_BY_ONE_DRY_RUN = "asks the user in its own dialog, one task at a time";
+
 /** What one bulk `task move` does to a task, for `--dry-run`. */
 const BULK_MOVE_ASKS: Record<string, string> = {
 	completed: "asks the user (one batch dialog)",
@@ -1564,7 +1569,8 @@ const BULK_MOVE_ASKS: Record<string, string> = {
 
 /**
  * `dev3 task move --task a,b,c --status <s>`: the single move once per task.
- * Moves that ask the user run at once, so their requests share one dialog.
+ * Completions, cancels and resets run at once, so their requests share one dialog.
+ * Starts ask one at a time, each in its own launch dialog with its own agent pick.
  */
 async function moveTasksInBulk(refs: string[], args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<never> {
 	const status = args.flags.status;
@@ -1573,18 +1579,20 @@ async function moveTasksInBulk(refs: string[], args: ParsedArgs, socketPath: str
 	if ("as-sender" in args.flags) exitUsage("--as-sender takes one task at a time.");
 	const force = args.flags.force === "true";
 	const activation = ACTIVE_STATUSES.includes(status as TaskStatus);
-	const asks = !force && (status in BULK_MOVE_ASKS || (activation && !!context?.taskId));
+	const startsAgents = !force && activation && !!context?.taskId;
 	const label = STATUS_LABELS[status as TaskStatus] || `custom column ${status.slice(0, 8)}`;
 	if (status in BULK_MOVE_ASKS) await refuseCallerInBulk(`task move --status ${status}`, refs, args, socketPath, context);
 	return runBulk({
 		command: "task move",
 		args, refs,
 		positionalIsId: true,
-		approval: asks,
-		approvalNotice: `Asking the user about ${refs.length} tasks in one dialog in the dev-3.0 app (up to 10 minutes). Each task still gets its own checks; the results print when every task is settled.`,
+		approval: force ? undefined : status in BULK_MOVE_ASKS ? "batch" : startsAgents ? "one-by-one" : undefined,
+		approvalNotice: startsAgents
+			? ONE_BY_ONE_NOTICE("start", refs.length)
+			: `Asking the user about ${refs.length} tasks in one dialog in the dev-3.0 app (up to 10 minutes). Each task still gets its own checks; the results print when every task is settled.`,
 		run: (rowArgs) => moveTask(rowArgs, socketPath, context),
 		resolve: dryRunResolver(socketPath, args, context),
-		describe: (task) => `would move ${describeDryRunTask(task)} → ${label}${force ? " without asking (--force)" : BULK_MOVE_ASKS[status] ? ` — ${BULK_MOVE_ASKS[status]}` : activation && context?.taskId ? " — asks the user to start it (one batch dialog)" : ""}`,
+		describe: (task) => `would move ${describeDryRunTask(task)} → ${label}${force ? " without asking (--force)" : BULK_MOVE_ASKS[status] ? ` — ${BULK_MOVE_ASKS[status]}` : startsAgents ? ` — ${ONE_BY_ONE_DRY_RUN}` : ""}`,
 	});
 }
 
@@ -1596,7 +1604,10 @@ async function refuseCallerInBulk(command: string, refs: string[], args: ParsedA
 	exitUsage(`dev3 ${command} with several tasks cannot include this task itself (${formatTaskRef(own.seq)}): approving it would end this session before the other results print. Leave it out, then run the single command for it last.`);
 }
 
-/** `dev3 task hibernate|wake --task a,b,c`. From inside a task each may ask the user: those share one dialog. */
+/**
+ * `dev3 task hibernate|wake --task a,b,c`. From inside a task each may ask the user:
+ * hibernates share one dialog, wakes ask one at a time (a resume picks its account).
+ */
 async function sessionActionInBulk(
 	command: string,
 	verb: "hibernate" | "wake",
@@ -1612,11 +1623,13 @@ async function sessionActionInBulk(
 		args, refs,
 		positionalIsId: true,
 		rowJson: true,
-		approval: !!context?.taskId,
-		approvalNotice: `Asking the user about ${refs.length} tasks in one dialog in the dev-3.0 app (a task that is not running is ${verb === "hibernate" ? "refused" : "handled"} without asking).`,
+		approval: !context?.taskId ? undefined : verb === "hibernate" ? "batch" : "one-by-one",
+		approvalNotice: verb === "hibernate"
+			? `Asking the user about ${refs.length} tasks in one dialog in the dev-3.0 app (a task that is not running is refused without asking).`
+			: ONE_BY_ONE_NOTICE("wake", refs.length),
 		run: (rowArgs) => single(rowArgs, socketPath, context),
 		resolve: dryRunResolver(socketPath, args, context),
-		describe: (task) => `would ${verb} ${describeDryRunTask(task)}${context?.taskId ? " — asks the user when the task is running (one batch dialog)" : ""}`,
+		describe: (task) => `would ${verb} ${describeDryRunTask(task)}${!context?.taskId ? "" : verb === "hibernate" ? " — asks the user when the task is running (one batch dialog)" : ` — ${ONE_BY_ONE_DRY_RUN}`}`,
 	});
 }
 

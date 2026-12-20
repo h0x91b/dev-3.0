@@ -18,7 +18,7 @@ vi.mock("../../rpc", () => ({
 		request: {
 			getSystemMemory: vi.fn().mockResolvedValue(null),
 			getSystemLoad: vi.fn().mockResolvedValue(null),
-			getTmuxServerNotice: vi.fn().mockResolvedValue({ predatesLaunchd: false, staleBinary: null }),
+			getTmuxServerNotice: vi.fn().mockResolvedValue({ versionSkew: null }),
 			isProjectTerminalRunning: vi.fn().mockResolvedValue(false),
 			getTasks: vi.fn(),
 			applyUpdate: vi.fn(),
@@ -1899,7 +1899,7 @@ describe("GlobalHeader — narrow viewport action sheet", () => {
 	// A server that lost folder access breaks every terminal; the phone is where the old toast went unseen.
 	it("keeps the stale tmux server warning on the bar, icon-only, instead of folding it into the sheet", async () => {
 		const user = userEvent.setup();
-		mockedApi.request.getTmuxServerNotice.mockResolvedValueOnce({ predatesLaunchd: false, staleBinary: "deleted" });
+		mockedApi.request.getTmuxServerNotice.mockResolvedValueOnce({ versionSkew: { serverVersion: "3.6a", clientVersion: "3.7" } });
 		renderHeader({ screen: "project", projectId: "p1" }, [project1, project2], vi.fn());
 		const pill = await screen.findByTestId("tmux-server-pill");
 		expect(pill).toHaveAccessibleName(/^Restart terminals: /);

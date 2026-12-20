@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HarnessSignInProvider, HarnessSignInState } from "../../../shared/harness-accounts";
-import { harnessApiKeyOptions, harnessSignInDetail, harnessSignInChoices, harnessSignInLabel, parseHarnessSignIns } from "../../../shared/harness-accounts";
+import { harnessApiKeyOptions, harnessSignInDetail, harnessSignInChoices, harnessSignInLabel, harnessSignInName, parseHarnessSignIns } from "../../../shared/harness-accounts";
 import { listAgentAccounts, type AccountPaths } from "../../agent-accounts";
 import type { HarnessSignInHandlers, HarnessSignInResult } from "../account-worker";
 import {
@@ -17,10 +17,13 @@ import {
 	harnessAccountDir,
 	harnessComposerAccounts,
 	listHarnessAccounts,
+	readHarnessContextLimits,
+	readPiCompactionReserve,
 	registerHarnessAccount,
 	removeHarnessAccount,
 	renameHarnessAccount,
 	setDefaultHarnessAccount,
+	writeHarnessContextLimits,
 } from "../accounts";
 import type { WorkerToHost } from "../protocol";
 import { HarnessSignIns, type SignInWorker, signInFailure } from "../sign-in";
@@ -172,8 +175,8 @@ describe("isolation from terminal agents' accounts", () => {
 		registerHarnessAccount(unsigned, "Empty", root);
 		expect(harnessComposerAccounts(root)).toEqual({
 			accounts: [
-				{ id, label: "Claude", email: null, signedIn: true },
-				{ id: unsigned, label: "Empty", email: null, signedIn: false },
+				{ id, label: "Claude", email: null, signedIn: true, signIns: [{ provider: "anthropic", type: "api_key" }] },
+				{ id: unsigned, label: "Empty", email: null, signedIn: false, signIns: [] },
 			],
 			activeId: id,
 		});
@@ -191,7 +194,15 @@ describe("provider labels", () => {
 
 	it("names a sign-in by what the user subscribes to, and lists subscriptions first", () => {
 		expect(harnessSignInChoices(providers).map((p) => p.id)).toEqual(["anthropic", "openai", "github-copilot", "google"]);
-		expect(providers.map(harnessSignInLabel)).toEqual(["Google", "GitHub Copilot", "ChatGPT", "Claude"]);
+		expect(providers.map(harnessSignInLabel)).toEqual(["Google", "GitHub Copilot", "ChatGPT (OpenAI)", "Claude"]);
+	});
+
+	it("names a sign-in on an account the way its button did, so the two ChatGPT sign-ins and an OpenAI key tell apart", () => {
+		expect(harnessSignInName({ provider: "openai", type: "oauth" })).toBe("ChatGPT (OpenAI)");
+		expect(harnessSignInName({ provider: "openai-codex", type: "oauth" })).toBe("ChatGPT (Codex)");
+		expect(harnessSignInName({ provider: "openai", type: "api_key" })).toBe("OpenAI");
+		expect(harnessSignInName({ provider: "anthropic", type: "oauth" })).toBe("Claude");
+		expect(harnessSignInName({ provider: "newcomer", type: "oauth" })).toBe("newcomer");
 	});
 
 	it("offers only known subscriptions, keeps an unknown one's API key, and hides the runtime's own gateway", () => {
@@ -526,5 +537,28 @@ describe("sign-in sessions on the host", () => {
 		const first = readFileSync(join(root, "device-id"), "utf8");
 		expect(first).toMatch(/^[0-9a-f-]{36}$/);
 		await signIns.closeAll();
+	});
+});
+
+describe("context limits (H10c)", () => {
+	it("keeps them in dev3's own file in the account dir, cleaned, and reads none when absent or broken", () => {
+		const id = signedInAccount();
+		expect(readHarnessContextLimits(id, root)).toEqual({});
+		const stored = writeHarnessContextLimits(id, { soft: 0.5, hard: "x" as never, models: { "anthropic/m": { hard: 0.9 }, "no-slash": { soft: 0.2 } } }, root);
+		expect(stored).toEqual({ soft: 0.5, models: { "anthropic/m": { hard: 0.9 } } });
+		expect(readHarnessContextLimits(id, root)).toEqual(stored);
+		expect(tree(harnessAccountDir(root, id))).toEqual(["auth.json", "dev3-context-limits.json"]);
+		writeFileSync(join(harnessAccountDir(root, id), "dev3-context-limits.json"), "{broken");
+		expect(readHarnessContextLimits(id, root)).toEqual({});
+	});
+
+	it("reads the reserveTokens the account's own pi settings set, globally and per model", () => {
+		const id = signedInAccount();
+		expect(readPiCompactionReserve(id, root)).toEqual({ global: null, models: {} });
+		writeFileSync(
+			join(harnessAccountDir(root, id), "settings.json"),
+			JSON.stringify({ compaction: { reserveTokens: 4096, modelOverrides: { "anthropic/a": { reserveTokens: 1000 }, "anthropic/b": { keepRecentTokens: 5 } } } }),
+		);
+		expect(readPiCompactionReserve(id, root)).toEqual({ global: 4096, models: { "anthropic/a": 1000 } });
 	});
 });

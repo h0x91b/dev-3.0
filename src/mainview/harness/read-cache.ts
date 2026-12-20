@@ -1,0 +1,75 @@
+import { useEffect, useState } from "react";
+
+/**
+ * What a stored message's attachment reads to, kept per message so a row re-renders without reading the session
+ * again. Bounded by size, not count: a few large screenshots or pastes must not stay pinned for the app's life
+ * (review 2693 W3). A failed read is told apart from a gone one and is never kept, so it can be retried (n2).
+ */
+
+/** The read failed (a timeout, a remote blip): unlike `null`, the host never said the attachment is gone. */
+export const READ_FAILED: unique symbol = Symbol("read-failed");
+export type AttachmentRead = string | null | typeof READ_FAILED;
+
+export function boundedReadCache(maxChars: number) {
+	const cache = new Map<string, { value: Promise<AttachmentRead>; chars: number }>();
+	let cached = 0;
+	const trim = () => {
+		for (const [key, entry] of cache) {
+			if (cached <= maxChars) return;
+			cache.delete(key);
+			cached -= entry.chars;
+		}
+	};
+	return {
+		read(key: string, load: () => Promise<string | null>): Promise<AttachmentRead> {
+			const hit = cache.get(key);
+			if (hit) {
+				// Most recently used last: the trim drops the oldest first.
+				cache.delete(key);
+				cache.set(key, hit);
+				return hit.value;
+			}
+			const entry = { value: Promise.resolve<AttachmentRead>(null), chars: 0 };
+			entry.value = load().then(
+				(value) => {
+					if (cache.get(key) === entry && value) {
+						entry.chars = value.length;
+						cached += entry.chars;
+						trim();
+					}
+					return value;
+				},
+				() => {
+					if (cache.get(key) === entry) cache.delete(key);
+					return READ_FAILED;
+				},
+			);
+			cache.set(key, entry);
+			return entry.value;
+		},
+		chars: () => cached,
+		clear() {
+			cache.clear();
+			cached = 0;
+		},
+	};
+}
+
+/** A stored attachment's read once `wanted`, and a retry for a failed one; undefined while it loads. */
+export function useAttachmentRead(read: () => Promise<AttachmentRead>, key: string, wanted: boolean): [AttachmentRead | undefined, () => void] {
+	const [state, setState] = useState<{ key: string; value: AttachmentRead | undefined }>({ key, value: undefined });
+	const [attempt, setAttempt] = useState(0);
+	useEffect(() => {
+		if (!wanted) return;
+		let live = true;
+		void read().then((value) => live && setState({ key, value }));
+		return () => {
+			live = false;
+		};
+	}, [key, wanted, attempt]);
+	const retry = () => {
+		setState({ key, value: undefined });
+		setAttempt((n) => n + 1);
+	};
+	return [state.key === key ? state.value : undefined, retry];
+}

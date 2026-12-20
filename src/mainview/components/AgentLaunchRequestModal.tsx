@@ -338,11 +338,18 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 				{/* Only the content scrolls — a blocked CLI waits on the footer answer,
 				    so Decline/Launch must stay visible on a short viewport. */}
 				<div className="px-6 py-4 space-y-3 flex-1 min-h-0 overflow-y-auto">
-					<div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-accent/15 text-accent text-xs font-medium">
-						<span className="text-sm leading-none" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
-							{"\u{F06A9}"}
-						</span>
-						{t("confirmDialog.agentBadge")}
+					<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+						<div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-accent/15 text-accent text-xs font-medium">
+							<span className="text-sm leading-none" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
+								{"\u{F06A9}"}
+							</span>
+							{t("confirmDialog.agentBadge")}
+						</div>
+						{request.queuePosition && (
+							<span className="text-fg-3 text-xs tabular-nums" data-testid="agent-launch-queue-position">
+								{t("agentLaunch.queuePosition", { index: String(request.queuePosition.index + 1), total: String(request.queuePosition.size) })}
+							</span>
+						)}
 					</div>
 
 					<h2 id="agent-launch-title" className="text-fg text-lg font-semibold">
@@ -512,6 +519,11 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 										bedrockProfile={variant.bedrockProfile}
 										onBedrockProfileChange={(bedrockProfile) => updateVariants((prev) =>
 											prev.map((v, i) => (i === index ? { ...v, bedrockProfile } : v)),
+										)}
+										thinkingLevel={variant.harnessThinkingLevel}
+										taskThinkingLevel={request.taskThinkingLevel ?? null}
+										onThinkingLevelChange={(harnessThinkingLevel) => updateVariants((prev) =>
+											prev.map((v, i) => (i === index ? { ...v, harnessThinkingLevel } : v)),
 										)}
 										// Labels once, above the first row only — repeating them per
 										// variant is the vertical bloat the Launch modal already rejected.

@@ -17,7 +17,8 @@ import { autoCandidateTotal, autoReasonText, useAutoAccountPreview } from "./aut
 import type { CodingAgent } from "../../shared/types";
 import { findAgentConfig } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
-import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignInState, dev3FallbackAccount, harnessAccountEmail, harnessProviderName } from "../../shared/harness-accounts";
+import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignInState, dev3FallbackAccount, harnessAccountEmail } from "../../shared/harness-accounts";
+import HarnessAccountName, { harnessSignInKindText } from "../harness/HarnessAccountName";
 import HarnessSignInModal from "./global-settings/HarnessSignInModal";
 import type {
 	AgentRateLimitSnapshot,
@@ -684,7 +685,7 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 		label: account.label,
 		sub:
 			account.signIns.length > 0
-				? account.signIns.map((signIn) => (signIn.email ? `${harnessProviderName(signIn.provider)} (${signIn.email})` : harnessProviderName(signIn.provider))).join(" · ")
+				? account.signIns.map((signIn) => (signIn.email ? `${harnessSignInKindText(t, signIn)} · ${signIn.email}` : harnessSignInKindText(t, signIn))).join(" · ")
 				: t("harnessAccounts.notSignedIn"),
 		planLabel: null,
 		workspaceLabel: null,
@@ -712,8 +713,7 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 					{"\u{F0004}"}
 				</span>
 				<span title={email ? undefined : label} className={`truncate ${active ? "streamer-private" : ""}`} data-testid="dev3-account-label">
-					{label}
-					{email && email !== label && <span className="text-fg-muted"> · {email}</span>}
+					{active ? <HarnessAccountName t={t} label={label} email={email} signIns={active.signIns} /> : label}
 				</span>
 				<span aria-hidden className="text-micro leading-none shrink-0 text-fg-muted" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
 					{"\u{F0140}"}

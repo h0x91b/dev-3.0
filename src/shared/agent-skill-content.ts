@@ -124,7 +124,7 @@ The title is auto-generated from the description's first 80 characters. If it en
 
 **Respect user-edited titles.** If \`dev3 current\` marks one \`(user-edited — do NOT rename)\`, skip the rename and never pass \`--force\`.
 
-\`--task <id>\` targets a task other than the auto-detected one (\`task show|update|move\`, \`note\`, \`overview\`, \`label add\`). **Many tasks: one call**, never a loop — \`--task a,b,c\` or \`--tasks-from -\` on \`task move|hibernate|wake|update\`, \`note add\`, \`label add\`: approvals share one dialog, a result per task, exit ${CLI_EXIT_CODE_BULK_PARTIAL_FAILURE} = mixed.
+\`--task <id>\` targets a task other than the auto-detected one (\`task show|update|move\`, \`note\`, \`overview\`, \`label add\`). **Many tasks: one call**, never a loop — \`--task a,b,c\` or \`--tasks-from -\` on \`task move|hibernate|wake|update\`, \`note add\`, \`label add\`: cancels, completions, hibernates share one dialog; starts and wakes ask one by one (slow: run in background), a result per task, exit ${CLI_EXIT_CODE_BULK_PARTIAL_FAILURE} = mixed.
 
 Labels, same session-start pass: \`dev3 label list\` first and reuse existing ones, aiming for **1-2 meaningful labels**; no good fit → create **one short reusable label** (\`dev3 label create "name"\`) and attach it at once. \`dev3 label add <id> [<id>...]\` attaches them — creating without attaching does **not** complete this step. Keep existing task labels: no spam, no near-duplicates, no workflow-state labels (\`in-progress\`, \`review\`, \`blocked\`).
 

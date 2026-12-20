@@ -25,7 +25,7 @@ vi.mock("electrobun/bun", () => ({
 
 vi.mock("../../tmux", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../tmux")>()),
-	tmux: { listSessions: mocks.listSessions, stopServer: mocks.stopServer, serverPredatesLaunchd: () => false, serverBinaryStale: () => null },
+	tmux: { listSessions: mocks.listSessions, stopServer: mocks.stopServer, serverVersionSkew: async () => null },
 }));
 
 vi.mock("../../data", () => ({

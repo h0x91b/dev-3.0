@@ -9,12 +9,11 @@ import { join, relative } from "node:path";
 import { callSummary, SUBAGENT_EXTENSION } from "./approvals";
 
 export { SUBAGENT_EXTENSION };
-import type { HarnessEvent, HarnessSubagentRole, HarnessTurnUsage, HarnessTurnOutcome, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmSubagent, type HarnessEvent, type HarnessSubagentEvent, type HarnessSubagentRole, type HarnessTurnUsage, type HarnessTurnOutcome, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, SUBAGENT_EVENT_TASK_CHARS, SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory, HarnessTurnHandle } from "./turn";
+import { HARNESS_THINKING_LEVELS } from "../../shared/harness-conversation";
 
-export const SUBAGENT_TOOL = "subagent";
 /** Children's session files, inside the task's conversation folder: older builds read that folder non-recursively. */
-export const SUBAGENT_DIR = "subagents";
 export const SUBAGENT_ROLES: readonly HarnessSubagentRole[] = ["worker", "scout"];
 /** The scout's whole tool list: it reads, so it never waits for an approval. */
 export const SCOUT_TOOLS: readonly string[] = ["read", "grep", "find", "ls"];
@@ -22,6 +21,8 @@ export const MAX_LIVE_SUBAGENTS = 4;
 /** What the parent's model gets of a child's answer, at most; the tail is kept, where an answer concludes. */
 export const SUBAGENT_RESULT_LIMIT = 50_000;
 export const MAX_TASK_CHARS = 100_000;
+/** The child's events the host sees, on the parent's run: its tool calls and its waits for the user, never its text. */
+const FORWARDED_CHILD_EVENTS = new Set(["tool_execution_start", "tool_execution_update", "tool_execution_end", SUBAGENT_CONFIRM_WAIT]);
 const MAX_LABEL_CHARS = 80;
 const PROGRESS_LINES = 20;
 
@@ -58,6 +59,8 @@ export interface SubagentParams {
 	label?: string;
 	role?: HarnessSubagentRole;
 	model?: string;
+	/** The child's effort, checked against its model's levels; omitted: the task's, else the account's default for the child's model. */
+	thinkingLevel?: string;
 	timeoutMinutes?: number;
 }
 
@@ -71,8 +74,13 @@ export interface SubagentNotRun {
 
 /** The tool result's details: what the parent transcript records of a child, and what the meter adds. */
 export interface SubagentDetails {
-	/** The parent's tool call id: stable across reloads, the inspector's tab id. */
+	/**
+	 * The child's run id, `<parent run>:sub:<spawn>`: unique in the task and stored, so stable across reloads (the
+	 * inspector's tab id). Never the tool call id, which providers may repeat or leave empty (review 2676 W1).
+	 */
 	subagentId: string;
+	/** The parent's `subagent` call this child answers. */
+	toolCallId: string;
 	label: string;
 	role: HarnessSubagentRole;
 	model?: string;
@@ -97,7 +105,7 @@ export interface SubagentDetails {
 export const NO_USAGE: HarnessTurnUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" };
 
 /** Starts a child turn: `startHarnessTurn` with the parent's pi and agent dir, passed in so this file never imports it. */
-export type StartChildTurn = (request: HarnessTurnRequest, onEvent: (event: HarnessEvent) => void) => HarnessTurnHandle;
+export type StartChildTurn = (request: HarnessTurnRequest, onEvent: (event: HarnessEvent) => void, source: HarnessConfirmSubagent) => HarnessTurnHandle;
 
 /**
  * pi's session id for one spawn: unique per parent run and spawn, never derived from the tool call id alone, which
@@ -121,6 +129,23 @@ export function subagentWallMs(timeoutMinutes: number | undefined, limits: Subag
 	return Math.min(timeoutMinutes * 60_000, limits.maxWallMs);
 }
 
+/**
+ * Why the call's effort cannot run on the child's model, or null when it can. A model the account does not know is left
+ * to the child's turn, which refuses it with its own error.
+ */
+export function subagentThinkingLevelError(
+	level: string | undefined,
+	model: { provider: string; id: string } | undefined,
+	levelsOf: ((model: { provider: string; id: string }) => readonly string[] | undefined) | undefined,
+): string | null {
+	if (level === undefined) return null;
+	// pi's schema check already refuses a word outside the enum; a caller that skips it (codemode) still lands here.
+	if (!(HARNESS_THINKING_LEVELS as readonly string[]).includes(level)) return `thinkingLevel must be one of ${HARNESS_THINKING_LEVELS.join(", ")}`;
+	const levels = model && levelsOf?.(model);
+	if (!model || !levels || levels.includes(level)) return null;
+	return `thinkingLevel "${level}" is not available on ${model.provider}/${model.id}; supported levels: ${levels.join(", ")}`;
+}
+
 /** The child's turn: the parent's account, worktree, trust and approvals, with a clean context and its own session. */
 export function subagentRequest(
 	parent: HarnessTurnRequest,
@@ -138,6 +163,8 @@ export function subagentRequest(
 		sessionId: subagentSessionId(parent.sessionId, parent.runId, spawn),
 		prompt: params.task,
 		...(model ? { model } : {}),
+		// The call's effort (already checked), else the task's, which pi clamps to the child's model.
+		...(params.thinkingLevel ? { thinkingLevel: params.thinkingLevel } : parent.thinkingLevel ? { thinkingLevel: parent.thinkingLevel } : {}),
 		foreignCode: parent.foreignCode,
 		...(parent.projectTrusted !== undefined ? { projectTrusted: parent.projectTrusted } : {}),
 		taskEnv: { ...parent.taskEnv, DEV3_SUBAGENT: "1" },
@@ -145,8 +172,10 @@ export function subagentRequest(
 		...(parent.trustedExtensions ? { trustedExtensions: parent.trustedExtensions } : {}),
 		appendSystemPrompt: [SUBAGENT_PREAMBLE],
 		...(parent.defaultTools ? { defaultTools: parent.defaultTools } : {}),
-		// A child never waits live for the user yet: its gated batch parks, which for a one-shot child means not run.
-		...(parent.approvals ? { approvals: true } : {}),
+		// The hard limit holds for a child's session too; it gets no soft-limit words, having no context tools.
+		...(parent.contextLimits ? { contextLimits: parent.contextLimits } : {}),
+		// A child asks live through the parent's card; unanswered, its batch parks, which for a one-shot child means not run.
+		...(parent.approvals ? { approvals: true, ...(parent.liveConfirmMs ? { liveConfirmMs: parent.liveConfirmMs } : {}) } : {}),
 		subagent: {
 			role: params.role ?? "worker",
 			...(parentSessionFile ? { parentSession: relative(sessionDir, parentSessionFile) } : {}),
@@ -213,6 +242,12 @@ export class SubagentPool {
 		return this.live.size;
 	}
 
+	/** Hands the user's answer to the live child waiting on that confirm; false when none is. */
+	answerConfirm(answer: HarnessConfirmAnswer): boolean {
+		for (const handle of this.live) if (handle.answerConfirm(answer)) return true;
+		return false;
+	}
+
 	/** The parent stops: every live child is stopped and every waiting call gives up. */
 	async stopAll(graceMs: number): Promise<void> {
 		this.stopped = true;
@@ -244,6 +279,8 @@ function clipTail(text: string, limit: number): { text: string; truncated: boole
 
 /** Dollars only for what the account pays per token: a subscription's list price is not the user's bill. */
 function formatCost(usage: HarnessTurnUsage): string {
+	// Nothing spent: a child that never reached its model has no price to show (review 2665 D5).
+	if (usage.input + usage.output + usage.cacheRead + usage.cacheWrite === 0) return "";
 	if (usage.billing === "subscription") return ", on a subscription";
 	if (!usage.priced) return ", unpriced";
 	return `, $${usage.cost.toFixed(4)}`;
@@ -289,6 +326,10 @@ export interface SubagentToolHost {
 	/** The parent's session file once it exists: the child's header points back at it. */
 	parentSessionFile: () => string | undefined;
 	limits?: Partial<SubagentLimits>;
+	/** The parent turn's own event stream: the host learns of each child through it. */
+	emit?: (event: HarnessSubagentEvent) => void;
+	/** A model's effort levels (pi's `getSupportedThinkingLevels`); undefined for a model the account does not know. */
+	thinkingLevels?: (model: { provider: string; id: string }) => readonly string[] | undefined;
 }
 
 /** Runs one child to its end under the wall and idle deadlines and the parent's stop. */
@@ -306,9 +347,9 @@ export async function runSubagent(
 	const model = resolveSubagentModel(params.model, parentModel);
 	const modelName = model ? `${model.provider}/${model.id}` : undefined;
 	const spawn = host.pool.nextSpawn();
-	// A provider may send an empty tool call id: the spawn number keeps the id unique within the turn.
 	const base = {
-		subagentId: toolCallId || `subagent-${spawn}`,
+		subagentId: `${host.parent.runId}:sub:${spawn}`,
+		toolCallId,
 		label,
 		role,
 		...(modelName ? { model: modelName } : {}),
@@ -319,8 +360,8 @@ export async function runSubagent(
 		return { details: { ...base, outcome: "aborted", stopCause: "cancelled", usage: NO_USAGE, durationMs: 0, queuedMs: Math.round(performance.now() - queuedAt), notRun: [] }, answer: "" };
 	}
 	const startedAt = performance.now();
-	const request = subagentRequest(host.parent, spawn, { ...params, role }, model, host.parentSessionFile());
 	let toolsRunning = 0;
+	let waitingForUser = false;
 	let stopCause: SubagentDetails["stopCause"];
 	let idleTimer: ReturnType<typeof setTimeout> | null = null;
 	const progress: string[] = [];
@@ -331,9 +372,11 @@ export async function runSubagent(
 	};
 	const armIdle = () => {
 		if (idleTimer) clearTimeout(idleTimer);
-		idleTimer = toolsRunning > 0 ? null : setTimeout(() => stop("idle-deadline"), limits.idleMs);
+		idleTimer = toolsRunning > 0 || waitingForUser ? null : setTimeout(() => stop("idle-deadline"), limits.idleMs);
 	};
 	const onEvent = (event: HarnessEvent) => {
+		if (event.type === SUBAGENT_CONFIRM_WAIT) waitingForUser = event.waiting === true;
+		if (FORWARDED_CHILD_EVENTS.has(event.type)) host.emit?.({ type: "subagent_event", subagentId: base.subagentId, event });
 		if (event.type === "tool_execution_start") toolsRunning += 1;
 		else if (event.type === "tool_execution_end") toolsRunning = Math.max(0, toolsRunning - 1);
 		armIdle();
@@ -348,13 +391,31 @@ export async function runSubagent(
 	let result: HarnessTurnResult;
 	let untrack: () => void = () => {};
 	const wallTimer = setTimeout(() => stop("wall-deadline"), subagentWallMs(params.timeoutMinutes, limits));
+	let started = false;
 	try {
-		handle = host.startChild(request, onEvent);
+		const request = subagentRequest(host.parent, spawn, { ...params, role }, model, host.parentSessionFile());
+		host.emit?.({
+			type: "subagent_start",
+			subagentId: base.subagentId,
+			toolCallId,
+			label,
+			role,
+			...(modelName ? { model: modelName } : {}),
+			task: params.task.length > SUBAGENT_EVENT_TASK_CHARS ? `${params.task.slice(0, SUBAGENT_EVENT_TASK_CHARS - 1)}…` : params.task,
+			startedAt: new Date().toISOString(),
+			sessionId: request.sessionId,
+		});
+		started = true;
+		handle = host.startChild(request, onEvent, { subagentId: base.subagentId, label });
 		untrack = host.pool.track(handle);
 		signal?.addEventListener("abort", onAbort, { once: true });
 		if (signal?.aborted) onAbort();
 		armIdle();
 		result = await handle.done;
+	} catch (error) {
+		// Every start the host saw gets its end, even one whose child failed to run at all (review 2676 N1).
+		if (started) host.emit?.({ type: "subagent_end", subagentId: base.subagentId, outcome: "error", usage: NO_USAGE, durationMs: Math.round(performance.now() - startedAt) });
+		throw error;
 	} finally {
 		clearTimeout(wallTimer);
 		if (idleTimer) clearTimeout(idleTimer);
@@ -374,6 +435,7 @@ export async function runSubagent(
 		queuedMs: Math.round(startedAt - queuedAt),
 		notRun: (result.parked ?? []).map((call) => ({ name: call.name, summary: call.summary, gated: call.gated })),
 	};
+	host.emit?.({ type: "subagent_end", subagentId: base.subagentId, outcome: details.outcome, usage: details.usage, durationMs: details.durationMs });
 	return { details, answer: result.lastText };
 }
 
@@ -399,6 +461,7 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 					label: { type: "string", description: "A few words naming the task, shown to the user" },
 					role: { type: "string", enum: [...SUBAGENT_ROLES], description: "worker (default): all tools; scout: read-only" },
 					model: { type: "string", description: "provider/model id, or a model id on your provider; omit to use your own model" },
+					thinkingLevel: { type: "string", enum: [...HARNESS_THINKING_LEVELS], description: "Reasoning effort for the subagent, one its model supports; omit to use the task's effort, else that model's default (not your own effort)" },
 					timeoutMinutes: { type: "number", minimum: 1, maximum: DEFAULT_SUBAGENT_LIMITS.maxWallMs / 60_000, description: "Time limit; default 20" },
 				},
 				required: ["task"],
@@ -408,6 +471,8 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 				const task = params.task?.trim();
 				if (!task) throw new Error("subagent needs a task: it was empty");
 				const parentModel = ctx?.model ? { provider: ctx.model.provider, id: ctx.model.id } : host.parent.model;
+				const levelError = subagentThinkingLevelError(params.thinkingLevel, resolveSubagentModel(params.model, parentModel), host.thinkingLevels);
+				if (levelError) throw new Error(levelError);
 				const taskTruncated = task.length > MAX_TASK_CHARS;
 				const childTask = taskTruncated ? `${task.slice(0, MAX_TASK_CHARS)}\n\n[The task was cut here: it was longer than ${MAX_TASK_CHARS} characters.]` : task;
 				const { details, answer } = await runSubagent(host, toolCallId, { ...params, task: childTask, taskTruncated }, parentModel, signal, (text, partial) =>

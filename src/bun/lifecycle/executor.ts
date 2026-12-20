@@ -1145,7 +1145,7 @@ function pushEffect(effect: Extract<LifecycleEffect, { type: "push" }>, ctx: Lif
 				taskId: ctx.sourceTask.id,
 				projectId: ctx.project.id,
 				taskTitle: ctx.sourceTask.customTitle || ctx.sourceTask.title,
-				branchName: finding.branchName,
+				branchName: finding.label ?? finding.branchName,
 				fingerprint: finding.fingerprint,
 				subject: buildTaskDialogSubject(ctx.sourceTask, ctx.project),
 				...(noticeOnly ? { shouldPrompt: false, shouldNotify } : {}),

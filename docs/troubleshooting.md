@@ -138,10 +138,10 @@ Technical Support describes the same weak link for helpers that daemonize
 macOS treats as its own responsible process and credits to the dev-3.0 app, so the app's existing
 grants keep working after restarts and updates. The job runs a hardlinked copy of the app under
 `~/.dev3.0/tmux-host/<number>/`, so the file it runs survives an update. That copy does not keep
-access, though: once an update or a reinstall replaces the app, macOS stops crediting the running
-server. While the server runs a deleted or replaced copy, a "Restart terminals" warning stays in the
-app header, in the desktop app and in remote and mobile browsers alike. A server started by an older version keeps the old
-behaviour until it exits — dev-3.0 shows the same "Restart terminals" warning in its header while one is running. It exits
+access, though: once an update or a reinstall replaces the app, macOS can stop crediting the running
+server. dev-3.0 does not ask you to restart for that: its "Restart terminals" warning appears only when the
+running tmux server's version differs from the tmux the app now uses. If folder access does go, see
+**Check first** below: `dev3 doctor` names the file the server runs. A server started by an older version keeps the old behaviour until it exits. It exits
 on its own once no task has a terminal open, at your next log-out, or at once if you run
 `tmux -L dev3 kill-server` and accept losing every running task terminal. Homebrew, PATH and custom tmux binaries still start the old way,
 because macOS would judge them as themselves rather than as dev-3.0 — for those, and for an old

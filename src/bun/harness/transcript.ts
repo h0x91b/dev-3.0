@@ -2,17 +2,24 @@
  * Reads a harness task's conversation from pi's session file on the main thread, without pi.
  * The session is a tree; the conversation is the path from the newest entry back to the root.
  */
-import { readdirSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { join } from "node:path";
-import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { basename, dirname, join, resolve } from "node:path";
+import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
-import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, toolResultView } from "./tool-view";
+import { tokensOf } from "./context-edit";
+import { EDIT_ENTRY_TYPE } from "./edit";
+import { LIMITS_ENTRY_TYPE } from "./meter";
+import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
+import { readThinkingTimes, type ThinkingTimes } from "./thinking-times";
+import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "./tool-view";
 
 interface SessionEntry {
 	type: string;
 	tokensBefore?: unknown;
 	customType?: string;
+	targetId?: unknown;
+	replacement?: { content?: unknown } | null;
 	details?: unknown;
 	id?: string;
 	parentId?: string | null;
@@ -21,12 +28,17 @@ interface SessionEntry {
 		role?: string;
 		content?: unknown;
 		toolCallId?: string;
+		toolName?: string;
 		details?: unknown;
 		isError?: boolean;
 		provider?: string;
 		model?: string;
 		stopReason?: string;
 		errorMessage?: string;
+		/** A reply's request start, in ms: what names it in the thinking times. A tool result's: when it was made. */
+		timestamp?: number;
+		/** pi's time for a tool call (pi 1.7 on). */
+		durationMs?: unknown;
 	};
 }
 
@@ -51,17 +63,35 @@ function textOf(content: unknown): string {
 		.join("\n\n");
 }
 
+/** A user message's images, by place and type: the bytes were cut before the parse. */
+function imagesOf(content: unknown): HarnessMessageImage[] {
+	if (!Array.isArray(content)) return [];
+	// Indexed among every image block, as readUserMessageImage counts them.
+	return content
+		.filter((block) => block?.type === "image")
+		.flatMap((block: { mimeType?: unknown }, index) => (typeof block.mimeType === "string" ? [{ index, mimeType: block.mimeType }] : []));
+}
+
 type ContentBlock = { type?: string; text?: unknown; thinking?: unknown; redacted?: unknown; id?: unknown; name?: unknown; arguments?: unknown };
 
-/** An assistant message's text, thinking and tool calls in order, each tool with its result once it has one. */
-function blocksOf(content: unknown, results: Map<string, HarnessToolResult>): HarnessBlock[] {
+/**
+ * An assistant message's text, thinking and tool calls in order, each tool with its result once it has one, and each
+ * thinking block with its time when dev3 timed it (`thinkingTimes`, by pi's content index).
+ */
+function blocksOf(content: unknown, results: Map<string, HarnessToolResult>, thinkingTimes?: ReadonlyMap<number, number>): HarnessBlock[] {
 	if (typeof content === "string") return content ? [{ kind: "text", text: content }] : [];
 	if (!Array.isArray(content)) return [];
 	const blocks: HarnessBlock[] = [];
-	for (const block of content as ContentBlock[]) {
+	for (const [index, block] of (content as ContentBlock[]).entries()) {
 		if (block?.type === "text" && typeof block.text === "string" && block.text) blocks.push({ kind: "text", text: block.text });
 		else if (block?.type === "thinking" && typeof block.thinking === "string" && (block.thinking || block.redacted)) {
-			blocks.push({ kind: "thinking", text: block.redacted ? "" : clipMiddle(block.thinking, THINKING_LIMIT), ...(block.redacted ? { redacted: true as const } : {}) });
+			const durationMs = thinkingTimes?.get(index);
+			blocks.push({
+				kind: "thinking",
+				text: block.redacted ? "" : clipMiddle(block.thinking, THINKING_LIMIT),
+				...(block.redacted ? { redacted: true as const } : {}),
+				...(durationMs !== undefined ? { durationMs } : {}),
+			});
 		} else if (block?.type === "toolCall" && typeof block.id === "string" && typeof block.name === "string") {
 			const result = results.get(block.id);
 			blocks.push({ kind: "tool", id: block.id, name: block.name, args: clipToolArgs(block.name, block.arguments), ...(result ? { result } : {}) });
@@ -110,6 +140,30 @@ class Line {
 	}
 }
 
+/**
+ * The newest context edit of each entry, read backwards, and whether the agent wrote it. pi omits a failed attempt and
+ * its results with the same null edit right after them (`_omitRecoveryAttempt`), while an agent's edit is committed after
+ * the newer reply that asked for it. A drop with no reply between its target and itself is pi's (review 2691 W1).
+ */
+class ContextEdits<T> {
+	private readonly edits = new Map<string, { replacement: T | null; repliesAfter: number }>();
+	private replies = 0;
+
+	edit(targetId: string, replacement: T | null): void {
+		if (!this.edits.has(targetId)) this.edits.set(targetId, { replacement, repliesAfter: this.replies });
+	}
+
+	/** Called once per assistant reply, after its own edit was looked up. */
+	passReply(): void {
+		this.replies++;
+	}
+
+	agentEdit(id: string): { replacement: T | null } | undefined {
+		const found = this.edits.get(id);
+		return found && (found.replacement !== null || this.replies > found.repliesAfter) ? found : undefined;
+	}
+}
+
 /** The id fields from the line's first bytes, so a tool result megabytes long is never parsed to be skipped. */
 function headOf(line: Line): { head: EntryHead | null; parsed?: SessionEntry } {
 	const prefix = line.prefix(PREFIX_BYTES).toString("utf8");
@@ -118,20 +172,23 @@ function headOf(line: Line): { head: EntryHead | null; parsed?: SessionEntry } {
 		const role = ROLE_PREFIX.exec(prefix)?.[1];
 		return { head: { type: match[1], id: match[2], parentId: match[3] ?? null, role } };
 	}
-	const parsed = parseLine(line);
+	const parsed = parseLine(line, true);
 	// No parentId key: not a tree entry (pi's own header has none either), so never the leaf.
 	if (!parsed || typeof parsed.id !== "string" || !("parentId" in parsed)) return { head: null };
 	const parentId = typeof parsed.parentId === "string" ? parsed.parentId : null;
 	return { head: { type: parsed.type, id: parsed.id, parentId, role: parsed.message?.role }, parsed };
 }
 
-/** An image's base64 in a tool result: the view only names the image, so it is cut before the parse (review 2571 n8). */
-const IMAGE_DATA = /"data":"[A-Za-z0-9+/=]{256,}"/g;
+/**
+ * An image block's base64, in a tool result or a user's attachment: the view only names it, so it is cut before the
+ * parse (review 2571 n8). Anchored to the block's type, so a tool argument named `data` survives (review 2693 W1).
+ */
+const IMAGE_DATA = /("type":"image",(?:"mimeType":"[^"\\]*",)?)"data":"[A-Za-z0-9+/=]{256,}"/g;
 
 function parseLine(line: Line, withoutImageData = false): SessionEntry | null {
 	try {
 		const text = line.whole().toString("utf8");
-		const entry = JSON.parse(withoutImageData ? text.replace(IMAGE_DATA, '"data":""') : text) as SessionEntry;
+		const entry = JSON.parse(withoutImageData ? text.replace(IMAGE_DATA, '$1"data":""') : text) as SessionEntry;
 		return entry && typeof entry.type === "string" ? entry : null;
 	} catch {
 		// A torn last line: the write in progress, or a crash mid-write.
@@ -175,16 +232,18 @@ export function collapseSkillCommand(text: string): string {
 	return match ? `/skill:${match[1]}${match[2] ? ` ${match[2]}` : ""}` : text;
 }
 
-function toMessage(entry: SessionEntry, results: Map<string, HarnessToolResult>): HarnessTranscriptMessage | null {
+function toMessage(entry: SessionEntry, results: Map<string, HarnessToolResult>, thinkingTimes: () => ThinkingTimes): HarnessTranscriptMessage | null {
 	const { message } = entry;
 	if (entry.type !== "message" || !message) return null;
 	const base = { id: entry.id as string, at: entry.timestamp ?? "" };
 	if (message.role === "user") {
 		const text = collapseSkillCommand(textOf(message.content));
-		return text ? { ...base, role: "user", text } : null;
+		const images = imagesOf(message.content);
+		return text || images.length ? { ...base, role: "user", text, ...(images.length ? { images } : {}) } : null;
 	}
 	if (message.role !== "assistant") return null;
-	const blocks = blocksOf(message.content, results);
+	const timed = typeof message.timestamp === "number" ? thinkingTimes().get(message.timestamp) : undefined;
+	const blocks = blocksOf(message.content, results, timed);
 	const failed = message.stopReason === "error";
 	const stopped = message.stopReason === "aborted";
 	if (blocks.length === 0 && !failed && !stopped) return null;
@@ -210,7 +269,7 @@ function toApproval(entry: SessionEntry): HarnessTranscriptMessage | null {
 		role: "approval",
 		decision: details.decision,
 		parked: Array.isArray(details.parked) ? details.parked.filter((id): id is string => typeof id === "string") : [],
-		blocks: ran.map((run) => ({ kind: "tool" as const, id: String(run.id), name: String(run.name), args: clipToolArgs(String(run.name), run.args), result: toolResultView(run.result, run.isError === true) })),
+		blocks: ran.map((run) => ({ kind: "tool" as const, id: String(run.id), name: String(run.name), args: clipToolArgs(String(run.name), run.args), result: toolResultView(run.result, run.isError === true, { toolName: String(run.name), durationMs: run.durationMs }) })),
 	};
 }
 
@@ -246,28 +305,68 @@ export async function readHarnessTranscript(
 	limit = TRANSCRIPT_MESSAGE_LIMIT,
 ): Promise<{ messages: HarnessTranscriptMessage[]; truncated: boolean }> {
 	const file = findHarnessSessionFile(dir, sessionId);
-	if (!file) return { messages: [], truncated: false };
+	return file ? readHarnessTranscriptFile(file, limit) : { messages: [], truncated: false };
+}
+
+/** {@link readHarnessTranscript} of one session file: a subagent's, found by {@link findSubagentSessionFile}. */
+export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT_MESSAGE_LIMIT): Promise<{ messages: HarnessTranscriptMessage[]; truncated: boolean }> {
 	const newestFirst: HarnessTranscriptMessage[] = [];
 	const page = (truncated: boolean) => ({ messages: fitTranscriptBudget(withoutQuestionCuts(newestFirst.reverse())), truncated });
 	// A tool's result is written after the call it answers, so the backward walk meets it first.
 	const results = new Map<string, HarnessToolResult>();
 	// Parents are always written before their children, so one backward pass walks the active branch.
 	let wanted: string | null | undefined;
+	// The user message just walked past: an edit's marker is its parent (H8 item 8), or sits behind the model and
+	// thinking-level changes pi records at the start of a run (review 2683 W2).
+	let childUser: HarnessTranscriptMessage | null = null;
+	// A full page that ends on a user message waits for the entry before it, which says whether it was edited (N1).
+	let fullPage: boolean | null = null;
+	// The agent's context edits by target (H10a). An edit is written after its target, and the newest one wins.
+	const contextEdits = new ContextEdits<string>();
+	// dev3's own record beside the session; a subagent's folder has none. Read once, on the first reply.
+	let thinkingTimes: ThinkingTimes | undefined;
+	const timesOf = () => (thinkingTimes ??= readThinkingTimes(dirname(file)));
 	for await (const line of linesFromEnd(file)) {
 		const { head, parsed } = headOf(line);
 		// The session header is the tree's root, never a leaf; pi's own index skips it too.
 		if (!head || head.type === "session") continue;
 		if (wanted !== undefined && head.id !== wanted) continue;
 		wanted = head.parentId;
-		if (head.type === "message" && head.role === "toolResult") {
+		const limitsEntry = head.type === "custom" && line.whole().includes(`"${LIMITS_ENTRY_TYPE}"`) && (parsed ?? parseLine(line, true))?.customType === LIMITS_ENTRY_TYPE;
+		if (head.type === "model_change" || head.type === "thinking_level_change" || limitsEntry) {
+			if (wanted === null) break;
+			continue;
+		}
+		const child = childUser;
+		childUser = null;
+		if (head.type === "custom" && child?.role === "user" && line.whole().includes(`"${EDIT_ENTRY_TYPE}"`)) {
+			if ((parsed ?? parseLine(line, true))?.customType === EDIT_ENTRY_TYPE) child.edited = true;
+		}
+		if (fullPage !== null) return page(fullPage);
+		if (head.type === "context_edit") {
+			const entry = parsed ?? parseLine(line, true);
+			if (typeof entry?.targetId === "string") contextEdits.edit(entry.targetId, entry.replacement ? clipMiddle(textOf(entry.replacement.content), TOOL_TEXT_LIMIT) : null);
+		} else if (head.type === "custom") {
+			// Edit markers and other custom entries carry no message.
+		} else if (head.type === "message" && head.role === "toolResult") {
 			const entry = parsed ?? parseLine(line, true);
 			const result = entry?.message;
-			if (typeof result?.toolCallId === "string") results.set(result.toolCallId, toolResultView(result, result.isError === true));
+			if (typeof result?.toolCallId === "string") {
+				const view = toolResultView(result, result.isError === true, { toolName: typeof result.toolName === "string" ? result.toolName : undefined, entryId: head.id, durationMs: result.durationMs });
+				const replacement = contextEdits.agentEdit(head.id)?.replacement;
+				results.set(result.toolCallId, typeof replacement === "string" ? { ...view, contextReplacement: replacement } : view);
+			}
 		} else if (head.type === "message" && (head.role === undefined || head.role === "user" || head.role === "assistant")) {
-			const entry = parsed ?? parseLine(line);
-			const message = entry ? toMessage(entry, results) : null;
+			const entry = parsed ?? parseLine(line, true);
+			const message = entry ? toMessage(entry, results, timesOf) : null;
+			if (message?.role === "assistant" && contextEdits.agentEdit(head.id)?.replacement === null) message.dropped = true;
+			if (entry?.message?.role === "assistant") contextEdits.passReply();
 			if (message) newestFirst.push(message);
-			if (newestFirst.length >= limit) return page(wanted !== null);
+			if (message?.role === "user") childUser = message;
+			if (newestFirst.length >= limit) {
+				if (message?.role !== "user" || wanted === null) return page(wanted !== null);
+				fullPage = true;
+			}
 		} else if (head.type === "compaction") {
 			const entry = parsed ?? parseLine(line, true);
 			if (typeof entry?.id === "string") {
@@ -292,10 +391,17 @@ export interface SessionUsage {
 	contextTokens: number | null;
 	model: { provider: string; id: string } | null;
 	costByProvider: Record<string, number>;
+	/** What subagents billed to an API key spent: real money, whichever sign-in the session's own replies use (H9). */
+	apiCost: number;
+	/** A subagent ran on a subscription, so its list-price cost is left out. */
+	subagentOnSubscription: boolean;
 	replies: number;
+	/** What the agent's context edits took out, by the same rough count its tools report. */
+	freedTokens: number;
 }
 
 type UsageRecord = { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; totalTokens?: unknown; cost?: unknown };
+type SubagentUsageRecord = UsageRecord & { priced?: unknown; billing?: unknown };
 
 const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
 
@@ -304,36 +410,72 @@ function costOf(cost: unknown): number {
 	return typeof cost === "number" ? count(cost) : cost && typeof cost === "object" ? count((cost as { total?: unknown }).total) : 0;
 }
 
+function addTokens(usage: SessionUsage, record: UsageRecord): void {
+	usage.tokens.input += count(record.input);
+	usage.tokens.output += count(record.output);
+	usage.tokens.cacheRead += count(record.cacheRead);
+	usage.tokens.cacheWrite += count(record.cacheWrite);
+}
+
+/** Entries that record a model call of their own: summaries (review 2669 S1) and pi's `usage` entries, as the meter counts them. */
+const SPENDING_ENTRIES = new Set(["compaction", "branch_summary", "usage"]);
+
 /**
- * Sums every reply on the active branch, compacted ones included; a subagent's cost goes to the reply that called it.
+ * Sums every reply on the active branch, compacted ones included. What a codemode call, a compaction or a branch
+ * summary spent goes to the reply before it, on that reply's provider; a subagent's follows its own `billing`.
  * The context is the newest answered reply's request, unknown when a compaction is newer than it.
  */
 export async function readHarnessUsage(dir: string, sessionId: string): Promise<SessionUsage> {
-	const usage: SessionUsage = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, replies: 0 };
+	const usage: SessionUsage = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, apiCost: 0, subagentOnSubscription: false, replies: 0, freedTokens: 0 };
 	const file = findHarnessSessionFile(dir, sessionId);
 	if (!file) return usage;
 	let wanted: string | null | undefined;
 	let compactedSince = false;
 	let contextFound = false;
 	let calledCost = 0;
+	// Context edits by target, newest first, as the transcript reads them: the target comes later in this walk.
+	const contextEdits = new ContextEdits<unknown>();
 	for await (const line of linesFromEnd(file)) {
 		const { head } = headOf(line);
 		if (!head || head.type === "session") continue;
 		if (wanted !== undefined && head.id !== wanted) continue;
 		wanted = head.parentId;
 		if (head.type === "compaction" && !contextFound) compactedSince = true;
-		else if (head.type === "message" && head.role === "toolResult" && line.whole().includes('"usage"')) {
-			// A codemode call stores its model's usage on the result; a subagent stores its run's in `details`.
-			const message = parseLine(line, true)?.message as (SessionEntry["message"] & { usage?: UsageRecord }) | undefined;
-			calledCost += costOf(message?.usage?.cost) + costOf((message?.details as { usage?: UsageRecord } | undefined)?.usage?.cost);
+		if (head.type === "context_edit") {
+			const entry = parseLine(line, true);
+			if (typeof entry?.targetId === "string") contextEdits.edit(entry.targetId, entry.replacement ? entry.replacement.content : null);
+		} else {
+			const edit = contextEdits.agentEdit(head.id);
+			if (edit) usage.freedTokens += Math.max(0, tokensOf(parseLine(line)?.message?.content) - (edit.replacement === null ? 0 : tokensOf(edit.replacement)));
+			if (head.type === "message" && head.role === "assistant") contextEdits.passReply();
+		}
+		if (SPENDING_ENTRIES.has(head.type) && line.whole().includes('"usage"')) {
+			const entry = parseLine(line) as (SessionEntry & { usage?: UsageRecord; provider?: unknown }) | null;
+			if (entry?.usage) {
+				addTokens(usage, entry.usage);
+				// A `usage` entry (pi's cache warm) names its provider; a summary takes the reply's before it.
+				if (entry.type === "usage" && typeof entry.provider === "string") usage.costByProvider[entry.provider] = (usage.costByProvider[entry.provider] ?? 0) + costOf(entry.usage.cost);
+				else calledCost += costOf(entry.usage.cost);
+			}
+		} else if (head.type === "message" && head.role === "toolResult" && line.whole().includes('"usage"')) {
+			const message = parseLine(line, true)?.message as (SessionEntry["message"] & { usage?: UsageRecord; toolName?: string }) | undefined;
+			// A codemode call stores its model's usage on the result, on the session's own sign-in.
+			calledCost += costOf(message?.usage?.cost);
+			// A subagent stores its run's in `details`; only dev3's subagent tool is read (review 2665 D7).
+			const child = message?.toolName === SUBAGENT_TOOL ? (message.details as { usage?: SubagentUsageRecord } | undefined)?.usage : undefined;
+			if (child) {
+				addTokens(usage, child);
+				if (child.billing === "subscription") usage.subagentOnSubscription = true;
+				else if (child.priced === false) {
+					// No prices for its model: nothing to show.
+				} else if (child.billing === "api") usage.apiCost += costOf(child.cost);
+				else calledCost += costOf(child.cost);
+			}
 		} else if (head.type === "message" && (head.role === undefined || head.role === "assistant")) {
 			const message = parseLine(line)?.message as (SessionEntry["message"] & { usage?: UsageRecord }) | undefined;
 			if (message?.role === "assistant" && message.usage) {
 				const { input, output, cacheRead, cacheWrite, totalTokens, cost } = message.usage;
-				usage.tokens.input += count(input);
-				usage.tokens.output += count(output);
-				usage.tokens.cacheRead += count(cacheRead);
-				usage.tokens.cacheWrite += count(cacheWrite);
+				addTokens(usage, message.usage);
 				const provider = message.provider ?? "";
 				usage.costByProvider[provider] = (usage.costByProvider[provider] ?? 0) + costOf(cost) + calledCost;
 				calledCost = 0;
@@ -352,11 +494,85 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 	return usage;
 }
 
+/**
+ * A subagent's session file, from the newest `subagent` result in the parent's session naming `subagentId`, or
+ * exactly the result stored as `entryId` (an old session may repeat a subagent id). Its `details.sessionFile` must
+ * name a plain file directly in the task's subagent folder: anything else is null.
+ */
+export async function findSubagentSessionFile(dir: string, sessionId: string, subagentId: string, entryId?: string): Promise<string | null> {
+	const file = findHarnessSessionFile(dir, sessionId);
+	if (!file) return null;
+	for await (const line of linesFromEnd(file)) {
+		const { head, parsed } = headOf(line);
+		if (head?.type !== "message" || head.role !== "toolResult" || (entryId !== undefined && head.id !== entryId)) continue;
+		const message = (parsed ?? parseLine(line, true))?.message as (SessionEntry["message"] & { toolName?: string }) | undefined;
+		const details = (message?.details ?? {}) as { subagentId?: unknown; sessionFile?: unknown };
+		if (message?.toolName !== SUBAGENT_TOOL || details.subagentId !== subagentId) continue;
+		return typeof details.sessionFile === "string" ? subagentFileIn(dir, details.sessionFile) : null;
+	}
+	return null;
+}
+
+/** A live subagent's session file by its pi session id, under the same containment as a stored one. */
+export function liveSubagentSessionFile(dir: string, sessionId: string): string | null {
+	const found = findHarnessSessionFile(join(dir, SUBAGENT_DIR), sessionId);
+	return found ? subagentFileIn(dir, join(SUBAGENT_DIR, basename(found))) : null;
+}
+
+/**
+ * `relativeFile` resolved against the task folder when it is a plain `.jsonl` file directly in its subagent folder,
+ * that folder a real directory: lstat refuses a symlink at either level, so nothing leads out of the task folder.
+ */
+export function subagentFileIn(dir: string, relativeFile: string): string | null {
+	const folder = resolve(dir, SUBAGENT_DIR);
+	const file = resolve(dir, relativeFile);
+	if (dirname(file) !== folder || !file.endsWith(".jsonl")) return null;
+	try {
+		return lstatSync(folder).isDirectory() && lstatSync(file).isFile() ? file : null;
+	} catch {
+		return null;
+	}
+}
+
 /** A tool call exactly as the session stored it: the arguments an approved call would run with. */
 export interface StoredToolCall {
 	id: string;
 	name: string;
 	arguments: unknown;
+}
+
+/**
+ * One image a user attached to message `entryId`, as a data URL, by its place among that message's images.
+ * The only reader that parses the image bytes, and only of that one line; null when the entry or image is gone.
+ */
+export async function readUserMessageImage(dir: string, sessionId: string, entryId: string, index: number): Promise<string | null> {
+	const file = findHarnessSessionFile(dir, sessionId);
+	if (!file || !Number.isInteger(index) || index < 0) return null;
+	for await (const line of linesFromEnd(file)) {
+		const { head } = headOf(line);
+		if (head?.id !== entryId) continue;
+		const message = parseLine(line)?.message;
+		if (head.type !== "message" || message?.role !== "user" || !Array.isArray(message.content)) return null;
+		const image = (message.content as { type?: unknown; data?: unknown; mimeType?: unknown }[]).filter((block) => block?.type === "image")[index];
+		const mimeType = image?.mimeType;
+		if (typeof image?.data !== "string" || typeof mimeType !== "string" || !(HARNESS_PROMPT_IMAGE_TYPES as readonly string[]).includes(mimeType)) return null;
+		return `data:${mimeType};base64,${image.data}`;
+	}
+	return null;
+}
+
+/** A user message's text and time exactly as the transcript gives them, for the paste reader's split; null when gone. */
+export async function readUserMessageText(dir: string, sessionId: string, entryId: string): Promise<{ text: string; at: string } | null> {
+	const file = findHarnessSessionFile(dir, sessionId);
+	if (!file) return null;
+	for await (const line of linesFromEnd(file)) {
+		const { head } = headOf(line);
+		if (head?.id !== entryId) continue;
+		const entry = parseLine(line, true);
+		if (head.type !== "message" || entry?.message?.role !== "user") return null;
+		return { text: collapseSkillCommand(textOf(entry.message.content)), at: entry.timestamp ?? "" };
+	}
+	return null;
 }
 
 /**

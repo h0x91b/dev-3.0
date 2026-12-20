@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
 	HarnessBlock,
 	HarnessModelRef,
+	HarnessThinkingLevel,
 	HarnessConversation,
 	HarnessConversationEvent,
 	HarnessToolResult,
@@ -19,11 +20,17 @@ export interface HarnessLiveTurn {
 	prompt: string;
 	/** The host's split of a turn it delivered from the inbox: who sent each piece. */
 	parts?: HarnessUserPart[];
+	/** How many images its prompt carries (A1). */
+	images?: number;
 	blocks: HarnessLiveBlock[];
 	/** The last text or thinking block is still arriving; a delta of its kind continues it. */
 	open: boolean;
+	/** When the host started it (`turn-started.at`); absent when the view opened onto it mid-run (the ledger says then). */
+	startedAt?: string;
 	/** A `/compact` turn: it summarizes the conversation, it answers no message. */
 	compact?: boolean;
+	/** The user's edit: the stored message it replaces, hidden with everything after it while the turn runs. */
+	replaces?: string;
 }
 
 /** What the pushes said about one tool call: its running output, then its result. */
@@ -35,8 +42,15 @@ export interface HarnessToolLive {
 /** One delta into the live blocks: it continues the open block of its kind, or starts the next one. */
 export function appendDelta(turn: HarnessLiveTurn, kind: "text" | "thinking", delta: string): HarnessLiveTurn {
 	const last = turn.blocks[turn.blocks.length - 1];
-	if (turn.open && last?.kind === kind) return { ...turn, blocks: [...turn.blocks.slice(0, -1), { kind, text: last.text + delta }] };
+	if (turn.open && last?.kind === kind) return { ...turn, blocks: [...turn.blocks.slice(0, -1), { ...last, text: last.text + delta }] };
 	return { ...turn, blocks: [...turn.blocks, { kind, text: delta }], open: true };
+}
+
+/** The thinking that just streamed ended: its time goes on the last thinking block, added up when two streamed as one. */
+export function endThinking(turn: HarnessLiveTurn, durationMs: number): HarnessLiveTurn {
+	const last = turn.blocks[turn.blocks.length - 1];
+	if (last?.kind !== "thinking") return turn;
+	return { ...turn, blocks: [...turn.blocks.slice(0, -1), { ...last, durationMs: (last.durationMs ?? 0) + durationMs }] };
 }
 
 export interface HarnessTurnEnd {
@@ -101,7 +115,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			if (event.projectId !== projectId || event.taskId !== taskId) return;
 			if (event.kind === "turn-started") {
 				setEnded(null);
-				setLive({ runId: event.runId, prompt: event.prompt, ...(event.parts ? { parts: event.parts } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}) });
+				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), ...(event.images ? { images: event.images } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}) });
 				return;
 			}
 			if (event.kind === "turn-ended") {
@@ -133,10 +147,13 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				setTools((current) => ({ ...current, [event.toolCallId]: { ...current[event.toolCallId], ...update } }));
 				return;
 			}
+			// A subagent's events (H9) feed its card through `subagent-live.ts`, not this turn's blocks.
+			if (event.kind !== "assistant-delta" && event.kind !== "thinking-delta" && event.kind !== "thinking-done" && event.kind !== "assistant-done" && event.kind !== "tool-started") return;
 			setLive((current) => {
 				if (!current || current.runId !== event.runId) return current;
 				if (event.kind === "assistant-delta") return appendDelta(current, "text", event.delta);
 				if (event.kind === "thinking-delta") return appendDelta(current, "thinking", event.delta);
+				if (event.kind === "thinking-done") return endThinking(current, event.durationMs);
 				if (event.kind === "assistant-done") return { ...current, open: false };
 				if (current.blocks.some((block) => block.kind === "tool" && block.id === event.toolCallId)) return current;
 				return { ...current, blocks: [...current.blocks, { kind: "tool", id: event.toolCallId, name: event.name, args: event.args }], open: false };
@@ -154,5 +171,13 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		[projectId, taskId],
 	);
 
-	return { state, live, tools, ended, reload, setModel };
+	const setThinkingLevel = useCallback(
+		async (level: HarnessThinkingLevel | null) => {
+			const composer = await api.request.setHarnessThinkingLevel({ projectId, taskId, level });
+			setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, composer } } : current));
+		},
+		[projectId, taskId],
+	);
+
+	return { state, live, tools, ended, reload, setModel, setThinkingLevel };
 }

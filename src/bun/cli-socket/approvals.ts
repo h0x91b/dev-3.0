@@ -1,9 +1,10 @@
-import { type ApprovalBatch, approvalBatchField, soundBatchField } from "../../shared/approval-batch";
+import { type ApprovalQueuePosition, approvalBatchField, soundBatchField } from "../../shared/approval-batch";
 import type { AgentMessageSource, Project, ResetKeptBranch, Task, TaskPriority, TaskResetConsent, TaskResetResult, TaskStatus } from "../../shared/types";
 import { agentReplyCommand, seqIsShared } from "../../shared/agent-message-envelope";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../../shared/external-senders";
 import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchAutoApproveMs, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, isAttachedRepoInTaskFolder, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
 import { coordinatorLaunchDefault } from "../../shared/coordinator-launch";
+import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
 import { createAgentRequest, getAgentRequestState, joinAgentRequest, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
 import * as data from "../data";
@@ -382,8 +383,8 @@ export async function requestAgentLaunchApproval(opts: {
 	reason?: ApprovalReason;
 	/** The target's open dependencies: the dialog names them, the start is still the user's call. */
 	openDependencies?: ResolvedDependency[];
-	/** One CLI call asked to start several tasks: the dialog groups them. */
-	batch?: ApprovalBatch;
+	/** One CLI call asked to start several tasks: they ask one at a time, the dialog says which. */
+	queuePosition?: ApprovalQueuePosition;
 	/** The user approved this start ahead of time (a start-after "Start without asking"): no dialog, `suggested` launches. */
 	preApproved?: boolean;
 }): Promise<LaunchApprovalOutcome> {
@@ -422,7 +423,7 @@ async function askLaunchApproval(opts: {
 	defaultPriority: TaskPriority;
 	reason?: ApprovalReason;
 	openDependencies?: ResolvedDependency[];
-	batch?: ApprovalBatch;
+	queuePosition?: ApprovalQueuePosition;
 }) {
 	const { project, task, targetStatus, requester, suggested, defaultPriority } = opts;
 	const push = getPushMessage();
@@ -467,12 +468,13 @@ async function askLaunchApproval(opts: {
 		// recognizes which task an agent wants to set running.
 		subject,
 		defaultPriority,
+		...(isHarnessThinkingLevel(task.harnessThinkingLevel) ? { taskThinkingLevel: task.harnessThinkingLevel } : {}),
 		canAddVariants: canSpawnAsVariants(task),
 		autoApproveAt,
 		...(suggested ? { suggested } : {}),
 		...(opts.reason ? { reason: opts.reason } : {}),
 		...(opts.openDependencies?.length ? { openDependencies: opts.openDependencies.map((d) => d.seq) } : {}),
-		...(opts.batch ? { batch: opts.batch } : {}),
+		...(opts.queuePosition ? { queuePosition: opts.queuePosition } : {}),
 	});
 
 	return decision;

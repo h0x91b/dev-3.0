@@ -79,12 +79,16 @@ export interface RefreshTaskPrStatusResult {
 
 /**
  * The pull request a review task is ABOUT — someone else's, never the task's own
- * (that is `prNumber`). Kept apart so the own-PR machinery (polling, merge
- * detection, completion prompts) never acts on a PR the user only reads.
+ * (that is `prNumber`). Kept apart so the own-PR machinery (polling, badges,
+ * watches) never acts on a PR the user only reads. Merge detection is the one
+ * exception: a review task counts as merged exactly when this PR merges
+ * (`src/shared/reviewed-pr-merge.ts`).
  */
 export interface ReviewedPullRequest {
 	number: number;
 	url: string;
+	/** The PR's title when it was resolved; absent on older records. */
+	title?: string | null;
 }
 
 /** One entry of {@link Task.pullRequests}. */

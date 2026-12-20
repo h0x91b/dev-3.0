@@ -462,6 +462,7 @@ interface ListedPr {
 	state?: unknown;
 	isCrossRepository?: unknown;
 	headRepositoryOwner?: { login?: unknown } | null;
+	headRefOid?: unknown;
 }
 
 function describeListedPr(pr: ListedPr): NonNullable<OpenPullRequestProbe["pr"]> {
@@ -481,21 +482,23 @@ function describeListedPr(pr: ListedPr): NonNullable<OpenPullRequestProbe["pr"]>
  * The pull request whose head is `headBranch` in the repository that owns it —
  * what a review task is about. `forkOwner` names the fork remote the ref came
  * from (null = origin): `gh pr list --head` matches the branch NAME only, so two
- * forks pushing `fix/x` would otherwise be indistinguishable. Any state counts
- * (a reviewed PR may merge before the review ends); an open one wins over an
- * older closed one. Null when nothing matches or gh cannot answer.
+ * forks pushing `fix/x` would otherwise be indistinguishable. An open PR wins.
+ * A closed or merged one (a reviewed PR may merge before the review ends) counts
+ * only when its head commit is `headSha`: a branch name gets reused, and an old
+ * merged namesake would make a fresh review task look merged at once. Null when
+ * nothing matches or gh cannot answer.
  */
 export async function findPullRequestForHead(
 	project: ProjectGitHubSelection,
 	cwd: string,
 	headBranch: string,
-	options: { forkOwner: string | null; timeoutMs?: number },
+	options: { forkOwner: string | null; headSha: string | null; timeoutMs?: number },
 ): Promise<NonNullable<OpenPullRequestProbe["pr"]> | null> {
 	if (!headBranch) return null;
 	const result = await runGitHub(
 		project,
 		cwd,
-		["pr", "list", "--head", headBranch, "--state", "all", "--json", "number,url,title,author,state,isCrossRepository,headRepositoryOwner", "--limit", "20"],
+		["pr", "list", "--head", headBranch, "--state", "all", "--json", "number,url,title,author,state,isCrossRepository,headRepositoryOwner,headRefOid", "--limit", "20"],
 		{ timeoutMs: options.timeoutMs },
 	);
 	if (!result.ok || !result.stdout) return null;
@@ -513,7 +516,8 @@ export async function findPullRequestForHead(
 		const login = typeof pr.headRepositoryOwner?.login === "string" ? pr.headRepositoryOwner.login.toLowerCase() : null;
 		return owner ? pr.isCrossRepository === true && login === owner : pr.isCrossRepository !== true;
 	});
-	const pick = sameHead.find((pr) => pr.state === "OPEN") ?? sameHead[0];
+	const pick = sameHead.find((pr) => pr.state === "OPEN")
+		?? (options.headSha ? sameHead.find((pr) => pr.headRefOid === options.headSha) : undefined);
 	return pick ? describeListedPr(pick) : null;
 }
 
@@ -566,6 +570,8 @@ export async function resolveMergeMethod(
 export interface PullRequestSnapshot {
 	state: string;
 	headRefName: string;
+	title?: string | null;
+	headRefOid?: string | null;
 }
 
 /**

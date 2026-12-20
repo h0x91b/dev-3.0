@@ -718,6 +718,11 @@ button {
 [tabindex="-1"]:focus-visible {
 	outline: none;
 }
+/* A conversation card the Session panel focused from the keyboard still shows where focus went. */
+[data-reveal-focus]:focus-visible {
+	outline: 2px solid rgb(var(--accent));
+	outline-offset: 2px;
+}
 
 /* ---- Image edge ------------------------------------------------------------
    A screenshot rendered flush on a panel has no edge of its own where its own

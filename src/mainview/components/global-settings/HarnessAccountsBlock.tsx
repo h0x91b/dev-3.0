@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
-import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignIn, type HarnessSignInState, harnessProviderName } from "../../../shared/harness-accounts";
+import { useCallback, useEffect, useId, useState } from "react";
+import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignIn, type HarnessSignInState, harnessSignInName } from "../../../shared/harness-accounts";
 import { confirm } from "../../confirm";
 import type { TFunction } from "../../i18n";
 import { api } from "../../rpc";
 import { toast } from "../../toast";
+import HarnessContextLimitsPanel, { hasCustomLimits } from "./HarnessContextLimitsPanel";
 import HarnessSignInModal from "./HarnessSignInModal";
 
 const PRESS = "transition-[opacity,color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]";
@@ -14,7 +15,7 @@ function errorText(err: unknown): string {
 }
 
 function SignInChip({ signIn, onSignOut, t }: { signIn: HarnessSignIn; onSignOut: () => void; t: TFunction }) {
-	const name = harnessProviderName(signIn.provider);
+	const name = harnessSignInName(signIn);
 	return (
 		<span className="inline-flex items-center gap-1 text-fg-2 text-xs pl-2 pr-0.5 py-0.5 bg-raised rounded" data-testid={`harness-sign-in-chip-${signIn.provider}`}>
 			<span>{name}</span>
@@ -59,6 +60,15 @@ function AccountRow({
 }) {
 	const [editing, setEditing] = useState(false);
 	const [draft, setDraft] = useState(account.label);
+	const [limitsOpen, setLimitsOpen] = useState(false);
+	const [customLimits, setCustomLimits] = useState(false);
+	const limitsId = useId();
+	useEffect(() => {
+		api.request.getHarnessContextLimits({ accountId: account.id }).then(
+			(state) => setCustomLimits(hasCustomLimits(state.setting)),
+			() => {},
+		);
+	}, [account.id]);
 	function commit() {
 		setEditing(false);
 		const trimmed = draft.trim();
@@ -66,6 +76,7 @@ function AccountRow({
 		else setDraft(account.label);
 	}
 	return (
+		<div className="flex flex-col gap-1.5">
 		<div
 			role="radio"
 			aria-checked={isDefault}
@@ -79,7 +90,7 @@ function AccountRow({
 				}
 				if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
 				event.preventDefault();
-				const radios = Array.from(event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]') ?? []);
+				const radios = Array.from(event.currentTarget.closest('[role="radiogroup"]')?.querySelectorAll<HTMLElement>('[role="radio"]') ?? []);
 				const idx = radios.indexOf(event.currentTarget);
 				radios[(idx + (event.key === "ArrowDown" ? 1 : -1) + radios.length) % radios.length]?.focus();
 			}}
@@ -150,6 +161,20 @@ function AccountRow({
 					type="button"
 					onClick={(event) => {
 						event.stopPropagation();
+						setLimitsOpen((open) => !open);
+					}}
+					aria-expanded={limitsOpen}
+					aria-controls={limitsId}
+					aria-label={t("harnessAccounts.contextLimitsFor", { label: account.label })}
+					data-testid={`context-limits-toggle-${account.id}`}
+					className={`text-accent hover:text-accent-emphasis text-xs hover:bg-elevated-hover px-1.5 py-0.5 rounded ${PRESS}`}
+				>
+					{customLimits ? t("harnessAccounts.contextLimitsCustom") : t("harnessAccounts.contextLimits")}
+				</button>
+				<button
+					type="button"
+					onClick={(event) => {
+						event.stopPropagation();
 						onRemove();
 					}}
 					aria-label={t("settings.accountsRemoveFor", { label: account.label })}
@@ -158,6 +183,8 @@ function AccountRow({
 					{t("settings.accountsRemove")}
 				</button>
 			</div>
+		</div>
+		{limitsOpen && <HarnessContextLimitsPanel id={limitsId} accountId={account.id} signedIn={account.signIns.length > 0} onChange={setCustomLimits} t={t} />}
 		</div>
 	);
 }
@@ -211,7 +238,7 @@ export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 	}
 
 	async function signOut(account: HarnessAccountInfo, signIn: HarnessSignIn) {
-		const provider = harnessProviderName(signIn.provider);
+		const provider = harnessSignInName(signIn);
 		const ok = await confirm({
 			title: t("harnessAccounts.signOutTitle", { provider }),
 			message: t("harnessAccounts.signOutBody", { label: account.label }),

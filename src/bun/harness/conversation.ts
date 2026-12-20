@@ -5,6 +5,7 @@
  */
 import { mkdirSync } from "node:fs";
 import { dev3FallbackAccount, type HarnessSignIn, isSubscriptionSignIn } from "../../shared/harness-accounts";
+import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import { dev3ModelOrder } from "../../shared/agent-live-models";
 import type {
 	HarnessComposerAccount,
@@ -13,6 +14,7 @@ import type {
 	HarnessConversation,
 	HarnessConversationEvent,
 	HarnessModelOption,
+	HarnessThinkingLevel,
 	HarnessUsage,
 	HarnessModelRef,
 	HarnessStreamBlock,
@@ -21,30 +23,35 @@ import type {
 	HarnessApprovalBinding,
 	HarnessApprovalCall,
 	HarnessParkedCall,
+	HarnessPromptImage,
 	HarnessUserPart,
+	HarnessSubagentTranscript,
 	FailedAgentExtension,
 } from "../../shared/harness-conversation";
+import { composedPromptLength, editableMessageId, isHarnessThinkingLevel, MAX_MESSAGE_CHARS } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
-import type { HarnessConfirmMessage, HarnessEvent, HarnessStopCause, HarnessTurnDecision, HarnessTurnOutcome } from "./protocol";
-import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, unfinishedRuns, unsentRun } from "./ledger";
-import { approvalSummary, argsHash, visibleApprovalText, visibleSummary } from "./approvals";
+import { type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessTurnDecision, type HarnessTurnOutcome, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
+import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, runStarts, unfinishedRuns, unsentRun } from "./ledger";
+import { approvalSummary, argsHash, visibleSummary } from "./approvals";
+import { visibleApprovalText } from "../../shared/visible-text";
 import { runLockLive } from "./lock";
 import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox, readInboxLog, removeInboxMessages } from "./inbox";
-import { batchParts, withUserParts } from "./user-parts";
+import { batchParts, pastedTextOf, splitComposedPrompt, withUserParts } from "./user-parts";
+import { checkPromptPastes, composePrompt } from "./prompt-pastes";
 import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn } from "./run-turn";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
 import { agentExtensionFailure, failedAgentExtension, NO_AGENT_EXTENSIONS, turnAgentExtensions, type TurnAgentExtensions } from "./trusted-tier";
 import type { ActiveAgentExtension } from "../extensions";
-import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultView } from "./tool-view";
-import { findHarnessSessionFile, readHarnessTranscript, readHarnessUsage, readStoredToolCalls, type StoredToolCall } from "./transcript";
+import { checkPromptImages } from "./prompt-images";
+import { appendThinkingTimes, ThinkingClock } from "./thinking-times";
+import { clipMiddle, clipToolArgs, subagentRole, subagentUsage, THINKING_LIMIT, toolProgressTail, toolResultView, turnOutcome, wireCount } from "./tool-view";
+import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, readHarnessUsage, readStoredToolCalls, readUserMessageImage, readUserMessageText, type StoredToolCall } from "./transcript";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
 
-/** A message longer than this is refused rather than sent. */
-export const MAX_MESSAGE_CHARS = 100_000;
 /** Pushes carry at most this much of a prompt or an error; the transcript has the whole text. */
 export const MAX_PUSHED_PROMPT_CHARS = 8_000;
 export const MAX_PUSHED_ERROR_CHARS = 2_000;
@@ -115,6 +122,41 @@ interface TaskTurn {
 	settled: Promise<void>;
 	/** The user's `/compact`: this turn compacts the session instead of prompting. */
 	compact?: { instructions?: string };
+	/** The user's edit: this turn replaces their newest message, entry `entryId`. */
+	edit?: { entryId: string };
+	/** Images the user attached to this turn's prompt, checked. */
+	images?: HarnessPromptImage[];
+	/** The prompt's pieces when it carries pasted text, and the typed text its live row shows instead of the whole prompt. */
+	pieces?: PromptPiece[];
+	typed?: string;
+	/** This turn's subagents by id, each to its pi session id: its transcript is found before the parent's result is stored. */
+	subagents: Map<string, string>;
+}
+
+/** What a turn is besides its text: who it came from, what it answers, and what it carries. */
+interface SendOptions {
+	/** The inbox messages the prompt was built from. */
+	inboxIds?: readonly string[];
+	parts?: HarnessUserPart[];
+	approval?: { run: boolean; binding: HarnessApprovalBinding };
+	compact?: { instructions?: string };
+	edit?: { entryId: string };
+	/** Unchecked: `send` checks them before anything starts. */
+	images?: unknown;
+	/** Text the user pasted as chips (A2), unchecked like `images`: the host builds the prompt from it. */
+	pastes?: unknown;
+}
+
+/** Joins a subagent's id and its tool call's into one progress key; a turn's own tool call ids never hold it. */
+const SUBAGENT_KEY = "\u0000";
+
+/** A child's model as its card names it: shown, never able to reorder what is read around it. */
+function subagentModel(model: string | null): string | null {
+	return model === null ? null : visibleSummary(model);
+}
+
+function text(value: unknown, max = 200): string | null {
+	return typeof value === "string" && value !== "" ? clip(value, max) : null;
 }
 
 function clip(text: string, max: number): string {
@@ -122,6 +164,7 @@ function clip(text: string, max: number): string {
 }
 
 function clipPart(part: HarnessUserPart): HarnessUserPart {
+	if (part.kind === "pasted") return part;
 	return part.kind === "text" ? { ...part, text: clip(part.text, MAX_PUSHED_PROMPT_CHARS) } : { ...part, body: clip(part.body, MAX_PUSHED_PROMPT_CHARS) };
 }
 
@@ -199,8 +242,13 @@ class ToolProgress {
 		this.tools.delete(toolCallId);
 	}
 
+	/** Ends every key that starts with `prefix`: a subagent's tools once that subagent ended. */
+	endAll(prefix: string): void {
+		for (const id of [...this.tools.keys()]) if (id.startsWith(prefix)) this.end(id);
+	}
+
 	close(): void {
-		for (const id of [...this.tools.keys()]) this.end(id);
+		this.endAll("");
 	}
 }
 
@@ -214,12 +262,16 @@ export interface ConversationTask {
 	accountLabel?: string | null;
 	/** `dev3ConfigId`: the approval mode and the model picked over the account's default. */
 	configId?: string | null;
+	/** The effort picked over the account's default. */
+	harnessThinkingLevel?: string | null;
 }
 
 export interface ConversationDeps {
 	dev3Home: string;
 	/** dev3 harness accounts (not any terminal agent's) and the default one. */
 	harnessAccounts: () => Promise<{ accounts: HarnessComposerAccount[]; activeId: string | null }>;
+	/** The account's context limits (H10c), read at every turn's start. */
+	contextLimits?: (accountId: string) => HarnessContextLimitsSetting | null;
 	/** The account's startup model (its settings.json), when set. */
 	defaultModel: (accountId: string) => HarnessModelRef | null;
 	/** The account's agent dir and env. */
@@ -242,6 +294,8 @@ export interface ConversationDeps {
 	dropped?: (ids: TaskIds, drop: InboxDrop) => void;
 	/** Stores the variant's new `configId` (a model picked in the composer). */
 	saveConfigId?: (ids: TaskIds, configId: string) => Promise<void>;
+	/** Stores the variant's effort (null: back to the account's default). */
+	saveThinkingLevel?: (ids: TaskIds, level: HarnessThinkingLevel | null) => Promise<void>;
 	/** Fixes the variant's account for its life, with the label that names it once removed. */
 	saveAccount?: (ids: TaskIds, account: { accountId: string; accountLabel: string }) => Promise<void>;
 	/** The worktree's commit, checked again before an approved batch runs. */
@@ -304,10 +358,11 @@ export class HarnessConversations {
 		const label = found?.label ?? task.accountLabel ?? null;
 		// dev3 stamps a label with every account it fixes; an id it never fixed came from a pre-#2578 composer.json.
 		const status = found ? (found.signedIn ? "ready" : "signed-out") : task.accountLabel ? "removed" : "not-harness";
-		const account = { id: accountId, label, email: found?.email ?? null, signedIn: found?.signedIn === true, status } as const;
+		const account = { id: accountId, label, email: found?.email ?? null, signedIn: found?.signedIn === true, status, signIns: found?.signIns } as const;
 		if (status !== "ready") return { account, choice: null };
 		const model = parseDev3ConfigId(task.configId)?.model ?? this.deps.defaultModel(accountId);
-		return { account, choice: { accountId, model } };
+		const thinkingLevel = isHarnessThinkingLevel(task.harnessThinkingLevel) ? task.harnessThinkingLevel : null;
+		return { account, choice: { accountId, model, thinkingLevel } };
 	}
 
 	/** The first turn fixes an unfixed variant on the account it runs on: a later default change never moves it. */
@@ -346,7 +401,7 @@ export class HarnessConversations {
 			const messages = withUserParts(transcript.messages, ledger, readInboxLog(dir));
 			const asked = runningRunId ? (now as TaskTurn).live : null;
 			const approval = runningRunId ? (asked && !asked.answered ? asked.approval : null) : await this.approvalView(project, task, ledger);
-			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
+			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
 		}
 	}
 
@@ -380,7 +435,13 @@ export class HarnessConversations {
 	async models(accountId: string): Promise<HarnessModelOption[]> {
 		this.assertEnabled();
 		// Listing models loads no extension: the plain worker answers, and the extension store stays off this read path.
-		return this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: "" }).models();
+		const models = await this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: "" }).models();
+		// In launch order, so the head is what a task with no model runs (`launchDefault`), and the chip can say so.
+		const ordered = dev3ModelOrder(models.map((model) => ({ ...model, selector: `${model.provider}/${model.id}` })), this.deps.defaultModel(accountId));
+		return ordered.map(({ thinkingLevels, selector: _selector, ...model }) => {
+			const levels = (thinkingLevels ?? []).filter(isHarnessThinkingLevel);
+			return levels.length > 1 ? { ...model, thinkingLevels: levels } : model;
+		});
 	}
 
 	/**
@@ -408,6 +469,15 @@ export class HarnessConversations {
 		const configId = dev3ConfigId(mode, model);
 		await this.deps.saveConfigId({ projectId: project.id, taskId: task.id }, configId);
 		return this.composer({ ...task, configId });
+	}
+
+	/** The effort for the variant's next turns, like the model: pi clamps it to what the model offers. */
+	async setThinkingLevel(project: StorageProject & { id: string }, task: ConversationTask, level: HarnessThinkingLevel | null): Promise<HarnessComposerState> {
+		this.assertEnabled();
+		if (level !== null && !isHarnessThinkingLevel(level)) throw new Error("Unknown effort level");
+		if (!this.deps.saveThinkingLevel) throw new Error("This dev3 cannot store a harness task's effort");
+		await this.deps.saveThinkingLevel({ projectId: project.id, taskId: task.id }, level);
+		return this.composer({ ...task, harnessThinkingLevel: level });
 	}
 
 	/** The messages waiting in the task's inbox, oldest first; a file that can never be sent is dropped on the way. */
@@ -472,7 +542,7 @@ export class HarnessConversations {
 			if (batch.length === 0) return;
 			try {
 				const parts = batchParts(batch, readInboxLog(this.dir(project, live.id)));
-				await this.send(project, live, inboxPrompt(batch), batch.map((message) => message.id), parts);
+				await this.send(project, live, inboxPrompt(batch), { inboxIds: batch.map((message) => message.id), parts });
 				this.pushQueued(project, live);
 				return;
 			} catch (error) {
@@ -487,6 +557,23 @@ export class HarnessConversations {
 	}
 
 	/**
+	 * The user's edit of their newest message (H8 item 8): the session branches at the message's parent and `text` is
+	 * sent there. Only while idle: a running turn refuses it as any send does, and a waiting approval must be decided
+	 * first. Files the agent changed stay changed.
+	 */
+	async edit(project: StorageProject & { id: string }, task: ConversationTask, entryId: string, text: string, images?: unknown, pastes?: unknown): Promise<{ runId: string }> {
+		this.assertEnabled();
+		const busy = this.turns.get(task.id);
+		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
+		const dir = this.dir(project, task.id);
+		const ledger = readLedger(dir);
+		if (pendingApproval(ledger)) throw new Error("Decide the waiting approval before editing");
+		const { messages } = await readHarnessTranscript(dir, harnessSessionId(task.id, ledger));
+		if (editableMessageId(messages) !== entryId) throw new Error("Only your newest message can be edited");
+		return this.send(project, task, text, { edit: { entryId }, images, pastes });
+	}
+
+	/**
 	 * The user's `/compact`: pi summarizes the conversation for the model, with the user's instructions if any. The
 	 * messages stay in the transcript. Refused while a question or a parked batch waits: the next turn decides those.
 	 */
@@ -496,7 +583,38 @@ export class HarnessConversations {
 		if (pendingQuestion(ledger)) throw new Error("Answer the agent's question before compacting");
 		if (pendingApproval(ledger)) throw new Error("Decide the waiting approval before compacting");
 		const trimmed = instructions.trim();
-		return this.send(project, task, `/compact ${trimmed}`.trim(), undefined, undefined, undefined, trimmed ? { instructions: trimmed } : {});
+		return this.send(project, task, `/compact ${trimmed}`.trim(), { compact: trimmed ? { instructions: trimmed } : {} });
+	}
+
+	/**
+	 * A subagent's transcript by its id (H9 slice 3): a running turn's child from the session id its start event named,
+	 * otherwise from the parent's stored `subagent` result. Null when the conversation has no such subagent.
+	 */
+	/** `entryId` names one stored result: a stored card always passes it, so an old repeated id reads its own child. */
+	async subagentTranscript(project: StorageProject & { id: string }, task: ConversationTask, subagentId: string, entryId?: string): Promise<HarnessSubagentTranscript | null> {
+		this.assertEnabled();
+		const dir = this.dir(project, task.id);
+		const live = entryId === undefined ? this.turns.get(task.id)?.subagents.get(subagentId) : undefined;
+		const file = (live && liveSubagentSessionFile(dir, live)) || (await findSubagentSessionFile(dir, harnessSessionId(task.id, readLedger(dir)), subagentId, entryId));
+		return file ? readHarnessTranscriptFile(file) : null;
+	}
+
+	/** One image the user attached to message `entryId`, as a data URL; null when gone. */
+	async messageImage(project: StorageProject & { id: string }, task: ConversationTask, entryId: string, index: number): Promise<string | null> {
+		this.assertEnabled();
+		if (typeof entryId !== "string" || typeof index !== "number") return null;
+		const dir = this.dir(project, task.id);
+		return readUserMessageImage(dir, harnessSessionId(task.id, readLedger(dir)), entryId, index);
+	}
+
+	/** The text the user pasted as chip `index` on message `entryId`; null when gone or no longer matching its record. */
+	async pastedText(project: StorageProject & { id: string }, task: ConversationTask, entryId: string, index: number): Promise<string | null> {
+		this.assertEnabled();
+		if (typeof entryId !== "string" || !Number.isInteger(index) || index < 0) return null;
+		const dir = this.dir(project, task.id);
+		const ledger = readLedger(dir);
+		const message = await readUserMessageText(dir, harnessSessionId(task.id, ledger), entryId);
+		return message && pastedTextOf(message, ledger, index);
 	}
 
 	/** The conversation's totals for `/usage`, read from its session file; a running turn's reply counts once it ends. */
@@ -507,9 +625,9 @@ export class HarnessConversations {
 		const signIns = task.accountId ? (this.deps.signIns?.(task.accountId) ?? []) : [];
 		const subscription = (provider: string) => signIns.some((signIn) => signIn.provider === provider && isSubscriptionSignIn(provider, signIn.type));
 		const priced = Object.entries(read.costByProvider).filter(([provider]) => !subscription(provider));
-		const onSubscription = priced.length < Object.keys(read.costByProvider).length;
-		const costUsd = priced.length > 0 ? priced.reduce((sum, [, cost]) => sum + cost, 0) : null;
-		return { tokens: read.tokens, contextTokens: read.contextTokens, model: read.model, costUsd, subscription: onSubscription, replies: read.replies };
+		const onSubscription = priced.length < Object.keys(read.costByProvider).length || read.subagentOnSubscription;
+		const costUsd = priced.length > 0 || read.apiCost > 0 ? priced.reduce((sum, [, cost]) => sum + cost, read.apiCost) : null;
+		return { tokens: read.tokens, contextTokens: read.contextTokens, model: read.model, costUsd, subscription: onSubscription, replies: read.replies, freedTokens: read.freedTokens };
 	}
 
 	/**
@@ -546,7 +664,7 @@ export class HarnessConversations {
 		if (!view || !sameBatch(view, binding)) return { decided: false };
 		if (run && (view.expired || !view.reviewable)) return { decided: false };
 		try {
-			await this.send(project, task, run ? APPROVED_PROMPT : DENIED_PROMPT, undefined, undefined, { run, binding });
+			await this.send(project, task, run ? APPROVED_PROMPT : DENIED_PROMPT, { approval: { run, binding } });
 			return { decided: true };
 		} catch (error) {
 			if (error instanceof HarnessTaskBusyError || error instanceof HarnessApprovalStaleError) return { decided: false };
@@ -583,17 +701,28 @@ export class HarnessConversations {
 			}));
 			const now = this.deps.now?.() ?? Date.now();
 			const until = new Date(now + (this.deps.liveConfirmMs ?? HARNESS_LIVE_CONFIRM_MS)).toISOString();
-			const approval: HarnessApproval = { calls, parkedAt: new Date(now).toISOString(), expired: null, reviewable: calls.length > 0 && calls.every((call) => call.detail !== null), live: { until } };
+			const approval: HarnessApproval = {
+				calls,
+				parkedAt: new Date(now).toISOString(),
+				expired: null,
+				reviewable: calls.length > 0 && calls.every((call) => call.detail !== null),
+				live: { until },
+				...(message.subagent ? { subagent: { id: message.subagent.subagentId, label: visibleSummary(message.subagent.label) } } : {}),
+			};
 			entry.live = { confirmId: message.confirmId, approval, answered: false };
 			this.deps.push({ ...ids, runId, kind: "approval", approval });
-			this.board(ids, (target) => this.deps.turnStatus(target, { kind: "confirm", approval: approvalSummary(calls) ?? "" }));
+			// The board names a subagent that asks, so a helper's question never reads as the agent's own (review 2674 N3).
+			const summary = approvalSummary(calls) ?? "";
+			const reason = message.subagent ? `subagent “${visibleSummary(message.subagent.label)}”: ${summary}` : summary;
+			this.board(ids, (target) => this.deps.turnStatus(target, { kind: "confirm", approval: reason }));
 			return;
 		}
 		if (entry.live?.confirmId !== message.confirmId) return;
 		entry.live = null;
 		this.deps.push({ ...ids, runId, kind: "approval", approval: null });
-		// A parked batch ends the turn, whose end moves the card; an answer lets the turn go on.
-		if (message.outcome !== "parked") this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started" }));
+		// A parked batch ends the turn, whose end moves the card; an answer lets the turn go on, and so does a
+		// subagent's park, which ends only that subagent (review 2674 W1).
+		if (message.outcome !== "parked" || message.subagent) this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started" }));
 	}
 
 	/** The parked batch as its card shows it: every call in full, as the session stored it, or null where it cannot be. */
@@ -639,25 +768,24 @@ export class HarnessConversations {
 	}
 
 	/** Starts one turn and resolves once it holds the task's lock; the turn's events arrive as pushes. */
-	async send(
-		project: StorageProject & { id: string },
-		task: ConversationTask,
-		text: string,
-		inboxIds?: readonly string[],
-		parts?: HarnessUserPart[],
-		approval?: { run: boolean; binding: HarnessApprovalBinding },
-		compact?: { instructions?: string },
-	): Promise<{ runId: string }> {
+	async send(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: SendOptions = {}): Promise<{ runId: string }> {
+		const { inboxIds, approval, compact, edit } = options;
 		this.assertEnabled();
-		const prompt = text.trim();
-		if (!prompt) throw new Error("An empty message is not sent");
-		if (prompt.length > MAX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_MESSAGE_CHARS} characters`);
+		const typed = text.trim();
+		const images = checkPromptImages(options.images);
+		const pastes = checkPromptPastes(options.pastes);
+		// Counted before the prompt is built and hashed, the same way the composer counts it.
+		if (composedPromptLength(typed, pastes) > MAX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_MESSAGE_CHARS} characters`);
+		const { prompt, pieces } = pastes.length ? composePrompt(typed, pastes) : { prompt: typed, pieces: undefined };
+		// The live row shows the chips at once, from the same split the stored message gets.
+		const parts = options.parts ?? (pieces ? splitComposedPrompt(prompt, pieces)?.parts : undefined);
+		if (!prompt && images.length === 0) throw new Error("An empty message is not sent");
 		if (!task.worktreePath) throw new Error("This harness task has no worktree yet: start it first");
 		const busy = this.turns.get(task.id);
 		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
 		// Claimed before the first await: a second send while this one starts is refused, never raced.
 		let settle: () => void = () => {};
-		const entry: TaskTurn = { runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}) };
+		const entry: TaskTurn = { runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map() };
 		this.turns.set(task.id, entry);
 		const release = () => {
 			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);
@@ -698,21 +826,85 @@ export class HarnessConversations {
 			else entry.message.push({ kind, text: delta });
 			this.deps.push({ ...ids, runId: entry.runId, kind: kind === "text" ? "assistant-delta" : "thinking-delta", delta });
 		});
-		const progress = new ToolProgress((toolCallId, tail) => {
-			if (entry.runId) this.deps.push({ ...ids, runId: entry.runId, kind: "tool-progress", toolCallId, tail });
+		const progress = new ToolProgress((key, tail) => {
+			if (!entry.runId) return;
+			const [first, second] = key.split(SUBAGENT_KEY);
+			if (second === undefined) this.deps.push({ ...ids, runId: entry.runId, kind: "tool-progress", toolCallId: first, tail });
+			else this.deps.push({ ...ids, runId: entry.runId, kind: "subagent-tool-progress", subagentId: first, toolCallId: second, tail });
 		});
+		/** A subagent's lifecycle and its own tool calls (H9 slice 3), each field checked before it reaches a view. */
+		const forwardSubagent = (runId: string, event: HarnessEvent) => {
+			const subagentId = text(event.subagentId);
+			if (!subagentId) return;
+			if (event.type === "subagent_start") {
+				const sessionId = text(event.sessionId);
+				if (sessionId) entry.subagents.set(subagentId, sessionId);
+				const role = subagentRole(event.role);
+				// Clipped again once visible: each invisible character grows about tenfold (review 2676 R3).
+				const task = clip(visibleApprovalText(clip(typeof event.task === "string" ? event.task : "", SUBAGENT_EVENT_TASK_CHARS)), SUBAGENT_EVENT_TASK_CHARS);
+				this.deps.push({ ...ids, runId, kind: "subagent-started", subagentId, toolCallId: text(event.toolCallId) ?? "", label: visibleSummary(text(event.label, 80) ?? "subagent"), role, model: subagentModel(text(event.model)), task, startedAt: text(event.startedAt) ?? new Date().toISOString() });
+			} else if (event.type === "subagent_end") {
+				// A tail still waiting for its throttle would land after the end and reopen a closed card (review 2676 N2).
+				progress.endAll(`${subagentId}${SUBAGENT_KEY}`);
+				const outcome = turnOutcome(event.outcome);
+				this.deps.push({ ...ids, runId, kind: "subagent-ended", subagentId, outcome, usage: subagentUsage(event.usage), durationMs: wireCount(event.durationMs) });
+			} else if (event.type === "subagent_event") {
+				const inner = (event.event && typeof event.event === "object" ? event.event : {}) as HarnessEvent;
+				// A call codemode makes inside the child's own is not stored with the child either (review 2571 W3).
+				const toolCallId = typeof inner.parentToolCallId === "string" ? null : text(inner.toolCallId);
+				if (!toolCallId) return;
+				const key = `${subagentId}${SUBAGENT_KEY}${toolCallId}`;
+				if (inner.type === "tool_execution_start") {
+					const name = text(inner.toolName) ?? "tool";
+					this.deps.push({ ...ids, runId, kind: "subagent-tool-started", subagentId, toolCallId, name, args: clipToolArgs(name, inner.args) });
+				} else if (inner.type === "tool_execution_update") {
+					progress.update(key, toolProgressTail(inner.partialResult));
+				} else if (inner.type === "tool_execution_end") {
+					progress.end(key);
+					this.deps.push({ ...ids, runId, kind: "subagent-tool-ended", subagentId, toolCallId, result: toolResultView(inner.result, inner.isError === true, { toolName: text(inner.toolName) ?? undefined, durationMs: inner.durationMs }) });
+				}
+			}
+		};
+		const thinking = new ThinkingClock(() => this.deps.now?.() ?? Date.now());
+		// Thinking blocks that streamed text: only those have a live block for their time to land on.
+		const shownThinking = new Set<number>();
+		const thinkingEvent = (runId: string, type: string | undefined, index: unknown) => {
+			if (typeof index !== "number") return;
+			if (type === "thinking_start") thinking.start(index);
+			else if (type === "thinking_delta") shownThinking.add(index);
+			else if (type === "thinking_end") {
+				const durationMs = thinking.end(index);
+				if (durationMs === undefined || !shownThinking.has(index)) return;
+				stream.flush();
+				const last = entry.message[entry.message.length - 1];
+				if (last?.kind === "thinking") last.durationMs = (last.durationMs ?? 0) + durationMs;
+				this.deps.push({ ...ids, runId, kind: "thinking-done", durationMs });
+			}
+		};
+		const keepThinkingTimes = (message: { timestamp?: unknown }) => {
+			shownThinking.clear();
+			const times = thinking.take();
+			if (typeof message.timestamp !== "number") return;
+			try {
+				appendThinkingTimes(this.dir(project, task.id), message.timestamp, times);
+			} catch {
+				// A time is a nicety: losing it never fails the turn.
+			}
+		};
 		const early: HarnessEvent[] = [];
 		const forward = (runId: string, event: HarnessEvent) => {
 			// A call codemode makes inside its own is not stored with the turn: a card for it would vanish at the reload (review 2571 W3).
 			const nested = typeof event.parentToolCallId === "string";
 			const toolCallId = typeof event.toolCallId === "string" && !nested ? event.toolCallId : null;
 			if (event.type === "message_update") {
-				const update = event.assistantMessageEvent as { type?: string; delta?: unknown } | undefined;
+				const update = event.assistantMessageEvent as { type?: string; delta?: unknown; contentIndex?: unknown } | undefined;
+				if (update?.type?.startsWith("thinking_")) thinkingEvent(runId, update.type, update.contentIndex);
 				if (typeof update?.delta !== "string") return;
 				if (update.type === "text_delta") stream.add("text", update.delta);
 				else if (update.type === "thinking_delta") stream.add("thinking", update.delta);
 			} else if (event.type === "message_end" && (event.message as { role?: string } | undefined)?.role === "assistant") {
 				stream.flush();
+				keepThinkingTimes(event.message as { timestamp?: unknown });
 				// pi appends the message to its session in the same tick it emits this: the transcript carries it from here.
 				entry.message = [];
 				entry.messagesEnded++;
@@ -726,7 +918,9 @@ export class HarnessConversations {
 			} else if (event.type === "tool_execution_end" && toolCallId) {
 				stream.flush();
 				progress.end(toolCallId);
-				this.deps.push({ ...ids, runId, kind: "tool-ended", toolCallId, result: toolResultView(event.result, event.isError === true) });
+				this.deps.push({ ...ids, runId, kind: "tool-ended", toolCallId, result: toolResultView(event.result, event.isError === true, { toolName: typeof event.toolName === "string" ? event.toolName : undefined, durationMs: event.durationMs }) });
+			} else if (event.type.startsWith("subagent_")) {
+				forwardSubagent(runId, event);
 			}
 		};
 		let started: (runId: string) => void = () => {};
@@ -740,10 +934,15 @@ export class HarnessConversations {
 			worker,
 			trustedExtensions: entry.extensions.extensions.map((ext) => ({ id: ext.id, name: ext.name, path: ext.path, sha256: ext.agentSha256 })),
 			prompt,
+			...(entry.images ? { images: entry.images } : {}),
+			...(entry.pieces ? { promptPieces: entry.pieces } : {}),
 			...(entry.compact ? { compact: entry.compact } : {}),
+			...(entry.edit ? { edit: entry.edit } : {}),
 			inboxIds,
 			stoppedBy: () => entry.stoppedBy,
 			model: choice.model ?? undefined,
+			...(choice.thinkingLevel ? { thinkingLevel: choice.thinkingLevel } : {}),
+			contextLimits: this.deps.contextLimits?.(choice.accountId) ?? undefined,
 			approvals: this.approvalsOn(task),
 			liveConfirmMs: this.deps.liveConfirmMs ?? HARNESS_LIVE_CONFIRM_MS,
 			onConfirm: (message) => this.onConfirm(ids, entry, message),
@@ -756,10 +955,12 @@ export class HarnessConversations {
 					...ids,
 					runId,
 					kind: "turn-started",
-					prompt: entry.compact ? "" : clip(prompt, MAX_PUSHED_PROMPT_CHARS),
+					prompt: entry.compact ? "" : clip(entry.typed ?? prompt, MAX_PUSHED_PROMPT_CHARS),
 					at: new Date().toISOString(),
 					...(parts ? { parts: parts.map(clipPart) } : {}),
+					...(entry.images ? { images: entry.images.length } : {}),
 					...(entry.compact ? { compact: true as const } : {}),
+					...(entry.edit ? { replaces: entry.edit.entryId } : {}),
 				});
 				// Stop pressed while the turn was starting: the worker already has it, so this reaches pi's cancel guard.
 				if (entry.stoppedBy) worker.abort(runId);

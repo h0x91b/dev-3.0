@@ -4,7 +4,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { HarnessAgentMessagePart, HarnessModelRef } from "../../shared/harness-conversation";
+import type { HarnessAgentMessagePart, HarnessModelRef, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -12,7 +12,7 @@ import { isDev3Variant } from "../../shared/dev3-agent";
 import { dev3FallbackAccount } from "../../shared/harness-accounts";
 import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
 import { chunkPiVersion } from "../harness/account-worker";
-import { defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessSignIns } from "../harness/accounts";
+import { defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns } from "../harness/accounts";
 import { listHarnessSkills } from "../harness/skills";
 import { dev3ModelOrder, type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
@@ -70,6 +70,7 @@ export function bundledVersionOf(chunkPath: string): string | null {
 const defaultDeps: ConversationDeps = {
 	dev3Home: DEV3_HOME,
 	harnessAccounts: async () => harnessComposerAccounts(),
+	contextLimits: (accountId) => readHarnessContextLimits(accountId),
 	defaultModel: (accountId) => harnessAccountDefaultModel(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
 	account: (accountId) => harnessAccount(accountId),
 	signIns: (accountId) => readHarnessSignIns(defaultHarnessAccountsRoot(), accountId),
@@ -92,6 +93,10 @@ const defaultDeps: ConversationDeps = {
 	saveConfigId: async (ids, configId) => {
 		const { project } = await loadHarnessTask(ids);
 		await data.updateTask(project, ids.taskId, { configId });
+	},
+	saveThinkingLevel: async (ids, level) => {
+		const { project } = await loadHarnessTask(ids);
+		await data.updateTask(project, ids.taskId, { harnessThinkingLevel: level });
 	},
 	saveAccount: async (ids, account) => {
 		const { project } = await loadHarnessTask(ids);
@@ -141,6 +146,7 @@ export async function dev3LaunchModels(accountId: string | null | undefined): Pr
 			provider: model.provider,
 			id: model.id,
 			name: model.name,
+			...(model.thinkingLevels ? { thinkingLevels: model.thinkingLevels } : {}),
 		}));
 		return { status: "resolved", models: dev3ModelOrder(listed, deps.defaultModel(id)) };
 	} catch (error) {
@@ -218,12 +224,23 @@ export const harnessConversationHandlers = {
 		const { project, task } = await harnessTask(params);
 		return conversations.setModel(project, task, params.model ?? null);
 	},
-	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string }) {
+	async setHarnessThinkingLevel(params: { projectId: string; taskId: string; level: HarnessThinkingLevel | null }) {
+		const { project, task } = await harnessTask(params);
+		return conversations.setThinkingLevel(project, task, params.level ?? null);
+	},
+	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
 		// The user's own message: a task they still write to is not being torn down.
 		conversations.reopen(task.id);
-		return conversations.send(project, task, params.text);
+		return conversations.send(project, task, params.text, { images: params.images, pastes: params.pastes });
+	},
+	async editHarnessMessage(params: { projectId: string; taskId: string; entryId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
+		const { project, task } = await harnessTask(params);
+		assertAwake(task);
+		if (typeof params.entryId !== "string" || params.entryId === "" || typeof params.text !== "string") throw new Error("An edit names a message and its new text");
+		conversations.reopen(task.id);
+		return conversations.edit(project, task, params.entryId, params.text, params.images, params.pastes);
 	},
 	async answerHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string; option: number }) {
 		const { project, task } = await harnessTask(params);
@@ -244,6 +261,14 @@ export const harnessConversationHandlers = {
 		if (!isOwnHarnessEnabled()) return { dataUrl: null };
 		const { task } = await harnessTask(params);
 		return { dataUrl: task.worktreePath ? await readWorktreeImage(task.worktreePath, params.src) : null };
+	},
+	async readHarnessMessageImage(params: { projectId: string; taskId: string; entryId: string; index: number }) {
+		const { project, task } = await harnessTask(params);
+		return { dataUrl: await conversations.messageImage(project, task, params.entryId, params.index) };
+	},
+	async readHarnessPastedText(params: { projectId: string; taskId: string; entryId: string; index: number }) {
+		const { project, task } = await harnessTask(params);
+		return { text: await conversations.pastedText(project, task, params.entryId, params.index) };
 	},
 	/** Wakes a hibernated dev3 task: it takes messages again, and what waited in its inbox goes now. */
 	async wakeDev3Task(params: { projectId: string; taskId: string }): Promise<Task> {
@@ -273,6 +298,12 @@ export const harnessConversationHandlers = {
 	async getHarnessUsage(params: { projectId: string; taskId: string }) {
 		const { project, task } = await harnessTask(params);
 		return conversations.usage(project, task);
+	},
+	async getHarnessSubagentTranscript(params: { projectId: string; taskId: string; subagentId: string; entryId?: string }) {
+		const { project, task } = await harnessTask(params);
+		const plainId = (value: unknown) => typeof value === "string" && value !== "" && value.length <= 200;
+		if (!plainId(params.subagentId) || (params.entryId !== undefined && !plainId(params.entryId))) return null;
+		return conversations.subagentTranscript(project, task, params.subagentId, params.entryId);
 	},
 	async listHarnessSkills() {
 		if (!isOwnHarnessEnabled()) return [];

@@ -192,7 +192,7 @@ describe("waking a harness task (review 2575 W2)", () => {
 describe("the Launch dialog's dev3 Model column", () => {
 	const models = [
 		{ provider: "openai-codex", id: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
-		{ provider: "anthropic", id: "claude-opus-5-5", name: "Opus 5.5" },
+		{ provider: "anthropic", id: "claude-opus-5-5", name: "Opus 5.5", thinkingLevels: ["off", "low", "high"] },
 		{ provider: "openrouter", id: "meta/llama-5", name: "Llama 5" },
 	];
 	const listedFor: string[] = [];
@@ -216,6 +216,10 @@ describe("the Launch dialog's dev3 Model column", () => {
 		const selectors = result.status === "resolved" ? result.models.map((model) => model.selector) : [];
 		expect(selectors[0]).toBe("anthropic/claude-opus-5-5");
 		expect(selectors).toContain("openrouter/meta/llama-5");
+		// The Launch dialog's Effort row offers what a reasoning model takes.
+		const listed = result.status === "resolved" ? result.models : [];
+		expect(listed.find((model) => model.id === "claude-opus-5-5")?.thinkingLevels).toEqual(["off", "low", "high"]);
+		expect(listed.find((model) => model.id === "meta/llama-5")).not.toHaveProperty("thinkingLevels");
 	});
 
 	it("reads the registry default with no account picked, else the first one signed in", async () => {

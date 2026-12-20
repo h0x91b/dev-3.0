@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isGatedTool, SUBAGENT_EXTENSION } from "../approvals";
-import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "../protocol";
+import { ConfirmQueue, isGatedTool, SUBAGENT_EXTENSION } from "../approvals";
+import { type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_EVENT_TASK_CHARS } from "../protocol";
 import {
 	DEFAULT_SUBAGENT_LIMITS,
 	MAX_LIVE_SUBAGENTS,
@@ -15,6 +15,7 @@ import {
 	type SubagentToolHost,
 	subagentRequest,
 	subagentSessionId,
+	subagentThinkingLevelError,
 	subagentToolResult,
 	subagentWallMs,
 } from "../subagents";
@@ -27,7 +28,9 @@ const PARENT: HarnessTurnRequest = {
 	sessionDir: "/data/harness/task-1",
 	sessionId: "dev3-task-1",
 	prompt: "the parent's own prompt",
+	images: [{ data: "aGk=", mimeType: "image/png" }],
 	model: { provider: "fake", id: "parent-model" },
+	thinkingLevel: "high",
 	foreignCode: true,
 	projectTrusted: true,
 	taskEnv: { DEV3_TASK_ID: "task-1" },
@@ -35,6 +38,7 @@ const PARENT: HarnessTurnRequest = {
 	trustedExtensions: [{ id: "ext", name: "Ext", entry: "/x/agent.ts", hash: "h" } as never],
 	appendSystemPrompt: ["the dev3 task protocol"],
 	defaultTools: ["+codemode"],
+	contextLimits: { soft: 0.5, hard: 0.8 },
 	newestLedgerPiVersion: "1.7.0",
 	approvals: true,
 	liveConfirmMs: 120_000,
@@ -100,11 +104,10 @@ describe("subagentRequest", () => {
 		});
 	});
 
-	it("starts clean: only the task, the helper preamble instead of the task protocol, no parked decision, no live confirm yet", () => {
+	it("starts clean: only the task, the helper preamble instead of the task protocol, no parked decision", () => {
 		expect(request.prompt).toBe("find the bug");
 		expect(request.appendSystemPrompt).toEqual([SUBAGENT_PREAMBLE]);
 		expect(request.decision).toBeUndefined();
-		expect(request.liveConfirmMs).toBeUndefined();
 		expect(request.newestLedgerPiVersion).toBeUndefined();
 	});
 
@@ -123,9 +126,14 @@ describe("subagentRequest", () => {
 		sessionDir: "own",
 		sessionId: "own",
 		prompt: "own",
+		// The user's images go with the parent's prompt; a child gets its task in words.
+		images: "excluded",
 		// A child runs its task; a compaction is the parent's own turn (H8 item 6).
 		compact: "excluded",
+		// Editing a message is the parent's own turn too (H8 item 8).
+		edit: "excluded",
 		model: "own",
+		thinkingLevel: "copied",
 		foreignCode: "copied",
 		projectTrusted: "copied",
 		taskEnv: "own",
@@ -133,9 +141,10 @@ describe("subagentRequest", () => {
 		trustedExtensions: "copied",
 		appendSystemPrompt: "own",
 		defaultTools: "copied",
+		contextLimits: "copied",
 		newestLedgerPiVersion: "excluded",
 		approvals: "copied",
-		liveConfirmMs: "excluded",
+		liveConfirmMs: "copied",
 		decision: "excluded",
 		subagent: "own",
 	};
@@ -147,9 +156,46 @@ describe("subagentRequest", () => {
 		else expect(request[key]).not.toEqual(PARENT[key]);
 	});
 
+	it("asks live for as long as the parent does, and not at all when approvals are off", () => {
+		expect(request.liveConfirmMs).toBe(120_000);
+		const off = subagentRequest({ ...PARENT, approvals: false }, 1, { task: "t" }, undefined, undefined);
+		expect(off.approvals).toBeUndefined();
+		expect(off.liveConfirmMs).toBeUndefined();
+	});
+
 	it("adds DEV3_SUBAGENT to the task env, and uses the model it was given", () => {
 		expect(request.taskEnv).toEqual({ DEV3_TASK_ID: "task-1", DEV3_SUBAGENT: "1" });
 		expect(request.model).toEqual({ provider: "fake", id: "child-model" });
+	});
+
+	it("runs at the effort the call asked for, else at the task's", () => {
+		expect(subagentRequest(PARENT, 1, { task: "t", thinkingLevel: "low" }, undefined, undefined).thinkingLevel).toBe("low");
+		expect(subagentRequest(PARENT, 1, { task: "t" }, undefined, undefined).thinkingLevel).toBe("high");
+		expect(subagentRequest({ ...PARENT, thinkingLevel: undefined }, 1, { task: "t" }, undefined, undefined)).not.toHaveProperty("thinkingLevel");
+	});
+});
+
+describe("subagentThinkingLevelError", () => {
+	const levelsOf = (model: { provider: string; id: string }) => (model.id === "reasoner" ? ["off", "minimal", "low", "medium", "high"] : model.id === "plain" ? ["off"] : undefined);
+	const reasoner = { provider: "fake", id: "reasoner" };
+
+	it("accepts no level, and a level the child's model takes", () => {
+		expect(subagentThinkingLevelError(undefined, reasoner, levelsOf)).toBeNull();
+		expect(subagentThinkingLevelError("low", reasoner, levelsOf)).toBeNull();
+	});
+
+	it("refuses a level the child's model does not take, naming the ones it does", () => {
+		expect(subagentThinkingLevelError("max", reasoner, levelsOf)).toBe('thinkingLevel "max" is not available on fake/reasoner; supported levels: off, minimal, low, medium, high');
+		expect(subagentThinkingLevelError("high", { provider: "fake", id: "plain" }, levelsOf)).toBe('thinkingLevel "high" is not available on fake/plain; supported levels: off');
+	});
+
+	it("refuses a word that is no effort at all, even with no model to check against", () => {
+		expect(subagentThinkingLevelError("extreme", undefined, levelsOf)).toBe("thinkingLevel must be one of off, minimal, low, medium, high, xhigh, max");
+	});
+
+	it("leaves a model the account does not know to the child's turn", () => {
+		expect(subagentThinkingLevelError("max", { provider: "fake", id: "unknown" }, levelsOf)).toBeNull();
+		expect(subagentThinkingLevelError("max", undefined, levelsOf)).toBeNull();
 	});
 });
 
@@ -219,6 +265,85 @@ describe("SubagentPool", () => {
 	});
 });
 
+describe("ConfirmQueue", () => {
+	const deferred = <T,>() => {
+		let resolve!: (value: T) => void;
+		let reject!: (error: unknown) => void;
+		const promise = new Promise<T>((res, rej) => {
+			resolve = res;
+			reject = rej;
+		});
+		return { promise, resolve, reject };
+	};
+
+	it("opens one confirm at a time, in order", async () => {
+		const queue = new ConfirmQueue();
+		const signal = new AbortController().signal;
+		const first = deferred<string>();
+		const shown: string[] = [];
+		const a = queue.run(signal, "park", () => (shown.push("a"), first.promise));
+		const b = queue.run(signal, "park", async () => (shown.push("b"), "deny"));
+		await Promise.resolve();
+		expect(shown).toEqual(["a"]);
+		first.resolve("run");
+		expect(await a).toBe("run");
+		expect(await b).toBe("deny");
+		expect(shown).toEqual(["a", "b"]);
+	});
+
+	it("answers a waiting confirm whose turn stopped at once, and never shows it", async () => {
+		const queue = new ConfirmQueue();
+		const open = deferred<string>();
+		void queue.run(new AbortController().signal, "park", () => open.promise);
+		const stop = new AbortController();
+		let shown = false;
+		const waiting = queue.run(stop.signal, "park", async () => ((shown = true), "run"));
+		stop.abort();
+		expect(await waiting).toBe("park");
+		open.resolve("run");
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(shown).toBe(false);
+	});
+
+	it("fails closed when a confirm throws, and moves on to the next", async () => {
+		const queue = new ConfirmQueue();
+		const signal = new AbortController().signal;
+		const broken = queue.run(signal, "park", () => Promise.reject(new Error("boom")));
+		const next = queue.run(signal, "park", async () => "run");
+		expect(await broken).toBe("park");
+		expect(await next).toBe("run");
+	});
+
+	it("fails closed when a confirm throws before it returns a promise, and frees the queue (review 2674 N1)", async () => {
+		const queue = new ConfirmQueue();
+		const signal = new AbortController().signal;
+		const broken = queue.run(signal, "park", () => {
+			throw new Error("boom");
+		});
+		const next = queue.run(signal, "park", async () => "run");
+		expect(await broken).toBe("park");
+		expect(await next).toBe("run");
+	});
+});
+
+describe("SubagentPool.answerConfirm", () => {
+	it("hands the answer to the live child that takes it", () => {
+		const pool = new SubagentPool();
+		const taken: string[] = [];
+		const child = (name: string, takes: boolean): HarnessTurnHandle => ({
+			done: new Promise(() => {}),
+			abort: async () => "aborted",
+			answerConfirm: (answer) => (takes ? (taken.push(`${name}:${answer.confirmId}`), true) : false),
+		});
+		pool.track(child("a", false));
+		pool.track(child("b", true));
+		expect(pool.answerConfirm({ confirmId: "c1", argsHashes: [], run: true })).toBe(true);
+		expect(taken).toEqual(["b:c1"]);
+		expect(new SubagentPool().answerConfirm({ confirmId: "c1", argsHashes: [], run: true })).toBe(false);
+	});
+});
+
 describe("SubagentPool.drain", () => {
 	it("stops the live children and resolves only once each has closed", async () => {
 		const pool = new SubagentPool();
@@ -277,7 +402,8 @@ describe("runSubagent", () => {
 		const { details, answer } = await running;
 		expect(answer).toBe("the answer");
 		expect(details).toMatchObject({
-			subagentId: "call_1",
+			subagentId: "run-1:sub:1",
+			toolCallId: "call_1",
 			label: "probe",
 			role: "worker",
 			model: "fake/parent-model",
@@ -301,7 +427,34 @@ describe("runSubagent", () => {
 		expect(children[0].request.runId).not.toBe(children[1].request.runId);
 		children[0].finish({});
 		children[1].finish({});
-		expect([(await first).details.subagentId, (await second).details.subagentId]).toEqual(["subagent-1", "subagent-2"]);
+		expect([(await first).details.subagentId, (await second).details.subagentId]).toEqual(["run-1:sub:1", "run-1:sub:2"]);
+	});
+
+	it("never takes its id from the tool call id: a repeated one, in one turn or the next, still names two children (review 2676 W1)", async () => {
+		const children: FakeChild[] = [];
+		const host = hostWith(children);
+		const nextTurn = hostWith(children, { parent: { ...PARENT, runId: "run-2" } });
+		const runs = [runSubagent(host, "call_1", { task: "a" }, undefined, undefined), runSubagent(host, "call_1", { task: "b" }, undefined, undefined), runSubagent(nextTurn, "call_1", { task: "c" }, undefined, undefined)];
+		await vi.waitFor(() => expect(children).toHaveLength(3));
+		for (const child of children) child.finish({});
+		const details = (await Promise.all(runs)).map((run) => run.details);
+		expect(details.map((d) => d.subagentId)).toEqual(["run-1:sub:1", "run-1:sub:2", "run-2:sub:1"]);
+		expect(details.map((d) => d.toolCallId)).toEqual(["call_1", "call_1", "call_1"]);
+	});
+
+	it("ends every start it emitted, even when the child fails to start, and releases the pool (review 2676 N1)", async () => {
+		const emitted: HarnessEvent[] = [];
+		const host = hostWith([], {
+			pool: new SubagentPool(1),
+			emit: (event) => emitted.push(event),
+			startChild: () => {
+				throw new Error("worker gone");
+			},
+		});
+		await expect(runSubagent(host, "call_1", { task: "a" }, undefined, undefined)).rejects.toThrow("worker gone");
+		expect(emitted.map((event) => event.type)).toEqual(["subagent_start", "subagent_end"]);
+		expect(emitted[1]).toMatchObject({ subagentId: "run-1:sub:1", outcome: "error" });
+		expect(await Promise.race([host.pool.acquire(), new Promise((resolve) => setTimeout(() => resolve("still held"), 50))])).toBe(true);
 	});
 
 	it("marks the pool hung when a child was dropped as interrupted (review 2665 W3)", async () => {
@@ -355,6 +508,18 @@ describe("runSubagent", () => {
 		expect((await running).details).toMatchObject({ outcome: "aborted", stopCause: "idle-deadline" });
 	});
 
+	it("pauses the idle deadline while the child waits for the user, queued or asked (review 2674 N2)", async () => {
+		const children: FakeChild[] = [];
+		const running = runSubagent(hostWith(children, { limits: { idleMs: 1_000 } }), "call_1", { task: "t" }, undefined, undefined);
+		await vi.waitFor(() => expect(children).toHaveLength(1));
+		children[0].onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true });
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(children[0].aborts).toEqual([]);
+		children[0].onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: false });
+		await vi.advanceTimersByTimeAsync(1_001);
+		expect((await running).details).toMatchObject({ outcome: "aborted", stopCause: "idle-deadline" });
+	});
+
 	it("stops the child when the parent's tool call is cancelled, and frees its slot", async () => {
 		const children: FakeChild[] = [];
 		const host = hostWith(children);
@@ -377,6 +542,40 @@ describe("runSubagent", () => {
 		expect(host.pool.hung).toBe(false);
 	});
 
+	it("emits the child's start, its tool events and its end on the parent's stream, and nothing else of it (H9 slice 3)", async () => {
+		const children: FakeChild[] = [];
+		const emitted: HarnessEvent[] = [];
+		const running = runSubagent(hostWith(children, { emit: (event) => emitted.push(event) }), "call_1", { task: "find the bug", label: "probe", role: "scout" }, PARENT.model, undefined);
+		await vi.waitFor(() => expect(children).toHaveLength(1));
+		expect(emitted).toEqual([
+			{ type: "subagent_start", subagentId: "run-1:sub:1", toolCallId: "call_1", label: "probe", role: "scout", model: "fake/parent-model", task: "find the bug", startedAt: expect.any(String), sessionId: children[0].request.sessionId },
+		]);
+		const start = { type: "tool_execution_start", toolCallId: "c1", toolName: "read", args: { path: "a" } };
+		children[0].onEvent({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "secret thoughts" } });
+		children[0].onEvent(start);
+		children[0].onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true });
+		children[0].onEvent({ type: "tool_execution_end", toolCallId: "c1", toolName: "read", result: {}, isError: false });
+		children[0].finish({ usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" } });
+		const { details } = await running;
+		expect(emitted.slice(1)).toEqual([
+			{ type: "subagent_event", subagentId: "run-1:sub:1", event: start },
+			{ type: "subagent_event", subagentId: "run-1:sub:1", event: { type: SUBAGENT_CONFIRM_WAIT, waiting: true } },
+			{ type: "subagent_event", subagentId: "run-1:sub:1", event: expect.objectContaining({ type: "tool_execution_end" }) },
+			{ type: "subagent_end", subagentId: "run-1:sub:1", outcome: "settled", usage: details.usage, durationMs: details.durationMs },
+		]);
+	});
+
+	it("clips the task the start event carries", async () => {
+		const children: FakeChild[] = [];
+		const emitted: HarnessEvent[] = [];
+		const running = runSubagent(hostWith(children, { emit: (event) => emitted.push(event) }), "call_1", { task: "x".repeat(SUBAGENT_EVENT_TASK_CHARS + 10) }, undefined, undefined);
+		await vi.waitFor(() => expect(children).toHaveLength(1));
+		expect((emitted[0].task as string).length).toBe(SUBAGENT_EVENT_TASK_CHARS);
+		expect(children[0].request.prompt).toHaveLength(SUBAGENT_EVENT_TASK_CHARS + 10);
+		children[0].finish({});
+		await running;
+	});
+
 	it("reports the child's tool calls as progress lines", async () => {
 		const children: FakeChild[] = [];
 		const progress: string[] = [];
@@ -390,7 +589,7 @@ describe("runSubagent", () => {
 });
 
 describe("subagentToolResult", () => {
-	const details: SubagentDetails = { subagentId: "c", label: "probe", role: "worker", outcome: "settled", usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: 0.0123, priced: true, billing: "api" }, durationMs: 2_400, queuedMs: 0, notRun: [] };
+	const details: SubagentDetails = { subagentId: "run-1:sub:1", toolCallId: "c", label: "probe", role: "worker", outcome: "settled", usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: 0.0123, priced: true, billing: "api" }, durationMs: 2_400, queuedMs: 0, notRun: [] };
 
 	it("gives the model the answer and a usage line", () => {
 		const result = subagentToolResult(details, "found it");
@@ -418,6 +617,12 @@ describe("subagentToolResult", () => {
 		).content[0].text;
 		expect(text).toContain("did not run: bash: make, and these waited with them: read: a.ts.");
 		expect(text).toContain("· 2 s (after 4 s waiting for a slot) ·");
+	});
+
+	it("shows no cost clause when the child used no tokens, priced model or not (review 2665 D5)", () => {
+		const text = subagentToolResult({ ...details, outcome: "error", error: "model x/y is not signed in for this account", usage: NO_USAGE }, "").content[0].text;
+		expect(text).toMatch(/· 0 in \/ 0 out tokens\]$/);
+		expect(text).not.toContain("unpriced");
 	});
 
 	it("says when the task was cut (review 2665 N2)", () => {

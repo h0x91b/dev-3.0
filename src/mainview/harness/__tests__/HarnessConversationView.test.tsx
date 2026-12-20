@@ -6,8 +6,11 @@ import { HarnessReplyMarkdown, remoteImageUrl } from "../../components/pr-review
 import { ToolCard } from "../HarnessBlocks";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
-import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta } from "../useHarnessConversation";
+import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta, endThinking } from "../useHarnessConversation";
 import { _resetComposerMemory } from "../HarnessComposer";
+import { overlayKit } from "../../ui-kit/usePopover";
+import { markSeen, readLastSeen, resetLastSeenForTests, useVisit } from "../last-seen";
+import { APPROVAL_DECISION, questionDecision, showDecision } from "../DecisionDock";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -17,6 +20,7 @@ const request = vi.hoisted(() => ({
 	abortHarnessTurn: vi.fn(),
 	listHarnessModels: vi.fn(),
 	setHarnessModel: vi.fn(),
+	setHarnessThinkingLevel: vi.fn(),
 	readFilePreview: vi.fn(),
 	readHarnessImage: vi.fn(async (_params: { projectId: string; taskId: string; src: string }): Promise<{ dataUrl: string | null }> => ({ dataUrl: null })),
 	setExtensionEnabled: vi.fn(async (_params: { id: string; enabled: boolean }) => undefined),
@@ -24,6 +28,7 @@ const request = vi.hoisted(() => ({
 	listHarnessSkills: vi.fn(),
 	compactHarnessConversation: vi.fn(),
 	getHarnessUsage: vi.fn(),
+	editHarnessMessage: vi.fn(),
 }));
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock("../../toast", () => ({ toast: { error: toastError, info: vi.fn(), success: vi.fn() } }));
@@ -46,7 +51,7 @@ vi.mock("../HarnessBlocks", async (importOriginal) => {
 installImmediateIntersectionObserver();
 
 const ids = { projectId: "p1", taskId: "t1" };
-const choice = { accountId: "acc-1", model: { provider: "fake", id: "fake-markdown" } };
+const choice = { accountId: "acc-1", model: { provider: "fake", id: "fake-markdown" }, thinkingLevel: null };
 
 function conversation(over: Partial<HarnessConversation> = {}): HarnessConversation {
 	return {
@@ -54,6 +59,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		truncated: false,
 		runningRunId: null,
 		runningMessage: null,
+		runStarts: {},
 		interrupted: false,
 		newerVersion: false,
 		queued: 0,
@@ -83,6 +89,8 @@ function push(event: EventBody) {
 	});
 }
 
+const NO_USAGE = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0, freedTokens: 0 };
+
 const input = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
 
 beforeEach(() => {
@@ -96,6 +104,9 @@ beforeEach(() => {
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [{ id: "probe", status: "active" }] });
 	request.listHarnessSkills.mockResolvedValue([{ name: "tdd", description: "Test first", source: "agents" }]);
 	request.compactHarnessConversation.mockResolvedValue({ runId: "run-c" });
+	request.listHarnessModels.mockResolvedValue([]);
+	request.getHarnessUsage.mockResolvedValue(NO_USAGE);
+	request.editHarnessMessage.mockResolvedValue({ runId: "run-e" });
 });
 
 describe("HarnessReplyMarkdown", () => {
@@ -248,6 +259,29 @@ describe("HarnessConversationView", () => {
 		);
 		renderView();
 		await waitFor(() => expect(screen.getByTestId("harness-account").querySelector(".streamer-private")).toHaveTextContent("ChatGPT · me@example.com"));
+	});
+
+	it("says what the account is signed in with, in place of a label the kind already starts with (review 2705 W2)", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ composer: { account: { id: "acc-1", label: "ChatGPT", email: null, signedIn: true, status: "ready", signIns: [{ provider: "openai", type: "oauth" }] }, choice } }),
+		);
+		renderView();
+		await waitFor(() => expect(screen.getByTestId("harness-account").querySelector(".streamer-private")).toHaveTextContent(/^ChatGPT \(OpenAI\)$/));
+		cleanup();
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready", signIns: [{ provider: "openai", type: "api_key" }, { provider: "openai-codex", type: "oauth" }] }, choice } }),
+		);
+		renderView();
+		await waitFor(() => expect(screen.getByTestId("harness-account").querySelector(".streamer-private")).toHaveTextContent(/^Work · OpenAI API key · ChatGPT \(Codex\)$/));
+	});
+
+	it("leaves the kind out when the label already says it", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ composer: { account: { id: "acc-1", label: "ChatGPT (Codex)", email: null, signedIn: true, status: "ready", signIns: [{ provider: "openai-codex", type: "oauth" }] }, choice } }),
+		);
+		renderView();
+		await waitFor(() => expect(screen.getByTestId("harness-account").querySelector(".streamer-private")).toHaveTextContent(/^ChatGPT \(Codex\)$/));
+		expect(screen.queryByTestId("harness-account-kind")).toBeNull();
 	});
 
 	it("shows a load failure with a retry that reads the conversation again", async () => {
@@ -620,14 +654,14 @@ describe("HarnessConversationView", () => {
 		);
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
-		for (const control of [screen.getByRole("button", { name: "Send" }), screen.getByRole("button", { name: "Model" })]) {
+		for (const control of [screen.getByRole("button", { name: "Send" }), screen.getByTestId("harness-settings-chip")]) {
 			// In px: the app scales rem down on a phone, so a rem height would land well under 44px.
 			expect(control.className).toContain("max-sm:min-h-[44px]");
 			expect(control.className).toContain("[@media(pointer:coarse)]:min-h-[44px]");
 		}
 	});
 
-	it("lists models again on every open, shows provider/id in the trigger, and says when a pick is not saved", async () => {
+	it("lists models when it opens and on every chip open, names the model once listed, and says when a pick is not saved", async () => {
 		request.listHarnessModels.mockResolvedValue([
 			{ provider: "fake", id: "fake-text", name: "Fake text" },
 			{ provider: "fake", id: "fake-markdown", name: "Fake markdown" },
@@ -635,18 +669,18 @@ describe("HarnessConversationView", () => {
 		request.setHarnessModel.mockRejectedValueOnce(new Error("Unknown dev3 harness account acc-1"));
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
-		const trigger = screen.getByRole("button", { name: "Model" });
-		expect(trigger).toHaveTextContent("fake/fake-markdown");
-		fireEvent.click(trigger);
+		const chip = screen.getByTestId("harness-settings-chip");
+		await waitFor(() => expect(chip).toHaveTextContent("Fake markdown"));
+		expect(request.listHarnessModels).toHaveBeenCalledTimes(1);
+		fireEvent.click(chip);
+		await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalledTimes(2));
+		fireEvent.click(screen.getByTestId("harness-settings-model"));
 		const option = await screen.findByRole("option", { name: /Fake text/ });
-		// The list names each model; the trigger keeps provider/id, as it shows before any list is loaded.
+		// A settings panel, not a menu: drilling in keeps it open.
+		expect(chip).toHaveAttribute("aria-expanded", "true");
 		expect(option).toHaveTextContent("fake/fake-text");
-		expect(trigger).toHaveTextContent("fake/fake-markdown");
-		expect(trigger).not.toHaveTextContent("Fake markdown");
 		fireEvent.click(option);
 		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not change the model: Unknown dev3 harness account acc-1");
-		fireEvent.click(trigger);
-		await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalledTimes(2));
 	});
 });
 
@@ -657,12 +691,16 @@ describe("HarnessConversationView model switching (choice on the task)", () => {
 			{ provider: "fake", id: "fake-text", name: "Fake text" },
 			{ provider: "fake", id: "fake-markdown", name: "Fake markdown" },
 		]);
-		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", email: null, signedIn: true }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake-text" } } });
+		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", email: null, signedIn: true }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake-text" }, thinkingLevel: null } });
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
-		fireEvent.click(screen.getByRole("button", { name: "Model" }));
+		fireEvent.click(screen.getByTestId("harness-settings-chip"));
+		fireEvent.click(screen.getByTestId("harness-settings-model"));
 		fireEvent.click(await screen.findByRole("option", { name: /Fake text/ }));
-		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("fake/fake-text"));
+		await waitFor(() => expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("Fake text"));
+		// Back on the main view after a pick, the panel still open.
+		expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("Fake text");
+		expect(screen.getByTestId("harness-settings-chip")).toHaveAttribute("aria-expanded", "true");
 		expect(request.setHarnessModel).toHaveBeenCalledWith({ ...ids, model: { provider: "fake", id: "fake-text" } });
 	});
 
@@ -702,6 +740,23 @@ describe("appendDelta", () => {
 	});
 });
 
+describe("endThinking (parity slice 6)", () => {
+	it("puts a thinking time on the last thinking block, adds up two that streamed as one, and keeps it as more thinking arrives", () => {
+		let turn: HarnessLiveTurn = { runId: "r", prompt: "", blocks: [], open: false };
+		turn = appendDelta(turn, "thinking", "a");
+		turn = endThinking(turn, 1_200);
+		turn = appendDelta(turn, "thinking", "b");
+		expect(turn.blocks).toEqual([{ kind: "thinking", text: "ab", durationMs: 1_200 }]);
+		turn = endThinking(turn, 300);
+		expect(turn.blocks).toEqual([{ kind: "thinking", text: "ab", durationMs: 1_500 }]);
+	});
+
+	it("changes nothing when the last block is not thinking", () => {
+		const turn = appendDelta({ runId: "r", prompt: "", blocks: [], open: false }, "text", "hi");
+		expect(endThinking(turn, 500)).toBe(turn);
+	});
+});
+
 describe("HarnessConversationView tools and thinking", () => {
 	const writeText = vi.fn();
 	beforeEach(() => {
@@ -712,6 +767,36 @@ describe("HarnessConversationView tools and thinking", () => {
 	const card = (name: string) => screen.getAllByTestId("harness-tool-card").find((el) => el.dataset.tool === name)!;
 	const header = (name: string) => within(card(name)).getAllByRole("button")[0];
 	const patch = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old line\n+new line";
+
+	it("marks what the agent took out of its own context: a dropped reply, and a summarized result it can show (H10c)", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u1", role: "user", text: "look", at: "" },
+					{ id: "a1", role: "assistant", at: "", dropped: true, blocks: [{ kind: "tool", id: "c1", name: "bash", args: { command: "ls" }, result: { text: "a\nb", isError: false } }] },
+					{ id: "a2", role: "assistant", at: "", blocks: [{ kind: "tool", id: "c2", name: "read", args: { path: "big.log" }, result: { text: "the whole log", isError: false, contextReplacement: "log: 2 errors" } }] },
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("look");
+		expect(screen.getAllByTestId("harness-dropped")).toHaveLength(1);
+		expect(screen.getByTestId("harness-dropped")).toHaveTextContent("Dropped from the agent's context");
+		expect(within(card("bash")).queryByTestId("harness-summarized")).toBeNull();
+		expect(header("read")).toHaveTextContent("Summarized");
+		fireEvent.click(header("read"));
+		const view = within(card("read")).getByTestId("harness-agent-view");
+		expect(view).toHaveTextContent("The agent now sees a summary instead of this output.");
+		expect(within(card("read")).getByText("the whole log")).toBeInTheDocument();
+		const reveal = within(view).getByRole("button", { name: "What the agent sees" });
+		expect(reveal).toHaveAttribute("aria-expanded", "false");
+		expect(within(view).queryByText("log: 2 errors")).toBeNull();
+		fireEvent.click(reveal);
+		expect(within(view).getByText("log: 2 errors")).toBeInTheDocument();
+		// Inside a dropped reply, a call says it went with the reply.
+		fireEvent.click(header("bash"));
+		expect(within(card("bash")).getByTestId("harness-tool-dropped")).toHaveTextContent("with the reply that ran it");
+	});
 
 	it("shows stored tool calls collapsed to one line each, and opens one to its output, diff and Copy", async () => {
 		request.getHarnessConversation.mockResolvedValue(
@@ -813,9 +898,11 @@ describe("HarnessConversationView tools and thinking", () => {
 		// A new turn does not make an older turn's unfinished call look like it runs again.
 		expect(card("grep").dataset.state).toBe("unfinished");
 		const output = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n");
-		push({ runId: "run-1", kind: "tool-progress", toolCallId: "b1", tail: output });
+		// One line under a folded row: the newest output line, blank lines skipped.
+		push({ runId: "run-1", kind: "tool-progress", toolCallId: "b1", tail: `${output}\n  \n` });
 		const tail = within(card("bash")).getByTestId("harness-tool-tail");
-		expect(tail.textContent?.split("\n")).toEqual(["line 3", "line 4", "line 5", "line 6", "line 7", "line 8", "line 9", "line 10"]);
+		expect(tail.textContent).toBe("line 10");
+		expect(tail).toHaveClass("truncate");
 		expect(tail.closest("[aria-live]")).toBeNull();
 
 		push({ runId: "run-1", kind: "tool-ended", toolCallId: "b1", result: { text: `${output}\n`, isError: false } });
@@ -1113,7 +1200,9 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		expect(within(asked).getByTestId("harness-approval-write")).toHaveTextContent("Writing to the agent instead counts as Don't run.");
 		expect(within(asked).getByTestId("harness-approval-write").className).toContain("text-fg-3");
 		expect(within(asked).getByTestId("harness-approval-deny")).toHaveClass("ghost");
-		expect(screen.getByTestId("harness-agent-message").nextElementSibling).toBe(asked);
+		// The card waits in the dock above the composer; the stream marks where it was asked.
+		expect(screen.getByTestId("harness-agent-message").closest("[data-testid=harness-stream-row]")?.nextElementSibling).toContainElement(screen.getByTestId("harness-decision-marker"));
+		expect(screen.getByTestId("harness-decision-dock")).toContainElement(asked);
 		expect(document.activeElement).not.toBe(within(asked).getByRole("button", { name: "Run" }));
 		expect(input().placeholder).toBe("Or write instead: a message declines these calls");
 		await waitFor(() => expect(document.querySelector("[aria-live]")).toHaveTextContent("The agent waits for your approval: bash: rm -rf build"));
@@ -1173,6 +1262,31 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		await waitFor(() => expect(request.decideHarnessApproval).toHaveBeenCalledWith({ ...ids, ...binding, run: true }));
 		push({ runId: "run-9", kind: "approval", approval: null });
 		expect(card()).toBeNull();
+	});
+
+	it("names the subagent that asks, and says its calls do not run unanswered (H9)", async () => {
+		const live = { ...approval, live: { until: "2026-12-12T00:02:00.000Z" }, subagent: { id: "call_1", label: "scan the logs" } };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0]], runningRunId: "run-9" }));
+		renderView();
+		await screen.findByText("clean up");
+		push({ runId: "run-9", kind: "approval", approval: live });
+		const asked = await screen.findByTestId("harness-approval");
+		expect(within(asked).getByTestId("harness-approval-subagent")).toHaveTextContent("Asked by subagent “scan the logs”");
+		expect(within(asked).getByTestId("harness-approval-live")).toHaveTextContent(/The subagent waits for your answer until .+; after that these calls do not run and the subagent stops; its agent is told\./);
+		// A screen reader names the card by who asks as well as what (review 2674 W3).
+		expect(screen.getByRole("region", { name: /^Asked by subagent “scan the logs” Run these? (call|calls)\?$/ })).toBe(asked);
+		fireEvent.click(within(asked).getByRole("button", { name: "Run" }));
+		await waitFor(() => expect(request.decideHarnessApproval).toHaveBeenCalledWith({ ...ids, ...binding, run: true }));
+	});
+
+	it("shows no subagent line on the agent's own card", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0]], runningRunId: "run-9" }));
+		renderView();
+		await screen.findByText("clean up");
+		push({ runId: "run-9", kind: "approval", approval: { ...approval, live: { until: "2026-12-12T00:02:00.000Z" } } });
+		const own = await screen.findByTestId("harness-approval");
+		expect(within(own).queryByTestId("harness-approval-subagent")).toBeNull();
+		expect(screen.getByRole("region", { name: /^Run these? (call|calls)\?$/ })).toBe(own);
 	});
 
 	it("words the wait's end in the app's language, not the browser's (review 2590 N1)", async () => {
@@ -1362,6 +1476,7 @@ describe("HarnessConversationView review 2571 fixes", () => {
 			conversation({
 				runningRunId: "run-9",
 				runningMessage: [],
+				runStarts: { "run-9": "" },
 				messages: [
 					{ id: "u1", role: "user", text: "two steps", at: "" },
 					toolMessage("a1", [
@@ -1410,7 +1525,9 @@ describe("HarnessConversationView review 2571 fixes", () => {
 			}),
 		);
 		renderView();
-		const [write] = await screen.findAllByTestId("harness-tool-card");
+		// Two settled calls of one step fold into a group.
+		fireEvent.click(await screen.findByTestId("harness-tool-group-toggle"));
+		const [write] = screen.getAllByTestId("harness-tool-card");
 		const header = within(write).getAllByRole("button")[0];
 		expect(header).toHaveTextContent("+2 −0");
 		fireEvent.click(header);
@@ -1615,6 +1732,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 			expect.stringMatching(/^\/compact/),
 			expect.stringMatching(/^\/usage/),
 			expect.stringMatching(/^\/model/),
+			expect.stringMatching(/^\/thinking/),
 			expect.stringMatching(/^\/skill:tddTest first/),
 		]);
 		type("/skill:t");
@@ -1622,6 +1740,19 @@ describe("composer commands and skills (H8 item 6)", () => {
 		fireEvent.keyDown(input(), { key: "Enter" });
 		expect(input().value).toBe("/skill:tdd ");
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	it("moves the active row on pointer movement only, so a list opening under a resting pointer keeps the first row (review 2669 N1)", async () => {
+		renderView();
+		await screen.findByTestId("harness-composer");
+		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalled());
+		type("/");
+		await waitFor(() => expect(listbox()).not.toBeNull());
+		const rows = within(listbox() as HTMLElement).getAllByRole("option");
+		fireEvent.mouseEnter(rows[3]);
+		expect(rows[0]).toHaveAttribute("aria-selected", "true");
+		fireEvent.mouseMove(rows[3]);
+		expect(rows[3]).toHaveAttribute("aria-selected", "true");
 	});
 
 	it("offers nothing after a / that does not start the message, which pi would not expand", async () => {
@@ -1662,25 +1793,46 @@ describe("composer commands and skills (H8 item 6)", () => {
 		expect(await screen.findByTestId("harness-compaction")).toHaveTextContent("Context compacted from 123k tokens");
 	});
 
-	it("answers /usage with tokens, the context against the model's window and the cost, even while a turn runs", async () => {
+	it("answers /usage by opening the chip on its usage, even while a turn runs, and keeps the chip's context % current", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9" }));
 		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000 }]);
-		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 12_000, output: 800, cacheRead: 40_000, cacheWrite: 0 }, contextTokens: 50_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.4321, subscription: false, replies: 3 });
+		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 12_000, output: 800, cacheRead: 40_000, cacheWrite: 0 }, contextTokens: 50_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.4321, subscription: false, replies: 3, freedTokens: 0 });
 		renderView();
 		await screen.findByTestId("harness-stop");
+		const chip = screen.getByTestId("harness-settings-chip");
+		await waitFor(() => expect(chip).toHaveTextContent("Fake· 25%"));
+		expect(chip).toHaveAccessibleName("Fake, context 25% used, settings");
 		type("/usage");
 		fireEvent.keyDown(input(), { key: "Enter" });
-		const notice = await screen.findByTestId("harness-usage");
-		await waitFor(() => expect(notice).toHaveTextContent("Context: 50k of 200k tokens (25%)"));
-		expect(notice).toHaveTextContent("Tokens: 12k in, 800 out, 40k from cache");
-		expect(notice).toHaveTextContent("Cost so far: $0.43");
+		await waitFor(() => expect(chip).toHaveAttribute("aria-expanded", "true"));
+		const usage = screen.getByTestId("harness-usage");
+		await waitFor(() => expect(usage).toHaveFocus());
+		expect(usage).toHaveTextContent("Context: 50k of 200k tokens (25%)");
+		expect(usage).toHaveTextContent("Tokens: 12k in, 800 out, 40k from cache");
+		expect(usage).toHaveTextContent("Cost so far: $0.43");
+		expect(screen.getByTestId("harness-settings")).toHaveTextContent("Changes apply from your next message.");
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
-		// Still open when the turn ends: it reads the conversation again.
-		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 13_000, output: 900, cacheRead: 41_000, cacheWrite: 0 }, contextTokens: 60_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.5, subscription: false, replies: 4 });
+		// Each turn's end reads it again.
+		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 13_000, output: 900, cacheRead: 41_000, cacheWrite: 0 }, contextTokens: 60_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.5, subscription: false, replies: 4, freedTokens: 0 });
 		push({ kind: "turn-ended", runId: "run-9", outcome: "settled" });
-		await waitFor(() => expect(screen.getByTestId("harness-usage")).toHaveTextContent("Context: 60k of 200k tokens (30%)"));
-		fireEvent.click(screen.getByTestId("harness-usage-dismiss"));
-		expect(screen.queryByTestId("harness-usage")).toBeNull();
+		await waitFor(() => expect(usage).toHaveTextContent("Context: 60k of 200k tokens (30%)"));
+		expect(chip).toHaveTextContent("· 30%");
+	});
+
+	it("says how much the agent's own edits freed, only once they freed something (H10c)", async () => {
+		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, tokens: { input: 1_000, output: 10, cacheRead: 0, cacheWrite: 0 }, contextTokens: 900, replies: 2, freedTokens: 12_300 });
+		renderView();
+		await screen.findByTestId("harness-settings-chip");
+		type("/usage");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(screen.getByTestId("harness-usage")).toHaveTextContent("Freed by the agent's edits: about 12k tokens"));
+	});
+
+	it("says in the chip's usage when it could not be read", async () => {
+		request.getHarnessUsage.mockRejectedValue(new Error("no session"));
+		renderView();
+		await screen.findByTestId("harness-composer");
+		await waitFor(() => expect(screen.getByTestId("harness-usage")).toHaveTextContent("Could not read usage: no session"));
 	});
 
 	it("says a subscription's cost is included instead of a list price", async () => {
@@ -1690,8 +1842,8 @@ describe("composer commands and skills (H8 item 6)", () => {
 		await screen.findByTestId("harness-composer");
 		type("/usage");
 		fireEvent.keyDown(input(), { key: "Enter" });
-		const notice = await screen.findByTestId("harness-usage");
-		expect(notice).toHaveTextContent("Cost: included in your subscription");
+		const notice = screen.getByTestId("harness-usage");
+		await waitFor(() => expect(notice).toHaveTextContent("Cost: included in your subscription"));
 		expect(notice).toHaveTextContent("Context: known after the next reply");
 	});
 
@@ -1711,7 +1863,709 @@ describe("composer commands and skills (H8 item 6)", () => {
 		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("No model matches “llama”");
 		type("/model");
 		fireEvent.keyDown(input(), { key: "Enter" });
-		await waitFor(() => expect(screen.getByTestId("harness-model-trigger")).toHaveAttribute("aria-expanded", "true"));
+		await waitFor(() => expect(screen.getByTestId("harness-settings-chip")).toHaveAttribute("aria-expanded", "true"));
+		await waitFor(() => expect(within(screen.getByTestId("harness-model-menu")).getByRole("searchbox")).toHaveFocus());
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	describe("effort (H8 item 4)", () => {
+		const reasoning = { provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000, thinkingLevels: ["off", "low", "high"] };
+		const composerWith = (thinkingLevel: string | null) => ({ ...conversation().composer, choice: { ...choice, thinkingLevel } });
+		const radio = (name: string) => within(screen.getByTestId("harness-effort")).getByRole("radio", { name });
+
+		it("offers Default and the model's levels, saves a pick on the task, and moves with the arrow keys", async () => {
+			request.listHarnessModels.mockResolvedValue([reasoning]);
+			// Answer by the level asked, not a once-queue: clearAllMocks keeps queued values, so a CI retry leaked them into the next test.
+			request.setHarnessThinkingLevel.mockImplementation(async ({ level }: { level: string | null }) => composerWith(level));
+			renderView();
+			await screen.findByTestId("harness-composer");
+			fireEvent.click(screen.getByTestId("harness-settings-chip"));
+			await waitFor(() => expect(screen.getByTestId("harness-effort")).toBeInTheDocument());
+			expect(within(screen.getByTestId("harness-effort")).getAllByRole("radio").map((option) => option.textContent)).toEqual(["✓Default", "Off", "Low", "High"]);
+			expect(radio("Default")).toHaveAttribute("aria-checked", "true");
+			// The kit caps the panel at the height it measured: a saved choice places it again.
+			const reposition = vi.spyOn(overlayKit(), "scheduleReposition");
+			fireEvent.click(radio("High"));
+			expect(request.setHarnessThinkingLevel).toHaveBeenCalledWith({ ...ids, level: "high" });
+			await waitFor(() => expect(radio("High")).toHaveAttribute("aria-checked", "true"));
+			expect(screen.getByTestId("harness-settings-chip")).toHaveAttribute("aria-expanded", "true");
+			expect(reposition).toHaveBeenCalled();
+			reposition.mockRestore();
+			expect(radio("High")).toHaveAttribute("tabindex", "0");
+			expect(radio("Default")).toHaveAttribute("tabindex", "-1");
+			radio("High").focus();
+			fireEvent.keyDown(radio("High"), { key: "ArrowRight" });
+			expect(radio("Default")).toHaveFocus();
+			expect(request.setHarnessThinkingLevel).toHaveBeenLastCalledWith({ ...ids, level: null });
+			// Up/Down step once too: the kit's own panel keys must not move focus first (review 2678 S1).
+			await waitFor(() => expect(radio("Default")).toHaveAttribute("aria-checked", "true"));
+			fireEvent.keyDown(radio("Default"), { key: "ArrowDown" });
+			expect(radio("Off")).toHaveFocus();
+			expect(request.setHarnessThinkingLevel).toHaveBeenLastCalledWith({ ...ids, level: "off" });
+			// A 44px target on touch, like the chip (review 2678 S3).
+			expect(radio("Off").className).toContain("max-sm:min-h-[44px]");
+			expect(radio("Off").className).toContain("[@media(pointer:coarse)]:min-h-[44px]");
+		});
+
+		it("offers the levels of the launch default when the task picked no model (review 2678 S2)", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { ...conversation().composer, choice: { ...choice, model: null } } }));
+			request.listHarnessModels.mockResolvedValue([{ ...reasoning, id: "fake-newest" }, { provider: "fake", id: "fake-old", name: "Old" }]);
+			renderView();
+			await screen.findByTestId("harness-composer");
+			fireEvent.click(screen.getByTestId("harness-settings-chip"));
+			await waitFor(() => expect(screen.getByTestId("harness-effort")).toBeInTheDocument());
+			// The default names the model the % and the levels belong to (review 2678 D2).
+			expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("Account default · Fake");
+			expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("Account default · Fake");
+		});
+
+		it("shows no effort for a model without reasoning levels", async () => {
+			request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake" }]);
+			renderView();
+			await screen.findByTestId("harness-composer");
+			fireEvent.click(screen.getByTestId("harness-settings-chip"));
+			await waitFor(() => expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("Fake"));
+			expect(screen.queryByTestId("harness-effort")).toBeNull();
+			// Says why, and a bare /thinking lands there (review 2678 N2).
+			expect(screen.getByTestId("harness-effort-none")).toHaveTextContent("This model takes no effort setting");
+			fireEvent.keyDown(screen.getByTestId("harness-settings"), { key: "Escape" });
+			type("/thinking");
+			fireEvent.keyDown(input(), { key: "Enter" });
+			await waitFor(() => expect(screen.getByTestId("harness-effort-none")).toHaveFocus());
+		});
+
+		it("goes back from the model list on Escape, and closes from the settings on Escape with focus back on the chip", async () => {
+			request.listHarnessModels.mockResolvedValue([reasoning]);
+			renderView();
+			await screen.findByTestId("harness-composer");
+			const chip = screen.getByTestId("harness-settings-chip");
+			fireEvent.click(chip);
+			fireEvent.click(screen.getByTestId("harness-settings-model"));
+			const search = await screen.findByRole("searchbox");
+			fireEvent.keyDown(search, { key: "Escape" });
+			expect(chip).toHaveAttribute("aria-expanded", "true");
+			await waitFor(() => expect(screen.getByTestId("harness-settings-model")).toHaveFocus());
+			fireEvent.keyDown(screen.getByTestId("harness-settings-model"), { key: "Escape" });
+			expect(chip).toHaveAttribute("aria-expanded", "false");
+			await waitFor(() => expect(chip).toHaveFocus());
+		});
+
+		it("sets the level /thinking names, opens the effort for a bare /thinking, and says when no level matches", async () => {
+			request.listHarnessModels.mockResolvedValue([reasoning]);
+			request.setHarnessThinkingLevel.mockResolvedValue(composerWith("low"));
+			renderView();
+			await screen.findByTestId("harness-composer");
+			type("/thinking LOW");
+			fireEvent.keyDown(input(), { key: "Enter" });
+			await waitFor(() => expect(request.setHarnessThinkingLevel).toHaveBeenCalledWith({ ...ids, level: "low" }));
+			expect(input().value).toBe("");
+			type("/thinking turbo");
+			fireEvent.keyDown(input(), { key: "Enter" });
+			expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("No effort level “turbo”");
+			type("/thinking");
+			fireEvent.keyDown(input(), { key: "Enter" });
+			await waitFor(() => expect(screen.getByTestId("harness-settings-chip")).toHaveAttribute("aria-expanded", "true"));
+			await waitFor(() => expect(radio("Low")).toHaveFocus());
+			expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+		});
+
+		it("says when an effort is not saved", async () => {
+			request.listHarnessModels.mockResolvedValue([reasoning]);
+			request.setHarnessThinkingLevel.mockRejectedValue(new Error("Unknown effort level"));
+			renderView();
+			await screen.findByTestId("harness-composer");
+			type("/thinking high");
+			fireEvent.keyDown(input(), { key: "Enter" });
+			expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not change the effort: Unknown effort level");
+		});
+	});
+});
+
+describe("editing the newest message (H8 item 8)", () => {
+	const at = "2026-12-18T00:00:00.000Z";
+	const said = (id: string, text: string, edited?: true) => ({ id, at, role: "user" as const, text, ...(edited ? { edited } : {}) });
+	const reply = (id: string, text: string) => ({ id, at, role: "assistant" as const, blocks: [{ kind: "text" as const, text }] });
+	const thread = [said("u1", "first ask"), reply("a1", "first reply"), said("u2", "second ask"), reply("a2", "second reply")];
+	const editButtons = () => screen.queryAllByRole("button", { name: "Edit message" });
+
+	it("offers Edit on the newest message only, and sends the edited text in its place", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		renderView();
+		await screen.findByText("second reply");
+		expect(editButtons()).toHaveLength(1);
+		expect(within(screen.getByText("second ask").closest("article") as HTMLElement).getByRole("button", { name: "Edit message" })).toBeInTheDocument();
+		fireEvent.change(input(), { target: { value: "a draft" } });
+		fireEvent.click(editButtons()[0]);
+		expect(input().value).toBe("second ask");
+		expect(screen.getByTestId("harness-editing")).toHaveTextContent("Files the agent changed stay changed.");
+		expect(input()).toHaveAccessibleDescription(expect.stringContaining("Files the agent changed stay changed."));
+		fireEvent.change(input(), { target: { value: "second ask, fixed" } });
+		fireEvent.click(screen.getByTestId("harness-send"));
+		await waitFor(() => expect(request.editHarnessMessage).toHaveBeenCalledWith({ ...ids, entryId: "u2", text: "second ask, fixed" }));
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+		// The draft comes back once the edit is sent.
+		await waitFor(() => expect(input().value).toBe("a draft"));
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+	});
+
+	it("gives the draft back on Cancel and on Escape, sending nothing", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		renderView();
+		await screen.findByText("second reply");
+		fireEvent.change(input(), { target: { value: "a draft" } });
+		fireEvent.click(editButtons()[0]);
+		fireEvent.click(screen.getByTestId("harness-edit-cancel"));
+		expect(input().value).toBe("a draft");
+		fireEvent.click(editButtons()[0]);
+		fireEvent.keyDown(input(), { key: "Escape" });
+		expect(input().value).toBe("a draft");
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+		expect(request.editHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	it("does not carry an edit into another task, and gives each task its own draft back (review 2683 W3)", async () => {
+		const other = [said("v1", "other ask"), reply("b1", "other reply")];
+		request.getHarnessConversation.mockImplementation(async ({ taskId }: { taskId: string }) => conversation({ messages: taskId === "t2" ? other : thread }));
+		const view = (taskId: string) => (
+			<I18nProvider>
+				<HarnessConversationView projectId={ids.projectId} taskId={taskId} navigate={vi.fn()} />
+			</I18nProvider>
+		);
+		const { rerender } = render(view(ids.taskId));
+		await screen.findByText("second reply");
+		fireEvent.change(input(), { target: { value: "a draft" } });
+		fireEvent.click(editButtons()[0]);
+		expect(input().value).toBe("second ask");
+		rerender(view("t2"));
+		await screen.findByText("other reply");
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+		expect(input().value).toBe("");
+		rerender(view(ids.taskId));
+		await screen.findByText("second reply");
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+		await waitFor(() => expect(input().value).toBe("a draft"));
+	});
+
+	it("ends the edit when a turn starts meanwhile, so Send never posts an edit that can no longer land (W3)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		renderView();
+		await screen.findByText("second reply");
+		fireEvent.change(input(), { target: { value: "a draft" } });
+		fireEvent.click(editButtons()[0]);
+		fireEvent.change(input(), { target: { value: "second ask, rewritten" } });
+		push({ runId: "run-q", kind: "turn-started", prompt: "queued from another agent", at: "" });
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+		// The rewrite is not lost: it comes back merged with the draft, like a send that never ran.
+		expect(input().value).toBe("second ask, rewritten\n\na draft");
+	});
+
+	it("brings back only the draft when a turn starts during an untouched edit", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		renderView();
+		await screen.findByText("second reply");
+		fireEvent.change(input(), { target: { value: "a draft" } });
+		fireEvent.click(editButtons()[0]);
+		push({ runId: "run-q", kind: "turn-started", prompt: "queued from another agent", at: "" });
+		expect(input().value).toBe("a draft");
+	});
+
+	it("does not keep a sent edit when its own turn starts before the send answers", async () => {
+		let answer: (value: { runId: string }) => void = () => {};
+		request.editHarnessMessage.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		renderView();
+		await screen.findByText("second reply");
+		fireEvent.change(input(), { target: { value: "a draft" } });
+		fireEvent.click(editButtons()[0]);
+		fireEvent.change(input(), { target: { value: "second ask, fixed" } });
+		fireEvent.keyDown(input(), { key: "Enter", code: "Enter" });
+		await waitFor(() => expect(request.editHarnessMessage).toHaveBeenCalled());
+		push({ runId: "run-e", kind: "turn-started", prompt: "second ask, fixed", at: "" });
+		await act(async () => answer({ runId: "run-e" }));
+		expect(input().value).toBe("a draft");
+	});
+
+	it("keeps the draft, not the edit, when the view closes mid-edit", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		renderView();
+		await screen.findByText("second reply");
+		fireEvent.change(input(), { target: { value: "a draft" } });
+		fireEvent.click(editButtons()[0]);
+		fireEvent.change(input(), { target: { value: "half an edit" } });
+		cleanup();
+		renderView();
+		await screen.findByText("second reply");
+		expect(input().value).toBe("a draft");
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+	});
+
+	it("edits on ↑ in an empty message box, and only there", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		renderView();
+		await screen.findByText("second reply");
+		// Focused, as in the app: a bare key in a focused field is normally left to typing.
+		input().focus();
+		fireEvent.change(input(), { target: { value: "typed" } });
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp" });
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+		fireEvent.change(input(), { target: { value: "" } });
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp" });
+		expect(screen.getByTestId("harness-editing")).toBeInTheDocument();
+		expect(input().value).toBe("second ask");
+	});
+
+	it("keeps the edit when the host refuses it, and says why", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		request.editHarnessMessage.mockRejectedValueOnce(new Error("Only your newest message can be edited"));
+		renderView();
+		await screen.findByText("second reply");
+		fireEvent.click(editButtons()[0]);
+		fireEvent.change(input(), { target: { value: "changed" } });
+		fireEvent.click(screen.getByTestId("harness-send"));
+		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not edit the message: Only your newest message can be edited");
+		expect(input().value).toBe("changed");
+		expect(screen.getByTestId("harness-editing")).toBeInTheDocument();
+	});
+
+	it("offers no Edit while a turn runs, an approval waits, or another agent sent the newest message", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread, runningRunId: "run-9" }));
+		renderView();
+		await screen.findByText("second reply");
+		expect(editButtons()).toHaveLength(0);
+		cleanup();
+		const approval = { calls: [], parkedAt: at, expired: null, reviewable: true };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread, approval }));
+		renderView();
+		await screen.findByText("second reply");
+		expect(editButtons()).toHaveLength(0);
+		cleanup();
+		const delivered = { ...said("u3", "from a peer"), parts: [{ kind: "agent-message" as const, from: { kind: "task" as const, ref: "<seq:7>" }, body: "from a peer" }] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [...thread, delivered] }));
+		renderView();
+		await screen.findByText("second reply");
+		expect(editButtons()).toHaveLength(0);
+	});
+
+	it("marks an edited message, and hides the replaced one with its replies while the edit runs", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", "first ask"), reply("a1", "first reply"), said("u2", "second ask", true), reply("a2", "second reply")] }));
+		renderView();
+		await screen.findByText("second reply");
+		expect(screen.getByTestId("harness-edited")).toHaveTextContent("edited");
+		push({ kind: "turn-started", runId: "run-e", prompt: "second ask, fixed", at, replaces: "u2" });
+		expect(screen.queryByText("second ask")).toBeNull();
+		expect(screen.queryByText("second reply")).toBeNull();
+		expect(screen.getByText("first reply")).toBeInTheDocument();
+		expect(screen.getByText("second ask, fixed")).toBeInTheDocument();
+	});
+});
+
+describe("since you left across a task switch (review 2685 delta B1)", () => {
+	function Visit({ taskId }: { taskId: string }) {
+		const visit = useVisit(taskId);
+		return <span data-testid={`visit-${taskId}`}>{visit ? `${visit.from?.id}..${visit.until}` : "none"}</span>;
+	}
+	const reply = (id: string) => ({ id, role: "assistant" as const, at: "", blocks: [{ kind: "text" as const, text: `reply ${id}` }] });
+	const screenFor = (taskId: string) => (
+		<I18nProvider>
+			<HarnessConversationView projectId="p1" taskId={taskId} navigate={vi.fn()} />
+			<Visit taskId="tA" />
+			<Visit taskId="tB" />
+		</I18nProvider>
+	);
+
+	it("bounds the next task's visit by its own messages, and marks the task left with its own", async () => {
+		localStorage.clear();
+		resetLastSeenForTests();
+		markSeen("tA", "a1", Date.now() - 3_600_000);
+		markSeen("tB", "b1", Date.now() - 3_600_000);
+		request.getHarnessConversation.mockImplementation(async ({ taskId }: { taskId: string }) =>
+			conversation({ messages: taskId === "tA" ? [reply("a1"), reply("a2")] : [reply("b1"), reply("b2"), reply("b3")] }),
+		);
+		const view = render(screenFor("tA"));
+		await waitFor(() => expect(screen.getByTestId("visit-tA").textContent).toBe("a1..a2"));
+		view.rerender(screenFor("tB"));
+		await waitFor(() => expect(screen.getByTestId("visit-tB").textContent).toBe("b1..b3"));
+		expect(readLastSeen("tA")?.id).toBe("a2");
+		view.rerender(screenFor("tA"));
+		await waitFor(() => expect(screen.getByTestId("visit-tA").textContent).toBe("a2..a2"));
+		expect(readLastSeen("tB")?.id).toBe("b3");
+	});
+});
+
+describe("HarnessConversationView decision dock (slice 3a)", () => {
+	const question = { toolCallId: "ask-2", question: "Which database?", options: ["Postgres", "SQLite"] };
+	const calls = [{ toolCallId: "c-bash", name: "bash", argsHash: "h1", gated: true, summary: "bash: rm -rf build", detail: "rm -rf build" }];
+	const approval = { calls, parkedAt: "2026-12-12T00:00:00.000Z", expired: null, reviewable: true };
+	const stored = [
+		{ id: "u1", role: "user" as const, text: "set it up", at: "" },
+		{ id: "a-ask-1", role: "assistant" as const, at: "", blocks: [{ kind: "tool" as const, id: "ask-1", name: "ask_user", args: { question: "Which port?", options: ["3000", "8080"] }, result: { text: "shown", isError: false } }] },
+		{ id: "u2", role: "user" as const, text: "3000", at: "" },
+		{
+			id: "a-ask-2",
+			role: "assistant" as const,
+			at: "",
+			blocks: [
+				{ kind: "tool" as const, id: "c-bash", name: "bash", args: { command: "rm -rf build" }, result: { text: "waits", isError: true, notRun: true as const } },
+				{ kind: "tool" as const, id: "ask-2", name: "ask_user", args: { question: "Which database?", options: ["Postgres", "SQLite"] }, result: { text: "shown", isError: false } },
+			],
+		},
+	];
+	const dock = () => screen.queryByTestId("harness-decision-dock");
+
+	it("docks the waiting question above the composer and marks where it was asked", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		const docked = await screen.findByTestId("harness-decision-dock");
+		expect(within(docked).getAllByRole("heading")[0]).toHaveTextContent("Needs you");
+		expect(within(docked).queryByRole("tablist")).toBeNull();
+		expect(within(docked).getByTestId("harness-question")).toHaveTextContent("Which database?");
+		// The answered question stays in the stream as a record, outside the dock.
+		const [older] = screen.getAllByTestId("harness-question");
+		expect(older).toHaveTextContent("Which port?");
+		expect(docked.contains(older)).toBe(false);
+		const marker = screen.getByTestId("harness-decision-marker");
+		expect(marker.getAttribute("data-decision")).toBe("question:ask-2");
+		expect(marker).toHaveTextContent("Waiting on you · answer above the message box");
+		expect(docked.compareDocumentPosition(input()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		// Never focused on its own: the reader keeps their place.
+		expect(docked.contains(document.activeElement)).toBe(false);
+	});
+
+	it("keeps an expired batch inline as a record, with no dock and no marker", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: { ...approval, expired: "head" } }));
+		renderView();
+		await screen.findByTestId("harness-approval");
+		expect(dock()).toBeNull();
+		expect(screen.queryByTestId("harness-decision-marker")).toBeNull();
+	});
+
+	it("gives two waiting decisions a tab each, approval first, and switches them with the arrow keys", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
+		renderView();
+		const docked = await screen.findByTestId("harness-decision-dock");
+		expect(within(docked).getAllByRole("heading")[0]).toHaveTextContent("Needs you · 2");
+		const tabs = within(docked).getAllByRole("tab");
+		expect(tabs.map((tab) => tab.textContent)).toEqual(["Run the calls?", "Which database?"]);
+		expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+		expect(within(docked).getByRole("tabpanel")).toContainElement(within(docked).getByTestId("harness-approval"));
+		expect(screen.getAllByTestId("harness-decision-marker").map((marker) => marker.getAttribute("data-decision"))).toEqual(["question:ask-2", "approval"]);
+
+		tabs[0].focus();
+		fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
+		expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+		expect(document.activeElement).toBe(tabs[1]);
+		expect(within(docked).getByRole("tabpanel")).toContainElement(within(docked).getByTestId("harness-question"));
+		fireEvent.keyDown(tabs[1], { key: "ArrowRight" });
+		expect(document.activeElement).toBe(tabs[0]);
+	});
+
+	it("fronts a decision from its marker and focuses the card, never an action", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
+		renderView();
+		await screen.findByTestId("harness-decision-dock");
+		const marker = screen.getAllByTestId("harness-decision-marker").find((node) => node.getAttribute("data-decision") === "question:ask-2") as HTMLElement;
+		fireEvent.click(within(marker).getByRole("button"));
+		expect(screen.getByRole("tab", { name: "Which database?" }).getAttribute("aria-selected")).toBe("true");
+		expect((document.activeElement as HTMLElement).dataset.testid).toBe("harness-question");
+		expect(document.activeElement?.tagName).not.toBe("BUTTON");
+	});
+
+	it("moves focus to the next decision once one is decided, then to the composer", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
+		renderView();
+		const docked = await screen.findByTestId("harness-decision-dock");
+		const run = within(docked).getByRole("button", { name: "Run" });
+		run.focus();
+		fireEvent.click(run);
+		await waitFor(() => expect(request.decideHarnessApproval).toHaveBeenCalled());
+		push({ runId: "", kind: "approval", approval: null } as EventBody);
+		await waitFor(() => expect(within(docked).queryByRole("tablist")).toBeNull());
+		await waitFor(() => expect((document.activeElement as HTMLElement).dataset.testid).toBe("harness-question"));
+
+		const option = within(docked).getByRole("button", { name: "Postgres" });
+		option.focus();
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored }));
+		fireEvent.click(option);
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalled());
+		push({ runId: "run-2", kind: "turn-started", prompt: "Postgres", at: "" });
+		await waitFor(() => expect(dock()).toBeNull());
+		expect(document.activeElement).toBe(input());
+	});
+
+	it("leaves focus where it is when a decision is decided from elsewhere", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		await screen.findByTestId("harness-decision-dock");
+		const older = screen.getByText("set it up");
+		const outside = document.createElement("button");
+		document.body.append(outside);
+		outside.focus();
+		push({ runId: "run-2", kind: "turn-started", prompt: "Postgres", at: "" });
+		await waitFor(() => expect(dock()).toBeNull());
+		expect(document.activeElement).toBe(outside);
+		expect(older).toBeTruthy();
+		outside.remove();
+	});
+
+	it("brings to the front only what the dock holds (review 2688 W1)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval }));
+		renderView();
+		await screen.findByTestId("harness-decision-dock");
+		expect(showDecision("t1", questionDecision("ask-2"))).toBe(false);
+		expect(showDecision("t1", APPROVAL_DECISION)).toBe(true);
+		cleanup();
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: { ...approval, expired: "head" } }));
+		renderView();
+		await screen.findByTestId("harness-approval");
+		expect(showDecision("t1", APPROVAL_DECISION)).toBe(false);
+	});
+
+	it("leaves focus alone when the user clicked away before the decision left on its own (review 2688 W2)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval }));
+		renderView();
+		const docked = await screen.findByTestId("harness-decision-dock");
+		const run = within(docked).getByRole("button", { name: "Run" });
+		run.focus();
+		act(() => run.blur());
+		await act(async () => {});
+		expect(document.activeElement).toBe(document.body);
+		push({ runId: "", kind: "approval", approval: null } as EventBody);
+		await waitFor(() => expect(dock()).toBeNull());
+		expect(document.activeElement).toBe(document.body);
+	});
+
+	it("keeps the decision in front when another one arrives ahead of it", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		const docked = await screen.findByTestId("harness-decision-dock");
+		push({ runId: "", kind: "approval", approval } as EventBody);
+		await waitFor(() => expect(within(docked).getAllByRole("tab")).toHaveLength(2));
+		expect(screen.getByRole("tab", { name: "Which database?" }).getAttribute("aria-selected")).toBe("true");
+		expect(within(docked).getByRole("tabpanel")).toContainElement(within(docked).getByTestId("harness-question"));
+	});
+
+	it("roves one tab stop over the tabs, with Left, Right, Home and End", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
+		renderView();
+		const docked = await screen.findByTestId("harness-decision-dock");
+		const tabs = within(docked).getAllByRole("tab");
+		expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1]);
+		tabs[0].focus();
+		fireEvent.keyDown(tabs[0], { key: "ArrowLeft" });
+		expect(document.activeElement).toBe(tabs[1]);
+		expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0]);
+		fireEvent.keyDown(tabs[1], { key: "Home" });
+		expect(document.activeElement).toBe(tabs[0]);
+		fireEvent.keyDown(tabs[0], { key: "End" });
+		expect(document.activeElement).toBe(tabs[1]);
+		expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+	});
+
+	it("moves focus from a tab to the remaining card when the tabs go with the decision in front", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
+		renderView();
+		const docked = await screen.findByTestId("harness-decision-dock");
+		screen.getByRole("tab", { name: "Which database?" }).focus();
+		expect(screen.getByRole("tab", { name: "Run the calls?" }).getAttribute("aria-selected")).toBe("true");
+		push({ runId: "", kind: "approval", approval: null } as EventBody);
+		await waitFor(() => expect(within(docked).queryByRole("tablist")).toBeNull());
+		await waitFor(() => expect((document.activeElement as HTMLElement).dataset.testid).toBe("harness-question"));
+	});
+
+	it("says which kind of decision a marker stands for", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
+		renderView();
+		await screen.findByTestId("harness-decision-dock");
+		expect(screen.getAllByTestId("harness-decision-marker").map((marker) => marker.textContent)).toEqual(["Waiting on you · answer above the message box", "Waiting on you · Run or Don't run, above the message box"]);
+	});
+});
+
+describe("stream rows and tool steps (slice 3b)", () => {
+	const tool = (id: string, name: string, result?: { text: string; isError: boolean }): HarnessBlock => ({ kind: "tool", id, name, args: { command: id }, ...(result ? { result } : {}) });
+	const ok = { text: "ok", isError: false };
+	const boom = { text: "\nboom: no such file\nmore", isError: true };
+	const said = (id: string, at: string, text = id) => ({ id, at, role: "user" as const, text });
+	const reply = (id: string, at: string, blocks: HarnessBlock[]) => ({ id, at, role: "assistant" as const, blocks });
+	const rowOf = (el: HTMLElement) => el.closest("[data-testid=harness-stream-row]") as HTMLElement;
+	const glyphOf = (el: HTMLElement) => rowOf(el).querySelector("[data-testid=harness-row-glyph]")?.getAttribute("data-glyph") ?? null;
+	const groups = () => screen.queryAllByTestId("harness-tool-group");
+
+	it("marks who speaks in the gutter, the agent once per turn, and shows a minute only when it changes", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{
+						...said("u1", "2026-12-18T10:00:00.000Z"),
+						parts: [
+							{ kind: "agent-message", from: { kind: "task", ref: "<seq:2526>", role: "coordinator" }, subject: "go", body: "Start." },
+							{ kind: "text", text: "u1" },
+						],
+					},
+					reply("a1", "2026-12-18T10:00:30.000Z", [{ kind: "text", text: "first part" }]),
+					reply("a2", "2026-12-18T10:02:00.000Z", [{ kind: "text", text: "second part" }]),
+					said("u2", "2026-12-18T10:02:10.000Z"),
+					reply("a3", "not a time", [{ kind: "text", text: "third part" }]),
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("third part");
+		expect(glyphOf(screen.getByTestId("harness-traffic-message"))).toBe("traffic");
+		expect(screen.getAllByTestId("harness-user-message").map(glyphOf)).toEqual(["you", "you"]);
+		expect(screen.getAllByTestId("harness-agent-message").map(glyphOf)).toEqual(["agent", null, "agent"]);
+		const times = screen.getAllByTestId("harness-row-time");
+		expect(times.map((time) => time.getAttribute("datetime"))).toEqual(["2026-12-18T10:00:00.000Z", "2026-12-18T10:02:00.000Z"]);
+		// The full moment is a hover away; the gutter drops the time on a narrow pane and keeps the glyph.
+		expect(times[0].getAttribute("title")).toMatch(/2026/);
+		expect(times[0].className).toContain("hidden");
+		expect(times[0].className).toContain("[@container(min-width:40rem)]:block");
+		// The content comes first in the DOM: a screen reader meets the heading, then the time (review 2692 N1).
+		expect(rowOf(times[0]).firstElementChild).toContainElement(screen.getByTestId("harness-traffic-message"));
+	});
+
+	it("dates the first time of each new day, so a stream across midnight says which day it is (review 2692 N2)", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					said("u1", "2026-03-01T10:00:00"),
+					reply("a1", "2026-03-01T10:05:00", [{ kind: "text", text: "first" }]),
+					said("u2", "2026-03-02T10:05:00"),
+					reply("a2", "2026-03-02T10:06:00", [{ kind: "text", text: "second" }]),
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("second");
+		const times = screen.getAllByTestId("harness-row-time");
+		// The same minute on another day is another moment.
+		expect(times).toHaveLength(4);
+		expect(times.map((time) => within(time).queryByTestId("harness-row-day")?.textContent ?? null)).toEqual(["Mar 1", null, "Mar 2", null]);
+	});
+
+	it("shows the user's words as a full-width row, not a bubble, with Edit at its trailing edge", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", "2026-12-18T10:00:00.000Z", "make it so"), reply("a1", "2026-12-18T10:00:05.000Z", [{ kind: "text", text: "done" }])] }));
+		renderView();
+		const row = (await screen.findByText("make it so")).closest("article") as HTMLElement;
+		expect(row.className).toContain("border-s-2");
+		expect(row.className).not.toContain("justify-end");
+		expect(row.lastElementChild).toBe(within(row).getByRole("button", { name: "Edit message" }));
+	});
+
+	it("folds a settled step under one line and opens it on a click", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "read", ok), tool("t3", "bash", ok)])] }));
+		renderView();
+		const toggle = await screen.findByTestId("harness-tool-group-toggle");
+		expect(toggle).toHaveTextContent("3 tool calls");
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		expect(screen.getByTestId("harness-tool-group-body")).not.toBeVisible();
+		// Every row stays mounted while folded: an open dock tab keeps following its call.
+		expect(screen.getAllByTestId("harness-tool-card")).toHaveLength(3);
+		fireEvent.click(toggle);
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		expect(screen.getByTestId("harness-tool-group-body")).toBeVisible();
+		fireEvent.click(toggle);
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+	});
+
+	it("says on a folded step's line how many results the agent reads as a summary, unless the reply was dropped", async () => {
+		const summary = { text: "the whole log", isError: false, contextReplacement: "log: 2 errors" };
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					said("u1", ""),
+					reply("a1", "", [tool("t1", "bash", ok), tool("t2", "read", summary), tool("t3", "read", summary)]),
+					said("u2", ""),
+					{ ...reply("a2", "", [tool("t4", "bash", ok), tool("t5", "read", summary)]), dropped: true as const },
+				],
+			}),
+		);
+		renderView();
+		await waitFor(() => expect(groups()).toHaveLength(2));
+		const [kept, dropped] = groups().map((group) => within(group).getByTestId("harness-tool-group-toggle"));
+		expect(kept).toHaveTextContent("3 tool calls · 2 summarized");
+		expect(kept).toHaveAttribute("aria-expanded", "false");
+		expect(dropped).toHaveTextContent("2 tool calls");
+		expect(dropped).not.toHaveTextContent("summarized");
+	});
+
+	it("keeps a step open while a call failed and says how many, and never groups a lone call", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ messages: [said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "bash", boom), { kind: "text", text: "then" }, tool("t3", "read", ok)])] }),
+		);
+		renderView();
+		const toggle = await screen.findByTestId("harness-tool-group-toggle");
+		expect(toggle).toHaveTextContent("2 tool calls · 1 failed");
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		// The agent's words end the step: the call after them stands alone.
+		expect(groups()).toHaveLength(1);
+		expect(within(groups()[0]).getAllByTestId("harness-tool-card").map((card) => card.dataset.toolCallId)).toEqual(["t1", "t2"]);
+		// A failed row keeps one line of what went wrong.
+		const failed = screen.getAllByTestId("harness-tool-card").find((card) => card.dataset.toolCallId === "t2") as HTMLElement;
+		expect(failed).toHaveTextContent("boom: no such file");
+		expect(failed).not.toHaveTextContent("more");
+	});
+
+	it("leaves a subagent and a question out of a step", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					said("u1", ""),
+					reply("a1", "", [
+						tool("t1", "bash", ok),
+						{ kind: "tool", id: "s1", name: "subagent", args: { task: "scan" }, result: ok },
+						tool("t2", "bash", ok),
+						{ kind: "tool", id: "q1", name: "ask_user", args: { question: "Which?" }, result: ok },
+						tool("t3", "bash", ok),
+					]),
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("Which?");
+		expect(groups()).toHaveLength(0);
+	});
+
+	it("keeps the running turn's step open, counts what runs, and folds it once the turn settles", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9", runningMessage: [], messages: [said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "bash")])] }));
+		renderView();
+		const toggle = await screen.findByTestId("harness-tool-group-toggle");
+		expect(toggle).toHaveTextContent("2 tool calls · 1 running");
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		push({ runId: "run-9", kind: "tool-ended", toolCallId: "t2", result: ok });
+		expect(toggle).toHaveTextContent(/^2 tool calls$/);
+		// Still the running turn: it stays open until the turn ends.
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "bash", ok)])] }));
+		push({ runId: "run-9", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(screen.getByTestId("harness-tool-group-toggle")).toHaveAttribute("aria-expanded", "false"));
+	});
+
+	it("keeps focus on a running row when a second call joins its step (review 2692 W1)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9", runningMessage: [], messages: [said("u1", "")] }));
+		renderView();
+		await screen.findByText("u1");
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t1", name: "bash", args: { command: "sleep 30" } });
+		const first = within(await screen.findByTestId("harness-tool-card")).getAllByRole("button")[0];
+		first.focus();
+		expect(groups()).toHaveLength(0);
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t2", name: "bash", args: { command: "make" } });
+		expect(groups()).toHaveLength(1);
+		expect(first).toBeInTheDocument();
+		expect(document.activeElement).toBe(first);
+	});
+
+	it("keeps a settled step open while one of its rows is open inline", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9", runningMessage: [], messages: [said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "bash", ok)])] }));
+		renderView();
+		await screen.findByTestId("harness-tool-group-toggle");
+		const [first] = screen.getAllByTestId("harness-tool-card");
+		fireEvent.click(within(first).getAllByRole("button")[0]);
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "bash", ok)])] }));
+		push({ runId: "run-9", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(screen.queryByTestId("harness-working")).toBeNull());
+		expect(screen.getByTestId("harness-tool-group-toggle")).toHaveAttribute("aria-expanded", "true");
+		// The reader's own choice wins over the default.
+		fireEvent.click(screen.getByTestId("harness-tool-group-toggle"));
+		expect(screen.getByTestId("harness-tool-group-toggle")).toHaveAttribute("aria-expanded", "false");
 	});
 });
