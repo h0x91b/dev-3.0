@@ -65,6 +65,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		interrupted: false,
 		newerVersion: false,
 		queued: 0,
+		queue: { items: [], together: true, held: false, waitsFor: null },
 		question: null,
 		approval: null,
 		extensionFailure: null,
@@ -1127,9 +1128,9 @@ describe("HarnessConversationView run states", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, queued: 2 }));
 		renderView();
 		expect(await screen.findByTestId("harness-queued")).toHaveTextContent("2 messages queued for the agent's next turn");
-		push({ runId: "", kind: "queued", count: 1 });
+		push({ runId: "", kind: "queued", count: 1, queue: { items: [], together: true, held: false, waitsFor: null } });
 		expect(screen.getByTestId("harness-queued")).toHaveTextContent("1 message queued for the agent's next turn");
-		push({ runId: "", kind: "queued", count: 0 });
+		push({ runId: "", kind: "queued", count: 0, queue: { items: [], together: true, held: false, waitsFor: null } });
 		expect(screen.queryByTestId("harness-queued")).toBeNull();
 	});
 

@@ -205,6 +205,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		else if (loading.has(request.runId)) abortedWhileLoading.add(request.runId);
 		return;
 	}
+	if (request.op === "steer") {
+		live.get(request.runId)?.steer(request.steer);
+		return;
+	}
 	if (request.op === "confirm-answer") {
 		live.get(request.runId)?.answerConfirm(request);
 		return;

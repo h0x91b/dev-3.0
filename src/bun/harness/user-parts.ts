@@ -36,7 +36,23 @@ function splitPieces(text: string, pieces: readonly { chars: number; sha256: str
 /** The pieces of `text` when it is exactly these recorded messages, in order; null when any piece differs. */
 export function splitRecordedPrompt(text: string, records: readonly InboxLogRecord[]): HarnessUserPart[] | null {
 	const pieces = splitPieces(text, records, INBOX_SEPARATOR);
-	return pieces && pieces.map((piece, index) => records[index].origin ?? { kind: "text", text: piece });
+	if (!pieces) return null;
+	let pasted = 0;
+	return pieces.flatMap((piece, index): HarnessUserPart[] => {
+		const record = records[index];
+		if (record.origin) return [record.origin];
+		const split = record.pieces ? splitComposedPrompt(piece, record.pieces) : null;
+		if (!split) return [{ kind: "text", text: piece }];
+		// A queued message of the user's own keeps its chips; their indexes count across the whole joined turn.
+		const parts = split.parts.map((part) => (part.kind === "pasted" ? { ...part, index: part.index + pasted } : part));
+		pasted += split.pastes.length;
+		return parts;
+	});
+}
+
+/** A joined turn's pieces as one composed prompt: the inbox and the composer join with the same separator. */
+function joinedPieces(records: readonly InboxLogRecord[]): PromptPiece[] {
+	return records.flatMap((record) => record.pieces ?? [{ kind: "text" as const, chars: record.chars, sha256: record.sha256 }]);
 }
 
 /** A prompt dev3 built from typed and pasted text, split back: the typed text, and each paste as a chip and its text. */
@@ -81,6 +97,11 @@ export function pastedFolds(folds: readonly HarnessBlockFold[], pieces: readonly
 
 /** The parts the view shows for a batch it is about to send: each recorded sender, or the text as is. */
 export function batchParts(batch: readonly { id: string; text: string }[], log: ReadonlyMap<string, InboxLogRecord>): HarnessUserPart[] {
+	const records = batch.map((message) => log.get(message.id));
+	if (records.every((record): record is InboxLogRecord => record !== undefined)) {
+		const parts = splitRecordedPrompt(batch.map((message) => message.text.trim()).join(INBOX_SEPARATOR), records);
+		if (parts) return parts;
+	}
 	return batch.map((message) => log.get(message.id)?.origin ?? { kind: "text", text: message.text.trim() });
 }
 
@@ -99,13 +120,19 @@ function recordedTurns(ledger: readonly LedgerRecord[], log: ReadonlyMap<string,
 	for (const record of ledger) if (record.type === "run-end") ends.set(record.runId, record);
 	const turns: RecordedTurn[] = [];
 	for (const record of ledger) {
+		if (record.type === "steer") {
+			const steered = steerTurn(record, ends.get(record.runId), log);
+			if (steered) turns.push(steered);
+			continue;
+		}
 		if (record.type !== "run-start") continue;
 		const end = ends.get(record.runId);
 		const window = { from: Date.parse(record.at), to: end ? Date.parse(end.at) : Number.NaN };
-		if (record.inbox?.length) {
+		if (record.inbox?.length && !record.prompt?.length) {
 			const recorded = record.inbox.map((id) => log.get(id));
 			if (!recorded.every((entry): entry is InboxLogRecord => entry !== undefined)) continue;
-			turns.push({ ...window, split: (message) => {
+			const pastes = recorded.some((entry) => entry.pieces?.length) ? joinedPieces(recorded) : undefined;
+			turns.push({ ...window, ...(pastes ? { pastes } : {}), split: (message) => {
 				const parts = splitRecordedPrompt(message.text, recorded);
 				return parts && { ...message, parts };
 			} });
@@ -119,6 +146,22 @@ function recordedTurns(ledger: readonly LedgerRecord[], log: ReadonlyMap<string,
 		}
 	}
 	return turns;
+}
+
+/** A steer pi took: its stored message is matched by its recorded hash, never by its words alone. */
+function steerTurn(record: Extract<LedgerRecord, { type: "steer" }>, end: Extract<LedgerRecord, { type: "run-end" }> | undefined, log: ReadonlyMap<string, InboxLogRecord>): RecordedTurn | null {
+	if (end?.steersUndelivered?.includes(record.inbox)) return null;
+	const window = { from: Date.parse(record.at), to: end ? Date.parse(end.at) : Number.NaN };
+	const pieces = record.prompt;
+	if (pieces?.length) {
+		return { ...window, pastes: pieces, split: (message) => {
+			const split = splitComposedPrompt(message.text, pieces);
+			return split && { ...message, text: split.typed, parts: split.parts, steered: true, ...(message.folds ? { folds: pastedFolds(message.folds, pieces) } : {}) };
+		} };
+	}
+	const sent = log.get(record.inbox);
+	if (!sent) return null;
+	return { ...window, split: (message) => (splitPieces(message.text, [sent], INBOX_SEPARATOR) ? { ...message, steered: true } : null) };
 }
 
 /** pi stores the prompt while its run holds the lock: the same words typed in another run are not this one. */
@@ -153,9 +196,9 @@ export function withUserParts(
 }
 
 /** The text of paste `index` on a stored message, as `pi` stored it; null when no recorded turn matches it. */
-export function pastedTextOf(message: { text: string; at: string }, ledger: readonly LedgerRecord[], index: number): string | null {
+export function pastedTextOf(message: { text: string; at: string }, ledger: readonly LedgerRecord[], index: number, log: ReadonlyMap<string, InboxLogRecord> = new Map()): string | null {
 	const at = Date.parse(message.at);
-	for (const turn of recordedTurns(ledger, new Map())) {
+	for (const turn of recordedTurns(ledger, log)) {
 		if (!turn.pastes || !inWindow(at, turn)) continue;
 		const split = splitComposedPrompt(message.text, turn.pastes);
 		if (split) return split.pastes[index] ?? null;

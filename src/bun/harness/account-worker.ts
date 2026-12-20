@@ -15,6 +15,7 @@ import type {
 	HarnessEvent,
 	HarnessSignInEvent,
 	HarnessConfirmAnswer,
+	HarnessSteer,
 	HarnessConfirmMessage,
 	HarnessModelInfo,
 	HarnessStopCause,
@@ -272,6 +273,13 @@ export class HarnessAccountWorker {
 	/** Asks the turn to stop; its result arrives through `runTurn` as `aborted` or `interrupted`. */
 	abort(runId: string, graceMs = DEFAULT_TURN_DEADLINES.abortGraceMs): void {
 		if (this.live.has(runId)) this.send({ op: "abort", runId, graceMs });
+	}
+
+	/** Hands the running turn a steer; false when the turn is not running here, so the caller queues it instead. */
+	steer(runId: string, steer: HarnessSteer): boolean {
+		if (!this.live.has(runId)) return false;
+		this.send({ op: "steer", runId, steer });
+		return true;
 	}
 
 	/** The user's answer to the turn's live confirm; the worker ignores one that does not match what it asked. */

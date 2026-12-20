@@ -78,6 +78,8 @@ export interface HarnessTaskTurn {
 	stats?: () => HarnessTurnStats | undefined;
 	/** Who asked the turn to stop, if anyone: recorded in its `run-end`, the one source of a held queue. */
 	stoppedBy?: () => HarnessStoppedBy | null;
+	/** The steers handed to this run that pi never took, asked once it ended: its `run-end` queues them again. */
+	undeliveredSteers?: () => readonly string[];
 	/** Park a batch with a call that can change things for the user's approval (H4b-2a). */
 	approvals?: boolean;
 	/** How long such a batch first waits for the user inside the turn (H4b-2b); 0 or absent parks at once. */
@@ -181,6 +183,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		const result = await running;
 		const stoppedBy = turn.stoppedBy?.() ?? null;
 		const stats = turn.stats?.();
+		const undelivered = turn.undeliveredSteers?.() ?? [];
 		const head = result.parked ? await (turn.headSha?.(turn.task.worktreePath) ?? Promise.resolve(null)).catch(() => null) : null;
 		if (lockLost) result.error = result.error ? `${HARNESS_LOCK_TAKEN_OVER}: ${result.error}` : HARNESS_LOCK_TAKEN_OVER;
 		const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, turn.trustedExtensions ?? []) : null;
@@ -201,6 +204,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(result.parked ? { parked: { calls: result.parked, head, worktree: turn.task.worktreePath } } : {}),
 				...(failed ? { extension: failed } : {}),
 				...(stats ? { stats } : {}),
+				...(undelivered.length ? { steersUndelivered: [...undelivered] } : {}),
 			});
 		} catch (error) {
 			// The turn happened (a full disk, say); its run-end is missing, so the next turn closes it as interrupted.

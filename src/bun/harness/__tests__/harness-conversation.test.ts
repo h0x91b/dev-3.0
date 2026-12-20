@@ -46,6 +46,7 @@ let pushes: HarnessConversationEvent[];
 let boardChanges: { projectId: string; taskId: string; change: HarnessTurnChange }[];
 let reconciled: string[];
 let requests: HarnessTurnRequest[];
+let steered: { runId: string; id: string; text: string }[];
 let release: () => void;
 /** What the board says about the task now: null once it takes no messages (finished, torn down). */
 let liveTask: { id: string; worktreePath: string | null; accountId?: string | null; configId?: string | null } | null;
@@ -92,6 +93,11 @@ function fakeWorker(script: FakeScript = {}) {
 		abort,
 		models: async () => (script.models ? script.models() : [{ provider: "fake", id: "fake-text", name: "Fake text" }]),
 		answerConfirm: vi.fn(),
+		steer: vi.fn((runId: string, steer: { id: string; text: string }) => {
+			if (!live.has(runId)) return false;
+			steered.push({ runId, ...steer });
+			return true;
+		}),
 		runTurn: async (request: HarnessTurnRequest, onEvent?: (event: HarnessEvent) => void, _deadlines?: unknown, onConfirm?: (message: HarnessConfirmMessage) => void) => {
 			requests.push(request);
 			confirmTo = onConfirm;
@@ -157,6 +163,7 @@ beforeEach(() => {
 	savedAccounts = [];
 	pushes = [];
 	requests = [];
+	steered = [];
 	boardChanges = [];
 	reconciled = [];
 	liveTask = task;
@@ -2163,5 +2170,93 @@ describe("turn stats (parity W1)", () => {
 		release();
 		await settledPushes();
 		expect(readLedger(taskDir()).find((record) => record.type === "run-end")).toMatchObject({ runId, stats: { elapsedMs: 8_000, waitedMs: 5_000 } });
+	});
+});
+
+describe("steering a running turn and queueing for after it", () => {
+	const ledger = () => readLedger(taskDir());
+	const ended = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));
+
+	it("sends a steer as a turn when none runs", async () => {
+		const { conversations } = service();
+		const result = await conversations.steer(project, task, "go");
+		expect(result).toMatchObject({ mode: "sent" });
+		expect(requests[0].prompt).toBe("go");
+		release();
+		await ended(1);
+	});
+
+	it("records a steer before the worker hears of it, shows it pending, and pushes its row once pi took it", async () => {
+		const { conversations } = service();
+		const { runId } = await conversations.send(project, task, "work");
+		const result = await conversations.steer(project, task, "skip windows");
+		expect(result.mode).toBe("steered");
+		const id = (result as { id: string }).id;
+		expect(steered).toEqual([{ runId, id, text: "skip windows" }]);
+		expect(ledger().filter((record) => record.type === "steer")).toEqual([expect.objectContaining({ runId, inbox: id })]);
+		expect((await conversations.conversation(project, task)).queue.items).toEqual([{ id, kind: "steer", text: "skip windows", images: 0, pastes: 0 }]);
+		release();
+		await ended(1);
+		// Never taken: its run-end hands it back, and it goes as the next turn.
+		expect(ledger().find((record) => record.type === "run-end" && record.runId === runId)).toMatchObject({ steersUndelivered: [id] });
+		await vi.waitFor(() => expect(requests).toHaveLength(2));
+		expect(requests[1].prompt).toBe("skip windows");
+		release();
+		await ended(2);
+	});
+
+	it("queues a steer that arrives while the run's end is being written, never recording it against that run", async () => {
+		let conversations!: HarnessConversations;
+		let late: Promise<unknown> | null = null;
+		const parked = [{ toolCallId: "c1", name: "bash", summary: "rm", argsHash: "h".repeat(64) }];
+		// Approvals on, so the parked batch waits and holds the queue behind it.
+		const asking = { ...task, configId: "dev3-ask-changes" };
+		liveTask = asking;
+		({ conversations } = service(
+			{
+				headSha: async () => {
+					if (!late) {
+						late = conversations.steer(project, asking, "too late");
+						await late;
+					}
+					return "abc";
+				},
+			},
+			undefined,
+			null,
+			{ result: { parked } as Partial<HarnessTurnResult> },
+		));
+		const { runId } = await conversations.send(project, asking, "work");
+		release();
+		await ended(1);
+		await expect(late).resolves.toMatchObject({ mode: "queued" });
+		expect(ledger().some((record) => record.type === "steer")).toBe(false);
+		expect(steered).toEqual([]);
+		const view = await conversations.conversation(project, asking);
+		expect(view.queue.items.map((item) => [item.kind, item.text])).toEqual([["you", "too late"]]);
+		expect(view.queue.waitsFor).toBe("approval");
+		expect(requests.map((request) => request.runId)).toEqual([runId]);
+	});
+
+	it("lets the user edit, reorder and take back their own queued messages, never another agent's", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "work");
+		const a = conversations.queue(project, task, "first");
+		const b = conversations.queue(project, task, "second", { pastes: ["x".repeat(3_000)] });
+		const agent = conversations.enqueue(project, task, "from a peer");
+		conversations.updateQueued(project, task, a.id, "first, edited");
+		conversations.reorderQueue(project, task, [agent.id, b.id]);
+		const items = (await conversations.conversation(project, task)).queue.items;
+		expect(items.map((item) => [item.kind, item.text, item.pastes])).toEqual([
+			["agent", "from a peer", 0],
+			["you", "second", 1],
+			["you", "first, edited", 0],
+		]);
+		expect(conversations.queuedMessage(project, task, agent.id)).toBeNull();
+		expect(() => conversations.updateQueued(project, task, agent.id, "forged")).toThrow();
+		expect(conversations.takeQueued(project, task, b.id)).toEqual({ text: "second", pastes: ["x".repeat(3_000)], images: [] });
+		expect((await conversations.conversation(project, task)).queue.items).toHaveLength(2);
+		release();
+		await ended(1);
 	});
 });

@@ -1430,6 +1430,109 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { models, before, after, runs, pushes };
 	},
 
+	async steer() {
+		// The user steering a running turn (Enter) and queueing for after it (Tab), through the host service end to end.
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const tasks = new Map<string, { id: string; worktreePath: string; accountId: string }>();
+		const conversations = new HarnessConversations({
+			saveAccount: async () => {},
+			dev3Home: join(workDir, "steer-home"),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-steer" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async (ids) => tasks.get(ids.taskId) ?? null,
+		});
+		const project = { id: "p-steer", path: join(workDir, "steer-project") };
+		const taskFor = (id: string) => {
+			const task = { id, worktreePath: worktree, accountId: "contract" };
+			tasks.set(id, task);
+			return task;
+		};
+		const ended = (runId: string) => pushes.some((p) => p.runId === runId && p.kind === "turn-ended");
+		const runsOf = (taskId: string) => [...new Set(pushes.filter((p) => p.taskId === taskId && p.kind === "turn-started").map((p) => p.runId))];
+		const kindsOf = (runId: string) => pushes.filter((p) => p.runId === runId).map((p) => p.kind);
+		const requestsSince = (from: number) => fake.requests.slice(from).filter((r) => r.model === "fake-steer").map((r) => ({ lastRole: r.lastRole ?? null, lastText: r.lastText }));
+		const ledgerOf = (taskId: string) => readLedger(harnessTaskDataDir(join(workDir, "steer-home"), project, taskId));
+
+		// Between tool calls: the steer lands after the running bash call, before the next model request.
+		const between = taskFor("t-between");
+		let from = fake.requests.length;
+		const first = await conversations.send(project, between, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === first.runId && p.kind === "tool-started"), "the bash call");
+		const steered = await conversations.steer(project, between, "steer: skip windows");
+		const pending = (await conversations.conversation(project, between)).queue.items.map((item) => item.kind);
+		await waitFor(() => ended(first.runId), "the steered turn's end");
+		const afterBetween = await conversations.conversation(project, between);
+		const betweenOut = {
+			steered: steered.mode,
+			pending,
+			kinds: kindsOf(first.runId),
+			requests: requestsSince(from),
+			stored: afterBetween.messages.map((m) => ({ role: m.role, text: m.role === "user" ? m.text : "", steered: m.role === "user" ? m.steered === true : false })),
+			queueAfter: afterBetween.queue.items.length,
+		};
+
+		// During the final reply: pi polls for steers after its last reply too, so it lands in the same run.
+		const final = taskFor("t-final");
+		from = fake.requests.length;
+		const finalRun = await conversations.send(project, final, "final please");
+		await waitFor(() => fake.requests.length > from, "the final reply's request");
+		await Bun.sleep(200);
+		const finalSteer = await conversations.steer(project, final, "steer: one more");
+		await waitFor(() => ended(finalRun.runId), "the final turn's end");
+		const finalOut = { steered: finalSteer.mode, runs: runsOf(final.id).length, requests: requestsSince(from) };
+
+		// Stopped while the model streams, before pi took it: the steer waits in the queue again, held by the Stop.
+		// (A Stop during a tool call still lets pi take it: the aborted call's result comes first, then the steer.)
+		const stopped = taskFor("t-stopped");
+		from = fake.requests.length;
+		const stopRun = await conversations.send(project, stopped, "final, then stop");
+		await waitFor(() => fake.requests.length > from, "the stopped run's request");
+		const stopSteer = await conversations.steer(project, stopped, "steer: never landed");
+		conversations.abort(stopped.id);
+		await waitFor(() => ended(stopRun.runId), "the stopped turn's end");
+		await Bun.sleep(300);
+		const heldQueue = (await conversations.conversation(project, stopped)).queue;
+		const stopEnd = ledgerOf(stopped.id).find((r) => r.type === "run-end" && r.runId === stopRun.runId) as { steersUndelivered?: string[] } | undefined;
+		const stoppedOut = { steered: stopSteer.mode, held: heldQueue.held, items: heldQueue.items.map((item) => ({ kind: item.kind, text: item.text })), undelivered: stopEnd?.steersUndelivered?.length ?? 0, runs: runsOf(stopped.id).length };
+		// Send now sends the held queue as the next turn.
+		await conversations.flushQueue(project, stopped);
+		await waitFor(() => runsOf(stopped.id).length === 2 && ended(runsOf(stopped.id)[1]), "the held queue's turn");
+		const flushedStored = (await conversations.conversation(project, stopped)).messages.filter((m) => m.role === "user").map((m) => (m.role === "user" ? m.text : ""));
+
+		// Queued during the run, then reordered: one turn after it, joined in the new order.
+		const queued = taskFor("t-queued");
+		from = fake.requests.length;
+		const queuedRun = await conversations.send(project, queued, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === queuedRun.runId && p.kind === "tool-started"), "the queued run's bash call");
+		const one = conversations.queue(project, queued, "after: one");
+		const two = conversations.queue(project, queued, "after: two");
+		conversations.reorderQueue(project, queued, [two.id, one.id]);
+		const queuedView = (await conversations.conversation(project, queued)).queue.items.map((item) => item.text);
+		await waitFor(() => runsOf(queued.id).length === 2 && ended(runsOf(queued.id)[1]), "the queued turn");
+		const queuedOut = { order: queuedView, runs: runsOf(queued.id).length, last: requestsSince(from).slice(-1)[0] ?? null };
+
+		// One by one: each queued message is its own turn, in order.
+		const single = taskFor("t-single");
+		conversations.setQueueTogether(project, single, false);
+		const singleRun = await conversations.send(project, single, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === singleRun.runId && p.kind === "tool-started"), "the single run's bash call");
+		conversations.queue(project, single, "after: a");
+		conversations.queue(project, single, "after: b");
+		await waitFor(() => runsOf(single.id).length === 3 && ended(runsOf(single.id)[2]), "both single turns");
+		const singleStored = (await conversations.conversation(project, single)).messages.filter((m) => m.role === "user").map((m) => (m.role === "user" ? m.text : ""));
+
+		await worker.terminate();
+		return { between: betweenOut, final: finalOut, stopped: { ...stoppedOut, flushedStored }, queued: queuedOut, single: { stored: singleStored } };
+	},
+
 	async "conversation-tools"() {
 		// H3a end to end: a real pi turn that thinks, runs bash, then answers; its pushes and its stored blocks.
 		setOwnHarnessEnabled(true);

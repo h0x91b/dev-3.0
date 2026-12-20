@@ -71,7 +71,14 @@ export type LedgerRecord =
 			extension?: FailedAgentExtension;
 			/** The turn's numbers (time, calls, tokens, cost); a run an older dev3 ended, or one dev3 died in, has none. */
 			stats?: HarnessTurnStats;
+			/** Steers handed to this run that pi never took: they wait in the queue again. */
+			steersUndelivered?: string[];
 	  }
+	/**
+	 * The user steered run `runId` with inbox message `inbox` (written before the worker hears of it, as `run-start` is):
+	 * taken unless that run's `run-end` names it undelivered. `prompt` splits it like a `run-start`'s.
+	 */
+	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[] }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string }
 	/** The user restarted the task: later turns go to a fresh pi session, and nothing before this record waits. */
 	| { type: "new-conversation"; at: string; generation: number };

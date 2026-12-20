@@ -7,8 +7,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { HarnessAgentMessagePart } from "../../shared/harness-conversation";
-import type { LedgerRecord } from "./ledger";
+import { type HarnessAgentMessagePart, type HarnessPromptImage, MAX_MESSAGE_CHARS, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
+import type { LedgerRecord, PromptPiece } from "./ledger";
 
 export const INBOX_DIR = "inbox";
 /** One line per queued message: what the view needs to show who sent it, kept after its file goes. */
@@ -23,11 +23,25 @@ export const MAX_INBOX_BYTES = 2_000_000;
 export const MAX_INBOX_MESSAGE_CHARS = 100_000;
 /** An unreadable file older than this is no longer being written: it is dropped, not skipped forever. */
 export const TORN_INBOX_FILE_MS = 5 * 60_000;
+/**
+ * The user's own queued messages and steers have the composer's limits, not the traffic bound above, and their own
+ * count and size bound: images make them large, and the user can always see and delete them.
+ */
+export const MAX_USER_INBOX_MESSAGES = 20;
+export const MAX_USER_INBOX_BYTES = 64 * 1024 * 1024;
+/** Per task: the order the queue goes in and whether it goes as one turn. Rewritten in place, never renamed. */
+export const QUEUE_FILE = "queue.json";
 
 export interface InboxMessage {
 	id: string;
 	at: string;
+	/** What goes to the model: for the user's own message, the typed text and its pastes as `composePrompt` built them. */
 	text: string;
+	/** The user typed it (a queued message or a steer); absent for traffic dev3 delivers. */
+	from?: "user";
+	images?: HarnessPromptImage[];
+	/** How `text` was built from typed and pasted text, when it carries pastes. */
+	pieces?: PromptPiece[];
 }
 
 /**
@@ -39,6 +53,9 @@ export interface InboxLogRecord {
 	chars: number;
 	sha256: string;
 	origin?: HarnessAgentMessagePart;
+	/** The user's own message: its pieces, when it carries pastes (a later record for the same id is an edit). */
+	user?: true;
+	pieces?: PromptPiece[];
 }
 
 export function inboxTextHash(text: string): string {
@@ -67,6 +84,17 @@ export class HarnessInboxFullError extends Error {
 		super(`The harness task already has ${queued} queued messages waiting for its next turn`);
 		this.name = "HarnessInboxFullError";
 	}
+}
+
+function logRecord(message: InboxMessage, origin?: HarnessAgentMessagePart): InboxLogRecord {
+	const sent = message.text.trim();
+	return {
+		id: message.id,
+		chars: sent.length,
+		sha256: inboxTextHash(sent),
+		...(origin ? { origin } : {}),
+		...(message.from === "user" ? { user: true as const, ...(message.pieces?.length ? { pieces: message.pieces } : {}) } : {}),
+	};
 }
 
 function inboxPath(dir: string): string {
@@ -98,30 +126,101 @@ let lastStamp = 0;
 
 /**
  * Queues `text`; the name sorts by arrival, and an exclusive create never overwrites another message.
- * `first` puts it ahead of everything already waiting (a task's description, decision B).
+ * `first` puts it ahead of everything already waiting (a task's description, decision B). `user` files the user's own
+ * message, under the composer's limits instead of the traffic bound.
  */
-export function enqueueInbox(dir: string, text: string, options: { now?: Date; first?: boolean; origin?: HarnessAgentMessagePart } = {}): InboxMessage {
+export function enqueueInbox(
+	dir: string,
+	text: string,
+	options: { now?: Date; first?: boolean; origin?: HarnessAgentMessagePart; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[] } } = {},
+): InboxMessage {
 	const now = options.now ?? new Date();
 	const files = inboxFiles(dir);
-	let bytes = Buffer.byteLength(text);
+	const log = readInboxLog(dir);
+	const own = options.user !== undefined;
+	let bytes = Buffer.byteLength(text) + (options.user?.images ?? []).reduce((sum, image) => sum + image.data.length, 0);
+	let count = 0;
 	for (const name of files) {
+		// Each bound counts its own kind: the user's images never starve traffic, nor traffic the user.
+		if ((log.get(inboxFileId(name) ?? "")?.user === true) !== own) continue;
+		count++;
 		try {
 			bytes += statSync(join(inboxPath(dir), name)).size;
 		} catch {
 			// Taken meanwhile.
 		}
 	}
-	if (files.length >= MAX_INBOX_MESSAGES || bytes > MAX_INBOX_BYTES) throw new HarnessInboxFullError(files.length);
-	const message: InboxMessage = { id: randomUUID(), at: now.toISOString(), text };
+	const full = own ? count >= MAX_USER_INBOX_MESSAGES || bytes > MAX_USER_INBOX_BYTES : files.length >= MAX_INBOX_MESSAGES || bytes > MAX_INBOX_BYTES;
+	if (full) throw new HarnessInboxFullError(count);
+	const message: InboxMessage = {
+		id: randomUUID(),
+		at: now.toISOString(),
+		text,
+		...(own ? { from: "user" as const, ...(options.user?.images?.length ? { images: options.user.images } : {}), ...(options.user?.pieces?.length ? { pieces: options.user.pieces } : {}) } : {}),
+	};
 	mkdirSync(inboxPath(dir), { recursive: true });
 	// Recorded before the message exists: a message with no record would show as plain text, never the reverse.
-	const sent = text.trim();
-	const record: InboxLogRecord = { id: message.id, chars: sent.length, sha256: inboxTextHash(sent), ...(options.origin ? { origin: options.origin } : {}) };
-	appendFileSync(join(dir, INBOX_LOG_FILE), `${JSON.stringify(record)}\n`);
+	appendFileSync(join(dir, INBOX_LOG_FILE), `${JSON.stringify(logRecord(message, options.origin))}\n`);
 	let stamp = 0;
 	if (!options.first) stamp = lastStamp = Math.max(now.getTime(), lastStamp + 1);
 	writeFileSync(join(inboxPath(dir), inboxFileName(stamp, message.id)), JSON.stringify(message), { flag: "wx" });
 	return message;
+}
+
+function inboxFileOf(dir: string, id: string): string | null {
+	const name = inboxFiles(dir).find((each) => inboxFileId(each) === id);
+	return name ? join(inboxPath(dir), name) : null;
+}
+
+/** One waiting message as filed, or null when it is gone or unreadable. */
+export function readInboxMessage(dir: string, id: string): InboxMessage | null {
+	const path = inboxFileOf(dir, id);
+	if (!path) return null;
+	try {
+		const parsed = JSON.parse(readFileSync(path, "utf8")) as InboxMessage;
+		return parsed?.id === id && typeof parsed.text === "string" ? parsed : null;
+	} catch {
+		return null;
+	}
+}
+
+/** The user's edit of their queued message: its file is rewritten in place and a new log record follows the old one. */
+export function rewriteInboxMessage(dir: string, message: InboxMessage): void {
+	const path = inboxFileOf(dir, message.id);
+	if (!path) throw new Error("That queued message was already sent");
+	appendFileSync(join(dir, INBOX_LOG_FILE), `${JSON.stringify(logRecord(message))}\n`);
+	writeFileSync(path, JSON.stringify(message));
+}
+
+export interface QueueSettings {
+	/** Message ids in the order they go; ids it does not name follow in arrival order. */
+	order: string[];
+	/** The queue goes as one turn (the default), or one turn per message. */
+	together: boolean;
+}
+
+export function readQueueSettings(dir: string): QueueSettings {
+	try {
+		const parsed = JSON.parse(readFileSync(join(dir, QUEUE_FILE), "utf8")) as Partial<QueueSettings>;
+		const order = Array.isArray(parsed.order) ? parsed.order.filter((id): id is string => typeof id === "string") : [];
+		return { order, together: parsed.together !== false };
+	} catch {
+		return { order: [], together: true };
+	}
+}
+
+export function writeQueueSettings(dir: string, settings: QueueSettings): void {
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, QUEUE_FILE), JSON.stringify(settings));
+}
+
+/** `messages` in queue order: the ones `order` names first, as it names them, then the rest as they arrived. */
+export function inQueueOrder<T extends { id: string }>(messages: readonly T[], order: readonly string[]): T[] {
+	const rank = new Map(order.map((id, index) => [id, index]));
+	return messages
+		.map((message, arrival) => ({ message, arrival, rank: rank.get(message.id) ?? Number.POSITIVE_INFINITY }))
+		.sort((a, b) => a.rank - b.rank || a.arrival - b.arrival)
+		.map(({ message }) => message);
 }
 
 /**
@@ -135,6 +234,14 @@ export function inboxLedgerState(records: LedgerRecord[]): { taken: Set<string>;
 	const taken = new Set<string>();
 	const settled = new Set<string>();
 	for (const record of records) {
+		if (record.type === "steer") {
+			// pi never took it: it waits in the queue again, like a message whose turn never reached the prompt.
+			const end = ends.get(record.runId);
+			if (end?.steersUndelivered?.includes(record.inbox)) continue;
+			taken.add(record.inbox);
+			if (end) settled.add(record.inbox);
+			continue;
+		}
 		if (record.type !== "run-start" || !record.inbox) continue;
 		const end = ends.get(record.runId);
 		if (end?.promptSent === false) continue;
@@ -191,7 +298,8 @@ export function readInbox(
 			}
 			continue;
 		}
-		if (options.maxChars !== undefined && message.text.trim().length > options.maxChars) {
+		const limit = message.from === "user" ? MAX_MESSAGE_CHARS : options.maxChars;
+		if (limit !== undefined && message.text.trim().length > limit) {
 			rmSync(path, { force: true });
 			options.onDrop?.({ id: message.id, reason: "oversized", bytes });
 			continue;
@@ -201,15 +309,32 @@ export function readInbox(
 	return waiting;
 }
 
-/** The messages one turn takes: oldest first, as many as fit in `maxChars` together, at least one. */
-export function inboxBatch(messages: InboxMessage[], maxChars: number): InboxMessage[] {
+/**
+ * The messages one turn takes, in queue order, at least one: as many as fit in `maxChars` together, traffic nobody typed
+ * within `maxTrafficChars`, and their images within one message's limits. Only the head when the queue goes one by one.
+ */
+export function inboxBatch(messages: InboxMessage[], maxChars: number, options: { together?: boolean; maxTrafficChars?: number } = {}): InboxMessage[] {
 	const batch: InboxMessage[] = [];
 	let size = 0;
+	let traffic = 0;
+	let images = 0;
+	let imageBytes = 0;
 	for (const message of messages) {
-		const added = message.text.trim().length + (batch.length ? INBOX_SEPARATOR.length : 0);
-		if (batch.length && size + added > maxChars) break;
+		const chars = message.text.trim().length;
+		const added = chars + (batch.length ? INBOX_SEPARATOR.length : 0);
+		const own = message.from === "user";
+		const pictures = message.images ?? [];
+		const pictureBytes = pictures.reduce((sum, image) => sum + image.data.length, 0);
+		if (batch.length) {
+			if (options.together === false || size + added > maxChars) break;
+			if (!own && options.maxTrafficChars !== undefined && traffic + chars > options.maxTrafficChars) break;
+			if (images + pictures.length > MAX_PROMPT_IMAGES || imageBytes + pictureBytes > (MAX_PROMPT_IMAGES_BYTES * 4) / 3) break;
+		}
 		batch.push(message);
 		size += added;
+		if (!own) traffic += chars;
+		images += pictures.length;
+		imageBytes += pictureBytes;
 	}
 	return batch;
 }
