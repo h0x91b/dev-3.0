@@ -396,6 +396,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			ownStop: { outcome: string; compactions: number; notices: string[]; toldNext: boolean };
 			resume: { outcome: string; lastText: string; toolResults: string[]; compactions: number; resumes: number; users: number };
 			compactAsk: { asked: string | null; compactions: number; resumes: number; stopped: boolean };
+			compactPark: { parked: string[] | null; compactions: number; resumes: number; stopped: boolean };
 			midRun: { outcome: string; lastText: string; order: string[] };
 		};
 		const WORDS = " · over the 20% soft limit, pi compacts at 75%: before a step that could reach 75%, free space with context_edit or compact (keep goal, constraints, progress, next step)";
@@ -499,7 +500,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(own.resumes).toBe(1);
 			expect(own.lastText).toBe("nothing is left to do");
 			expect(own.toolResults).toEqual([
-				"compact: Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you at once from the summary, without waiting for the user. To free space now, use context_edit.",
+				"compact: Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you from the summary, unless your reply ends waiting for the user (a question, a call they must approve). To free space now, use context_edit.",
 				"compact: compact was already called in this turn; it runs once, when you finish.",
 			]);
 			expect(own.summaries).toHaveLength(1);
@@ -515,7 +516,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(resume.resumes).toBe(1);
 			expect(resume.toolResults.map((line) => line.split("\n")[0])).toEqual([
 				"read: line one",
-				"compact: Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you at once from the summary, without waiting for the user. To free space now, use context_edit.",
+				"compact: Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you from the summary, unless your reply ends waiting for the user (a question, a call they must approve). To free space now, use context_edit.",
 				"read: line three",
 			]);
 			expect(resume.lastText).toBe("resumed chunks.txt at line 3");
@@ -537,6 +538,14 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(compactAsk.resumes).toBe(0);
 			// No resumed run was cut at the question, so nothing reads as stopped.
 			expect(compactAsk.stopped).toBe(false);
+		});
+
+		it("does not resume a turn that parked a gated call after the agent's compact: the approval is the user's (review 2709 D1)", () => {
+			const { compactPark } = output<Out>("context-limits");
+			expect(compactPark.parked).toEqual(["bash"]);
+			expect(compactPark.compactions).toBe(1);
+			expect(compactPark.resumes).toBe(0);
+			expect(compactPark.stopped).toBe(false);
 		});
 
 		it("stops the model's compaction with the turn, and tells the next turn it did not happen (review 2690 W1, N4)", () => {

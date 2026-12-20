@@ -558,6 +558,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const resumed = await turn("resume", "read chunks.txt two lines at a time", { provider: "fake", id: "fake-resume" });
 		// Review 2709 W1: compact, then a question. The turn ends waiting for the answer, with no resume after it.
 		const compactAsk = await turn("compact-ask", "compact, then ask me", { provider: "fake", id: "fake-compact-ask" });
+		// Review 2709 D1: compact, then a gated call the user must approve. The turn ends parked, with no resume after it.
+		const compactPark = await observe(worker, request({ sessionId: "compact-park", prompt: "compact, then run it", model: { provider: "fake", id: "fake-compact-park" }, approvals: true }));
 		// pi's own compaction past the hard limit between a tool call and its reply: the run goes on by itself. Compacting at
 		// 50 %, the 25-token replies stay under it; the big read's result alone passes it.
 		writeFileSync(join(worktree, "big.txt"), "big file line\n".repeat(40));
@@ -607,6 +609,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				compactions: entries("compact-ask").filter((entry) => entry.type === "compaction").length,
 				resumes: entries("compact-ask").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
 				stopped: (await readHarnessTranscript(sessionDir, "compact-ask")).messages.some((m) => m.role === "assistant" && m.stopped === true),
+			},
+			compactPark: {
+				parked: compactPark.result.parked?.map((call) => call.name) ?? null,
+				compactions: entries("compact-park").filter((entry) => entry.type === "compaction").length,
+				resumes: entries("compact-park").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
+				stopped: (await readHarnessTranscript(sessionDir, "compact-park")).messages.some((m) => m.role === "assistant" && m.stopped === true),
 			},
 			midRun: {
 				outcome: midRun.result.outcome,
