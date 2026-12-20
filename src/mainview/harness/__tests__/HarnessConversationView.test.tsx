@@ -729,9 +729,41 @@ describe("HarnessConversationView model switching (choice on the task)", () => {
 		fireEvent.click(screen.getByTestId("harness-settings-model"));
 		fireEvent.click(await screen.findByRole("option", { name: /Fake text/ }));
 		await waitFor(() => expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("Fake text"));
-		// Back on the main view after a pick, the panel still open.
-		expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("Fake text");
+		// Back on the main view after a pick, the panel still open, the pick checked in the shortlist.
+		expect(within(screen.getByTestId("harness-model-shortlist")).getByRole("radio", { checked: true })).toHaveTextContent("Fake text");
 		expect(screen.getByTestId("harness-settings-chip")).toHaveAttribute("aria-expanded", "true");
+		expect(request.setHarnessModel).toHaveBeenCalledWith({ ...ids, model: { provider: "fake", id: "fake-text" } });
+	});
+
+	it("keeps the current model checked and says why when the account's models cannot be listed", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		request.listHarnessModels.mockRejectedValue(new Error("offline"));
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		fireEvent.click(screen.getByTestId("harness-settings-chip"));
+		const shortlist = screen.getByTestId("harness-model-shortlist");
+		expect(within(shortlist).getByRole("radio", { checked: true })).toHaveTextContent("fake/fake-markdown");
+		await waitFor(() => expect(screen.getByTestId("harness-models-status")).toHaveTextContent("Could not list this account's models"));
+	});
+
+	it("moves through the shortlist with the arrow keys as one tab stop", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		request.listHarnessModels.mockResolvedValue([
+			{ provider: "fake", id: "fake-text", name: "Fake text" },
+			{ provider: "fake", id: "fake-markdown", name: "Fake markdown" },
+		]);
+		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", email: null, signedIn: true }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake-text" }, thinkingLevel: null } });
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		fireEvent.click(screen.getByTestId("harness-settings-chip"));
+		const shortlist = screen.getByTestId("harness-model-shortlist");
+		const current = await within(shortlist).findByRole("radio", { name: /Fake markdown/, checked: true });
+		const other = within(shortlist).getByRole("radio", { name: /Fake text/ });
+		expect(current).toHaveAttribute("tabindex", "0");
+		expect(other).toHaveAttribute("tabindex", "-1");
+		current.focus();
+		fireEvent.keyDown(current, { key: "ArrowDown" });
+		expect(other).toHaveFocus();
 		expect(request.setHarnessModel).toHaveBeenCalledWith({ ...ids, model: { provider: "fake", id: "fake-text" } });
 	});
 
@@ -1988,7 +2020,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 			await screen.findByTestId("harness-composer");
 			fireEvent.click(screen.getByTestId("harness-settings-chip"));
 			await waitFor(() => expect(screen.getByTestId("harness-effort")).toBeInTheDocument());
-			expect(within(screen.getByTestId("harness-effort")).getAllByRole("radio").map((option) => option.textContent)).toEqual(["✓Default", "Off", "Low", "High"]);
+			expect(within(screen.getByTestId("harness-effort")).getAllByRole("radio").map((option) => option.textContent)).toEqual(["Default", "Off", "Low", "High"]);
 			expect(radio("Default")).toHaveAttribute("aria-checked", "true");
 			// The kit caps the panel at the height it measured: a saved choice places it again.
 			const reposition = vi.spyOn(overlayKit(), "scheduleReposition");
@@ -2014,8 +2046,8 @@ describe("composer commands and skills (H8 item 6)", () => {
 			expect(radio("Off")).toHaveFocus();
 			expect(request.setHarnessThinkingLevel).toHaveBeenLastCalledWith({ ...ids, level: "off" });
 			// A 44px target on touch, like the chip (review 2678 S3).
-			expect(radio("Off").className).toContain("max-sm:min-h-[44px]");
-			expect(radio("Off").className).toContain("[@media(pointer:coarse)]:min-h-[44px]");
+			expect(radio("Off").className).toContain("max-sm:!min-h-[44px]");
+			expect(radio("Off").className).toContain("[@media(pointer:coarse)]:!min-h-[44px]");
 		});
 
 		it("offers the levels of the launch default when the task picked no model (review 2678 S2)", async () => {
@@ -2026,7 +2058,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 			fireEvent.click(screen.getByTestId("harness-settings-chip"));
 			await waitFor(() => expect(screen.getByTestId("harness-effort")).toBeInTheDocument());
 			// The default names the model the % and the levels belong to (review 2678 D2).
-			expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("Account default · Fake");
+			expect(within(screen.getByTestId("harness-model-shortlist")).getByRole("radio", { checked: true })).toHaveTextContent("Account default · Fake");
 			expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("Account default · Fake");
 		});
 
@@ -2035,7 +2067,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 			renderView();
 			await screen.findByTestId("harness-composer");
 			fireEvent.click(screen.getByTestId("harness-settings-chip"));
-			await waitFor(() => expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("Fake"));
+			await waitFor(() => expect(within(screen.getByTestId("harness-model-shortlist")).getByRole("radio", { checked: true })).toHaveTextContent("Fake"));
 			expect(screen.queryByTestId("harness-effort")).toBeNull();
 			// Says why, and a bare /thinking lands there (review 2678 N2).
 			expect(screen.getByTestId("harness-effort-none")).toHaveTextContent("This model takes no effort setting");
@@ -2055,8 +2087,10 @@ describe("composer commands and skills (H8 item 6)", () => {
 			const search = await screen.findByRole("searchbox");
 			fireEvent.keyDown(search, { key: "Escape" });
 			expect(chip).toHaveAttribute("aria-expanded", "true");
-			await waitFor(() => expect(screen.getByTestId("harness-settings-model")).toHaveFocus());
-			fireEvent.keyDown(screen.getByTestId("harness-settings-model"), { key: "Escape" });
+			// Back on the main view, focus is on the model the task runs.
+			const current = within(screen.getByTestId("harness-model-shortlist")).getByRole("radio", { checked: true });
+			await waitFor(() => expect(current).toHaveFocus());
+			fireEvent.keyDown(current, { key: "Escape" });
 			expect(chip).toHaveAttribute("aria-expanded", "false");
 			await waitFor(() => expect(chip).toHaveFocus());
 		});

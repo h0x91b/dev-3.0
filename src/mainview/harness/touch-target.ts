@@ -24,3 +24,5 @@ export const TRAY_REMOVE_TOUCH =
 	"[@media(pointer:coarse)]:!size-[20px] [@media(pointer:coarse)]:-top-[4px] [@media(pointer:coarse)]:-end-[4px] [@media(pointer:coarse)]:after:-top-[8px] [@media(pointer:coarse)]:after:-bottom-[18px] [@media(pointer:coarse)]:after:-start-[24px] [@media(pointer:coarse)]:after:-end-[2px]";
 export const TRAY_REMOVE_ICON_TOUCH = "max-sm:!size-[12px] [@media(pointer:coarse)]:!size-[12px]";
 export const TRAY_GAP_TOUCH = "max-sm:gap-x-[6px] max-sm:gap-y-[12px] [@media(pointer:coarse)]:gap-x-[6px] [@media(pointer:coarse)]:gap-y-[12px]";
+/** The 44px target inside a kit popover, whose `.popover button` rule outranks a plain utility. */
+export const POPOVER_TOUCH_TARGET = "max-sm:!min-h-[44px] [@media(pointer:coarse)]:!min-h-[44px]";
