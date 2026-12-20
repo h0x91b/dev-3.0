@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 import { render, act, fireEvent, waitFor, cleanup } from "@testing-library/react";
-import TerminalView, { type TerminalHandle, TERMINAL_SYNC_GATE_TIMEOUT_MS, buildResizeDance, buildCursorMoveSequence, clearStaleSelectionOnWrite, normalizePastedText } from "../TerminalView";
+import TerminalView, { type TerminalHandle, TERMINAL_SYNC_GATE_TIMEOUT_MS, _setRefitDebounceForTests, buildResizeDance, buildCursorMoveSequence, clearStaleSelectionOnWrite, normalizePastedText } from "../TerminalView";
 import { I18nProvider } from "../i18n";
 import { api } from "../rpc";
 import { Terminal } from "ghostty-web";
@@ -224,8 +224,12 @@ beforeAll(() => {
 	});
 });
 
+afterAll(() => _setRefitDebounceForTests());
+
 beforeEach(() => {
 	vi.clearAllMocks();
+	// Tests that pace the refit set it back; the rest need not wait 100 ms for the first socket.
+	_setRefitDebounceForTests(0);
 	// The mock terminal instance is shared, and bidi now installs on every mount,
 	// so each test starts from a renderer nobody has wrapped yet.
 	uninstallBidiRender(mockTermInstance.renderer);
@@ -270,7 +274,11 @@ async function waitForInitialSocket() {
 		expect(lastWebSocket).not.toBeNull();
 		return;
 	}
-	await waitFor(() => expect(lastWebSocket).not.toBeNull());
+	// The first socket opens a macrotask after the refit; polling waitFor would add ~50 ms.
+	for (let tick = 0; tick < 200 && lastWebSocket === null; tick++) {
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+	}
+	expect(lastWebSocket).not.toBeNull();
 }
 
 async function renderAndSetup(props: Partial<ComponentProps<typeof TerminalView>> = {}) {
@@ -2565,6 +2573,7 @@ describe("TerminalView – redraw without synthetic geometry", () => {
 		lastWebSocket!.send.mock.calls.map(([data]) => data as string).filter((data) => data.startsWith("\x1b]resize;"));
 
 	it("waits for initial layout to settle before reporting its size", async () => {
+		_setRefitDebounceForTests();
 		vi.useFakeTimers();
 		try {
 			await act(async () => {

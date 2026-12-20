@@ -52,7 +52,6 @@ export const CI_ONLY_TESTS: Record<TestSuite, Record<string, CiOnlyEntry>> = {
 		"src/mainview/__tests__/paste-after-remount-e2e.test.ts": { basis: "structural", why: "live terminal e2e" },
 		"src/mainview/__tests__/shift-keys-e2e.test.ts": { basis: "structural", why: "live terminal e2e" },
 		"src/mainview/__tests__/terminal-link-viewport-reads.test.ts": { basis: "ci", why: "1.3 s, 9 tests at 144 ms (CI)" },
-		"src/mainview/__tests__/TerminalView.test.tsx": { basis: "ci", why: "33.9 s, 215 tests at 158 ms (CI)" },
 		"src/mainview/__tests__/traffic-conversation.test.tsx": { basis: "ci", why: "3.8 s, 12 tests at 313 ms (CI)" },
 		"src/mainview/components/__tests__/AutomationEditModal.test.tsx": { basis: "ci", why: "1.4 s, 10 tests at 135 ms (CI)" },
 		"src/mainview/components/__tests__/board-perf-budget-e2e.test.tsx": { basis: "structural", why: "perf budget e2e, 2400 cards" },

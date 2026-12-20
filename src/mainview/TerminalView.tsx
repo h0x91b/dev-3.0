@@ -310,6 +310,14 @@ const PANE_FOCUS_SHORTCUTS: [string, SplitDirection][] = [
 /** How often to ask tmux whether the pane is still in copy-mode while we believe it is. */
 const COPY_MODE_POLL_MS = 1500;
 
+const REFIT_DEBOUNCE_MS = 100;
+let refitDebounceMs = REFIT_DEBOUNCE_MS;
+
+/** The first socket waits for the first debounced refit; renderer tests skip the wait. */
+export function _setRefitDebounceForTests(ms: number = REFIT_DEBOUNCE_MS): void {
+	refitDebounceMs = ms;
+}
+
 /**
  * How long after its press a plain click waits before it leaves tmux history. tmux turns a second
  * press inside 300 ms (KEYC_CLICK_TIMEOUT) into a double-click; the rest is slack for the wire.
@@ -1405,7 +1413,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 						initialConnectPending = false;
 						connectPty(term, fitAddon!);
 					}
-				}, 100);
+				}, refitDebounceMs);
 			}
 
 			let didInitialFit = false;
