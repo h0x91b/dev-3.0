@@ -1491,6 +1491,15 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			queueAfter: afterBetween.queue.items.length,
 		};
 
+		// Sent while the worker still loads the session: buffered, pi takes it with the prompt, in the same run.
+		const early = taskFor("t-early");
+		from = fake.requests.length;
+		const earlyRun = await conversations.send(project, early, "work on it");
+		const earlySteer = await conversations.steer(project, early, "steer: early");
+		await waitFor(() => ended(earlyRun.runId), "the early-steered turn's end");
+		const earlyEnd = ledgerOf(early.id).find((r) => r.type === "run-end" && r.runId === earlyRun.runId) as { steersUndelivered?: string[] } | undefined;
+		const earlyOut = { steered: earlySteer.mode, delivered: kindsOf(earlyRun.runId).includes("steer-delivered"), undelivered: earlyEnd?.steersUndelivered?.length ?? 0, requests: requestsSince(from) };
+
 		// During the final reply: pi polls for steers after its last reply too, so it lands in the same run.
 		const final = taskFor("t-final");
 		from = fake.requests.length;
@@ -1542,7 +1551,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const singleStored = (await conversations.conversation(project, single)).messages.filter((m) => m.role === "user").map((m) => (m.role === "user" ? m.text : ""));
 
 		await worker.terminate();
-		return { between: betweenOut, final: finalOut, stopped: { ...stoppedOut, flushedStored }, queued: queuedOut, single: { stored: singleStored } };
+		return { between: betweenOut, early: earlyOut, final: finalOut, stopped: { ...stoppedOut, flushedStored }, queued: queuedOut, single: { stored: singleStored } };
 	},
 
 	async "conversation-tools"() {

@@ -1749,6 +1749,7 @@ describe("steering a running turn and queueing for after it", () => {
 	type Request = { lastRole: string | null; lastText: string };
 	interface SteerOut {
 		between: { steered: string; pending: string[]; kinds: string[]; requests: Request[]; stored: { role: string; text: string; steered: boolean }[]; queueAfter: number };
+		early: { steered: string; delivered: boolean; undelivered: number; requests: Request[] };
 		final: { steered: string; runs: number; requests: Request[] };
 		stopped: { steered: string; held: boolean; items: { kind: string; text: string }[]; undelivered: number; runs: number; flushedStored: string[] };
 		queued: { order: string[]; runs: number; last: Request | null };
@@ -1777,6 +1778,14 @@ describe("steering a running turn and queueing for after it", () => {
 			{ role: "user", text: "work on it", steered: false },
 			{ role: "user", text: "steer: skip windows", steered: true },
 		]);
+	});
+
+	it("lands a steer sent while the session still loads in the same run, never handing it back (review 2735 n6)", () => {
+		const { early } = out();
+		expect(early.steered).toBe("steered");
+		expect(early.delivered).toBe(true);
+		expect(early.undelivered).toBe(0);
+		expect(early.requests.some((request) => request.lastText === "steer: early")).toBe(true);
 	});
 
 	it("still lands a steer sent during the final reply in the same run", () => {

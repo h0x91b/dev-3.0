@@ -191,6 +191,14 @@ function queueItem(message: InboxMessage, record: InboxLogRecord | undefined): H
 	};
 }
 
+/** Send now while the agent waits for the user: the queue goes after their answer or decision, never instead of it. */
+export class HarnessQueueWaitsError extends Error {
+	constructor(readonly waitsFor: "question" | "approval") {
+		super(waitsFor === "question" ? "The queue waits for your answer to the agent's question" : "The queue waits for your decision on the agent's calls");
+		this.name = "HarnessQueueWaitsError";
+	}
+}
+
 /** A queue a user steer can no longer go into because no turn of this dev3 will take it. */
 export class HarnessQueueItemGoneError extends Error {
 	constructor() {
@@ -418,6 +426,8 @@ export class HarnessConversations {
 	private boardMoves = new Map<string, Promise<void>>();
 	/** Tasks `stopTask` is tearing down: nothing new is queued or sent until `reopen`. */
 	private closing = new Set<string>();
+	/** Queued messages a starting drain already put in its turn, per task: no longer the user's to take back or edit. */
+	private claimed = new Map<string, Set<string>>();
 
 	constructor(private deps: ConversationDeps) {}
 
@@ -582,7 +592,9 @@ export class HarnessConversations {
 
 	/** The waiting messages in the order they go: the user's own arrangement first, then the rest as they arrived. */
 	private ordered(project: StorageProject & { id: string }, task: ConversationTask): InboxMessage[] {
-		return inQueueOrder(this.waiting(project, task), readQueueSettings(this.dir(project, task.id)).order);
+		const claimed = this.claimed.get(task.id);
+		const waiting = this.waiting(project, task).filter((message) => !claimed?.has(message.id));
+		return inQueueOrder(waiting, readQueueSettings(this.dir(project, task.id)).order);
 	}
 
 	/** The queue as the tray shows it: what waits, in order, then the running turn's steers pi has not taken yet. */
@@ -616,7 +628,10 @@ export class HarnessConversations {
 		const message = userMessage(text, options.images, options.pastes);
 		const entry = this.turns.get(task.id);
 		if (!entry) {
-			if (runLockLive(this.dir(project, task.id))) return { mode: "queued", id: this.file(project, task, message).id };
+			const dir = this.dir(project, task.id);
+			// Typed during a run that has since ended on a question or a parked batch: it waits, it answers nothing.
+			const ledger = readLedger(dir);
+			if (runLockLive(dir) || pendingQuestion(ledger) || pendingApproval(ledger)) return { mode: "queued", id: this.file(project, task, message).id };
 			const { runId } = await this.send(project, task, text, options);
 			return { mode: "sent", runId };
 		}
@@ -718,6 +733,10 @@ export class HarnessConversations {
 		this.assertEnabled();
 		const entry = this.turns.get(task.id);
 		if (!entry) {
+			const ledger = readLedger(this.dir(project, task.id));
+			if (pendingQuestion(ledger)) throw new HarnessQueueWaitsError("question");
+			const parked = pendingApproval(ledger);
+			if (parked && !(await this.approvalExpiry(parked, task))) throw new HarnessQueueWaitsError("approval");
 			await this.drain(project, task, id ? { only: id } : {});
 			return;
 		}
@@ -788,8 +807,11 @@ export class HarnessConversations {
 			const together = readQueueSettings(this.dir(project, live.id)).together;
 			const batch = inboxBatch(waiting, fits, { together, maxTrafficChars: MAX_INBOX_MESSAGE_CHARS });
 			if (batch.length === 0) return;
+			const inboxIds = batch.map((message) => message.id);
+			const claimed = this.claimed.get(live.id) ?? new Set<string>();
+			this.claimed.set(live.id, claimed);
+			for (const id of inboxIds) claimed.add(id);
 			try {
-				const inboxIds = batch.map((message) => message.id);
 				const [only] = batch;
 				if (batch.length === 1 && only.from === "user") {
 					// One message of the user's own goes exactly as a send would: its pastes become chips again.
@@ -817,6 +839,10 @@ export class HarnessConversations {
 				const reason = String((error as Error)?.message ?? error);
 				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", outcome: "error", error: reason }));
 				return;
+			} finally {
+				// Sent, the run's start marks them taken; refused, they wait again.
+				for (const id of inboxIds) claimed.delete(id);
+				if (claimed.size === 0) this.claimed.delete(live.id);
 			}
 		}
 		if (round >= DRAIN_ROUNDS) log.warn("A harness inbox drain stopped at its round cap; what waits goes out on the next enqueue, turn end or boot", { taskId: task.id.slice(0, 8) });

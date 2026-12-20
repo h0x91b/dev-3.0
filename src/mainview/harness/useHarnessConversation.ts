@@ -33,6 +33,25 @@ export interface HarnessLiveTurn {
 	compact?: boolean;
 	/** The user's edit: the stored message it replaces, hidden with everything after it while the turn runs. */
 	replaces?: string;
+	/** Messages the user steered into it that pi took in, each after the blocks streamed before it. */
+	steers?: HarnessLiveSteer[];
+}
+
+/** A steer the running turn took in: it shows between the blocks, where the agent read it. */
+export interface HarnessLiveSteer {
+	id: string;
+	/** How many of the turn's blocks streamed before it. */
+	after: number;
+	prompt: string;
+	parts?: HarnessUserPart[];
+	images?: number;
+	at: string;
+}
+
+/** A delivered steer joins the live turn once, after what streamed so far; the next block starts after it. */
+export function addSteer(turn: HarnessLiveTurn, steer: Omit<HarnessLiveSteer, "after">): HarnessLiveTurn {
+	if (turn.steers?.some((known) => known.id === steer.id)) return turn;
+	return { ...turn, open: false, steers: [...(turn.steers ?? []), { ...steer, after: turn.blocks.length }] };
 }
 
 /** What the pushes said about one tool call: its running output, then its result. */
@@ -162,8 +181,13 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				return;
 			}
 			if (event.kind === "queued") {
-				const queued = event.count;
-				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, queued } } : current));
+				const { count: queued, queue } = event;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, queued, queue } } : current));
+				return;
+			}
+			if (event.kind === "steer-delivered") {
+				const steer = { id: event.steerId, prompt: event.prompt, at: event.at, ...(event.parts ? { parts: event.parts } : {}), ...(event.images ? { images: event.images } : {}) };
+				setLive((current) => (current && current.runId === event.runId ? addSteer(current, steer) : current));
 				return;
 			}
 			// A tool the view first met in the transcript (opened while it ran) is updated through the overlay too.

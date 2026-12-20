@@ -18,6 +18,8 @@ import {
 	APPROVED_PROMPT,
 	APPROVAL_DETAIL_LIMIT,
 	DENIED_PROMPT,
+	HarnessQueueItemGoneError,
+	HarnessQueueWaitsError,
 	type ConversationDeps,
 } from "../conversation";
 import { argsHash } from "../approvals";
@@ -1167,6 +1169,22 @@ describe("harness conversations", () => {
 			expect(boardChanges.map(({ change }) => change.kind)).toEqual(["started", "ended", "started", "ended"]);
 		});
 
+		it("sends the queue one message per turn with Send together off, each after the turn before it ends", async () => {
+			const { conversations } = service();
+			conversations.setQueueTogether(project, task, false);
+			await conversations.send(project, task, "user's own");
+			conversations.enqueue(project, task, "first peer");
+			conversations.enqueue(project, task, "second peer");
+			release();
+			await vi.waitFor(() => expect(requests).toHaveLength(2));
+			expect(requests[1].prompt).toBe("first peer");
+			release();
+			await vi.waitFor(() => expect(requests).toHaveLength(3));
+			expect(requests[2].prompt).toBe("second peer");
+			release();
+			await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(3));
+		});
+
 		it("never sends again a message a turn took before dev3 died with its file still there", async () => {
 			mkdirSync(taskDir(), { recursive: true });
 			const taken = enqueueInbox(taskDir(), "already answered");
@@ -2265,6 +2283,47 @@ describe("steering a running turn and queueing for after it", () => {
 		expect(view.queue.items.map((item) => [item.kind, item.text])).toEqual([["you", "too late"]]);
 		expect(view.queue.waitsFor).toBe("approval");
 		expect(requests.map((request) => request.runId)).toEqual([runId]);
+	});
+
+	it("refuses to take back or edit a queued message a starting drain already put in its turn (review 2735 W1)", async () => {
+		let hold: (() => void) | null = null;
+		const held = new Promise<void>((resolve) => {
+			hold = resolve;
+		});
+		let calls = 0;
+		const { conversations } = service({
+			account: async (accountId) => {
+				if (++calls === 1) await held;
+				return { id: accountId, agentDir: `/accounts/${accountId}` };
+			},
+		});
+		// Idle Tab: filed, and the drain starts at once; it holds while the worker is set up.
+		const { id } = conversations.queue(project, task, "first");
+		await vi.waitFor(() => expect(conversations.queuedMessage(project, task, id)).toBeNull());
+		expect(() => conversations.takeQueued(project, task, id)).toThrow(HarnessQueueItemGoneError);
+		expect(() => conversations.updateQueued(project, task, id, "edited")).toThrow(HarnessQueueItemGoneError);
+		expect((await conversations.conversation(project, task)).queue.items).toEqual([]);
+		(hold as unknown as () => void)();
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		expect(requests[0].prompt).toBe("first");
+		release();
+		await ended(1);
+	});
+
+	it("queues a steer that lands after the run ended on a question, never answering it (review 2735 W2)", async () => {
+		mkdirSync(taskDir(), { recursive: true });
+		appendLedger(taskDir(), { type: "run-start", runId: "old", at: "x", pid: 1, instance: "gone" });
+		appendLedger(taskDir(), { type: "run-end", runId: "old", at: "x", outcome: "settled", piVersion: "1.7.0", question: { toolCallId: "q", question: "Which?", options: ["A"] } });
+		const { conversations } = service();
+		const result = await conversations.steer(project, task, "typed during the run");
+		expect(result.mode).toBe("queued");
+		expect(requests).toEqual([]);
+		const view = await conversations.conversation(project, task);
+		expect(view.queue.items.map((item) => item.text)).toEqual(["typed during the run"]);
+		expect(view.queue.waitsFor).toBe("question");
+		// Send now says why it cannot go, instead of doing nothing (review 2735 n7).
+		await expect(conversations.flushQueue(project, task)).rejects.toThrow(HarnessQueueWaitsError);
+		expect(requests).toEqual([]);
 	});
 
 	it("lets the user edit, reorder and take back their own queued messages, never another agent's", async () => {
