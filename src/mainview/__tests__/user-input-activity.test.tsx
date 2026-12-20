@@ -10,8 +10,14 @@ function Probe({ id }: { id: string | null }) {
 	return turn ? <div role="dialog">{id}</div> : null;
 }
 
+/** Marks a test event as the browser's own: only those may prove a modifier is up. */
+function trusted<T extends Event>(event: T): T {
+	Object.defineProperty(event, "isTrusted", { value: true });
+	return event;
+}
+
 function keyEvent(type: "keydown" | "keyup", init: KeyboardEventInit, target: EventTarget = document.body) {
-	act(() => { target.dispatchEvent(new KeyboardEvent(type, { bubbles: true, ...init })); });
+	act(() => { target.dispatchEvent(trusted(new KeyboardEvent(type, { bubbles: true, ...init }))); });
 }
 
 const down = (code: string, init: KeyboardEventInit = {}) => keyEvent("keydown", { code, key: code, ...init });
@@ -134,13 +140,13 @@ describe("a key whose release never arrives", () => {
 
 	it("drops a stuck modifier when a later pointer event shows its flag is off", () => {
 		down("AltLeft", { altKey: true });
-		act(() => { document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, altKey: false })); });
+		act(() => { document.body.dispatchEvent(trusted(new MouseEvent("pointerdown", { bubbles: true, altKey: false }))); });
 		expect(isWorkKeyHeld(Date.now())).toBe(false);
 	});
 
 	it("keeps a modifier whose flag is still on", () => {
 		down("AltLeft", { altKey: true });
-		act(() => { document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, altKey: true })); });
+		act(() => { document.body.dispatchEvent(trusted(new MouseEvent("pointerdown", { bubbles: true, altKey: true }))); });
 		expect(isWorkKeyHeld(Date.now())).toBe(true);
 	});
 
@@ -203,7 +209,7 @@ describe("a held key's age and release", () => {
 		down("AltLeft", { altKey: true });
 		render(<Probe id="a" />);
 		advance(20_000);
-		act(() => { window.dispatchEvent(new MouseEvent("pointermove", { screenX: 7, screenY: 7, altKey: false })); });
+		act(() => { window.dispatchEvent(trusted(new MouseEvent("pointermove", { screenX: 7, screenY: 7, altKey: false }))); });
 		expect(isWorkKeyHeld(Date.now())).toBe(false);
 		expect(userInput.lastWorkInputAt).toBe(Date.now());
 		advance(UNSOLICITED_DIALOG_IDLE_MS - 100);
@@ -286,7 +292,7 @@ describe("late and spurious releases", () => {
 		down("AltLeft", { altKey: true });
 		const pressedAt = userInput.lastWorkInputAt;
 		advance(HELD_KEY_MAX_MS + 1_000);
-		act(() => { window.dispatchEvent(new MouseEvent("pointermove", { screenX: 11, screenY: 11, altKey: false })); });
+		act(() => { window.dispatchEvent(trusted(new MouseEvent("pointermove", { screenX: 11, screenY: 11, altKey: false }))); });
 		expect(userInput.lastWorkInputAt).toBe(pressedAt);
 		expect(msUntilQuiet(15_000, Date.now(), { includeAnswers: false })).toBe(0);
 	});
@@ -324,10 +330,16 @@ describe("late and spurious releases", () => {
 		expect(userInput.lastDeliberateInputAt).toBeGreaterThanOrEqual(userInput.lastWorkInputAt);
 	});
 
+	it("keeps a hold when a script dispatches an event with the modifier flag off", () => {
+		down("AltLeft", { altKey: true });
+		act(() => { document.body.dispatchEvent(new MouseEvent("wheel", { bubbles: true, altKey: false })); });
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+	});
+
 	it("keeps a hold when a pointermove fires over a still cursor, which content scrolling causes", () => {
 		down("AltLeft", { altKey: true });
-		act(() => { window.dispatchEvent(new MouseEvent("pointermove", { screenX: 3, screenY: 3, altKey: true })); });
-		act(() => { window.dispatchEvent(new MouseEvent("pointermove", { screenX: 3, screenY: 3, altKey: false })); });
+		act(() => { window.dispatchEvent(trusted(new MouseEvent("pointermove", { screenX: 3, screenY: 3, altKey: true }))); });
+		act(() => { window.dispatchEvent(trusted(new MouseEvent("pointermove", { screenX: 3, screenY: 3, altKey: false }))); });
 		expect(isWorkKeyHeld(Date.now())).toBe(true);
 	});
 });

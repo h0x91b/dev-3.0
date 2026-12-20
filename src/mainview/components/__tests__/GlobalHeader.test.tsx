@@ -1346,6 +1346,17 @@ describe("GlobalHeader — update countdown", () => {
 			expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
 		});
 
+		it("keeps a headless box's expired countdown at zero when the user types", async () => {
+			mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: true, remoteActive: false, workingTasks: 0 });
+			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
+			await act(async () => { await vi.advanceTimersByTimeAsync(300_000); });
+			type();
+			await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+			expect(screen.getByText("Restart to Update")).toBeInTheDocument();
+			expect(screen.queryByText(/Restart to Update \(\d+s\)/)).not.toBeInTheDocument();
+			expect(mockedApi.request.applyUpdate).not.toHaveBeenCalled();
+		});
+
 		it("does not slow the countdown for pointer movement alone", async () => {
 			countdownAt12();
 			act(() => { window.dispatchEvent(new MouseEvent("pointermove", { screenX: 9, screenY: 9 })); });

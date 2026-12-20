@@ -90,7 +90,8 @@ function releaseKey(e: KeyboardEvent): void {
 /** An event whose modifier flag is off proves that modifier is up, whatever happened to its `keyup`: that is a release too. */
 function dropReleasedModifiers(e: Event): void {
 	const flags = e as Partial<KeyboardEvent>;
-	if (typeof flags.altKey !== "boolean") return;
+	// Only the browser's own events prove a key state: the terminal re-dispatches touch scrolls as wheels with every flag off.
+	if (!e.isTrusted || typeof flags.altKey !== "boolean") return;
 	const now = Date.now();
 	let droppedLive = false;
 	for (const [code, since] of heldKeys) {
@@ -178,6 +179,7 @@ export function noteWorkInput(): void {
 
 if (typeof window !== "undefined") {
 	for (const type of INPUT_EVENTS) window.addEventListener(type, onInput, { capture: true, passive: true });
+	// Leaving the window clears holds without a release stamp on purpose: whoever walked away may get the dialog at once.
 	window.addEventListener("blur", () => heldKeys.clear());
 	document.addEventListener("visibilitychange", () => {
 		if (document.visibilityState === "hidden") heldKeys.clear();

@@ -264,8 +264,9 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 		setCountdown(300);
 		const id = setInterval(() => {
 			// The restart is never sooner than 30 s after the user's last input, and the number shown stays true.
+			// A countdown that reached 0 stays there: where nothing restarts on its own the button just waits.
 			const quiet = Math.ceil(msUntilQuiet(UPDATE_RESTART_QUIET_MS, Date.now(), { includeAnswers: true }) / 1000);
-			setCountdown((prev) => (prev === null ? null : Math.max(0, prev - 1, quiet)));
+			setCountdown((prev) => (prev === null || prev === 0 ? prev : Math.max(0, prev - 1, quiet)));
 		}, 1000);
 		countdownRef.current = id;
 		return () => {
