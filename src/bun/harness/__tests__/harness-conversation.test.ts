@@ -2503,7 +2503,7 @@ describe("taking a pending steer back for editing", () => {
 		await ended(2);
 	});
 
-	it("answers a double click once, and the same message again to a view that lost the answer", async () => {
+	it("answers a double click once, and keeps handing the message back, hours later too, until a view releases it", async () => {
 		let now = 1_000;
 		const { conversations } = service({ now: () => now });
 		await conversations.send(project, task, "work");
@@ -2519,12 +2519,22 @@ describe("taking a pending steer back for editing", () => {
 		expect(second).toEqual(first);
 		await expect(conversations.recallSteer(project, task, id)).resolves.toEqual(first);
 		expect(cancelSteer).toHaveBeenCalledTimes(1);
-		now += 11 * 60_000;
+		// Retries ran out and the view came back much later: the text is still there for it, and nothing was sent.
+		now += 5 * 60 * 60_000;
+		expect(conversations.recalledWaiting(task)).toEqual([{ id, message: first.status === "recalled" ? first.message : null }]);
+		await expect(conversations.recallSteer(project, task, id)).resolves.toEqual(first);
+		expect(piQueue.has(id)).toBe(false);
+		expect(inboxFiles()).toEqual([]);
+		conversations.releaseRecalled(task, id);
+		conversations.releaseRecalled(task, id);
+		expect(conversations.recalledWaiting(task)).toEqual([]);
 		await expect(conversations.recallSteer(project, task, id)).resolves.toEqual({ status: "gone" });
 		release();
 		await ended(1);
-		// Its run-end names it undelivered: never reported as something the agent read.
+		// Its run-end names it undelivered: never reported as something the agent read, and nothing sent it.
 		await expect(conversations.recallSteer(project, task, id)).resolves.toEqual({ status: "gone" });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(requests).toHaveLength(1);
 	});
 
 	it("hands back a steer whose turn ended in the worker before the recall reached it, and never sends it", async () => {

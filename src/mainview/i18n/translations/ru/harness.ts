@@ -344,7 +344,7 @@ const harness = {
 	"harness.steerRecalled": "Снова в поле ввода",
 	"harness.steerRecallTooLate": "Поздно возвращать: агент уже прочитал",
 	"harness.steerRecallGone": "Эта подсказка больше не ждёт",
-	"harness.steerRecallFailed": "Не удалось вернуть подсказку: {error}",
+	"harness.steerRecallFailed": "Не удалось подтвердить, что подсказка возвращена ({error}). Если да, она вернётся в это поле, когда dev3 снова подключится; если она ещё в «Дальше», агент её прочтёт.",
 	"harness.steerRecallFailedShort": "Не удалось вернуть подсказку",
 	"harness.steerRecalledAfterEdit": "Подсказка вернулась в черновик. Он появится в поле, когда закончите правку",
 	"harness.queueRowSteer": "Подсказка в пути: {text}",

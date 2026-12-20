@@ -298,7 +298,7 @@ const harness = {
 	"harness.steerRecalled": "Back in the message box",
 	"harness.steerRecallTooLate": "Too late to take back: the agent already read it",
 	"harness.steerRecallGone": "That steer is no longer waiting",
-	"harness.steerRecallFailed": "Couldn't take the steer back: {error}",
+	"harness.steerRecallFailed": "Couldn't confirm the steer was taken back ({error}). If it was, it comes back to this box once dev3 reconnects; if it is still under Up next, the agent will read it.",
 	"harness.steerRecallFailedShort": "Couldn't take the steer back",
 	"harness.steerRecalledAfterEdit": "The steer is back in your draft. It returns to the box when this edit ends",
 	"harness.queueRowSteer": "Pending steer: {text}",

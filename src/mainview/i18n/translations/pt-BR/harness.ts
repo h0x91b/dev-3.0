@@ -301,7 +301,7 @@ const harness = {
 	"harness.steerRecalled": "De volta à caixa de mensagem",
 	"harness.steerRecallTooLate": "Tarde demais para recuperar: o agente já leu",
 	"harness.steerRecallGone": "Essa mensagem não está mais esperando",
-	"harness.steerRecallFailed": "Não foi possível recuperar a mensagem: {error}",
+	"harness.steerRecallFailed": "Não foi possível confirmar que a mensagem foi recuperada ({error}). Se foi, ela volta para esta caixa quando o dev3 reconectar; se ainda estiver em A seguir, o agente vai lê-la.",
 	"harness.steerRecallFailedShort": "Não foi possível recuperar a mensagem",
 	"harness.steerRecalledAfterEdit": "A mensagem voltou ao seu rascunho. Ela volta à caixa quando esta edição terminar",
 	"harness.queueRowSteer": "Mensagem de guia pendente: {text}",

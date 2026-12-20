@@ -13,6 +13,7 @@ import { overlayKit } from "../../ui-kit/usePopover";
 import { markSeen, readLastSeen, resetLastSeenForTests, useVisit } from "../last-seen";
 import { APPROVAL_DECISION, questionDecision, showDecision } from "../DecisionDock";
 import { HARNESS_COLUMN, HARNESS_MEASURE } from "../column";
+import { RPC_STATUS_EVENT } from "../../diagnostics";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -40,6 +41,8 @@ const request = vi.hoisted(() => ({
 	setHarnessQueueTogether: vi.fn(),
 	flushHarnessQueue: vi.fn(),
 	recallHarnessSteer: vi.fn(),
+	listRecalledHarnessSteers: vi.fn(),
+	releaseRecalledHarnessSteer: vi.fn(),
 }));
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock("../../toast", () => ({ toast: { error: toastError, info: vi.fn(), success: vi.fn() } }));
@@ -124,6 +127,8 @@ beforeEach(() => {
 	request.compactHarnessConversation.mockResolvedValue({ runId: "run-c" });
 	request.listHarnessModels.mockResolvedValue([]);
 	request.getHarnessUsage.mockResolvedValue(NO_USAGE);
+	request.listRecalledHarnessSteers.mockResolvedValue([]);
+	request.releaseRecalledHarnessSteer.mockResolvedValue({ released: true });
 	request.editHarnessMessage.mockResolvedValue({ runId: "run-e" });
 });
 
@@ -3650,9 +3655,87 @@ describe("taking a pending steer back for editing", () => {
 		fireEvent.change(input(), { target: { value: "t2 draft" } });
 		await act(async () => answer.answer(recalled("use the staging bucket")));
 		expect(input().value).toBe("t2 draft");
+		// Off screen it stays on the host, unreleased, until its own task shows again.
+		expect(request.releaseRecalledHarnessSteer).not.toHaveBeenCalled();
+		request.listRecalledHarnessSteers.mockImplementation(async ({ taskId }: { taskId: string }) => (taskId === "t1" ? [{ id: "s1", message: recalled("use the staging bucket").message }] : []));
 		request.getHarnessConversation.mockResolvedValue(running([peerRow]));
 		rerender(view("t1"));
 		await waitFor(() => expect(input().value).toBe("use the staging bucket\n\nt1 draft"));
+		await waitFor(() => expect(request.releaseRecalledHarnessSteer).toHaveBeenCalledWith({ projectId: ids.projectId, taskId: "t1", id: "s1" }));
+	});
+
+	it("keeps every attachment when the steer and the draft are past the limits together, and Send waits until the user trims", async () => {
+		const paste = (text: string) => fireEvent.paste(input(), { clipboardData: { files: [], types: ["text/plain"], getData: (type: string) => (type === "text/plain" ? text : "") } });
+		request.getHarnessConversation.mockResolvedValue(running());
+		request.steerHarnessMessage.mockResolvedValue({ mode: "steered", id: "s2" });
+		const answer = deferred();
+		request.recallHarnessSteer.mockReturnValue(answer.promise);
+		renderView();
+		await screen.findByTestId("harness-queue-tray");
+		for (const letter of "abcde") paste(letter.repeat(3_000));
+		await waitFor(() => expect(screen.getAllByTestId("harness-tray-paste")).toHaveLength(5));
+		fireEvent.change(input(), { target: { value: "my draft" } });
+		fireEvent.click(recallButton());
+		// Typed while the recall travels: kept too.
+		fireEvent.change(input(), { target: { value: "my draft, typed meanwhile" } });
+		await act(async () => answer.answer(recalled("use the staging bucket", ["1", "2", "3", "4"].map((digit) => digit.repeat(3_000)))));
+		await waitFor(() => expect(input().value).toBe("use the staging bucket\n\nmy draft, typed meanwhile"));
+		const chips = screen.getAllByTestId("harness-tray-paste");
+		expect(chips).toHaveLength(9);
+		expect(screen.getAllByTestId("harness-tray-refused").map((line) => line.dataset.reason)).toContain("pasteCount");
+		fireEvent.keyDown(input(), { key: "Enter", code: "Enter" });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(request.steerHarnessMessage).not.toHaveBeenCalled();
+		// The user decides what goes: one chip out, and the rest is sent once, on their Enter.
+		fireEvent.click(within(chips[8]).getByTestId("harness-tray-remove"));
+		await waitFor(() => expect(screen.queryAllByTestId("harness-tray-refused").map((line) => line.dataset.reason)).not.toContain("pasteCount"));
+		fireEvent.keyDown(input(), { key: "Enter", code: "Enter" });
+		await waitFor(() => expect(request.steerHarnessMessage).toHaveBeenCalledTimes(1));
+		const sentPastes = (request.steerHarnessMessage.mock.calls[0][0] as { pastes: string[] }).pastes;
+		expect(sentPastes.map((text) => text[0])).toEqual(["1", "2", "3", "4", "a", "b", "c", "d"]);
+		expect(request.steerHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ text: "use the staging bucket\n\nmy draft, typed meanwhile" }));
+	});
+
+	it("brings a recall back after its retries ran out and dev3 reconnected late, once, and sends it only on the user's Enter", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			request.getHarnessConversation.mockResolvedValue(running());
+			request.steerHarnessMessage.mockResolvedValue({ mode: "steered", id: "s2" });
+			request.recallHarnessSteer.mockRejectedValue(new Error("RPC connection replaced after resume"));
+			renderView();
+			await screen.findByTestId("harness-queue-tray");
+			fireEvent.change(input(), { target: { value: "my draft" } });
+			fireEvent.click(recallButton());
+			for (const wait of [1_100, 4_100, 15_100, 60_100]) await act(async () => vi.advanceTimersByTimeAsync(wait));
+			expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Couldn't confirm the steer was taken back");
+			expect(request.recallHarnessSteer).toHaveBeenCalledTimes(5);
+			expect(input().value).toBe("my draft");
+			// The host did take it back; the answer never made it. Much later the wire comes back.
+			const kept = [{ id: "s1", message: recalled("use the staging bucket", ["p".repeat(3_000)]).message }];
+			request.listRecalledHarnessSteers.mockResolvedValue(kept);
+			await act(async () => vi.advanceTimersByTimeAsync(30 * 60_000));
+			await act(async () => void window.dispatchEvent(new CustomEvent(RPC_STATUS_EVENT, { detail: { state: "connected" } })));
+			await waitFor(() => expect(input().value).toBe("use the staging bucket\n\nmy draft"));
+			expect(screen.getAllByTestId("harness-tray-paste")).toHaveLength(1);
+			await waitFor(() => expect(request.releaseRecalledHarnessSteer).toHaveBeenCalledTimes(1));
+			// The release was lost and the host hands it back again: it never lands twice.
+			await act(async () => void window.dispatchEvent(new CustomEvent(RPC_STATUS_EVENT, { detail: { state: "connected" } })));
+			await waitFor(() => expect(request.releaseRecalledHarnessSteer).toHaveBeenCalledTimes(2));
+			expect(input().value).toBe("use the staging bucket\n\nmy draft");
+			expect(screen.getAllByTestId("harness-tray-paste")).toHaveLength(1);
+			expect(request.steerHarnessMessage).not.toHaveBeenCalled();
+			expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+			expect(request.queueHarnessMessage).not.toHaveBeenCalled();
+			fireEvent.keyDown(input(), { key: "Enter", code: "Enter" });
+			await waitFor(() => expect(request.steerHarnessMessage).toHaveBeenCalledTimes(1));
+			expect(request.steerHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "use the staging bucket\n\nmy draft", pastes: ["p".repeat(3_000)] });
+			await act(async () => void window.dispatchEvent(new CustomEvent(RPC_STATUS_EVENT, { detail: { state: "connected" } })));
+			await act(async () => vi.advanceTimersByTimeAsync(100));
+			expect(input().value).toBe("");
+			expect(request.steerHarnessMessage).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("asks again after the wire dropped the answer, and restores it exactly once", async () => {

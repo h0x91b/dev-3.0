@@ -202,8 +202,6 @@ export class HarnessQueueWaitsError extends Error {
 }
 
 /** A queue a user steer can no longer go into because no turn of this dev3 will take it. */
-/** How long a recalled steer is handed back again to a view that lost the first answer (a reconnect, say). */
-const RECALL_KEPT_MS = 10 * 60_000;
 
 export class HarnessQueueItemGoneError extends Error {
 	constructor() {
@@ -438,8 +436,8 @@ export class HarnessConversations {
 	private queueSeq = new Map<string, number>();
 	/** Recalls in flight, by task and steer: a second click joins the first instead of racing it. */
 	private recalls = new Map<string, Promise<HarnessSteerRecall>>();
-	/** What recent recalls handed back: a view whose answer was lost on the wire asks again and gets it again. */
-	private recalledSteers = new Map<string, { message: HarnessQueuedMessage; at: number }>();
+	/** Recalled steers no view has said it holds yet, by task: a lost answer or a reload never loses the text. */
+	private recalledSteers = new Map<string, Map<string, HarnessQueuedMessage>>();
 
 	constructor(private deps: ConversationDeps) {}
 
@@ -731,19 +729,22 @@ export class HarnessConversations {
 
 	/**
 	 * Takes the user's pending steer back for editing, only while the agent can still never see it: the worker decides that
-	 * against pi's own drain. Asking twice for one steer gets one answer, and a recalled one is handed back again for a while.
+	 * against pi's own drain. Asking twice for one steer gets one answer, and a recalled one is handed back again until a
+	 * view releases it.
 	 */
 	recallSteer(project: StorageProject & { id: string }, task: ConversationTask, id: string): Promise<HarnessSteerRecall> {
 		this.assertEnabled();
 		const key = `${task.id}\u0000${id}`;
-		const now = this.deps.now?.() ?? Date.now();
-		for (const [each, kept] of this.recalledSteers) if (now - kept.at > RECALL_KEPT_MS) this.recalledSteers.delete(each);
-		const kept = this.recalledSteers.get(key);
-		if (kept) return Promise.resolve({ status: "recalled", message: kept.message });
+		const kept = this.recalledSteers.get(task.id)?.get(id);
+		if (kept) return Promise.resolve({ status: "recalled", message: kept });
 		const running = this.recalls.get(key);
 		if (running) return running;
 		const recall = this.recallOnce(project, task, id).then((result) => {
-			if (result.status === "recalled") this.recalledSteers.set(key, { message: result.message, at: this.deps.now?.() ?? Date.now() });
+			if (result.status === "recalled") {
+				const waiting = this.recalledSteers.get(task.id) ?? new Map<string, HarnessQueuedMessage>();
+				waiting.set(id, result.message);
+				this.recalledSteers.set(task.id, waiting);
+			}
 			return result;
 		});
 		this.recalls.set(key, recall);
@@ -758,7 +759,7 @@ export class HarnessConversations {
 		// Not this turn's steer (any more): pi never took it if it waits in the queue again, as a run-end hands back.
 		if (!entry || !steer) return this.recallQueued(project, task, id);
 		if (steer.delivered) return { status: "delivered" };
-		// Recalled long enough ago that its answer is no longer kept.
+		// Recalled, and a view already released it.
 		if (steer.recalled) return { status: "gone" };
 		const dir = this.dir(project, task.id);
 		const filed = readInboxMessage(dir, id);
@@ -777,6 +778,19 @@ export class HarnessConversations {
 		removeInboxMessages(dir, [id]);
 		this.pushQueued(project, task);
 		return { status: "recalled", message };
+	}
+
+	/** Recalled steers of `task` no view has released yet, oldest first: what a view that lost an answer takes back. */
+	recalledWaiting(task: ConversationTask): { id: string; message: HarnessQueuedMessage }[] {
+		this.assertEnabled();
+		return [...(this.recalledSteers.get(task.id) ?? [])].map(([id, message]) => ({ id, message }));
+	}
+
+	/** A view holds recalled steer `id` in its box now: the host stops handing it back. */
+	releaseRecalled(task: ConversationTask, id: string): void {
+		const waiting = this.recalledSteers.get(task.id);
+		waiting?.delete(id);
+		if (waiting?.size === 0) this.recalledSteers.delete(task.id);
 	}
 
 	/** No longer this turn's steer: back from the queue if it waits there, else delivered when a turn of pi's took it. */

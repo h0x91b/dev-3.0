@@ -305,7 +305,7 @@ const harness = {
 	"harness.steerRecalled": "De vuelta en el cuadro de mensaje",
 	"harness.steerRecallTooLate": "Demasiado tarde para recuperarla: el agente ya la leyó",
 	"harness.steerRecallGone": "Esa guía ya no está esperando",
-	"harness.steerRecallFailed": "No se pudo recuperar la guía: {error}",
+	"harness.steerRecallFailed": "No se pudo confirmar que la guía se recuperara ({error}). Si se recuperó, volverá a este cuadro cuando dev3 se reconecte; si sigue en A continuación, el agente la leerá.",
 	"harness.steerRecallFailedShort": "No se pudo recuperar la guía",
 	"harness.steerRecalledAfterEdit": "La guía volvió a tu borrador. Regresa al cuadro cuando termines esta edición",
 	"harness.queueRowSteer": "Guía pendiente: {text}",

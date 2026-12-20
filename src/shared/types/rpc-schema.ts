@@ -990,6 +990,16 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; id: string };
 				response: HarnessSteerRecall;
 			};
+			/** Recalled steers no view has released yet: a view that lost a recall's answer takes them back from here. */
+			listRecalledHarnessSteers: {
+				params: { taskId: string; projectId: string };
+				response: { id: string; message: HarnessQueuedMessage }[];
+			};
+			/** The view holds that recalled steer in its box now: the host stops handing it back. */
+			releaseRecalledHarnessSteer: {
+				params: { taskId: string; projectId: string; id: string };
+				response: { released: true };
+			};
 			/** Rewrites the typed text of the user's own queued message; its pastes and images stay. */
 			updateQueuedHarnessMessage: {
 				params: { taskId: string; projectId: string; id: string; text: string };
