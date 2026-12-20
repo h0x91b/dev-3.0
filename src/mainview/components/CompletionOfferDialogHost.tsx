@@ -112,7 +112,7 @@ function dialogOptions(offer: CompletionOffer, t: TFunction, signal: AbortSignal
 		? { ...offer.dialogInfo, onClick: openTask, openHint: t("completionStrip.openTaskHint") }
 		: offer.dialogInfo;
 	if (offer.kind === "merge") {
-		return { ...buildMergeCompletionDialogOptions(t, offer.branchName ?? ""), info, signal };
+		return { ...buildMergeCompletionDialogOptions(t, offer.branchName ?? ""), info, signal, waitsForViewer: true };
 	}
 	const check = offer.attachedWorktree;
 	const from = offer.requester && offer.dialogInfo?.seqLabel ? approvalRequesterVars(offer.requester, offer.dialogInfo, offer.projectId) : null;

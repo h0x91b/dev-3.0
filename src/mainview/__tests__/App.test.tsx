@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { plainTaskLinks } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
+import { agentRequestsHeldForInput, holdUnsolicitedDialogsForViewer } from "../unsolicited-dialog-turn";
 import App from "../App";
 import { registerBoardViewCommandHandler, resetBoardViewCommandsForTests } from "../board-views/view-commands";
 import { MobileProvider } from "../hooks/useMobile";
@@ -2045,6 +2046,72 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				modal.remove();
 				unsubscribe();
 			}
+		});
+	});
+
+	describe("unsolicited dialogs and the full-screen image viewer", () => {
+		const oneProject = [
+			{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+		];
+		const image = { id: "a", isUnread: true, storedPath: "/a/a.png", originalPath: "/tmp/a.png", name: "a.png", mime: "image/png", bytes: 1, createdAt: 0 };
+		const launchDialog = () => screen.queryByRole("dialog", { name: /Peer task|Start/i });
+
+		beforeEach(() => {
+			vi.mocked(api.request.getProjects).mockResolvedValue(oneProject);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "project", projectId: "p1", activeTaskId: "t-img" }),
+			});
+		});
+
+		async function requestLaunch() {
+			await act(async () => {
+				window.dispatchEvent(new CustomEvent("rpc:agentLaunchRequested", {
+					detail: {
+						requestId: "launch-under-viewer",
+						taskId: "t9",
+						projectId: "p1",
+						taskTitle: "Peer task",
+						targetStatus: "in-progress",
+						scratch: false,
+						requesterSeq: 42,
+						requesterTitle: "Asking task",
+						subject: { seqLabel: "7", projectName: "Alpha", overview: "Waiting to start." },
+					},
+				}));
+			});
+		}
+
+		// The launch modal draws below the viewers; the viewers' own hold is covered in viewer-holds-unsolicited-dialogs.test.tsx.
+		it("takes a launch request off screen while a viewer covers it, holds its auto-approval, and shows it again on close", async () => {
+			await renderApp();
+			await requestLaunch();
+			expect(launchDialog()).toBeInTheDocument();
+			expect(api.request.markAgentRequestShown).toHaveBeenCalledTimes(1);
+
+			let release!: () => void;
+			act(() => { release = holdUnsolicitedDialogsForViewer(); });
+			expect(launchDialog()).toBeNull();
+			expect(agentRequestsHeldForInput()).toEqual(["launch-under-viewer"]);
+
+			act(() => release());
+			await waitFor(() => expect(launchDialog()).toBeInTheDocument());
+			// Shown again: the host re-arms its full countdown, in front of the user this time.
+			expect(api.request.markAgentRequestShown).toHaveBeenCalledTimes(2);
+		});
+
+		it("does not drop an agent's shared image over a dialog on screen: it raises the toast instead", async () => {
+			await renderApp();
+			await requestLaunch();
+			expect(launchDialog()).toBeInTheDocument();
+
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:cliShowImage", {
+					detail: { taskId: "t-img", projectId: "p1", images: [image], newCount: 1, taskSeq: 42, taskTitle: "Some task", projectName: "Alpha" },
+				}));
+			});
+			expect(screen.queryByTestId("image-viewer")).toBeNull();
+			expect(await screen.findByRole("button", { name: "#42 · Alpha · Some task — Agent shared an image" })).toBeInTheDocument();
+			expect(launchDialog()).toBeInTheDocument();
 		});
 	});
 

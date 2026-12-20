@@ -23,6 +23,8 @@ import { openTaskBySeq } from "../task-ref-open";
 import { startCompletionSoundBatch } from "../task-sounds";
 import { clearTaskPrRefPreviewCache } from "../task-ref-preview";
 import { UNSOLICITED_DIALOG_QUIET_MS } from "../utils/dialog-keyboard-guard";
+import { holdUnsolicitedDialogsForViewer } from "../unsolicited-dialog-turn";
+import { confirm } from "../confirm";
 
 function renderApp() {
 	render(
@@ -347,5 +349,52 @@ describe("several branch-merged offers", () => {
 		expect(screen.getByTestId("merge-batch-aside")).toHaveTextContent("2 merged tasks wait for your answer");
 		fireEvent.click(screen.getByTestId("merge-batch-resume"));
 		expect(await screen.findByTestId("merge-batch-dialog")).toBeInTheDocument();
+	});
+});
+
+describe("branch-merged offers while a full-screen viewer is open", () => {
+	it("holds a lone offer until the viewer closes", async () => {
+		renderApp();
+		let release!: () => void;
+		act(() => { release = holdUnsolicitedDialogsForViewer(); });
+		await act(async () => { void merge(1); });
+		await flush();
+		expect(screen.queryByText("The branch is in the base branch")).toBeNull();
+		act(() => release());
+		expect(await screen.findByText("The branch is in the base branch")).toBeInTheDocument();
+	});
+
+	it("holds the list of several offers until the viewer closes", async () => {
+		renderApp();
+		let release!: () => void;
+		act(() => { release = holdUnsolicitedDialogsForViewer(); });
+		await act(async () => { void merge(1); void merge(2); });
+		await flush();
+		expect(screen.queryByTestId("merge-batch-dialog")).toBeNull();
+		act(() => release());
+		expect(await screen.findByTestId("merge-batch-dialog")).toBeInTheDocument();
+	});
+
+	it("keeps a lone offer already on screen when a viewer opens", async () => {
+		renderApp();
+		await act(async () => { void merge(1); });
+		await flush();
+		expect(await screen.findByText("The branch is in the base branch")).toBeInTheDocument();
+		let release!: () => void;
+		act(() => { release = holdUnsolicitedDialogsForViewer(); });
+		expect(screen.getByText("The branch is in the base branch")).toBeInTheDocument();
+		act(() => release());
+	});
+
+	it("lets a dialog the user asks for inside the viewer go ahead of a held offer", async () => {
+		renderApp();
+		let release!: () => void;
+		act(() => { release = holdUnsolicitedDialogsForViewer(); });
+		await act(async () => { void merge(1); });
+		await flush();
+		act(() => { void confirm({ title: "Delete this clip?", message: "M", confirmLabel: "Delete" }); });
+		expect(screen.getByText("Delete this clip?")).toBeInTheDocument();
+		expect(screen.queryByText("The branch is in the base branch")).toBeNull();
+		act(() => release());
 	});
 });
