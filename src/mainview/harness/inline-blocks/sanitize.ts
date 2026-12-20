@@ -49,6 +49,12 @@ const MAX_SPAN = 50;
 const NO_REFS = new Set(["a", "code", "kbd", "pre"]);
 /** Whitespace between rows is a text node to the parser, and invalid as a React child of these. */
 const NO_WHITESPACE = new Set(["table", "thead", "tbody", "tfoot", "tr"]);
+/** Kept only under a `table`: parse5's fragment parsing lets a bare `<tr>` through, and React rejects it in a `div`. */
+const TABLE_PARTS = new Set(["caption", "thead", "tbody", "tfoot", "tr", "th", "td"]);
+/** Classes that draw a chip. A link inside one would read as a button, so it loses its href. */
+const CHIP_CLASSES = ["pill", "status", "dot"];
+/** Bidi embedding and isolate controls: they let text display in an order that is not the one it has. */
+const BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/g;
 
 export type BlockAttrs = {
 	className?: string;
@@ -68,7 +74,7 @@ export type BlockAttrs = {
 export type BlockNode =
 	| { kind: "text"; text: string }
 	| { kind: "ref"; ref: TaskPrRef }
-	| { kind: "element"; tag: BlockTag; attrs: BlockAttrs; children: BlockNode[] };
+	| { kind: "element"; tag: BlockTag; attrs: BlockAttrs; children: BlockNode[]; linkHost?: string };
 
 export type SanitizedBlock =
 	| { ok: true; nodes: BlockNode[]; stripped: number }
@@ -87,6 +93,15 @@ const HTML_NS = "http://www.w3.org/1999/xhtml";
 
 class TooLarge extends Error {}
 
+interface WalkContext {
+	depth: number;
+	refs: boolean;
+	parent?: BlockTag;
+	inTable: boolean;
+	inLink: boolean;
+	inChip: boolean;
+}
+
 function int(value: string, min: number, max: number): number | undefined {
 	if (!/^\s*\d{1,6}\s*$/.test(value)) return undefined;
 	const n = Number.parseInt(value, 10);
@@ -99,15 +114,43 @@ function finite(value: string): number | undefined {
 	return Number.isFinite(n) && n >= 0 ? n : undefined;
 }
 
-/** `http:`, `https:` and `mailto:` after URL parsing, which also folds the tabs, newlines and entities tricks hide in. */
+/**
+ * `http:` and `https:` only, after URL parsing (which folds the tabs, newlines and entities tricks hide in), and
+ * without userinfo: `https://github.com@evil.example/` goes to evil.example and now says so.
+ */
 export function blockHref(raw: string): string | undefined {
 	try {
 		const url = new URL(raw.trim());
-		return url.protocol === "http:" || url.protocol === "https:" || url.protocol === "mailto:" ? url.href : undefined;
+		if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+		url.username = "";
+		url.password = "";
+		return url.href;
 	} catch {
 		return undefined;
 	}
 }
+
+const bareHost = (host: string) => host.toLowerCase().replace(/^www\./, "");
+
+/** The host a link's text names, when the text is a URL or a bare host; otherwise none. */
+function hostNamedBy(text: string): string | undefined {
+	const trimmed = text.trim();
+	if (!trimmed || /\s/.test(trimmed)) return undefined;
+	try {
+		return bareHost(new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`).hostname);
+	} catch {
+		return undefined;
+	}
+}
+
+/** The destination shown after a link, unless its text already names that host. */
+export function linkHostHint(href: string, text: string): string | undefined {
+	const host = new URL(href).hostname;
+	return hostNamedBy(text) === bareHost(host) ? undefined : host;
+}
+
+const textOf = (nodes: BlockNode[]): string =>
+	nodes.map((node) => (node.kind === "text" ? node.text : node.kind === "element" ? textOf(node.children) : "")).join("");
 
 export function blockClassName(raw: string): string | undefined {
 	const kept = [...new Set(raw.split(/[\t\n\f\r ]+/).filter((token) => CLASS_TOKEN.test(token) && BLOCK_CLASSES.has(token)))];
@@ -115,19 +158,19 @@ export function blockClassName(raw: string): string | undefined {
 }
 
 function textAttr(value: string): string | undefined {
-	const text = value.trim();
+	const text = value.replace(BIDI_CONTROLS, "").trim();
 	return text ? text.slice(0, MAX_TEXT_ATTR) : undefined;
 }
 
-/** The attributes a tag keeps; counts every one it drops. */
-function keepAttrs(tag: BlockTag, attrs: P5Node["attrs"], drop: () => void): BlockAttrs {
+/** The attributes a tag keeps; counts every one it drops. A link, and anything inside one, never carries a class. */
+function keepAttrs(tag: BlockTag, attrs: P5Node["attrs"], drop: () => void, classless: boolean): BlockAttrs {
 	const out: BlockAttrs = {};
 	for (const { name, value, prefix } of attrs ?? []) {
 		const kept = (() => {
 			if (prefix) return false;
 			switch (name) {
 				case "class":
-					return (out.className = blockClassName(value)) !== undefined;
+					return !classless && (out.className = blockClassName(value)) !== undefined;
 				case "title":
 					return (out.title = textAttr(value)) !== undefined;
 				case "aria-label":
@@ -191,20 +234,28 @@ export function sanitizeBlock(source: string): SanitizedBlock {
 	let stripped = 0;
 	const drop = () => void stripped++;
 
-	const walk = (nodes: P5Node[] | undefined, depth: number, refs: boolean, parent?: BlockTag): BlockNode[] => {
+	const walk = (nodes: P5Node[] | undefined, at: WalkContext): BlockNode[] => {
 		const out: BlockNode[] = [];
+		const pushRef = (ref: TaskPrRef) => {
+			if (++elements > MAX_BLOCK_ELEMENTS) throw new TooLarge();
+			out.push({ kind: "ref", ref });
+		};
+		const inner: WalkContext = { ...at, depth: at.depth + 1 };
 		for (const node of nodes ?? []) {
 			if (node.nodeName === "#text") {
-				const text = node.value ?? "";
-				if (parent && NO_WHITESPACE.has(parent) && !text.trim()) continue;
-				if (text) out.push(...(refs ? splitRefs(text) : [{ kind: "text" as const, text }]));
+				const text = (node.value ?? "").replace(BIDI_CONTROLS, "");
+				if (!text || (at.parent && NO_WHITESPACE.has(at.parent) && !text.trim())) continue;
+				for (const piece of at.refs ? splitRefs(text) : [{ kind: "text" as const, text }]) {
+					if (piece.kind === "ref") pushRef(piece.ref);
+					else out.push(piece);
+				}
 				continue;
 			}
 			if (!node.tagName) {
 				if (node.nodeName !== "#comment" && node.nodeName !== "#documentType") drop();
 				continue;
 			}
-			if (++elements > MAX_BLOCK_ELEMENTS || depth > MAX_BLOCK_DEPTH) throw new TooLarge();
+			if (++elements > MAX_BLOCK_ELEMENTS || at.depth > MAX_BLOCK_DEPTH) throw new TooLarge();
 			const name = node.tagName.toLowerCase();
 			if (node.namespaceURI !== HTML_NS || DROPPED_WITH_CONTENT.has(name)) {
 				drop();
@@ -213,29 +264,45 @@ export function sanitizeBlock(source: string): SanitizedBlock {
 			// `<seq:12>` parses as an element named `seq:12`: the canonical ref spelling, so it reads as one.
 			const asRef = parseRefUri(name);
 			if (asRef && !(node.attrs?.length)) {
-				out.push(refs ? { kind: "ref", ref: asRef } : { kind: "text", text: `<${name}>` });
-				out.push(...walk(node.childNodes, depth + 1, refs));
+				if (at.refs) pushRef(asRef);
+				else out.push({ kind: "text", text: `<${name}>` });
+				out.push(...walk(node.childNodes, inner));
 				continue;
 			}
 			const tag = RENAMED[name] ?? (KEPT.has(name) ? (name as BlockTag) : null);
-			if (!tag) {
+			if (!tag || (TABLE_PARTS.has(tag) && !at.inTable)) {
 				drop();
-				out.push(...walk(node.childNodes, depth + 1, refs));
+				out.push(...walk(node.childNodes, inner));
 				continue;
 			}
-			const attrs = keepAttrs(tag, node.attrs, drop);
-			if (tag === "a" && !attrs.href) {
-				out.push(...walk(node.childNodes, depth + 1, refs));
+			const attrs = keepAttrs(tag, node.attrs, drop, at.inLink || tag === "a");
+			if (tag === "a" && (!attrs.href || at.inChip)) {
+				if (attrs.href) drop();
+				out.push(...walk(node.childNodes, inner));
 				continue;
 			}
-			out.push({ kind: "element", tag, attrs, children: walk(node.childNodes, depth + 1, refs && !NO_REFS.has(tag), tag) });
+			const tokens = attrs.className?.split(" ") ?? [];
+			const children = walk(node.childNodes, {
+				depth: at.depth + 1,
+				refs: at.refs && !NO_REFS.has(tag),
+				parent: tag,
+				inTable: tag === "table" || (TABLE_PARTS.has(tag) && at.inTable),
+				inLink: at.inLink || tag === "a",
+				inChip: at.inChip || CHIP_CLASSES.some((chip) => tokens.includes(chip)),
+			});
+			const element: BlockNode = { kind: "element", tag, attrs, children };
+			if (tag === "a" && attrs.href) {
+				const host = linkHostHint(attrs.href, textOf(children));
+				if (host) element.linkHost = host;
+			}
+			out.push(element);
 		}
 		return out;
 	};
 
 	let nodes: BlockNode[];
 	try {
-		nodes = walk(fragment.childNodes, 1, true);
+		nodes = walk(fragment.childNodes, { depth: 1, refs: true, inTable: false, inLink: false, inChip: false });
 	} catch (err) {
 		if (err instanceof TooLarge) return { ok: false, reason: "too-large" };
 		throw err;

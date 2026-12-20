@@ -11,10 +11,13 @@ function renderNodes(nodes: BlockNode[]): ReactNode[] {
 	return nodes.map((node, index) => {
 		if (node.kind === "text") return node.text;
 		if (node.kind === "ref") return <TaskRefLink key={index} taskRef={node.ref}>{refUri(node.ref)}</TaskRefLink>;
-		const { tag, attrs, children } = node;
+		const { tag, attrs, children, linkHost } = node;
 		const props: Record<string, unknown> = { key: index, ...attrs };
 		if (tag === "a") Object.assign(props, { target: "_blank", rel: "noopener noreferrer" });
-		const element = createElement(tag, props, ...(children.length > 0 ? renderNodes(children) : []));
+		const kids = renderNodes(children);
+		// Where a link really goes, whenever its text does not already say so.
+		if (linkHost) kids.push(<span key="host" className="dev3-block-link-host"> <span aria-hidden="true">↗</span> {linkHost}</span>);
+		const element = createElement(tag, props, ...kids);
 		// A table wider than the reply column scrolls inside its own frame.
 		return tag === "table" ? <div key={index} className="dev3-block-table">{element}</div> : element;
 	});
@@ -43,7 +46,13 @@ export function InlineUiBlock({ code, isIncomplete }: Pick<CustomRendererProps, 
 	}
 	if (!block.ok) return <BlockFallback code={code} reason={block.reason} />;
 	return (
-		<div className="dev3-ui dev3-block" data-testid="harness-ui-block" data-dev3-stripped={block.stripped || undefined}>
+		<div
+			className="dev3-ui dev3-block"
+			role="group"
+			aria-roledescription={t("harness.uiBlockRole")}
+			data-testid="harness-ui-block"
+			data-dev3-stripped={block.stripped || undefined}
+		>
 			{renderNodes(block.nodes)}
 		</div>
 	);

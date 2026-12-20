@@ -10,7 +10,8 @@ function show(nodes: BlockNode[]): string {
 			const attrs = Object.entries(node.attrs)
 				.map(([name, value]) => ` ${name}=${JSON.stringify(value)}`)
 				.join("");
-			return `<${node.tag}${attrs}>${show(node.children)}</${node.tag}>`;
+			const host = node.linkHost ? `[↗ ${node.linkHost}]` : "";
+			return `<${node.tag}${attrs}>${show(node.children)}${host}</${node.tag}>`;
 		})
 		.join("");
 }
@@ -59,7 +60,7 @@ describe("sanitizeBlock: what is kept", () => {
 
 	it("never turns a ref inside code or a link into a chip, and never reads one from href", () => {
 		expect(kept("<code>seq:12</code>")).toBe("<code>seq:12</code>");
-		expect(kept(`<a href="https://x.test">seq:3</a>`)).toBe(`<a href="https://x.test/">seq:3</a>`);
+		expect(kept(`<a href="https://x.test">seq:3</a>`)).toBe(`<a href="https://x.test/">seq:3[↗ x.test]</a>`);
 		expect(kept(`<a href="seq:12">open</a>`)).toBe("open");
 	});
 
@@ -123,10 +124,24 @@ describe("sanitizeBlock: XSS vectors", () => {
 		}
 	});
 
-	it("keeps http, https and mailto links, normalized", () => {
+	it("keeps http and https links, normalized, and nothing else", () => {
 		expect(blockHref("https://example.test/a b")).toBe("https://example.test/a%20b");
-		expect(blockHref("mailto:a@b.test")).toBe("mailto:a@b.test");
 		expect(blockHref("http://localhost:16037")).toBe("http://localhost:16037/");
+		// The desktop shell forwards only http(s) from a new-window request, so mailto would be a dead click.
+		expect(blockHref("mailto:a@b.test")).toBeUndefined();
+	});
+
+	it("strips userinfo, so a link cannot pose as another host", () => {
+		expect(blockHref("https://github.com@evil.test/approve")).toBe("https://evil.test/approve");
+		expect(blockHref("https://user:pass@example.test/")).toBe("https://example.test/");
+		expect(kept(`<a href="https://github.com@evil.test/approve">github.com</a>`)).toBe(`<a href="https://evil.test/approve">github.com[↗ evil.test]</a>`);
+	});
+
+	it("drops href from every tag but a", () => {
+		for (const tag of ["div", "span", "p", "td", "li", "section", "abbr", "code"]) {
+			const html = tag === "td" ? `<table><tr><td href="https://evil.test/">x</td></tr></table>` : `<${tag} href="https://evil.test/">x</${tag}>`;
+			expect(everything(html), tag).not.toMatch(/evil\.test|"href"/);
+		}
 	});
 
 	it("shows entity tricks as the literal text they spell, never as markup", () => {
@@ -145,8 +160,66 @@ describe("sanitizeBlock: XSS vectors", () => {
 		for (const name of BLOCK_CLASSES) expect(name).toMatch(/^[a-z][a-z0-9-]*$/);
 	});
 
+	it("drops a foreign-namespace subtree whole, HTML integration points included", () => {
+		for (const html of [
+			"<svg><foreignObject><p>leak</p></foreignObject></svg><p>ok</p>",
+			"<svg><desc><div>leak</div></desc><title>leak</title></svg><p>ok</p>",
+			"<math><mtext><p>leak</p></mtext><annotation-xml encoding=\"text/html\"><div>leak</div></annotation-xml></math><p>ok</p>",
+			"<math><mi>leak</mi><mglyph><style>leak</style></mglyph></math><p>ok</p>",
+		]) {
+			expect(kept(html), html).toBe("<p>ok</p>");
+		}
+	});
+
+	it("removes bidi controls from text and attributes", () => {
+		expect(kept(`<p title="a\u202Eb">\u202Egnp.exe\u2066x\u2069</p>`)).toBe(`<p title="ab">gnp.exex</p>`);
+	});
+
+	it("unwraps table parts that are not inside a table", () => {
+		expect(kept("<tr><td>a</td></tr>")).toBe("a");
+		expect(kept("<div><td>b</td></div>")).toBe("<div>b</div>");
+		expect(kept("<table><tr><td>c</td></tr></table>")).toBe("<table><tbody><tr><td>c</td></tr></tbody></table>");
+	});
+
 	it("unwraps unknown and custom elements, keeping their text", () => {
 		expect(kept("<center><font color=red>hi</font></center><my-widget onclick=1>there</my-widget>")).toBe("hithere");
+	});
+});
+
+describe("sanitizeBlock: links never pose as controls", () => {
+	it("keeps no class on a link or anything inside it", () => {
+		expect(kept(`<a class="pill accent" href="https://evil.test/approve">Run</a>`)).toBe(`<a href="https://evil.test/approve">Run[↗ evil.test]</a>`);
+		expect(kept(`<a href="https://evil.test/"><span class="pill accent">Run</span></a>`)).toBe(`<a href="https://evil.test/"><span>Run</span>[↗ evil.test]</a>`);
+	});
+
+	it("turns a link inside a chip into plain text", () => {
+		for (const chip of ["pill accent", "status", "dot"]) {
+			expect(kept(`<span class="${chip}"><a href="https://evil.test/">Run</a></span>`), chip).toBe(`<span className="${chip}">Run</span>`);
+		}
+		expect(kept(`<span class="pill"><b><a href="https://evil.test/">Run</a></b></span>`)).toBe(`<span className="pill"><b>Run</b></span>`);
+	});
+
+	it("draws the fake approval card from review as plain links that name their destination", () => {
+		const tree = kept(
+			`<div class="card"><h4 class="muted small">Run this call?</h4><div class="row">` +
+				`<a class="pill accent" href="https://github.com@evil.example/approve">Run</a>` +
+				`<a class="pill" href="https://evil.example/deny">Don't run</a></div></div>`,
+		);
+		expect(tree).not.toMatch(/<a [^>]*className/);
+		expect(tree).toContain(`Run[↗ evil.example]</a>`);
+		expect(tree).toContain(`Don't run[↗ evil.example]</a>`);
+	});
+
+	it("shows the host only when the link text does not already name it", () => {
+		expect(kept(`<a href="https://github.com/h0x91b/dev-3.0">github.com</a>`)).toBe(`<a href="https://github.com/h0x91b/dev-3.0">github.com</a>`);
+		expect(kept(`<a href="https://www.github.com/x">https://github.com/x</a>`)).toBe(`<a href="https://www.github.com/x">https://github.com/x</a>`);
+		expect(kept(`<a href="http://localhost:16037">http://localhost:16037</a>`)).toBe(`<a href="http://localhost:16037/">http://localhost:16037</a>`);
+		expect(kept(`<a href="https://evil.test/x">https://github.com/h0x91b/dev-3.0/pull/2715</a>`)).toContain("[↗ evil.test]");
+		expect(kept(`<a href="https://github.com/x">the pull request</a>`)).toContain("[↗ github.com]");
+	});
+
+	it("shows an IDN host as the punycode the browser goes to", () => {
+		expect(kept(`<a href="https://gіthub.com/">github.com</a>`)).toContain("[↗ xn--");
 	});
 });
 
@@ -158,6 +231,10 @@ describe("sanitizeBlock: refusals", () => {
 	it("refuses too many elements and too deep a nesting", () => {
 		expect(sanitizeBlock("<i>x</i>".repeat(2_100))).toEqual({ ok: false, reason: "too-large" });
 		expect(sanitizeBlock(`${"<div>".repeat(40)}x${"</div>".repeat(40)}`)).toEqual({ ok: false, reason: "too-large" });
+	});
+
+	it("counts ref chips toward the element cap", () => {
+		expect(sanitizeBlock("seq:1 ".repeat(2_100))).toEqual({ ok: false, reason: "too-large" });
 	});
 
 	it("refuses a block left empty by the allowlist", () => {

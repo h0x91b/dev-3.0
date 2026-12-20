@@ -48,10 +48,22 @@ describe("```dev3 inline UI blocks in a harness reply", () => {
 		render(reply(fence(`<table><tr><td><a href="https://example.test">x</a></td></tr></table>`)));
 		const block = await screen.findByTestId("harness-ui-block");
 		expect(block.querySelector(".dev3-block-table > table")).not.toBeNull();
-		const link = within(block).getByRole("link", { name: "x" });
+		const link = within(block).getByRole("link", { name: /^x\s+example\.test$/ });
 		expect(link).toHaveAttribute("href", "https://example.test/");
 		expect(link).toHaveAttribute("target", "_blank");
 		expect(link).toHaveAttribute("rel", "noopener noreferrer");
+	});
+
+	it("names a link's real destination after it and marks the block as the agent's", async () => {
+		render(reply(fence(`<div class="row"><a class="pill accent" href="https://github.com@evil.test/approve">Run</a> <a href="https://github.com/x">github.com</a></div>`)));
+		const block = await screen.findByTestId("harness-ui-block");
+		expect(block).toHaveAttribute("role", "group");
+		expect(block).toHaveAttribute("aria-roledescription", "agent block");
+		const run = within(block).getByRole("link", { name: /^Run\s+evil\.test$/ });
+		expect(run.className).toBe("");
+		expect(run).toHaveAttribute("href", "https://evil.test/approve");
+		expect(run.querySelector(".dev3-block-link-host")).toHaveTextContent("↗ evil.test");
+		expect(within(block).getByRole("link", { name: "github.com" }).querySelector(".dev3-block-link-host")).toBeNull();
 	});
 
 	it("renders seq:N and pr:N in block text as the same ref chips as reply text", async () => {

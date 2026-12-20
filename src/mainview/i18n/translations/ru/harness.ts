@@ -211,6 +211,7 @@ const harness = {
 	"harness.copyFailed": "Не удалось скопировать",
 	"harness.imageUntitled": "Изображение",
 	"harness.uiBlockPending": "Рисую блок…",
+	"harness.uiBlockRole": "блок агента",
 	"harness.uiBlockTooLarge": "Блок слишком большой, поэтому показан его исходный код.",
 	"harness.uiBlockEmpty": "В блоке нечего показать, поэтому показан его исходный код.",
 	"harness.loadImage": "Загрузить",

@@ -9,6 +9,19 @@
 	font-size: .875rem;
 	line-height: 1.5;
 	overflow-wrap: anywhere;
+	position: relative;
+	padding-inline-start: 14px;
+	font-style: normal;
+}
+/* Provenance: a faint rail marks what the agent drew, so a card here never reads exactly like app chrome. */
+.dev3-ui.dev3-block::before {
+	content: "";
+	position: absolute;
+	inset-block: 2px;
+	inset-inline-start: 0;
+	width: 2px;
+	border-radius: 2px;
+	background: linear-gradient(to bottom, rgb(var(--dev3-accent) / .5), rgb(var(--dev3-accent) / .1));
 }
 .dev3-ui.dev3-block:first-child { margin-top: 0; }
 .dev3-ui.dev3-block:last-child { margin-bottom: 0; }
@@ -71,6 +84,14 @@
 	text-underline-offset: 2px;
 }
 .dev3-ui.dev3-block a:hover { text-decoration-color: currentColor; }
+/* Inline-block, so the link's underline does not run through it. */
+.dev3-ui.dev3-block .dev3-block-link-host {
+	display: inline-block;
+	margin-inline-start: 4px;
+	color: rgb(var(--dev3-text-secondary));
+	font-size: .75rem;
+	white-space: nowrap;
+}
 .dev3-ui.dev3-block hr { height: 0; margin: 12px 0; border: 0; border-top: 1px solid rgb(var(--dev3-border) / .7); }
 .dev3-ui.dev3-block blockquote { padding-inline-start: 12px; border-inline-start: 3px solid rgb(var(--dev3-border)); color: rgb(var(--dev3-text-secondary)); }
 .dev3-ui.dev3-block :is(ul, ol):not(.checklist, .steps) { padding-inline-start: 1.25rem; }

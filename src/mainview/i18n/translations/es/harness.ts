@@ -199,6 +199,7 @@ const harness = {
 	"harness.copyFailed": "No se pudo copiar",
 	"harness.imageUntitled": "Imagen",
 	"harness.uiBlockPending": "Dibujando el bloque…",
+	"harness.uiBlockRole": "bloque del agente",
 	"harness.uiBlockTooLarge": "Este bloque es demasiado grande para mostrarlo, así que aquí está su código.",
 	"harness.uiBlockEmpty": "No se pudo mostrar nada de este bloque, así que aquí está su código.",
 	"harness.loadImage": "Cargar imagen",

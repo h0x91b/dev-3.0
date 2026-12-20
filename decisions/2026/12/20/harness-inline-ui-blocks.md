@@ -9,11 +9,14 @@ The user wanted harness agents to answer with dev3's own UI, not only Markdown. 
   - Tags: a fixed set. `h1` maps to `h2`, and `h5`/`h6` map to `h4`.
   - Dropped with their content: active, embedded and form elements, plus any non-HTML namespace (`svg`, `math`).
   - Unwrapped, children kept: any other element.
-  - Attributes: typed per tag. `href` is `http(s):`/`mailto:` after `new URL`, which folds entity, tab and newline tricks.
+  - Attributes: typed per tag. `href` is `http(s):` only after `new URL`, which folds entity, tab and newline tricks, with userinfo stripped. `mailto:` is out: the desktop shell forwards only `http(s)` from `new-window-open`.
+  - Links can never look like controls. A link keeps no class, nor does anything inside it; a link inside a `pill`/`status`/`dot` loses its href. Whenever the link text does not name the destination host, that host is drawn after the link (`Run ↗ evil.example`). Review of the first version showed a block could otherwise draw a believable fake approval card with pill "buttons" to an attacker URL.
+  - Text: bidi embedding and isolate controls (U+202A–202E, U+2066–2069) are removed. Table parts outside a `table` are unwrapped, and ref chips count toward the element limit.
   - Classes: per token, against `BLOCK_CLASSES`. The class allowlist is the load-bearing one, because Tailwind utilities and app classes are global, and a free `class="fixed inset-0 z-50"` could draw a fake dialog over the app.
   - Refs: `seq:N`/`pr:N` in text, never in `href`, become the usual `TaskRefLink` chips.
   - Limits: over 24 KB, 2,000 elements or 32 levels deep, or nothing left after sanitizing, the source shows as code instead.
 - **Rendering:** a built-in Streamdown renderer for `dev3`, put first in `HarnessReplyMarkdown`'s `codeRenderers` (so the reply code frame skips it). It shows a placeholder while `isIncomplete` and draws once when the fence closes. `dev3` is refused as an extension `harnessMarkdownBlocks` language (`RESERVED_LANGUAGES`).
+- **Provenance:** every block carries a faint accent rail on its leading edge and `aria-roledescription="agent block"`, so a card in a reply never reads exactly like app chrome.
 - **Look:** `inline-blocks.css` hangs every rule off `.dev3-ui.dev3-block`, reuses the kit's `card`/`pill`/`status`/`dot`, and adds compact display classes. Colours come from `--dev3-*`. Tints and bars use the app's fill tones, because the kit's status tokens are inks and tint to mud in light theme.
 - **Teaching:** a ~650-char cheat sheet `SKILL_INLINE_UI_BLOCKS_HARNESS`, only in `renderHarness`, plus the `dev3-ui-blocks` skill (`src/shared/harness-ui-blocks-skill.ts`). The skill lives in `<dev3 home>/harness-skills`, which reaches pi through the turn request's `skillPaths`. `inline-block-catalog.test.ts` renders every recipe through the sanitizer and checks every taught class against `BLOCK_CLASSES`.
 

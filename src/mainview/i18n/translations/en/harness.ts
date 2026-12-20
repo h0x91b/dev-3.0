@@ -195,6 +195,7 @@ const harness = {
 	"harness.copyFailed": "Could not copy",
 	"harness.imageUntitled": "Image",
 	"harness.uiBlockPending": "Drawing block…",
+	"harness.uiBlockRole": "agent block",
 	"harness.uiBlockTooLarge": "This block is too large to show, so here is its source.",
 	"harness.uiBlockEmpty": "Nothing in this block could be shown, so here is its source.",
 	"harness.loadImage": "Load image",
