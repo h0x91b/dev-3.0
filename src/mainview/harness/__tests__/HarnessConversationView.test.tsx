@@ -6,7 +6,7 @@ import { HarnessReplyMarkdown, remoteImageUrl } from "../../components/pr-review
 import { ToolCard } from "../HarnessBlocks";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
-import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta } from "../useHarnessConversation";
+import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta, endThinking } from "../useHarnessConversation";
 import { _resetComposerMemory } from "../HarnessComposer";
 import { overlayKit } from "../../ui-kit/usePopover";
 import { markSeen, readLastSeen, resetLastSeenForTests, useVisit } from "../last-seen";
@@ -737,6 +737,23 @@ describe("appendDelta", () => {
 		turn = appendDelta(turn, "text", "d");
 		expect(turn.blocks).toEqual([{ kind: "thinking", text: "ab" }, { kind: "text", text: "cd" }]);
 		expect(appendDelta({ ...turn, open: false }, "text", "e").blocks).toHaveLength(3);
+	});
+});
+
+describe("endThinking (parity slice 6)", () => {
+	it("puts a thinking time on the last thinking block, adds up two that streamed as one, and keeps it as more thinking arrives", () => {
+		let turn: HarnessLiveTurn = { runId: "r", prompt: "", blocks: [], open: false };
+		turn = appendDelta(turn, "thinking", "a");
+		turn = endThinking(turn, 1_200);
+		turn = appendDelta(turn, "thinking", "b");
+		expect(turn.blocks).toEqual([{ kind: "thinking", text: "ab", durationMs: 1_200 }]);
+		turn = endThinking(turn, 300);
+		expect(turn.blocks).toEqual([{ kind: "thinking", text: "ab", durationMs: 1_500 }]);
+	});
+
+	it("changes nothing when the last block is not thinking", () => {
+		const turn = appendDelta({ runId: "r", prompt: "", blocks: [], open: false }, "text", "hi");
+		expect(endThinking(turn, 500)).toBe(turn);
 	});
 });
 

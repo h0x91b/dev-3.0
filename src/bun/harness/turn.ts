@@ -515,7 +515,8 @@ export function startHarnessTurn(
 				signal: cancel.signal,
 				onUpdate: (partialResult: unknown) => emit({ type: "tool_execution_update", toolCallId: id, toolName: call.name, partialResult }),
 			} as never);
-			emit({ type: "tool_execution_end", toolCallId: id, toolName: call.name, result: outcome.result, isError: outcome.isError });
+			const timed = typeof outcome.durationMs === "number" ? { durationMs: outcome.durationMs } : {};
+			emit({ type: "tool_execution_end", toolCallId: id, toolName: call.name, result: outcome.result, isError: outcome.isError, ...timed });
 			const details = outcome.result.details as { patch?: unknown } | undefined;
 			ran.push({
 				id,
@@ -523,6 +524,7 @@ export function startHarnessTurn(
 				args: call.arguments,
 				result: { content: outcome.result.content, ...(typeof details?.patch === "string" ? { details: { patch: details.patch } } : {}) },
 				isError: outcome.isError,
+				...timed,
 			});
 		}
 		return { decision: "run", parked: parkedIds, ran };

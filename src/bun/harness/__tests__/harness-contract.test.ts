@@ -1198,26 +1198,28 @@ describe("tools and thinking (H3a)", () => {
 		expect(output<Tools>("conversation-tools").sessionHeaderVersion).toBe(BUNDLED_PI_SESSION_VERSION);
 	});
 
-	it("pushes thinking, then the bash call's start, its end with the output, then the answer", () => {
+	it("pushes thinking and its time, then the bash call's start, its end with the output, exit code and time, then the answer", () => {
 		const { pushes } = output<Tools>("conversation-tools");
 		// Progress only arrives when bash streamed a non-empty chunk in time; the order around it is fixed.
 		const kinds = pushes.map((p) => p.kind).filter((kind, i, all) => kind !== "tool-progress" && kind !== all[i - 1]);
-		expect(kinds).toEqual(["turn-started", "thinking-delta", "assistant-done", "tool-started", "tool-ended", "assistant-delta", "assistant-done", "turn-ended"]);
+		expect(kinds).toEqual(["turn-started", "thinking-delta", "thinking-done", "assistant-done", "tool-started", "tool-ended", "assistant-delta", "assistant-done", "turn-ended"]);
 		expect(pushes.filter((p) => p.kind === "tool-progress").every((p) => p.kind === "tool-progress" && p.tail !== "")).toBe(true);
 		expect(pushes.flatMap((p) => (p.kind === "thinking-delta" ? [p.delta] : [])).join("")).toBe(FAKE_THINKING.join(""));
 		const started = pushes.find((p) => p.kind === "tool-started");
 		expect(started).toMatchObject({ name: "bash", args: { command: FAKE_THINK_COMMAND } });
 		const ended = pushes.find((p) => p.kind === "tool-ended");
-		expect(ended?.kind === "tool-ended" && ended.result).toEqual({ text: "think-line-1\nthink-line-2\n", isError: false });
+		expect(ended?.kind === "tool-ended" && ended.result).toEqual({ text: "think-line-1\nthink-line-2\n", isError: false, exitCode: 0, durationMs: expect.any(Number) });
+		const thought = pushes.find((p) => p.kind === "thinking-done");
+		expect(thought?.kind === "thinking-done" && thought.durationMs).toBeGreaterThanOrEqual(0);
 	});
 
-	it("stores the turn as thinking and a tool call carrying its result, then the answer", () => {
+	it("stores the turn as thinking with its time and a tool call carrying its timed result, then the answer", () => {
 		const { after } = output<Tools>("conversation-tools");
 		const [prompt, call, answer] = after.messages;
 		expect(prompt).toMatchObject({ role: "user", text: "think, then run something" });
 		expect(call.role === "assistant" && call.blocks).toEqual([
-			{ kind: "thinking", text: FAKE_THINKING.join("") },
-			{ kind: "tool", id: expect.any(String), name: "bash", args: { command: FAKE_THINK_COMMAND }, result: { text: "think-line-1\nthink-line-2\n", isError: false } },
+			{ kind: "thinking", text: FAKE_THINKING.join(""), durationMs: expect.any(Number) },
+			{ kind: "tool", id: expect.any(String), name: "bash", args: { command: FAKE_THINK_COMMAND }, result: { text: "think-line-1\nthink-line-2\n", isError: false, exitCode: 0, durationMs: expect.any(Number) } },
 		]);
 		expect(answer.role === "assistant" && plain(answer)).toMatch(/^done after \d+ messages$/);
 		expect(after.runningRunId).toBeNull();

@@ -126,15 +126,46 @@ function visibleClip(text: string, limit: number): string {
 	return clipMiddle(visibleApprovalText(clipMiddle(text, limit)), limit);
 }
 
-/** `entryId`: the stored result's pi entry id, which names it even where an old subagent id repeats. */
-export function toolResultView(result: unknown, isError: boolean, toolName?: string, entryId?: string): HarnessToolResult {
+export interface ToolResultSource {
+	toolName?: string;
+	/** The stored result's pi entry id, which names it even where an old subagent id repeats. */
+	entryId?: string;
+	/** pi's time for the call: on a stored result, or on the `tool_execution_end` event beside a live one. */
+	durationMs?: unknown;
+}
+
+/** pi's bash fails every non-zero exit and says so on the result's last line (`core/tools/bash.js`). */
+const BASH_EXIT = /(?:^|\n)Command exited with code (\d+)$/;
+
+function bashExitCode(text: string, isError: boolean): number | undefined {
+	if (!isError) return 0;
+	const code = BASH_EXIT.exec(text)?.[1];
+	return code === undefined ? undefined : Number(code);
+}
+
+function timing(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+export function toolResultView(result: unknown, isError: boolean, source: ToolResultSource = {}): HarnessToolResult {
+	const { toolName, entryId } = source;
 	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown } };
 	const patch = typeof details?.patch === "string" && details.patch ? clipMiddle(details.patch, TOOL_PATCH_LIMIT) : undefined;
 	const text = contentText(content);
 	const notRun = isError && NOT_RUN_REASONS.has(text);
 	const isSubagent = toolName === SUBAGENT_TOOL;
 	const subagent = isSubagent ? subagentSummary(details, entryId) : undefined;
-	return { text: isSubagent ? visibleClip(text, TOOL_TEXT_LIMIT) : clipMiddle(text, TOOL_TEXT_LIMIT), isError, ...(patch ? { patch } : {}), ...(notRun ? { notRun: true as const } : {}), ...(subagent ? { subagent } : {}) };
+	const durationMs = notRun ? undefined : timing(source.durationMs);
+	const exitCode = toolName === "bash" && !notRun ? bashExitCode(text, isError) : undefined;
+	return {
+		text: isSubagent ? visibleClip(text, TOOL_TEXT_LIMIT) : clipMiddle(text, TOOL_TEXT_LIMIT),
+		isError,
+		...(patch ? { patch } : {}),
+		...(notRun ? { notRun: true as const } : {}),
+		...(subagent ? { subagent } : {}),
+		...(durationMs !== undefined ? { durationMs } : {}),
+		...(exitCode !== undefined ? { exitCode } : {}),
+	};
 }
 
 const SUBAGENT_ROLE_NAMES: ReadonlySet<string> = new Set(["worker", "scout"]);

@@ -27,6 +27,7 @@ import { appendLedger, readLedger } from "../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
 import { HarnessInboxTakenError } from "../run-turn";
 import { harnessSessionId } from "../ledger";
+import { readThinkingTimes, THINKING_TIMES_FILE } from "../thinking-times";
 import { TOOL_TEXT_LIMIT } from "../tool-view";
 import { readHarnessTranscript } from "../transcript";
 
@@ -64,6 +65,8 @@ interface FakeScript {
 	secondMessage?: string[];
 	/** Emitted after the deltas, before the turn waits to be released. */
 	events?: HarnessEvent[];
+	/** Merged into the first message's `message_end`, as pi's own message (its `timestamp`, say). */
+	endMessage?: Record<string, unknown>;
 	/** A live confirm the turn opens after the deltas (H4b-2b); `confirmTo` reaches the host's handler. */
 	confirm?: HarnessConfirmMessage;
 	/** What the account lists; a function may throw, as a worker that cannot list does. */
@@ -99,7 +102,7 @@ function fakeWorker(script: FakeScript = {}) {
 			for (const event of script.events ?? []) onEvent?.(event);
 			if (script.confirm) onConfirm?.(script.confirm);
 			await released;
-			onEvent?.({ type: "message_end", message: { role: "assistant" } });
+			onEvent?.({ type: "message_end", message: { role: "assistant", ...script.endMessage } });
 			if (script.secondMessage) {
 				const again = new Promise<void>((resolve) => {
 					release = resolve;
@@ -672,6 +675,82 @@ describe("harness conversations", () => {
 		expect(pushes[5]).toEqual({ ...ids, kind: "tool-ended", toolCallId: "t1", result: { text: "Wrote a.txt", isError: false, patch: "+x" } });
 	});
 
+	it("times each streamed thinking block, pushes it, keeps it for a view opening mid-message, and records the reply's times (parity slice 6)", async () => {
+		const piece = (type: string, contentIndex: number, delta?: string): HarnessEvent => ({ type: "message_update", assistantMessageEvent: { type, contentIndex, ...(delta === undefined ? {} : { delta }) } });
+		let clock = 0;
+		const { conversations } = service({ now: () => (clock += 1_000) }, undefined, null, {
+			deltas: [],
+			endMessage: { timestamp: 1_797_000_000_000 },
+			events: [
+				piece("thinking_start", 0),
+				piece("thinking_delta", 0, "plan"),
+				piece("thinking_end", 0),
+				// A hidden block (empty, as pi stores OpenAI's): timed and recorded, never pushed, as no live block shows it.
+				piece("thinking_start", 1),
+				piece("thinking_end", 1),
+				// Two visible blocks in a row stream as one live block: their times add up.
+				piece("thinking_start", 2),
+				piece("thinking_delta", 2, " more"),
+				piece("thinking_end", 2),
+				piece("thinking_end", 7),
+			],
+		});
+		const { runId } = await conversations.send(project, task, "go");
+		await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "thinking-done")).toHaveLength(2));
+		expect((await conversations.conversation(project, task)).runningMessage).toEqual([{ kind: "thinking", text: "plan more", durationMs: 2_000 }]);
+		release();
+		await settledPushes();
+		const ids = { projectId: project.id, taskId: task.id, runId };
+		expect(pushes.filter((push) => push.kind.startsWith("thinking-"))).toEqual([
+			{ ...ids, kind: "thinking-delta", delta: "plan" },
+			{ ...ids, kind: "thinking-done", durationMs: 1_000 },
+			{ ...ids, kind: "thinking-delta", delta: " more" },
+			{ ...ids, kind: "thinking-done", durationMs: 1_000 },
+		]);
+		expect(readThinkingTimes(taskDir())).toEqual(new Map([[1_797_000_000_000, new Map([[0, 1_000], [1, 1_000], [2, 1_000]])]]));
+	});
+
+	it("records no thinking time for a reply pi gave no timestamp, and fails nothing for it", async () => {
+		const { conversations } = service({}, undefined, null, {
+			deltas: [],
+			events: [
+				{ type: "message_update", assistantMessageEvent: { type: "thinking_start", contentIndex: 0 } },
+				{ type: "message_update", assistantMessageEvent: { type: "thinking_end", contentIndex: 0 } },
+			],
+		});
+		await conversations.send(project, task, "go");
+		release();
+		await settledPushes();
+		expect(pushes[pushes.length - 1]).toMatchObject({ kind: "turn-ended", outcome: "settled" });
+		expect(existsSync(join(taskDir(), THINKING_TIMES_FILE))).toBe(false);
+	});
+
+	it("pushes each live tool call's own time and a failed bash call's exit code, parallel calls ending out of order", async () => {
+		const end = (toolCallId: string, durationMs: number, text: string, isError = false, toolName = "bash"): HarnessEvent => ({ type: "tool_execution_end", toolCallId, toolName, isError, durationMs, result: { content: [{ type: "text", text }], structuredContent: { exit_code: 99 } } });
+		const { conversations } = service({}, undefined, null, {
+			deltas: [],
+			events: [
+				{ type: "tool_execution_start", toolCallId: "p1", toolName: "bash", args: { command: "make" } },
+				{ type: "tool_execution_start", toolCallId: "p2", toolName: "bash", args: { command: "ls" } },
+				{ type: "tool_execution_start", toolCallId: "p3", toolName: "read", args: { path: "a" } },
+				end("p2", 15, "a b"),
+				end("p3", 2, "ENOENT", true, "read"),
+				end("p1", 4_200, "Error 2\n\nCommand exited with code 2", true),
+				{ type: "tool_execution_end", toolCallId: "p4", toolName: "bash", isError: false, result: { content: [] } },
+			],
+		});
+		await conversations.send(project, task, "go");
+		release();
+		await settledPushes();
+		const ended = pushes.flatMap((push) => (push.kind === "tool-ended" ? [[push.toolCallId, push.result.durationMs, push.result.exitCode]] : []));
+		expect(ended).toEqual([
+			["p2", 15, 0],
+			["p3", 2, undefined],
+			["p1", 4_200, 2],
+			["p4", undefined, 0],
+		]);
+	});
+
 	it("pushes a subagent's start, its own tool calls and its end, each field checked, and reads its transcript live and once stored (H9 slice 3)", async () => {
 		const child = (event: HarnessEvent, subagentId = "run-1:sub:1"): HarnessEvent => ({ type: "subagent_event", subagentId, event });
 		const usage = { input: 3, output: 2, cacheRead: 0, cacheWrite: 0, cost: 0.5, priced: true, billing: "api" };
@@ -704,7 +783,7 @@ describe("harness conversations", () => {
 			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan⟨U+202E⟩logs", role: "worker", model: "fake⟨U+202E⟩/m", task: "find⟨U+202E⟩it\n  then report", startedAt: "2026-12-18T00:00:00.000Z" },
 			{ ...ids, kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "c1", name: "bash", args: { command: "ls" } },
 			{ ...ids, kind: "subagent-tool-progress", subagentId: "run-1:sub:1", toolCallId: "c1", tail: "a b" },
-			{ ...ids, kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "a b", isError: false } },
+			{ ...ids, kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "a b", isError: false, exitCode: 0 } },
 			{ ...ids, kind: "subagent-ended", subagentId: "run-1:sub:1", outcome: "settled", usage: { ...usage, cost: 0, billing: "api" }, durationMs: 1200 },
 			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:2", toolCallId: "call_s", label: "two", role: "scout", model: null, task: "t", startedAt: "2026-12-18T00:00:01.000Z" },
 			{ ...ids, kind: "subagent-tool-started", subagentId: "run-1:sub:2", toolCallId: "c2", name: "bash", args: { command: "make" } },

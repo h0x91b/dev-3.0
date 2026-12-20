@@ -263,6 +263,8 @@ export interface ApprovedRun {
 	args: unknown;
 	result: { content: unknown; details?: unknown };
 	isError: boolean;
+	/** pi's time for the call; absent on older runs. */
+	durationMs?: number;
 }
 
 export interface ApprovalDetails {

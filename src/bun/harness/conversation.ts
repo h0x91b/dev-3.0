@@ -47,6 +47,7 @@ import { type HarnessAccount, HarnessUnavailableError } from "./runner";
 import { agentExtensionFailure, failedAgentExtension, NO_AGENT_EXTENSIONS, turnAgentExtensions, type TurnAgentExtensions } from "./trusted-tier";
 import type { ActiveAgentExtension } from "../extensions";
 import { checkPromptImages } from "./prompt-images";
+import { appendThinkingTimes, ThinkingClock } from "./thinking-times";
 import { clipMiddle, clipToolArgs, subagentRole, subagentUsage, THINKING_LIMIT, toolProgressTail, toolResultView, turnOutcome, wireCount } from "./tool-view";
 import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, readHarnessUsage, readStoredToolCalls, readUserMessageImage, readUserMessageText, type StoredToolCall } from "./transcript";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
@@ -860,8 +861,34 @@ export class HarnessConversations {
 					progress.update(key, toolProgressTail(inner.partialResult));
 				} else if (inner.type === "tool_execution_end") {
 					progress.end(key);
-					this.deps.push({ ...ids, runId, kind: "subagent-tool-ended", subagentId, toolCallId, result: toolResultView(inner.result, inner.isError === true) });
+					this.deps.push({ ...ids, runId, kind: "subagent-tool-ended", subagentId, toolCallId, result: toolResultView(inner.result, inner.isError === true, { toolName: text(inner.toolName) ?? undefined, durationMs: inner.durationMs }) });
 				}
+			}
+		};
+		const thinking = new ThinkingClock(() => this.deps.now?.() ?? Date.now());
+		// Thinking blocks that streamed text: only those have a live block for their time to land on.
+		const shownThinking = new Set<number>();
+		const thinkingEvent = (runId: string, type: string | undefined, index: unknown) => {
+			if (typeof index !== "number") return;
+			if (type === "thinking_start") thinking.start(index);
+			else if (type === "thinking_delta") shownThinking.add(index);
+			else if (type === "thinking_end") {
+				const durationMs = thinking.end(index);
+				if (durationMs === undefined || !shownThinking.has(index)) return;
+				stream.flush();
+				const last = entry.message[entry.message.length - 1];
+				if (last?.kind === "thinking") last.durationMs = (last.durationMs ?? 0) + durationMs;
+				this.deps.push({ ...ids, runId, kind: "thinking-done", durationMs });
+			}
+		};
+		const keepThinkingTimes = (message: { timestamp?: unknown }) => {
+			shownThinking.clear();
+			const times = thinking.take();
+			if (typeof message.timestamp !== "number") return;
+			try {
+				appendThinkingTimes(this.dir(project, task.id), message.timestamp, times);
+			} catch {
+				// A time is a nicety: losing it never fails the turn.
 			}
 		};
 		const early: HarnessEvent[] = [];
@@ -870,12 +897,14 @@ export class HarnessConversations {
 			const nested = typeof event.parentToolCallId === "string";
 			const toolCallId = typeof event.toolCallId === "string" && !nested ? event.toolCallId : null;
 			if (event.type === "message_update") {
-				const update = event.assistantMessageEvent as { type?: string; delta?: unknown } | undefined;
+				const update = event.assistantMessageEvent as { type?: string; delta?: unknown; contentIndex?: unknown } | undefined;
+				if (update?.type?.startsWith("thinking_")) thinkingEvent(runId, update.type, update.contentIndex);
 				if (typeof update?.delta !== "string") return;
 				if (update.type === "text_delta") stream.add("text", update.delta);
 				else if (update.type === "thinking_delta") stream.add("thinking", update.delta);
 			} else if (event.type === "message_end" && (event.message as { role?: string } | undefined)?.role === "assistant") {
 				stream.flush();
+				keepThinkingTimes(event.message as { timestamp?: unknown });
 				// pi appends the message to its session in the same tick it emits this: the transcript carries it from here.
 				entry.message = [];
 				entry.messagesEnded++;
@@ -889,7 +918,7 @@ export class HarnessConversations {
 			} else if (event.type === "tool_execution_end" && toolCallId) {
 				stream.flush();
 				progress.end(toolCallId);
-				this.deps.push({ ...ids, runId, kind: "tool-ended", toolCallId, result: toolResultView(event.result, event.isError === true, typeof event.toolName === "string" ? event.toolName : undefined) });
+				this.deps.push({ ...ids, runId, kind: "tool-ended", toolCallId, result: toolResultView(event.result, event.isError === true, { toolName: typeof event.toolName === "string" ? event.toolName : undefined, durationMs: event.durationMs }) });
 			} else if (event.type.startsWith("subagent_")) {
 				forwardSubagent(runId, event);
 			}

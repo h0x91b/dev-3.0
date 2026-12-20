@@ -11,6 +11,7 @@ import { tokensOf } from "./context-edit";
 import { EDIT_ENTRY_TYPE } from "./edit";
 import { LIMITS_ENTRY_TYPE } from "./meter";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
+import { readThinkingTimes, type ThinkingTimes } from "./thinking-times";
 import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "./tool-view";
 
 interface SessionEntry {
@@ -34,6 +35,10 @@ interface SessionEntry {
 		model?: string;
 		stopReason?: string;
 		errorMessage?: string;
+		/** A reply's request start, in ms: what names it in the thinking times. A tool result's: when it was made. */
+		timestamp?: number;
+		/** pi's time for a tool call (pi 1.7 on). */
+		durationMs?: unknown;
 	};
 }
 
@@ -69,15 +74,24 @@ function imagesOf(content: unknown): HarnessMessageImage[] {
 
 type ContentBlock = { type?: string; text?: unknown; thinking?: unknown; redacted?: unknown; id?: unknown; name?: unknown; arguments?: unknown };
 
-/** An assistant message's text, thinking and tool calls in order, each tool with its result once it has one. */
-function blocksOf(content: unknown, results: Map<string, HarnessToolResult>): HarnessBlock[] {
+/**
+ * An assistant message's text, thinking and tool calls in order, each tool with its result once it has one, and each
+ * thinking block with its time when dev3 timed it (`thinkingTimes`, by pi's content index).
+ */
+function blocksOf(content: unknown, results: Map<string, HarnessToolResult>, thinkingTimes?: ReadonlyMap<number, number>): HarnessBlock[] {
 	if (typeof content === "string") return content ? [{ kind: "text", text: content }] : [];
 	if (!Array.isArray(content)) return [];
 	const blocks: HarnessBlock[] = [];
-	for (const block of content as ContentBlock[]) {
+	for (const [index, block] of (content as ContentBlock[]).entries()) {
 		if (block?.type === "text" && typeof block.text === "string" && block.text) blocks.push({ kind: "text", text: block.text });
 		else if (block?.type === "thinking" && typeof block.thinking === "string" && (block.thinking || block.redacted)) {
-			blocks.push({ kind: "thinking", text: block.redacted ? "" : clipMiddle(block.thinking, THINKING_LIMIT), ...(block.redacted ? { redacted: true as const } : {}) });
+			const durationMs = thinkingTimes?.get(index);
+			blocks.push({
+				kind: "thinking",
+				text: block.redacted ? "" : clipMiddle(block.thinking, THINKING_LIMIT),
+				...(block.redacted ? { redacted: true as const } : {}),
+				...(durationMs !== undefined ? { durationMs } : {}),
+			});
 		} else if (block?.type === "toolCall" && typeof block.id === "string" && typeof block.name === "string") {
 			const result = results.get(block.id);
 			blocks.push({ kind: "tool", id: block.id, name: block.name, args: clipToolArgs(block.name, block.arguments), ...(result ? { result } : {}) });
@@ -218,7 +232,7 @@ export function collapseSkillCommand(text: string): string {
 	return match ? `/skill:${match[1]}${match[2] ? ` ${match[2]}` : ""}` : text;
 }
 
-function toMessage(entry: SessionEntry, results: Map<string, HarnessToolResult>): HarnessTranscriptMessage | null {
+function toMessage(entry: SessionEntry, results: Map<string, HarnessToolResult>, thinkingTimes: () => ThinkingTimes): HarnessTranscriptMessage | null {
 	const { message } = entry;
 	if (entry.type !== "message" || !message) return null;
 	const base = { id: entry.id as string, at: entry.timestamp ?? "" };
@@ -228,7 +242,8 @@ function toMessage(entry: SessionEntry, results: Map<string, HarnessToolResult>)
 		return text || images.length ? { ...base, role: "user", text, ...(images.length ? { images } : {}) } : null;
 	}
 	if (message.role !== "assistant") return null;
-	const blocks = blocksOf(message.content, results);
+	const timed = typeof message.timestamp === "number" ? thinkingTimes().get(message.timestamp) : undefined;
+	const blocks = blocksOf(message.content, results, timed);
 	const failed = message.stopReason === "error";
 	const stopped = message.stopReason === "aborted";
 	if (blocks.length === 0 && !failed && !stopped) return null;
@@ -254,7 +269,7 @@ function toApproval(entry: SessionEntry): HarnessTranscriptMessage | null {
 		role: "approval",
 		decision: details.decision,
 		parked: Array.isArray(details.parked) ? details.parked.filter((id): id is string => typeof id === "string") : [],
-		blocks: ran.map((run) => ({ kind: "tool" as const, id: String(run.id), name: String(run.name), args: clipToolArgs(String(run.name), run.args), result: toolResultView(run.result, run.isError === true, String(run.name)) })),
+		blocks: ran.map((run) => ({ kind: "tool" as const, id: String(run.id), name: String(run.name), args: clipToolArgs(String(run.name), run.args), result: toolResultView(run.result, run.isError === true, { toolName: String(run.name), durationMs: run.durationMs }) })),
 	};
 }
 
@@ -308,6 +323,9 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 	let fullPage: boolean | null = null;
 	// The agent's context edits by target (H10a). An edit is written after its target, and the newest one wins.
 	const contextEdits = new ContextEdits<string>();
+	// dev3's own record beside the session; a subagent's folder has none. Read once, on the first reply.
+	let thinkingTimes: ThinkingTimes | undefined;
+	const timesOf = () => (thinkingTimes ??= readThinkingTimes(dirname(file)));
 	for await (const line of linesFromEnd(file)) {
 		const { head, parsed } = headOf(line);
 		// The session header is the tree's root, never a leaf; pi's own index skips it too.
@@ -334,13 +352,13 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 			const entry = parsed ?? parseLine(line, true);
 			const result = entry?.message;
 			if (typeof result?.toolCallId === "string") {
-				const view = toolResultView(result, result.isError === true, typeof result.toolName === "string" ? result.toolName : undefined, head.id);
+				const view = toolResultView(result, result.isError === true, { toolName: typeof result.toolName === "string" ? result.toolName : undefined, entryId: head.id, durationMs: result.durationMs });
 				const replacement = contextEdits.agentEdit(head.id)?.replacement;
 				results.set(result.toolCallId, typeof replacement === "string" ? { ...view, contextReplacement: replacement } : view);
 			}
 		} else if (head.type === "message" && (head.role === undefined || head.role === "user" || head.role === "assistant")) {
 			const entry = parsed ?? parseLine(line, true);
-			const message = entry ? toMessage(entry, results) : null;
+			const message = entry ? toMessage(entry, results, timesOf) : null;
 			if (message?.role === "assistant" && contextEdits.agentEdit(head.id)?.replacement === null) message.dropped = true;
 			if (entry?.message?.role === "assistant") contextEdits.passReply();
 			if (message) newestFirst.push(message);
