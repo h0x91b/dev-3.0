@@ -1,6 +1,6 @@
 import { createElement, useMemo, type ReactNode } from "react";
 import { CodeBlock, type CustomRenderer, type CustomRendererProps } from "streamdown";
-import { useT } from "../../i18n";
+import { useLocale, useT } from "../../i18n";
 import { TaskRefLink } from "../../components/TaskRefText";
 import { refUri } from "../../../shared/task-refs";
 import { sanitizeBlock, type BlockNode } from "./sanitize";
@@ -33,17 +33,36 @@ function BlockFallback({ code, reason }: { code: string; reason: "too-large" | "
 	);
 }
 
-/** One ```dev3 fence in a harness reply: a placeholder while it streams, then the sanitized block, drawn once. */
+/** A local guess at how much of the block has arrived: no per-block token count exists, so ~4 characters a token. */
+export function estimateBlockTokens(code: string): number {
+	return Math.ceil(code.trimEnd().length / 4);
+}
+
+/**
+ * The placeholder of a fence still arriving. Only the static text is the live region; the counter is
+ * aria-hidden so a screen reader hears "Drawing block…" once, not every streamed chunk.
+ */
+function PendingBlock({ code }: { code: string }) {
+	const t = useT();
+	const [locale] = useLocale();
+	const tokens = estimateBlockTokens(code);
+	return (
+		<div className="dev3-ui dev3-block-pending" data-testid="harness-ui-block-pending">
+			<span role="status">{t("harness.uiBlockPending")}</span>
+			{tokens > 0 && (
+				<span className="dev3-block-pending-count" aria-hidden="true" data-testid="harness-ui-block-progress" data-tokens={tokens}>
+					{t.plural("harness.uiBlockTokens", tokens, { count: tokens.toLocaleString(locale) })}
+				</span>
+			)}
+		</div>
+	);
+}
+
+/** One ```dev3 fence in a harness reply: a placeholder with a live size estimate while it streams, then the sanitized block, drawn once. */
 export function InlineUiBlock({ code, isIncomplete }: Pick<CustomRendererProps, "code" | "isIncomplete">) {
 	const t = useT();
 	const block = useMemo(() => (isIncomplete ? null : sanitizeBlock(code)), [code, isIncomplete]);
-	if (!block) {
-		return (
-			<div className="dev3-ui dev3-block-pending" role="status" data-testid="harness-ui-block-pending">
-				{t("harness.uiBlockPending")}
-			</div>
-		);
-	}
+	if (!block) return <PendingBlock code={code} />;
 	if (!block.ok) return <BlockFallback code={code} reason={block.reason} />;
 	return (
 		<div

@@ -36,12 +36,44 @@ describe("```dev3 inline UI blocks in a harness reply", () => {
 
 	it("shows a placeholder while the fence is still arriving, never half the HTML", async () => {
 		const { rerender } = render(reply("Status:\n\n```dev3\n<div class=\"card\"><span class=\"pill\">par", true));
-		expect(await screen.findByTestId("harness-ui-block-pending")).toHaveTextContent("Drawing block…");
+		expect(await screen.findByTestId("harness-ui-block-pending")).toHaveTextContent(/^Drawing block…/);
 		expect(screen.queryByTestId("harness-ui-block")).toBeNull();
 		expect(screen.queryByText(/pill/)).toBeNull();
 		rerender(reply(fence(`<div class="card"><span class="pill">partial no more</span></div>`)));
 		expect(await screen.findByTestId("harness-ui-block")).toHaveTextContent("partial no more");
 		expect(screen.queryByTestId("harness-ui-block-pending")).toBeNull();
+	});
+
+	it("counts the streamed block's own size as an estimate, chunk by chunk, until the finished block replaces it", async () => {
+		const open = (html: string) => reply(`Status, with plenty of reply text that must not count.\n\n\`\`\`dev3\n${html}`, true);
+		const html = `<div class="card"><p>${"x".repeat(400)}</p></div>`;
+		const { rerender } = render(open(html.slice(0, 40)));
+		const tokensShown = async () => Number((await screen.findByTestId("harness-ui-block-progress")).dataset.tokens);
+		expect(await tokensShown()).toBe(10);
+		expect(screen.getByTestId("harness-ui-block-progress")).toHaveTextContent("≈10 tokens");
+		expect(screen.getByTestId("harness-ui-block-progress")).toHaveAttribute("aria-hidden", "true");
+		expect(screen.getByRole("status")).toHaveTextContent(/^Drawing block…$/);
+		rerender(open(html.slice(0, 200)));
+		expect(await tokensShown()).toBe(50);
+		rerender(open(html));
+		expect(await tokensShown()).toBe(Math.ceil(html.length / 4));
+		rerender(reply(fence(html)));
+		expect(await screen.findByTestId("harness-ui-block")).toHaveTextContent("x".repeat(400));
+		expect(screen.queryByTestId("harness-ui-block-pending")).toBeNull();
+		expect(screen.queryByTestId("harness-ui-block-progress")).toBeNull();
+	});
+
+	it("starts the next block in the same reply from zero", async () => {
+		const first = `<div class="card">${"y".repeat(800)}</div>`;
+		const body = (second: string) => `\`\`\`dev3\n${first}\n\`\`\`\n\nNext:\n\n\`\`\`dev3\n${second}`;
+		const { rerender } = render(reply(body(""), true));
+		expect(await screen.findByTestId("harness-ui-block")).toHaveTextContent("y".repeat(800));
+		expect(screen.getByTestId("harness-ui-block-pending")).toHaveTextContent(/^Drawing block…$/);
+		expect(screen.queryByTestId("harness-ui-block-progress")).toBeNull();
+		rerender(reply(body("<p>one</p>"), true));
+		const progress = await screen.findByTestId("harness-ui-block-progress");
+		expect(progress.dataset.tokens).toBe("3");
+		expect(progress).toHaveTextContent("≈3 tokens");
 	});
 
 	it("frames a table so it scrolls inside the column, and opens links in a new tab", async () => {
