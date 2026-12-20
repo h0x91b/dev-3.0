@@ -34,6 +34,7 @@ import {
 	hasLocalConfig,
 	saveConfigToWinningLayer,
 } from "../repo-config";
+import { effectiveClonePaths } from "../../shared/clone-paths";
 import type { Project, Dev3RepoConfig } from "../../shared/types";
 
 const TEST_DIR = join(tmpdir(), `dev3-repo-config-test-${process.pid}`);
@@ -1134,5 +1135,137 @@ describe("schema-aware saves and named layers", () => {
 		const result = editConfigFile(file, "env", "B", undefined);
 		expect(result.previous).toBe("2");
 		expect(JSON.parse(readFileSync(file, "utf-8"))).toEqual({});
+	});
+});
+
+describe("extraClonePaths — a personal list added to clonePaths", () => {
+	const WT_DIR = join(tmpdir(), `dev3-extra-clone-wt-${process.pid}`);
+
+	function writeCfg(dir: string, file: "config.json" | "config.local.json", obj: Record<string, unknown>): void {
+		const d = join(dir, ".dev3");
+		mkdirSync(d, { recursive: true });
+		writeFileSync(join(d, file), JSON.stringify(obj));
+	}
+	async function copied(project: Project, opts?: { foreignCode?: boolean }): Promise<string[]> {
+		return effectiveClonePaths(await resolveOperationalProjectConfig(project, WT_DIR, opts));
+	}
+
+	beforeEach(() => { mkdirSync(WT_DIR, { recursive: true }); });
+	afterEach(() => { rmSync(WT_DIR, { recursive: true, force: true }); });
+
+	it("committed clonePaths only: exactly that list", async () => {
+		writeCfg(WT_DIR, "config.json", { clonePaths: ["node_modules", "dist"] });
+		expect(await copied(makeProject())).toEqual(["node_modules", "dist"]);
+	});
+
+	it("main-local extra list only: clonePaths falls through and the extra list is added", async () => {
+		writeCfg(TEST_DIR, "config.local.json", { extraClonePaths: ["CLAUDE.local.md"] });
+		expect(await copied(makeProject({ clonePaths: [] }))).toEqual(["CLAUDE.local.md"]);
+		expect(await copied(makeProject())).toEqual(["node_modules", "CLAUDE.local.md"]);
+	});
+
+	it("committed list plus a personal one: union, committed first, no duplicates", async () => {
+		writeCfg(WT_DIR, "config.json", { clonePaths: ["node_modules", "dist/", ".env"] });
+		writeCfg(TEST_DIR, "config.local.json", {
+			clonePaths: ["ignored-because-the-worktree-commits-a-list"],
+			extraClonePaths: ["CLAUDE.local.md", "./node_modules", "dist", ".env"],
+		});
+		expect(await copied(makeProject())).toEqual(["node_modules", "dist/", ".env", "CLAUDE.local.md"]);
+	});
+
+	it("worktree-local clonePaths still wins for clonePaths, and the extra list still adds to it", async () => {
+		writeCfg(WT_DIR, "config.json", { clonePaths: ["node_modules"] });
+		writeCfg(WT_DIR, "config.local.json", { clonePaths: ["wt-local-cache"] });
+		writeCfg(TEST_DIR, "config.local.json", { extraClonePaths: ["CLAUDE.local.md"] });
+		const resolved = await resolveOperationalProjectConfig(makeProject(), WT_DIR);
+		expect(resolved.clonePaths).toEqual(["wt-local-cache"]);
+		expect(effectiveClonePaths(resolved)).toEqual(["wt-local-cache", "CLAUDE.local.md"]);
+	});
+
+	it("joins the extra lists of every layer, lowest layer first", async () => {
+		writeCfg(TEST_DIR, "config.json", { extraClonePaths: ["main-repo"] });
+		writeCfg(TEST_DIR, "config.local.json", { extraClonePaths: ["main-local", "shared"] });
+		writeCfg(WT_DIR, "config.json", { extraClonePaths: ["wt-repo"] });
+		writeCfg(WT_DIR, "config.local.json", { extraClonePaths: ["shared", "wt-local"] });
+		const resolved = await resolveOperationalProjectConfig(makeProject({ clonePaths: [] }), WT_DIR);
+		expect(resolved.extraClonePaths).toEqual(["main-repo", "main-local", "shared", "wt-repo", "wt-local"]);
+	});
+
+	it("clonePaths: [] turns off the shared list only; the personal list is still copied", async () => {
+		writeCfg(WT_DIR, "config.json", { clonePaths: [] });
+		writeCfg(TEST_DIR, "config.local.json", { extraClonePaths: ["CLAUDE.local.md"] });
+		const resolved = await resolveOperationalProjectConfig(makeProject(), WT_DIR);
+		expect(resolved.clonePaths).toEqual([]);
+		expect(effectiveClonePaths(resolved)).toEqual(["CLAUDE.local.md"]);
+	});
+
+	it("an empty extra list has no effect", async () => {
+		writeCfg(WT_DIR, "config.json", { clonePaths: ["node_modules"] });
+		writeCfg(TEST_DIR, "config.local.json", { extraClonePaths: [] });
+		const resolved = await resolveOperationalProjectConfig(makeProject(), WT_DIR);
+		expect(resolved.extraClonePaths).toBeUndefined();
+		expect(effectiveClonePaths(resolved)).toEqual(["node_modules"]);
+	});
+
+	it("a foreign-code worktree cannot add paths; the main checkout's personal list still applies", async () => {
+		writeCfg(WT_DIR, "config.json", { clonePaths: ["node_modules"], extraClonePaths: [".env", "../secrets"] });
+		writeCfg(WT_DIR, "config.local.json", { extraClonePaths: [".aws"] });
+		writeCfg(TEST_DIR, "config.local.json", { extraClonePaths: ["CLAUDE.local.md"] });
+		expect(await copied(makeProject(), { foreignCode: true })).toEqual(["node_modules", "CLAUDE.local.md"]);
+		expect(await copied(makeProject(), { foreignCode: false })).toEqual(["node_modules", "CLAUDE.local.md", ".env", "../secrets", ".aws"]);
+	});
+
+	it("leaves the projects.json and default layers alone when no file sets either key", async () => {
+		expect(await copied(makeProject())).toEqual(["node_modules"]);
+		expect(await copied(makeProject({ clonePaths: undefined }))).toEqual([]);
+		expect((await resolveOperationalProjectConfig(makeProject(), WT_DIR)).extraClonePaths).toBeUndefined();
+	});
+
+	it("provenance names the highest contributing layer, and an edit is never shadowed", async () => {
+		const { listConfigLayers, describeEditReach, configFilePath } = await import("../repo-config");
+		writeCfg(WT_DIR, "config.json", { extraClonePaths: ["a"] });
+		writeCfg(TEST_DIR, "config.local.json", { extraClonePaths: ["b"] });
+		const project = makeProject();
+		const resolved = await resolveOperationalProjectConfig(project, WT_DIR);
+		expect(resolveConfigProvenance(resolved, project, WT_DIR).extraClonePaths).toBe("repo");
+		const layers = listConfigLayers(project, WT_DIR);
+		expect(describeEditReach(layers, configFilePath(TEST_DIR, true), "extraClonePaths").shadowedBy).toBeUndefined();
+		const foreign = listConfigLayers(project, WT_DIR, { foreignCode: true });
+		expect(describeEditReach(foreign, configFilePath(WT_DIR, true), "extraClonePaths").ignoredAsForeign).toBe(true);
+	});
+});
+
+describe("extraClonePaths never lands in a committed file", () => {
+	const dir = join(TEST_DIR, ".dev3");
+	const read = (file: string) => JSON.parse(readFileSync(join(dir, file), "utf-8"));
+
+	it("a Settings save writes it to config.local.json, creating the file and its gitignore rule", async () => {
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "config.json"), JSON.stringify({ clonePaths: ["node_modules"], extraClonePaths: ["committed"] }));
+
+		const leftover = await saveConfigToWinningLayer(TEST_DIR, { extraClonePaths: ["CLAUDE.local.md"], setupScript: "x" });
+
+		expect(leftover).toEqual({ setupScript: "x" });
+		expect(read("config.local.json")).toEqual({ extraClonePaths: ["CLAUDE.local.md"] });
+		expect(read("config.json").extraClonePaths).toEqual(["committed"]);
+		expect(readFileSync(join(TEST_DIR, ".gitignore"), "utf-8")).toContain(".dev3/config.local.json");
+	});
+
+	it("saving an empty list removes the key from config.local.json", async () => {
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "config.local.json"), JSON.stringify({ extraClonePaths: ["a"], devScript: "d" }));
+		expect(await saveConfigToWinningLayer(TEST_DIR, { extraClonePaths: [] })).toEqual({});
+		expect(read("config.local.json")).toEqual({ devScript: "d" });
+	});
+
+	it("saving an empty list with no local file writes nothing", async () => {
+		expect(await saveConfigToWinningLayer(TEST_DIR, { extraClonePaths: [] })).toEqual({});
+		expect(existsSync(join(dir, "config.local.json"))).toBe(false);
+	});
+
+	it("migrateProjectConfig never copies it into config.json", async () => {
+		await migrateProjectConfig(makeProject({ setupScript: "bun install", extraClonePaths: ["CLAUDE.local.md"] }));
+		expect(read("config.json").setupScript).toBe("bun install");
+		expect(read("config.json").extraClonePaths).toBeUndefined();
 	});
 });

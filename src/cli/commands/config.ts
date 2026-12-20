@@ -161,6 +161,9 @@ export async function handleConfig(
 			: `Removed ${path} from ${result.file} (${was})\n`);
 		if (result.shadowedBy) {
 			process.stdout.write(`Note: the ${result.shadowedBy} layer also sets ${target.key} and wins, so the effective value is unchanged. \`dev3 config show\` lists the layers.\n`);
+			if (target.key === "clonePaths") {
+				process.stdout.write("To copy personal paths on top of the shared list, use `dev3 config set --local --main extraClonePaths <paths>` instead.\n");
+			}
 		}
 		if (result.ignoredAsForeign) {
 			process.stdout.write(`Note: this worktree holds foreign code, so dev3 ignores its ${target.key}; only the project's own checkout can supply it.\n`);
@@ -245,7 +248,7 @@ function handleSchema(args: ParsedArgs): void {
 			`dev3 project config, schema version ${CONFIG_SCHEMA_VERSION}`,
 			"Files: .dev3/config.json (committed, shared) and .dev3/config.local.json (personal, git-ignored).",
 			"Precedence, highest first: config.local.json, config.json, Project Settings, built-in default.",
-			"In a task worktree, its own two files outrank the project root's two files. env merges per variable.",
+			"In a task worktree, its own two files outrank the project root's two files. env merges per variable; extraClonePaths joins every layer.",
 			"",
 		];
 		for (const key of CONFIG_KEYS) {
@@ -273,8 +276,11 @@ function handleSchema(args: ParsedArgs): void {
 		`  Default:  ${describeDefault(key)}`,
 		`  Example:  ${JSON.stringify(example)}`,
 		`  Set:      dev3 config set ${key} '${exampleArg.replaceAll("'", "'\\''")}' [--local]`,
-		...(field.mergePerKey ? ["  Layers:   merged per entry across layers (set one with `dev3 config set " + key + ".<NAME> <value>`)"] : ["  Layers:   the highest layer that sets it wins"]),
+		`  Layers:   ${field.mergePerKey
+			? "merged per entry across layers (set one with `dev3 config set " + key + ".<NAME> <value>`)"
+			: field.unionAcrossLayers ? "joined across layers, every layer's entries added up" : "the highest layer that sets it wins"}`,
 		...(field.executes ? ["  Security: can run code, so dev3 ignores it from a foreign-code worktree"] : []),
+		...(!field.executes && field.trustedLayersOnly ? ["  Security: could copy your files, so dev3 ignores it from a foreign-code worktree"] : []),
 	];
 	process.stdout.write(lines.join("\n") + "\n");
 }

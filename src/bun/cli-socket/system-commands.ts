@@ -10,7 +10,7 @@ import { clearProjectFoldersCache } from "../project-folders";
 import * as repoConfig from "../repo-config";
 import { assertWriteStaysInside } from "../confined-write";
 import { projectConfigDir } from "../project-config-dir";
-import { COMMAND_BEARING_CONFIG_KEYS, resolveConfigPath } from "../../shared/config-schema";
+import { TRUSTED_LAYERS_ONLY_CONFIG_KEYS, getFieldSpec, resolveConfigPath } from "../../shared/config-schema";
 import type { Project, Task } from "../../shared/types";
 import { LAUNCH_ACTIVATE_METHOD, handleLaunchActivate } from "../launch-handoff";
 import { log, type Handler } from "./shared";
@@ -237,8 +237,9 @@ async function editConfigKey(params: Record<string, unknown>, mode: "set" | "uns
 	const local = params.local === true;
 	const base = params.main === true || !worktreePath ? project.path : worktreePath;
 	// A reviewed branch must not reach the trusted checkout's commands through its agent.
-	if (foreignCode && base !== worktreePath && COMMAND_BEARING_CONFIG_KEYS.has(key)) {
-		throw new Error(`${key} can run code, and this task holds foreign code: set it from the project's own checkout or Project Settings, not from this worktree.`);
+	if (foreignCode && base !== worktreePath && TRUSTED_LAYERS_ONLY_CONFIG_KEYS.has(key)) {
+		const reach = getFieldSpec(key).executes ? "can run code" : "copies files into every worktree";
+		throw new Error(`${key} ${reach}, and this task holds foreign code: set it from the project's own checkout or Project Settings, not from this worktree.`);
 	}
 	const file = repoConfig.configFilePath(base, local);
 	assertWriteStaysInside(base, file);

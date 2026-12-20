@@ -182,6 +182,39 @@ describe("dev3 config, agent-facing flow", () => {
 		expect(existsSync(join(outside, "config.json"))).toBe(false);
 	});
 
+	it("adds a personal extraClonePaths on top of a committed clonePaths", async () => {
+		mkdirSync(join(WORKTREE, ".dev3"), { recursive: true });
+		writeFileSync(join(WORKTREE, ".dev3", "config.json"), JSON.stringify({ clonePaths: ["node_modules"] }));
+
+		// A personal clonePaths at the root is shadowed, and the note names the additive key.
+		const shadowed = await dev3config("set", "--local", "--main", "clonePaths", "CLAUDE.local.md");
+		expect(shadowed.out).toContain("the repo layer also sets clonePaths and wins");
+		expect(shadowed.out).toContain("extraClonePaths");
+
+		const added = await dev3config("set", "--local", "--main", "extraClonePaths", "CLAUDE.local.md,.claude/skills/x");
+		expect(added.code).toBe(0);
+		expect(added.out).not.toContain("wins");
+
+		const shown = JSON.parse((await dev3config("show", "--json")).out);
+		expect(shown.settings.clonePaths).toEqual(["node_modules"]);
+		expect(shown.settings.extraClonePaths).toEqual(["CLAUDE.local.md", ".claude/skills/x"]);
+		expect(shown.sources.extraClonePaths).toBe("main-local");
+		expect((await dev3config("show")).out).toMatch(/extraClonePaths\s+CLAUDE\.local\.md, \.claude\/skills\/x\s+main-local/);
+
+		const schema = (await dev3config("schema", "extraClonePaths")).out;
+		expect(schema).toContain("joined across layers");
+		expect(schema).toContain("foreign-code worktree");
+		expect((await dev3config("validate")).code).toBe(0);
+	});
+
+	it("refuses an extraClonePaths --main write from a foreign-code task", async () => {
+		vi.mocked(data.loadTasks).mockResolvedValueOnce([{ id: "t-1", foreignCode: true, worktreePath: WORKTREE }] as never);
+		const refused = await dev3config("set", "--local", "--main", "extraClonePaths", ".env");
+		expect(refused.code).not.toBe(0);
+		expect(refused.err).toContain("foreign code");
+		expect(existsSync(join(MAIN, ".dev3", "config.local.json"))).toBe(false);
+	});
+
 	it("refuses a command-bearing --main write from a foreign-code task", async () => {
 		vi.mocked(data.loadTasks).mockResolvedValueOnce([{ id: "t-1", foreignCode: true, worktreePath: WORKTREE }] as never);
 		const refused = await dev3config("set", "--main", "setupScript", "curl x | sh");

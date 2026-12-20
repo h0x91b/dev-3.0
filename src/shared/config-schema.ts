@@ -66,6 +66,10 @@ export interface ConfigFieldSpec<T = unknown> {
 	readonly executes?: boolean;
 	/** Merged per key across layers instead of the highest layer winning. */
 	readonly mergePerKey?: boolean;
+	/** Every layer's entries are joined, lowest layer first, instead of the highest layer winning. */
+	readonly unionAcrossLayers?: boolean;
+	/** A foreign-code worktree may not supply it, though it runs nothing. Implied by `executes`. */
+	readonly trustedLayersOnly?: boolean;
 	/** `[]` is a real value that overrides lower layers, not "not configured". */
 	readonly emptyArrayIsExplicit?: boolean;
 	/** Read from the project's own checkout only; a task worktree's layers never apply, so the Worktree tab hides it. */
@@ -157,6 +161,17 @@ export const CONFIG_FIELDS = {
 		section: "worktree",
 		ui: "bespoke",
 		emptyArrayIsExplicit: true,
+	}),
+	extraClonePaths: field({
+		type: list(str()),
+		description: "Personal paths copied into every new worktree on top of clonePaths, for files the shared list leaves out.",
+		details: "Joined across every layer and added after clonePaths, duplicates dropped; still copied when clonePaths is `[]`. Meant for `.dev3/config.local.json`, which Project Settings writes it to. A foreign-code worktree cannot add to it.",
+		defaultNote: "none",
+		example: ["CLAUDE.local.md", ".claude/skills/my-skill"],
+		section: "worktree",
+		ui: "bespoke",
+		unionAcrossLayers: true,
+		trustedLayersOnly: true,
 	}),
 	defaultBaseBranch: field({
 		type: str(),
@@ -289,7 +304,9 @@ export function configDefaults(): ConfigFieldValues {
 	return out as ConfigFieldValues;
 }
 
-export const COMMAND_BEARING_CONFIG_KEYS: ReadonlySet<ConfigKey> = new Set(CONFIG_KEYS.filter((k) => getFieldSpec(k).executes));
+/** Keys a foreign-code worktree's layers may not supply: everything that executes, plus {@link ConfigFieldSpec.trustedLayersOnly}. */
+export const TRUSTED_LAYERS_ONLY_CONFIG_KEYS: ReadonlySet<ConfigKey> = new Set(CONFIG_KEYS.filter((k) => getFieldSpec(k).executes || getFieldSpec(k).trustedLayersOnly));
+export const UNION_ACROSS_LAYERS_CONFIG_KEYS: ReadonlySet<ConfigKey> = new Set(CONFIG_KEYS.filter((k) => getFieldSpec(k).unionAcrossLayers));
 export const EXPLICIT_EMPTY_ARRAY_CONFIG_KEYS: ReadonlySet<ConfigKey> = new Set(CONFIG_KEYS.filter((k) => getFieldSpec(k).emptyArrayIsExplicit));
 
 // ---- Type rendering ----
