@@ -209,6 +209,12 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		live.get(request.runId)?.steer(request.steer);
 		return;
 	}
+	if (request.op === "cancel-steer") {
+		// A turn still loading pi dropped its steers: nothing of it can reach the model.
+		const handle = live.get(request.runId);
+		post({ type: "steer-cancelled", requestId: request.requestId, outcome: handle ? handle.cancelSteer(request.steerId) : "not-running" });
+		return;
+	}
 	if (request.op === "confirm-answer") {
 		live.get(request.runId)?.answerConfirm(request);
 		return;

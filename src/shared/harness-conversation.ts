@@ -476,6 +476,12 @@ export interface HarnessQueuedMessage {
 	images: HarnessPromptImage[];
 }
 
+/**
+ * The user took a pending steer back. `recalled`: it can never reach the agent, and here it is whole; `delivered`: the
+ * agent already read it; `gone`: it no longer waits (sent in a later turn, or removed).
+ */
+export type HarnessSteerRecall = { status: "recalled"; message: HarnessQueuedMessage } | { status: "delivered" } | { status: "gone" };
+
 /** How many of the newest run starts the host sends and the view keeps: an older run settled long ago. */
 export const MAX_RUN_STARTS = 50;
 

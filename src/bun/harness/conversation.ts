@@ -27,6 +27,7 @@ import type {
 	HarnessQueue,
 	HarnessQueueItem,
 	HarnessQueuedMessage,
+	HarnessSteerRecall,
 	HarnessSteerResult,
 	HarnessUserPart,
 	HarnessSubagentTranscript,
@@ -44,7 +45,7 @@ import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { runLockLive } from "./lock";
 import { createLogger } from "../logger";
-import { enqueueInbox, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
+import { enqueueInbox, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
 import { batchParts, pastedTextOf, splitComposedPrompt, withUserParts } from "./user-parts";
 import { checkPromptPastes, composePrompt } from "./prompt-pastes";
 import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn } from "./run-turn";
@@ -141,7 +142,7 @@ interface TaskTurn {
 	/** Its numbers, the session's usage after its newest model call, and their pushes; set once it started. */
 	stats?: { tracker: TurnStatsTracker; usage: LiveUsage; push: TrailingThrottle; before: Promise<HarnessUsage | null> };
 	/** The user's steers for this run by inbox id, in the order they were sent; `delivered` once pi took one. */
-	steers: Map<string, { delivered: boolean; typed: string; parts?: HarnessUserPart[]; images: number; pastes: number }>;
+	steers: Map<string, { delivered: boolean; recalled?: true; typed: string; parts?: HarnessUserPart[]; images: number; pastes: number }>;
 	/** Set as the run's `run-end` is being written: a steer from then on is queued, never recorded against this run. */
 	closed?: true;
 	/** The model's context window, for the steer's refusal past it; null when unknown. */
@@ -201,6 +202,9 @@ export class HarnessQueueWaitsError extends Error {
 }
 
 /** A queue a user steer can no longer go into because no turn of this dev3 will take it. */
+/** How long a recalled steer is handed back again to a view that lost the first answer (a reconnect, say). */
+const RECALL_KEPT_MS = 10 * 60_000;
+
 export class HarnessQueueItemGoneError extends Error {
 	constructor() {
 		super("That queued message was already sent");
@@ -432,6 +436,10 @@ export class HarnessConversations {
 	private claimed = new Map<string, Set<string>>();
 	/** The latest queue push per task, so a view that awaited an approval's expiry never lands over a newer one. */
 	private queueSeq = new Map<string, number>();
+	/** Recalls in flight, by task and steer: a second click joins the first instead of racing it. */
+	private recalls = new Map<string, Promise<HarnessSteerRecall>>();
+	/** What recent recalls handed back: a view whose answer was lost on the wire asks again and gets it again. */
+	private recalledSteers = new Map<string, { message: HarnessQueuedMessage; at: number }>();
 
 	constructor(private deps: ConversationDeps) {}
 
@@ -612,7 +620,7 @@ export class HarnessConversations {
 		const items = this.ordered(project, task).map((message) => queueItem(message, log.get(message.id)));
 		const entry = this.turns.get(task.id);
 		for (const [id, steer] of entry?.steers ?? []) {
-			if (!steer.delivered) items.push({ id, kind: "steer", text: clip(steer.typed, QUEUE_ROW_CHARS), images: steer.images, pastes: steer.pastes });
+			if (!steer.delivered && !steer.recalled) items.push({ id, kind: "steer", text: clip(steer.typed, QUEUE_ROW_CHARS), images: steer.images, pastes: steer.pastes });
 		}
 		const idle = !entry;
 		const view: HarnessQueue = { items, together: readQueueSettings(dir).together, held: idle && lastRunHeld(ledger), waitsFor: null };
@@ -719,6 +727,67 @@ export class HarnessConversations {
 		removeInboxMessages(this.dir(project, task.id), [id]);
 		this.pushQueued(project, task);
 		return message;
+	}
+
+	/**
+	 * Takes the user's pending steer back for editing, only while the agent can still never see it: the worker decides that
+	 * against pi's own drain. Asking twice for one steer gets one answer, and a recalled one is handed back again for a while.
+	 */
+	recallSteer(project: StorageProject & { id: string }, task: ConversationTask, id: string): Promise<HarnessSteerRecall> {
+		this.assertEnabled();
+		const key = `${task.id}\u0000${id}`;
+		const now = this.deps.now?.() ?? Date.now();
+		for (const [each, kept] of this.recalledSteers) if (now - kept.at > RECALL_KEPT_MS) this.recalledSteers.delete(each);
+		const kept = this.recalledSteers.get(key);
+		if (kept) return Promise.resolve({ status: "recalled", message: kept.message });
+		const running = this.recalls.get(key);
+		if (running) return running;
+		const recall = this.recallOnce(project, task, id).then((result) => {
+			if (result.status === "recalled") this.recalledSteers.set(key, { message: result.message, at: this.deps.now?.() ?? Date.now() });
+			return result;
+		});
+		this.recalls.set(key, recall);
+		const forget = () => void this.recalls.delete(key);
+		recall.then(forget, forget);
+		return recall;
+	}
+
+	private async recallOnce(project: StorageProject & { id: string }, task: ConversationTask, id: string): Promise<HarnessSteerRecall> {
+		const entry = this.turns.get(task.id);
+		const steer = entry?.steers.get(id);
+		// Not this turn's steer (any more): pi never took it if it waits in the queue again, as a run-end hands back.
+		if (!entry || !steer) return this.recallQueued(project, task, id);
+		if (steer.delivered) return { status: "delivered" };
+		// Recalled long enough ago that its answer is no longer kept.
+		if (steer.recalled) return { status: "gone" };
+		const dir = this.dir(project, task.id);
+		const filed = readInboxMessage(dir, id);
+		if (!filed) return { status: "gone" };
+		const message = ownMessage(filed);
+		// A closed turn ended in the worker already: what pi did not take by then it never takes.
+		if (!entry.closed && entry.worker && entry.runId) {
+			const outcome = await entry.worker.cancelSteer(entry.runId, id).catch(() => "not-running" as const);
+			if (outcome === "taken") return { status: "delivered" };
+		}
+		if (steer.delivered) return { status: "delivered" };
+		// The turn was released meanwhile: a drain may already have sent it, so only a message still waiting comes back.
+		if (this.turns.get(task.id) !== entry) return this.recallQueued(project, task, id);
+		// Its run-end still names it undelivered, which it is; with its file gone it never waits in the queue again.
+		steer.recalled = true;
+		removeInboxMessages(dir, [id]);
+		this.pushQueued(project, task);
+		return { status: "recalled", message };
+	}
+
+	/** No longer this turn's steer: back from the queue if it waits there, else delivered when a turn of pi's took it. */
+	private recallQueued(project: StorageProject & { id: string }, task: ConversationTask, id: string): HarnessSteerRecall {
+		try {
+			return { status: "recalled", message: this.takeQueued(project, task, id) };
+		} catch (error) {
+			if (!(error instanceof HarnessQueueItemGoneError)) throw error;
+			const taken = this.claimed.get(task.id)?.has(id) || inboxLedgerState(readLedger(this.dir(project, task.id))).taken.has(id);
+			return { status: taken ? "delivered" : "gone" };
+		}
 	}
 
 	/** The user's edit of their queued message's text, in place: its pastes and images stay. */

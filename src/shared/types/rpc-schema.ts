@@ -34,7 +34,7 @@ import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState
 import type { TaskPriority } from "./task-priority";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
-import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessUsage } from "../harness-conversation";
+import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessUsage } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -984,6 +984,11 @@ export type AppRPCSchema = {
 			takeQueuedHarnessMessage: {
 				params: { taskId: string; projectId: string; id: string };
 				response: HarnessQueuedMessage;
+			};
+			/** Takes the user's pending steer back for editing, only while the agent can never see it; idempotent per steer. */
+			recallHarnessSteer: {
+				params: { taskId: string; projectId: string; id: string };
+				response: HarnessSteerRecall;
 			};
 			/** Rewrites the typed text of the user's own queued message; its pastes and images stay. */
 			updateQueuedHarnessMessage: {

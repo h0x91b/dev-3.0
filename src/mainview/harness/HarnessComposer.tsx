@@ -2,7 +2,8 @@ import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObj
 import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { AgentSkillInfo } from "../../shared/types";
 import { useT, type TranslationKey } from "../i18n";
-import { api } from "../rpc";
+import { api, getRpcConnectionState } from "../rpc";
+import { RPC_STATUS_EVENT } from "../diagnostics";
 import { _resetHarnessModels, cachedHarnessModels, loadHarnessModels } from "./model-lists";
 import type { Route } from "../state";
 import { isTouchPrimary } from "../utils/platform";
@@ -18,7 +19,7 @@ import type { HarnessTurnEnd } from "./useHarnessConversation";
 import { admitImages, base64Bytes, hasFiles, filesOf, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
 import { chipText, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage, windowRefusal } from "./composer-pastes";
 import { AttachmentTray } from "./AttachmentTray";
-import HarnessQueueTray, { SteerIcon } from "./HarnessQueueTray";
+import HarnessQueueTray, { type SteerRecallOutcome, SteerIcon } from "./HarnessQueueTray";
 
 const NO_ACCOUNT_MESSAGE = {
 	none: "harness.noAccount",
@@ -63,12 +64,99 @@ export function _hasAttachmentDraft(taskId: string): boolean {
 /** The message this window last sent per task, until its turn shows whether the prompt reached the model. */
 const sent = new Map<string, { text: string; runId: string | null } & Attachments>();
 
+/** A message taken back from the queue goes first, the draft after it: nothing typed is overwritten. */
+const joinDraft = (back: string, typed: string) => (typed.trim() ? `${back}\n\n${typed}` : back);
+
+/** The taken-back message's attachments first; the draft's own join where the limits leave room, as during an edit's load (review 2701 N3). */
+function joinAttachments(back: Attachments, draft: Attachments, typed: string): Attachments & { refused: TrayRefusal[] } {
+	const admitted = admitImages(back.images, draft.images.map((image) => ({ type: image.mimeType, size: image.bytes })));
+	const pastes = [...back.pastes];
+	const refused = [...admitted.refused];
+	for (const paste of draft.pastes) {
+		const reason = pasteRefusal(pastes, typed, paste.text);
+		if (reason) refused.push(reason);
+		else pastes.push(paste);
+	}
+	return { images: [...back.images, ...admitted.admitted.map((index) => draft.images[index])], pastes, refused: [...new Set(refused)] };
+}
+
+/** Steers being taken back, by task and id: a recall outlives a task switch, and lands in that task's draft. */
+const recalls = new Map<string, Promise<{ outcome: SteerRecallOutcome; error?: string }>>();
+const recallWatchers = new Set<() => void>();
+/** The composer showing a task, to take a recalled steer straight into its box. */
+const recallTargets = new Map<string, (message: HarnessQueuedMessage) => void>();
+/** What came of a recall that ended while its task was not on screen: said once the task shows again. */
+const recallNotices = new Map<string, { outcome: SteerRecallOutcome; error?: string }>();
+/** A recall the wire lost is asked again: the host answers it once and keeps that answer for ten minutes. */
+const RECALL_RETRY_MS = [1_000, 4_000, 15_000, 60_000];
+const recallKey = (taskId: string, id: string) => `${taskId}\u0000${id}`;
+const recallingOf = (taskId: string) => new Set([...recalls.keys()].filter((key) => key.startsWith(`${taskId}\u0000`)).map((key) => key.slice(taskId.length + 1)));
+
+/** Waits `ms`, then for the connection to come back (up to five minutes): a retry into a dead socket only fails again. */
+function recallPause(ms: number): Promise<void> {
+	return new Promise((resolve) => {
+		setTimeout(() => {
+			if (getRpcConnectionState() === "connected") return resolve();
+			const done = () => {
+				clearTimeout(timer);
+				window.removeEventListener(RPC_STATUS_EVENT, onStatus);
+				resolve();
+			};
+			const onStatus = (event: Event) => (event as CustomEvent<{ state: string }>).detail?.state === "connected" && done();
+			const timer = setTimeout(done, 5 * 60_000);
+			window.addEventListener(RPC_STATUS_EVENT, onStatus);
+		}, ms);
+	});
+}
+
+/** A recalled message for a task whose composer is not on screen: it waits in that task's draft. */
+function keepRecalled(taskId: string, message: HarnessQueuedMessage): void {
+	const typed = drafts.get(taskId) ?? "";
+	const text = joinDraft(message.text, typed);
+	drafts.set(taskId, text);
+	const joined = joinAttachments(trayOf(message), attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS, text);
+	rememberAttachmentDraft(taskId, joined);
+}
+
+/** Takes steer `id` back, once however often it is asked; a recalled message lands in its task's draft exactly once. */
+function recallSteer(projectId: string, taskId: string, id: string): Promise<{ outcome: SteerRecallOutcome; error?: string }> {
+	const key = recallKey(taskId, id);
+	const running = recalls.get(key);
+	if (running) return running;
+	const recall = (async (): Promise<{ outcome: SteerRecallOutcome; error?: string }> => {
+		for (let attempt = 0; ; attempt++) {
+			try {
+				const result = await api.request.recallHarnessSteer({ projectId, taskId, id });
+				if (result.status === "recalled") {
+					const target = recallTargets.get(taskId);
+					if (target) target(result.message);
+					else keepRecalled(taskId, result.message);
+				}
+				return { outcome: result.status };
+			} catch (err) {
+				if (attempt >= RECALL_RETRY_MS.length) return { outcome: "failed", error: String((err as Error)?.message ?? err) };
+				await recallPause(RECALL_RETRY_MS[attempt]);
+			}
+		}
+	})();
+	recalls.set(key, recall);
+	for (const watch of recallWatchers) watch();
+	void recall.then(() => {
+		recalls.delete(key);
+		for (const watch of recallWatchers) watch();
+	});
+	return recall;
+}
+
 /** Tests only: what the composer remembers lives for the app, so each test starts without it. */
 export function _resetComposerMemory(): void {
 	drafts.clear();
 	attachmentDrafts.clear();
 	clearedDrafts.clear();
 	sent.clear();
+	recalls.clear();
+	recallTargets.clear();
+	recallNotices.clear();
 	_resetHarnessModels();
 	skillList = null;
 	_resetUsageLive();
@@ -175,7 +263,9 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 		setImages(draft.images);
 		setPastes(draft.pastes);
 		setRefused(clearedDrafts.delete(taskId) ? ["cleared"] : []);
-		setError(null);
+		const notice = recallNotices.get(taskId);
+		recallNotices.delete(taskId);
+		setError(notice ? recallMessage(notice) : null);
 	}, [taskId]);
 
 	// Editing borrows the box: the draft waits and comes back when the edit is sent or cancelled.
@@ -246,6 +336,12 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 	}, [editing?.entryId]);
 	const editingId = useRef<string | null>(null);
 	const pulling = useRef(false);
+	const textRef = useRef(text);
+	textRef.current = text;
+	const editingRef = useRef(editing);
+	editingRef.current = editing;
+	const shownTask = useRef(taskId);
+	shownTask.current = taskId;
 	editingId.current = editing?.entryId ?? null;
 
 	useEffect(() => {
@@ -563,6 +659,66 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 			pulling.current = false;
 		}
 	};
+	// A steer taken back lands in front of whatever is in the box, typed while it travelled included; the caret stays put.
+	const takeRecalled = (message: HarnessQueuedMessage) => {
+		const back = trayOf(message);
+		if (editingRef.current) {
+			// Editing borrows the box: the steer waits in the draft that comes back when the edit ends.
+			const waiting = joinDraft(message.text, stash.current ?? drafts.get(taskId) ?? "");
+			stash.current = waiting;
+			drafts.set(taskId, waiting);
+			const joined = joinAttachments(back, stashedAttachments.current ?? attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS, waiting);
+			stashedAttachments.current = { images: joined.images, pastes: joined.pastes };
+			rememberAttachmentDraft(taskId, stashedAttachments.current);
+			setError(t("harness.steerRecalledAfterEdit"));
+			return;
+		}
+		const input = inputRef.current;
+		const typed = textRef.current;
+		const caret = input && document.activeElement === input ? input.selectionStart : null;
+		const restored = joinDraft(message.text, typed);
+		updateText(restored);
+		const joined = joinAttachments(back, { images: imagesRef.current, pastes: pastesRef.current }, restored);
+		updateImages(joined.images);
+		updatePastes(joined.pastes);
+		setRefused(joined.refused);
+		requestAnimationFrame(() => {
+			const box = inputRef.current;
+			if (!box) return;
+			const at = caret === null ? message.text.length : caret + restored.length - typed.length;
+			box.focus();
+			box.setSelectionRange(at, at);
+		});
+	};
+	const takeRecalledRef = useRef(takeRecalled);
+	takeRecalledRef.current = takeRecalled;
+	useEffect(() => {
+		const target = (message: HarnessQueuedMessage) => takeRecalledRef.current(message);
+		recallTargets.set(taskId, target);
+		return () => {
+			if (recallTargets.get(taskId) === target) recallTargets.delete(taskId);
+		};
+	}, [taskId]);
+	const [, setRecallTick] = useState(0);
+	useEffect(() => {
+		const watch = () => setRecallTick((tick) => tick + 1);
+		recallWatchers.add(watch);
+		return () => void recallWatchers.delete(watch);
+	}, []);
+	const recallMessage = ({ outcome, error }: { outcome: SteerRecallOutcome; error?: string }) =>
+		outcome === "delivered" ? t("harness.steerRecallTooLate") : outcome === "gone" ? t("harness.steerRecallGone") : outcome === "failed" ? t("harness.steerRecallFailed", { error: error ?? "" }) : null;
+	const recall = async (item: HarnessQueueItem): Promise<SteerRecallOutcome> => {
+		const from = taskId;
+		setError(null);
+		const result = await recallSteer(projectId, from, item.id);
+		if (result.outcome === "recalled") return result.outcome;
+		if (shownTask.current === from && recallTargets.has(from)) {
+			setError(recallMessage(result));
+			requestAnimationFrame(() => inputRef.current?.focus());
+		} else recallNotices.set(from, result);
+		return result.outcome;
+	};
+
 	// An edit whose row went out meanwhile comes back into the box, so the typing is not lost (review 2744 W2).
 	const restoreEdit = (edited: string) => {
 		updateText(text.trim() ? `${text}\n\n${edited}` : edited);
@@ -748,7 +904,7 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 					</div>
 				)}
 				<div className="flex flex-col">
-				<HarnessQueueTray projectId={projectId} taskId={taskId} queue={queue} running={running} onError={setError} onRestore={restoreEdit} />
+				<HarnessQueueTray projectId={projectId} taskId={taskId} queue={queue} running={running} onError={setError} onRestore={restoreEdit} onRecall={recall} recalling={recallingOf(taskId)} />
 				<div
 					className={`relative flex flex-col gap-1 rounded-[22px] border border-edge bg-raised p-1.5 shadow-[0_10px_30px_rgb(var(--dev3-shadow)/0.14)] transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent/15 ${dragging ? "ring-2 ring-accent/60" : ""}`}
 					data-testid="harness-composer-box"

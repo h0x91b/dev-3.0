@@ -1611,6 +1611,112 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { between: betweenOut, early: earlyOut, final: finalOut, stopped: { ...stoppedOut, flushedStored }, queued: queuedOut, single: { stored: singleStored } };
 	},
 
+	async "recall-steer"() {
+		// The user takes a pending steer back (the tray's ×) against a real pi in the worker: what the model receives is the proof.
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const tasks = new Map<string, { id: string; worktreePath: string; accountId: string }>();
+		const home = join(workDir, "recall-home");
+		const conversations = new HarnessConversations({
+			saveAccount: async () => {},
+			dev3Home: home,
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-steer" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async (ids) => tasks.get(ids.taskId) ?? null,
+		});
+		const project = { id: "p-recall", path: join(workDir, "recall-project") };
+		const taskFor = (id: string) => {
+			const task = { id, worktreePath: worktree, accountId: "contract" };
+			tasks.set(id, task);
+			return task;
+		};
+		const ended = (runId: string) => pushes.some((p) => p.runId === runId && p.kind === "turn-ended");
+		const runsOf = (taskId: string) => [...new Set(pushes.filter((p) => p.taskId === taskId && p.kind === "turn-started").map((p) => p.runId))];
+		const delivered = (taskId: string) => pushes.filter((p) => p.taskId === taskId && p.kind === "steer-delivered").map((p) => (p.kind === "steer-delivered" ? p.prompt : ""));
+		// Every message of every request the model got, as sent: a recalled steer must be in none of them.
+		const reached = (from: number, words: string) => fake.requests.slice(from).some((r) => r.raw.some((message) => message.includes(words)));
+		const storedUser = async (task: { id: string; worktreePath: string; accountId: string }) =>
+			(await conversations.conversation(project, task)).messages.filter((m) => m.role === "user").map((m) => (m.role === "user" ? m.text : ""));
+		const undelivered = (taskId: string, runId: string) =>
+			(readLedger(harnessTaskDataDir(home, project, taskId)).find((r) => r.type === "run-end" && r.runId === runId) as { steersUndelivered?: string[] } | undefined)?.steersUndelivered ?? [];
+		const settle = async (taskId: string) => {
+			await Bun.sleep(400);
+			return runsOf(taskId).length;
+		};
+
+		// Taken back while the bash call runs: pi had it queued for the next step, and the next request goes without it.
+		const between = taskFor("t-recall-between");
+		let from = fake.requests.length;
+		const run = await conversations.send(project, between, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === run.runId && p.kind === "tool-started"), "the bash call");
+		const typed = "steer: recalled words\n  second line";
+		const steered = await conversations.steer(project, between, typed);
+		const id = (steered as { id: string }).id;
+		const recall = await conversations.recallSteer(project, between, id);
+		const queueAfterRecall = (await conversations.conversation(project, between)).queue.items.length;
+		await waitFor(() => ended(run.runId), "the recalled turn's end");
+		const betweenOut = {
+			steered: steered.mode,
+			recall,
+			queueAfterRecall,
+			reached: reached(from, "recalled words"),
+			requests: fake.requests.slice(from).filter((r) => r.model === "fake-steer").length,
+			delivered: delivered(between.id),
+			undelivered: undelivered(between.id, run.runId).includes(id),
+			runs: await settle(between.id),
+			stored: await storedUser(between),
+		};
+
+		// Two steers and a peer's message: only the recalled one stays away, the other steer still lands in this run.
+		const adjacent = taskFor("t-recall-adjacent");
+		from = fake.requests.length;
+		const adjacentRun = await conversations.send(project, adjacent, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === adjacentRun.runId && p.kind === "tool-started"), "the adjacent bash call");
+		conversations.enqueue(project, adjacent, "after: from a peer");
+		await conversations.steer(project, adjacent, "steer: keep this one");
+		const away = (await conversations.steer(project, adjacent, "steer: take this back")) as { id: string };
+		const adjacentRecall = await conversations.recallSteer(project, adjacent, away.id);
+		await waitFor(() => runsOf(adjacent.id).length === 2 && ended(runsOf(adjacent.id)[1]), "the peer message's turn");
+		const adjacentOut = {
+			recall: adjacentRecall.status,
+			delivered: delivered(adjacent.id),
+			keptReached: reached(from, "keep this one"),
+			awayReached: reached(from, "take this back"),
+			peerReached: reached(from, "from a peer"),
+			stored: await storedUser(adjacent),
+		};
+
+		// Too late: pi took it at the step boundary, so the recall says delivered and hands nothing back.
+		const late = taskFor("t-recall-late");
+		from = fake.requests.length;
+		const lateRun = await conversations.send(project, late, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === lateRun.runId && p.kind === "tool-started"), "the late bash call");
+		const lateSteer = (await conversations.steer(project, late, "steer: already read")) as { id: string };
+		await waitFor(() => delivered(late.id).length === 1, "the late steer's delivery");
+		const lateRecall = await conversations.recallSteer(project, late, lateSteer.id);
+		await waitFor(() => ended(lateRun.runId), "the late turn's end");
+		const lateOut = { recall: lateRecall, reached: reached(from, "already read"), delivered: delivered(late.id), runs: await settle(late.id) };
+
+		// Sent while the session still loads: buffered in the worker, taken back before pi ever saw it.
+		const early = taskFor("t-recall-early");
+		from = fake.requests.length;
+		const earlyRun = await conversations.send(project, early, "work on it");
+		const earlySteer = (await conversations.steer(project, early, "steer: never loaded")) as { id: string };
+		const earlyRecall = await conversations.recallSteer(project, early, earlySteer.id);
+		await waitFor(() => ended(earlyRun.runId), "the early turn's end");
+		const earlyOut = { recall: earlyRecall.status, reached: reached(from, "never loaded"), runs: await settle(early.id), delivered: delivered(early.id) };
+
+		await worker.terminate();
+		return { between: betweenOut, adjacent: adjacentOut, late: lateOut, early: earlyOut };
+	},
+
 	async "conversation-tools"() {
 		// H3a end to end: a real pi turn that thinks, runs bash, then answers; its pushes and its stored blocks.
 		setOwnHarnessEnabled(true);
