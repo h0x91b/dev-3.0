@@ -17,7 +17,7 @@ const collapsedTasks = new Set<string>();
 
 const ICON_BUTTON = "ghost flex size-7 shrink-0 items-center justify-center !rounded-lg !border-transparent !p-0 text-fg-3 hover:!translate-y-0 hover:!border-transparent hover:bg-elevated-hover hover:text-fg max-sm:size-9 [@media(pointer:coarse)]:size-9";
 
-/** Rows the user can move: steers are already pi's, it takes them at the next step. */
+/** Rows the user can move: steers are already pi's, it takes them at the next step, so they lead the tray. */
 const movable = (item: HarnessQueueItem) => item.kind !== "steer";
 
 function senderName(item: HarnessQueueItem): string | null {
@@ -90,7 +90,8 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError }: Harnes
 	const byId = new Map(queue.items.map((item) => [item.id, item]));
 	const moving = queue.items.filter(movable);
 	const ordered = order ? order.flatMap((id) => (byId.has(id) ? [byId.get(id) as HarnessQueueItem] : [])) : moving;
-	const items = [...ordered, ...queue.items.filter((item) => !movable(item))];
+	const steers = queue.items.filter((item) => !movable(item));
+	const items = [...steers, ...ordered];
 	const own = items.filter((item) => item.kind === "you");
 	const tabStop = items.some((item) => item.id === focusId) ? focusId : items[0]?.id;
 
@@ -241,7 +242,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError }: Harnes
 					? t(queue.together ? "harness.queueTogetherHint" : "harness.queueOneByOneHint")
 					: null;
 	const flushLabel = running ? (own.length ? t("harness.steerAllNow") : null) : queue.waitsFor ? null : t("harness.sendNow");
-	const count = moving.length + queue.items.filter((item) => !movable(item)).length;
+	const count = moving.length + steers.length;
 
 	return (
 		<section
@@ -295,7 +296,8 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError }: Harnes
 			</header>
 			{!collapsed && (
 				<ul id={`harness-queue-${taskId}`} aria-label={t("harness.queueListLabel")} className="mt-0.5 flex max-h-[9.75rem] flex-col gap-0.5 overflow-y-auto" onDragOver={(e) => dragId && e.preventDefault()} onDrop={onDrop} data-testid="harness-queue-list">
-					{items.map((item, index) => {
+					{items.map((item, row) => {
+						const index = row - steers.length;
 						const mine = item.kind === "you";
 						const isEditing = editing?.id === item.id;
 						const position = ordered.indexOf(item) + 1;

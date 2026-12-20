@@ -3230,21 +3230,23 @@ describe("steering a running turn and queueing for after it", () => {
 		await waitFor(() => expect(input().value).toBe("newer, whole"));
 	});
 
-	it("moves a focused row with Alt+arrows and announces where it went; agent rows move but cannot be edited", async () => {
+	it("moves a focused row with Alt+arrows and announces where it went; agent rows move but cannot be edited, and a steer leads and stays put", async () => {
 		const queue = { ...NO_QUEUE, items: [queueItem("q1", "one"), queueItem("c1", "cpu is high", { kind: "agent", from: { kind: "task", ref: "seq:2526", role: "coordinator" } }), queueItem("s1", "print the seed", { kind: "steer" })] };
 		request.getHarnessConversation.mockResolvedValue(running({ queue }));
 		renderView();
 		const rows = await screen.findAllByTestId("harness-queue-item");
-		expect(rows.map((row) => row.dataset.kind)).toEqual(["you", "agent", "steer"]);
-		expect(within(rows[1]).queryByTestId("harness-queue-item-edit")).toBeNull();
-		expect(within(rows[1]).getByText("seq:2526")).toBeInTheDocument();
-		expect(within(rows[2]).getByTestId("harness-queue-steer-pending")).toHaveTextContent("Lands after the current step");
-		expect(within(rows[2]).queryByTestId("harness-queue-handle")).toBeNull();
-		rows[0].focus();
-		fireEvent.keyDown(rows[0], { key: "ArrowDown", code: "ArrowDown", altKey: true });
+		expect(rows.map((row) => row.dataset.kind)).toEqual(["steer", "you", "agent"]);
+		expect(within(rows[2]).queryByTestId("harness-queue-item-edit")).toBeNull();
+		expect(within(rows[2]).getByText("seq:2526")).toBeInTheDocument();
+		expect(within(rows[0]).getByTestId("harness-queue-steer-pending")).toHaveTextContent("Lands after the current step");
+		expect(within(rows[0]).queryByTestId("harness-queue-handle")).toBeNull();
+		rows[1].focus();
+		fireEvent.keyDown(rows[1], { key: "ArrowUp", code: "ArrowUp", altKey: true });
+		expect(request.reorderHarnessQueue).not.toHaveBeenCalled();
+		fireEvent.keyDown(rows[1], { key: "ArrowDown", code: "ArrowDown", altKey: true });
 		await waitFor(() => expect(request.reorderHarnessQueue).toHaveBeenCalledWith({ ...ids, ids: ["c1", "q1"] }));
 		expect(screen.getByTestId("harness-queue-announcement")).toHaveTextContent("Moved to position 2 of 2");
-		expect(screen.getAllByTestId("harness-queue-item").map((row) => row.dataset.kind)).toEqual(["agent", "you", "steer"]);
+		expect(screen.getAllByTestId("harness-queue-item").map((row) => row.dataset.kind)).toEqual(["steer", "agent", "you"]);
 	});
 
 	it("edits a queued message in place: Enter saves the whole text, Escape cancels", async () => {
