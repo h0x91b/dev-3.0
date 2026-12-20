@@ -9,6 +9,7 @@ import type {
 	HarnessUserPart,
 } from "../../shared/harness-conversation";
 import { api } from "../rpc";
+import { pendingDecisions, publishDecisionCount } from "./decision-count";
 
 /** A streamed block: a tool's output and result live in the tools overlay, keyed by its call id. */
 export type HarnessLiveBlock = Exclude<HarnessBlock, { kind: "tool" }> | Omit<Extract<HarnessBlock, { kind: "tool" }>, "result">;
@@ -162,6 +163,11 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		window.addEventListener(HARNESS_EVENT, onEvent);
 		return () => window.removeEventListener(HARNESS_EVENT, onEvent);
 	}, [projectId, taskId, reload]);
+
+	// The dock tab and the Show pill count what waits on the user while no Session panel is on screen.
+	useEffect(() => {
+		if (state.status === "ready") publishDecisionCount(taskId, pendingDecisions(state.conversation));
+	}, [state, taskId]);
 
 	const setModel = useCallback(
 		async (model: HarnessModelRef | null) => {

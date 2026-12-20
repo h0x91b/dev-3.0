@@ -8,6 +8,8 @@ import { ApprovalCard } from "../../harness/HarnessApproval";
 import { QuestionCard } from "../../components/HarnessConversationView";
 import { branchStatusCacheKey, clearBranchStatusCache, writeCachedBranchStatus } from "../../components/task-info-panel/branchStatusCache";
 import { SESSION_MAX_FILES, SessionPanel } from "../session-panel";
+import { decisionCount, resetDecisionCounts } from "../../harness/decision-count";
+import type { TaskInlineDiffRequest } from "../../components/task-inline-diff";
 import { APPROVAL_DECISION, DecisionDock, questionDecision } from "../../harness/DecisionDock";
 import { markSeen, resetLastSeenForTests, useLastSeenMarker } from "../../harness/last-seen";
 import type { TaskPanelPresentation } from "../registry";
@@ -56,23 +58,24 @@ function branch(paths: string[]): BranchStatus {
 const TASK = { id: "t1", projectId: "p1", worktreePath: "/wt/t1", baseBranch: "main" } as Task;
 const PROJECT = { id: "p1", defaultBaseBranch: "main", defaultCompareRef: "origin/develop" } as Project;
 
-type PanelOptions = { presentation?: TaskPanelPresentation; withApproval?: boolean; project?: Project; cards?: ReactNode };
+type PanelOptions = { presentation?: TaskPanelPresentation; withApproval?: boolean; project?: Project; cards?: ReactNode; openDiff?: (request: TaskInlineDiffRequest) => void };
 
 function renderPanel(options: PanelOptions = {}) {
 	return render(panelTree(options));
 }
 
-function panelTree({ presentation = "docked", withApproval = false, project = PROJECT, cards }: PanelOptions = {}) {
+function panelTree({ presentation = "docked", withApproval = false, project = PROJECT, cards, openDiff }: PanelOptions = {}) {
 	return (
 		<I18nProvider>
 			<div data-task-workspace="t1">{withApproval && <ApprovalCard approval={APPROVAL} onDecide={async () => {}} />}{cards}</div>
-			<SessionPanel ctx={{} as Context} taskId="t1" task={TASK} project={project} presentation={presentation} close={() => {}} />
+			<SessionPanel ctx={{} as Context} taskId="t1" task={TASK} project={project} presentation={presentation} close={() => {}} openDiff={openDiff} />
 		</I18nProvider>
 	);
 }
 
 beforeEach(() => {
 	clearBranchStatusCache();
+	resetDecisionCounts();
 	request.getHarnessConversation.mockReset();
 	request.getBranchStatus.mockReset();
 	Element.prototype.scrollIntoView = vi.fn();
@@ -89,8 +92,13 @@ describe("Session panel", () => {
 		request.getBranchStatus.mockResolvedValue(branch(["src/a.ts"]));
 		renderPanel({ withApproval: true });
 
-		expect(await screen.findByText("Approve or deny taskkill /F /IM conpty.exe")).toBeTruthy();
-		expect(screen.getByText("Answer: Which fix should I ship?")).toBeTruthy();
+		const approvalRow = await screen.findByTestId("session-approval");
+		expect(approvalRow.textContent).toBe("Approve or deny taskkill /F /IM conpty.exe");
+		// The command reads as code, the way the chat shows it.
+		expect(approvalRow.querySelector("code")?.textContent).toBe("taskkill /F /IM conpty.exe");
+		expect(screen.getByTestId("session-question").textContent).toBe("Which fix should I ship?");
+		// The tab and the Show pill read the same count while this panel is not on screen.
+		expect(decisionCount("t1")).toBe(2);
 		expect(screen.getByText("Waiting on you · 2")).toBeTruthy();
 		expect(screen.getByTestId("session-queued").textContent).toBe("2 messages queued");
 		// The run is parked on the user, so it is not "working".
@@ -116,7 +124,7 @@ describe("Session panel", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ approval: { ...APPROVAL, subagent: { id: "call_1", label: "scan logs" } }, runningRunId: "r1" }));
 		request.getBranchStatus.mockResolvedValue(branch([]));
 		renderPanel({ withApproval: true });
-		expect(await screen.findByText("Subagent “scan logs” asks: approve or deny taskkill /F /IM conpty.exe")).toBeTruthy();
+		expect((await screen.findByTestId("session-approval")).textContent).toBe("Subagent “scan logs” asks: approve or deny taskkill /F /IM conpty.exe");
 	});
 
 	it("brings the waiting question into focus, not an earlier answered one", async () => {
@@ -285,7 +293,8 @@ describe("Session panel", () => {
 			expect(screen.getByTestId("session-since").querySelector("h3")?.textContent).toBe("Since you left · 14 min");
 			vi.mocked(Date.now).mockRestore();
 			expect(screen.getByTestId("session-since-reply").textContent).toBe("Found the cause: the terminal still holds the folder.");
-			expect(since.textContent).toContain("1 reply · 1 file changed");
+			// One reply is the row itself; a count would only repeat it.
+			expect(since.textContent).not.toContain("1 reply");
 			expect(screen.getByTestId("session-since-file").textContent).toBe("src/f1.ts");
 			expect(screen.queryByTestId("session-since-partial")).toBeNull();
 			// Nothing waits on the user, so the summary leads.
@@ -312,6 +321,50 @@ describe("Session panel", () => {
 			const order = [...screen.getByTestId("session-panel").querySelectorAll("section")].map((section) => section.dataset.testid);
 			expect(order.indexOf("session-waiting")).toBeLessThan(order.indexOf("session-since"));
 		});
+	});
+
+	it("counts the replies and gives a since-you-left file the branch's +/−", async () => {
+		const reply = (id: string, text: string) => ({ id, at: "x", role: "assistant" as const, blocks: [{ kind: "text" as const, text }] });
+		request.getHarnessConversation.mockResolvedValue(conversation({
+			messages: [
+				{ id: "u0", at: "x", role: "user", text: "Fix it" },
+				reply("a1", "Looking."),
+				{ id: "a2", at: "x", role: "assistant", blocks: [{ kind: "tool", id: "e1", name: "edit", args: { path: "src/b.ts" }, result: { text: "", isError: false } }, { kind: "text", text: "Fixed." }] },
+			],
+		}));
+		request.getBranchStatus.mockResolvedValue(branch(["src/a.ts", "src/b.ts"]));
+		localStorage.clear();
+		resetLastSeenForTests();
+		markSeen("t1", "u0", Date.now() - 60_000);
+		function Seen() {
+			useLastSeenMarker("t1", "a2");
+			return null;
+		}
+		renderPanel({ cards: <Seen /> });
+
+		const since = await screen.findByTestId("session-since");
+		expect(since.textContent).toContain("2 replies");
+		await waitFor(() => expect(since.textContent).toContain("+2 −1"));
+	});
+
+	it("opens a changed file in the branch diff, against the panel's compare ref", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		request.getBranchStatus.mockResolvedValue(branch(["src/a.ts"]));
+		const openDiff = vi.fn();
+		renderPanel({ openDiff });
+
+		const row = await screen.findByTestId("session-file");
+		expect(row.tagName).toBe("BUTTON");
+		fireEvent.click(row);
+		expect(openDiff).toHaveBeenCalledWith({ mode: "branch", pinMode: true, compareRef: "origin/develop", compareLabel: "origin/develop", focusFile: "src/a.ts" });
+	});
+
+	it("lists files as plain rows when no diff can open", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		request.getBranchStatus.mockResolvedValue(branch(["src/a.ts"]));
+		renderPanel();
+
+		expect((await screen.findByTestId("session-file")).tagName).toBe("DIV");
 	});
 
 	it("loads nothing while it is not the tab on screen", () => {
