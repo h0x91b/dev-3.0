@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../rpc", () => ({
@@ -34,8 +35,9 @@ function renderApp() {
 
 const PROJECTS: Record<string, string> = { p1: "dev-3.0", p2: "homebrew-dev3" };
 
-function merge(n: number, projectId = "p1"): Promise<CompletionOfferAnswer | null> {
+function merge(n: number, projectId = "p1", extra: { asksAtOnce?: boolean } = {}): Promise<CompletionOfferAnswer | null> {
 	return offerCompletion({
+		...extra,
 		taskId: `t${n}`,
 		projectId,
 		kind: "merge",
@@ -113,6 +115,14 @@ describe("several branch-merged offers", () => {
 		expect(screen.queryByTestId("merge-batch-dialog")).toBeNull();
 	});
 
+	it("asks a lone offer the user asked for (git refresh) at once, without the settle wait", async () => {
+		_setMergeSettleMsForTests(5_000);
+		renderApp();
+		await act(async () => { void merge(1, "p1", { asksAtOnce: true }); });
+		await flush();
+		expect(await screen.findByText("The branch is in the base branch")).toBeInTheDocument();
+	});
+
 	it("a lone offer waits out the settle window, so a burst from one poll opens as one list", async () => {
 		_setMergeSettleMsForTests(200);
 		renderApp();
@@ -178,6 +188,79 @@ describe("several branch-merged offers", () => {
 		await waitFor(() => expect(screen.queryByTestId("merge-batch-dialog")).toBeNull());
 	});
 
+	it("focuses no answer button, so a stray Enter completes nothing", async () => {
+		renderApp();
+		let answers!: Promise<CompletionOfferAnswer | null>[];
+		await act(async () => { answers = [merge(1), merge(2)]; });
+		await flush();
+		const complete = await screen.findByTestId("merge-batch-complete");
+		// Past both the click arming and the keyboard guard's quiet window: Enter is a live key now.
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, Math.max(MERGE_BATCH_ARM_MS, UNSOLICITED_DIALOG_QUIET_MS) + 50)); });
+		expect(document.activeElement).not.toBe(complete);
+		expect(document.activeElement).not.toBe(screen.getByTestId("merge-batch-not-now"));
+
+		await userEvent.keyboard("{Enter}");
+		expect(await pending(answers[0]!)).toBe("pending");
+		expect(await pending(answers[1]!)).toBe("pending");
+		expect(startCompletionSoundBatch).not.toHaveBeenCalled();
+		expect(screen.getByTestId("merge-batch-dialog")).toBeInTheDocument();
+	});
+
+	it("leaves a late row the user never ticked pending after Complete, and asks it afresh", async () => {
+		renderApp();
+		let answers!: Promise<CompletionOfferAnswer | null>[];
+		await act(async () => { answers = [merge(1), merge(2)]; });
+		await flush();
+		await screen.findByTestId("merge-batch-dialog");
+		await armed();
+		await act(async () => { answers.push(merge(3, "p2")); });
+		await flush();
+		expect(screen.getAllByTestId("merge-batch-row")).toHaveLength(3);
+
+		fireEvent.click(screen.getByTestId("merge-batch-complete"));
+		await expect(Promise.all(answers.slice(0, 2))).resolves.toEqual([true, true]);
+		expect(await pending(answers[2]!)).toBe("pending");
+		expect(startCompletionSoundBatch).toHaveBeenCalledWith(["t1", "t2"]);
+
+		// The row nobody looked at asks again, still unticked and New: a second Complete click finishes nothing.
+		const rows = await screen.findAllByTestId("merge-batch-row");
+		expect(rows.map((r) => r.dataset.taskId)).toEqual(["t3"]);
+		expect(rows[0]!.dataset.checked).toBeUndefined();
+		expect(rows[0]).toHaveTextContent("New");
+		await armed();
+		fireEvent.click(screen.getByTestId("merge-batch-complete"));
+		expect(await pending(answers[2]!)).toBe("pending");
+		expect(startCompletionSoundBatch).toHaveBeenCalledTimes(1);
+		// Not now on a list of nothing but New rows means them: it closes.
+		fireEvent.click(screen.getByTestId("merge-batch-not-now"));
+		await expect(answers[2]).resolves.toBe(false);
+		await waitFor(() => expect(screen.queryByTestId("merge-batch-dialog")).toBeNull());
+	});
+
+	it("answers a late row with the rest once the user ticked it, and leaves an unticked one out of Not now", async () => {
+		renderApp();
+		let answers!: Promise<CompletionOfferAnswer | null>[];
+		await act(async () => { answers = [merge(1), merge(2)]; });
+		await flush();
+		await screen.findByTestId("merge-batch-dialog");
+		await armed();
+		await act(async () => { answers.push(merge(3), merge(4)); });
+		await flush();
+		const ticked = screen.getAllByTestId("merge-batch-row").find((r) => r.dataset.taskId === "t3")!;
+		fireEvent.click(within(ticked).getByRole("checkbox"));
+
+		fireEvent.click(screen.getByTestId("merge-batch-not-now"));
+		await expect(Promise.all(answers.slice(0, 3))).resolves.toEqual([false, false, false]);
+		expect(await pending(answers[3]!)).toBe("pending");
+		const left = await screen.findAllByTestId("merge-batch-row");
+		expect(left.map((r) => r.dataset.taskId)).toEqual(["t4"]);
+		expect(left[0]!.dataset.checked).toBeUndefined();
+		await armed();
+		fireEvent.click(screen.getByTestId("merge-batch-not-now"));
+		await expect(answers[3]).resolves.toBe(false);
+		await waitFor(() => expect(screen.queryByTestId("merge-batch-dialog")).toBeNull());
+	});
+
 	it("answers every row Not now from the button and from Esc", async () => {
 		renderApp();
 		let answers!: Promise<CompletionOfferAnswer | null>[];
@@ -202,8 +285,12 @@ describe("several branch-merged offers", () => {
 		let answers!: Promise<CompletionOfferAnswer | null>[];
 		await act(async () => { answers = [merge(1), merge(2)]; });
 		await flush();
-		fireEvent.click(await screen.findByTestId("merge-batch-complete"));
+		const complete = await screen.findByTestId("merge-batch-complete");
+		expect(complete).toHaveAttribute("aria-disabled", "true");
+		fireEvent.click(complete);
 		expect(await pending(answers[0]!)).toBe("pending");
+		await armed();
+		expect(complete).not.toHaveAttribute("aria-disabled");
 	});
 
 	it("lets one row opt out with I'll complete it myself, and keeps the rest in the list", async () => {
