@@ -22,7 +22,7 @@ import {
 import { argsHash } from "../approvals";
 import { visibleApprovalText } from "../../../shared/visible-text";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
-import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
+import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGE_CHARS, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
 import { appendLedger, readLedger } from "../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
 import { HarnessInboxTakenError } from "../run-turn";
@@ -225,6 +225,22 @@ describe("harness conversations", () => {
 		release();
 		await settledPushes();
 		expect(requests[0].model).toBeUndefined();
+	});
+
+	it("refuses a message past 80% of the model's context window, naming both, and sends it on a model that holds it", async () => {
+		const listed = [
+			{ provider: "fake", id: "small", name: "Small", contextWindow: 10_000 },
+			{ provider: "fake", id: "big", name: "Big", contextWindow: 1_000_000 },
+		];
+		const small = service({ defaultModel: () => ({ provider: "fake", id: "small" }) }, undefined, null, { models: () => listed });
+		// 8,001 tokens by four characters each: one past 80% of 10,000.
+		await expect(small.conversations.send(project, task, "x", { pastes: ["p".repeat(32_000)] })).rejects.toThrow(/about 8,0\d\d tokens, and fake\/small holds 10,000: pick a model with a larger context/);
+		expect(requests).toEqual([]);
+		const big = service({ defaultModel: () => ({ provider: "fake", id: "big" }) }, undefined, null, { models: () => listed });
+		await big.conversations.send(project, task, "x", { pastes: ["p".repeat(32_000)] });
+		release();
+		await settledPushes();
+		expect(requests).toHaveLength(1);
 	});
 
 	it("gives every turn the task's env and the harness protocol, read again for each turn (H4c)", async () => {
@@ -1269,7 +1285,7 @@ describe("harness conversations", () => {
 			expect(pushes.filter((push) => push.kind === "queued").map((push) => (push as { count: number }).count)).toEqual([1, 2]);
 			expect((await conversations.conversation(project, task)).queued).toBe(2);
 			mkdirSync(join(taskDir(), INBOX_DIR), { recursive: true });
-			writeFileSync(join(taskDir(), INBOX_DIR, "000000000000000-big.json"), JSON.stringify({ id: "big", at: "x", text: "x".repeat(MAX_MESSAGE_CHARS + 1) }));
+			writeFileSync(join(taskDir(), INBOX_DIR, "000000000000000-big.json"), JSON.stringify({ id: "big", at: "x", text: "x".repeat(MAX_INBOX_MESSAGE_CHARS + 1) }));
 			expect((await conversations.conversation(project, task)).queued).toBe(2);
 			expect(dropped).toEqual([expect.objectContaining({ id: "big", reason: "oversized" })]);
 		});
@@ -1665,7 +1681,11 @@ describe("harness conversations", () => {
 		it("queues nothing empty, oversized, or while the setting is off", () => {
 			const { conversations } = service();
 			expect(() => conversations.enqueue(project, task, "   ")).toThrow("empty");
-			expect(() => conversations.enqueue(project, task, "x".repeat(MAX_MESSAGE_CHARS + 1))).toThrow("limited");
+			// Below the user's own limit: what another agent delivers cannot fill a turn with a megabyte.
+			expect(MAX_INBOX_MESSAGE_CHARS).toBeLessThan(MAX_MESSAGE_CHARS);
+			expect(() => conversations.enqueue(project, task, "x".repeat(MAX_INBOX_MESSAGE_CHARS + 1))).toThrow("limited to 100000");
+			expect(() => conversations.enqueue(project, task, "x".repeat(MAX_INBOX_MESSAGE_CHARS))).not.toThrow();
+			rmSync(join(taskDir(), INBOX_DIR), { recursive: true, force: true });
 			setOwnHarnessEnabled(false);
 			expect(() => conversations.enqueue(project, task, "hi")).toThrow();
 			expect(inboxFiles()).toEqual([]);

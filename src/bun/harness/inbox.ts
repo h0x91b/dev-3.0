@@ -16,6 +16,11 @@ export const INBOX_LOG_FILE = "messages.jsonl";
 /** Past either bound a new message is refused, so a task nothing drains cannot fill the disk. */
 export const MAX_INBOX_MESSAGES = 50;
 export const MAX_INBOX_BYTES = 2_000_000;
+/**
+ * What another agent, a hand-off or a description can deliver in one message, and one turn takes from the inbox: below
+ * the user's own limit, so traffic nobody typed cannot fill a turn with a megabyte.
+ */
+export const MAX_INBOX_MESSAGE_CHARS = 100_000;
 /** An unreadable file older than this is no longer being written: it is dropped, not skipped forever. */
 export const TORN_INBOX_FILE_MS = 5 * 60_000;
 

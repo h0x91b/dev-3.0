@@ -22,6 +22,7 @@ const request = vi.hoisted(() => ({
 	readHarnessPastedText: vi.fn(),
 	readHarnessImage: vi.fn(async () => ({ dataUrl: null })),
 	compactHarnessConversation: vi.fn(),
+	setHarnessModel: vi.fn(),
 }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 vi.mock("../../toast", () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
@@ -156,6 +157,26 @@ describe("pasted text chips in the composer (A2)", () => {
 		fireEvent.change(box, { target: { value: "short" } });
 		expect(screen.getByTestId("harness-send")).toBeEnabled();
 		expect(refusals()).not.toContain("messageTotal");
+	});
+
+	it("holds Send for a draft past 80% of the model's context, naming both, and lets it go on a model that holds it", async () => {
+		request.listHarnessModels.mockResolvedValue([
+			{ provider: "fake", id: "fake-vision", name: "Fake Vision", images: true, contextWindow: 16_000 },
+			{ provider: "fake", id: "fake-big", name: "Fake Big", contextWindow: 1_000_000 },
+		]);
+		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice: { ...choice, model: { provider: "fake", id: "fake-big" } } });
+		await renderView();
+		await waitFor(() => expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("Fake Vision"));
+		paste("z".repeat(80_000));
+		expect(chips()).toHaveLength(1);
+		expect(screen.getByTestId("harness-send")).toBeDisabled();
+		expect(refusals()).toEqual(["contextWindow"]);
+		expect(screen.getByTestId("harness-tray-refused")).toHaveTextContent("This message is about 20k tokens, and Fake Vision holds 16k: pick a model with a larger context, or remove a pasted text.");
+		fireEvent.click(screen.getByTestId("harness-settings-chip"));
+		fireEvent.click(screen.getByTestId("harness-settings-model"));
+		fireEvent.click(await screen.findByRole("option", { name: /Fake Big/ }));
+		await waitFor(() => expect(screen.getByTestId("harness-send")).toBeEnabled());
+		expect(refusals()).toEqual([]);
 	});
 
 	it("shows the running prompt's chips before the session stores the message", async () => {

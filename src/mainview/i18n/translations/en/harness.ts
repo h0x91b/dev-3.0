@@ -131,6 +131,7 @@ const harness = {
 	"harness.pasteRefusedCount": "A message takes at most {max} pasted texts.",
 	"harness.pasteRefusedTotal": "That paste would take this message past {max} characters.",
 	"harness.messageRefusedTotal": "This message is past {max} characters: shorten it or remove a pasted text.",
+	"harness.messageRefusedWindow": "This message is about {tokens} tokens, and {model} holds {window}: pick a model with a larger context, or remove a pasted text.",
 	"harness.attachmentsCleared": "This draft's attachments were cleared to save memory.",
 	"harness.attachments": "Attachments",
 	"harness.pastedText": "Pasted text",

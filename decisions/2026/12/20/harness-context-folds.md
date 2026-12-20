@@ -55,9 +55,8 @@ paste's longest run, so a fence scan finds them by exact offsets.
 - Older builds (N-2) ignore the `dev3-context-fold` entries, as pi does every plain custom entry, and never render a
   user message's edit, so the message shows whole there. A model running on an older build still sees the marker,
   which names `context_read`, a tool that build does not have.
-- The composer refuses messages over 100,000 characters (`MAX_MESSAGE_CHARS`). A 150 KB log therefore reaches a
-  conversation only through a file or a tool, not a paste. Folding makes raising that limit possible, but it is not
-  raised here.
+- The composer refused messages over 100,000 characters (`MAX_MESSAGE_CHARS`), so a 150 KB log reached a conversation
+  only through a file or a tool. `decisions/2026/12/20/harness-message-limit-1mb.md` raised it to about 1 MB.
 
 ## Alternatives considered
 

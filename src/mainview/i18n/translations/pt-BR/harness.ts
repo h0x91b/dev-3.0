@@ -131,6 +131,7 @@ const harness = {
 	"harness.pasteRefusedCount": "Uma mensagem aceita no máximo {max} textos colados.",
 	"harness.pasteRefusedTotal": "Com esse texto colado, a mensagem passaria de {max} caracteres.",
 	"harness.messageRefusedTotal": "Esta mensagem passa de {max} caracteres: encurte-a ou remova um texto colado.",
+	"harness.messageRefusedWindow": "Esta mensagem tem cerca de {tokens} tokens e {model} comporta {window}: escolha um modelo com mais contexto ou remova um texto colado.",
 	"harness.attachmentsCleared": "Os anexos deste rascunho foram removidos para liberar memória.",
 	"harness.attachments": "Anexos",
 	"harness.pastedText": "Texto colado",

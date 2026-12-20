@@ -28,7 +28,7 @@ import type {
 	HarnessSubagentTranscript,
 	FailedAgentExtension,
 } from "../../shared/harness-conversation";
-import { composedPromptLength, editableMessageId, isHarnessThinkingLevel, MAX_MESSAGE_CHARS } from "../../shared/harness-conversation";
+import { composedPromptLength, editableMessageId, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, overContextWindow } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -39,7 +39,7 @@ import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessio
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { runLockLive } from "./lock";
-import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox, readInboxLog, removeInboxMessages } from "./inbox";
+import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, MAX_INBOX_MESSAGE_CHARS, readInbox, readInboxLog, removeInboxMessages } from "./inbox";
 import { batchParts, pastedTextOf, splitComposedPrompt, withUserParts } from "./user-parts";
 import { checkPromptPastes, composePrompt } from "./prompt-pastes";
 import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn } from "./run-turn";
@@ -436,7 +436,7 @@ export class HarnessConversations {
 		this.assertEnabled();
 		// Listing models loads no extension: the plain worker answers, and the extension store stays off this read path.
 		const models = await this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: "" }).models();
-		// In launch order, so the head is what a task with no model runs (`launchDefault`), and the chip can say so.
+		// In launch order, so the head is what a task with no model runs (`turnModel`), and the chip can say so.
 		const ordered = dev3ModelOrder(models.map((model) => ({ ...model, selector: `${model.provider}/${model.id}` })), this.deps.defaultModel(accountId));
 		return ordered.map(({ thinkingLevels, selector: _selector, ...model }) => {
 			const levels = (thinkingLevels ?? []).filter(isHarnessThinkingLevel);
@@ -445,16 +445,19 @@ export class HarnessConversations {
 	}
 
 	/**
-	 * The model a turn with no model of its own runs: the head of the list the Launch dialog preselects from, never
-	 * pi's per-provider default, which may be an older model (review 2661 S3). Null when the list cannot be read.
+	 * The model a turn runs and its context window. With none picked, the head of the list the Launch dialog preselects
+	 * from, never pi's per-provider default, which may be an older model (review 2661 S3). A list that cannot be read
+	 * leaves the default null and the window unknown.
 	 */
-	private async launchDefault(worker: HarnessAccountWorker, accountId: string): Promise<HarnessModelRef | null> {
+	private async turnModel(worker: HarnessAccountWorker, accountId: string, picked: HarnessModelRef | null): Promise<{ model: HarnessModelRef | null; contextWindow: number | null }> {
 		try {
 			const listed = (await worker.models()).map((model) => ({ ...model, selector: `${model.provider}/${model.id}` }));
 			const head = dev3ModelOrder(listed, this.deps.defaultModel(accountId))[0];
-			return head ? { provider: head.provider, id: head.id } : null;
+			const model = picked ?? (head ? { provider: head.provider, id: head.id } : null);
+			const info = model ? listed.find((entry) => entry.provider === model.provider && entry.id === model.id) : undefined;
+			return { model, contextWindow: info?.contextWindow ?? null };
 		} catch {
-			return null;
+			return { model: picked, contextWindow: null };
 		}
 	}
 
@@ -484,7 +487,7 @@ export class HarnessConversations {
 	private waiting(project: StorageProject & { id: string }, task: ConversationTask) {
 		const dir = this.dir(project, task.id);
 		const onDrop = (drop: InboxDrop) => this.deps.dropped?.({ projectId: project.id, taskId: task.id }, drop);
-		return readInbox(dir, readLedger(dir), { maxChars: MAX_MESSAGE_CHARS, onDrop });
+		return readInbox(dir, readLedger(dir), { maxChars: MAX_INBOX_MESSAGE_CHARS, onDrop });
 	}
 
 	private pushQueued(project: StorageProject & { id: string }, task: ConversationTask): void {
@@ -507,7 +510,7 @@ export class HarnessConversations {
 		if (!options.hold && this.closing.has(task.id)) throw new Error("This harness task is being stopped: it takes no messages");
 		const message = text.trim();
 		if (!message) throw new Error("An empty message is not sent");
-		if (message.length > MAX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_MESSAGE_CHARS} characters`);
+		if (message.length > MAX_INBOX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_INBOX_MESSAGE_CHARS} characters`);
 		// Sweeps the files of answered messages first, so they do not count against the inbox's bound.
 		this.waiting(project, task);
 		const { id } = enqueueInbox(this.dir(project, task.id), message, { first: options.first, origin: options.origin });
@@ -538,7 +541,7 @@ export class HarnessConversations {
 			if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id)) return;
 			// A newer dev3 continued this conversation: every turn would be refused, so nothing is taken.
 			if (this.runState(project, live).newerVersion) return;
-			const batch = inboxBatch(this.waiting(project, live), MAX_MESSAGE_CHARS);
+			const batch = inboxBatch(this.waiting(project, live), MAX_INBOX_MESSAGE_CHARS);
 			if (batch.length === 0) return;
 			try {
 				const parts = batchParts(batch, readInboxLog(this.dir(project, live.id)));
@@ -797,7 +800,12 @@ export class HarnessConversations {
 			await this.fixAccount(project, task, account);
 			entry.extensions = await turnAgentExtensions(task, this.activeAgentExtensions);
 			entry.worker = this.deps.worker({ ...(await this.deps.account(choice.accountId)), extensionSet: entry.extensions.set });
-			const model = choice.model ?? (await this.launchDefault(entry.worker, choice.accountId));
+			const { model, contextWindow } = await this.turnModel(entry.worker, choice.accountId, choice.model);
+			// The composer says so before Send; this is the same refusal for a caller that did not ask first.
+			if (overContextWindow(prompt.length, contextWindow)) {
+				const name = model ? `${model.provider}/${model.id}` : "this model";
+				throw new Error(`This message is about ${messageTokens(prompt.length).toLocaleString("en-US")} tokens, and ${name} holds ${(contextWindow as number).toLocaleString("en-US")}: pick a model with a larger context, or send less`);
+			}
 			const decide = (records: LedgerRecord[]) => this.turnDecision(task, records, inboxIds !== undefined, approval);
 			return await this.start(project, task, prompt, { ...choice, model }, entry, release, inboxIds, parts, decide);
 		} catch (error) {
