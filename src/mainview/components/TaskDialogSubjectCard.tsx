@@ -3,6 +3,7 @@ import LabelChip from "./LabelChip";
 import PriorityBadge from "./PriorityBadge";
 import { useProjectPrivacy } from "../sensitive-projects";
 import { TaskSeqLink } from "./TaskSeqLink";
+import { TaskRefText } from "./TaskRefText";
 import { openTaskBySeq } from "../task-ref-open";
 import { useT } from "../i18n";
 
@@ -142,7 +143,8 @@ function TaskDialogSubjectCard({
 					</div>
 				)}
 			</div>
-			{body && <div className={`text-fg-2 text-sm leading-relaxed mt-1.5 whitespace-pre-line ${mask}`}>{body}</div>}
+			{/* The overview is agent-written: its `<pr:N>` / `<seq:N>` read as the app's chips. */}
+			{body && <div className={`text-fg-2 text-sm leading-relaxed mt-1.5 whitespace-pre-line ${mask}`}><TaskRefText text={body} contextProjectId={projectId} taskId={taskId} pathLinks={false} /></div>}
 			{labels && labels.length > 0 && (
 				<div className={`flex items-center flex-wrap gap-1 mt-2 ${mask}`}>
 					{labels.map((label) => (

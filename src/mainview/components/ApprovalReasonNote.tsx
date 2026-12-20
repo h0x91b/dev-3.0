@@ -1,11 +1,13 @@
 import type { ApprovalReason } from "../../shared/approval-reason";
 import { useT } from "../i18n";
 import { useProjectPrivacy } from "../sensitive-projects";
+import { TaskRefText } from "./TaskRefText";
 import { renderTaskLinks, taskLinkSlot, taskTitleSlot, type TaskSeqLinkSpec } from "./TaskSeqLink";
 
 /**
  * Why an agent asks for an approval-gated action (`--reason`). The text is
- * agent-supplied, so it renders as a plain text node — never HTML or markdown.
+ * agent-supplied, so it renders as plain text — never HTML or markdown — with its
+ * `<seq:N>` / `<pr:N>` references as chips.
  * `projectId` is the target board, `requesterProjectId` the asker's: either one
  * being sensitive blurs the note in streamer mode. `fromLink` makes the asking task's `#seq` and title open it.
  */
@@ -23,7 +25,8 @@ function ApprovalReasonNote({ reason, tone = "accent", projectId, requesterProje
 		>
 			<figcaption className={`text-fg-3 text-xs font-medium truncate ${mask}`}>{renderTaskLinks(label, { from: fromLink })}</figcaption>
 			<blockquote className={`m-0 text-fg text-sm leading-relaxed whitespace-pre-line break-words max-h-32 overflow-y-auto ${mask}`}>
-				{reason.text}
+				{/* A bare `<seq:N>` resolves on the asking agent's board. */}
+				<TaskRefText text={reason.text} contextProjectId={requesterProjectId ?? fromLink?.projectId ?? projectId} pathLinks={false} />
 			</blockquote>
 		</figure>
 	);
