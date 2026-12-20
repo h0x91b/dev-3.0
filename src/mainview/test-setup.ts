@@ -5,6 +5,7 @@ import { storageIsWritable } from "./utils/storage";
 import { resetRememberedFiltersForTests } from "./hooks/useRememberedFilter";
 import { resetUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
 import { resetUserInputActivity } from "./user-input-activity";
+import { pollWaitForFaster } from "../../test-wait-for";
 
 // Loading all four locale dictionaries cost ~100 ms per file, and most files only render English:
 // the others throw on access unless the file carries REAL_LOCALES_PRAGMA.
@@ -222,3 +223,5 @@ afterAll(() => {
 	_actTally.clear();
 	_origConsoleError(`act(): updates outside act(...) — ${tally}`);
 });
+
+pollWaitForFaster(vi);
