@@ -11,6 +11,7 @@ vi.mock("../../rpc", () => ({
 			getSharedMediaUrl: vi.fn(),
 			openImageFile: vi.fn().mockResolvedValue(undefined),
 			revealImageFile: vi.fn().mockResolvedValue(undefined),
+			copyImageToClipboard: vi.fn().mockResolvedValue(undefined),
 			uploadImageBase64: vi.fn(),
 		},
 	},
@@ -22,6 +23,13 @@ const frameStill = vi.hoisted(() => ({
 	composeCompareStill: vi.fn(async (_a: string | null, _b: string | null) => "QUI=" as string | null),
 }));
 vi.mock("../../utils/frame-still", () => frameStill);
+
+// happy-dom has no Electrobun bridge, so the default is remote; file actions are checked on the desktop path.
+const platform = vi.hoisted(() => ({ remote: true }));
+vi.mock("../../utils/platform", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../utils/platform")>()),
+	isRemote: () => platform.remote,
+}));
 
 import { api } from "../../rpc";
 import type { ReviewComment } from "../../../shared/review";
@@ -176,6 +184,116 @@ describe("TaskImageViewer A/B compare — images", () => {
 		expect(screen.queryByTestId("image-viewer-compare")).toBeNull();
 		key("v", "KeyV");
 		expect(screen.queryByTestId("compare-stage")).toBeNull();
+	});
+});
+
+// Every header action on a stored file used to act on A alone; in compare it asks which version.
+describe("TaskImageViewer A/B compare — header file actions pick A or B", () => {
+	const IMAGES = [img("one", "v1.png"), img("two", "v2.png")];
+	// Real base64, because a download decodes it: "ONE" and "TWO".
+	const BYTES: Record<string, string> = { "/wt/shared-images/one.png": "T05F", "/wt/shared-images/two.png": "VFdP" };
+	beforeEach(() => {
+		platform.remote = false;
+		(mockedApi.request.readImageBase64 as ReturnType<typeof vi.fn>).mockImplementation(async ({ path }: { path: string }) => ({ dataUrl: `data:image/png;base64,${BYTES[path]}` }));
+	});
+	afterEach(() => { platform.remote = true; });
+
+	function spyDownload() {
+		const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:img");
+		const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+		const names: string[] = [];
+		const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+			names.push(this.download);
+		});
+		return { names, restore: () => { createObjectURL.mockRestore(); revokeObjectURL.mockRestore(); click.mockRestore(); } };
+	}
+
+	async function openCompare() {
+		renderViewer(IMAGES, 1);
+		await userEvent.click(await screen.findByTestId("image-viewer-compare"));
+		await screen.findByTestId("compare-stage");
+		await waitFor(() => expect(screen.getByTestId("compare-b-image")).toHaveAttribute("src", "data:image/png;base64,VFdP"));
+	}
+	const menuItems = () => screen.getAllByRole("menuitem");
+
+	it("acts on the item on stage at once outside compare, with no menu", async () => {
+		const spy = spyDownload();
+		renderViewer(IMAGES, 1);
+		await screen.findByTestId("viewer-main-image");
+		const download = screen.getByTestId("image-viewer-download");
+		expect(download).not.toHaveAttribute("aria-haspopup");
+		await userEvent.click(download);
+		expect(screen.queryByRole("menu")).toBeNull();
+		expect(spy.names).toEqual(["v2.png"]);
+		spy.restore();
+	});
+
+	it("downloads B when B is picked from the Download menu", async () => {
+		const spy = spyDownload();
+		await openCompare();
+		const download = screen.getByTestId("image-viewer-download");
+		expect(download).toHaveAttribute("aria-haspopup", "menu");
+		await userEvent.click(download);
+		expect(spy.names).toEqual([]);
+		expect(download).toHaveAttribute("aria-expanded", "true");
+		expect(menuItems().map((item) => item.textContent)).toEqual(["A · v1.png", "B · v2.png", "Both versions"]);
+		await userEvent.click(screen.getByRole("menuitem", { name: "B · v2.png" }));
+		expect(spy.names).toEqual(["v2.png"]);
+		expect(screen.queryByRole("menu")).toBeNull();
+		expect(screen.getByTestId("compare-stage")).toBeInTheDocument();
+		spy.restore();
+	});
+
+	it("downloads both versions from one pick", async () => {
+		const spy = spyDownload();
+		await openCompare();
+		await userEvent.click(screen.getByTestId("image-viewer-download"));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Both versions" }));
+		await waitFor(() => expect(spy.names).toEqual(["v1.png", "v2.png"]));
+		spy.restore();
+	});
+
+	it("copies, opens and reveals B's own file", async () => {
+		const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+		await openCompare();
+		const pickB = async (testId: string) => {
+			await userEvent.click(screen.getByTestId(testId));
+			expect(menuItems().map((item) => item.textContent)).toEqual(["A · v1.png", "B · v2.png"]);
+			await userEvent.click(screen.getByRole("menuitem", { name: "B · v2.png" }));
+		};
+		await pickB("image-viewer-copy-image");
+		await waitFor(() => expect(mockedApi.request.copyImageToClipboard).toHaveBeenLastCalledWith({ pngBase64: "VFdP" }));
+		await pickB("image-viewer-copy-path");
+		await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("/wt/shared-images/two.png"));
+		await pickB("image-viewer-open");
+		expect(mockedApi.request.openImageFile).toHaveBeenLastCalledWith({ path: "/wt/shared-images/two.png" });
+		await pickB("image-viewer-reveal");
+		expect(mockedApi.request.revealImageFile).toHaveBeenLastCalledWith({ path: "/wt/shared-images/two.png" });
+		writeText.mockRestore();
+	});
+
+	it("runs from the keyboard, and Escape closes only the menu, back on its button", async () => {
+		const spy = spyDownload();
+		const user = userEvent.setup();
+		const onClose = renderViewer(IMAGES, 1);
+		await user.click(await screen.findByTestId("image-viewer-compare"));
+		await screen.findByTestId("compare-stage");
+		await waitFor(() => expect(screen.getByTestId("compare-b-image")).toHaveAttribute("src", "data:image/png;base64,VFdP"));
+		const download = screen.getByTestId("image-viewer-download");
+		download.focus();
+		await user.keyboard("{Enter}");
+		await waitFor(() => expect(screen.getByRole("menuitem", { name: "A · v1.png" })).toHaveFocus());
+		await user.keyboard("{Escape}");
+		expect(screen.queryByRole("menu")).toBeNull();
+		expect(download).toHaveFocus();
+		expect(onClose).not.toHaveBeenCalled();
+		expect(screen.getByTestId("compare-stage")).toBeInTheDocument();
+		await user.keyboard("{Enter}");
+		await waitFor(() => expect(screen.getByRole("menuitem", { name: "A · v1.png" })).toHaveFocus());
+		await user.keyboard("{ArrowDown}{Enter}");
+		expect(spy.names).toEqual(["v2.png"]);
+		expect(download).toHaveFocus();
+		spy.restore();
 	});
 });
 
