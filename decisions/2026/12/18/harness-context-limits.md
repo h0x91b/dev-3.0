@@ -1,5 +1,7 @@
 # Soft and hard context limits for the dev3 harness agent, and its own compact
 
+Superseded in part on 2026-12-20 by `decisions/2026/12/20/harness-soft-limit-words-every-line.md`: the soft-limit words now repeat on every line at or above the limit, with directive wording; lines pinned by an older build keep the crossing-only rule below.
+
 ## Context
 
 H10b, the second slice of model-managed context (H10a: `harness-model-managed-context`). The agent should learn that its context is filling while it can still act (soft limit), pi should compact before the window overflows (hard limit), and the agent should be able to ask for a compaction itself. The coordinator's rulings were: defaults of 60 % and 85 %; the hard limit always above the soft one; at most one model-initiated compaction per user turn; and soft-limit words that are a pure function of the messages before them.
