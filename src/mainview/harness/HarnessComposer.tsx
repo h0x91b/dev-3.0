@@ -3,6 +3,7 @@ import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComp
 import type { AgentSkillInfo } from "../../shared/types";
 import { useT, type TranslationKey } from "../i18n";
 import { api } from "../rpc";
+import { _resetHarnessModels, cachedHarnessModels, loadHarnessModels } from "./model-lists";
 import type { Route } from "../state";
 import { isTouchPrimary } from "../utils/platform";
 import { matchesShortcut } from "../keymap";
@@ -67,12 +68,10 @@ export function _resetComposerMemory(): void {
 	attachmentDrafts.clear();
 	clearedDrafts.clear();
 	sent.clear();
-	modelCache.clear();
+	_resetHarnessModels();
 	skillList = null;
 	_resetUsageLive();
 }
-/** Models per account as last listed: shown at once, refreshed each time the list opens. */
-const modelCache = new Map<string, HarnessModelOption[]>();
 /** The skills a turn loads, listed once per app: they change only when the user installs one. */
 let skillList: Promise<AgentSkillInfo[]> | null = null;
 function harnessSkills(): Promise<AgentSkillInfo[]> {
@@ -245,7 +244,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	}, []);
 
 	useEffect(() => {
-		setModels(choice ? (modelCache.get(choice.accountId) ?? null) : null);
+		setModels(choice ? cachedHarnessModels(choice.accountId) : null);
 		setModelsFailed(false);
 	}, [choice?.accountId]);
 
@@ -333,9 +332,8 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	const loadModels = (): Promise<HarnessModelOption[] | null> => {
 		if (!choice) return Promise.resolve(null);
 		const accountId = choice.accountId;
-		return api.request.listHarnessModels({ accountId }).then(
+		return loadHarnessModels(accountId).then(
 			(list) => {
-				modelCache.set(accountId, list);
 				setModels(list);
 				setModelsFailed(false);
 				return list;
@@ -355,7 +353,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	};
 	// The chip needs the model's name, window and effort levels: listed once per account, then on each open.
 	useEffect(() => {
-		if (choice && !modelCache.has(choice.accountId)) void loadModels();
+		if (choice && !cachedHarnessModels(choice.accountId)) void loadModels();
 	}, [choice?.accountId]);
 
 	const writable = !!choice && !newerVersion && !hibernated;

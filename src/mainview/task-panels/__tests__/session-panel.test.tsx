@@ -7,7 +7,8 @@ import { I18nProvider } from "../../i18n";
 import { ApprovalCard } from "../../harness/HarnessApproval";
 import { QuestionCard } from "../../components/HarnessConversationView";
 import { branchStatusCacheKey, clearBranchStatusCache, writeCachedBranchStatus } from "../../components/task-info-panel/branchStatusCache";
-import { SESSION_MAX_FILES, SessionPanel, _resetSessionModelLists } from "../session-panel";
+import { SESSION_MAX_FILES, SessionPanel } from "../session-panel";
+import { _resetHarnessModels, loadHarnessModels } from "../../harness/model-lists";
 import { _resetUsageLive, applyUsageEvent } from "../../harness/usage-live";
 import { decisionCount, resetDecisionCounts } from "../../harness/decision-count";
 import type { TaskInlineDiffRequest } from "../../components/task-inline-diff";
@@ -81,7 +82,7 @@ beforeEach(() => {
 	clearBranchStatusCache();
 	resetDecisionCounts();
 	_resetUsageLive();
-	_resetSessionModelLists();
+	_resetHarnessModels();
 	request.getHarnessUsage.mockReset().mockResolvedValue(null);
 	request.listHarnessModels.mockReset().mockResolvedValue([]);
 	request.getHarnessConversation.mockReset();
@@ -365,6 +366,7 @@ describe("Session panel", () => {
 		const row = await screen.findByTestId("session-file");
 		expect(row.tagName).toBe("BUTTON");
 		expect(row.getAttribute("aria-label")).toBe("Open the diff of src/a.ts (+1 −0)");
+		expect(row.getAttribute("title")).toBe("src/a.ts");
 		fireEvent.click(row);
 		expect(openDiff).toHaveBeenCalledWith({ mode: "branch", pinMode: true, compareRef: "origin/develop", compareLabel: "origin/develop", focusFile: "src/a.ts" });
 	});
@@ -398,6 +400,38 @@ describe("Session panel", () => {
 			act(() => applyUsageEvent({ kind: "turn-stats", projectId: "p1", taskId: "t1", usage: { ...USAGE, contextTokens: 190_000 } } as never));
 			expect(card.textContent).toContain("190k of 200k · 5% left");
 			expect(screen.getByTestId("session-usage-bar").firstElementChild?.className).toContain("bg-danger");
+		});
+
+		it("drops the cost row on a subscription with nothing priced, and says the partial sum when some replies were", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
+			request.getBranchStatus.mockResolvedValue(branch([]));
+			request.getHarnessUsage.mockResolvedValue({ ...USAGE, costUsd: null, subscription: true });
+			renderPanel();
+
+			const card = await screen.findByTestId("session-usage");
+			expect(card.textContent).toContain("182k");
+			expect(card.textContent).not.toContain("Cost");
+			expect(card.textContent).not.toContain("subscription");
+
+			act(() => applyUsageEvent({ kind: "turn-stats", projectId: "p1", taskId: "t1", usage: { ...USAGE, costUsd: 0.4, subscription: true } } as never));
+			expect(card.textContent).toContain("$0.40, not counting replies on your subscription");
+		});
+
+		it("shares the composer's model list: no second read, and a fresh list moves the window", async () => {
+			request.listHarnessModels.mockResolvedValueOnce([{ provider: "anthropic", id: "opus", contextWindow: 200_000 }]);
+			await loadHarnessModels("acc");
+			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
+			request.getBranchStatus.mockResolvedValue(branch([]));
+			request.getHarnessUsage.mockResolvedValue(USAGE);
+			renderPanel();
+
+			const card = await screen.findByTestId("session-usage");
+			expect(card.textContent).toContain("72k of 200k · 64% left");
+			expect(request.listHarnessModels).toHaveBeenCalledTimes(1);
+
+			request.listHarnessModels.mockResolvedValueOnce([{ provider: "anthropic", id: "opus", contextWindow: 1_000_000 }]);
+			await act(() => loadHarnessModels("acc"));
+			expect(card.textContent).toContain("72k of 1.0M · 93% left");
 		});
 
 		it("stays out until a reply spent anything", async () => {

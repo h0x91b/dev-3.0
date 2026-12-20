@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranch } from "../../shared/types";
-import type { HarnessComposerChoice, HarnessConversation, HarnessModelOption, HarnessUsage } from "../../shared/harness-conversation";
+import type { HarnessComposerChoice, HarnessConversation, HarnessUsage } from "../../shared/harness-conversation";
 import { useLocale, useT } from "../i18n";
 import type { TaskInlineDiffRequest } from "../components/task-inline-diff";
 import { useVisit } from "../harness/last-seen";
@@ -15,7 +15,7 @@ import { pendingDecisions, waitingApproval } from "../harness/decision-count";
 import { refreshHarnessUsage, useHarnessUsage } from "../harness/usage-live";
 import { contextPercent } from "../harness/ComposerUsageMeter";
 import { formatTokens, formatUsd } from "../harness/composer-commands";
-import { api } from "../rpc";
+import { useHarnessModels } from "../harness/model-lists";
 
 export const SESSION_PANEL_ID = "builtin:session-panel";
 
@@ -337,7 +337,7 @@ function FilesSection({ files, onOpen }: { files: BranchFiles; onOpen?: (path: s
 			{shown.length === 0 && <p className="py-[3px] text-fg-3">{t("sessionPanel.noFiles")}</p>}
 			{shown.map((file) =>
 				onOpen ? (
-					<RowLink key={file.path} onClick={() => onOpen(file.path)} testId="session-file" title={t("sessionPanel.openFileDiff", { path: file.path, insertions: String(file.insertions), deletions: String(file.deletions) })} label={t("sessionPanel.openFileDiff", { path: file.path, insertions: String(file.insertions), deletions: String(file.deletions) })}>
+					<RowLink key={file.path} onClick={() => onOpen(file.path)} testId="session-file" title={file.path} label={t("sessionPanel.openFileDiff", { path: file.path, insertions: String(file.insertions), deletions: String(file.deletions) })}>
 						<FilePath path={file.path} link />
 						<Delta insertions={file.insertions} deletions={file.deletions} />
 					</RowLink>
@@ -356,41 +356,11 @@ function FilesSection({ files, onOpen }: { files: BranchFiles; onOpen?: (path: s
 /** At this share of the window used the bar turns red, as the composer's meter does. */
 const CONTEXT_DANGER_PERCENT = 90;
 
-/** Each account's model list, read once per app session: the card needs only the next turn's context window. */
-const modelLists = new Map<string, Promise<HarnessModelOption[]>>();
-
-function readModels(accountId: string): Promise<HarnessModelOption[]> {
-	const cached = modelLists.get(accountId);
-	if (cached) return cached;
-	const list = api.request.listHarnessModels({ accountId });
-	modelLists.set(accountId, list);
-	// A failed read is asked again next time.
-	list.catch(() => {
-		if (modelLists.get(accountId) === list) modelLists.delete(accountId);
-	});
-	return list;
-}
-
 function useContextWindow(choice: HarnessComposerChoice | null): number | undefined {
-	const [models, setModels] = useState<HarnessModelOption[] | null>(null);
-	const accountId = choice?.accountId ?? null;
-	useEffect(() => {
-		setModels(null);
-		if (!accountId) return;
-		let live = true;
-		readModels(accountId).then((next) => live && setModels(next), () => {});
-		return () => {
-			live = false;
-		};
-	}, [accountId]);
+	const models = useHarnessModels(choice?.accountId ?? null);
 	// The model the next turn runs: the pick, else the launch default, which the list puts first (as the composer does).
 	const model = choice?.model ? models?.find((option) => option.provider === choice.model?.provider && option.id === choice.model?.id) : models?.[0];
 	return model?.contextWindow;
-}
-
-/** Tests start from an empty model cache. */
-export function _resetSessionModelLists(): void {
-	modelLists.clear();
 }
 
 const totalTokens = (usage: HarnessUsage) => usage.tokens.input + usage.tokens.output + usage.tokens.cacheRead + usage.tokens.cacheWrite;
@@ -449,9 +419,8 @@ function UsageSection({ projectId, taskId, choice }: { projectId: string; taskId
 			<dl className="flex flex-col">
 				<UsageRow label={t("harness.sessionContext")} value={context} />
 				<UsageRow label={t("sessionPanel.usageTokens")} value={formatTokens(totalTokens(usage))} />
-				{(cost !== null || usage.subscription) && (
-					<UsageRow label={t("sessionPanel.usageCost")} value={cost === null ? t("harness.sessionCostSubscription") : usage.subscription ? t("harness.sessionCostPartial", { cost }) : cost} />
-				)}
+				{/* A subscription with no priced call costs nothing to show: the row goes, as the composer's meter drops it. */}
+				{cost !== null && <UsageRow label={t("sessionPanel.usageCost")} value={usage.subscription ? t("harness.sessionCostPartial", { cost }) : cost} />}
 			</dl>
 		</Section>
 	);
