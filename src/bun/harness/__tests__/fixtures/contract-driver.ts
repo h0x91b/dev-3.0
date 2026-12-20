@@ -495,7 +495,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	 */
 	async "context-limits"() {
 		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
-		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-bash", "fake-text"].map((id) => ({ id, contextWindow: 100 })) };
+		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-bash", "fake-text", "fake-read-big"].map((id) => ({ id, contextWindow: 100 })) };
 		// GPT Astra as a 1.05M-window provider lists it, and as openai lists it at 272k.
 		models.providers.big = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "gpt-astra", contextWindow: 1_050_000 }, { id: "gpt-astra-mini", contextWindow: 272_000 }] };
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
@@ -551,6 +551,17 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			worker.abort(runId, 10_000);
 		});
 		const notices = entries("own-stop").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice");
+		// The user's check: a chunked file read interrupted by the agent's own compact resumes from the saved line, unasked.
+		writeFileSync(join(worktree, "chunks.txt"), ["line one", "line two", "line three", "line four", "line five"].join("\n"));
+		const resumeFrom = fake.requests.length;
+		const resumed = await turn("resume", "read chunks.txt two lines at a time", { provider: "fake", id: "fake-resume" });
+		const resumeRequests = fake.requests.slice(resumeFrom).filter((r) => r.model === "fake-resume");
+		// pi's own compaction past the hard limit between a tool call and its reply: the run goes on by itself. Compacting at
+		// 50 %, the 25-token replies stay under it; the big read's result alone passes it.
+		writeFileSync(join(worktree, "big.txt"), "big file line\n".repeat(40));
+		const midLimits = { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.4, hard: 0.5 }, "small/fake-read-big": { soft: 0.4, hard: 0.5 } } };
+		await turn("mid-run", "one", small("fake-text"), midLimits);
+		const midRun = await turn("mid-run", "two", small("fake-read-big"), midLimits);
 		const afterStop = await turn("own-stop", "and now?", { provider: "fake", id: "fake-text" });
 		await worker.terminate();
 		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
@@ -572,12 +583,27 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			),
 			astraSwitchMeters: astraSwitch.map((observed) => observed.requests.map((r) => r.meters)),
 			hard: { outcomes: hardTurns.map((observed) => observed.result.outcome), compactions: entries("hard").filter((entry) => entry.type === "compaction").length },
+			hardResumes: entries("hard").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
 			roomy: { outcomes: undersized.map((observed) => observed.result.outcome), compactions: entries("roomy").filter((entry) => entry.type === "compaction").length },
 			own: {
 				outcome: compacted.result.outcome,
 				toolResults: compacted.toolResults,
 				summaries,
 				askedWith: summaryAsks.map((r) => r.lastText.includes("Additional focus: keep the open task list")),
+			},
+			resume: {
+				outcome: resumed.result.outcome,
+				lastText: resumed.result.lastText,
+				toolResults: resumed.toolResults,
+				compactions: entries("resume").filter((entry) => entry.type === "compaction").length,
+				resumes: entries("resume").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
+				users: (await readHarnessTranscript(sessionDir, "resume")).messages.filter((m) => m.role === "user").length,
+				toolCalls: resumeRequests.filter((r) => r.tools.length > 0).length,
+			},
+			midRun: {
+				outcome: midRun.result.outcome,
+				lastText: midRun.result.lastText,
+				order: entries("mid-run").flatMap((entry) => (entry.type === "compaction" ? ["compaction"] : entry.type === "message" ? [(entry as { message?: { role?: string } }).message?.role ?? "?"] : [])),
 			},
 			ownStop: {
 				outcome: stoppedCompact.result.outcome,

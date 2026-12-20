@@ -341,6 +341,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			roomy: { outcomes: string[]; compactions: number };
 			own: { outcome: string; toolResults: string[]; summaries: string[]; askedWith: boolean[] };
 			ownStop: { outcome: string; compactions: number; notices: string[]; toldNext: boolean };
+			resume: { outcome: string; lastText: string; toolResults: string[]; compactions: number; resumes: number; users: number; toolCalls: number };
+			midRun: { outcome: string; lastText: string; order: string[] };
+			hardResumes: number;
 		};
 		const WORDS = " · over the 20% soft limit, pi compacts at 75%: before a step that could reach 75%, free space with context_edit or compact (keep goal, constraints, progress, next step)";
 		const percentOf = (line: string) => Number(line.match(/\((\d+)%\)/)?.[1] ?? Number.NaN);
@@ -440,7 +443,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			const { own } = output<Out>("context-limits");
 			expect(own.outcome).toBe("settled");
 			expect(own.toolResults).toEqual([
-				"compact: Compaction requested: dev3 runs it when you finish this turn, unless pi has compacted by then. Your next turn then starts from a summary of the conversation so far. To free space now, use context_edit.",
+				"compact: Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you at once from the summary, without waiting for the user. To free space now, use context_edit.",
 				"compact: compact was already called in this turn; it runs once, when you finish.",
 			]);
 			expect(own.summaries).toHaveLength(1);
@@ -448,6 +451,30 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(own.askedWith.length).toBeGreaterThan(0);
 			expect(own.askedWith).not.toContain(false);
 		});
+
+		it("resumes the agent in the same turn after its own compact: a chunked read goes on from the line the summary saved", () => {
+			const { resume } = output<Out>("context-limits");
+			expect(resume.outcome).toBe("settled");
+			expect(resume.compactions).toBe(1);
+			expect(resume.resumes).toBe(1);
+			expect(resume.toolResults.map((line) => line.split("\n")[0])).toEqual([
+				"read: line one",
+				"compact: Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you at once from the summary, without waiting for the user. To free space now, use context_edit.",
+				"read: line three",
+			]);
+			expect(resume.lastText).toBe("resumed chunks.txt at line 3");
+			// No user message was added: the resume is a hidden custom message.
+			expect(resume.users).toBe(1);
+		});
+
+		it("lets pi's own compaction mid-run go on by itself, and adds no resume after pi compacts a finished run", () => {
+			const { midRun, hardResumes } = output<Out>("context-limits");
+			expect(midRun.outcome).toBe("settled");
+			expect(midRun.order.slice(-3)).toEqual(["toolResult", "compaction", "assistant"]);
+			expect(midRun.lastText).toMatch(/^done after/);
+			expect(hardResumes).toBe(0);
+		});
+
 
 		it("stops the model's compaction with the turn, and tells the next turn it did not happen (review 2690 W1, N4)", () => {
 			const { ownStop } = output<Out>("context-limits");
