@@ -79,9 +79,19 @@ interface BranchEntry {
 	data?: unknown;
 }
 
-/** What a limits entry stores; the first one on a branch also keeps what the lines before it were written with. */
+/**
+ * What a limits entry stores; the first one on a branch also keeps what the lines before it were written with.
+ * `repeat` marks lines that name the soft limit on every line at or above it; an entry without it, from an older
+ * build, keeps its lines naming the limit only where it was crossed, as they were sent.
+ */
 export interface LimitsRecord extends SoftLimit {
 	before?: SoftLimit;
+	repeat?: true;
+}
+
+/** The limits one meter line was written with, and whether it repeats the soft-limit words or names only the crossing. */
+export interface LineLimits extends SoftLimit {
+	repeat: boolean;
 }
 
 function limitsRecordOf(entry: BranchEntry): LimitsRecord | null {
@@ -103,18 +113,22 @@ export function recordMeterLimits(
 ): boolean {
 	const records = (manager.getBranch() as BranchEntry[]).flatMap((entry) => limitsRecordOf(entry) ?? []);
 	const latest = records[records.length - 1];
-	if (latest && sameLimits(latest, current)) return false;
-	manager.appendCustomEntry(LIMITS_ENTRY_TYPE, latest ? { soft: current.soft, compactsAt: current.compactsAt } : { soft: current.soft, compactsAt: current.compactsAt, before });
+	if (latest?.repeat && sameLimits(latest, current)) return false;
+	const record: LimitsRecord = { soft: current.soft, compactsAt: current.compactsAt, repeat: true };
+	manager.appendCustomEntry(LIMITS_ENTRY_TYPE, latest ? record : { ...record, before: { soft: before.soft, compactsAt: before.compactsAt } });
 	return true;
 }
 
-/** The soft limit of the line that ends just before `context[end]`: the newest limits entry before it, else `fallback`. */
-export function limitsAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[], fallback: SoftLimit): (end: number) => SoftLimit {
+/**
+ * The limits of the line that ends just before `context[end]`: the newest limits entry before it, else `fallback`.
+ * Lines before the first entry were written by an older build, so they name only the crossing.
+ */
+export function limitsAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[], fallback: SoftLimit): (end: number) => LineLimits {
 	const shownAt = new Map<string, number>();
 	context.forEach((message, index) => {
 		if (!shownAt.has(key(message))) shownAt.set(key(message), index);
 	});
-	const placed: { at: number; limits: SoftLimit }[] = [];
+	const placed: { at: number; limits: LineLimits }[] = [];
 	let first: LimitsRecord | null = null;
 	let next = context.length;
 	for (let index = branch.length - 1; index >= 0; index--) {
@@ -123,11 +137,12 @@ export function limitsAtLines(branch: readonly BranchEntry[], context: readonly 
 		if (shown !== undefined) next = Math.min(next, shown);
 		const record = limitsRecordOf(entry);
 		if (record) {
-			placed.unshift({ at: next, limits: { soft: record.soft, compactsAt: record.compactsAt } });
+			placed.unshift({ at: next, limits: { soft: record.soft, compactsAt: record.compactsAt, repeat: record.repeat === true } });
 			first = record;
 		}
 	}
-	const start = first?.before ?? fallback;
+	const legacy = first?.before ?? fallback;
+	const start: LineLimits = { soft: legacy.soft, compactsAt: legacy.compactsAt, repeat: false };
 	return (end) => {
 		let limits = start;
 		for (const each of placed) if (each.at <= end) limits = each.limits;
@@ -282,14 +297,24 @@ function tokens(value: number): string {
 const fullness = (meter: Meter) => (meter.contextTokens === null || meter.contextWindow === null ? null : meter.contextTokens / meter.contextWindow);
 const percent = (fraction: number) => Math.round(fraction * 100);
 
-/** What the meter that first sees the context past the soft limit adds: fixed words, the same each time. */
-export function softLimitWords(limits: SoftLimit): string {
-	const words = `over the ${percent(limits.soft)}% soft limit: free space with context_list and context_edit, or compact`;
-	return limits.compactsAt === null ? words : `${words} (pi compacts at ${percent(limits.compactsAt)}%)`;
+/**
+ * What a meter line at or above the soft limit adds: fixed words that say what to do, the same each time. A line an
+ * older build pinned (`repeat: false`) keeps the words it was sent with.
+ */
+export function softLimitWords(limits: SoftLimit | LineLimits): string {
+	const soft = percent(limits.soft);
+	if ((limits as Partial<LineLimits>).repeat === false) {
+		const words = `over the ${soft}% soft limit: free space with context_list and context_edit, or compact`;
+		return limits.compactsAt === null ? words : `${words} (pi compacts at ${percent(limits.compactsAt)}%)`;
+	}
+	const keep = "free space with context_edit or compact (keep goal, constraints, progress, next step)";
+	if (limits.compactsAt === null) return `over the ${soft}% soft limit: before a large step, ${keep}`;
+	const at = percent(limits.compactsAt);
+	return `over the ${soft}% soft limit, pi compacts at ${at}%: before a step that could reach ${at}%, ${keep}`;
 }
 
 /** One line, in the same words every time, so the model can rely on it. */
-export function formatMeter(meter: Meter, softLimit: SoftLimit | null = null): string {
+export function formatMeter(meter: Meter, softLimit: SoftLimit | LineLimits | null = null): string {
 	const parts = [`message ${meter.message}`, `call ${meter.call}`];
 	if (meter.contextWindow !== null) {
 		parts.push(
@@ -313,17 +338,17 @@ export interface MeterLine {
 
 /**
  * `context` with a meter before every reply (the line that call saw) and a fresh one last. Same input, same bytes:
- * each line takes its timestamp from the message before it, and its numbers from what precedes it. With `limits`, the
- * line where the context first crosses the soft limit says so; the crossing is read from the line before, so it too
- * depends only on what precedes it, and nothing is stored. Limits that changed since the line before count as crossed
- * when the context is already past the soft one: a lowered limit, or pi's new compaction point, is announced (review 2697).
+ * each line takes its timestamp from the message before it, and its numbers from what precedes it. With limits, every
+ * line whose known fill is at or above the soft limit says so, with the limits pinned for that line, so the words too
+ * depend only on what precedes them. A line pinned by an older build (`repeat: false`) names only the crossing, read
+ * from the line before; limits changed since that line count as crossed when the fill is already past (review 2697).
  */
 export function withMeters<M extends MeterMessage>(
 	context: readonly M[],
 	hidden: readonly MeterHidden[],
 	contextWindow: number | null,
 	pricing: MeterPricing,
-	limitsAt: SoftLimit | null | ((end: number) => SoftLimit | null) = null,
+	limitsAt: SoftLimit | LineLimits | null | ((end: number) => SoftLimit | LineLimits | null) = null,
 ): (M | MeterLine)[] {
 	let before: number | null = null;
 	let beforeLimits: SoftLimit | null = null;
@@ -331,10 +356,12 @@ export function withMeters<M extends MeterMessage>(
 		const limits = typeof limitsAt === "function" ? limitsAt(end) : limitsAt;
 		const meter = meterAt(context, end, hidden, contextWindow, pricing);
 		const now = fullness(meter);
-		const crossed = limits !== null && now !== null && now >= limits.soft && !(before !== null && before >= limits.soft && beforeLimits !== null && sameLimits(beforeLimits, limits));
+		const past = limits !== null && now !== null && now >= limits.soft;
+		const repeats = (limits as Partial<LineLimits> | null)?.repeat !== false;
+		const says = past && (repeats || !(before !== null && before >= limits.soft && beforeLimits !== null && sameLimits(beforeLimits, limits)));
 		before = now;
 		beforeLimits = limits;
-		return { role: "custom", customType: METER_CUSTOM_TYPE, content: formatMeter(meter, crossed ? limits : null), display: false, timestamp: context[end - 1]?.timestamp ?? 0 };
+		return { role: "custom", customType: METER_CUSTOM_TYPE, content: formatMeter(meter, says ? limits : null), display: false, timestamp: context[end - 1]?.timestamp ?? 0 };
 	};
 	const out: (M | MeterLine)[] = [];
 	context.forEach((message, index) => {

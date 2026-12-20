@@ -332,6 +332,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 	describe("H10b: soft and hard context limits, and the model's own compact", () => {
 		type Out = {
 			softMeters: string[][][];
+			repeatMeters: string[][][];
 			plainMeters: string[][][];
 			changed: { meters: string[][][]; records: unknown[]; plainRecords: unknown[]; softRecords: number; users: string[] };
 			astra: Record<"wide" | "mini" | "miniAccount" | "account" | "override" | "switch", unknown[]>;
@@ -341,17 +342,28 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			own: { outcome: string; toolResults: string[]; summaries: string[]; askedWith: boolean[] };
 			ownStop: { outcome: string; compactions: number; notices: string[]; toldNext: boolean };
 		};
-		const WORDS = " · over the 20% soft limit: free space with context_list and context_edit, or compact (pi compacts at 75%)";
+		const WORDS = " · over the 20% soft limit, pi compacts at 75%: before a step that could reach 75%, free space with context_edit or compact (keep goal, constraints, progress, next step)";
 		const percentOf = (line: string) => Number(line.match(/\((\d+)%\)/)?.[1] ?? Number.NaN);
 
-		it("names the soft limit on the line where the context first crosses it, and only there", () => {
+		it("names the soft limit on every line at or above it, the first call after each user message included, and on no other", () => {
 			const { softMeters } = output<Out>("context-limits");
-			const last = softMeters.flat().pop() as string[];
-			last.forEach((line, at) => {
-				const crossed = percentOf(line) >= 20 && !(at > 0 && percentOf(last[at - 1]) >= 20);
-				expect(line.endsWith(WORDS)).toBe(crossed);
-			});
-			expect(last.filter((line) => line.endsWith(WORDS))).toHaveLength(2);
+			const calls = softMeters.flat();
+			for (const meters of calls) meters.forEach((line) => expect(line.endsWith(WORDS)).toBe(percentOf(line) >= 20));
+			// Each later message's first call reads the 25 % its previous turn ended on.
+			const firstCalls = (calls[calls.length - 1] as string[]).filter((line) => line.includes(" · call 1 · ") && !line.startsWith("[dev3 meter] message 1 "));
+			expect(firstCalls).toHaveLength(2);
+			for (const line of firstCalls) expect(line.endsWith(WORDS)).toBe(true);
+		});
+
+		it("repeats the words on every call of a turn that stays above the limit, and keeps each earlier line as sent", () => {
+			const { repeatMeters } = output<Out>("context-limits");
+			const words = WORDS.replace("over the 20%", "over the 10%");
+			const calls = repeatMeters.flat();
+			calls.slice(1).forEach((meters, index) => expect(meters.slice(0, calls[index].length)).toEqual(calls[index]));
+			const last = calls[calls.length - 1] as string[];
+			// Only the session's first line, with no reply yet, carries none.
+			expect(last.map((line) => line.endsWith(words))).toEqual(last.map((_, at) => at > 0));
+			expect(last.filter((line) => line.includes(" · call 2 · ") && line.endsWith(words)).length).toBeGreaterThan(1);
 		});
 
 		it("keeps every earlier meter line byte-identical: the words are a function of the lines before them", () => {
@@ -375,12 +387,12 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect((calls[calls.length - 1] as string[]).filter((line) => line.endsWith(WORDS)).length).toBeGreaterThan(0);
 			// One entry per change, the first with what came before it; unchanged limits add none.
 			expect(changed.records).toEqual([
-				{ soft: 0.2, compactsAt: 0.75, before: { soft: 0.2, compactsAt: 0.75 } },
-				{ soft: 0.7, compactsAt: 0.75 },
+				{ soft: 0.2, compactsAt: 0.75, repeat: true, before: { soft: 0.2, compactsAt: 0.75 } },
+				{ soft: 0.7, compactsAt: 0.75, repeat: true },
 			]);
 			expect(changed.softRecords).toBe(1);
 			// Under the defaults the lines before the first entry keep the old 60 % default they were written with.
-			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, before: { soft: 0.6, compactsAt: 0.75 } }]);
+			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, repeat: true, before: { soft: 0.6, compactsAt: 0.75 } }]);
 			expect(changed.users).toEqual(["one", "two", "three"]);
 		});
 
@@ -396,7 +408,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
 			expect(wide.before).toEqual({ soft: 0.6, compactsAt: 0.85 });
 			// 272k: no family default (review 2697 N2), so 70/85, or the account's values.
-			expect(only(astra.mini)).toEqual({ soft: 0.7, compactsAt: 0.85, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(only(astra.mini)).toEqual({ soft: 0.7, compactsAt: 0.85, repeat: true, before: { soft: 0.6, compactsAt: 0.85 } });
 			expect(only(astra.miniAccount)).toMatchObject({ soft: 0.5, compactsAt: 0.6 });
 			expect(only(astra.account).soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(only(astra.override)).toMatchObject({ soft: 0.3, compactsAt: 0.4 });
@@ -405,10 +417,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		it("records each window's limits as one conversation moves between 272k and 1.05M, and resends each model the lines it saw unchanged", () => {
 			const { astra, astraSwitchMeters } = output<Out>("context-limits");
 			const [mini, wide, ...back] = astra.switch as { soft: number; compactsAt: number; before?: unknown }[];
-			expect(mini).toEqual({ soft: 0.7, compactsAt: 0.85, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(mini).toEqual({ soft: 0.7, compactsAt: 0.85, repeat: true, before: { soft: 0.6, compactsAt: 0.85 } });
 			expect(wide.soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
-			expect(back).toEqual([{ soft: 0.7, compactsAt: 0.85 }, wide]);
+			expect(back).toEqual([{ soft: 0.7, compactsAt: 0.85, repeat: true }, wide]);
 			// Lines render against the window in use, so each model's own requests extend each other; its cache is its own.
 			for (const turns of [[0, 2], [1, 3]]) {
 				const calls = turns.flatMap((index) => astraSwitchMeters[index]);

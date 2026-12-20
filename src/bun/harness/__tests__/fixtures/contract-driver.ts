@@ -518,6 +518,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		// Soft limit at 20 %, hard out of reach: a 15-token reading is under, a 25-token one over.
 		const soft = { soft: 0.2, hard: 0.95 };
 		const softTurns = [await turn("soft", "one", small("fake-bash"), soft), await turn("soft", "two", small("fake-bash"), soft), await turn("soft", "three", small("fake-bash"), soft)];
+		// Soft limit at 10 %: both readings are over it, so every call of a turn carries the words.
+		const repeatTurns = [await turn("repeat", "one", small("fake-bash"), { soft: 0.1, hard: 0.95 }), await turn("repeat", "two", small("fake-bash"), { soft: 0.1, hard: 0.95 })];
 		// The same session read under the default limits: no words, as 25 % is under 70 %.
 		const plain = await turn("plain", "one", small("fake-bash"));
 		const plainAgain = await turn("plain", "two", small("fake-bash"));
@@ -556,6 +558,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return {
 			softMeters: softTurns.map((observed) => observed.requests.map((r) => r.meters)),
 			softRaw: softTurns.map((observed) => observed.requests.map((r) => r.raw)),
+			repeatMeters: repeatTurns.map((observed) => observed.requests.map((r) => r.meters)),
 			plainMeters: [plain, plainAgain].map((observed) => observed.requests.map((r) => r.meters)),
 			changed: {
 				meters: changedTurns.map((observed) => observed.requests.map((r) => r.meters)),

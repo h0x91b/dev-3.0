@@ -73,11 +73,11 @@ export function compactExtension(onCompaction: (done: Promise<void>) => void): C
 			label: "Compact",
 			exposure: "model-only",
 			description:
-				"Summarise the conversation so far to free most of your context. It runs when you finish this turn, at most once per turn. Give instructions to say what the summary must keep.",
+				"Summarise the conversation so far to free most of your context. It runs when you finish this turn, at most once per turn. Once the meter says you are over the soft limit, free space with context_edit or compact before a step that could reach pi's compaction point, unless the user is deliberately testing how the context fills. Never lose the task: the instructions must keep the user's goal, their constraints, what is done, and the concrete next step (file paths, line numbers).",
 			promptSnippet: "Summarise the conversation to free context, once you finish this turn",
 			parameters: {
 				type: "object",
-				properties: { instructions: { type: "string", description: "What the summary must keep, for example open tasks and file paths" } },
+				properties: { instructions: { type: "string", description: "What the summary must keep: the user's goal, constraints, what is done, and the concrete next step with file paths and line numbers" } },
 				additionalProperties: false,
 			} as never,
 			async execute(_toolCallId: string, params: { instructions?: string }) {
