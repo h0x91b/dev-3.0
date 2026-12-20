@@ -15,7 +15,8 @@ import { api } from "../rpc";
 import { toast } from "../toast";
 import { AgentTrafficIcon } from "./HeaderIcons";
 import { gutterSpeakers, gutterTimes, type RowGlyph, StreamRow } from "../harness/StreamRow";
-import { type ToolGroupCall, ToolStep } from "../harness/ToolStep";
+import { FixedToolsContext, type ToolGroupCall, ToolStep } from "../harness/ToolStep";
+import { type CallOutcome, fixedCalls } from "../harness/tool-outcome";
 import { TaskRefText } from "./TaskRefText";
 import type { Route } from "../state";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
@@ -406,7 +407,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 		}
 		if (block.kind === "thinking") {
 			endStep();
-			shown.push(<ThinkingCard key={index} text={block.text} redacted={block.redacted} shortened={"shortened" in block && block.shortened} streaming={open} />);
+			shown.push(<ThinkingCard key={index} text={block.text} redacted={block.redacted} shortened={"shortened" in block && block.shortened} streaming={open} durationMs={block.durationMs} />);
 			return;
 		}
 		const live = tools[block.id];
@@ -438,7 +439,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 		if (block.name === SUBAGENT_TOOL) {
 			endStep();
 			shown.push(card);
-		} else step.push({ id: block.id, state, summarized: !dropped && !!result?.contextReplacement, node: card });
+		} else step.push({ id: block.id, state, summarized: !dropped && !!result?.contextReplacement, durationMs: result?.durationMs, node: card });
 	});
 	endStep();
 	return (
@@ -686,6 +687,24 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		if (shownApproval && !shownApproval.live) for (const call of shownApproval.calls) ids.add(call.toolCallId);
 		return ids;
 	}, [messages, shownApproval]);
+	// Failed calls a later call of their turn redid and that worked: their step says "then fixed".
+	const lastFixed = useRef<ReadonlySet<string>>(new Set());
+	const fixedIds = useMemo(() => {
+		function* outcomes(): Generator<CallOutcome | null> {
+			for (const message of messages) {
+				if (message.role === "user") yield null;
+				if (message.role !== "assistant") continue;
+				for (const block of message.blocks) if (block.kind === "tool") yield { id: block.id, name: block.name, args: block.args, result: shownResult(block.result ?? tools[block.id]?.result, heldIds.has(block.id)) };
+			}
+			if (livePrompt) yield null;
+			for (const block of liveTurn?.blocks ?? []) if (block.kind === "tool") yield { id: block.id, name: block.name, args: block.args, result: shownResult(tools[block.id]?.result, heldIds.has(block.id)) };
+		}
+		const next = fixedCalls(outcomes());
+		// Each progress push renews `tools`: an unchanged set keeps its identity, so no step re-renders for it.
+		const same = next.size === lastFixed.current.size && [...next].every((id) => lastFixed.current.has(id));
+		if (!same) lastFixed.current = next;
+		return lastFixed.current;
+	}, [messages, liveTurn, livePrompt, tools, heldIds]);
 	// A parked batch once the turn ended, or the running turn's live confirm (H4b-2b).
 	const waitingApproval = shownApproval?.live || (state.status === "ready" && state.conversation.runningRunId === null && !live) ? shownApproval : null;
 	const waitingApprovalId = waitingApproval && !waitingApproval.expired ? `${waitingApproval.parkedAt}:${waitingApproval.calls[0]?.toolCallId ?? ""}` : null;
@@ -880,6 +899,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 			<div className="relative min-h-0 flex-1">
 				<div ref={scrollRef} onScroll={onScroll} className="absolute inset-0 overflow-y-auto" data-testid="harness-transcript">
 					<OpenToolsContext.Provider value={openToolsValue}>
+					<FixedToolsContext.Provider value={fixedIds}>
 					{empty ? (
 						<div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
 							<h2 className="text-sm font-medium text-fg-2 text-balance">{t("harness.emptyTitle")}</h2>
@@ -927,6 +947,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 							)}
 						</div>
 					)}
+					</FixedToolsContext.Provider>
 					</OpenToolsContext.Provider>
 				</div>
 				{!stuck && !empty && (

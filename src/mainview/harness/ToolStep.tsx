@@ -1,79 +1,106 @@
-import { type ReactNode, useContext, useId, useState } from "react";
-import { useT } from "../i18n";
-import { OpenToolsContext, type ToolState } from "./HarnessBlocks";
+import { createContext, type ReactNode, useContext, useId, useState } from "react";
+import { useLocale, useT } from "../i18n";
+import { InToolStepContext, OpenToolsContext, type ToolState } from "./HarnessBlocks";
 import { ItemScopeContext, itemPanelId, scopedItemId, useFrontItem } from "./item-tabs";
+import { formatDuration } from "./tool-outcome";
 import { TOUCH_TARGET } from "./touch-target";
 
 /** Status dots past this many say nothing more than the count beside them. */
 const MAX_DOTS = 12;
 
 const DOT_CLASS: Record<ToolState, string> = {
-	done: "bg-fg-muted/60",
+	done: "bg-success",
 	failed: "bg-danger",
 	running: "bg-accent motion-safe:animate-pulse",
 	unfinished: "ring-1 ring-inset ring-fg-muted",
 	"not-run": "ring-1 ring-inset ring-fg-muted",
 };
 
+/** Failed calls a later call of their turn redid and that worked (`fixedCalls`), held by the view: "1 failed, then fixed". */
+export const FixedToolsContext = createContext<ReadonlySet<string>>(new Set());
+
 export interface ToolGroupCall {
 	id: string;
 	state: ToolState;
 	/** The agent reads a summary of its result instead (H10c): a folded step still says so. */
 	summarized?: boolean;
+	durationMs?: number;
 	node: ReactNode;
 }
 
 /**
- * Consecutive tool calls of one step (direction C). From two calls up they fold under one line, "4 tool calls ·
- * 1 failed", which stays open while its turn runs, while a call needs a look (failed, running, cut short, held
- * back), is open inline or is the dock tab in front; a settled step folds. A lone call renders bare, but through
- * this same element: when a second call joins, the first row keeps its parent and its focus. Folded rows stay
- * mounted, so an open dock tab keeps following.
+ * Consecutive tool calls of one step (direction C), in one frame of flat rows. From two calls up a header sums
+ * the step up, "4 tool calls · 1 failed, then fixed · 6.2s", and folds it: open while its turn runs, while a call
+ * needs a look (failed and not redone, running, cut short, held back), is open inline or is the dock tab in front;
+ * a settled step folds. A lone call gets the frame without the header, through this same element: when a second
+ * call joins, the first row keeps its parent and its focus. Folded rows stay mounted, so an open dock tab keeps following.
  */
 export function ToolStep({ calls, active, taskId }: { calls: readonly ToolGroupCall[]; active: boolean; taskId: string }) {
 	const t = useT();
+	const [locale] = useLocale();
 	const bodyId = useId();
 	const scope = useContext(ItemScopeContext);
 	const shared = useContext(OpenToolsContext);
+	const fixedIds = useContext(FixedToolsContext);
 	const front = useFrontItem(taskId);
 	const [chosen, setChosen] = useState<boolean | null>(null);
 	const grouped = calls.length > 1;
-	const failed = calls.filter((call) => call.state === "failed").length;
+	const failed = calls.filter((call) => call.state === "failed");
+	const fixed = failed.filter((call) => fixedIds.has(call.id)).length;
 	const running = calls.filter((call) => call.state === "running").length;
 	const summarized = calls.filter((call) => call.summarized).length;
-	const needsLook = calls.some((call) => call.state !== "done");
+	const needsLook = calls.some((call) => call.state !== "done" && !(call.state === "failed" && fixedIds.has(call.id)));
 	const openInline = shared !== null && calls.some((call) => shared.open.has(scopedItemId(scope, call.id)));
 	const inFront = front !== null && calls.some((call) => itemPanelId(taskId, scopedItemId(scope, call.id)) === front);
 	const open = !grouped || (chosen ?? (active || needsLook || openInline || inFront));
+	const timed = calls.filter((call) => call.durationMs !== undefined);
+	// A step is one message's calls, and pi runs those in parallel: the step took as long as its longest call.
+	const took = running === 0 && timed.length > 0 ? formatDuration(Math.max(...timed.map((call) => call.durationMs ?? 0)), locale) : null;
+	const failedPart =
+		failed.length === 0
+			? []
+			: fixed === failed.length
+				? [t.plural("harness.toolGroupFailedFixed", failed.length)]
+				: [t.plural("harness.toolGroupFailed", failed.length), ...(fixed ? [t.plural("harness.toolGroupFixed", fixed)] : [])];
 	const summary = [
 		t.plural("harness.toolGroupCalls", calls.length),
-		...(failed ? [t.plural("harness.toolGroupFailed", failed)] : []),
+		...failedPart,
 		...(running ? [t.plural("harness.toolGroupRunning", running)] : []),
 		...(summarized ? [t.plural("harness.toolGroupSummarized", summarized)] : []),
+		...(took ? [took] : []),
 	].join(" · ");
 	return (
-		<div className="min-w-0" data-testid={grouped ? "harness-tool-group" : "harness-tool-step"} data-open={(grouped && open) || undefined}>
+		<div
+			className="min-w-0 rounded-[0.625rem] bg-raised/60 shadow-[0_0_0_1px_rgb(var(--border-default)/0.5)]"
+			data-testid={grouped ? "harness-tool-group" : "harness-tool-step"}
+			data-open={(grouped && open) || undefined}
+		>
 			{grouped && <button
 				type="button"
 				aria-expanded={open}
 				aria-controls={bodyId}
 				onClick={() => setChosen(!open)}
-				className={`-mx-1 flex min-h-7 max-w-full items-center gap-2 rounded-md px-1 text-xs text-fg-2 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${TOUCH_TARGET}`}
+				className={`flex min-h-8 w-full min-w-0 items-center gap-2.5 rounded-[0.625rem] px-3 py-1.5 text-left text-sm-plus transition-colors hover:bg-raised-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${TOUCH_TARGET}`}
 				data-testid="harness-tool-group-toggle"
 			>
-				<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 shrink-0 transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5">
-					<path d="M6 4l4 4-4 4" />
-				</svg>
-				<span aria-hidden="true" className="flex shrink-0 items-center gap-0.5">
+				<span aria-hidden="true" className="flex shrink-0 items-center gap-[3px]">
 					{calls.slice(0, MAX_DOTS).map((call) => (
-						<span key={call.id} className={`size-1.5 rounded-full ${DOT_CLASS[call.state]}`} />
+						<span key={call.id} className={`size-[7px] rounded-full ${DOT_CLASS[call.state]}`} />
 					))}
 				</span>
-				<span className="min-w-0 truncate tabular-nums">{summary}</span>
+				<span className="min-w-0 truncate font-semibold tabular-nums text-fg">{summary}</span>
+				<svg viewBox="0 0 16 16" aria-hidden="true" className={`ml-auto size-3.5 shrink-0 text-fg-3 transition-transform duration-150 ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+					<path d="M6 4l4 4-4 4" />
+				</svg>
 			</button>}
 			{/* No display class while hidden: Tailwind's `flex` would override the attribute. */}
-			<div id={bodyId} hidden={!open} className={open ? (grouped ? "mt-1.5 flex flex-col gap-2" : "flex flex-col gap-2") : undefined} data-testid={grouped ? "harness-tool-group-body" : undefined}>
-				{calls.map((call) => call.node)}
+			<div
+				id={bodyId}
+				hidden={!open}
+				className={open ? `flex flex-col divide-y divide-edge/30 px-1 ${grouped ? "border-t border-edge/30 pb-1" : "py-0.5"}` : undefined}
+				data-testid={grouped ? "harness-tool-group-body" : undefined}
+			>
+				<InToolStepContext.Provider value={true}>{calls.map((call) => call.node)}</InToolStepContext.Provider>
 			</div>
 		</div>
 	);

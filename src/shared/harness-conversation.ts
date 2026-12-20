@@ -25,6 +25,8 @@ export interface HarnessToolResult {
 	 * every non-zero exit). Absent when it never exited (timeout, abort). Show `exit N` only with `isError`.
 	 */
 	exitCode?: number;
+	/** Lines of the whole text, set only when `text` was clipped: what a card counts ("184 lines") then. */
+	lines?: number;
 }
 
 /** dev3's own tool that starts a subagent: the host and the renderer name it from here. */

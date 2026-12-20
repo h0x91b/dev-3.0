@@ -80,6 +80,7 @@ function shorten(block: HarnessBlock): HarnessBlock {
 	const result = block.result && {
 		...block.result,
 		text: clipMiddle(block.result.text, SHORTENED_LIMIT),
+		...(block.result.text.length > SHORTENED_LIMIT ? { lines: block.result.lines ?? lineCount(block.result.text) } : {}),
 		...(block.result.patch ? { patch: clipMiddle(block.result.patch, SHORTENED_LIMIT * 2) } : {}),
 		...(block.result.contextReplacement ? { contextReplacement: clipMiddle(block.result.contextReplacement, SHORTENED_LIMIT) } : {}),
 	};
@@ -143,6 +144,11 @@ function bashExitCode(text: string, isError: boolean): number | undefined {
 	return code === undefined ? undefined : Number(code);
 }
 
+/** Lines of a tool's text as the card counts them: a trailing newline ends the last line, it does not start one. */
+function lineCount(text: string): number {
+	return text.replace(/\n$/, "").split("\n").length;
+}
+
 function timing(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
@@ -165,6 +171,7 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 		...(subagent ? { subagent } : {}),
 		...(durationMs !== undefined ? { durationMs } : {}),
 		...(exitCode !== undefined ? { exitCode } : {}),
+		...(!isSubagent && text.length > TOOL_TEXT_LIMIT ? { lines: lineCount(text) } : {}),
 	};
 }
 
