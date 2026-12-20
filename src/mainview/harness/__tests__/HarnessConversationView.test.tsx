@@ -2516,6 +2516,25 @@ describe("HarnessConversationView decision dock (slice 3a)", () => {
 		expect(docked.contains(document.activeElement)).toBe(false);
 	});
 
+	it("names each docked card's kind and keeps its buttons last, so they can stay pinned while its text scrolls (parity PR 4)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
+		renderView();
+		const docked = await screen.findByTestId("harness-decision-dock");
+		expect(within(docked).getByTestId("harness-dock-hint")).toHaveTextContent("One at a time · the agent waits for you");
+		const card = within(docked).getByTestId("harness-approval");
+		expect(card).toHaveTextContent(/^Approval\s*Run this call\?/);
+		const actions = within(card).getByTestId("harness-approval-actions");
+		expect(card.lastElementChild).toBe(actions);
+		expect(within(card).getByTestId("harness-approval-write").compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		fireEvent.click(within(docked).getAllByRole("tab")[1]);
+		const asked = within(docked).getByTestId("harness-question");
+		expect(asked.lastElementChild).toBe(within(asked).getByRole("group"));
+		// The same cards in the stream are records: no kind line, their order unchanged.
+		const [older] = screen.getAllByTestId("harness-question");
+		expect(docked.contains(older)).toBe(false);
+		expect(older).not.toHaveTextContent(/^Approval/);
+	});
+
 	it("keeps an expired batch inline as a record, with no dock and no marker", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: { ...approval, expired: "head" } }));
 		renderView();
@@ -2530,7 +2549,7 @@ describe("HarnessConversationView decision dock (slice 3a)", () => {
 		const docked = await screen.findByTestId("harness-decision-dock");
 		expect(within(docked).getAllByRole("heading")[0]).toHaveTextContent("Needs you · 2");
 		const tabs = within(docked).getAllByRole("tab");
-		expect(tabs.map((tab) => tab.textContent)).toEqual(["Run the calls?", "Which database?"]);
+		expect(tabs.map((tab) => tab.textContent)).toEqual(["Run this call?", "Which database?"]);
 		expect(tabs[0].getAttribute("aria-selected")).toBe("true");
 		expect(within(docked).getByRole("tabpanel")).toContainElement(within(docked).getByTestId("harness-approval"));
 		// One line in the stream for both, pointing at the one in front (parity slice 8).
@@ -2660,7 +2679,7 @@ describe("HarnessConversationView decision dock (slice 3a)", () => {
 		renderView();
 		const docked = await screen.findByTestId("harness-decision-dock");
 		screen.getByRole("tab", { name: "Which database?" }).focus();
-		expect(screen.getByRole("tab", { name: "Run the calls?" }).getAttribute("aria-selected")).toBe("true");
+		expect(screen.getByRole("tab", { name: "Run this call?" }).getAttribute("aria-selected")).toBe("true");
 		push({ runId: "", kind: "approval", approval: null } as EventBody);
 		await waitFor(() => expect(within(docked).queryByRole("tablist")).toBeNull());
 		await waitFor(() => expect((document.activeElement as HTMLElement).dataset.testid).toBe("harness-question"));

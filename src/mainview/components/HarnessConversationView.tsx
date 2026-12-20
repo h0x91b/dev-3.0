@@ -6,7 +6,7 @@ import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { useLastSeenMarker } from "../harness/last-seen";
 import { runCallMessages } from "../harness/run-scope";
 import { visibleApprovalText } from "../../shared/visible-text";
-import { APPROVAL_DECISION, DecisionDock, DecisionMarker, type DockedDecision, questionDecision } from "../harness/DecisionDock";
+import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, type DockedDecision, questionDecision } from "../harness/DecisionDock";
 import { carryLiveItemTabs, ItemScopeContext, liveItemScope, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
@@ -312,6 +312,8 @@ interface QuestionCardProps {
 	answer?: string;
 	projectId: string;
 	taskId: string;
+	/** Shown in the decision dock: amber frame, its kind named, its answers pinned. */
+	docked?: boolean;
 }
 
 function CheckIcon() {
@@ -326,7 +328,7 @@ function CheckIcon() {
  * An `ask_user` question (H4b-1): an option is the user's next message, its text taken from the host's record.
  * Once answered it is one question-and-answer record (H8 item 9): the chosen option marked, or the user's own words.
  */
-export function QuestionCard({ question, onAnswer, onWriteAnswer, answer, projectId, taskId }: QuestionCardProps) {
+export function QuestionCard({ question, onAnswer, onWriteAnswer, answer, projectId, taskId, docked = false }: QuestionCardProps) {
 	const t = useT();
 	const [sending, setSending] = useState(false);
 	// A ref, not state: two clicks in one render both read the same state (review 2576 W1).
@@ -352,16 +354,24 @@ export function QuestionCard({ question, onAnswer, onWriteAnswer, answer, projec
 	};
 	const answered = answer !== undefined;
 	const chosen = answered ? question.options.findIndex((option) => option === answer.trim()) : -1;
+	const failure = error && (
+		<p role="alert" className="mt-2 text-xs text-danger">
+			{error}
+		</p>
+	);
 	return (
-		<section className="dev3-ui card" aria-labelledby={headingId} data-testid="harness-question" data-tool-call-id={question.toolCallId} data-answered={answered ? "true" : undefined}>
-			<h4 id={headingId} className="text-xs font-semibold text-fg-3">
+		<section className={`dev3-ui card ${docked ? DOCKED_CARD : ""}`} aria-labelledby={headingId} data-testid="harness-question" data-tool-call-id={question.toolCallId} data-answered={answered ? "true" : undefined}>
+			<h4 id={headingId} className={docked ? `flex items-center gap-1.5 ${DOCKED_EYEBROW}` : "text-xs font-semibold text-fg-3"}>
+				{docked && <DecisionIcon decisionKey={questionDecision(question.toolCallId)} />}
 				{t("harness.questionHeading")}
 			</h4>
 			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg text-pretty">
 				<TaskRefText text={question.question} contextProjectId={projectId} taskId={taskId} pathLinks={false} />
 			</p>
+			{/* Docked, a failure shows above the pinned answers, so nothing sits under them. */}
+			{docked && failure}
 			{onAnswer ? (
-				<div role="group" aria-labelledby={headingId} className="mt-2.5 flex flex-wrap gap-2">
+				<div role="group" aria-labelledby={headingId} className={`flex flex-wrap gap-2 ${docked ? DOCKED_ACTIONS : "mt-2.5"}`}>
 					{question.options.map((option, index) => (
 						<button
 							key={index}
@@ -412,11 +422,7 @@ export function QuestionCard({ question, onAnswer, onWriteAnswer, answer, projec
 					<p className="whitespace-pre-wrap break-words text-sm text-fg">{answer}</p>
 				</div>
 			)}
-			{error && (
-				<p role="alert" className="mt-2 text-xs text-danger">
-					{error}
-				</p>
-			)}
+			{!docked && failure}
 		</section>
 	);
 }
@@ -940,12 +946,12 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	// Only while its message can still be edited: a turn that started meanwhile ends the edit (W3).
 	const activeEdit = editing && editing.entryId === editable?.id ? editing : null;
 	const decisions: DockedDecision[] = [
-		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t("harness.dockApproval"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} /> }] : []),
+		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t(dockedApproval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} docked /> }] : []),
 		...(pendingQuestion
 			? [{
 					key: questionDecision(pendingQuestion.toolCallId),
 					label: visibleApprovalText(pendingQuestion.question),
-					card: <QuestionCard question={pendingQuestion} onAnswer={answerQuestion} onWriteAnswer={writeAnswer} projectId={projectId} taskId={taskId} />,
+					card: <QuestionCard question={pendingQuestion} onAnswer={answerQuestion} onWriteAnswer={writeAnswer} projectId={projectId} taskId={taskId} docked />,
 				}]
 			: []),
 	];
