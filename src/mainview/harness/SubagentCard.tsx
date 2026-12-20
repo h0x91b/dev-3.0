@@ -141,40 +141,47 @@ function SubagentMeta({ view }: { view: SubagentView }) {
 	const { usage, durationMs, toolCount, modelName } = view;
 	const parts = [
 		modelName,
-		toolCount !== null ? t.plural("harnessSubagent.toolCount", toolCount) : null,
+		toolCount ? t.plural("harnessSubagent.toolCount", toolCount) : null,
 		durationMs !== undefined ? formatSubagentDuration(durationMs, locale) : null,
 		usage ? t("harnessSubagent.tokensTotal", { tokens: formatTokens(usage.input + usage.cacheRead + usage.cacheWrite + usage.output) }) : null,
 	].filter((part): part is string => !!part);
 	if (!parts.length) return null;
 	return (
-		<span className="ms-auto min-w-0 truncate text-xs tabular-nums text-fg-3" data-testid="harness-subagent-meta">
+		<span className="min-w-0 truncate text-xs tabular-nums text-fg-3" title={parts.join(" · ")} data-testid="harness-subagent-meta">
 			{parts.join(" · ")}
 		</span>
 	);
 }
 
 /** The kind, label, verdict, scout mark and facts: the card's one line, and its tab's heading. */
-function SubagentHeadline({ view }: { view: SubagentView }) {
+function SubagentHeadline({ view, trailing }: { view: SubagentView; trailing?: React.ReactNode }) {
 	const t = useT();
 	const { verdict, label, role } = view;
 	const word =
 		verdict === "running" ? t("harness.toolRunning") : verdict === "done" ? t("harnessSubagent.done") : verdict === "stopped" ? t("harnessSubagent.stopped") : verdict === "failed" ? t("harnessSubagent.failed") : t("harness.toolNoResult");
 	return (
 		<>
-			<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5 shrink-0 text-agent" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-				<circle cx="4.5" cy="3.5" r="1.5" />
-				<circle cx="11.5" cy="3.5" r="1.5" />
-				<circle cx="8" cy="12.5" r="1.5" />
-				<path d="M4.5 5v1.5A1.5 1.5 0 0 0 6 8h4a1.5 1.5 0 0 0 1.5-1.5V5M8 8v3" />
-			</svg>
-			<span className="shrink-0 rounded-full bg-agent/15 px-2 py-px text-micro font-semibold text-agent">{t("harnessSubagent.kind")}</span>
-			<span className="min-w-0 truncate text-sm font-semibold text-fg" data-testid="harness-subagent-label">{label}</span>
-			<span className="flex shrink-0 items-center gap-1 text-xs text-fg-3" data-testid="harness-subagent-verdict">
-				<VerdictMark verdict={verdict} />
-				{word}
+			{/* One line, as the mockup: the label keeps its length up to 60% of the row, then the facts truncate first. */}
+			<span className="flex min-w-0 max-w-[60%] flex-none items-center gap-2 max-sm:max-w-[45%]">
+				<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5 shrink-0 text-agent" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+					<circle cx="4.5" cy="3.5" r="1.5" />
+					<circle cx="11.5" cy="3.5" r="1.5" />
+					<circle cx="8" cy="12.5" r="1.5" />
+					<path d="M4.5 5v1.5A1.5 1.5 0 0 0 6 8h4a1.5 1.5 0 0 0 1.5-1.5V5M8 8v3" />
+				</svg>
+				<span className="shrink-0 rounded-full bg-agent/15 px-2 py-px text-micro font-semibold text-agent">{t("harnessSubagent.kind")}</span>
+				<span className="min-w-0 flex-1 truncate text-sm font-semibold text-fg" data-testid="harness-subagent-label">{label}</span>
 			</span>
-			{role === "scout" && <span className="shrink-0 rounded-full bg-raised px-1.5 text-micro text-fg-3">{t("harnessSubagent.readOnly")}</span>}
-			<SubagentMeta view={view} />
+			{/* Verdict, facts and the open mark stay together at the end edge, whatever the facts hold. */}
+			<span className="ms-auto flex min-w-0 items-center gap-2" data-testid="harness-subagent-trailing">
+				<span className="flex shrink-0 items-center gap-1 text-xs text-fg-3" data-testid="harness-subagent-verdict">
+					<VerdictMark verdict={verdict} />
+					{word}
+				</span>
+				{role === "scout" && <span className="shrink-0 rounded-full bg-raised px-1.5 text-micro text-fg-3">{t("harnessSubagent.readOnly")}</span>}
+				<SubagentMeta view={view} />
+				{trailing}
+			</span>
 		</>
 	);
 }
@@ -237,7 +244,7 @@ export function SubagentDetail(props: ToolCardProps) {
 	const view = useSubagentView(props, () => true);
 	return (
 		<InlineToolsContext.Provider value={true}>
-			<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5" data-testid="harness-subagent-detail" data-subagent-card={view.cardKey}>
+			<div className="flex min-w-0 items-center gap-2" data-testid="harness-subagent-detail" data-subagent-card={view.cardKey}>
 				<SubagentHeadline view={view} />
 			</div>
 			<SubagentBody view={view} projectId={props.projectId} taskId={props.taskId} fill />
@@ -278,6 +285,17 @@ export const SubagentCard = memo(function SubagentCard(props: ToolCardProps) {
 		if (tabOpen) publishHarnessItem(panelId, { ...props, id: itemId, kind: "subagent", callId: id });
 	}, [tabOpen, panelId, itemId, props, id]);
 
+	const mark = asTab ? (
+		// Opens in the dock beside the chat: the mockup's inspector mark.
+		<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5 shrink-0 text-agent" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+			<rect x="2" y="3" width="12" height="10" rx="1.5" />
+			<path d="M10 3v10" />
+		</svg>
+	) : (
+		<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 shrink-0 text-fg-muted transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5">
+			<path d="M6 4l4 4-4 4" />
+		</svg>
+	);
 	return (
 		<section
 			className={`min-w-0 rounded-xl text-sm ${selected ? "bg-accent/10 shadow-[0_0_0_1px_rgb(var(--accent)/0.5)]" : "bg-agent/5 shadow-[0_0_0_1px_rgb(var(--agent)/0.35)]"}`}
@@ -294,20 +312,9 @@ export const SubagentCard = memo(function SubagentCard(props: ToolCardProps) {
 				aria-controls={asTab ? undefined : bodyId}
 				aria-current={selected || undefined}
 				onClick={onClick}
-				className="flex min-h-10 w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-xl px-3 py-2 text-start transition-colors hover:bg-agent/10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
+				className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-xl px-3 py-2 text-start transition-colors hover:bg-agent/10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
 			>
-				<SubagentHeadline view={view} />
-				{asTab ? (
-					// Opens in the dock beside the chat: the mockup's inspector mark.
-					<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5 shrink-0 text-agent" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
-						<rect x="2" y="3" width="12" height="10" rx="1.5" />
-						<path d="M10 3v10" />
-					</svg>
-				) : (
-					<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 shrink-0 text-fg-muted transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5">
-						<path d="M6 4l4 4-4 4" />
-					</svg>
-				)}
+				<SubagentHeadline view={view} trailing={mark} />
 			</button>
 			{!asTab && (
 				<div id={bodyId} hidden={!open} className={open ? "flex min-w-0 flex-col gap-3 px-3 pb-3" : undefined} data-testid="harness-subagent-body">
