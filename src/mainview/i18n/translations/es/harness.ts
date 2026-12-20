@@ -254,6 +254,7 @@ const harness = {
 	"harness.wideTable": "Tabla ancha",
 	"harness.copied": "Copiado",
 	"harness.copyFailed": "No se pudo copiar",
+	"harness.copyFailedShort": "Error",
 	"harness.imageUntitled": "Imagen",
 	"harness.uiBlockPending": "Dibujando el bloque…",
 	"harness.uiBlockRole": "bloque del agente",

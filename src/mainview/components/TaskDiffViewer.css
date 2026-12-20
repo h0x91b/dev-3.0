@@ -442,6 +442,10 @@
 	min-width: 20ch;
 	max-width: 36ch;
 }
+/* A lone prose column next to short values gives way further, so an "almost fits" table fits. */
+.dev3-reply-md .dev3-reply-table table[data-prose-columns="1"] td:not([data-short]) {
+	min-width: 15ch;
+}
 .dev3-pr-md ul,
 .dev3-pr-md ol {
 	padding-left: 1.25rem;

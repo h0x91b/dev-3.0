@@ -24,6 +24,7 @@ import { useHarnessCodeRenderers } from "../../harness-slots/markdown-blocks";
 import { INLINE_BLOCK_RENDERER } from "../../harness/inline-blocks/InlineUiBlock";
 import { parseGitHubRef } from "../../../shared/github-refs";
 import { ReplyCell, ReplyTable, replyCodePre } from "./reply-blocks";
+import { replyCodeHighlighter } from "./reply-syntax";
 
 const mermaidPlugin = createMermaidPlugin();
 const plugins = { mermaid: mermaidPlugin };
@@ -273,6 +274,11 @@ export function MarkdownContent({
 	const lineOffset = sourceLines?.lineOffset ?? null;
 	const commentedLines = sourceLines?.commentedLines ?? null;
 	const rowSignature = tableRows?.join(",") ?? "";
+	// An agent's reply: extension fence renderers, and in framed replies the theme-token syntax highlighter.
+	const replyPlugins = useMemo(
+		() => (codeRenderers || codeFrames ? { ...(codeRenderers && { renderers: codeRenderers }), ...(codeFrames && { code: replyCodeHighlighter }) } : undefined),
+		[codeRenderersKey, codeFrames],
+	);
 	const components = useMemo<Components>(() => ({
 		...(lineOffset === null ? {} : createSourceLineComponents(lineOffset, commentedLines)),
 		...(tableRows && {
@@ -349,7 +355,7 @@ export function MarkdownContent({
 			allowedTags={allowedTags}
 			// Mermaid in an agent's reply stays code: its labels and shapes can load images on view (review 2572 B2).
 			// An extension's fence renderer is full trust and does its own drawing (docs/extensions.md).
-			plugins={gatedImages ? (codeRenderers ? { renderers: codeRenderers } : undefined) : plugins}
+			plugins={gatedImages ? replyPlugins : plugins}
 			mermaid={gatedImages ? undefined : { config: rendererConfig.mermaid, errorComponent: MermaidSourceFallback }}
 			remarkPlugins={taskText ? taskTextRemarkPlugins : isDocument ? documentRemarkPlugins : commentRemarkPlugins}
 		>
