@@ -304,7 +304,7 @@ const harness = {
 	"harnessSubagent.loadFailed": "No se pudieron cargar sus pasos.",
 	"harnessSubagent.noSteps": "No se registraron pasos.",
 	"harnessSubagent.truncated": "Solo se muestran sus últimos pasos.",
-	"harness.toolExit": "salida {code}",
+	"harness.toolExit": "código de salida {code}",
 } as const;
 
 export default harness;
