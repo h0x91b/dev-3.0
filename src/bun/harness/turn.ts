@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
 import { METER_CUSTOM_TYPE, meterExtension, recordMeterLimits, subscriptionProviders } from "./meter";
+import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
@@ -651,6 +652,8 @@ export function startHarnessTurn(
 					: []),
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => (parked = calls), confirm, validateArgs) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
+				// A subagent answers its parent, never the user: it gets no style.
+				...(request.responseStyle && !request.subagent ? [{ name: RESPONSE_STYLE_EXTENSION, factory: responseStyleExtension(request.responseStyle) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
 				{ name: "mcp", factory: pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },

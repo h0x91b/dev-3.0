@@ -7,6 +7,7 @@ import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessQuestion, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
+import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 
 /** One harness turn: one user message, run to settle, then everything task-specific is dropped. */
 export interface HarnessTurnRequest {
@@ -48,6 +49,8 @@ export interface HarnessTurnRequest {
 	/** Installed extensions' agent parts (the trusted tier); the worker drops them on a `foreignCode` turn. */
 	trustedExtensions?: TrustedExtensionRef[];
 	appendSystemPrompt?: string[];
+	/** The user's response style: sent as a conversation message when the context lacks it (`responseStyleExtension`). Omitted: none is sent. */
+	responseStyle?: HarnessResponseStyle;
 	/** pi's `defaultTools` setting, e.g. `["+codemode"]`. */
 	defaultTools?: string[];
 	/** The newest pi version the task's ledger names (D2): a newer one than ours refuses the turn. */

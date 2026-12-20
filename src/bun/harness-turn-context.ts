@@ -1,15 +1,17 @@
 /**
  * What every dev3 harness turn carries beside the user's message (H4c): the task's env for the agent's bash, and a
  * system prompt with the harness protocol plus the task's recent notes, read fresh so a note added mid-task reaches
- * the very next turn.
+ * the very next turn. The user's response style is read fresh too; the turn sends it as a message, not system text.
  */
 import { harnessSkillBodyFor } from "../shared/agent-skill-content";
+import { harnessResponseStyle } from "../shared/harness-response-style";
 import { renderRecentNotesContext } from "../shared/recent-notes-context";
 import { taskProtocolMode } from "../shared/types";
 import * as data from "./data";
 import { dev3TaskEnv } from "./harness-task-env";
 import type { HarnessTurnContext } from "./harness/conversation";
 import { createLogger } from "./logger";
+import { loadSettings } from "./settings";
 
 const log = createLogger("harness-turn-context");
 
@@ -21,7 +23,9 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		return {};
 	}
 	const notes = renderRecentNotesContext(task.notes ?? []);
+	const settings = await loadSettings();
 	return {
+		responseStyle: harnessResponseStyle(settings.harnessResponseStyle),
 		taskEnv: await dev3TaskEnv(project, task, task.worktreePath, task.branchName),
 		appendSystemPrompt: [harnessSkillBodyFor(taskProtocolMode(project, task)), ...(notes ? [notes] : [])],
 	};
