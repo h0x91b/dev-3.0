@@ -1,0 +1,1 @@
+Copying an edited harness message no longer carries the " · edited" mark into the clipboard, an image-only message loses its doubled top gap, and tool-result images skip the size read they never show.

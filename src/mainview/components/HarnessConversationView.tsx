@@ -143,7 +143,7 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 									<p className="whitespace-pre-wrap break-words text-sm text-fg">
 										{part.text}
 										{editedHere(index) && (
-											<span className="whitespace-nowrap text-micro text-fg-3" data-testid="harness-edited">
+											<span className="select-none whitespace-nowrap text-micro text-fg-3" data-testid="harness-edited">
 												{part.text ? " · " : ""}
 												{t("harness.edited")}
 											</span>
@@ -152,7 +152,7 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 								)}
 								{index === imagesAt && (
 									// Pastes and images share one wrapping row of cards; it collapses when the message has neither.
-									<div className="flex flex-wrap gap-2 pt-2.5 empty:hidden" data-testid="harness-message-attachments">
+									<div className={`flex flex-wrap gap-2 empty:hidden ${part.text || editedHere(index) ? "pt-2.5" : ""}`} data-testid="harness-message-attachments">
 										<MessagePastes projectId={projectId} taskId={taskId} entryId={entryId} at={sentAt} pasted={pasted} folded={foldedPastes} />
 										<MessageImages projectId={projectId} taskId={taskId} entryId={entryId} at={sentAt} images={images} sent={sentImages} count={imageCount} />
 									</div>

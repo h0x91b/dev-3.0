@@ -218,11 +218,14 @@ const IMAGE_DATA = /("type":"image",(?:"mimeType":"[^"\\]*",)?)"data":"([A-Za-z0
 const IMAGE_FACTS = "dev3ImageFacts";
 
 const cutImageData = (_match: string, head: string, data: string) => `${head}"data":"","${IMAGE_FACTS}":${JSON.stringify(base64ImageFacts(data))}`;
+const dropImageData = (_match: string, head: string) => `${head}"data":""`;
+// Only a user's attachment shows its size; a tool result's image is never named, so its head is not decoded.
+const USER_LINE = '"role":"user"';
 
 function parseLine(line: Line, withoutImageData = false): SessionEntry | null {
 	try {
 		const text = line.whole().toString("utf8");
-		const entry = JSON.parse(withoutImageData ? text.replace(IMAGE_DATA, cutImageData) : text) as SessionEntry;
+		const entry = JSON.parse(withoutImageData ? text.replace(IMAGE_DATA, text.includes(USER_LINE) ? cutImageData : dropImageData) : text) as SessionEntry;
 		return entry && typeof entry.type === "string" ? entry : null;
 	} catch {
 		// A torn last line: the write in progress, or a crash mid-write.

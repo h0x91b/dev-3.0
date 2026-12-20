@@ -46,7 +46,10 @@ export function base64Bytes(data: string): number {
 	return Math.max(0, Math.floor((data.length * 3) / 4) - padding);
 }
 
-/** The head of a base64 image is enough for its header: a JPEG's frame marker sits after its metadata, rarely past this. */
+/**
+ * The head of a base64 image is enough for a PNG, GIF or WebP header. A camera JPEG with large ICC, XMP or thumbnail
+ * segments can push its frame marker past it: that image then shows its byte size without a pixel size.
+ */
 const HEAD_CHARS = 128 * 1024;
 
 /** Size and pixel size of a base64 image, from its head alone. */
