@@ -18,6 +18,7 @@ describe("the tool inspector tab (parity slice: inspector)", () => {
 		expect(tabTarget("read", { path: "src/bun/worktree-cleanup.ts" })).toBe("worktree-cleanup.ts");
 		expect(tabTarget("grep", { pattern: "rmSync", path: "src" })).toBe("rmSync  src");
 		expect(tabTarget("web_fetch", { url: "https://example.com/a", timeout: 5 })).toBe("https://example.com/a");
+		expect(tabTarget("bash", { command: "  bun run test:bun -- x" })).toBe("bun run test:bun");
 	});
 
 	it("lists an unknown tool's arguments as keys and values, and frames its output", () => {
@@ -41,5 +42,25 @@ describe("the tool inspector tab (parity slice: inspector)", () => {
 		expect(within(output).getByText("✓").className).toContain("text-success");
 		expect(within(output).getByText(/removes the worktree on macOS/).className).not.toContain("text-success");
 		expect(output.className).not.toContain("text-danger");
+	});
+
+	it("paints nothing red in a call that worked, and draws the clip marker muted (review 2730 W1, N2)", () => {
+		const text = "class FooError(Exception):\n    ENOENT: kept as text\n… 1200 characters not shown …\nend";
+		detail({ name: "read", args: { path: "a.py" }, result: { text, isError: false } });
+		const output = screen.getByTestId("harness-tool-output");
+		expect(output.querySelector(".text-danger")).toBeNull();
+		expect(within(output).getByText(/characters not shown/).className).toContain("italic");
+	});
+
+	it("leaves a bare exit code to the heading: no strip that only repeats it (review 2730 N1)", () => {
+		detail({ name: "bash", args: { command: "make" }, state: "failed", result: { text: "Command exited with code 2", isError: true, exitCode: 2 } });
+		expect(screen.queryByTestId("harness-tool-failure-detail")).toBeNull();
+	});
+
+	it("shows a running call's tail as one text node (review 2730 N3)", () => {
+		detail({ name: "bash", args: { command: "make" }, state: "running", tail: "step 1\nstep 2" });
+		const output = screen.getByTestId("harness-tool-output");
+		expect(output.children).toHaveLength(0);
+		expect(output.textContent).toBe("step 1\nstep 2");
 	});
 });

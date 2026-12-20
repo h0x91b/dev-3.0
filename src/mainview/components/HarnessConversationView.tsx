@@ -191,6 +191,7 @@ type AssistantMessage = Extract<HarnessTranscriptMessage, { role: "assistant" }>
 
 const stepTool = (block: HarnessBlock) => block.kind === "tool" && block.name !== SUBAGENT_TOOL && block.name !== ASK_USER_TOOL;
 const plainReply = (message: HarnessTranscriptMessage | undefined): message is AssistantMessage => message?.role === "assistant" && !message.error && !message.stopped;
+// A thinking block ends a step, as everywhere: a reasoning model that thinks every round keeps one step per round.
 const toolOnly = (message: AssistantMessage) => message.blocks.some(stepTool) && message.blocks.every((block) => stepTool(block) || (block.kind === "text" && !block.text));
 const endsInStep = (message: AssistantMessage) => {
 	const last = [...message.blocks].reverse().find((block) => block.kind !== "text" || block.text);

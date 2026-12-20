@@ -31,6 +31,11 @@ const ERROR_CLASS_LINE = new RegExp(ERROR_CLASS);
 /** Python's chain marker: the exception that escaped is printed last, after the ones it was raised while handling. */
 const PYTHON_CHAINED = /^(?:During handling of the above exception|The above exception was the direct cause)/;
 
+/** A line that names a failure by the excerpt's own strongest rules: the inspector paints these red in a failed call's output. */
+export function namesFailure(line: string): boolean {
+	return (STRONG.test(line) || BARE_FAIL.test(line)) && !PASSED.test(line);
+}
+
 function leadWithMessage(line: string): string {
 	const located = LOCATED.exec(line);
 	if (!located) return line;

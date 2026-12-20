@@ -6,7 +6,7 @@ import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
 import { useLocale, useT } from "../i18n";
 import { visibleApprovalText, visibleBidi } from "../../shared/visible-text";
 import { copyTextToClipboard } from "../utils/clipboard";
-import { failureExcerpt } from "./failure-excerpt";
+import { failureExcerpt, namesFailure } from "./failure-excerpt";
 import { formatDuration, toolCount } from "./tool-outcome";
 import { InlineToolsContext, ItemScopeContext, itemPanelId, openHarnessItem, publishHarnessItem, scopedItemId, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
 
@@ -119,7 +119,6 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 		</Tooltip>
 	);
 }
-
 
 function StatusGlyph({ state }: { state: ToolState }) {
 	if (state === "running") return <span aria-hidden="true" className="size-3 shrink-0 rounded-full border-2 border-fg-3 border-t-transparent motion-safe:animate-spin" />;
@@ -235,8 +234,9 @@ function DetailFrame({ label, action, children, testId }: { label: string; actio
 
 const PASSING_LINE = /^(\s*)([✓✔√])(.*)$/;
 
-/** One output line the way the mockup's block draws it: a passing line's tick in green, a failing line in red. */
-function OutputLine({ line }: { line: string }) {
+/** One output line the way the mockup's block draws it: a passing line's tick in green and, in a failed call, a failing line in red. */
+function OutputLine({ line, failed }: { line: string; failed: boolean }) {
+	if (CLIP_MARKER.test(line)) return <span className="block text-fg-muted italic">{line}</span>;
 	const passing = PASSING_LINE.exec(line);
 	if (passing) {
 		return (
@@ -247,13 +247,8 @@ function OutputLine({ line }: { line: string }) {
 			</span>
 		);
 	}
-	return <span className={`block ${outputLineClass(line)}`}>{visibleBidi(line) || " "}</span>;
-}
-
-/** A runner's failing lines: a cross, a FAIL or ERROR verdict, a raised error, an errno. */
-function outputLineClass(line: string): string {
-	if (/^\s*(?:[✗✕✖×❌]|FAIL(?:ED)?\b|ERROR\b|error(?:\[\w+\])?:|fatal:|panic:)|\b[A-Z]\w*(?:Error|Exception):|\bE[A-Z]{3,}:/.test(line)) return "text-danger";
-	return "";
+	// Only a failed call's lines: a successful read of `class FooError:` or a grep for "Error:" is not a failure.
+	return <span className={`block ${failed && namesFailure(line) ? "text-danger" : ""}`}>{visibleBidi(line) || " "}</span>;
 }
 
 /** A value of an unknown tool's argument, on one line where it fits: strings bare, the rest as compact JSON. */
@@ -270,8 +265,9 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 	const output = result?.text ?? tail ?? "";
 	const copy = toolCopyText(name, args, result, tail);
 	const path = PATH_TOOLS.has(name) ? str(args.path) : "";
+	// An exit code alone is already in the heading's meta: the strip only adds a line that names the failure.
 	const failure = state === "failed" ? failureExcerpt(output, result?.exitCode) : null;
-	const failureLine = failure?.kind === "exit" ? t("harness.toolExit", { code: String(failure.code) }) : failure?.text;
+	const failureLine = failure?.kind === "line" ? failure.text : undefined;
 	const argRows = !PATH_TOOLS.has(name) && name !== "bash" ? Object.entries(args) : [];
 	const pre = `overflow-auto px-3 py-2 font-mono text-xs leading-relaxed text-fg-2 ${body}`;
 	return (
@@ -328,8 +324,11 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 					</pre>
 				) : (
 					<pre className={pre} data-testid="harness-tool-output">
-						{output
-							? lines(output).map((line, index) => <OutputLine key={index} line={line} />)
+						{/* A running tail renews on every progress push: one text node, not thousands of spans. */}
+						{output && state === "running"
+							? visibleBidi(output)
+							: output
+							? lines(output).map((line, index) => <OutputLine key={index} line={line} failed={state === "failed"} />)
 							: state === "running"
 								? ""
 								: t("harness.toolNoOutput")}
