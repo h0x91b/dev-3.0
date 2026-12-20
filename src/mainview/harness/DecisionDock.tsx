@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
+import { HARNESS_COLUMN } from "./column";
 
 /** One decision the agent waits on: a parked batch (`approval`) or a question (`question:<call id>`). */
 export interface DockedDecision {
@@ -118,7 +119,7 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 			ref={root}
 			aria-label={t("harness.dockTitle")}
 			data-testid="harness-decision-dock"
-			className="mx-auto flex max-h-[45%] min-h-0 w-full max-w-3xl shrink-0 flex-col gap-2 overflow-y-auto px-4 pb-2 pt-3"
+			className={`${HARNESS_COLUMN} flex max-h-[45%] min-h-0 shrink-0 flex-col gap-2 overflow-y-auto pb-2 pt-3`}
 			onFocus={() => {
 				focusInside.current = true;
 			}}

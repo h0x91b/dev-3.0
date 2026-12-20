@@ -30,7 +30,7 @@ export function PastedTextLabel({ lines, chars }: { lines: number; chars: number
 			<PasteIcon />
 			<span className="flex min-w-0 flex-col text-xs leading-tight">
 				<span className="truncate font-medium text-fg">{t("harness.pastedText")}</span>
-				<span className="truncate tabular-nums text-fg-muted">{pasteSize(t, lines, chars)}</span>
+				<span className="truncate tabular-nums text-fg-2">{pasteSize(t, lines, chars)}</span>
 			</span>
 		</span>
 	);
