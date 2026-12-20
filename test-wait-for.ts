@@ -7,13 +7,19 @@ import type { vi as Vi } from "vitest";
  */
 export const TEST_WAIT_FOR_INTERVAL_MS = 10;
 
+const WRAPPED = Symbol.for("dev3.fasterWaitFor");
+
+/** Under fake timers vitest advances time by `interval` per check, so that also moves 10 ms per check. */
 export function pollWaitForFaster(vi: typeof Vi): void {
-	const original = vi.waitFor;
-	vi.waitFor = ((callback, options) =>
+	const original = vi.waitFor as typeof vi.waitFor & { [WRAPPED]?: true };
+	if (original[WRAPPED]) return;
+	const wrapped = ((callback, options) =>
 		original(
 			callback,
 			typeof options === "number"
 				? { timeout: options, interval: TEST_WAIT_FOR_INTERVAL_MS }
 				: { interval: TEST_WAIT_FOR_INTERVAL_MS, ...options },
-		)) as typeof vi.waitFor;
+		)) as typeof vi.waitFor & { [WRAPPED]?: true };
+	wrapped[WRAPPED] = true;
+	vi.waitFor = wrapped;
 }

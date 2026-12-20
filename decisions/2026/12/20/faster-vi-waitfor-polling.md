@@ -14,7 +14,7 @@ Paired runs, 4 workers, the four slowest waitFor-heavy backend files (296 tests)
 
 ## Risks
 
-A long wait polls five times as often; each check is one cheap assertion, and the freed time is far larger. A test that relied on the 50 ms pause as an implicit delay would now check earlier; none did in the backend or renderer fast tiers.
+Under fake timers vitest's `waitFor` advances the clock by `interval` on every check, the first synchronous one included, so fake time now moves 10 ms per check instead of 50. A test that counted on a 50 ms jump passes `interval: 50` itself. A long wait polls five times as often; each check is one cheap assertion, and the freed time is far larger. A test that relied on the 50 ms pause as an implicit delay would now check earlier; none did in the backend or renderer fast tiers.
 
 ## Alternatives considered
 

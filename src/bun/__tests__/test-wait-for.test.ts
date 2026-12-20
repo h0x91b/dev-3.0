@@ -25,6 +25,15 @@ describe("faster vi.waitFor polling", () => {
 		]);
 	});
 
+	it("wraps only once", () => {
+		const seen: unknown[] = [];
+		const fakeVi = { waitFor: (_callback: unknown, options: unknown) => seen.push(options) } as never;
+		pollWaitForFaster(fakeVi);
+		const once = (fakeVi as { waitFor: unknown }).waitFor;
+		pollWaitForFaster(fakeVi);
+		expect((fakeVi as { waitFor: unknown }).waitFor).toBe(once);
+	});
+
 	it("is installed by the backend and renderer setup files", () => {
 		for (const setup of ["src/bun/test-setup.ts", "src/mainview/test-setup.ts"]) {
 			expect(readFileSync(join(repoRoot, setup), "utf8")).toContain("pollWaitForFaster(vi);");

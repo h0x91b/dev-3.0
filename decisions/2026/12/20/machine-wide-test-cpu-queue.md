@@ -8,11 +8,13 @@
 
 `test-cpu-queue.ts` holds one budget per machine (`concurrentBudget()`, 9 on 16 cores; `DEV3_TEST_CPU_BUDGET` overrides). Every local vitest process joins a queue in `/tmp/dev3-test-queue-<uid>` (`%TEMP%` on Windows) from `onTestRunStart`, which vitest awaits before it starts a worker, and takes `min(maxWorkers, files to run)` tokens. Strict FIFO: only the oldest waiter may start, and only when its tokens fit, so two waiters never both see room and a big run is not starved. Tokens go back in `onTestRunEnd`; a run that dies is dropped when its pid is gone. A local solo run now defaults to `maxWorkers = budget` instead of `cores - 1` (`resolveMaxWorkers`).
 
-Off on CI (`CI` set), with `DEV3_TEST_QUEUE=off`, and inside a run that already holds tokens (`DEV3_TEST_QUEUE_HELD`), so a vitest started by a test never waits for its own parent.
+Every live entry heartbeats: a waiter touches its file on each poll, a holder on an unref'd 2 s timer. An entry untouched for 10 s is dropped even when its pid looks alive, which covers pid reuse, another uid (EPERM), and a run stopped with Ctrl-Z; a stopped run that resumes writes its entry back. After 10 min a waiter warns and starts anyway, so the queue can delay a run but never hang it. Any fs error (unwritable `/tmp`, a sandbox) warns once and the run goes ahead without the queue. The directory is created 0700 and refused if another uid owns it. Entries read from other runs are clamped to the reader's budget; the budget must be the same for every agent on the machine, so override `DEV3_TEST_CPU_BUDGET` globally or not at all.
+
+Off on CI (`CI` set to anything but `0`/`false`/empty), with `DEV3_TEST_QUEUE=off`, and inside a run that already holds tokens (`DEV3_TEST_QUEUE_HELD`), so a vitest started by a test never waits for its own parent.
 
 ## Risks
 
-A run waits while another agent's run holds the budget; the wait prints who holds it every 30 s. A hung holder blocks the queue until it is killed; `DEV3_TEST_QUEUE=off` is the escape. Pid reuse could keep a dead entry alive in theory; entries carry their start time for a human to judge.
+A run waits while another agent's run holds the budget; the wait prints who holds it every 30 s. A holder that is alive and heartbeating but hung (a stuck test) holds its tokens until the waiters' 10-minute bound; `DEV3_TEST_QUEUE=off` skips the queue at once. Two entries that decide in the same instant can oversubscribe the budget briefly; they cannot deadlock.
 
 ## Alternatives considered
 

@@ -275,7 +275,8 @@ async function waitForInitialSocket() {
 		return;
 	}
 	// The first socket opens a macrotask after the refit; polling waitFor would add ~50 ms.
-	for (let tick = 0; tick < 200 && lastWebSocket === null; tick++) {
+	const deadline = performance.now() + 2_000;
+	while (lastWebSocket === null && performance.now() < deadline) {
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 	}
 	expect(lastWebSocket).not.toBeNull();
