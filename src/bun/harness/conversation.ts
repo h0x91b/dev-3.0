@@ -955,7 +955,7 @@ export class HarnessConversations {
 		const priced = Object.entries(read.costByProvider).filter(([provider]) => !subscription(provider));
 		const onSubscription = priced.length < Object.keys(read.costByProvider).length || read.subagentOnSubscription;
 		const costUsd = priced.length > 0 || read.apiCost > 0 ? priced.reduce((sum, [, cost]) => sum + cost, read.apiCost) : null;
-		return { tokens: read.tokens, contextTokens: read.contextTokens, model: read.model, costUsd, subscription: onSubscription, replies: read.replies, freedTokens: read.freedTokens };
+		return { tokens: read.tokens, contextTokens: read.contextTokens, model: read.model, costUsd, subscription: onSubscription, replies: read.replies, freedTokens: read.freedTokens, contextFreed: read.contextFreed };
 	}
 
 	/** True for a provider whose replies the task's account pays for by subscription: a list price is not the bill there. */
@@ -1271,6 +1271,9 @@ export class HarnessConversations {
 				this.deps.push({ ...ids, runId, kind: "tool-ended", toolCallId, result: toolResultView(event.result, event.isError === true, { toolName: typeof event.toolName === "string" ? event.toolName : undefined, durationMs: event.durationMs }) });
 				entry.stats?.tracker.toolEnded(event.isError === true);
 				entry.stats?.push.soon();
+			} else if (event.type === "entry_appended" && (event.entry as { type?: unknown } | undefined)?.type === "context_edit") {
+				// An edit the agent queued is committed at its step's end, in the file already: the meter shows it now, not at the next reply.
+				entry.stats?.usage.refresh();
 			} else if (event.type.startsWith("subagent_")) {
 				forwardSubagent(runId, event);
 			} else if (event.type === "compaction_start") {

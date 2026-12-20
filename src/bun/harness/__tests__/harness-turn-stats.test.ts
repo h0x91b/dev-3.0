@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HarnessUsage } from "../../../shared/harness-conversation";
 import { LiveUsage, TrailingThrottle, TurnStatsTracker } from "../turn-stats";
 
-const usage = (replies: number): HarnessUsage => ({ tokens: { input: replies, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: replies, model: null, costUsd: null, subscription: false, replies, freedTokens: 0 });
+const usage = (replies: number): HarnessUsage => ({ tokens: { input: replies, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: replies, model: null, costUsd: null, subscription: false, replies, freedTokens: 0, contextFreed: 0 });
 
 describe("LiveUsage", () => {
 	it("never overlaps reads: calls that end during one get exactly one more read after it", async () => {

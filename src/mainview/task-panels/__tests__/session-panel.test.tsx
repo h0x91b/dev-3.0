@@ -381,7 +381,7 @@ describe("Session panel", () => {
 	});
 
 	describe("usage", () => {
-		const USAGE = { tokens: { input: 120_000, output: 12_400, cacheRead: 48_000, cacheWrite: 2_000 }, contextTokens: 72_000, model: null, costUsd: 1.84, subscription: false, replies: 3, freedTokens: 0 };
+		const USAGE = { tokens: { input: 120_000, output: 12_400, cacheRead: 48_000, cacheWrite: 2_000 }, contextTokens: 72_000, model: null, costUsd: 1.84, subscription: false, replies: 3, freedTokens: 0, contextFreed: 0 };
 		const CHOICE = { accountId: "acc", model: { provider: "anthropic", id: "opus" } } as unknown as HarnessConversation["composer"]["choice"];
 
 		it("shows the context bar, tokens and cost from the composer's store, and moves with a push", async () => {
@@ -401,6 +401,28 @@ describe("Session panel", () => {
 			act(() => applyUsageEvent({ kind: "turn-stats", projectId: "p1", taskId: "t1", usage: { ...USAGE, contextTokens: 190_000 } } as never));
 			expect(card.textContent).toContain("190k of 200k · 5% left");
 			expect(screen.getByTestId("session-usage-bar").firstElementChild?.className).toContain("bg-danger");
+		});
+
+		it("agrees with the composer on a context edit mid-turn: the same marked estimate, then the next measure", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
+			request.getBranchStatus.mockResolvedValue(branch([]));
+			request.getHarnessUsage.mockResolvedValue({ ...USAGE, contextTokens: 190_000 });
+			request.listHarnessModels.mockResolvedValue([{ provider: "anthropic", id: "opus", contextWindow: 200_000 }]);
+			renderPanel();
+
+			const card = await screen.findByTestId("session-usage");
+			await waitFor(() => expect(card.textContent).toContain("190k of 200k · 5% left"));
+			act(() => applyUsageEvent({ kind: "turn-stats", projectId: "p1", taskId: "t1", usage: { ...USAGE, contextTokens: 190_000, contextFreed: 70_000 } } as never));
+			expect(card.textContent).toContain("~120k of 200k · ~40% left");
+			expect(card.textContent).toContain("Estimated until the agent's next reply");
+			expect(screen.getByTestId("session-usage-bar").getAttribute("aria-valuenow")).toBe("60");
+			expect(screen.getByTestId("session-usage-bar").firstElementChild?.className).not.toContain("bg-danger");
+			// Another task's push never moves this one.
+			act(() => applyUsageEvent({ kind: "turn-stats", projectId: "p1", taskId: "t2", usage: { ...USAGE, contextTokens: 10_000 } } as never));
+			expect(card.textContent).toContain("~120k of 200k · ~40% left");
+			act(() => applyUsageEvent({ kind: "turn-stats", projectId: "p1", taskId: "t1", usage: { ...USAGE, contextTokens: 124_000 } } as never));
+			expect(card.textContent).toContain("124k of 200k · 38% left");
+			expect(card.textContent).not.toContain("Estimated");
 		});
 
 		it("drops the cost row on a subscription with nothing priced, and says the partial sum when some replies were", async () => {
