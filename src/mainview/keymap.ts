@@ -252,6 +252,7 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "harness-queue", primary: [{ code: "Tab", mods: [] }], descKey: "keymap.shortcut.harnessQueue", category: "create", conflictGroup: "harness-composer" },
 	// A focused row of the "Up next" tray.
 	{ id: "harness-queue-move-up", primary: [{ code: "ArrowUp", mods: ["Alt"] }], descKey: "keymap.shortcut.harnessQueueMoveUp", category: "create", conflictGroup: "harness-composer" },
+	{ id: "harness-queue-flush-row", primary: [mod("Enter")], descKey: "keymap.shortcut.harnessQueueFlushRow", category: "create", conflictGroup: "harness-composer" },
 	{ id: "harness-queue-move-down", primary: [{ code: "ArrowDown", mods: ["Alt"] }], descKey: "keymap.shortcut.harnessQueueMoveDown", category: "create", conflictGroup: "harness-composer" },
 
 	// Bare keys of the open media viewer, the YouTube convention: only that overlay

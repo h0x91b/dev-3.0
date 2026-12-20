@@ -289,7 +289,7 @@ const harness = {
 	"harness.steerPending": "Lands after the current step",
 	"harness.queueListLabel": "Messages up next",
 	"harness.queueRowYou": "Queued message {position}: {text}",
-	"harness.queueRowHelp": "Enter to edit, Delete to remove, Alt+Up or Alt+Down to move",
+	"harness.queueRowHelp": "Enter to edit, Command+Enter or Control+Enter to steer or send it now, Delete to remove, Alt+Up or Alt+Down to move",
 	"harness.queueMoveHint": "Drag to reorder, or focus the row and press Alt+↑ or Alt+↓",
 	"harness.queueMoved": "Moved to position {position} of {total}",
 	"harness.queueRemoved": "Removed from the queue",

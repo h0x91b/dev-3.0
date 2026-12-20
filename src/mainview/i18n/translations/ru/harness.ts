@@ -333,7 +333,7 @@ const harness = {
 	"harness.steerPending": "Дойдёт после текущего шага",
 	"harness.queueListLabel": "Сообщения в очереди",
 	"harness.queueRowYou": "Сообщение в очереди {position}: {text}",
-	"harness.queueRowHelp": "Enter — изменить, Delete — убрать, Alt+↑ или Alt+↓ — переместить",
+	"harness.queueRowHelp": "Enter — изменить, Command+Enter или Control+Enter — направить или отправить сейчас, Delete — убрать, Alt+↑ или Alt+↓ — переместить",
 	"harness.queueMoveHint": "Перетащите, чтобы изменить порядок, или выберите строку и нажмите Alt+↑ или Alt+↓",
 	"harness.queueMoved": "Перемещено на место {position} из {total}",
 	"harness.queueRemoved": "Убрано из очереди",

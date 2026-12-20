@@ -3270,7 +3270,7 @@ describe("steering a running turn and queueing for after it", () => {
 		await waitFor(() => expect(request.updateQueuedHarnessMessage).toHaveBeenCalledWith({ ...ids, id: "q1", text: "changed" }));
 	});
 
-	it("removes a row, sends it now, turns Send together off and steers the whole queue now", async () => {
+	it("removes a row, sends it now by click or Mod+Enter, turns Send together off and steers the whole queue now", async () => {
 		const queue = { ...NO_QUEUE, items: [queueItem("q1", "one"), queueItem("q2", "two")] };
 		request.getHarnessConversation.mockResolvedValue(running({ queue }));
 		request.takeQueuedHarnessMessage.mockResolvedValue({ text: "one", pastes: [], images: [] });
@@ -3281,6 +3281,11 @@ describe("steering a running turn and queueing for after it", () => {
 		await waitFor(() => expect(request.takeQueuedHarnessMessage).toHaveBeenCalledWith({ ...ids, id: "q1" }));
 		fireEvent.click(within(rows[1]).getByTestId("harness-queue-item-flush"));
 		await waitFor(() => expect(request.flushHarnessQueue).toHaveBeenCalledWith({ ...ids, id: "q2" }));
+		rows[0].focus();
+		fireEvent.keyDown(rows[0], { key: "Enter", code: "Enter", metaKey: true });
+		fireEvent.keyDown(rows[0], { key: "Enter", code: "Enter", ctrlKey: true });
+		await waitFor(() => expect(request.flushHarnessQueue).toHaveBeenCalledWith({ ...ids, id: "q1" }));
+		expect(screen.queryByTestId("harness-queue-editor")).toBeNull();
 		const together = screen.getByTestId("harness-queue-together");
 		expect(together).toHaveAttribute("aria-checked", "true");
 		fireEvent.click(together);

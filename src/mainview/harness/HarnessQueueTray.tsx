@@ -194,7 +194,12 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError }: Harnes
 			return;
 		}
 		if (item.kind !== "you") return;
-		if (e.key === "Enter") {
+		if (matchesShortcut(e.nativeEvent, "harness-queue-flush-row", { typing: false })) {
+			e.preventDefault();
+			if (!queue.waitsFor) void flush(item.id);
+			return;
+		}
+		if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
 			e.preventDefault();
 			startEdit(item);
 		} else if (e.key === "Delete" || e.key === "Backspace") {

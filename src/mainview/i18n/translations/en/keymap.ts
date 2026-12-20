@@ -56,6 +56,7 @@ const keymap = {
 	"keymap.shortcut.filePreviewSearch": "Find in the open file preview",
 	"keymap.shortcut.harnessEditLast": "Edit your last message, or take back the last one you queued (dev3 conversation, empty message box)",
 	"keymap.shortcut.harnessQueueMoveDown": "Move a queued message down (dev3 \"Up next\" tray)",
+	"keymap.shortcut.harnessQueueFlushRow": "Steer or send a queued message now (dev3 \"Up next\" tray)",
 	"keymap.shortcut.harnessQueueMoveUp": "Move a queued message up (dev3 \"Up next\" tray)",
 	"keymap.shortcut.harnessQueue": "Queue your message for after the agent's run (dev3 conversation, while it works)",
 	"keymap.shortcut.harnessSteer": "Steer the working agent: it reads your message after its current step (dev3 conversation)",

@@ -295,7 +295,7 @@ const harness = {
 	"harness.steerPending": "Llega después del paso actual",
 	"harness.queueListLabel": "Mensajes a continuación",
 	"harness.queueRowYou": "Mensaje en cola {position}: {text}",
-	"harness.queueRowHelp": "Enter para editar, Supr para quitar, Alt+Arriba o Alt+Abajo para mover",
+	"harness.queueRowHelp": "Enter para editar, Comando+Enter o Control+Enter para dirigirlo o enviarlo ahora, Supr para quitar, Alt+Arriba o Alt+Abajo para mover",
 	"harness.queueMoveHint": "Arrastra para reordenar, o enfoca la fila y pulsa Alt+↑ o Alt+↓",
 	"harness.queueMoved": "Movido a la posición {position} de {total}",
 	"harness.queueRemoved": "Quitado de la cola",

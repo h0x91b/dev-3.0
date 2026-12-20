@@ -53,6 +53,7 @@ const keymap = {
 	"keymap.shortcut.filePreviewSearch": "Поиск в открытом предпросмотре файла",
 	"keymap.shortcut.harnessEditLast": "Изменить последнее сообщение или вернуть последнее из очереди (разговор dev3, пустое поле)",
 	"keymap.shortcut.harnessQueueMoveDown": "Опустить сообщение в очереди (лоток «Дальше» в dev3)",
+	"keymap.shortcut.harnessQueueFlushRow": "Направить или отправить сообщение из очереди сейчас (лоток «Дальше» в dev3)",
 	"keymap.shortcut.harnessQueueMoveUp": "Поднять сообщение в очереди (лоток «Дальше» в dev3)",
 	"keymap.shortcut.harnessQueue": "Поставить сообщение в очередь на после хода агента (разговор dev3, пока он работает)",
 	"keymap.shortcut.harnessSteer": "Подсказать работающему агенту: он прочтёт сообщение после текущего шага (разговор dev3)",

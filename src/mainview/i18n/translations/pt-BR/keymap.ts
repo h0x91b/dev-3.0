@@ -56,6 +56,7 @@ const keymap = {
 	"keymap.shortcut.filePreviewSearch": "Buscar na prévia de arquivo aberta",
 	"keymap.shortcut.harnessEditLast": "Editar sua última mensagem, ou trazer de volta a última que você colocou na fila (conversa do dev3, caixa de mensagem vazia)",
 	"keymap.shortcut.harnessQueueMoveDown": "Descer uma mensagem na fila (bandeja \"A seguir\" do dev3)",
+	"keymap.shortcut.harnessQueueFlushRow": "Direcionar ou enviar agora uma mensagem da fila (bandeja \"A seguir\" do dev3)",
 	"keymap.shortcut.harnessQueueMoveUp": "Subir uma mensagem na fila (bandeja \"A seguir\" do dev3)",
 	"keymap.shortcut.harnessQueue": "Colocar sua mensagem na fila para depois da execução do agente (conversa do dev3, enquanto ele trabalha)",
 	"keymap.shortcut.harnessSteer": "Guiar o agente em execução: ele lê sua mensagem depois do passo atual (conversa do dev3)",
