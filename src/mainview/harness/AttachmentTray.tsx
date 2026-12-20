@@ -1,10 +1,11 @@
+import { useState } from "react";
 import { MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
 import type { TranslationKey } from "../i18n";
 import { currentLocale, useT } from "../i18n";
 import { IMAGE_LIMITS, type TrayRefusal, imageSrc, type TrayImage } from "./composer-images";
 import type { TrayPaste } from "./composer-pastes";
 import { PastedTextLabel } from "./MessagePastes";
-import { TOUCH_TARGET } from "./touch-target";
+import { formatBytes } from "../utils/formatBytes";
 
 const REFUSAL_KEY: Record<TrayRefusal, TranslationKey> = {
 	type: "harness.imageRefusedType",
@@ -33,13 +34,37 @@ function RemoveButton({ label, onClick }: { label: string; onClick: () => void }
 			onClick={onClick}
 			aria-label={t("harness.removeAttachment", { name: label })}
 			title={t("harness.removeAttachment", { name: label })}
-			className={`ghost absolute end-1 top-1 flex size-5 items-center justify-center rounded-full !bg-overlay p-0 text-fg shadow-sm ${TOUCH_TARGET}`}
+			className="ghost absolute -end-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full !bg-overlay p-0 text-fg shadow-sm after:absolute after:-inset-3 after:content-['']"
 			data-testid="harness-tray-remove"
 		>
 			<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
 				<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
 			</svg>
 		</button>
+	);
+}
+
+/** One look for every tray item: a small card, its remove button in the corner. */
+const TRAY_CARD = "relative flex h-12 max-w-[15rem] shrink-0 items-center gap-2 rounded-xl border border-edge bg-elevated pe-7";
+
+/** An attached image as a card: the thumbnail, then its name, pixel size and file size. */
+function TrayImageCard({ image, label, onRemove }: { image: TrayImage; label: string; onRemove: () => void }) {
+	const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+	const detail = [size ? `${size.width} × ${size.height}` : null, formatBytes(image.bytes)].filter(Boolean).join(" · ");
+	return (
+		<li className={`${TRAY_CARD} ps-1.5`} title={image.name} data-testid="harness-tray-image">
+			<img
+				src={imageSrc(image)}
+				alt={label}
+				onLoad={(e) => setSize({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
+				className="img-edge size-9 shrink-0 rounded-md object-cover"
+			/>
+			<span className="flex min-w-0 flex-col text-xs leading-tight">
+				<span className="truncate font-medium text-fg">{image.name}</span>
+				<span className="truncate tabular-nums text-fg-2">{detail}</span>
+			</span>
+			<RemoveButton label={label} onClick={onRemove} />
+		</li>
 	);
 }
 
@@ -64,25 +89,19 @@ export function AttachmentTray({ images, pastes, refused, blindModel, onRemoveIm
 	return (
 		<div className="flex flex-col gap-1.5" data-testid="harness-attachment-tray">
 			{(images.length > 0 || pastes.length > 0) && (
-				<ul className="flex flex-wrap gap-2" aria-label={t("harness.attachments")}>
+				<ul className="flex flex-wrap gap-1.5" aria-label={t("harness.attachments")}>
 					{pastes.map((paste, position) => {
 						const label = t("harness.pastedTextLabel", { n: String(position + 1) });
 						return (
-							<li key={paste.key} className="relative flex h-14 max-w-[14rem] shrink-0 items-center rounded-md border border-edge bg-raised pe-7 ps-2.5" title={preview(paste.text)} data-testid="harness-tray-paste">
+							<li key={paste.key} className={`${TRAY_CARD} ps-2`} title={preview(paste.text)} data-testid="harness-tray-paste">
 								<PastedTextLabel lines={paste.lines} chars={paste.text.length} />
 								<RemoveButton label={label} onClick={() => onRemovePaste(paste.key)} />
 							</li>
 						);
 					})}
-					{images.map((image, position) => {
-						const label = t("harness.imageLabel", { n: String(position + 1) });
-						return (
-							<li key={image.key} className="relative size-14 shrink-0" data-testid="harness-tray-image">
-								<img src={imageSrc(image)} alt={label} title={image.name} className="img-edge size-full rounded-md object-cover" />
-								<RemoveButton label={label} onClick={() => onRemoveImage(image.key)} />
-							</li>
-						);
-					})}
+					{images.map((image, position) => (
+						<TrayImageCard key={image.key} image={image} label={t("harness.imageLabel", { n: String(position + 1) })} onRemove={() => onRemoveImage(image.key)} />
+					))}
 				</ul>
 			)}
 			<div role="status" className="flex flex-col gap-0.5 text-xs">

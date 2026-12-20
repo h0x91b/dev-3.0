@@ -113,6 +113,14 @@ describe("attaching images to a message (A1)", () => {
 		pick(file);
 		await waitFor(() => expect(trayImages()).toHaveLength(1));
 		expect(send).toBeEnabled();
+		// A card, as mockup C has it: the name, then the pixel size once decoded and the file size.
+		const card = trayImages()[0];
+		expect(card).toHaveTextContent("shot.png");
+		expect(card).toHaveTextContent(`${file.size} B`);
+		fireEvent.load(within(card).getByRole("img"));
+		expect(card).toHaveTextContent(`0 × 0 · ${file.size} B`);
+		// The 20px remove button reaches 44px through an invisible hit area, so it never grows into a pill on a phone.
+		expect(within(card).getByTestId("harness-tray-remove").className).toContain("after:-inset-3");
 		fireEvent.click(send);
 		const data = await base64Of(file);
 		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "", images: [{ data, mimeType: "image/png" }] }));

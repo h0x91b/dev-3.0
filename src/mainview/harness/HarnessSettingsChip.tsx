@@ -1,18 +1,17 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
-import type { HarnessComposerChoice, HarnessModelOption, HarnessModelRef, HarnessThinkingLevel, HarnessUsage } from "../../shared/harness-conversation";
+import type { HarnessComposerChoice, HarnessModelOption, HarnessModelRef, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { HarnessSignInKind } from "../../shared/harness-accounts";
 import { useT } from "../i18n";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
-import { formatTokens, formatUsd } from "./composer-commands";
 import { effortLabelKey } from "./effort-labels";
 import HarnessAccountName from "./HarnessAccountName";
 import HarnessModelList from "./HarnessModelList";
 import { TOUCH_TARGET } from "./touch-target";
 
-/** What a `/model`, `/thinking` or `/usage` asks the chip to open on; `n` changes on every ask. */
+/** What a `/model` or `/thinking` asks the chip to open on; `n` changes on every ask. */
 export interface SettingsChipOpen {
 	view: "main" | "model";
-	focus?: "effort" | "usage";
+	focus?: "effort";
 	n: number;
 }
 
@@ -22,38 +21,15 @@ function modelInfo(models: HarnessModelOption[] | null, model: HarnessModelRef |
 	return model ? models?.find((option) => sameModel(option, model)) : undefined;
 }
 
-export function contextPercent(usage: HarnessUsage | null, contextWindow: number | undefined): number | null {
-	if (!usage || usage.contextTokens === null || !contextWindow) return null;
-	return Math.round((usage.contextTokens / contextWindow) * 100);
-}
-
-/** `/usage`'s lines, in the words the Session panel uses too. */
-export function usageLines(t: ReturnType<typeof useT>, usage: HarnessUsage, contextWindow: number | undefined): string[] {
-	if (usage.replies === 0) return [t("harness.usageNone")];
-	const { input, output, cacheRead } = usage.tokens;
-	const lines = [t("harness.usageTokens", { input: formatTokens(input), output: formatTokens(output), cacheRead: formatTokens(cacheRead) })];
-	const percent = contextPercent(usage, contextWindow);
-	if (usage.contextTokens === null) lines.push(t("harness.usageContextUnknown"));
-	else if (percent !== null && contextWindow) lines.push(t("harness.usageContext", { used: formatTokens(usage.contextTokens), window: formatTokens(contextWindow), percent: String(percent) }));
-	else lines.push(t("harness.usageContextUsed", { used: formatTokens(usage.contextTokens) }));
-	if (usage.freedTokens > 0) lines.push(t("harness.usageFreed", { tokens: formatTokens(usage.freedTokens) }));
-	if (usage.costUsd !== null) lines.push(t(usage.subscription ? "harness.usageCostPartial" : "harness.usageCost", { cost: formatUsd(usage.costUsd) }));
-	else if (usage.subscription) lines.push(t("harness.usageSubscription"));
-	return lines;
-}
-
 interface HarnessSettingsChipProps {
 	account: { label: string | null; email: string | null; signIns?: HarnessSignInKind[] } | null;
 	choice: HarnessComposerChoice;
 	models: HarnessModelOption[] | null;
 	modelsFailed: boolean;
-	usage: HarnessUsage | null;
-	/** Why the last usage read failed; shown while no usage has been read. */
-	usageError?: string | null;
 	/** A turn runs: a change applies from the next message. */
 	running: boolean;
 	disabled: boolean;
-	/** Each open lists the models and reads the usage again. */
+	/** Each open lists the models again. */
 	onOpen: () => void;
 	onModel: (model: HarnessModelRef | null) => void;
 	onThinkingLevel: (level: HarnessThinkingLevel | null) => void;
@@ -62,19 +38,18 @@ interface HarnessSettingsChipProps {
 }
 
 /**
- * The composer's one settings control (H8 item 5): the chip names the model and how full the context is; its popover
- * holds the model, the effort, the task's account (read-only: it is fixed at launch) and the usage.
+ * The composer's settings control (H8 item 5): the chip names the model and its effort; its popover holds the model,
+ * the effort and the task's account (read-only: it is fixed at launch). The usage has its own meter.
  */
-function HarnessSettingsChip({ account, choice, models, modelsFailed, usage, usageError = null, running, disabled, onOpen, onModel, onThinkingLevel, open, triggerClassName = "" }: HarnessSettingsChipProps) {
+function HarnessSettingsChip({ account, choice, models, modelsFailed, running, disabled, onOpen, onModel, onThinkingLevel, open, triggerClassName = "" }: HarnessSettingsChipProps) {
 	const t = useT();
 	const [view, setView] = useState<"main" | "model">("main");
 	/** What the next open shows, set by a command; a plain click opens the main view. */
 	const pendingRef = useRef<Omit<SettingsChipOpen, "n"> | null>(null);
 	const effortRef = useRef<HTMLDivElement>(null);
-	const usageRef = useRef<HTMLElement>(null);
 	const panelId = useId();
 	const focusOn = (target: SettingsChipOpen["focus"]) =>
-		requestAnimationFrame(() => (target === "effort" ? (effortRef.current?.querySelector<HTMLElement>('[tabindex="0"]') ?? effortRef.current) : target === "usage" ? usageRef.current : null)?.focus());
+		requestAnimationFrame(() => (target === "effort" ? (effortRef.current?.querySelector<HTMLElement>('[tabindex="0"]') ?? effortRef.current) : null)?.focus());
 	// A settings panel, not a menu: its buttons drill in, go back or set a value, and the panel stays open.
 	const { triggerRef, panelRef } = usePopover({
 		haspopup: "dialog",
@@ -98,7 +73,7 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, usage, usa
 		}
 	}, [open?.n]);
 	// The kit caps the panel at the height it measured when placing it: anything that grows the content places it again.
-	useEffect(() => overlayKit().scheduleReposition(), [view, usage, usageError, models, choice, running]);
+	useEffect(() => overlayKit().scheduleReposition(), [view, models, choice, running]);
 
 	const picked = modelInfo(models, choice.model);
 	// The model the next turn runs: the pick, else the launch default, which `listHarnessModels` puts first.
@@ -109,8 +84,9 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, usage, usa
 			? t("harness.modelDefaultNamed", { model: next.name || `${next.provider}/${next.id}` })
 			: t("harness.modelDefault");
 	const levels = next?.thinkingLevels ?? [];
-	const percent = contextPercent(usage, next?.contextWindow);
-	const chipLabel = percent === null ? t("harness.settingsLabel", { model: modelName }) : t("harness.settingsLabelContext", { model: modelName, percent: String(percent) });
+	// Only a level the model has: a saved one it lacks runs as its default.
+	const effort = choice.thinkingLevel && levels.includes(choice.thinkingLevel) ? t(effortLabelKey(choice.thinkingLevel)) : null;
+	const chipLabel = effort ? t("harness.settingsLabelEffort", { model: modelName, effort }) : t("harness.settingsLabel", { model: modelName });
 
 	const efforts: (HarnessThinkingLevel | null)[] = [null, ...levels];
 	// A saved level this model lacks checks nothing; Default then keeps the group reachable by Tab.
@@ -140,12 +116,12 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, usage, usa
 				disabled={disabled}
 				aria-label={chipLabel}
 				aria-controls={panelId}
-				className={`ghost flex min-w-0 max-w-[16rem] items-center gap-1.5 px-2 py-1 text-xs ${triggerClassName}`}
+				className={`flex min-w-0 max-w-[18rem] items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${triggerClassName}`}
 				data-testid="harness-settings-chip"
 			>
-				<span className="truncate text-fg-2">{modelName}</span>
-				{percent !== null && <span className={`shrink-0 tabular-nums ${percent >= 90 ? "text-danger" : "text-fg-muted"}`}>· {percent}%</span>}
-				<span aria-hidden className="popover-caret text-fg-muted">▾</span>
+				<span className="truncate text-fg">{modelName}</span>
+				{effort && <span className="shrink-0 text-fg-2">· {effort}</span>}
+				<span aria-hidden className="text-fg-muted">›</span>
 			</button>
 			<div ref={panelRef} id={panelId} role="dialog" aria-label={t("harness.settings")} className="popover w-[20rem] max-w-[calc(100vw-1.5rem)]" data-testid="harness-settings">
 				{view === "model" ? (
@@ -219,18 +195,6 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, usage, usa
 								</span>
 							</div>
 						)}
-						<section ref={usageRef} tabIndex={-1} aria-label={t("harness.usageHeading")} className="flex flex-col gap-0.5 border-t border-edge px-2.5 pt-2 text-xs outline-none" data-testid="harness-usage">
-							<h3 className="font-medium text-fg">{t("harness.usageHeading")}</h3>
-							{usage ? (
-								usageLines(t, usage, next?.contextWindow).map((line) => (
-									<p key={line} className="tabular-nums text-fg-2">
-										{line}
-									</p>
-								))
-							) : (
-								<p className={usageError ? "text-danger" : "text-fg-muted"}>{usageError ? t("harness.usageFailed", { error: usageError }) : t("harness.usageLoading")}</p>
-							)}
-						</section>
 						{running && <p className="px-2.5 text-xs text-fg-muted text-pretty">{t("harness.settingsNextMessage")}</p>}
 					</div>
 				)}
