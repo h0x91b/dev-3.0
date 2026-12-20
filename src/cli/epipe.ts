@@ -1,4 +1,5 @@
 import { CLI_EXIT_CODE_INTERNAL_ERROR, CLI_EXIT_CODE_SUCCESS } from "../shared/cli-exit-codes";
+import { exitInternalError } from "./output";
 
 /**
  * True when `err` is a broken-pipe (EPIPE) error, however it surfaced — a thrown
@@ -44,4 +45,10 @@ export function installEpipeGuard(): void {
 	process.stderr.on("error", swallowEpipe);
 	// Bun's synchronous write throw escapes the awaited chain and lands here.
 	process.on("uncaughtException", swallowEpipe);
+}
+
+/** The last word on an error that escaped a command: a broken pipe is a clean stop, anything else an internal error. */
+export function exitOnUnhandledError(err: unknown): never {
+	if (isEpipeError(err)) process.exit(CLI_EXIT_CODE_SUCCESS);
+	exitInternalError(err instanceof Error ? err.message : String(err));
 }
