@@ -6,7 +6,7 @@ import { HarnessReplyMarkdown, remoteImageUrl } from "../../components/pr-review
 import { ToolCard } from "../HarnessBlocks";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
-import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta } from "../useHarnessConversation";
+import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta, endThinking } from "../useHarnessConversation";
 import { _resetComposerMemory } from "../HarnessComposer";
 import { overlayKit } from "../../ui-kit/usePopover";
 import { markSeen, readLastSeen, resetLastSeenForTests, useVisit } from "../last-seen";
@@ -648,18 +648,37 @@ describe("HarnessConversationView", () => {
 		expect(screen.queryByTestId("harness-working")).toBeNull();
 	});
 
-	it("gives Send and the pickers a 44px target on touch and narrow screens", async () => {
+	it("gives Send, attach, the chip and the meter a 44px target on touch and narrow screens, without swelling them", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation(),
 		);
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
-		for (const control of [screen.getByRole("button", { name: "Send" }), screen.getByTestId("harness-settings-chip")]) {
-			// In px: the app scales rem down on a phone, so a rem height would land well under 44px.
-			expect(control.className).toContain("max-sm:min-h-[44px]");
-			expect(control.className).toContain("[@media(pointer:coarse)]:min-h-[44px]");
+		// In px: the app scales rem down on a phone, so a rem size would land well under 44px.
+		const meter = screen.getByTestId("harness-usage-meter");
+		expect(meter.className).toContain("max-sm:min-h-[44px]");
+		expect(meter.className).toContain("[@media(pointer:coarse)]:min-h-[44px]");
+		// The chip stays a 36px pill and reaches 44px through an invisible hit area above and below (review 2707 W3).
+		const chip = screen.getByTestId("harness-settings-chip");
+		for (const variant of ["max-sm:", "[@media(pointer:coarse)]:"]) {
+			expect(chip.className).toContain(`${variant}!h-[36px]`);
+			expect(chip.className).toContain(`${variant}after:-inset-y-[5px]`);
 		}
+		// Round buttons stay 36px circles with an 18px glyph; the hit area grows 4px past the border every way, to 44px.
+		for (const control of [screen.getByRole("button", { name: "Send" }), screen.getByTestId("harness-attach")]) {
+			for (const variant of ["max-sm:", "[@media(pointer:coarse)]:"]) {
+				expect(control.className).toContain(`${variant}!size-[36px]`);
+				expect(control.className).toContain(`${variant}after:-inset-[5px]`);
+				expect(control.querySelector("svg")?.getAttribute("class")).toContain(`${variant}!size-[18px]`);
+			}
+			expect(control.className).not.toContain("size-[44px]");
+		}
+		// Two 4px extensions meet in the 8px gap between the controls and never overlap.
+		const row = screen.getByTestId("harness-attach").parentElement as HTMLElement;
+		expect(row.className).toContain("max-sm:gap-[8px]");
+		expect(row.className).toContain("[@media(pointer:coarse)]:gap-[8px]");
 	});
+
 
 	it("lists models when it opens and on every chip open, names the model once listed, and says when a pick is not saved", async () => {
 		request.listHarnessModels.mockResolvedValue([
@@ -740,6 +759,23 @@ describe("appendDelta", () => {
 	});
 });
 
+describe("endThinking (parity slice 6)", () => {
+	it("puts a thinking time on the last thinking block, adds up two that streamed as one, and keeps it as more thinking arrives", () => {
+		let turn: HarnessLiveTurn = { runId: "r", prompt: "", blocks: [], open: false };
+		turn = appendDelta(turn, "thinking", "a");
+		turn = endThinking(turn, 1_200);
+		turn = appendDelta(turn, "thinking", "b");
+		expect(turn.blocks).toEqual([{ kind: "thinking", text: "ab", durationMs: 1_200 }]);
+		turn = endThinking(turn, 300);
+		expect(turn.blocks).toEqual([{ kind: "thinking", text: "ab", durationMs: 1_500 }]);
+	});
+
+	it("changes nothing when the last block is not thinking", () => {
+		const turn = appendDelta({ runId: "r", prompt: "", blocks: [], open: false }, "text", "hi");
+		expect(endThinking(turn, 500)).toBe(turn);
+	});
+});
+
 describe("HarnessConversationView tools and thinking", () => {
 	const writeText = vi.fn();
 	beforeEach(() => {
@@ -750,6 +786,37 @@ describe("HarnessConversationView tools and thinking", () => {
 	const card = (name: string) => screen.getAllByTestId("harness-tool-card").find((el) => el.dataset.tool === name)!;
 	const header = (name: string) => within(card(name)).getAllByRole("button")[0];
 	const patch = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old line\n+new line";
+
+	it("marks a block the agent folded in a user message, keeps the message whole, and badges the pasted chip it is", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{
+						id: "u1",
+						role: "user",
+						text: "find the failure",
+						at: "",
+						parts: [{ kind: "text", text: "find the failure" }, { kind: "pasted", index: 0, lines: 3_400, chars: 184_000 }, { kind: "pasted", index: 1, lines: 30, chars: 900 }],
+						folds: [
+							{ block: 1, kind: "fenced", lines: 3_400, chars: 184_000, summary: "build log, all 200s", paste: 0 },
+							{ block: 3, kind: "image", summary: "a CI screenshot", image: 0 },
+						],
+					},
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("find the failure");
+		const markers = screen.getAllByTestId("harness-message-fold");
+		expect(markers.map((marker) => marker.querySelector("p")?.textContent)).toEqual(["Folded in the agent's context: pasted text 1 · 3400 lines", "Folded in the agent's context: image 1"]);
+		const [chip, other] = screen.getAllByTestId("harness-message-paste");
+		expect(within(chip).getByTestId("harness-paste-folded")).toHaveTextContent("Folded in the agent's context");
+		expect(within(other).queryByTestId("harness-paste-folded")).toBeNull();
+		const reveal = within(markers[0]).getByRole("button", { name: "What the agent sees" });
+		expect(within(markers[0]).queryByText("build log, all 200s")).toBeNull();
+		fireEvent.click(reveal);
+		expect(within(markers[0]).getByText("build log, all 200s")).toBeInTheDocument();
+	});
 
 	it("marks what the agent took out of its own context: a dropped reply, and a summarized result it can show (H10c)", async () => {
 		request.getHarnessConversation.mockResolvedValue(
@@ -798,6 +865,14 @@ describe("HarnessConversationView tools and thinking", () => {
 							{ kind: "tool", id: "c3", name: "read", args: { path: "missing.ts" }, result: { text: "\nENOENT: no such file\nat read", isError: true } },
 							{ kind: "tool", id: "c4", name: "grep", args: { pattern: "todo" } },
 							{ kind: "tool", id: "c5", name: "write", args: { path: "b.ts" }, result: { text: "held back", isError: true, notRun: true } },
+							{
+								kind: "tool",
+								id: "c6",
+								name: "ls",
+								args: { path: "." },
+								result: { text: " ✓ removes the worktree on macOS (208 ms)\n × removes the worktree on Windows\n\nCommand exited with code 1", isError: true },
+							},
+							{ kind: "tool", id: "c7", name: "find", args: { pattern: "x" }, result: { text: "Command exited with code 2", isError: true, exitCode: 2 } },
 						],
 					},
 				],
@@ -817,6 +892,9 @@ describe("HarnessConversationView tools and thinking", () => {
 		expect(card("read").dataset.state).toBe("failed");
 		expect(header("read")).toHaveTextContent("Failed");
 		expect(within(card("read")).getByText("ENOENT: no such file")).toBeInTheDocument();
+		// The failing line, not a passing one printed first; a bare exit names its code (parity slice 5).
+		expect(within(card("ls")).getByTestId("harness-tool-failure")).toHaveTextContent("× removes the worktree on Windows");
+		expect(within(card("find")).getByTestId("harness-tool-failure")).toHaveTextContent(/^exit 2$/);
 		// A call that never got a result, with no turn running, is not shown as running.
 		expect(card("grep").dataset.state).toBe("unfinished");
 		expect(header("grep")).toHaveTextContent("No result");
@@ -1776,42 +1854,74 @@ describe("composer commands and skills (H8 item 6)", () => {
 		expect(await screen.findByTestId("harness-compaction")).toHaveTextContent("Context compacted from 123k tokens");
 	});
 
-	it("answers /usage by opening the chip on its usage, even while a turn runs, and keeps the chip's context % current", async () => {
+	it("answers /usage by opening the usage meter's panel, even while a turn runs, and keeps the meter current", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9" }));
 		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000 }]);
 		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 12_000, output: 800, cacheRead: 40_000, cacheWrite: 0 }, contextTokens: 50_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.4321, subscription: false, replies: 3, freedTokens: 0 });
 		renderView();
 		await screen.findByTestId("harness-stop");
-		const chip = screen.getByTestId("harness-settings-chip");
-		await waitFor(() => expect(chip).toHaveTextContent("Fake· 25%"));
-		expect(chip).toHaveAccessibleName("Fake, context 25% used, settings");
+		const meter = screen.getByTestId("harness-usage-meter");
+		await waitFor(() => expect(meter).toHaveAccessibleName(/^Usage: 53k tok\s*,\s*75% context left\s*,\s*\$0\.43$/));
+		// The chip names the model only: the context lives in the meter.
+		expect(screen.getByTestId("harness-settings-chip")).not.toHaveTextContent("%");
 		type("/usage");
 		fireEvent.keyDown(input(), { key: "Enter" });
-		await waitFor(() => expect(chip).toHaveAttribute("aria-expanded", "true"));
+		await waitFor(() => expect(meter).toHaveAttribute("aria-expanded", "true"));
 		const usage = screen.getByTestId("harness-usage");
 		await waitFor(() => expect(usage).toHaveFocus());
-		expect(usage).toHaveTextContent("Context: 50k of 200k tokens (25%)");
-		expect(usage).toHaveTextContent("Tokens: 12k in, 800 out, 40k from cache");
-		expect(usage).toHaveTextContent("Cost so far: $0.43");
-		expect(screen.getByTestId("harness-settings")).toHaveTextContent("Changes apply from your next message.");
+		expect(usage).toHaveTextContent("Context50k of 200k · 75% left");
+		expect(usage).toHaveTextContent("Tokens this session53k");
+		expect(usage).toHaveTextContent("Input / output / cache12k / 800 / 40k");
+		expect(usage).toHaveTextContent("Cost (estimated)$0.43");
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 		// Each turn's end reads it again.
 		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 13_000, output: 900, cacheRead: 41_000, cacheWrite: 0 }, contextTokens: 60_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.5, subscription: false, replies: 4, freedTokens: 0 });
 		push({ kind: "turn-ended", runId: "run-9", outcome: "settled" });
-		await waitFor(() => expect(usage).toHaveTextContent("Context: 60k of 200k tokens (30%)"));
-		expect(chip).toHaveTextContent("· 30%");
+		await waitFor(() => expect(usage).toHaveTextContent("60k of 200k · 70% left"));
+		expect(meter).toHaveAccessibleName(/^Usage: 55k tok\s*,\s*70% context left\s*,\s*\$0\.50$/);
+	});
+
+	it("never shows an unread or failed usage as an empty, healthy ring", async () => {
+		request.getHarnessUsage.mockRejectedValue(new Error("no session"));
+		renderView();
+		const meter = await screen.findByTestId("harness-usage-meter");
+		await waitFor(() => expect(meter).toHaveTextContent("Usage unavailable"));
+		expect(meter.querySelector('[data-ring="unknown"]')).not.toBeNull();
+		expect(meter).toHaveAccessibleName("Usage unavailable");
+	});
+
+	it("keeps what the meter shows in its name, even where only the short line fits", async () => {
+		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000 }]);
+		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, tokens: { input: 1_000, output: 200, cacheRead: 0, cacheWrite: 0 }, contextTokens: 40_000, replies: 2 });
+		renderView();
+		const meter = await screen.findByTestId("harness-usage-meter");
+		await waitFor(() => expect(meter).toHaveAccessibleName(/^Usage: 1\.2k tok\s*,\s*80% context left$/));
+		// " context" leaves the screen on a narrow row but stays in the name.
+		const hidden = [...meter.querySelectorAll(".sr-only")].map((node) => node.textContent);
+		expect(hidden).toContain(" context");
+		expect(meter.querySelector('[data-ring="unknown"]')).toBeNull();
+	});
+
+	it("turns the meter red once the context is nearly full", async () => {
+		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 100_000 }]);
+		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, contextTokens: 92_000, replies: 5 });
+		renderView();
+		const meter = await screen.findByTestId("harness-usage-meter");
+		await waitFor(() => expect(meter).toHaveTextContent("8% context left"));
+		expect(meter.querySelector(".text-danger")).not.toBeNull();
+		expect(meter.querySelector("circle.stroke-danger")).not.toBeNull();
 	});
 
 	it("says how much the agent's own edits freed, only once they freed something (H10c)", async () => {
 		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, tokens: { input: 1_000, output: 10, cacheRead: 0, cacheWrite: 0 }, contextTokens: 900, replies: 2, freedTokens: 12_300 });
 		renderView();
-		await screen.findByTestId("harness-settings-chip");
+		await screen.findByTestId("harness-usage-meter");
 		type("/usage");
 		fireEvent.keyDown(input(), { key: "Enter" });
-		await waitFor(() => expect(screen.getByTestId("harness-usage")).toHaveTextContent("Freed by the agent's edits: about 12k tokens"));
+		await waitFor(() => expect(screen.getByTestId("harness-usage")).toHaveTextContent("Freed by the agent's edits~12k"));
 	});
 
-	it("says in the chip's usage when it could not be read", async () => {
+	it("says in the meter's panel when the usage could not be read", async () => {
 		request.getHarnessUsage.mockRejectedValue(new Error("no session"));
 		renderView();
 		await screen.findByTestId("harness-composer");
@@ -1826,8 +1936,8 @@ describe("composer commands and skills (H8 item 6)", () => {
 		type("/usage");
 		fireEvent.keyDown(input(), { key: "Enter" });
 		const notice = screen.getByTestId("harness-usage");
-		await waitFor(() => expect(notice).toHaveTextContent("Cost: included in your subscription"));
-		expect(notice).toHaveTextContent("Context: known after the next reply");
+		await waitFor(() => expect(notice).toHaveTextContent("Cost (estimated)Included in your subscription"));
+		expect(notice).toHaveTextContent("ContextKnown after the next reply");
 	});
 
 	it("switches the model /model names, opens the menu for a bare /model, and says when nothing matches", async () => {
@@ -1856,6 +1966,19 @@ describe("composer commands and skills (H8 item 6)", () => {
 		const composerWith = (thinkingLevel: string | null) => ({ ...conversation().composer, choice: { ...choice, thinkingLevel } });
 		const radio = (name: string) => within(screen.getByTestId("harness-effort")).getByRole("radio", { name });
 
+		it("names no effort on the chip when the saved level is one the model lacks: it runs as the model's default (review 2707 W5)", async () => {
+			request.listHarnessModels.mockResolvedValue([reasoning]);
+			request.getHarnessConversation.mockResolvedValue({ ...conversation(), composer: composerWith("medium") });
+			renderView();
+			await screen.findByTestId("harness-composer");
+			fireEvent.click(screen.getByTestId("harness-settings-chip"));
+			await waitFor(() => expect(radio("High")).toBeInTheDocument());
+			expect(radio("Default")).toHaveAttribute("tabindex", "0");
+			const chip = screen.getByTestId("harness-settings-chip");
+			expect(chip).toHaveAccessibleName("Fake, settings");
+			expect(chip).not.toHaveTextContent("·");
+		});
+
 		it("offers Default and the model's levels, saves a pick on the task, and moves with the arrow keys", async () => {
 			request.listHarnessModels.mockResolvedValue([reasoning]);
 			// Answer by the level asked, not a once-queue: clearAllMocks keeps queued values, so a CI retry leaked them into the next test.
@@ -1868,9 +1991,13 @@ describe("composer commands and skills (H8 item 6)", () => {
 			expect(radio("Default")).toHaveAttribute("aria-checked", "true");
 			// The kit caps the panel at the height it measured: a saved choice places it again.
 			const reposition = vi.spyOn(overlayKit(), "scheduleReposition");
+			expect(screen.getByTestId("harness-settings-chip")).toHaveAccessibleName("Fake, settings");
 			fireEvent.click(radio("High"));
 			expect(request.setHarnessThinkingLevel).toHaveBeenCalledWith({ ...ids, level: "high" });
 			await waitFor(() => expect(radio("High")).toHaveAttribute("aria-checked", "true"));
+			// The chip names the effort the next message runs with (mockup C: "model · effort ›").
+			expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("· High");
+			expect(screen.getByTestId("harness-settings-chip")).toHaveAccessibleName("Fake, High effort, settings");
 			expect(screen.getByTestId("harness-settings-chip")).toHaveAttribute("aria-expanded", "true");
 			expect(reposition).toHaveBeenCalled();
 			reposition.mockRestore();

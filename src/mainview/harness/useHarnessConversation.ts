@@ -9,6 +9,7 @@ import type {
 	HarnessUserPart,
 } from "../../shared/harness-conversation";
 import { api } from "../rpc";
+import { pendingDecisions, publishDecisionCount } from "./decision-count";
 
 /** A streamed block: a tool's output and result live in the tools overlay, keyed by its call id. */
 export type HarnessLiveBlock = Exclude<HarnessBlock, { kind: "tool" }> | Omit<Extract<HarnessBlock, { kind: "tool" }>, "result">;
@@ -42,8 +43,15 @@ export interface HarnessToolLive {
 /** One delta into the live blocks: it continues the open block of its kind, or starts the next one. */
 export function appendDelta(turn: HarnessLiveTurn, kind: "text" | "thinking", delta: string): HarnessLiveTurn {
 	const last = turn.blocks[turn.blocks.length - 1];
-	if (turn.open && last?.kind === kind) return { ...turn, blocks: [...turn.blocks.slice(0, -1), { kind, text: last.text + delta }] };
+	if (turn.open && last?.kind === kind) return { ...turn, blocks: [...turn.blocks.slice(0, -1), { ...last, text: last.text + delta }] };
 	return { ...turn, blocks: [...turn.blocks, { kind, text: delta }], open: true };
+}
+
+/** The thinking that just streamed ended: its time goes on the last thinking block, added up when two streamed as one. */
+export function endThinking(turn: HarnessLiveTurn, durationMs: number): HarnessLiveTurn {
+	const last = turn.blocks[turn.blocks.length - 1];
+	if (last?.kind !== "thinking") return turn;
+	return { ...turn, blocks: [...turn.blocks.slice(0, -1), { ...last, durationMs: (last.durationMs ?? 0) + durationMs }] };
 }
 
 export interface HarnessTurnEnd {
@@ -141,11 +149,12 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				return;
 			}
 			// A subagent's events (H9) feed its card through `subagent-live.ts`, not this turn's blocks.
-			if (event.kind !== "assistant-delta" && event.kind !== "thinking-delta" && event.kind !== "assistant-done" && event.kind !== "tool-started") return;
+			if (event.kind !== "assistant-delta" && event.kind !== "thinking-delta" && event.kind !== "thinking-done" && event.kind !== "assistant-done" && event.kind !== "tool-started") return;
 			setLive((current) => {
 				if (!current || current.runId !== event.runId) return current;
 				if (event.kind === "assistant-delta") return appendDelta(current, "text", event.delta);
 				if (event.kind === "thinking-delta") return appendDelta(current, "thinking", event.delta);
+				if (event.kind === "thinking-done") return endThinking(current, event.durationMs);
 				if (event.kind === "assistant-done") return { ...current, open: false };
 				if (current.blocks.some((block) => block.kind === "tool" && block.id === event.toolCallId)) return current;
 				return { ...current, blocks: [...current.blocks, { kind: "tool", id: event.toolCallId, name: event.name, args: event.args }], open: false };
@@ -154,6 +163,11 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		window.addEventListener(HARNESS_EVENT, onEvent);
 		return () => window.removeEventListener(HARNESS_EVENT, onEvent);
 	}, [projectId, taskId, reload]);
+
+	// The dock tab and the Show pill count what waits on the user while no Session panel is on screen.
+	useEffect(() => {
+		if (state.status === "ready") publishDecisionCount(taskId, pendingDecisions(state.conversation));
+	}, [state, taskId]);
 
 	const setModel = useCallback(
 		async (model: HarnessModelRef | null) => {

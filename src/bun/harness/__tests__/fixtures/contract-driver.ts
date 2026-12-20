@@ -31,6 +31,8 @@ import { HarnessSignIns } from "../../sign-in";
 import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
 import { FAKE_ASK_GHOST_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { composePrompt } from "../../prompt-pastes";
+import { FOLD_ENTRY_TYPE } from "../../context-fold";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
 
 const [scenario, chunkPath, workDir] = process.argv.slice(2);
@@ -495,7 +497,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	 */
 	async "context-limits"() {
 		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
-		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-bash", "fake-text"].map((id) => ({ id, contextWindow: 100 })) };
+		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-bash", "fake-text", "fake-read-big"].map((id) => ({ id, contextWindow: 100 })) };
 		// GPT Astra as a 1.05M-window provider lists it, and as openai lists it at 272k.
 		models.providers.big = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "gpt-astra", contextWindow: 1_050_000 }, { id: "gpt-astra-mini", contextWindow: 272_000 }] };
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
@@ -551,6 +553,19 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			worker.abort(runId, 10_000);
 		});
 		const notices = entries("own-stop").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice");
+		// The user's check: a chunked file read interrupted by the agent's own compact resumes from the saved line, unasked.
+		writeFileSync(join(worktree, "chunks.txt"), ["line one", "line two", "line three", "line four", "line five"].join("\n"));
+		const resumed = await turn("resume", "read chunks.txt two lines at a time", { provider: "fake", id: "fake-resume" });
+		// Review 2709 W1: compact, then a question. The turn ends waiting for the answer, with no resume after it.
+		const compactAsk = await turn("compact-ask", "compact, then ask me", { provider: "fake", id: "fake-compact-ask" });
+		// Review 2709 D1: compact, then a gated call the user must approve. The turn ends parked, with no resume after it.
+		const compactPark = await observe(worker, request({ sessionId: "compact-park", prompt: "compact, then run it", model: { provider: "fake", id: "fake-compact-park" }, approvals: true }));
+		// pi's own compaction past the hard limit between a tool call and its reply: the run goes on by itself. Compacting at
+		// 50 %, the 25-token replies stay under it; the big read's result alone passes it.
+		writeFileSync(join(worktree, "big.txt"), "big file line\n".repeat(40));
+		const midLimits = { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.4, hard: 0.5 }, "small/fake-read-big": { soft: 0.4, hard: 0.5 } } };
+		await turn("mid-run", "one", small("fake-text"), midLimits);
+		const midRun = await turn("mid-run", "two", small("fake-read-big"), midLimits);
 		const afterStop = await turn("own-stop", "and now?", { provider: "fake", id: "fake-text" });
 		await worker.terminate();
 		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
@@ -575,9 +590,36 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			roomy: { outcomes: undersized.map((observed) => observed.result.outcome), compactions: entries("roomy").filter((entry) => entry.type === "compaction").length },
 			own: {
 				outcome: compacted.result.outcome,
+				lastText: compacted.result.lastText,
+				resumes: entries("own").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
 				toolResults: compacted.toolResults,
 				summaries,
 				askedWith: summaryAsks.map((r) => r.lastText.includes("Additional focus: keep the open task list")),
+			},
+			resume: {
+				outcome: resumed.result.outcome,
+				lastText: resumed.result.lastText,
+				toolResults: resumed.toolResults,
+				compactions: entries("resume").filter((entry) => entry.type === "compaction").length,
+				resumes: entries("resume").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
+				users: (await readHarnessTranscript(sessionDir, "resume")).messages.filter((m) => m.role === "user").length,
+			},
+			compactAsk: {
+				asked: compactAsk.result.question?.question ?? null,
+				compactions: entries("compact-ask").filter((entry) => entry.type === "compaction").length,
+				resumes: entries("compact-ask").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
+				stopped: (await readHarnessTranscript(sessionDir, "compact-ask")).messages.some((m) => m.role === "assistant" && m.stopped === true),
+			},
+			compactPark: {
+				parked: compactPark.result.parked?.map((call) => call.name) ?? null,
+				compactions: entries("compact-park").filter((entry) => entry.type === "compaction").length,
+				resumes: entries("compact-park").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
+				stopped: (await readHarnessTranscript(sessionDir, "compact-park")).messages.some((m) => m.role === "assistant" && m.stopped === true),
+			},
+			midRun: {
+				outcome: midRun.result.outcome,
+				lastText: midRun.result.lastText,
+				order: entries("mid-run").flatMap((entry) => (entry.type === "compaction" ? ["compaction"] : entry.type === "message" ? [(entry as { message?: { role?: string } }).message?.role ?? "?"] : [])),
 			},
 			ownStop: {
 				outcome: stoppedCompact.result.outcome,
@@ -680,6 +722,36 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			transcriptText: JSON.stringify(transcript),
 			park: { parkedOutcome: parked.result.outcome, parked: (parked.result.parked ?? []).map((call) => call.name), approvedOutcome: approved.result.outcome, approval, edits: edits("ctx-park") },
 			stop: { outcome: stopped.result.outcome, toolResults: stopped.toolResults, edits: edits("ctx-stop") },
+		};
+	},
+
+	/** Request 1: a ~150 KB pasted log is folded in the model's context, read back by line ranges, and kept in the history. */
+	async "context-fold-block"() {
+		const worker = spawnWorker();
+		const log = Array.from({ length: 3_400 }, (_, index) => `line ${index + 1}: GET /api/build/${index} 200 in ${index % 97}ms agent=ci-07`).join("\n");
+		const typed = "Find why the build fails. Do not touch package.json.";
+		const { prompt } = composePrompt(typed, [log]);
+		const observed = await observe(worker, request({ sessionId: "fold", prompt, model: { provider: "fake", id: "fake-fold" } }));
+		await worker.terminate();
+		const entries = readdirSync(sessionDir)
+			.filter((name) => name.endsWith("_fold.jsonl"))
+			.flatMap((name) => readFileSync(join(sessionDir, name), "utf8").split("\n").filter(Boolean))
+			.map((line) => JSON.parse(line) as { type: string; customType?: string; data?: unknown; targetId?: string });
+		const transcript = (await readHarnessTranscript(sessionDir, "fold")).messages;
+		const user = transcript.find((message) => message.role === "user");
+		const lines = log.split("\n");
+		return {
+			outcome: observed.result.outcome,
+			toolResults: observed.toolResults,
+			raw: observed.requests.map((r) => r.raw),
+			typed,
+			promptChars: prompt.length,
+			expected: { first: lines.slice(999, 1049).join("\n"), second: lines.slice(1049, 1099).join("\n") },
+			folds: entries.filter((entry) => entry.type === "custom" && entry.customType === FOLD_ENTRY_TYPE).map((entry) => entry.data),
+			edits: entries.filter((entry) => entry.type === "context_edit").map((entry) => entry.targetId),
+			historyKeepsLog: user?.role === "user" && user.text.includes(log),
+			transcriptFolds: user?.role === "user" ? user.folds : undefined,
+			usage: await readHarnessUsage(sessionDir, "fold"),
 		};
 	},
 

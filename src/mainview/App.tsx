@@ -126,6 +126,7 @@ import CoordinatorFinderModal from "./components/CoordinatorFinderModal";
 import OpenInPickerModal from "./components/OpenInPickerModal";
 import TaskImageViewer from "./components/TaskImageViewer";
 import TaskPanelInstances from "./task-panels/TaskPanelInstances";
+import type { TaskInlineDiffRequest } from "./components/task-inline-diff";
 import { handleSidePanelsShortcut } from "./task-panels/side-panels-shortcut";
 import { isArtifactViewerShowing, setArtifactPopupPreference, showArtifactViewer } from "./task-panels/artifact-panel";
 import HintOverlay from "./components/HintOverlay";
@@ -987,6 +988,9 @@ function App() {
 	taskSnapshotsRef.current = state.taskSnapshots;
 
 	// A completion dialog's title hands its ask to the task's bar; remember the task the user left.
+	// A task panel's file row opens the inline diff of the task on screen.
+	const openPanelDiff = useCallback((request: TaskInlineDiffRequest) => dispatch({ type: "openTaskDiff", request }), [dispatch]);
+
 	const openTaskFromCompletionAsk = useCallback((taskId: string, projectId: string) => {
 		const fromTaskId = routeTaskId(routeRef.current);
 		startCompletionHandOff(taskId, fromTaskId && fromTaskId !== taskId ? routeRef.current : null);
@@ -4195,7 +4199,7 @@ function App() {
 			)}
 			{launchLocationIssue && <LaunchLocationGate issue={launchLocationIssue} />}
 			{/* Task panels outlive immersive fullscreen: there they wait parked, still mounted. */}
-			<TaskPanelInstances tasks={state.currentProjectTasks} projects={state.projects} />
+			<TaskPanelInstances tasks={state.currentProjectTasks} projects={state.projects} diffTaskId={routeTaskId(state.route)} onOpenDiff={openPanelDiff} />
 			{/* Agents block on these answers, and confirm() declines when no host is
 			    mounted — so the hosts stay up in immersive fullscreen too. */}
 			<ConfirmHost onBusyChange={setConfirmBusy} />

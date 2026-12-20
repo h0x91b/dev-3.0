@@ -94,6 +94,9 @@ describe("harnessMarkdownBlocks", () => {
 		render(reply("```csv\na\n```\n\n```tsv\nb\n```"));
 		expect(await screen.findByTestId("third")).toBeInTheDocument();
 		expect(screen.getByText("b")).toBeInTheDocument();
+		// A drawn block is the extension's own; a fence every renderer passed on gets the reply's framed code block.
+		expect(screen.getByTestId("third").closest("[data-testid='harness-reply-code']")).toBeNull();
+		expect(screen.getByText("b").closest("[data-testid='harness-reply-code']")).toHaveAttribute("data-language", "tsv");
 		expect(console.error).toHaveBeenCalledWith("[harnessMarkdownBlocks] x:throw render() threw", expect.any(Error));
 	});
 

@@ -33,6 +33,7 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	// They change only what the model is sent, never a file: the session file and the user's history keep everything.
 	["context_list", `<inline:${CONTEXT_EXTENSION}>`],
 	["context_edit", `<inline:${CONTEXT_EXTENSION}>`],
+	["context_read", `<inline:${CONTEXT_EXTENSION}>`],
 	// Summarises what the model is sent, never a file; it runs once the turn settles.
 	["compact", `<inline:${COMPACT_EXTENSION}>`],
 ]);
@@ -263,6 +264,8 @@ export interface ApprovedRun {
 	args: unknown;
 	result: { content: unknown; details?: unknown };
 	isError: boolean;
+	/** pi's time for the call; absent on older runs. */
+	durationMs?: number;
 }
 
 export interface ApprovalDetails {

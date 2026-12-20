@@ -5,7 +5,7 @@
  * gets its recorded sender or becomes a chip. Nothing is parsed out of the text, so a body that imitates an envelope
  * or a paste's header, the user's own words and the task's description can never become a card or a chip.
  */
-import { type HarnessTranscriptMessage, type HarnessUserPart, PROMPT_SEPARATOR, pastedLineCount } from "../../shared/harness-conversation";
+import { type HarnessBlockFold, type HarnessTranscriptMessage, type HarnessUserPart, PROMPT_SEPARATOR, pastedLineCount } from "../../shared/harness-conversation";
 import { INBOX_SEPARATOR, type InboxLogRecord, inboxTextHash } from "./inbox";
 import type { LedgerRecord, PromptPiece } from "./ledger";
 import { pastedBody } from "./prompt-pastes";
@@ -60,6 +60,25 @@ export function splitComposedPrompt(text: string, pieces: readonly PromptPiece[]
 	return { typed, parts, pastes };
 }
 
+/**
+ * The folds, each naming the pasted chip it is exactly, by the recorded pieces' offsets: never by parsing the text.
+ * A `/skill:` message's `at` counts the expanded text, so no piece matches: its marker says "a code block" instead.
+ */
+export function pastedFolds(folds: readonly HarnessBlockFold[], pieces: readonly PromptPiece[]): HarnessBlockFold[] {
+	const spans = new Map<string, number>();
+	let at = 0;
+	let paste = 0;
+	pieces.forEach((piece, index) => {
+		if (index > 0) at += PROMPT_SEPARATOR.length;
+		if (piece.kind === "pasted") spans.set(`${at}:${at + piece.chars}`, paste++);
+		at += piece.chars;
+	});
+	return folds.map((fold) => {
+		const index = fold.at ? spans.get(`${fold.at[0]}:${fold.at[1]}`) : undefined;
+		return index === undefined ? fold : { ...fold, paste: index };
+	});
+}
+
 /** The parts the view shows for a batch it is about to send: each recorded sender, or the text as is. */
 export function batchParts(batch: readonly { id: string; text: string }[], log: ReadonlyMap<string, InboxLogRecord>): HarnessUserPart[] {
 	return batch.map((message) => log.get(message.id)?.origin ?? { kind: "text", text: message.text.trim() });
@@ -95,7 +114,7 @@ function recordedTurns(ledger: readonly LedgerRecord[], log: ReadonlyMap<string,
 			// The wire carries the typed text only: each paste's text is read on demand (`pastedTextOf`).
 			turns.push({ ...window, pastes: pieces, split: (message) => {
 				const split = splitComposedPrompt(message.text, pieces);
-				return split && { ...message, text: split.typed, parts: split.parts };
+				return split && { ...message, text: split.typed, parts: split.parts, ...(message.folds ? { folds: pastedFolds(message.folds, pieces) } : {}) };
 			} });
 		}
 	}

@@ -18,6 +18,13 @@ export interface HarnessToolResult {
 	subagent?: HarnessSubagentSummary;
 	/** The agent shortened this result in its own context (H10a): it reads this instead of the text here. */
 	contextReplacement?: string;
+	/** Tool start to result, as pi timed it; absent when the call never ran or pi recorded no time (results before pi 1.7). */
+	durationMs?: number;
+	/**
+	 * A `bash` call's exit code: the code pi's error names, or 0 inferred for a result that did not fail (pi's bash fails
+	 * every non-zero exit). Absent when it never exited (timeout, abort). Show `exit N` only with `isError`.
+	 */
+	exitCode?: number;
 }
 
 /** dev3's own tool that starts a subagent: the host and the renderer name it from here. */
@@ -44,7 +51,8 @@ export interface HarnessSubagentSummary {
 export type HarnessBlock =
 	/** Markdown from the agent. */
 	| { kind: "text"; text: string }
-	| { kind: "thinking"; text: string; redacted?: true; shortened?: true }
+	/** `durationMs`: pi's start of it to its end, as dev3 timed the stream; absent when no dev3 watched it stream. */
+	| { kind: "thinking"; text: string; redacted?: true; shortened?: true; durationMs?: number }
 	/** A tool call; `result` is absent until the tool has ended. */
 	| { kind: "tool"; id: string; name: string; args: Record<string, unknown>; result?: HarnessToolResult; shortened?: true };
 
@@ -91,10 +99,47 @@ export interface HarnessPastedPart {
 	chars: number;
 }
 
+/** A block of a user message the agent folded into its summary in its own context (`context_edit` fold). */
+export interface HarnessBlockFold {
+	/** Its number in the message, as the agent's tools name it. */
+	block: number;
+	kind: "fenced" | "image";
+	lines?: number;
+	chars?: number;
+	/** What the agent's context holds in its place. */
+	summary: string;
+	/** Where it sits in the stored text, so a pasted chip that is exactly this block can say it is folded. */
+	at?: [number, number];
+	/** The pasted chip it is, by `HarnessPastedPart.index`. */
+	paste?: number;
+	/** The image it is, by `HarnessMessageImage.index`. */
+	image?: number;
+}
+
 export const isPastedPart = (part: HarnessUserPart): part is HarnessPastedPart => part.kind === "pasted";
 
-/** A message longer than this is refused rather than sent; pasted text counts, as part of the prompt. */
-export const MAX_MESSAGE_CHARS = 100_000;
+/** A message longer than this is refused rather than sent; pasted text counts, as part of the prompt. About 1 MB. */
+export const MAX_MESSAGE_CHARS = 1_000_000;
+
+/**
+ * A message estimated past this share of the model's context window is refused before it is sent: it would leave no
+ * room to answer, and once stored it would stay the newest message of every later request.
+ */
+export const MESSAGE_WINDOW_SHARE = 0.8;
+
+/** A message's tokens as the context tools estimate them: four characters each. */
+export const messageTokens = (chars: number): number => Math.ceil(chars / 4);
+
+/** The most tokens one message may hold on a context window of `contextWindow` tokens. */
+export const windowMessageTokens = (contextWindow: number): number => Math.floor(contextWindow * MESSAGE_WINDOW_SHARE);
+
+/** The most characters one message may hold on that window: `overContextWindow` passes them and refuses one more. */
+export const windowMessageChars = (contextWindow: number): number => windowMessageTokens(contextWindow) * 4;
+
+/** Whether a message of `chars` characters is too big for a context window of `contextWindow` tokens; an unknown window passes. */
+export function overContextWindow(chars: number, contextWindow: number | null | undefined): boolean {
+	return typeof contextWindow === "number" && contextWindow > 0 && messageTokens(chars) > windowMessageTokens(contextWindow);
+}
 
 /** A paste this long becomes a chip instead of filling the message box. */
 export const PASTE_CHIP_MIN_LINES = 20;
@@ -173,6 +218,8 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				parts?: HarnessUserPart[];
 				/** Images the user attached, as metadata: never their bytes. */
 				images?: HarnessMessageImage[];
+				/** Blocks the agent folded in its own context; this message keeps them whole. */
+				folds?: HarnessBlockFold[];
 				/** The user edited it: it replaced an earlier message, which stays in the session on its own branch. */
 				edited?: true;
 		  }
@@ -406,6 +453,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; images?: number; compact?: true; replaces?: string }
 		| { kind: "assistant-delta"; delta: string }
 		| { kind: "thinking-delta"; delta: string }
+		/** The thinking just streamed ended: its time goes on the last thinking block, added up when two stream as one. */
+		| { kind: "thinking-done"; durationMs: number }
 		/** One assistant message finished; the next delta starts a new one. */
 		| { kind: "assistant-done" }
 		/** `args` are clipped like a stored tool block's. */

@@ -1,10 +1,12 @@
 import { createContext, memo, useContext, useEffect, useId, useState } from "react";
 import type { HarnessToolResult } from "../../shared/harness-conversation";
 import Tooltip from "../components/Tooltip";
+import { ContextMarker } from "./ContextMarker";
 import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
 import { useT } from "../i18n";
 import { visibleApprovalText, visibleBidi } from "../../shared/visible-text";
 import { copyTextToClipboard } from "../utils/clipboard";
+import { failureExcerpt } from "./failure-excerpt";
 import { InlineToolsContext, ItemScopeContext, itemPanelId, openHarnessItem, publishHarnessItem, scopedItemId, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
 
 const COPIED_MS = 1500;
@@ -146,7 +148,7 @@ export function ToolHeadline({ name, args, result, state, wrap = false }: Pick<T
 			<span className="shrink-0 font-mono text-xs text-fg-3">{visibleApprovalText(name)}</span>
 			<span className={`min-w-0 flex-1 font-mono text-xs text-fg-2 ${wrap ? "break-all" : "truncate"}`}>{summary}</span>
 			{result?.contextReplacement !== undefined && (
-				<span className="shrink-0 text-xs text-fg-muted" data-testid="harness-summarized">
+				<span className="shrink-0 text-xs text-fg-2" data-testid="harness-summarized">
 					{t("harness.summarized")}
 				</span>
 			)}
@@ -181,7 +183,7 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 			)}
 			{shortened && <p className="text-xs text-fg-muted" data-testid="harness-shortened">{t("harness.shortened")}</p>}
 			{dropped ? (
-				<p className="text-xs text-fg-muted" data-testid="harness-tool-dropped">{t("harness.toolDroppedFromContext")}</p>
+				<ContextMarker label={t("harness.toolDroppedFromContext")} testId="harness-tool-dropped" />
 			) : (
 				result?.contextReplacement !== undefined && <AgentView replacement={result.contextReplacement} box={box} />
 			)}
@@ -215,28 +217,7 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 /** A result the agent summarised in its own context (H10a): the output stays below, and what the agent reads opens on demand. */
 function AgentView({ replacement, box }: { replacement: string; box: string }) {
 	const t = useT();
-	const bodyId = useId();
-	const [open, setOpen] = useState(false);
-	return (
-		<div className="flex min-w-0 flex-col gap-1" data-testid="harness-agent-view">
-			<p className="text-xs text-fg-muted">{t("harness.summarizedDetail")}</p>
-			<button
-				type="button"
-				aria-expanded={open}
-				aria-controls={bodyId}
-				onClick={() => setOpen((value) => !value)}
-				className="-mx-1 flex min-h-7 w-fit items-center gap-1 rounded-md px-1 text-xs text-fg-3 hover:text-fg-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
-			>
-				<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5">
-					<path d="M6 4l4 4-4 4" />
-				</svg>
-				{t("harness.whatAgentSees")}
-			</button>
-			<div id={bodyId} hidden={!open}>
-				{open && <pre className={box}>{visibleBidi(replacement)}</pre>}
-			</div>
-		</div>
-	);
+	return <ContextMarker label={t("harness.summarizedDetail")} detail={replacement} box={box} testId="harness-agent-view" />;
 }
 
 /**
@@ -245,6 +226,7 @@ function AgentView({ replacement, box }: { replacement: string; box: string }) {
  */
 export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 	const { id, name, args, result, tail, state, shortened = false, dropped = false, projectId, taskId } = props;
+	const t = useT();
 	const bodyId = useId();
 	const shared = useContext(OpenToolsContext);
 	const [ownOpen, setOwnOpen] = useState(false);
@@ -266,9 +248,10 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 		if (tabOpen) publishHarnessItem(panelId, { id: itemId, name, args, result, tail, state, shortened, dropped, projectId, taskId });
 	}, [tabOpen, panelId, itemId, name, args, result, tail, state, shortened, dropped, projectId, taskId]);
 	const output = result?.text ?? tail ?? "";
-	// A folded row keeps one line of what matters: the newest output line while it runs, the first one once it failed.
+	// A folded row keeps one line of what matters: the newest output line while it runs, what failed once it failed.
 	const latestLine = state === "running" && !open && tail ? lines(tail).filter((line) => line.trim()).pop() : undefined;
-	const firstError = state === "failed" && !open ? lines(output).find((line) => line.trim()) : undefined;
+	const failure = state === "failed" && !open ? failureExcerpt(output, result?.exitCode) : null;
+	const failureLine = failure?.kind === "exit" ? t("harness.toolExit", { code: String(failure.code) }) : failure?.text;
 
 	return (
 		<div
@@ -295,7 +278,7 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 					</svg>
 				)}
 			</button>
-			{firstError && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-danger">{visibleBidi(firstError)}</p>}
+			{failureLine && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-danger" data-testid="harness-tool-failure">{visibleBidi(failureLine)}</p>}
 			{latestLine && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-fg-3" data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
 			{/* No display class while hidden: Tailwind's `flex` would override the attribute and leave the padding showing. */}
 			{!asTab && (

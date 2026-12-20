@@ -218,6 +218,230 @@
 	letter-spacing: 0.06em;
 	color: rgb(var(--text-muted));
 }
+/* ---- An agent's reply (.dev3-reply-md), after mockup C ----
+   A fence is one framed block: a header naming the language, with Copy, over
+   the code. A table is a full-width sheet with a tinted head and hairline rows
+   that scrolls sideways inside its frame. Inline code is a quiet wash. */
+.dev3-reply-md [data-streamdown="inline-code"] {
+	padding: 0.0625rem 0.3125rem;
+	border: 0;
+	border-radius: 0.3125rem;
+	background: rgb(var(--border-default) / 0.28);
+	font-size: 0.88em;
+}
+/* Markers hang outside the text, so a wrapped item lines up under its first word. */
+.dev3-reply-md :is(ul, ol) {
+	padding-inline-start: 1.25rem;
+	list-style-position: outside;
+}
+.dev3-reply-md li {
+	padding: 0;
+}
+.dev3-reply-md li + li {
+	margin-top: 0.1875rem;
+}
+/* Blocks of the reply itself are spaced by the reply; the margin only separates a frame nested in a list or quote. */
+.dev3-reply-md :is(.dev3-reply-code, .dev3-reply-table) {
+	margin-block: 0.625rem;
+}
+.dev3-reply-md :is(.dev3-reply-code, .dev3-reply-table):first-child {
+	margin-top: 0;
+}
+.dev3-reply-md :is(.dev3-reply-code, .dev3-reply-table):last-child {
+	margin-bottom: 0;
+}
+.dev3-reply-md .dev3-reply-code {
+	overflow: hidden;
+	border-radius: 0.625rem;
+	background: rgb(var(--surface-raised) / 0.6);
+	box-shadow: 0 0 0 1px rgb(var(--border-default) / 0.55);
+}
+.dev3-reply-md .dev3-reply-code-head {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	min-height: 2rem;
+	padding-block: 0.25rem;
+	padding-inline: 0.75rem 0.375rem;
+	border-bottom: 1px solid rgb(var(--border-default) / 0.4);
+	color: rgb(var(--text-tertiary));
+	font-size: 0.71875rem;
+	line-height: 1rem;
+}
+.dev3-reply-md .dev3-reply-code-lang {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--dev3-mono-stack);
+}
+/* Tertiary ink on the light frame measures 4.45:1; secondary keeps the label above 4.5:1. */
+[data-theme="light"] .dev3-reply-md .dev3-reply-code-lang {
+	color: rgb(var(--text-secondary));
+}
+/* A kit button (`.dev3-ui`), sized down to sit in the header. */
+.dev3-reply-md .dev3-reply-code-copy {
+	position: relative;
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 0.3125rem;
+	padding: 0.1875rem 0.5rem;
+	border-radius: 0.375rem;
+	color: rgb(var(--text-secondary));
+	font-size: 0.71875rem;
+	line-height: 1rem;
+	transition-property: border-color, color, transform;
+	transition-duration: 0.16s;
+	transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+.dev3-reply-md .dev3-reply-code-copy:hover {
+	color: rgb(var(--text-primary));
+}
+.dev3-reply-md .dev3-reply-code-copy:active {
+	transform: scale(0.96);
+}
+/* A taller hit area than the drawn button, without a taller header. */
+.dev3-reply-md .dev3-reply-code-copy::after {
+	content: "";
+	position: absolute;
+	inset: -0.375rem -0.25rem;
+}
+.dev3-reply-md .dev3-reply-code-copy[data-state="copied"] {
+	color: rgb(var(--success-strong));
+}
+.dev3-reply-md .dev3-reply-code-copy[data-state="failed"] {
+	color: rgb(var(--danger-strong));
+}
+.dev3-reply-md .dev3-reply-code-icon,
+.dev3-reply-md .dev3-reply-code-label {
+	display: grid;
+}
+.dev3-reply-md .dev3-reply-code-icon > svg,
+.dev3-reply-md .dev3-reply-code-label > span {
+	grid-area: 1 / 1;
+}
+/* "Copy" and "Copied" share one centred cell, so the button neither jumps on click nor leans right. */
+.dev3-reply-md .dev3-reply-code-label {
+	justify-items: center;
+}
+.dev3-reply-md .dev3-reply-code-label > span:not([data-on]) {
+	visibility: hidden;
+}
+.dev3-reply-md .dev3-reply-code-icon > svg {
+	width: 0.8125rem;
+	height: 0.8125rem;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.5;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	transition: opacity 0.2s, transform 0.2s, filter 0.2s;
+	transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+.dev3-reply-md .dev3-reply-code-copy[data-state="copied"] svg[data-icon="copy"],
+.dev3-reply-md .dev3-reply-code-copy:not([data-state="copied"]) svg[data-icon="copied"] {
+	opacity: 0;
+	transform: scale(0.25);
+	filter: blur(4px);
+}
+@media (prefers-reduced-motion: reduce) {
+	.dev3-reply-md .dev3-reply-code-copy,
+	.dev3-reply-md .dev3-reply-code-icon > svg {
+		transition: none;
+	}
+}
+@media (pointer: coarse) {
+	.dev3-reply-md .dev3-reply-code-copy::after {
+		inset: -0.625rem -0.375rem;
+	}
+}
+.dev3-reply-md .dev3-reply-code [data-streamdown="code-block"],
+.dev3-reply-md .dev3-reply-code [data-streamdown="code-block-body"] {
+	margin: 0;
+	padding: 0;
+	gap: 0;
+	border: 0;
+	border-radius: 0;
+	background: none;
+}
+.dev3-reply-md .dev3-reply-code [data-streamdown="code-block-header"] {
+	display: none;
+}
+.dev3-reply-md .dev3-reply-code pre {
+	margin: 0;
+	padding: 0.625rem 0.75rem 0.6875rem;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: rgb(var(--text-primary));
+	font-size: 0.78125rem;
+	line-height: 1.6;
+}
+.dev3-reply-md .dev3-reply-code pre code {
+	font-size: inherit;
+	border-radius: 0;
+}
+.dev3-reply-md .dev3-reply-table {
+	border-radius: 0.625rem;
+	box-shadow: 0 0 0 1px rgb(var(--border-default) / 0.55);
+}
+.dev3-reply-md .dev3-reply-table-scroll {
+	overflow-x: auto;
+	border-radius: inherit;
+}
+/* The ring goes on the frame: the scroller's fade mask would clip its own outline. */
+.dev3-reply-md .dev3-reply-table-scroll:focus-visible {
+	outline: none;
+}
+.dev3-reply-md .dev3-reply-table:has(> .dev3-reply-table-scroll:focus-visible) {
+	outline: 2px solid rgb(var(--accent));
+	outline-offset: 2px;
+}
+/* The side that hides columns fades out, so a cut-off table reads as one that scrolls. */
+.dev3-reply-md .dev3-reply-table-scroll[data-hidden-right] {
+	mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+}
+.dev3-reply-md .dev3-reply-table-scroll[data-hidden-left] {
+	mask-image: linear-gradient(to right, transparent, #000 2rem);
+}
+.dev3-reply-md .dev3-reply-table-scroll[data-hidden-left][data-hidden-right] {
+	mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+}
+/* Short values never break and prose columns share the rest; only a table whose floors exceed the reply scrolls. */
+.dev3-reply-md .dev3-reply-table table {
+	display: table;
+	width: 100%;
+	max-width: none;
+	overflow-wrap: normal;
+	font-size: 0.8125rem;
+	line-height: 1.45;
+	font-variant-numeric: tabular-nums;
+}
+.dev3-reply-md .dev3-reply-table :is(th, td) {
+	padding: 0.4375rem 0.75rem;
+	border: 0;
+	text-align: start;
+	vertical-align: top;
+}
+.dev3-reply-md .dev3-reply-table th {
+	background: rgb(var(--surface-elevated));
+	color: rgb(var(--text-secondary));
+	font-size: 0.71875rem;
+	font-weight: 600;
+	white-space: nowrap;
+}
+.dev3-reply-md .dev3-reply-table td {
+	border-top: 1px solid rgb(var(--border-default) / 0.4);
+}
+.dev3-reply-md .dev3-reply-table td[data-short] {
+	white-space: nowrap;
+}
+.dev3-reply-md .dev3-reply-table td:not([data-short]) {
+	min-width: 20ch;
+	max-width: 36ch;
+}
 .dev3-pr-md ul,
 .dev3-pr-md ol {
 	padding-left: 1.25rem;

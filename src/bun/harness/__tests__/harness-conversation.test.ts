@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type HarnessComposerAccount, type HarnessConversationEvent, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES } from "../../../shared/harness-conversation";
 import { harnessTaskDataDir } from "../../../shared/project-storage";
+import { DEV3_MODE_NEVER_ASK, dev3ConfigId } from "../../../shared/dev3-agent";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
 import type { HarnessTurnChange } from "../board";
@@ -22,11 +23,12 @@ import {
 import { argsHash } from "../approvals";
 import { visibleApprovalText } from "../../../shared/visible-text";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
-import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
+import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGE_CHARS, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
 import { appendLedger, readLedger } from "../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
 import { HarnessInboxTakenError } from "../run-turn";
 import { harnessSessionId } from "../ledger";
+import { readThinkingTimes, THINKING_TIMES_FILE } from "../thinking-times";
 import { TOOL_TEXT_LIMIT } from "../tool-view";
 import { readHarnessTranscript } from "../transcript";
 
@@ -64,6 +66,8 @@ interface FakeScript {
 	secondMessage?: string[];
 	/** Emitted after the deltas, before the turn waits to be released. */
 	events?: HarnessEvent[];
+	/** Merged into the first message's `message_end`, as pi's own message (its `timestamp`, say). */
+	endMessage?: Record<string, unknown>;
 	/** A live confirm the turn opens after the deltas (H4b-2b); `confirmTo` reaches the host's handler. */
 	confirm?: HarnessConfirmMessage;
 	/** What the account lists; a function may throw, as a worker that cannot list does. */
@@ -99,7 +103,7 @@ function fakeWorker(script: FakeScript = {}) {
 			for (const event of script.events ?? []) onEvent?.(event);
 			if (script.confirm) onConfirm?.(script.confirm);
 			await released;
-			onEvent?.({ type: "message_end", message: { role: "assistant" } });
+			onEvent?.({ type: "message_end", message: { role: "assistant", ...script.endMessage } });
 			if (script.secondMessage) {
 				const again = new Promise<void>((resolve) => {
 					release = resolve;
@@ -222,6 +226,45 @@ describe("harness conversations", () => {
 		release();
 		await settledPushes();
 		expect(requests[0].model).toBeUndefined();
+	});
+
+	it("refuses a message past 80% of the model's context window, naming both, and sends it on a model that holds it", async () => {
+		const listed = [
+			{ provider: "fake", id: "small", name: "Small", contextWindow: 10_000 },
+			{ provider: "fake", id: "big", name: "Big", contextWindow: 1_000_000 },
+		];
+		const small = service({ defaultModel: () => ({ provider: "fake", id: "small" }) }, undefined, null, { models: () => listed });
+		// 8,001 tokens by four characters each: one past 80% of 10,000.
+		await expect(small.conversations.send(project, task, "x", { pastes: ["p".repeat(32_000)] })).rejects.toThrow(
+			/about 8,0\d\d tokens; Small takes up to 8,000 in one message \(80% of its 10,000 window, to leave room for the answer\): pick a model with a larger context/,
+		);
+		// Under the window but past 80% of it: the words name the limit crossed, not only the window (review 2718 W1).
+		await expect(small.conversations.send(project, task, "y".repeat(36_000))).rejects.toThrow(/about 9,000 tokens; Small takes up to 8,000 in one message/);
+		expect(requests).toEqual([]);
+		const big = service({ defaultModel: () => ({ provider: "fake", id: "big" }) }, undefined, null, { models: () => listed });
+		await big.conversations.send(project, task, "x", { pastes: ["p".repeat(32_000)] });
+		release();
+		await settledPushes();
+		expect(requests).toHaveLength(1);
+	});
+
+	it("checks the window of the model the task picked, and lets a message through when the list cannot be read (review 2718 N4)", async () => {
+		const listed = [
+			{ provider: "fake", id: "big", name: "Big", contextWindow: 1_000_000 },
+			{ provider: "fake", id: "small", name: "Small", contextWindow: 10_000 },
+		];
+		const picked = { ...task, configId: dev3ConfigId(DEV3_MODE_NEVER_ASK, { provider: "fake", id: "small" }) };
+		const listing = service({ defaultModel: () => ({ provider: "fake", id: "big" }) }, undefined, null, { models: () => listed });
+		await expect(listing.conversations.send(project, picked, "y".repeat(36_000))).rejects.toThrow(/Small takes up to 8,000/);
+		const blind = service({}, undefined, null, {
+			models: () => {
+				throw new Error("worker down");
+			},
+		});
+		await blind.conversations.send(project, picked, "y".repeat(36_000));
+		release();
+		await settledPushes();
+		expect(requests).toHaveLength(1);
 	});
 
 	it("gives every turn the task's env and the harness protocol, read again for each turn (H4c)", async () => {
@@ -672,6 +715,82 @@ describe("harness conversations", () => {
 		expect(pushes[5]).toEqual({ ...ids, kind: "tool-ended", toolCallId: "t1", result: { text: "Wrote a.txt", isError: false, patch: "+x" } });
 	});
 
+	it("times each streamed thinking block, pushes it, keeps it for a view opening mid-message, and records the reply's times (parity slice 6)", async () => {
+		const piece = (type: string, contentIndex: number, delta?: string): HarnessEvent => ({ type: "message_update", assistantMessageEvent: { type, contentIndex, ...(delta === undefined ? {} : { delta }) } });
+		let clock = 0;
+		const { conversations } = service({ now: () => (clock += 1_000) }, undefined, null, {
+			deltas: [],
+			endMessage: { timestamp: 1_797_000_000_000 },
+			events: [
+				piece("thinking_start", 0),
+				piece("thinking_delta", 0, "plan"),
+				piece("thinking_end", 0),
+				// A hidden block (empty, as pi stores OpenAI's): timed and recorded, never pushed, as no live block shows it.
+				piece("thinking_start", 1),
+				piece("thinking_end", 1),
+				// Two visible blocks in a row stream as one live block: their times add up.
+				piece("thinking_start", 2),
+				piece("thinking_delta", 2, " more"),
+				piece("thinking_end", 2),
+				piece("thinking_end", 7),
+			],
+		});
+		const { runId } = await conversations.send(project, task, "go");
+		await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "thinking-done")).toHaveLength(2));
+		expect((await conversations.conversation(project, task)).runningMessage).toEqual([{ kind: "thinking", text: "plan more", durationMs: 2_000 }]);
+		release();
+		await settledPushes();
+		const ids = { projectId: project.id, taskId: task.id, runId };
+		expect(pushes.filter((push) => push.kind.startsWith("thinking-"))).toEqual([
+			{ ...ids, kind: "thinking-delta", delta: "plan" },
+			{ ...ids, kind: "thinking-done", durationMs: 1_000 },
+			{ ...ids, kind: "thinking-delta", delta: " more" },
+			{ ...ids, kind: "thinking-done", durationMs: 1_000 },
+		]);
+		expect(readThinkingTimes(taskDir())).toEqual(new Map([[1_797_000_000_000, new Map([[0, 1_000], [1, 1_000], [2, 1_000]])]]));
+	});
+
+	it("records no thinking time for a reply pi gave no timestamp, and fails nothing for it", async () => {
+		const { conversations } = service({}, undefined, null, {
+			deltas: [],
+			events: [
+				{ type: "message_update", assistantMessageEvent: { type: "thinking_start", contentIndex: 0 } },
+				{ type: "message_update", assistantMessageEvent: { type: "thinking_end", contentIndex: 0 } },
+			],
+		});
+		await conversations.send(project, task, "go");
+		release();
+		await settledPushes();
+		expect(pushes[pushes.length - 1]).toMatchObject({ kind: "turn-ended", outcome: "settled" });
+		expect(existsSync(join(taskDir(), THINKING_TIMES_FILE))).toBe(false);
+	});
+
+	it("pushes each live tool call's own time and a failed bash call's exit code, parallel calls ending out of order", async () => {
+		const end = (toolCallId: string, durationMs: number, text: string, isError = false, toolName = "bash"): HarnessEvent => ({ type: "tool_execution_end", toolCallId, toolName, isError, durationMs, result: { content: [{ type: "text", text }], structuredContent: { exit_code: 99 } } });
+		const { conversations } = service({}, undefined, null, {
+			deltas: [],
+			events: [
+				{ type: "tool_execution_start", toolCallId: "p1", toolName: "bash", args: { command: "make" } },
+				{ type: "tool_execution_start", toolCallId: "p2", toolName: "bash", args: { command: "ls" } },
+				{ type: "tool_execution_start", toolCallId: "p3", toolName: "read", args: { path: "a" } },
+				end("p2", 15, "a b"),
+				end("p3", 2, "ENOENT", true, "read"),
+				end("p1", 4_200, "Error 2\n\nCommand exited with code 2", true),
+				{ type: "tool_execution_end", toolCallId: "p4", toolName: "bash", isError: false, result: { content: [] } },
+			],
+		});
+		await conversations.send(project, task, "go");
+		release();
+		await settledPushes();
+		const ended = pushes.flatMap((push) => (push.kind === "tool-ended" ? [[push.toolCallId, push.result.durationMs, push.result.exitCode]] : []));
+		expect(ended).toEqual([
+			["p2", 15, 0],
+			["p3", 2, undefined],
+			["p1", 4_200, 2],
+			["p4", undefined, 0],
+		]);
+	});
+
 	it("pushes a subagent's start, its own tool calls and its end, each field checked, and reads its transcript live and once stored (H9 slice 3)", async () => {
 		const child = (event: HarnessEvent, subagentId = "run-1:sub:1"): HarnessEvent => ({ type: "subagent_event", subagentId, event });
 		const usage = { input: 3, output: 2, cacheRead: 0, cacheWrite: 0, cost: 0.5, priced: true, billing: "api" };
@@ -683,7 +802,7 @@ describe("harness conversations", () => {
 				child({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "ls" } }),
 				child({ type: "tool_execution_update", toolCallId: "c1", toolName: "bash", partialResult: { content: [{ type: "text", text: "a b" }] } }),
 				child({ type: "tool_execution_start", toolCallId: "c1/1", parentToolCallId: "c1", toolName: "read", args: {} }),
-				child({ type: "tool_execution_end", toolCallId: "c1", toolName: "bash", isError: false, result: { content: [{ type: "text", text: "a b" }] } }),
+				child({ type: "tool_execution_end", toolCallId: "c1", toolName: "bash", isError: false, durationMs: 340, result: { content: [{ type: "text", text: "a b" }] } }),
 				{ type: "subagent_event", event: { type: "tool_execution_start", toolCallId: "x" } },
 				{ type: "subagent_end", subagentId: "run-1:sub:1", outcome: "settled", usage: { ...usage, cost: -1, billing: "card" }, durationMs: 1200 },
 				// The provider repeats its call id; the second child still has its own id.
@@ -704,7 +823,7 @@ describe("harness conversations", () => {
 			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan⟨U+202E⟩logs", role: "worker", model: "fake⟨U+202E⟩/m", task: "find⟨U+202E⟩it\n  then report", startedAt: "2026-12-18T00:00:00.000Z" },
 			{ ...ids, kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "c1", name: "bash", args: { command: "ls" } },
 			{ ...ids, kind: "subagent-tool-progress", subagentId: "run-1:sub:1", toolCallId: "c1", tail: "a b" },
-			{ ...ids, kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "a b", isError: false } },
+			{ ...ids, kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "a b", isError: false, durationMs: 340, exitCode: 0 } },
 			{ ...ids, kind: "subagent-ended", subagentId: "run-1:sub:1", outcome: "settled", usage: { ...usage, cost: 0, billing: "api" }, durationMs: 1200 },
 			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:2", toolCallId: "call_s", label: "two", role: "scout", model: null, task: "t", startedAt: "2026-12-18T00:00:01.000Z" },
 			{ ...ids, kind: "subagent-tool-started", subagentId: "run-1:sub:2", toolCallId: "c2", name: "bash", args: { command: "make" } },
@@ -1190,9 +1309,43 @@ describe("harness conversations", () => {
 			expect(pushes.filter((push) => push.kind === "queued").map((push) => (push as { count: number }).count)).toEqual([1, 2]);
 			expect((await conversations.conversation(project, task)).queued).toBe(2);
 			mkdirSync(join(taskDir(), INBOX_DIR), { recursive: true });
-			writeFileSync(join(taskDir(), INBOX_DIR, "000000000000000-big.json"), JSON.stringify({ id: "big", at: "x", text: "x".repeat(MAX_MESSAGE_CHARS + 1) }));
+			writeFileSync(join(taskDir(), INBOX_DIR, "000000000000000-big.json"), JSON.stringify({ id: "big", at: "x", text: "x".repeat(MAX_INBOX_MESSAGE_CHARS + 1) }));
 			expect((await conversations.conversation(project, task)).queued).toBe(2);
 			expect(dropped).toEqual([expect.objectContaining({ id: "big", reason: "oversized" })]);
+		});
+
+		const smallWindow = { models: () => [{ provider: "fake", id: "small", name: "Small", contextWindow: 10_000 }] };
+
+		it("splits a batch past the model's window, so every message still goes out (review 2718 W2)", async () => {
+			const { conversations } = service({ defaultModel: () => ({ provider: "fake", id: "small" }) }, undefined, null, smallWindow);
+			for (const letter of ["a", "b", "c"]) conversations.enqueue(project, task, letter.repeat(15_000), { hold: true });
+			await conversations.drain(project, task);
+			// 32,000 characters fit one message on a 10k window: two of the three, then the third.
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			expect(requests[0].prompt).toBe(`${"a".repeat(15_000)}\n\n${"b".repeat(15_000)}`);
+			release();
+			await vi.waitFor(() => expect(requests).toHaveLength(2));
+			expect(requests[1].prompt).toBe("c".repeat(15_000));
+			release();
+			await settledPushes();
+		});
+
+		it("drops a message past the window even alone, says so on the card, and sends what waits behind it (review 2718 W2)", async () => {
+			const dropped: { id: string | null; reason: string }[] = [];
+			const { conversations } = service({ defaultModel: () => ({ provider: "fake", id: "small" }), dropped: (_ids, drop) => dropped.push(drop) }, undefined, null, smallWindow);
+			const big = conversations.enqueue(project, task, "x".repeat(40_000), { hold: true });
+			conversations.enqueue(project, task, "after it", { hold: true });
+			await conversations.drain(project, task);
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			expect(requests[0].prompt).toBe("after it");
+			expect(dropped).toEqual([expect.objectContaining({ id: big.id, reason: "overWindow" })]);
+			const said = boardChanges.map((entry) => entry.change).find((change) => change.kind === "ended" && change.outcome === "error") as { error: string } | undefined;
+			expect(said?.error).toBe(
+				"A queued message of about 10,000 tokens was not delivered: Small takes up to 8,000 in one message (80% of its 10,000 window, to leave room for the answer). To take messages this long, pick a model with a larger context.",
+			);
+			expect(said?.error).not.toMatch(/send less/);
+			release();
+			await settledPushes();
 		});
 
 		type RunEnd = Extract<Parameters<typeof appendLedger>[1], { type: "run-end" }>;
@@ -1586,7 +1739,11 @@ describe("harness conversations", () => {
 		it("queues nothing empty, oversized, or while the setting is off", () => {
 			const { conversations } = service();
 			expect(() => conversations.enqueue(project, task, "   ")).toThrow("empty");
-			expect(() => conversations.enqueue(project, task, "x".repeat(MAX_MESSAGE_CHARS + 1))).toThrow("limited");
+			// Below the user's own limit: what another agent delivers cannot fill a turn with a megabyte.
+			expect(MAX_INBOX_MESSAGE_CHARS).toBeLessThan(MAX_MESSAGE_CHARS);
+			expect(() => conversations.enqueue(project, task, "x".repeat(MAX_INBOX_MESSAGE_CHARS + 1))).toThrow("limited to 100000");
+			expect(() => conversations.enqueue(project, task, "x".repeat(MAX_INBOX_MESSAGE_CHARS))).not.toThrow();
+			rmSync(join(taskDir(), INBOX_DIR), { recursive: true, force: true });
 			setOwnHarnessEnabled(false);
 			expect(() => conversations.enqueue(project, task, "hi")).toThrow();
 			expect(inboxFiles()).toEqual([]);

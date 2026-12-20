@@ -9,21 +9,22 @@
  * ~/Documents, ~/Desktop and Full Disk Access. A launchd job is its own
  * responsible process, and because the binary lives inside dev3.app tccd
  * resolves it to the app's bundle id, so the user's existing grants apply.
- * The job runs a hardlink mirror of the bundle, so an update never deletes its executable.
- * See decisions/2026/10/26/tmux-server-as-launchd-job.md and
- * decisions/2026/11/24/tmux-server-runs-from-a-hardlink-mirror.md.
+ * The job runs a clone of the bundle keyed by the tmux build, so an update that ships the same
+ * tmux never changes the file the server runs. See decisions/2026/10/26/tmux-server-as-launchd-job.md
+ * and decisions/2026/12/18/tmux-server-runs-from-a-cdhash-keyed-clone.md.
  */
 import { createHash } from "node:crypto";
 import {
-	existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
+	cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { resolveDev3Home } from "../../shared/dev3-home";
-import { TMUX_MIRROR_DIR } from "../../shared/tmux-server-executable";
+import { TMUX_HOST_KEY, TMUX_MIRROR_DIR } from "../../shared/tmux-server-executable";
 import { createLogger } from "../logger";
 import { type LsofResult, runLsof } from "../lsof-scan";
 import { spawnSync as defaultSpawnSync } from "../spawn";
 import { dev3TempPath } from "../temp-paths";
+import { tmuxBuildKey } from "./code-identity";
 import { tmuxSocketPath } from "./socket-files";
 
 const log = createLogger("tmux");
@@ -32,10 +33,12 @@ const log = createLogger("tmux");
 const PROBE_TIMEOUT_MS = 3_000;
 const READY_TIMEOUT_MS = 2_000;
 const READY_POLL_MS = 20;
-/** A younger mirror may be another instance's, built a moment before it starts its server. */
+/** A younger host may be another instance's, built a moment before it starts its server. */
 const MIRROR_PRUNE_MIN_AGE_MS = 10 * 60_000;
-/** Written once every file of a mirror is linked. */
-const MIRROR_COMPLETE = "complete";
+/** A clone in progress: `.<App>.app.<pid>.<ms>.tmp`, renamed onto `<App>.app` once whole. */
+const HOST_CLONE_TEMP = /^\..+\.app\.\d+\.\d+\.tmp$/;
+/** The inode-named hardlink mirrors older versions built; pruned like the build-keyed hosts. */
+const LEGACY_MIRROR_DIR = /^\d+$/;
 /** Pruning is housekeeping: it waits until the first pane has opened. */
 const MIRROR_PRUNE_DELAY_MS = 30_000;
 /** The scan took 0.15-1.7 s depending on load; it runs async, so a generous bound costs nothing. */
@@ -66,10 +69,17 @@ export interface LaunchdServerDeps {
 	pathExists: (path: string) => boolean;
 	/** The inode now at `path`; null when it cannot be read. */
 	inode: (path: string) => number | null;
-	/** Where the bundle mirrors live (see `mirrorBundle`). */
+	/** Where the bundle hosts live (see `hostBundle`). */
 	mirrorRoot: () => string;
-	/** Hardlinks every file of the `src` tree into a new tree at `dst`; throws on any failure. */
-	linkTree: (src: string, dst: string) => void;
+	/** The tmux build's key (`tmuxBuildKey`); null when the file cannot be read. */
+	buildKey: (path: string) => string | null;
+	/** The volume `path` is on; null when it cannot be read. */
+	device: (path: string) => number | null;
+	/** Clones the `src` tree to a new tree at `dst` (APFS clonefile, so no blocks are copied); throws on any failure. */
+	cloneTree: (src: string, dst: string) => void;
+	/** rename(2): atomic, and refuses to replace a non-empty directory. */
+	rename: (src: string, dst: string) => void;
+	pid: number;
 	/** Entry names of a directory; empty when it cannot be read. */
 	listDir: (path: string) => string[];
 	/** Last modification time in ms; null when it cannot be read. */
@@ -107,10 +117,26 @@ const defaultDeps: LaunchdServerDeps = {
 		}
 	},
 	mirrorRoot: () => join(resolveDev3Home(), TMUX_MIRROR_DIR),
-	linkTree: (src, dst) => {
-		mkdirSync(dirname(dst), { recursive: true });
-		linkTreeSync(src, dst);
+	buildKey: (path) => {
+		try {
+			return tmuxBuildKey(readFileSync(path));
+		} catch {
+			return null;
+		}
 	},
+	device: (path) => {
+		try {
+			return statSync(path).dev;
+		} catch {
+			return null;
+		}
+	},
+	cloneTree: (src, dst) => {
+		mkdirSync(dirname(dst), { recursive: true });
+		cpSync(src, dst, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+	},
+	rename: (src, dst) => renameSync(src, dst),
+	pid: process.pid,
 	listDir: (path) => {
 		try {
 			return readdirSync(path);
@@ -130,16 +156,6 @@ const defaultDeps: LaunchdServerDeps = {
 	},
 	lsof: (args, timeoutMs) => runLsof(args, timeoutMs),
 };
-
-function linkTreeSync(src: string, dst: string): void {
-	mkdirSync(dst);
-	for (const entry of readdirSync(src, { withFileTypes: true })) {
-		const [from, to] = [join(src, entry.name), join(dst, entry.name)];
-		if (entry.isDirectory()) linkTreeSync(from, to);
-		else if (entry.isSymbolicLink()) symlinkSync(readlinkSync(from), to);
-		else linkSync(from, to);
-	}
-}
 
 /**
  * Only a tmux inside an app bundle gains anything: tccd maps it to that
@@ -265,47 +281,89 @@ function splitBundlePath(binary: string): [string, string] {
 }
 
 /**
- * The tmux inside a hardlink tree of the whole bundle under the data root, keyed by the tmux inode.
- * An update deletes the bundle, but the server's file keeps a link here, so the kernel keeps reporting
- * a path inside a signed dev3 bundle and tccd keeps the app's grants. Null when it cannot be built
- * (another volume, a read-only data root): the server then runs from the bundle, as before.
+ * The tmux inside a clone of the whole bundle under the data root, keyed by the tmux build
+ * (`tmuxBuildKey`), and the key's directory. An update that ships the same tmux finds the host
+ * already built and leaves it alone, so the server's file, inode and path never change; tccd
+ * credits the clone's signed bundle to the app. Null when it cannot be built (another volume, a
+ * read-only data root): the server then runs from the bundle itself.
  */
-function mirrorBundle(binary: string, deps: LaunchdServerDeps): string | null {
-	// Keyed by inode, not dev:ino: links cannot cross volumes, so only a bundle on the data root's
-	// volume is ever mirrored, and one elsewhere sharing a mirror's number is a theoretical collision.
-	const key = deps.inode(binary);
+function hostBundle(binary: string, deps: LaunchdServerDeps): { binary: string; dir: string } | null {
+	const key = deps.buildKey(binary);
 	if (key === null) return null;
 	const [bundle, inside] = splitBundlePath(binary);
-	const dir = join(deps.mirrorRoot(), String(key));
-	const mirrored = join(dir, basename(bundle)) + inside;
-	const complete = join(dir, MIRROR_COMPLETE);
-	if (deps.inode(mirrored) === key && deps.pathExists(complete)) return mirrored;
+	const root = deps.mirrorRoot();
+	const dir = join(root, key);
+	const app = join(dir, basename(bundle));
+	// Instances with the same app name and tmux share this path, and one may already run a server
+	// from it: a host that exists is never deleted or rebuilt here, only reused or refused.
+	if (deps.pathExists(app)) return reuseHost(app, inside, key, dir, deps);
+	// A clone cannot cross volumes, and cpSync would then quietly copy the whole ~370 MB bundle.
+	const volume = deps.device(bundle);
+	if (volume === null || volume !== deps.device(dirname(root))) return null;
+	// The clone is built under a private name and renamed in whole, so `<App>.app` existing means
+	// complete, and a concurrent builder's rename fails on the winner's tree instead of replacing it.
+	const temp = join(dir, `.${basename(bundle)}.${deps.pid}.${deps.now()}.tmp`);
 	try {
-		// No marker: an interrupted build, which may already hold tmux but not Info.plist. Assumes one
-		// writer; a concurrent build at worst makes the other start fall back to the bundle.
-		deps.removeDir(dir);
-		deps.linkTree(bundle, join(dir, basename(bundle)));
-		deps.writeFile(complete, "");
-		if (deps.inode(mirrored) === key) return mirrored;
+		deps.cloneTree(bundle, temp);
+		deps.rename(temp, app);
+		return { binary: app + inside, dir };
 	} catch (err) {
-		log.warn("could not mirror the app bundle; the tmux server runs from the bundle itself", { error: String(err) });
+		deps.removeDir(temp);
+		const code = (err as NodeJS.ErrnoException).code;
+		if ((code === "ENOTEMPTY" || code === "EEXIST") && deps.pathExists(app)) return reuseHost(app, inside, key, dir, deps);
+		log.warn("could not clone the app bundle; the tmux server runs from the bundle itself", { error: String(err) });
 	}
-	deps.removeDir(dir);
 	return null;
 }
 
-/** Deletes the mirrors no tmux runs from any more, so an old bundle costs disk only while its server lives. */
-async function pruneMirrors(deps: LaunchdServerDeps): Promise<void> {
+/** A finished host, if its tmux still is the build its dir is named for; null runs the server from the bundle. */
+function reuseHost(app: string, inside: string, key: string, dir: string, deps: LaunchdServerDeps): { binary: string; dir: string } | null {
+	if (deps.buildKey(app + inside) === key) return { binary: app + inside, dir };
+	log.warn("a tmux bundle host does not hold the build it is named for; the tmux server runs from the bundle itself", { dir });
+	return null;
+}
+
+/**
+ * Deletes the hosts no tmux runs from any more, except the current build's, so an old tmux costs
+ * disk only while its server lives. Inode-named mirrors from older versions go the same way.
+ */
+async function pruneHosts(current: string, inside: string, deps: LaunchdServerDeps): Promise<void> {
 	const root = deps.mirrorRoot();
 	const old = deps.listDir(root).filter((name) => {
-		const modified = /^\d+$/.test(name) ? deps.mtimeMs(join(root, name)) : null;
+		if (!TMUX_HOST_KEY.test(name) && !LEGACY_MIRROR_DIR.test(name)) return false;
+		if (join(root, name) === current) return false;
+		const modified = deps.mtimeMs(join(root, name));
 		return modified !== null && deps.now() - modified >= MIRROR_PRUNE_MIN_AGE_MS;
 	});
+	sweepCloneTemps(root, deps);
 	if (old.length === 0) return;
-	// A mirror is named by its tmux inode, so one scan of every tmux's executable covers them all.
+	// One scan of every tmux's program text covers them all.
 	const running = await runningTmuxInodes(deps);
 	if (!running) return;
-	for (const name of old) if (!running.has(Number(name))) deps.removeDir(join(root, name));
+	for (const name of old) {
+		const dir = join(root, name);
+		const inUse = LEGACY_MIRROR_DIR.test(name) ? running.has(Number(name)) : hostInUse(dir, inside, running, deps);
+		if (!inUse) deps.removeDir(dir);
+	}
+}
+
+/** Deletes clones an interrupted start left behind; a young one may be another instance's, still cloning. */
+function sweepCloneTemps(root: string, deps: LaunchdServerDeps): void {
+	for (const name of deps.listDir(root).filter((entry) => TMUX_HOST_KEY.test(entry))) {
+		for (const entry of deps.listDir(join(root, name)).filter((e) => HOST_CLONE_TEMP.test(e))) {
+			const temp = join(root, name, entry);
+			const modified = deps.mtimeMs(temp);
+			if (modified !== null && deps.now() - modified >= MIRROR_PRUNE_MIN_AGE_MS) deps.removeDir(temp);
+		}
+	}
+}
+
+/** Whether a tmux runs from any bundle in a host dir; an unreadable tmux counts as running. */
+function hostInUse(dir: string, inside: string, running: Set<number>, deps: LaunchdServerDeps): boolean {
+	return deps.listDir(dir).filter((entry) => entry.endsWith(".app")).some((entry) => {
+		const inode = deps.inode(join(dir, entry) + inside);
+		return inode === null || running.has(inode);
+	});
 }
 
 /**
@@ -337,6 +395,7 @@ export function ensureLaunchdServer(
 	const target = `${domain}/${label}`;
 	let dir: string | null = null;
 	let serverBinary = binary;
+	let host: { binary: string; dir: string } | null = null;
 	try {
 		// A running job with no answering socket lost its socket file; SIGUSR1 makes tmux recreate it.
 		const livePid = runningJobPid(target, deps);
@@ -348,7 +407,8 @@ export function ensureLaunchdServer(
 		}
 		// A job left loaded by a server that already exited blocks a new bootstrap (EIO).
 		launchctl(["bootout", target], deps);
-		serverBinary = mirrorBundle(binary, deps) ?? binary;
+		host = hostBundle(binary, deps);
+		serverBinary = host?.binary ?? binary;
 		dir = deps.makePrivateDir();
 		const plistPath = join(dir, `${label}.plist`);
 		deps.writeFile(plistPath, buildLaunchdPlist({ ...opts, binary: serverBinary, label, fileLimits: deps.fileLimits() }));
@@ -372,8 +432,10 @@ export function ensureLaunchdServer(
 
 	if (waitForServer(binary, opts.socket, deps)) {
 		log.info("tmux server started as a launchd job", { label, binary: serverBinary });
-		if (serverBinary !== binary) deps.defer(() =>
-			pruneMirrors(deps).catch((err) => log.warn("could not prune old tmux bundle mirrors", { error: String(err) })),
+		const current = host;
+		if (current) deps.defer(() =>
+			pruneHosts(current.dir, splitBundlePath(binary)[1], deps)
+				.catch((err) => log.warn("could not prune old tmux bundle hosts", { error: String(err) })),
 		);
 		return "started";
 	}
