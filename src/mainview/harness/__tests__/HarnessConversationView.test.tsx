@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { type HarnessBlock, type HarnessConversation, type HarnessConversationEvent, type HarnessUsage, SUBAGENT_TOOL } from "../../../shared/harness-conversation";
+import { type HarnessBlock, type HarnessConversation, type HarnessConversationEvent, type HarnessTurnStats, type HarnessUsage, SUBAGENT_TOOL } from "../../../shared/harness-conversation";
 import HarnessConversationView, { type AgentMessageProps, mergedToolSteps, sameOwnTools } from "../../components/HarnessConversationView";
 import { HarnessReplyMarkdown, remoteImageUrl } from "../../components/pr-review/markdown";
 import { ToolCard } from "../HarnessBlocks";
@@ -648,7 +648,8 @@ describe("HarnessConversationView", () => {
 		expect(await screen.findByText("The beginning,")).toBeInTheDocument();
 		push({ runId: "run-9", kind: "assistant-delta", delta: "and the rest" });
 		expect(screen.getByText("The beginning, and the rest")).toBeInTheDocument();
-		expect(screen.queryByTestId("harness-working")).toBeNull();
+		// The status line stays while the reply streams: it no longer blinks out, and its clock keeps going (parity W2).
+		expect(screen.getByTestId("harness-working-label")).toHaveTextContent("Writing…");
 	});
 
 	it("gives Send, attach, the chip and the meter a 44px target on touch and narrow screens, without swelling them", async () => {
@@ -1054,7 +1055,7 @@ describe("HarnessConversationView tools and thinking", () => {
 		renderView();
 		await screen.findByText("earlier");
 		push({ runId: "run-1", kind: "turn-started", prompt: "build it", at: "" });
-		expect(screen.getByTestId("harness-working")).toHaveTextContent("Working…");
+		expect(screen.getByTestId("harness-working")).toHaveTextContent("Starting…");
 		push({ runId: "run-1", kind: "thinking-delta", delta: "Plan: " });
 		push({ runId: "run-1", kind: "thinking-delta", delta: "make." });
 		expect(screen.getByTestId("harness-working")).toHaveTextContent("Thinking…");
@@ -1083,7 +1084,7 @@ describe("HarnessConversationView tools and thinking", () => {
 		expect(screen.getByTestId("harness-working")).toHaveTextContent("Working…");
 		push({ runId: "run-1", kind: "assistant-delta", delta: "Built." });
 		expect(screen.getByText("Built.")).toBeInTheDocument();
-		expect(screen.queryByTestId("harness-working")).toBeNull();
+		expect(screen.getByTestId("harness-working-label")).toHaveTextContent("Writing…");
 		// Order on screen is pi's order: thinking, the call, then the answer.
 		const messages = screen.getAllByTestId("harness-agent-message");
 		const live = messages[messages.length - 1];
@@ -1115,6 +1116,74 @@ describe("HarnessConversationView tools and thinking", () => {
 		expect(card("bash").dataset.state).toBe("failed");
 		expect(within(card("bash")).getByText("boom")).toBeInTheDocument();
 		expect(screen.getByTestId("harness-working")).toHaveTextContent("Working…");
+	});
+});
+
+describe("HarnessConversationView turn footer (parity W2)", () => {
+	const at = (s: number) => `2026-12-20T10:00:${String(s).padStart(2, "0")}.000Z`;
+	const figures = (over: Partial<HarnessTurnStats> = {}): HarnessTurnStats => ({
+		elapsedMs: 42_000,
+		waitedMs: 0,
+		modelCalls: 2,
+		toolCalls: 3,
+		failedToolCalls: 0,
+		tokens: { input: 1_000, output: 500, cacheRead: 0, cacheWrite: 0 },
+		subagentTokens: 0,
+		costUsd: null,
+		...over,
+	});
+
+	it("foots each ended turn: the newest at rest, an older one on hover or focus, a stopped one always and in one line", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u0", role: "user", text: "first", at: at(0) },
+					{ id: "a0", role: "assistant", at: at(1), blocks: [{ kind: "text", text: "One." }] },
+					{ id: "u1", role: "user", text: "second", at: at(5) },
+					{ id: "a1", role: "assistant", at: at(6), blocks: [{ kind: "text", text: "Two." }], stopped: true },
+					{ id: "u2", role: "user", text: "third", at: at(10) },
+					{ id: "a2", role: "assistant", at: at(11), blocks: [{ kind: "text", text: "Three." }] },
+				],
+				runStarts: { "run-0": at(0), "run-1": at(5), "run-2": at(10) },
+				runStats: { "run-0": figures({ elapsedMs: 9_000 }), "run-1": figures({ elapsedMs: 10_000, toolCalls: 0 }), "run-2": figures({ elapsedMs: 52_000, waitedMs: 10_000 }) },
+			}),
+		);
+		renderView();
+		await screen.findByText("Three.");
+		const footers = screen.getAllByTestId("harness-turn-footer");
+		expect(footers).toHaveLength(3);
+		const [older, stopped, newest] = footers;
+		// The agent's working time only: 52s minus the 10s it waited on the user, named in the tooltip.
+		expect(newest).toHaveTextContent(/^0:42·3 tools·1\.5k tok/);
+		expect(newest.title).toContain("waited 0:10 for you");
+		expect(newest.className).not.toContain("opacity-0");
+		expect(older).toHaveTextContent(/^0:09·3 tools/);
+		// No hover on touch: there the figures stay up, as the edit pencil does.
+		for (const name of ["opacity-0", "group-hover/turn:opacity-100", "group-focus-within/turn:opacity-100", "[@media(hover:none)]:opacity-100"]) expect(older.className).toContain(name);
+		expect(older.closest("[data-testid=harness-agent-message]")?.className).toContain("group/turn");
+		// Stopped is an outcome: always shown, and the separate "Stopped" line goes away.
+		expect(stopped).toHaveTextContent(/^Stopped after 0:10·1\.5k tok/);
+		expect(stopped.className).not.toContain("opacity-0");
+		expect(within(stopped.closest("[data-testid=harness-agent-message]") as HTMLElement).queryByText("Stopped")).toBeNull();
+		// No subscription cost and no false "0% cached" when the provider reports no cache.
+		const shown = [...newest.children].filter((part) => !part.classList.contains("sr-only")).map((part) => part.textContent).join("");
+		expect(shown).toBe("0:42·3 tools·1.5k tok");
+	});
+
+	it("keeps today's lines for a turn with no recorded figures: no footer, the Stopped line stays", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u0", role: "user", text: "first", at: at(0) },
+					{ id: "a0", role: "assistant", at: at(1), blocks: [{ kind: "text", text: "One." }], stopped: true },
+				],
+				runStarts: { "run-0": at(0) },
+			}),
+		);
+		renderView();
+		await screen.findByText("One.");
+		expect(screen.queryByTestId("harness-turn-footer")).toBeNull();
+		expect(screen.getByText("Stopped")).toBeInTheDocument();
 	});
 });
 
@@ -1426,6 +1495,7 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		const asked = await screen.findByTestId("harness-approval");
 		expect(within(asked).getByTestId("harness-approval-live")).toHaveTextContent(/The agent waits for your answer until .+, then stops and keeps this card here\./);
 		expect(within(asked).queryByTestId("harness-approval-write")).toBeNull();
+		// The waiting marker stands in for the working row while the turn waits on the user.
 		expect(screen.queryByTestId("harness-working")).toBeNull();
 		// The composer still queues: writing does not decline a batch the running turn asks about.
 		expect(input().placeholder).not.toBe("Or write instead: a message declines these calls");

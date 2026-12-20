@@ -370,6 +370,22 @@ const harness = {
 	"harnessSubagent.noSteps": "Nenhuma etapa registrada.",
 	"harnessSubagent.truncated": "Só as etapas mais recentes aparecem.",
 	"harness.toolExit": "código de saída {code}",
+	"harness.turnTools_one": "{count} ferramenta",
+	"harness.turnTools_many": "{count} ferramentas",
+	"harness.turnTools_other": "{count} ferramentas",
+	"harness.turnCached": "{percent}% do cache",
+	"harness.turnStoppedAfter": "Parado após {time}",
+	"harness.turnDetailCalls": "Chamadas ao modelo: {model}, a ferramentas: {tools}, com falha: {failed}",
+	"harness.turnDetailTokens": "entrada {input}, do cache {cached}, gravado no cache {written}, saída {output}",
+	"harness.turnDetailSubagents": "subagentes {tokens}",
+	"harness.turnDetailWaited": "esperou {time} por você",
+	"harness.activityStarting": "Iniciando…",
+	"harness.activityWriting": "Escrevendo…",
+	"harness.activityTools_one": "Executando {count} ferramenta…",
+	"harness.activityTools_many": "Executando {count} ferramentas…",
+	"harness.activityTools_other": "Executando {count} ferramentas…",
+	"harness.activityCompactingContext": "Compactando o contexto…",
+	"harness.activityRetrying": "Tentando de novo ({attempt}/{max})…",
 } as const;
 
 export default harness;

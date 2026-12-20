@@ -42,6 +42,7 @@ function conversation(messages: HarnessConversation["messages"] = []): HarnessCo
 		approval: null,
 		extensionFailure: null,
 		unsentTurn: null,
+		runStats: {},
 		composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice: { accountId: "acc-1", model: { provider: "fake", id: "m" }, thinkingLevel: null } },
 	} as HarnessConversation;
 }

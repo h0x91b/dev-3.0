@@ -81,6 +81,22 @@ describe("TurnStatsTracker", () => {
 		expect(tracker.snapshot()).toMatchObject({ modelCalls: 1, tokens: { input: 3, output: 1, cacheRead: 2, cacheWrite: 0 }, costUsd: 0.01 });
 	});
 
+	it("takes tokens and cost from the session reads once both are in, and its own events when the reads are of another branch", () => {
+		const tracker = new TurnStatsTracker(() => 0, () => false);
+		tracker.reply({ provider: "x", usage: { input: 3, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.01 } } });
+		const read = (input: number, costUsd: number | null): HarnessUsage => ({ ...usage(1), tokens: { input, output: 2, cacheRead: 0, cacheWrite: 0 }, costUsd });
+		tracker.sessionRead(read(100, 1), read(160, 1.5));
+		expect(tracker.snapshot()).toMatchObject({ modelCalls: 1, tokens: { input: 60, output: 0 }, costUsd: 0.5 });
+		// Nothing priced before the turn: all it cost is this turn's.
+		tracker.sessionRead(read(100, null), read(160, 0.2));
+		expect(tracker.snapshot().costUsd).toBe(0.2);
+		tracker.sessionRead(read(100, 1), read(160, null));
+		expect(tracker.snapshot().costUsd).toBeNull();
+		// An edit or a new session: the total shrank, so the difference means nothing.
+		tracker.sessionRead(read(100, 1), read(40, 0.4));
+		expect(tracker.snapshot()).toMatchObject({ tokens: { input: 3, output: 1 }, costUsd: 0.01 });
+	});
+
 	it("reports a wait still open, and drops the phase from the final numbers", () => {
 		let clock = 0;
 		const tracker = new TurnStatsTracker(() => clock, () => false);

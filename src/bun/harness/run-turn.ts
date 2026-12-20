@@ -75,7 +75,8 @@ export interface HarnessTaskTurn {
 	/** Called once the worker has the turn (so `worker.abort(runId)` reaches it); a throw here never breaks the turn. */
 	onStarted?: (runId: string) => void;
 	/** The turn's numbers as it ends: recorded in its `run-end` for the view's turn footer. */
-	stats?: () => HarnessTurnStats | undefined;
+	/** Awaited before the run-end is written: the caller may read the session once more for the final numbers. */
+	stats?: () => HarnessTurnStats | undefined | Promise<HarnessTurnStats | undefined>;
 	/** Who asked the turn to stop, if anyone: recorded in its `run-end`, the one source of a held queue. */
 	stoppedBy?: () => HarnessStoppedBy | null;
 	/** The steers handed to this run that pi never took, asked once it ended: its `run-end` queues them again. */
@@ -182,8 +183,9 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		}
 		const result = await running;
 		const stoppedBy = turn.stoppedBy?.() ?? null;
-		const stats = turn.stats?.();
+		// Steers close first: the last usage read below must not widen the window in which one reaches an ended turn.
 		const undelivered = turn.undeliveredSteers?.() ?? [];
+		const stats = await Promise.resolve(turn.stats?.()).catch(() => undefined);
 		const head = result.parked ? await (turn.headSha?.(turn.task.worktreePath) ?? Promise.resolve(null)).catch(() => null) : null;
 		if (lockLost) result.error = result.error ? `${HARNESS_LOCK_TAKEN_OVER}: ${result.error}` : HARNESS_LOCK_TAKEN_OVER;
 		const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, turn.trustedExtensions ?? []) : null;

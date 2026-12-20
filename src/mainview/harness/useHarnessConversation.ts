@@ -6,6 +6,7 @@ import type {
 	HarnessConversation,
 	HarnessConversationEvent,
 	HarnessToolResult,
+	HarnessTurnStats,
 	HarnessUserPart,
 } from "../../shared/harness-conversation";
 import { api } from "../rpc";
@@ -54,6 +55,17 @@ export function endThinking(turn: HarnessLiveTurn, durationMs: number): HarnessL
 	return { ...turn, blocks: [...turn.blocks.slice(0, -1), { ...last, durationMs: (last.durationMs ?? 0) + durationMs }] };
 }
 
+/**
+ * The running turn's numbers as the host last pushed them, and when they arrived (`performance.now()`): the live clock
+ * ticks on from there, never from a wall-clock start, so a remote browser with a skewed clock still shows the right time.
+ */
+export interface HarnessLiveStats {
+	runId: string;
+	/** Null until the host's first push: the turn has just started. */
+	stats: HarnessTurnStats | null;
+	receivedAt: number;
+}
+
 export interface HarnessTurnEnd {
 	runId: string;
 	outcome: string;
@@ -81,6 +93,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 	const [live, setLive] = useState<HarnessLiveTurn | null>(null);
 	const [ended, setEnded] = useState<HarnessTurnEnd | null>(null);
 	const [tools, setTools] = useState<Record<string, HarnessToolLive>>({});
+	const [liveStats, setLiveStats] = useState<HarnessLiveStats | null>(null);
 	const generation = useRef(0);
 
 	const reload = useCallback(async () => {
@@ -97,6 +110,10 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			});
 			// Results are in the transcript now; only a running turn's tools still need the overlay.
 			if (!conversation.runningRunId) setTools({});
+			const { runningRunId, runningStats } = conversation;
+			setLiveStats((current) =>
+				!runningRunId ? null : current?.runId === runningRunId && current.stats ? current : { runId: runningRunId, stats: runningStats ?? null, receivedAt: performance.now() },
+			);
 		} catch (error) {
 			if (mine === generation.current) setState({ status: "failed", error: String((error as Error)?.message ?? error) });
 		}
@@ -107,6 +124,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		setLive(null);
 		setEnded(null);
 		setTools({});
+		setLiveStats(null);
 		void reload();
 	}, [reload]);
 
@@ -116,6 +134,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			if (event.projectId !== projectId || event.taskId !== taskId) return;
 			if (event.kind === "turn-started") {
 				setEnded(null);
+				setLiveStats({ runId: event.runId, stats: null, receivedAt: performance.now() });
 				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), ...(event.images ? { images: event.images } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}) });
 				return;
 			}
@@ -125,7 +144,12 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				void reload();
 				return;
 			}
+			if (event.kind === "turn-stats") {
+				setLiveStats({ runId: event.runId, stats: event.stats, receivedAt: performance.now() });
+				return;
+			}
 			if (event.kind === "restarted") {
+				setLiveStats(null);
 				setLive(null);
 				setEnded(null);
 				setTools({});
@@ -185,5 +209,5 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		[projectId, taskId],
 	);
 
-	return { state, live, tools, ended, reload, setModel, setThinkingLevel };
+	return { state, live, tools, ended, liveStats, reload, setModel, setThinkingLevel };
 }

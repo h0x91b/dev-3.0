@@ -2097,25 +2097,35 @@ describe("turn stats (parity W1)", () => {
 		mkdirSync(taskDir(), { recursive: true });
 		writeFileSync(sessionFile(), `${[{ type: "session", version: 3, id: "s" }, { type: "message", id: "u1", parentId: null, timestamp: "t", message: { role: "user", content: "hi" } }, ...entries].map((entry) => JSON.stringify(entry)).join("\n")}\n`);
 	}
+	const append = (...entries: object[]) => writeFileSync(sessionFile(), entries.map((entry) => `${JSON.stringify(entry)}\n`).join(""), { flag: "a" });
 	const statsPushes = () => pushes.filter((push): push is Extract<HarnessConversationEvent, { kind: "turn-stats" }> => push.kind === "turn-stats");
 	const lastStats = () => statsPushes()[statsPushes().length - 1];
+	/** Sends, then waits out the read of the session as the turn found it: pi writes the turn's replies only after it. */
+	async function sendAfterBaseline(conversations: HarnessConversations) {
+		const reads = vi.spyOn(conversations, "usage");
+		const sent = await conversations.send(project, task, "go");
+		await Promise.all(reads.mock.results.map((read) => read.value));
+		return sent;
+	}
 
 	it("moves the session's context after every model call, not only at the turn's end, and stores the turn's numbers", async () => {
 		const first = usageOf(10, 2, 30, 0.1);
 		const second = usageOf(5, 3, 60, 0.2);
-		writeSession([reply("a1", "u1", first)]);
+		// An earlier turn's reply: the session's total, never this turn's.
+		writeSession([reply("p1", "u1", usageOf(100, 0, 0, 1))]);
 		let clock = 1_000;
 		const { conversations } = service({ now: () => clock, signIns: () => [{ provider: "anthropic", type: "api_key" }] }, undefined, null, { endMessage: { provider: "anthropic", usage: first }, secondMessage: ["more"], secondEndMessage: { provider: "anthropic", usage: second } });
-		const { runId } = await conversations.send(project, task, "go");
+		const { runId } = await sendAfterBaseline(conversations);
+		append(reply("a1", "p1", first));
 		clock = 4_000;
 		release();
 		await vi.waitFor(() => expect(lastStats()?.usage?.contextTokens).toBe(42));
-		expect(lastStats().stats).toMatchObject({ elapsedMs: 3_000, modelCalls: 1, tokens: { input: 10, output: 2, cacheRead: 30, cacheWrite: 0 }, costUsd: 0.1 });
+		expect(lastStats().stats).toMatchObject({ elapsedMs: 3_000, modelCalls: 1, tokens: { input: 10, output: 2, cacheRead: 30, cacheWrite: 0 }, costUsd: expect.closeTo(0.1, 6) });
 		// The view opening mid-turn starts from the same numbers.
 		expect((await conversations.conversation(project, task)).runningStats).toMatchObject({ modelCalls: 1 });
 
 		// pi appends the second reply as it ends it: the next read finds it.
-		writeFileSync(sessionFile(), `${JSON.stringify(reply("a2", "a1", second))}\n`, { flag: "a" });
+		append(reply("a2", "a1", second));
 		clock = 9_000;
 		release();
 		await settledPushes();
@@ -2129,7 +2139,7 @@ describe("turn stats (parity W1)", () => {
 	});
 
 	it("counts the turn's own tool calls and a subagent's tokens, leaves a subscription's cost out, and shows a compaction", async () => {
-		writeSession([reply("a1", "u1", usageOf(10, 1, 0, 0.5))]);
+		writeSession([reply("p1", "u1", usageOf(100, 0, 0, 1))]);
 		const subagent = { input: 4, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0.25, priced: true, billing: "api" };
 		const { conversations } = service({ signIns: () => [{ provider: "anthropic", type: "oauth" }] }, undefined, null, {
 			endMessage: { provider: "anthropic", usage: usageOf(10, 1, 0, 0.5) },
@@ -2141,10 +2151,29 @@ describe("turn stats (parity W1)", () => {
 				{ type: "subagent_end", subagentId: "s1", outcome: "settled", usage: subagent, durationMs: 5 },
 			],
 		});
-		await conversations.send(project, task, "go");
+		await sendAfterBaseline(conversations);
+		append(reply("a1", "p1", usageOf(10, 1, 0, 0.5)), { type: "message", id: "r1", parentId: "a1", timestamp: "t", message: { role: "toolResult", toolCallId: "t3", toolName: "subagent", content: [], details: { subagentId: "s1", usage: subagent } } });
 		release();
 		await settledPushes();
 		expect(lastStats().stats).toMatchObject({ toolCalls: 2, failedToolCalls: 1, modelCalls: 1, subagentTokens: 5, tokens: { input: 14, output: 2 }, costUsd: 0.25 });
+	});
+
+	it("counts what a compaction inside the turn spent, as /usage does, though no reply event carries it (review 2720 W2)", async () => {
+		writeSession([reply("p1", "u1", usageOf(100, 0, 0, 1))]);
+		const { conversations } = service({ signIns: () => [{ provider: "anthropic", type: "api_key" }] }, undefined, null, {
+			endMessage: { provider: "anthropic", usage: usageOf(10, 2, 0, 0.1) },
+			events: [{ type: "compaction_start", reason: "threshold" }, { type: "compaction_end", reason: "threshold", aborted: false, willRetry: false }],
+		});
+		const { runId } = await sendAfterBaseline(conversations);
+		append(
+			{ type: "compaction", id: "c1", parentId: "p1", timestamp: "t", summary: "s", firstKeptEntryId: "p1", tokensBefore: 100, usage: usageOf(50, 5, 0, 0.05) },
+			reply("a1", "c1", usageOf(10, 2, 0, 0.1)),
+		);
+		release();
+		await settledPushes();
+		const spent = { modelCalls: 1, tokens: { input: 60, output: 7, cacheRead: 0, cacheWrite: 0 }, costUsd: expect.closeTo(0.15, 6) };
+		expect(lastStats().stats).toMatchObject(spent);
+		expect(readLedger(taskDir()).find((record) => record.type === "run-end")).toMatchObject({ runId, stats: spent });
 	});
 
 	it("shows a compaction while it runs and reads the context again once it is through: unknown until the next reply", async () => {

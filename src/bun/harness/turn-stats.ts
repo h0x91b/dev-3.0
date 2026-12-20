@@ -31,6 +31,7 @@ export class TurnStatsTracker {
 	private cost = 0;
 	private priced = false;
 	private phase: HarnessTurnPhase | undefined;
+	private session: { before: HarnessUsage; now: HarnessUsage } | null = null;
 
 	constructor(
 		private readonly now: () => number,
@@ -75,6 +76,14 @@ export class TurnStatsTracker {
 		}
 	}
 
+	/**
+	 * The session read before the turn and the newest one: tokens and cost become their difference, the same source
+	 * `/usage` reads, so compaction, codemode and subagent spending all count (review 2720 W2).
+	 */
+	sessionRead(before: HarnessUsage, now: HarnessUsage): void {
+		this.session = { before, now };
+	}
+
 	setPhase(phase: HarnessTurnPhase | undefined): void {
 		this.phase = phase;
 	}
@@ -88,11 +97,23 @@ export class TurnStatsTracker {
 			modelCalls: this.modelCalls,
 			toolCalls: this.toolCalls,
 			failedToolCalls: this.failedToolCalls,
-			tokens: { ...this.tokens },
+			...this.spent(),
 			subagentTokens: this.subagentTokens,
-			costUsd: this.priced ? this.cost : null,
 			...(this.phase && !final ? { phase: this.phase } : {}),
 		};
+	}
+
+	/** From the session reads when both are in, else from the turn's own events. */
+	private spent(): Pick<HarnessTurnStats, "tokens" | "costUsd"> {
+		const events = { tokens: { ...this.tokens }, costUsd: this.priced ? this.cost : null };
+		if (!this.session) return events;
+		const { before, now } = this.session;
+		const keys = ["input", "output", "cacheRead", "cacheWrite"] as const;
+		// A total that shrank means the reads are of different sessions or branches: the events are all there is.
+		if (keys.some((key) => now.tokens[key] < before.tokens[key])) return events;
+		const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+		for (const key of keys) tokens[key] = now.tokens[key] - before.tokens[key];
+		return { tokens, costUsd: now.costUsd === null ? null : Math.max(0, now.costUsd - (before.costUsd ?? 0)) };
 	}
 
 	private add(parts: { input: number; output: number; cacheRead: number; cacheWrite: number }): void {
