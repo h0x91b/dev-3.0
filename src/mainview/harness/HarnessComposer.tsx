@@ -8,6 +8,7 @@ import { isTouchPrimary } from "../utils/platform";
 import { matchesShortcut } from "../keymap";
 import { type ComposerCommandName, composerSuggestions, matchModel, matchThinkingLevel, parseComposerCommand, suggestionQuery, type ComposerSuggestion } from "./composer-commands";
 import { TOUCH_TARGET } from "./touch-target";
+import HarnessAccountName from "./HarnessAccountName";
 import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
 import { admitImages, hasFiles, filesOf, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
@@ -786,8 +787,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						<span className="flex min-w-0 items-center gap-1.5 text-xs text-fg-muted" data-testid="harness-account">
 							{t("harness.account")}
 							<span className="streamer-private truncate text-fg-2">
-								{account.label}
-								{account.email && account.email !== account.label && <span className="text-fg-muted"> · {account.email}</span>}
+								<HarnessAccountName t={t} label={account.label} email={account.email} signIns={account.signIns} />
 							</span>
 						</span>
 					)

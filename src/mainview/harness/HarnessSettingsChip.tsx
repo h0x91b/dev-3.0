@@ -1,9 +1,11 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import type { HarnessComposerChoice, HarnessModelOption, HarnessModelRef, HarnessThinkingLevel, HarnessUsage } from "../../shared/harness-conversation";
+import type { HarnessSignInKind } from "../../shared/harness-accounts";
 import { useT } from "../i18n";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
 import { formatTokens, formatUsd } from "./composer-commands";
 import { effortLabelKey } from "./effort-labels";
+import HarnessAccountName from "./HarnessAccountName";
 import HarnessModelList from "./HarnessModelList";
 import { TOUCH_TARGET } from "./touch-target";
 
@@ -41,7 +43,7 @@ export function usageLines(t: ReturnType<typeof useT>, usage: HarnessUsage, cont
 }
 
 interface HarnessSettingsChipProps {
-	account: { label: string | null; email: string | null } | null;
+	account: { label: string | null; email: string | null; signIns?: HarnessSignInKind[] } | null;
 	choice: HarnessComposerChoice;
 	models: HarnessModelOption[] | null;
 	modelsFailed: boolean;
@@ -213,8 +215,7 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, usage, usa
 							<div className="flex min-w-0 items-baseline gap-2 px-2.5 text-xs" data-testid="harness-account">
 								<span className="shrink-0 text-fg-muted">{t("harness.account")}</span>
 								<span className="streamer-private ms-auto min-w-0 truncate text-fg-2">
-									{account.label}
-									{account.email && account.email !== account.label && <span className="text-fg-muted"> · {account.email}</span>}
+									<HarnessAccountName t={t} label={account.label} email={account.email} signIns={account.signIns} />
 								</span>
 							</div>
 						)}

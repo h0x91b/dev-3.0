@@ -323,6 +323,16 @@ describe("harness conversations", () => {
 		expect(readdirSync(join(dev3Home, "data")).filter((name) => name.endsWith(".json"))).toEqual([]);
 	});
 
+	it("hands the composer what the account is signed in with, never its email (review 2705 W3)", async () => {
+		const accounts: HarnessComposerAccount[] = [
+			{ id: "acc-1", label: "ChatGPT", email: "me@example.com", signedIn: true, signIns: [{ provider: "openai", type: "oauth" }] },
+		];
+		const { conversations } = service({}, accounts, "acc-1");
+		const { account } = await conversations.composer({ ...task, accountId: "acc-1" });
+		expect(account?.signIns).toEqual([{ provider: "openai", type: "oauth" }]);
+		expect(JSON.stringify(account?.signIns)).not.toContain("me@example.com");
+	});
+
 	it("keeps the effort on the task in its own field, reads an old task without it as the default, and runs turns with it (H8 item 4)", async () => {
 		const accounts = [{ id: "acc-2", label: "Two", email: null, signedIn: true }];
 		const saved: (string | null)[] = [];
