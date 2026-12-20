@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { HarnessReplyMarkdown, TaskDescriptionMarkdown } from "../markdown";
-import { cachedSyntaxChars, replyCodeHighlighter, tokenLines } from "../reply-syntax";
+import { cachedSyntaxChars, highlightReply, replyCodeHighlighter, resetReplyHighlighter, tokenLines } from "../reply-syntax";
 import { I18nProvider } from "../../../i18n";
 
 vi.mock("../../../rpc", () => ({ api: { request: { readHarnessImage: vi.fn(async () => ({ dataUrl: null })) } }, isElectrobun: false }));
@@ -47,6 +47,43 @@ describe("replyCodeHighlighter", () => {
 			[],
 			[{ content: "B", color: "rgb(var(--syntax-type))" }],
 		]);
+	});
+});
+
+describe("a large block while it streams", () => {
+	beforeEach(() => {
+		resetReplyHighlighter();
+		vi.useFakeTimers();
+	});
+	afterEach(() => vi.useRealTimers());
+
+	const lines = (count: number) => Array.from({ length: count }, (_, i) => `const value${i} = ${i};`).join("\n");
+
+	it("shows new lines plain at once and colours them in at most every 200ms, with the latest code", () => {
+		const done = vi.fn();
+		highlightReply({ code: lines(300), language: "ts" as never }, done);
+
+		const grown = highlightReply({ code: `${lines(300)}\nconst late = 1;`, language: "ts" as never }, done);
+		const newest = `${lines(300)}\nconst late = 1;\nconst later = 2;`;
+		const again = highlightReply({ code: newest, language: "ts" as never }, done);
+
+		expect(grown.tokens[0]).toContainEqual({ content: "const", color: "rgb(var(--syntax-keyword))" });
+		expect(again.tokens[again.tokens.length - 1]).toEqual([{ content: "const later = 2;" }]);
+		expect(done).not.toHaveBeenCalled();
+
+		vi.advanceTimersByTime(200);
+		expect(done).toHaveBeenCalledTimes(1);
+		const coloured = done.mock.calls[0][0] as { tokens: { content: string; color?: string }[][] };
+		expect(coloured.tokens).toHaveLength(newest.split("\n").length);
+		expect(coloured.tokens[coloured.tokens.length - 1]).toContainEqual({ content: "const", color: "rgb(var(--syntax-keyword))" });
+	});
+
+	it("still colours a small block, or one with no callback to answer later, on the spot", () => {
+		highlightReply({ code: "const a = 1;", language: "ts" as never }, vi.fn());
+		expect(highlightReply({ code: "const a = 1;\nlet b = 2;", language: "ts" as never }, vi.fn()).tokens[1]).toContainEqual({ content: "let", color: "rgb(var(--syntax-keyword))" });
+		highlightReply({ code: lines(300), language: "ts" as never });
+		const tail = highlightReply({ code: `${lines(300)}\nlet c = 3;`, language: "ts" as never }).tokens;
+		expect(tail[tail.length - 1]).toContainEqual({ content: "let", color: "rgb(var(--syntax-keyword))" });
 	});
 });
 

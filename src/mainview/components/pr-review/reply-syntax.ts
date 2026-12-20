@@ -138,16 +138,69 @@ export function highlightSync({ code, language }: Pick<HighlightOptions, "code" 
 	}
 }
 
+// A streamed block grows a chunk at a time. Past this size, re-highlighting all of it on every chunk janks the
+// stream (review 2725 W1: ~90 ms a pass at 2000 lines), so new lines show plain and colour in at most every THROTTLE_MS.
+const SYNC_CHARS = 4 * 1024;
+const THROTTLE_MS = 200;
+let latest: { lang: string; code: string; result: HighlightResult } | null = null;
+let pending: { code: string; language: HighlightOptions["language"]; done: (result: HighlightResult) => void } | null = null;
+let timer: ReturnType<typeof setTimeout> | null = null;
+
+function highlightAndKeep(code: string, language: HighlightOptions["language"]): HighlightResult {
+	const result = highlightSync({ code, language });
+	latest = { lang: String(language).toLowerCase(), code, result };
+	return result;
+}
+
+/** The last highlighted prefix's complete lines, coloured, then everything after them plain. */
+function extendPlain(prefix: { code: string; result: HighlightResult }, code: string): HighlightResult {
+	const kept = prefix.code.split("\n").length - 1;
+	return { tokens: [...prefix.result.tokens.slice(0, kept), ...plainLines(code.split("\n").slice(kept).join("\n")).tokens] };
+}
+
+function colourLater(code: string, language: HighlightOptions["language"], done: (result: HighlightResult) => void): void {
+	pending = { code, language, done };
+	if (timer) return;
+	timer = setTimeout(() => {
+		timer = null;
+		const next = pending;
+		pending = null;
+		if (next) next.done(highlightAndKeep(next.code, next.language));
+	}, THROTTLE_MS);
+}
+
+export function highlightReply(
+	{ code, language }: Pick<HighlightOptions, "code" | "language">,
+	done?: (result: HighlightResult) => void,
+): HighlightResult {
+	const lang = String(language).toLowerCase();
+	const prefix = latest?.lang === lang && latest.code !== "" && code.startsWith(latest.code) ? latest : null;
+	if (!prefix || prefix.code === code || code.length <= SYNC_CHARS || !done || cache.has(`${lang}\u0000${code}`)) {
+		return highlightAndKeep(code, language);
+	}
+	colourLater(code, language, done);
+	return extendPlain(prefix, code);
+}
+
 /**
  * Streamdown's code highlighter for an agent's reply, on the highlight.js engine the diff viewer already ships:
  * no extra download, synchronous, so a block never waits on a grammar. Colours are the theme's tokens, never hex.
  * An unknown language, or a block past the file preview's size caps, comes back as plain lines, never null.
+ * `name` must read "shiki": the plugin type fixes it, whatever the engine.
  */
 export const replyCodeHighlighter: CodeHighlighterPlugin = {
 	name: "shiki",
 	type: "code-highlighter",
-	getSupportedLanguages: () => [],
+	getSupportedLanguages: () => highlighter.getHighlighterEngine().listLanguages() as ReturnType<CodeHighlighterPlugin["getSupportedLanguages"]>,
 	getThemes: () => ["github-light", "github-dark"],
 	supportsLanguage: (language) => highlighter.hasRegisteredCurrentLang(String(language).toLowerCase()),
-	highlight: (options) => highlightSync(options),
+	highlight: (options, done) => highlightReply(options, done),
 };
+
+/** Forget the streaming state between tests. */
+export function resetReplyHighlighter(): void {
+	if (timer) clearTimeout(timer);
+	timer = null;
+	pending = null;
+	latest = null;
+}

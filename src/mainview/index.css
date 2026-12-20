@@ -228,7 +228,7 @@ html {
 	   one hue, one meaning. ≥ 5.3:1 on a pr-merged/10 chip over overlay. */
 	--pr-merged: 188 140 255;
 	/* Code syntax in agent replies, after the conversation mockup: violet keywords, teal strings,
-	   muted comments. Each clears 6:1 on the reply's code frame. */
+	   muted comments. Each clears 5.5:1 on the code frame over any surface it sits on. */
 	--syntax-keyword: 167 139 250;
 	--syntax-string: 45 212 191;
 	--syntax-comment: 132 145 169;
