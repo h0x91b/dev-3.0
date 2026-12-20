@@ -14,7 +14,9 @@
  * and decisions/2026/12/18/tmux-server-runs-from-a-cdhash-keyed-clone.md.
  */
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { resolveDev3Home } from "../../shared/dev3-home";
 import { TMUX_HOST_KEY, TMUX_MIRROR_DIR } from "../../shared/tmux-server-executable";
@@ -33,8 +35,8 @@ const READY_TIMEOUT_MS = 2_000;
 const READY_POLL_MS = 20;
 /** A younger host may be another instance's, built a moment before it starts its server. */
 const MIRROR_PRUNE_MIN_AGE_MS = 10 * 60_000;
-/** Appended to a host bundle's path for the marker written once its clone finished. */
-const HOST_COMPLETE_SUFFIX = ".complete";
+/** A clone in progress: `.<App>.app.<pid>.<ms>.tmp`, renamed onto `<App>.app` once whole. */
+const HOST_CLONE_TEMP = /^\..+\.app\.\d+\.\d+\.tmp$/;
 /** The inode-named hardlink mirrors older versions built; pruned like the build-keyed hosts. */
 const LEGACY_MIRROR_DIR = /^\d+$/;
 /** Pruning is housekeeping: it waits until the first pane has opened. */
@@ -75,6 +77,9 @@ export interface LaunchdServerDeps {
 	device: (path: string) => number | null;
 	/** Clones the `src` tree to a new tree at `dst` (APFS clonefile, so no blocks are copied); throws on any failure. */
 	cloneTree: (src: string, dst: string) => void;
+	/** rename(2): atomic, and refuses to replace a non-empty directory. */
+	rename: (src: string, dst: string) => void;
+	pid: number;
 	/** Entry names of a directory; empty when it cannot be read. */
 	listDir: (path: string) => string[];
 	/** Last modification time in ms; null when it cannot be read. */
@@ -130,6 +135,8 @@ const defaultDeps: LaunchdServerDeps = {
 		mkdirSync(dirname(dst), { recursive: true });
 		cpSync(src, dst, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
 	},
+	rename: (src, dst) => renameSync(src, dst),
+	pid: process.pid,
 	listDir: (path) => {
 		try {
 			return readdirSync(path);
@@ -287,23 +294,32 @@ function hostBundle(binary: string, deps: LaunchdServerDeps): { binary: string; 
 	const root = deps.mirrorRoot();
 	const dir = join(root, key);
 	const app = join(dir, basename(bundle));
-	const complete = app + HOST_COMPLETE_SUFFIX;
-	if (deps.pathExists(complete) && deps.pathExists(app + inside)) return { binary: app + inside, dir };
+	// Instances with the same app name and tmux share this path, and one may already run a server
+	// from it: a host that exists is never deleted or rebuilt here, only reused or refused.
+	if (deps.pathExists(app)) return reuseHost(app, inside, key, dir, deps);
 	// A clone cannot cross volumes, and cpSync would then quietly copy the whole ~370 MB bundle.
 	const volume = deps.device(bundle);
 	if (volume === null || volume !== deps.device(dirname(root))) return null;
+	// The clone is built under a private name and renamed in whole, so `<App>.app` existing means
+	// complete, and a concurrent builder's rename fails on the winner's tree instead of replacing it.
+	const temp = join(dir, `.${basename(bundle)}.${deps.pid}.${deps.now()}.tmp`);
 	try {
-		// No marker: an interrupted clone, possibly missing Info.plist. Assumes one writer per bundle;
-		// a concurrent build at worst makes the other start fall back to the bundle.
-		deps.removeDir(complete);
-		deps.removeDir(app);
-		deps.cloneTree(bundle, app);
-		deps.writeFile(complete, "");
+		deps.cloneTree(bundle, temp);
+		deps.rename(temp, app);
 		return { binary: app + inside, dir };
 	} catch (err) {
+		deps.removeDir(temp);
+		const code = (err as NodeJS.ErrnoException).code;
+		if ((code === "ENOTEMPTY" || code === "EEXIST") && deps.pathExists(app)) return reuseHost(app, inside, key, dir, deps);
 		log.warn("could not clone the app bundle; the tmux server runs from the bundle itself", { error: String(err) });
 	}
-	deps.removeDir(app);
+	return null;
+}
+
+/** A finished host, if its tmux still is the build its dir is named for; null runs the server from the bundle. */
+function reuseHost(app: string, inside: string, key: string, dir: string, deps: LaunchdServerDeps): { binary: string; dir: string } | null {
+	if (deps.buildKey(app + inside) === key) return { binary: app + inside, dir };
+	log.warn("a tmux bundle host does not hold the build it is named for; the tmux server runs from the bundle itself", { dir });
 	return null;
 }
 
@@ -319,6 +335,7 @@ async function pruneHosts(current: string, inside: string, deps: LaunchdServerDe
 		const modified = deps.mtimeMs(join(root, name));
 		return modified !== null && deps.now() - modified >= MIRROR_PRUNE_MIN_AGE_MS;
 	});
+	sweepCloneTemps(root, deps);
 	if (old.length === 0) return;
 	// One scan of every tmux's program text covers them all.
 	const running = await runningTmuxInodes(deps);
@@ -327,6 +344,17 @@ async function pruneHosts(current: string, inside: string, deps: LaunchdServerDe
 		const dir = join(root, name);
 		const inUse = LEGACY_MIRROR_DIR.test(name) ? running.has(Number(name)) : hostInUse(dir, inside, running, deps);
 		if (!inUse) deps.removeDir(dir);
+	}
+}
+
+/** Deletes clones an interrupted start left behind; a young one may be another instance's, still cloning. */
+function sweepCloneTemps(root: string, deps: LaunchdServerDeps): void {
+	for (const name of deps.listDir(root).filter((entry) => TMUX_HOST_KEY.test(entry))) {
+		for (const entry of deps.listDir(join(root, name)).filter((e) => HOST_CLONE_TEMP.test(e))) {
+			const temp = join(root, name, entry);
+			const modified = deps.mtimeMs(temp);
+			if (modified !== null && deps.now() - modified >= MIRROR_PRUNE_MIN_AGE_MS) deps.removeDir(temp);
+		}
 	}
 }
 

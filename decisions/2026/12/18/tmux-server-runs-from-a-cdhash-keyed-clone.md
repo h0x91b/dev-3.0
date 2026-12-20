@@ -24,16 +24,24 @@ clones the 369 MB bundle in about 65 ms (`cp -R`: 0.44 s).
 
 `hostBundle` (`src/bun/tmux/launchd-server.ts`) keys the host by `tmuxBuildKey` (`src/bun/tmux/code-identity.ts`), which
 parses the Mach-O signature in-process: `cd-<cdhash>`, one per slice of a universal binary, or `sha-<sha256>` when
-unsigned. The host is `<data root>/tmux-host/<key>/<App>.app`, with `<App>.app.complete` written after the clone. A
-complete host is reused untouched; otherwise the bundle is cloned with `cpSync`. When the bundle is on another volume
-(a clone would be a full copy), or the clone fails, the server runs from the bundle itself. `pruneHosts` deletes the
+unsigned. The host is `<data root>/tmux-host/<key>/<App>.app`. Instances with the same app name and tmux build share
+it (several dev builds, say), so an existing host is never deleted or rebuilt: it is reused when its tmux still has the
+key, and otherwise the server runs from the bundle. A missing host is cloned with `cpSync` into a private
+`.<App>.app.<pid>.<ms>.tmp` sibling and renamed onto `<App>.app` in whole, so the host's existence means complete; a
+concurrent builder's rename fails with `ENOTEMPTY` and reuses the winner. That rename moves only a directory the same
+call just created, never existing state. When the bundle is on another volume (a clone would be a full copy), or the
+clone fails, the server runs from the bundle itself. `pruneHosts` deletes the
 host dirs and legacy numeric mirrors that are older than 10 minutes, that no running tmux executes, and that are not
-the current build's, in one async lsof scan. A tmux whose inode cannot be read counts as running. `serverMirror`
+the current build's, in one async lsof scan, and clone temps older than 10 minutes in any host dir. A tmux whose
+inode cannot be read counts as running. `serverMirror`
 (`src/shared/tmux-server-executable.ts`) finds a host by its path and never calls its single link orphaned; `dev3 doctor`
 reads it through that.
 
 ## Risks
 
+- The layout is a cross-version contract and is frozen: `tmux-host/<key>/<App>.app`, built by temp-and-rename, never
+  deleted while it exists unless the prune finds no tmux running from it. A later version that changes it must use a
+  new parallel name.
 - macOS 27 is unverified. The 11/24 record observed a fresh server from a source-less mirror keep access on 27.2.1,
   which is the clone's state. The 12/11 field losses all happened to a running server across an update, and a
   same-tmux update now leaves that server's file and path alone.
