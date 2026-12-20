@@ -40,11 +40,12 @@ suspected flakes. Because the three configs are separate processes, a failure in
 nothing about the others — read which prefix (`[mainview]` / `[bun]` / `[cli]`) failed.
 
 **Fast tier vs CI-only tier.** `test-tiers.ts` (`CI_ONLY_TESTS`) lists every file `bun run test`
-skips: each costs ≥ 1 s and averages ≥ 100 ms per test. CI runs them all. Writing a test that
+skips: each costs ≥ 1 s and averages ≥ 100 ms per test, on CI or (if it spawns real git or
+processes) on macOS, and records that basis. CI runs them all. Writing a test that
 spawns real git, a real process or waits on real time? It will land over that budget — make it
 cheaper first (mocked spawn, a `beforeAll` fixture copied per test, fake timers), and only if it
 stays slow add it to the list with the measured cost. CI's step summary and PR annotations name
-fast-tier files over budget and CI-only files that became cheap; `DEV3_TEST_TIER_AUDIT=1` prints
+fast-tier files 1.25x over budget and `ci`-basis entries well under it; `DEV3_TEST_TIER_AUDIT=1` prints
 the same audit locally, but a loaded box reads 1.4-1.7x slow, so trust CI's numbers. Changed
 code covered by a CI-only file? Run that file by path — naming it bypasses the tier.
 

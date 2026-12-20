@@ -25,18 +25,28 @@ load read every file 1.35-1.7x slower, so absolute timings from this box are not
 ## Decision
 
 `test-tiers.ts` (repo root) is the one list. A file is CI-only when it costs ≥ 1 s **and**
-averages ≥ 100 ms per test in either measurement (`breaksFastTierBudget`); each entry quotes
-the run that broke the budget. 79 files are CI-only (the nine old globs resolve to 14 files),
-1476 stay. `bun run test` sets `DEV3_TEST_TIER=fast`; `tierExcludes()` turns the list into
+averages ≥ 100 ms per test (`breaksFastTierBudget`). Which measurement counts depends on the
+file, and each entry records it as its `basis`:
+
+- `ci` (45): over budget in either of two CI runs (main, and this PR). Every renderer file and
+  every file that spawns nothing is judged on CI alone, since this box's reading of it is load.
+- `macos-spawn` (18): spawns real git or processes (`git-test-helpers`, `node:child_process`,
+  `Bun.spawn`) and is over budget on macOS, where spawns cost several times more than on CI's
+  Linux runners. That is the cost agents pay locally.
+- `structural` (14): live tmux/terminal e2e, a perf budget, real-git suites: the nine old globs.
+
+77 files are CI-only and 1483 of 1560 stay. `bun run test` sets `DEV3_TEST_TIER=fast`; `tierExcludes()` turns the list into
 `exclude` entries in all three vitest configs and returns nothing without that flag, so CI,
 `test:full`, `test:bun`, `test:cli` and any run that names a file still run everything. The
-full file lists are byte-identical to before (610 / 847 / 98), checked with `vitest list`.
+full file lists are byte-identical to before, checked with `vitest list`.
 
 `test-tier-reporter.ts` is added through a `configureVitest` plugin hook, so the reporters
 vitest resolved (default or agent, github-actions) survive. On GitHub Actions it annotates
-fast-tier files over budget and lists, in the step summary, CI-only files that fit again.
-It only warns: a timing gate would be red on any loaded runner. Locally it is silent unless
-`DEV3_TEST_TIER_AUDIT=1`. `src/bun/__tests__/test-tiers.test.ts` holds the wiring: every
+fast-tier files past 1.25x the budget (`TIER_AUDIT_MARGIN`) and lists, in the step summary,
+`ci`-basis entries under the budget by the same margin. Files near the line do not flip, and
+`macos-spawn` entries, which CI always under-reads, are never offered back. Files with a
+skipped or retried test are left out of the audit. It only warns: a timing gate would be red
+on any loaded runner. Locally it is silent unless `DEV3_TEST_TIER_AUDIT` is set to a true value. `src/bun/__tests__/test-tiers.test.ts` holds the wiring: every
 entry exists and has a reason, nothing excludes without the flag, `package.json` and the
 workflow carry no `--exclude`, and every config reads the list and the plugin.
 
@@ -44,15 +54,18 @@ workflow carry no `--exclude`, and every config reads the list and the plugin.
 
 - A CI-only file that covers changed code is not run by `bun run test`; the agent has to name
   it. The CI shards still gate the merge.
-- Core component suites moved by the rule (`TerminalView`, `TaskHeader`, `TaskDiffViewer`,
-  `AgentSettingsSection`) lose local feedback. Making them cheaper and returning them beats
-  loosening the rule.
+- Core component suites over budget on CI (`TerminalView`, `AgentSettingsSection`) lose local
+  feedback. Making them cheaper and returning them beats loosening the rule.
+- The spawn check is a source pattern: a file that spawns through a helper the pattern does not
+  name is judged on CI only and may stay local while slow on macOS.
 - Entries rot as files get faster or slower. The CI audit names both directions.
 
 ## Alternatives considered
 
 - **File time alone.** Rejected: evicts the cheapest-per-assertion core suites first.
-- **A naming convention (`*.slow.test.ts`) or a directory.** Rejected: renames 79 files
+- **The slower of the local and CI readings for every file.** The first cut of this PR did that,
+  and the loaded box moved `TaskHeader` and `TaskDiffViewer` (both under budget on CI) out.
+- **A naming convention (`*.slow.test.ts`) or a directory.** Rejected: renames 77 files
   under parallel agents and breaks every citation of those paths.
 - **Failing CI on a budget breach.** Rejected: runner timing varies; warnings cannot flake.
 - **Rebalancing the 4/4/1 worker shares.** Modelled, no gain: shifting a worker from bun to

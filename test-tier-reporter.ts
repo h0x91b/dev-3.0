@@ -1,7 +1,7 @@
 import { appendFileSync } from "node:fs";
 import { relative } from "node:path";
 import type { Reporter, TestModule } from "vitest/node";
-import { CI_ONLY_TESTS, FAST_TIER_BUDGET, breaksFastTierBudget, isCiOnlyTest } from "./test-tiers";
+import { CI_ONLY_TESTS, FAST_TIER_BUDGET, TIER_AUDIT_MARGIN, breaksFastTierBudget, ciOnlyEntry } from "./test-tiers";
 
 export interface TierSample {
 	file: string;
@@ -10,9 +10,9 @@ export interface TierSample {
 }
 
 export interface TierAudit {
-	/** Fast-tier files over the budget: they belong in CI_ONLY_TESTS. */
+	/** Fast-tier files past the budget by the margin: they belong in CI_ONLY_TESTS. */
 	overBudget: TierSample[];
-	/** CI-only files that ran in full and fit the budget: candidates to bring back. */
+	/** `ci`-basis entries under the budget by the margin: candidates to bring back. */
 	backUnderBudget: TierSample[];
 }
 
@@ -21,12 +21,19 @@ export function auditTierSamples(samples: readonly TierSample[]): TierAudit {
 	const overBudget: TierSample[] = [];
 	const backUnderBudget: TierSample[] = [];
 	for (const sample of samples) {
-		const slow = breaksFastTierBudget(sample.durationMs, sample.tests);
-		if (slow && !isCiOnlyTest(sample.file)) overBudget.push(sample);
-		if (!slow && sample.tests > 0 && isCiOnlyTest(sample.file)) backUnderBudget.push(sample);
+		const entry = ciOnlyEntry(sample.file);
+		if (!entry && breaksFastTierBudget(sample.durationMs, sample.tests, TIER_AUDIT_MARGIN)) {
+			overBudget.push(sample);
+		}
+		const clearlyUnder = !breaksFastTierBudget(sample.durationMs, sample.tests, 1 / TIER_AUDIT_MARGIN);
+		if (entry?.basis === "ci" && sample.tests > 0 && clearlyUnder) backUnderBudget.push(sample);
 	}
 	const slowestFirst = (a: TierSample, b: TierSample) => b.durationMs - a.durationMs;
 	return { overBudget: overBudget.sort(slowestFirst), backUnderBudget: backUnderBudget.sort(slowestFirst) };
+}
+
+export function auditRequested(value: string | undefined): boolean {
+	return !!value && !["0", "false", "off", "no"].includes(value.trim().toLowerCase());
 }
 
 function describeSample(sample: TierSample): string {
@@ -37,7 +44,8 @@ function describeSample(sample: TierSample): string {
 export function formatTierAudit(audit: TierAudit): string[] {
 	if (audit.overBudget.length === 0) return [];
 	return [
-		`Fast tier over budget (≥ ${FAST_TIER_BUDGET.fileMs} ms per file and ≥ ${FAST_TIER_BUDGET.meanTestMs} ms per test): ` +
+		`Fast tier over budget (≥ ${FAST_TIER_BUDGET.fileMs} ms per file and ≥ ${FAST_TIER_BUDGET.meanTestMs} ms per test, ` +
+			`warned past ${TIER_AUDIT_MARGIN}x): ` +
 			`${audit.overBudget.length} file(s). Make them cheaper, or add them to CI_ONLY_TESTS in test-tiers.ts.`,
 		...audit.overBudget.map((sample) => `  ${describeSample(sample)}`),
 	];
@@ -45,7 +53,7 @@ export function formatTierAudit(audit: TierAudit): string[] {
 
 /**
  * Audits the tier split on GitHub Actions: annotates fast-tier files over budget and lists
- * CI-only files that became cheap. Warnings, never a failure. A shared dev box runs files
+ * `ci`-basis entries that became cheap. Warnings, never a failure. A shared dev box runs files
  * 1.4-1.7x slower under other agents' load, so locally it only reports on DEV3_TEST_TIER_AUDIT=1.
  */
 export default class TestTierReporter implements Reporter {
@@ -53,12 +61,15 @@ export default class TestTierReporter implements Reporter {
 
 	onTestRunEnd(testModules: ReadonlyArray<TestModule>): void {
 		const onGitHub = process.env.GITHUB_ACTIONS === "true";
-		if (!onGitHub && !process.env.DEV3_TEST_TIER_AUDIT) return;
+		if (!onGitHub && !auditRequested(process.env.DEV3_TEST_TIER_AUDIT)) return;
 		const samples: TierSample[] = [];
 		for (const module of testModules) {
 			const tests = [...module.children.allTests()];
-			// A skipped test costs nothing, so a partly skipped file would look cheaper than it is.
-			if (tests.length === 0 || tests.some((test) => test.result().state === "skipped")) continue;
+			// A skipped test makes a file look cheaper than it is; a retried one, dearer.
+			const skewed = tests.some(
+				(test) => test.result().state === "skipped" || (test.diagnostic()?.retryCount ?? 0) > 0,
+			);
+			if (tests.length === 0 || skewed) continue;
 			samples.push({
 				file: relative(this.repoRoot, module.moduleId).split("\\").join("/"),
 				durationMs: module.diagnostic().duration,
@@ -83,7 +94,7 @@ export default class TestTierReporter implements Reporter {
 			summary,
 			`\n### Test tiers (${Object.values(CI_ONLY_TESTS).reduce((n, files) => n + Object.keys(files).length, 0)} CI-only files)\n\n` +
 				section("Fast-tier files over budget — move to CI_ONLY_TESTS or make cheaper", audit.overBudget) +
-				section("CI-only files now under budget — candidates for the fast tier", audit.backUnderBudget),
+				section("CI-only files (basis: ci) now well under budget — candidates for the fast tier", audit.backUnderBudget),
 		);
 	}
 }
