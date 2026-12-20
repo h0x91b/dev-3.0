@@ -244,6 +244,8 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				topicFold?: HarnessTopicFold;
 				/** The user edited it: it replaced an earlier message, which stays in the session on its own branch. */
 				edited?: true;
+				/** The user steered the running turn with it: pi took it in at a step boundary, mid-run. */
+				steered?: true;
 		  }
 		| {
 				role: "assistant";
@@ -425,6 +427,44 @@ export interface FailedAgentExtension {
 	error: string;
 }
 
+/** One row of the queue a harness task's next turn takes: the composer's "Up next" tray. */
+export interface HarnessQueueItem {
+	id: string;
+	/** `you`: the user queued it; `steer`: handed to the running turn, not taken by it yet; `agent`: dev3 delivered it. */
+	kind: "you" | "steer" | "agent";
+	/** The typed text, or an agent message's body, clipped to `QUEUE_ROW_CHARS`. */
+	text: string;
+	images: number;
+	pastes: number;
+	/** Who sent an `agent` row, when dev3 recorded it. */
+	from?: HarnessMessageSender;
+	subject?: string;
+}
+
+export interface HarnessQueue {
+	/** In the order they go; steers last, as pi takes them at the run's next step. */
+	items: HarnessQueueItem[];
+	/** The queue goes as one turn (the default), or one turn per row. */
+	together: boolean;
+	/** The user's Stop holds it: it goes when they send again or press Send now. */
+	held: boolean;
+	/** What it waits behind: the agent's question or a parked approval, which a queued message never answers. */
+	waitsFor: "question" | "approval" | null;
+}
+
+/** A queue row carries at most this much of its text; the whole message is read when the user edits it. */
+export const QUEUE_ROW_CHARS = 500;
+
+/** How the host took a message sent while a turn may be running. */
+export type HarnessSteerResult = { mode: "steered"; id: string } | { mode: "queued"; id: string } | { mode: "sent"; runId: string };
+
+/** A queued message of the user's own, whole, to edit or take back into the composer. */
+export interface HarnessQueuedMessage {
+	text: string;
+	pastes: string[];
+	images: HarnessPromptImage[];
+}
+
 /** How many of the newest run starts the host sends and the view keeps: an older run settled long ago. */
 export const MAX_RUN_STARTS = 50;
 
@@ -449,8 +489,10 @@ export interface HarnessConversation {
 	interrupted: boolean;
 	/** A newer dev3 continued this conversation: this one refuses its turns, so the composer is disabled. */
 	newerVersion: boolean;
-	/** Messages dev3 queued for the agent (`dev3 message`, the description) that no turn has taken yet. */
+	/** Messages queued for the agent (the user's own, `dev3 message`, the description) that no turn has taken yet. */
 	queued: number;
+	/** Those messages as the tray shows them, with the running turn's steers pi has not taken yet. */
+	queue: HarnessQueue;
 	/** The question the last turn ended on, while no turn has answered it; null while a turn runs. */
 	question: HarnessQuestion | null;
 	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
@@ -523,7 +565,9 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		 */
 		| { kind: "turn-stats"; stats: HarnessTurnStats; usage: HarnessUsage | null }
 		/** The inbox changed; `runId` is the running turn's, or empty. */
-		| { kind: "queued"; count: number }
+		| { kind: "queued"; count: number; queue: HarnessQueue }
+		/** pi took the user's steer `steerId` into the running turn: its row goes here, after what streamed so far. */
+		| { kind: "steer-delivered"; steerId: string; prompt: string; at: string; parts?: HarnessUserPart[]; images?: number }
 		/** The user restarted the task: what the view shows belongs to the old conversation. */
 		| { kind: "restarted" }
 		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */

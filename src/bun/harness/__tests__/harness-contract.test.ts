@@ -87,6 +87,7 @@ const SCENARIOS = [
 	"thinking-level",
 	"edit-message",
 	"context-limits",
+	"steer",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -1735,6 +1736,69 @@ describe("ask_user (H4b-1)", () => {
 		expect(out.after.queued).toBe(0);
 		expect(out.after.messages.filter((m) => m.role === "user").map((m) => (m as { text: string }).text)).toEqual(["set up a database", "Postgres", "a peer's message"]);
 		expect(out.after.messages[3]).toMatchObject({ role: "assistant", blocks: [{ kind: "text", text: "You answered: Postgres" }] });
+	});
+});
+
+describe("steering a running turn and queueing for after it", () => {
+	type Request = { lastRole: string | null; lastText: string };
+	interface SteerOut {
+		between: { steered: string; pending: string[]; kinds: string[]; requests: Request[]; stored: { role: string; text: string; steered: boolean }[]; queueAfter: number };
+		final: { steered: string; runs: number; requests: Request[] };
+		stopped: { steered: string; held: boolean; items: { kind: string; text: string }[]; undelivered: number; runs: number; flushedStored: string[] };
+		queued: { order: string[]; runs: number; last: Request | null };
+		single: { stored: string[] };
+	}
+	const out = () => output<SteerOut>("steer");
+
+	it("lands a steer after the running tool call, before the next model request, in the same run", () => {
+		const { between } = out();
+		expect(between.steered).toBe("steered");
+		expect(between.pending).toEqual(["steer"]);
+		expect(between.requests).toEqual([
+			{ lastRole: "user", lastText: "work on it" },
+			{ lastRole: "user", lastText: "steer: skip windows" },
+		]);
+		const { kinds } = between;
+		expect(kinds.indexOf("tool-ended")).toBeLessThan(kinds.indexOf("steer-delivered"));
+		expect(kinds.indexOf("steer-delivered")).toBeLessThan(kinds.lastIndexOf("assistant-done"));
+		expect(kinds.filter((kind) => kind === "turn-started")).toHaveLength(1);
+		expect(between.queueAfter).toBe(0);
+	});
+
+	it("stores the steer where pi took it, marked as steered", () => {
+		const users = out().between.stored.filter((message) => message.role === "user");
+		expect(users).toEqual([
+			{ role: "user", text: "work on it", steered: false },
+			{ role: "user", text: "steer: skip windows", steered: true },
+		]);
+	});
+
+	it("still lands a steer sent during the final reply in the same run", () => {
+		const { final } = out();
+		expect(final.steered).toBe("steered");
+		expect(final.runs).toBe(1);
+		expect(final.requests.map((request) => request.lastText)).toEqual(["final please", "steer: one more"]);
+	});
+
+	it("queues a steer pi never took again, held by the Stop, and sends it on Send now", () => {
+		const { stopped } = out();
+		expect(stopped.steered).toBe("steered");
+		expect(stopped.undelivered).toBe(1);
+		expect(stopped.held).toBe(true);
+		expect(stopped.items).toEqual([{ kind: "you", text: "steer: never landed" }]);
+		expect(stopped.runs).toBe(1);
+		expect(stopped.flushedStored).toEqual(["final, then stop", "steer: never landed"]);
+	});
+
+	it("sends what was queued during the run as one turn after it, in the order the user set", () => {
+		const { queued } = out();
+		expect(queued.order).toEqual(["after: two", "after: one"]);
+		expect(queued.runs).toBe(2);
+		expect(queued.last).toEqual({ lastRole: "user", lastText: "after: two\n\nafter: one" });
+	});
+
+	it("sends one turn per queued message when the queue does not go together", () => {
+		expect(out().single.stored).toEqual(["work on it", "after: a", "after: b"]);
 	});
 });
 

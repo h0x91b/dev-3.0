@@ -15,7 +15,7 @@ import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeS
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, COMPACT_EXTENSION, type ApprovalDetails, approvalGate, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
-import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, SUBAGENT_CONFIRM_WAIT } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { withoutTerminalSkills } from "./skills";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
@@ -36,6 +36,8 @@ export interface HarnessTurnHandle {
 	abort(graceMs: number): Promise<"aborted" | "interrupted" | "not-running">;
 	/** The user's answer to the live confirm; false (and ignored) unless it names the one waiting, with its hashes. */
 	answerConfirm(answer: HarnessConfirmAnswer): boolean;
+	/** Queues a steer for the run's next step; false when the turn cannot take one (ended, compacting, a subagent). */
+	steer(steer: HarnessSteer): boolean;
 }
 
 /** The compaction settings an account's own pi settings may hold. */
@@ -373,6 +375,11 @@ export function startHarnessTurn(
 	let compaction: Promise<void> | null = null;
 	const compact: CompactHandle | null = request.subagent ? null : compactExtension((done) => (compaction = done));
 	let parked: HarnessParkedCall[] | null = null;
+	// Each steer's pi message, by identity: pi emits that same object as it takes it into the conversation.
+	const steerIds = new WeakMap<object, string>();
+	let tagging: string | null = null;
+	// One steer at a time into pi: its input handlers are async, and the tag must name the message being queued.
+	let steering: Promise<void> = Promise.resolve();
 	const cancel = new AbortController();
 	// A subagent's turn starts none of its own (depth 1).
 	const children = request.subagent ? null : new SubagentPool();
@@ -691,7 +698,11 @@ export function startHarnessTurn(
 			return;
 		}
 		session = created.session;
+		tagSteers(session);
 		unsubscribe = session.subscribe((event) => {
+			const message = (event as { message?: { role?: string } }).message;
+			const steerId = event.type === "message_start" && message?.role === "user" ? steerIds.get(message) : undefined;
+			if (steerId) onEvent({ type: STEER_DELIVERED, steerId });
 			const projected = projectSessionEvent(event as unknown as { type: string } & Record<string, unknown>);
 			if (projected) onEvent(projected);
 		});
@@ -726,6 +737,16 @@ export function startHarnessTurn(
 		finish(aborted ? "aborted" : "settled");
 	};
 
+	/** pi queues a steer as a message it builds itself: tagged on its way in, the only handle that survives skill expansion. */
+	function tagSteers(live: AgentSession): void {
+		const agent = live.agent;
+		const queue = agent.steer.bind(agent);
+		agent.steer = (message) => {
+			if (tagging) steerIds.set(message, tagging);
+			queue(message);
+		};
+	}
+
 	run().catch((error) => finish(aborted ? "aborted" : "error", describe(error)));
 
 	return {
@@ -753,6 +774,24 @@ export function startHarnessTurn(
 			clearTimeout(timer);
 			if (outcome === "interrupted") finish("interrupted", `the turn did not stop within ${graceMs} ms of its cancel`);
 			return outcome;
+		},
+		steer(steer) {
+			if (finished || aborted || !promptSent || request.compact || request.subagent || !session) return false;
+			const live = session;
+			steering = steering.then(async () => {
+				if (finished || aborted) return;
+				// Every waiting steer lands at the next step together, as typed; never pi's one-per-step default.
+				live.agent.steeringMode = "all";
+				tagging = steer.id;
+				try {
+					await live.steer(steer.text, steer.images?.map((image) => ({ type: "image" as const, ...image })));
+				} catch {
+					// An extension command pi refuses as a steer: never taken, so the host queues it again.
+				} finally {
+					tagging = null;
+				}
+			});
+			return true;
 		},
 		answerConfirm(answer) {
 			const now = waiting;

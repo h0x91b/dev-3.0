@@ -24,23 +24,27 @@ import type {
 	HarnessApprovalCall,
 	HarnessParkedCall,
 	HarnessPromptImage,
+	HarnessQueue,
+	HarnessQueueItem,
+	HarnessQueuedMessage,
+	HarnessSteerResult,
 	HarnessUserPart,
 	HarnessSubagentTranscript,
 	FailedAgentExtension,
 } from "../../shared/harness-conversation";
-import { composedPromptLength, editableMessageId, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, overContextWindow, windowMessageChars, windowMessageTokens } from "../../shared/harness-conversation";
+import { composedPromptLength, editableMessageId, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, QUEUE_ROW_CHARS, overContextWindow, windowMessageChars, windowMessageTokens } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
-import { type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessTurnDecision, type HarnessTurnOutcome, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
+import { type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessTurnDecision, type HarnessTurnOutcome, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
 import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, runStarts, runStats, unfinishedRuns, unsentRun } from "./ledger";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { runLockLive } from "./lock";
 import { createLogger } from "../logger";
-import { enqueueInbox, type InboxDrop, type InboxMessage, inboxBatch, inboxPrompt, MAX_INBOX_MESSAGE_CHARS, readInbox, readInboxLog, removeInboxMessages } from "./inbox";
+import { enqueueInbox, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
 import { batchParts, pastedTextOf, splitComposedPrompt, withUserParts } from "./user-parts";
 import { checkPromptPastes, composePrompt } from "./prompt-pastes";
 import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn } from "./run-turn";
@@ -135,6 +139,64 @@ interface TaskTurn {
 	subagents: Map<string, string>;
 	/** Its numbers, the session's usage after its newest model call, and their pushes; set once it started. */
 	stats?: { tracker: TurnStatsTracker; usage: LiveUsage; push: TrailingThrottle };
+	/** The user's steers for this run by inbox id, in the order they were sent; `delivered` once pi took one. */
+	steers: Map<string, { delivered: boolean; typed: string; parts?: HarnessUserPart[]; images: number; pastes: number }>;
+	/** Set as the run's `run-end` is being written: a steer from then on is queued, never recorded against this run. */
+	closed?: true;
+	/** The model's context window, for the steer's refusal past it; null when unknown. */
+	window?: { contextWindow: number; name: string } | null;
+}
+
+/** The user's message as the host checked and built it: what goes to the model and what the row shows. */
+interface UserMessage {
+	typed: string;
+	prompt: string;
+	pieces?: PromptPiece[];
+	images: HarnessPromptImage[];
+	pastes: string[];
+	parts?: HarnessUserPart[];
+}
+
+/** Checks a message the user wrote, as `send` does, and builds its prompt. */
+function userMessage(text: string, images: unknown, pastes: unknown): UserMessage {
+	const typed = typeof text === "string" ? text.trim() : "";
+	const checkedImages = checkPromptImages(images);
+	const checkedPastes = checkPromptPastes(pastes);
+	if (composedPromptLength(typed, checkedPastes) > MAX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_MESSAGE_CHARS} characters`);
+	const { prompt, pieces } = checkedPastes.length ? composePrompt(typed, checkedPastes) : { prompt: typed, pieces: undefined };
+	if (!prompt && checkedImages.length === 0) throw new Error("An empty message is not sent");
+	const parts = pieces ? splitComposedPrompt(prompt, pieces)?.parts : undefined;
+	return { typed, prompt, ...(pieces ? { pieces } : {}), images: checkedImages, pastes: checkedPastes, ...(parts ? { parts } : {}) };
+}
+
+/** The user's own filed message, split back into what they typed and pasted. */
+function ownMessage(message: InboxMessage): HarnessQueuedMessage {
+	const split = message.pieces ? splitComposedPrompt(message.text, message.pieces) : null;
+	return { text: split ? split.typed : message.text.trim(), pastes: split?.pastes ?? [], images: message.images ?? [] };
+}
+
+function queueItem(message: InboxMessage, record: InboxLogRecord | undefined): HarnessQueueItem {
+	if (message.from === "user") {
+		const own = ownMessage(message);
+		return { id: message.id, kind: "you", text: clip(own.text, QUEUE_ROW_CHARS), images: own.images.length, pastes: own.pastes.length };
+	}
+	const origin = record?.origin;
+	return {
+		id: message.id,
+		kind: "agent",
+		text: clip(origin?.body ?? message.text.trim(), QUEUE_ROW_CHARS),
+		images: 0,
+		pastes: 0,
+		...(origin ? { from: origin.from, ...(origin.subject ? { subject: origin.subject } : {}) } : {}),
+	};
+}
+
+/** A queue a user steer can no longer go into because no turn of this dev3 will take it. */
+export class HarnessQueueItemGoneError extends Error {
+	constructor() {
+		super("That queued message was already sent");
+		this.name = "HarnessQueueItemGoneError";
+	}
 }
 
 /** What a turn is besides its text: who it came from, what it answers, and what it carries. */
@@ -429,7 +491,7 @@ export class HarnessConversations {
 			const messages = withUserParts(transcript.messages, ledger, readInboxLog(dir));
 			const asked = runningRunId ? (now as TaskTurn).live : null;
 			const approval = runningRunId ? (asked && !asked.answered ? asked.approval : null) : await this.approvalView(project, task, ledger);
-			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
+			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...this.runState(project, task), queued: this.waiting(project, task).length, queue: this.queueView(project, task), composer };
 		}
 	}
 
@@ -518,8 +580,151 @@ export class HarnessConversations {
 		return readInbox(dir, readLedger(dir), { maxChars: MAX_INBOX_MESSAGE_CHARS, onDrop });
 	}
 
+	/** The waiting messages in the order they go: the user's own arrangement first, then the rest as they arrived. */
+	private ordered(project: StorageProject & { id: string }, task: ConversationTask): InboxMessage[] {
+		return inQueueOrder(this.waiting(project, task), readQueueSettings(this.dir(project, task.id)).order);
+	}
+
+	/** The queue as the tray shows it: what waits, in order, then the running turn's steers pi has not taken yet. */
+	private queueView(project: StorageProject & { id: string }, task: ConversationTask): HarnessQueue {
+		const dir = this.dir(project, task.id);
+		const ledger = readLedger(dir);
+		const log = readInboxLog(dir);
+		const items = this.ordered(project, task).map((message) => queueItem(message, log.get(message.id)));
+		const entry = this.turns.get(task.id);
+		for (const [id, steer] of entry?.steers ?? []) {
+			if (!steer.delivered) items.push({ id, kind: "steer", text: clip(steer.typed, QUEUE_ROW_CHARS), images: steer.images, pastes: steer.pastes });
+		}
+		const idle = !entry;
+		const waitsFor = !idle ? null : pendingQuestion(ledger) ? "question" : pendingApproval(ledger) ? "approval" : null;
+		return { items, together: readQueueSettings(dir).together, held: idle && lastRunHeld(ledger), waitsFor };
+	}
+
 	private pushQueued(project: StorageProject & { id: string }, task: ConversationTask): void {
-		this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "queued", count: this.waiting(project, task).length });
+		const queue = this.queueView(project, task);
+		const count = queue.items.filter((item) => item.kind !== "steer").length;
+		this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "queued", count, queue });
+	}
+
+	/**
+	 * The user's message while a turn may run (Enter): steered into the running turn at its next step. With no turn here
+	 * it is sent as one; when the turn cannot take it (starting, compacting, stopping, ending, or another dev3 runs it)
+	 * it is queued and goes after.
+	 */
+	async steer(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { images?: unknown; pastes?: unknown } = {}): Promise<HarnessSteerResult> {
+		this.assertEnabled();
+		const message = userMessage(text, options.images, options.pastes);
+		const entry = this.turns.get(task.id);
+		if (!entry) {
+			if (runLockLive(this.dir(project, task.id))) return { mode: "queued", id: this.file(project, task, message).id };
+			const { runId } = await this.send(project, task, text, options);
+			return { mode: "sent", runId };
+		}
+		if (entry.window && overContextWindow(message.prompt.length, entry.window.contextWindow)) {
+			throw new HarnessWindowRefusalError(messageTokens(message.prompt.length), entry.window.contextWindow, entry.window.name);
+		}
+		const filed = this.file(project, task, message, false);
+		this.steerFiled(project, task, entry, filed);
+		return this.turns.get(task.id)?.steers.has(filed.id) ? { mode: "steered", id: filed.id } : { mode: "queued", id: filed.id };
+	}
+
+	/** Files the user's message in the queue; `push` tells every open view. */
+	private file(project: StorageProject & { id: string }, task: ConversationTask, message: UserMessage, push = true): InboxMessage {
+		if (this.closing.has(task.id)) throw new Error("This harness task is being stopped: it takes no messages");
+		this.waiting(project, task);
+		const filed = enqueueInbox(this.dir(project, task.id), message.prompt, { user: { images: message.images, pieces: message.pieces } });
+		if (push) this.pushQueued(project, task);
+		return filed;
+	}
+
+	/**
+	 * Hands a filed message to the running turn. Recorded in the ledger before the worker hears of it, synchronously after
+	 * the checks, so no `run-end` can land in between and settle a steer it never knew. One it cannot take stays queued.
+	 */
+	private steerFiled(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, message: InboxMessage): void {
+		const runId = entry.runId;
+		if (runId && entry.worker && !entry.compact && !entry.stoppedBy && !entry.closed) {
+			const dir = this.dir(project, task.id);
+			appendLedger(dir, { type: "steer", runId, at: new Date().toISOString(), inbox: message.id, ...(message.pieces?.length ? { prompt: message.pieces } : {}) });
+			const own = ownMessage(message);
+			const parts = message.pieces ? splitComposedPrompt(message.text, message.pieces)?.parts : undefined;
+			entry.steers.set(message.id, { delivered: false, typed: own.text, ...(parts ? { parts } : {}), images: own.images.length, pastes: own.pastes.length });
+			// A worker that no longer runs it never takes it: its run-end names it undelivered and it waits again.
+			entry.worker.steer(runId, { id: message.id, text: message.text, ...(message.images?.length ? { images: message.images } : {}) });
+		}
+		this.pushQueued(project, task);
+	}
+
+	/** The user's message for after the running turn (Tab): it waits in the queue; with no turn running it goes now. */
+	queue(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { images?: unknown; pastes?: unknown } = {}): { id: string } {
+		this.assertEnabled();
+		const filed = this.file(project, task, userMessage(text, options.images, options.pastes));
+		if (!this.turns.has(task.id)) void this.drain(project, task);
+		return { id: filed.id };
+	}
+
+	/** The user's own queued message, whole: an agent's message is not theirs to edit. Null once it is gone. */
+	queuedMessage(project: StorageProject & { id: string }, task: ConversationTask, id: string): HarnessQueuedMessage | null {
+		this.assertEnabled();
+		const message = this.ordered(project, task).find((each) => each.id === id);
+		return message?.from === "user" ? ownMessage(message) : null;
+	}
+
+	/** Takes the user's own queued message out of the queue (delete, or back into the composer) and returns it. */
+	takeQueued(project: StorageProject & { id: string }, task: ConversationTask, id: string): HarnessQueuedMessage {
+		const message = this.queuedMessage(project, task, id);
+		if (!message) throw new HarnessQueueItemGoneError();
+		removeInboxMessages(this.dir(project, task.id), [id]);
+		this.pushQueued(project, task);
+		return message;
+	}
+
+	/** The user's edit of their queued message's text, in place: its pastes and images stay. */
+	updateQueued(project: StorageProject & { id: string }, task: ConversationTask, id: string, text: string): void {
+		this.assertEnabled();
+		const dir = this.dir(project, task.id);
+		const waiting = this.ordered(project, task).find((each) => each.id === id);
+		const filed = waiting?.from === "user" ? readInboxMessage(dir, id) : null;
+		if (!filed) throw new HarnessQueueItemGoneError();
+		const own = ownMessage(filed);
+		const built = userMessage(text, filed.images, own.pastes);
+		rewriteInboxMessage(dir, { ...filed, text: built.prompt, ...(built.pieces ? { pieces: built.pieces } : { pieces: undefined }) });
+		this.pushQueued(project, task);
+	}
+
+	/** The user's order for the queue: the ids they name go first, in that order. */
+	reorderQueue(project: StorageProject & { id: string }, task: ConversationTask, ids: readonly string[]): void {
+		this.assertEnabled();
+		if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) throw new Error("An order is a list of message ids");
+		const dir = this.dir(project, task.id);
+		const waiting = new Set(this.waiting(project, task).map((message) => message.id));
+		writeQueueSettings(dir, { ...readQueueSettings(dir), order: [...new Set(ids)].filter((id) => waiting.has(id)) });
+		this.pushQueued(project, task);
+	}
+
+	/** Whether the queue goes as one turn or one turn per message. */
+	setQueueTogether(project: StorageProject & { id: string }, task: ConversationTask, together: boolean): void {
+		this.assertEnabled();
+		const dir = this.dir(project, task.id);
+		writeQueueSettings(dir, { ...readQueueSettings(dir), together: together === true });
+		this.pushQueued(project, task);
+	}
+
+	/**
+	 * Send now: while a turn runs, the user's own queued messages (or just `id`) are steered into it; agent messages stay
+	 * for after. Idle, the queue goes now, a held one included: the user asked.
+	 */
+	async flushQueue(project: StorageProject & { id: string }, task: ConversationTask, id?: string): Promise<void> {
+		this.assertEnabled();
+		const entry = this.turns.get(task.id);
+		if (!entry) {
+			await this.drain(project, task, id ? { only: id } : {});
+			return;
+		}
+		for (const message of this.ordered(project, task)) {
+			if (message.from !== "user" || (id && message.id !== id)) continue;
+			this.steerFiled(project, task, entry, message);
+		}
 	}
 
 	/**
@@ -552,10 +757,10 @@ export class HarnessConversations {
 	 * lock; otherwise its holder will. `respectHold` leaves a queue whose last turn was stopped or never
 	 * reached pi; `quiet` does too, and keeps a failure off the card (a retry nobody asked for).
 	 */
-	async drain(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean; respectHold?: boolean } = {}): Promise<void> {
+	async drain(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean; respectHold?: boolean; only?: string } = {}): Promise<void> {
 		const ids = { projectId: project.id, taskId: task.id };
 		// Lowered by a refusal past the model's window, so the next batch splits; bounded rounds, as a model may change between them.
-		let fits = MAX_INBOX_MESSAGE_CHARS;
+		let fits = MAX_MESSAGE_CHARS;
 		let overWindow: HarnessWindowRefusalError | null = null;
 		let round = 0;
 		for (let attempt = 1; attempt <= 3 && round < DRAIN_ROUNDS; round++) {
@@ -573,17 +778,28 @@ export class HarnessConversations {
 			if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id)) return;
 			// A newer dev3 continued this conversation: every turn would be refused, so nothing is taken.
 			if (this.runState(project, live).newerVersion) return;
-			const waiting = this.waiting(project, live);
+			const ordered = this.ordered(project, live);
+			const waiting = options.only ? ordered.filter((message) => message.id === options.only) : ordered;
 			const [head] = waiting;
 			if (head && overWindow && head.text.trim().length > fits) {
 				this.dropOverWindow(project, live, head, overWindow);
 				continue;
 			}
-			const batch = inboxBatch(waiting, fits);
+			const together = readQueueSettings(this.dir(project, live.id)).together;
+			const batch = inboxBatch(waiting, fits, { together, maxTrafficChars: MAX_INBOX_MESSAGE_CHARS });
 			if (batch.length === 0) return;
 			try {
-				const parts = batchParts(batch, readInboxLog(this.dir(project, live.id)));
-				await this.send(project, live, inboxPrompt(batch), { inboxIds: batch.map((message) => message.id), parts });
+				const inboxIds = batch.map((message) => message.id);
+				const [only] = batch;
+				if (batch.length === 1 && only.from === "user") {
+					// One message of the user's own goes exactly as a send would: its pastes become chips again.
+					const own = ownMessage(only);
+					await this.send(project, live, own.text, { inboxIds, images: own.images, pastes: own.pastes });
+				} else {
+					const parts = batchParts(batch, readInboxLog(this.dir(project, live.id)));
+					const images = batch.flatMap((message) => message.images ?? []);
+					await this.send(project, live, inboxPrompt(batch), { inboxIds, parts, ...(images.length ? { images } : {}) });
+				}
 				this.pushQueued(project, live);
 				return;
 			} catch (error) {
@@ -675,7 +891,7 @@ export class HarnessConversations {
 		const dir = this.dir(project, task.id);
 		const ledger = readLedger(dir);
 		const message = await readUserMessageText(dir, harnessSessionId(task.id, ledger), entryId);
-		return message && pastedTextOf(message, ledger, index);
+		return message && pastedTextOf(message, ledger, index, readInboxLog(dir));
 	}
 
 	/** The conversation's totals for `/usage`, read from its session file; a running turn's reply counts once it ends. */
@@ -855,7 +1071,7 @@ export class HarnessConversations {
 		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
 		// Claimed before the first await: a second send while this one starts is refused, never raced.
 		let settle: () => void = () => {};
-		const entry: TaskTurn = { runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map() };
+		const entry: TaskTurn = { runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), steers: new Map() };
 		this.turns.set(task.id, entry);
 		const release = () => {
 			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);
@@ -868,6 +1084,7 @@ export class HarnessConversations {
 			entry.extensions = await turnAgentExtensions(task, this.activeAgentExtensions);
 			entry.worker = this.deps.worker({ ...(await this.deps.account(choice.accountId)), extensionSet: entry.extensions.set });
 			const { model, contextWindow, name } = await this.turnModel(entry.worker, choice.accountId, choice.model);
+			entry.window = contextWindow !== null ? { contextWindow, name: name ?? "this model" } : null;
 			// The composer says so before Send; this is the same refusal for a caller that did not ask first.
 			if (contextWindow !== null && overContextWindow(prompt.length, contextWindow)) {
 				throw new HarnessWindowRefusalError(messageTokens(prompt.length), contextWindow, name ?? "this model");
@@ -1018,6 +1235,15 @@ export class HarnessConversations {
 			} else if (event.type === "auto_retry_end") {
 				entry.stats?.tracker.setPhase(undefined);
 				entry.stats?.push.now();
+			} else if (event.type === STEER_DELIVERED) {
+				const steerId = text(event.steerId);
+				const steer = steerId ? entry.steers.get(steerId) : undefined;
+				if (!steerId || !steer || steer.delivered) return;
+				// What streamed before it is one message; what follows answers the steer.
+				stream.flush();
+				steer.delivered = true;
+				this.deps.push({ ...ids, runId, kind: "steer-delivered", steerId, prompt: clip(steer.typed, MAX_PUSHED_PROMPT_CHARS), at: new Date().toISOString(), ...(steer.parts ? { parts: steer.parts.map(clipPart) } : {}), ...(steer.images ? { images: steer.images } : {}) });
+				this.pushQueued(project, task);
 			}
 		};
 		let started: (runId: string) => void = () => {};
@@ -1037,6 +1263,10 @@ export class HarnessConversations {
 			...(entry.edit ? { edit: entry.edit } : {}),
 			inboxIds,
 			stoppedBy: () => entry.stoppedBy,
+			undeliveredSteers: () => {
+				entry.closed = true;
+				return [...entry.steers].filter(([, steer]) => !steer.delivered).map(([id]) => id);
+			},
 			model: choice.model ?? undefined,
 			...(choice.thinkingLevel ? { thinkingLevel: choice.thinkingLevel } : {}),
 			contextLimits: this.deps.contextLimits?.(choice.accountId) ?? undefined,
@@ -1085,6 +1315,8 @@ export class HarnessConversations {
 					// Fail closed: an agent extension that did not load ran no turn; the view names it and offers Disable.
 					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
 					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failed, stopCause: result.stopCause, question: result.question?.question, approval: approvalSummary(result.parked) }, release, result.promptSent === false);
+					// Undelivered steers wait in the queue again; a held or waiting queue shows as such.
+					if (entry.steers.size) this.pushQueued(project, task);
 					return drainNext;
 				},
 				(error) => {

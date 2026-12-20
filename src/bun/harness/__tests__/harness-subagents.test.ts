@@ -61,6 +61,7 @@ class FakeChild {
 		});
 		this.handle = {
 			done,
+			steer: () => false,
 			abort: async (graceMs) => {
 				this.aborts.push(graceMs);
 				this.finish({ outcome: "aborted" });
@@ -336,6 +337,7 @@ describe("SubagentPool.answerConfirm", () => {
 		const taken: string[] = [];
 		const child = (name: string, takes: boolean): HarnessTurnHandle => ({
 			done: new Promise(() => {}),
+			steer: () => false,
 			abort: async () => "aborted",
 			answerConfirm: (answer) => (takes ? (taken.push(`${name}:${answer.confirmId}`), true) : false),
 		});

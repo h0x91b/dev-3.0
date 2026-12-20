@@ -17,6 +17,7 @@ const running: HarnessConversation = {
 	interrupted: false,
 	newerVersion: false,
 	queued: 0,
+	queue: { items: [], together: true, held: false, waitsFor: null },
 	question: null,
 	approval: null,
 	extensionFailure: null,
