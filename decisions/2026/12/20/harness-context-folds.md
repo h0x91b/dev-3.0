@@ -58,6 +58,9 @@ paste's longest run, so a fence scan finds them by exact offsets.
 - **Record and history:** a `kind: "topic"` record joins the same boundary batch. The transcript marks every message of
   the topic with `topic` and the carrier with `topicFold`. The view groups them under one marker with a quiet rule,
   and a reply inside a topic shows no "dropped" line of its own.
+- **Folding again:** a range may hold an earlier folded topic, from the same message or a later one. The new record
+  lists every message that earlier topic covered (`ContextView.covered`), so it alone describes the topic; the newest
+  record from a message is the topic, in `context_read` and in the history (review 2728 W1, W2, N1).
 
 ## Risks
 
@@ -67,6 +70,9 @@ paste's longest run, so a fence scan finds them by exact offsets.
 - Whether a model really resumes after a topic fold without redoing the closed work is a behaviour check. The fake
   provider proves only the context it gets: summary present, closed output absent, kept words verbatim, neighbours
   byte-identical (`context-fold-topic` contract scenario).
+- A refold written by the first build of topic folds (before review 2728) lists only the messages still visible then.
+  `context_read` opens the earlier topic inside it on read, but the history's marker counts only what that record
+  lists.
 - The real providers have not been tried with a rewritten user message. pi's projection sends the same shape a plain
   prompt has, and the fake endpoint accepts anything.
 - An unclosed fence is never a block. When typed text leaves a fence open, the A2 paste after it is found by its

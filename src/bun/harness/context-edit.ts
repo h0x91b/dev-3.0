@@ -253,7 +253,21 @@ class ContextView {
 	}
 
 	carrier(entryId: string): TopicFoldRecord | undefined {
-		return this.topics.find((topic) => topic.from === entryId);
+		// A topic folded again from the same message has a newer record: that one is the topic (review 2728 W1).
+		return [...this.topics].reverse().find((topic) => topic.from === entryId);
+	}
+
+	/** `ids` with each earlier topic's carrier opened into every message that topic covers, in order, each once. */
+	covered(ids: readonly string[], seen = new Set<string>()): string[] {
+		const out: string[] = [];
+		for (const id of ids) {
+			if (seen.has(id)) continue;
+			seen.add(id);
+			out.push(id);
+			const topic = this.carrier(id);
+			if (topic) out.push(...this.covered(topic.entries, seen));
+		}
+		return out;
 	}
 
 	/** Context positions of the user messages that start a turn, oldest first. */
@@ -613,13 +627,19 @@ export function readFolded(entries: readonly ContextProjectedEntry[], pending: r
 	if (topicFrom !== null) {
 		const topic = view.carrier(topicFrom);
 		if (!topic) return { kind: "refused", text: `[${id}] is not a folded topic.` };
-		const index = topic.entries.map((entryId) => {
+		const covered = view.covered(topic.entries);
+		const index = covered.map((entryId) => {
 			const source = view.byId.get(entryId)?.sourceEntry;
-			return `[${entryId}] ${kindOf(source)} · ~${tokensOf(source?.message?.content)} tokens · ${originalText(source).replace(/\s+/g, " ").trim().slice(0, PREVIEW_CHARS)}`;
+			if (!source) return `[${entryId}] compacted away`;
+			return `[${entryId}] ${kindOf(source)} · ~${tokensOf(source.message?.content)} tokens · ${originalText(source).replace(/\s+/g, " ").trim().slice(0, PREVIEW_CHARS)}`;
 		});
-		return readLines([`The ${topic.entries.length} messages of the folded topic, in order:`, ...index].join("\n"), offset, limit, "topic");
+		return readLines([`The ${covered.length} messages of the folded topic, in order:`, ...index].join("\n"), offset, limit, "topic");
 	}
-	if (view.topics.some((topic) => topic.entries.includes(id))) return readLines(originalText(view.byId.get(id)?.sourceEntry), offset, limit, "message");
+	if (view.topics.some((topic) => topic.entries.includes(id))) {
+		const source = view.byId.get(id)?.sourceEntry;
+		if (!source) return { kind: "refused", text: `[${id}]: it was compacted away, so the original is no longer in your context's reach.` };
+		return readLines(originalText(source), offset, limit, "message");
+	}
 	const ref = parseBlockId(id);
 	const fold = ref && view.foldsOf(ref.entryId).find((candidate) => candidate.block.n === ref.n);
 	if (!ref || !fold) return { kind: "refused", text: `Only a folded block, a folded topic or one of its messages can be read, by an id a marker names: [${id}] is not one.` };
@@ -688,13 +708,15 @@ export function planTopicFold(entries: readonly ContextProjectedEntry[], pending
 	const sections = { done: (request.done ?? "").trim(), decided: (request.decided ?? "").trim(), open: (request.open ?? "").trim() };
 	if (!sections.done && !sections.decided && !sections.open) return refuse("a topic fold needs a summary: done, decided or open");
 	for (const [name, text] of Object.entries(sections)) if (text.length > MAX_TOPIC_SECTION_CHARS) return refuse(`${name} is at most ${MAX_TOPIC_SECTION_CHARS} characters`);
+	// An earlier topic inside the range is covered whole, so this record alone lists every message it folds (review 2728 W1, N1).
+	const covered = view.covered(ids);
 	const record: TopicFoldRecord = {
 		kind: "topic",
 		from: request.from,
-		entries: ids,
+		entries: covered,
 		keep: ids.filter((id) => keep.includes(id)),
 		...sections,
-		userMessages: range.filter((entry) => entry.sourceEntry.type === "message" && entry.sourceEntry.message?.role === "user").length,
+		userMessages: covered.filter((id) => view.role(id) === "user").length,
 		freedTokens: 0,
 	};
 	const content = carrierContent(record, range);

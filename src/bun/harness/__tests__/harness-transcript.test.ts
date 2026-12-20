@@ -873,6 +873,36 @@ describe("the agent's own context edits (H10c)", () => {
 	});
 });
 
+describe("a topic folded again from the same message (review 2728 W2)", () => {
+	const edit = (id: string, parentId: string, targetId: string, replacement: string | null) =>
+		JSON.stringify({ type: "context_edit", id, parentId, timestamp: at(4), targetId, replacement: replacement === null ? null : { content: [{ type: "text", text: replacement }] } });
+	const fold = (id: string, parentId: string, entries: string[], done: string) =>
+		JSON.stringify({ type: "custom", id, parentId, timestamp: at(4), customType: "dev3-context-fold", data: { kind: "topic", from: "u1", entries, keep: [], done, decided: "", open: "", userMessages: entries.filter((e) => e.startsWith("u")).length, freedTokens: 10 } });
+
+	it("shows the newest fold on the marker, with every message it covers", async () => {
+		const messages = await readHarnessTranscript(
+			session([
+				header,
+				user("u1", null, "One"),
+				assistant("a1", "u1", [{ type: "text", text: "first" }]),
+				user("u2", "a1", "Two"),
+				assistant("a2", "u2", [{ type: "text", text: "second" }]),
+				edit("e1", "a2", "u1", "[Topic folded]"),
+				edit("e2", "e1", "a1", null),
+				fold("f1", "e2", ["u1", "a1"], "older"),
+				edit("e3", "f1", "u2", null),
+				edit("e4", "e3", "a2", null),
+				fold("f2", "e4", ["u1", "a1", "u2", "a2"], "newer"),
+				user("u3", "f2", "Three"),
+			]),
+			SESSION,
+		);
+		const head = messages.find((message) => message.id === "u1");
+		expect(head?.role === "user" && head.topicFold).toMatchObject({ messages: 4, userMessages: 2, done: "newer" });
+		expect(messages.filter((message) => message.topic === "u1").map((message) => message.id)).toEqual(["u1", "a1", "u2", "a2"]);
+	});
+});
+
 describe("tool and thinking times (parity slice 6)", () => {
 	const result = (id: string, parentId: string, toolCallId: string, text: string, extra: object = {}) =>
 		JSON.stringify({ type: "message", id, parentId, timestamp: at(3), message: { role: "toolResult", toolCallId, toolName: "bash", isError: false, content: [{ type: "text", text }], timestamp: 0, ...extra } });

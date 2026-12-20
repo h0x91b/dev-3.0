@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type ContextDraft, type ContextProjectedEntry, formatContextList, listContext, planContextEdits, planTopicFold, readFolded } from "../context-edit";
 import { isGatedTool, runsOnlyInItsTurn } from "../approvals";
+import { isTopicFoldRecord } from "../context-fold";
 
 const message = (id: string, role: string, content: unknown, extra: Record<string, unknown> = {}): ContextProjectedEntry => {
 	const msg = { role, content, ...extra };
@@ -118,6 +119,32 @@ describe("folding a finished topic (request 2)", () => {
 		expect(refused(planTopicFold(once, [], { ...fold, to: "t3", keep: ["t1"] }))).toEqual(["[t1]: it is an earlier folded topic; carry what still applies into this summary instead"]);
 		const twice = drafts(planTopicFold(once, [], { from: "t1", to: "t3", done: "login fixed; logout button added" }));
 		expect(twice.filter((draft) => draft.type === "context_edit").map((draft) => draft.targetId)).toEqual(["t1", "t3", "a5"]);
+		// Committed, the newer fold is the topic, and it lists the earlier topic's messages too (review 2728 W1).
+		const index = readFolded(committed(once, twice), [], "t1/topic");
+		expect(index.kind === "text" && index.text.split("\n")[1]).toBe("The 10 messages of the folded topic, in order:");
+		expect(index.kind === "text" && index.text.split("\n").slice(2, 12).map((line) => line.slice(1, line.indexOf("]")))).toEqual(["t1", "a1", "r1", "a2", "t2", "a3", "r2", "a4", "t3", "a5"]);
+	});
+
+	it("covers an earlier topic folded inside a range that starts before it (review 2728 N1)", () => {
+		const inner = committed(history(), drafts(planTopicFold(history(), [], { from: "t2", to: "t2", done: "fixed the cookie in auth.ts" })));
+		const outer = drafts(planTopicFold(inner, [], { from: "t1", to: "t3", done: "login fixed; logout button added" }));
+		const record = outer.find((draft) => draft.type === "custom") as { data: { entries: string[]; userMessages: number } };
+		expect(record.data.entries).toEqual(["t1", "a1", "r1", "a2", "t2", "a3", "r2", "a4", "t3", "a5"]);
+		expect(record.data.userMessages).toBe(3);
+	});
+
+	it("says a topic's message was compacted away instead of reading it as empty (review 2728 N2)", () => {
+		const once = committed(history(), drafts(planTopicFold(history(), [], fold)));
+		const compacted = once.filter((entry) => entry.sourceEntry.id !== "r1");
+		const index = readFolded(compacted, [], "t1/topic");
+		expect(index.kind === "text" && index.text).toContain("[r1] compacted away");
+		expect(readFolded(compacted, [], "r1")).toEqual({ kind: "refused", text: "[r1]: it was compacted away, so the original is no longer in your context's reach." });
+	});
+
+	it("ignores a topic record whose summary is not text (review 2728 N3)", () => {
+		expect(isTopicFoldRecord({ kind: "topic", from: "t1", entries: ["t1"], keep: [], done: "d", decided: "", open: "" })).toBe(true);
+		expect(isTopicFoldRecord({ kind: "topic", from: "t1", entries: ["t1"], keep: [], done: 7, decided: "", open: "" })).toBe(false);
+		expect(isTopicFoldRecord({ kind: "topic", from: "t1", entries: [1], keep: [], done: "d", decided: "", open: "" })).toBe(false);
 	});
 
 	it("reads the folded topic back: its list, then any message whole, by lines", () => {
