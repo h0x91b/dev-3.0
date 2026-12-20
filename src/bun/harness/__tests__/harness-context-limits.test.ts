@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { contextLimits, DEFAULT_CONTEXT_LIMITS, effectiveHard, limitsForModel, limitsOnWindow, MIN_RESERVE_TOKENS, modelFamily, parseContextLimitsSetting, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../../shared/harness-context-limits";
-import { COMPACT_REFUSED, COMPACT_REQUESTED, compactExtension } from "../compact-tool";
+import { COMPACT_REFUSED, COMPACT_REFUSED_RAN, COMPACT_REQUESTED, COMPACT_RESUME, compactExtension } from "../compact-tool";
 import { isGatedTool } from "../approvals";
 import { formatMeter, LIMITS_ENTRY_TYPE, type LineLimits, limitsAtLines, type MeterMessage, type MeterPricing, recordMeterLimits, type SoftLimit, softLimitWords, withMeters } from "../meter";
 import { compactsAt, hardLimitOverrides, meterLimits } from "../turn";
@@ -399,8 +399,26 @@ describe("the compact tool's request (review 2690 W1, N1)", () => {
 		await tool.ran[0];
 		expect(tool.takeResume()).toBe(true);
 		expect(tool.takeResume()).toBe(false);
-		// The resumed run cannot ask again in the same turn, so compact and resume never loop.
-		expect(await tool.call()).toBe(COMPACT_REFUSED);
+		// The resumed run cannot ask again in the same turn, so compact and resume never loop, and it is told nothing is
+		// queued, so it keeps working instead of stopping for a compaction that will not come (review 2709 W2).
+		expect(await tool.call()).toBe(COMPACT_REFUSED_RAN);
+		expect(COMPACT_REFUSED_RAN).toContain("Keep working");
+	});
+
+	it("says a compaction is queued only while it is, and that it already ran once pi compacted first (review 2709 W2)", async () => {
+		const queued = load();
+		await queued.call();
+		expect(await queued.call()).toBe(COMPACT_REFUSED);
+		const skipped = load();
+		await skipped.call();
+		skipped.emit("session_compact");
+		expect(await skipped.call()).toBe(COMPACT_REFUSED_RAN);
+	});
+
+	it("resumes without pushing past a question the agent asked in plain text (review 2709 W3)", () => {
+		expect(COMPACT_RESUME).toContain("If your last reply asked the user something, repeat the question in one line and stop.");
+		expect(COMPACT_RESUME).toContain("If nothing is left to do, say so in one line.");
+		expect(COMPACT_RESUME).not.toContain("do not wait for the user");
 	});
 
 	it("resumes after pi compacted past the agent's last reply, not after pi compacted mid-run and the run replied on", async () => {

@@ -720,7 +720,8 @@ export function startHarnessTurn(
 		else await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
 		if (compaction) await compaction;
 		// The agent compacted to go on working: it resumes from the summary in this turn, never waiting for a user message.
-		if (!aborted && !finished && compact?.takeResume()) await session.sendCustomMessage({ customType: COMPACT_RESUME_TYPE, content: COMPACT_RESUME, display: false }, { triggerTurn: true });
+		// A turn that ended waiting for the user (a question, a parked batch) stays ended: the answer is theirs (review 2709 W1).
+		if (!aborted && !finished && !question && !parked && compact?.takeResume()) await session.sendCustomMessage({ customType: COMPACT_RESUME_TYPE, content: COMPACT_RESUME, display: false }, { triggerTurn: true });
 		finish(aborted ? "aborted" : "settled");
 	};
 

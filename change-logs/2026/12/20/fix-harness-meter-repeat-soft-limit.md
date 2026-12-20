@@ -1,3 +1,0 @@
-Short: Context warning on every call above the limit
-
-From the warning point on (70 % by default), every dev3 meter line now tells the harness agent what to do, including the first call after a new message: before a step that could reach pi's compaction point, free space with `context_edit` or call `compact`, keeping the goal, constraints, progress and next step, which the `compact` tool now asks for too. After its own `compact`, the agent is resumed from the summary in the same turn instead of waiting for a new message, so an interrupted task, such as a file read in chunks, carries on from its saved next step. Meter lines already sent stay byte-identical, so the prompt cache holds.

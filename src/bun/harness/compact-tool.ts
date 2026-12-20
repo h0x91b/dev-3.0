@@ -11,12 +11,15 @@ export const COMPACT_TOOL = "compact";
 export const COMPACT_REQUESTED =
 	"Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you at once from the summary, without waiting for the user. To free space now, use context_edit.";
 export const COMPACT_REFUSED = "compact was already called in this turn; it runs once, when you finish.";
+/** The refusal once this turn's compaction already ran: nothing more is queued, so the agent must not stop for it. */
+export const COMPACT_REFUSED_RAN =
+	"compact already ran in this turn and runs once per turn. Free space with context_edit instead; pi still compacts by itself at its hard limit. Keep working.";
 /** The custom message that tells the next turn its compact did not happen. */
 export const COMPACT_NOTICE_TYPE = "dev3.compact-notice";
 /** The custom message that resumes the agent after its own compact, in the same dev3 turn. */
 export const COMPACT_RESUME_TYPE = "dev3.compact-resume";
 export const COMPACT_RESUME =
-	"[dev3] The conversation was compacted at your request. Go on with the task now from the next step in the summary: do not wait for the user, and do not treat the compaction as the end of the task. If nothing is left to do, say so in one line.";
+	"[dev3] The conversation was compacted at your request. Go on with the task now from the next step in the summary, and do not treat the compaction as the end of the task. If your last reply asked the user something, repeat the question in one line and stop. If nothing is left to do, say so in one line.";
 
 type CompactState = { kind: "idle" | "requested" | "running" | "done" | "skipped" } | { kind: "failed"; error: string } | { kind: "stopped" };
 
@@ -95,7 +98,10 @@ export function compactExtension(onCompaction: (done: Promise<void>) => void): C
 				additionalProperties: false,
 			} as never,
 			async execute(_toolCallId: string, params: { instructions?: string }) {
-				if (state.kind !== "idle") return { content: [{ type: "text" as const, text: COMPACT_REFUSED }], details: { requested: false } };
+				if (state.kind !== "idle") {
+					const text = state.kind === "done" || state.kind === "skipped" ? COMPACT_REFUSED_RAN : COMPACT_REFUSED;
+					return { content: [{ type: "text" as const, text }], details: { requested: false } };
+				}
 				state = { kind: "requested" };
 				instructions = (params.instructions ?? "").trim();
 				return { content: [{ type: "text" as const, text: COMPACT_REQUESTED }], details: { requested: true } };
