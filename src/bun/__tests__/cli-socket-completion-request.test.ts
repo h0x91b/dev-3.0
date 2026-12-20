@@ -39,6 +39,7 @@ vi.mock("../rpc-handlers", () => {
 		moveTask: vi.fn(),
 		runCleanupScript: vi.fn(),
 		emitTaskSound: vi.fn(),
+		pushAgentClosedTask: vi.fn(),
 		getPushMessage: vi.fn(() => null),
 		triggerColumnAgentIfNeeded: vi.fn(),
 		notifyWatchedTaskStatusChange: vi.fn(),
@@ -87,7 +88,7 @@ vi.mock("node:fs", () => ({
 }));
 
 import * as data from "../data";
-import { moveTask, getPushMessage } from "../rpc-handlers";
+import { moveTask, getPushMessage, pushAgentClosedTask } from "../rpc-handlers";
 import { listPendingAgentRequests, resolveAgentRequest, voidAgentRequestsForTask, getAgentRequestState, _resetAgentRequestsForTests } from "../agent-requests";
 
 const { handleRequest } = await import("../cli-socket-server");
@@ -196,6 +197,8 @@ describe("task.requestCompletion", () => {
 		expect(resp.ok).toBe(true);
 		expect(resp.data).toEqual({ approved: true, task: completedTask });
 		expect(moveTask).toHaveBeenCalledWith({ taskId: task.id, projectId: "proj-1", newStatus: "completed", approvedAttachedRepo: null });
+		// The user just answered the dialog: no "closed without asking" toast.
+		expect(pushAgentClosedTask).not.toHaveBeenCalled();
 	});
 
 	it("hands an approved bulk row's batch id to the move, so the whole batch chimes once", async () => {
@@ -557,6 +560,56 @@ describe("task.requestCompletion with --force", () => {
 		expect(moveTask).toHaveBeenCalledWith({ taskId: task.id, projectId: "proj-1", newStatus: "completed", soundBatchId: "sound-12345678" });
 	});
 
+	it("announces the completion with its own agent as the closer, since no dialog told the user", async () => {
+		const task = makeTask({ selfCompletion: true, seq: 7, title: "Ship it" });
+		setupTask(task);
+		vi.mocked(moveTask).mockResolvedValue({ ...task, status: "completed" });
+
+		await handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1", force: true, sourceTaskId: task.id }));
+
+		expect(pushAgentClosedTask).toHaveBeenCalledWith({
+			taskId: task.id, projectId: "proj-1", seq: 7, title: "Ship it", status: "completed", by: { kind: "self" },
+		});
+	});
+
+	it("names the task that completed it when its creator or a coordinator used --force", async () => {
+		const task = makeTask({ selfCompletion: true, seq: 7, title: "Ship it" });
+		const creator = makeTask({ id: "task-coord000-1111-2222-3333-444444444444", seq: 3, title: "Coordinate the board", status: "in-progress" });
+		vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(data.loadTasks).mockResolvedValue([task, creator]);
+		vi.mocked(moveTask).mockResolvedValue({ ...task, status: "completed" });
+
+		await handleRequest(makeRequest({ taskId: task.id, projectId: "proj-1", force: true, sourceTaskId: creator.id }));
+
+		expect(pushAgentClosedTask).toHaveBeenCalledWith(expect.objectContaining({
+			taskId: task.id,
+			status: "completed",
+			by: { kind: "task", taskId: creator.id, projectId: "proj-1", seq: 3, title: "Coordinate the board" },
+		}));
+	});
+
+	it("says the command line closed it when no task context came with the --force", async () => {
+		const task = makeTask({ selfCompletion: true });
+		setupTask(task);
+		vi.mocked(moveTask).mockResolvedValue({ ...task, status: "completed" });
+
+		await handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1", force: true }));
+
+		expect(pushAgentClosedTask).toHaveBeenCalledWith(expect.objectContaining({ by: { kind: "outside" } }));
+	});
+
+	it("announces nothing when the move did not end the task", async () => {
+		const task = makeTask({ selfCompletion: true });
+		setupTask(task);
+		vi.mocked(moveTask).mockRejectedValue(new Error("teardown failed"));
+
+		const resp = await handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1", force: true, sourceTaskId: task.id }));
+
+		expect(resp.ok).toBe(false);
+		expect(pushAgentClosedTask).not.toHaveBeenCalled();
+	});
+
 	it("refuses a task that never opted in, and moves nothing", async () => {
 		setupTask(makeTask());
 		const pushFn = vi.fn();
@@ -573,6 +626,22 @@ describe("task.requestCompletion with --force", () => {
 		expect(pushFn).not.toHaveBeenCalled();
 	});
 
+});
+
+describe("task.move straight to a terminal status (no CLI approval detour)", () => {
+	it("announces a raw socket move into Completed, and stays quiet for an ordinary move", async () => {
+		const task = makeTask({ status: "review-by-user" });
+		setupTask(task);
+		vi.mocked(moveTask).mockResolvedValueOnce({ ...task, status: "completed" });
+
+		await handleRequest({ id: "req-raw", method: "task.move", params: { taskId: task.id, projectId: "proj-1", newStatus: "completed", sourceTaskId: task.id } });
+		expect(pushAgentClosedTask).toHaveBeenCalledWith(expect.objectContaining({ taskId: task.id, status: "completed", by: { kind: "self" } }));
+
+		vi.mocked(pushAgentClosedTask).mockClear();
+		vi.mocked(moveTask).mockResolvedValueOnce({ ...task, status: "in-progress" });
+		await handleRequest({ id: "req-plain", method: "task.move", params: { taskId: task.id, projectId: "proj-1", newStatus: "in-progress", sourceTaskId: task.id } });
+		expect(pushAgentClosedTask).not.toHaveBeenCalled();
+	});
 });
 
 describe("task.requestCompletion when the task ends by another path", () => {

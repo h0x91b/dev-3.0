@@ -1023,6 +1023,8 @@ async function completeWithoutApproval(
 	const params: Record<string, unknown> = { taskId, force: true, ...currentSoundBatch() };
 	const projectId = resolveProjectId(args.flags.project, context);
 	if (projectId) params.projectId = projectId;
+	// The app's toast names who completed the task: the user saw no dialog to tell them.
+	if (context?.taskId) params.sourceTaskId = context.taskId;
 	const spec = approvalSpecFor(COMPLETION_APPROVAL, projectId, taskId);
 
 	const resp = await sendRequest(socketPath, spec.method, params, { timeoutMs: FORCED_COMPLETION_TIMEOUT_MS });

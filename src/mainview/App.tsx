@@ -65,6 +65,8 @@ import { AgentBatchRequestHost } from "./components/AgentBatchRequestModal";
 import { addBatchRow, type BatchAnswer, type BatchRow } from "./agent-batch-requests";
 import type { ApprovalBatch } from "../shared/approval-batch";
 import { agentMessageToast, type AgentMessageDetail, type AgentToastEnd } from "./agent-message-toast";
+import { closedTaskToast, createClosedTaskBatcher } from "./agent-closed-task-toast";
+import type { AgentClosedTaskPayload } from "../shared/agent-closed-task";
 import { showStaleAgentPathToast, type StaleAgentPathDetail } from "./stale-agent-path-toast";
 import { getPluginsSnapshot, subscribePlugins } from "./plugins/runtime";
 import { showExtensionTrustNotice } from "./plugins/trust-notice";
@@ -2149,6 +2151,40 @@ function App() {
 		window.addEventListener("rpc:agentMessage", onAgentMessage);
 		return () => window.removeEventListener("rpc:agentMessage", onAgentMessage);
 	}, [openToastTask, t]);
+
+	// A task reached Completed/Cancelled with no approval dialog (`--force`
+	// self-completion, a creator or coordinator closing it). The chime alone does
+	// not say which task or who did it; arrivals together become one toast.
+	const closedToastDepsRef = useRef({ t, openToastTask });
+	closedToastDepsRef.current = { t, openToastTask };
+	useEffect(() => {
+		const silenced = (p: AgentClosedTaskPayload) =>
+			isProjectSilencedForDisplay(p.projectId) || (p.by.kind === "task" && isProjectSilencedForDisplay(p.by.projectId));
+		const batcher = createClosedTaskBatcher((groups) => {
+			for (const group of groups) {
+				const visible = { ...group, tasks: group.tasks.filter((p) => !silenced(p)) };
+				if (!visible.tasks.length) continue;
+				// Read at flush time: re-subscribing on every callback change would drop a pending batch.
+				const { t, openToastTask } = closedToastDepsRef.current;
+				const { variant, message, opts } = closedTaskToast(visible, {
+					t,
+					projectName: (id) => projectsRef.current.find((p) => p.id === id)?.name,
+					openEnd: (end) => void openToastTask(end),
+				});
+				toast[variant](message, opts);
+			}
+		});
+		function onClosed(e: Event) {
+			const detail = (e as CustomEvent).detail as AgentClosedTaskPayload;
+			if (!detail?.taskId || silenced(detail)) return;
+			batcher.add(detail);
+		}
+		window.addEventListener("rpc:agentClosedTask", onClosed);
+		return () => {
+			window.removeEventListener("rpc:agentClosedTask", onClosed);
+			batcher.dispose();
+		};
+	}, []);
 
 	useEffect(() => {
 		function onLogChanged(event: Event) {
