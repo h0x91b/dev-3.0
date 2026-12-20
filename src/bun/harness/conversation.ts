@@ -357,7 +357,7 @@ export class HarnessConversations {
 		const label = found?.label ?? task.accountLabel ?? null;
 		// dev3 stamps a label with every account it fixes; an id it never fixed came from a pre-#2578 composer.json.
 		const status = found ? (found.signedIn ? "ready" : "signed-out") : task.accountLabel ? "removed" : "not-harness";
-		const account = { id: accountId, label, email: found?.email ?? null, signedIn: found?.signedIn === true, status } as const;
+		const account = { id: accountId, label, email: found?.email ?? null, signedIn: found?.signedIn === true, status, signIns: found?.signIns } as const;
 		if (status !== "ready") return { account, choice: null };
 		const model = parseDev3ConfigId(task.configId)?.model ?? this.deps.defaultModel(accountId);
 		const thinkingLevel = isHarnessThinkingLevel(task.harnessThinkingLevel) ? task.harnessThinkingLevel : null;

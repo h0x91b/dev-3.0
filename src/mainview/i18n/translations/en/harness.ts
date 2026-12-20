@@ -195,6 +195,7 @@ const harness = {
 	"harnessAccounts.notSignedIn": "Not signed in",
 	"harnessAccounts.default": "Default",
 	"harnessAccounts.apiKey": "API key",
+	"harnessAccounts.apiKeyOf": "{provider} API key",
 	"harnessAccounts.addSignIn": "Add sign-in",
 	"harnessAccounts.contextLimits": "Context limits",
 	"harnessAccounts.contextLimitsCustom": "Context limits (custom)",

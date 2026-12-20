@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HarnessSignInProvider, HarnessSignInState } from "../../../shared/harness-accounts";
-import { harnessApiKeyOptions, harnessSignInDetail, harnessSignInChoices, harnessSignInLabel, parseHarnessSignIns } from "../../../shared/harness-accounts";
+import { harnessApiKeyOptions, harnessSignInDetail, harnessSignInChoices, harnessSignInLabel, harnessSignInName, parseHarnessSignIns } from "../../../shared/harness-accounts";
 import { listAgentAccounts, type AccountPaths } from "../../agent-accounts";
 import type { HarnessSignInHandlers, HarnessSignInResult } from "../account-worker";
 import {
@@ -175,8 +175,8 @@ describe("isolation from terminal agents' accounts", () => {
 		registerHarnessAccount(unsigned, "Empty", root);
 		expect(harnessComposerAccounts(root)).toEqual({
 			accounts: [
-				{ id, label: "Claude", email: null, signedIn: true },
-				{ id: unsigned, label: "Empty", email: null, signedIn: false },
+				{ id, label: "Claude", email: null, signedIn: true, signIns: [{ provider: "anthropic", type: "api_key" }] },
+				{ id: unsigned, label: "Empty", email: null, signedIn: false, signIns: [] },
 			],
 			activeId: id,
 		});
@@ -194,7 +194,15 @@ describe("provider labels", () => {
 
 	it("names a sign-in by what the user subscribes to, and lists subscriptions first", () => {
 		expect(harnessSignInChoices(providers).map((p) => p.id)).toEqual(["anthropic", "openai", "github-copilot", "google"]);
-		expect(providers.map(harnessSignInLabel)).toEqual(["Google", "GitHub Copilot", "ChatGPT", "Claude"]);
+		expect(providers.map(harnessSignInLabel)).toEqual(["Google", "GitHub Copilot", "ChatGPT (OpenAI)", "Claude"]);
+	});
+
+	it("names a sign-in on an account the way its button did, so the two ChatGPT sign-ins and an OpenAI key tell apart", () => {
+		expect(harnessSignInName({ provider: "openai", type: "oauth" })).toBe("ChatGPT (OpenAI)");
+		expect(harnessSignInName({ provider: "openai-codex", type: "oauth" })).toBe("ChatGPT (Codex)");
+		expect(harnessSignInName({ provider: "openai", type: "api_key" })).toBe("OpenAI");
+		expect(harnessSignInName({ provider: "anthropic", type: "oauth" })).toBe("Claude");
+		expect(harnessSignInName({ provider: "newcomer", type: "oauth" })).toBe("newcomer");
 	});
 
 	it("offers only known subscriptions, keeps an unknown one's API key, and hides the runtime's own gateway", () => {

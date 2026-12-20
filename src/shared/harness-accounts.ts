@@ -12,6 +12,9 @@ export interface HarnessSignIn {
 	email?: string;
 }
 
+/** A sign-in without its email: enough to name what the account is signed in with. */
+export type HarnessSignInKind = Pick<HarnessSignIn, "provider" | "type">;
+
 export interface HarnessAccountInfo {
 	id: string;
 	label: string;
@@ -80,6 +83,7 @@ export interface HarnessSignInState {
 const SIGN_IN_NAMES: Record<string, string> = {
 	anthropic: "Claude",
 	"openai-codex": "ChatGPT (Codex)",
+	openai: "ChatGPT (OpenAI)",
 	"github-copilot": "GitHub Copilot",
 };
 
@@ -189,4 +193,12 @@ const PROVIDER_NAMES: Record<string, string> = {
 
 export function harnessProviderName(providerId: string): string {
 	return PROVIDER_NAMES[providerId] ?? providerId;
+}
+
+/** A sign-in's name where it differs by credential: OpenAI signed in with ChatGPT is a ChatGPT subscription, not an API key. */
+const OAUTH_SIGN_IN_NAMES: Record<string, string> = { openai: SIGN_IN_NAMES.openai };
+
+/** What one sign-in is, named the way the sign-in button named it; an API key sign-in gets "API key" added by the view. */
+export function harnessSignInName(signIn: HarnessSignInKind): string {
+	return (signIn.type === "oauth" ? OAUTH_SIGN_IN_NAMES[signIn.provider] : undefined) ?? harnessProviderName(signIn.provider);
 }

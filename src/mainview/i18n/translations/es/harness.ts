@@ -199,6 +199,7 @@ const harness = {
 	"harnessAccounts.notSignedIn": "Sin sesión iniciada",
 	"harnessAccounts.default": "Predeterminada",
 	"harnessAccounts.apiKey": "clave de API",
+	"harnessAccounts.apiKeyOf": "clave de API de {provider}",
 	"harnessAccounts.addSignIn": "Añadir inicio de sesión",
 	"harnessAccounts.contextLimits": "Límites de contexto",
 	"harnessAccounts.contextLimitsCustom": "Límites de contexto (propios)",

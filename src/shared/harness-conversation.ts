@@ -1,3 +1,5 @@
+import type { HarnessSignInKind } from "./harness-accounts";
+
 /**
  * What the renderer sees of a harness task's conversation (design D4, H2b, H3a): user messages,
  * assistant messages as text, thinking and tool blocks, the composer's account and model, and the
@@ -299,6 +301,8 @@ export interface HarnessComposerAccount {
 	email: string | null;
 	/** False when its last verification found no provider sign-in: it cannot run a turn. */
 	signedIn: boolean;
+	/** What it is signed in with, to name the kind beside the label. */
+	signIns?: HarnessSignInKind[];
 }
 
 export interface HarnessComposerChoice {
@@ -316,7 +320,7 @@ export interface HarnessComposerState {
 	 * The variant's account: fixed at launch or by its first turn, the registry default until then; null when there is
 	 * none. `label` is the stored one once removed. `not-harness`: an id dev3 never fixed (a pre-#2578 pi account).
 	 */
-	account: { id: string; label: string | null; email: string | null; signedIn: boolean; status: HarnessAccountStatus } | null;
+	account: { id: string; label: string | null; email: string | null; signedIn: boolean; status: HarnessAccountStatus; signIns?: HarnessSignInKind[] } | null;
 	/** Null when that account cannot run a turn: the composer is disabled and names it. */
 	choice: HarnessComposerChoice | null;
 }

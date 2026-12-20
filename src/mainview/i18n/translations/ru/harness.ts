@@ -213,6 +213,7 @@ const harness = {
 	"harnessAccounts.notSignedIn": "Вход не выполнен",
 	"harnessAccounts.default": "По умолчанию",
 	"harnessAccounts.apiKey": "API-ключ",
+	"harnessAccounts.apiKeyOf": "API-ключ {provider}",
 	"harnessAccounts.addSignIn": "Добавить вход",
 	"harnessAccounts.contextLimits": "Лимиты контекста",
 	"harnessAccounts.contextLimitsCustom": "Лимиты контекста (свои)",
