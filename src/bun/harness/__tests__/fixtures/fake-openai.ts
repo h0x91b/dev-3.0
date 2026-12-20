@@ -84,6 +84,8 @@ export const FAKE_MODELS = [
 	"fake-reasoning",
 	"fake-context",
 	"fake-compact",
+	"fake-resume",
+	"fake-compact-ask",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -137,6 +139,13 @@ export const FAKE_COMPACT_INSTRUCTIONS = "keep the open task list";
 export const FAKE_COMPACT_SUMMARY = "Summary: the user asked twice; nothing is open.";
 /** Asked for by a prompt that says "slowly": its summary request waits `slowMs`, so a stop lands during it. */
 export const FAKE_COMPACT_SLOW_INSTRUCTIONS = "keep it slow";
+/** `fake-resume` reads this file two lines at a time and compacts after the first chunk with the next step. */
+export const FAKE_RESUME_FILE = "chunks.txt";
+export const FAKE_RESUME_INSTRUCTIONS = `Goal: read ${FAKE_RESUME_FILE} in chunks. Next step: read ${FAKE_RESUME_FILE} from line 3`;
+/** `fake-read-big` reads this file: its output alone outgrows a small window, so pi compacts mid-run. */
+export const FAKE_BIG_FILE = "big.txt";
+const RESUMED_PROMPT = "[dev3] The conversation was compacted at your request.";
+const SUMMARY_PREFIX = "The conversation history before this point was compacted into the following summary:";
 
 type ChatMessage = { role: string; content: unknown };
 
@@ -147,6 +156,8 @@ function isMeter(message: ChatMessage): boolean {
 function messageText(message: ChatMessage | undefined): string {
 	if (!message) return "";
 	if (typeof message.content === "string") return message.content;
+	// An assistant message that only calls tools has `content: null`.
+	if (!Array.isArray(message.content)) return "";
 	return (message.content as { type: string; text?: string }[]).map((c) => c.text ?? "").join("");
 }
 
@@ -297,9 +308,43 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts =
 					(body.tools ?? []).length === 0
 						? text(FAKE_COMPACT_SUMMARY)
-						: rounds < 2
+						: messageText(messages[promptIndex]).startsWith(RESUMED_PROMPT)
+							? text("nothing is left to do")
+							: rounds < 2
 							? toolCalls([{ name: "compact", args: { instructions: messageText(messages[promptIndex]).includes("slowly") ? FAKE_COMPACT_SLOW_INSTRUCTIONS : FAKE_COMPACT_INSTRUCTIONS } }])
 							: text("done");
+			} else if (body.model === "fake-resume") {
+				// Reads a file in chunks, compacts with the next step, and once dev3 resumes it reads on from the line the
+				// summary saved; a summary request (no tools) writes the next step it was asked to keep.
+				const all = messages.map(messageText);
+				const prompt = messageText(messages[promptIndex]);
+				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
+				const saved = all.find((t) => t.startsWith(SUMMARY_PREFIX))?.match(/read (\S+) from line (\d+)/);
+				parts =
+					(body.tools ?? []).length === 0
+						? text(`## Next Steps\n1. ${all.join("\n").match(/Additional focus: ([^\n]*)/)?.[1] ?? "(none)"}`)
+						: prompt.startsWith(RESUMED_PROMPT)
+							? !saved
+								? text("lost the next step")
+								: rounds === 0
+									? toolCalls([{ name: "read", args: { path: saved[1], offset: Number(saved[2]), limit: 2 } }])
+									: text(`resumed ${saved[1]} at line ${saved[2]}`)
+							: rounds === 0
+								? toolCalls([{ name: "read", args: { path: FAKE_RESUME_FILE, offset: 1, limit: 2 } }])
+								: rounds === 1
+									? toolCalls([{ name: "compact", args: { instructions: FAKE_RESUME_INSTRUCTIONS } }])
+									: text("compacting now");
+			} else if (body.model === "fake-compact-ask") {
+				// Asks to compact, then asks the user: the turn ends on the question and must not resume (review 2709 W1).
+				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
+				parts =
+					(body.tools ?? []).length === 0
+						? text(FAKE_COMPACT_SUMMARY)
+						: messageText(messages[promptIndex]).startsWith(RESUMED_PROMPT)
+							? text("resumed past the question")
+							: rounds === 0
+								? toolCalls([{ name: "compact", args: { instructions: FAKE_COMPACT_INSTRUCTIONS } }])
+								: toolCalls([{ name: "ask_user", args: FAKE_ASK_QUESTION }]);
 			} else if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
 				// Review 2577 W1: calls in a message cut at the token limit (pi fails them), or under a plain `stop` (pi runs them).
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
@@ -360,6 +405,9 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = text(...FAKE_MARKDOWN_REPLY);
 			} else if (afterTool || body.model === "fake-text" || body.model === "fake-vision" || body.model === "fake-slow" || body.model === "fake-reasoning") {
 				parts = text(`done after ${messages.length} messages`);
+			} else if (body.model === "fake-read-big") {
+				// A summary request has no tools.
+				parts = (body.tools ?? []).length === 0 ? text("Summary: the user is reading big.txt.") : toolCalls([{ name: "read", args: { path: FAKE_BIG_FILE } }]);
 			} else if (body.model === "fake-ext") {
 				parts = toolCalls([{ name: "contract_echo", args: { text: "hi" } }]);
 			} else if (body.model === "fake-codemode") {

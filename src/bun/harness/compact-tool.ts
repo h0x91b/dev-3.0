@@ -1,17 +1,25 @@
 /**
  * The model's own `compact` (H10b): it asks, and pi compacts the session once the agent is about to settle, never
- * mid-stream. At most once per dev3 turn, so a model cannot loop on it (coordinator ruling). A request that did not
- * run, or failed, is told to the next turn through a notice the turn stores as it ends (review 2690 W1).
+ * mid-stream. At most once per dev3 turn, so a model cannot loop on it (coordinator ruling). Once it ran, the turn
+ * resumes the agent from the summary without a new user message. A request that did not run, or failed, is told to
+ * the next turn through a notice the turn stores as it ends (review 2690 W1).
  */
 
 import type { ExtensionFactory } from "./turn";
 
 export const COMPACT_TOOL = "compact";
 export const COMPACT_REQUESTED =
-	"Compaction requested: dev3 runs it when you finish this turn, unless pi has compacted by then. Your next turn then starts from a summary of the conversation so far. To free space now, use context_edit.";
+	"Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you at once from the summary, without waiting for the user. To free space now, use context_edit.";
 export const COMPACT_REFUSED = "compact was already called in this turn; it runs once, when you finish.";
+/** The refusal once this turn's compaction already ran: nothing more is queued, so the agent must not stop for it. */
+export const COMPACT_REFUSED_RAN =
+	"compact already ran in this turn and runs once per turn. Free space with context_edit instead; pi still compacts by itself at its hard limit. Keep working.";
 /** The custom message that tells the next turn its compact did not happen. */
 export const COMPACT_NOTICE_TYPE = "dev3.compact-notice";
+/** The custom message that resumes the agent after its own compact, in the same dev3 turn. */
+export const COMPACT_RESUME_TYPE = "dev3.compact-resume";
+export const COMPACT_RESUME =
+	"[dev3] The conversation was compacted at your request. Go on with the task now from the next step in the summary, and do not treat the compaction as the end of the task. If your last reply asked the user something, repeat the question in one line and stop. If nothing is left to do, say so in one line.";
 
 type CompactState = { kind: "idle" | "requested" | "running" | "done" | "skipped" } | { kind: "failed"; error: string } | { kind: "stopped" };
 
@@ -34,17 +42,26 @@ export interface CompactHandle {
 	factory: ExtensionFactory;
 	/** The notice for the next turn, read as the turn ends. */
 	notice(): string | null;
+	/** Whether the agent should be resumed now: its request was met by a compaction after its last reply. True once. */
+	takeResume(): boolean;
 }
 
 /** `onCompaction` gets the compaction's end, which the turn waits for before it reports. */
 export function compactExtension(onCompaction: (done: Promise<void>) => void): CompactHandle {
 	let state: CompactState = { kind: "idle" };
 	let instructions = "";
+	// A reply after pi's own compaction means the run already went on from the summary: no resume is owed.
+	let repliedSince = false;
+	let resumed = false;
 	const factory: ExtensionFactory = (pi) => {
 		// pi's own compaction after the request (its hard limit, mid-run) already freed the context: ours would be redundant.
 		pi.on("session_compact", () => {
 			if (state.kind === "requested") state = { kind: "skipped" };
 			else if (state.kind === "running") state = { kind: "done" };
+			repliedSince = false;
+		});
+		pi.on("message_end", (event) => {
+			if (event.message.role === "assistant") repliedSince = true;
 		});
 		pi.on("session_compact_failed", (event) => {
 			if (state.kind === "running") state = event.aborted ? { kind: "stopped" } : { kind: "failed", error: event.errorMessage || "unknown error" };
@@ -73,7 +90,7 @@ export function compactExtension(onCompaction: (done: Promise<void>) => void): C
 			label: "Compact",
 			exposure: "model-only",
 			description:
-				"Summarise the conversation so far to free most of your context. It runs when you finish this turn, at most once per turn. Once the meter says you are over the soft limit, free space with context_edit or compact before a step that could reach pi's compaction point, unless the user is deliberately testing how the context fills. Never lose the task: the instructions must keep the user's goal, their constraints, what is done, and the concrete next step (file paths, line numbers).",
+				"Summarise the conversation so far to free most of your context. It runs when you finish your reply, at most once per turn, and dev3 then resumes you from the summary at once, without waiting for the user. Once the meter says you are over the soft limit, free space with context_edit or compact before a step that could reach pi's compaction point, unless the user has said they are testing how the context fills. Never lose the task: the instructions must keep the user's goal, their constraints, what is done, and the concrete next step (file paths, line numbers).",
 			promptSnippet: "Summarise the conversation to free context, once you finish this turn",
 			parameters: {
 				type: "object",
@@ -81,12 +98,20 @@ export function compactExtension(onCompaction: (done: Promise<void>) => void): C
 				additionalProperties: false,
 			} as never,
 			async execute(_toolCallId: string, params: { instructions?: string }) {
-				if (state.kind !== "idle") return { content: [{ type: "text" as const, text: COMPACT_REFUSED }], details: { requested: false } };
+				if (state.kind !== "idle") {
+					const text = state.kind === "done" || state.kind === "skipped" ? COMPACT_REFUSED_RAN : COMPACT_REFUSED;
+					return { content: [{ type: "text" as const, text }], details: { requested: false } };
+				}
 				state = { kind: "requested" };
 				instructions = (params.instructions ?? "").trim();
 				return { content: [{ type: "text" as const, text: COMPACT_REQUESTED }], details: { requested: true } };
 			},
 		});
 	};
-	return { factory, notice: () => compactNotice(state) };
+	const takeResume = () => {
+		const owed = !resumed && (state.kind === "done" || (state.kind === "skipped" && !repliedSince));
+		if (owed) resumed = true;
+		return owed;
+	};
+	return { factory, notice: () => compactNotice(state), takeResume };
 }

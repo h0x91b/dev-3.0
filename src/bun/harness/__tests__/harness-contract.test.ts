@@ -339,8 +339,11 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			astraSwitchMeters: string[][][];
 			hard: { outcomes: string[]; compactions: number };
 			roomy: { outcomes: string[]; compactions: number };
-			own: { outcome: string; toolResults: string[]; summaries: string[]; askedWith: boolean[] };
+			own: { outcome: string; lastText: string; resumes: number; toolResults: string[]; summaries: string[]; askedWith: boolean[] };
 			ownStop: { outcome: string; compactions: number; notices: string[]; toldNext: boolean };
+			resume: { outcome: string; lastText: string; toolResults: string[]; compactions: number; resumes: number; users: number };
+			compactAsk: { asked: string | null; compactions: number; resumes: number; stopped: boolean };
+			midRun: { outcome: string; lastText: string; order: string[] };
 		};
 		const WORDS = " · over the 20% soft limit, pi compacts at 75%: before a step that could reach 75%, free space with context_edit or compact (keep goal, constraints, progress, next step)";
 		const percentOf = (line: string) => Number(line.match(/\((\d+)%\)/)?.[1] ?? Number.NaN);
@@ -439,14 +442,48 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		it("runs the model's compact once, when it settles, with its instructions, and refuses a second call", () => {
 			const { own } = output<Out>("context-limits");
 			expect(own.outcome).toBe("settled");
+			// Resumed once after its compaction; nothing was left to do (review 2709 N3).
+			expect(own.resumes).toBe(1);
+			expect(own.lastText).toBe("nothing is left to do");
 			expect(own.toolResults).toEqual([
-				"compact: Compaction requested: dev3 runs it when you finish this turn, unless pi has compacted by then. Your next turn then starts from a summary of the conversation so far. To free space now, use context_edit.",
+				"compact: Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you at once from the summary, without waiting for the user. To free space now, use context_edit.",
 				"compact: compact was already called in this turn; it runs once, when you finish.",
 			]);
 			expect(own.summaries).toHaveLength(1);
 			expect(own.summaries[0]).toContain("Summary: the user asked twice");
 			expect(own.askedWith.length).toBeGreaterThan(0);
 			expect(own.askedWith).not.toContain(false);
+		});
+
+		it("resumes the agent in the same turn after its own compact: a chunked read goes on from the line the summary saved", () => {
+			const { resume } = output<Out>("context-limits");
+			expect(resume.outcome).toBe("settled");
+			expect(resume.compactions).toBe(1);
+			expect(resume.resumes).toBe(1);
+			expect(resume.toolResults.map((line) => line.split("\n")[0])).toEqual([
+				"read: line one",
+				"compact: Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you at once from the summary, without waiting for the user. To free space now, use context_edit.",
+				"read: line three",
+			]);
+			expect(resume.lastText).toBe("resumed chunks.txt at line 3");
+			// No user message was added: the resume is a hidden custom message.
+			expect(resume.users).toBe(1);
+		});
+
+		it("lets pi's own compaction mid-run go on by itself", () => {
+			const { midRun } = output<Out>("context-limits");
+			expect(midRun.outcome).toBe("settled");
+			expect(midRun.order.slice(-3)).toEqual(["toolResult", "compaction", "assistant"]);
+			expect(midRun.lastText).toMatch(/^done after/);
+		});
+
+		it("does not resume a turn that ended on a question after the agent's compact: the answer is the user's (review 2709 W1)", () => {
+			const { compactAsk } = output<Out>("context-limits");
+			expect(compactAsk.asked).toBe("Which database should I set up?");
+			expect(compactAsk.compactions).toBe(1);
+			expect(compactAsk.resumes).toBe(0);
+			// No resumed run was cut at the question, so nothing reads as stopped.
+			expect(compactAsk.stopped).toBe(false);
 		});
 
 		it("stops the model's compaction with the turn, and tells the next turn it did not happen (review 2690 W1, N4)", () => {
@@ -572,7 +609,6 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.failed.error).toMatch(/could not restore the earlier message/);
 		expect(out.undone).toBe(1);
 	});
-
 
 	it("runs a subagent at the effort its call asked for, else at the task's, and refuses one its model does not take (H9)", () => {
 		const { subagents } = output<{ subagents: { outcome: string; childEfforts: string[]; toolResults: string[]; started: string[]; childFiles: number } }>("thinking-level");

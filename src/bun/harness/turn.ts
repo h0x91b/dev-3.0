@@ -21,7 +21,7 @@ import { withoutTerminalSkills } from "./skills";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SubagentPool, subagentExtension } from "./subagents";
 import { branchForEdit, undoUnsentEdit } from "./edit";
-import { COMPACT_NOTICE_TYPE, type CompactHandle, compactExtension } from "./compact-tool";
+import { COMPACT_NOTICE_TYPE, COMPACT_RESUME, COMPACT_RESUME_TYPE, type CompactHandle, compactExtension } from "./compact-tool";
 import { type HarnessContextLimits, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
 
@@ -719,6 +719,9 @@ export function startHarnessTurn(
 		if (request.compact) await session.compact(request.compact.instructions || undefined);
 		else await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
 		if (compaction) await compaction;
+		// The agent compacted to go on working: it resumes from the summary in this turn, never waiting for a user message.
+		// A turn that ended waiting for the user (a question, a parked batch) stays ended: the answer is theirs (review 2709 W1).
+		if (!aborted && !finished && !question && !parked && compact?.takeResume()) await session.sendCustomMessage({ customType: COMPACT_RESUME_TYPE, content: COMPACT_RESUME, display: false }, { triggerTurn: true });
 		finish(aborted ? "aborted" : "settled");
 	};
 

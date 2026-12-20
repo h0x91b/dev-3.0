@@ -301,9 +301,9 @@ const percent = (fraction: number) => Math.round(fraction * 100);
  * What a meter line at or above the soft limit adds: fixed words that say what to do, the same each time. A line an
  * older build pinned (`repeat: false`) keeps the words it was sent with.
  */
-export function softLimitWords(limits: SoftLimit | LineLimits): string {
+export function softLimitWords(limits: LineLimits): string {
 	const soft = percent(limits.soft);
-	if ((limits as Partial<LineLimits>).repeat === false) {
+	if (!limits.repeat) {
 		const words = `over the ${soft}% soft limit: free space with context_list and context_edit, or compact`;
 		return limits.compactsAt === null ? words : `${words} (pi compacts at ${percent(limits.compactsAt)}%)`;
 	}
@@ -314,7 +314,7 @@ export function softLimitWords(limits: SoftLimit | LineLimits): string {
 }
 
 /** One line, in the same words every time, so the model can rely on it. */
-export function formatMeter(meter: Meter, softLimit: SoftLimit | LineLimits | null = null): string {
+export function formatMeter(meter: Meter, softLimit: LineLimits | null = null): string {
 	const parts = [`message ${meter.message}`, `call ${meter.call}`];
 	if (meter.contextWindow !== null) {
 		parts.push(
@@ -348,7 +348,7 @@ export function withMeters<M extends MeterMessage>(
 	hidden: readonly MeterHidden[],
 	contextWindow: number | null,
 	pricing: MeterPricing,
-	limitsAt: SoftLimit | LineLimits | null | ((end: number) => SoftLimit | LineLimits | null) = null,
+	limitsAt: LineLimits | null | ((end: number) => LineLimits | null) = null,
 ): (M | MeterLine)[] {
 	let before: number | null = null;
 	let beforeLimits: SoftLimit | null = null;
@@ -357,8 +357,7 @@ export function withMeters<M extends MeterMessage>(
 		const meter = meterAt(context, end, hidden, contextWindow, pricing);
 		const now = fullness(meter);
 		const past = limits !== null && now !== null && now >= limits.soft;
-		const repeats = (limits as Partial<LineLimits> | null)?.repeat !== false;
-		const says = past && (repeats || !(before !== null && before >= limits.soft && beforeLimits !== null && sameLimits(beforeLimits, limits)));
+		const says = past && (limits.repeat || !(before !== null && before >= limits.soft && beforeLimits !== null && sameLimits(beforeLimits, limits)));
 		before = now;
 		beforeLimits = limits;
 		return { role: "custom", customType: METER_CUSTOM_TYPE, content: formatMeter(meter, says ? limits : null), display: false, timestamp: context[end - 1]?.timestamp ?? 0 };
