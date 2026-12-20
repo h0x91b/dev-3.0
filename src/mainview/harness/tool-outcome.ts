@@ -73,24 +73,27 @@ export function toolCount(name: string, args: Record<string, unknown>, result: H
 	if (name === "bash") {
 		const command = str(args.command);
 		if (!GREP_COMMAND.test(command) || GREP_RESHAPED.test(command.replace(QUOTED, "''")) || command.includes("\n")) return null;
-		const count = result.lines ?? result.text.split("\n").filter((line) => line.trim()).length;
+		// Counted the way a clipped result is, so a result does not change its count when it grows past the clip.
+		const count = result.text.trim() === "(no output)" ? 0 : bodyLines(result);
 		return count ? { kind: "count", unit: "matches", count } : { kind: "none", unit: "matches" };
 	}
 	return null;
 }
 
-/** A call's duration in the locale's narrow units: "0.1s", "6.2s", "21s", "1m 12s"; `whole` rounds to seconds, at least one. */
+/** A call's duration in the locale's narrow units: "0.1s", "6.2s", "21s", "1m 12s", "1h 5m"; `whole` rounds to seconds, at least one. */
 export function formatDuration(durationMs: number, locale: string, { whole = false }: { whole?: boolean } = {}): string {
 	const seconds = durationMs / 1000;
-	const unit = (value: number, name: "second" | "minute", digits = 0) =>
+	const unit = (value: number, name: "second" | "minute" | "hour", digits = 0) =>
 		new Intl.NumberFormat(locale, { style: "unit", unit: name, unitDisplay: "narrow", maximumFractionDigits: digits }).format(value);
 	if (seconds < 59.5) {
 		if (whole) return unit(Math.max(1, Math.round(seconds)), "second");
 		return seconds < 9.95 ? unit(Math.max(0.1, Math.round(seconds * 10) / 10), "second", 1) : unit(Math.round(seconds), "second");
 	}
 	const total = Math.round(seconds);
-	const rest = total % 60;
-	return rest ? `${unit(Math.floor(total / 60), "minute")} ${unit(rest, "second")}` : unit(total / 60, "minute");
+	const pair = (big: number, bigUnit: "minute" | "hour", small: number, smallUnit: "second" | "minute") => (small ? `${unit(big, bigUnit)} ${unit(small, smallUnit)}` : unit(big, bigUnit));
+	if (total < 3600) return pair(Math.floor(total / 60), "minute", total % 60, "second");
+	const minutes = Math.round(total / 60);
+	return pair(Math.floor(minutes / 60), "hour", minutes % 60, "minute");
 }
 
 /** The calls a later call redid: the same command, the same file changed or read. Unknown tools compare all their args. */

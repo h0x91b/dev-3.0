@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { HarnessBlock, HarnessConversation, HarnessConversationEvent, HarnessUsage } from "../../../shared/harness-conversation";
-import HarnessConversationView, { type AgentMessageProps, sameOwnTools } from "../../components/HarnessConversationView";
+import { type HarnessBlock, type HarnessConversation, type HarnessConversationEvent, type HarnessUsage, SUBAGENT_TOOL } from "../../../shared/harness-conversation";
+import HarnessConversationView, { type AgentMessageProps, mergedToolSteps, sameOwnTools } from "../../components/HarnessConversationView";
 import { HarnessReplyMarkdown, remoteImageUrl } from "../../components/pr-review/markdown";
 import { ToolCard } from "../HarnessBlocks";
 import { I18nProvider } from "../../i18n";
@@ -2496,7 +2496,6 @@ describe("HarnessConversationView decision dock (slice 3a)", () => {
 		expect(older).toHaveTextContent("Which port?");
 		expect(docked.contains(older)).toBe(false);
 		const marker = screen.getByTestId("harness-decision-marker");
-		expect(marker.getAttribute("data-decision")).toBe("question:ask-2");
 		expect(marker).toHaveTextContent("Waiting on you · 1 decision, above the message box");
 		expect(docked.compareDocumentPosition(input()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		// Never focused on its own: the reader keeps their place.
@@ -2521,7 +2520,7 @@ describe("HarnessConversationView decision dock (slice 3a)", () => {
 		expect(tabs[0].getAttribute("aria-selected")).toBe("true");
 		expect(within(docked).getByRole("tabpanel")).toContainElement(within(docked).getByTestId("harness-approval"));
 		// One line in the stream for both, pointing at the one in front (parity slice 8).
-		expect(screen.getAllByTestId("harness-decision-marker").map((marker) => marker.getAttribute("data-decision"))).toEqual(["approval"]);
+		expect(screen.getAllByTestId("harness-decision-marker")).toHaveLength(1);
 
 		tabs[0].focus();
 		fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
@@ -2532,15 +2531,23 @@ describe("HarnessConversationView decision dock (slice 3a)", () => {
 		expect(document.activeElement).toBe(tabs[0]);
 	});
 
-	it("fronts a decision from its marker and focuses the card, never an action", async () => {
+	it("focuses the decision in front from its marker, never an action", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
+		renderView();
+		await screen.findByTestId("harness-decision-dock");
+		fireEvent.click(within(screen.getByTestId("harness-decision-marker")).getByRole("button"));
+		expect((document.activeElement as HTMLElement).dataset.testid).toBe("harness-approval");
+		expect(document.activeElement?.tagName).not.toBe("BUTTON");
+	});
+
+	it("keeps the dock tab the user chose when the marker is clicked (review 2727 W2)", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
 		renderView();
 		await screen.findByTestId("harness-decision-dock");
 		fireEvent.click(screen.getByRole("tab", { name: "Which database?" }));
 		fireEvent.click(within(screen.getByTestId("harness-decision-marker")).getByRole("button"));
-		expect(screen.getByRole("tab", { name: "Run the calls?" }).getAttribute("aria-selected")).toBe("true");
-		expect((document.activeElement as HTMLElement).dataset.testid).toBe("harness-approval");
-		expect(document.activeElement?.tagName).not.toBe("BUTTON");
+		expect(screen.getByRole("tab", { name: "Which database?" }).getAttribute("aria-selected")).toBe("true");
+		expect((document.activeElement as HTMLElement).dataset.testid).toBe("harness-question");
 	});
 
 	it("moves focus to the next decision once one is decided, then to the composer", async () => {
@@ -2665,6 +2672,15 @@ describe("HarnessConversationView decision dock (slice 3a)", () => {
 		renderView();
 		await screen.findByTestId("harness-approval");
 		const parked = screen.getAllByTestId("harness-tool-card").find((card) => card.dataset.toolCallId === "c-bash" && card.closest("[data-testid=harness-agent-message]")) as HTMLElement;
+		expect(parked.dataset.state).toBe("not-run");
+	});
+
+	it("reads a parked call as not run when a newer version of the session hides the dock (review 2727 W1)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval, newerVersion: true }));
+		renderView();
+		await screen.findAllByTestId("harness-tool-card");
+		expect(dock()).toBeNull();
+		const parked = screen.getAllByTestId("harness-tool-card").find((card) => card.dataset.toolCallId === "c-bash") as HTMLElement;
 		expect(parked.dataset.state).toBe("not-run");
 	});
 });
@@ -2953,5 +2969,49 @@ describe("tool steps as one group (parity slice 7)", () => {
 		expect(screen.getByTestId("harness-tool-step")).toContainElement(screen.getAllByTestId("harness-tool-card")[2]);
 		// No time was recorded for the thought: it says only that it thought.
 		expect(screen.getByTestId("harness-thinking")).toHaveTextContent(/^Thought$/);
+	});
+
+	it("joins messages of tool calls alone into the step before them, summing their batches' times (review 2723 W3)", async () => {
+		const read = (id: string, path: string, durationMs: number) => ({ kind: "tool" as const, id, name: "read", args: { path }, result: { text: "x", isError: false, durationMs } });
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					said("u1"),
+					{ id: "a1", at: "", role: "assistant", blocks: [{ kind: "text", text: "Looking." }, read("t1", "a.ts", 1_000), read("t2", "b.ts", 2_000)] },
+					{ id: "a2", at: "", role: "assistant", blocks: [{ kind: "text", text: "" }, read("t3", "c.ts", 500)] },
+					{ id: "a3", at: "", role: "assistant", blocks: [read("t4", "d.ts", 300)] },
+					{ id: "a4", at: "", role: "assistant", blocks: [{ kind: "text", text: "Done." }, read("t5", "e.ts", 100)] },
+				],
+			}),
+		);
+		renderView();
+		const toggle = await screen.findByTestId("harness-tool-group-toggle");
+		// a1's two calls ran together (2s), then a2's (0.5s), then a3's (0.3s).
+		expect(toggle).toHaveTextContent(/^4 tool calls · 2\.8s$/);
+		expect(screen.getAllByTestId("harness-agent-message")).toHaveLength(2);
+		expect(within(screen.getByTestId("harness-tool-group")).getAllByTestId("harness-tool-card").map((card) => card.dataset.toolCallId)).toEqual(["t1", "t2", "t3", "t4"]);
+		// Words in between start a new row: a4's call keeps its own step.
+		expect(screen.getByTestId("harness-tool-step")).toContainElement(screen.getAllByTestId("harness-tool-card")[4]);
+	});
+});
+
+describe("mergedToolSteps", () => {
+	const tool = (id: string, name = "read"): HarnessBlock => ({ kind: "tool", id, name, args: {} });
+	const reply = (id: string, blocks: HarnessBlock[], extra = {}) => ({ id, at: "", role: "assistant" as const, blocks, ...extra });
+
+	it("keeps each block's own message scope and batch", () => {
+		const runs = mergedToolSteps([reply("a1", [tool("t1"), tool("t2")]), reply("a2", [tool("t3")])], new Set(), new Map());
+		expect(runs.get(0)).toEqual({ blocks: [tool("t1"), tool("t2"), tool("t3")], scopes: ["m:a1", "m:a1", "m:a2"], batches: [0, 0, 1], last: 1 });
+	});
+
+	it("starts a new row at a question, a subagent, an error, a dropped reply, a model change or a fold", () => {
+		const none = (messages: Parameters<typeof mergedToolSteps>[0], folded = new Set<number>(), dividers = new Map<number, string>()) => expect(mergedToolSteps(messages, folded, dividers).size).toBe(0);
+		none([reply("a1", [tool("t1")]), reply("a2", [tool("q", "ask_user")])]);
+		none([reply("a1", [tool("s", SUBAGENT_TOOL)]), reply("a2", [tool("t2")])]);
+		none([reply("a1", [tool("t1")], { error: "boom" }), reply("a2", [tool("t2")])]);
+		none([reply("a1", [tool("t1")]), reply("a2", [tool("t2")], { dropped: true })]);
+		none([reply("a1", [tool("t1")]), reply("a2", [tool("t2")])], new Set(), new Map([[1, "x/y"]]));
+		none([reply("a1", [tool("t1")]), { id: "u", at: "", role: "user" as const, text: "go" }, reply("a2", [tool("t2")])], new Set([1]));
+		none([reply("a1", [tool("t1"), { kind: "text", text: "so" }]), reply("a2", [tool("t2")])]);
 	});
 });

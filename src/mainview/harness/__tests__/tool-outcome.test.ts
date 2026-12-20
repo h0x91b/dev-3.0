@@ -41,6 +41,13 @@ describe("toolCount: what a finished call came to (parity slice 7)", () => {
 		expect(toolCount("bash", { command: "bun test" }, ok("✓ all"))).toBeNull();
 	});
 
+	it("counts a search command's output the same before and after the host clips it", () => {
+		const whole = toolCount("bash", { command: "rg -n x" }, ok("a:1:x\nb:2:y\n"));
+		expect(whole).toEqual({ kind: "count", unit: "matches", count: 2 });
+		expect(toolCount("bash", { command: "rg -n x" }, ok("b:2:y\n", { lines: 2 }))).toEqual(whole);
+		expect(toolCount("bash", { command: "rg -n x" }, ok("(no output)"))).toEqual({ kind: "none", unit: "matches" });
+	});
+
 	it("names a failed bash call's exit code, and nothing for a call that never ran", () => {
 		expect(toolCount("bash", { command: "bun test" }, { text: "×\nCommand exited with code 1", isError: true, exitCode: 1 })).toEqual({ kind: "exit", code: 1 });
 		expect(toolCount("read", { path: "a" }, { text: "ENOENT", isError: true })).toBeNull();
@@ -56,6 +63,9 @@ describe("formatDuration", () => {
 		expect(formatDuration(21_400, "en")).toBe("21s");
 		expect(formatDuration(72_000, "en")).toBe("1m 12s");
 		expect(formatDuration(120_000, "en")).toBe("2m");
+		expect(formatDuration(3_900_000, "en")).toBe("1h 5m");
+		expect(formatDuration(7_200_000, "en")).toBe("2h");
+		expect(formatDuration(3_599_400, "en")).toBe("59m 59s");
 		expect(formatDuration(8_400, "en", { whole: true })).toBe("8s");
 		expect(formatDuration(200, "en", { whole: true })).toBe("1s");
 	});

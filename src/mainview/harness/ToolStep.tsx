@@ -26,6 +26,10 @@ export interface ToolGroupCall {
 	/** The agent reads a summary of its result instead (H10c): a folded step still says so. */
 	summarized?: boolean;
 	durationMs?: number;
+	/** Its message's item scope, when the step spans several messages; the surrounding scope otherwise. */
+	scope?: string | null;
+	/** Which of the step's messages it came from: each is one parallel batch. */
+	batch?: number;
 	node: ReactNode;
 }
 
@@ -52,12 +56,14 @@ export function ToolStep({ calls, active, taskId }: { calls: readonly ToolGroupC
 	const waiting = calls.filter((call) => call.state === "waiting").length;
 	const summarized = calls.filter((call) => call.summarized).length;
 	const needsLook = calls.some((call) => call.state !== "done" && !(call.state === "failed" && fixedIds.has(call.id)));
-	const openInline = shared !== null && calls.some((call) => shared.open.has(scopedItemId(scope, call.id)));
-	const inFront = front !== null && calls.some((call) => itemPanelId(taskId, scopedItemId(scope, call.id)) === front);
+	const itemOf = (call: ToolGroupCall) => scopedItemId(call.scope === undefined ? scope : call.scope, call.id);
+	const openInline = shared !== null && calls.some((call) => shared.open.has(itemOf(call)));
+	const inFront = front !== null && calls.some((call) => itemPanelId(taskId, itemOf(call)) === front);
 	const open = !grouped || (chosen ?? (active || needsLook || openInline || inFront));
-	const timed = calls.filter((call) => call.durationMs !== undefined);
-	// A step is one message's calls, and pi runs those in parallel: the step took as long as its longest call.
-	const took = running === 0 && waiting === 0 && timed.length > 0 ? formatDuration(Math.max(...timed.map((call) => call.durationMs ?? 0)), locale) : null;
+	// pi runs one message's calls in parallel and its messages one after another: each batch took its longest call.
+	const longest = new Map<number, number>();
+	for (const call of calls) if (call.durationMs !== undefined) longest.set(call.batch ?? 0, Math.max(longest.get(call.batch ?? 0) ?? 0, call.durationMs));
+	const took = running === 0 && waiting === 0 && longest.size > 0 ? formatDuration([...longest.values()].reduce((sum, ms) => sum + ms, 0), locale) : null;
 	const failedPart =
 		failed.length === 0
 			? []
@@ -87,8 +93,8 @@ export function ToolStep({ calls, active, taskId }: { calls: readonly ToolGroupC
 				data-testid="harness-tool-group-toggle"
 			>
 				<span aria-hidden="true" className="flex shrink-0 items-center gap-[3px]">
-					{calls.slice(0, MAX_DOTS).map((call) => (
-						<span key={call.id} className={`size-[7px] rounded-full ${DOT_CLASS[call.state]}`} />
+					{calls.slice(0, MAX_DOTS).map((call, index) => (
+						<span key={index} className={`size-[7px] rounded-full ${DOT_CLASS[call.state]}`} />
 					))}
 				</span>
 				<span className="min-w-0 truncate font-semibold tabular-nums text-fg">{summary}</span>
