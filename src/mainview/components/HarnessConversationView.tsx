@@ -547,7 +547,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 		}
 		if (block.kind === "thinking") {
 			endStep();
-			shown.push(<ThinkingCard key={index} text={block.text} redacted={block.redacted} shortened={"shortened" in block && block.shortened} streaming={open} durationMs={block.durationMs} />);
+			shown.push(<ThinkingCard key={index} text={block.text} projectId={projectId} taskId={taskId} redacted={block.redacted} shortened={"shortened" in block && block.shortened} streaming={open} durationMs={block.durationMs} />);
 			return;
 		}
 		const live = tools[block.id];
