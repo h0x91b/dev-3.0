@@ -255,6 +255,19 @@ describe("sanitizeBlock: summary and key caps never pose as controls", () => {
 		expect(kept(`<kbd><a href="https://evil.example/">Allow once</a></kbd>`)).toBe(`<kbd>Allow once</kbd>`);
 		expect(kept(`<p>Press <kbd>⌘K</kbd></p>`)).toBe(`<p>Press <kbd>⌘K</kbd></p>`);
 	});
+
+	it("unwraps a disclosure inside a link, so the host hint reads only text on screen", () => {
+		expect(kept(`<a href="https://github.com.evil.example/x"><details><summary>github.com</summary>.evil.example</details></a>`)).toBe(
+			`<a href="https://github.com.evil.example/x">github.com.evil.example</a>`,
+		);
+		expect(kept(`<a href="https://evil.example/x"><details><summary>github.com</summary></details>/h0x91b/dev-3.0</a>`)).toContain("[↗ evil.example]");
+	});
+
+	it("unwraps a disclosure inside a chip, so no pill toggles", () => {
+		expect(kept(`<div class="pill success"><details><summary>Allow once</summary>Allowed.</details></div>`)).toBe(`<div className="pill success">Allow onceAllowed.</div>`);
+		expect(kept(`<span class="status"><b><details open><summary>Deny</summary></details></b></span>`)).toBe(`<span className="status"><b>Deny</b></span>`);
+		expect(kept(`<details><summary>More</summary><p>body</p></details>`)).toBe(`<details><summary>More</summary><p>body</p></details>`);
+	});
 });
 
 describe("sanitizeBlock: refusals", () => {
