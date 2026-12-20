@@ -259,6 +259,7 @@ const harness = {
 	"harness.copyFailedShort": "Error",
 	"harness.imageUntitled": "Imagen",
 	"harness.uiBlockPending": "Dibujando el bloque…",
+	"harness.uiBlockPendingTooLarge": "Demasiado grande para dibujarlo. Al terminar se mostrará su código.",
 	"harness.uiBlockTokens_one": "≈{count} token",
 	"harness.uiBlockTokens_many": "≈{count} tokens",
 	"harness.uiBlockTokens_other": "≈{count} tokens",

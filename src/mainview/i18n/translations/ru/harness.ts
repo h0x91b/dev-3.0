@@ -297,6 +297,7 @@ const harness = {
 	"harness.copyFailedShort": "Ошибка",
 	"harness.imageUntitled": "Изображение",
 	"harness.uiBlockPending": "Рисую блок…",
+	"harness.uiBlockPendingTooLarge": "Блок слишком большой. Когда он допишется, покажу исходный код.",
 	"harness.uiBlockTokens_one": "≈{count} токен",
 	"harness.uiBlockTokens_few": "≈{count} токена",
 	"harness.uiBlockTokens_many": "≈{count} токенов",

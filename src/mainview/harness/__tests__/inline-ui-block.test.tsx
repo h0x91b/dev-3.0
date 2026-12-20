@@ -99,6 +99,39 @@ describe("```dev3 inline UI blocks in a harness reply", () => {
 		expect(block).toHaveTextContent("tail");
 	});
 
+	it("draws inside a single open wrapper as its children close, and finishes without remounting the wrapper", async () => {
+		const open = (html: string) => reply(`Status:\n\n\`\`\`dev3\n${html}`, true);
+		const head = `<div class="card stack"><h2>Release</h2><p>first</p>`;
+		const { rerender } = render(open(`${head}<p>sec`));
+		const block = await screen.findByTestId("harness-ui-block");
+		const card = block.querySelector(".card")!;
+		expect(card).not.toBeNull();
+		expect(block.children).toHaveLength(1);
+		expect(card).toHaveTextContent(/^Releasefirst$/);
+		expect(screen.queryByText(/sec|<p|<div/)).toBeNull();
+
+		rerender(open(`${head}<p>second</p><ul><li>one</li><li>tw`));
+		await waitFor(() => expect(card.querySelector("ul li")).toHaveTextContent("one"));
+		expect(card.querySelectorAll("li")).toHaveLength(1);
+
+		rerender(reply(fence(`${head}<p>second</p><ul><li>one</li><li>two</li></ul></div>`), true));
+		await waitFor(() => expect(screen.queryByTestId("harness-ui-block-pending")).toBeNull());
+		expect(screen.getByTestId("harness-ui-block")).toBe(block);
+		expect(block.querySelector(".card")).toBe(card);
+		expect(card.querySelectorAll("li")).toHaveLength(2);
+	});
+
+	it("says a block past the size cap will show as source, instead of silently dropping what it drew", async () => {
+		const open = (html: string) => reply(`\`\`\`dev3\n${html}`, true);
+		const { rerender } = render(open("<p>early</p><p>x"));
+		expect(await screen.findByTestId("harness-ui-block")).toHaveTextContent("early");
+		expect(screen.getByRole("status")).toHaveTextContent("Drawing block…");
+		rerender(open(`<p>early</p><p>${"x".repeat(25_000)}`));
+		await waitFor(() => expect(screen.queryByTestId("harness-ui-block")).toBeNull());
+		expect(screen.getByTestId("harness-ui-block-pending")).toHaveAttribute("data-too-large", "true");
+		expect(screen.getByRole("status")).toHaveTextContent("Too large to draw. Its source will show when it ends.");
+	});
+
 	it("frames a table so it scrolls inside the column, and opens links in a new tab", async () => {
 		render(reply(fence(`<table><tr><td><a href="https://example.test">x</a></td></tr></table>`)));
 		const block = await screen.findByTestId("harness-ui-block");
