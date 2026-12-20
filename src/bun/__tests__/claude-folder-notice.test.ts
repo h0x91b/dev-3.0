@@ -42,7 +42,7 @@ const agents = [
 ] as unknown as CodingAgent[];
 
 function probe(over: Partial<LoginProbe> = {}): LoginProbe {
-	return { platform: "linux", fileExists: () => false, keychainHasItem: async () => false, loginKeptOutOfGit: () => true, ...over };
+	return { platform: "linux", fileExists: () => false, keychainHasItem: async () => false, loginGitState: () => "out-of-git", ...over };
 }
 
 beforeEach(() => {
@@ -99,10 +99,18 @@ describe("claudeFolderNotice", () => {
 
 	it("reports a pin git would not ignore as refused off macOS, as the launch drops it", async () => {
 		resolveProjectEnv.mockResolvedValue({ CLAUDE_CONFIG_DIR: "/work/web/.claude" });
-		const loginKeptOutOfGit = vi.fn(() => false);
-		expect(await claudeFolderNotice(project, probe({ loginKeptOutOfGit }))).toEqual({ state: "refused", dir: "/work/web/.claude" });
-		expect(loginKeptOutOfGit).toHaveBeenCalledWith("/work/web/.claude");
-		expect(await claudeFolderNotice(project, probe({ platform: "darwin", loginKeptOutOfGit }))).toEqual({ state: "no-login", dir: "/work/web/.claude" });
+		const loginGitState = vi.fn(() => "exposed" as const);
+		expect(await claudeFolderNotice(project, probe({ loginGitState }))).toEqual({ state: "refused", dir: "/work/web/.claude", reason: "exposed" });
+		expect(loginGitState).toHaveBeenCalledWith("/work/web/.claude");
+		expect(await claudeFolderNotice(project, probe({ platform: "darwin", loginGitState }))).toEqual({ state: "no-login", dir: "/work/web/.claude" });
+	});
+
+	it("names a git failure as the reason, not a tracked login", async () => {
+		resolveProjectEnv.mockResolvedValue({ CLAUDE_CONFIG_DIR: "/work/web/.claude" });
+		expect(await claudeFolderNotice(project, probe({ loginGitState: () => "git-error" }))).toEqual({ state: "refused", dir: "/work/web/.claude", reason: "git-error" });
+		resolveProjectEnv.mockResolvedValue({});
+		loadSettings.mockResolvedValue({ agentEnvDefaults: { CLAUDE_CONFIG_DIR: "{projectPath}/.claude" } });
+		expect(await claudeFolderNotice(project, probe({ loginGitState: () => "git-error" }))).toEqual({ state: "refused", dir: "/work/web/.claude", reason: "git-error" });
 	});
 
 	it("says nothing when agents use ~/.claude and no project-folder default applies", async () => {
@@ -115,7 +123,7 @@ describe("claudeFolderNotice", () => {
 	it("reports a refused project-folder default with the folder that was refused", async () => {
 		resolveProjectEnv.mockResolvedValue({});
 		loadSettings.mockResolvedValue({ agentEnvDefaults: { CLAUDE_CONFIG_DIR: "{projectPath}/.claude/" } });
-		expect(await claudeFolderNotice(project, probe())).toEqual({ state: "refused", dir: "/work/web/.claude" });
+		expect(await claudeFolderNotice(project, probe({ loginGitState: () => "exposed" }))).toEqual({ state: "refused", dir: "/work/web/.claude", reason: "exposed" });
 	});
 
 	it("does not call a project's own cleared value a refusal", async () => {

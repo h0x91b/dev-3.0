@@ -79,9 +79,14 @@ async function listProjects(args: ParsedArgs, socketPath: string): Promise<void>
 	);
 }
 
-function claudeFolderLine({ state, dir }: ClaudeFolderNotice): string {
-	if (state === "refused") return `Claude folder: ~/.claude - git does not ignore ${dir}/.credentials.json, so ${dir} is not used`;
-	return state === "ready" ? `Claude folder: ${dir}` : `Claude folder: ${dir} (no login yet - the first Claude task asks you to sign in)`;
+function claudeFolderLine(notice: ClaudeFolderNotice): string {
+	const { dir } = notice;
+	if (notice.state === "refused") {
+		return notice.reason === "git-error"
+			? `Claude folder: ~/.claude - git could not check whether it ignores ${dir}/.credentials.json, so ${dir} is not used (run git status in the project to see why)`
+			: `Claude folder: ~/.claude - git does not ignore ${dir}/.credentials.json, so ${dir} is not used`;
+	}
+	return notice.state === "ready" ? `Claude folder: ${dir}` : `Claude folder: ${dir} (no login yet - the first Claude task asks you to sign in)`;
 }
 
 /** Print an add/clone result; an already-registered folder exits with its own code. */

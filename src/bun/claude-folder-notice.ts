@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { ACTIVE_STATUSES, type Project, type Task } from "../shared/types";
-import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../shared/claude-folder-notice";
+import type { ClaudeFolderNotice, ClaudeFolderRefusal, ClaudeFolderSwitchImpact } from "../shared/claude-folder-notice";
 import { expandAgentEnvDefault, withProjectClaudeConfigDir } from "../shared/agent-env-defaults";
 import { launchClaudeConfigLocation, normalizeClaudeConfigDir, pinnedClaudeConfigDir } from "../shared/claude-config-dir";
 import { taskRunningAgentIds } from "../shared/task-running-agent";
@@ -15,7 +15,7 @@ import { isAutoAccountId } from "../shared/agent-accounts";
 import * as data from "./data";
 import { claudeAccountRegistered } from "./agent-accounts";
 import { findConfig, getAllAgents, isClaudeCommand, resolveClaudePickLaunch } from "./agents";
-import { claudeLoginGitState } from "./claude-config-git";
+import { claudeLoginGitState, type ClaudeLoginGitState } from "./claude-config-git";
 import { createLogger } from "./logger";
 import { resolveProjectEnv } from "./repo-config";
 import { loadSettings } from "./settings";
@@ -82,15 +82,19 @@ export interface LoginProbe {
 	platform: string;
 	fileExists: (file: string) => boolean;
 	keychainHasItem: (service: string) => Promise<boolean>;
-	loginKeptOutOfGit: (dir: string) => boolean;
+	loginGitState: (dir: string) => ClaudeLoginGitState;
 }
 
 const realProbe: LoginProbe = {
 	platform: process.platform,
 	fileExists: existsSync,
 	keychainHasItem: (service) => keychainHasItem(service),
-	loginKeptOutOfGit: (dir) => claudeLoginGitState(dir) === "out-of-git",
+	loginGitState: (dir) => claudeLoginGitState(dir),
 };
+
+function refusal(state: ClaudeLoginGitState): ClaudeFolderRefusal {
+	return state === "git-error" ? "git-error" : "exposed";
+}
 
 /**
  * Whether Claude Code has a login for `dir`, reached through the `CLAUDE_CONFIG_DIR` value the
@@ -111,7 +115,10 @@ export async function claudeFolderNotice(project: Project, probe: LoginProbe = r
 		const dir = pinnedClaudeConfigDir(value, home, project.path);
 		if (dir && value !== undefined) {
 			// Off macOS the launch drops any pin, the project's own included, whose login git would show.
-			if (probe.platform !== "darwin" && !probe.loginKeptOutOfGit(dir)) return { state: "refused", dir };
+			if (probe.platform !== "darwin") {
+				const gitState = probe.loginGitState(dir);
+				if (gitState !== "out-of-git") return { state: "refused", dir, reason: refusal(gitState) };
+			}
 			return { state: (await claudeFolderHasLogin(dir, value, probe)) ? "ready" : "no-login", dir };
 		}
 		if ("CLAUDE_CONFIG_DIR" in env) return null;
@@ -119,7 +126,7 @@ export async function claudeFolderNotice(project: Project, probe: LoginProbe = r
 		const fallback = (await loadSettings()).agentEnvDefaults?.CLAUDE_CONFIG_DIR;
 		if (!fallback?.includes("{projectPath}")) return null;
 		const refusedDir = normalizeClaudeConfigDir(expandAgentEnvDefault(fallback, project, home), home, project.path);
-		return refusedDir ? { state: "refused", dir: refusedDir } : null;
+		return refusedDir ? { state: "refused", dir: refusedDir, reason: refusal(probe.loginGitState(refusedDir)) } : null;
 	} catch (err) {
 		log.warn("Could not work out the project's Claude folder (non-fatal)", { projectId: project.id, error: String(err) });
 		return null;
@@ -131,10 +138,16 @@ export async function claudeFolderNotice(project: Project, probe: LoginProbe = r
  * pins none the launch keeps: no pin, a non-Claude agent, a preset with its own `CLAUDE_CONFIG_DIR`, or a
  * picked account that wins over the folder. Reads the launch's own resolver, so the two agree.
  */
-async function taskClaudeFolder(task: Task, project: Project, projectEnv: Record<string, string>, home: string): Promise<string | null> {
+async function taskClaudeFolder(
+	task: Task,
+	project: Project,
+	projectEnv: Record<string, string>,
+	home: string,
+	agents: Awaited<ReturnType<typeof getAllAgents>>,
+): Promise<string | null> {
 	const { agentId, configId } = taskRunningAgentIds(task);
 	if (!agentId) return null;
-	const agent = (await getAllAgents()).find((a) => a.id === agentId);
+	const agent = agents.find((a) => a.id === agentId);
 	if (!agent) return null;
 	const config = findConfig(agent, configId);
 	if (!isClaudeCommand(config?.baseCommandOverride || agent.baseCommand, agent.agentFamily)) return null;
@@ -153,6 +166,7 @@ export async function claudeFolderSwitchImpact(enabled: boolean): Promise<Claude
 	const current = (await loadSettings()).agentEnvDefaults;
 	const next = withProjectClaudeConfigDir(current, enabled);
 	const home = homedir();
+	let agents: Awaited<ReturnType<typeof getAllAgents>> | undefined;
 	for (const project of await data.loadProjects()) {
 		try {
 			const before = await resolveProjectEnv(project);
@@ -161,7 +175,8 @@ export async function claudeFolderSwitchImpact(enabled: boolean): Promise<Claude
 			let active = 0;
 			for (const task of await data.loadTasks(project)) {
 				if (!ACTIVE_STATUSES.includes(task.status)) continue;
-				if ((await taskClaudeFolder(task, project, before, home)) !== (await taskClaudeFolder(task, project, after, home))) active++;
+				agents ??= await getAllAgents();
+				if ((await taskClaudeFolder(task, project, before, home, agents)) !== (await taskClaudeFolder(task, project, after, home, agents))) active++;
 			}
 			if (active === 0) continue;
 			impact.taskCount += active;

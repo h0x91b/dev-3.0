@@ -3,13 +3,15 @@
  * at add time. Absent when they use `~/.claude` because nothing pins another folder.
  * - `ready`: a pinned folder that already holds a Claude login.
  * - `no-login`: a pinned folder with no login yet; the first task asks the user to sign in.
- * - `refused`: off macOS, git would not ignore the folder's login file, so the global default is
- *   not applied or the launch drops the project's own pin, and agents keep `~/.claude`.
+ * - `refused`: off macOS, the folder's login file would not stay out of git, so the global default
+ *   is not applied or the launch drops the project's own pin, and agents keep `~/.claude`.
+ *   `reason` says why: git would track the file (`exposed`), or git could not answer (`git-error`).
  */
-export interface ClaudeFolderNotice {
-	state: "ready" | "no-login" | "refused";
-	dir: string;
-}
+export type ClaudeFolderNotice =
+	| { state: "ready" | "no-login"; dir: string }
+	| { state: "refused"; dir: string; reason: ClaudeFolderRefusal };
+
+export type ClaudeFolderRefusal = "exposed" | "git-error";
 
 /** Active tasks whose Claude folder the "Each project uses its own Claude folder" switch would change. */
 export interface ClaudeFolderSwitchImpact {

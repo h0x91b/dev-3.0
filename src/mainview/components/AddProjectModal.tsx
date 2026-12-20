@@ -191,7 +191,9 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 	function reportClaudeFolder(project: Project, notice: ClaudeFolderNotice | undefined) {
 		if (!notice) return;
 		const params = { name: project.name, dir: claudeFolderLabel(notice.dir, project) };
-		if (notice.state === "refused") toast.error(t("addProject.claudeFolderRefused", params), { source: "dashboard" });
+		if (notice.state === "refused") {
+			toast.error(t(notice.reason === "git-error" ? "addProject.claudeFolderGitError" : "addProject.claudeFolderRefused", params), { source: "dashboard" });
+		}
 		else toast.info(t(notice.state === "ready" ? "addProject.claudeFolderReady" : "addProject.claudeFolderNoLogin", params), { source: "dashboard" });
 	}
 

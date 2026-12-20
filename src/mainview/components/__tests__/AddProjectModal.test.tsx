@@ -715,13 +715,30 @@ describe("AddProjectModal", () => {
 			mockedApi.request.addProject.mockResolvedValue({
 				ok: true as const,
 				project: mockProject,
-				claudeFolder: { state: "refused", dir: "/base/my-repo/.claude" },
+				claudeFolder: { state: "refused", dir: "/base/my-repo/.claude", reason: "exposed" },
 			});
 			renderModal();
 			await user.click(screen.getByText("Browse..."));
 
 			expect(toast.error).toHaveBeenCalledWith(
 				"my-repo: Claude agents keep ~/.claude, because git does not ignore my-repo/.claude/.credentials.json, where the login would be saved.",
+				expect.anything(),
+			);
+		});
+
+		it("names a git failure instead of a tracked login", async () => {
+			const user = userEvent.setup();
+			mockedOpenFolderPickerMulti.mockResolvedValue(["/work/app"]);
+			mockedApi.request.addProject.mockResolvedValue({
+				ok: true as const,
+				project: mockProject,
+				claudeFolder: { state: "refused", dir: "/base/my-repo/.claude", reason: "git-error" },
+			});
+			renderModal();
+			await user.click(screen.getByText("Browse..."));
+
+			expect(toast.error).toHaveBeenCalledWith(
+				"my-repo: Claude agents keep ~/.claude, because git could not check whether it ignores my-repo/.claude/.credentials.json. Run git status in the project to see why.",
 				expect.anything(),
 			);
 		});

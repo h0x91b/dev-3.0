@@ -499,6 +499,7 @@ const settings = {
 	"addProject.claudeFolderReady": "{name}: Claude agents use {dir}, which has its own login.",
 	"addProject.claudeFolderNoLogin": "{name}: Claude agents use {dir}, which has no Claude login yet. The first Claude task asks you to sign in.",
 	"addProject.claudeFolderRefused": "{name}: Claude agents keep ~/.claude, because git does not ignore {dir}/.credentials.json, where the login would be saved.",
+	"addProject.claudeFolderGitError": "{name}: Claude agents keep ~/.claude, because git could not check whether it ignores {dir}/.credentials.json. Run git status in the project to see why.",
 	"addProject.autoConfigDone": "{name}: saved to .dev3/config.local.json: {fields}. Edit in Project Settings.",
 	"addProject.autoConfigNothing": "{name}: no install or dev command found, nothing was saved.",
 	"addProject.autoConfigExisting": "{name} is already configured, so auto-configure left it as is.",

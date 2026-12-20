@@ -501,6 +501,7 @@ const settings = {
 	"addProject.claudeFolderReady": "{name}: los agentes de Claude usan {dir}, que tiene su propio inicio de sesión.",
 	"addProject.claudeFolderNoLogin": "{name}: los agentes de Claude usan {dir}, que aún no tiene inicio de sesión de Claude. La primera tarea de Claude te pedirá iniciar sesión.",
 	"addProject.claudeFolderRefused": "{name}: los agentes de Claude siguen usando ~/.claude, porque git no ignora {dir}/.credentials.json, donde se guardaría el inicio de sesión.",
+	"addProject.claudeFolderGitError": "{name}: los agentes de Claude siguen usando ~/.claude, porque git no pudo comprobar si ignora {dir}/.credentials.json. Ejecuta git status en el proyecto para ver por qué.",
 	"addProject.autoConfigDone": "{name}: guardado en .dev3/config.local.json: {fields}. Puedes editarlo en los ajustes del proyecto.",
 	"addProject.autoConfigNothing": "{name}: no se encontró ningún comando de instalación ni de desarrollo; no se guardó nada.",
 	"addProject.autoConfigExisting": "{name} ya está configurado, así que la configuración automática no lo tocó.",

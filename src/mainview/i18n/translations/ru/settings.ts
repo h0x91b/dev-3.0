@@ -518,6 +518,7 @@ const settings = {
 	"addProject.claudeFolderReady": "{name}: агенты Claude используют {dir}, где есть свой вход.",
 	"addProject.claudeFolderNoLogin": "{name}: агенты Claude используют {dir}, где ещё нет входа в Claude. Первая задача Claude попросит войти.",
 	"addProject.claudeFolderRefused": "{name}: агенты Claude остаются на ~/.claude, потому что git не игнорирует {dir}/.credentials.json, куда сохранился бы вход.",
+	"addProject.claudeFolderGitError": "{name}: агенты Claude остаются на ~/.claude, потому что git не смог проверить, игнорирует ли он {dir}/.credentials.json. Запустите git status в проекте, чтобы узнать причину.",
 	"addProject.autoConfigDone": "{name}: в .dev3/config.local.json сохранено: {fields}. Изменить можно в настройках проекта.",
 	"addProject.autoConfigNothing": "{name}: команды установки и запуска не найдены, ничего не сохранено.",
 	"addProject.autoConfigExisting": "{name} уже настроен, автонастройка его не тронула.",
