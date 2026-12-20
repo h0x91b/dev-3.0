@@ -278,8 +278,10 @@ export function sanitizeBlock(source: string): SanitizedBlock {
 				continue;
 			}
 			const control = tag === "a" || tag === "summary";
-			// A key cap reads as a button: never inside a clickable tag.
-			if (tag === "kbd" && at.inControl) {
+			// A key cap reads as a button, and a disclosure hides text a link's host hint reads or toggles like one:
+			// neither inside a clickable tag, and no disclosure inside a chip.
+			const disclosure = tag === "details" || tag === "summary";
+			if (((tag === "kbd" || disclosure) && at.inControl) || (disclosure && at.inChip)) {
 				drop();
 				out.push(...walk(node.childNodes, inner));
 				continue;
