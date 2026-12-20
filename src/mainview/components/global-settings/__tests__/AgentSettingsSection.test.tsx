@@ -887,6 +887,17 @@ describe("AgentSettingsSection — dev3 response style", () => {
 		expect(onChange).toHaveBeenCalledWith("rich");
 	});
 
+	it("is one tab stop, and the arrows move focus with the checked level", async () => {
+		const user = userEvent.setup();
+		const onChange = renderStyle({ experimentalOwnHarness: true });
+		const radios = ["minimal", "balanced", "rich"].map((level) => screen.getByTestId(`harness-response-style-${level}`));
+		expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, 0, -1]);
+		radios[1].focus();
+		await user.keyboard("{ArrowRight}");
+		expect(onChange).toHaveBeenLastCalledWith("rich");
+		expect(document.activeElement).toBe(radios[2]);
+	});
+
 	it("marks the stored level", () => {
 		renderStyle({ experimentalOwnHarness: true, harnessResponseStyle: "minimal" });
 		expect(screen.getByTestId("harness-response-style-minimal").getAttribute("aria-checked")).toBe("true");

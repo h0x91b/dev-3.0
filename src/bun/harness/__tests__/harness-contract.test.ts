@@ -222,7 +222,15 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 	});
 
 	it("sends the response style as one appended message: per conversation, on a change, and after a compaction", () => {
-		const out = output<{ first: string[][]; same: string[][]; changed: string[][]; compacted: string[][]; stored: string[]; users: string[] }>("response-style");
+		const out = output<{
+			first: string[][];
+			same: string[][];
+			changed: string[][];
+			compacted: string[][];
+			stored: string[];
+			users: string[];
+			midRun: { outcome: string; lastText: string; replies: number; lastCall: string[]; order: string[] };
+		}>("response-style");
 		const styleMessages = (raw: string[]) => raw.filter((text) => text.includes("[dev3] Response style:"));
 		const callOf = (calls: string[][]) => calls[calls.length - 1];
 		// Turn one: the prompt, then the style, then the meter.
@@ -240,6 +248,18 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.stored).toEqual(["balanced", "rich", "rich"]);
 		// Never shown as something the user typed.
 		expect(out.users).toEqual(["one", "two", "three", "four"]);
+		// It says it is a preference, not a request to answer.
+		expect(styleMessages(callOf(out.first))[0]).toContain("not a request");
+	});
+
+	it("steers the response style back after pi's own compaction inside a run, before the next reply and with no extra call", () => {
+		const { midRun } = output<{ midRun: { outcome: string; lastText: string; replies: number; lastCall: string[]; order: string[] } }>("response-style");
+		expect(midRun.outcome).toBe("settled");
+		expect(midRun.lastText).toMatch(/^done after/);
+		// The read, then the reply after its result: the steer rides on that reply, it asks for none of its own.
+		expect(midRun.replies).toBe(2);
+		expect(midRun.order.slice(-4)).toEqual(["toolResult", "compaction", "dev3.response-style", "assistant"]);
+		expect(midRun.lastCall.filter((text) => text.includes("[dev3] Response style: Minimal"))).toHaveLength(1);
 	});
 
 	describe("H10a: the model edits its own context", () => {

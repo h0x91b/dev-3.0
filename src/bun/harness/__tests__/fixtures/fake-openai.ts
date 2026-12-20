@@ -173,6 +173,11 @@ function isMeter(message: ChatMessage): boolean {
 	return message.role === "user" && messageText(message).startsWith("[dev3 meter]");
 }
 
+/** dev3's response style, a standing note beside the user's prompt: never the prompt the scripts answer. */
+function isResponseStyle(message: ChatMessage): boolean {
+	return message.role === "user" && messageText(message).startsWith("[dev3] Response style:");
+}
+
 function messageText(message: ChatMessage | undefined): string {
 	if (!message) return "";
 	if (typeof message.content === "string") return message.content;
@@ -213,7 +218,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			// dev3's meters ride on every call as user messages: logged, then set aside so the scripts below see the
 			// conversation as a model would read it.
 			const meters = (body.messages ?? []).filter(isMeter).map(messageText);
-			const messages = (body.messages ?? []).filter((m) => !isMeter(m));
+			const messages = (body.messages ?? []).filter((m) => !isMeter(m) && !isResponseStyle(m));
 			const last = messages[messages.length - 1];
 			requests.push({
 				receivedAt: performance.now(),

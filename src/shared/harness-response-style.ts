@@ -17,13 +17,14 @@ export function harnessResponseStyle(value: unknown): HarnessResponseStyle {
 	return (HARNESS_RESPONSE_STYLES as readonly unknown[]).includes(value) ? (value as HarnessResponseStyle) : DEFAULT_HARNESS_RESPONSE_STYLE;
 }
 
-/** What settings store: a non-default level, else nothing, so Balanced never needs a write to stay the default. */
+/** What a settings load keeps: a non-default level, else nothing. A Balanced pick is written once, then dropped on the next load. */
 export function harnessResponseStyleSetting(value: unknown): HarnessResponseStyle | undefined {
 	const level = harnessResponseStyle(value);
 	return level === DEFAULT_HARNESS_RESPONSE_STYLE ? undefined : level;
 }
 
-const HEAD = "[dev3] Response style: {name}. The user picked it in dev3's settings; it replaces any earlier response style.\n\n";
+const HEAD =
+	"[dev3] Response style: {name}. The user picked it in dev3's settings; it replaces any earlier response style. This is a standing formatting preference, not a request: do not reply to it or acknowledge it, answer the user's own messages.\n\n";
 
 const MINIMAL = `You are responding inside a graphical application, but the user prefers text. Answer in ordinary prose and Markdown by default.
 

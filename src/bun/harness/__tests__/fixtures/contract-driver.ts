@@ -30,7 +30,7 @@ import { HarnessConversations } from "../../conversation";
 import { HarnessSignIns } from "../../sign-in";
 import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
-import { FAKE_ASK_GHOST_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { FAKE_ASK_GHOST_FILE, FAKE_BIG_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { composePrompt } from "../../prompt-pastes";
 import { FOLD_ENTRY_TYPE } from "../../context-fold";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
@@ -690,10 +690,36 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const changed = await turn("three", "rich");
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { reserveTokens: 127_990, keepRecentTokens: 1 } }));
 		const compacted = await turn("four", "rich");
+		// pi compacts by itself between a tool result and the next reply, inside one run: the 100-token window's
+		// hard limit is 50 %, and the big read's result alone passes it. Nothing starts a run there.
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-text", "fake-read-big"].map((id) => ({ id, contextWindow: 100 })) };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		writeFileSync(join(worktree, FAKE_BIG_FILE), "big file line\n".repeat(40));
+		const midLimits = { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.4, hard: 0.5 }, "small/fake-read-big": { soft: 0.4, hard: 0.5 } } };
+		const small = (prompt: string, id: string) =>
+			observe(worker, request({ sessionId: "style-mid", prompt, model: { provider: "small", id }, contextLimits: midLimits, responseStyle: "minimal" }));
+		await small("one", "fake-text");
+		const midRun = await small("two", "fake-read-big");
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 		writeFileSync(join(agentDir, "settings.json"), "{}");
 		await worker.terminate();
 		const view = (observed: TurnObservation) => observed.requests.filter((r) => r.meters.length > 0).map((r) => r.raw);
+		const midEntries = readFileSync(findHarnessSessionFile(sessionDir, "style-mid") as string, "utf8")
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => JSON.parse(line) as { type: string; customType?: string; message?: { role?: string } });
 		return {
+			midRun: {
+				outcome: midRun.result.outcome,
+				lastText: midRun.result.lastText,
+				replies: midRun.requests.filter((r) => r.meters.length > 0).length,
+				lastCall: view(midRun)[view(midRun).length - 1] ?? [],
+				order: midEntries.flatMap((entry) =>
+					entry.type === "compaction" ? ["compaction"] : entry.type === "custom_message" ? [entry.customType ?? "?"] : entry.type === "message" ? [entry.message?.role ?? "?"] : [],
+				),
+			},
 			first: view(first),
 			same: view(same),
 			changed: view(changed),
