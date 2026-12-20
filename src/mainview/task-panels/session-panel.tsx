@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranch } from "../../shared/types";
-import type { HarnessApproval, HarnessConversation } from "../../shared/harness-conversation";
+import type { HarnessConversation } from "../../shared/harness-conversation";
 import { useLocale, useT } from "../i18n";
+import type { TaskInlineDiffRequest } from "../components/task-inline-diff";
 import { useVisit } from "../harness/last-seen";
 import { formatAway, sinceYouLeft } from "../harness/since-you-left";
 import { runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
@@ -10,6 +11,7 @@ import { BRANCH_STATUS_POLL_TIMEOUT_MS, getDefaultTaskCompareRef, requestBranchS
 import { taskHasGitBar } from "../task-header/builtin-git";
 import type { TaskPanelProps } from "./registry";
 import { APPROVAL_DECISION, focusDecisionCard, questionDecision, showDecision } from "../harness/DecisionDock";
+import { pendingDecisions, waitingApproval } from "../harness/decision-count";
 
 export const SESSION_PANEL_ID = "builtin:session-panel";
 
@@ -39,33 +41,29 @@ export function revealDecision(taskId: string, decision: Decision): void {
 	if (card) focusDecisionCard(card);
 }
 
-/** An expired batch has no Run left: it is a record in the stream, not something to act on. */
-function waitingApproval(conversation: HarnessConversation): HarnessApproval | null {
-	return conversation.approval && !conversation.approval.expired ? conversation.approval : null;
-}
-
 /**
  * A dev3 task's Session tab: what needs the user, whether the agent is busy, and what the
  * branch changed. Read-only. It loads only while it is the tab on screen.
  */
-export function SessionPanel({ task, project, presentation }: TaskPanelProps) {
+export function SessionPanel({ task, project, presentation, openDiff }: TaskPanelProps) {
 	if (presentation !== "docked" || !task) return null;
-	return <SessionBody task={task} project={project} />;
+	return <SessionBody task={task} project={project} openDiff={openDiff} />;
 }
 
-function SessionBody({ task, project }: { task: Task; project: Project | undefined }) {
+function SessionBody({ task, project, openDiff }: { task: Task; project: Project | undefined; openDiff?: (request: TaskInlineDiffRequest) => void }) {
 	const t = useT();
 	const { state, live, reload } = useHarnessConversation(task.projectId, task.id);
 	const conversation = state.status === "ready" ? state.conversation : null;
 	const running = !!conversation && runningRunIdOf(conversation, live) !== null;
 	const hasGit = !!project && taskHasGitBar(project, task);
 	const files = useBranchFiles(task, project, hasGit);
+	const openFile = openDiff && project ? (path: string) => openDiff(fileDiffRequest(task, project, path)) : undefined;
 	// A pending decision is the one thing to act on, so the summary never pushes it down.
 	const waitsOnUser = !!conversation && (!!waitingApproval(conversation) || !!conversation.question);
-	const since = conversation && <SinceSection taskId={task.id} conversation={conversation} />;
+	const since = conversation && <SinceSection taskId={task.id} conversation={conversation} files={files} />;
 
 	return (
-		<div className="h-full min-h-0 overflow-y-auto p-3" data-testid="session-panel">
+		<div className="h-full min-h-0 overflow-y-auto p-4" data-testid="session-panel">
 			<div className="flex flex-col gap-3">
 				{!waitsOnUser && since}
 				{state.status === "failed" ? (
@@ -74,18 +72,55 @@ function SessionBody({ task, project }: { task: Task; project: Project | undefin
 					<WaitingSection taskId={task.id} conversation={conversation} running={running} />
 				)}
 				{waitsOnUser && since}
-				{hasGit && <FilesSection files={files} />}
+				{hasGit && <FilesSection files={files} onOpen={openFile} />}
 			</div>
 		</div>
 	);
 }
 
-function Section({ title, testId, children }: { title: string; testId: string; children: React.ReactNode }) {
+/** The branch diff opened on one file, against the compare ref the panel reads its files from. */
+function fileDiffRequest(task: Task, project: Project, path: string): TaskInlineDiffRequest {
+	const baseBranch = resolveTaskCompareBaseBranch(task, project);
+	const compareRef = getDefaultTaskCompareRef(baseBranch, project);
+	return { mode: "branch", pinMode: true, compareRef: compareRef || undefined, compareLabel: compareRef || baseBranch, focusFile: path };
+}
+
+function Section({ title, meta, testId, children }: { title: string; meta?: string; testId: string; children: React.ReactNode }) {
 	return (
-		<section className="rounded-xl border border-edge/60 bg-base/40 px-3.5 py-3" data-testid={testId}>
-			<h3 className="mb-2 text-micro font-bold uppercase tracking-[0.07em] text-fg-3">{title}</h3>
-			<div className="flex flex-col gap-1 text-sm-plus text-fg-2">{children}</div>
+		<section className="rounded-xl bg-base/50 px-3.5 py-3 shadow-[0_0_0_1px_rgb(var(--border-default)/0.55)]" data-testid={testId}>
+			<div className="mb-2 flex items-baseline gap-2">
+				<h3 className="min-w-0 flex-1 truncate text-micro font-bold uppercase tracking-[0.07em] text-fg-2">{title}</h3>
+				{meta && <span className="flex-shrink-0 text-micro text-fg-3">{meta}</span>}
+			</div>
+			<div className="flex flex-col text-sm-plus text-fg">{children}</div>
 		</section>
+	);
+}
+
+const ICONS = {
+	reply: <path d="M2.5 3.5h11v7.5H8l-3 2.5V11H2.5z" />,
+	file: <><path d="M4 1.8h5l3 3v9.4H4z" /><path d="M9 1.8v3h3" /></>,
+	fork: <><circle cx="4" cy="3.5" r="1.5" /><circle cx="12" cy="3.5" r="1.5" /><circle cx="8" cy="12.5" r="1.5" /><path d="M4 5v1c0 2 4 2.2 4 5M12 5v1c0 2-4 2.2-4 5" /></>,
+	shield: <><path d="M8 1.8l5 2v4c0 3.2-2.2 5.4-5 6.4-2.8-1-5-3.2-5-6.4v-4z" /><path d="M8 5.5v3M8 10.5v.01" /></>,
+	question: <><circle cx="8" cy="8" r="6.2" /><path d="M6.3 6.2a1.8 1.8 0 1 1 2.5 1.7c-.5.2-.8.6-.8 1.1v.4M8 11.4v.01" /></>,
+} as const;
+
+/** A row's leading glyph, 14 px on the text's first line. */
+function RowIcon({ name }: { name: keyof typeof ICONS }) {
+	return (
+		<svg aria-hidden="true" viewBox="0 0 16 16" className="mt-[3px] h-3.5 w-3.5 flex-shrink-0 self-start text-fg-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+			{ICONS[name]}
+		</svg>
+	);
+}
+
+/** One line of a card: an optional glyph, then its content. */
+function Row({ icon, testId, children }: { icon?: keyof typeof ICONS; testId?: string; children: React.ReactNode }) {
+	return (
+		<div className="flex min-w-0 items-center gap-2 py-[3px]" data-testid={testId}>
+			{icon && <RowIcon name={icon} />}
+			{children}
+		</div>
 	);
 }
 
@@ -101,21 +136,36 @@ function FailedLine({ message, onRetry }: { message: string; onRetry: () => void
 	);
 }
 
-function RowLink({ onClick, testId, children }: { onClick: () => void; testId: string; children: React.ReactNode }) {
+function RowLink({ onClick, icon, testId, title, children }: { onClick: () => void; icon?: keyof typeof ICONS; testId: string; title?: string; children: React.ReactNode }) {
 	return (
 		<button
 			type="button"
 			onClick={onClick}
 			data-testid={testId}
-			className="-mx-1.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-accent hover:bg-raised-hover hover:text-accent-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+			title={title}
+			className="group -mx-1.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-[3px] text-left text-accent transition-colors duration-150 hover:bg-raised-hover hover:text-accent-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
 		>
+			{icon && <RowIcon name={icon} />}
 			{children}
 		</button>
 	);
 }
 
+/** A translated sentence with one value set in mono, the way a command reads in the chat. */
+function WithCode({ text, code }: { text: (value: string) => string; code: string }) {
+	const marker = "\u0000";
+	const [before, after = ""] = text(marker).split(marker);
+	return (
+		<span className="min-w-0 truncate">
+			{before}
+			<code className="font-mono text-xs">{code}</code>
+			{after}
+		</span>
+	);
+}
+
 /** What the agent did while the user was away from this conversation; absent on a first visit or when nothing came. */
-function SinceSection({ taskId, conversation }: { taskId: string; conversation: HarnessConversation }) {
+function SinceSection({ taskId, conversation, files: branchFiles }: { taskId: string; conversation: HarnessConversation; files: BranchFiles }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const visit = useVisit(taskId);
@@ -124,29 +174,42 @@ function SinceSection({ taskId, conversation }: { taskId: string; conversation: 
 	if (!summary) return null;
 	const { replies, files, subagents, lastReply, partial } = summary;
 	const away = formatAway(visit.arrivedAt - visit.from.at, locale);
-	const counts = [
-		replies > 0 && t.plural("sessionPanel.sinceReplies", replies),
-		files.length > 0 && t.plural("sessionPanel.sinceFiles", files.length),
-	].filter(Boolean).join(" · ");
+	const stats = branchFiles.status === "ready" ? branchFiles.branch.diffFileStats : [];
 	const moreFiles = Math.max(0, files.length - SINCE_MAX_ROWS);
 	const moreSubagents = Math.max(0, subagents.length - SINCE_MAX_ROWS);
 	return (
-		<Section title={t("sessionPanel.sinceYouLeft", { duration: away })} testId="session-since">
-			{lastReply && <p className="line-clamp-2 py-0.5 text-fg" data-testid="session-since-reply">{lastReply}</p>}
-			{counts && <p className="py-0.5 text-fg-3">{counts}</p>}
-			{files.slice(0, SINCE_MAX_ROWS).map((path) => (
-				<p key={path} className="flex min-w-0 items-center gap-2 py-0.5" data-testid="session-since-file">
-					<FilePath path={path} />
-				</p>
-			))}
-			{moreFiles > 0 && <p className="text-xs text-fg-3">{t.plural("sessionPanel.moreFiles", moreFiles)}</p>}
+		<Section title={t("sessionPanel.sinceYouLeft", { duration: away })} meta={replies > 1 ? t.plural("sessionPanel.sinceReplies", replies) : undefined} testId="session-since">
+			{lastReply && (
+				<Row icon="reply">
+					<span className="line-clamp-2 min-w-0" data-testid="session-since-reply">{lastReply}</span>
+				</Row>
+			)}
+			{files.slice(0, SINCE_MAX_ROWS).map((path) => {
+				const stat = stats.find((file) => file.path === path);
+				return (
+					<Row key={path} icon="file">
+						<span className="flex min-w-0 flex-1 items-center gap-2" data-testid="session-since-file">
+							<FilePath path={path} />
+						</span>
+						{stat && <Delta insertions={stat.insertions} deletions={stat.deletions} />}
+					</Row>
+				);
+			})}
+			{moreFiles > 0 && <MoreLine text={t.plural("sessionPanel.moreFiles", moreFiles)} />}
 			{subagents.slice(0, SINCE_MAX_ROWS).map((label, index) => (
-				<p key={index} className="min-w-0 truncate py-0.5" data-testid="session-since-subagent">{t("sessionPanel.sinceSubagent", { label })}</p>
+				<Row key={index} icon="fork">
+					<span className="min-w-0 truncate" data-testid="session-since-subagent">{t("sessionPanel.sinceSubagent", { label })}</span>
+				</Row>
 			))}
-			{moreSubagents > 0 && <p className="text-xs text-fg-3">{t.plural("sessionPanel.moreSubagents", moreSubagents)}</p>}
-			{partial && <p className="text-xs text-fg-3" data-testid="session-since-partial">{t("sessionPanel.sincePartial")}</p>}
+			{moreSubagents > 0 && <MoreLine text={t.plural("sessionPanel.moreSubagents", moreSubagents)} />}
+			{partial && <p className="pt-1 text-xs text-fg-3" data-testid="session-since-partial">{t("sessionPanel.sincePartial")}</p>}
 		</Section>
 	);
+}
+
+/** "+N more", lined up with the rows' text past their glyphs. */
+function MoreLine({ text, indent = true }: { text: string; indent?: boolean }) {
+	return <p className={`pt-0.5 text-xs text-fg-3 ${indent ? "pl-[22px]" : ""}`}>{text}</p>;
 }
 
 function WaitingSection({ taskId, conversation, running }: { taskId: string; conversation: HarnessConversation | null; running: boolean }) {
@@ -160,30 +223,31 @@ function WaitingSection({ taskId, conversation, running }: { taskId: string; con
 	}
 	const { question, queued } = conversation;
 	const approval = waitingApproval(conversation);
-	const pending = (approval ? 1 : 0) + (question ? 1 : 0);
+	const pending = pendingDecisions(conversation);
 	const call = approval?.calls.find((c) => c.gated) ?? approval?.calls[0];
 	return (
 		<Section title={pending > 0 ? t("sessionPanel.waitingCount", { count: String(pending) }) : t("sessionPanel.waiting")} testId="session-waiting">
 			{approval && call && (
-				<RowLink onClick={() => revealDecision(taskId, { kind: "approval" })} testId="session-approval">
-					<span className="min-w-0 truncate">
-						{approval.subagent ? t("sessionPanel.approvalFromSubagent", { label: approval.subagent.label, call: call.summary }) : t("sessionPanel.approval", { call: call.summary })}
-					</span>
+				<RowLink onClick={() => revealDecision(taskId, { kind: "approval" })} icon="shield" testId="session-approval" title={call.summary}>
+					<WithCode
+						code={call.summary}
+						text={(value) => (approval.subagent ? t("sessionPanel.approvalFromSubagent", { label: approval.subagent.label, call: value }) : t("sessionPanel.approval", { call: value }))}
+					/>
 				</RowLink>
 			)}
 			{question && (
-				<RowLink onClick={() => revealDecision(taskId, { kind: "question", toolCallId: question.toolCallId })} testId="session-question">
-					<span className="min-w-0 truncate">{t("sessionPanel.question", { question: question.question })}</span>
+				<RowLink onClick={() => revealDecision(taskId, { kind: "question", toolCallId: question.toolCallId })} icon="question" testId="session-question" title={question.question}>
+					<span className="min-w-0 truncate">{question.question}</span>
 				</RowLink>
 			)}
 			{running && pending === 0 && (
-				<p className="flex items-center gap-2 py-1" data-testid="session-running">
-					<span aria-hidden="true" className="h-2 w-2 flex-shrink-0 rounded-full bg-accent motion-safe:animate-pulse" />
+				<p className="flex items-center gap-2 py-[3px]" data-testid="session-running">
+					<span aria-hidden="true" className="mx-[3px] h-2 w-2 flex-shrink-0 rounded-full bg-accent motion-safe:animate-pulse" />
 					{t("sessionPanel.running")}
 				</p>
 			)}
-			{queued > 0 && <p className="py-1 text-fg-3" data-testid="session-queued">{t.plural("sessionPanel.queued", queued)}</p>}
-			{pending === 0 && !running && queued === 0 && <p className="py-1 text-fg-3" data-testid="session-idle">{t("sessionPanel.nothingWaiting")}</p>}
+			{queued > 0 && <p className="py-[3px] text-fg-3" data-testid="session-queued">{t.plural("sessionPanel.queued", queued)}</p>}
+			{pending === 0 && !running && queued === 0 && <p className="py-[3px] text-fg-3" data-testid="session-idle">{t("sessionPanel.nothingWaiting")}</p>}
 		</Section>
 	);
 }
@@ -220,14 +284,14 @@ function useBranchFiles(task: Task, project: Project | undefined, hasGit: boolea
 }
 
 /** A path as its file name, with the folder before it muted and cut first when the row is short. */
-function FilePath({ path }: { path: string }) {
+function FilePath({ path, link = false }: { path: string; link?: boolean }) {
 	const slash = path.lastIndexOf("/");
 	const dir = slash >= 0 ? path.slice(0, slash + 1) : "";
 	const name = path.slice(slash + 1);
 	return (
 		<span className="flex min-w-0 flex-1 font-mono text-xs" title={path}>
-			{dir && <span className="min-w-0 truncate text-fg-3" style={{ flexShrink: 100 }}>{dir}</span>}
-			<span className="max-w-full flex-shrink-0 truncate text-fg">{name}</span>
+			{dir && <span className={`min-w-0 truncate ${link ? "" : "text-fg-3"}`} style={{ flexShrink: 100 }}>{dir}</span>}
+			<span className={`max-w-full flex-shrink-0 truncate ${link ? "" : "text-fg"}`}>{name}</span>
 		</span>
 	);
 }
@@ -240,7 +304,7 @@ function Delta({ insertions, deletions }: { insertions: number; deletions: numbe
 	);
 }
 
-function FilesSection({ files }: { files: BranchFiles }) {
+function FilesSection({ files, onOpen }: { files: BranchFiles; onOpen?: (path: string) => void }) {
 	const t = useT();
 	if (files.status === "loading") {
 		return (
@@ -261,14 +325,21 @@ function FilesSection({ files }: { files: BranchFiles }) {
 	const more = Math.max(0, diffFiles - shown.length);
 	return (
 		<Section title={diffFiles > 0 ? t("sessionPanel.filesCount", { count: String(diffFiles) }) : t("sessionPanel.files")} testId="session-files">
-			{shown.length === 0 && <p className="py-1 text-fg-3">{t("sessionPanel.noFiles")}</p>}
-			{shown.map((file) => (
-				<p key={file.path} className="flex min-w-0 items-center gap-2 py-0.5" data-testid="session-file">
-					<FilePath path={file.path} />
-					<Delta insertions={file.insertions} deletions={file.deletions} />
-				</p>
-			))}
-			{more > 0 && <p className="pt-1 text-xs text-fg-3">{t.plural("sessionPanel.moreFiles", more)}</p>}
+			{shown.length === 0 && <p className="py-[3px] text-fg-3">{t("sessionPanel.noFiles")}</p>}
+			{shown.map((file) =>
+				onOpen ? (
+					<RowLink key={file.path} onClick={() => onOpen(file.path)} testId="session-file" title={t("sessionPanel.openFileDiff", { path: file.path })}>
+						<FilePath path={file.path} link />
+						<Delta insertions={file.insertions} deletions={file.deletions} />
+					</RowLink>
+				) : (
+					<Row key={file.path} testId="session-file">
+						<FilePath path={file.path} />
+						<Delta insertions={file.insertions} deletions={file.deletions} />
+					</Row>
+				),
+			)}
+			{more > 0 && <MoreLine text={t.plural("sessionPanel.moreFiles", more)} indent={false} />}
 		</Section>
 	);
 }

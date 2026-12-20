@@ -5,6 +5,7 @@ import { installHarnessItemTabs } from "./harness-item-panel";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { OUTPUT_PANEL_ID, OutputPanel } from "./output-panel";
 import { SESSION_PANEL_ID, SessionPanel } from "./session-panel";
+import { decisionCount, subscribeDecisionCounts } from "../harness/decision-count";
 import "./registry";
 
 export const TASK_PANELS_BUILTIN_ID = "builtin:task-panels";
@@ -26,6 +27,7 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					closable: false,
 					openable: isDev3Variant,
 					pinned: true,
+					badge: { count: decisionCount, subscribe: subscribeDecisionCounts, label: (t, count) => t.plural("sessionPanel.waitingBadge", count) },
 				});
 				// The viewer closes itself (its own Close), so its tab has no ✕.
 				pluginCtx.taskPanels.register({

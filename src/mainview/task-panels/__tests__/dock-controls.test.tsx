@@ -8,6 +8,7 @@ import { getTaskDock, isTaskDockDrawerOpen, isTaskDockHidden, openTaskPanel, set
 import { handleSidePanelsShortcut } from "../side-panels-shortcut";
 import type { TaskPanelProps } from "../registry";
 import { installTaskPanelBuiltins } from "./install-builtins";
+import { decisionCount, publishDecisionCount, resetDecisionCounts, subscribeDecisionCounts } from "../../harness/decision-count";
 
 function Probe({ taskId, presentation }: TaskPanelProps) {
 	return <div data-testid={`probe-${taskId}`} data-presentation={presentation} />;
@@ -26,6 +27,7 @@ async function registerPanels() {
 			ctx.taskPanels.register({ id: "ext:addable", order: 2, title: () => "Addable", component: Probe, openable: () => true });
 			ctx.taskPanels.register({ id: "ext:never", order: 3, title: () => "Never", component: Probe, openable: () => false });
 			ctx.taskPanels.register({ id: "ext:pin", order: 0, title: () => "Pinned", component: PinProbe, pinned: true });
+			ctx.taskPanels.register({ id: "ext:badged", order: 4, title: () => "Badged", component: Probe, badge: { count: decisionCount, subscribe: subscribeDecisionCounts, label: (_t, count) => `${count} waiting on you` } });
 		},
 	});
 	for (let tick = 0; tick < 50 && !getAppRoot().taskPanels.get("ext:never"); tick++) await Promise.resolve();
@@ -55,11 +57,40 @@ function withWindowWidth(width: number, run: () => void) {
 
 beforeEach(async () => {
 	localStorage.clear();
+	resetDecisionCounts();
 	await installTaskPanelBuiltins();
 	await registerPanels();
 });
 
 describe("task dock controls", () => {
+	it("counts on the tab what the panel says waits, live, and on the Show pill once the dock is hidden", () => {
+		act(() => {
+			openTaskPanel("t1", "ext:open");
+			openTaskPanel("t1", "ext:badged");
+			openTaskPanel("t1", "ext:open");
+		});
+		render(<Screen dev3 paneWidth={1400} />);
+		expect(screen.queryByTestId("task-dock-badge")).toBeNull();
+
+		act(() => publishDecisionCount("t1", 2));
+		const tab = screen.getByRole("tab", { name: /Badged/ });
+		expect(tab.querySelector('[data-testid="task-dock-badge"]')?.textContent).toBe("2");
+		expect(tab.textContent).toContain("2 waiting on you");
+		// Another task's count stays on its own tab.
+		act(() => publishDecisionCount("t2", 5));
+		expect(tab.querySelector('[data-testid="task-dock-badge"]')?.textContent).toBe("2");
+
+		fireEvent.click(screen.getByTestId("task-dock-hide"));
+		const show = screen.getByTestId("task-dock-show");
+		expect(screen.getByTestId("task-dock-show-badge").textContent).toBe("2");
+		expect(show.getAttribute("aria-label")).toBe("Show side panels, 2 waiting");
+
+		act(() => publishDecisionCount("t1", 0));
+		expect(screen.queryByTestId("task-dock-show-badge")).toBeNull();
+		expect(show.getAttribute("aria-label")).toBe("Show side panels");
+		act(() => setTaskDockHidden(false));
+	});
+
 	it("offers only the openable panels that are not open yet under +, and opens the pick in front", () => {
 		act(() => openTaskPanel("t1", "ext:open"));
 		render(<Screen />);
