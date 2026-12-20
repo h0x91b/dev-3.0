@@ -298,6 +298,11 @@ function SelectListbox({
 					autoComplete="off"
 					onChange={(e) => search.onQueryChange(e.target.value)}
 					onKeyDown={search.onKeyDown}
+					// Opened by a typed key, the field already holds it: keep the caret after it.
+					onFocus={(e) => {
+						const end = e.currentTarget.value.length;
+						e.currentTarget.setSelectionRange(end, end);
+					}}
 					className="w-full bg-elevated text-fg text-sm rounded-md px-2.5 py-1.5 border border-edge focus:border-accent outline-none placeholder:text-fg-muted"
 				/>
 			</div>
@@ -395,8 +400,8 @@ function Select({
 	const selectedIndex = rowOptions.findIndex((o) => o.value === value);
 	const selected = declared ?? currentCustom;
 
-	function openList(index = selectedIndex === -1 ? 0 : selectedIndex) {
-		setQuery("");
+	function openList(index = selectedIndex === -1 ? 0 : selectedIndex, initialQuery = "") {
+		setQuery(initialQuery);
 		setActiveIndex(index);
 		setOpen(true);
 		onOpen?.();
@@ -477,8 +482,17 @@ function Select({
 				commitOption(activeIndex);
 				return;
 			default: {
-				// With a filter field the panel's input owns typing.
-				if (withSearch || e.key.length !== 1 || e.altKey || e.ctrlKey || e.metaKey) return;
+				if (e.key.length !== 1 || e.altKey || e.ctrlKey || e.metaKey) return;
+				if (withSearch) {
+					// Typing on the trigger starts the filter with that key, so a
+					// searchable field reads as a search box without a click first.
+					e.preventDefault();
+					const seededIndex = allowCustom ? -1 : 0;
+					if (!open) return openList(seededIndex, e.key);
+					setQuery((q) => q + e.key);
+					setActiveIndex(seededIndex);
+					return;
+				}
 				const match = rowOptions.findIndex((o) => o.label.toLowerCase().startsWith(e.key.toLowerCase()));
 				if (match === -1) return;
 				e.preventDefault();

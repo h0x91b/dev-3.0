@@ -212,6 +212,20 @@ describe("Select — searchable + creatable", () => {
 		expect(screen.getByRole("option", { name: "claude-opus-6" })).toHaveAttribute("aria-selected", "true");
 	});
 
+	it("typing on the closed trigger opens the filter with what was typed", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		render(<CreatableHarness allowCustom={false} onChange={onChange} />);
+		openBtn().focus();
+		await user.keyboard("xhi");
+		expect(filterField()).toHaveFocus();
+		expect(filterField()).toHaveValue("xhi");
+		expect(screen.getByRole("option", { name: "X-High" })).not.toBeNull();
+		expect(screen.queryByRole("option", { name: "Auto" })).toBeNull();
+		await user.keyboard("{Enter}");
+		expect(onChange).toHaveBeenCalledWith("xhigh");
+	});
+
 	it("says so when nothing matches and custom values are off", async () => {
 		const user = userEvent.setup();
 		render(<CreatableHarness allowCustom={false} />);
