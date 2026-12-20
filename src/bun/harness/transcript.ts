@@ -367,7 +367,8 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 		if (foldEntry?.customType === FOLD_ENTRY_TYPE) {
 			if (isBlockFoldRecord(foldEntry.data)) blockFolds.set(foldEntry.data.target, [...(blockFolds.get(foldEntry.data.target) ?? []), foldEntry.data]);
 			if (isTopicFoldRecord(foldEntry.data)) {
-				topics.set(foldEntry.data.from, foldEntry.data);
+				// Newest first: an older fold from the same message must not overwrite it (review 2728 W2).
+				if (!topics.has(foldEntry.data.from)) topics.set(foldEntry.data.from, foldEntry.data);
 				for (const id of foldEntry.data.entries) if (!topicOf.has(id)) topicOf.set(id, foldEntry.data.from);
 			}
 			if (wanted === null) break;

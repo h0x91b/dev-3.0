@@ -225,7 +225,14 @@ export function parseTopicId(id: string): string | null {
 
 export function isTopicFoldRecord(data: unknown): data is TopicFoldRecord {
 	const record = data as Partial<TopicFoldRecord> | undefined;
-	return record?.kind === "topic" && typeof record.from === "string" && Array.isArray(record.entries) && Array.isArray(record.keep);
+	return (
+		record?.kind === "topic" &&
+		typeof record.from === "string" &&
+		Array.isArray(record.entries) &&
+		record.entries.every((id) => typeof id === "string") &&
+		Array.isArray(record.keep) &&
+		[record.done, record.decided, record.open].every((text) => typeof text === "string")
+	);
 }
 
 /** The carrier's head and summary; the kept messages follow it, then {@link TOPIC_END}. */
