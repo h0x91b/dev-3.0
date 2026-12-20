@@ -18,6 +18,10 @@ export interface HarnessToolResult {
 	subagent?: HarnessSubagentSummary;
 	/** The agent shortened this result in its own context (H10a): it reads this instead of the text here. */
 	contextReplacement?: string;
+	/** Tool start to result, as pi timed it; absent when the call never ran or pi recorded no time (results before pi 1.7). */
+	durationMs?: number;
+	/** A `bash` call's exit code: 0 for a result that did not fail, else the code pi's error names; absent when it never exited (timeout, abort). */
+	exitCode?: number;
 }
 
 /** dev3's own tool that starts a subagent: the host and the renderer name it from here. */
@@ -44,7 +48,8 @@ export interface HarnessSubagentSummary {
 export type HarnessBlock =
 	/** Markdown from the agent. */
 	| { kind: "text"; text: string }
-	| { kind: "thinking"; text: string; redacted?: true; shortened?: true }
+	/** `durationMs`: pi's start of it to its end, as dev3 timed the stream; absent when no dev3 watched it stream. */
+	| { kind: "thinking"; text: string; redacted?: true; shortened?: true; durationMs?: number }
 	/** A tool call; `result` is absent until the tool has ended. */
 	| { kind: "tool"; id: string; name: string; args: Record<string, unknown>; result?: HarnessToolResult; shortened?: true };
 
@@ -406,6 +411,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; images?: number; compact?: true; replaces?: string }
 		| { kind: "assistant-delta"; delta: string }
 		| { kind: "thinking-delta"; delta: string }
+		/** The thinking just streamed ended: its time goes on the last thinking block, added up when two stream as one. */
+		| { kind: "thinking-done"; durationMs: number }
 		/** One assistant message finished; the next delta starts a new one. */
 		| { kind: "assistant-done" }
 		/** `args` are clipped like a stored tool block's. */
