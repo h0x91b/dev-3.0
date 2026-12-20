@@ -16,7 +16,7 @@ import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
-import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
+import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
 import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN } from "../turn";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
@@ -30,6 +30,7 @@ interface Turn {
 	result: HarnessTurnResult;
 	hostElapsedMs: number;
 	events: Record<string, number>;
+	firstEventAtMs: Record<string, number>;
 	toolResults: string[];
 	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[]; raw: string[]; settledAfterMs: number }[];
 }
@@ -1110,14 +1111,16 @@ describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment,
 	});
 
 	it("never counts a running tool as idle, and ends it at the wall deadline", () => {
-		const { wall, after } = output<{ wall: Turn; after: Turn }>("deadlines");
-		expect(wall.events.tool_execution_start).toBe(1);
-		expect(wall.result.outcome).toBe("aborted");
-		expect(wall.result.stopCause).toBe("wall-deadline");
+		const { wall, wallDeadlines, after } = output<{ wall: Turn; wallDeadlines: { idleMs: number; wallMs: number }; after: Turn }>("deadlines");
+		// Together, so a turn the idle deadline ended before its tool started says so in the diff.
+		const { outcome, stopCause } = wall.result;
+		expect({ outcome, stopCause, toolStarts: wall.events.tool_execution_start }).toEqual({ outcome: "aborted", stopCause: "wall-deadline", toolStarts: 1 });
+		// The proof itself: the tool ran longer than the idle deadline, which never fired.
+		expect(wall.hostElapsedMs - wall.firstEventAtMs.tool_execution_start).toBeGreaterThan(wallDeadlines.idleMs);
 		// The host arms the deadline before the worker picks the turn up and starts durationMs, so only the
 		// host's clock is held to it: on a loaded box durationMs runs short by that hand-over.
-		expect(wall.hostElapsedMs).toBeGreaterThanOrEqual(2_500);
-		expect(wall.result.durationMs).toBeLessThan(5_000);
+		expect(wall.hostElapsedMs).toBeGreaterThanOrEqual(wallDeadlines.wallMs);
+		expect(wall.result.durationMs).toBeLessThan(FAKE_HOLD_MS);
 		expect(after.result.outcome).toBe("settled");
 	});
 
@@ -1133,11 +1136,13 @@ describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment,
 	});
 
 	it("does not convict a worker that blocks while loading an extension, within the load window", () => {
-		const out = output<{ healthy: Turn; healthyAlive: boolean }>("slow-load");
+		const out = output<{ healthy: Turn; healthyAlive: boolean; silentChecksSurvived: number }>("slow-load");
 		// The stop cause and error too: toMatchObject's diff shows only the keys it was given.
 		const { outcome, stopCause, error } = out.healthy.result;
 		expect({ outcome, stopCause, error }).toEqual({ outcome: "settled", stopCause: undefined, error: undefined });
 		expect(out.healthyAlive).toBe(true);
+		// Released only after three silent checks: one past the two that convict a worker outside a load.
+		expect(out.silentChecksSurvived).toBeGreaterThanOrEqual(3);
 	});
 
 	it("still convicts a worker frozen in an extension's load, once the load window passes", () => {

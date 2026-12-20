@@ -71,6 +71,7 @@ export const FAKE_MODELS = [
 	"fake-env",
 	"fake-shell-env",
 	"fake-sleep",
+	"fake-hold",
 	"fake-stream",
 	"fake-ask",
 	"fake-ask-unknown",
@@ -123,6 +124,8 @@ export const FAKE_MARKDOWN_REPLY = [
 export const FAKE_SLOW_MS = 5_000;
 /** How long the bash call `fake-sleep` asks for runs. */
 export const FAKE_SLEEP_MS = 5_000;
+/** How long the bash call `fake-hold` asks for runs: past any deadline a contract turn sets. */
+export const FAKE_HOLD_MS = 60_000;
 
 export const FAKE_THINKING = ["Let me check ", "the folder first."];
 export const FAKE_THINK_COMMAND = "echo think-line-1; echo think-line-2";
@@ -487,6 +490,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = toolCalls([{ name: "bash", args: { command: "for i in $(seq 1 12); do echo build step $i; sleep 0.5; done" } }]);
 			} else if (body.model === "fake-sleep") {
 				parts = toolCalls([{ name: "bash", args: { command: `sleep ${FAKE_SLEEP_MS / 1000}; echo slept` } }]);
+			} else if (body.model === "fake-hold") {
+				parts = toolCalls([{ name: "bash", args: { command: `sleep ${FAKE_HOLD_MS / 1000}; echo held` } }]);
 			} else if (body.model === "fake-shell-env") {
 				parts = toolCalls([{ name: "bash", args: { command: "echo GEMINI_API_KEY=$GEMINI_API_KEY" } }]);
 			} else if (body.model === "fake-env") {
