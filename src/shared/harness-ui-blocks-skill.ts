@@ -138,7 +138,8 @@ One or two blocks in a reply is plenty.
   vanish. A block with nothing left, or over ~24 KB, is shown as its source instead.
 - Links: \`<a href>\` with \`https:\` or \`http:\` only; they open in a new tab. A link is always plain underlined text (no class, never inside a pill), and its host is shown after it unless the text already names it.
 - Write task and PR refs as plain text (\`seq:12\`, \`pr:7\`): they become the usual ref chips. Not inside \`<code>\` or links.
-- The block is drawn once the fence closes; until then the user sees a placeholder.
+- While the fence streams, each top-level element is drawn as soon as it closes, with a placeholder below for the rest:
+  put what matters most first, and split a long block into several top-level elements rather than one wrapper.
 
 ## Allowed tags
 

@@ -5,6 +5,7 @@ import { TaskRefLink } from "../../components/TaskRefText";
 import { refUri } from "../../../shared/task-refs";
 import { sanitizeBlock, type BlockNode } from "./sanitize";
 import { INLINE_BLOCK_LANGUAGE } from "./language";
+import { useStreamingBlock } from "./partial";
 import "./inline-blocks.css";
 
 function renderNodes(nodes: BlockNode[]): ReactNode[] {
@@ -33,7 +34,10 @@ function BlockFallback({ code, reason }: { code: string; reason: "too-large" | "
 	);
 }
 
-/** A local guess at how much of the block has arrived: no per-block token count exists, so ~4 characters a token. */
+/**
+ * A local guess at how much of the block has arrived: no per-block token count exists, so ~4 characters a token.
+ * Markup tokenizes denser than prose, so this is a rough growth signal, not a real count.
+ */
 export function estimateBlockTokens(code: string): number {
 	return Math.ceil(code.trimEnd().length / 4);
 }
@@ -58,22 +62,34 @@ function PendingBlock({ code }: { code: string }) {
 	);
 }
 
-/** One ```dev3 fence in a harness reply: a placeholder with a live size estimate while it streams, then the sanitized block, drawn once. */
+/**
+ * One ```dev3 fence in a harness reply. While it streams, its closed top-level elements are drawn (sanitized, like
+ * the finished block) above a placeholder with a live size estimate; once the fence closes, the whole block. The
+ * block keeps its place in the tree from one to the other, so finishing never remounts what is already drawn.
+ */
 export function InlineUiBlock({ code, isIncomplete }: Pick<CustomRendererProps, "code" | "isIncomplete">) {
 	const t = useT();
-	const block = useMemo(() => (isIncomplete ? null : sanitizeBlock(code)), [code, isIncomplete]);
-	if (!block) return <PendingBlock code={code} />;
-	if (!block.ok) return <BlockFallback code={code} reason={block.reason} />;
+	const finished = useMemo(() => (isIncomplete ? null : sanitizeBlock(code)), [code, isIncomplete]);
+	const partial = useStreamingBlock(isIncomplete ? code : null);
+	if (finished && !finished.ok) return <BlockFallback code={code} reason={finished.reason} />;
+	const block = finished ?? partial;
 	return (
-		<div
-			className="dev3-ui dev3-block"
-			role="group"
-			aria-roledescription={t("harness.uiBlockRole")}
-			data-testid="harness-ui-block"
-			data-dev3-stripped={block.stripped || undefined}
-		>
-			{renderNodes(block.nodes)}
-		</div>
+		<>
+			{block?.ok && (
+				<div
+					className="dev3-ui dev3-block"
+					role="group"
+					aria-roledescription={t("harness.uiBlockRole")}
+					aria-busy={finished ? undefined : true}
+					data-testid="harness-ui-block"
+					data-streaming={finished ? undefined : "1"}
+					data-dev3-stripped={block.stripped || undefined}
+				>
+					{renderNodes(block.nodes)}
+				</div>
+			)}
+			{!finished && <PendingBlock code={code} />}
+		</>
 	);
 }
 

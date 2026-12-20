@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { HarnessReplyMarkdown, TaskDescriptionMarkdown } from "../../components/pr-review/markdown";
 import { I18nProvider } from "../../i18n";
 import { resetPluginsForTests } from "../../plugins/runtime";
@@ -74,6 +74,29 @@ describe("```dev3 inline UI blocks in a harness reply", () => {
 		const progress = await screen.findByTestId("harness-ui-block-progress");
 		expect(progress.dataset.tokens).toBe("3");
 		expect(progress).toHaveTextContent("≈3 tokens");
+	});
+
+	it("draws the closed top-level elements while the fence streams, never the open one, then finishes in place when the fence closes mid-reply", async () => {
+		const open = (html: string) => reply(`Status:\n\n\`\`\`dev3\n${html}`, true);
+		const { rerender } = render(open(`<h2>Release</h2><p class="muted">first <script>alert(1)</script>line</p><div class="card"><span class="pill">hal`));
+		const block = await screen.findByTestId("harness-ui-block");
+		expect(block).toHaveAttribute("aria-busy", "true");
+		expect(block).toHaveAttribute("data-streaming", "1");
+		expect(block).toHaveTextContent("Releasefirst line");
+		expect(block.querySelector("script, .card")).toBeNull();
+		expect(screen.queryByText(/hal|<span|<div/)).toBeNull();
+		expect(screen.getByTestId("harness-ui-block-pending")).toBeInTheDocument();
+
+		rerender(open(`<h2>Release</h2><p class="muted">first line</p><div class="card"><span class="pill">half done</span></div><p>ta`));
+		await waitFor(() => expect(block.querySelector(".card .pill")).toHaveTextContent("half done"));
+		expect(block).not.toHaveTextContent("ta");
+
+		rerender(reply(fence(`<h2>Release</h2><p class="muted">first line</p><div class="card"><span class="pill">half done</span></div><p>tail</p>`), true));
+		await waitFor(() => expect(screen.queryByTestId("harness-ui-block-pending")).toBeNull());
+		expect(screen.getByTestId("harness-ui-block")).toBe(block);
+		expect(block).not.toHaveAttribute("aria-busy");
+		expect(block).not.toHaveAttribute("data-streaming");
+		expect(block).toHaveTextContent("tail");
 	});
 
 	it("frames a table so it scrolls inside the column, and opens links in a new tab", async () => {
