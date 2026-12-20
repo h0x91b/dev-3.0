@@ -227,6 +227,14 @@ html {
 	/* Merged pull request: GitHub's merged purple. Its own role, not --agent —
 	   one hue, one meaning. ≥ 5.3:1 on a pr-merged/10 chip over overlay. */
 	--pr-merged: 188 140 255;
+	/* Code syntax in agent replies, after the conversation mockup: violet keywords, teal strings,
+	   muted comments. Each clears 6:1 on the reply's code frame. */
+	--syntax-keyword: 167 139 250;
+	--syntax-string: 45 212 191;
+	--syntax-comment: 132 145 169;
+	--syntax-number: 251 146 60;
+	--syntax-function: 125 180 255;
+	--syntax-type: 229 192 123;
 	/* Traffic wires: 16 categorical hues, one per connection, so two wires in
 	   the same corridor never read as one. Equal OKLCH lightness (0.74) and equal
 	   share (94%) of each hue's own maximum chroma — no wire looks louder than its neighbour. */
@@ -383,6 +391,13 @@ html {
 	--role-agent: 166 54 9;
 	/* Merged pull request — deepened for light paper, ≥ 5.2:1 on its /10 chip. */
 	--pr-merged: 111 66 193;
+	/* Code syntax — deepened so every role clears 4.5:1 on the light code frame (comments 5.1:1). */
+	--syntax-keyword: 109 40 217;
+	--syntax-string: 15 118 110;
+	--syntax-comment: 91 104 128;
+	--syntax-number: 194 65 12;
+	--syntax-function: 29 78 216;
+	--syntax-type: 146 86 6;
 	/* Traffic wires: 16 categorical hues, one per connection, so two wires in
 	   the same corridor never read as one. Equal OKLCH lightness (0.58) and equal
 	   share (94%) of each hue's own maximum chroma — darkened for light paper. */

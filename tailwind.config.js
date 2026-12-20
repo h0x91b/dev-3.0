@@ -107,6 +107,14 @@ export default {
 					agent: "rgb(var(--role-agent) / <alpha-value>)",
 				},
 				"pr-merged": "rgb(var(--pr-merged) / <alpha-value>)",
+				syntax: {
+					keyword: "rgb(var(--syntax-keyword) / <alpha-value>)",
+					string: "rgb(var(--syntax-string) / <alpha-value>)",
+					comment: "rgb(var(--syntax-comment) / <alpha-value>)",
+					number: "rgb(var(--syntax-number) / <alpha-value>)",
+					function: "rgb(var(--syntax-function) / <alpha-value>)",
+					type: "rgb(var(--syntax-type) / <alpha-value>)",
+				},
 				favorite: "rgb(var(--favorite) / <alpha-value>)",
 				awake: {
 					DEFAULT: "rgb(var(--awake) / <alpha-value>)",

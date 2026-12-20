@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { HarnessReplyMarkdown, TaskDescriptionMarkdown } from "../markdown";
-import { codeLanguageName, fenceOf } from "../reply-blocks";
+import { codeLanguageName, fenceOf, proseColumns } from "../reply-blocks";
 import { I18nProvider } from "../../../i18n";
 
 const clipboard = vi.hoisted(() => ({ copyTextToClipboard: vi.fn(async (_text: string) => true) }));
@@ -64,7 +64,9 @@ describe("reply code blocks", () => {
 		await act(async () => void fireEvent.click(button));
 
 		expect(button).toHaveAttribute("data-state", "failed");
-		expect(button.querySelector("[data-on]")).toHaveTextContent(/^Could not copy$/);
+		expect(button.querySelector("[data-on]")).toHaveTextContent(/^Failed$/);
+		// All three labels sit in one cell, so the button keeps one width through every state.
+		expect([...button.querySelectorAll(".dev3-reply-code-label > span")].map((label) => label.textContent)).toEqual(["Copy", "Copied", "Failed"]);
 		expect(button).toHaveAccessibleName("Copy code");
 		expect(screen.getByRole("status")).toHaveTextContent("Could not copy");
 	});
@@ -124,6 +126,15 @@ describe("reply tables", () => {
 		expect(short).toHaveAttribute("data-short");
 		expect(prose).not.toHaveAttribute("data-short");
 		expect(prose).toHaveAttribute("data-streamdown", "table-cell");
+	});
+
+	it("counts the columns that hold prose, so a lone one may shrink further", () => {
+		const reply = renderReply("| Job | Notes |\n| --- | --- |\n| test:bun | Retries the delete twice while ConPTY lets go of the folder |\n| test:cli | — |");
+		expect(reply.querySelector("table")).toHaveAttribute("data-prose-columns", "1");
+		const cell = (text: string) => ({ type: "element", tagName: "td", children: [{ type: "text", value: text }] });
+		const long = "a sentence that is clearly longer than a value";
+		expect(proseColumns({ type: "element", tagName: "table", children: [{ type: "element", tagName: "tr", children: [cell(long), cell("x"), cell(long)] }] })).toBe(2);
+		expect(proseColumns(undefined)).toBe(0);
 	});
 
 	it("stays out of the tab order while the table fits", () => {

@@ -288,6 +288,7 @@ const harness = {
 	"harness.wideTable": "Широкая таблица",
 	"harness.copied": "Скопировано",
 	"harness.copyFailed": "Не удалось скопировать",
+	"harness.copyFailedShort": "Ошибка",
 	"harness.imageUntitled": "Изображение",
 	"harness.uiBlockPending": "Рисую блок…",
 	"harness.uiBlockRole": "блок агента",

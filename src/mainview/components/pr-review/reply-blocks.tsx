@@ -60,8 +60,9 @@ function ReplyCodeCopy({ code, language }: { code: string; language: string }) {
 		const timer = setTimeout(() => setCopied(null), COPIED_MS);
 		return () => clearTimeout(timer);
 	}, [copied]);
-	const said = copied === null ? t("harness.copyCode") : copied ? t("harness.copied") : t("harness.copyFailed");
-	// The name stays put while the label changes; the status line beside the button announces the outcome.
+	const labels = [t("harness.copyCode"), t("harness.copied"), t("harness.copyFailedShort")];
+	const shown = copied === null ? 0 : copied ? 1 : 2;
+	// All three labels share one cell, so the button never changes width; the name stays put and the status line speaks.
 	return (
 		<>
 		<button
@@ -77,10 +78,10 @@ function ReplyCodeCopy({ code, language }: { code: string; language: string }) {
 				<svg viewBox="0 0 16 16" data-icon="copied"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
 			</span>
 			<span className="dev3-reply-code-label" aria-hidden="true">
-				{(copied === false ? [said] : [t("harness.copyCode"), t("harness.copied")]).map((text) => <span key={text} data-on={text === said || undefined}>{text}</span>)}
+				{labels.map((text, index) => <span key={index} data-on={index === shown || undefined}>{text}</span>)}
 			</span>
 		</button>
-		<span className="sr-only" role="status">{copied === null ? "" : said}</span>
+		<span className="sr-only" role="status">{copied === null ? "" : copied ? t("harness.copied") : t("harness.copyFailed")}</span>
 		</>
 	);
 }
@@ -150,7 +151,23 @@ function useHiddenSides(ref: RefObject<HTMLDivElement | null>): { left: boolean;
  * A table of an agent's reply. When it is wider than the reply it scrolls inside its frame: the hidden side
  * fades out, and the scroller joins the tab order so a keyboard can scroll it (WebKit does not on its own).
  */
-export function ReplyTable({ node: _node, children, ...props }: ComponentProps<"table"> & { node?: unknown }) {
+/** How many columns hold prose rather than short values: a lone prose column may shrink further before the table scrolls. */
+export function proseColumns(table: HastNode | undefined): number {
+	const prose = new Set<number>();
+	const visit = (node: HastNode) => {
+		if (node.tagName === "tr") {
+			node.children?.filter((cell) => cell.tagName === "td").forEach((cell, index) => {
+				if (hastText(cell).trim().length > SHORT_CELL_CHARS) prose.add(index);
+			});
+			return;
+		}
+		node.children?.forEach(visit);
+	};
+	if (table) visit(table);
+	return prose.size;
+}
+
+export function ReplyTable({ node, children, ...props }: ComponentProps<"table"> & { node?: unknown }) {
 	const t = useT();
 	const ref = useRef<HTMLDivElement>(null);
 	const hidden = useHiddenSides(ref);
@@ -167,7 +184,7 @@ export function ReplyTable({ node: _node, children, ...props }: ComponentProps<"
 				aria-label={scrolls ? t("harness.wideTable") : undefined}
 				data-testid="harness-reply-table"
 			>
-				<table {...props} data-streamdown="table">{children}</table>
+				<table {...props} data-streamdown="table" data-prose-columns={proseColumns(node as HastNode | undefined)}>{children}</table>
 			</div>
 		</div>
 	);
