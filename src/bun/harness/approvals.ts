@@ -33,6 +33,8 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	// They change only what the model is sent, never a file: the session file and the user's history keep everything.
 	["context_list", `<inline:${CONTEXT_EXTENSION}>`],
 	["context_edit", `<inline:${CONTEXT_EXTENSION}>`],
+	["context_read", `<inline:${CONTEXT_EXTENSION}>`],
+	["context_fold", `<inline:${CONTEXT_EXTENSION}>`],
 	// Summarises what the model is sent, never a file; it runs once the turn settles.
 	["compact", `<inline:${COMPACT_EXTENSION}>`],
 ]);
@@ -69,7 +71,7 @@ export function isGatedTool(name: string, sourcePath: string | undefined): boole
  * which would drop them unseen (review 2686 W1). dev3 does not run them for the model: it is told to call them again.
  */
 export function runsOnlyInItsTurn(name: string, sourcePath: string | undefined): boolean {
-	return (name === "context_list" || name === "context_edit") && sourcePath === UNGATED_TOOLS.get(name);
+	return (name === "context_list" || name === "context_edit" || name === "context_fold") && sourcePath === UNGATED_TOOLS.get(name);
 }
 
 /** What dev3 reports for a parked call it did not run on approval. */
@@ -263,6 +265,8 @@ export interface ApprovedRun {
 	args: unknown;
 	result: { content: unknown; details?: unknown };
 	isError: boolean;
+	/** pi's time for the call; absent on older runs. */
+	durationMs?: number;
 }
 
 export interface ApprovalDetails {

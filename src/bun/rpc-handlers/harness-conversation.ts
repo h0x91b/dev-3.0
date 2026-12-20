@@ -228,19 +228,63 @@ export const harnessConversationHandlers = {
 		const { project, task } = await harnessTask(params);
 		return conversations.setThinkingLevel(project, task, params.level ?? null);
 	},
-	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[] }) {
+	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
 		// The user's own message: a task they still write to is not being torn down.
 		conversations.reopen(task.id);
-		return conversations.send(project, task, params.text, { images: params.images });
+		return conversations.send(project, task, params.text, { images: params.images, pastes: params.pastes });
 	},
-	async editHarnessMessage(params: { projectId: string; taskId: string; entryId: string; text: string; images?: HarnessPromptImage[] }) {
+	async steerHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
+		const { project, task } = await harnessTask(params);
+		assertAwake(task);
+		conversations.reopen(task.id);
+		return conversations.steer(project, task, params.text, { images: params.images, pastes: params.pastes });
+	},
+	async queueHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
+		const { project, task } = await harnessTask(params);
+		assertAwake(task);
+		conversations.reopen(task.id);
+		return conversations.queue(project, task, params.text, { images: params.images, pastes: params.pastes });
+	},
+	async getQueuedHarnessMessage(params: { projectId: string; taskId: string; id: string }) {
+		const { project, task } = await harnessTask(params);
+		return typeof params.id === "string" ? conversations.queuedMessage(project, task, params.id) : null;
+	},
+	async takeQueuedHarnessMessage(params: { projectId: string; taskId: string; id: string }) {
+		const { project, task } = await harnessTask(params);
+		if (typeof params.id !== "string") throw new Error("Name the queued message");
+		return conversations.takeQueued(project, task, params.id);
+	},
+	async updateQueuedHarnessMessage(params: { projectId: string; taskId: string; id: string; text: string }) {
+		const { project, task } = await harnessTask(params);
+		if (typeof params.id !== "string" || typeof params.text !== "string") throw new Error("An edit names a queued message and its new text");
+		conversations.updateQueued(project, task, params.id, params.text);
+		return { updated: true as const };
+	},
+	async reorderHarnessQueue(params: { projectId: string; taskId: string; ids: string[] }) {
+		const { project, task } = await harnessTask(params);
+		conversations.reorderQueue(project, task, params.ids);
+		return { ok: true as const };
+	},
+	async setHarnessQueueTogether(params: { projectId: string; taskId: string; together: boolean }) {
+		const { project, task } = await harnessTask(params);
+		conversations.setQueueTogether(project, task, params.together === true);
+		return { ok: true as const };
+	},
+	async flushHarnessQueue(params: { projectId: string; taskId: string; id?: string }) {
+		const { project, task } = await harnessTask(params);
+		assertAwake(task);
+		conversations.reopen(task.id);
+		await conversations.flushQueue(project, task, typeof params.id === "string" ? params.id : undefined);
+		return { ok: true as const };
+	},
+	async editHarnessMessage(params: { projectId: string; taskId: string; entryId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
 		if (typeof params.entryId !== "string" || params.entryId === "" || typeof params.text !== "string") throw new Error("An edit names a message and its new text");
 		conversations.reopen(task.id);
-		return conversations.edit(project, task, params.entryId, params.text, params.images);
+		return conversations.edit(project, task, params.entryId, params.text, params.images, params.pastes);
 	},
 	async answerHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string; option: number }) {
 		const { project, task } = await harnessTask(params);
@@ -265,6 +309,10 @@ export const harnessConversationHandlers = {
 	async readHarnessMessageImage(params: { projectId: string; taskId: string; entryId: string; index: number }) {
 		const { project, task } = await harnessTask(params);
 		return { dataUrl: await conversations.messageImage(project, task, params.entryId, params.index) };
+	},
+	async readHarnessPastedText(params: { projectId: string; taskId: string; entryId: string; index: number }) {
+		const { project, task } = await harnessTask(params);
+		return { text: await conversations.pastedText(project, task, params.entryId, params.index) };
 	},
 	/** Wakes a hibernated dev3 task: it takes messages again, and what waited in its inbox goes now. */
 	async wakeDev3Task(params: { projectId: string; taskId: string }): Promise<Task> {
@@ -303,7 +351,7 @@ export const harnessConversationHandlers = {
 	},
 	async listHarnessSkills() {
 		if (!isOwnHarnessEnabled()) return [];
-		return listHarnessSkills();
+		return listHarnessSkills(undefined, DEV3_HOME);
 	},
 	async abortHarnessTurn(params: { projectId: string; taskId: string }) {
 		const { task } = await harnessTask(params);

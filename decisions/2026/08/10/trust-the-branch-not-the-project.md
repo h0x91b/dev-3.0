@@ -1,5 +1,7 @@
 # Trust the branch, not the project
 
+> Superseded for Antigravity workspace trust on 2026-12-17 by `decisions/2026/12/17/agy-review-workspace-trust.md`. Verified foreign workspaces can receive session trust.
+
 ## Context
 
 GitHub issue #1315 reported that adding a directory as a dev3 project is silently

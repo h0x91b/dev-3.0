@@ -1,8 +1,11 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { listHarnessSkills } from "../skills";
+import { harnessSkillsDir, listHarnessSkills } from "../skills";
+import { harnessLoaderSources } from "../turn";
+import { installHarnessSkills, MANAGED_SKILL_FILES } from "../../agent-skills";
+import { HARNESS_UI_BLOCKS_SKILL_CONTENT } from "../../../shared/harness-ui-blocks-skill";
 
 function home(skills: Record<string, string>): string {
 	const dir = mkdtempSync(join(tmpdir(), "harness-skills-"));
@@ -27,5 +30,31 @@ describe("listHarnessSkills", () => {
 
 	it("is empty with no skills dir", () => {
 		expect(listHarnessSkills(mkdtempSync(join(tmpdir(), "harness-skills-")))).toEqual([]);
+	});
+});
+
+describe("the harness-only skill dir", () => {
+	it("installs dev3-ui-blocks there and lists it first, over a same-named shared skill", () => {
+		const dev3Home = mkdtempSync(join(tmpdir(), "harness-dev3-home-"));
+		installHarnessSkills(dev3Home);
+		const file = join(harnessSkillsDir(dev3Home), "dev3-ui-blocks", "SKILL.md");
+		expect(readFileSync(file, "utf8")).toBe(HARNESS_UI_BLOCKS_SKILL_CONTENT);
+		const dir = home({ "dev3-ui-blocks": "name: dev3-ui-blocks\ndescription: stale copy", tdd: "name: tdd\ndescription: Test first" });
+		const listed = listHarnessSkills(dir, dev3Home);
+		expect(listed.map((skill) => skill.name)).toEqual(["dev3-ui-blocks", "tdd"]);
+		expect(listed[0].description).toMatch(/inline UI blocks/);
+	});
+
+	it("is never written into a terminal agent's skill dir", () => {
+		expect(MANAGED_SKILL_FILES.some((file) => file.includes("dev3-ui-blocks"))).toBe(false);
+	});
+
+	it("reaches the turn's loader only when the dir exists, ahead of ~/.agents/skills", () => {
+		const dev3Home = mkdtempSync(join(tmpdir(), "harness-dev3-home-"));
+		const dir = home({ tdd: "name: tdd\ndescription: Test first" });
+		const skills = harnessSkillsDir(dev3Home);
+		expect(harnessLoaderSources([], [skills], dir).additionalSkillPaths).toEqual([join(dir, ".agents", "skills")]);
+		installHarnessSkills(dev3Home);
+		expect(harnessLoaderSources([], [skills], dir).additionalSkillPaths).toEqual([skills, join(dir, ".agents", "skills")]);
 	});
 });

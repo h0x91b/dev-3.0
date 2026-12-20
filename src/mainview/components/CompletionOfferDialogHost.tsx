@@ -50,8 +50,9 @@ export default function CompletionOfferDialogHost({ ready, onOpenTask }: {
 	const batching = batchSession !== null;
 	const onBatchShown = useCallback(() => setBatchOnScreen(true), []);
 	// A lone merge offer waits out the settle window, so a burst from one poll opens as one list.
+	// One the user asked for (the git refresh button) is no poll burst and asks at once.
 	const [settleTick, setSettleTick] = useState(0);
-	const settlingUntil = !batching && mergeOffers.length === 1 ? mergeOffers[0]!.offeredAt + mergeSettleMs : null;
+	const settlingUntil = !batching && mergeOffers.length === 1 && !mergeOffers[0]!.asksAtOnce ? mergeOffers[0]!.offeredAt + mergeSettleMs : null;
 	useEffect(() => {
 		if (settlingUntil === null) return;
 		const wait = settlingUntil - Date.now();
@@ -73,7 +74,7 @@ export default function CompletionOfferDialogHost({ ready, onOpenTask }: {
 		if (!ready) return;
 		for (const offer of offers) {
 			if (!offerAsksInDialog(offer, style) || asked.current.has(offer.id)) continue;
-			if (offer.kind === "merge" && (batching || Date.now() < offer.offeredAt + mergeSettleMs)) continue;
+			if (offer.kind === "merge" && (batching || (!offer.asksAtOnce && Date.now() < offer.offeredAt + mergeSettleMs))) continue;
 			const controller = new AbortController();
 			asked.current.set(offer.id, controller);
 			// Opening a task the ask names hands the ask to its bar: the modal closes as withdrawn, never as Keep open.
@@ -111,7 +112,7 @@ function dialogOptions(offer: CompletionOffer, t: TFunction, signal: AbortSignal
 		? { ...offer.dialogInfo, onClick: openTask, openHint: t("completionStrip.openTaskHint") }
 		: offer.dialogInfo;
 	if (offer.kind === "merge") {
-		return { ...buildMergeCompletionDialogOptions(t, offer.branchName ?? ""), info, signal };
+		return { ...buildMergeCompletionDialogOptions(t, offer.branchName ?? ""), info, signal, waitsForViewer: true };
 	}
 	const check = offer.attachedWorktree;
 	const from = offer.requester && offer.dialogInfo?.seqLabel ? approvalRequesterVars(offer.requester, offer.dialogInfo, offer.projectId) : null;

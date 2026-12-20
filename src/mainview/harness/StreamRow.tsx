@@ -1,42 +1,59 @@
 import type { ReactNode } from "react";
-import { AgentTrafficIcon } from "../components/HeaderIcons";
-import { useLocale } from "../i18n";
+import { type TranslationKey, useLocale, useT } from "../i18n";
 
-/** Who a row speaks for: the gutter marks it, so a stream with no bubbles still reads as a conversation. */
-export type RowGlyph = "you" | "agent" | "traffic";
+/** Who a row speaks for: the gutter names it, so a stream with no bubbles still reads as a conversation. */
+export type RowGlyph = "you" | "agent" | "coordinator" | "peer";
 
 // Literal classes, never built from a prefix: Tailwind only generates what it reads in the source.
-// Below a 40rem pane the gutter keeps only the glyph (bible §12.3).
-const ROW = "grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-2 [@container(min-width:40rem)]:grid-cols-[3.75rem_minmax(0,1fr)] [@container(min-width:40rem)]:gap-x-3";
+// Below a 40rem pane the gutter keeps only the badge (bible §12.3), wide enough for its longest word.
+const ROW = "grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-2 [@container(min-width:40rem)]:grid-cols-[3.75rem_minmax(0,1fr)] [@container(min-width:40rem)]:gap-x-3";
 const TIME = "hidden whitespace-nowrap text-micro tabular-nums text-fg-2 [@container(min-width:40rem)]:block";
 
-const GLYPH_CLASS: Record<RowGlyph, string> = {
-	you: "bg-accent/15 text-accent",
-	agent: "bg-raised text-fg-2",
-	traffic: "bg-agent/15 text-agent",
+const BADGE_CLASS: Record<RowGlyph, string> = {
+	you: "bg-role-user/15 text-role-user",
+	agent: "bg-role-agent/15 text-role-agent",
+	coordinator: "bg-role-coordinator/15 text-role-coordinator",
+	peer: "bg-agent/15 text-agent",
 };
 
-function Glyph({ kind }: { kind: RowGlyph }) {
+const BADGE_TEXT: Record<RowGlyph, TranslationKey> = {
+	you: "harness.badgeYou",
+	agent: "harness.badgeAgent",
+	coordinator: "harness.badgeCoordinator",
+	peer: "harness.badgePeer",
+};
+
+const BADGE_NAME: Record<RowGlyph, TranslationKey> = {
+	you: "harness.you",
+	agent: "harness.agent",
+	coordinator: "createTask.taskTypeCoordinator",
+	peer: "harness.peerAgent",
+};
+
+/** The speaker's short name in the gutter. Hidden from screen readers: each message names its speaker in a heading. */
+function SpeakerBadge({ kind }: { kind: RowGlyph }) {
+	const t = useT();
 	return (
-		<span aria-hidden="true" className={`flex size-5 shrink-0 items-center justify-center rounded-md ${GLYPH_CLASS[kind]}`} data-testid="harness-row-glyph" data-glyph={kind}>
-			{kind === "traffic" ? (
-				<AgentTrafficIcon className="h-3 w-3" />
-			) : (
-				<svg viewBox="0 0 16 16" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-					{kind === "you" ? <path d="M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3.5 13.5c.6-2.3 2.3-3.5 4.5-3.5s3.9 1.2 4.5 3.5" /> : <path d="M8 2l1.4 4.6L14 8l-4.6 1.4L8 14l-1.4-4.6L2 8l4.6-1.4z" />}
-				</svg>
-			)}
+		<span
+			aria-hidden="true"
+			title={t(BADGE_NAME[kind])}
+			className={`inline-flex h-5 min-w-5 shrink-0 select-none items-center justify-center rounded-md px-1 text-dense font-bold uppercase leading-none tracking-wide ${BADGE_CLASS[kind]}`}
+			data-testid="harness-row-glyph"
+			data-glyph={kind}
+		>
+			{t(BADGE_TEXT[kind])}
 		</span>
 	);
 }
 
-const clocks = new Map<string, { minute: Intl.DateTimeFormat; day: Intl.DateTimeFormat; full: Intl.DateTimeFormat }>();
+const clocks = new Map<string, { minute: Intl.DateTimeFormat; second: Intl.DateTimeFormat; day: Intl.DateTimeFormat; full: Intl.DateTimeFormat }>();
 
 function clockFor(locale: string) {
 	let clock = clocks.get(locale);
 	if (!clock) {
 		clock = {
 			minute: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }),
+			second: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
 			day: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }),
 			full: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }),
 		};
@@ -45,10 +62,18 @@ function clockFor(locale: string) {
 	return clock;
 }
 
-/** A time as the gutter shows it, or null for a missing or bad one. */
-export function clockMinute(at: string | null | undefined, locale: string): string | null {
+/** A message's time for a tab's name, or null for a missing or bad one: to the second, so two sent within a minute read apart (review 2693 n1). */
+export function clockSecond(at: string | null | undefined, locale: string): string | null {
 	const date = dateOf(at);
-	return date ? clockFor(locale).minute.format(date) : null;
+	return date ? clockFor(locale).second.format(date) : null;
+}
+
+/** A time as the gutter shows it, with its full date for a tooltip; null for a missing or bad one. */
+export function clockMinute(at: string | null | undefined, locale: string): { iso: string; minute: string; full: string } | null {
+	const date = dateOf(at);
+	if (!date) return null;
+	const clock = clockFor(locale);
+	return { iso: date.toISOString(), minute: clock.minute.format(date), full: clock.full.format(date) };
 }
 
 function dateOf(at: string | null | undefined): Date | null {
@@ -84,7 +109,7 @@ export function StreamRow({ at, day = false, glyph, children }: { at?: string | 
 			<div className="col-start-2 row-start-1 min-w-0">{children}</div>
 			<div className="col-start-1 row-start-1 flex flex-col items-end gap-1 pt-0.5">
 				{date && <RowTimeLabel at={date} day={day} />}
-				{glyph && <Glyph kind={glyph} />}
+				{glyph && <SpeakerBadge kind={glyph} />}
 			</div>
 		</div>
 	);

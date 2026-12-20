@@ -1,4 +1,5 @@
 import { guardSharedRealm } from "../../test-realm-guard";
+import { pollWaitForFaster } from "../../test-wait-for";
 
 // Stub Bun global for vitest (runs in Node.js, not Bun runtime)
 // Must run before any src/bun/ module is imported.
@@ -47,3 +48,5 @@ if (typeof process === "undefined") {
 
 // The vm pool shares one context and process between files: undo whatever this file patched.
 afterAll(guardSharedRealm());
+
+pollWaitForFaster(vi);

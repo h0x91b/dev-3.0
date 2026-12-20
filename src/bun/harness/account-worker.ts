@@ -15,6 +15,7 @@ import type {
 	HarnessEvent,
 	HarnessSignInEvent,
 	HarnessConfirmAnswer,
+	HarnessSteer,
 	HarnessConfirmMessage,
 	HarnessModelInfo,
 	HarnessStopCause,
@@ -241,6 +242,11 @@ export class HarnessAccountWorker {
 		return this.live.size;
 	}
 
+	/** Heartbeat checks in a row that saw no beat; the worker is ended when this reaches its limit. */
+	get silentHeartbeatChecks(): number {
+		return this.silentChecks;
+	}
+
 	/** False from the moment it starts stopping: its `exit` event comes later, and a turn sent meanwhile is lost. */
 	get isAlive(): boolean {
 		return !this.exited && !this.stopping;
@@ -272,6 +278,13 @@ export class HarnessAccountWorker {
 	/** Asks the turn to stop; its result arrives through `runTurn` as `aborted` or `interrupted`. */
 	abort(runId: string, graceMs = DEFAULT_TURN_DEADLINES.abortGraceMs): void {
 		if (this.live.has(runId)) this.send({ op: "abort", runId, graceMs });
+	}
+
+	/** Hands the running turn a steer; false when the turn is not running here, so the caller queues it instead. */
+	steer(runId: string, steer: HarnessSteer): boolean {
+		if (!this.live.has(runId)) return false;
+		this.send({ op: "steer", runId, steer });
+		return true;
 	}
 
 	/** The user's answer to the turn's live confirm; the worker ignores one that does not match what it asked. */

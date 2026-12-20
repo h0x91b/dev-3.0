@@ -1,5 +1,6 @@
 import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessMessageImage, type HarnessPromptImage, MAX_PROMPT_IMAGE_BYTES, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
 import { api } from "../rpc";
+import { type AttachmentRead, boundedReadCache, READ_FAILED } from "./read-cache";
 
 /** An image in the composer's tray: what goes to the host, plus what the tray shows. */
 export interface TrayImage extends HarnessPromptImage {
@@ -9,8 +10,11 @@ export interface TrayImage extends HarnessPromptImage {
 	bytes: number;
 }
 
-/** Why a file stayed out of the tray, or an edited message's image is missing; the tray says so instead of dropping it silently. */
-export type ImageRefusal = "type" | "count" | "size" | "total" | "unreadable" | "gone";
+/**
+ * Why something stayed out of the tray, an edited message's attachment is missing, or a draft lost its attachments;
+ * the tray says so instead of dropping it silently.
+ */
+export type TrayRefusal = "type" | "count" | "size" | "total" | "unreadable" | "gone" | "pasteCount" | "pasteTotal" | "messageTotal" | "cleared";
 
 const ACCEPTED: ReadonlySet<string> = new Set(HARNESS_PROMPT_IMAGE_TYPES);
 const MB = 1024 * 1024;
@@ -26,13 +30,13 @@ export function base64Bytes(data: string): number {
 }
 
 /** Which files fit after what the tray already holds, in order, and why each other one did not. */
-export function admitImages(current: readonly { bytes: number }[], files: readonly { type: string; size: number }[]): { admitted: number[]; refused: ImageRefusal[] } {
+export function admitImages(current: readonly { bytes: number }[], files: readonly { type: string; size: number }[]): { admitted: number[]; refused: TrayRefusal[] } {
 	const admitted: number[] = [];
-	const refused: ImageRefusal[] = [];
+	const refused: TrayRefusal[] = [];
 	let count = current.length;
 	let total = current.reduce((sum, image) => sum + image.bytes, 0);
 	files.forEach((file, index) => {
-		const reason: ImageRefusal | null = !ACCEPTED.has(file.type)
+		const reason: TrayRefusal | null = !ACCEPTED.has(file.type)
 			? "type"
 			: count >= MAX_PROMPT_IMAGES
 				? "count"
@@ -67,7 +71,7 @@ function readBase64(file: Blob): Promise<string> {
 }
 
 /** Reads the files that fit into tray images; the refusals name every limit a file hit. */
-export async function readImageFiles(current: readonly TrayImage[], files: readonly File[]): Promise<{ images: TrayImage[]; refused: ImageRefusal[] }> {
+export async function readImageFiles(current: readonly TrayImage[], files: readonly File[]): Promise<{ images: TrayImage[]; refused: TrayRefusal[] }> {
 	const { admitted, refused } = admitImages(current, files);
 	const images: TrayImage[] = [];
 	for (const index of admitted) {
@@ -93,63 +97,32 @@ export function hasFiles(transfer: DataTransfer | null): boolean {
 	return !!transfer && Array.from(transfer.types ?? []).includes("Files");
 }
 
-/**
- * Stored images, kept per message so a row re-renders without reading the session again. Bounded by size, not
- * count: a few large screenshots must not pin hundreds of MB of base64 for the app's life (review 2693 W3).
- */
-export const MAX_CACHED_IMAGE_CHARS = 32 * MB;
-const cache = new Map<string, { url: Promise<string | null>; chars: number }>();
-let cachedChars = 0;
-
-function trimCache(): void {
-	for (const [key, entry] of cache) {
-		if (cachedChars <= MAX_CACHED_IMAGE_CHARS) return;
-		cache.delete(key);
-		cachedChars -= entry.chars;
-	}
+/** Why reads came back empty: the host said gone, or the read itself failed. */
+export function missedReads(reads: readonly AttachmentRead[]): TrayRefusal[] {
+	return [...(reads.includes(null) ? ["gone" as const] : []), ...(reads.includes(READ_FAILED) ? ["unreadable" as const] : [])];
 }
 
-export function messageImageUrl(projectId: string, taskId: string, entryId: string, index: number): Promise<string | null> {
-	const key = `${taskId}/${entryId}/${index}`;
-	const hit = cache.get(key);
-	if (hit) {
-		// Most recently used last: the trim drops the oldest first.
-		cache.delete(key);
-		cache.set(key, hit);
-		return hit.url;
-	}
-	const entry = { url: Promise.resolve<string | null>(null), chars: 0 };
-	entry.url = api.request.readHarnessMessageImage({ projectId, taskId, entryId, index }).then(
-		(answer) => {
-			if (cache.get(key) === entry && answer.dataUrl) {
-				entry.chars = answer.dataUrl.length;
-				cachedChars += entry.chars;
-				trimCache();
-			}
-			return answer.dataUrl;
-		},
-		() => {
-			if (cache.get(key) === entry) cache.delete(key);
-			return null;
-		},
-	);
-	cache.set(key, entry);
-	return entry.url;
+/** Stored images' data URLs (review 2693 W3). */
+export const MAX_CACHED_IMAGE_CHARS = 32 * MB;
+const imageReads = boundedReadCache(MAX_CACHED_IMAGE_CHARS);
+
+export function messageImageUrl(projectId: string, taskId: string, entryId: string, index: number): Promise<AttachmentRead> {
+	return imageReads.read(`${taskId}/${entryId}/${index}`, () => api.request.readHarnessMessageImage({ projectId, taskId, entryId, index }).then((answer) => answer.dataUrl));
 }
 
 /** Tests only: how much base64 the read cache holds. */
 export function _cachedImageChars(): number {
-	return cachedChars;
+	return imageReads.chars();
 }
 
-/** A stored message's images back into tray images, for an edit, and how many the session no longer has. */
-export async function trayFromMessage(projectId: string, taskId: string, entryId: string, images: readonly HarnessMessageImage[]): Promise<{ images: TrayImage[]; lost: number }> {
+/** A stored message's images back into tray images, for an edit, and the reads that came back empty. */
+export async function trayFromMessage(projectId: string, taskId: string, entryId: string, images: readonly HarnessMessageImage[]): Promise<{ images: TrayImage[]; reads: AttachmentRead[] }> {
 	const urls = await Promise.all(images.map((image) => messageImageUrl(projectId, taskId, entryId, image.index)));
 	const loaded = urls.flatMap((url, position) => {
-		const match = url ? /^data:([^;]+);base64,(.*)$/s.exec(url) : null;
+		const match = typeof url === "string" ? /^data:([^;]+);base64,(.*)$/s.exec(url) : null;
 		return match ? [{ key: keyOf(), name: `${images[position].index + 1}`, mimeType: match[1], data: match[2], bytes: base64Bytes(match[2]) }] : [];
 	});
-	return { images: loaded, lost: images.length - loaded.length };
+	return { images: loaded, reads: urls };
 }
 
 /**
@@ -182,7 +155,6 @@ export function _hasSentImages(taskId: string): boolean {
 
 /** Tests only. */
 export function _resetComposerImages(): void {
-	cache.clear();
-	cachedChars = 0;
+	imageReads.clear();
 	sentImages.clear();
 }

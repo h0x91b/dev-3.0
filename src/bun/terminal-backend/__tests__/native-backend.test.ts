@@ -13,7 +13,7 @@ import {
 } from "../../native-terminal-registry/record";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { createSplitTree, serializeSplitTree } from "../../../shared/split-tree";
+import { createSplitTree, listPaneIds, serializeSplitTree, setSplitRatio } from "../../../shared/split-tree";
 import { join } from "node:path";
 import { coordinatorRecordFile } from "../../native-terminal-multipane/paths";
 import { FakeCoordinatorWorld } from "./fake-coordinator-world";
@@ -95,6 +95,50 @@ describe("NativeTerminalBackend", () => {
 		const secondPane = (await h.backend.describeSession(SESSION))!.views[1]!.id;
 		await h.backend.publishPaneGeometry(SESSION, { ...layout!, activePaneId: secondPane });
 		expect((await h.backend.paneLayout(SESSION))!.activePaneId).toBe(secondPane);
+	});
+
+	it("reconciles another controller's splits before publishing automatic geometry", async () => {
+		const h = harness();
+		world = h.world;
+		const first = (await h.backend.openSession({ id: SESSION, cwd: CWD })).views[0].id;
+		const other = new NativeTerminalBackend({ deps: world.deps() });
+		const second = await other.splitView(SESSION, first, { cwd: CWD });
+		const third = await other.splitView(SESSION, second.id, { cwd: CWD });
+		await other.setPaneMainHalf(SESSION, "pending");
+		world.killViewProcess(SESSION, third.id);
+
+		const stored = (await h.backend.storedPaneLayout(SESSION))!;
+		expect(stored.mainHalf).toBe("pending");
+		expect(listPaneIds(stored.tree)).toEqual([first, second.id]);
+		await h.backend.publishPaneGeometry(SESSION, { ...stored.tree, activePaneId: first });
+		expect((await other.readPaneSet(SESSION))?.layout.activePaneId).toBe(first);
+	});
+
+	it("preserves another controller's manual resize when focusing after a stored layout read", async () => {
+		const h = harness();
+		world = h.world;
+		const first = (await h.backend.openSession({ id: SESSION, cwd: CWD })).views[0].id;
+		await h.backend.splitView(SESSION, first, { cwd: CWD });
+		const other = new NativeTerminalBackend({ deps: world.deps() });
+		const tree = (await other.paneLayout(SESSION))!;
+		await other.publishPaneGeometry(SESSION, setSplitRatio(tree, tree.root.id, 0.7), { mainHalf: "manual" });
+
+		expect((await h.backend.storedPaneLayout(SESSION))?.mainHalf).toBe("manual");
+		await h.backend.focusView(SESSION, first);
+		expect((await other.readPaneSet(SESSION))?.layout).toMatchObject({ activePaneId: first, root: { ratio: 0.7 } });
+	});
+
+	it("skips an automatic cut on a replacement epoch and evicts the stale coordinator", async () => {
+		const h = harness();
+		world = h.world;
+		await h.backend.openSession({ id: SESSION, cwd: CWD });
+		const file = coordinatorRecordFile(SESSION);
+		const record = JSON.parse(readFileSync(file, "utf8"));
+		writeFileSync(file, JSON.stringify({ ...record, epoch: "2020-01-01T00:00:00.000Z" }));
+
+		expect(await h.backend.storedPaneLayout(SESSION)).toBeNull();
+		await h.backend.setPaneMainHalf(SESSION, "manual");
+		expect((await h.backend.readPaneSet(SESSION))?.mainHalf).toBe("manual");
 	});
 
 	it("treats a record owned by another instance as absent", async () => {

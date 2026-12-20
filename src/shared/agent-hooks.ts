@@ -1133,12 +1133,16 @@ export function writeClaudeFlagSettings(
  * write — but a file we could not parse always does, since `readSettingsFile`
  * reports it as `{}`.
  */
+export function serializeHookSettings(settings: Record<string, unknown>): string {
+	return JSON.stringify(settings, null, 2) + "\n";
+}
+
 function writeIfChanged(
 	path: string,
 	updated: Record<string, unknown>,
 	previous: Record<string, unknown>,
 ): boolean {
-	const serialized = JSON.stringify(updated, null, 2) + "\n";
+	const serialized = serializeHookSettings(updated);
 	if (existsSync(path) && JSON.stringify(previous) === JSON.stringify(updated)) return false;
 	writeFileSync(path, serialized, "utf-8");
 	return true;

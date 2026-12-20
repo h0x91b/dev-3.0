@@ -1,3 +1,4 @@
+// dev3-test: real-locales (reads non-English dictionaries; see src/mainview/i18n/test-dictionaries.ts)
 import { describe, expect, it } from "vitest";
 import { ALL_LOCALES } from "../i18n";
 import { LOCALE_DICTIONARIES } from "../i18n/dictionaries";

@@ -53,6 +53,8 @@ export interface CompletionOffer {
 	attachedWorktree?: AttachedWorktreeCheck;
 	/** Epoch ms the offer was made: the merged-branch list marks rows that arrive while it is open. */
 	offeredAt: number;
+	/** Merge offers only: the user asked for this check (the git refresh button), so it skips the settle wait. */
+	asksAtOnce?: boolean;
 	answer: (answer: CompletionOfferAnswer) => void;
 }
 
@@ -68,6 +70,7 @@ export interface OfferCompletionParams {
 	keepsFolder?: boolean;
 	noTaskView?: boolean;
 	attachedWorktree?: AttachedWorktreeCheck;
+	asksAtOnce?: boolean;
 	/** Aborting withdraws the offer and resolves `false` (answered on another client). */
 	signal?: AbortSignal;
 }
@@ -159,6 +162,7 @@ export function offerCompletion(params: OfferCompletionParams): Promise<Completi
 			...(params.noTaskView ? { noTaskView: true } : {}),
 			...(!params.noTaskView && staysOnTaskFor(params.taskId) ? { staysOnTask: true } : {}),
 			...(params.attachedWorktree ? { attachedWorktree: params.attachedWorktree } : {}),
+			...(params.asksAtOnce ? { asksAtOnce: true } : {}),
 			offeredAt: Date.now(),
 			answer,
 		}];

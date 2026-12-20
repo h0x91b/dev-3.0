@@ -1,5 +1,5 @@
 import type { Project, Task } from "../shared/types";
-import type { ApprovalBatch } from "../shared/approval-batch";
+import type { ApprovalQueuePosition } from "../shared/approval-batch";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { ACTIVE_STATUSES } from "../shared/types";
 import type { CliResumeOutcome, ResumeDialogPane, ResumeUnavailableReason, ResumePaneReport } from "../shared/agent-resume";
@@ -20,8 +20,8 @@ interface ResumeOptions {
 	accountId?: string | null;
 	/** Why the requester asks (`--reason`), shown in the dialog. */
 	reason?: ApprovalReason;
-	/** One CLI call asked for several tasks: the dialog groups them. */
-	batch?: ApprovalBatch;
+	/** One CLI call asked to wake several tasks: they ask one at a time, the dialog says which. */
+	queuePosition?: ApprovalQueuePosition;
 }
 
 function unavailable(task: Task, reason: ResumeUnavailableReason, message: string, panes?: ResumePaneReport[]): CliResumeOutcome {
@@ -60,9 +60,9 @@ async function preflight(project: Project, task: Task, accountId: string | null 
 }
 
 /** A resume restores the saved harness and config, so the dialog offers no agent choice — only the Claude account. */
-function askUser(project: Project, task: Task, requester: LaunchRequester, panes: ResumeDialogPane[], accountId: string | null | undefined, { reason, batch }: Pick<ResumeOptions, "reason" | "batch">) {
+function askUser(project: Project, task: Task, requester: LaunchRequester, panes: ResumeDialogPane[], accountId: string | null | undefined, { reason, queuePosition }: Pick<ResumeOptions, "reason" | "queuePosition">) {
 	return askSessionApproval({
-		project, task, requester, reason, batch,
+		project, task, requester, reason, queuePosition,
 		subject: { resume: { panes, ...(accountId !== undefined ? { accountId } : {}) } },
 		alreadyPending: "Another launch approval is pending for this task — answer it before resuming.",
 	});

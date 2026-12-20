@@ -270,6 +270,12 @@ applyFullShellEnvToProcess(shellEnv, (await loadSettings()).importShellEnv !== f
 	} catch (err) {
 		console.error("[headless] Codex account rules sync failed (non-fatal):", err);
 	}
+	try {
+		const { healClaudeAccountDirs } = await import("./agent-accounts");
+		healClaudeAccountDirs();
+	} catch (err) {
+		console.error("[headless] Claude account dir heal failed (non-fatal):", err);
+	}
 }
 
 // ── CLI socket server (required — CLI tool talks to the app over this) ──

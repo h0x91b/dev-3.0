@@ -6,8 +6,9 @@ import type { HarnessTranscriptMessage } from "../../../shared/harness-conversat
 import { clipToolArgs, fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "../turn";
 import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON } from "../approvals";
-import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, readUserMessageImage, subagentFileIn, withoutQuestionCuts } from "../transcript";
+import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, readUserMessageImage, readUserMessageText, subagentFileIn, withoutQuestionCuts } from "../transcript";
 import { SUBAGENT_DIR } from "../protocol";
+import { THINKING_TIMES_FILE } from "../thinking-times";
 
 const readHarnessTranscript = async (dir: string, sessionId: string) => (await readPage(dir, sessionId)).messages;
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
@@ -306,11 +307,41 @@ describe("images the user attached (A1)", () => {
 		]);
 		const messages = await readHarnessTranscript(dir, SESSION);
 		expect(messages.map((message) => (message.role === "user" ? { text: message.text, images: message.images } : null))).toEqual([
-			{ text: "Look\n\nand this", images: [{ index: 0, mimeType: "image/png" }, { index: 1, mimeType: "image/jpeg" }] },
+			{ text: "Look\n\nand this", images: [{ index: 0, mimeType: "image/png", bytes: 3008 }, { index: 1, mimeType: "image/jpeg", bytes: 3008 }] },
 			null,
-			{ text: "", images: [{ index: 0, mimeType: "image/png" }] },
+			{ text: "", images: [{ index: 0, mimeType: "image/png", bytes: 3008 }] },
 		]);
 		expect(JSON.stringify(messages)).not.toContain(png.slice(0, 64));
+	});
+
+	it("indexes images among every image block, as the reader counts them, so one without a type never shifts the rest (review 2693 n3)", async () => {
+		const dir = session([header, user("u1", null, [{ type: "text", text: "Look" }, image(), { type: "image", data: png }, image(png, "image/jpeg")])]);
+		const [message] = await readHarnessTranscript(dir, SESSION);
+		expect(message.role === "user" && message.images).toEqual([{ index: 0, mimeType: "image/png", bytes: 3008 }, { index: 2, mimeType: "image/jpeg", bytes: 3008 }]);
+		expect(await readUserMessageImage(dir, SESSION, "u1", 2)).toBe(`data:image/jpeg;base64,${png}`);
+	});
+
+	it("tells each image's size and pixel size from its head, cut or kept, and never a size for bytes it cannot place", async () => {
+		const ihdr = Buffer.alloc(8);
+		ihdr.writeUInt32BE(1440, 0);
+		ihdr.writeUInt32BE(900, 4);
+		const real = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), Buffer.from("IHDR"), ihdr, Buffer.alloc(5000, 1)]).toString("base64");
+		const small = Buffer.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 32, 0, 16, 0]).toString("base64");
+		const dir = session([header, user("u1", null, [image(real), image(small, "image/gif"), image("AAAA".repeat(100))])]);
+		const [message] = await readHarnessTranscript(dir, SESSION);
+		expect(message.role === "user" && message.images).toEqual([
+			{ index: 0, mimeType: "image/png", bytes: 5024, width: 1440, height: 900 },
+			{ index: 1, mimeType: "image/gif", bytes: 10, width: 32, height: 16 },
+			{ index: 2, mimeType: "image/png", bytes: 300 },
+		]);
+		expect(JSON.stringify(message)).not.toContain(real.slice(0, 64));
+	});
+
+	it("reads a user message's text and time for the paste reader, and nothing else's", async () => {
+		const dir = session([header, user("u1", null, [{ type: "text", text: "one" }, image(), { type: "text", text: "two" }]), assistant("a1", "u1", [{ type: "text", text: "ok" }])]);
+		expect(await readUserMessageText(dir, SESSION, "u1")).toEqual({ text: "one\n\ntwo", at: expect.any(String) });
+		expect(await readUserMessageText(dir, SESSION, "a1")).toBeNull();
+		expect(await readUserMessageText(dir, SESSION, "gone")).toBeNull();
 	});
 
 	it("cuts an attached image's bytes before the parse, and keeps a tool argument that is merely named data (review 2693 W1)", async () => {
@@ -352,6 +383,20 @@ describe("images the user attached (A1)", () => {
 	});
 });
 
+describe("toolResultView: the whole text's line count (parity slice 7)", () => {
+	const result = (text: string) => ({ content: [{ type: "text", text }] });
+	it("counts the lines of a text it clips, before and after the transcript budget shortens it, and adds nothing to a short one", () => {
+		const long = Array.from({ length: 2_000 }, (_, i) => `line ${i}`).join("\n");
+		const view = toolResultView(result(long), false, { toolName: "read" });
+		expect(view.lines).toBe(2_000);
+		expect(toolResultView(result("a\nb\n"), false, { toolName: "read" }).lines).toBeUndefined();
+		const short = toolResultView(result(Array.from({ length: 300 }, (_, i) => `l${i}`).join("\n")), false, { toolName: "read" });
+		expect(short.lines).toBeUndefined();
+		const [fitted] = fitTranscriptBudget([{ id: "a", at: "", role: "assistant", blocks: [{ kind: "tool", id: "t", name: "read", args: {}, result: short }] }], 0);
+		expect(fitted.role === "assistant" && fitted.blocks[0].kind === "tool" && fitted.blocks[0].result?.lines).toBe(300);
+	});
+});
+
 describe("toolResultView: calls dev3 held back (review 2576 N1)", () => {
 	const result = (text: string) => ({ content: [{ type: "text", text }] });
 	it("marks a call the batch rule or a cancel kept from running as not run, and nothing else", () => {
@@ -375,7 +420,7 @@ describe("approvals in the transcript (H4b-2a)", () => {
 		JSON.stringify({ type: "custom_message", customType: APPROVAL_MESSAGE_TYPE, content: "told", display: true, details, id, parentId, timestamp: at(6) });
 
 	it("shows what came of a parked batch, with the calls dev3 ran, and hides the cut after parking", async () => {
-		const ran = { id: "c0:approved", name: "bash", args: { command: "ls" }, result: { content: [{ type: "text", text: "a.ts" }] }, isError: false };
+		const ran = { id: "c0:approved", name: "bash", args: { command: "ls" }, result: { content: [{ type: "text", text: "a.ts" }] }, isError: false, durationMs: 12 };
 		const dir = session([
 			header,
 			user("u1", null, "clean up"),
@@ -397,7 +442,7 @@ describe("approvals in the transcript (H4b-2a)", () => {
 			role: "approval",
 			decision: "run",
 			parked: ["c0", "c1"],
-			blocks: [{ kind: "tool", id: "c0:approved", name: "bash", args: { command: "ls" }, result: { text: "a.ts", isError: false } }],
+			blocks: [{ kind: "tool", id: "c0:approved", name: "bash", args: { command: "ls" }, result: { text: "a.ts", isError: false, exitCode: 0, durationMs: 12 } }],
 		});
 	});
 });
@@ -525,24 +570,29 @@ describe("toolResultView: a subagent's summary (H9 slice 4)", () => {
 	const result = (over: object = {}) => ({ content: [{ type: "text", text: "answer" }], details: { ...details, ...over } });
 
 	it("carries the child's card from a subagent result, every field checked and no path", () => {
-		expect(toolResultView(result(), false, "subagent", "r9").subagent).toEqual({
+		expect(toolResultView(result(), false, { toolName: "subagent", entryId: "r9" }).subagent).toEqual({
 			subagentId: "run-1:sub:2",
 			entryId: "r9",
 			cardId: "run-1:sub:2",
 			label: "scan⟨U+202E⟩logs",
 			role: "scout",
 			model: "fake⟨U+202E⟩/m",
+			modelLabel: null,
 			outcome: "settled",
 			usage: details.usage,
 			durationMs: 1200,
 			notRun: 2,
 		});
-		expect(toolResultView(result({ role: "root", outcome: "won", model: 7, label: "", durationMs: -4, notRun: "x", usage: { input: "9", cost: Number.NaN, billing: "card" } }), false, "subagent").subagent).toEqual({
+		// The display name and tool count, when the child's result carries them; a bad count reads as none.
+		expect(toolResultView(result({ modelLabel: "Haiku\u202E 5.5", toolCalls: 3 }), false, { toolName: "subagent" }).subagent).toMatchObject({ modelLabel: "Haiku⟨U+202E⟩ 5.5", toolCalls: 3 });
+		expect(toolResultView(result({ toolCalls: -2 }), false, { toolName: "subagent" }).subagent).toMatchObject({ toolCalls: 0 });
+		expect(toolResultView(result({ role: "root", outcome: "won", model: 7, label: "", durationMs: -4, notRun: "x", usage: { input: "9", cost: Number.NaN, billing: "card" } }), false, { toolName: "subagent" }).subagent).toEqual({
 			subagentId: "run-1:sub:2",
 			cardId: "run-1:sub:2",
 			label: "subagent",
 			role: "worker",
 			model: null,
+			modelLabel: null,
 			outcome: "error",
 			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" },
 			durationMs: 0,
@@ -551,8 +601,8 @@ describe("toolResultView: a subagent's summary (H9 slice 4)", () => {
 	});
 
 	it("reads an outcome only from the closed set, never from the prototype (review 2676 R2)", () => {
-		for (const outcome of ["toString", "constructor", "__proto__", "won"]) expect(toolResultView(result({ outcome }), false, "subagent").subagent?.outcome).toBe("error");
-		for (const outcome of ["settled", "aborted", "interrupted", "error", "refused"]) expect(toolResultView(result({ outcome }), false, "subagent").subagent?.outcome).toBe(outcome);
+		for (const outcome of ["toString", "constructor", "__proto__", "won"]) expect(toolResultView(result({ outcome }), false, { toolName: "subagent" }).subagent?.outcome).toBe("error");
+		for (const outcome of ["settled", "aborted", "interrupted", "error", "refused"]) expect(toolResultView(result({ outcome }), false, { toolName: "subagent" }).subagent?.outcome).toBe(outcome);
 	});
 
 	it("pairs a result stored before v1.67 with its own block: no toolCallId in it, and ids that repeat (review 2676 R1)", async () => {
@@ -584,8 +634,8 @@ describe("toolResultView: a subagent's summary (H9 slice 4)", () => {
 
 	it("shows a subagent's answer, task and label with nothing hidden or reordered (review 2679 W2)", async () => {
 		const spoof = "Find the race \u202Eexe.dab\u202C then report";
-		expect(toolResultView({ content: [{ type: "text", text: `lock.ts:42 \u202Eecar\u202C` }], details }, false, "subagent").text).toBe("lock.ts:42 ⟨U+202E⟩ecar⟨U+202C⟩");
-		expect(toolResultView({ content: [{ type: "text", text: "a\u202Eb" }] }, false, "bash").text).toBe("a\u202Eb");
+		expect(toolResultView({ content: [{ type: "text", text: `lock.ts:42 \u202Eecar\u202C` }], details }, false, { toolName: "subagent" }).text).toBe("lock.ts:42 ⟨U+202E⟩ecar⟨U+202C⟩");
+		expect(toolResultView({ content: [{ type: "text", text: "a\u202Eb" }] }, false, { toolName: "bash" }).text).toBe("a\u202Eb");
 		expect(clipToolArgs("subagent", { task: spoof, label: "x\u202Ey", role: "scout" })).toEqual({ task: "Find the race ⟨U+202E⟩exe.dab⟨U+202C⟩ then report", label: "x⟨U+202E⟩y", role: "scout" });
 		// Clipped again once visible: the limit plus clipMiddle's own marker, never the tenfold growth.
 		expect((clipToolArgs("subagent", { task: "\u202E".repeat(TOOL_TEXT_LIMIT) }).task as string).length).toBeLessThan(TOOL_TEXT_LIMIT + 64);
@@ -601,9 +651,9 @@ describe("toolResultView: a subagent's summary (H9 slice 4)", () => {
 	});
 
 	it("carries none for another tool's result, or one that names no subagent", () => {
-		expect(toolResultView(result(), false, "bash").subagent).toBeUndefined();
+		expect(toolResultView(result(), false, { toolName: "bash" }).subagent).toBeUndefined();
 		expect(toolResultView(result(), false).subagent).toBeUndefined();
-		for (const subagentId of [undefined, "", 7, "x".repeat(201)]) expect(toolResultView(result({ subagentId }), false, "subagent").subagent).toBeUndefined();
+		for (const subagentId of [undefined, "", 7, "x".repeat(201)]) expect(toolResultView(result({ subagentId }), false, { toolName: "subagent" }).subagent).toBeUndefined();
 	});
 
 	it("reaches the stored transcript's tool block", async () => {
@@ -726,6 +776,16 @@ describe("edited messages in the transcript (H8 item 8, review 2683)", () => {
 		]);
 	});
 
+	it("marks it edited when the turn pinned new meter limits between the marker and the message", async () => {
+		const pinned = [...edited.slice(0, 6), custom("l1", "m1", "dev3-context-limits", 5), user("u3", "l1", "two, deeper", 6)];
+		const messages = await readHarnessTranscript(session(pinned), SESSION);
+		expect(messages.map((m) => [plain(m), m.role === "user" ? m.edited === true : null])).toEqual([
+			["one", false],
+			["first reply", null],
+			["two, deeper", true],
+		]);
+	});
+
 	it("keeps the mark when the edited message is the oldest on a page (N1)", async () => {
 		const page = await readPage(session(edited), SESSION, 2);
 		expect(page.truncated).toBe(true);
@@ -826,5 +886,117 @@ describe("the agent's own context edits (H10c)", () => {
 		expect(dropped).toBe(true);
 		// The 100-token result goes with its reply.
 		expect(freed).toBeGreaterThanOrEqual(100);
+	});
+});
+
+describe("a topic folded again from the same message (review 2728 W2)", () => {
+	const edit = (id: string, parentId: string, targetId: string, replacement: string | null) =>
+		JSON.stringify({ type: "context_edit", id, parentId, timestamp: at(4), targetId, replacement: replacement === null ? null : { content: [{ type: "text", text: replacement }] } });
+	const fold = (id: string, parentId: string, entries: string[], done: string) =>
+		JSON.stringify({ type: "custom", id, parentId, timestamp: at(4), customType: "dev3-context-fold", data: { kind: "topic", from: "u1", entries, keep: [], done, decided: "", open: "", userMessages: entries.filter((e) => e.startsWith("u")).length, freedTokens: 10 } });
+
+	it("shows the newest fold on the marker, with every message it covers", async () => {
+		const messages = await readHarnessTranscript(
+			session([
+				header,
+				user("u1", null, "One"),
+				assistant("a1", "u1", [{ type: "text", text: "first" }]),
+				user("u2", "a1", "Two"),
+				assistant("a2", "u2", [{ type: "text", text: "second" }]),
+				edit("e1", "a2", "u1", "[Topic folded]"),
+				edit("e2", "e1", "a1", null),
+				fold("f1", "e2", ["u1", "a1"], "older"),
+				edit("e3", "f1", "u2", null),
+				edit("e4", "e3", "a2", null),
+				fold("f2", "e4", ["u1", "a1", "u2", "a2"], "newer"),
+				user("u3", "f2", "Three"),
+			]),
+			SESSION,
+		);
+		const head = messages.find((message) => message.id === "u1");
+		expect(head?.role === "user" && head.topicFold).toMatchObject({ messages: 4, userMessages: 2, done: "newer" });
+		expect(messages.filter((message) => message.topic === "u1").map((message) => message.id)).toEqual(["u1", "a1", "u2", "a2"]);
+	});
+});
+
+describe("tool and thinking times (parity slice 6)", () => {
+	const result = (id: string, parentId: string, toolCallId: string, text: string, extra: object = {}) =>
+		JSON.stringify({ type: "message", id, parentId, timestamp: at(3), message: { role: "toolResult", toolCallId, toolName: "bash", isError: false, content: [{ type: "text", text }], timestamp: 0, ...extra } });
+	const call = (id: string, name = "bash") => ({ type: "toolCall", id, name, arguments: { command: id } });
+	const toolBlocks = (messages: HarnessTranscriptMessage[]) => messages.flatMap((message) => (message.role === "assistant" ? message.blocks : [])).flatMap((block) => (block.kind === "tool" ? [block] : []));
+	const thinkingBlocks = (messages: HarnessTranscriptMessage[]) => messages.flatMap((message) => (message.role === "assistant" ? message.blocks : [])).filter((block) => block.kind === "thinking");
+
+	it("carries pi's time and a bash call's exit code on each result, and dev3's thinking time by the reply's content index", async () => {
+		const dir = session([
+			header,
+			user("u1", null, "go"),
+			assistant("a1", "u1", [{ type: "text", text: "First," }, { type: "thinking", thinking: "plan" }, { type: "thinking", thinking: "" }, { type: "thinking", thinking: "", redacted: true }, call("c1")], { timestamp: 1_000, stopReason: "toolUse" }),
+			result("r1", "a1", "c1", "ok", { durationMs: 640 }),
+			assistant("a2", "r1", [{ type: "thinking", thinking: "again" }, { type: "text", text: "Done." }], { timestamp: 2_000 }, 4),
+		]);
+		// Index 2 is a hidden block pi stores empty: no card, so its time goes nowhere.
+		writeFileSync(join(dir, THINKING_TIMES_FILE), `${JSON.stringify({ at: 1_000, blocks: { "1": 4_200, "2": 50, "3": 800 } })}\n${JSON.stringify({ at: 2_000, blocks: { "0": 300 } })}\n`);
+		const messages = await readHarnessTranscript(dir, SESSION);
+		expect(thinkingBlocks(messages)).toEqual([
+			{ kind: "thinking", text: "plan", durationMs: 4_200 },
+			{ kind: "thinking", text: "", redacted: true, durationMs: 800 },
+			{ kind: "thinking", text: "again", durationMs: 300 },
+		]);
+		expect(toolBlocks(messages).map((block) => block.result)).toEqual([{ text: "ok", isError: false, durationMs: 640, exitCode: 0 }]);
+	});
+
+	it("leaves both out of an old session: no time on its results, no timestamp or no dev3 record for its replies", async () => {
+		const dir = session([
+			header,
+			user("u1", null, "go"),
+			assistant("a1", "u1", [{ type: "thinking", thinking: "untimed" }, call("c1"), call("c2")], { stopReason: "toolUse" }),
+			result("r1", "a1", "c1", "ok"),
+			result("r2", "r1", "c2", "ok", { durationMs: -5 }),
+			assistant("a2", "r2", [{ type: "thinking", thinking: "unrecorded" }, { type: "text", text: "Done." }], { timestamp: 2_000 }, 4),
+		]);
+		writeFileSync(join(dir, THINKING_TIMES_FILE), `{"at":2000,"blocks":{"0":"soon"}}\n${JSON.stringify({ at: 9_999, blocks: { "0": 1 } })}\n{"at":20`);
+		const messages = await readHarnessTranscript(dir, SESSION);
+		expect(thinkingBlocks(messages)).toEqual([
+			{ kind: "thinking", text: "untimed" },
+			{ kind: "thinking", text: "unrecorded" },
+		]);
+		expect(toolBlocks(messages).map((block) => block.result)).toEqual([
+			{ text: "ok", isError: false, exitCode: 0 },
+			{ text: "ok", isError: false, exitCode: 0 },
+		]);
+	});
+
+	it("reads a failed bash call's exit code from pi's last line, and none for a timeout, another tool or a call that never ran", async () => {
+		const failed = (id: string, toolCallId: string, text: string, toolName = "bash") => result(id, "prev", toolCallId, text, { isError: true, toolName, durationMs: 30 });
+		const dir = session([
+			header,
+			user("u1", null, "go"),
+			assistant("a1", "u1", [call("c1"), call("c2"), call("c3", "read"), call("c4"), call("c5")], { stopReason: "toolUse" }),
+			failed("r1", "c1", "make: *** [all] Error 2\n\nCommand exited with code 2").replace('"parentId":"prev"', '"parentId":"a1"'),
+			failed("r2", "c2", "partial\n\nCommand timed out after 5 seconds").replace('"parentId":"prev"', '"parentId":"r1"'),
+			failed("r3", "c3", "Command exited with code 1", "read").replace('"parentId":"prev"', '"parentId":"r2"'),
+			failed("r4", "c4", PARKED_REASON).replace('"parentId":"prev"', '"parentId":"r3"'),
+			failed("r5", "c5", "Command exited with code 3 because\nmore").replace('"parentId":"prev"', '"parentId":"r4"'),
+		]);
+		const results = toolBlocks(await readHarnessTranscript(dir, SESSION)).map((block) => block.result);
+		expect(results.map((r) => r?.exitCode)).toEqual([2, undefined, undefined, undefined, undefined]);
+		expect(results.map((r) => r?.durationMs)).toEqual([30, 30, 30, undefined, 30]);
+	});
+
+	it("pairs each of a reply's parallel calls with its own time, whichever finished first", async () => {
+		const dir = session([
+			header,
+			user("u1", null, "go"),
+			assistant("a1", "u1", [call("c1"), call("c2"), call("c3")], { stopReason: "toolUse" }),
+			result("r2", "a1", "c2", "two", { durationMs: 20 }),
+			result("r3", "r2", "c3", "three", { durationMs: 1_500, isError: true, content: [{ type: "text", text: "Command exited with code 127" }] }),
+			result("r1", "r3", "c1", "one", { durationMs: 900 }),
+		]);
+		const blocks = toolBlocks(await readHarnessTranscript(dir, SESSION));
+		expect(blocks.map((block) => [block.id, block.result?.durationMs, block.result?.exitCode])).toEqual([
+			["c1", 900, 0],
+			["c2", 20, 0],
+			["c3", 1_500, 127],
+		]);
 	});
 });

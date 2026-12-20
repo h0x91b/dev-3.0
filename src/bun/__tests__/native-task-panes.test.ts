@@ -8,9 +8,22 @@
  *  4. nativeTaskPanesAlive is read-only (no side-effect registration)
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import type { Task } from "../../shared/types";
+import { sameSplitShape } from "../../shared/main-half-layout";
+import { buildMainHalfTree } from "../../shared/split-tree-layouts";
+import { getPaneRects, setSplitRatio } from "../../shared/split-tree";
+
+vi.mock("../tmux", () => ({
+	MAIN_HALF_LAYOUT_FORMAT: { formatString: "" },
+	TMUX_MAIN_HALF_LAYOUT_OPTION: "@dev3_main_half_layout",
+	taskSessionName: (taskId: string) => `dev3-task-${taskId}`,
+	tmux: {},
+}));
+vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
 
 vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
@@ -53,7 +66,7 @@ vi.mock("../native-terminal-registry/shell-launch", () => ({
 
 // ── Build a real in-memory coordinator world ──────────────────────────────────
 // We use a temporary dir so the coordinator can write real record files.
-import { NATIVE_MULTIPANE_DIR_ENV } from "../native-terminal-multipane/paths";
+import { coordinatorRecordFile, NATIVE_MULTIPANE_DIR_ENV } from "../native-terminal-multipane/paths";
 import { defaultCoordinatorDeps } from "../native-terminal-multipane/coordinator";
 
 let tmpRoot = "";
@@ -61,7 +74,7 @@ let tmpRoot = "";
 // Override the coordinator deps to use in-memory fake panes.
 const startedPanes: Array<{ sessionId: string; opts: unknown }> = [];
 const stoppedPanes: string[] = [];
-const paneRecords = new Map<string, { record: unknown; token: string; alive: boolean }>();
+const paneRecords = new Map<string, { record: { cols: number; rows: number }; token: string; alive: boolean }>();
 /** One entry per ownership probe — a state read must sweep each pane once. */
 const classifyCalls: string[] = [];
 
@@ -145,14 +158,22 @@ import {
 	stopNativeTaskPanes,
 	nativeTaskPanesAlive,
 	nativeTaskPanesState,
-	nativeMainHalfBaseline,
-	rememberNativeMainHalf,
+	nativeTaskPaneWindow,
+	setNativeMainHalf,
+	setNativeTaskPaneLayout,
+	focusNativeTaskPane,
 	type NativeTaskPanesState,
 } from "../native-task-panes";
+import { readMainHalfWindow, reapplyMainHalfLayout, withMainHalfLayout } from "../main-half-layout";
+
 import { spawn } from "../spawn";
 import { lastTurn } from "../extra-agent-exit-state";
 
 const TASK_ID = "abc-def-123";
+const TASK = { id: TASK_ID, seq: 1, projectId: "p1", terminalBackend: "native" } as unknown as Task;
+const SOCKET = "dev3";
+const GRID = { cols: 80, rows: 24 };
+const MAIN = "pane-1";
 const LAUNCH = { executable: "/bin/zsh", argv: [] as string[] };
 
 beforeEach(() => {
@@ -272,20 +293,89 @@ describe("stopNativeTaskPanes always verifies (fix #3)", () => {
 	});
 });
 
+const mainHalfOf = async (taskId: string) => (await nativeTaskPaneWindow(taskId))?.mainHalf;
+
 describe("startNativeTaskPanes starts from a clean main-half slate", () => {
-	it("drops the layout a dead session left behind", async () => {
-		rememberNativeMainHalf(TASK_ID, "manual");
+	it("drops the baseline a dead session left behind (a new epoch writes none)", async () => {
 		await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 80, rows: 24 });
-		expect(nativeMainHalfBaseline(TASK_ID)).toBeUndefined();
+		await setNativeMainHalf(TASK_ID, "manual");
+		for (const entry of paneRecords.values()) entry.alive = false;
+		await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 80, rows: 24 });
+		expect(await mainHalfOf(TASK_ID)).toBeUndefined();
 	});
 });
 
-describe("stopNativeTaskPanes forgets what the main-half layout remembered", () => {
-	it("drops the remembered tree, so a later pane set starts from a clean slate", async () => {
+describe("stopNativeTaskPanes takes the main-half baseline with the record", () => {
+	it("a later pane set starts from a clean slate", async () => {
 		await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 80, rows: 24 });
-		rememberNativeMainHalf(TASK_ID, "manual");
+		await setNativeMainHalf(TASK_ID, "manual");
 		await stopNativeTaskPanes(TASK_ID);
-		expect(nativeMainHalfBaseline(TASK_ID)).toBeUndefined();
+		expect(await nativeTaskPaneWindow(TASK_ID)).toBeNull();
+		await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 80, rows: 24 });
+		expect(await mainHalfOf(TASK_ID)).toBeUndefined();
+	});
+});
+
+describe("the main-half baseline rides through every record write", () => {
+	async function twoPanes() {
+		const state = await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 80, rows: 24 });
+		const first = state.panes[0]!.paneId;
+		const { paneId } = await splitNativeTaskPane(TASK_ID, first, "horizontal", { cwd: "/work", env: {} });
+		return { first, second: paneId };
+	}
+
+	it("a user split sets the manual marker in the split record", async () => {
+		const { second } = await twoPanes();
+		await splitNativeTaskPane(TASK_ID, second, "vertical", { cwd: "/work", env: {}, mainHalf: "manual" });
+		expect(await mainHalfOf(TASK_ID)).toBe("manual");
+	});
+
+	it("split, close, focus and a geometry publish without a baseline keep it; a reset leaves it until only main remains", async () => {
+		const { first, second } = await twoPanes();
+		await setNativeMainHalf(TASK_ID, "manual");
+
+		const third = (await splitNativeTaskPane(TASK_ID, second, "vertical", { cwd: "/work", env: {} })).paneId;
+		expect(await mainHalfOf(TASK_ID)).toBe("manual");
+		await focusNativeTaskPane(TASK_ID, first);
+		expect(await mainHalfOf(TASK_ID)).toBe("manual");
+		const tree = (await nativeTaskPaneWindow(TASK_ID))!.tree;
+		await setNativeTaskPaneLayout(TASK_ID, { ...tree, zoomedPaneId: first });
+		expect(await mainHalfOf(TASK_ID)).toBe("manual");
+		await closeNativeTaskPane(TASK_ID, third);
+		expect(await mainHalfOf(TASK_ID)).toBe("manual");
+
+		await setNativeTaskPaneLayout(TASK_ID, (await nativeTaskPaneWindow(TASK_ID))!.tree, { mainHalf: "pending" });
+		expect(await mainHalfOf(TASK_ID)).toBe("manual");
+		await setNativeMainHalf(TASK_ID, undefined);
+		expect(await mainHalfOf(TASK_ID)).toBe("manual");
+		await closeNativeTaskPane(TASK_ID, second);
+		await setNativeMainHalf(TASK_ID, undefined);
+		expect(await mainHalfOf(TASK_ID)).toBeUndefined();
+	});
+
+	it("an applied baseline round-trips through the disk with its tree, grid and reported size", async () => {
+		await twoPanes();
+		const tree = (await nativeTaskPaneWindow(TASK_ID))!.tree;
+		const baseline = { tree, grid: { cols: 120, rows: 40 }, reported: { cols: 60, rows: 40 } };
+		await setNativeMainHalf(TASK_ID, baseline);
+		expect(await mainHalfOf(TASK_ID)).toEqual(baseline);
+	});
+
+	it("a pane that died while the app was down is reconciled out and the baseline survives", async () => {
+		const { first, second } = await twoPanes();
+		await setNativeMainHalf(TASK_ID, "pending");
+		_resetBackendForTests();
+		for (const [sessionId, entry] of paneRecords) if (sessionId.endsWith(second)) entry.alive = false;
+		const window = await nativeTaskPaneWindow(TASK_ID);
+		expect(window!.tree.activePaneId).toBeTruthy();
+		const state = await nativeTaskPanesState(TASK_ID);
+		expect(state!.panes.map((pane) => pane.paneId)).toEqual([first]);
+		expect(await mainHalfOf(TASK_ID)).toBe("pending");
+	});
+
+	it("setMainHalf on a torn-down pane set fails instead of writing a record", async () => {
+		await expect(setNativeMainHalf(TASK_ID, "manual")).rejects.toThrow();
+		expect(await nativeTaskPaneWindow(TASK_ID)).toBeNull();
 	});
 });
 
@@ -349,15 +439,15 @@ describe("closeNativeTaskPane teardown detection", () => {
 		expect(sessionTornDown).toBe(true);
 	});
 
-	it("forgets the remembered main-half layout when the last pane closes, and keeps it for any other close", async () => {
+	it("keeps the main-half baseline for any other close; the last close removes the record with it", async () => {
 		const state = await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 80, rows: 24 });
 		const first = state.panes[0]!.paneId;
 		const { paneId } = await splitNativeTaskPane(TASK_ID, first, "horizontal", { cwd: "/work", env: {} });
-		rememberNativeMainHalf(TASK_ID, "manual");
+		await setNativeMainHalf(TASK_ID, "manual");
 		await closeNativeTaskPane(TASK_ID, paneId);
-		expect(nativeMainHalfBaseline(TASK_ID)).toBe("manual");
+		expect(await mainHalfOf(TASK_ID)).toBe("manual");
 		await closeNativeTaskPane(TASK_ID, first);
-		expect(nativeMainHalfBaseline(TASK_ID)).toBeUndefined();
+		expect(await nativeTaskPaneWindow(TASK_ID)).toBeNull();
 	});
 
 	it("drops `dev3 agent exit` state of the closed pane only; stopping the pane set drops the rest", async () => {
@@ -370,5 +460,170 @@ describe("closeNativeTaskPane teardown detection", () => {
 		expect([...lastTurn.keys()]).toEqual([`${TASK_ID}:${first}`]);
 		await stopNativeTaskPanes(TASK_ID);
 		expect(lastTurn.size).toBe(0);
+	});
+});
+
+const restart = _resetBackendForTests;
+const start = () => startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: GRID.cols, rows: GRID.rows });
+
+/** One pane-opening event, the way a caller runs it: split the main pane inside the layout queue. */
+function openPane(): Promise<{ paneId: string }> {
+	return withMainHalfLayout(TASK, SOCKET, () => splitNativeTaskPane(TASK_ID, MAIN, "horizontal", { cwd: "/work", env: {} }));
+}
+
+const closePaneEvent = (paneId: string) => reapplyMainHalfLayout(TASK, SOCKET, () => closeNativeTaskPane(TASK_ID, paneId));
+const paneWindow = async () => (await nativeTaskPaneWindow(TASK_ID))!;
+/** Whether the window is in the shape dev3 cuts for its panes right now. */
+async function isCut(): Promise<boolean> {
+	const { tree } = await paneWindow();
+	const cut = buildMainHalfTree(tree, MAIN, GRID);
+	return !!cut && sameSplitShape(cut, tree);
+}
+function dropMainHalfFromDisk(): void {
+	const file = coordinatorRecordFile(`dev3-task-${TASK_ID}`);
+	const { mainHalf: _gone, ...rest } = JSON.parse(readFileSync(file, "utf8"));
+	writeFileSync(file, JSON.stringify(rest));
+}
+
+/** Main plus extra panes, cut by dev3, then the app restarts. Returns the ids of the panes besides main. */
+async function cutWindowThenRestart(others = 2): Promise<string[]> {
+	await start();
+	const opened: string[] = [];
+	for (let i = 0; i < others; i++) opened.push((await openPane()).paneId);
+	expect(await isCut()).toBe(true);
+	restart();
+	return opened;
+}
+
+describe("automatic main-half layout ownership checks", () => {
+	it.each(["horizontal", "vertical"] as const)("reuses the ownership check after a %s split", async (orientation) => {
+		await start();
+		await withMainHalfLayout(TASK, SOCKET, async () => {
+			const result = await splitNativeTaskPane(TASK_ID, MAIN, orientation, { cwd: "/work", env: {} });
+			classifyCalls.length = 0;
+			return result;
+		});
+		expect(classifyCalls).toHaveLength(0);
+		expect(await isCut()).toBe(true);
+		expect(await mainHalfOf(TASK_ID)).toMatchObject({ grid: GRID });
+	});
+
+	it("reconciles once when reapplying a recovered window", async () => {
+		await cutWindowThenRestart(2);
+		classifyCalls.length = 0;
+		await reapplyMainHalfLayout(TASK, SOCKET);
+		expect(classifyCalls).toHaveLength(3);
+		expect(new Set(classifyCalls).size).toBe(3);
+	});
+});
+
+describe("the main-half baseline survives an app restart", () => {
+	it("a window dev3 cut is cut again when a pane opens after the restart", async () => {
+		await cutWindowThenRestart();
+		await openPane();
+		expect(await isCut()).toBe(true);
+		expect(getPaneRects((await paneWindow()).tree).get(MAIN)).toMatchObject({ x: 0, width: 0.5, height: 1 });
+		expect(await mainHalfOf(TASK_ID)).toMatchObject({ grid: GRID });
+	});
+
+	it.each(["cols", "rows"] as const)("keeps the previous grid when the main pane reports zero %s", async (axis) => {
+		await cutWindowThenRestart();
+		paneRecords.get(`dev3-task-${TASK_ID}-${MAIN}`)!.record[axis] = 0;
+		await openPane();
+		restart();
+		expect(await mainHalfOf(TASK_ID)).toMatchObject({ grid: GRID, reported: null });
+		expect((await readMainHalfWindow(TASK, SOCKET)).managed).toBe(true);
+	});
+
+	it("is cut again when a pane closes after the restart", async () => {
+		const [, second] = await cutWindowThenRestart(2);
+		await openPane();
+		restart();
+		await closePaneEvent(second);
+		expect(await isCut()).toBe(true);
+	});
+
+	it("a window the user changed through dev3's controls stays theirs across the restart", async () => {
+		await cutWindowThenRestart();
+		const { tree } = await paneWindow();
+		await setNativeTaskPaneLayout(TASK_ID, setSplitRatio(tree, tree.root.id, 0.7), { mainHalf: "manual" });
+		expect(await isCut()).toBe(false);
+		restart();
+		await openPane();
+		expect(await mainHalfOf(TASK_ID)).toBe("manual");
+		expect(await isCut()).toBe(false);
+	});
+
+	it("retries a pending cut after a too-small window grows across a restart", async () => {
+		await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 1, rows: GRID.rows });
+		await withMainHalfLayout(TASK, SOCKET, () => splitNativeTaskPane(TASK_ID, MAIN, "vertical", { cwd: "/work", env: {} }));
+		expect(await mainHalfOf(TASK_ID)).toBe("pending");
+		expect(await isCut()).toBe(false);
+		restart();
+		Object.assign(paneRecords.get(`dev3-task-${TASK_ID}-${MAIN}`)!.record, { cols: GRID.cols, rows: GRID.rows / 2 });
+		await reapplyMainHalfLayout(TASK, SOCKET);
+		expect(await isCut()).toBe(true);
+		expect(await mainHalfOf(TASK_ID)).toMatchObject({ grid: GRID });
+	});
+
+	it("a pane that died while the app was down is reconciled out, the baseline survives and the window is cut again", async () => {
+		const [, second] = await cutWindowThenRestart(3);
+		for (const [sessionId, entry] of paneRecords) if (sessionId.endsWith(second)) entry.alive = false;
+		await reapplyMainHalfLayout(TASK, SOCKET);
+		expect((await paneWindow()).panes.map((pane) => pane.paneId)).not.toContain(second);
+		expect(await isCut()).toBe(true);
+		expect(await mainHalfOf(TASK_ID)).toMatchObject({ grid: GRID });
+	});
+});
+
+describe("a record without a usable baseline", () => {
+	it("a lone main with no baseline is managed", async () => {
+		await start();
+		expect((await readMainHalfWindow(TASK, SOCKET)).managed).toBe(true);
+	});
+
+	it("an old record with several panes counts as manual", async () => {
+		await cutWindowThenRestart();
+		dropMainHalfFromDisk();
+		restart();
+		expect((await readMainHalfWindow(TASK, SOCKET)).managed).toBe(false);
+		expect(await mainHalfOf(TASK_ID)).toBe("manual");
+	});
+
+	it("a record rewritten by an older build without the field behaves the same", async () => {
+		await cutWindowThenRestart();
+		dropMainHalfFromDisk();
+		await openPane();
+		expect(await mainHalfOf(TASK_ID)).toBe("manual");
+		expect(await isCut()).toBe(false);
+	});
+
+	it("a malformed baseline is read as none and the record stays readable", async () => {
+		await cutWindowThenRestart();
+		const file = coordinatorRecordFile(`dev3-task-${TASK_ID}`);
+		for (const bad of [{ kind: "applied", layout: "nope", grid: GRID, reported: null }, { kind: "from-the-future" }, "manual"]) {
+			writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), mainHalf: bad }));
+			restart();
+			expect((await readMainHalfWindow(TASK, SOCKET)).mainAlive).toBe(true);
+			expect((await readMainHalfWindow(TASK, SOCKET)).managed).toBe(false);
+		}
+	});
+});
+
+describe("a lone main pane", () => {
+	it("drops a manual or pending marker from the disk and keeps an applied baseline", async () => {
+		await start();
+		for (const marker of ["manual", "pending"] as const) {
+			await setNativeMainHalf(TASK_ID, marker);
+			restart();
+			expect((await readMainHalfWindow(TASK, SOCKET)).managed).toBe(true);
+			expect(await mainHalfOf(TASK_ID)).toBeUndefined();
+		}
+		const { tree } = await paneWindow();
+		const applied = { tree, grid: GRID, reported: { cols: 80, rows: 24 } };
+		await setNativeMainHalf(TASK_ID, applied);
+		restart();
+		await readMainHalfWindow(TASK, SOCKET);
+		expect(await mainHalfOf(TASK_ID)).toEqual(applied);
 	});
 });

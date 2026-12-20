@@ -1,5 +1,7 @@
 # The dev3 harness agent edits its own context through pi's context_edit entries
 
+Partly superseded on 2026-12-20 by `decisions/2026/12/20/harness-context-folds.md`: a delimited block inside a user message can now be folded; a whole user message is still never edited.
+
 ## Context
 
 H10 (roadmap, FreeHand lessons): the agent should see what its context holds and free space itself, before pi's automatic compaction summarises everything. The design note agreed with the coordinator splits it into H10a (the tools), H10b (soft and hard limits, a `compact` tool) and H10c (UI and Settings). This record covers H10a.

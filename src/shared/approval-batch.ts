@@ -1,8 +1,9 @@
 /**
  * Marks agent approval requests that ONE CLI call made together (`dev3 task move
- * --task a,b,c --status cancelled`). Every request is still its own per-task
- * request with every per-task check; the renderer only shows those sharing an
- * `id` in one checklist dialog. See `decisions/2026/12/16/batch-agent-approvals.md`.
+ * --task a,b,c --status cancelled`, `dev3 task hibernate --task a,b`). Never a
+ * start or a wake: those ask one at a time ({@link ApprovalQueuePosition}).
+ * Every request is still its own per-task request with every per-task check; the
+ * renderer only shows those sharing an `id` in one checklist dialog. See `decisions/2026/12/16/batch-agent-approvals.md`.
  */
 export interface ApprovalBatch {
 	id: string;
@@ -42,6 +43,35 @@ export function soundBatchIdFromParams(params: Record<string, unknown>): string 
 export function soundBatchField(params: Record<string, unknown>): { soundBatchId?: string } {
 	const soundBatchId = soundBatchIdFromParams(params);
 	return soundBatchId ? { soundBatchId } : {};
+}
+
+/**
+ * A request's place in a bulk call that asks one task at a time
+ * (`dev3 task move --task a,b,c --status in-progress`, `dev3 task wake --task a,b`).
+ * Anything that launches an agent asks this way: its own ordinary dialog, with
+ * its own agent, harness and account pick, the next one only after this one is
+ * answered. The dialog shows "Task 2 of 5"; nothing groups the requests.
+ */
+export interface ApprovalQueuePosition {
+	/** Zero-based. */
+	index: number;
+	size: number;
+}
+
+/** The validated queue position of a CLI request, or null when there is none or it is malformed. */
+export function approvalQueuePositionFromParams(params: Record<string, unknown>): ApprovalQueuePosition | null {
+	const raw = params.queuePosition;
+	if (!raw || typeof raw !== "object") return null;
+	const { size, index } = raw as Record<string, unknown>;
+	if (!Number.isInteger(size) || (size as number) < 2 || (size as number) > MAX_APPROVAL_BATCH_SIZE) return null;
+	if (!Number.isInteger(index) || (index as number) < 0 || (index as number) >= (size as number)) return null;
+	return { size: size as number, index: index as number };
+}
+
+/** Spread into a launch request: nothing when the request is not part of a one-at-a-time bulk call. */
+export function approvalQueuePositionField(params: Record<string, unknown>): { queuePosition?: ApprovalQueuePosition } {
+	const queuePosition = approvalQueuePositionFromParams(params);
+	return queuePosition ? { queuePosition } : {};
 }
 
 /** Spread into a dialog payload: nothing when the request is not part of a batch. */

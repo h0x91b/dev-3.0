@@ -5,7 +5,7 @@ import * as portPool from "../../port-pool";
 import { getUserShell } from "../../shell-env";
 import { DEFAULT_TMUX_SOCKET } from "../../tmux";
 import { clearSetupExitCode, dev3TaskTempPath, setupExitCodePath } from "../../temp-paths";
-import { stopSetupFailureWatch, watchSetupFailure } from "../../setup-failure-watch";
+import { beginForeignSetup, stopSetupFailureWatch, watchSetupFailure } from "../../setup-failure-watch";
 import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
 import { auxPaneTitle, openAuxPane } from "../../task-aux-panes";
 import { getPushMessage, buildSetupRerunScript, buildScriptRunnerCommand, buildTaskLifecycleEnv, generatedScriptLaunch, log, writeLaunchScript } from "../shared-pure";
@@ -60,7 +60,10 @@ export async function rerunSetupScript(params: { taskId: string }): Promise<void
 	await clearSetupFailure(project, task);
 
 	const shellPath = getUserShell();
-	await writeLaunchScript(rerunPath, buildSetupRerunScript({ setupPath, shellPath, setupExitPath: setupExitCodePath(task.id) }));
+	await writeLaunchScript(rerunPath, buildSetupRerunScript({
+		setupPath, shellPath, setupExitPath: setupExitCodePath(task.id),
+		setupSuccessPath: task.foreignCode ? beginForeignSetup(task.id, "rerun") : undefined,
+	}));
 
 	// Project env with the global agent defaults, as on launch, where the setup
 	// script runs inside the agent session's env.

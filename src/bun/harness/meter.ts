@@ -18,6 +18,8 @@ import { SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory } from "./turn";
 
 export const METER_CUSTOM_TYPE = "dev3-meter";
+/** A custom entry with the soft limit the meter used from there on; the model never sees it. */
+export const LIMITS_ENTRY_TYPE = "dev3-context-limits";
 
 export interface Meter {
 	/** The user's messages so far in the session, compacted ones included. */
@@ -73,6 +75,86 @@ interface BranchEntry {
 	usage?: Usage;
 	/** A `usage` entry's own provider; a compaction or branch summary names none and takes the reply's before it. */
 	provider?: string;
+	customType?: string;
+	data?: unknown;
+}
+
+/**
+ * What a limits entry stores; the first one on a branch also keeps what the lines before it were written with.
+ * `repeat` marks lines that name the soft limit on every line at or above it; an entry without it, from an older
+ * build, keeps its lines naming the limit only where it was crossed, as they were sent. `words` is the version of the
+ * soft-limit words its lines carry; an entry without it wrote version 1.
+ */
+export interface LimitsRecord extends SoftLimit {
+	before?: SoftLimit;
+	repeat?: true;
+	words?: MeterWords;
+}
+
+/** The soft-limit words new lines are written with; 2 names context_fold. Lines already sent keep their version. */
+export type MeterWords = 1 | 2;
+export const METER_WORDS: MeterWords = 2;
+
+/** The limits one meter line was written with, whether it repeats the soft-limit words, and which words. */
+export interface LineLimits extends SoftLimit {
+	repeat: boolean;
+	words: MeterWords;
+}
+
+function limitsRecordOf(entry: BranchEntry): LimitsRecord | null {
+	if (entry.type !== "custom" || entry.customType !== LIMITS_ENTRY_TYPE) return null;
+	const data = entry.data as Partial<LimitsRecord> | undefined;
+	return typeof data?.soft === "number" ? (data as LimitsRecord) : null;
+}
+
+const sameLimits = (a: SoftLimit, b: SoftLimit) => a.soft === b.soft && a.compactsAt === b.compactsAt;
+
+/**
+ * Pins the limits this turn's meter lines use, so a changed setting or default never rewrites a line already sent and the
+ * prompt cache holds: only lines after the entry change. Appends nothing while they still match the newest entry.
+ */
+export function recordMeterLimits(
+	manager: { getBranch(): unknown[]; appendCustomEntry(customType: string, data?: unknown): string },
+	current: SoftLimit,
+	before: SoftLimit,
+): boolean {
+	const records = (manager.getBranch() as BranchEntry[]).flatMap((entry) => limitsRecordOf(entry) ?? []);
+	const latest = records[records.length - 1];
+	if (latest?.repeat && (latest.words ?? 1) === METER_WORDS && sameLimits(latest, current)) return false;
+	const record: LimitsRecord = { soft: current.soft, compactsAt: current.compactsAt, repeat: true, words: METER_WORDS };
+	manager.appendCustomEntry(LIMITS_ENTRY_TYPE, latest ? record : { ...record, before: { soft: before.soft, compactsAt: before.compactsAt } });
+	return true;
+}
+
+/**
+ * The limits of the line that ends just before `context[end]`: the newest limits entry before it, else `fallback`.
+ * Lines before the first entry were written by an older build, so they name only the crossing.
+ */
+export function limitsAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[], fallback: SoftLimit): (end: number) => LineLimits {
+	const shownAt = new Map<string, number>();
+	context.forEach((message, index) => {
+		if (!shownAt.has(key(message))) shownAt.set(key(message), index);
+	});
+	const placed: { at: number; limits: LineLimits }[] = [];
+	let first: LimitsRecord | null = null;
+	let next = context.length;
+	for (let index = branch.length - 1; index >= 0; index--) {
+		const entry = branch[index];
+		const shown = entry.type === "message" && entry.message ? shownAt.get(key(entry.message)) : undefined;
+		if (shown !== undefined) next = Math.min(next, shown);
+		const record = limitsRecordOf(entry);
+		if (record) {
+			placed.unshift({ at: next, limits: { soft: record.soft, compactsAt: record.compactsAt, repeat: record.repeat === true, words: record.words ?? 1 } });
+			first = record;
+		}
+	}
+	const legacy = first?.before ?? fallback;
+	const start: LineLimits = { soft: legacy.soft, compactsAt: legacy.compactsAt, repeat: false, words: 1 };
+	return (end) => {
+		let limits = start;
+		for (const each of placed) if (each.at <= end) limits = each.limits;
+		return limits;
+	};
 }
 
 /**
@@ -222,14 +304,25 @@ function tokens(value: number): string {
 const fullness = (meter: Meter) => (meter.contextTokens === null || meter.contextWindow === null ? null : meter.contextTokens / meter.contextWindow);
 const percent = (fraction: number) => Math.round(fraction * 100);
 
-/** What the meter that first sees the context past the soft limit adds: fixed words, the same each time. */
-export function softLimitWords(limits: SoftLimit): string {
-	const words = `over the ${percent(limits.soft)}% soft limit: free space with context_list and context_edit, or compact`;
-	return limits.compactsAt === null ? words : `${words} (pi compacts at ${percent(limits.compactsAt)}%)`;
+/**
+ * What a meter line at or above the soft limit adds: fixed words that say what to do, the same each time. A line an
+ * older build pinned (`repeat: false`, or an older `words`) keeps the words it was sent with.
+ */
+export function softLimitWords(limits: LineLimits): string {
+	const soft = percent(limits.soft);
+	if (!limits.repeat) {
+		const words = `over the ${soft}% soft limit: free space with context_list and context_edit, or compact`;
+		return limits.compactsAt === null ? words : `${words} (pi compacts at ${percent(limits.compactsAt)}%)`;
+	}
+	const tools = limits.words === 1 ? "context_edit" : "context_edit or context_fold,";
+	const keep = `free space with ${tools} or compact (keep goal, constraints, progress, next step)`;
+	if (limits.compactsAt === null) return `over the ${soft}% soft limit: before a large step, ${keep}`;
+	const at = percent(limits.compactsAt);
+	return `over the ${soft}% soft limit, pi compacts at ${at}%: before a step that could reach ${at}%, ${keep}`;
 }
 
 /** One line, in the same words every time, so the model can rely on it. */
-export function formatMeter(meter: Meter, softLimit: SoftLimit | null = null): string {
+export function formatMeter(meter: Meter, softLimit: LineLimits | null = null): string {
 	const parts = [`message ${meter.message}`, `call ${meter.call}`];
 	if (meter.contextWindow !== null) {
 		parts.push(
@@ -253,24 +346,29 @@ export interface MeterLine {
 
 /**
  * `context` with a meter before every reply (the line that call saw) and a fresh one last. Same input, same bytes:
- * each line takes its timestamp from the message before it, and its numbers from what precedes it. With `limits`, the
- * line where the context first crosses the soft limit says so; the crossing is read from the line before, so it too
- * depends only on what precedes it, and nothing is stored.
+ * each line takes its timestamp from the message before it, and its numbers from what precedes it. With limits, every
+ * line whose known fill is at or above the soft limit says so, with the limits pinned for that line, so the words too
+ * depend only on what precedes them. A line pinned by an older build (`repeat: false`) names only the crossing, read
+ * from the line before; limits changed since that line count as crossed when the fill is already past (review 2697).
  */
 export function withMeters<M extends MeterMessage>(
 	context: readonly M[],
 	hidden: readonly MeterHidden[],
 	contextWindow: number | null,
 	pricing: MeterPricing,
-	limits: SoftLimit | null = null,
+	limitsAt: LineLimits | null | ((end: number) => LineLimits | null) = null,
 ): (M | MeterLine)[] {
 	let before: number | null = null;
+	let beforeLimits: SoftLimit | null = null;
 	const line = (end: number): MeterLine => {
+		const limits = typeof limitsAt === "function" ? limitsAt(end) : limitsAt;
 		const meter = meterAt(context, end, hidden, contextWindow, pricing);
 		const now = fullness(meter);
-		const crossed = limits !== null && now !== null && now >= limits.soft && !(before !== null && before >= limits.soft);
+		const past = limits !== null && now !== null && now >= limits.soft;
+		const says = past && (limits.repeat || !(before !== null && before >= limits.soft && beforeLimits !== null && sameLimits(beforeLimits, limits)));
 		before = now;
-		return { role: "custom", customType: METER_CUSTOM_TYPE, content: formatMeter(meter, crossed ? limits : null), display: false, timestamp: context[end - 1]?.timestamp ?? 0 };
+		beforeLimits = limits;
+		return { role: "custom", customType: METER_CUSTOM_TYPE, content: formatMeter(meter, says ? limits : null), display: false, timestamp: context[end - 1]?.timestamp ?? 0 };
 	};
 	const out: (M | MeterLine)[] = [];
 	context.forEach((message, index) => {
@@ -300,6 +398,8 @@ export interface MeterOptions {
 	subscriptions: () => ReadonlySet<string>;
 	/** The soft limit for the model in use (`provider/id`); null: no words (a subagent has no context tools). */
 	limits?: ((modelKey: string | null, contextWindow: number | null) => SoftLimit) | null;
+	/** What lines before a session's first limits entry were written with ({@link PRE_RECORD_CONTEXT_LIMITS}). */
+	before?: ((modelKey: string | null, contextWindow: number | null) => SoftLimit) | null;
 }
 
 /**
@@ -317,8 +417,12 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 				subscriptions: options.subscriptions(),
 				subagentTool: subagent?.sourceInfo?.path === `<inline:${SUBAGENT_EXTENSION}>` ? SUBAGENT_TOOL : null,
 			};
-			const hidden = meterHidden(ctx.sessionManager.getBranch() as unknown as BranchEntry[], context, pricing);
-			return { messages: withMeters(context, hidden, window, pricing, options.limits?.(ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null, window) ?? null) as unknown as typeof event.messages };
+			const branch = ctx.sessionManager.getBranch() as unknown as BranchEntry[];
+			const hidden = meterHidden(branch, context, pricing);
+			const modelKey = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null;
+			const current = options.limits?.(modelKey, window) ?? null;
+			const limitsAt = current && limitsAtLines(branch, context, options.before?.(modelKey, window) ?? current);
+			return { messages: withMeters(context, hidden, window, pricing, limitsAt) as unknown as typeof event.messages };
 		});
 	};
 }

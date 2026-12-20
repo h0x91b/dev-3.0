@@ -1,0 +1,3 @@
+Short: Agent folds blocks and finished topics
+
+The dev3 agent can fold a large pasted log, fenced block or image inside a user message into its own summary, which frees context while the rest of the message stays word for word, and read the original back by line ranges with `context_read`. With `context_fold` it can also fold a finished topic of whole turns into one summary of what was done, decided and still open, keeping the user's instructions that still apply verbatim. The conversation keeps everything whole, marks folded blocks and topics, and every "dropped", "summarized" and "folded" marker now shares one quiet style.

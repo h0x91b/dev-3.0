@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createSplitTree, listPaneIds } from "../../../shared/split-tree";
+import { createSplitTree, listPaneIds, setSplitRatio } from "../../../shared/split-tree";
 import { defineShellLaunchSpec } from "../../native-terminal-registry/shell-launch";
 import { NativeMultipaneCoordinator, type PaneLaunchSpec } from "../coordinator";
 import {
@@ -297,10 +297,11 @@ describe("native multipane coordinator background split", () => {
 	/** Every layout the coordinator publishes, in order. */
 	function recordPublishes(coordinator: NativeMultipaneCoordinator): Array<{ panes: string[]; active: string }> {
 		const seen: Array<{ panes: string[]; active: string }> = [];
-		const original = (coordinator as unknown as { publish: (tree: ReturnType<typeof createSplitTree>) => void }).publish.bind(coordinator);
-		(coordinator as unknown as { publish: typeof original }).publish = (tree) => {
+		type Publish = (current: unknown, tree: ReturnType<typeof createSplitTree>, ...rest: unknown[]) => void;
+		const original = (coordinator as unknown as { publish: Publish }).publish.bind(coordinator);
+		(coordinator as unknown as { publish: Publish }).publish = (current, tree, ...rest) => {
 			seen.push({ panes: listPaneIds(tree), active: tree.activePaneId });
-			original(tree);
+			original(current, tree, ...rest);
 		};
 		return seen;
 	}
@@ -379,6 +380,125 @@ describe("native multipane coordinator publishGeometry", () => {
 			LayoutPaneSetMismatchError,
 		);
 		expect(readMultipaneRecord(ID)!.epoch).toBe(before);
+	});
+});
+
+describe("native multipane coordinator main-half baseline", () => {
+	let root: string;
+	let deps: FakeRegistry;
+
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "dev3-multipane-mainhalf-"));
+		process.env[NATIVE_MULTIPANE_DIR_ENV] = root;
+		deps = createFakeRegistry();
+	});
+
+	afterEach(() => {
+		delete process.env[NATIVE_MULTIPANE_DIR_ENV];
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	const stored = () => readMultipaneRecord(ID)?.mainHalf;
+
+	it("a new coordinator starts with no baseline, even over a dead one that had it", async () => {
+		const first = await createWithPanes(deps, 2);
+		await first.setMainHalf("manual");
+		for (const paneId of first.paneIds()) deps.kill(`mp-${paneId}`);
+		await NativeMultipaneCoordinator.create(ID, launchFor("pane-1"), deps);
+		expect(stored()).toBeUndefined();
+	});
+
+	it("split, close, focus and a geometry publish without a baseline all carry it forward", async () => {
+		const coordinator = await createWithPanes(deps, 2);
+		await coordinator.setMainHalf("pending");
+
+		const created = await coordinator.split("pane-1", "vertical", launchFor("pane-3"));
+		expect(stored()).toBe("pending");
+		await coordinator.closePane(created);
+		expect(stored()).toBe("pending");
+		await coordinator.publishGeometry({ ...coordinator.layout, activePaneId: "pane-2" });
+		expect(stored()).toBe("pending");
+		expect((await NativeMultipaneCoordinator.recoverPaneSet(ID, deps))?.mainHalf).toBe("pending");
+	});
+
+	it("carries the baseline another process wrote, not the one this controller last saw", async () => {
+		const coordinator = await createWithPanes(deps, 2);
+		const other = (await NativeMultipaneCoordinator.recover(ID, deps))!;
+		await other.setMainHalf("manual");
+		await coordinator.publishGeometry({ ...coordinator.layout, activePaneId: "pane-2" });
+		expect(stored()).toBe("manual");
+	});
+
+	it.each(["geometry", "applied", "pending"])("preserves another controller's manual layout during automatic %s", async (mode) => {
+		const coordinator = await createWithPanes(deps, 2);
+		const other = (await NativeMultipaneCoordinator.recover(ID, deps))!;
+		const tree = coordinator.layout;
+		const baseline = { tree, grid: { cols: 100, rows: 30 }, reported: null };
+		await other.publishGeometry(setSplitRatio(tree, "split-1", 0.7), { mainHalf: "manual" });
+		const manual = readMultipaneRecord(ID);
+		expect(manual?.mainHalf).toBe("manual");
+		expect(other.layout).not.toEqual(tree);
+
+		if (mode === "geometry") await coordinator.publishGeometry(tree, { mainHalf: baseline });
+		else await coordinator.setMainHalf(mode === "pending" ? "pending" : baseline);
+		expect(readMultipaneRecord(ID)).toEqual(manual);
+	});
+
+	it("a stale lone-pane reset cannot clear another controller's manual split", async () => {
+		const coordinator = await createWithPanes(deps, 1);
+		await coordinator.setMainHalf("pending");
+		const other = (await NativeMultipaneCoordinator.recover(ID, deps))!;
+		await other.split("pane-1", "vertical", launchFor("pane-2"), "manual");
+		await coordinator.setMainHalf(undefined);
+		expect(stored()).toBe("manual");
+	});
+
+	it("a reset leaves the marker alone when only a side pane remains", async () => {
+		const coordinator = await createWithPanes(deps, 2);
+		await coordinator.setMainHalf("manual");
+		await coordinator.closePane("pane-1");
+		await coordinator.setMainHalf(undefined);
+		expect(stored()).toBe("manual");
+	});
+
+	it("a stale marker reset preserves a lone pane's applied baseline", async () => {
+		const coordinator = await createWithPanes(deps, 1);
+		const baseline = { tree: coordinator.layout, grid: { cols: 100, rows: 30 }, reported: null };
+		await coordinator.setMainHalf(baseline);
+		await coordinator.setMainHalf(undefined);
+		expect(stored()).toEqual(baseline);
+	});
+
+	it("publishGeometry writes tree and baseline in one record", async () => {
+		const coordinator = await createWithPanes(deps, 2);
+		const tree = { ...coordinator.layout, activePaneId: "pane-2" };
+		const baseline = { tree, grid: { cols: 100, rows: 30 }, reported: null };
+		await coordinator.publishGeometry(tree, { mainHalf: baseline });
+		const record = readMultipaneRecord(ID)!;
+		expect(JSON.parse(record.layout).activePaneId).toBe("pane-2");
+		expect(record.mainHalf).toEqual(baseline);
+	});
+
+	it("setMainHalf changes only the field and is refused once the coordinator was replaced", async () => {
+		const coordinator = await createWithPanes(deps, 2);
+		const before = readMultipaneRecord(ID)!;
+		await coordinator.setMainHalf("manual");
+		const after = readMultipaneRecord(ID)!;
+		expect({ ...after, updatedAt: "", mainHalf: undefined }).toEqual({ ...before, updatedAt: "", mainHalf: undefined });
+
+		for (const paneId of coordinator.paneIds()) deps.kill(`mp-${paneId}`);
+		await NativeMultipaneCoordinator.create(ID, launchFor("pane-1"), deps);
+		await expect(coordinator.setMainHalf("pending")).rejects.toBeInstanceOf(CoordinatorGoneError);
+		expect(stored()).toBeUndefined();
+	});
+
+	it("a reconcile that drops a dead pane rewrites the record and keeps the baseline", async () => {
+		const coordinator = await createWithPanes(deps, 3);
+		await coordinator.setMainHalf("manual");
+		deps.kill("mp-pane-3");
+		const recovered = await NativeMultipaneCoordinator.recover(ID, deps);
+		expect(recovered!.paneIds()).toHaveLength(2);
+		expect(stored()).toBe("manual");
 	});
 });
 

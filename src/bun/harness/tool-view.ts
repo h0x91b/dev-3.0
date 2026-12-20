@@ -80,6 +80,7 @@ function shorten(block: HarnessBlock): HarnessBlock {
 	const result = block.result && {
 		...block.result,
 		text: clipMiddle(block.result.text, SHORTENED_LIMIT),
+		...(block.result.text.length > SHORTENED_LIMIT ? { lines: block.result.lines ?? lineCount(block.result.text) } : {}),
 		...(block.result.patch ? { patch: clipMiddle(block.result.patch, SHORTENED_LIMIT * 2) } : {}),
 		...(block.result.contextReplacement ? { contextReplacement: clipMiddle(block.result.contextReplacement, SHORTENED_LIMIT) } : {}),
 	};
@@ -126,15 +127,52 @@ function visibleClip(text: string, limit: number): string {
 	return clipMiddle(visibleApprovalText(clipMiddle(text, limit)), limit);
 }
 
-/** `entryId`: the stored result's pi entry id, which names it even where an old subagent id repeats. */
-export function toolResultView(result: unknown, isError: boolean, toolName?: string, entryId?: string): HarnessToolResult {
+export interface ToolResultSource {
+	toolName?: string;
+	/** The stored result's pi entry id, which names it even where an old subagent id repeats. */
+	entryId?: string;
+	/** pi's time for the call: on a stored result, or on the `tool_execution_end` event beside a live one. */
+	durationMs?: unknown;
+}
+
+/** pi's bash fails every non-zero exit and says so on the result's last line (`core/tools/bash.js`). */
+const BASH_EXIT = /(?:^|\n)Command exited with code (\d+)$/;
+
+function bashExitCode(text: string, isError: boolean): number | undefined {
+	if (!isError) return 0;
+	const code = BASH_EXIT.exec(text)?.[1];
+	return code === undefined ? undefined : Number(code);
+}
+
+/** Lines of a tool's text as the card counts them: a trailing newline ends the last line, it does not start one. */
+function lineCount(text: string): number {
+	return text.replace(/\n$/, "").split("\n").length;
+}
+
+function timing(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+export function toolResultView(result: unknown, isError: boolean, source: ToolResultSource = {}): HarnessToolResult {
+	const { toolName, entryId } = source;
 	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown } };
 	const patch = typeof details?.patch === "string" && details.patch ? clipMiddle(details.patch, TOOL_PATCH_LIMIT) : undefined;
 	const text = contentText(content);
 	const notRun = isError && NOT_RUN_REASONS.has(text);
 	const isSubagent = toolName === SUBAGENT_TOOL;
 	const subagent = isSubagent ? subagentSummary(details, entryId) : undefined;
-	return { text: isSubagent ? visibleClip(text, TOOL_TEXT_LIMIT) : clipMiddle(text, TOOL_TEXT_LIMIT), isError, ...(patch ? { patch } : {}), ...(notRun ? { notRun: true as const } : {}), ...(subagent ? { subagent } : {}) };
+	const durationMs = notRun ? undefined : timing(source.durationMs);
+	const exitCode = toolName === "bash" && !notRun ? bashExitCode(text, isError) : undefined;
+	return {
+		text: isSubagent ? visibleClip(text, TOOL_TEXT_LIMIT) : clipMiddle(text, TOOL_TEXT_LIMIT),
+		isError,
+		...(patch ? { patch } : {}),
+		...(notRun ? { notRun: true as const } : {}),
+		...(subagent ? { subagent } : {}),
+		...(durationMs !== undefined ? { durationMs } : {}),
+		...(exitCode !== undefined ? { exitCode } : {}),
+		...(!isSubagent && text.length > TOOL_TEXT_LIMIT ? { lines: lineCount(text) } : {}),
+	};
 }
 
 const SUBAGENT_ROLE_NAMES: ReadonlySet<string> = new Set(["worker", "scout"]);
@@ -172,7 +210,7 @@ export function subagentUsage(value: unknown): HarnessSubagentUsage {
 /** A stored `subagent` result's details as its card shows them, or nothing when they name no subagent. */
 function subagentSummary(value: unknown, entryId: string | undefined): HarnessSubagentSummary | undefined {
 	const details = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-	const { subagentId, label, model } = details;
+	const { subagentId, label, model, modelLabel } = details;
 	if (typeof subagentId !== "string" || subagentId === "" || subagentId.length > 200) return undefined;
 	const entry = typeof entryId === "string" && entryId !== "" && entryId.length <= 200 ? entryId : undefined;
 	// Only results stored before v1.67 lack `toolCallId`: their ids may repeat, so their card is named by its entry (review 2679 W1).
@@ -184,10 +222,12 @@ function subagentSummary(value: unknown, entryId: string | undefined): HarnessSu
 		label: clipMiddle(visibleSummary(clipMiddle(typeof label === "string" && label ? label : "subagent", 80)), 200),
 		role: subagentRole(details.role),
 		model: typeof model === "string" && model ? clipMiddle(visibleSummary(clipMiddle(model, 200)), 200) : null,
+		modelLabel: typeof modelLabel === "string" && modelLabel ? clipMiddle(visibleSummary(clipMiddle(modelLabel, 80)), 80) : null,
 		outcome: turnOutcome(details.outcome),
 		usage: subagentUsage(details.usage),
 		durationMs: wireCount(details.durationMs),
 		notRun: Array.isArray(details.notRun) ? details.notRun.length : 0,
+		...(typeof details.toolCalls === "number" ? { toolCalls: wireCount(details.toolCalls) } : {}),
 	};
 }
 

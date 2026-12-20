@@ -6,11 +6,38 @@
  * The pi module is never imported here: only types, which the bundler erases.
  */
 import { CONTEXT_EXTENSION } from "./approvals";
+import {
+	type BlockFoldRecord,
+	blockId,
+	blockMarker,
+	describeBlock,
+	FOLD_ENTRY_TYPE,
+	foldedContent,
+	isBlockFoldRecord,
+	isTopicFoldRecord,
+	MAX_FOLD_SUMMARY_CHARS,
+	MAX_TOPIC_SECTION_CHARS,
+	parseTopicId,
+	MIN_BLOCK_TOKENS,
+	parseBlockId,
+	READ_DEFAULT_LINES,
+	READ_MAX_LINES,
+	readBlock,
+	readLines,
+	TOPIC_END,
+	type TopicFoldRecord,
+	topicHead,
+	type UserBlock,
+	userBlocks,
+} from "./context-fold";
 import type { ExtensionFactory } from "./turn";
 
 export { CONTEXT_EXTENSION };
 export const CONTEXT_LIST_TOOL = "context_list";
 export const CONTEXT_EDIT_TOOL = "context_edit";
+export const CONTEXT_READ_TOOL = "context_read";
+export const CONTEXT_FOLD_TOOL = "context_fold";
+const MAX_LISTED_TURNS = 20;
 
 const DEFAULT_LIST_LIMIT = 30;
 const MAX_LIST_LIMIT = 100;
@@ -34,6 +61,9 @@ export interface ContextSourceEntry {
 	type: string;
 	targetId?: string;
 	replacement?: unknown;
+	customType?: string;
+	data?: unknown;
+	timestamp?: string;
 	message?: { role?: string; content?: unknown; toolCallId?: unknown; toolName?: unknown };
 }
 
@@ -43,17 +73,22 @@ export interface ContextProjectedEntry {
 	messages: readonly unknown[];
 }
 
-export type ContextEditDraft = { type: "context_edit"; targetId: string; replacement: null | { content: string } };
+/** What pi takes as an edit's content: text, or text and image blocks. */
+type EditContent = string | ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
+export type ContextEditDraft = { type: "context_edit"; targetId: string; replacement: null | { content: EditContent } };
+/** The record of one fold, committed in the same boundary batch as the fold's edit. */
+export type ContextFoldDraft = { type: "custom"; customType: typeof FOLD_ENTRY_TYPE; data: BlockFoldRecord | TopicFoldRecord };
+export type ContextDraft = ContextEditDraft | ContextFoldDraft;
 
 export interface ContextEditRequest {
 	id: string;
-	action: "drop" | "replace";
+	action: "drop" | "replace" | "fold";
 	text?: string;
 }
 
 export interface ContextItem {
 	id: string;
-	kind: "reply" | "tool result";
+	kind: "reply" | "tool result" | "block in a user message";
 	tokens: number;
 	preview: string;
 }
@@ -63,7 +98,6 @@ function blocksOf(content: unknown): Block[] {
 	return Array.isArray(content) ? (content as Block[]).filter((block) => block && typeof block === "object") : [];
 }
 
-/** A rough count, chars / 4: it ranks entries and sizes savings, and is never billed. */
 /** A rough token count of message content, the one the tools and the Session usage both report. */
 export function tokensOf(content: unknown): number {
 	let chars = 0;
@@ -100,6 +134,22 @@ function previewOf(entry: ContextSourceEntry): string {
 	return [said, calls.length ? `calls ${calls.join(", ")}` : ""].filter(Boolean).join(" · ").slice(0, PREVIEW_CHARS);
 }
 
+function blockBody(content: unknown, block: UserBlock): string {
+	if (block.kind === "image") return "";
+	const part = typeof content === "string" ? content : Array.isArray(content) ? (content[block.part] as Block | undefined)?.text : undefined;
+	return typeof part === "string" ? part.slice(block.bodyStart, block.bodyEnd) : "";
+}
+
+/** A block's rough size in context, by the same count as {@link tokensOf}. */
+function blockTokens(content: unknown, block: UserBlock): number {
+	return block.kind === "image" ? tokensOf([{ type: "image" }]) : tokensOf(blockBody(content, block));
+}
+
+function blockPreview(content: unknown, block: UserBlock): string {
+	const body = block.kind === "image" ? block.mimeType : blockBody(content, block).replace(/\s+/g, " ").trim();
+	return `${describeBlock(block)} · ${body}`.slice(0, PREVIEW_CHARS);
+}
+
 /** Where the model's context stands for editing: what it may touch, and what is off limits. */
 class ContextView {
 	readonly byId = new Map<string, ContextProjectedEntry>();
@@ -108,16 +158,27 @@ class ContextView {
 	/** Tool results already replaced, committed or queued: the one edit a later drop of their exchange may stack on. */
 	readonly replaced = new Set<string>();
 	/** What a queued replacement puts in place: pi projects it only once it is committed. */
-	readonly queuedContent = new Map<string, string>();
+	readonly queuedContent = new Map<string, EditContent>();
 	/** Entries from here on are the model's latest step: its latest reply, that reply's results, and anything after. */
 	readonly tailStart: number;
+	/** Block folds by user message, committed and queued. */
+	private readonly folds = new Map<string, BlockFoldRecord[]>();
+	/** Topic folds, committed and queued, oldest first. */
+	readonly topics: TopicFoldRecord[] = [];
+	/** Entries a draft queued in this run touches: nothing else may fold them before it commits. */
+	readonly queued = new Set<string>();
 
-	constructor(entries: readonly ContextProjectedEntry[], pending: readonly ContextEditDraft[]) {
+	constructor(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[]) {
 		let tailStart = entries.length;
+		const addFold = (record: unknown) => {
+			if (isBlockFoldRecord(record)) this.folds.set(record.target, [...(this.folds.get(record.target) ?? []), record]);
+			if (isTopicFoldRecord(record)) this.topics.push(record);
+		};
 		entries.forEach((entry, index) => {
 			const source = entry.sourceEntry;
 			this.byId.set(source.id, entry);
 			this.position.set(source.id, index);
+			if (source.type === "custom" && source.customType === FOLD_ENTRY_TYPE) addFold(source.data);
 			if (source.type === "context_edit" && source.targetId) {
 				this.edited.add(source.targetId);
 				if (source.replacement) this.replaced.add(source.targetId);
@@ -126,6 +187,11 @@ class ContextView {
 			if (source.type === "message" && source.message?.role === "assistant") tailStart = index;
 		});
 		for (const draft of pending) {
+			if (draft.type === "custom") {
+				addFold(draft.data);
+				continue;
+			}
+			this.queued.add(draft.targetId);
 			this.edited.add(draft.targetId);
 			if (draft.replacement) {
 				this.replaced.add(draft.targetId);
@@ -150,7 +216,7 @@ class ContextView {
 			return this.edited.has(id) ? "it is already dropped or replaced" : "it is not in your context (compacted away, or never there)";
 		}
 		const role = this.role(id);
-		if (role === "user") return "user messages are never edited";
+		if (role === "user") return "a user message is never dropped or replaced; fold a block inside it instead (an id like <entry>/b1, from context_list)";
 		if (role !== "assistant" && role !== "toolResult") return "only your own replies and tool results can be edited";
 		if ((this.position.get(id) ?? 0) >= this.tailStart) return "it is your latest reply or one of its results";
 		if (this.edited.has(id) && !(overReplace && this.replaced.has(id))) return "it is already dropped or replaced";
@@ -173,6 +239,50 @@ class ContextView {
 			?.sourceEntry.id;
 	}
 
+	foldsOf(entryId: string): BlockFoldRecord[] {
+		return this.folds.get(entryId) ?? [];
+	}
+
+	/** A user message still in context, as stored: blocks are always found in the original, never in a folded copy. */
+	userContent(entryId: string): unknown {
+		const entry = this.byId.get(entryId);
+		if (!entry || entry.messages.length === 0 || this.role(entryId) !== "user") return undefined;
+		// A dropped message, queued or committed, and a topic's carrier no longer hold their own blocks.
+		if ((this.edited.has(entryId) && !this.replaced.has(entryId)) || this.carrier(entryId)) return undefined;
+		return entry.sourceEntry.message?.content;
+	}
+
+	carrier(entryId: string): TopicFoldRecord | undefined {
+		// A topic folded again from the same message has a newer record: that one is the topic (review 2728 W1).
+		return [...this.topics].reverse().find((topic) => topic.from === entryId);
+	}
+
+	/** `ids` with each earlier topic's carrier opened into every message that topic covers, in order, each once. */
+	covered(ids: readonly string[], seen = new Set<string>()): string[] {
+		const out: string[] = [];
+		for (const id of ids) {
+			if (seen.has(id)) continue;
+			seen.add(id);
+			out.push(id);
+			const topic = this.carrier(id);
+			if (topic) out.push(...this.covered(topic.entries, seen));
+		}
+		return out;
+	}
+
+	/** Context positions of the user messages that start a turn, oldest first. */
+	turnStarts(entries: readonly ContextProjectedEntry[]): number[] {
+		return entries.flatMap((entry, index) => (entry.messages.length > 0 && entry.sourceEntry.type === "message" && entry.sourceEntry.message?.role === "user" ? [index] : []));
+	}
+
+	/** The blocks of a user message the model may fold: big enough, and not folded yet. */
+	foldableBlocks(entryId: string): UserBlock[] {
+		const content = this.userContent(entryId);
+		if (content === undefined) return [];
+		const folded = new Set(this.foldsOf(entryId).map((fold) => fold.block.n));
+		return userBlocks(content).filter((block) => !folded.has(block.n) && blockTokens(content, block) >= MIN_BLOCK_TOKENS);
+	}
+
 	/** What it costs in context now: a replaced result, committed or queued, counts as its replacement. */
 	tokens(id: string): number {
 		const queued = this.queuedContent.get(id);
@@ -184,17 +294,21 @@ class ContextView {
 }
 
 /** What the model may edit, largest first up to `limit`, then shown oldest first. */
-export function listContext(entries: readonly ContextProjectedEntry[], pending: readonly ContextEditDraft[], limit = DEFAULT_LIST_LIMIT): { items: ContextItem[]; editable: number; editableTokens: number } {
+export function listContext(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], limit = DEFAULT_LIST_LIMIT): { items: ContextItem[]; editable: number; editableTokens: number; turns: TurnItem[] } {
 	const view = new ContextView(entries, pending);
-	const editable = entries
-		.map((entry) => entry.sourceEntry)
-		.filter((source) => view.offLimits(source.id) === null)
-		.map((source) => ({
-			id: source.id,
-			kind: source.message?.role === "toolResult" ? ("tool result" as const) : ("reply" as const),
-			tokens: view.tokens(source.id),
-			preview: previewOf(source),
-		}));
+	const editable = entries.flatMap(({ sourceEntry: source }): ContextItem[] => {
+		const content = view.userContent(source.id);
+		if (content !== undefined) {
+			return view.foldableBlocks(source.id).map((block) => ({
+				id: blockId(source.id, block.n),
+				kind: "block in a user message",
+				tokens: blockTokens(content, block),
+				preview: blockPreview(content, block),
+			}));
+		}
+		if (view.offLimits(source.id) !== null) return [];
+		return [{ id: source.id, kind: source.message?.role === "toolResult" ? "tool result" : "reply", tokens: view.tokens(source.id), preview: previewOf(source) }];
+	});
 	const shown = new Set(
 		[...editable]
 			.sort((a, b) => b.tokens - a.tokens)
@@ -205,32 +319,65 @@ export function listContext(entries: readonly ContextProjectedEntry[], pending: 
 		items: editable.filter((item) => shown.has(item.id)),
 		editable: editable.length,
 		editableTokens: editable.reduce((sum, item) => sum + item.tokens, 0),
+		turns: finishedTurns(entries, view),
 	};
 }
 
+export interface TurnItem {
+	id: string;
+	entries: number;
+	tokens: number;
+	preview: string;
+}
+
+/** The finished turns in context, the largest {@link MAX_LISTED_TURNS} shown oldest first: what `context_fold` takes. */
+function finishedTurns(entries: readonly ContextProjectedEntry[], view: ContextView): TurnItem[] {
+	const starts = view.turnStarts(entries);
+	const turns = starts.slice(0, -1).map((start, index) => {
+		const range = entries.slice(start, starts[index + 1]).filter((entry) => entry.messages.length > 0);
+		const first = range[0].messages[0] as { content?: unknown };
+		return {
+			id: range[0].sourceEntry.id,
+			entries: range.length,
+			tokens: range.reduce((sum, entry) => sum + view.tokens(entry.sourceEntry.id), 0),
+			preview: textOf(first.content).slice(0, PREVIEW_CHARS),
+		};
+	});
+	const shown = new Set([...turns].sort((a, b) => b.tokens - a.tokens).slice(0, MAX_LISTED_TURNS).map((turn) => turn.id));
+	return turns.filter((turn) => shown.has(turn.id));
+}
+
 export function formatContextList(list: ReturnType<typeof listContext>): string {
-	if (list.editable === 0) return "Nothing in your context can be edited yet: only replies and tool results before your latest reply can.";
-	const head = `${list.editable} entries (~${list.editableTokens} tokens) can be edited; the ${list.items.length} largest, oldest first:`;
+	if (list.editable === 0 && list.turns.length === 0)
+		return "Nothing in your context can be edited yet: only replies and tool results before your latest reply, large delimited blocks in user messages, and finished turns, can.";
+	const head = `${list.editable} entries (~${list.editableTokens} tokens) can be edited or folded; the ${list.items.length} largest, oldest first:`;
 	const lines = list.items.map((item) => `[${item.id}] ${item.kind} · ~${item.tokens} tokens · ${item.preview}`);
 	const tail =
-		"An edit re-sends everything after the oldest entry it touches, so prefer old, large tool results and send all your edits in one context_edit call.";
-	return [head, ...lines, tail].join("\n");
+		"An edit re-sends everything after the oldest entry it touches, so prefer old, large entries and send all your edits in one context_edit call. Fold a block in a user message once you no longer need it word for word: context_read reads it back.";
+	const turns = list.turns.length
+		? [
+				"Finished turns, for context_fold (a topic runs from one turn's id to another's, both included, to the end of that turn):",
+				...list.turns.map((turn) => `[${turn.id}] turn · ${turn.entries} entries · ~${turn.tokens} tokens · ${turn.preview}`),
+			]
+		: [];
+	return [head, ...lines, tail, ...turns].join("\n");
 }
 
 /**
  * Checks a batch of edits against the model's current context and turns it into pi drafts. All or nothing: one refused
  * edit refuses the batch, so the model never ends up with half of what it planned.
  */
-export type ContextEditPlan = { drafts: ContextEditDraft[]; freedTokens: number } | { refused: string[] };
+export type ContextEditPlan = { drafts: ContextDraft[]; freedTokens: number } | { refused: string[] };
 
 export function planContextEdits(
 	entries: readonly ContextProjectedEntry[],
-	pending: readonly ContextEditDraft[],
+	pending: readonly ContextDraft[],
 	edits: readonly ContextEditRequest[],
 ): ContextEditPlan {
 	const view = new ContextView(entries, pending);
 	const refused: string[] = [];
-	const drafts: ContextEditDraft[] = [];
+	const drafts: ContextDraft[] = [];
+	const newFolds = new Map<string, BlockFoldRecord[]>();
 	const claimed = new Set<string>();
 	let freedTokens = 0;
 	const claim = (id: string, why: string): boolean => {
@@ -244,6 +391,15 @@ export function planContextEdits(
 	if (edits.length === 0) refused.push("no edits were given");
 	if (edits.length > MAX_EDITS) refused.push(`at most ${MAX_EDITS} edits in one call`);
 	for (const edit of edits.slice(0, MAX_EDITS)) {
+		if (edit.action === "fold") {
+			const fold = planFold(view, edit);
+			if (typeof fold === "string") refused.push(`[${edit.id}]: ${fold}`);
+			else if (claim(blockId(fold.target, fold.block.n), "it is folded twice in this call")) {
+				newFolds.set(fold.target, [...(newFolds.get(fold.target) ?? []), fold]);
+				freedTokens += fold.freedTokens;
+			}
+			continue;
+		}
 		const offLimits = view.offLimits(edit.id);
 		if (offLimits) {
 			refused.push(`[${edit.id}]: ${offLimits}`);
@@ -277,7 +433,7 @@ export function planContextEdits(
 			continue;
 		}
 		if (edit.action !== "drop") {
-			refused.push(`[${edit.id}]: the action is drop or replace`);
+			refused.push(`[${edit.id}]: the action is drop, replace or fold`);
 			continue;
 		}
 		if (role === "toolResult") {
@@ -297,17 +453,45 @@ export function planContextEdits(
 			freedTokens += view.tokens(id);
 		}
 	}
+	for (const [target, folds] of newFolds) {
+		const content = foldedContent(target, view.userContent(target), [...view.foldsOf(target), ...folds]);
+		if (content === null) {
+			refused.push(`[${target}]: the stored message no longer matches its earlier folds`);
+			continue;
+		}
+		drafts.push({ type: "context_edit", targetId: target, replacement: { content: content as EditContent } });
+		for (const fold of folds) drafts.push({ type: "custom", customType: FOLD_ENTRY_TYPE, data: fold });
+	}
 	return refused.length > 0 ? { refused } : { drafts, freedTokens };
+}
+
+/** One block fold checked against the context: its record, or why it is refused. */
+function planFold(view: ContextView, edit: ContextEditRequest): BlockFoldRecord | string {
+	const ref = parseBlockId(edit.id);
+	if (!ref) return "a fold takes the id of a block in a user message, like <entry>/b1, from context_list";
+	const content = view.userContent(ref.entryId);
+	if (content === undefined) return "it is not a block of a user message in your context";
+	const block = userBlocks(content).find((candidate) => candidate.n === ref.n);
+	if (!block) return "that message has no such block";
+	if (view.foldsOf(ref.entryId).some((fold) => fold.block.n === ref.n)) return "it is already folded";
+	const before = blockTokens(content, block);
+	if (before < MIN_BLOCK_TOKENS) return `it is too small to fold (~${before} tokens, the floor is ${MIN_BLOCK_TOKENS})`;
+	const summary = (edit.text ?? "").trim();
+	if (!summary) return "a fold needs a summary in text";
+	if (summary.length > MAX_FOLD_SUMMARY_CHARS) return `a fold's summary is at most ${MAX_FOLD_SUMMARY_CHARS} characters`;
+	const after = tokensOf(blockMarker(ref.entryId, block, summary));
+	if (after >= before) return `the folded block must be shorter than the block (~${before} tokens)`;
+	return { kind: "block", target: ref.entryId, block, summary, freedTokens: before - after };
 }
 
 interface ToolSessionContext {
 	sessionManager: { buildSessionProjection(): { entries: readonly ContextProjectedEntry[] } };
 }
 
-/** The two tools, and the boundary that commits what `context_edit` queued before the next model call. */
+/** The context tools, and the boundary that commits what `context_edit` queued before the next model call. */
 export function contextExtension(): ExtensionFactory {
 	return (pi) => {
-		let pending: ContextEditDraft[] = [];
+		let pending: ContextDraft[] = [];
 		pi.on("agent_start", () => {
 			pending = [];
 		});
@@ -322,7 +506,7 @@ export function contextExtension(): ExtensionFactory {
 			label: "List context",
 			exposure: "model-only",
 			description:
-				"List the earlier replies and tool results in your context that context_edit can drop or shorten, largest first, with their ids and rough token counts.",
+				"List what context_edit can change in your context, largest first, with ids and rough token counts: earlier replies and tool results to drop or shorten, and large delimited blocks in user messages (pasted text, fenced blocks, images) to fold.",
 			promptSnippet: "List what your context holds, to free space with context_edit",
 			parameters: {
 				type: "object",
@@ -339,9 +523,9 @@ export function contextExtension(): ExtensionFactory {
 			label: "Edit context",
 			exposure: "model-only",
 			description:
-				"Free context space: drop an earlier reply together with its tool results, or replace an earlier tool result with a shorter summary. Ids come from context_list. User messages, and your latest reply with its results, cannot be edited. The edits take effect from your next call; the user's history is kept.",
-			promptSnippet: "Drop or shorten earlier replies and tool results to free context",
-			promptGuidelines: ["Use context_edit only on entries you no longer need word for word, and send all your edits in one call."],
+				"Free context space: drop an earlier reply together with its tool results, replace an earlier tool result with a shorter summary, or fold a block inside a user message into your summary of it (the rest of the message stays word for word, and context_read reads the original back by lines). Ids come from context_list. A user message is never dropped or replaced, and your latest reply with its results cannot be edited. The edits take effect from your next call; the user's history is kept.",
+			promptSnippet: "Drop or shorten earlier replies and tool results, or fold big blocks in user messages, to free context",
+			promptGuidelines: ["Use context_edit only on entries you no longer need word for word, and send all your edits in one call: fold every block of a message you are done with together, since each fold re-sends that message."],
 			parameters: {
 				type: "object",
 				properties: {
@@ -353,8 +537,8 @@ export function contextExtension(): ExtensionFactory {
 							type: "object",
 							properties: {
 								id: { type: "string", description: "The entry id, from context_list" },
-								action: { type: "string", enum: ["drop", "replace"] },
-								text: { type: "string", description: "For replace: the shorter text the tool result becomes" },
+								action: { type: "string", enum: ["drop", "replace", "fold"] },
+								text: { type: "string", description: "For replace: the shorter text the tool result becomes. For fold: your summary of the block, what you still need from it" },
 							},
 							required: ["id", "action"],
 							additionalProperties: false,
@@ -369,10 +553,195 @@ export function contextExtension(): ExtensionFactory {
 				if ("refused" in plan) {
 					return { content: [{ type: "text" as const, text: `Nothing was edited:\n${plan.refused.join("\n")}` }], details: plan as ContextEditPlan };
 				}
-				pending = [...pending, ...plan.drafts];
-				const text = `Queued ${plan.drafts.length} edit${plan.drafts.length === 1 ? "" : "s"} (~${plan.freedTokens} tokens freed). They take effect from your next call.`;
+				// A fold's edit is rebuilt from every fold of its message, so it supersedes one queued for the same message.
+				const refolded = new Set(plan.drafts.flatMap((draft) => (draft.type === "custom" && draft.data.kind === "block" ? [draft.data.target] : [])));
+				pending = [...pending.filter((draft) => !(draft.type === "context_edit" && refolded.has(draft.targetId))), ...plan.drafts];
+				// A fold counts once, by its record: its message's edit is bookkeeping.
+				const count = plan.drafts.filter((draft) => draft.type === "custom" || !refolded.has(draft.targetId)).length;
+				const text = `Queued ${count} edit${count === 1 ? "" : "s"} (~${plan.freedTokens} tokens freed). They take effect from your next call.`;
 				return { content: [{ type: "text" as const, text }], details: plan as ContextEditPlan };
 			},
 		});
+		pi.registerTool({
+			name: CONTEXT_FOLD_TOOL,
+			label: "Fold a finished topic",
+			exposure: "model-only",
+			description:
+				"Fold a finished topic of this conversation into one summary in your context: whole turns, from the user message that opened it to the end of the turn `to` starts. Say what was done, what was decided and what is still open. List in keep the user messages whose instructions still apply: they stay word for word. Ids come from context_list's finished turns. The user's history is kept, and context_read reads any folded message back. It re-sends everything after `from` once, so fold when your context is filling, together with your other edits.",
+			promptSnippet: "Fold a finished topic into one summary of what was done, decided and still open",
+			promptGuidelines: ["Fold only a topic you have finished, keep every user instruction that still applies, and keep working from the summary instead of redoing what it says is done."],
+			parameters: {
+				type: "object",
+				properties: {
+					from: { type: "string", description: "The id of the user message that opens the topic" },
+					to: { type: "string", description: "The id of the user message that starts the topic's last turn (the same as from for one turn)" },
+					done: { type: "string", description: "What was done in it" },
+					decided: { type: "string", description: "What was decided, and why when it matters later" },
+					open: { type: "string", description: "What is still open from it" },
+					keep: { type: "array", items: { type: "string" }, description: "Ids of user messages in the topic whose instructions still apply" },
+				},
+				required: ["from", "to"],
+				additionalProperties: false,
+			} as never,
+			async execute(_toolCallId: string, params: TopicFoldRequest, _signal: unknown, _onUpdate: unknown, ctx: ToolSessionContext) {
+				const plan = planTopicFold(ctx.sessionManager.buildSessionProjection().entries, pending, params ?? { from: "", to: "" });
+				if ("refused" in plan) return { content: [{ type: "text" as const, text: `Nothing was folded:\n${plan.refused.join("\n")}` }], details: plan as ContextEditPlan };
+				pending = [...pending, ...plan.drafts];
+				const folded = plan.drafts.filter((draft) => draft.type === "context_edit").length;
+				const text = `Queued the fold of ${folded} messages (~${plan.freedTokens} tokens freed). It takes effect from your next call.`;
+				return { content: [{ type: "text" as const, text }], details: plan as ContextEditPlan };
+			},
+		});
+		pi.registerTool({
+			name: CONTEXT_READ_TOOL,
+			label: "Read folded context",
+			exposure: "model-only",
+			description:
+				"Read back what you folded, by line ranges: a block's original (an image comes back as an image), a folded topic's list of messages (id <from>/topic), or one of those messages. The user's history keeps them word for word.",
+			promptSnippet: "Read back a folded block's original by lines",
+			parameters: {
+				type: "object",
+				properties: {
+					id: { type: "string", description: "An id a fold marker names: <entry>/b1, <from>/topic, or a message id from a topic's list" },
+					offset: { type: "integer", minimum: 1, description: "The first line to read, from 1 (default 1)" },
+					limit: { type: "integer", minimum: 1, maximum: READ_MAX_LINES, description: `How many lines (default ${READ_DEFAULT_LINES})` },
+				},
+				required: ["id"],
+				additionalProperties: false,
+			} as never,
+			async execute(_toolCallId: string, params: { id: string; offset?: number; limit?: number }, _signal: unknown, _onUpdate: unknown, ctx: ToolSessionContext) {
+				const read = readFolded(ctx.sessionManager.buildSessionProjection().entries, pending, String(params.id ?? ""), params.offset, params.limit);
+				if (read.kind === "image") {
+					return { content: [{ type: "text" as const, text: `The original image of [${params.id}]:` }, { type: "image" as const, data: read.data, mimeType: read.mimeType }], details: { id: params.id } };
+				}
+				return { content: [{ type: "text" as const, text: read.text }], details: { id: params.id } };
+			},
+		});
 	};
+}
+
+/** `context_read`: a folded block's original, committed or queued in this run. */
+export function readFolded(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], id: string, offset?: number, limit?: number): ReturnType<typeof readBlock> {
+	const view = new ContextView(entries, pending);
+	const topicFrom = parseTopicId(id);
+	if (topicFrom !== null) {
+		const topic = view.carrier(topicFrom);
+		if (!topic) return { kind: "refused", text: `[${id}] is not a folded topic.` };
+		const covered = view.covered(topic.entries);
+		const index = covered.map((entryId) => {
+			const source = view.byId.get(entryId)?.sourceEntry;
+			if (!source) return `[${entryId}] compacted away`;
+			return `[${entryId}] ${kindOf(source)} · ~${tokensOf(source.message?.content)} tokens · ${originalText(source).replace(/\s+/g, " ").trim().slice(0, PREVIEW_CHARS)}`;
+		});
+		return readLines([`The ${covered.length} messages of the folded topic, in order:`, ...index].join("\n"), offset, limit, "topic");
+	}
+	if (view.topics.some((topic) => topic.entries.includes(id))) {
+		const source = view.byId.get(id)?.sourceEntry;
+		if (!source) return { kind: "refused", text: `[${id}]: it was compacted away, so the original is no longer in your context's reach.` };
+		return readLines(originalText(source), offset, limit, "message");
+	}
+	const ref = parseBlockId(id);
+	const fold = ref && view.foldsOf(ref.entryId).find((candidate) => candidate.block.n === ref.n);
+	if (!ref || !fold) return { kind: "refused", text: `Only a folded block, a folded topic or one of its messages can be read, by an id a marker names: [${id}] is not one.` };
+	// Its record outlives a compaction that took the message itself (review 2711 N3).
+	const source = view.byId.get(ref.entryId);
+	if (!source) return { kind: "refused", text: `[${id}]: its message was compacted away, so the original is no longer in your context's reach.` };
+	return readBlock(source.sourceEntry.message?.content, fold.block, offset, limit);
+}
+
+function kindOf(source: ContextSourceEntry | undefined): string {
+	if (source?.type === "custom_message") return "note";
+	const role = source?.message?.role;
+	return role === "user" ? "user" : role === "toolResult" ? "tool result" : "reply";
+}
+
+/** An entry's original, as text a model reads: its words, its tool calls with their arguments, its tool's output. */
+function originalText(source: ContextSourceEntry | undefined): string {
+	if (!source) return "";
+	const content = source.type === "custom_message" ? (source as { content?: unknown }).content : source.message?.content;
+	const parts = blocksOf(content).flatMap((block) => {
+		if (typeof block.text === "string") return [block.text];
+		if (block.type === "toolCall") return [`[calls ${String(block.name)} ${JSON.stringify(block.arguments ?? {})}]`];
+		if (block.type === "image") return ["[an image]"];
+		return [];
+	});
+	const text = parts.join("\n");
+	return source.message?.role === "toolResult" ? `[${String(source.message.toolName ?? "tool")} result]\n${text}` : text;
+}
+
+export interface TopicFoldRequest {
+	from: string;
+	to: string;
+	done?: string;
+	decided?: string;
+	open?: string;
+	keep?: string[];
+}
+
+/**
+ * Checks a topic fold against the context: whole finished turns from `from` to the end of `to`'s turn, every tool call
+ * with its result inside. Its drafts put one summary in `from`'s place and drop every other entry of the range.
+ */
+export function planTopicFold(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], request: TopicFoldRequest): ContextEditPlan {
+	const view = new ContextView(entries, pending);
+	const refuse = (why: string): ContextEditPlan => ({ refused: [why] });
+	const starts = view.turnStarts(entries);
+	const fromAt = view.position.get(request.from);
+	const toAt = view.position.get(request.to);
+	if (fromAt === undefined || !starts.includes(fromAt)) return refuse(`[${request.from}]: from must be a user message in your context that starts a turn; context_list lists them`);
+	if (toAt === undefined || !starts.includes(toAt)) return refuse(`[${request.to}]: to must be a user message in your context that starts a turn; context_list lists them`);
+	if (toAt < fromAt) return refuse(`[${request.to}]: to comes before from`);
+	const next = starts.find((start) => start > toAt);
+	if (next === undefined) return refuse(`[${request.to}]: a topic must be finished, so it cannot reach into the turn you are in`);
+	const range = entries.slice(fromAt, next).filter((entry) => entry.messages.length > 0);
+	if (range.some((entry) => entry.sourceEntry.type !== "message" && entry.sourceEntry.type !== "custom_message")) return refuse("a compaction or a branch summary lies inside it");
+	const ids = range.map((entry) => entry.sourceEntry.id);
+	if (ids.some((id) => view.queued.has(id))) return refuse("it overlaps an edit queued in this run; fold it once that edit is in, from your next call");
+	const calls = new Set(range.flatMap((entry) => (entry.sourceEntry.message?.role === "assistant" ? toolCallIds(entry.sourceEntry.message.content) : [])));
+	const answered = range.flatMap((entry) => (entry.sourceEntry.message?.role === "toolResult" ? [String(entry.sourceEntry.message.toolCallId)] : []));
+	if (answered.some((call) => !calls.has(call)) || [...calls].some((call) => !answered.includes(call))) return refuse("a tool call in it has its result outside it, or the other way round");
+	const keep = [...new Set(request.keep ?? [])];
+	for (const id of keep) {
+		if (!ids.includes(id) || view.role(id) !== "user") return refuse(`[${id}]: keep takes user messages inside the topic`);
+		if (view.carrier(id)) return refuse(`[${id}]: it is an earlier folded topic; carry what still applies into this summary instead`);
+	}
+	const sections = { done: (request.done ?? "").trim(), decided: (request.decided ?? "").trim(), open: (request.open ?? "").trim() };
+	if (!sections.done && !sections.decided && !sections.open) return refuse("a topic fold needs a summary: done, decided or open");
+	for (const [name, text] of Object.entries(sections)) if (text.length > MAX_TOPIC_SECTION_CHARS) return refuse(`${name} is at most ${MAX_TOPIC_SECTION_CHARS} characters`);
+	// An earlier topic inside the range is covered whole, so this record alone lists every message it folds (review 2728 W1, N1).
+	const covered = view.covered(ids);
+	const record: TopicFoldRecord = {
+		kind: "topic",
+		from: request.from,
+		entries: covered,
+		keep: ids.filter((id) => keep.includes(id)),
+		...sections,
+		userMessages: covered.filter((id) => view.role(id) === "user").length,
+		freedTokens: 0,
+	};
+	const content = carrierContent(record, range);
+	const before = ids.reduce((sum, id) => sum + view.tokens(id), 0);
+	const after = tokensOf(content);
+	if (after >= before) return refuse(`the summary, with what it keeps, must be shorter than the topic (~${before} tokens)`);
+	record.freedTokens = before - after;
+	return {
+		drafts: [
+			{ type: "context_edit", targetId: request.from, replacement: { content } },
+			...ids.filter((id) => id !== request.from).map((id): ContextEditDraft => ({ type: "context_edit", targetId: id, replacement: null })),
+			{ type: "custom", customType: FOLD_ENTRY_TYPE, data: record },
+		],
+		freedTokens: record.freedTokens,
+	};
+}
+
+/** The carrier: the head and summary, then each kept message exactly as the model sees it now, images included. */
+function carrierContent(record: TopicFoldRecord, range: readonly ContextProjectedEntry[]): EditContent {
+	const parts: Block[] = [{ type: "text", text: topicHead(record) }];
+	for (const entry of range) {
+		if (!record.keep.includes(entry.sourceEntry.id)) continue;
+		parts.push({ type: "text", text: `[User message ${entry.sourceEntry.id}:]` }, ...blocksOf((entry.messages[0] as { content?: unknown }).content));
+	}
+	parts.push({ type: "text", text: TOPIC_END });
+	if (parts.every((part) => part.type === "text")) return parts.map((part) => String(part.text)).join("\n");
+	return parts.map((part) => (part.type === "text" ? { type: "text", text: String(part.text) } : (part as never)));
 }

@@ -2,6 +2,7 @@ import type { Context } from "cordis";
 import type { ComponentType } from "react";
 import type { Project, Task } from "../../shared/types";
 import type { TFunction } from "../i18n";
+import type { TaskInlineDiffRequest } from "../components/task-inline-diff";
 import { defineAppSlot } from "../plugins/root";
 import { SlotRegistry, type SlotItem } from "../plugins/slot-registry";
 import { reportSlotItemFailure } from "../plugins/runtime";
@@ -35,6 +36,16 @@ export interface TaskPanelProps {
 	presentation: TaskPanelPresentation;
 	/** Closes this panel's tab for this task. */
 	close: () => void;
+	/** Opens the task's inline diff (a changed file's row); absent while the task is not the route's. */
+	openDiff?: (request: TaskInlineDiffRequest) => void;
+}
+
+/** A count a panel's tab shows beside its title (Session: decisions waiting on the user); 0 shows nothing. */
+export interface TaskPanelBadge {
+	count: (taskId: string) => number;
+	subscribe: (onChange: () => void) => () => void;
+	/** What the count means, for screen readers: "2 waiting on you". */
+	label: (t: TFunction, count: number) => string;
 }
 
 /** One kind of panel the task dock can show, a tab per task it is open for. */
@@ -49,6 +60,8 @@ export interface TaskPanelDef extends SlotItem {
 	pinned?: boolean;
 	/** A built-in tab that still folds into More when the strip is full, like an extension's (a conversation item). */
 	foldable?: boolean;
+	/** Also summed on the Show pill while the dock is hidden, so a hidden count is never lost. */
+	badge?: TaskPanelBadge;
 }
 
 export class TaskPanelsRegistry extends SlotRegistry<TaskPanelDef> {
@@ -70,6 +83,18 @@ export function panelOpenable(def: TaskPanelDef, task: Task | undefined): boolea
 	} catch (err) {
 		reportSlotItemFailure("taskPanels", def.id, "callback", "openable() threw", err);
 		return false;
+	}
+}
+
+/** A panel's badge count for a task; a throwing `count` counts as none. */
+export function panelBadgeCount(def: TaskPanelDef, taskId: string): number {
+	if (!def.badge) return 0;
+	try {
+		const count = def.badge.count(taskId);
+		return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+	} catch (err) {
+		reportSlotItemFailure("taskPanels", def.id, "callback", "badge.count() threw", err);
+		return 0;
 	}
 }
 

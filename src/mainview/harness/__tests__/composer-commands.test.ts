@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { composerSuggestions, formatTokens, matchModel, parseComposerCommand, suggestionQuery } from "../composer-commands";
+import { composerSuggestions, formatTokens, formatTokensDown, matchModel, parseComposerCommand, suggestionQuery } from "../composer-commands";
 
 const skills = [
 	{ name: "tdd", description: "Test first", source: "agents" as const },
@@ -45,5 +45,7 @@ describe("composer commands", () => {
 
 	it("formats token counts compactly, rolling over to M before it would read 1000k", () => {
 		expect([800, 1_250, 12_400, 999_400, 999_600, 1_500_000].map(formatTokens)).toEqual(["800", "1.3k", "12k", "999k", "1.0M", "1.5M"]);
+		// A limit never reads higher than it is: 217,600 on a 272k model is 217k, not 218k (review 2718 delta N1).
+		expect([800, 1_250, 12_800, 217_600, 999_600, 1_550_000].map(formatTokensDown)).toEqual(["800", "1.2k", "12k", "217k", "999k", "1.5M"]);
 	});
 });

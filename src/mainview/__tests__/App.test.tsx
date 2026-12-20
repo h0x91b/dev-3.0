@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { plainTaskLinks } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
+import { agentRequestsHeldForInput, holdUnsolicitedDialogsForViewer } from "../unsolicited-dialog-turn";
 import App from "../App";
 import { registerBoardViewCommandHandler, resetBoardViewCommandsForTests } from "../board-views/view-commands";
 import { MobileProvider } from "../hooks/useMobile";
@@ -141,6 +142,7 @@ vi.mock("../task-sounds", () => ({
 	playTaskSoundFromPush: vi.fn(),
 	playTaskCompletionSound: vi.fn(),
 	claimTaskCompletionSound: vi.fn(() => ({ clientPlayedSound: false })),
+	leaveCompletionSoundBatch: vi.fn(),
 	setTaskCompletionSoundEnabled: vi.fn(),
 }));
 
@@ -2047,6 +2049,72 @@ it("digits follow the order just chosen, before the host has stored it", async (
 		});
 	});
 
+	describe("unsolicited dialogs and the full-screen image viewer", () => {
+		const oneProject = [
+			{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+		];
+		const image = { id: "a", isUnread: true, storedPath: "/a/a.png", originalPath: "/tmp/a.png", name: "a.png", mime: "image/png", bytes: 1, createdAt: 0 };
+		const launchDialog = () => screen.queryByRole("dialog", { name: /Peer task|Start/i });
+
+		beforeEach(() => {
+			vi.mocked(api.request.getProjects).mockResolvedValue(oneProject);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "project", projectId: "p1", activeTaskId: "t-img" }),
+			});
+		});
+
+		async function requestLaunch() {
+			await act(async () => {
+				window.dispatchEvent(new CustomEvent("rpc:agentLaunchRequested", {
+					detail: {
+						requestId: "launch-under-viewer",
+						taskId: "t9",
+						projectId: "p1",
+						taskTitle: "Peer task",
+						targetStatus: "in-progress",
+						scratch: false,
+						requesterSeq: 42,
+						requesterTitle: "Asking task",
+						subject: { seqLabel: "7", projectName: "Alpha", overview: "Waiting to start." },
+					},
+				}));
+			});
+		}
+
+		// The launch modal draws below the viewers; the viewers' own hold is covered in viewer-holds-unsolicited-dialogs.test.tsx.
+		it("takes a launch request off screen while a viewer covers it, holds its auto-approval, and shows it again on close", async () => {
+			await renderApp();
+			await requestLaunch();
+			expect(launchDialog()).toBeInTheDocument();
+			expect(api.request.markAgentRequestShown).toHaveBeenCalledTimes(1);
+
+			let release!: () => void;
+			act(() => { release = holdUnsolicitedDialogsForViewer(); });
+			expect(launchDialog()).toBeNull();
+			expect(agentRequestsHeldForInput()).toEqual(["launch-under-viewer"]);
+
+			act(() => release());
+			await waitFor(() => expect(launchDialog()).toBeInTheDocument());
+			// Shown again: the host re-arms its full countdown, in front of the user this time.
+			expect(api.request.markAgentRequestShown).toHaveBeenCalledTimes(2);
+		});
+
+		it("does not drop an agent's shared image over a dialog on screen: it raises the toast instead", async () => {
+			await renderApp();
+			await requestLaunch();
+			expect(launchDialog()).toBeInTheDocument();
+
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:cliShowImage", {
+					detail: { taskId: "t-img", projectId: "p1", images: [image], newCount: 1, taskSeq: 42, taskTitle: "Some task", projectName: "Alpha" },
+				}));
+			});
+			expect(screen.queryByTestId("image-viewer")).toBeNull();
+			expect(await screen.findByRole("button", { name: "#42 · Alpha · Some task — Agent shared an image" })).toBeInTheDocument();
+			expect(launchDialog()).toBeInTheDocument();
+		});
+	});
+
 	describe("CLI shared-artifact updates", () => {
 		// The viewer is the task dock's built-in artifact panel.
 		beforeEach(installTaskPanelBuiltins);
@@ -3014,6 +3082,80 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			dispatchAgentMessage({ fromProjectId: "p2" });
 
 			expect(screen.queryByText(/Coordinator/)).not.toBeInTheDocument();
+		});
+	});
+
+	describe("task closed without an approval dialog", () => {
+		const projects = [
+			{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+			{ id: "p2", name: "Secret", path: "/b", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "", sensitive: true },
+		];
+		const coordinator = { kind: "task", taskId: "t-coord", projectId: "p1", seq: 7, title: "Coordinator" };
+		// Arrivals are batched until they go quiet for 1.5s.
+		const AFTER_BATCH = { timeout: 4000 };
+
+		afterEach(() => {
+			setStreamerMode(false);
+			delete (api.request as { getTasks?: unknown }).getTasks;
+		});
+
+		async function renderWithBoard() {
+			vi.mocked(api.request.getProjects).mockResolvedValue(projects);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "project", projectId: "p1" }),
+			});
+			await renderApp();
+		}
+
+		function dispatchClosed(detail: Record<string, unknown> = {}) {
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:agentClosedTask", {
+					detail: { taskId: "t-42", projectId: "p1", seq: 42, title: "Ship it", status: "completed", by: coordinator, ...detail },
+				}));
+			});
+		}
+
+		it("names the task and the coordinator that completed it, and the coordinator action opens it", async () => {
+			(api.request as { getTasks?: unknown }).getTasks = vi.fn(() =>
+				Promise.resolve([{ id: "t-coord", status: "in-progress" }, { id: "t-42", status: "completed" }]),
+			);
+			await renderWithBoard();
+			dispatchClosed();
+
+			const card = await screen.findByRole("button", { name: "Open task #42 Ship it: #42 · Alpha · Ship it — Completed by #7 Coordinator" }, AFTER_BATCH);
+			expect(card).toBeInTheDocument();
+
+			await userEvent.click(screen.getByRole("button", { name: "Open #7 Coordinator, which closed it" }));
+			await waitFor(() => {
+				expect(screen.getByTestId("project-screen")).toHaveAttribute("data-active-task-id", "t-coord");
+			});
+		});
+
+		it("says when the task's own agent completed it", async () => {
+			await renderWithBoard();
+			dispatchClosed({ by: { kind: "self" } });
+
+			expect(await screen.findByText("Its agent completed it on its own", undefined, AFTER_BATCH)).toBeInTheDocument();
+		});
+
+		it("folds a bulk completion into one toast instead of one per task", async () => {
+			await renderWithBoard();
+			for (const [id, seq, title] of [["t-41", 41, "One"], ["t-42", 42, "Two"], ["t-43", 43, "Three"], ["t-44", 44, "Four"]] as const) {
+				dispatchClosed({ taskId: id, seq, title });
+			}
+
+			expect(await screen.findByText("4 tasks completed by #7 Coordinator: #41 One, #42 Two, #43 Three and 1 more", undefined, AFTER_BATCH)).toBeInTheDocument();
+			expect(screen.getAllByText(/completed by #7/)).toHaveLength(1);
+		});
+
+		it("drops the toast when the closed task's project is sensitive on camera", async () => {
+			await renderWithBoard();
+			setStreamerMode(true);
+			dispatchClosed({ projectId: "p2" });
+			dispatchClosed({ taskId: "t-43", seq: 43, title: "Visible" });
+
+			expect(await screen.findByText("Completed by #7 Coordinator", undefined, AFTER_BATCH)).toBeInTheDocument();
+			expect(screen.queryByText(/Ship it/)).not.toBeInTheDocument();
 		});
 	});
 

@@ -29,7 +29,7 @@ export interface HarnessTurnRequest {
 	 * that message's parent first, so the old message and its replies stay in the file on a branch of their own.
 	 */
 	edit?: { entryId: string };
-	/** The account's soft and hard context limits, per model too (`limitsForModel`); omitted: the defaults (60 % and 85 %). */
+	/** The account's soft and hard context limits, per model too (`limitsForModel`); omitted: the defaults (70 % and 85 %, family token limits first). */
 	contextLimits?: HarnessContextLimitsSetting;
 	/** Omitted: pi's own default from the account's settings. */
 	model?: { provider: string; id: string };
@@ -43,6 +43,8 @@ export interface HarnessTurnRequest {
 	taskEnv: Record<string, string>;
 	/** pi extensions dev3 itself passes, loaded by pi's jiti. Never an installed extension's code. */
 	extensionPaths?: string[];
+	/** dev3's own harness-only skill dirs (`harnessSkillsDir`), loaded beside `~/.agents/skills`. */
+	skillPaths?: string[];
 	/** Installed extensions' agent parts (the trusted tier); the worker drops them on a `foreignCode` turn. */
 	trustedExtensions?: TrustedExtensionRef[];
 	appendSystemPrompt?: string[];
@@ -85,6 +87,7 @@ export type HarnessSubagentEvent =
 			label: string;
 			role: HarnessSubagentRole;
 			model?: string;
+			modelLabel?: string;
 			/** Clipped; the full task is the first message of the child's transcript. */
 			task: string;
 			startedAt: string;
@@ -180,12 +183,27 @@ export interface HarnessTurnResult {
 	childrenHung?: true;
 }
 
+/**
+ * A message the user steers a running turn with. The worker emits `{ type: "steer_delivered", steerId }` when pi takes
+ * it into the conversation; one the turn ends without taking was never sent, and the host queues it again.
+ */
+export interface HarnessSteer {
+	id: string;
+	text: string;
+	images?: HarnessPromptImage[];
+}
+
+/** The event a turn emits when pi took steer `steerId` into its conversation, just before that user message's own events. */
+export const STEER_DELIVERED = "steer_delivered";
+
 /** A pi session event, projected to plain data (`projectSessionEvent`). */
 export type HarnessEvent = { type: string } & Record<string, unknown>;
 
 export type HostToWorker =
 	| { op: "turn"; request: HarnessTurnRequest }
 	| { op: "abort"; runId: string; graceMs: number }
+	/** The user's message for the running turn, delivered at its next step; ignored once the turn has ended. */
+	| { op: "steer"; runId: string; steer: HarnessSteer }
 	/** Ignored unless it names the confirm the turn is waiting on, with the same hashes in the same order. */
 	| ({ op: "confirm-answer"; runId: string } & HarnessConfirmAnswer)
 	/** Memory and turn counters, for the recycle policy and the memory regression check. */

@@ -1,4 +1,4 @@
-import { type ApprovalBatch, approvalBatchField, soundBatchField } from "../../shared/approval-batch";
+import { type ApprovalQueuePosition, approvalBatchField, soundBatchField } from "../../shared/approval-batch";
 import type { AgentMessageSource, Project, ResetKeptBranch, Task, TaskPriority, TaskResetConsent, TaskResetResult, TaskStatus } from "../../shared/types";
 import { agentReplyCommand, seqIsShared } from "../../shared/agent-message-envelope";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../../shared/external-senders";
@@ -17,6 +17,7 @@ import { isHalfRemovedWorktree, WorktreeHalfRemovedError } from "../worktree-lef
 import { loadBoardTasks, resolveAgentMessageSource, resolveTaskAcrossProjects, resolveTaskFromParams } from "./task-resolution";
 import { type ApprovalReason, approvalReasonFromParams } from "../../shared/approval-reason";
 import { awaitLaunchPreparation } from "./launch-preparation";
+import { announceClosedWithoutDialog } from "./closed-without-dialog";
 import type { LaunchPreparationOutcome } from "../../shared/launch-preparation";
 import type { ResolvedDependency } from "../../shared/task-dependencies";
 import { log } from "./shared";
@@ -171,6 +172,7 @@ export async function requestDestructiveApproval(
 			throw new Error(SELF_COMPLETION_NOT_ALLOWED);
 		}
 		const forced = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, ...soundBatchField(params) });
+		await announceClosedWithoutDialog(params, forced);
 		return { approved: true, task: forced };
 	}
 	const push = getPushMessage();
@@ -383,8 +385,8 @@ export async function requestAgentLaunchApproval(opts: {
 	reason?: ApprovalReason;
 	/** The target's open dependencies: the dialog names them, the start is still the user's call. */
 	openDependencies?: ResolvedDependency[];
-	/** One CLI call asked to start several tasks: the dialog groups them. */
-	batch?: ApprovalBatch;
+	/** One CLI call asked to start several tasks: they ask one at a time, the dialog says which. */
+	queuePosition?: ApprovalQueuePosition;
 	/** The user approved this start ahead of time (a start-after "Start without asking"): no dialog, `suggested` launches. */
 	preApproved?: boolean;
 }): Promise<LaunchApprovalOutcome> {
@@ -423,7 +425,7 @@ async function askLaunchApproval(opts: {
 	defaultPriority: TaskPriority;
 	reason?: ApprovalReason;
 	openDependencies?: ResolvedDependency[];
-	batch?: ApprovalBatch;
+	queuePosition?: ApprovalQueuePosition;
 }) {
 	const { project, task, targetStatus, requester, suggested, defaultPriority } = opts;
 	const push = getPushMessage();
@@ -474,7 +476,7 @@ async function askLaunchApproval(opts: {
 		...(suggested ? { suggested } : {}),
 		...(opts.reason ? { reason: opts.reason } : {}),
 		...(opts.openDependencies?.length ? { openDependencies: opts.openDependencies.map((d) => d.seq) } : {}),
-		...(opts.batch ? { batch: opts.batch } : {}),
+		...(opts.queuePosition ? { queuePosition: opts.queuePosition } : {}),
 	});
 
 	return decision;
