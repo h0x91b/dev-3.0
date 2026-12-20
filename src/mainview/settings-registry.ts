@@ -133,6 +133,8 @@ export type SettingsEntry = {
 	readonly globalField?: keyof GlobalSettings;
 	/** `sidecar` = its own versioned file under ~/.dev3.0, outside settings.json. */
 	readonly storage: "global" | "local" | "browser" | "surface" | "sidecar";
+	/** A beta that hides the row while off: search must not list a row its section does not render. */
+	readonly requiresFlag?: "experimentalOwnHarness";
 };
 
 /**
@@ -764,6 +766,7 @@ export const SETTINGS_ENTRIES = [
 		anchor: "harness-response-style",
 		globalField: "harnessResponseStyle",
 		storage: "global",
+		requiresFlag: "experimentalOwnHarness",
 	},
 	{
 		id: "lean-agent-protocol",
@@ -1126,6 +1129,11 @@ export function normalizeSettingsCategoryId(
 /** The rows a built-in section owns, in registry order. */
 export function settingsEntriesOfSection(section: BuiltinSettingsSectionId): readonly SettingsEntry[] {
 	return SETTINGS_ENTRIES.filter((entry) => entry.section === section);
+}
+
+/** Whether a row is rendered under these settings: a beta-gated one only while its beta is on. */
+export function settingsEntryShown(entry: SettingsEntry, settings: Pick<GlobalSettings, "experimentalOwnHarness">): boolean {
+	return entry.requiresFlag === undefined || settings[entry.requiresFlag] === true;
 }
 
 /** Matches `query` against `entries` — the settings page passes what the sections slot holds. */

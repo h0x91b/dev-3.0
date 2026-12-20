@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import type { TFunction, TranslationKey } from "../../i18n";
 import { HARNESS_RESPONSE_STYLES, type HarnessResponseStyle, harnessResponseStyle } from "../../../shared/harness-response-style";
 import { handleRadioGroupKeys } from "../../utils/radioGroupKeys";
@@ -20,6 +21,12 @@ export default function HarnessResponseStyleSetting({
 	onChange: (level: HarnessResponseStyle) => void;
 }) {
 	const selected = harnessResponseStyle(value);
+	const radios = useRef<Partial<Record<HarnessResponseStyle, HTMLButtonElement | null>>>({});
+	// One tab stop, and focus follows the arrows, so a screen reader announces the newly checked level.
+	const select = (level: HarnessResponseStyle) => {
+		onChange(level);
+		radios.current[level]?.focus();
+	};
 	return (
 		<div>
 			<p className="block text-fg text-sm font-semibold mb-2">{t("settings.harnessResponseStyle")}</p>
@@ -28,7 +35,7 @@ export default function HarnessResponseStyleSetting({
 				role="radiogroup"
 				aria-label={t("settings.harnessResponseStyle")}
 				className="grid gap-2 sm:grid-cols-3"
-				onKeyDown={(event) => handleRadioGroupKeys(event, [...HARNESS_RESPONSE_STYLES], selected, onChange)}
+				onKeyDown={(event) => handleRadioGroupKeys(event, [...HARNESS_RESPONSE_STYLES], selected, select)}
 			>
 				{HARNESS_RESPONSE_STYLES.map((level) => {
 					const active = selected === level;
@@ -38,6 +45,10 @@ export default function HarnessResponseStyleSetting({
 							type="button"
 							role="radio"
 							aria-checked={active}
+							tabIndex={active ? 0 : -1}
+							ref={(element) => {
+								radios.current[level] = element;
+							}}
 							data-testid={`harness-response-style-${level}`}
 							onClick={() => onChange(level)}
 							className={`flex items-start gap-3 p-3 rounded-xl border-2 transition-colors text-left ${

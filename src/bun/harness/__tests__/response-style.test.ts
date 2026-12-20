@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { responseStyleExtension, responseStyleInContext, responseStyleMessage } from "../response-style";
+import { responseStyleExtension, responseStyleMessage, responseStyleShown, runAsksAgain } from "../response-style";
 import {
 	DEFAULT_HARNESS_RESPONSE_STYLE,
 	HARNESS_RESPONSE_STYLES,
@@ -13,13 +13,18 @@ import { harnessSkillBodyFor, leanSkillBodyFor, skillBodyFor, type SkillFamily }
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 
-/** What the extension adds beside a run's first message, given the messages the model sees now. */
-function injected(level: HarnessResponseStyle, context: unknown[]): unknown {
+/** The extension's handlers over a fake session; `sent` collects what it steers. */
+function loaded(level: HarnessResponseStyle, context: unknown[], branch: unknown[] = []) {
 	const handlers: Record<string, Handler> = {};
-	const factory = responseStyleExtension(level) as unknown as (pi: { on: (event: string, handler: Handler) => void }) => void;
-	factory({ on: (event, handler) => (handlers[event] = handler) });
-	return handlers.before_agent_start({}, { sessionManager: { buildSessionProjection: () => ({ messages: context }) } });
+	const sent: { message: unknown; options: unknown }[] = [];
+	const factory = responseStyleExtension(level) as unknown as (pi: { on: (event: string, handler: Handler) => void; sendMessage: (message: unknown, options: unknown) => void }) => void;
+	factory({ on: (event, handler) => (handlers[event] = handler), sendMessage: (message, options) => sent.push({ message, options }) });
+	const ctx = { sessionManager: { buildSessionProjection: () => ({ messages: context }), getBranch: () => branch } };
+	return { start: () => handlers.before_agent_start({}, ctx), compacted: (willRetry = false) => handlers.session_compact({ willRetry }, ctx), sent };
 }
+
+/** What the extension adds beside a run's first message, given the messages the model sees now. */
+const injected = (level: HarnessResponseStyle, context: unknown[]): unknown => loaded(level, context).start();
 
 const styleInContext = (level: HarnessResponseStyle) => ({ role: "custom", ...responseStyleMessage(level), timestamp: 1 });
 const user = { role: "user", content: [{ type: "text", text: "hi" }] };
@@ -88,7 +93,53 @@ describe("the response style extension", () => {
 	});
 
 	it("reads levels only from its own messages", () => {
-		expect(responseStyleInContext([{ role: "custom", customType: "dev3.compact-notice", details: { level: "rich" } }])).toBeNull();
-		expect(responseStyleInContext([styleInContext("minimal"), { role: "user", customType: RESPONSE_STYLE_MESSAGE_TYPE }])).toBe("minimal");
+		expect(responseStyleShown([{ role: "custom", customType: "dev3.compact-notice", content: responseStyleInstruction("rich"), details: { level: "rich" } }], "rich")).toBe(false);
+		expect(responseStyleShown([styleInContext("minimal"), { role: "user", customType: RESPONSE_STYLE_MESSAGE_TYPE }], "minimal")).toBe(true);
+	});
+
+	it("sends it again when a context edit kept the level but replaced the words", () => {
+		const edited = { ...styleInContext("rich"), content: "[note omitted]" };
+		expect(injected("rich", [edited, user])).toEqual({ message: responseStyleMessage("rich") });
+		const asParts = { ...styleInContext("rich"), content: [{ type: "text", text: responseStyleInstruction("rich") }] };
+		expect(injected("rich", [asParts, user])).toBeUndefined();
+	});
+});
+
+describe("the response style after pi's own compaction inside a run", () => {
+	const toolResult = { type: "message", message: { role: "toolResult" } };
+	const finished = { type: "message", message: { role: "assistant" } };
+	const compaction = { type: "compaction" };
+	const summary = { role: "compactionSummary", summary: "earlier work" };
+
+	it("steers the style back when the summary took it and the run asks the model again", () => {
+		const { compacted, sent } = loaded("minimal", [summary, user], [toolResult, compaction]);
+		compacted();
+		expect(sent).toEqual([{ message: responseStyleMessage("minimal"), options: { deliverAs: "steer" } }]);
+	});
+
+	it("steers it before an overflowed reply is retried, whatever came last", () => {
+		const { compacted, sent } = loaded("rich", [summary], [finished, compaction]);
+		compacted(true);
+		expect(sent).toHaveLength(1);
+	});
+
+	it("leaves it to the next run after a finished reply: a steer would cost a call that answers only the style", () => {
+		const { compacted, sent } = loaded("rich", [summary], [toolResult, finished, compaction]);
+		compacted();
+		expect(sent).toEqual([]);
+	});
+
+	it("sends nothing when the style survived the compaction", () => {
+		const { compacted, sent } = loaded("balanced", [summary, styleInContext("balanced"), user], [toolResult, compaction]);
+		compacted();
+		expect(sent).toEqual([]);
+	});
+
+	it("knows which compactions leave the run going", () => {
+		expect(runAsksAgain([toolResult, compaction], false)).toBe(true);
+		expect(runAsksAgain([finished, compaction], false)).toBe(false);
+		expect(runAsksAgain([finished, compaction], true)).toBe(true);
+		expect(runAsksAgain([finished, { type: "custom_message" }, compaction], false)).toBe(true);
+		expect(runAsksAgain([], false)).toBe(false);
 	});
 });
