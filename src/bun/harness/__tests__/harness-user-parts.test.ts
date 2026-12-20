@@ -118,6 +118,18 @@ describe("pasted text split back by its record (A2)", () => {
 		expect(pastedTextOf(late, readLedger(dir), 0)).toBeNull();
 	});
 
+	it("names the pasted chip a fold covers exactly, by the record's offsets, and no other block", () => {
+		const turn = pastedTurn("r1", "why?", [paste, "x".repeat(2_500)]);
+		const { prompt } = composePrompt("why?", [paste, "x".repeat(2_500)]);
+		const secondStart = prompt.lastIndexOf("Pasted text");
+		const folds = [
+			{ block: 2, kind: "fenced" as const, summary: "all x", at: [secondStart, prompt.length] as [number, number] },
+			{ block: 1, kind: "fenced" as const, summary: "not a chip", at: [5, 9] as [number, number] },
+		];
+		expect(split([{ ...turn, folds }])[0]).toMatchObject({ folds: [{ block: 2, paste: 1 }, { block: 1 }] });
+		expect((split([{ ...turn, folds }])[0] as UserMessage).folds?.[1].paste).toBeUndefined();
+	});
+
 	it("still splits a /skill message with pastes once pi's expansion is collapsed (trap 7)", () => {
 		const turn = pastedTurn("r1", "/skill:review check it", [paste], { stored: (prompt) => collapseSkillCommand(`<skill name="review" location="/s/review">\nThe skill body.\n</skill>\n\n${prompt.slice("/skill:review ".length)}`) });
 		expect(split([turn])[0]).toMatchObject({ text: "/skill:review check it", parts: [{ kind: "text" }, { kind: "pasted", index: 0, lines: 22 }] });

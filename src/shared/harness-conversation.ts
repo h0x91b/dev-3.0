@@ -99,6 +99,23 @@ export interface HarnessPastedPart {
 	chars: number;
 }
 
+/** A block of a user message the agent folded into its summary in its own context (`context_edit` fold). */
+export interface HarnessBlockFold {
+	/** Its number in the message, as the agent's tools name it. */
+	block: number;
+	kind: "fenced" | "image";
+	lines?: number;
+	chars?: number;
+	/** What the agent's context holds in its place. */
+	summary: string;
+	/** Where it sits in the stored text, so a pasted chip that is exactly this block can say it is folded. */
+	at?: [number, number];
+	/** The pasted chip it is, by `HarnessPastedPart.index`. */
+	paste?: number;
+	/** The image it is, by `HarnessMessageImage.index`. */
+	image?: number;
+}
+
 export const isPastedPart = (part: HarnessUserPart): part is HarnessPastedPart => part.kind === "pasted";
 
 /** A message longer than this is refused rather than sent; pasted text counts, as part of the prompt. */
@@ -181,6 +198,8 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				parts?: HarnessUserPart[];
 				/** Images the user attached, as metadata: never their bytes. */
 				images?: HarnessMessageImage[];
+				/** Blocks the agent folded in its own context; this message keeps them whole. */
+				folds?: HarnessBlockFold[];
 				/** The user edited it: it replaced an earlier message, which stays in the session on its own branch. */
 				edited?: true;
 		  }

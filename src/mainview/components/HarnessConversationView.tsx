@@ -1,5 +1,5 @@
 import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
@@ -27,6 +27,8 @@ import { filesOf, forgetSentImages, hasFiles, sentImagesOf } from "../harness/co
 import { MessageImages } from "../harness/MessageImages";
 import { MessagePastes } from "../harness/MessagePastes";
 import { HARNESS_COLUMN } from "../harness/column";
+import { MessageFolds } from "../harness/MessageFolds";
+import { ContextMarker } from "../harness/ContextMarker";
 
 /** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
 const STICK_PX = 48;
@@ -96,11 +98,14 @@ interface UserMessageProps {
 	/** The running turn's prompt: what this window sent, or how many images another window did. */
 	sentImages?: string[];
 	imageCount?: number;
+	/** Blocks the agent folded in its own context. */
+	folds?: HarnessBlockFold[];
 }
 
 // Memoized, as are the agent's blocks: a streamed delta re-renders the view, and only the live block has changed.
-const UserMessage = memo(function UserMessage({ text, parts, at = null, day = false, projectId, taskId, onEdit, edited, editing, entryId, sentAt, images, sentImages, imageCount }: UserMessageProps) {
+const UserMessage = memo(function UserMessage({ text, parts, at = null, day = false, projectId, taskId, onEdit, edited, editing, entryId, sentAt, images, sentImages, imageCount, folds }: UserMessageProps) {
 	const t = useT();
+	const foldedPastes = useMemo(() => new Set(folds?.flatMap((fold) => (fold.paste === undefined ? [] : [fold.paste])) ?? []), [folds]);
 	// Pasted chips sit under the typed text, with the images; a message of pastes alone still has its row.
 	const pasted = parts?.filter(isPastedPart) ?? [];
 	const rows = (parts ?? [{ kind: "text" as const, text }]).filter((part) => part.kind !== "pasted");
@@ -117,8 +122,9 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 							<h3 className="sr-only">{t("harness.you")}</h3>
 							<div className="min-w-0 flex-1 py-0.5">
 								{part.text && <p className="whitespace-pre-wrap break-words text-sm text-fg">{part.text}</p>}
-								{index === imagesAt && <MessagePastes projectId={projectId} taskId={taskId} entryId={entryId} at={sentAt} pasted={pasted} />}
+								{index === imagesAt && <MessagePastes projectId={projectId} taskId={taskId} entryId={entryId} at={sentAt} pasted={pasted} folded={foldedPastes} />}
 								{index === imagesAt && <MessageImages projectId={projectId} taskId={taskId} entryId={entryId} at={sentAt} images={images} sent={sentImages} count={imageCount} />}
+								{index === imagesAt && <MessageFolds folds={folds} />}
 							</div>
 							{onEdit && !editing && (
 								// Shown on hover or focus; always on touch, where there is no hover.
@@ -442,7 +448,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 				{shown}
 				{error && <p className="text-xs text-danger">{t("harness.replyFailed", { error })}</p>}
 				{stopped && <p className="text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
-				{dropped && <p className="text-xs text-fg-muted" data-testid="harness-dropped">{t("harness.droppedFromContext")}</p>}
+				{dropped && <ContextMarker label={t("harness.droppedFromContext")} testId="harness-dropped" />}
 			</article>
 		</StreamRow>
 	);
@@ -809,7 +815,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		const key = messageKey(message, index);
 		if (message.role === "user") {
 			speaker("you");
-			return <UserMessage key={key} {...timeOf(message.at)} text={message.text} parts={message.parts} entryId={message.id} sentAt={message.at} images={message.images} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
+			return <UserMessage key={key} {...timeOf(message.at)} text={message.text} parts={message.parts} entryId={message.id} sentAt={message.at} images={message.images} folds={message.folds} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
 		}
 		if (message.role === "approval") {
 			return (

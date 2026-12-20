@@ -787,6 +787,37 @@ describe("HarnessConversationView tools and thinking", () => {
 	const header = (name: string) => within(card(name)).getAllByRole("button")[0];
 	const patch = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old line\n+new line";
 
+	it("marks a block the agent folded in a user message, keeps the message whole, and badges the pasted chip it is", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{
+						id: "u1",
+						role: "user",
+						text: "find the failure",
+						at: "",
+						parts: [{ kind: "text", text: "find the failure" }, { kind: "pasted", index: 0, lines: 3_400, chars: 184_000 }, { kind: "pasted", index: 1, lines: 30, chars: 900 }],
+						folds: [
+							{ block: 1, kind: "fenced", lines: 3_400, chars: 184_000, summary: "build log, all 200s", paste: 0 },
+							{ block: 3, kind: "image", summary: "a CI screenshot", image: 0 },
+						],
+					},
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("find the failure");
+		const markers = screen.getAllByTestId("harness-message-fold");
+		expect(markers.map((marker) => marker.querySelector("p")?.textContent)).toEqual(["Folded in the agent's context: pasted text 1 · 3400 lines", "Folded in the agent's context: image 1"]);
+		const [chip, other] = screen.getAllByTestId("harness-message-paste");
+		expect(within(chip).getByTestId("harness-paste-folded")).toHaveTextContent("Folded in the agent's context");
+		expect(within(other).queryByTestId("harness-paste-folded")).toBeNull();
+		const reveal = within(markers[0]).getByRole("button", { name: "What the agent sees" });
+		expect(within(markers[0]).queryByText("build log, all 200s")).toBeNull();
+		fireEvent.click(reveal);
+		expect(within(markers[0]).getByText("build log, all 200s")).toBeInTheDocument();
+	});
+
 	it("marks what the agent took out of its own context: a dropped reply, and a summarized result it can show (H10c)", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({

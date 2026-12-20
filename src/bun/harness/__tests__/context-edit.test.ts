@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type ContextEditDraft, type ContextProjectedEntry, formatContextList, listContext, planContextEdits } from "../context-edit";
+import { type ContextDraft, type ContextEditDraft, type ContextProjectedEntry, formatContextList, listContext, planContextEdits } from "../context-edit";
 import { isGatedTool } from "../approvals";
 
 const big = "x".repeat(4_000);
@@ -20,6 +20,7 @@ const history = (): ContextProjectedEntry[] => [
 	message("r3", "toolResult", [{ type: "text", text: "listed" }], { toolCallId: "c2", toolName: "context_list" }),
 ];
 const plan = (edits: Parameters<typeof planContextEdits>[2], entries = history(), pending: ContextEditDraft[] = []) => planContextEdits(entries, pending, edits);
+const targetOf = (draft: ContextDraft) => (draft.type === "context_edit" ? draft.targetId : draft.customType);
 const refusals = (result: ReturnType<typeof planContextEdits>) => ("refused" in result ? result.refused : []);
 
 describe("context_list (H10a)", () => {
@@ -60,8 +61,8 @@ describe("context_edit plan (H10a)", () => {
 	});
 
 	it("never edits a user message (coordinator rule, no setting)", () => {
-		expect(refusals(plan([{ id: "u1", action: "drop" }]))).toEqual(["[u1]: user messages are never edited"]);
-		expect(refusals(plan([{ id: "u1", action: "replace", text: "f" }]))).toEqual(["[u1]: user messages are never edited"]);
+		expect(refusals(plan([{ id: "u1", action: "drop" }]))).toEqual(["[u1]: a user message is never dropped or replaced; fold a block inside it instead (an id like <entry>/b1, from context_list)"]);
+		expect(refusals(plan([{ id: "u1", action: "replace", text: "f" }]))).toEqual(["[u1]: a user message is never dropped or replaced; fold a block inside it instead (an id like <entry>/b1, from context_list)"]);
 	});
 
 	it("never edits the latest reply or its results (review 2686 W2)", () => {
@@ -80,11 +81,11 @@ describe("context_edit plan (H10a)", () => {
 		];
 		expect(listContext(loop, []).items.map((item) => item.id)).toEqual(["a1", "r1", "a2", "r2"]);
 		const result = plan([{ id: "a1", action: "drop" }, { id: "r2", action: "replace", text: "build passed" }], loop);
-		expect("drafts" in result && result.drafts.map((draft) => draft.targetId)).toEqual(["a1", "r1", "r2"]);
+		expect("drafts" in result && result.drafts.map(targetOf)).toEqual(["a1", "r1", "r2"]);
 		// Still never a reply's thinking alone, nor a result without its call.
 		expect(refusals(plan([{ id: "a1", action: "replace", text: "x" }], loop))).toEqual(["[a1]: a reply with thinking cannot be replaced; drop it"]);
 		expect(refusals(plan([{ id: "r1", action: "drop" }], loop))).toEqual(["[r1]: a tool result is dropped with the reply that called it ([a1]); or replace it"]);
-		expect(refusals(plan([{ id: "u1", action: "drop" }], loop))).toEqual(["[u1]: user messages are never edited"]);
+		expect(refusals(plan([{ id: "u1", action: "drop" }], loop))).toEqual(["[u1]: a user message is never dropped or replaced; fold a block inside it instead (an id like <entry>/b1, from context_list)"]);
 	});
 
 	it("drops an exchange whose result was replaced, the one edit a drop may stack on (review 2686 N3)", () => {
@@ -93,11 +94,11 @@ describe("context_edit plan (H10a)", () => {
 			{ sourceEntry: { id: "e1", type: "context_edit", targetId: "r1", replacement: { content: "short" } }, messages: [] },
 		];
 		const committed = plan([{ id: "a1", action: "drop" }], replaced);
-		expect("drafts" in committed && committed.drafts.map((draft) => draft.targetId)).toEqual(["a1", "r1"]);
+		expect("drafts" in committed && committed.drafts.map(targetOf)).toEqual(["a1", "r1"]);
 		// What it frees is what the result costs now, its replacement.
 		expect("drafts" in committed && committed.freedTokens).toBeLessThan(50);
 		const queued = plan([{ id: "a1", action: "drop" }], history(), [{ type: "context_edit", targetId: "r1", replacement: { content: "short" } }]);
-		expect("drafts" in queued && queued.drafts.map((draft) => draft.targetId)).toEqual(["a1", "r1"]);
+		expect("drafts" in queued && queued.drafts.map(targetOf)).toEqual(["a1", "r1"]);
 		// A queued replacement is not projected yet, but it is what the drop frees (review 2686 delta N-a).
 		expect("drafts" in queued && queued.freedTokens).toBe("drafts" in committed && committed.freedTokens);
 		// Replacing twice, or dropping over a drop, still stacks.
@@ -149,7 +150,7 @@ describe("context_edit plan (H10a)", () => {
 
 	it("is all or nothing: one refused edit leaves the others unqueued", () => {
 		const result = plan([{ id: "a2", action: "drop" }, { id: "u1", action: "drop" }]);
-		expect(result).toEqual({ refused: ["[u1]: user messages are never edited"] });
+		expect(result).toEqual({ refused: ["[u1]: a user message is never dropped or replaced; fold a block inside it instead (an id like <entry>/b1, from context_list)"] });
 	});
 });
 

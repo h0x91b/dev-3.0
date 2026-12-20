@@ -5,9 +5,10 @@
 import { lstatSync, readdirSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
 import { tokensOf } from "./context-edit";
+import { type BlockFoldRecord, FOLD_ENTRY_TYPE, isBlockFoldRecord } from "./context-fold";
 import { EDIT_ENTRY_TYPE } from "./edit";
 import { LIMITS_ENTRY_TYPE } from "./meter";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
@@ -18,6 +19,7 @@ interface SessionEntry {
 	type: string;
 	tokensBefore?: unknown;
 	customType?: string;
+	data?: unknown;
 	targetId?: unknown;
 	replacement?: { content?: unknown } | null;
 	details?: unknown;
@@ -70,6 +72,20 @@ function imagesOf(content: unknown): HarnessMessageImage[] {
 	return content
 		.filter((block) => block?.type === "image")
 		.flatMap((block: { mimeType?: unknown }, index) => (typeof block.mimeType === "string" ? [{ index, mimeType: block.mimeType }] : []));
+}
+
+/** The blocks the agent folded on a user message, by their records. */
+function foldsOf(records: readonly BlockFoldRecord[], content: unknown): HarnessBlockFold[] {
+	const parts: { type?: string }[] = typeof content === "string" ? [{ type: "text" }] : Array.isArray(content) ? content : [];
+	// Offsets name a place in the shown text only when it is one text block, as every prompt dev3 sends is.
+	const oneText = parts.filter((part) => part?.type === "text").length === 1;
+	return records
+		.map(({ block, summary }): HarnessBlockFold =>
+			block.kind === "image"
+				? { block: block.n, kind: "image", summary, image: parts.slice(0, block.part).filter((part) => part?.type === "image").length }
+				: { block: block.n, kind: "fenced", lines: block.lines, chars: block.chars, summary, ...(oneText ? { at: [block.start, block.end] as [number, number] } : {}) },
+		)
+		.sort((a, b) => a.block - b.block);
 }
 
 type ContentBlock = { type?: string; text?: unknown; thinking?: unknown; redacted?: unknown; id?: unknown; name?: unknown; arguments?: unknown };
@@ -326,6 +342,8 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 	// dev3's own record beside the session; a subagent's folder has none. Read once, on the first reply.
 	let thinkingTimes: ThinkingTimes | undefined;
 	const timesOf = () => (thinkingTimes ??= readThinkingTimes(dirname(file)));
+	// Its block folds by user message: each record is written after its target, so the walk meets it first.
+	const blockFolds = new Map<string, BlockFoldRecord[]>();
 	for await (const line of linesFromEnd(file)) {
 		const { head, parsed } = headOf(line);
 		// The session header is the tree's root, never a leaf; pi's own index skips it too.
@@ -333,6 +351,12 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 		if (wanted !== undefined && head.id !== wanted) continue;
 		wanted = head.parentId;
 		const limitsEntry = head.type === "custom" && line.whole().includes(`"${LIMITS_ENTRY_TYPE}"`) && (parsed ?? parseLine(line, true))?.customType === LIMITS_ENTRY_TYPE;
+		const foldEntry = head.type === "custom" && line.whole().includes(`"${FOLD_ENTRY_TYPE}"`) ? (parsed ?? parseLine(line, true)) : null;
+		if (foldEntry?.customType === FOLD_ENTRY_TYPE) {
+			if (isBlockFoldRecord(foldEntry.data)) blockFolds.set(foldEntry.data.target, [...(blockFolds.get(foldEntry.data.target) ?? []), foldEntry.data]);
+			if (wanted === null) break;
+			continue;
+		}
 		if (head.type === "model_change" || head.type === "thinking_level_change" || limitsEntry) {
 			if (wanted === null) break;
 			continue;
@@ -362,7 +386,11 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 			if (message?.role === "assistant" && contextEdits.agentEdit(head.id)?.replacement === null) message.dropped = true;
 			if (entry?.message?.role === "assistant") contextEdits.passReply();
 			if (message) newestFirst.push(message);
-			if (message?.role === "user") childUser = message;
+			if (message?.role === "user") {
+				const folds = blockFolds.get(head.id);
+				if (folds) message.folds = foldsOf(folds, entry?.message?.content);
+				childUser = message;
+			}
 			if (newestFirst.length >= limit) {
 				if (message?.role !== "user" || wanted === null) return page(wanted !== null);
 				fullPage = true;
@@ -446,7 +474,8 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 			if (typeof entry?.targetId === "string") contextEdits.edit(entry.targetId, entry.replacement ? entry.replacement.content : null);
 		} else {
 			const edit = contextEdits.agentEdit(head.id);
-			if (edit) usage.freedTokens += Math.max(0, tokensOf(parseLine(line)?.message?.content) - (edit.replacement === null ? 0 : tokensOf(edit.replacement)));
+			// Image bytes are cut: the count sizes an image by its block, and a folded user message may carry megabytes of them.
+			if (edit) usage.freedTokens += Math.max(0, tokensOf(parseLine(line, true)?.message?.content) - (edit.replacement === null ? 0 : tokensOf(edit.replacement)));
 			if (head.type === "message" && head.role === "assistant") contextEdits.passReply();
 		}
 		if (SPENDING_ENTRIES.has(head.type) && line.whole().includes('"usage"')) {
