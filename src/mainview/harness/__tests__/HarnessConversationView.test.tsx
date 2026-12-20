@@ -735,6 +735,23 @@ describe("HarnessConversationView model switching (choice on the task)", () => {
 		expect(request.setHarnessModel).toHaveBeenCalledWith({ ...ids, model: { provider: "fake", id: "fake-text" } });
 	});
 
+	it("returns focus to More models after a pick from outside the shortlist, never to a stale or gone row (review 2719 B1)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		const models = ["one", "two", "three", "markdown", "five", "six"].map((id) => ({ provider: "fake", id: `fake-${id}`, name: `Fake ${id}` }));
+		request.listHarnessModels.mockResolvedValue(models);
+		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", email: null, signedIn: true }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake-six" }, thinkingLevel: null } });
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		fireEvent.click(screen.getByTestId("harness-settings-chip"));
+		fireEvent.click(screen.getByTestId("harness-settings-model"));
+		fireEvent.click(await screen.findByRole("option", { name: /Fake six/ }));
+		await waitFor(() => expect(screen.getByTestId("harness-settings-model")).toHaveFocus());
+		await waitFor(() => expect(within(screen.getByTestId("harness-model-shortlist")).getByRole("radio", { checked: true })).toHaveTextContent("Fake six"));
+		expect(screen.getByTestId("harness-settings-model")).toHaveFocus();
+		// Each row keeps a 44px target on touch (bible §12).
+		for (const row of within(screen.getByTestId("harness-model-shortlist")).getAllByRole("radio")) expect(row.className).toContain("max-sm:!min-h-[44px]");
+	});
+
 	it("keeps the current model checked and says why when the account's models cannot be listed", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation());
 		request.listHarnessModels.mockRejectedValue(new Error("offline"));
@@ -2012,6 +2029,22 @@ describe("composer commands and skills (H8 item 6)", () => {
 			expect(chip).not.toHaveTextContent("·");
 		});
 
+		it("lays effort out in one row up to four, then two rows of at most four, never an orphan (review 2719 W1)", async () => {
+			const columns = async (thinkingLevels: string[]) => {
+				cleanup();
+				request.listHarnessModels.mockResolvedValue([{ ...reasoning, thinkingLevels }]);
+				renderView();
+				await screen.findByTestId("harness-composer");
+				fireEvent.click(screen.getByTestId("harness-settings-chip"));
+				const grid = await screen.findByTestId("harness-effort");
+				return grid.style.gridTemplateColumns.match(/^repeat\((\d), /)?.[1];
+			};
+			expect(await columns(["off", "low", "high"])).toBe("4");
+			expect(await columns(["off", "minimal", "low", "medium", "high"])).toBe("3");
+			expect(await columns(["off", "minimal", "low", "medium", "high", "xhigh"])).toBe("4");
+			expect(await columns(["off", "minimal", "low", "medium", "high", "xhigh", "max"])).toBe("4");
+		});
+
 		it("offers Default and the model's levels, saves a pick on the task, and moves with the arrow keys", async () => {
 			request.listHarnessModels.mockResolvedValue([reasoning]);
 			// Answer by the level asked, not a once-queue: clearAllMocks keeps queued values, so a CI retry leaked them into the next test.
@@ -2087,10 +2120,10 @@ describe("composer commands and skills (H8 item 6)", () => {
 			const search = await screen.findByRole("searchbox");
 			fireEvent.keyDown(search, { key: "Escape" });
 			expect(chip).toHaveAttribute("aria-expanded", "true");
-			// Back on the main view, focus is on the model the task runs.
-			const current = within(screen.getByTestId("harness-model-shortlist")).getByRole("radio", { checked: true });
-			await waitFor(() => expect(current).toHaveFocus());
-			fireEvent.keyDown(current, { key: "Escape" });
+			// Back on the main view, focus is on the control that opened the list (review 2719 B1).
+			const more = screen.getByTestId("harness-settings-model");
+			await waitFor(() => expect(more).toHaveFocus());
+			fireEvent.keyDown(more, { key: "Escape" });
 			expect(chip).toHaveAttribute("aria-expanded", "false");
 			await waitFor(() => expect(chip).toHaveFocus());
 		});

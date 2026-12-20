@@ -48,7 +48,7 @@ const harness = {
 	"harness.settingsBack": "Atrás",
 	"harness.settingsNextMessage": "Los cambios se aplican desde tu próximo mensaje.",
 	"harness.effort": "Esfuerzo",
-	"harness.effortDefault": "Predeterminado",
+	"harness.effortDefault": "Por defecto",
 	"harness.effortOff": "Apagado",
 	"harness.effortMinimal": "Mínimo",
 	"harness.effortLow": "Bajo",

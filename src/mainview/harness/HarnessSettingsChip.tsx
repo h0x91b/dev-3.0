@@ -1,9 +1,10 @@
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { HarnessComposerChoice, HarnessModelOption, HarnessModelRef, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { HarnessSignInKind } from "../../shared/harness-accounts";
 import { useT } from "../i18n";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
 import { formatTokens } from "./composer-commands";
+import { effortColumns, labelFit } from "./effort-columns";
 import { effortLabelKey } from "./effort-labels";
 import HarnessAccountName from "./HarnessAccountName";
 import HarnessModelList from "./HarnessModelList";
@@ -28,9 +29,6 @@ interface ShortlistRow {
 	pick: HarnessModelRef | null;
 }
 
-/** The effort control's columns for up to five choices; written out whole, or Tailwind never generates them. */
-// Up to four levels sit on one row; more go three to a row so the longest label (es "Predeterminado") still fits.
-const EFFORT_COLUMNS: Record<number, string> = { 2: "grid-cols-2", 3: "grid-cols-3", 4: "grid-cols-4" };
 
 const sameModel = (a: HarnessModelRef | null | undefined, b: HarnessModelRef | null | undefined) => !!a && !!b && a.provider === b.provider && a.id === b.id;
 
@@ -109,6 +107,19 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, running, d
 	const chipLabel = effort ? t("harness.settingsLabelEffort", { model: modelName, effort }) : t("harness.settingsLabel", { model: modelName });
 
 	const efforts: (HarnessThinkingLevel | null)[] = [null, ...levels];
+	const effortLabels = efforts.map((level) => t(effortLabelKey(level)));
+	const [effortGrid, setEffortGrid] = useState<HTMLDivElement | null>(null);
+	const [columns, setColumns] = useState(() => effortColumns(efforts.length, () => true));
+	// Columns follow what the labels need in this locale and panel width: ru "По умолчанию" never fits four across.
+	const labelsKey = effortLabels.join("\n");
+	useLayoutEffect(() => {
+		const fit = () => setColumns(effortColumns(efforts.length, effortGrid ? labelFit(effortGrid, effortLabels) : () => true));
+		fit();
+		if (!effortGrid) return;
+		const observer = new ResizeObserver(fit);
+		observer.observe(effortGrid);
+		return () => observer.disconnect();
+	}, [effortGrid, labelsKey]);
 	// A saved level this model lacks checks nothing; Default then keeps the group reachable by Tab.
 	const reachable = efforts.includes(choice.thinkingLevel) ? choice.thinkingLevel : null;
 	// The first few models in the account's order, the current one always among them: a pick never reorders the rows.
@@ -137,6 +148,7 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, running, d
 		target?.click();
 	};
 
+	// Focus returns to the control that opened the list: the picked row may not exist yet, or may be gone (review 2719 B1).
 	const backToMain = () => {
 		setView("main");
 		requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>("[data-settings-model]")?.focus());
@@ -197,7 +209,6 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, running, d
 									aria-checked={row.checked}
 									tabIndex={row.checked ? 0 : -1}
 									data-popover-keep-open
-									data-settings-model={row.checked || undefined}
 									onClick={() => !row.checked && row.pick && onModel(row.pick)}
 									className={`!min-h-[34px] !py-1.5 ${POPOVER_TOUCH_TARGET}`}
 								>
@@ -214,7 +225,7 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, running, d
 								{t(modelsFailed ? "harness.modelsFailed" : "harness.modelsLoading")}
 							</p>
 						)}
-						<button type="button" data-popover-keep-open onClick={() => setView("model")} className={`!min-h-[34px] !py-1.5 ${POPOVER_TOUCH_TARGET}`} data-testid="harness-settings-model">
+						<button type="button" data-popover-keep-open data-settings-model onClick={() => setView("model")} className={`!min-h-[34px] !py-1.5 ${POPOVER_TOUCH_TARGET}`} data-testid="harness-settings-model">
 							<span className="text-fg-2">{t("harness.moreModels")}</span>
 							<span className="ms-auto flex shrink-0 items-center gap-2 text-xs tabular-nums text-fg-2">
 								{models && models.length > shortlist.length ? models.length : null}
@@ -226,11 +237,15 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, running, d
 								<hr />
 								<div className="popover-title" id={`${panelId}-effort`}>{t("harness.effort")}</div>
 								<div
-									ref={effortRef}
+									ref={(grid) => {
+										effortRef.current = grid;
+										setEffortGrid(grid);
+									}}
 									role="radiogroup"
 									aria-labelledby={`${panelId}-effort`}
 									onKeyDownCapture={moveRadio}
-									className={`mx-1.5 mb-1.5 grid gap-1 ${EFFORT_COLUMNS[efforts.length] ?? "grid-cols-3"}`}
+									className="mx-1.5 mb-1.5 grid gap-1"
+									style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
 									data-testid="harness-effort"
 								>
 									{efforts.map((level) => {
