@@ -17,7 +17,7 @@
  * has no product caller: it is composed by its own harness and tests only.
  */
 
-import { listPaneIds, restoreSplitTree, serializeSplitTree, splitPane, closePane as closeTreePane, createSplitTree, validateSplitTree, type SplitOrientation, type SplitTree } from "../../shared/split-tree";
+import { NATIVE_FIRST_PANE_ID, listPaneIds, restoreSplitTree, serializeSplitTree, splitPane, closePane as closeTreePane, createSplitTree, validateSplitTree, type SplitOrientation, type SplitTree } from "../../shared/split-tree";
 import { existsSync } from "node:fs";
 import { withFileLock } from "../file-lock";
 import { NativeSessionClient } from "../native-terminal-registry/client";
@@ -65,6 +65,7 @@ import {
 	type MultipanePaneEntry,
 	type NativeMultipaneRecord,
 } from "./record";
+import type { NativeMainHalfBaseline } from "../../shared/main-half-layout";
 
 const RECORD_LOCK_TIMEOUT_MS = 30_000;
 const RESIZE_APPLY_TIMEOUT_MS = 5000;
@@ -109,6 +110,7 @@ export interface PaneSnapshot {
  */
 export interface RecoveredPaneSet {
 	coordinator: NativeMultipaneCoordinator;
+	mainHalf?: NativeMainHalfBaseline;
 	panes: PaneSnapshot[];
 }
 
@@ -234,6 +236,7 @@ function buildRecord(
 	epoch: string,
 	tree: SplitTree,
 	panes: MultipanePaneEntry[],
+	mainHalf?: NativeMainHalfBaseline,
 ): NativeMultipaneRecord {
 	return {
 		schemaVersion: NATIVE_MULTIPANE_SCHEMA_VERSION,
@@ -242,6 +245,7 @@ function buildRecord(
 		updatedAt: nowIso(),
 		layout: serializeSplitTree(tree),
 		panes,
+		...(mainHalf ? { mainHalf } : {}),
 	};
 }
 
@@ -385,6 +389,7 @@ export class NativeMultipaneCoordinator {
 				if (dead.length === 0 && !hidden) {
 					return {
 						coordinator: new NativeMultipaneCoordinator(coordinatorId, record.epoch, tree, deps),
+						mainHalf: record.mainHalf,
 						panes: probes.map(snapshotOf),
 					};
 				}
@@ -402,7 +407,7 @@ export class NativeMultipaneCoordinator {
 				// describe while the evidence stays on disk for the next strict read.
 				if (dead.length > 0) {
 					writeMultipaneRecordAtomic(
-						buildRecord(coordinatorId, record.epoch, reconciled, bindPanes(coordinatorId, reconciled)),
+						buildRecord(coordinatorId, record.epoch, reconciled, bindPanes(coordinatorId, reconciled), record.mainHalf),
 					);
 				}
 				// `reconciled` closes exactly the panes proved dead and keeps every
@@ -412,6 +417,7 @@ export class NativeMultipaneCoordinator {
 				return {
 					coordinator: new NativeMultipaneCoordinator(coordinatorId, record.epoch, reconciled, deps),
 					// Survivors keep the record's order, which is the reconciled tree's order.
+					mainHalf: record.mainHalf,
 					panes: probes.filter((probe) => probe.verdict === "owned").map(snapshotOf),
 				};
 			},
@@ -455,9 +461,9 @@ export class NativeMultipaneCoordinator {
 	 * published only after the new host reports readiness, so a failed spawn
 	 * leaves the previous pane set intact.
 	 */
-	async split(paneId: string, orientation: SplitOrientation, spec: PaneLaunchSpec): Promise<string> {
+	async split(paneId: string, orientation: SplitOrientation, spec: PaneLaunchSpec, mainHalf?: "manual"): Promise<string> {
 		this.assertPane(paneId);
-		return this.withOwnedRecord(async () => {
+		return this.withOwnedRecord(async (current) => {
 			const rawTree = splitPane(this.tree, paneId, orientation);
 			const created = listPaneIds(rawTree).find((id) => !listPaneIds(this.tree).includes(id));
 			if (!created) throw new PaneNotFoundError(paneId);
@@ -470,11 +476,11 @@ export class NativeMultipaneCoordinator {
 			});
 			// One publish adds the pane and clears zoom, as tmux does on a split. A
 			// background pane keeps the active pane; otherwise the new pane is focused.
-			this.publish({
+			this.publish(current, {
 				...rawTree,
 				activePaneId: spec.background ? this.tree.activePaneId : created,
 				zoomedPaneId: null,
-			});
+			}, mainHalf);
 			return created;
 		});
 	}
@@ -489,10 +495,10 @@ export class NativeMultipaneCoordinator {
 			await this.cleanup();
 			return { closedPaneId: paneId, remainingPaneIds: [], sessionTornDown: true };
 		}
-		return this.withOwnedRecord(async () => {
+		return this.withOwnedRecord(async (current) => {
 			this.dropConnection(paneId);
 			await this.deps.stopPane(paneSessionId(this.coordinatorId, paneId));
-			this.publish(normalizeSharedLayout(closeTreePane(this.tree, paneId)));
+			this.publish(current, normalizeSharedLayout(closeTreePane(this.tree, paneId)));
 			return { closedPaneId: paneId, remainingPaneIds: this.paneIds(), sessionTornDown: false };
 		});
 	}
@@ -650,7 +656,7 @@ export class NativeMultipaneCoordinator {
 	 * Rejects when the new tree's pane id set differs from the current one (order
 	 * differences also count as a mismatch — no silent reconciliation).
 	 */
-	async publishGeometry(tree: SplitTree): Promise<void> {
+	async publishGeometry(tree: SplitTree, options: { mainHalf?: NativeMainHalfBaseline } = {}): Promise<void> {
 		const validation = validateSplitTree(tree);
 		if (!validation.valid) {
 			throw new Error(`invalid SplitTree: ${validation.errors.join("; ")}`);
@@ -663,10 +669,25 @@ export class NativeMultipaneCoordinator {
 		) {
 			throw new LayoutPaneSetMismatchError(this.coordinatorId, currentIds, newIds);
 		}
-		return this.withOwnedRecord(async () => {
+		return this.withOwnedRecord(async (current) => {
+			// A manual resize can land after the automatic cut was planned.
+			const mainHalf = options.mainHalf;
+			if (current.mainHalf === "manual" && mainHalf && mainHalf !== "manual") return;
 			// Zoom rides along with the geometry: the toolbar drives zoom through this
 			// path, so clearing it here would make the Zoom button a silent no-op.
-			this.publish({ ...tree });
+			this.publish(current, { ...tree }, mainHalf);
+		});
+	}
+
+	/** Writes only the main-half baseline (`undefined` clears a marker only on a lone main pane), under the same lock and epoch check. */
+	async setMainHalf(mainHalf: NativeMainHalfBaseline | undefined): Promise<void> {
+		return this.withOwnedRecord(async (current) => {
+			if (mainHalf === undefined) {
+				if (typeof current.mainHalf !== "string") return;
+				if (current.panes.length !== 1 || current.panes[0].paneId !== NATIVE_FIRST_PANE_ID) return;
+			} else if (current.mainHalf === "manual") return;
+			if (JSON.stringify(current.mainHalf) === JSON.stringify(mainHalf)) return;
+			writeMultipaneRecordAtomic({ ...current, updatedAt: nowIso(), mainHalf });
 		});
 	}
 
@@ -686,22 +707,23 @@ export class NativeMultipaneCoordinator {
 	}
 
 	/** Serialise a layout mutation and verify we still own the record epoch. */
-	private async withOwnedRecord<T>(mutate: () => Promise<T>): Promise<T> {
+	private async withOwnedRecord<T>(mutate: (current: NativeMultipaneRecord) => Promise<T>): Promise<T> {
 		return withFileLock(
 			coordinatorRecordFile(this.coordinatorId),
 			async () => {
 				const current = readMultipaneRecord(this.coordinatorId);
 				if (!current || current.epoch !== this.epoch) throw new CoordinatorGoneError(this.coordinatorId);
-				return mutate();
+				return mutate(current);
 			},
 			{ timeout: RECORD_LOCK_TIMEOUT_MS, staleThreshold: RECORD_LOCK_TIMEOUT_MS * 2 },
 		);
 	}
 
-	private publish(tree: SplitTree): void {
+	/** Writes the tree; the baseline is the one on disk under the lock unless `mainHalf` sets a new one. */
+	private publish(current: NativeMultipaneRecord, tree: SplitTree, mainHalf: NativeMainHalfBaseline | undefined = current.mainHalf): void {
 		this.tree = tree;
 		writeMultipaneRecordAtomic(
-			buildRecord(this.coordinatorId, this.epoch, tree, bindPanes(this.coordinatorId, tree)),
+			buildRecord(this.coordinatorId, this.epoch, tree, bindPanes(this.coordinatorId, tree), mainHalf),
 		);
 	}
 }

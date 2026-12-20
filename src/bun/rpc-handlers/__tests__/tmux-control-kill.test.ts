@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 	activePaneId: vi.fn(),
 	handlePaneExited: vi.fn(),
 	reapplyMainHalfLayout: vi.fn(),
-	markMainHalfManual: vi.fn(),
+	markTmuxMainHalfManual: vi.fn(),
 	splitWindow: vi.fn(),
 	toggleZoom: vi.fn(),
 	selectLayout: vi.fn(),
@@ -28,7 +28,7 @@ vi.mock("../../tmux", async (importOriginal) => ({
 }));
 vi.mock("../tmux-pty/dev-servers", () => ({ collectDevServerTreePids: vi.fn(), reapDevServerTree: vi.fn() }));
 vi.mock("../tmux-pty/task-state", () => ({ findTaskAcrossProjects: mocks.findTask }));
-vi.mock("../../main-half-layout", () => ({ reapplyMainHalfLayout: mocks.reapplyMainHalfLayout, markMainHalfManual: mocks.markMainHalfManual }));
+vi.mock("../../main-half-layout", () => ({ reapplyMainHalfLayout: mocks.reapplyMainHalfLayout, markTmuxMainHalfManual: mocks.markTmuxMainHalfManual }));
 vi.mock("../tmux-pty/task-launch", () => ({ handlePaneExited: mocks.handlePaneExited }));
 vi.mock("../shared-pure", () => ({ log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
@@ -136,16 +136,16 @@ describe("closing a tmux pane", () => {
 describe("tmuxAction layout actions", () => {
 	it("mark the main window manual after a split and after a preset, and not after a zoom", async () => {
 		await tmuxAction({ taskId: "task-1", action: "splitV" });
-		expect(mocks.markMainHalfManual).toHaveBeenCalledTimes(1);
+		expect(mocks.markTmuxMainHalfManual).toHaveBeenCalledTimes(1);
 		await tmuxAction({ taskId: "task-1", action: "layoutTiled" });
 		await tmuxAction({ taskId: "task-1", action: "zoom" });
-		expect(mocks.markMainHalfManual).toHaveBeenCalledTimes(2);
+		expect(mocks.markTmuxMainHalfManual).toHaveBeenCalledTimes(2);
 	});
 
 	it("do not mark the window when tmux refused the action", async () => {
 		const { TmuxError } = await import("../../tmux");
 		mocks.splitWindow.mockRejectedValue(new TmuxError(["split-window"], 1, "no space for new pane"));
 		await expect(tmuxAction({ taskId: "task-1", action: "splitH" })).rejects.toThrow();
-		expect(mocks.markMainHalfManual).not.toHaveBeenCalled();
+		expect(mocks.markTmuxMainHalfManual).not.toHaveBeenCalled();
 	});
 });

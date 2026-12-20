@@ -245,13 +245,20 @@ const mockNativePanes = {
 	closeNativeTaskPane: vi.fn(async (..._args: any[]) => ({ sessionTornDown: false, state: null }) as any),
 	focusNativeTaskPane: vi.fn(async (..._args: any[]) => null as any),
 	setNativeTaskPaneLayout: vi.fn(async (..._args: any[]) => null as any),
-	// The per-task main-half baseline: a plain map, as in the real module.
+	// The main-half baseline the pane set's record holds: a plain map per task.
 	...(() => {
 		const baselines = new Map<string, any>();
 		return {
-			nativeMainHalfBaseline: (taskId: string) => baselines.get(taskId),
-			rememberNativeMainHalf: (taskId: string, baseline: any) => void baselines.set(taskId, baseline),
-			forgetNativeMainHalf: (taskId: string) => void baselines.delete(taskId),
+			storedNativeTaskPaneLayout: async (taskId: string) => {
+				const tree = await mockNativePanes.nativeTaskPaneLayout(taskId);
+				return tree ? { tree, mainHalf: baselines.get(taskId) } : null;
+			},
+			publishNativeTaskPaneLayout: (...args: any[]) => mockNativePanes.setNativeTaskPaneLayout(...args),
+			nativeTaskPaneWindow: async (taskId: string) => {
+				const tree = await mockNativePanes.nativeTaskPaneLayout(taskId);
+				return tree ? { tree, panes: (await mockNativePanes.nativeTaskPanesState())?.panes ?? [], mainHalf: baselines.get(taskId) } : null;
+			},
+			setNativeMainHalf: async (taskId: string, baseline: any) => void (baseline === undefined ? baselines.delete(taskId) : baselines.set(taskId, baseline)),
 		};
 	})(),
 };
@@ -588,7 +595,7 @@ const {
 	launchTaskWithAgentChoice,
 } = await import("../rpc-handlers");
 const { splitExtraAgentPane } = await import("../extra-agent-split");
-const { forgetNativeMainHalf } = mockNativePanes;
+const { setNativeMainHalf } = mockNativePanes;
 const { beginSetupRestore, setupRestoreIsCurrent } = await import("../rpc-handlers/tmux-pty/setup-restore-gate");
 const {
 	cleanupTaskTmuxState,
@@ -13255,7 +13262,7 @@ describe("handlers.spawnBugHuntersInTask on a native task", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		vi.useFakeTimers();
-		forgetNativeMainHalf(TASK_ID);
+		void setNativeMainHalf(TASK_ID, undefined);
 		(globalThis as any).Bun.write = vi.fn().mockResolvedValue(undefined);
 		mockSendPromptToNativePane.mockResolvedValue({ status: "unconfirmed", reason: "unacknowledged" } as any);
 		mockNativePanes.focusNativeTaskPane.mockResolvedValue(null as any);
@@ -13289,9 +13296,10 @@ describe("handlers.spawnBugHuntersInTask on a native task", () => {
 		});
 		mockNativePanes.nativeTaskPanesState.mockImplementation(async () => state() as any);
 		mockNativePanes.nativeTaskPaneLayout.mockImplementation(async () => (opts.layoutUnreadable ? null : (tree as any)));
-		mockNativePanes.setNativeTaskPaneLayout.mockImplementation(async (_taskId: string, next: SplitTree) => {
+		mockNativePanes.setNativeTaskPaneLayout.mockImplementation(async (taskId: string, next: SplitTree, publishOpts?: { mainHalf?: unknown }) => {
 			if (opts.publishFails) throw new Error("coordinator refused the geometry");
 			tree = next;
+			if (publishOpts?.mainHalf) await mockNativePanes.setNativeMainHalf(taskId, publishOpts.mainHalf);
 			return state() as any;
 		});
 		mockNativePanes.focusNativeTaskPane.mockImplementation(async (_taskId: string, paneId: string) => {
