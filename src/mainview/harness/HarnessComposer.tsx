@@ -1,5 +1,5 @@
 import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { AgentSkillInfo } from "../../shared/types";
 import { useT, type TranslationKey } from "../i18n";
 import { api } from "../rpc";
@@ -245,6 +245,7 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 		}
 	}, [editing?.entryId]);
 	const editingId = useRef<string | null>(null);
+	const pulling = useRef(false);
 	editingId.current = editing?.entryId ?? null;
 
 	useEffect(() => {
@@ -395,6 +396,7 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 	const steering = running && !editing && !command && hasDraft;
 	const canSteer = steering && writable && !sending && !loadingAttachments && !overLimit && !tooBig;
 	const ownQueued = queue.items.filter((item) => item.kind === "you");
+	const newestQueued = ownQueued.reduce<HarnessQueueItem | undefined>((newest, item) => (!newest || (item.at ?? "") >= (newest.at ?? "") ? item : newest), undefined);
 	const blindModel = chosenModel && !chosenModel.images ? chosenModel.name : null;
 	const payload = () => ({
 		...(images.length ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}),
@@ -540,6 +542,9 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 
 	// ↑ in an empty box takes the newest message the user queued back into it, attachments and all.
 	const pullBack = async (id: string) => {
+		// A second ↑ before the tray's push lands would ask for the same message again (review 2744 nit 5).
+		if (pulling.current) return;
+		pulling.current = true;
 		setError(null);
 		try {
 			const message = await api.request.takeQueuedHarnessMessage({ projectId, taskId, id });
@@ -554,7 +559,15 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 			});
 		} catch (err) {
 			setError(t("harness.queueUpdateFailed", { error: String((err as Error)?.message ?? err) }));
+		} finally {
+			pulling.current = false;
 		}
+	};
+	// An edit whose row went out meanwhile comes back into the box, so the typing is not lost (review 2744 W2).
+	const restoreEdit = (edited: string) => {
+		updateText(text.trim() ? `${text}\n\n${edited}` : edited);
+		setError(t("harness.queueEditRestored"));
+		requestAnimationFrame(() => inputRef.current?.focus());
 	};
 
 	const send = async () => {
@@ -630,7 +643,7 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 			return;
 		}
 		// typing: false — this box is the field; its own bare ↑ is meant for it, not left to typing.
-		const pullable = !editing && text === "" && images.length === 0 && pastes.length === 0 ? ownQueued[ownQueued.length - 1] : undefined;
+		const pullable = !editing && text === "" && images.length === 0 && pastes.length === 0 ? newestQueued : undefined;
 		if ((pullable || (!editing && onEditLast && text === "")) && !e.nativeEvent.isComposing && matchesShortcut(e.nativeEvent, "harness-edit-last", { typing: false })) {
 			e.preventDefault();
 			if (pullable) void pullBack(pullable.id);
@@ -735,7 +748,7 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 					</div>
 				)}
 				<div className="flex flex-col">
-				<HarnessQueueTray projectId={projectId} taskId={taskId} queue={queue} running={running} onError={setError} />
+				<HarnessQueueTray projectId={projectId} taskId={taskId} queue={queue} running={running} onError={setError} onRestore={restoreEdit} />
 				<div
 					className={`relative flex flex-col gap-1 rounded-[22px] border border-edge bg-raised p-1.5 shadow-[0_10px_30px_rgb(var(--dev3-shadow)/0.14)] transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent/15 ${dragging ? "ring-2 ring-accent/60" : ""}`}
 					data-testid="harness-composer-box"

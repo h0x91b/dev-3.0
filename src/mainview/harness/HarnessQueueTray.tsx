@@ -10,6 +10,8 @@ interface HarnessQueueTrayProps {
 	queue: HarnessQueue;
 	running: boolean;
 	onError: (message: string) => void;
+	/** Takes back an edit whose row went out before it was saved. */
+	onRestore?: (text: string) => void;
 }
 
 /** Collapsed per task for this window: the tray stays as small as the user left it. */
@@ -71,11 +73,11 @@ function Attachments({ item }: { item: HarnessQueueItem }) {
  * The composer's "Up next" tray: what the agent gets after this run (or now, steered). The user's own rows can be
  * edited in place, steered or sent now, and removed; every row but a steer can be moved, by its handle or Alt+↑/↓.
  */
-function HarnessQueueTray({ projectId, taskId, queue, running, onError }: HarnessQueueTrayProps) {
+function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestore }: HarnessQueueTrayProps) {
 	const t = useT();
 	const [order, setOrder] = useState<string[] | null>(null);
 	const [collapsed, setCollapsed] = useState(() => collapsedTasks.has(taskId));
-	const [editing, setEditing] = useState<{ id: string; text: string; loading: boolean } | null>(null);
+	const [editing, setEditing] = useState<{ id: string; text: string; loading: boolean; saving?: boolean } | null>(null);
 	const [focusId, setFocusId] = useState<string | null>(null);
 	const [dragId, setDragId] = useState<string | null>(null);
 	const [dropAt, setDropAt] = useState<number | null>(null);
@@ -86,6 +88,12 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError }: Harnes
 	// The host's order wins on every push: a move the user made is in it by then.
 	useEffect(() => setOrder(null), [queue]);
 	useEffect(() => setCollapsed(collapsedTasks.has(taskId)), [taskId]);
+	// The row went out while it was being edited: what the user typed goes back to the composer (review 2744 W2).
+	useEffect(() => {
+		if (!editing || queue.items.some((item) => item.id === editing.id)) return;
+		setEditing(null);
+		if (!editing.loading && editing.text.trim()) onRestore?.(editing.text);
+	}, [queue, editing, onRestore]);
 
 	const byId = new Map(queue.items.map((item) => [item.id, item]));
 	const moving = queue.items.filter(movable);
@@ -150,11 +158,21 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError }: Harnes
 		setEditing(null);
 		requestAnimationFrame(() => rows.current.get(id)?.focus());
 	};
+	// The editor stays open until the save lands: a failed one keeps the text (review 2744 W2).
 	const saveEdit = () => {
-		if (!editing || editing.loading || !editing.text.trim()) return;
+		if (!editing || editing.loading || editing.saving || !editing.text.trim()) return;
 		const { id, text } = editing;
-		endEdit(id);
-		api.request.updateQueuedHarnessMessage({ ...params, id, text }).catch(fail("harness.queueUpdateFailed"));
+		setEditing({ ...editing, saving: true });
+		api.request.updateQueuedHarnessMessage({ ...params, id, text }).then(
+			() => {
+				setEditing((current) => (current?.id === id ? null : current));
+				requestAnimationFrame(() => rows.current.get(id)?.focus());
+			},
+			(err) => {
+				setEditing((current) => (current?.id === id ? { ...current, saving: false } : current));
+				fail("harness.queueUpdateFailed")(err);
+			},
+		);
 	};
 	const remove = (item: HarnessQueueItem) => {
 		const next = items[items.indexOf(item) + 1] ?? items[items.indexOf(item) - 1];
@@ -355,6 +373,8 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError }: Harnes
 											rows={1}
 											value={editing.text}
 											disabled={editing.loading}
+											readOnly={editing.saving}
+											aria-busy={editing.saving || undefined}
 											aria-label={t("harness.queueEditLabel")}
 											onChange={(e) => setEditing({ ...editing, text: e.target.value })}
 											onKeyDown={(e) => {

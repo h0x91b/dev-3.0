@@ -38,7 +38,10 @@ other agents' traffic queued, in the task inbox, drained as one turn when a run 
   instead of sent anyway. A steer that reaches the host after the run ended goes to the queue, never to `send`, when a
   question or a parked batch waits: a message typed during a run answers nothing. A steer that arrives while the worker
   still loads the session is held in `turn.ts` and handed to pi just before the prompt, so pi takes it at the loop's
-  first poll in the same run. Send now behind a question or an approval throws `HarnessQueueWaitsError`.
+  first poll in the same run. Send now behind a question or an approval throws `HarnessQueueWaitsError`. Only a parked
+  batch that can still run holds anything (review 2744): `approvalWaits` checks `approvalExpiry` in `steer`,
+  `flushQueue` and the tray's `waitsFor`, so `queueView` is async while a batch is parked, and `pushQueued` numbers its
+  pushes so a view that awaited the expiry never lands over a newer one.
 - **Chips survive.** A steer with pastes records its pieces in the `steer` record; a queued message's pieces live in
   its inbox log record, and a joined turn's chips index across the whole turn (`user-parts.ts`). Stored steers come
   back with `steered: true`, matched by the recorded hash.

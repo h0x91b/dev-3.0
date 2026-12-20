@@ -339,6 +339,7 @@ const harness = {
 	"harness.queueRemoved": "Убрано из очереди",
 	"harness.queueEditLabel": "Изменить сообщение в очереди",
 	"harness.queueEditHint": "Enter — сохранить · Esc — отменить · Shift+Enter — новая строка",
+	"harness.queueEditRestored": "Сообщение ушло раньше, чем сохранилась правка, поэтому правка вернулась в поле ввода",
 	"harness.queueRemove": "Убрать из очереди",
 	"harness.queueReadOnly": "Сообщение агента",
 	"harness.queueImages_one": "{count} картинка",

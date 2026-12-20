@@ -295,6 +295,7 @@ const harness = {
 	"harness.queueRemoved": "Removed from the queue",
 	"harness.queueEditLabel": "Edit queued message",
 	"harness.queueEditHint": "Enter saves · Esc cancels · Shift+Enter for a new line",
+	"harness.queueEditRestored": "That message went out before your edit was saved, so your edit is back in the box",
 	"harness.queueRemove": "Remove from the queue",
 	"harness.queueReadOnly": "Agent message",
 	"harness.queueImages_one": "{count} image",

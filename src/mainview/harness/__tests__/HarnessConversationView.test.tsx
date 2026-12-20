@@ -3219,15 +3219,42 @@ describe("steering a running turn and queueing for after it", () => {
 		expect(request.steerHarnessMessage).not.toHaveBeenCalled();
 	});
 
-	it("takes the newest queued message of the user's own back into an empty box with ↑", async () => {
-		const queue = { ...NO_QUEUE, items: [queueItem("q1", "older"), queueItem("q2", "newer"), queueItem("c1", "from the coordinator", { kind: "agent" })] };
+	it("takes the newest queued message of the user's own back into an empty box with ↑, whatever the tray order, asking once", async () => {
+		// Reordered: the newest sits first, so the tray's last own row is the older one (review 2744 nit 4).
+		const queue = { ...NO_QUEUE, items: [queueItem("q2", "newer", { at: "2026-12-20T10:00:02.000Z" }), queueItem("q1", "older", { at: "2026-12-20T10:00:01.000Z" }), queueItem("c1", "from the coordinator", { kind: "agent" })] };
 		request.getHarnessConversation.mockResolvedValue(running({ queue }));
-		request.takeQueuedHarnessMessage.mockResolvedValue({ text: "newer, whole", pastes: [], images: [] });
+		let answer: (message: { text: string; pastes: never[]; images: never[] }) => void = () => {};
+		request.takeQueuedHarnessMessage.mockReturnValue(new Promise((resolve) => (answer = resolve)));
 		renderView();
 		await screen.findByTestId("harness-queue-tray");
 		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp" });
-		await waitFor(() => expect(request.takeQueuedHarnessMessage).toHaveBeenCalledWith({ ...ids, id: "q2" }));
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp" });
+		// A second ↑ while the first is in flight asks for nothing more (review 2744 nit 5).
+		expect(request.takeQueuedHarnessMessage).toHaveBeenCalledTimes(1);
+		expect(request.takeQueuedHarnessMessage).toHaveBeenCalledWith({ ...ids, id: "q2" });
+		answer({ text: "newer, whole", pastes: [], images: [] });
 		await waitFor(() => expect(input().value).toBe("newer, whole"));
+	});
+
+	it("keeps an edit whose save failed open, and brings an edit whose row went out back into the box (review 2744 W2)", async () => {
+		const queue = { ...NO_QUEUE, items: [queueItem("q1", "first")] };
+		request.getHarnessConversation.mockResolvedValue(running({ queue }));
+		request.getQueuedHarnessMessage.mockResolvedValue({ text: "first", pastes: [], images: [] });
+		request.updateQueuedHarnessMessage.mockRejectedValue(new Error("offline"));
+		renderView();
+		fireEvent.click(await screen.findByTestId("harness-queue-text"));
+		const editor = (await screen.findByTestId("harness-queue-editor")) as HTMLTextAreaElement;
+		await waitFor(() => expect(editor.value).toBe("first"));
+		fireEvent.change(editor, { target: { value: "first, edited" } });
+		fireEvent.keyDown(editor, { key: "Enter" });
+		await waitFor(() => expect(request.updateQueuedHarnessMessage).toHaveBeenCalled());
+		expect(await screen.findByText(/offline/)).toBeInTheDocument();
+		expect((screen.getByTestId("harness-queue-editor") as HTMLTextAreaElement).value).toBe("first, edited");
+
+		push({ runId: "", kind: "queued", count: 0, queue: NO_QUEUE });
+		await waitFor(() => expect(input().value).toBe("first, edited"));
+		expect(screen.getByText("That message went out before your edit was saved, so your edit is back in the box")).toBeInTheDocument();
+		expect(screen.queryByTestId("harness-queue-tray")).toBeNull();
 	});
 
 	it("moves a focused row with Alt+arrows and announces where it went; agent rows move but cannot be edited, and a steer leads and stays put", async () => {

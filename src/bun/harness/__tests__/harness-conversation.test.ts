@@ -1664,6 +1664,32 @@ describe("harness conversations", () => {
 				await ended(3);
 			});
 
+			it("holds a steer typed after a batch parked, and an expired batch holds nothing (review 2744 W1, W3)", async () => {
+				const { conversations } = await parked();
+				const held = await conversations.steer(project, task, "typed after it parked");
+				if (held.mode !== "queued") throw new Error(`expected queued, got ${held.mode}`);
+				expect(requests).toHaveLength(1);
+				expect((await conversations.conversation(project, task)).queue.waitsFor).toBe("approval");
+				await expect(conversations.flushQueue(project, task)).rejects.toThrow(HarnessQueueWaitsError);
+
+				const lastQueued = () => pushes.filter((push) => push.kind === "queued").slice(-1)[0];
+				conversations.updateQueued(project, task, held.id, "typed after it parked, edited");
+				await vi.waitFor(() => expect(lastQueued()).toMatchObject({ queue: { waitsFor: "approval", items: [{ text: "typed after it parked, edited" }] } }));
+
+				// The worktree moved on: Run can no longer run the batch, so the tray offers Send now again and a steer goes.
+				head = "moved";
+				conversations.reorderQueue(project, task, [held.id]);
+				await vi.waitFor(() => expect(lastQueued()).toMatchObject({ queue: { waitsFor: null } }));
+				const sent = await conversations.steer(project, task, "after it expired");
+				expect(sent.mode).toBe("sent");
+				expect(requests[1].prompt).toBe("after it expired");
+				release();
+				await vi.waitFor(() => expect(requests).toHaveLength(3));
+				expect(requests[2].prompt).toBe("typed after it parked, edited");
+				release();
+				await ended(3);
+			});
+
 			it("shows what Run would run: invisible characters escaped, a run of blank lines as one marker (review 2577 D1)", async () => {
 				const command = `echo ok \u202E; txt.foorp hcuot${"\n".repeat(40)}touch hidden-proof.txt`;
 				const hostile = [stored[0], { id: "c1", name: "bash", arguments: { command } }];

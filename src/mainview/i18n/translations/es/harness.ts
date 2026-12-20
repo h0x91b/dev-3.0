@@ -301,6 +301,7 @@ const harness = {
 	"harness.queueRemoved": "Quitado de la cola",
 	"harness.queueEditLabel": "Editar mensaje en cola",
 	"harness.queueEditHint": "Enter guarda · Esc cancela · Mayús+Enter para nueva línea",
+	"harness.queueEditRestored": "El mensaje se envió antes de guardar tu cambio, así que tu cambio vuelve al cuadro",
 	"harness.queueRemove": "Quitar de la cola",
 	"harness.queueReadOnly": "Mensaje de agente",
 	"harness.queueImages_one": "{count} imagen",
