@@ -62,4 +62,15 @@ describe("bindPopover, as the app's React wrapper uses it", () => {
 		expect(panel.style.left).toBe(`${900 + 150 - 320}px`);
 		controller.abort();
 	});
+
+	it("still opens, against the trigger, when data-popover-edge holds a selector that does not parse (review 2707 nit 3)", () => {
+		document.body.innerHTML = '<button id="t" data-popover-edge="[data-card">Usage</button><div id="p"><button>A</button></div>';
+		const trigger = document.getElementById("t") as HTMLButtonElement;
+		const panel = document.getElementById("p") as HTMLDivElement;
+		const controller = new AbortController();
+		createOverlayKit(window).bindPopover(trigger, panel, controller.signal);
+		trigger.click();
+		expect(panel.dataset.open).toBe("true");
+		controller.abort();
+	});
 });

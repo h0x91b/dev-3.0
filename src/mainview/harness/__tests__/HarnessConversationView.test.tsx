@@ -11,6 +11,7 @@ import { _resetComposerMemory } from "../HarnessComposer";
 import { overlayKit } from "../../ui-kit/usePopover";
 import { markSeen, readLastSeen, resetLastSeenForTests, useVisit } from "../last-seen";
 import { APPROVAL_DECISION, questionDecision, showDecision } from "../DecisionDock";
+import { HARNESS_COLUMN } from "../column";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -679,6 +680,17 @@ describe("HarnessConversationView", () => {
 		expect(row.className).toContain("[@media(pointer:coarse)]:gap-[8px]");
 	});
 
+	it("opens the chip and meter panels clear of the whole card, and keeps the composer on the shared column (review 2707 W1, W2)", async () => {
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		const card = document.querySelector("[data-composer-card]");
+		expect(card).not.toBeNull();
+		for (const trigger of [screen.getByTestId("harness-settings-chip"), screen.getByTestId("harness-usage-meter")]) {
+			expect(trigger.closest(trigger.getAttribute("data-popover-edge") ?? "")).toBe(card);
+		}
+		expect(screen.getByTestId("harness-usage-meter")).toHaveAttribute("data-popover-align", "end");
+		expect(screen.getByTestId("harness-composer").firstElementChild?.className).toContain(HARNESS_COLUMN);
+	});
 
 	it("lists models when it opens and on every chip open, names the model once listed, and says when a pick is not saved", async () => {
 		request.listHarnessModels.mockResolvedValue([
@@ -2315,6 +2327,10 @@ describe("HarnessConversationView decision dock (slice 3a)", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
 		renderView();
 		const docked = await screen.findByTestId("harness-decision-dock");
+		// The dock, the transcript and the composer share one column, edge to edge (review 2707 W2).
+		for (const column of [docked, screen.getByTestId("harness-transcript").querySelector(".flex-col.gap-5"), screen.getByTestId("harness-composer").firstElementChild]) {
+			expect(column?.className).toContain(HARNESS_COLUMN);
+		}
 		expect(within(docked).getAllByRole("heading")[0]).toHaveTextContent("Needs you");
 		expect(within(docked).queryByRole("tablist")).toBeNull();
 		expect(within(docked).getByTestId("harness-question")).toHaveTextContent("Which database?");

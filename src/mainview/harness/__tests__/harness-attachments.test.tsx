@@ -129,7 +129,22 @@ describe("attaching images to a message (A1)", () => {
 			return token ? Number(token.slice(prefix.length)) * 4 : Number.NaN;
 		};
 		const reachAbove = spacing(remove.className, "-top-") + spacing(remove.className, "after:-top-");
-		expect(reachAbove).toBeLessThanOrEqual(spacing((card.closest("ul") as HTMLElement).className, "gap-y-"));
+		const row = card.closest("ul") as HTMLElement;
+		expect(reachAbove).toBeLessThanOrEqual(spacing(row.className, "gap-y-"));
+		// On touch the same, in px both ways: rem shrinks on a phone (review 2707 W1'). ::after starts 1px inside the border.
+		for (const touch of ["max-sm:", "[@media(pointer:coarse)]:"]) {
+			const px = (classes: string, name: string) => {
+				const token = classes.split(" ").find((c) => c.startsWith(`${touch}${name}[`));
+				return token ? Number(token.slice(`${touch}${name}[`.length, -"px]".length)) : Number.NaN;
+			};
+			const dot = px(remove.className, "!size-");
+			const pastBorder = (name: string) => px(remove.className, `after:-${name}-`) - 1;
+			// Strictly under each gap: a card's height is fractional, so an equal reach still covers a pixel row.
+			expect(px(remove.className, "-top-") + pastBorder("top")).toBeLessThan(px(row.className, "gap-y-"));
+			expect(px(remove.className, "-end-") + pastBorder("end")).toBeLessThan(px(row.className, "gap-x-"));
+			expect(dot + pastBorder("start") + pastBorder("end")).toBeGreaterThanOrEqual(44);
+			expect(dot + pastBorder("top") + pastBorder("bottom")).toBeGreaterThanOrEqual(44);
+		}
 		fireEvent.click(send);
 		const data = await base64Of(file);
 		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "", images: [{ data, mimeType: "image/png" }] }));

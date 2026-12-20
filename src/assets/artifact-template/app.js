@@ -257,7 +257,8 @@
     // data-popover-edge="<selector>" opens clear of the closest such box; data-popover-align="end" lines up right edges.
     function popoverPlacement(trigger) {
       const selector = trigger.getAttribute("data-popover-edge");
-      const edge = selector ? trigger.closest(selector) : null;
+      let edge = null;
+      try { edge = selector ? trigger.closest(selector) : null; } catch {}
       return { gap: edge ? 8 : 6, ...(edge ? { edge } : {}), ...(trigger.getAttribute("data-popover-align") === "end" ? { align: "end" } : {}) };
     }
 
