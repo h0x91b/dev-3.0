@@ -1138,7 +1138,7 @@ describe("schema-aware saves and named layers", () => {
 	});
 });
 
-describe("extraClonePaths — a personal list added to clonePaths", () => {
+describe("extraClonePaths: a personal list added to clonePaths", () => {
 	const WT_DIR = join(tmpdir(), `dev3-extra-clone-wt-${process.pid}`);
 
 	function writeCfg(dir: string, file: "config.json" | "config.local.json", obj: Record<string, unknown>): void {
