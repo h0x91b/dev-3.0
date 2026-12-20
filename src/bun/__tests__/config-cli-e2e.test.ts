@@ -191,6 +191,11 @@ describe("dev3 config, agent-facing flow", () => {
 		expect(shadowed.out).toContain("the repo layer also sets clonePaths and wins");
 		expect(shadowed.out).toContain("extraClonePaths");
 
+		// Removing that personal clonePaths is still shadowed, but the hint only fits a set.
+		const removed = await dev3config("unset", "--local", "--main", "clonePaths");
+		expect(removed.out).toContain("the repo layer also sets clonePaths and wins");
+		expect(removed.out).not.toContain("extraClonePaths");
+
 		const added = await dev3config("set", "--local", "--main", "extraClonePaths", "CLAUDE.local.md,.claude/skills/x");
 		expect(added.code).toBe(0);
 		expect(added.out).not.toContain("wins");

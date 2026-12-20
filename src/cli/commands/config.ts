@@ -161,7 +161,7 @@ export async function handleConfig(
 			: `Removed ${path} from ${result.file} (${was})\n`);
 		if (result.shadowedBy) {
 			process.stdout.write(`Note: the ${result.shadowedBy} layer also sets ${target.key} and wins, so the effective value is unchanged. \`dev3 config show\` lists the layers.\n`);
-			if (target.key === "clonePaths") {
+			if (sub === "set" && target.key === "clonePaths") {
 				process.stdout.write("To copy personal paths on top of the shared list, use `dev3 config set --local --main extraClonePaths <paths>` instead.\n");
 			}
 		}
