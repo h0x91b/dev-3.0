@@ -563,7 +563,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(own.resumes).toBe(1);
 			expect(own.lastText).toBe("nothing is left to do");
 			expect(own.toolResults).toEqual([
-				"compact: Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you from the summary, unless your reply ends waiting for the user (a question, a call they must approve). To free space now, use context_edit.",
+				"compact: Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you from the summary, unless your reply ends waiting for the user (an ask_user question, a call they must approve; a plain-text question is repeated after the resume). To free space now, use context_edit.",
 				"compact: compact was already called in this turn; it runs once, when you finish.",
 			]);
 			expect(own.summaries).toHaveLength(1);
@@ -579,7 +579,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(resume.resumes).toBe(1);
 			expect(resume.toolResults.map((line) => line.split("\n")[0])).toEqual([
 				"read: line one",
-				"compact: Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you from the summary, unless your reply ends waiting for the user (a question, a call they must approve). To free space now, use context_edit.",
+				"compact: Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you from the summary, unless your reply ends waiting for the user (an ask_user question, a call they must approve; a plain-text question is repeated after the resume). To free space now, use context_edit.",
 				"read: line three",
 			]);
 			expect(resume.lastText).toBe("resumed chunks.txt at line 3");
