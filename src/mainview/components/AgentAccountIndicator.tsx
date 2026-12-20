@@ -685,7 +685,7 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 		label: account.label,
 		sub:
 			account.signIns.length > 0
-				? account.signIns.map((signIn) => (signIn.email ? `${harnessSignInKindText(t, signIn)} · ${signIn.email}` : harnessSignInKindText(t, signIn))).join(", ")
+				? account.signIns.map((signIn) => (signIn.email ? `${harnessSignInKindText(t, signIn)} · ${signIn.email}` : harnessSignInKindText(t, signIn))).join(" · ")
 				: t("harnessAccounts.notSignedIn"),
 		planLabel: null,
 		workspaceLabel: null,

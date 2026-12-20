@@ -263,6 +263,8 @@ const harness = {
 	"harnessSignIn.loading": "Загружаю способы входа…",
 	"harnessSignIn.subscriptions": "Войти по подписке",
 	"harnessSignIn.signInWith": "Войти через {name}",
+	"harnessSignIn.detailCodex": "Ваш план ChatGPT через бэкенд Codex",
+	"harnessSignIn.detailOpenai": "Ваш план ChatGPT через OpenAI API",
 	"harnessSignIn.apiKeys": "Использовать API-ключ",
 	"harnessSignIn.apiKeyProvider": "API-ключ для",
 	"harnessSignIn.chooseApiKeyProvider": "Выберите провайдера",

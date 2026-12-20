@@ -38,10 +38,12 @@ and its account line said only its label.
     **API key** keeps pi's list untouched: no request, no floor.
 
   Only `visibility: "list"` models are kept, in the backend's order, and they replace the provider's models through
-  `registerProvider`. A model pi does not know copies the newest built-in of its tier; the backend's window wins, and
-  its `input_modalities` decide pi's `input` (text, plus image when listed). On a failure, `CHATGPT_FLOOR_MODELS` adds
-  what dev3 knows pi lacks. The worker caches each provider's list for an hour, and waits 5 minutes after a failure
-  before asking that provider again. Turns reuse the cache and fetch only when there is none.
+  `registerProvider`. A model pi does not know copies the newest built-in of its tier; the backend's window wins.
+  `input_modalities` never take image away from a model pi knows: such a model only gains image when the backend lists
+  it (`inputFor`). Only a model copied from a sibling takes the backend's word alone, and an empty list counts as
+  missing, so a malformed answer cannot turn an account text-only. On a failure, `CHATGPT_FLOOR_MODELS` adds what dev3
+  knows pi lacks. The worker caches each provider's list for an hour, and waits 5 minutes after a failure before asking
+  that provider again. The sources are asked in parallel, and turns reuse the cache and fetch only when there is none.
 - **Audio.** The raw `input_modalities` stay in the cache (`ChatgptModel.inputModalities`), but no audio flag is derived
   from them. Both sources are subscription credentials, and on the ChatGPT-subscription route `/v1/responses` refuses
   an `input_audio` part with 400 `subscription_sharing_unsupported_capability` ("supports text, image, and file input"),
@@ -50,8 +52,10 @@ and its account line said only its label.
   Every place an account shows (Launch dialog chip and its rows, the conversation account line, the settings chip's
   Account row, Settings → Accounts) names the kind beside the label: `harnessSignInName` (`shared/harness-accounts.ts`)
   gives "ChatGPT (OpenAI)", "ChatGPT (Codex)" or the provider name, plus "API key" for a key, and the sign-in button
-  uses the same words. `HarnessAccountName` renders label, kind and email in one line; the kind is left out when the
-  label already says it.
+  uses the same words, and the sign-in dialog gives the two ChatGPT buttons a dev3 line naming their route (Codex backend,
+  OpenAI API), since pi's lines name the same plan. `HarnessAccountName` renders label, kind and email in one line, with
+  one separator: a single kind that starts with the label stands in for it ("ChatGPT" reads "ChatGPT (OpenAI)"), and
+  any other label stays as typed with the kind beside it.
 - **No email for the OpenAI ChatGPT sign-in.** Its access token carries no email or profile claim, and pi stores no
   `id_token`. pi's code exchange does get one (it checks it is there, then drops it), and a refresh response is not
   required to carry one. Reading it would mean intercepting pi's token exchange inside the sign-in and keeping the

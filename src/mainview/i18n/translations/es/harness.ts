@@ -249,6 +249,8 @@ const harness = {
 	"harnessSignIn.loading": "Cargando las formas de iniciar sesión…",
 	"harnessSignIn.subscriptions": "Iniciar sesión con una suscripción",
 	"harnessSignIn.signInWith": "Iniciar sesión con {name}",
+	"harnessSignIn.detailCodex": "Tu plan de ChatGPT, a través del backend de Codex",
+	"harnessSignIn.detailOpenai": "Tu plan de ChatGPT, a través de la API de OpenAI",
 	"harnessSignIn.apiKeys": "Usar una clave de API",
 	"harnessSignIn.apiKeyProvider": "Clave de API para",
 	"harnessSignIn.chooseApiKeyProvider": "Elige un proveedor",

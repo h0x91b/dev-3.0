@@ -261,18 +261,18 @@ describe("HarnessConversationView", () => {
 		await waitFor(() => expect(screen.getByTestId("harness-account").querySelector(".streamer-private")).toHaveTextContent("ChatGPT · me@example.com"));
 	});
 
-	it("says what the account is signed in with beside its label, so a ChatGPT subscription reads apart from Codex and a key", async () => {
+	it("says what the account is signed in with, in place of a label the kind already starts with (review 2705 W2)", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({ composer: { account: { id: "acc-1", label: "ChatGPT", email: null, signedIn: true, status: "ready", signIns: [{ provider: "openai", type: "oauth" }] }, choice } }),
 		);
 		renderView();
-		await waitFor(() => expect(screen.getByTestId("harness-account").querySelector(".streamer-private")).toHaveTextContent(/^ChatGPT · ChatGPT \(OpenAI\)$/));
+		await waitFor(() => expect(screen.getByTestId("harness-account").querySelector(".streamer-private")).toHaveTextContent(/^ChatGPT \(OpenAI\)$/));
 		cleanup();
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({ composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready", signIns: [{ provider: "openai", type: "api_key" }, { provider: "openai-codex", type: "oauth" }] }, choice } }),
 		);
 		renderView();
-		await waitFor(() => expect(screen.getByTestId("harness-account").querySelector(".streamer-private")).toHaveTextContent(/^Work · OpenAI API key, ChatGPT \(Codex\)$/));
+		await waitFor(() => expect(screen.getByTestId("harness-account").querySelector(".streamer-private")).toHaveTextContent(/^Work · OpenAI API key · ChatGPT \(Codex\)$/));
 	});
 
 	it("leaves the kind out when the label already says it", async () => {

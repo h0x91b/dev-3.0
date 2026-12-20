@@ -50,6 +50,7 @@ const SESSION: HarnessSignInState = {
 	providers: [
 		{ id: "anthropic", name: "Anthropic", oauth: { name: "Anthropic (Claude Pro/Max)", label: null, subscription: true }, apiKey: { name: "Anthropic API key" } },
 		{ id: "openai-codex", name: "OpenAI Codex", oauth: { name: "OpenAI (ChatGPT Plus/Pro)", label: null, subscription: true } },
+		{ id: "openai", name: "OpenAI", oauth: { name: "OpenAI (ChatGPT subscription)", label: "Sign in with ChatGPT", subscription: true } },
 		{ id: "google", name: "Google", apiKey: { name: "Gemini API key" } },
 	],
 	providerId: null,
@@ -148,6 +149,9 @@ describe("HarnessSignInModal", () => {
 		expect(screen.getByText("Add a dev3 harness account")).toBeTruthy();
 		expect(screen.getByRole("button", { name: /Sign in with Claude/ })).toBeTruthy();
 		expect(screen.getByRole("button", { name: /Sign in with ChatGPT \(Codex\)/ })).toBeTruthy();
+		// The two ChatGPT sign-ins name the same plan: dev3's own line says which route each takes (review 2705 N4).
+		expect(screen.getByTestId("harness-sign-in-oauth-openai-codex")).toHaveTextContent("Your ChatGPT plan, through the Codex backend");
+		expect(screen.getByTestId("harness-sign-in-oauth-openai")).toHaveTextContent(/^Sign in with ChatGPT \(OpenAI\)Your ChatGPT plan, through the OpenAI API$/);
 		const select = screen.getByTestId("harness-sign-in-key-provider") as HTMLSelectElement;
 		expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["Choose a provider", "Anthropic API key", "Gemini API key"]);
 		expect(select.value).toBe("");

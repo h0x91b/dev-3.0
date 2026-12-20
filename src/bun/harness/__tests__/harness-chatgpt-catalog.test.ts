@@ -165,25 +165,56 @@ describe("applyChatgptCatalogs", () => {
 	});
 });
 
-/** What `GET https://api.openai.com/v1/models` answered a ChatGPT-subscription token on 2026-12-20: the Codex shape. */
+/** What `GET https://api.openai.com/v1/models` answered a ChatGPT-subscription token on 2026-12-20: the Codex shape (modalities as observed: only 6.3 Astra's were recorded). */
 const OPENAI_CHATGPT_ANSWER = {
 	models: [
 		{ slug: "gpt-6.3-astra", display_name: "GPT-6.3 Astra", visibility: "list", context_window: 272_000, input_modalities: ["text", "image", "audio"] },
-		{ slug: "gpt-6.2-astra", display_name: "GPT-6.2 Astra", visibility: "list", context_window: 272_000, input_modalities: ["text", "image"] },
-		{ slug: "gpt-6.2-sol", display_name: "GPT-6.2 Sol", visibility: "list", context_window: 500_000, input_modalities: ["text", "image"] },
+		{ slug: "gpt-6.2-astra", display_name: "GPT-6.2 Astra", visibility: "list", context_window: 272_000 },
+		{ slug: "gpt-6.2-sol", display_name: "GPT-6.2 Sol", visibility: "list", context_window: 500_000 },
 		{ slug: "gpt-reserve", display_name: "Reserve", visibility: "hide" },
-		{ slug: "gpt-6.1-terra", display_name: "GPT-6.1 Terra", visibility: "list", context_window: 500_000, input_modalities: ["text"] },
-		{ slug: "gpt-6.1-sol", display_name: "GPT-6.1 Sol", visibility: "list", context_window: 500_000, input_modalities: ["text", "image"] },
-		{ slug: "gpt-6-astra", display_name: "GPT-6 Astra", visibility: "list", context_window: 272_000, input_modalities: ["text", "image"] },
-		{ slug: "gpt-6-sol", display_name: "GPT-6 Sol", visibility: "list", context_window: 272_000, input_modalities: ["text", "image"] },
-		{ slug: "gpt-6-luna", display_name: "GPT-6 Luna", visibility: "list", context_window: 272_000, input_modalities: ["text", "image"] },
+		{ slug: "gpt-6.1-terra", display_name: "GPT-6.1 Terra", visibility: "list", context_window: 500_000 },
+		{ slug: "gpt-6.1-sol", display_name: "GPT-6.1 Sol", visibility: "list", context_window: 500_000 },
+		{ slug: "gpt-6-astra", display_name: "GPT-6 Astra", visibility: "list", context_window: 272_000 },
+		{ slug: "gpt-6-sol", display_name: "GPT-6 Sol", visibility: "list", context_window: 272_000 },
+		{ slug: "gpt-6-luna", display_name: "GPT-6 Luna", visibility: "list", context_window: 272_000 },
 		{ slug: "gpt-5.6-sol", display_name: "GPT-5.6 Sol", visibility: "hide" },
 		{ slug: "gpt-5.6-terra", display_name: "GPT-5.6 Terra", visibility: "hide" },
-		{ slug: "gpt-5.6-luna", display_name: "GPT-5.6 Luna", visibility: "list", context_window: 272_000, input_modalities: ["text", "image"] },
+		{ slug: "gpt-5.6-luna", display_name: "GPT-5.6 Luna", visibility: "list", context_window: 272_000 },
 		{ slug: "codex-auto-review", display_name: "Auto review", visibility: "hide" },
 	],
 };
 const OPENAI_LISTED = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna"];
+
+describe("input from the backend's modalities (review 2705 B1)", () => {
+	const known: CatalogModel[] = [
+		{ id: "gpt-6.2-astra", name: "GPT-6.2 Astra", input: ["text", "image"] },
+		{ id: "gpt-text", name: "GPT Text", input: ["text"] },
+	];
+	const live = (slug: string, inputModalities?: string[]) => ({ slug, displayName: slug, ...(inputModalities ? { inputModalities } : {}) });
+	const inputOf = (models: CatalogModel[] | null, id: string) => models?.find((model) => model.id === id)?.input;
+
+	it("never takes image away from a model pi lists with it", () => {
+		expect(inputOf(chatgptProviderModels(known, [live("gpt-6.2-astra", ["text"])]), "gpt-6.2-astra")).toEqual(["text", "image"]);
+	});
+
+	it("adds image to a model pi knows only when the backend lists it", () => {
+		expect(inputOf(chatgptProviderModels(known, [live("gpt-text", ["text", "image"])]), "gpt-text")).toEqual(["text", "image"]);
+		expect(inputOf(chatgptProviderModels(known, [live("gpt-text", ["text", "audio"])]), "gpt-text")).toEqual(["text"]);
+	});
+
+	it("lets the backend decide alone for a model copied from a sibling", () => {
+		expect(inputOf(chatgptProviderModels(known, [live("gpt-7-astra", ["text"])]), "gpt-7-astra")).toEqual(["text"]);
+		expect(inputOf(chatgptProviderModels(known, [live("gpt-6.3-astra", ["text", "image"])]), "gpt-6.3-astra")).toEqual(["text", "image"]);
+	});
+
+	it("reads an empty modalities list like a missing one, so no model turns text-only", () => {
+		const parsed = parseChatgptModels({ models: [listed("gpt-6.2-astra", { input_modalities: [] }), listed("gpt-7-astra", { input_modalities: [] })] });
+		expect(parsed.every((model) => model.inputModalities === undefined)).toBe(true);
+		const models = chatgptProviderModels(known, parsed);
+		expect(inputOf(models, "gpt-6.2-astra")).toEqual(["text", "image"]);
+		expect(inputOf(models, "gpt-7-astra")).toEqual(["text", "image"]);
+	});
+});
 
 describe("the openai ChatGPT-subscription sign-in", () => {
 	const piOpenai: CatalogModel[] = [
@@ -209,7 +240,7 @@ describe("the openai ChatGPT-subscription sign-in", () => {
 		const models = parseChatgptModels(OPENAI_CHATGPT_ANSWER);
 		expect(models.map((model) => model.slug)).toEqual(OPENAI_LISTED);
 		expect(models[0]).toEqual({ slug: "gpt-6.3-astra", displayName: "GPT-6.3 Astra", contextWindow: 272_000, inputModalities: ["text", "image", "audio"] });
-		expect(models.find((model) => model.slug === "gpt-6.1-terra")).toEqual({ slug: "gpt-6.1-terra", displayName: "GPT-6.1 Terra", contextWindow: 500_000, inputModalities: ["text"] });
+		expect(models.find((model) => model.slug === "gpt-6.1-terra")).toEqual({ slug: "gpt-6.1-terra", displayName: "GPT-6.1 Terra", contextWindow: 500_000 });
 	});
 
 	it("asks <openai base>/models with the token alone: no Codex account id, no originator", async () => {
@@ -230,8 +261,8 @@ describe("the openai ChatGPT-subscription sign-in", () => {
 		expect(registered[0].models.map((model) => model.id)).toEqual(OPENAI_LISTED);
 		expect(registered[0].models.some((model) => model.id.includes("healthcare"))).toBe(false);
 		expect(registered[0].models[0]).toEqual({ id: "gpt-6.3-astra", name: "GPT-6.3 Astra", contextWindow: 272_000, input: ["text", "image"] });
-		// Known to pi: pi's name stays, the backend's window and input win.
-		expect(registered[0].models.find((model) => model.id === "gpt-6.1-terra")).toEqual({ id: "gpt-6.1-terra", name: "GPT-6.1 Terra", contextWindow: 500_000, input: ["text"] });
+		// Known to pi: pi's name and input stay, the backend's window wins.
+		expect(registered[0].models.find((model) => model.id === "gpt-6.1-terra")).toEqual({ id: "gpt-6.1-terra", name: "GPT-6.1 Terra", contextWindow: 500_000, input: ["text", "image"] });
 	});
 
 	it("leaves an openai API key on pi's own list, untouched and unasked", async () => {
@@ -262,13 +293,13 @@ describe("the openai ChatGPT-subscription sign-in", () => {
 		const state: ChatgptCatalogState = {};
 		await applyChatgptCatalogs(runtime, state, { refresh: true, fetch: fetchMock as never });
 		expect(fetchMock).toHaveBeenCalledTimes(2);
-		expect(registered.map((entry) => [entry.provider, entry.models.length])).toEqual([
-			["openai-codex", 1],
-			["openai", OPENAI_LISTED.length],
-		]);
+		const byProvider = new Map(registered.map((entry) => [entry.provider, entry.models]));
+		expect(registered).toHaveLength(2);
+		expect(byProvider.get("openai-codex")?.length).toBe(1);
+		expect(byProvider.get("openai")?.length).toBe(OPENAI_LISTED.length);
 		expect(state.openai.cache?.models[0].inputModalities).toEqual(["text", "image", "audio"]);
 		// A subscription token may not send audio (400 subscription_sharing_unsupported_capability): nothing offers it.
-		expect(registered[1].models[0].input).toEqual(["text", "image"]);
+		expect(byProvider.get("openai")?.[0].input).toEqual(["text", "image"]);
 	});
 });
 

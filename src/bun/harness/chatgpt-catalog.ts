@@ -103,7 +103,8 @@ export function parseChatgptModels(body: unknown): ChatgptModel[] {
 			slug: entry.slug,
 			displayName: typeof entry.display_name === "string" && entry.display_name ? entry.display_name : entry.slug,
 			...(contextWindow ? { contextWindow } : {}),
-			...(modalities ? { inputModalities: modalities } : {}),
+			// An empty list says nothing: read like a missing one, never as "text only".
+			...(modalities?.length ? { inputModalities: modalities } : {}),
 		});
 	}
 	return out;
@@ -158,6 +159,17 @@ function templateFor(id: string, builtin: readonly CatalogModel[]): CatalogModel
 }
 
 /**
+ * pi's input types for a listed model. A model pi knows keeps its own and only gains an image the backend lists; a model
+ * copied from a sibling takes the backend's word, since the sibling's input says nothing about it.
+ */
+function inputFor(entry: ChatgptModel, base: CatalogModel, known: boolean): { input?: string[] } {
+	const image = entry.inputModalities?.includes("image");
+	if (image === undefined) return {};
+	if (known) return image && base.input && !base.input.includes("image") ? { input: [...base.input, "image"] } : {};
+	return { input: image ? ["text", "image"] : ["text"] };
+}
+
+/**
  * The provider's model list: with `live`, exactly the models the account may use, in the backend's order; without it,
  * pi's built-ins plus the floor. Null when nothing would change, so pi's provider stays untouched.
  */
@@ -183,8 +195,7 @@ export function chatgptProviderModels(builtin: readonly CatalogModel[], live: re
 			id: entry.slug,
 			name: byId.has(entry.slug) ? base.name : entry.displayName,
 			...(entry.contextWindow ? { contextWindow: entry.contextWindow } : {}),
-			// pi's input types are text and image; the backend's word on images beats a copied sibling's.
-			...(entry.inputModalities ? { input: entry.inputModalities.includes("image") ? ["text", "image"] : ["text"] } : {}),
+			...inputFor(entry, base, byId.has(entry.slug)),
 		});
 	}
 	// An empty answer would leave the account with nothing to run: keep pi's list instead.
@@ -247,10 +258,13 @@ export async function applyChatgptCatalogs(
 ): Promise<void> {
 	const credentials = await runtime.listCredentials();
 	const now = options.now ?? Date.now;
-	for (const source of CHATGPT_CATALOG_SOURCES) {
-		const credential = credentials.find((entry) => entry.providerId === source.provider);
-		if (!credential || (source.oauthOnly && credential.type !== "oauth")) continue;
-		state[source.provider] ??= { cache: null };
-		await applySource(runtime, source, state[source.provider], { ...options, now });
-	}
+	// In parallel: each provider has its own state, and offline one would otherwise wait out the other's timeout.
+	await Promise.all(
+		CHATGPT_CATALOG_SOURCES.map((source) => {
+			const credential = credentials.find((entry) => entry.providerId === source.provider);
+			if (!credential || (source.oauthOnly && credential.type !== "oauth")) return undefined;
+			state[source.provider] ??= { cache: null };
+			return applySource(runtime, source, state[source.provider], { ...options, now });
+		}),
+	);
 }

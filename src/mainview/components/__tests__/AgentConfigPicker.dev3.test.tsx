@@ -81,7 +81,7 @@ describe("AgentConfigPicker — dev3", () => {
 		});
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} />);
 		const label = await screen.findByTestId("dev3-account-label");
-		expect(label).toHaveTextContent("ChatGPT · ChatGPT (Codex) · me@example.com");
+		expect(label).toHaveTextContent(/^ChatGPT \(Codex\) · me@example\.com$/);
 		expect(label).toHaveClass("streamer-private");
 		// A tooltip is not blurred: the email must not sit in one.
 		expect(label.getAttribute("title")).toBeNull();
