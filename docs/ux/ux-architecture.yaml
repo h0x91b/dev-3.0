@@ -462,7 +462,7 @@ ux_architecture:
       forbidden: ["primary_navigation", "persistent_dashboard"]
       observed: ["CreateTaskModal", "AddProjectModal", "TaskDetailModal", "LaunchVariantsModal", "SpawnAgentModal", "AgentLaunchRequestModal", "SecretRequestModal", "GitPullErrorModal", "FolderPickerModal", "AccountLoginModal", "HarnessSignInModal"]
       agent_request:
-        rule: "Look: identity. Severity follows the action: destructive only for destroying state. Input beyond yes/no uses its own modal; confirm() stays boolean. Requests queue, one dialog at a time; agent confirms waiting together page (N of M), no bulk accept. A CLI batch: one checklist, dirty rows unticked. Completion asks: task_info_panel.completion_strip."
+        rule: "Look: identity. Severity follows the action: destructive only for destroying state. Input beyond yes/no: own modal; confirm() stays boolean. Requests queue, one dialog at a time; waiting agent confirms page (N of M), no bulk accept. CLI batch (no starts/wakes): one checklist, dirty rows unticked. Completion asks: task_info_panel.completion_strip."
         identity: ["accent border", "AI agent request badge", "autofocused decline"]
         severity_by_action: { destroys_state: "destructive", creates_state: "primary" }
         observed: ["agentCompletionRequested → confirm() (destructive)", "agentLaunchRequested → AgentLaunchRequestModal (primary)", "secretRequested → SecretRequestModal (primary; explicit approval only, masked input, no output)"]

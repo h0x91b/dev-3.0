@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync } from "node:fs";
-import type { ApprovalBatch } from "../shared/approval-batch";
+import type { ApprovalBatch, ApprovalQueuePosition } from "../shared/approval-batch";
 import { MAX_APPROVAL_BATCH_SIZE } from "../shared/approval-batch";
 import {
 	CLI_EXIT_CODE_APP_NOT_RUNNING,
@@ -22,6 +22,8 @@ import { readStdin } from "./stdin";
 
 interface RowScope {
 	batch: ApprovalBatch | null;
+	/** Set when rows ask one at a time, each in its own dialog: "2 of 5". */
+	queuePosition: ApprovalQueuePosition | null;
 	/** Shared by every row of one call, asking or not: the app chimes once for the call. */
 	soundBatchId: string;
 	stdout: string[];
@@ -41,6 +43,12 @@ class RowExit extends Error {
 export function currentApprovalBatch(): { batch?: ApprovalBatch } {
 	const batch = rowScope.getStore()?.batch;
 	return batch ? { batch } : {};
+}
+
+/** This row's place in a bulk call that asks one task at a time; empty otherwise. */
+export function currentQueuePosition(): { queuePosition?: ApprovalQueuePosition } {
+	const queuePosition = rowScope.getStore()?.queuePosition;
+	return queuePosition ? { queuePosition } : {};
 }
 
 /** The sound batch a single move path sends; empty outside a bulk call. */
@@ -132,8 +140,12 @@ export interface BulkOptions {
 	positionalIsId?: boolean;
 	/** The single command has its own `--json`: pass it through and parse each row's output. */
 	rowJson?: boolean;
-	/** Rows may ask the user: all run at once, as one batch, so they land in one dialog. */
-	approval?: boolean;
+	/**
+	 * Rows may ask the user. `batch`: all run at once and land in one checklist dialog.
+	 * `one-by-one`: each row asks in its own ordinary dialog, the next only after the
+	 * previous is answered — anything that launches an agent goes this way.
+	 */
+	approval?: "batch" | "one-by-one";
 	/** Printed once before the rows start, when they may ask the user. */
 	approvalNotice?: string;
 	/** Rows that never ask run at most this many at a time. */
@@ -264,7 +276,7 @@ export function bulkExitCode(results: readonly BulkRowResult[]): number {
 export async function runBulkRows(opts: BulkOptions, rowRun: (ref: string, index: number) => Promise<void>): Promise<BulkRowResult[]> {
 	const { refs } = opts;
 	const results: BulkRowResult[] = new Array(refs.length);
-	const batchId = opts.approval ? crypto.randomUUID() : null;
+	const batchId = opts.approval === "batch" ? crypto.randomUUID() : null;
 	const soundBatchId = batchId ?? crypto.randomUUID();
 	const restore = captureRows();
 	let answered = 0;
@@ -272,9 +284,11 @@ export async function runBulkRows(opts: BulkOptions, rowRun: (ref: string, index
 		? setInterval(() => process.stderr.write(`Still waiting for the user's answer in the dev-3.0 app: ${answered} of ${refs.length} settled...\n`), HEARTBEAT_MS)
 		: null;
 	try {
-		await runPool(refs, opts.approval ? refs.length : (opts.concurrency ?? DEFAULT_CONCURRENCY), async (ref, index) => {
+		const lanes = opts.approval === "batch" ? refs.length : opts.approval === "one-by-one" ? 1 : (opts.concurrency ?? DEFAULT_CONCURRENCY);
+		await runPool(refs, lanes, async (ref, index) => {
 			const scope: RowScope = {
 				batch: batchId ? { id: batchId, size: refs.length, index } : null,
+				queuePosition: opts.approval === "one-by-one" ? { index, size: refs.length } : null,
 				soundBatchId,
 				stdout: [],
 				stderr: [],

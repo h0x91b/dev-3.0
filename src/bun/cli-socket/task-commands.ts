@@ -1,4 +1,4 @@
-import { approvalBatchField, soundBatchField } from "../../shared/approval-batch";
+import { approvalBatchField, approvalQueuePositionField, soundBatchField } from "../../shared/approval-batch";
 import { WAKE_MODE_REQUIRED_ERROR } from "../../shared/task-hibernate";
 import type { AgentMessageSource, CustomColumn, LaunchAfterUntil, LaunchVariant, PresetPromptSource, Project, Task, TaskOrigin, TaskStatus, TaskType } from "../../shared/types";
 import { ACTIVE_STATUSES, ALL_STATUSES, LAUNCH_AFTER_UNTIL, TASK_TYPES, getTaskTitle, agentLaunchAutoApproveMs, isStatusGuardBlocked, normalizePriority, normalizeTaskType, presetPromptForTaskType, presetPromptSourceForTaskType, withPresetPrompt, withoutPresetPrompt } from "../../shared/types";
@@ -777,7 +777,7 @@ export const taskHandlers: Record<string, Handler> = {
 				suggested: await resolveLaunchSuggestion(params),
 				openDependencies,
 				...approvalReasonFromParams(params),
-				...approvalBatchField(params),
+				...approvalQueuePositionField(params),
 			});
 		}
 
@@ -817,7 +817,7 @@ export const taskHandlers: Record<string, Handler> = {
 		const { wakeCliTask } = await import("../cli-task-session");
 		const accountId = resumeAccountParam(params);
 		if (accountId !== undefined && mode !== "resume") throw new Error("accountId only applies to a resume.");
-		return wakeCliTask({ project, task, requester, mode: mode === "resume" ? "resume" : "shell", ...approvalReasonFromParams(params), ...approvalBatchField(params), allowAgentLatest: params.allowAgentLatest === true, ...(accountId !== undefined ? { accountId } : {}) });
+		return wakeCliTask({ project, task, requester, mode: mode === "resume" ? "resume" : "shell", ...approvalReasonFromParams(params), ...approvalQueuePositionField(params), allowAgentLatest: params.allowAgentLatest === true, ...(accountId !== undefined ? { accountId } : {}) });
 	},
 
 	// Agent-initiated request to complete a task. Blocks until the user

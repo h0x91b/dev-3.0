@@ -165,16 +165,15 @@ describe("AgentBatchRequestModal", () => {
 		expect(screen.getAllByTestId("agent-batch-row").map((el) => el.getAttribute("data-request-id"))).toEqual(["req-1"]);
 	});
 
-	it("starts launches with each row's suggested agent and holds the countdown once touched", async () => {
+	it("groups hibernates, answers them with no launch choice and holds the countdown once touched", async () => {
 		const { answer } = renderHost();
-		const launch = (i: number, suggested?: AgentLaunchRequest["suggested"]) =>
-			row(i, 2, "launch", { launch: { requestId: `req-${i}`, suggested } as AgentLaunchRequest });
-		act(() => { addBatchRow(launch(0, { agentId: "builtin-codex", configId: "fast" })); addBatchRow(launch(1)); });
+		const hibernate = (i: number) => row(i, 2, "launch", {
+			launch: { requestId: `req-${i}`, sessionAction: { kind: "hibernate", paneCount: 1 } } as AgentLaunchRequest,
+		});
+		act(() => { addBatchRow(hibernate(0)); addBatchRow(hibernate(1)); });
 
 		const dialog = await screen.findByTestId("agent-batch-dialog");
-		expect(dialog).toHaveAttribute("data-batch-action", "start");
-		await waitFor(() => expect(screen.getByText("Starts with Codex")).toBeInTheDocument());
-		expect(screen.getByText("Starts with the default agent")).toBeInTheDocument();
+		expect(dialog).toHaveAttribute("data-batch-action", "hibernate");
 		await waitFor(() => expect(screen.getByTestId("agent-batch-countdown")).toBeInTheDocument());
 
 		fireEvent.pointerDown(dialog);
@@ -182,8 +181,19 @@ describe("AgentBatchRequestModal", () => {
 		expect(screen.queryByTestId("agent-batch-countdown")).toBeNull();
 
 		fireEvent.click(screen.getByTestId("agent-batch-approve"));
-		expect(answer.mock.calls[0][2]).toEqual({ attachedRepo: null, launch: { variants: [{ agentId: "builtin-codex", configId: "fast" }] } });
-		expect(answer.mock.calls[1][2]).toEqual({ attachedRepo: null, launch: { variants: [{ agentId: null, configId: null }] } });
+		expect(answer.mock.calls.map((call) => call[2])).toEqual([{ attachedRepo: null }, { attachedRepo: null }]);
+	});
+
+	// A start or a wake launches an agent: it keeps its own launch dialog, with its own agent and account pick.
+	it("never groups a start or a wake, whatever batch marker it carries", () => {
+		renderHost();
+		const start = row(0, 3, "launch", { launch: { requestId: "req-0" } as AgentLaunchRequest });
+		const resume = row(1, 3, "launch", { launch: { requestId: "req-1", resume: { panes: [] } } as unknown as AgentLaunchRequest });
+		const wakeShell = row(2, 3, "launch", { launch: { requestId: "req-2", sessionAction: { kind: "wake-shell" } } as AgentLaunchRequest });
+		let accepted: boolean[] = [];
+		act(() => { accepted = [start, resume, wakeShell].map((r) => addBatchRow(r)); });
+		expect(accepted).toEqual([false, false, false]);
+		expect(screen.queryByTestId("agent-batch-dialog")).toBeNull();
 	});
 
 	it("opens a row's task from its title and steps aside into a bar, keeping the answer pending", async () => {
