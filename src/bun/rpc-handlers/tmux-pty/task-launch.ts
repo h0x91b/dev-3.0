@@ -188,10 +188,22 @@ export async function ensureAgentTrust(
 	foreignCode?: boolean,
 	family?: AgentFamily,
 	launchEnv?: Record<string, string>,
+	origin?: { project: Project; task: Pick<Task, "id" | "seq" | "title" | "projectId"> },
 ): Promise<void> {
 	// dev3's own skills and settings, not a grant to the branch - so foreign code gets them too.
 	try {
-		if (agents.isClaudeCommand(resolvedBaseCmd, family)) agents.ensureClaudeConfigDir(launchEnv, worktreePath);
+		if (agents.isClaudeCommand(resolvedBaseCmd, family)) {
+			const target = origin && {
+				taskId: origin.task.id,
+				taskSeq: origin.task.seq,
+				taskTitle: origin.task.title,
+				projectId: origin.task.projectId,
+				projectName: origin.project.name,
+			};
+			agents.ensureClaudeConfigDir(launchEnv, worktreePath, process.platform, target);
+			// A folder refused before the launch never reaches the re-check above: its env carries no pin.
+			if (origin && target && launchEnv) await repoConfig.noticeRefusedProjectClaudeFolder(origin.project, launchEnv, target);
+		}
 	} catch (err) {
 		log.warn("ensure Claude config dir failed (non-fatal)", { worktreePath, error: String(err) });
 	}
@@ -787,7 +799,7 @@ async function launchTaskPtyOnce(
 
 	// A plain shell runs no agent, so there is nothing to trust — and nothing to write into ~/.claude.json.
 	if (!opts?.shellNotice) {
-		await ensureAgentTrust(worktreePath, rootProject.path, resolvedBaseCmd, launchAccountId, task.foreignCode, resolvedAgentFamily, env);
+		await ensureAgentTrust(worktreePath, rootProject.path, resolvedBaseCmd, launchAccountId, task.foreignCode, resolvedAgentFamily, env, { project: rootProject, task });
 	}
 
 	// Hooks splice a flag after the command's FIRST token, so they must land on the
@@ -1202,7 +1214,7 @@ export async function launchColumnAgent(
 		...buildAgentEnv(extraEnv, task.id),
 		...ensureArtifactTemplateEnv(project, task, worktreePath),
 	};
-	await ensureAgentTrust(worktreePath, rootProject.path, resolvedBaseCmd, launchAccountId, task.foreignCode, resolvedAgentFamily, env);
+	await ensureAgentTrust(worktreePath, rootProject.path, resolvedBaseCmd, launchAccountId, task.foreignCode, resolvedAgentFamily, env, { project: rootProject, task });
 	tmuxCmd = await applyAgentHooksToCommand(worktreePath, resolvedBaseCmd, tmuxCmd, {
 		stopTarget: getPrimaryStopTarget(project.autoReviewEnabled, task.taskType),
 		permissionMode: resolvedPermissionMode,

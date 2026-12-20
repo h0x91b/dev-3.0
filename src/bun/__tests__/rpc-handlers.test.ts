@@ -393,6 +393,7 @@ vi.mock("../repo-config", () => {
 		hasRepoConfig: vi.fn(() => false),
 		hasLocalConfig: vi.fn(() => false),
 		resolveProjectEnv: vi.fn(async (project: any) => project.env ?? {}),
+		noticeRefusedProjectClaudeFolder: vi.fn(async () => {}),
 	};
 });
 
@@ -12422,6 +12423,20 @@ describe("handlers.spawnAgentInTask", () => {
 		it("leaves an unset account id unset for any agent", async () => {
 			await ensureAgentTrust(...TRUST_ARGS, "agy", undefined, false, "agy");
 			expect(agents.ensureClaudeTrust).toHaveBeenCalledWith("/tmp/wt", "/tmp/proj", undefined, undefined);
+		});
+		it("names the launching task to the Claude folder checks of a Claude launch", async () => {
+			vi.mocked(agents.isClaudeCommand).mockImplementation(((cmd: string) => cmd === "claude") as never);
+			try {
+				const project = makeProject({ id: "proj-1", name: "Shop" });
+				const env = { FOO: "1" };
+				const task = makeTask({ id: "task-1", seq: 7, title: "Fix login", projectId: "proj-1" });
+				await ensureAgentTrust(...TRUST_ARGS, "claude", undefined, false, "claude", env, { project, task });
+				const target = { taskId: "task-1", taskSeq: 7, taskTitle: "Fix login", projectId: "proj-1", projectName: "Shop" };
+				expect(agents.ensureClaudeConfigDir).toHaveBeenCalledWith(env, "/tmp/wt", process.platform, target);
+				expect(repoConfig.noticeRefusedProjectClaudeFolder).toHaveBeenCalledWith(project, env, target);
+			} finally {
+				vi.mocked(agents.isClaudeCommand).mockImplementation((() => false) as never);
+			}
 		});
 	});
 
