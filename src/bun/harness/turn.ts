@@ -380,6 +380,8 @@ export function startHarnessTurn(
 	let tagging: string | null = null;
 	// One steer at a time into pi: its input handlers are async, and the tag must name the message being queued.
 	let steering: Promise<void> = Promise.resolve();
+	/** Steers sent while the session loads: pi takes them with the prompt, at the loop's first poll. */
+	const early: HarnessSteer[] = [];
 	const cancel = new AbortController();
 	// A subagent's turn starts none of its own (depth 1).
 	const children = request.subagent ? null : new SubagentPool();
@@ -728,6 +730,10 @@ export function startHarnessTurn(
 			recordMeterLimits(session.sessionManager, meterNow(modelKey, window), meterBefore(modelKey, window));
 		}
 		promptSent = true;
+		if (!request.compact && early.length) {
+			for (const steer of early.splice(0)) queueSteer(session, steer);
+			await steering;
+		}
 		if (request.compact) await session.compact(request.compact.instructions || undefined);
 		else await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
 		if (compaction) await compaction;
@@ -736,6 +742,22 @@ export function startHarnessTurn(
 		if (!aborted && !finished && !question && !parked && compact?.takeResume()) await session.sendCustomMessage({ customType: COMPACT_RESUME_TYPE, content: COMPACT_RESUME, display: false }, { triggerTurn: true });
 		finish(aborted ? "aborted" : "settled");
 	};
+
+	function queueSteer(live: AgentSession, steer: HarnessSteer): void {
+		steering = steering.then(async () => {
+			if (finished || aborted) return;
+			// Every waiting steer lands at the next step together, as typed; never pi's one-per-step default.
+			live.agent.steeringMode = "all";
+			tagging = steer.id;
+			try {
+				await live.steer(steer.text, steer.images?.map((image) => ({ type: "image" as const, ...image })));
+			} catch {
+				// An extension command pi refuses as a steer: never taken, so the host queues it again.
+			} finally {
+				tagging = null;
+			}
+		});
+	}
 
 	/** pi queues a steer as a message it builds itself: tagged on its way in, the only handle that survives skill expansion. */
 	function tagSteers(live: AgentSession): void {
@@ -776,21 +798,9 @@ export function startHarnessTurn(
 			return outcome;
 		},
 		steer(steer) {
-			if (finished || aborted || !promptSent || request.compact || request.subagent || !session) return false;
-			const live = session;
-			steering = steering.then(async () => {
-				if (finished || aborted) return;
-				// Every waiting steer lands at the next step together, as typed; never pi's one-per-step default.
-				live.agent.steeringMode = "all";
-				tagging = steer.id;
-				try {
-					await live.steer(steer.text, steer.images?.map((image) => ({ type: "image" as const, ...image })));
-				} catch {
-					// An extension command pi refuses as a steer: never taken, so the host queues it again.
-				} finally {
-					tagging = null;
-				}
-			});
+			if (finished || aborted || request.compact || request.subagent) return false;
+			if (!promptSent || !session) early.push(steer);
+			else queueSteer(session, steer);
 			return true;
 		},
 		answerConfirm(answer) {

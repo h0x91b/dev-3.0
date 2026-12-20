@@ -33,6 +33,12 @@ other agents' traffic queued, in the task inbox, drained as one turn when a run 
 - **Order and grouping in a sidecar.** `queue.json` per task holds the user's order (ids) and the Send together flag;
   it is rewritten in place. Inbox files are never renamed (`~/.dev3.0` invariants); ids it does not name follow in
   arrival order, which is also what an older dev3 reads.
+- **Edges the tray exposes** (review 2735). A drain claims its batch ids in memory before it awaits `send`
+  (`HarnessConversations.claimed`), so taking back or editing a message a starting turn already holds is refused
+  instead of sent anyway. A steer that reaches the host after the run ended goes to the queue, never to `send`, when a
+  question or a parked batch waits: a message typed during a run answers nothing. A steer that arrives while the worker
+  still loads the session is held in `turn.ts` and handed to pi just before the prompt, so pi takes it at the loop's
+  first poll in the same run. Send now behind a question or an approval throws `HarnessQueueWaitsError`.
 - **Chips survive.** A steer with pastes records its pieces in the `steer` record; a queued message's pieces live in
   its inbox log record, and a joined turn's chips index across the whole turn (`user-parts.ts`). Stored steers come
   back with `steered: true`, matched by the recorded hash.
@@ -44,6 +50,8 @@ other agents' traffic queued, in the task inbox, drained as one turn when a run 
   test fails first.
 - A hard crash mid-run loses a steer pi never took (it is recorded as taken, at most once), as it loses that run's
   prompt. A graceful quit stops the turn and records it undelivered.
+- `queue.json` is written in place, not atomically: a torn write reads as the default order with Send together on.
+  Writing a temp file and renaming it in would touch the no-rename rule for `~/.dev3.0`, for little gain.
 
 ## Alternatives considered
 

@@ -1,1 +1,0 @@
-The dev3 harness host can now hand a message to a running turn (a steer, which lands at its next step) and keep the user's own messages queued for after it, with their order, edits and grouping; the composer controls for both follow in the next change.

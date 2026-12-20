@@ -152,6 +152,9 @@ describe("the user's own queue", () => {
 		for (let i = 0; i < MAX_USER_INBOX_MESSAGES; i++) enqueueInbox(dir, `mine ${i}`, { user: {} });
 		expect(() => enqueueInbox(dir, "one more of mine", { user: {} })).toThrow(HarnessInboxFullError);
 		expect(() => enqueueInbox(dir, "traffic still goes")).not.toThrow();
+		// The user's messages take none of traffic's slots (review 2735 n3).
+		for (let i = 1; i < MAX_INBOX_MESSAGES; i++) enqueueInbox(dir, `traffic ${i}`);
+		expect(() => enqueueInbox(dir, "one traffic too many")).toThrow(HarnessInboxFullError);
 	});
 
 	it("puts the queue in the user's order, and what the order does not name after it as it arrived", () => {

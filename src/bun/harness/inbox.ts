@@ -150,7 +150,7 @@ export function enqueueInbox(
 			// Taken meanwhile.
 		}
 	}
-	const full = own ? count >= MAX_USER_INBOX_MESSAGES || bytes > MAX_USER_INBOX_BYTES : files.length >= MAX_INBOX_MESSAGES || bytes > MAX_INBOX_BYTES;
+	const full = own ? count >= MAX_USER_INBOX_MESSAGES || bytes > MAX_USER_INBOX_BYTES : count >= MAX_INBOX_MESSAGES || bytes > MAX_INBOX_BYTES;
 	if (full) throw new HarnessInboxFullError(count);
 	const message: InboxMessage = {
 		id: randomUUID(),
