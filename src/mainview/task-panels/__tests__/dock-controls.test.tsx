@@ -10,8 +10,8 @@ import type { TaskPanelProps } from "../registry";
 import { installTaskPanelBuiltins } from "./install-builtins";
 import { decisionCount, publishDecisionCount, resetDecisionCounts, subscribeDecisionCounts } from "../../harness/decision-count";
 
-function Probe({ taskId, presentation }: TaskPanelProps) {
-	return <div data-testid={`probe-${taskId}`} data-presentation={presentation} />;
+function Probe({ taskId, presentation, openDiff }: TaskPanelProps) {
+	return <div data-testid={`probe-${taskId}`} data-presentation={presentation} data-open-diff={openDiff ? "yes" : "no"} />;
 }
 
 function PinProbe({ taskId, presentation }: TaskPanelProps) {
@@ -63,6 +63,21 @@ beforeEach(async () => {
 });
 
 describe("task dock controls", () => {
+	it("hands openDiff only to the panels of the task whose diff can open", () => {
+		act(() => {
+			openTaskPanel("t1", "ext:open");
+			openTaskPanel("t2", "ext:open");
+		});
+		render(
+			<I18nProvider>
+				<TaskPanelInstances tasks={[]} diffTaskId="t1" onOpenDiff={() => {}} />
+			</I18nProvider>,
+		);
+		expect(screen.getByTestId("probe-t1").dataset.openDiff).toBe("yes");
+		// Another task's panel would open the diff on the route's task, at a path it may not have.
+		expect(screen.getByTestId("probe-t2").dataset.openDiff).toBe("no");
+	});
+
 	it("counts on the tab what the panel says waits, live, and on the Show pill once the dock is hidden", () => {
 		act(() => {
 			openTaskPanel("t1", "ext:open");
