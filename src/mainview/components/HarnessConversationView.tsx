@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTopicFold, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
@@ -7,7 +7,7 @@ import { useLastSeenMarker } from "../harness/last-seen";
 import { runCallMessages } from "../harness/run-scope";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { APPROVAL_DECISION, DecisionDock, DecisionMarker, type DockedDecision, questionDecision } from "../harness/DecisionDock";
-import { carryLiveItemTabs, ItemScopeContext, liveItemScope, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
+import { carryLiveItemTabs, ItemScopeContext, liveItemScope, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useT } from "../i18n";
@@ -185,6 +185,58 @@ export function askedQuestion(block: { id: string; name: string; args: Record<st
 	if (block.name !== ASK_USER_TOOL || typeof block.args.question !== "string" || !block.args.question.trim()) return null;
 	const options = Array.isArray(block.args.options) ? block.args.options.filter((option): option is string => typeof option === "string" && option.trim() !== "") : [];
 	return { toolCallId: block.id, question: block.args.question.trim(), options: options.map((option) => option.trim()) };
+}
+
+type AssistantMessage = Extract<HarnessTranscriptMessage, { role: "assistant" }>;
+
+const stepTool = (block: HarnessBlock) => block.kind === "tool" && block.name !== SUBAGENT_TOOL && block.name !== ASK_USER_TOOL;
+const plainReply = (message: HarnessTranscriptMessage | undefined): message is AssistantMessage => message?.role === "assistant" && !message.error && !message.stopped;
+const toolOnly = (message: AssistantMessage) => message.blocks.some(stepTool) && message.blocks.every((block) => stepTool(block) || (block.kind === "text" && !block.text));
+const endsInStep = (message: AssistantMessage) => {
+	const last = [...message.blocks].reverse().find((block) => block.kind !== "text" || block.text);
+	return last !== undefined && stepTool(last);
+};
+
+/** One tool step spread over several messages: each block keeps its message's item scope, and each message is one parallel batch. */
+export interface MergedStep {
+	blocks: HarnessBlock[];
+	scopes: string[];
+	batches: number[];
+	last: number;
+}
+
+/**
+ * Messages of tool calls alone that follow a message ending in tool calls join its step (review 2723 W3): pi
+ * stores each round of calls as its own message, and mockup C shows the run as one "N tool calls" group. Keyed
+ * by the leading message; a fold, a model change, a dropped reply or anything said in between starts a new row.
+ */
+export function mergedToolSteps(messages: readonly HarnessTranscriptMessage[], folded: ReadonlySet<number>, dividers: ReadonlyMap<number, string>): ReadonlyMap<number, MergedStep> {
+	const runs = new Map<number, MergedStep>();
+	let lead = -1;
+	messages.forEach((message, index) => {
+		const prev = messages[index - 1];
+		const joins =
+			lead >= 0 && plainReply(message) && plainReply(prev) && toolOnly(message) && endsInStep(prev)
+			&& !folded.has(index) && !folded.has(index - 1) && !dividers.has(index) && !!prev.dropped === !!message.dropped;
+		if (!joins) {
+			lead = index;
+			return;
+		}
+		let run = runs.get(lead);
+		if (!run) {
+			const head = messages[lead] as AssistantMessage;
+			run = { blocks: [...head.blocks], scopes: head.blocks.map(() => storedItemScope(head.id)), batches: head.blocks.map(() => 0), last: lead };
+			runs.set(lead, run);
+		}
+		const batch = (run.batches[run.batches.length - 1] ?? 0) + 1;
+		for (const block of message.blocks) {
+			run.blocks.push(block);
+			run.scopes.push(storedItemScope(message.id));
+			run.batches.push(batch);
+		}
+		run.last = index;
+	});
+	return runs;
 }
 
 /** The user's message that answered a question: the next message after it, when it is the user's own text alone. */
@@ -380,6 +432,9 @@ export interface AgentMessageProps {
 	heldIds?: ReadonlySet<string>;
 	/** Calls of the batch waiting for the user's Run or Don't run now. */
 	waitingIds?: ReadonlySet<string>;
+	/** Per block, when the blocks come from several messages (`mergedToolSteps`): its message's item scope and batch. */
+	scopes?: readonly string[];
+	batches?: readonly number[];
 	/** The last block is still arriving. */
 	streaming?: boolean;
 	error?: string;
@@ -403,8 +458,9 @@ export function sameOwnTools(prev: AgentMessageProps, next: AgentMessageProps): 
 	return next.blocks.every((block) => block.kind !== "tool" || prev.tools[block.id] === next.tools[block.id]);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, streaming = false, error, stopped = false, dropped = false, pendingQuestion = null, questionAnswer, at = null, day = false, glyph = null }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, streaming = false, error, stopped = false, dropped = false, pendingQuestion = null, questionAnswer, at = null, day = false, glyph = null }: AgentMessageProps) {
 	const t = useT();
+	const ownScope = useContext(ItemScopeContext);
 	const answeredId = questionAnswer === undefined ? null : lastQuestionId(blocks);
 	const shown: ReactNode[] = [];
 	// Consecutive calls of one step fold into a group; a question, a subagent or the agent's words end the step.
@@ -436,9 +492,11 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 			return;
 		}
 		const state = toolState(result, toolsRun, waitingIds?.has(block.id) === true);
+		const scope = scopes?.[index] ?? ownScope;
+		// Always under its own scope element: a message joining the step later must not remount the cards above.
 		const card = (
+			<ItemScopeContext.Provider key={scopedItemId(scope, block.id)} value={scope}>
 			<ToolCardChain
-				key={block.id}
 				id={block.id}
 				name={block.name}
 				args={block.args}
@@ -450,11 +508,12 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 				projectId={projectId}
 				taskId={taskId}
 			/>
+			</ItemScopeContext.Provider>
 		);
 		if (block.name === SUBAGENT_TOOL) {
 			endStep();
 			shown.push(card);
-		} else step.push({ id: block.id, state, summarized: !dropped && !!result?.contextReplacement, durationMs: result?.durationMs, node: card });
+		} else step.push({ id: block.id, state, summarized: !dropped && !!result?.contextReplacement, durationMs: result?.durationMs, scope, batch: batches?.[index], node: card });
 	});
 	endStep();
 	return (
@@ -662,6 +721,8 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		() => questionAnswers(messages, livePrompt && { text: livePrompt.prompt, parts: livePrompt.parts, images: livePrompt.images }),
 		[messages, livePrompt?.prompt, livePrompt?.parts, livePrompt?.images],
 	);
+	const dividers = useMemo(() => modelDividers(messages), [messages]);
+	const merged = useMemo(() => mergedToolSteps(messages, folded, dividers), [messages, folded, dividers]);
 	const liveTurn = useMemo(
 		() => live && { ...live, blocks: live.blocks.filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id)) },
 		[live, storedToolIds],
@@ -748,7 +809,12 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		if (!same) lastFixed.current = next;
 		return lastFixed.current;
 	}, [messages, liveTurn, livePrompt, tools, heldIds]);
-	const waitingIds = useMemo(() => new Set(shownApproval && !shownApproval.expired ? shownApproval.calls.map((call) => call.toolCallId) : []), [shownApproval]);
+	// The calls of the approval the dock shows, by the dock's own rule: a parked batch a newer version left behind waits for nothing (review 2727 W1).
+	const readyConversation = state.status === "ready" ? state.conversation : null;
+	const runningNow = readyConversation ? runningRunIdOf(readyConversation, live) : null;
+	const dockedApproval = shownApproval && !shownApproval.expired && (shownApproval.live ? runningNow !== null : runningNow === null && !readyConversation?.newerVersion) ? shownApproval : null;
+	const waitingKey = dockedApproval ? dockedApproval.calls.map((call) => call.toolCallId).join("\n") : "";
+	const waitingIds = useMemo(() => new Set(waitingKey ? waitingKey.split("\n") : []), [waitingKey]);
 	// A parked batch once the turn ended, or the running turn's live confirm (H4b-2b).
 	const waitingApproval = shownApproval?.live || (state.status === "ready" && state.conversation.runningRunId === null && !live) ? shownApproval : null;
 	const waitingApprovalId = waitingApproval && !waitingApproval.expired ? `${waitingApproval.parkedAt}:${waitingApproval.calls[0]?.toolCallId ?? ""}` : null;
@@ -849,7 +915,6 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const lastMessage = messages[messages.length - 1];
 	const empty = messages.length === 0 && !live;
 	const model = composer.choice?.model ? `${composer.choice.model.provider}/${composer.choice.model.id}` : t("harness.modelDefault");
-	const dividers = modelDividers(messages);
 	// Only while idle, nothing waits for a decision, and the message is shown as its own bubble.
 	const editableId = running === null && !newerVersion && !hibernated && composer.choice && !state.conversation.approval ? editableMessageId(messages) : null;
 	const editableIndex = editableId ? messages.findIndex((message) => message.id === editableId) : -1;
@@ -858,7 +923,6 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const startEdit = editable ? () => setEditing({ entryId: editable.id, text: editable.text, ...(editable.images ? { images: editable.images } : {}), ...(editablePastes?.length ? { pastes: editablePastes } : {}) }) : undefined;
 	// Only while its message can still be edited: a turn that started meanwhile ends the edit (W3).
 	const activeEdit = editing && editing.entryId === editable?.id ? editing : null;
-	const dockedApproval = [pendingApproval, liveApproval].find((approval) => approval && !approval.expired) ?? null;
 	const decisions: DockedDecision[] = [
 		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t("harness.dockApproval"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} /> }] : []),
 		...(pendingQuestion
@@ -873,8 +937,9 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	// In reading order: each row's gutter depends on the rows above it.
 	const timeOf = gutterTimes();
 	const speaker = gutterSpeakers();
+	let joinedUntil = -1;
 	const messageRows = messages.map((message, index) => {
-		if (folded.has(index)) return null;
+		if (folded.has(index) || index <= joinedUntil) return null;
 		const key = messageKey(message, index);
 		if (message.role === "user") {
 			speaker("you");
@@ -893,7 +958,10 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 			speaker(null);
 			return <CompactionDivider key={key} tokensBefore={message.tokensBefore} />;
 		}
-		const waitsHere = pendingApproval && message.blocks.some((block) => block.kind === "tool" && block.id === pendingApproval.calls[0]?.toolCallId);
+		const run = merged.get(index);
+		if (run) joinedUntil = run.last;
+		const blocks = run?.blocks ?? message.blocks;
+		const waitsHere = pendingApproval && blocks.some((block) => block.kind === "tool" && block.id === pendingApproval.calls[0]?.toolCallId);
 		return (
 			<ItemScopeContext.Provider key={key} value={storedItemScope(message.id)}>
 				{dividers.has(index) && (
@@ -904,7 +972,9 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 					</div>
 				)}
 				<AgentMessage
-					blocks={message.blocks}
+					blocks={blocks}
+					scopes={run?.scopes}
+					batches={run?.batches}
 					tools={tools}
 					toolsRun={storedToolsRun && index > lastPrompt}
 					heldIds={heldIds}
@@ -969,7 +1039,6 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 								</ItemScopeContext.Provider>
 							)}
 							{liveApproval?.expired && <StreamRow><ApprovalCard approval={liveApproval} onDecide={decideApproval} /></StreamRow>}
-							{decisions.length > 0 && <StreamRow><DecisionMarker taskId={taskId} decisionKey={decisions[0].key} count={decisions.length} /></StreamRow>}
 							{activity && !liveApproval && (
 								<StreamRow>
 									<p className="dev3-ui" data-testid="harness-working">
@@ -992,6 +1061,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 									<TurnEndLine end={shownEnd} />
 								</StreamRow>
 							)}
+							{decisions.length > 0 && <StreamRow><DecisionMarker taskId={taskId} count={decisions.length} /></StreamRow>}
 						</div>
 					)}
 					</FixedToolsContext.Provider>

@@ -17,14 +17,14 @@ export const REVEAL_FOCUS_ATTR = "data-reveal-focus";
 
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
 
-const shows = new Map<string, (key: string) => boolean>();
+const shows = new Map<string, (key: string | null) => boolean>();
 
 /**
- * Brings a waiting decision to the front of its task's dock and focuses its card. False when that task's dock
- * does not hold it (none on screen, or the decision is inline: expired, or the session is newer), so the
- * caller can look for the card elsewhere.
+ * Brings a waiting decision to the front of its task's dock and focuses its card; with no key, the one already
+ * in front. False when that task's dock does not hold it (none on screen, or the decision is inline: expired,
+ * or the session is newer), so the caller can look for the card elsewhere.
  */
-export function showDecision(taskId: string, key: string): boolean {
+export function showDecision(taskId: string, key: string | null = null): boolean {
 	return shows.get(taskId)?.(key) ?? false;
 }
 
@@ -39,16 +39,16 @@ export function focusDecisionCard(card: HTMLElement): void {
 
 /**
  * The stream's one line while the agent waits on the user (direction C): how many decisions, and where they are.
- * It sits at the end of the turn; a click brings the first one forward in the dock.
+ * It sits at the end of the turn; a click focuses the dock's card in front, never switching the tab the user chose.
  */
-export function DecisionMarker({ taskId, decisionKey, count }: { taskId: string; decisionKey: string; count: number }) {
+export function DecisionMarker({ taskId, count }: { taskId: string; count: number }) {
 	const t = useT();
 	return (
-		<p data-testid="harness-decision-marker" data-decision={decisionKey}>
+		<p data-testid="harness-decision-marker">
 			<button
 				type="button"
 				className={`${FOCUS_RING} flex min-h-9 w-full items-center gap-2.5 rounded-[0.625rem] bg-warning/10 px-3 py-2 text-left text-sm-plus font-semibold text-warning-strong transition-colors hover:bg-warning/15 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]`}
-				onClick={() => showDecision(taskId, decisionKey)}
+				onClick={() => showDecision(taskId)}
 			>
 				<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
 					<path d="M2 9.5l1.8-6h8.4l1.8 6v3.5H2z" />
@@ -80,6 +80,8 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 	const previous = useRef<{ keys: string[]; active: string | null }>({ keys, active });
 	const docked = useRef(keys);
 	docked.current = keys;
+	const front = useRef(active);
+	front.current = active;
 
 	// The one in front stays there: a decision that arrives later never swaps the panel under the pointer.
 	useLayoutEffect(() => {
@@ -87,8 +89,9 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 	}, [active, picked]);
 
 	useEffect(() => {
-		shows.set(taskId, (key) => {
-			if (!docked.current.includes(key)) return false;
+		shows.set(taskId, (asked) => {
+			const key = asked ?? front.current;
+			if (key === null || !docked.current.includes(key)) return false;
 			setPicked(key);
 			setFocusKey({ key });
 			return true;
