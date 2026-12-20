@@ -6,6 +6,7 @@ import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
 import { useT } from "../i18n";
 import { visibleApprovalText, visibleBidi } from "../../shared/visible-text";
 import { copyTextToClipboard } from "../utils/clipboard";
+import { failureExcerpt } from "./failure-excerpt";
 import { InlineToolsContext, ItemScopeContext, itemPanelId, openHarnessItem, publishHarnessItem, scopedItemId, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
 
 const COPIED_MS = 1500;
@@ -225,6 +226,7 @@ function AgentView({ replacement, box }: { replacement: string; box: string }) {
  */
 export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 	const { id, name, args, result, tail, state, shortened = false, dropped = false, projectId, taskId } = props;
+	const t = useT();
 	const bodyId = useId();
 	const shared = useContext(OpenToolsContext);
 	const [ownOpen, setOwnOpen] = useState(false);
@@ -246,9 +248,10 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 		if (tabOpen) publishHarnessItem(panelId, { id: itemId, name, args, result, tail, state, shortened, dropped, projectId, taskId });
 	}, [tabOpen, panelId, itemId, name, args, result, tail, state, shortened, dropped, projectId, taskId]);
 	const output = result?.text ?? tail ?? "";
-	// A folded row keeps one line of what matters: the newest output line while it runs, the first one once it failed.
+	// A folded row keeps one line of what matters: the newest output line while it runs, what failed once it failed.
 	const latestLine = state === "running" && !open && tail ? lines(tail).filter((line) => line.trim()).pop() : undefined;
-	const firstError = state === "failed" && !open ? lines(output).find((line) => line.trim()) : undefined;
+	const failure = state === "failed" && !open ? failureExcerpt(output, result?.exitCode) : null;
+	const failureLine = failure?.kind === "exit" ? t("harness.toolExit", { code: String(failure.code) }) : failure?.text;
 
 	return (
 		<div
@@ -275,7 +278,7 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 					</svg>
 				)}
 			</button>
-			{firstError && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-danger">{visibleBidi(firstError)}</p>}
+			{failureLine && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-danger" data-testid="harness-tool-failure">{visibleBidi(failureLine)}</p>}
 			{latestLine && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-fg-3" data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
 			{/* No display class while hidden: Tailwind's `flex` would override the attribute and leave the padding showing. */}
 			{!asTab && (

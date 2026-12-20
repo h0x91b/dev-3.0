@@ -322,6 +322,7 @@ const harness = {
 	"harnessSubagent.loadFailed": "Не удалось загрузить шаги.",
 	"harnessSubagent.noSteps": "Шаги не записаны.",
 	"harnessSubagent.truncated": "Показаны только последние шаги.",
+	"harness.toolExit": "код выхода {code}",
 } as const;
 
 export default harness;

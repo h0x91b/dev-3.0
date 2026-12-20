@@ -865,6 +865,14 @@ describe("HarnessConversationView tools and thinking", () => {
 							{ kind: "tool", id: "c3", name: "read", args: { path: "missing.ts" }, result: { text: "\nENOENT: no such file\nat read", isError: true } },
 							{ kind: "tool", id: "c4", name: "grep", args: { pattern: "todo" } },
 							{ kind: "tool", id: "c5", name: "write", args: { path: "b.ts" }, result: { text: "held back", isError: true, notRun: true } },
+							{
+								kind: "tool",
+								id: "c6",
+								name: "ls",
+								args: { path: "." },
+								result: { text: " ✓ removes the worktree on macOS (208 ms)\n × removes the worktree on Windows\n\nCommand exited with code 1", isError: true },
+							},
+							{ kind: "tool", id: "c7", name: "find", args: { pattern: "x" }, result: { text: "Command exited with code 2", isError: true, exitCode: 2 } },
 						],
 					},
 				],
@@ -884,6 +892,9 @@ describe("HarnessConversationView tools and thinking", () => {
 		expect(card("read").dataset.state).toBe("failed");
 		expect(header("read")).toHaveTextContent("Failed");
 		expect(within(card("read")).getByText("ENOENT: no such file")).toBeInTheDocument();
+		// The failing line, not a passing one printed first; a bare exit names its code (parity slice 5).
+		expect(within(card("ls")).getByTestId("harness-tool-failure")).toHaveTextContent("× removes the worktree on Windows");
+		expect(within(card("find")).getByTestId("harness-tool-failure")).toHaveTextContent(/^exit 2$/);
 		// A call that never got a result, with no turn running, is not shown as running.
 		expect(card("grep").dataset.state).toBe("unfinished");
 		expect(header("grep")).toHaveTextContent("No result");

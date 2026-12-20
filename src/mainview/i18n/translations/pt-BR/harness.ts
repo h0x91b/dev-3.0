@@ -300,6 +300,7 @@ const harness = {
 	"harnessSubagent.loadFailed": "Não foi possível carregar as etapas.",
 	"harnessSubagent.noSteps": "Nenhuma etapa registrada.",
 	"harnessSubagent.truncated": "Só as etapas mais recentes aparecem.",
+	"harness.toolExit": "saída {code}",
 } as const;
 
 export default harness;
