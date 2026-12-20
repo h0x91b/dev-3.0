@@ -3,10 +3,11 @@ import type { HarnessToolResult } from "../../shared/harness-conversation";
 import Tooltip from "../components/Tooltip";
 import { ContextMarker } from "./ContextMarker";
 import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
-import { useT } from "../i18n";
+import { useLocale, useT } from "../i18n";
 import { visibleApprovalText, visibleBidi } from "../../shared/visible-text";
 import { copyTextToClipboard } from "../utils/clipboard";
 import { failureExcerpt } from "./failure-excerpt";
+import { formatDuration, toolCount } from "./tool-outcome";
 import { InlineToolsContext, ItemScopeContext, itemPanelId, openHarnessItem, publishHarnessItem, scopedItemId, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
 
 const COPIED_MS = 1500;
@@ -24,6 +25,9 @@ export interface OpenTools {
 	toggle: (id: string) => void;
 }
 export const OpenToolsContext = createContext<OpenTools | null>(null);
+
+/** Set by a tool step: its calls draw as flat rows inside the step's frame, not as cards of their own (direction C). */
+export const InToolStepContext = createContext(false);
 
 /** The line `clipMiddle` puts where it cut: not content, and never a diff line. */
 const CLIP_MARKER = /^… \d+ characters not shown …$/;
@@ -50,6 +54,9 @@ const lines = (text: string): string[] => text.replace(/\n$/, "").split("\n");
 export function toolSummary(name: string, args: Record<string, unknown>): string {
 	if (name === "bash") return visibleApprovalText(lines(str(args.command))[0] ?? "");
 	if (PATH_TOOLS.has(name) && str(args.path)) return visibleApprovalText(str(args.path));
+	// pi's search tools: the pattern, then where, as a person would say it, not their JSON.
+	if ((name === "grep" || name === "find") && str(args.pattern)) return visibleApprovalText([str(args.pattern), str(args.path)].filter(Boolean).join("  "));
+	if (name === "ls") return visibleApprovalText(str(args.path) || ".");
 	const json = JSON.stringify(args);
 	return json === "{}" ? "" : visibleApprovalText(json);
 }
@@ -132,6 +139,58 @@ const TAB_BOX = `whitespace-pre-wrap break-words pr-9 ${BOX}`;
 export function useToolStateWord(state: ToolState): string | null {
 	const t = useT();
 	return state === "running" ? t("harness.toolRunning") : state === "failed" ? t("harness.toolFailed") : state === "unfinished" ? t("harness.toolNoResult") : state === "not-run" ? t("harness.toolNotRun") : null;
+}
+
+/** Plural keys per counted unit: plain, then capped ("100+ matches"). Spelled out so the keys stay greppable. */
+const COUNT_KEYS = {
+	lines: ["harness.toolLines", "harness.toolLines"],
+	matches: ["harness.toolMatches", "harness.toolCappedMatches"],
+	files: ["harness.toolFiles", "harness.toolCappedFiles"],
+	entries: ["harness.toolEntries", "harness.toolCappedEntries"],
+} as const;
+
+/** The state as the row's outcome says it, lower-case beside "184 lines" and "0.1s". */
+function useToolOutcomeWord(state: ToolState): string | null {
+	const t = useT();
+	return state === "running" ? t("harness.toolOutcomeRunning") : state === "failed" ? t("harness.toolOutcomeFailed") : state === "unfinished" ? t("harness.toolOutcomeNoResult") : state === "not-run" ? t("harness.toolOutcomeNotRun") : null;
+}
+
+/** A finished call's outcome and duration, right-aligned on its row: "184 lines · 0.1s", "exit 1 · 6.2s", "+12 −3 · 0.1s". */
+export function ToolMeta({ name, args, result, state }: Pick<ToolCardProps, "name" | "args" | "result" | "state">) {
+	const t = useT();
+	const [locale] = useLocale();
+	const word = useToolOutcomeWord(state);
+	const diff = diffLines(name, args, result);
+	const stat = diff ? diffStat(diff.join("\n")) : null;
+	const count = toolCount(name, args, result);
+	const counted = !count
+		? null
+		: count.kind === "exit"
+			? t("harness.toolExit", { code: String(count.code) })
+			: count.kind === "linesOf"
+				? t.plural("harness.toolLinesOf", count.total, { shown: count.shown })
+				: count.kind === "none"
+					? t(count.unit === "matches" ? "harness.toolNoMatches" : count.unit === "files" ? "harness.toolNoFiles" : "harness.toolNoEntries")
+					: t.plural(COUNT_KEYS[count.unit][count.capped ? 1 : 0], count.count);
+	// A failed bash call names its exit code; any other state that is not done says its word instead of a count.
+	const outcome = state === "done" || (state === "failed" && count?.kind === "exit") ? counted : word;
+	const duration = result?.durationMs !== undefined && state !== "running" ? formatDuration(result.durationMs, locale) : null;
+	if (!outcome && !stat && !duration) return null;
+	const tone = state === "failed" ? "text-danger-strong" : state === "unfinished" ? "text-warning-strong" : "text-fg-3";
+	return (
+		<span className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${tone}`} data-testid="harness-tool-meta">
+			{stat && state === "done" ? (
+				<span className="font-mono">
+					<span className="text-success">+{stat.added}</span> <span className="text-danger">−{stat.removed}</span>
+					{stat.partial && <span className="text-fg-muted" title={t("harness.diffPartial")}> …</span>}
+				</span>
+			) : (
+				outcome
+			)}
+			{duration && (outcome || (stat && state === "done")) && " · "}
+			{duration}
+		</span>
+	);
 }
 
 /** A tool call's glyph, state word, name, summary and diff count: the row's one line, and the item tab's heading. */
@@ -227,6 +286,8 @@ function AgentView({ replacement, box }: { replacement: string; box: string }) {
 export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 	const { id, name, args, result, tail, state, shortened = false, dropped = false, projectId, taskId } = props;
 	const t = useT();
+	const word = useToolStateWord(state);
+	const flat = useContext(InToolStepContext);
 	const bodyId = useId();
 	const shared = useContext(OpenToolsContext);
 	const [ownOpen, setOwnOpen] = useState(false);
@@ -253,6 +314,62 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 	const failure = state === "failed" && !open ? failureExcerpt(output, result?.exitCode) : null;
 	const failureLine = failure?.kind === "exit" ? t("harness.toolExit", { code: String(failure.code) }) : failure?.text;
 
+	const chevron = (
+		<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 shrink-0 text-fg-muted transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5">
+			<path d="M6 4l4 4-4 4" />
+		</svg>
+	);
+	const body = !asTab && (
+		// No display class while hidden: Tailwind's `flex` would override the attribute and leave the padding showing.
+		<div id={bodyId} hidden={!open} className={open ? (flat ? "flex flex-col gap-2 pb-2 pl-[2.125rem] pr-2" : "flex flex-col gap-2 px-2.5 pb-2.5") : undefined} data-testid="harness-tool-body">
+			{open && <ToolDetail name={name} args={args} result={result} tail={tail} state={state} shortened={shortened} dropped={dropped} projectId={projectId} taskId={taskId} />}
+		</div>
+	);
+
+	if (flat) {
+		return (
+			<div className="min-w-0 py-0.5 text-sm" data-testid="harness-tool-card" data-tool={name} data-state={state} data-tool-call-id={id} data-selected={selected || undefined}>
+				<button
+					type="button"
+					aria-expanded={asTab ? undefined : open}
+					aria-controls={asTab ? undefined : bodyId}
+					aria-current={selected || undefined}
+					onClick={onClick}
+					className={`group/row grid min-h-8 w-full min-w-0 grid-cols-[1rem_auto_minmax(0,1fr)_auto_0.875rem] items-center gap-2.5 rounded-md px-2 py-1 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px] ${
+						selected ? "bg-accent/[0.12] shadow-[inset_2px_0_0_rgb(var(--accent))]" : state === "failed" ? "bg-danger/[0.06] hover:bg-danger/10" : "hover:bg-raised-hover"
+					}`}
+				>
+					<StatusGlyph state={state} />
+					<span className="rounded-md bg-edge/30 px-1.5 py-px font-mono text-micro font-semibold leading-4 text-fg-2">{visibleApprovalText(name)}</span>
+					<span className="min-w-0 truncate font-mono text-xs text-fg">
+						{word && <span className="sr-only">{word}: </span>}
+						{toolSummary(name, args)}
+					</span>
+					<span className="flex min-w-0 items-center gap-2">
+						{result?.contextReplacement !== undefined && (
+							<span className="shrink-0 text-xs text-fg-3" data-testid="harness-summarized">
+								{t("harness.summarized")}
+							</span>
+						)}
+						<ToolMeta name={name} args={args} result={result} state={state} />
+					</span>
+					{asTab ? (
+						// The row opens a dock tab: the panel glyph says so, on hover and while that tab is in front.
+						<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3.5 shrink-0 transition-opacity ${selected ? "text-accent opacity-100" : "text-fg-3 opacity-0 group-hover/row:opacity-100 group-focus-visible/row:opacity-100 [@media(hover:none)]:opacity-60"}`} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+							<rect x="1.8" y="2.5" width="12.4" height="11" rx="2" />
+							<path d="M9.5 2.5v11" />
+						</svg>
+					) : (
+						chevron
+					)}
+				</button>
+				{failureLine && <p className="truncate pb-1 pl-[2.125rem] pr-2 font-mono text-xs text-danger" data-testid="harness-tool-failure">{visibleBidi(failureLine)}</p>}
+				{latestLine && <p className="truncate pb-1 pl-[2.125rem] pr-2 font-mono text-xs text-fg-3" data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
+				{body}
+			</div>
+		);
+	}
+
 	return (
 		<div
 			className={`min-w-0 rounded-lg text-sm ${selected ? "bg-accent/10 shadow-[0_0_0_1px_rgb(var(--accent)/0.5)]" : "bg-base shadow-[0_0_0_1px_rgb(var(--border-default))]"}`}
@@ -272,37 +389,39 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 			>
 				<ToolHeadline name={name} args={args} result={result} state={state} />
 				{/* The chevron promises an inline body; a row that opens a tab has none. */}
-				{!asTab && (
-					<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 shrink-0 text-fg-muted transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5">
-						<path d="M6 4l4 4-4 4" />
-					</svg>
-				)}
+				{!asTab && chevron}
 			</button>
 			{failureLine && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-danger" data-testid="harness-tool-failure">{visibleBidi(failureLine)}</p>}
 			{latestLine && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-fg-3" data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
-			{/* No display class while hidden: Tailwind's `flex` would override the attribute and leave the padding showing. */}
-			{!asTab && (
-				<div id={bodyId} hidden={!open} className={open ? "flex flex-col gap-2 px-2.5 pb-2.5" : undefined} data-testid="harness-tool-body">
-					{open && <ToolDetail name={name} args={args} result={result} tail={tail} state={state} shortened={shortened} dropped={dropped} projectId={projectId} taskId={taskId} />}
-				</div>
-			)}
+			{body}
 		</div>
 	);
 });
 
-/** The model's reasoning, collapsed; a redacted block only says that it was hidden. */
+/** The model's reasoning, collapsed to "Thought for 8s"; a redacted block only says that it was hidden. */
 interface ThinkingCardProps {
 	text: string;
 	redacted?: boolean;
 	shortened?: boolean;
 	streaming?: boolean;
+	/** How long it thought, when a dev3 watched it stream. */
+	durationMs?: number;
 }
 
-export const ThinkingCard = memo(function ThinkingCard({ text, redacted = false, shortened = false, streaming = false }: ThinkingCardProps) {
+const BRAIN = (
+	<>
+		<path d="M6 2.5a2.2 2.2 0 0 0-2.2 2.2v.3A2.3 2.3 0 0 0 2.5 9a2.3 2.3 0 0 0 1.8 2.3A2.2 2.2 0 0 0 6.5 13.5H8V2.5z" />
+		<path d="M10 2.5a2.2 2.2 0 0 1 2.2 2.2v.3A2.3 2.3 0 0 1 13.5 9a2.3 2.3 0 0 1-1.8 2.3 2.2 2.2 0 0 1-2.2 2.2H8" />
+	</>
+);
+
+export const ThinkingCard = memo(function ThinkingCard({ text, redacted = false, shortened = false, streaming = false, durationMs }: ThinkingCardProps) {
 	const t = useT();
+	const [locale] = useLocale();
 	const bodyId = useId();
 	const [open, setOpen] = useState(false);
 	if (redacted) return <p className="text-xs text-fg-muted" data-testid="harness-thinking-hidden">{t("harness.thinkingHidden")}</p>;
+	const label = streaming ? t("harness.thinking") : durationMs !== undefined ? t("harness.thoughtFor", { duration: formatDuration(durationMs, locale, { whole: true }) }) : t("harness.thought");
 	return (
 		<div className="min-w-0" data-testid="harness-thinking">
 			<button
@@ -310,12 +429,16 @@ export const ThinkingCard = memo(function ThinkingCard({ text, redacted = false,
 				aria-expanded={open}
 				aria-controls={bodyId}
 				onClick={() => setOpen((value) => !value)}
-				className="-mx-1 flex min-h-7 items-center gap-1 rounded-md px-1 text-xs text-fg-3 hover:text-fg-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
+				className="group/think -mx-1 flex min-h-7 items-center gap-1.5 rounded-md px-1 text-xs italic text-fg-3 transition-colors hover:text-fg-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
 			>
-				<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5">
+				<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3.5 shrink-0 ${streaming ? "motion-safe:animate-pulse" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+					{BRAIN}
+				</svg>
+				{label}
+				{/* The chevron says it opens; it stays faint until the line is hovered or open. */}
+				<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 shrink-0 not-italic transition-[transform,opacity] duration-150 ${open ? "rotate-90 opacity-100" : "opacity-0 group-hover/think:opacity-100 group-focus-visible/think:opacity-100 [@media(hover:none)]:opacity-60"}`} fill="none" stroke="currentColor" strokeWidth="1.5">
 					<path d="M6 4l4 4-4 4" />
 				</svg>
-				{streaming ? t("harness.thinking") : t("harness.thought")}
 			</button>
 			<div id={bodyId} hidden={!open}>
 				{open && (

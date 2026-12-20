@@ -367,6 +367,20 @@ describe("images the user attached (A1)", () => {
 	});
 });
 
+describe("toolResultView: the whole text's line count (parity slice 7)", () => {
+	const result = (text: string) => ({ content: [{ type: "text", text }] });
+	it("counts the lines of a text it clips, before and after the transcript budget shortens it, and adds nothing to a short one", () => {
+		const long = Array.from({ length: 2_000 }, (_, i) => `line ${i}`).join("\n");
+		const view = toolResultView(result(long), false, { toolName: "read" });
+		expect(view.lines).toBe(2_000);
+		expect(toolResultView(result("a\nb\n"), false, { toolName: "read" }).lines).toBeUndefined();
+		const short = toolResultView(result(Array.from({ length: 300 }, (_, i) => `l${i}`).join("\n")), false, { toolName: "read" });
+		expect(short.lines).toBeUndefined();
+		const [fitted] = fitTranscriptBudget([{ id: "a", at: "", role: "assistant", blocks: [{ kind: "tool", id: "t", name: "read", args: {}, result: short }] }], 0);
+		expect(fitted.role === "assistant" && fitted.blocks[0].kind === "tool" && fitted.blocks[0].result?.lines).toBe(300);
+	});
+});
+
 describe("toolResultView: calls dev3 held back (review 2576 N1)", () => {
 	const result = (text: string) => ({ content: [{ type: "text", text }] });
 	it("marks a call the batch rule or a cancel kept from running as not run, and nothing else", () => {

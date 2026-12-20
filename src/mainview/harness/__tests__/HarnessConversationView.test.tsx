@@ -2679,3 +2679,74 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		expect(screen.getByTestId("harness-tool-group-toggle")).toHaveAttribute("aria-expanded", "false");
 	});
 });
+
+describe("tool steps as one group (parity slice 7)", () => {
+	const said = (id: string) => ({ id, at: "", role: "user" as const, text: id });
+	const row = (name: string, summary: string) => screen.getAllByTestId("harness-tool-card").find((el) => el.dataset.tool === name && el.textContent?.includes(summary))!;
+
+	it("sums a step up as 'N tool calls · 1 failed, then fixed · 6.2s' (its longest call: they ran in parallel), with each row's outcome and time, and thinking as 'Thought for 8s'", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					said("u1"),
+					{
+						id: "a1",
+						at: "",
+						role: "assistant",
+						blocks: [
+							{ kind: "thinking", text: "plan", durationMs: 8_200 },
+							{ kind: "tool", id: "t1", name: "read", args: { path: "src/a.ts" }, result: { text: "x\n", isError: false, lines: 184, durationMs: 100 } },
+							{ kind: "tool", id: "t2", name: "bash", args: { command: "rg -n foo src" }, result: { text: "a:1:x\nb:2:x\nc:3:x", isError: false, exitCode: 0, durationMs: 300 } },
+							{ kind: "tool", id: "t3", name: "bash", args: { command: "bun test" }, result: { text: " × removes it\nCommand exited with code 1", isError: true, exitCode: 1, durationMs: 6_200 } },
+							{ kind: "tool", id: "t4", name: "edit", args: { path: "src/a.ts" }, result: { text: "ok", isError: false, patch: "--- a\n+++ b\n@@\n-x\n+y\n+z", durationMs: 100 } },
+							{ kind: "tool", id: "t5", name: "bash", args: { command: "bun test" }, result: { text: "✓", isError: false, exitCode: 0 } },
+						],
+					},
+				],
+			}),
+		);
+		renderView();
+		const toggle = await screen.findByTestId("harness-tool-group-toggle");
+		expect(toggle).toHaveTextContent("5 tool calls · 1 failed, then fixed · 6.2s");
+		// A failure that was redone needs no look: the settled step folds.
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		expect(within(row("read", "src/a.ts")).getByTestId("harness-tool-meta")).toHaveTextContent("184 lines · 0.1s");
+		expect(within(row("bash", "rg -n foo")).getByTestId("harness-tool-meta")).toHaveTextContent("3 matches · 0.3s");
+		expect(within(row("bash", "bun test")).getByTestId("harness-tool-meta")).toHaveTextContent("exit 1 · 6.2s");
+		expect(within(row("edit", "src/a.ts")).getByTestId("harness-tool-meta")).toHaveTextContent("+2 −1 · 0.1s");
+		// The state word is gone from sight but still read out.
+		expect(within(row("bash", "bun test")).queryByText("Failed")).toBeNull();
+		expect(row("bash", "bun test").querySelector(".sr-only")).toHaveTextContent("Failed");
+		expect(screen.getByTestId("harness-thinking")).toHaveTextContent("Thought for 8s");
+	});
+
+	it("keeps a failure nobody redid open and unfixed, and frames a lone call without a header", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					said("u1"),
+					{
+						id: "a1",
+						at: "",
+						role: "assistant",
+						blocks: [
+							{ kind: "tool", id: "t1", name: "read", args: { path: "a.ts" }, result: { text: "ENOENT: no such file", isError: true } },
+							{ kind: "tool", id: "t2", name: "read", args: { path: "b.ts" }, result: { text: "b", isError: false } },
+						],
+					},
+					said("u2"),
+					{ id: "a2", at: "", role: "assistant", blocks: [{ kind: "thinking", text: "hm" }, { kind: "tool", id: "t3", name: "read", args: { path: "a.ts" }, result: { text: "a", isError: false } }] },
+				],
+			}),
+		);
+		renderView();
+		const toggle = await screen.findByTestId("harness-tool-group-toggle");
+		// A retry after the user's next message is another turn: no "then fixed".
+		expect(toggle).toHaveTextContent(/^2 tool calls · 1 failed$/);
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		expect(within(row("read", "a.ts")).getByTestId("harness-tool-meta")).toHaveTextContent("failed");
+		expect(screen.getByTestId("harness-tool-step")).toContainElement(screen.getAllByTestId("harness-tool-card")[2]);
+		// No time was recorded for the thought: it says only that it thought.
+		expect(screen.getByTestId("harness-thinking")).toHaveTextContent(/^Thought$/);
+	});
+});
