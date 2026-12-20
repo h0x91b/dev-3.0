@@ -39,6 +39,7 @@ import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessio
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { runLockLive } from "./lock";
+import { createLogger } from "../logger";
 import { enqueueInbox, type InboxDrop, type InboxMessage, inboxBatch, inboxPrompt, MAX_INBOX_MESSAGE_CHARS, readInbox, readInboxLog, removeInboxMessages } from "./inbox";
 import { batchParts, pastedTextOf, splitComposedPrompt, withUserParts } from "./user-parts";
 import { checkPromptPastes, composePrompt } from "./prompt-pastes";
@@ -321,6 +322,11 @@ export class HarnessNoAccountError extends Error {
 	}
 }
 
+const log = createLogger("harness");
+
+/** Batches one drain may try: each window refusal re-batches, and each message too big alone is dropped. */
+const DRAIN_ROUNDS = 32;
+
 const thousands = (n: number) => n.toLocaleString("en-US");
 
 /** A message past `MESSAGE_WINDOW_SHARE` of the turn's model window; `maxChars` is the most one message may hold there. */
@@ -548,7 +554,8 @@ export class HarnessConversations {
 		// Lowered by a refusal past the model's window, so the next batch splits; bounded rounds, as a model may change between them.
 		let fits = MAX_INBOX_MESSAGE_CHARS;
 		let overWindow: HarnessWindowRefusalError | null = null;
-		for (let attempt = 1, round = 0; attempt <= 3 && round < 32; round++) {
+		let round = 0;
+		for (let attempt = 1; attempt <= 3 && round < DRAIN_ROUNDS; round++) {
 			if (!isOwnHarnessEnabled() || this.turns.has(task.id)) return;
 			const ledger = readLedger(this.dir(project, task.id));
 			// The agent waits for the user's answer or approval: what others sent goes out after it, never instead of it.
@@ -593,6 +600,7 @@ export class HarnessConversations {
 				return;
 			}
 		}
+		if (round >= DRAIN_ROUNDS) log.warn("A harness inbox drain stopped at its round cap; what waits goes out on the next enqueue, turn end or boot", { taskId: task.id.slice(0, 8) });
 	}
 
 	/** A queued message past the model's window even alone: dropped so the queue behind it moves, and the card says why. */
