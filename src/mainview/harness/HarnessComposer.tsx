@@ -7,7 +7,7 @@ import { _resetHarnessModels, cachedHarnessModels, loadHarnessModels } from "./m
 import type { Route } from "../state";
 import { isTouchPrimary } from "../utils/platform";
 import { matchesShortcut } from "../keymap";
-import { type ComposerCommandName, composerSuggestions, matchModel, matchThinkingLevel, parseComposerCommand, suggestionQuery, type ComposerSuggestion } from "./composer-commands";
+import { type ComposerCommandName, completeSuggestion, composerSuggestions, matchModel, matchThinkingLevel, parseComposerCommand, suggestionToken, type ComposerSuggestion } from "./composer-commands";
 import { HARNESS_COLUMN } from "./column";
 import { COMPOSER_ROW_GAP, HIT_ICON, PILL_HIT_TARGET, ROUND_HIT_TARGET, TOUCH_TARGET } from "./touch-target";
 import ComposerUsageMeter from "./ComposerUsageMeter";
@@ -405,8 +405,8 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 	// Reading usage or picking a model or effort touches no turn, so they work while one runs.
 	const canRun = command !== null && writable && !sending && (command.name !== "compact" || !running);
 
-	const query = writable ? suggestionQuery(text, caret) : null;
-	const suggestions = query !== null && dismissedAt !== text ? composerSuggestions(query, skills) : [];
+	const token = writable ? suggestionToken(text, caret) : null;
+	const suggestions = token && dismissedAt !== text ? composerSuggestions(token.query, skills, { commands: token.start === 0 }) : [];
 	const suggesting = suggestions.length > 0;
 	const active = Math.min(activeIndex, suggestions.length - 1);
 
@@ -415,16 +415,17 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 	}, [suggesting, active, listId]);
 
 	const accept = (suggestion: ComposerSuggestion) => {
+		if (!token) return;
 		const input = inputRef.current;
-		const rest = text.slice(input?.selectionStart ?? text.length);
-		const next = suggestion.insert + rest.replace(/^\S*/, "");
-		updateText(next);
+		const next = completeSuggestion(text, token, suggestion.insert);
+		updateText(next.text);
+		// Set now, not on the next frame: the old caret inside the new text would reopen the list for a frame.
+		setCaret(next.caret);
 		setActiveIndex(0);
 		requestAnimationFrame(() => {
 			if (!input) return;
 			input.focus();
-			input.setSelectionRange(suggestion.insert.length, suggestion.insert.length);
-			setCaret(suggestion.insert.length);
+			input.setSelectionRange(next.caret, next.caret);
 		});
 	};
 
