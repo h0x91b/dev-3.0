@@ -16,6 +16,7 @@ import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessTurnStats } from "../../shared/harness-conversation";
+import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 
 
 export class HarnessTaskBusyError extends Error {
@@ -69,6 +70,7 @@ export interface HarnessTaskTurn {
 	/** Installed agent parts (the trusted tier); the worker drops them on someone else's code. */
 	trustedExtensions?: TrustedExtensionRef[];
 	appendSystemPrompt?: string[];
+	responseStyle?: HarnessResponseStyle;
 	defaultTools?: string[];
 	deadlines?: Partial<HarnessTurnDeadlines>;
 	onEvent?: (event: HarnessEvent) => void;
@@ -169,6 +171,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(turn.approvals ? { approvals: true, ...(turn.liveConfirmMs ? { liveConfirmMs: turn.liveConfirmMs } : {}) } : {}),
 				...(decision ? { decision } : {}),
 				appendSystemPrompt: turn.appendSystemPrompt,
+				...(turn.responseStyle ? { responseStyle: turn.responseStyle } : {}),
 				defaultTools: turn.defaultTools,
 				newestLedgerPiVersion: newestLedgerPiVersion(records),
 			},

@@ -417,6 +417,7 @@ describe("saveSettings", () => {
 			experimentalAgentTraffic: true,
 			freezeDiagnosticsEnabled: true,
 			experimentalOwnHarness: true,
+			harnessResponseStyle: "rich",
 			autoCleanupTaskHistory: false,
 			logRetentionDays: 730,
 			leanAgentProtocol: true,

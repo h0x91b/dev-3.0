@@ -57,6 +57,7 @@ import { LiveUsage, TrailingThrottle, TURN_STATS_PUSH_MS, TurnStatsTracker } fro
 import { clipMiddle, clipToolArgs, subagentRole, subagentUsage, THINKING_LIMIT, toolProgressTail, toolResultView, turnOutcome, wireCount } from "./tool-view";
 import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, readHarnessUsage, readStoredToolCalls, readUserMessageImage, readUserMessageText, type StoredToolCall } from "./transcript";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
+import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 
 /** Pushes carry at most this much of a prompt or an error; the transcript has the whole text. */
 export const MAX_PUSHED_PROMPT_CHARS = 8_000;
@@ -384,6 +385,7 @@ export interface ConversationDeps {
 export interface HarnessTurnContext {
 	taskEnv?: Record<string, string>;
 	appendSystemPrompt?: string[];
+	responseStyle?: HarnessResponseStyle;
 }
 
 type TaskIds = { projectId: string; taskId: string };

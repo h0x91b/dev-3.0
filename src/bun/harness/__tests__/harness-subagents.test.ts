@@ -38,6 +38,7 @@ const PARENT: HarnessTurnRequest = {
 	skillPaths: ["/dev3/harness-skills"],
 	trustedExtensions: [{ id: "ext", name: "Ext", entry: "/x/agent.ts", hash: "h" } as never],
 	appendSystemPrompt: ["the dev3 task protocol"],
+	responseStyle: "rich",
 	defaultTools: ["+codemode"],
 	contextLimits: { soft: 0.5, hard: 0.8 },
 	newestLedgerPiVersion: "1.7.0",
@@ -144,6 +145,8 @@ describe("subagentRequest", () => {
 		skillPaths: "excluded",
 		trustedExtensions: "copied",
 		appendSystemPrompt: "own",
+		// The style shapes what the user sees; a child answers its parent.
+		responseStyle: "excluded",
 		defaultTools: "copied",
 		contextLimits: "copied",
 		newestLedgerPiVersion: "excluded",

@@ -2,12 +2,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../shared/types";
 
 vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
+vi.mock("../settings", () => ({ loadSettings: vi.fn(async () => ({})) }));
 vi.mock("../harness-task-env", () => ({ dev3TaskEnv: vi.fn(async () => ({ DEV3_TASK_ID: "t1", DEV3_PORT0: "4100" })) }));
 
 import * as data from "../data";
 import { dev3TaskEnv } from "../harness-task-env";
 import { harnessTurnContext } from "../harness-turn-context";
 import { harnessSkillBodyFor } from "../../shared/agent-skill-content";
+import { loadSettings } from "../settings";
+import type { GlobalSettings } from "../../shared/types";
 
 const project = { id: "p1", path: "/repo", kind: undefined } as unknown as Project;
 const task = { id: "t1", worktreePath: "/wt", branchName: "feat/x", notes: [] } as unknown as Task;
@@ -34,6 +37,18 @@ describe("a dev3 harness turn's context", () => {
 		expect(context.appendSystemPrompt).toHaveLength(2);
 		expect(context.appendSystemPrompt?.[1]).toContain("## Recent dev3 notes on this task");
 		expect(context.appendSystemPrompt?.[1]).toContain("the lock is taken twice");
+	});
+
+	it("reads the response style fresh each turn, Balanced when none is stored, and leaves the system prompt alone", async () => {
+		expect((await harnessTurnContext(ids)).responseStyle).toBe("balanced");
+		const prompts = [];
+		for (const level of ["minimal", "rich"] as const) {
+			vi.mocked(loadSettings).mockResolvedValueOnce({ harnessResponseStyle: level } as GlobalSettings);
+			const context = await harnessTurnContext(ids);
+			expect(context.responseStyle).toBe(level);
+			prompts.push(context.appendSystemPrompt);
+		}
+		expect(prompts[0]).toEqual(prompts[1]);
 	});
 
 	it("gives a task with no folder yet nothing", async () => {

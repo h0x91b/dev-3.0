@@ -677,6 +677,36 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/**
+	 * The user's response style reaches the model as a conversation message: once for a conversation, again only when
+	 * the level changes or a compaction summarised it away. Every call still extends the one before.
+	 */
+	async "response-style"() {
+		const worker = spawnWorker();
+		const turn = (prompt: string, responseStyle: HarnessTurnRequest["responseStyle"]) =>
+			observe(worker, request({ sessionId: "style", prompt, model: { provider: "fake", id: "fake-text" }, ...(responseStyle ? { responseStyle } : {}) }));
+		const first = await turn("one", "balanced");
+		const same = await turn("two", "balanced");
+		const changed = await turn("three", "rich");
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { reserveTokens: 127_990, keepRecentTokens: 1 } }));
+		const compacted = await turn("four", "rich");
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		await worker.terminate();
+		const view = (observed: TurnObservation) => observed.requests.filter((r) => r.meters.length > 0).map((r) => r.raw);
+		return {
+			first: view(first),
+			same: view(same),
+			changed: view(changed),
+			compacted: view(compacted),
+			stored: readFileSync(findHarnessSessionFile(sessionDir, "style") as string, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; customType?: string; details?: { level?: string } })
+				.flatMap((entry) => (entry.type === "custom_message" && entry.customType === "dev3.response-style" ? [entry.details?.level ?? "?"] : [])),
+			users: (await readHarnessTranscript(sessionDir, "style")).messages.filter((m) => m.role === "user").map((m) => (m.role === "user" ? m.text : "")),
+		};
+	},
+
 	/** H10a: the model lists its context, replaces an old tool result, is refused a stacked edit, then drops a whole exchange. */
 	async "context-edit"() {
 		const worker = spawnWorker();

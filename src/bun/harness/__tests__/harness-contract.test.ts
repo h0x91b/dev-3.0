@@ -80,6 +80,7 @@ const SCENARIOS = [
 	"account-models",
 	"shell-credentials",
 	"meter-edges",
+	"response-style",
 	"meter-subscription",
 	"context-edit",
 	"context-fold-block",
@@ -218,6 +219,27 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			"[dev3 meter] message 4 · call 1 · context unknown of 128k tokens · cost so far $0.055",
 			"[dev3 meter] message 4 · call 2 · context 15 of 128k tokens (0%) · cost so far $0.055",
 		]);
+	});
+
+	it("sends the response style as one appended message: per conversation, on a change, and after a compaction", () => {
+		const out = output<{ first: string[][]; same: string[][]; changed: string[][]; compacted: string[][]; stored: string[]; users: string[] }>("response-style");
+		const styleMessages = (raw: string[]) => raw.filter((text) => text.includes("[dev3] Response style:"));
+		const callOf = (calls: string[][]) => calls[calls.length - 1];
+		// Turn one: the prompt, then the style, then the meter.
+		expect(styleMessages(callOf(out.first))).toHaveLength(1);
+		expect(styleMessages(callOf(out.first))[0]).toContain("Response style: Balanced");
+		// Turn two, same level: nothing new, and the call extends turn one's up to its meter.
+		const extends_ = (before: string[], after: string[]) => before.slice(0, -1).every((message, at) => after[at] === message);
+		expect(styleMessages(callOf(out.same))).toHaveLength(1);
+		expect(extends_(callOf(out.first), callOf(out.same))).toBe(true);
+		// Turn three, Rich: one more message, appended; everything before it byte-identical.
+		expect(styleMessages(callOf(out.changed)).map((text) => text.includes("Response style: Rich"))).toEqual([false, true]);
+		expect(extends_(callOf(out.same), callOf(out.changed))).toBe(true);
+		// Turn four compacts first: the style is sent again, since the summary replaced the message.
+		expect(styleMessages(callOf(out.compacted)).some((text) => text.includes("Response style: Rich"))).toBe(true);
+		expect(out.stored).toEqual(["balanced", "rich", "rich"]);
+		// Never shown as something the user typed.
+		expect(out.users).toEqual(["one", "two", "three", "four"]);
 	});
 
 	describe("H10a: the model edits its own context", () => {
