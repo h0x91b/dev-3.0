@@ -424,12 +424,14 @@ All user-facing renderer strings are localized via `src/mainview/i18n/`; locales
 **Framework: Vitest** with `happy-dom` and React Testing Library. Three configs run as three independent processes: `vitest.config.ts` (renderer), `vitest.config.bun.ts` (backend), `vitest.config.cli.ts` (CLI).
 
 ```bash
-bun run test          # renderer + backend + cli in parallel, minus 9 slow e2e files (~6s)
-bun run test:full     # everything incl. slow e2e — what CI runs, and CI is where it runs
+bun run test          # fast tier: renderer + backend + cli in parallel, minus the CI-only files in test-tiers.ts
+bun run test:full     # everything, CI-only tier included — what CI runs, and CI is where it runs
 bun run test:bun      # backend only
 bun run test:cli      # CLI only
 bun run test:watch    # watch mode
 ```
+
+**Two tiers, one list.** `test-tiers.ts` (repo root) is the only place a file leaves the local run: a file that costs ≥ 1 s **and** averages ≥ 100 ms per test (real git, real processes, real timers, heavy mounts) is CI-only; a big file of cheap assertions stays. CI runs every file, sharded, and annotates any fast-tier file that crosses the budget — move it to the list or make it cheaper. A CI-only file still runs locally when you name it: `bunx vitest run --config vitest.config.bun.ts <path>`. Measured 2026-12-20 on a shared 16-core box: 1476 fast-tier files of 1555, ~400 s CPU against ~525 s before; numbers and rule in `decisions/2026/12/20/fast-local-test-tier.md`.
 
 Never run a bare `bun test`: Bun's runner skips these configs, so `HOME` stays real and the CLI suites delete the live `~/.dev3.0` stores. `bunfig.toml` preloads `test-bun-runner-guard.ts`, which refuses the run. A suite that deletes a store file under the data root calls `requireTestSandbox()` from `test-isolation.ts`.
 

@@ -1,5 +1,7 @@
 # What a unit test must earn to stay in the suite
 
+Superseded in part on 2026-12-20 by `decisions/2026/12/20/fast-local-test-tier.md`: slow files are now excluded from `bun run test` (still run on CI); the pruning criteria below stand.
+
 ## Context
 
 `bun run test` had grown to ~24 000 tests in ~1 350 files and ~600 s of CPU per run on a
