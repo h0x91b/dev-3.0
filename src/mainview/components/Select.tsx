@@ -325,6 +325,7 @@ function Select({
 	onOptionDisabledClick,
 	onOpen,
 	searchable,
+	typeToOpen,
 	allowCustom,
 	placeholder,
 	searchPlaceholder,
@@ -352,6 +353,9 @@ function Select({
 	onOpen?: () => void;
 	/** Show a filter field inside the panel. Implied by `allowCustom`. */
 	searchable?: boolean;
+	/** With a filter field: typing on the closed trigger opens the list with
+	 *  that key already in the filter, so the field reads as a search box. */
+	typeToOpen?: boolean;
 	/** Let the typed text commit as the value, so a list the app shipped never
 	 *  caps what the user can enter (model ids, modes, budgets). */
 	allowCustom?: boolean;
@@ -484,8 +488,8 @@ function Select({
 			default: {
 				if (e.key.length !== 1 || e.altKey || e.ctrlKey || e.metaKey) return;
 				if (withSearch) {
-					// Typing on the trigger starts the filter with that key, so a
-					// searchable field reads as a search box without a click first.
+					// Otherwise the panel's input owns typing, once the list is open.
+					if (!typeToOpen) return;
 					e.preventDefault();
 					const seededIndex = allowCustom ? -1 : 0;
 					if (!open) return openList(seededIndex, e.key);

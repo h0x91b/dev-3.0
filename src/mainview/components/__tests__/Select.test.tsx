@@ -137,10 +137,12 @@ function CreatableHarness({
 	onChange,
 	initial = "auto",
 	allowCustom = true,
+	typeToOpen = false,
 }: {
 	onChange?: (v: string) => void;
 	initial?: string;
 	allowCustom?: boolean;
+	typeToOpen?: boolean;
 }) {
 	const [value, setValue] = useState(initial);
 	return (
@@ -148,6 +150,7 @@ function CreatableHarness({
 			value={value}
 			options={modes}
 			searchable
+			typeToOpen={typeToOpen}
 			allowCustom={allowCustom}
 			searchPlaceholder="Filter or type your own"
 			customOptionLabel={(q) => `Use “${q}”`}
@@ -212,10 +215,19 @@ describe("Select — searchable + creatable", () => {
 		expect(screen.getByRole("option", { name: "claude-opus-6" })).toHaveAttribute("aria-selected", "true");
 	});
 
-	it("typing on the closed trigger opens the filter with what was typed", async () => {
+	it("leaves the list closed when typing on the trigger without typeToOpen", async () => {
+		const user = userEvent.setup();
+		render(<CreatableHarness allowCustom={false} />);
+		openBtn().focus();
+		await user.keyboard("x");
+		expect(screen.queryByRole("listbox")).toBeNull();
+		expect(openBtn()).toHaveAttribute("aria-expanded", "false");
+	});
+
+	it("with typeToOpen, typing on the closed trigger opens the filter with what was typed", async () => {
 		const user = userEvent.setup();
 		const onChange = vi.fn();
-		render(<CreatableHarness allowCustom={false} onChange={onChange} />);
+		render(<CreatableHarness allowCustom={false} typeToOpen onChange={onChange} />);
 		openBtn().focus();
 		await user.keyboard("xhi");
 		expect(filterField()).toHaveFocus();

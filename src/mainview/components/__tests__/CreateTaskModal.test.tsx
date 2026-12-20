@@ -228,6 +228,17 @@ describe("CreateTaskModal", () => {
 		expect(screen.queryByRole("option", { name: "Test Project" })).not.toBeInTheDocument();
 	});
 
+	it("opens the project search when the user types on the focused field", async () => {
+		renderModal({ projects: [mockProject, otherProject] });
+
+		screen.getByLabelText("Project").focus();
+		await userEvent.keyboard("oth");
+
+		expect(screen.getByRole("combobox", { name: "Search projects…" })).toHaveValue("oth");
+		expect(screen.getByRole("option", { name: "Other Project" })).toBeInTheDocument();
+		expect(screen.queryByRole("option", { name: "Test Project" })).not.toBeInTheDocument();
+	});
+
 	it("creates the task in the selected project and passes it to Save & Start", async () => {
 		const otherTask = { ...mockTask, projectId: otherProject.id };
 		const dispatch = vi.fn();
