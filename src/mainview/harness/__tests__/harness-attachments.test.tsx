@@ -241,6 +241,22 @@ describe("attaching images to a message (A1)", () => {
 		await waitFor(() => expect(request.editHarnessMessage).toHaveBeenCalledWith({ ...ids, entryId: "u1", text: "look", images: [{ data: "c3RvcmVk1", mimeType: "image/png" }] }));
 	});
 
+	it("names a stored image as a card: its number over the pixel size and file size the host read", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [{ id: "u1", role: "user", at: "", text: "look", images: [{ index: 0, mimeType: "image/png", width: 1440, height: 900, bytes: 217_088 }, { index: 1, mimeType: "image/png" }] }],
+			}),
+		);
+		await renderView();
+		const [sized, bare] = await screen.findAllByTestId("harness-message-image");
+		expect(sized).toHaveTextContent("Image 1");
+		expect(within(sized).getByTestId("harness-message-image-facts")).toHaveTextContent("1440 × 900 · 212 KB");
+		expect(sized).toHaveAccessibleName("Image 1: 1440 × 900 · 212 KB");
+		// A result stored before the host read sizes still has its card, named only by its number.
+		expect(bare).toHaveTextContent(/^Image 2$/);
+		expect(within(bare).queryByTestId("harness-message-image-facts")).toBeNull();
+	});
+
 	it("keeps an image message out of an answered question's card", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({

@@ -55,9 +55,12 @@ function trafficSpeaker(part: HarnessAgentMessagePart): "coordinator" | "peer" {
 	return part.from.kind === "task" && part.from.role === "coordinator" ? "coordinator" : "peer";
 }
 
+/** A message from a person or an agent: a tinted card with a coloured start edge, its tone added per speaker. */
+const MESSAGE_CARD = "min-w-0 rounded-[0.625rem] border-s-[3px] px-3 py-2.5";
+
 const TRAFFIC_TONE = {
-	coordinator: { card: "border-role-coordinator bg-role-coordinator/5", ink: "text-role-coordinator", pill: "bg-role-coordinator/15" },
-	peer: { card: "border-agent bg-agent/5", ink: "text-agent", pill: "bg-agent/15" },
+	coordinator: { card: "border-role-coordinator bg-role-coordinator/[0.06]", ink: "text-role-coordinator", pill: "bg-role-coordinator/15" },
+	peer: { card: "border-agent bg-agent/[0.06]", ink: "text-agent", pill: "bg-agent/15" },
 } as const;
 
 /**
@@ -71,15 +74,15 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 	const roleKey = role ? ROLE_LABEL_KEYS[role] : undefined;
 	const tone = TRAFFIC_TONE[trafficSpeaker(part)];
 	return (
-		<article className={`min-w-0 rounded-e-lg border-s-2 px-3 py-2 ${tone.card}`} data-testid="harness-traffic-message" data-speaker={trafficSpeaker(part)}>
+		<article className={`${MESSAGE_CARD} ${tone.card}`} data-testid="harness-traffic-message" data-speaker={trafficSpeaker(part)}>
 			<h3 className={`flex min-w-0 items-center gap-1.5 text-xs ${tone.ink}`}>
 				<AgentTrafficIcon className="h-3.5 w-3.5 shrink-0" />
 				<span className="shrink-0 font-semibold">
 					{t("harness.trafficFrom")}{" "}
 					{from.kind === "task" ? <TaskRefText text={from.ref} contextProjectId={projectId} taskId={taskId} pathLinks={false} /> : from.label}
 				</span>
-				{from.kind === "task" && from.title && <span className="min-w-0 truncate text-fg-3">{from.title}</span>}
-				{role && <span className={`shrink-0 rounded-full px-1.5 text-micro font-medium ${tone.pill}`}>{roleKey ? t(roleKey) : role}</span>}
+				{from.kind === "task" && from.title && <span className="min-w-0 truncate font-medium">{from.title}</span>}
+				{role && <span className={`shrink-0 rounded-full px-1.5 py-px text-dense font-semibold uppercase tracking-wide ${tone.pill}`}>{roleKey ? t(roleKey) : role}</span>}
 			</h3>
 			{part.subject && <p className="mt-1 text-sm font-medium text-fg text-pretty">{part.subject}</p>}
 			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg-2">
@@ -124,6 +127,8 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 	const rows = (parts ?? [{ kind: "text" as const, text }]).filter((part) => part.kind !== "pasted");
 	const shown = rows.length ? rows : [{ kind: "text" as const, text: "" }];
 	const imagesAt = shown.map((part) => part.kind).lastIndexOf("text");
+	// "Edited" trails the user's own last words, as the mockup's " · edited".
+	const editedHere = (index: number) => !!edited && index === imagesAt;
 	return (
 		<>
 			{shown.map((part, index) => (
@@ -131,12 +136,27 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 					{part.kind === "agent-message" ? (
 						<TrafficCard part={part} projectId={projectId} taskId={taskId} />
 					) : (
-						<article className={`group flex min-w-0 items-start gap-2 rounded-e-lg border-s-2 border-accent bg-accent/5 py-1.5 pe-1.5 ps-3 ${editing ? "opacity-60" : ""}`} data-testid="harness-user-message">
+						<article className={`group ${MESSAGE_CARD} flex items-start gap-2.5 border-accent bg-accent/[0.07] pe-1.5 ${editing ? "opacity-60" : ""}`} data-testid="harness-user-message">
 							<h3 className="sr-only">{t("harness.you")}</h3>
-							<div className="min-w-0 flex-1 py-0.5">
-								{part.text && <p className="whitespace-pre-wrap break-words text-sm text-fg">{part.text}</p>}
-								{index === imagesAt && <MessagePastes projectId={projectId} taskId={taskId} entryId={entryId} at={sentAt} pasted={pasted} folded={foldedPastes} />}
-								{index === imagesAt && <MessageImages projectId={projectId} taskId={taskId} entryId={entryId} at={sentAt} images={images} sent={sentImages} count={imageCount} />}
+							<div className="min-w-0 flex-1">
+								{(part.text || editedHere(index)) && (
+									<p className="whitespace-pre-wrap break-words text-sm text-fg">
+										{part.text}
+										{editedHere(index) && (
+											<span className="whitespace-nowrap text-micro text-fg-3" data-testid="harness-edited">
+												{part.text ? " · " : ""}
+												{t("harness.edited")}
+											</span>
+										)}
+									</p>
+								)}
+								{index === imagesAt && (
+									// Pastes and images share one wrapping row of cards; it collapses when the message has neither.
+									<div className="flex flex-wrap gap-2 pt-2.5 empty:hidden" data-testid="harness-message-attachments">
+										<MessagePastes projectId={projectId} taskId={taskId} entryId={entryId} at={sentAt} pasted={pasted} folded={foldedPastes} />
+										<MessageImages projectId={projectId} taskId={taskId} entryId={entryId} at={sentAt} images={images} sent={sentImages} count={imageCount} />
+									</div>
+								)}
 								{index === imagesAt && <MessageFolds folds={folds} />}
 							</div>
 							{onEdit && !editing && (
@@ -155,11 +175,6 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 								</button>
 							)}
 						</article>
-					)}
-					{edited && index === shown.length - 1 && (
-						<span className="mt-1 block text-xs text-fg-muted" data-testid="harness-edited">
-							{t("harness.edited")}
-						</span>
 					)}
 				</StreamRow>
 			))}
