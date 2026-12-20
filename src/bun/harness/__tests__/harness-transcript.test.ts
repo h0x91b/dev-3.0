@@ -307,9 +307,9 @@ describe("images the user attached (A1)", () => {
 		]);
 		const messages = await readHarnessTranscript(dir, SESSION);
 		expect(messages.map((message) => (message.role === "user" ? { text: message.text, images: message.images } : null))).toEqual([
-			{ text: "Look\n\nand this", images: [{ index: 0, mimeType: "image/png" }, { index: 1, mimeType: "image/jpeg" }] },
+			{ text: "Look\n\nand this", images: [{ index: 0, mimeType: "image/png", bytes: 3008 }, { index: 1, mimeType: "image/jpeg", bytes: 3008 }] },
 			null,
-			{ text: "", images: [{ index: 0, mimeType: "image/png" }] },
+			{ text: "", images: [{ index: 0, mimeType: "image/png", bytes: 3008 }] },
 		]);
 		expect(JSON.stringify(messages)).not.toContain(png.slice(0, 64));
 	});
@@ -317,8 +317,24 @@ describe("images the user attached (A1)", () => {
 	it("indexes images among every image block, as the reader counts them, so one without a type never shifts the rest (review 2693 n3)", async () => {
 		const dir = session([header, user("u1", null, [{ type: "text", text: "Look" }, image(), { type: "image", data: png }, image(png, "image/jpeg")])]);
 		const [message] = await readHarnessTranscript(dir, SESSION);
-		expect(message.role === "user" && message.images).toEqual([{ index: 0, mimeType: "image/png" }, { index: 2, mimeType: "image/jpeg" }]);
+		expect(message.role === "user" && message.images).toEqual([{ index: 0, mimeType: "image/png", bytes: 3008 }, { index: 2, mimeType: "image/jpeg", bytes: 3008 }]);
 		expect(await readUserMessageImage(dir, SESSION, "u1", 2)).toBe(`data:image/jpeg;base64,${png}`);
+	});
+
+	it("tells each image's size and pixel size from its head, cut or kept, and never a size for bytes it cannot place", async () => {
+		const ihdr = Buffer.alloc(8);
+		ihdr.writeUInt32BE(1440, 0);
+		ihdr.writeUInt32BE(900, 4);
+		const real = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), Buffer.from("IHDR"), ihdr, Buffer.alloc(5000, 1)]).toString("base64");
+		const small = Buffer.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 32, 0, 16, 0]).toString("base64");
+		const dir = session([header, user("u1", null, [image(real), image(small, "image/gif"), image("AAAA".repeat(100))])]);
+		const [message] = await readHarnessTranscript(dir, SESSION);
+		expect(message.role === "user" && message.images).toEqual([
+			{ index: 0, mimeType: "image/png", bytes: 5024, width: 1440, height: 900 },
+			{ index: 1, mimeType: "image/gif", bytes: 10, width: 32, height: 16 },
+			{ index: 2, mimeType: "image/png", bytes: 300 },
+		]);
+		expect(JSON.stringify(message)).not.toContain(real.slice(0, 64));
 	});
 
 	it("reads a user message's text and time for the paste reader, and nothing else's", async () => {
