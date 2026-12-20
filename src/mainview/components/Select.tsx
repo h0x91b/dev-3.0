@@ -600,7 +600,8 @@ function Select({
 						}}
 						onChange={(e) => handleInlineChange(e.target.value)}
 						onKeyDown={handleInlineKeyDown}
-						className="flex-1 min-w-0 bg-transparent text-fg outline-none placeholder:text-fg-muted"
+						// The field's own border shows focus; the global ring would draw a second box inside it.
+						className="flex-1 min-w-0 bg-transparent text-fg outline-none focus-visible:outline-none placeholder:text-fg-muted"
 					/>
 					<button
 						type="button"
