@@ -16,7 +16,7 @@ import { api } from "../rpc";
 import { toast } from "../toast";
 import { AgentTrafficIcon } from "./HeaderIcons";
 import { clockMinute, gutterSpeakers, gutterTimes, type RowGlyph, StreamRow } from "../harness/StreamRow";
-import { FixedToolsContext, type ToolGroupCall, ToolStep } from "../harness/ToolStep";
+import { FixedToolsContext, type ToolGroupCall, ToolStep, type ToolStepChoice, type ToolStepChoices, ToolStepChoicesContext } from "../harness/ToolStep";
 import { type CallOutcome, fixedCalls } from "../harness/tool-outcome";
 import { TaskRefText } from "./TaskRefText";
 import type { Route } from "../state";
@@ -534,7 +534,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 	// Consecutive calls of one step fold into a group; a question, a subagent or the agent's words end the step.
 	let step: ToolGroupCall[] = [];
 	const endStep = () => {
-		if (step.length) shown.push(<ToolStep key={`step:${step[0].id}`} calls={step} active={toolsRun} taskId={taskId} />);
+		if (step.length) shown.push(<ToolStep key={`step:${step[0].id}`} calls={step} taskId={taskId} />);
 		step = [];
 	};
 	blocks.forEach((block, index) => {
@@ -827,6 +827,8 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const latestRunId = useRef(liveRunId);
 	latestRunId.current = liveRunId;
 	const [openTools, setOpenTools] = useState<ReadonlySet<string>>(() => new Set());
+	const [stepChoices, setStepChoices] = useState<ReadonlyMap<string, ToolStepChoice>>(() => new Map());
+	const stepChoiceOrder = useRef(0);
 	// On each transcript read, a row opened (in place or as a tab) while its run streamed moves to where that run
 	// stored its call, and a tab of a run that ended unstored stops spinning. Before paint: no frame shows it closed.
 	// Only a read counts: the loading render after a task switch has no transcript, and a run's push is no read.
@@ -844,6 +846,10 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 			const carried = [...current].map((key) => storedItemIdOf(key, storedMessageOf) ?? key);
 			return carried.some((key) => !current.has(key)) ? new Set(carried) : current;
 		});
+		setStepChoices((current) => {
+			const carried = [...current].map(([key, choice]) => [storedItemIdOf(key, storedMessageOf) ?? key, choice] as const);
+			return carried.some(([key]) => !current.has(key)) ? new Map(carried) : current;
+		});
 	}, [taskId, stored]);
 	const openToolsValue = useMemo<OpenTools>(
 		() => ({
@@ -856,6 +862,16 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 				}),
 		}),
 		[openTools],
+	);
+	const stepChoicesValue = useMemo<ToolStepChoices>(
+		() => ({
+			choices: stepChoices,
+			choose: (itemIds, open) => {
+				const order = ++stepChoiceOrder.current;
+				setStepChoices((current) => new Map([...current, ...itemIds.map((id) => [id, { open, order }] as const)]));
+			},
+		}),
+		[stepChoices],
 	);
 	useLayoutEffect(() => {
 		const el = scrollRef.current;
@@ -1149,6 +1165,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 				<div ref={scrollRef} onScroll={onScroll} className="absolute inset-0 overflow-y-auto" data-testid="harness-transcript">
 					<OpenToolsContext.Provider value={openToolsValue}>
 					<FixedToolsContext.Provider value={fixedIds}>
+					<ToolStepChoicesContext.Provider value={stepChoicesValue}>
 					{empty ? (
 						<div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
 							<h2 className="text-sm font-medium text-fg-2 text-balance">{t("harness.emptyTitle")}</h2>
@@ -1188,6 +1205,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 							{decisions.length > 0 && <StreamRow><DecisionMarker taskId={taskId} count={decisions.length} /></StreamRow>}
 						</div>
 					)}
+					</ToolStepChoicesContext.Provider>
 					</FixedToolsContext.Provider>
 					</OpenToolsContext.Provider>
 				</div>
