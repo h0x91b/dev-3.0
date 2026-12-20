@@ -120,3 +120,60 @@ describe("native multipane record", () => {
 		expect(listCoordinatorIds()).toEqual(["alpha", "beta"]);
 	});
 });
+
+describe("native multipane record mainHalf", () => {
+	const applied = (record: NativeMultipaneRecord) => ({
+		kind: "applied" as const,
+		layout: record.layout,
+		grid: { cols: 120, rows: 40 },
+		reported: { cols: 60, rows: 40 },
+	});
+	const parseWith = (mainHalf: unknown) => parseMultipaneRecord(JSON.stringify({ ...twoPaneRecord(), mainHalf }));
+
+	it("round-trips every kind and keeps every other field valid", () => {
+		const base = twoPaneRecord();
+		for (const mainHalf of [applied(base), { ...applied(base), reported: null }, { kind: "manual" as const }, { kind: "pending" as const }]) {
+			const record = parseWith(mainHalf)!;
+			expect(JSON.parse(serializeMultipaneRecord(record))).toEqual({ ...base, mainHalf });
+		}
+	});
+
+	it("a record without the field parses with the field absent", () => {
+		expect(parseMultipaneRecord(serializeMultipaneRecord(twoPaneRecord()))).not.toHaveProperty("mainHalf");
+	});
+
+	it("a malformed or unknown value is absent and never makes the record unreadable", () => {
+		const base = twoPaneRecord();
+		const bad: unknown[] = [
+			"manual",
+			42,
+			[],
+			{},
+			{ kind: "future-kind" },
+			{ kind: "applied" },
+			{ ...applied(base), layout: "not json" },
+			{ ...applied(base), layout: JSON.stringify({ root: null }) },
+			{ ...applied(base), grid: { cols: 0, rows: 40 } },
+			{ ...applied(base), grid: { cols: 1.5, rows: 40 } },
+			{ ...applied(base), grid: null },
+			{ ...applied(base), reported: { cols: -1, rows: 3 } },
+			{ ...applied(base), reported: "x" },
+		];
+		for (const mainHalf of bad) {
+			const record = parseWith(mainHalf);
+			expect(record, JSON.stringify(mainHalf)).not.toBeNull();
+			expect(record).toEqual(base);
+		}
+	});
+
+	it("keeps a stored tree whose panes are not the record's current panes", () => {
+		const base = twoPaneRecord();
+		const stale = serializeSplitTree(splitPane(splitPane(createSplitTree(), "pane-1", "horizontal"), "pane-2", "vertical"));
+		expect(parseWith({ ...applied(base), layout: stale })?.mainHalf).toMatchObject({ tree: JSON.parse(stale) });
+	});
+
+	it("ignores unknown fields when reading a newer record", () => {
+		const base = twoPaneRecord();
+		expect(parseMultipaneRecord(JSON.stringify({ ...base, futureField: { a: 1 } }))).toEqual(base);
+	});
+});

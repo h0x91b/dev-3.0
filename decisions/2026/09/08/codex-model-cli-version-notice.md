@@ -1,5 +1,8 @@
 # Codex model/CLI mismatch is a notice, not a gate
 
+> Corrected on 2026-12-19 by `decisions/2026/12/19/codex-default-follows-newest-listed-model.md`: `codex-default` now
+> pins `gpt-6.3-astra` (CLI floor 0.177.0), not `gpt-6-astra`. The decision below is keyed by model and still holds.
+
 ## Context
 
 The default Codex preset (`codex-default`) pins `gpt-6-astra`. On a Codex CLI

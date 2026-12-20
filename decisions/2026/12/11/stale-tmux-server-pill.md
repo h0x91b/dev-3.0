@@ -1,5 +1,13 @@
 # A mirror that outlived its bundle is stale, and the warning is a header pill
 
+> Superseded in part on 2026-12-18 by `decisions/2026/12/18/tmux-server-runs-from-a-cdhash-keyed-clone.md`: new servers run
+> from a build-keyed clone, whose single link is its normal state, so `orphaned` applies only to legacy inode-named mirrors.
+
+> Superseded in part on 2026-12-18 by `decisions/2026/12/18/restart-terminals-only-on-tmux-version-change.md`: the pill no longer reads the server's file.
+> An orphaned mirror, a deleted file and another copy's tmux raise nothing; only a tmux version change does.
+
+Superseded in part on 2026-12-18 by `decisions/2026/12/18/tmux-restart-restores-live-sessions.md`: the pill is icon-only at every width, and a restart resumes the agents it ends.
+
 ## Context
 
 On 2026-12-02, 12-08 and 12-10 the user's Macs lost `~/Documents` in every task terminal after

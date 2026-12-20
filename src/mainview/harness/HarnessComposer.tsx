@@ -1,11 +1,21 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { HarnessAccountStatus, HarnessComposerState, HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
+import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessThinkingLevel, type HarnessUsage } from "../../shared/harness-conversation";
+import type { AgentSkillInfo } from "../../shared/types";
 import { useT, type TranslationKey } from "../i18n";
 import { api } from "../rpc";
 import type { Route } from "../state";
 import { isTouchPrimary } from "../utils/platform";
-import HarnessModelMenu from "./HarnessModelMenu";
+import { matchesShortcut } from "../keymap";
+import { type ComposerCommandName, composerSuggestions, matchModel, matchThinkingLevel, parseComposerCommand, suggestionQuery, type ComposerSuggestion } from "./composer-commands";
+import { HARNESS_COLUMN } from "./column";
+import { COMPOSER_ROW_GAP, HIT_ICON, PILL_HIT_TARGET, ROUND_HIT_TARGET, TOUCH_TARGET } from "./touch-target";
+import ComposerUsageMeter from "./ComposerUsageMeter";
+import HarnessAccountName from "./HarnessAccountName";
+import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
+import { admitImages, hasFiles, filesOf, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
+import { chipText, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage, windowRefusal } from "./composer-pastes";
+import { AttachmentTray } from "./AttachmentTray";
 
 const NO_ACCOUNT_MESSAGE = {
 	none: "harness.noAccount",
@@ -17,20 +27,69 @@ const NO_ACCOUNT_MESSAGE = {
 
 /** Drafts outlive switching tasks, never the app. */
 const drafts = new Map<string, string>();
+/** What a message carries besides its words. */
+interface Attachments {
+	images: TrayImage[];
+	pastes: TrayPaste[];
+}
+const NO_ATTACHMENTS: Attachments = { images: [], pastes: [] };
+/** Attachments wait with the draft, the oldest tasks' dropped past a size bound (review 2693 W3). */
+const attachmentDrafts = new Map<string, Attachments>();
+/** Tasks whose draft attachments that bound dropped: their tray says so when they show again (review 2693 n5). */
+const clearedDrafts = new Set<string>();
+export const MAX_DRAFT_ATTACHMENT_BYTES = 32 * 1024 * 1024;
+/** Pasted text counts as it sits in memory: two bytes a character. */
+const draftBytes = ({ images, pastes }: Attachments) => images.reduce((bytes, image) => bytes + image.bytes, 0) + pastes.reduce((bytes, paste) => bytes + paste.text.length * 2, 0);
+export function rememberAttachmentDraft(taskId: string, draft: Attachments): void {
+	attachmentDrafts.delete(taskId);
+	clearedDrafts.delete(taskId);
+	if (draft.images.length === 0 && draft.pastes.length === 0) return;
+	attachmentDrafts.set(taskId, draft);
+	let total = [...attachmentDrafts.values()].reduce((sum, each) => sum + draftBytes(each), 0);
+	for (const [key, each] of attachmentDrafts) {
+		if (total <= MAX_DRAFT_ATTACHMENT_BYTES || key === taskId) break;
+		attachmentDrafts.delete(key);
+		clearedDrafts.add(key);
+		total -= draftBytes(each);
+	}
+}
+/** Tests only: whether a task's draft still holds attachments. */
+export function _hasAttachmentDraft(taskId: string): boolean {
+	return attachmentDrafts.has(taskId);
+}
 /** The message this window last sent per task, until its turn shows whether the prompt reached the model. */
-const sent = new Map<string, { text: string; runId: string | null }>();
+const sent = new Map<string, { text: string; runId: string | null } & Attachments>();
 
 /** Tests only: what the composer remembers lives for the app, so each test starts without it. */
 export function _resetComposerMemory(): void {
 	drafts.clear();
+	attachmentDrafts.clear();
+	clearedDrafts.clear();
 	sent.clear();
+	modelCache.clear();
+	skillList = null;
 }
 /** Models per account as last listed: shown at once, refreshed each time the list opens. */
 const modelCache = new Map<string, HarnessModelOption[]>();
+/** The skills a turn loads, listed once per app: they change only when the user installs one. */
+let skillList: Promise<AgentSkillInfo[]> | null = null;
+function harnessSkills(): Promise<AgentSkillInfo[]> {
+	skillList ??= Promise.resolve().then(() => api.request.listHarnessSkills({})).catch(() => {
+		skillList = null;
+		return [];
+	});
+	return skillList;
+}
 
 const MAX_INPUT_HEIGHT_PX = 200;
-/** Touch and narrow screens get a 44px target (bible §12), in px: the app scales rem down on a phone. */
-const TOUCH_TARGET = "max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
+
+/** The user's newest message, being edited in the composer (H8 item 8). */
+export interface HarnessEdit {
+	entryId: string;
+	text: string;
+	images?: HarnessMessageImage[];
+	pastes?: HarnessPastedPart[];
+}
 
 interface HarnessComposerProps {
 	projectId: string;
@@ -50,26 +109,141 @@ interface HarnessComposerProps {
 	onWake?: () => Promise<void>;
 	/** A model for the next turns (null: the account's default); the account is fixed per variant. */
 	onModel: (model: HarnessModelRef | null) => Promise<void>;
+	/** An effort for the next turns (null: the account's default). */
+	onThinkingLevel: (level: HarnessThinkingLevel | null) => Promise<void>;
 	navigate: (route: Route) => void;
+	/** The message box, for the view to focus (an ask_user question answered in the user's own words). */
+	inputRef?: RefObject<HTMLTextAreaElement | null>;
+	/** The message being edited: Send replaces it, Cancel or Escape gives the draft back. */
+	editing?: HarnessEdit | null;
+	/** Edit the newest message (↑ in an empty box); absent while it cannot be edited. */
+	onEditLast?: () => void;
+	onEditEnd?: () => void;
+	/** Set by the composer: images dropped anywhere on the conversation land in its tray. */
+	dropRef?: MutableRefObject<((files: File[]) => void) | null>;
 }
 
-function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, navigate }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, dropRef }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => drafts.get(taskId) ?? "");
+	const [images, setImages] = useState<TrayImage[]>(() => attachmentDrafts.get(taskId)?.images ?? []);
+	const imagesRef = useRef(images);
+	imagesRef.current = images;
+	const [pastes, setPastes] = useState<TrayPaste[]>(() => attachmentDrafts.get(taskId)?.pastes ?? []);
+	const pastesRef = useRef(pastes);
+	pastesRef.current = pastes;
+	const [refused, setRefused] = useState<TrayRefusal[]>([]);
+	const [dragging, setDragging] = useState(false);
+	const fileInput = useRef<HTMLInputElement>(null);
 	const [sending, setSending] = useState(false);
+	const [loadingAttachments, setLoadingAttachments] = useState(false);
 	const [sentRunId, setSentRunId] = useState<string | null>(null);
 	const [waking, setWaking] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [models, setModels] = useState<HarnessModelOption[] | null>(null);
 	const [modelsFailed, setModelsFailed] = useState(false);
-	const inputRef = useRef<HTMLTextAreaElement>(null);
+	const [usage, setUsage] = useState<HarnessUsage | null>(null);
+	const [usageError, setUsageError] = useState<string | null>(null);
+	const [skills, setSkills] = useState<AgentSkillInfo[]>([]);
+	const [caret, setCaret] = useState(0);
+	const [activeIndex, setActiveIndex] = useState(0);
+	const [dismissedAt, setDismissedAt] = useState<string | null>(null);
+	const [chipOpen, setChipOpen] = useState<SettingsChipOpen | null>(null);
+	/** Bumped by `/usage`: the meter opens its panel. */
+	const [usageOpen, setUsageOpen] = useState(0);
+	const openChip = (view: SettingsChipOpen["view"], focus?: SettingsChipOpen["focus"]) => setChipOpen((current) => ({ view, focus, n: (current?.n ?? 0) + 1 }));
+	const listId = useId();
+	const ownInputRef = useRef<HTMLTextAreaElement>(null);
+	const inputRef = givenInputRef ?? ownInputRef;
 	const { choice, account } = composer;
 	const running = runningRunId !== null;
 
 	useEffect(() => {
+		const draft = attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS;
 		setText(drafts.get(taskId) ?? "");
+		setImages(draft.images);
+		setPastes(draft.pastes);
+		setRefused(clearedDrafts.delete(taskId) ? ["cleared"] : []);
 		setError(null);
+		setUsage(null);
 	}, [taskId]);
+
+	// Editing borrows the box: the draft waits and comes back when the edit is sent or cancelled.
+	const stash = useRef<string | null>(null);
+	const stashedAttachments = useRef<Attachments | null>(null);
+	const original = useRef("");
+	const endedHere = useRef(false);
+	const endEdit = () => {
+		endedHere.current = true;
+		onEditEnd?.();
+	};
+	useEffect(() => {
+		if (editing) {
+			stash.current ??= drafts.get(taskId) ?? "";
+			stashedAttachments.current ??= attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS;
+			original.current = editing.text;
+			endedHere.current = false;
+			setText(editing.text);
+			updateImages([]);
+			updatePastes([]);
+			setRefused([]);
+			setError(null);
+			const entryId = editing.entryId;
+			const storedImages = editing.images ?? [];
+			const storedPastes = editing.pastes ?? [];
+			if (storedImages.length || storedPastes.length) {
+				// Send waits for them: an edit sent before they land would drop them (review 2693 N5).
+				setLoadingAttachments(true);
+				void Promise.all([
+					storedImages.length ? trayFromMessage(projectId, taskId, entryId, storedImages) : { images: [], reads: [] },
+					storedPastes.length ? trayPastesFromMessage(projectId, taskId, entryId, storedPastes) : { pastes: [], reads: [] },
+				]).then(([loaded, loadedPastes]) => {
+					if (editingId.current !== entryId) return;
+					setLoadingAttachments(false);
+					// The stored ones first; what was attached meanwhile only where the limits leave room (review 2693 n4).
+					const meanwhile = imagesRef.current;
+					const admitted = admitImages(loaded.images, meanwhile.map((image) => ({ type: image.mimeType, size: image.bytes })));
+					updateImages([...loaded.images, ...admitted.admitted.map((index) => meanwhile[index])]);
+					const kept = [...loadedPastes.pastes];
+					const pasteRefused: TrayRefusal[] = [];
+					for (const paste of pastesRef.current) {
+						const reason = pasteRefusal(kept, inputRef.current?.value ?? "", paste.text);
+						if (reason) pasteRefused.push(reason);
+						else kept.push(paste);
+					}
+					updatePastes(kept);
+					setRefused([...new Set([...missedReads([...loaded.reads, ...loadedPastes.reads]), ...admitted.refused, ...pasteRefused])]);
+				});
+			}
+			requestAnimationFrame(() => {
+				const input = inputRef.current;
+				input?.focus();
+				input?.setSelectionRange(editing.text.length, editing.text.length);
+			});
+		} else if (stash.current !== null) {
+			// An edit ended from outside (a turn started) keeps its typed text, merged like a not-run send.
+			const kept = !endedHere.current && text.trim() && text !== original.current;
+			const restored = kept && stash.current.trim() ? `${text}\n\n${stash.current}` : kept ? text : stash.current;
+			setText(restored);
+			drafts.set(taskId, restored);
+			stash.current = null;
+			setImages(stashedAttachments.current?.images ?? []);
+			setPastes(stashedAttachments.current?.pastes ?? []);
+			setRefused([]);
+			setLoadingAttachments(false);
+			stashedAttachments.current = null;
+		}
+	}, [editing?.entryId]);
+	const editingId = useRef<string | null>(null);
+	editingId.current = editing?.entryId ?? null;
+
+	useEffect(() => {
+		let live = true;
+		void harnessSkills().then((list) => live && setSkills(list));
+		return () => {
+			live = false;
+		};
+	}, []);
 
 	useEffect(() => {
 		setModels(choice ? (modelCache.get(choice.accountId) ?? null) : null);
@@ -83,9 +257,45 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		input.style.height = `${Math.min(input.scrollHeight, MAX_INPUT_HEIGHT_PX)}px`;
 	}, [text]);
 
+	// An edit's attachments are not the draft: the draft is what comes back afterwards.
+	const updateImages = (next: TrayImage[]) => {
+		setImages(next);
+		imagesRef.current = next;
+		if (!editing) rememberAttachmentDraft(taskId, { images: next, pastes: pastesRef.current });
+	};
+	const updatePastes = (next: TrayPaste[]) => {
+		setPastes(next);
+		pastesRef.current = next;
+		if (!editing) rememberAttachmentDraft(taskId, { images: imagesRef.current, pastes: next });
+	};
+	const attach = async (files: File[]) => {
+		if (files.length === 0) return;
+		const { images: added, refused: why } = await readImageFiles(imagesRef.current, files);
+		updateImages([...imagesRef.current, ...added]);
+		setRefused(why);
+	};
+	const removeImage = (key: string) => {
+		updateImages(imagesRef.current.filter((image) => image.key !== key));
+		setRefused([]);
+	};
+	const removePaste = (key: string) => {
+		updatePastes(pastesRef.current.filter((paste) => paste.key !== key));
+		setRefused([]);
+		inputRef.current?.focus();
+	};
+	const attachable = !!choice && !newerVersion && !hibernated;
+	useEffect(() => {
+		if (!dropRef) return;
+		dropRef.current = attachable ? (files) => void attach(files) : null;
+		return () => {
+			dropRef.current = null;
+		};
+	});
+
 	const updateText = (value: string) => {
 		setText(value);
-		drafts.set(taskId, value);
+		// An edit's text is not the draft: the draft is what comes back afterwards.
+		if (!editing) drafts.set(taskId, value);
 		if (error) setError(null);
 	};
 
@@ -96,25 +306,74 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		sent.delete(taskId);
 		if (!lastEnd.notRun) return;
 		const typed = drafts.get(taskId) ?? "";
-		updateText(typed.trim() ? `${mine.text}\n\n${typed}` : mine.text);
+		const restored = typed.trim() ? `${mine.text}\n\n${typed}` : mine.text;
+		updateText(restored);
+		// The draft's own attachments join only where the limits leave room, as during an edit's load (review 2701 N3).
+		const draft = attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS;
+		const why: TrayRefusal[] = [];
+		if (mine.images.length) {
+			const admitted = admitImages(mine.images, draft.images.map((image) => ({ type: image.mimeType, size: image.bytes })));
+			updateImages([...mine.images, ...admitted.admitted.map((index) => draft.images[index])]);
+			why.push(...admitted.refused);
+		}
+		if (mine.pastes.length) {
+			const kept = [...mine.pastes];
+			for (const paste of draft.pastes) {
+				const reason = pasteRefusal(kept, restored, paste.text);
+				if (reason) why.push(reason);
+				else kept.push(paste);
+			}
+			updatePastes(kept);
+		}
+		if (why.length) setRefused([...new Set(why)]);
 	}, [lastEnd, sentRunId, taskId]);
 
-	const loadModels = () => {
+	// The chip shows how full the context is: read when the task opens and again at each turn's end.
+	const readUsage = (current = () => true) =>
+		api.request.getHarnessUsage({ projectId, taskId }).then(
+			(next) => {
+				if (!current()) return;
+				setUsage(next);
+				setUsageError(null);
+			},
+			(err) => current() && setUsageError(String((err as Error)?.message ?? err)),
+		);
+	useEffect(() => {
 		if (!choice) return;
+		let current = true;
+		void readUsage(() => current);
+		return () => {
+			current = false;
+		};
+	}, [taskId, lastEnd, choice?.accountId]);
+
+	const loadModels = (): Promise<HarnessModelOption[] | null> => {
+		if (!choice) return Promise.resolve(null);
 		const accountId = choice.accountId;
-		api.request.listHarnessModels({ accountId }).then(
+		return api.request.listHarnessModels({ accountId }).then(
 			(list) => {
 				modelCache.set(accountId, list);
 				setModels(list);
 				setModelsFailed(false);
+				return list;
 			},
-			() => setModelsFailed(true),
+			() => {
+				setModelsFailed(true);
+				return null;
+			},
 		);
 	};
 
 	const chooseModel = (model: HarnessModelRef | null) => {
 		onModel(model).catch((err) => setError(t("harness.modelChangeFailed", { error: String((err as Error)?.message ?? err) })));
 	};
+	const chooseThinkingLevel = (level: HarnessThinkingLevel | null) => {
+		onThinkingLevel(level).catch((err) => setError(t("harness.effortChangeFailed", { error: String((err as Error)?.message ?? err) })));
+	};
+	// The chip needs the model's name, window and effort levels: listed once per account, then on each open.
+	useEffect(() => {
+		if (choice && !modelCache.has(choice.accountId)) void loadModels();
+	}, [choice?.accountId]);
 
 	const writable = !!choice && !newerVersion && !hibernated;
 
@@ -130,16 +389,131 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 			setWaking(false);
 		}
 	};
-	const canSend = writable && !running && !sending && text.trim().length > 0;
+	// Text typed after a paste can still pass the limit: Send waits, and the tray says why (review 2701 W1).
+	const overLimit = pastes.length > 0 && overMessageLimit(text, pastes);
+	const chosenModel = choice?.model ? models?.find((model) => model.provider === choice.model?.provider && model.id === choice.model?.id) : models?.[0];
+	// Checked again on every model switch: the same draft goes to a model whose context holds it.
+	const tooBig = overLimit ? null : windowRefusal(text, pastes, chosenModel);
+	const canSend = writable && !running && !sending && !loadingAttachments && !overLimit && !tooBig && (text.trim().length > 0 || images.length > 0 || pastes.length > 0);
+	// An edit is a message, and so is anything with attachments: `/compact` and the other commands are not offered in its place.
+	const command = editing || images.length > 0 || pastes.length > 0 ? null : parseComposerCommand(text);
+	const blindModel = chosenModel && !chosenModel.images ? chosenModel.name : null;
+	const payload = () => ({
+		...(images.length ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}),
+		...(pastes.length ? { pastes: pastes.map((paste) => paste.text) } : {}),
+	});
+	// Reading usage or picking a model or effort touches no turn, so they work while one runs.
+	const canRun = command !== null && writable && !sending && (command.name !== "compact" || !running);
+
+	const query = writable ? suggestionQuery(text, caret) : null;
+	const suggestions = query !== null && dismissedAt !== text ? composerSuggestions(query, skills) : [];
+	const suggesting = suggestions.length > 0;
+	const active = Math.min(activeIndex, suggestions.length - 1);
+
+	useEffect(() => {
+		if (suggesting) document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: "nearest" });
+	}, [suggesting, active, listId]);
+
+	const accept = (suggestion: ComposerSuggestion) => {
+		const input = inputRef.current;
+		const rest = text.slice(input?.selectionStart ?? text.length);
+		const next = suggestion.insert + rest.replace(/^\S*/, "");
+		updateText(next);
+		setActiveIndex(0);
+		requestAnimationFrame(() => {
+			if (!input) return;
+			input.focus();
+			input.setSelectionRange(suggestion.insert.length, suggestion.insert.length);
+			setCaret(suggestion.insert.length);
+		});
+	};
+
+	const runCommand = async (name: ComposerCommandName, args: string) => {
+		setSending(true);
+		setError(null);
+		try {
+			if (name === "compact") {
+				try {
+					await api.request.compactHarnessConversation({ projectId, taskId, instructions: args });
+					updateText("");
+				} catch (err) {
+					setError(t("harness.compactFailed", { error: String((err as Error)?.message ?? err) }));
+				}
+			} else if (name === "usage") {
+				updateText("");
+				setUsageOpen((n) => n + 1);
+			} else if (name === "thinking") {
+				const level = args ? matchThinkingLevel(args) : undefined;
+				if (level === "none") setError(t("harness.effortNoMatch", { query: args }));
+				else {
+					updateText("");
+					if (level === undefined) openChip("main", "effort");
+					else chooseThinkingLevel(level);
+				}
+			} else if (!args) {
+				updateText("");
+				openChip("model");
+			} else {
+				const list = (await loadModels()) ?? models ?? [];
+				const match = matchModel(list, args);
+				if (match === "none") setError(t("harness.modelNoMatch", { query: args }));
+				else if (match === "many") {
+					setError(t("harness.modelManyMatch", { query: args }));
+					openChip("model");
+				} else {
+					updateText("");
+					chooseModel(match);
+				}
+			}
+		} finally {
+			setSending(false);
+		}
+	};
+
+	const sendEdit = async (edit: HarnessEdit) => {
+		setSending(true);
+		setError(null);
+		sent.set(taskId, { text, images, pastes, runId: null });
+		// Its own turn may start before the answer lands: that end is a send, not an interruption.
+		endedHere.current = true;
+		try {
+			const { runId } = await api.request.editHarnessMessage({ projectId, taskId, entryId: edit.entryId, text, ...payload() });
+			rememberSentImages(taskId, runId, images);
+			const mine = sent.get(taskId);
+			if (mine?.text === text) mine.runId = runId;
+			setSentRunId(runId);
+			endEdit();
+		} catch (err) {
+			sent.delete(taskId);
+			endedHere.current = false;
+			// Still editing: the edited text is not lost.
+			setError(t("harness.editFailed", { error: String((err as Error)?.message ?? err) }));
+		} finally {
+			setSending(false);
+			inputRef.current?.focus();
+		}
+	};
 
 	const send = async () => {
+		if (editing) {
+			if (canSend) await sendEdit(editing);
+			return;
+		}
+		if (command) {
+			if (canRun) await runCommand(command.name, command.args);
+			return;
+		}
 		if (!canSend) return;
 		setSending(true);
 		setError(null);
-		sent.set(taskId, { text, runId: null });
+		sent.set(taskId, { text, images, pastes, runId: null });
 		try {
-			const { runId } = await api.request.sendHarnessMessage({ projectId, taskId, text });
+			const { runId } = await api.request.sendHarnessMessage({ projectId, taskId, text, ...payload() });
+			rememberSentImages(taskId, runId, images);
 			updateText("");
+			updateImages([]);
+			updatePastes([]);
+			setRefused([]);
 			const mine = sent.get(taskId);
 			if (mine?.text === text) mine.runId = runId;
 			setSentRunId(runId);
@@ -158,6 +532,39 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	};
 
 	const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+		if (suggesting && !e.nativeEvent.isComposing) {
+			if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+				e.preventDefault();
+				const step = e.key === "ArrowDown" ? 1 : -1;
+				setActiveIndex((active + step + suggestions.length) % suggestions.length);
+				return;
+			}
+			if (e.key === "Tab" || (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.shiftKey)) {
+				const chosen = suggestions[active];
+				// A command typed in full runs on Enter instead of being offered again.
+				if (!(e.key === "Enter" && chosen.insert.trim() === text.trim() && command)) {
+					e.preventDefault();
+					accept(chosen);
+					return;
+				}
+			}
+			if (e.key === "Escape") {
+				e.preventDefault();
+				setDismissedAt(text);
+				return;
+			}
+		}
+		if (editing && e.key === "Escape" && !e.nativeEvent.isComposing) {
+			e.preventDefault();
+			endEdit();
+			return;
+		}
+		// typing: false — this box is the field; its own bare ↑ is meant for it, not left to typing.
+		if (!editing && onEditLast && text === "" && !e.nativeEvent.isComposing && matchesShortcut(e.nativeEvent, "harness-edit-last", { typing: false })) {
+			e.preventDefault();
+			onEditLast();
+			return;
+		}
 		if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
 		const explicit = e.metaKey || e.ctrlKey;
 		// On a phone Enter is a newline; Send sends. Elsewhere Shift+Enter is the newline.
@@ -167,9 +574,51 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		}
 	};
 
+	const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+		const files = filesOf(e.clipboardData?.files);
+		if (files.length === 0) return pasteText(e);
+		if (!attachable) return;
+		// A page's caption still pastes; a copied file's own name is not text the user meant (review 2693 N6).
+		const pasted = e.clipboardData.types.includes("text/plain") ? e.clipboardData.getData("text/plain").trim() : "";
+		const names = new Set(files.map((file) => file.name));
+		if (!pasted || pasted.split(/\r?\n/).every((line) => names.has(line.trim()))) e.preventDefault();
+		void attach(files);
+	};
+	// A long paste becomes a chip instead of filling the box (A2); a short one types as always.
+	const pasteText = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+		if (!attachable) return;
+		const pasted = chipText(e.clipboardData?.getData("text/plain") ?? "");
+		if (pasted === null) return;
+		e.preventDefault();
+		const reason = pasteRefusal(pastesRef.current, text, pasted);
+		if (reason) return setRefused([reason]);
+		updatePastes([...pastesRef.current, trayPaste(pasted)]);
+		setRefused([]);
+	};
+	// Its own drop: never the worktree upload the terminal does, and never the browser opening the file.
+	const onDragOver = (e: DragEvent<HTMLDivElement>) => {
+		if (!hasFiles(e.dataTransfer)) return;
+		e.preventDefault();
+		e.stopPropagation();
+		if (attachable) setDragging(true);
+	};
+	const onDrop = (e: DragEvent<HTMLDivElement>) => {
+		if (!hasFiles(e.dataTransfer)) return;
+		e.preventDefault();
+		e.stopPropagation();
+		setDragging(false);
+		if (attachable) void attach(filesOf(e.dataTransfer.files));
+	};
+
 	return (
-		<div className="dev3-ui border-t border-edge bg-base px-3 pb-3 pt-2" data-testid="harness-composer">
-			<div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+		<div
+			className="dev3-ui bg-base pb-3 pt-2"
+			data-testid="harness-composer"
+			onDragOver={onDragOver}
+			onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDragging(false)}
+			onDrop={onDrop}
+		>
+			<div className={`${HARNESS_COLUMN} flex flex-col gap-2`}>
 				{newerVersion && (
 					<p className="text-xs text-fg-2 text-pretty" data-testid="harness-newer-version">
 						{t("harness.newerVersion")}
@@ -205,63 +654,155 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						)}
 					</div>
 				)}
-				<div className="flex items-end gap-2">
+				{editing && (
+					<div className="flex items-center gap-2 text-xs text-fg-2" data-testid="harness-editing">
+						<span id="harness-editing-note" className="min-w-0 flex-1 text-pretty">{t("harness.editing")}</span>
+						<button type="button" onClick={endEdit} className={`ghost shrink-0 px-2 py-1 text-xs ${TOUCH_TARGET}`} data-testid="harness-edit-cancel">
+							{t("harness.editCancel")}
+						</button>
+					</div>
+				)}
+				<div
+					className={`relative flex flex-col gap-1 rounded-[22px] border border-edge bg-raised p-1.5 shadow-[0_10px_30px_rgb(var(--dev3-shadow)/0.14)] transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent/15 ${dragging ? "ring-2 ring-accent/60" : ""}`}
+					data-testid="harness-composer-box"
+					data-composer-card
+					data-dragging={dragging || undefined}
+				>
+					{suggesting && (
+						<div
+							id={listId}
+							role="listbox"
+							aria-label={t("harness.suggestions")}
+							data-open=""
+							className="popover"
+							style={{ position: "absolute", bottom: "calc(100% + 4px)", left: 0, right: 0, maxWidth: "none", maxHeight: "16rem" }}
+							data-testid="harness-suggestions"
+						>
+							{suggestions.map((suggestion, index) => (
+								<button
+									key={suggestion.key}
+									id={`${listId}-${index}`}
+									type="button"
+									role="option"
+									tabIndex={-1}
+									aria-selected={index === active}
+									className={index === active ? "!bg-accent/15" : undefined}
+									onMouseMove={() => setActiveIndex(index)}
+									// Keeps the caret in the message box.
+									onMouseDown={(e) => e.preventDefault()}
+									onClick={() => accept(suggestion)}
+								>
+									<span className="shrink-0 font-medium">{suggestion.label}</span>
+									<span className="truncate text-xs text-fg-muted">{typeof suggestion.description === "string" ? suggestion.description : t(suggestion.description.key)}</span>
+								</button>
+							))}
+						</div>
+					)}
+					<div className="px-1 pt-1 empty:hidden">
+						<AttachmentTray images={images} pastes={pastes} refused={overLimit ? [...refused, "messageTotal"] : refused} tooBig={tooBig} blindModel={blindModel} onRemoveImage={removeImage} onRemovePaste={removePaste} />
+					</div>
 					<textarea
 						ref={inputRef}
 						rows={1}
 						value={text}
 						disabled={!writable}
-						onChange={(e) => updateText(e.target.value)}
+						onChange={(e) => {
+							updateText(e.target.value);
+							setCaret(e.target.selectionStart);
+						}}
+						onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
 						onKeyDown={onKeyDown}
+						onPaste={onPaste}
 						aria-label={t("harness.composerLabel")}
-						aria-describedby={error ? "harness-send-error" : undefined}
+						aria-describedby={[editing ? "harness-editing-note" : "", error ? "harness-send-error" : ""].filter(Boolean).join(" ") || undefined}
+						aria-autocomplete="list"
+						aria-controls={suggesting ? listId : undefined}
+						aria-activedescendant={suggesting ? `${listId}-${active}` : undefined}
 						placeholder={t(questionPending ? "harness.answerPlaceholder" : approvalPending ? "harness.approvalPlaceholder" : "harness.composerPlaceholder")}
-						className="min-h-[2.5rem] flex-1 resize-none text-base sm:text-sm"
+						className="max-h-[11rem] min-h-[2.75rem] w-full resize-none !border-0 !bg-transparent px-2 pb-1 pt-2 text-base focus:shadow-none focus-visible:outline-none sm:text-sm"
 						data-testid="harness-composer-input"
 					/>
-					{running ? (
-						<button
-							type="button"
-							onClick={stop}
-							className={`flex h-10 shrink-0 items-center gap-1.5 text-sm ${TOUCH_TARGET}`}
-							data-testid="harness-stop"
-						>
-							<span aria-hidden className="h-2.5 w-2.5 rounded-[2px] bg-fg-2" />
-							{t("harness.stop")}
-						</button>
-					) : (
-						<button
-							type="button"
-							onClick={() => void send()}
-							disabled={!canSend}
-							className={`primary h-10 shrink-0 text-sm ${TOUCH_TARGET}`}
-							data-testid="harness-send"
-						>
-							{t("harness.send")}
-						</button>
-					)}
-				</div>
-				{account && (
-					<div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-						{account.label !== null && (
-							<span className="flex min-w-0 items-center gap-1.5 text-fg-muted" data-testid="harness-account">
-								{t("harness.account")}
-								<span className="streamer-private truncate text-fg-2">{account.label}</span>
-							</span>
-						)}
+					<div className={`flex min-w-0 items-center gap-1.5 ${COMPOSER_ROW_GAP}`}>
 						{choice && (
-							<div className="min-w-0 max-w-[18rem]">
-								<HarnessModelMenu
-									model={choice.model}
-									models={models}
-									failed={modelsFailed}
-									triggerClassName={TOUCH_TARGET}
-									onOpen={loadModels}
-									onChange={chooseModel}
+							<>
+								<button
+									type="button"
+									disabled={!attachable}
+									onClick={() => fileInput.current?.click()}
+									aria-label={t("harness.attachImages")}
+									title={t("harness.attachImages")}
+									className={`flex size-8 shrink-0 items-center justify-center !rounded-full !p-0 text-fg-2 hover:text-fg ${ROUND_HIT_TARGET}`}
+									data-testid="harness-attach"
+								>
+									<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-4 ${HIT_ICON}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+										<path d="M8 3v10M3 8h10" />
+									</svg>
+								</button>
+								<input
+									ref={fileInput}
+									type="file"
+									accept={HARNESS_PROMPT_IMAGE_TYPES.join(",")}
+									multiple
+									hidden
+									tabIndex={-1}
+									onChange={(e) => {
+										const files = filesOf(e.currentTarget.files);
+										e.currentTarget.value = "";
+										void attach(files);
+									}}
+									data-testid="harness-attach-input"
 								/>
-							</div>
+								<HarnessSettingsChip
+									account={account}
+									choice={choice}
+									models={models}
+									modelsFailed={modelsFailed}
+									running={running}
+									disabled={!writable}
+									onOpen={loadModels}
+									onModel={chooseModel}
+									onThinkingLevel={chooseThinkingLevel}
+									open={chipOpen}
+									triggerClassName={PILL_HIT_TARGET}
+								/>
+								<ComposerUsageMeter usage={usage} usageError={usageError} contextWindow={chosenModel?.contextWindow} onOpen={() => void readUsage()} openSignal={usageOpen} />
+							</>
+						)}
+						{!choice && <span className="flex-1" />}
+						{running ? (
+							<button
+								type="button"
+								onClick={stop}
+								className={`flex h-8 shrink-0 items-center gap-1.5 !rounded-full !px-3 !py-0 text-sm ${PILL_HIT_TARGET}`}
+								data-testid="harness-stop"
+							>
+								<span aria-hidden className="h-2.5 w-2.5 rounded-[2px] bg-fg-2" />
+								{t("harness.stop")}
+							</button>
+						) : (
+							<button
+								type="button"
+								onClick={() => void send()}
+								disabled={!canSend && !canRun}
+								aria-label={t("harness.send")}
+								title={t("harness.send")}
+								className={`primary flex size-8 shrink-0 items-center justify-center !rounded-full !p-0 ${ROUND_HIT_TARGET}`}
+								data-testid="harness-send"
+							>
+								<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-4 ${HIT_ICON}`} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+									<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
+								</svg>
+							</button>
 						)}
 					</div>
+				</div>
+				{!choice && account?.label != null && (
+					<span className="flex min-w-0 items-center gap-1.5 px-1 text-xs text-fg-muted" data-testid="harness-account">
+						{t("harness.account")}
+						<span className="streamer-private truncate text-fg-2">
+							<HarnessAccountName t={t} label={account.label} email={account.email} signIns={account.signIns} />
+						</span>
+					</span>
 				)}
 				{error && (
 					<p id="harness-send-error" role="status" className="text-xs text-danger" data-testid="harness-send-error">

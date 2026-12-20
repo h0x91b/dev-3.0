@@ -1,12 +1,5 @@
-import type { StaleTmuxServer, TmuxRestartImpact } from "../shared/types";
-import type { TFunction, TranslationKey } from "./i18n";
-
-/** The launch notice for each way the live tmux server has gone stale. */
-export const STALE_TMUX_SERVER_MESSAGE: Record<StaleTmuxServer, TranslationKey> = {
-	deleted: "terminal.staleTmuxServerDeleted",
-	elsewhere: "terminal.staleTmuxServerElsewhere",
-	incompatible: "terminal.staleTmuxServerIncompatible",
-};
+import type { TmuxRestartImpact } from "../shared/types";
+import type { TFunction } from "./i18n";
 
 /** The restart confirm's account of what dies: terminal counts, then every agent caught mid-turn. */
 export function describeTmuxRestartImpact(impact: TmuxRestartImpact | null, t: TFunction): string {

@@ -8,7 +8,7 @@ import { digitCoordinator, hasListedActiveTask } from "./utils/coordinatorFinder
 import { useDigitSpacesFile } from "./mixed-order-store";
 import { api, isElectrobun, getRpcConnectionState } from "./rpc";
 import { onScreen } from "./renderer-heartbeat";
-import { queuedAgentRequests, useUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
+import { queuedAgentRequests, unsolicitedDialogOnScreen, useUnsolicitedDialogTurn, useViewerHoldsUnsolicitedDialogs } from "./unsolicited-dialog-turn";
 import AgentRequestDialogScope from "./components/AgentRequestDialogScope";
 import { pageScreen } from "./page-memory-report";
 import { ignoreStartupReadFailure, startupRead } from "./startup-read";
@@ -65,6 +65,8 @@ import { AgentBatchRequestHost } from "./components/AgentBatchRequestModal";
 import { addBatchRow, type BatchAnswer, type BatchRow } from "./agent-batch-requests";
 import type { ApprovalBatch } from "../shared/approval-batch";
 import { agentMessageToast, type AgentMessageDetail, type AgentToastEnd } from "./agent-message-toast";
+import { closedTaskToast, createClosedTaskBatcher } from "./agent-closed-task-toast";
+import type { AgentClosedTaskPayload } from "../shared/agent-closed-task";
 import { showStaleAgentPathToast, type StaleAgentPathDetail } from "./stale-agent-path-toast";
 import { getPluginsSnapshot, subscribePlugins } from "./plugins/runtime";
 import { showExtensionTrustNotice } from "./plugins/trust-notice";
@@ -102,7 +104,7 @@ import FilePreviewModal from "./components/FilePreviewModal";
 import { OPEN_FILE_PREVIEW_EVENT, type OpenFilePreviewDetail } from "./terminal-path-open";
 import RosettaWarningModal from "./components/RosettaWarningModal";
 import LaunchLocationGate from "./components/LaunchLocationGate";
-import { initTaskSoundPlayback, playTaskCompletionSound, playTaskSoundFromPush, setTaskCompletionSoundEnabled } from "./task-sounds";
+import { claimTaskCompletionSound, initTaskSoundPlayback, playTaskSoundFromPush, setTaskCompletionSoundEnabled } from "./task-sounds";
 import { offerMergeCompletion } from "./utils/offerMergeCompletion";
 import { taskDialogInfoFromSubject } from "./utils/taskDialogInfo";
 import { approvalDialogLinks, approvalRequesterVars, maskSilencedRequester } from "./utils/approvalRequester";
@@ -124,6 +126,8 @@ import CoordinatorFinderModal from "./components/CoordinatorFinderModal";
 import OpenInPickerModal from "./components/OpenInPickerModal";
 import TaskImageViewer from "./components/TaskImageViewer";
 import TaskPanelInstances from "./task-panels/TaskPanelInstances";
+import type { TaskInlineDiffRequest } from "./components/task-inline-diff";
+import { handleSidePanelsShortcut } from "./task-panels/side-panels-shortcut";
 import { isArtifactViewerShowing, setArtifactPopupPreference, showArtifactViewer } from "./task-panels/artifact-panel";
 import HintOverlay from "./components/HintOverlay";
 import HelpOverlay from "./components/HelpOverlay";
@@ -224,7 +228,7 @@ function findVisibleSearchInput(): HTMLElement | null {
 // only satisfies WebKit's fixed/sticky heuristic. It also carries the status-bar inset.
 const MOBILE_BROWSER_TOP_BAND = "sticky top-0 z-30 w-full shrink-0 bg-base pt-[env(safe-area-inset-top,0px)]";
 
-/** A launch-kind request (start, hibernate, wake) as a row of its batch dialog. */
+/** A launch-kind request as a row of its batch dialog; only a hibernate is accepted there. */
 function launchBatchRow(request: AgentLaunchRequest, batch: ApprovalBatch): Omit<BatchRow, "arrivedAt"> {
 	return {
 		requestId: request.requestId, kind: "launch", batch, taskId: request.taskId, projectId: request.projectId,
@@ -405,7 +409,10 @@ function App() {
 	const [agentRequests, setAgentRequests] = useState<(AgentLaunchRequest | SecretRequest)[]>([]);
 	const [confirmBusy, setConfirmBusy] = useState(false);
 	const pendingAgentRequest = agentRequests[0];
-	const agentRequestTurn = useUnsolicitedDialogTurn(pendingAgentRequest?.requestId ?? null, !confirmBusy);
+	// These modals draw below a full-screen viewer, so one already up gives its turn back while
+	// a viewer covers it: queued again, its auto-approval is held, and it re-arms when shown.
+	const viewerHoldsDialogs = useViewerHoldsUnsolicitedDialogs();
+	const agentRequestTurn = useUnsolicitedDialogTurn(viewerHoldsDialogs ? null : pendingAgentRequest?.requestId ?? null, !confirmBusy);
 	const agentRequestOnScreen = !confirmBusy && agentRequestTurn ? pendingAgentRequest : undefined;
 	// Queued but not drawn: while the user's typing is what keeps them off screen,
 	// the heartbeat tells the host, which then keeps their auto-approval from firing.
@@ -981,6 +988,9 @@ function App() {
 	taskSnapshotsRef.current = state.taskSnapshots;
 
 	// A completion dialog's title hands its ask to the task's bar; remember the task the user left.
+	// A task panel's file row opens the inline diff of the task on screen.
+	const openPanelDiff = useCallback((request: TaskInlineDiffRequest) => dispatch({ type: "openTaskDiff", request }), [dispatch]);
+
 	const openTaskFromCompletionAsk = useCallback((taskId: string, projectId: string) => {
 		const fromTaskId = routeTaskId(routeRef.current);
 		startCompletionHandOff(taskId, fromTaskId && fromTaskId !== taskId ? routeRef.current : null);
@@ -1634,6 +1644,8 @@ function App() {
 				if (showQuitDialog) return;
 				// Through the router: on a board the toggle navigates to the Repo screen.
 				handleMenuBarAction("view-toggle-file-explorer");
+			} else if (matchesShortcut(e, "toggle-side-panels")) {
+				handleSidePanelsShortcut(e, routeTaskId(state.route), showQuitDialog);
 			} else if (matchesShortcut(e, "help-mode")) {
 				// Help mode ("Explain this screen"): every data-help-id zone gets an (i)
 				// badge with a HelpCard. Sibling of the shortcuts reference overlay.
@@ -2144,6 +2156,40 @@ function App() {
 		return () => window.removeEventListener("rpc:agentMessage", onAgentMessage);
 	}, [openToastTask, t]);
 
+	// A task reached Completed/Cancelled with no approval dialog (`--force`
+	// self-completion, a creator or coordinator closing it). The chime alone does
+	// not say which task or who did it; arrivals together become one toast.
+	const closedToastDepsRef = useRef({ t, openToastTask });
+	closedToastDepsRef.current = { t, openToastTask };
+	useEffect(() => {
+		const silenced = (p: AgentClosedTaskPayload) =>
+			isProjectSilencedForDisplay(p.projectId) || (p.by.kind === "task" && isProjectSilencedForDisplay(p.by.projectId));
+		const batcher = createClosedTaskBatcher((groups) => {
+			for (const group of groups) {
+				const visible = { ...group, tasks: group.tasks.filter((p) => !silenced(p)) };
+				if (!visible.tasks.length) continue;
+				// Read at flush time: re-subscribing on every callback change would drop a pending batch.
+				const { t, openToastTask } = closedToastDepsRef.current;
+				const { variant, message, opts } = closedTaskToast(visible, {
+					t,
+					projectName: (id) => projectsRef.current.find((p) => p.id === id)?.name,
+					openEnd: (end) => void openToastTask(end),
+				});
+				toast[variant](message, opts);
+			}
+		});
+		function onClosed(e: Event) {
+			const detail = (e as CustomEvent).detail as AgentClosedTaskPayload;
+			if (!detail?.taskId || silenced(detail)) return;
+			batcher.add(detail);
+		}
+		window.addEventListener("rpc:agentClosedTask", onClosed);
+		return () => {
+			window.removeEventListener("rpc:agentClosedTask", onClosed);
+			batcher.dispose();
+		};
+	}, []);
+
 	useEffect(() => {
 		function onLogChanged(event: Event) {
 			if (!isAgentTrafficVisible()) return;
@@ -2232,8 +2278,10 @@ function App() {
 			const autoOpen = localStorage.getItem("dev3-auto-open-shared-images") !== "off";
 			const foreground = typeof document === "undefined" || (document.visibilityState === "visible" && document.hasFocus());
 			const alreadyOpenForTask = imageViewerRef.current?.taskId === taskId;
+			// Never drop the lightbox over an agent's dialog the user may be reading: the toast below opens it instead.
+			const dialogUp = unsolicitedDialogOnScreen();
 
-			if (alreadyOpenForTask || (viewingThisTask && autoOpen && foreground)) {
+			if (alreadyOpenForTask || (viewingThisTask && autoOpen && foreground && !dialogUp)) {
 				openImageViewer(projectId, taskId, images);
 				return;
 			}
@@ -2290,7 +2338,7 @@ function App() {
 			// would update a panel nobody can see and swallow the toast that is the
 			// only signal left.
 			const alreadyOpenForTask = isArtifactViewerShowing(taskId);
-			if (alreadyOpenForTask || (viewingThisTask && foreground)) {
+			if (alreadyOpenForTask || (viewingThisTask && foreground && !unsolicitedDialogOnScreen())) {
 				markSharedItemsRead(projectId, taskId, "artifacts", artifacts);
 				// A republish keeps the presentation the open viewer already had; a
 				// fresh one lands on the task the user is looking at, so it can dock.
@@ -2311,7 +2359,7 @@ function App() {
 					// in its pane rather than as a popup over the board it came from.
 					openTaskFromNotification(taskId, projectId);
 					markSharedItemsRead(projectId, taskId, "artifacts", artifacts);
-					showArtifactViewer({ taskId, projectId, artifacts, index: artifacts.length - 1, paneless: false });
+					showArtifactViewer({ taskId, projectId, artifacts, index: artifacts.length - 1, paneless: false }, { reveal: true });
 				},
 			});
 		}
@@ -2336,7 +2384,7 @@ function App() {
 			// pane offers a slot for it, so it lives as a popup — only a viewer that
 			// started docked may later hide itself when the route walks away from it.
 			const noPane = paneless === true || !routeShowsTaskWorkspace(routeRef.current, taskId);
-			showArtifactViewer({ taskId, projectId, taskStatus, artifacts: artifacts ?? [], index: index ?? artifacts.length - 1, paneless: noPane, live });
+			showArtifactViewer({ taskId, projectId, taskStatus, artifacts: artifacts ?? [], index: index ?? artifacts.length - 1, paneless: noPane, live }, { reveal: true });
 		}
 		window.addEventListener("dev3:openArtifactViewer", onOpenArtifactViewer);
 		return () => window.removeEventListener("dev3:openArtifactViewer", onOpenArtifactViewer);
@@ -2425,7 +2473,9 @@ function App() {
 						// Sound first, exactly like `moveTaskToStatus` does for the board
 						// surfaces — this handler is a hand-rolled move and used to leave the
 						// chime to the backend push, which lands after the whole teardown.
-						const playedLocally = playTaskCompletionSound("completed");
+						// One chime for the merged-branch list's whole Complete click.
+						const { clientPlayedSound, soundBatchId } = claimTaskCompletionSound(taskId, "completed");
+						const sound = { clientPlayedSound, ...(soundBatchId ? { soundBatchId } : {}) };
 						// If the user is currently inside this task's view, leave it BEFORE
 						// the worktree is destroyed (otherwise TaskTerminal reacts to
 						// ptyDied / missing worktree and shows the "session ended / restart
@@ -2452,14 +2502,14 @@ function App() {
 							taskId,
 							projectId,
 							newStatus: "completed",
-							clientPlayedSound: playedLocally,
+							...sound,
 						}).catch(() => {
 							api.request.moveTask({
 								taskId,
 								projectId,
 								newStatus: "completed",
 								force: true,
-								clientPlayedSound: playedLocally,
+								...sound,
 							}).catch((err) => console.error("moveTask (branch-merged) failed:", err));
 						});
 					},
@@ -2867,11 +2917,10 @@ function App() {
 	}, []);
 
 	// One answer per row of a batch dialog, over the same RPC its single dialog uses.
-	const answerBatchRow = useCallback<BatchAnswer>((row, approved, { attachedRepo, launch }) => {
+	const answerBatchRow = useCallback<BatchAnswer>((row, approved, { attachedRepo }) => {
 		const { requestId } = row;
 		if (row.kind === "launch") {
-			if (approved && !row.launch?.sessionAction && !row.launch?.resume) trackEvent("task_moved", { to_status: "in-progress", agent_requested: true });
-			api.request.respondToAgentLaunchRequest({ requestId, approved, ...(approved && launch ? { launch } : {}) })
+			api.request.respondToAgentLaunchRequest({ requestId, approved })
 				.catch((err) => console.error("respondToAgentLaunchRequest (batch) failed:", err));
 			return;
 		}
@@ -4150,7 +4199,7 @@ function App() {
 			)}
 			{launchLocationIssue && <LaunchLocationGate issue={launchLocationIssue} />}
 			{/* Task panels outlive immersive fullscreen: there they wait parked, still mounted. */}
-			<TaskPanelInstances tasks={state.currentProjectTasks} />
+			<TaskPanelInstances tasks={state.currentProjectTasks} projects={state.projects} diffTaskId={routeTaskId(state.route)} onOpenDiff={openPanelDiff} />
 			{/* Agents block on these answers, and confirm() declines when no host is
 			    mounted — so the hosts stay up in immersive fullscreen too. */}
 			<ConfirmHost onBusyChange={setConfirmBusy} />

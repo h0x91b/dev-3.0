@@ -1,6 +1,6 @@
 {
 	"name": "electrobun-react-tailwind-vite",
-	"version": "1.66.1",
+	"version": "1.67.0",
 	"description": "Terminal-centric project manager built with Electrobun, React, Tailwind CSS, and Vite",
 	"license": "Apache-2.0",
 	"author": "Arseny Pavlenko",
@@ -96,6 +96,7 @@
 		"js-toml": "1.1.0",
 		"marked": "^18.0.6",
 		"mermaid": "11.16.0",
+		"parse5": "7.3.0",
 		"posthog-js": "1.407.2",
 		"qrcode": "^1.5.4",
 		"react": "19.2.6",

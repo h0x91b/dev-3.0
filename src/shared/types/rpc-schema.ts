@@ -1,3 +1,4 @@
+import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
 import type { RPCSchema } from "electrobun/bun";
@@ -32,7 +33,8 @@ import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./ch
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
-import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef } from "../harness-conversation";
+import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
+import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPromptImage, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessUsage } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -84,7 +86,9 @@ export type CliToastMessageKey =
 	| "kanban.cleanupNoStatusDeleted"
 	| "kanban.cleanupCouldNotStart"
 	| "kanban.cleanupCouldNotStartDeleted"
-	| "kanban.openCodeSetupWatchExpired";
+	| "kanban.openCodeSetupWatchExpired"
+	| "terminal.restoreDone"
+	| "terminal.restorePartial";
 
 export type RendererLogLevel = "debug" | "info" | "warn" | "error";
 
@@ -881,6 +885,16 @@ export type AppRPCSchema = {
 				params: { accountId: string };
 				response: HarnessAccountsState;
 			};
+			/** One account's context limits (H10c) and the reserveTokens its own pi settings set, which win. */
+			getHarnessContextLimits: {
+				params: { accountId: string };
+				response: HarnessContextLimitsState;
+			};
+			/** Stores the limits cleaned; tasks read them as their next turn starts. */
+			setHarnessContextLimits: {
+				params: { accountId: string; setting: HarnessContextLimitsSetting };
+				response: HarnessContextLimitsState;
+			};
 			removeHarnessAccount: {
 				params: { accountId: string };
 				response: HarnessAccountsState;
@@ -929,6 +943,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; model: HarnessModelRef | null };
 				response: HarnessComposerState;
 			};
+			/** The effort for the variant's next turns (null: the account's default); stored in `Task.harnessThinkingLevel`. */
+			setHarnessThinkingLevel: {
+				params: { taskId: string; projectId: string; level: HarnessThinkingLevel | null };
+				response: HarnessComposerState;
+			};
 			/** Wakes a hibernated dev3 task; what waited in its inbox is sent to its agent. */
 			wakeDev3Task: {
 				params: { taskId: string; projectId: string };
@@ -940,7 +959,7 @@ export type AppRPCSchema = {
 			};
 			/** Resolves once the turn holds the task's lock; its progress arrives as `harnessConversationEvent`. */
 			sendHarnessMessage: {
-				params: { taskId: string; projectId: string; text: string };
+				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
 				response: { runId: string };
 			};
 			/**
@@ -961,6 +980,42 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; src: string };
 				response: { dataUrl: string | null };
 			};
+			/** One image the user attached to message `entryId`, by its place among that message's images; null when gone. */
+			readHarnessMessageImage: {
+				params: { taskId: string; projectId: string; entryId: string; index: number };
+				response: { dataUrl: string | null };
+			};
+			/** The text the user pasted as chip `index` on message `entryId` (A2); null when gone. */
+			readHarnessPastedText: {
+				params: { taskId: string; projectId: string; entryId: string; index: number };
+				response: { text: string | null };
+			};
+			/** Replaces the newest user message `entryId` with `text` (H8 item 8): the session branches, files stay as they are. */
+			editHarnessMessage: {
+				params: { taskId: string; projectId: string; entryId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
+				response: { runId: string };
+			};
+			/** The composer's `/compact [instructions]`: a turn that summarizes the conversation for the model; refused while a question or approval waits. */
+			compactHarnessConversation: {
+				params: { taskId: string; projectId: string; instructions: string };
+				response: { runId: string };
+			};
+			/** The composer's `/usage`: token and cost totals from the task's session file. */
+			getHarnessUsage: {
+				params: { taskId: string; projectId: string };
+				response: HarnessUsage;
+			};
+			/** One subagent's own transcript (H9), by the `subagentId` its events carry; null when the conversation has none such. */
+			getHarnessSubagentTranscript: {
+				/** `entryId`: the stored result's own entry, which a stored card passes so an old repeated id reads its own child. */
+				params: { taskId: string; projectId: string; subagentId: string; entryId?: string };
+				response: HarnessSubagentTranscript | null;
+			};
+			/** The skills a dev3 turn loads, offered after `/skill:` in the composer. */
+			listHarnessSkills: {
+				params: Record<string, never>;
+				response: AgentSkillInfo[];
+			};
 			/** False when no turn of this task runs in this dev3. */
 			abortHarnessTurn: {
 				params: { taskId: string; projectId: string };
@@ -977,7 +1032,8 @@ export type AppRPCSchema = {
 				// approval, where no renderer played locally and the push is the sound.
 				// `approvedAttachedRepo`: the attached repo the user's unsaved-work dialog checked; a close removes
 				// a git worktree in the task's own folder only when it is still this one.
-				params: { taskId: string; projectId: string; newStatus: TaskStatus; force?: boolean; clientPlayedSound?: boolean; approvedAttachedRepo?: string | null };
+				// `soundBatchId`: moves the user made with one click (the merged-branch list) share one chime.
+				params: { taskId: string; projectId: string; newStatus: TaskStatus; force?: boolean; clientPlayedSound?: boolean; soundBatchId?: string; approvedAttachedRepo?: string | null };
 				response: Task;
 			};
 			// View → Debug probe: fires the same `taskSound` push a real CLI /
@@ -1369,10 +1425,10 @@ export type AppRPCSchema = {
 				params: void;
 				response: TmuxRestartImpact | null;
 			};
-			/** Kill the default tmux server; open task terminals end and offer to resume. */
+			/** Kill the default tmux server, then resume in the background the `restoring` tasks whose agent ran on it. */
 			restartTmuxServer: {
 				params: void;
-				response: { ok: true };
+				response: { ok: true; restoring: number };
 			};
 			checkGhAvailable: {
 				params: void;
@@ -2506,6 +2562,7 @@ export type AppRPCSchema = {
 			 * the version.
 			 */
 			updateAvailable: { version: string; changelog?: UpdateChangelog; silent?: boolean };
+			/** `branchName` is what landed: the task's branch, or a review task's reviewed PR (`#N title`). */
 			branchMerged: { taskId: string; projectId: string; taskTitle: string; branchName: string; fingerprint: string | null; subject: TaskDialogSubject; shouldPrompt?: boolean; shouldNotify?: boolean };
 			manualCompletionChanged: { taskId: string; projectId: string; manualCompletion: boolean; selfCompletion?: boolean; taskSeq?: number; taskTitle?: string; projectName?: string };
 			/**
@@ -2694,6 +2751,12 @@ export type AppRPCSchema = {
 				/** One-line, length-clamped preview of what was sent. */
 				preview: string;
 			};
+			/**
+			 * A task was completed or cancelled with no approval dialog (`--force`
+			 * self-completion, a raw socket move). Sole emitter: `pushAgentClosedTask`
+			 * in `src/bun/rpc-handlers/shared.ts`.
+			 */
+			agentClosedTask: AgentClosedTaskPayload;
 			/**
 			 * Attention signal (`dev3 attention`, or a task newly entering User
 			 * questions). Lights the red badge on the task card with a hoverable

@@ -17,7 +17,8 @@ import { autoCandidateTotal, autoReasonText, useAutoAccountPreview } from "./aut
 import type { CodingAgent } from "../../shared/types";
 import { findAgentConfig } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
-import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignInState, dev3FallbackAccount, harnessProviderName } from "../../shared/harness-accounts";
+import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignInState, dev3FallbackAccount, harnessAccountEmail } from "../../shared/harness-accounts";
+import HarnessAccountName, { harnessSignInKindText } from "../harness/HarnessAccountName";
 import HarnessSignInModal from "./global-settings/HarnessSignInModal";
 import type {
 	AgentRateLimitSnapshot,
@@ -39,6 +40,7 @@ import { toast } from "../toast";
 import { useT, type TranslationKey } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { useOverlayLayer } from "../utils/useOverlayLayer";
+import { useStreamerMode } from "../streamer-mode";
 import { CapturedAgeSuffix, LimitsNotReported, UsageBar, severityText, useSpendLimitDetail, useWindowLabel } from "./rate-limit-ui";
 
 /** Fired on window after any account mutation (switch from this popover,
@@ -388,6 +390,8 @@ function SwitcherPopover({
 	triggerRef: RefObject<HTMLButtonElement | null>;
 }) {
 	const t = useT();
+	// A native tooltip is not blurred: in streamer mode a row's email must not sit in one.
+	const streamer = useStreamerMode();
 	const menuRef = useRef<HTMLDivElement>(null);
 	const [pos, setPos] = useState({ top: anchor.top, left: anchor.left });
 	const [visible, setVisible] = useState(false);
@@ -512,7 +516,7 @@ function SwitcherPopover({
 										<span className="mt-1 flex flex-wrap items-center gap-1.5 min-w-0">
 											{showSub ? (
 												<span
-													title={row.sub ?? undefined}
+													title={streamer ? undefined : (row.sub ?? undefined)}
 													className="text-fg-3 text-xs font-mono truncate max-w-full streamer-private"
 												>
 													{row.sub}
@@ -679,7 +683,10 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 	const rows: PopoverRow[] = (state?.accounts ?? []).map((account) => ({
 		key: account.id,
 		label: account.label,
-		sub: account.signIns.length > 0 ? account.signIns.map((signIn) => harnessProviderName(signIn.provider)).join(" · ") : t("harnessAccounts.notSignedIn"),
+		sub:
+			account.signIns.length > 0
+				? account.signIns.map((signIn) => (signIn.email ? `${harnessSignInKindText(t, signIn)} · ${signIn.email}` : harnessSignInKindText(t, signIn))).join(" · ")
+				: t("harnessAccounts.notSignedIn"),
 		planLabel: null,
 		workspaceLabel: null,
 		isApi: false,
@@ -688,6 +695,7 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 		onSelect: () => void select(account),
 	}));
 	const label = active?.label ?? t("launch.dev3NoAccount");
+	const email = active ? harnessAccountEmail(active) : null;
 
 	return (
 		<>
@@ -704,8 +712,8 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 				<span aria-hidden className="text-xs leading-none shrink-0" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
 					{"\u{F0004}"}
 				</span>
-				<span title={label} className={`truncate ${active ? "streamer-private" : ""}`}>
-					{label}
+				<span title={email ? undefined : label} className={`truncate ${active ? "streamer-private" : ""}`} data-testid="dev3-account-label">
+					{active ? <HarnessAccountName t={t} label={label} email={email} signIns={active.signIns} /> : label}
 				</span>
 				<span aria-hidden className="text-micro leading-none shrink-0 text-fg-muted" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
 					{"\u{F0140}"}

@@ -1,5 +1,5 @@
 import type { Project, Task } from "../shared/types";
-import type { ApprovalBatch } from "../shared/approval-batch";
+import type { ApprovalBatch, ApprovalQueuePosition } from "../shared/approval-batch";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { ACTIVE_STATUSES } from "../shared/types";
 import type { AgentSessionAction, CliHibernateOutcome, CliWakeOutcome, HibernateRefusalReason } from "../shared/task-hibernate";
@@ -18,8 +18,10 @@ interface SessionActionOptions {
 	requester: Task | null;
 	/** Why the agent asks (`--reason`), shown in the dialog. */
 	reason?: ApprovalReason;
-	/** One CLI call asked for several tasks: the dialog groups them. */
+	/** One CLI call asked to hibernate several tasks: the dialog groups them. */
 	batch?: ApprovalBatch;
+	/** One CLI call asked to wake several tasks: they ask one at a time, the dialog says which. */
+	queuePosition?: ApprovalQueuePosition;
 }
 
 function refused(task: Task, reason: HibernateRefusalReason, message: string): CliHibernateOutcome {
@@ -38,9 +40,9 @@ async function hibernatePreflight(task: Task): Promise<CliHibernateOutcome | nul
 }
 
 /** Same dialog, queue and countdown as an agent asking to launch or resume another task. */
-function askUser(project: Project, task: Task, requester: Task, action: AgentSessionAction, { reason, batch }: Pick<SessionActionOptions, "reason" | "batch">) {
+function askUser(project: Project, task: Task, requester: Task, action: AgentSessionAction, { reason, batch, queuePosition }: Pick<SessionActionOptions, "reason" | "batch" | "queuePosition">) {
 	return askSessionApproval({
-		project, task, requester, reason, batch,
+		project, task, requester, reason, batch, queuePosition,
 		subject: { sessionAction: action },
 		alreadyPending: "Another approval is pending for this task — answer it first.",
 	});
@@ -110,5 +112,5 @@ export async function wakeCliTask(opts: SessionActionOptions & { mode: "shell" |
 	if (isDev3Variant(opts.task)) return joinOrRun(opts.task.id, `wake:${opts.requester?.id ?? ""}`, () => performWakeDev3(opts));
 	if (opts.mode === "shell") return joinOrRun(opts.task.id, `wake-shell:${opts.requester?.id ?? ""}`, () => performWakeShell(opts));
 	if (!opts.task.hibernated) return { outcome: "not-hibernated", taskId: opts.task.id, seq: opts.task.seq };
-	return { outcome: "resume", resume: await resumeCliAgent({ project: opts.project, task: opts.task, requester: opts.requester, allowAgentLatest: opts.allowAgentLatest, accountId: opts.accountId, reason: opts.reason, batch: opts.batch }) };
+	return { outcome: "resume", resume: await resumeCliAgent({ project: opts.project, task: opts.task, requester: opts.requester, allowAgentLatest: opts.allowAgentLatest, accountId: opts.accountId, reason: opts.reason, queuePosition: opts.queuePosition }) };
 }

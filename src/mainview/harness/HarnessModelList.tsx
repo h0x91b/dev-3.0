@@ -1,7 +1,7 @@
-import { useEffect, useId, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
-import { overlayKit, usePopover } from "../ui-kit/usePopover";
+import { overlayKit } from "../ui-kit/usePopover";
 
 const modelValue = (model: HarnessModelRef) => `${model.provider}/${model.id}`;
 
@@ -18,28 +18,26 @@ interface Row {
 	section?: string;
 }
 
-interface HarnessModelMenuProps {
+interface HarnessModelListProps {
 	/** The task's model; null is the account's default. */
 	model: HarnessModelRef | null;
 	/** The account's models as last listed; null until a list arrives. */
 	models: HarnessModelOption[] | null;
 	failed: boolean;
-	/** Each open lists the models again. */
-	onOpen: () => void;
 	onChange: (model: HarnessModelRef | null) => void;
-	/** Classes for the trigger, such as a larger touch target. */
-	triggerClassName?: string;
+	/** Enter with nothing typed: keep the model and leave the list. */
+	onCancel: () => void;
 }
 
-/** The composer's model picker: a UI kit popover menu with a filter, which also takes a typed provider/id. */
-function HarnessModelMenu({ model, models, failed, onOpen, onChange, triggerClassName = "" }: HarnessModelMenuProps) {
+/** The settings chip's model view: a filter over the account's models, which also takes a typed provider/id. */
+function HarnessModelList({ model, models, failed, onChange, onCancel }: HarnessModelListProps) {
 	const t = useT();
 	const [query, setQuery] = useState("");
-	const { triggerRef, panelRef, close } = usePopover({ haspopup: "listbox", onOpen: () => { setQuery(""); onOpen(); } });
+	const searchRef = useRef<HTMLInputElement>(null);
 	const listId = useId();
-	const panelId = useId();
 	const current = model ? modelValue(model) : "";
-	// The list arrives after the menu opened: the kit sized the panel to what it held then.
+	useEffect(() => searchRef.current?.focus(), []);
+	// The list arrives after the panel opened: the kit sized the panel to what it held then.
 	useEffect(() => overlayKit().scheduleReposition(), [models, failed, query]);
 
 	const listed: Row[] = [
@@ -58,8 +56,8 @@ function HarnessModelMenu({ model, models, failed, onOpen, onChange, triggerClas
 	];
 
 	const choose = (row: Row) => {
-		close();
 		if (row.value !== current) onChange(row.model);
+		else onCancel();
 	};
 
 	// Enter commits what was typed: the exact row, then the typed provider/id, then the first match.
@@ -77,17 +75,21 @@ function HarnessModelMenu({ model, models, failed, onOpen, onChange, triggerClas
 		event.preventDefault();
 		const row = enterRow();
 		if (row) choose(row);
-		else close();
+		else onCancel();
 	};
 
+	// One section per provider, in the order each first appears: the launch default leads, and a provider
+	// that `dev3ModelOrder` interleaves with another still gets a single header (review 2678 D1).
 	const groups: { section?: string; rows: Row[] }[] = [];
 	for (const row of rows) {
+		const same = row.section !== undefined ? groups.find((group) => group.section === row.section) : undefined;
 		const last = groups[groups.length - 1];
-		if (last && last.section === row.section) last.rows.push(row);
+		if (same) same.rows.push(row);
+		else if (row.section === undefined && last && last.section === undefined) last.rows.push(row);
 		else groups.push({ section: row.section, rows: [row] });
 	}
 	const option = (row: Row) => (
-		<button key={row.value || "default"} type="button" role="option" aria-selected={row.value === current} onClick={() => choose(row)}>
+		<button key={row.value || "default"} type="button" role="option" data-popover-keep-open aria-selected={row.value === current} onClick={() => choose(row)}>
 			{row.name && row.name !== row.label ? (
 				<span className="flex min-w-0 items-baseline gap-2">
 					<span className="shrink-0">{row.name}</span>
@@ -103,20 +105,9 @@ function HarnessModelMenu({ model, models, failed, onOpen, onChange, triggerClas
 	const empty = failed ? t("harness.modelsFailed") : models ? t("harness.noModels") : t("harness.modelsLoading");
 
 	return (
-		<>
-			<button
-				ref={triggerRef}
-				type="button"
-				aria-label={t("harness.model")}
-				aria-controls={panelId}
-				className={`flex min-w-0 max-w-full items-center gap-1.5 text-xs ${triggerClassName}`}
-				data-testid="harness-model-trigger"
-			>
-				<span className="truncate">{current || t("harness.modelDefault")}</span>
-				<span aria-hidden className="popover-caret text-fg-muted">▾</span>
-			</button>
-			<div ref={panelRef} id={panelId} className="popover" data-testid="harness-model-menu">
+		<div data-testid="harness-model-menu">
 				<input
+					ref={searchRef}
 					type="search"
 					value={query}
 					onChange={(event) => setQuery(event.target.value)}
@@ -139,9 +130,8 @@ function HarnessModelMenu({ model, models, failed, onOpen, onChange, triggerClas
 					)}
 					{(failed || !models?.length || rows.length === 0) && <p className="px-2.5 py-2 text-xs text-fg-muted">{empty}</p>}
 				</div>
-			</div>
-		</>
+		</div>
 	);
 }
 
-export default HarnessModelMenu;
+export default HarnessModelList;

@@ -94,6 +94,9 @@ describe("harnessMarkdownBlocks", () => {
 		render(reply("```csv\na\n```\n\n```tsv\nb\n```"));
 		expect(await screen.findByTestId("third")).toBeInTheDocument();
 		expect(screen.getByText("b")).toBeInTheDocument();
+		// A drawn block is the extension's own; a fence every renderer passed on gets the reply's framed code block.
+		expect(screen.getByTestId("third").closest("[data-testid='harness-reply-code']")).toBeNull();
+		expect(screen.getByText("b").closest("[data-testid='harness-reply-code']")).toHaveAttribute("data-language", "tsv");
 		expect(console.error).toHaveBeenCalledWith("[harnessMarkdownBlocks] x:throw render() threw", expect.any(Error));
 	});
 
@@ -129,6 +132,7 @@ describe("harnessMarkdownBlocks", () => {
 				{ id: "x:b", languages: ["has space"], render: () => null },
 				{ id: "x:c", languages: ["csv"] },
 				{ id: "builtin:csv", languages: ["csv"], render: () => null },
+				{ id: "x:d", languages: ["csv", "DEV3"], render: () => null },
 			]) {
 				try {
 					ctx.harnessMarkdownBlocks.register(def as never);
@@ -137,7 +141,8 @@ describe("harnessMarkdownBlocks", () => {
 				}
 			}
 		});
-		expect(errors).toHaveLength(4);
+		expect(errors).toHaveLength(5);
+		expect(String(errors[4])).toMatch(/"dev3" in languages/);
 		expect(getHarnessMarkdownBlocksRegistry().list()).toHaveLength(0);
 	});
 });

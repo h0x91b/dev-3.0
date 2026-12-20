@@ -153,7 +153,8 @@ const BUDGET_KB: Record<string, number> = {
 	// own compaction pass before it writes a word here.
 	// 126 → 127 for the `harness_conversation` surface (its states and narrow rules).
 	// 127 → 128 for its H3 content (tool and thinking cards, click-to-load images, interrupted/version states).
-	"ux-architecture.yaml": 128,
+	// 128 → 129 for its `side_panels` (the task dock as a dev3 conversation's side panels): main had 27 B left.
+	"ux-architecture.yaml": 129,
 	// 125 → 126 for `surfaces.plugin_slots` (allowed/forbidden for every slot) and the bar model's
 	// `registry` line. `main` had zero bytes of headroom; the entry was cut to the bare tokens first.
 	// 122 → 125 for board views (spec D25): `board_view_host` and `board_view_table/_tree/_attention`

@@ -1,5 +1,5 @@
 import type { AgentLaunchRequest, Project, Task } from "../shared/types";
-import type { ApprovalBatch } from "../shared/approval-batch";
+import type { ApprovalBatch, ApprovalQueuePosition } from "../shared/approval-batch";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { agentLaunchAutoApproveMs, buildTaskDialogSubject, DEFAULT_PRIORITY, getTaskTitle } from "../shared/types";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../shared/external-senders";
@@ -63,8 +63,10 @@ export async function askSessionApproval(opts: {
 	alreadyPending: string;
 	/** Why the requester asks (`--reason`). */
 	reason?: ApprovalReason;
-	/** Set when one CLI call asked for several tasks at once: the dialog groups them. */
+	/** Set when one CLI call asked to hibernate several tasks at once: the dialog groups them. */
 	batch?: ApprovalBatch;
+	/** Set when one CLI call asked to wake several tasks: they ask one at a time, the dialog says which. */
+	queuePosition?: ApprovalQueuePosition;
 }): Promise<SessionApprovalAnswer> {
 	const { project, task, requester } = opts;
 	const push = getPushMessage();
@@ -84,6 +86,7 @@ export async function askSessionApproval(opts: {
 		subject, defaultPriority: task.priority ?? DEFAULT_PRIORITY,
 		canAddVariants: false, autoApproveAt, ...opts.subject, ...reasonField,
 		...(opts.batch ? { batch: opts.batch } : {}),
+		...(opts.queuePosition ? { queuePosition: opts.queuePosition } : {}),
 	};
 	setAgentLaunchDialog(request);
 	push("agentLaunchRequested", request);

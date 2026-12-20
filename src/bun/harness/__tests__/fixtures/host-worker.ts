@@ -45,7 +45,7 @@ self.onmessage = async ({ data }) => {
 		// The fixtures run on a fixed account; nothing is stored.
 		saveAccount: async () => {},
 		dev3Home: data.dev3Home,
-		harnessAccounts: async () => ({ accounts: [{ id: "host", label: "Host", signedIn: true }], activeId: null }),
+		harnessAccounts: async () => ({ accounts: [{ id: "host", label: "Host", email: null, signedIn: true }], activeId: null }),
 		defaultModel: () => ({ provider: "fake", id: "fake-text" }),
 		account: async (id) => ({ id, agentDir: data.agentDir }),
 		worker: () => worker,
@@ -67,7 +67,7 @@ self.onmessage = async ({ data }) => {
 		}
 		output.messages = (await conversations.conversation(project, task)).messages.map((message) => ({
 			role: message.role,
-			text: message.role === "user" ? message.text : message.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
+			text: message.role === "user" ? message.text : message.role === "compaction" ? "" : message.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
 		}));
 	} catch (error) {
 		output.error = String((error as Error)?.message ?? error);

@@ -2,6 +2,9 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { createLogger } from "./logger";
+import { DEV3_HOME } from "./paths";
+import { harnessSkillsDir } from "./harness/skills";
+import { HARNESS_UI_BLOCKS_SKILL_CONTENT, HARNESS_UI_BLOCKS_SKILL_NAME } from "../shared/harness-ui-blocks-skill";
 import { renderConfigFieldTable } from "../shared/config-schema";
 import { ensureCodexConfigFile } from "./codex-config";
 import {
@@ -1374,7 +1377,7 @@ Several agents at once is the normal case here. Variants (step 4) fan one brief 
 - **A prompt you are not ready to send → draft it.** Write it in **Message agent** instead of the agent's input line: the text autosaves as the task's draft, so no peer message can submit it half-written. Pick **Not now** to keep it as a note (the default), **Now** to send it, or pick **When agent stops** and it goes out when the card next reaches **Your Review** (after AI Review, if one runs) — a question or permission prompt never sends it. The draft shows as a chip on the card and in the open task, with **Send now / Edit / Discard**.
 - **Start one task only after another finishes → Start after.** Open the To Do task's launch dialog, pick **Launch later… → After task**, choose the task to wait for and whether it must **Complete** or have its **PR merge**, then **Schedule** (right-click a To Do card → **Start after…** opens the dialog right there). The card shows "Starts after #N"; click it to **Start now** or **Remove start condition**. With no agent picked, it starts on the agent the awaited task used (unless the task has its own agent or is a coordinator), plus that task's account when you set the start or ticked **Start without asking**. One an agent set asks you before it starts; tick **Start without asking** in that menu to skip the question. From a terminal: \`dev3 task create|update --start-after seq:<N> [--until merged]\`. Any variant of the awaited task counts; if it is cancelled or deleted, nothing starts and the card says why.
 - **Put tasks in an order without starting them → dependencies.** From a terminal: \`dev3 task update --task seq:<N> --depends-on seq:<A>,seq:<B>\` (or on \`task create\`; \`--no-depends-on\` removes). The card shows "Blocked by #A" until those are done; \`dev3 tasks list\` and \`task show\` say blocked or ready. Starting a blocked task only warns. Nothing starts by itself: that is Start after.
-- **A coordinator acting on many tasks at once → one bulk call, one dialog.** \`dev3 task move --task seq:1,seq:2,seq:3 --status cancelled\` (or \`--tasks-from -\`, one per line) asks about every task in **one** checklist dialog: tasks with unsaved work start unticked, untick any you want kept, then approve the rest or **Decline all**. The same selector works for \`task hibernate\`, \`task wake\`, \`task update --manual-completion\`, \`note add\` and \`label add\`; \`--dry-run\` previews, \`--json\` gives a row per task, and one failing task never stops the others.
+- **A coordinator acting on many tasks at once → one bulk call.** \`dev3 task move --task seq:1,seq:2,seq:3 --status cancelled\` (or \`--tasks-from -\`, one per line) asks about every task in **one** checklist dialog: tasks with unsaved work start unticked, untick any you want kept, then approve the rest or **Decline all**; \`task hibernate\` does the same. Starting or waking several tasks (\`--status in-progress\`, \`task wake\`) never bundles: each task opens its own ordinary launch dialog, "Task 2 of 5", with its own agent and account pick; the next one opens once you decline the previous one or it has started — declining one skips it and the rest go on. The selector also works for \`task update --manual-completion\`, \`note add\` and \`label add\`; \`--dry-run\` previews, \`--json\` gives a row per task, and one failing task never stops the others.
 
 ## Vocabulary underneath
 
@@ -2203,6 +2206,19 @@ function writeIfChanged(path: string, content: string): boolean {
 }
 
 /**
+ * The skills only dev3's own harness reads, under `<dev3 home>/harness-skills`: never a terminal agent's skill dir,
+ * because they teach output only the harness can draw. Non-fatal.
+ */
+export function installHarnessSkills(dev3Home: string): void {
+	const file = join(harnessSkillsDir(dev3Home), HARNESS_UI_BLOCKS_SKILL_NAME, "SKILL.md");
+	try {
+		if (writeIfChanged(file, HARNESS_UI_BLOCKS_SKILL_CONTENT)) log.info("Harness skill installed", { path: file });
+	} catch (err) {
+		log.warn("Failed to install harness skill (non-fatal)", { path: file, error: String(err) });
+	}
+}
+
+/**
  * Install dev3's Claude skills and settings into one Claude Code config dir:
  * ~/.claude by default, or whatever `CLAUDE_CONFIG_DIR` names for a launch.
  * `settingsPath` redirects the settings patch (null skips it). Idempotent and non-fatal per file.
@@ -2483,6 +2499,7 @@ export async function installAgentSkills(options: InstallAgentSkillsOptions = {}
 		}
 	}
 
+	installHarnessSkills(DEV3_HOME);
 	cleanupLegacyGeminiSkillDuplicates(home);
 	installOpenAiMetadata(home);
 	installAgentsMd(compact);

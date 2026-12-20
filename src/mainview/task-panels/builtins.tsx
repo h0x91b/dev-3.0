@@ -1,7 +1,11 @@
 import type { Context, Fiber } from "cordis";
 import type { BuiltinPlugin } from "../plugins/runtime";
 import { ARTIFACT_PANEL_ID, ArtifactPanel } from "./artifact-panel";
+import { installHarnessItemTabs } from "./harness-item-panel";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import { OUTPUT_PANEL_ID, OutputPanel } from "./output-panel";
+import { SESSION_PANEL_ID, SessionPanel } from "./session-panel";
+import { decisionCount, subscribeDecisionCounts } from "../harness/decision-count";
 import "./registry";
 
 export const TASK_PANELS_BUILTIN_ID = "builtin:task-panels";
@@ -14,6 +18,17 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 			name: TASK_PANELS_BUILTIN_ID,
 			inject: ["taskPanels"],
 			apply(pluginCtx: Context) {
+				// A dev3 task's overview, pinned first: it has no ✕ and opens with the task.
+				pluginCtx.taskPanels.register({
+					id: SESSION_PANEL_ID,
+					order: -10,
+					title: (t) => t("sessionPanel.title"),
+					component: SessionPanel,
+					closable: false,
+					openable: isDev3Variant,
+					pinned: true,
+					badge: { count: decisionCount, subscribe: subscribeDecisionCounts, label: (t, count) => t.plural("sessionPanel.waitingBadge", count) },
+				});
 				// The viewer closes itself (its own Close), so its tab has no ✕.
 				pluginCtx.taskPanels.register({
 					id: ARTIFACT_PANEL_ID,
@@ -28,7 +43,10 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					order: 10,
 					title: (t) => t("taskOutput.title"),
 					component: OutputPanel,
+					openable: isDev3Variant,
 				});
+				// A conversation row (a tool call, its diff) opened as a tab of its own.
+				installHarnessItemTabs(pluginCtx);
 			},
 		});
 	},

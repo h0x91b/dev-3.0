@@ -38,4 +38,28 @@ describe("bindPopover, as the app's React wrapper uses it", () => {
 		trigger.click();
 		expect(panel.dataset.open).toBeUndefined();
 	});
+
+	it("opens clear of the box data-popover-edge names and lines up with the trigger's end under data-popover-align (review 2707 W1)", () => {
+		document.body.innerHTML = '<div id="card"><button id="t" data-popover-edge="#card" data-popover-align="end">Usage</button></div><div id="p"><button>A</button></div>';
+		const rect = (left: number, top: number, width: number, height: number) => () => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+		const card = document.getElementById("card") as HTMLDivElement;
+		const trigger = document.getElementById("t") as HTMLButtonElement;
+		const panel = document.getElementById("p") as HTMLDivElement;
+		// A composer card at the window's bottom, its trigger in the card's last row.
+		card.getBoundingClientRect = rect(300, 600, 800, 120);
+		trigger.getBoundingClientRect = rect(900, 680, 150, 32);
+		panel.getBoundingClientRect = rect(0, 0, 320, 200);
+		Object.defineProperty(window, "innerHeight", { configurable: true, value: 740 });
+		Object.defineProperty(window, "innerWidth", { configurable: true, value: 1400 });
+		const kit = createOverlayKit(window);
+		const controller = new AbortController();
+		kit.bindPopover(trigger, panel, controller.signal);
+		trigger.click();
+		// Above the whole card, not just above the trigger, so the draft stays in view.
+		expect(panel.style.top).toBe(`${600 - 8 - 200}px`);
+		expect(panel.dataset.placement).toBe("top");
+		// Right edges line up with the trigger's.
+		expect(panel.style.left).toBe(`${900 + 150 - 320}px`);
+		controller.abort();
+	});
 });

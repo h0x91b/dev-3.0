@@ -32,6 +32,7 @@ export {
 	setStreamerPrivacy,
 	pushCliToast,
 	pushAgentMessage,
+	pushAgentClosedTask,
 	pushCliAttention,
 	pushCliShowImage,
 	pushCliShowArtifact,

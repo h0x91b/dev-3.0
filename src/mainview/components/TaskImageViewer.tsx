@@ -13,7 +13,7 @@ import HelpSpot from "./HelpSpot";
 import { toast } from "../toast";
 import { usePinchZoom, useSharedZoom, IDENTITY } from "../hooks/usePinchZoom";
 import MediaCompareStage, { MediaCompareToolbar, type CompareMarking } from "./MediaCompareStage";
-import { compareCandidates, compareKind, defaultComparePair, followerTarget, loopAround, pairedPartner, type CompareLayout, type CompareSide, type LoopRange } from "../utils/media-compare";
+import { compareCandidates, compareKind, defaultComparePair, entryIndexOf, followerTarget, loopAround, mediaEntries, type CompareLayout, type CompareSide, type LoopRange } from "../utils/media-compare";
 import { useFocusTrap } from "../utils/useFocusTrap";
 import { registerOverlayLayer } from "../utils/overlay-layers";
 import { downloadDataUrl, downloadUrl } from "../utils/downloadBytes";
@@ -31,6 +31,7 @@ import { captureFrameStill, captureImageStill, composeCompareStill } from "../ut
 import { matchesShortcut, paletteShortcutKeys } from "../keymap";
 import { confirmDeleteSharedMedia, useOlderClipsCleanup } from "../shared-media-delete";
 import { formatBytes } from "../utils/formatBytes";
+import { useHoldUnsolicitedDialogs } from "../unsolicited-dialog-turn";
 
 interface TaskImageViewerProps {
 	images: SharedImage[];
@@ -157,7 +158,6 @@ const TALL_RATIO = 2.2;
 export default function TaskImageViewer({ images, initialIndex, onClose, taskId, newIds, projectId, task }: TaskImageViewerProps) {
 	const t = useT();
 	const newSet = useMemo(() => new Set(newIds ?? []), [newIds]);
-	const newCount = newSet.size;
 	const [index, setIndex] = useState(() => Math.max(0, Math.min(images.length - 1, initialIndex)));
 	// Cache of image id → data URL, or the streaming URL for a video ("__error__" marks a failed load).
 	const [urls, setUrls] = useState<Record<string, string>>({});
@@ -259,6 +259,10 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	}, [images.length]);
 
 	const current = media[index];
+	// A `--vs` pair is one entry: the rail, the counter, prev/next and the new badge all step over entries.
+	const entries = useMemo(() => mediaEntries(media), [media]);
+	const entryIndex = Math.max(0, entryIndexOf(entries, current?.id));
+	const newCount = useMemo(() => entries.filter(({ a, b }) => newSet.has(a.id) || (b !== null && newSet.has(b.id))).length, [entries, newSet]);
 	const isRemoved = Boolean(current?.removedAt);
 	const clip = current && isSharedClip(current) ? (isSharedAudio(current) ? "audio" : "video") : null;
 	const isClip = clip !== null;
@@ -298,26 +302,47 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	}, [comparing, current, compareB, review.comments]);
 	// The wipe divider: a comment records it, and opening that comment puts it back.
 	const [compareWipe, setCompareWipe] = useState(0.5);
-	const enterCompare = useCallback((item: SharedImage) => {
-		const pair = defaultComparePair(media, item);
-		if (!pair) return;
+	const openPair = useCallback((a: SharedImage, b: SharedImage) => {
 		const player = playerRef.current;
-		setIndex(media.indexOf(pair.a));
-		setCompare({ bId: pair.b.id, layout: "side", audible: "a", loop: null, muted: player instanceof HTMLVideoElement && player.muted });
+		setIndex(media.indexOf(a));
+		setCompare({ bId: b.id, layout: "side", audible: "a", loop: null, muted: player instanceof HTMLVideoElement && player.muted });
 		setCommentMode(false);
 		setPendingMoment(null);
 		clearMarks();
 		compareZoom.setT(IDENTITY);
 	}, [media, compareZoom.setT, clearMarks]);
+	const enterCompare = useCallback((item: SharedImage) => {
+		const pair = defaultComparePair(media, item);
+		if (pair) openPair(pair.a, pair.b);
+	}, [media, openPair]);
+	const leaveCompare = useCallback(() => { setCompare(null); setPendingMoment(null); clearMarks(); }, [clearMarks]);
 	const toggleCompare = useCallback(() => {
-		if (compare) { setCompare(null); setPendingMoment(null); clearMarks(); return; }
+		if (compare) { leaveCompare(); return; }
 		if (current) enterCompare(current);
-	}, [compare, current, enterCompare, clearMarks]);
+	}, [compare, current, enterCompare, leaveCompare]);
+	/**
+	 * Opens one entry of the rail: a pair opens compared, exactly as published; a lone
+	 * item opens alone and ends any compare. The A/B pickers are the only other way a side changes.
+	 */
+	const selectEntry = useCallback((target: number) => {
+		const entry = entries[Math.max(0, Math.min(entries.length - 1, target))];
+		if (!entry) return;
+		if (entry.b) {
+			if (!(comparing && current?.id === entry.a.id && compareB?.id === entry.b.id)) openPair(entry.a, entry.b);
+			return;
+		}
+		setIndex(media.indexOf(entry.a));
+		if (compare) leaveCompare();
+	}, [entries, comparing, current, compareB, compare, media, openPair, leaveCompare]);
 	const swapCompare = useCallback(() => {
 		if (!compareB || !current) return;
 		setIndex(media.indexOf(compareB));
 		setCompare((c) => (c ? { ...c, bId: current.id, loop: c.loop } : c));
 	}, [compareB, current, media]);
+	const pickCompareA = useCallback((id: string) => {
+		const at = media.findIndex((item) => item.id === id);
+		if (at >= 0) setIndex(at);
+	}, [media]);
 	const toggleCompareLoop = useCallback(() => {
 		const video = playerRef.current;
 		setCompare((c) => {
@@ -336,8 +361,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		const seen = seenNewRef.current;
 		seenNewRef.current = new Set(ids);
 		if (seen === null) {
-			const item = media[index];
-			if (item && newSet.has(item.id) && pairedPartner(media, item)) enterCompare(item);
+			const entry = entries[entryIndex];
+			if (entry?.b) openPair(entry.a, entry.b);
 			return;
 		}
 		const fresh = new Set(ids.filter((id) => !seen.has(id)));
@@ -346,8 +371,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		const typing = Array.from(containerRef.current?.querySelectorAll<HTMLTextAreaElement>("aside textarea") ?? []).some((box) => box.value.trim() !== "");
 		const drafting = imageDraft || pendingMoment !== null || draftMarks.length > 0 || typing;
 		if (fresh.size === 0 || drafting || playing || menu) return;
-		const b = [...media].reverse().find((item) => fresh.has(item.id) && item.compareWith && pairedPartner(media, item));
-		if (b) enterCompare(b);
+		const pair = [...entries].reverse().find((entry) => entry.b !== null && fresh.has(entry.b.id));
+		if (pair?.b) openPair(pair.a, pair.b);
 	// Arrivals are what this reacts to; the rest is read at that moment.
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [newIds]);
@@ -364,12 +389,15 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		return () => videoEl.removeEventListener("play", armClip);
 	}, [videoEl, armClip]);
 	const freshFrame = clip === "video" && pausedTime !== null && pausedTime < FRESH_FRAME_TIME && armedClipId !== current?.id;
+	// True when a marker click opened the draft; one opened with Comment on purpose never cancels itself.
+	const draftFromMarkRef = useRef(false);
 	const commentAtPlayhead = useCallback(() => {
 		const video = playerRef.current;
 		if (!canComment || clip !== "video" || !(video instanceof HTMLVideoElement)) return;
 		video.pause();
 		armClip();
 		const time = video.currentTime;
+		draftFromMarkRef.current = false;
 		setPendingMoment({ time, frame: fps === null ? null : frameAt(time, fps), fps });
 		setActiveCommentId(null);
 		setCommentMode(true);
@@ -456,6 +484,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		if (!pendingMoment) {
 			if (!draftStartedRef.current) setDraftMarks([]);
 			draftStartedRef.current = true;
+			draftFromMarkRef.current = true;
 			const time = video.currentTime;
 			setPendingMoment({ time, frame: fps === null ? null : frameAt(time, fps), fps });
 			setActiveCommentId(null);
@@ -487,18 +516,27 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			const screenY = spotOnScreen(shape.y);
 			if (screenY !== null) markAnchorRef.current = { y: shape.y, screenY };
 		}
-		if (!imageDraft) setActiveCommentId(null);
+		if (!imageDraft) { setActiveCommentId(null); draftFromMarkRef.current = true; }
 		setImageDraft(true);
 		setCommentMode(true);
 		setDraftMarks((prev) => [...prev, { n: nextMarkerNumber(prev), ...shape }]);
 		setSelectedMark(null);
 		focusStage();
 	}, [imageDraft, focusStage, commentMode, fit, spotOnScreen]);
+	// The open draft's text as typed in its composer, so removing its last marker can tell an empty draft.
+	const draftTextRef = useRef("");
+	const onDraftText = useCallback((text: string) => { draftTextRef.current = text; }, []);
+	const cancelDraft = useCallback(() => { setPendingMoment(null); clearMarks(); }, [clearMarks]);
+	// A marker-born draft left with no marker and no text is nothing: it cancels itself and frees the frame, as Cancel would.
 	const removeMark = useCallback((n: number) => {
-		setDraftMarks((prev) => prev.filter((marker) => marker.n !== n));
+		const rest = draftMarks.filter((marker) => marker.n !== n);
+		const draftOpen = pendingMoment !== null || imageDraft;
+		const lastMarker = rest.length === 0 && draftMarks.some((marker) => marker.n === n);
+		if (draftOpen && draftFromMarkRef.current && lastMarker && draftTextRef.current.trim() === "") cancelDraft();
+		else setDraftMarks(rest);
 		setSelectedMark(null);
 		focusStage();
-	}, [focusStage]);
+	}, [draftMarks, pendingMoment, imageDraft, cancelDraft, focusStage]);
 	const measureVideo = useCallback(() => {
 		const video = videoEl;
 		const stage = stageRef.current;
@@ -684,9 +722,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		return () => { cancelled = true; };
 	}, [images, loadImage]);
 
+	// Past either end is no step at all: re-selecting the current entry would end a compare or drop a picked side.
 	const go = useCallback((delta: number) => {
-		setIndex((i) => Math.max(0, Math.min(images.length - 1, i + delta)));
-	}, [images.length]);
+		const target = entryIndex + delta;
+		if (target >= 0 && target < entries.length) selectEntry(target);
+	}, [selectEntry, entryIndex, entries.length]);
 
 	// Hide the WebGL terminal behind the viewer (see the class docstring).
 	useEffect(() => {
@@ -694,6 +734,9 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		el.setAttribute("data-image-viewer", "open");
 		return () => el.removeAttribute("data-image-viewer");
 	}, []);
+
+	// Agent asks, merge offers and launch requests wait until the lightbox closes.
+	useHoldUnsolicitedDialogs(true);
 
 	// Escape is owned by the overlay-layer stack, not by a listener of our own: a
 	// modal that opened this lightbox (the archived task modal) registered its
@@ -778,12 +821,10 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			if (reviewKeys && clip !== "audio" && matchesShortcut(e, "media-markers", bare)) { consume(); toggleAnnotate(); return; }
 			const toolKey = reviewKeys && clip !== "audio" ? MARKER_TOOLS.find(({ shortcut }) => matchesShortcut(e, shortcut, { typing: false })) : undefined;
 			if (toolKey) { consume(); chooseMarkTool(toolKey.kind); return; }
-			// Comparing images, the rail picks A; arrows must not wander off into another kind.
-			if (comparing && (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End")) return;
 			if (e.key === "ArrowRight") { consume(); go(1); }
 			else if (e.key === "ArrowLeft") { consume(); go(-1); }
-			else if (e.key === "Home") { consume(); setIndex(0); }
-			else if (e.key === "End") { consume(); setIndex(images.length - 1); }
+			else if (e.key === "Home") { consume(); if (entryIndex > 0) selectEntry(0); }
+			else if (e.key === "End") { consume(); if (entryIndex < entries.length - 1) selectEntry(entries.length - 1); }
 			else if (e.key === "f" || e.key === "F") { consume(); setFullscreen((v) => !v); }
 		}
 		function onKeyUp(e: KeyboardEvent) {
@@ -797,13 +838,13 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			window.removeEventListener("keydown", onKey, { capture: true });
 			window.removeEventListener("keyup", onKeyUp, { capture: true });
 		};
-	}, [go, onClose, images.length, fullscreen, fps, canComment, clip, commentAtPlayhead, frameHold, toggleAnnotate, chooseMarkTool, canCompare, compare, comparing, toggleCompare, swapCompare, toggleCompareLoop]);
+	}, [go, selectEntry, onClose, entryIndex, entries.length, fullscreen, fps, canComment, clip, commentAtPlayhead, frameHold, toggleAnnotate, chooseMarkTool, canCompare, compare, comparing, toggleCompare, swapCompare, toggleCompareLoop]);
 
-	// Reset per-image derived state and scroll the active thumbnail into view.
 	useEffect(() => {
-		const strip = thumbStripRef.current;
-		const active = strip?.querySelector<HTMLElement>(`[data-thumb-index="${index}"]`);
-		active?.scrollIntoView({ inline: "center", block: "nearest" });
+		thumbStripRef.current?.querySelector<HTMLElement>(`[data-thumb-index="${entryIndex}"]`)?.scrollIntoView({ inline: "center", block: "nearest" });
+	}, [entryIndex]);
+	// Reset per-image derived state.
+	useEffect(() => {
 		setCopied(false);
 		setMenu(null);
 		setNatural(null);
@@ -828,6 +869,24 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 
 	const currentUrl = urls[current.id];
 	const isError = currentUrl === "__error__";
+	/** What a rail thumbnail shows for one item; a pair cell draws two of these side by side. */
+	const thumbFace = (img: SharedImage) => {
+		const thumbUrl = urls[img.id];
+		const thumbClip = isSharedClip(img) ? (isSharedAudio(img) ? "audio" : "video") : null;
+		if (img.removedAt) return <span data-testid="viewer-thumb-removed" title={t("sharedMedia.removedBadge")} className="flex h-full w-full items-center justify-center bg-elevated text-fg-muted text-sm" style={{ fontFamily: ICON }}>{"\uf1f8"}</span>;
+		if (thumbClip === "video") {
+			return (
+				<VideoFrameThumb
+					path={img.storedPath}
+					fallback={<ClipThumbGlyph clip="video" title={t("imageViewer.video")} />}
+					badge={<ClipPlayBadge testId="viewer-thumb-video" title={t("imageViewer.video")} />}
+				/>
+			);
+		}
+		if (thumbClip) return <ClipThumbGlyph clip="audio" title={t("imageViewer.audio")} />;
+		if (thumbUrl && thumbUrl !== "__error__") return <img src={thumbUrl} alt={img.name} className="h-full w-full object-cover" draggable={false} />;
+		return <span className="flex h-full w-full items-center justify-center bg-elevated text-fg-muted text-xs" style={{ fontFamily: ICON }}>{"\u{F02E9}"}</span>;
+	};
 
 	const copyPath = async () => {
 		try {
@@ -1085,7 +1144,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						</span>
 					)}
 					<span className="flex-shrink-0 font-mono text-xs text-fg-3 tabular-nums">
-						{index + 1} / {images.length}
+						{entryIndex + 1} / {entries.length}
 					</span>
 					<HelpSpot topicId="viewer.images" />
 					{isTall && !isClip && (
@@ -1219,6 +1278,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						a={current}
 						b={compareB}
 						candidates={compareChoices}
+						aCandidates={compareCandidates(media, compareB)}
+						onPickA={pickCompareA}
 						onPickB={(bId) => setCompare((c) => (c ? { ...c, bId } : c))}
 						onSwap={swapCompare}
 						zoomed={compareZoom.t.scale > 1}
@@ -1370,12 +1431,12 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						)}
 					</div>
 
-					{images.length > 1 && (
+					{entries.length > 1 && (
 						<>
 							<button
 								type="button"
 								onClick={() => go(-1)}
-								disabled={index === 0}
+								disabled={entryIndex === 0}
 								aria-label={t("imageViewer.prev")}
 								className="absolute left-3 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm hover:bg-black/70 disabled:opacity-0 disabled:cursor-default transition-[background-color,opacity]"
 							>
@@ -1384,7 +1445,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 							<button
 								type="button"
 								onClick={() => go(1)}
-								disabled={index === images.length - 1}
+								disabled={entryIndex === entries.length - 1}
 								aria-label={t("imageViewer.next")}
 								className="absolute right-3 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm hover:bg-black/70 disabled:opacity-0 disabled:cursor-default transition-[background-color,opacity]"
 							>
@@ -1420,7 +1481,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						labelFor={(comment, i) => `${i + 1} · ${formatReviewMoment(comment.anchor as ReviewVideoTimeAnchor)}`}
 						pendingLabel={pendingMoment ? `${current.name} · ${formatReviewMoment(pendingMoment)}${draftMarks.length ? ` · ${t.plural("imageViewer.markerCount", draftMarks.length)}` : ""}` : null}
 						onSubmitPick={(body, andSend) => { void addMomentComment(body, andSend); }}
-						onCancelPick={() => { setPendingMoment(null); clearMarks(); }}
+						onCancelPick={cancelDraft}
+						onPickTextChange={onDraftText}
 						hint={t("imageViewer.videoCommentModeHint")}
 						empty={t("imageViewer.videoReviewEmpty")}
 					/>
@@ -1444,7 +1506,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 							? `A/B${pendingMoment ? ` · ${formatReviewMoment(pendingMoment)}` : ""}${draftMarks.length ? ` · ${t.plural("imageViewer.markerCount", draftMarks.length)}` : ""}`
 							: null}
 						onSubmitPick={(body, andSend) => { void addCompareComment(body, andSend); }}
-						onCancelPick={() => { setPendingMoment(null); clearMarks(); }}
+						onCancelPick={cancelDraft}
+						onPickTextChange={onDraftText}
 						hint={t("imageViewer.compareCommentHint")}
 						empty={t(clip === "video" ? "imageViewer.videoReviewEmpty" : "imageViewer.reviewEmpty")}
 					/>
@@ -1464,7 +1527,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						}}
 						pendingLabel={imageDraft ? `${current.name} · ${draftMarks.length ? t.plural("imageViewer.markerCount", draftMarks.length) : t("imageViewer.wholeImage")}` : null}
 						onSubmitPick={(body, andSend) => { void addImageComment(body, andSend); }}
-						onCancelPick={clearMarks}
+						onCancelPick={cancelDraft}
+						onPickTextChange={onDraftText}
 						hint={t("imageViewer.commentModeHint")}
 						empty={t("imageViewer.reviewEmpty")}
 					/>
@@ -1501,41 +1565,46 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						data-wheel-x
 						className="min-w-0 flex-1 flex justify-center gap-2 overflow-x-auto px-4 py-3"
 					>
-						{media.map((img, i) => {
-							const thumbUrl = urls[img.id];
-							const isNew = newSet.has(img.id);
-							const thumbClip = isSharedClip(img) ? (isSharedAudio(img) ? "audio" : "video") : null;
+						{entries.map((entry, i) => {
+							const parts = entry.b ? [entry.a, entry.b] : [entry.a];
+							const isNew = parts.some((item) => newSet.has(item.id));
+							const active = i === entryIndex;
+							const holdsB = comparing && compareB !== null && parts.includes(compareB);
+							const side = comparing ? (active && holdsB ? "ab" : active ? "a" : holdsB ? "b" : undefined) : undefined;
+							const name = entry.b ? t("imageViewer.comparePairThumb", { a: entry.a.name, b: entry.b.name }) : entry.a.name;
 							return (
 								<button
-									key={img.id}
+									key={entry.a.id}
 									type="button"
 									data-thumb-index={i}
+									data-thumb-pair={entry.b ? "true" : undefined}
 									data-thumb-new={isNew ? "true" : undefined}
-									onClick={() => (comparing && img.id === compareB?.id ? swapCompare() : setIndex(i))}
-									aria-label={isNew ? `${img.name} — ${t("imageViewer.newImage")}` : img.name}
-									aria-current={i === index}
-									data-compare-side={comparing ? (i === index ? "a" : img.id === compareB?.id ? "b" : undefined) : undefined}
-									className={`relative flex-shrink-0 h-16 w-16 rounded-lg overflow-hidden border-2 transition-colors ${
-										i === index ? "border-accent" : comparing && img.id === compareB?.id ? "border-accent/60 border-dashed" : isNew ? "border-success" : "border-edge/50 hover:border-edge-active"
+									onClick={() => selectEntry(i)}
+									aria-label={isNew ? `${name} — ${t("imageViewer.newImage")}` : name}
+									aria-current={active}
+									data-compare-side={side}
+									className={`relative flex flex-shrink-0 h-16 ${entry.b ? "w-[8.25rem] gap-0.5 bg-edge/50" : "w-16"} rounded-lg overflow-hidden border-2 transition-colors ${
+										active ? "border-accent" : holdsB ? "border-accent/60 border-dashed" : isNew ? "border-success" : "border-edge/50 hover:border-edge-active"
 									} ${isNew ? "ring-2 ring-success/60 ring-offset-1 ring-offset-raised" : ""}`}
 								>
-									{comparing && (i === index || img.id === compareB?.id) && (
-										<span aria-hidden="true" className="absolute left-0.5 top-0.5 z-10 rounded bg-black/75 px-1 text-micro font-semibold text-white">{i === index ? "A" : "B"}</span>
-									)}
-									{img.removedAt ? (
-										<span data-testid="viewer-thumb-removed" title={t("sharedMedia.removedBadge")} className="flex h-full w-full items-center justify-center bg-elevated text-fg-muted text-sm" style={{ fontFamily: ICON }}>{"\uf1f8"}</span>
-									) : thumbClip === "video" ? (
-										<VideoFrameThumb
-											path={img.storedPath}
-											fallback={<ClipThumbGlyph clip="video" title={t("imageViewer.video")} />}
-											badge={<ClipPlayBadge testId="viewer-thumb-video" title={t("imageViewer.video")} />}
-										/>
-									) : thumbClip ? (
-										<ClipThumbGlyph clip="audio" title={t("imageViewer.audio")} />
-									) : thumbUrl && thumbUrl !== "__error__" ? (
-										<img src={thumbUrl} alt={img.name} className="h-full w-full object-cover" draggable={false} />
+									{entry.b ? (
+										([["A", entry.a], ["B", entry.b]] as const).map(([published, item]) => {
+											// Comparing, a half is labelled by its role on the stage, so the rail never shows two Bs.
+											const letter = !comparing ? published : item.id === current.id ? "A" : item.id === compareB?.id ? "B" : null;
+											return (
+											<span key={item.id} data-testid="viewer-thumb-pair-half" className="relative h-full min-w-0 flex-1 overflow-hidden">
+												{letter && <span aria-hidden="true" data-testid="viewer-thumb-side" className="absolute left-0.5 top-0.5 z-10 rounded bg-black/75 px-1 text-micro font-semibold text-white">{letter}</span>}
+												{thumbFace(item)}
+											</span>
+											);
+										})
 									) : (
-										<span className="flex h-full w-full items-center justify-center bg-elevated text-fg-muted text-xs" style={{ fontFamily: ICON }}>{"\u{F02E9}"}</span>
+										<>
+											{side && (
+												<span aria-hidden="true" data-testid="viewer-thumb-side" className="absolute left-0.5 top-0.5 z-10 rounded bg-black/75 px-1 text-micro font-semibold text-white">{side === "b" ? "B" : "A"}</span>
+											)}
+											{thumbFace(entry.a)}
+										</>
 									)}
 								</button>
 							);

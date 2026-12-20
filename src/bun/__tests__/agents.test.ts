@@ -630,7 +630,7 @@ describe("mergeWithDefaults — preserves user-defined order", () => {
 		});
 	});
 
-	it("upgrades the Luna-era Codex default to the current default and leads the Astra rows with it", () => {
+	it("upgrades the Luna-era Codex default to the current default and leads the GPT-6.3 Astra rows with it", () => {
 		const codex = DEFAULT_AGENTS.find((agent) => agent.id === "builtin-codex")!;
 		const stored: CodingAgent[] = [{
 			...codex,
@@ -645,44 +645,59 @@ describe("mergeWithDefaults — preserves user-defined order", () => {
 		}];
 		const updated = applyLayoutResync(mergeWithDefaults(stored))
 			.find((agent) => agent.id === "builtin-codex")!;
-		const firstAstra = updated.configurations.find((config) => config.model === "gpt-6-astra")!;
+		const firstAstra = updated.configurations.find((config) => config.model === "gpt-6.3-astra")!;
 		expect(firstAstra.id).toBe(updated.defaultConfigId);
 		expect(firstAstra.additionalArgs).toContain('model_reasoning_effort="medium"');
 		expect(updated.configurations.find((config) => config.id === "codex-5.6-luna-xhigh-bypass")?.model)
 			.toBe("gpt-5.6-luna");
 	});
 
-	it("moves the one-release GPT-6 Sol default back to GPT-6 Astra Medium and retires the duplicate Astra row", () => {
+	it("moves the GPT-6 Astra default to GPT-6.3 Astra Medium, retires the duplicate 6.3 row and restores GPT-6 Astra Medium", () => {
 		const codex = DEFAULT_AGENTS.find((agent) => agent.id === "builtin-codex")!;
 		const stored: CodingAgent[] = [{
 			...codex,
 			configurations: [
 				{
-					id: "codex-default", name: "GPT-6 Sol Bypass [Medium] — Default",
-					model: "gpt-6-sol", groupLabel: "GPT-6 Sol", version: 11,
+					id: "codex-default", name: "GPT-6 Astra Bypass [Medium] — Default",
+					model: "gpt-6-astra", groupLabel: "GPT-6 Astra", version: 12,
 					additionalArgs: ["-c", 'model_reasoning_effort="medium"'],
 				},
-				{ id: "codex-6-astra-medium-bypass", name: "GPT-6 Astra Bypass [Medium]", model: "gpt-6-astra", version: 3 },
+				{ id: "codex-6.3-astra-medium-bypass", name: "GPT-6.3 Astra Bypass [Medium]", model: "gpt-6.3-astra", version: 3 },
 				{ ...codex.configurations.find((config) => config.id === "codex-6-sol-high-bypass")!, envVars: { KEEP: "1" } },
 			],
 		}];
 		const updated = applyLayoutResync(mergeWithDefaults(stored))
 			.find((agent) => agent.id === "builtin-codex")!;
-		const firstAstra = updated.configurations.find((config) => config.model === "gpt-6-astra")!;
-		expect(firstAstra.id).toBe(updated.defaultConfigId);
-		expect(firstAstra).toMatchObject({
-			groupLabel: "GPT-6 Astra", name: "GPT-6 Astra Bypass [Medium] — Default",
+		expect(updated.configurations[0].id).toBe(updated.defaultConfigId);
+		expect(updated.configurations[0]).toMatchObject({
+			model: "gpt-6.3-astra", groupLabel: "GPT-6.3 Astra", name: "GPT-6.3 Astra Bypass [Medium] — Default",
 		});
-		expect(firstAstra.additionalArgs).toContain('model_reasoning_effort="medium"');
-		expect(updated.configurations.some((config) => config.id === "codex-6-astra-medium-bypass")).toBe(false);
+		expect(updated.configurations[0].additionalArgs).toContain('model_reasoning_effort="medium"');
+		expect(updated.configurations.some((config) => config.id === "codex-6.3-astra-medium-bypass")).toBe(false);
+		expect(updated.configurations.find((config) => config.id === "codex-6-astra-medium-bypass"))
+			.toMatchObject({ model: "gpt-6-astra", name: "GPT-6 Astra Bypass [Medium]" });
 		// An explicit Sol pick keeps its model and the user's own override.
 		expect(updated.configurations.find((config) => config.id === "codex-6-sol-high-bypass"))
 			.toMatchObject({ model: "gpt-6-sol", envVars: { KEEP: "1" } });
-		expect(updated.configurations.find((config) => config.id === "codex-6-sol-medium-bypass")?.model).toBe("gpt-6-sol");
 		expect(updated.configurations.find((config) => config.id === "codex-plan")?.model).toBe("gpt-6-sol");
 	});
 
-	it("keeps GPT-6.x Sol and Luna selectable next to the Astra default, and launches each when chosen", async () => {
+	it("moves the one-release GPT-6 Sol default straight to GPT-6.3 Astra Medium", () => {
+		const codex = DEFAULT_AGENTS.find((agent) => agent.id === "builtin-codex")!;
+		const stored: CodingAgent[] = [{
+			...codex,
+			configurations: [{
+				id: "codex-default", name: "GPT-6 Sol Bypass [Medium] — Default",
+				model: "gpt-6-sol", groupLabel: "GPT-6 Sol", version: 11,
+				additionalArgs: ["-c", 'model_reasoning_effort="medium"'],
+			}],
+		}];
+		const updated = mergeWithDefaults(stored).find((agent) => agent.id === "builtin-codex")!;
+		expect(updated.configurations.find((config) => config.id === "codex-default"))
+			.toMatchObject({ model: "gpt-6.3-astra", groupLabel: "GPT-6.3 Astra" });
+	});
+
+	it("keeps older GPT-6.x presets selectable next to the GPT-6.3 Astra default, and launches each when chosen", async () => {
 		const codex = DEFAULT_AGENTS.find((agent) => agent.id === "builtin-codex")!;
 		const models = new Set(codex.configurations.map((config) => config.model));
 		expect(models.has("gpt-6.3-astra")).toBe(true);
@@ -691,21 +706,22 @@ describe("mergeWithDefaults — preserves user-defined order", () => {
 		expect(models.has("gpt-6.1-sol")).toBe(true);
 		expect(models.has("gpt-6-sol")).toBe(true);
 		expect(models.has("gpt-6-luna")).toBe(true);
-		expect(findConfig(codex, undefined)?.model).toBe("gpt-6-astra");
-		expect(findConfig(codex, "codex-6.3-astra-medium-bypass")?.model).toBe("gpt-6.3-astra");
+		expect(findConfig(codex, undefined)?.model).toBe("gpt-6.3-astra");
+		expect(findConfig(codex, "codex-6-astra-medium-bypass")?.model).toBe("gpt-6-astra");
 		expect(findConfig(codex, "codex-6.2-astra-medium-bypass")?.model).toBe("gpt-6.2-astra");
 		expect(findConfig(codex, "codex-6.2-sol-medium-bypass")?.model).toBe("gpt-6.2-sol");
 		expect(findConfig(codex, "codex-6.1-sol-medium-bypass")?.model).toBe("gpt-6.1-sol");
 		expect(findConfig(codex, "codex-6-sol-medium-bypass")?.model).toBe("gpt-6-sol");
 		expect(findConfig(codex, "codex-6-luna-medium-bypass")?.model).toBe("gpt-6-luna");
-		// A task stored on the retired duplicate row lands on the Astra default, not the first row.
-		expect(findConfig(codex, "codex-6-astra-medium-bypass")?.id).toBe("codex-default");
+		// A task stored on the retired duplicate row lands on the GPT-6.3 Astra default, not the first row.
+		expect(findConfig(codex, "codex-6.3-astra-medium-bypass")?.id).toBe("codex-default");
 
-		// …and launches GPT-6 Astra by default, the others when chosen.
+		// …and launches GPT-6.3 Astra by default, the others when chosen.
 		const omitted = await resolveAgentCommand(codex, findConfig(codex, undefined), makeCtx());
-		expect(omitted).toContain("gpt-6-astra");
+		expect(omitted).toContain("gpt-6.3-astra");
+		expect(omitted).toContain('model_reasoning_effort="medium"');
 		expect(omitted).not.toContain("gpt-6.2-");
-		expect(omitted).not.toContain("gpt-6.3-");
+		expect(omitted).not.toContain("gpt-6-astra");
 		expect(omitted).not.toContain("gpt-6.1-sol");
 		const explicitAstra63 = await resolveAgentCommand(codex, findConfig(codex, "codex-6.3-astra-ultra"), makeCtx());
 		expect(explicitAstra63).toContain("gpt-6.3-astra");
@@ -716,14 +732,14 @@ describe("mergeWithDefaults — preserves user-defined order", () => {
 		expect(explicitAstra).toContain('model_reasoning_effort="high"');
 		const explicitSol62 = await resolveAgentCommand(codex, findConfig(codex, "codex-6.2-sol-medium"), makeCtx());
 		expect(explicitSol62).toContain("gpt-6.2-sol");
-		expect(explicitSol62).not.toContain("gpt-6-astra");
+		expect(explicitSol62).not.toContain("gpt-6.3-astra");
 		expect(omitted).not.toContain("gpt-6-sol");
 		const explicitNewSol = await resolveAgentCommand(codex, findConfig(codex, "codex-6.1-sol-medium-bypass"), makeCtx());
 		expect(explicitNewSol).toContain("gpt-6.1-sol");
-		expect(explicitNewSol).not.toContain("gpt-6-astra");
+		expect(explicitNewSol).not.toContain("gpt-6.3-astra");
 		const explicitSol = await resolveAgentCommand(codex, findConfig(codex, "codex-6-sol-medium-bypass"), makeCtx());
 		expect(explicitSol).toContain("gpt-6-sol");
-		expect(explicitSol).not.toContain("gpt-6-astra");
+		expect(explicitSol).not.toContain("gpt-6.3-astra");
 	});
 
 	it("ships canonical model labels on every Codex preset", () => {

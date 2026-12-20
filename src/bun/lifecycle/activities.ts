@@ -1,4 +1,5 @@
 import type {
+	MergeCompletionPromptState,
 	PRCIStatus,
 	PRInfo,
 	Project,
@@ -36,6 +37,8 @@ import {
 	shouldSuppressMergePrompt,
 } from "./merge-prompt";
 import { getMergeCompletionFingerprint } from "./merge-fingerprint";
+import { judgeReviewMerge } from "./reviewed-pr-merge";
+import { mergeFollowsReviewedPr } from "../../shared/reviewed-pr-merge";
 import {
 	computeSignalKey,
 	normalizeChecks,
@@ -141,7 +144,7 @@ export async function dismissMergeCompletionPrompt(params: { taskId: string; pro
 export async function listPendingMergeOffers(): Promise<PendingMergeOffer[]> {
 	const settings = await loadSettings();
 	if (settings.suggestCompletingTasksAfterMerge === false) return [];
-	const offers: PendingMergeOffer[] = [];
+	const candidates: { project: Project; task: Task; prompt: MergeCompletionPromptState; branchName: string }[] = [];
 	for (const project of await data.loadProjects()) {
 		let tasks: Task[];
 		try {
@@ -154,23 +157,36 @@ export async function listPendingMergeOffers(): Promise<PendingMergeOffer[]> {
 			if (!prompt || prompt.dismissedAt != null || !task.branchName) continue;
 			if (taskSkipsMergeSuggestion(task) || mergeOfferHeld(task)) continue;
 			if (!activitiesFor(lifecycleStateFromTask(project, task)).includes("mergeWatch")) continue;
-			try {
-				const current = await getMergeCompletionFingerprint(task, task.branchName);
-				if (current.fingerprint !== prompt.fingerprint) continue;
-			} catch {
-				continue;
-			}
-			offers.push({
-				taskId: task.id,
-				projectId: project.id,
-				taskTitle: getTaskTitle(task),
-				branchName: task.branchName,
-				fingerprint: prompt.fingerprint,
-				subject: buildTaskDialogSubject(task, project),
-			});
+			candidates.push({ project, task, prompt, branchName: task.branchName });
 		}
 	}
-	return offers;
+	// In parallel: a review offer waits on GitHub, and a startup RPC must not pay
+	// one read bound per pending offer while GitHub is unreachable.
+	const offers = await Promise.all(candidates.map(async ({ project, task, prompt, branchName }): Promise<PendingMergeOffer | null> => {
+		let landed = branchName;
+		try {
+			const current = await getMergeCompletionFingerprint(task, branchName);
+			if (current.fingerprint !== prompt.fingerprint) return null;
+			// A review task's offer stands only while its reviewed PR is merged.
+			const verdict = await judgeReviewMerge(project, task, branchName);
+			if (verdict?.kind === "unknown") return null;
+			if (verdict?.kind === "pr") {
+				if (!verdict.merged) return null;
+				landed = verdict.label;
+			}
+		} catch {
+			return null;
+		}
+		return {
+			taskId: task.id,
+			projectId: project.id,
+			taskTitle: getTaskTitle(task),
+			branchName: landed,
+			fingerprint: prompt.fingerprint,
+			subject: buildTaskDialogSubject(task, project),
+		};
+	}));
+	return offers.filter((offer): offer is PendingMergeOffer => offer !== null);
 }
 
 let mergePollerInterval: ReturnType<typeof setInterval> | null = null;
@@ -271,18 +287,15 @@ async function checkMergedBranches(): Promise<void> {
 				const branchName = await git.getCurrentBranch(task.worktreePath!);
 				if (!branchName) continue;
 
-				// PR-review tasks check out an existing branch, and deriveTaskBaseBranch
-				// sets their baseBranch to that same branch. Comparing the branch against
-				// origin/<itself> is trivially "merged" and produced a false "Branch
-				// Merged" prompt. Fall back to the project's real base branch so we still
-				// detect when the reviewed PR actually lands there; if even that is the
-				// branch itself, there is no distinct base to merge into — skip.
+				// A branch with nothing distinct to merge into is never offered. A review
+				// task with no linked PR has its baseBranch set to the reviewed branch
+				// itself, and a branch against origin/<itself> is trivially "merged":
+				// compare against the project's real base instead.
 				let baseBranch = task.baseBranch || project.defaultBaseBranch || "main";
 				if (baseBranch === branchName) {
 					baseBranch = project.defaultBaseBranch || "main";
-					if (baseBranch === branchName) continue;
+					if (baseBranch === branchName && !mergeFollowsReviewedPr(task)) continue;
 				}
-				const ref = await git.resolveCompareRef(project.path, baseBranch);
 
 				// Cheap suppression first: a prompt already reserved/dismissed for
 				// this exact head must not burn merge-tree/patch-id/gh calls on
@@ -302,11 +315,24 @@ async function checkMergedBranches(): Promise<void> {
 				// information when there IS a remote. In a local-only repo the local
 				// base is the thing to be merged into, so go straight to the content
 				// check — otherwise a real local merge was never detected at all.
+				// A review task with a linked PR, holding nothing the PR does not, is
+				// merged exactly when that PR is: its own branch always looks merged.
+				const verdict = await judgeReviewMerge(project, task, branchName);
+				if (verdict?.kind === "unknown") continue;
+				let label = branchName;
+				let merged: boolean;
+				const ref = verdict?.kind === "pr" || baseBranch === branchName
+					? ""
+					: await git.resolveCompareRef(project.path, baseBranch);
 				const unpushed = ref.startsWith("origin/")
 					? await git.getUnpushedCount(task.worktreePath!, branchName)
 					: 0;
-				let merged: boolean;
-				if (unpushed === -1) {
+				if (verdict?.kind === "pr") {
+					merged = verdict.merged;
+					label = verdict.label;
+				} else if (!ref) {
+					continue;
+				} else if (unpushed === -1) {
 					// origin/<branch> is gone: either never pushed, or pruned after
 					// the PR merged (delete_branch_on_merge). The content check no
 					// longer reads a branch with zero commits of its own as merged,
@@ -329,10 +355,11 @@ async function checkMergedBranches(): Promise<void> {
 				// Skipped without reserving: a watching agent handles the merge first.
 				if (mergeOfferHeld(task)) continue;
 
-				log.info("Branch merge detected", { taskId: task.id.slice(0, 8), branch: branchName });
+				log.info("Branch merge detected", { taskId: task.id.slice(0, 8), branch: branchName, viaReviewedPr: verdict?.kind === "pr" });
 				await dispatchLifecycleFinding(project, task, {
 					type: "mergeDetected",
 					branchName,
+					...(label !== branchName ? { label } : {}),
 					fingerprint: fingerprint.fingerprint,
 					precise: fingerprint.precise,
 					detectedAt: new Date().toISOString(),
@@ -730,9 +757,10 @@ export async function reportTaskPrStatus(
 		const headRefOid = typeof pr.headRefOid === "string" ? pr.headRefOid : null;
 		startPrWatchRun(task.id, runPrWatches(project, task.id, { number: prNumber, state: mergeState.state, headRefOid, checks }, prUrl ?? "", checkedAt, mergeCoversHead === true));
 	}
-	// Fresh read: the poll's snapshot may predate a watch added since.
+	// Fresh read: the poll's snapshot may predate a watch added since. The reviewed
+	// PR's merge is the merge watcher's to offer, never this own-PR path's.
 	trace.stage = "merge-offer";
-	if (mergeCoversHead && !mergeOfferHeld(await data.getTask(project, task.id))) {
+	if (mergeCoversHead && mergeFollowsReviewedPr(task)?.number !== prNumber && !mergeOfferHeld(await data.getTask(project, task.id))) {
 		const fingerprint = await getMergeCompletionFingerprint(task, branchName);
 		await dispatchLifecycleFinding(project, task, {
 			type: "mergeDetected",

@@ -1,0 +1,3 @@
+Short: Agent keeps working after compacting
+
+After its own `compact`, the dev3 harness agent is resumed from the summary in the same turn instead of waiting for a new message, so an interrupted task, such as a file read in chunks, carries on from its saved next step; a turn that ended on a question to the user stays ended. From the warning point on (70 % by default), every meter line now tells the agent what to do, including the first call after a new message: before a step that could reach pi's compaction point, free space with `context_edit` or call `compact`, keeping the goal, constraints, progress and next step, which the `compact` tool now asks for too. Meter lines already sent stay byte-identical, so the prompt cache holds.
