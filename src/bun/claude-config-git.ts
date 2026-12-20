@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { CliToastMessageKey, Project } from "../shared/types";
+import { expandAgentEnvDefault } from "../shared/agent-env-defaults";
 import { normalizeClaudeConfigDir } from "../shared/claude-config-dir";
 import { resolveDev3Home } from "../shared/dev3-home";
 import { createLogger } from "./logger";
@@ -230,9 +231,11 @@ export function claudeLoginGitState(configDir: string, opts: { assumeLaunchRule?
 export type ClaudeLoginGitState = "out-of-git" | "exposed" | "git-error";
 
 const fallbackNoticed = new Set<string>();
+const refusalLogged = new Set<string>();
 
 export function resetClaudeFolderFallbackNoticesForTests(): void {
 	fallbackNoticed.clear();
+	refusalLogged.clear();
 }
 
 const FALLBACK_TOASTS = {
@@ -248,36 +251,77 @@ const FALLBACK_TOASTS = {
 	},
 } as const satisfies Record<Exclude<ClaudeLoginGitState, "out-of-git">, { messageKey: CliToastMessageKey; message: string }>;
 
+/** The launching task a fallback toast is about: its source line names the project, and a click opens the task. */
+export interface ClaudeFolderFallbackTarget {
+	taskId: string;
+	taskSeq: number;
+	taskTitle: string;
+	projectId: string;
+	projectName: string;
+}
+
 /**
- * Log, and tell the user once per folder, that a pinned Claude folder fell back to ~/.claude.
+ * Tell the user once per folder that a launch fell back to ~/.claude. Only a launch calls it, never a
+ * read of the env (Settings, Stats), so the one notice is not spent before an agent starts.
  * Fire-and-forget: callers are synchronous and must never wait on the desktop shell.
  */
-export function noticeClaudeFolderFallback(dir: string, state: Exclude<ClaudeLoginGitState, "out-of-git">, projectId: string | null = null): void {
+export function noticeClaudeFolderFallback(dir: string, state: Exclude<ClaudeLoginGitState, "out-of-git">, target: ClaudeFolderFallbackTarget): void {
 	if (fallbackNoticed.has(dir)) return;
 	fallbackNoticed.add(dir);
-	log.warn("Per-project Claude folder not used, agents fall back to ~/.claude", { dir, reason: state });
+	log.warn("Per-project Claude folder not used, the agent falls back to ~/.claude", { dir, reason: state, taskId: target.taskId });
+	const { taskId, taskSeq, taskTitle, projectId, projectName } = target;
 	// Loaded on demand: ./rpc-handlers/shared pulls in the whole desktop shell, which this module must not.
 	void import("./rpc-handlers/shared")
-		.then(({ pushCliToast }) => pushCliToast({ taskId: null, projectId, level: "info", durationMs: 15_000, ...FALLBACK_TOASTS[state] }))
-		.catch((err) => log.warn("Could not show the Claude folder fallback toast", { error: String(err) }));
+		.then(({ pushCliToast }) =>
+			pushCliToast({ taskId, taskSeq, taskTitle, projectId, projectName, level: "info", durationMs: 15_000, ...FALLBACK_TOASTS[state] }),
+		)
+		.catch((err) => log.warn("Could not show the Claude folder fallback toast", { taskId, error: String(err) }));
+}
+
+type FolderProject = Pick<Project, "kind" | "path"> & { id?: string };
+
+/** Why `{projectPath}`-based `value` cannot be `project`'s Claude folder, or null when it can. Read-only. */
+function projectClaudeFolderRefusal(project: FolderProject, value: string, platform: string): { dir: string; state: Exclude<ClaudeLoginGitState, "out-of-git"> | "operations" } | null {
+	if (platform === "darwin") return null;
+	const dir = normalizeClaudeConfigDir(value, homedir(), project.path);
+	if (project.kind === "virtual") return { dir: dir ?? value, state: "operations" };
+	if (!dir) return { dir: value, state: "git-error" };
+	const state = claudeLoginGitState(dir);
+	return state === "out-of-git" ? null : { dir, state };
 }
 
 /**
  * Whether a global `CLAUDE_CONFIG_DIR` default naming a dir via `{projectPath}` applies to `project`.
  * Always on macOS (Keychain login), Operations boards included; elsewhere never on Operations boards,
  * and otherwise only when the login stays out of git (`decisions/2026/11/11/project-claude-folder-on-every-os.md`).
+ * Logs a refusal once per folder and never toasts: every env read calls it, launch or not.
  */
-export function projectClaudeConfigDirAllowed(
-	project: Pick<Project, "kind" | "path"> & { id?: string },
-	value: string,
-	platform: string = process.platform,
-): boolean {
-	if (platform === "darwin") return true;
-	if (project.kind === "virtual") return false;
-	const dir = normalizeClaudeConfigDir(value, homedir(), project.path);
-	if (!dir) return false;
-	const state = claudeLoginGitState(dir);
-	if (state === "out-of-git") return true;
-	noticeClaudeFolderFallback(dir, state, project.id ?? null);
+export function projectClaudeConfigDirAllowed(project: FolderProject, value: string, platform: string = process.platform): boolean {
+	const refusal = projectClaudeFolderRefusal(project, value, platform);
+	if (!refusal) return true;
+	if (!refusalLogged.has(refusal.dir)) {
+		refusalLogged.add(refusal.dir);
+		log.info("Per-project Claude folder refused", { projectId: project.id, dir: refusal.dir, reason: refusal.state });
+	}
 	return false;
+}
+
+/**
+ * At launch: the folder the global `CLAUDE_CONFIG_DIR` default would pin for `project` through
+ * `{projectPath}` but the allow check refused, and why. Null when the default names no such folder,
+ * the launch env or dev3's own env already decides the dir (project env, agent config, account, unset),
+ * the folder is used, or the refusal is an Operations board (nothing for the user to fix). Read-only.
+ */
+export function refusedProjectClaudeFolder(
+	project: FolderProject & { name: string },
+	defaults: Record<string, string> | undefined,
+	launchEnv: Record<string, string>,
+	platform: string = process.platform,
+): { dir: string; state: Exclude<ClaudeLoginGitState, "out-of-git"> } | null {
+	const value = defaults?.CLAUDE_CONFIG_DIR;
+	if (!value?.includes("{projectPath}")) return null;
+	if (launchEnv.CLAUDE_CONFIG_DIR !== undefined || process.env.CLAUDE_CONFIG_DIR) return null;
+	const refusal = projectClaudeFolderRefusal(project, expandAgentEnvDefault(value, project, homedir()), platform);
+	if (!refusal || refusal.state === "operations") return null;
+	return { dir: refusal.dir, state: refusal.state };
 }

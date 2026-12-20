@@ -201,7 +201,7 @@ export async function spawnAgentInTask(params: {
 		...buildAgentEnv(extraEnv, task.id),
 		...ensureArtifactTemplateEnv(project, task, task.worktreePath),
 	};
-	await ensureAgentTrust(task.worktreePath, rootProject.path, resolvedBaseCmd, launchAccountId, task.foreignCode, resolvedAgentFamily, env);
+	await ensureAgentTrust(task.worktreePath, rootProject.path, resolvedBaseCmd, launchAccountId, task.foreignCode, resolvedAgentFamily, env, { project: rootProject, task });
 	tmuxCmd = await applyAgentHooksToCommand(task.worktreePath, resolvedBaseCmd, tmuxCmd, {
 		stopTarget: getPrimaryStopTarget(project.autoReviewEnabled, task.taskType),
 		family: resolvedAgentFamily,

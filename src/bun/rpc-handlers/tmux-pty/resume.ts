@@ -527,7 +527,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					if (codexHome) extraEnv.CODEX_HOME = codexHome;
 					// The pane inherits the session's project env, so trust follows its CLAUDE_CONFIG_DIR too.
 					const paneEnv = { ...projectEnv, ...extraEnv };
-					await ensureAgentTrust(worktreePath, rootProjectFor(project, task).path, resumeBaseCmd, accountId, task.foreignCode, resumeAgentFamily, paneEnv);
+					await ensureAgentTrust(worktreePath, rootProjectFor(project, task).path, resumeBaseCmd, accountId, task.foreignCode, resumeAgentFamily, paneEnv, { project: resolvedProject, task });
 					resumeCmd = await applyAgentHooksToCommand(worktreePath, resumeBaseCmd, resumeCmd, {
 						stopTarget: getPrimaryStopTarget(project.autoReviewEnabled, task.taskType),
 						family: resumeAgentFamily,

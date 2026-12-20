@@ -52,7 +52,7 @@ import { writeCodexModelCatalog } from "./codex-model-catalog";
 import { loadModelCatalog } from "./model-catalog-store";
 import { ensureModelSidecar, preflightModelRoles } from "./model-sidecar";
 import { CLAUDE_SKILL_BODY, CLAUDE_SKILL_NAMES, CODEX_SKILL_BODY, GENERIC_SKILL_BODY, installClaudeConfigDir } from "./agent-skills";
-import { claudeLoginGitState, excludeClaudeRuntimeState, excludeDev3CreatedClaudeSettings, isGitTracked, noticeClaudeFolderFallback } from "./claude-config-git";
+import { claudeLoginGitState, excludeClaudeRuntimeState, excludeDev3CreatedClaudeSettings, isGitTracked, noticeClaudeFolderFallback, type ClaudeFolderFallbackTarget } from "./claude-config-git";
 import { launchClaudeConfigLocation, pinnedClaudeConfigDir } from "../shared/claude-config-dir";
 import { rememberPinnedClaudeConfigDir } from "./claude-config-dirs";
 import { updateClaudeJson } from "./claude-json-update";
@@ -1872,12 +1872,13 @@ export async function ensureClaudeTrust(
  * startup, so they are skipped; a slot the user's own tool linked to its folder is not. `cwd` is the agent's working dir, which a relative
  * pin resolves against. Off macOS, Claude keeps its login in `.credentials.json` inside the dir, so a
  * pin from `launchEnv` that git would still not ignore after provisioning is cleared from `launchEnv`
- * (set to ENV_UNSET), the agent falls back to ~/.claude and the user gets a one-shot toast. Never throws.
+ * (set to ENV_UNSET), the agent falls back to ~/.claude and, given the launching task, the user gets a one-shot toast. Never throws.
  */
 export function ensureClaudeConfigDir(
 	launchEnv: Record<string, string> | undefined,
 	cwd: string,
 	platform: string = process.platform,
+	toastTarget?: ClaudeFolderFallbackTarget,
 ): void {
 	let location: ReturnType<typeof launchClaudeConfigLocation>;
 	try {
@@ -1907,7 +1908,8 @@ export function ensureClaudeConfigDir(
 	const state = claudeLoginGitState(location.dir, { assumeLaunchRule: false });
 	if (state === "out-of-git") return;
 	launchEnv.CLAUDE_CONFIG_DIR = ENV_UNSET;
-	noticeClaudeFolderFallback(location.dir, state);
+	if (toastTarget) noticeClaudeFolderFallback(location.dir, state, toastTarget);
+	else log.warn("Pinned Claude folder dropped at launch, the agent falls back to ~/.claude", { dir: location.dir, reason: state });
 }
 
 /** The task folder's untracked `.claude/settings.local.json`, or null where dev3 must not write. */

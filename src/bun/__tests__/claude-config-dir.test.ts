@@ -285,16 +285,19 @@ describe("ensureClaudeTrust / ensureClaudeConfigDir with a pinned dir", () => {
 			expect(darwin.CLAUDE_CONFIG_DIR).toBe(pinned);
 		});
 
-		it("tells the user once why the pin fell back to ~/.claude", async () => {
+		it("tells the user once, naming the launching task, why the pin fell back to ~/.claude", async () => {
 			writeFileSync(join(project, ".gitignore"), "!.claude/.credentials.json\n");
 			const { ensureClaudeConfigDir } = await import("../agents");
-			ensureClaudeConfigDir({ CLAUDE_CONFIG_DIR: pinned }, project, "linux");
-			ensureClaudeConfigDir({ CLAUDE_CONFIG_DIR: pinned }, project, "linux");
+			const target = { taskId: "t1", taskSeq: 7, taskTitle: "Fix login", projectId: "p1", projectName: "Shop" };
+			ensureClaudeConfigDir({ CLAUDE_CONFIG_DIR: pinned }, project, "linux", target);
+			ensureClaudeConfigDir({ CLAUDE_CONFIG_DIR: pinned }, project, "linux", target);
 
 			await vi.waitFor(() => expect(pushCliToast).toHaveBeenCalled());
 			await new Promise((r) => setTimeout(r, 10));
 			expect(pushCliToast).toHaveBeenCalledTimes(1);
-			expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ messageKey: "kanban.claudeFolderLoginExposed", level: "info" }));
+			expect(pushCliToast).toHaveBeenCalledWith(
+				expect.objectContaining({ ...target, messageKey: "kanban.claudeFolderLoginExposed", level: "info" }),
+			);
 		});
 
 		it("raises no toast when the pin is kept", async () => {
@@ -407,32 +410,73 @@ describe("projectClaudeConfigDirAllowed", () => {
 		expect(pushCliToast).not.toHaveBeenCalled();
 	});
 
-	it("refuses instead of throwing when git cannot run, and says git failed", async () => {
+	it("refuses instead of throwing when git cannot run", async () => {
 		gitCannotRun = true;
 		expect(await allowed(join(project, ".claude"), "linux")).toBe(false);
 		expect(spawned).toHaveBeenCalled();
-		await vi.waitFor(() =>
-			expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ messageKey: "kanban.claudeFolderGitError" })),
-		);
 	});
 
-	it("tells the user once per project folder that a tracked login sent agents to ~/.claude", async () => {
+	function trackLogin() {
 		mkdirSync(join(project, ".claude"));
 		writeFileSync(join(project, ".claude", ".credentials.json"), "{}");
 		git("init", "-q");
 		git("add", ".claude/.credentials.json");
 		git("commit", "-qm", "init");
+	}
+
+	// Settings and Stats read every project's env on mount: a toast here would burst and spend the launch's one notice.
+	it("never toasts, even when it refuses a tracked login or git fails", async () => {
+		trackLogin();
 		const { projectClaudeConfigDirAllowed } = await import("../claude-config-git");
 		const board = { id: "p1", path: project, kind: undefined };
 		expect(projectClaudeConfigDirAllowed(board, join(project, ".claude"), "linux")).toBe(false);
+		gitCannotRun = true;
 		expect(projectClaudeConfigDirAllowed(board, join(project, ".claude/"), "linux")).toBe(false);
-
-		await vi.waitFor(() => expect(pushCliToast).toHaveBeenCalled());
 		await new Promise((r) => setTimeout(r, 10));
-		expect(pushCliToast).toHaveBeenCalledTimes(1);
-		expect(pushCliToast).toHaveBeenCalledWith(
-			expect.objectContaining({ projectId: "p1", taskId: null, messageKey: "kanban.claudeFolderLoginExposed" }),
-		);
+		expect(pushCliToast).not.toHaveBeenCalled();
+	});
+
+	describe("at launch", () => {
+		const DEFAULTS = { CLAUDE_CONFIG_DIR: "{projectPath}/.claude" };
+		const target = { taskId: "t1", taskSeq: 7, taskTitle: "Fix login", projectId: "p1", projectName: "Shop" };
+		const board = () => ({ id: "p1", name: "Shop", path: project, kind: undefined });
+
+		beforeEach(() => vi.stubEnv("CLAUDE_CONFIG_DIR", undefined));
+		afterEach(() => vi.unstubAllEnvs());
+
+		it("reports the folder the default would pin, and why it was refused", async () => {
+			trackLogin();
+			const { refusedProjectClaudeFolder } = await import("../claude-config-git");
+			expect(refusedProjectClaudeFolder(board(), DEFAULTS, {}, "linux")).toEqual({ dir: join(project, ".claude"), state: "exposed" });
+			gitCannotRun = true;
+			expect(refusedProjectClaudeFolder(board(), DEFAULTS, {}, "linux")).toEqual({ dir: join(project, ".claude"), state: "git-error" });
+		});
+
+		it("reports nothing when the folder is used, the launch decides the dir, or nothing is fixable", async () => {
+			const { refusedProjectClaudeFolder } = await import("../claude-config-git");
+			git("init", "-q");
+			expect(refusedProjectClaudeFolder(board(), DEFAULTS, {}, "linux")).toBeNull();
+			trackLogin();
+			expect(refusedProjectClaudeFolder(board(), DEFAULTS, {}, "darwin")).toBeNull();
+			expect(refusedProjectClaudeFolder(board(), undefined, {}, "linux")).toBeNull();
+			expect(refusedProjectClaudeFolder(board(), { CLAUDE_CONFIG_DIR: "{home}/.claude-work" }, {}, "linux")).toBeNull();
+			expect(refusedProjectClaudeFolder(board(), DEFAULTS, { CLAUDE_CONFIG_DIR: "/accounts/a" }, "linux")).toBeNull();
+			expect(refusedProjectClaudeFolder(board(), DEFAULTS, { CLAUDE_CONFIG_DIR: ENV_UNSET }, "linux")).toBeNull();
+			expect(refusedProjectClaudeFolder({ ...board(), kind: "virtual" }, DEFAULTS, {}, "linux")).toBeNull();
+			vi.stubEnv("CLAUDE_CONFIG_DIR", "/elsewhere");
+			expect(refusedProjectClaudeFolder(board(), DEFAULTS, {}, "linux")).toBeNull();
+		});
+
+		it("toasts once per folder, naming the launching task", async () => {
+			const { noticeClaudeFolderFallback } = await import("../claude-config-git");
+			noticeClaudeFolderFallback(join(project, ".claude"), "exposed", target);
+			noticeClaudeFolderFallback(join(project, ".claude"), "git-error", { ...target, taskId: "t2" });
+
+			await vi.waitFor(() => expect(pushCliToast).toHaveBeenCalled());
+			await new Promise((r) => setTimeout(r, 10));
+			expect(pushCliToast).toHaveBeenCalledTimes(1);
+			expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ ...target, messageKey: "kanban.claudeFolderLoginExposed" }));
+		});
 	});
 
 	it("raises no toast on macOS or when the login is ignored", async () => {
