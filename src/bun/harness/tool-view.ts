@@ -203,7 +203,7 @@ export function subagentUsage(value: unknown): HarnessSubagentUsage {
 /** A stored `subagent` result's details as its card shows them, or nothing when they name no subagent. */
 function subagentSummary(value: unknown, entryId: string | undefined): HarnessSubagentSummary | undefined {
 	const details = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-	const { subagentId, label, model } = details;
+	const { subagentId, label, model, modelLabel } = details;
 	if (typeof subagentId !== "string" || subagentId === "" || subagentId.length > 200) return undefined;
 	const entry = typeof entryId === "string" && entryId !== "" && entryId.length <= 200 ? entryId : undefined;
 	// Only results stored before v1.67 lack `toolCallId`: their ids may repeat, so their card is named by its entry (review 2679 W1).
@@ -215,10 +215,12 @@ function subagentSummary(value: unknown, entryId: string | undefined): HarnessSu
 		label: clipMiddle(visibleSummary(clipMiddle(typeof label === "string" && label ? label : "subagent", 80)), 200),
 		role: subagentRole(details.role),
 		model: typeof model === "string" && model ? clipMiddle(visibleSummary(clipMiddle(model, 200)), 200) : null,
+		modelLabel: typeof modelLabel === "string" && modelLabel ? clipMiddle(visibleSummary(clipMiddle(modelLabel, 80)), 80) : null,
 		outcome: turnOutcome(details.outcome),
 		usage: subagentUsage(details.usage),
 		durationMs: wireCount(details.durationMs),
 		notRun: Array.isArray(details.notRun) ? details.notRun.length : 0,
+		...(typeof details.toolCalls === "number" ? { toolCalls: wireCount(details.toolCalls) } : {}),
 	};
 }
 

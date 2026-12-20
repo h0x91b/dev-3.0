@@ -9,7 +9,26 @@ import { useSubagentLive, type SubagentLiveTool } from "./subagent-live";
 
 type Verdict = "running" | "done" | "stopped" | "failed" | "no-result";
 
-const VERDICT_PILL: Record<Verdict, string> = { running: "accent", done: "success", stopped: "warning", failed: "danger", "no-result": "warning" };
+const VERDICT_TONE: Record<Verdict, string> = { running: "text-accent", done: "text-agent", stopped: "text-warning-strong", failed: "text-danger", "no-result": "text-fg-muted" };
+
+const VERDICT_PATH: Record<Exclude<Verdict, "running">, string> = { done: "M3.5 8.5l3 3 6-7", failed: "M4.5 4.5l7 7M11.5 4.5l-7 7", stopped: "M5 5h6v6H5z", "no-result": "M4.5 8h7" };
+
+/** How a child ended, as a small mark beside its word: the card's colour stays the subagent's own. */
+function VerdictMark({ verdict }: { verdict: Verdict }) {
+	if (verdict === "running") return <span aria-hidden="true" className="size-3 shrink-0 rounded-full border-2 border-accent/25 border-t-accent motion-safe:animate-spin" />;
+	return (
+		<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3.5 shrink-0 ${VERDICT_TONE[verdict]}`} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+			<path d={VERDICT_PATH[verdict]} />
+		</svg>
+	);
+}
+
+/** The model as the account names it, else its id without the provider. */
+export function subagentModelName(label: string | null | undefined, model: string | null | undefined): string | null {
+	if (label) return label;
+	if (!model) return null;
+	return model.slice(model.indexOf("/") + 1) || model;
+}
 
 function verdictOf(outcome: HarnessTurnOutcome | undefined, state: ToolState): Verdict {
 	if (outcome === "settled") return "done";
@@ -71,7 +90,7 @@ function UsageLine({ usage, durationMs }: { usage: HarnessSubagentUsage; duratio
 	const tokens = t("harnessSubagent.tokens", { input: formatTokens(usage.input + usage.cacheRead + usage.cacheWrite), output: formatTokens(usage.output) });
 	const duration = formatSubagentDuration(durationMs, locale);
 	return (
-		<span className="shrink-0 text-xs tabular-nums text-fg-3" data-testid="harness-subagent-usage">
+		<span className="tabular-nums" data-testid="harness-subagent-usage">
 			{cost ? t("harnessSubagent.usageWithCost", { tokens, cost, duration }) : t("harnessSubagent.usage", { tokens, duration })}
 		</span>
 	);
@@ -100,35 +119,62 @@ function useSubagentView({ id, args, result, state, projectId, taskId }: ToolCar
 		label: summary?.label ?? live?.label ?? (typeof args.label === "string" && args.label ? args.label : t("harnessSubagent.kind")),
 		role: summary?.role ?? live?.role ?? (args.role === "scout" ? "scout" : "worker"),
 		model: summary?.model ?? live?.model ?? null,
+		modelName: subagentModelName(summary?.modelLabel ?? live?.modelLabel, summary?.model ?? live?.model),
 		task: live?.task ?? (typeof args.task === "string" ? args.task : ""),
 		usage: summary?.usage ?? live?.end?.usage,
 		durationMs: summary?.durationMs ?? live?.end?.durationMs,
 		stored,
 		liveTools,
 		tools: liveTools ?? storedTools,
+		// The stored count when the host kept one; else what the live pushes or the loaded steps show.
+		toolCount: summary?.toolCalls ?? liveTools?.length ?? storedTools?.length ?? null,
 		answer: result?.text ? subagentAnswer(result.text) : "",
 	};
 }
 
 type SubagentView = ReturnType<typeof useSubagentView>;
 
-/** The verdict pill, kind, label, scout mark and usage: the card's one line, and its tab's heading. */
+/** The child's facts at a glance: model · tools · time · tokens, each only when known. The cost is in its body. */
+function SubagentMeta({ view }: { view: SubagentView }) {
+	const t = useT();
+	const [locale] = useLocale();
+	const { usage, durationMs, toolCount, modelName } = view;
+	const parts = [
+		modelName,
+		toolCount !== null ? t.plural("harnessSubagent.toolCount", toolCount) : null,
+		durationMs !== undefined ? formatSubagentDuration(durationMs, locale) : null,
+		usage ? t("harnessSubagent.tokensTotal", { tokens: formatTokens(usage.input + usage.cacheRead + usage.cacheWrite + usage.output) }) : null,
+	].filter((part): part is string => !!part);
+	if (!parts.length) return null;
+	return (
+		<span className="ms-auto min-w-0 truncate text-xs tabular-nums text-fg-3" data-testid="harness-subagent-meta">
+			{parts.join(" · ")}
+		</span>
+	);
+}
+
+/** The kind, label, verdict, scout mark and facts: the card's one line, and its tab's heading. */
 function SubagentHeadline({ view }: { view: SubagentView }) {
 	const t = useT();
-	const { verdict, label, role, usage, durationMs, liveTools } = view;
+	const { verdict, label, role } = view;
 	const word =
 		verdict === "running" ? t("harness.toolRunning") : verdict === "done" ? t("harnessSubagent.done") : verdict === "stopped" ? t("harnessSubagent.stopped") : verdict === "failed" ? t("harnessSubagent.failed") : t("harness.toolNoResult");
 	return (
 		<>
-			<span className="dev3-ui shrink-0"><span className={`pill ${VERDICT_PILL[verdict]}`}>{word}</span></span>
-			<span className="shrink-0 text-xs text-fg-3">{t("harnessSubagent.kind")}</span>
-			<span className="min-w-0 flex-1 truncate text-sm font-medium text-fg" data-testid="harness-subagent-label">{label}</span>
-			{role === "scout" && <span className="shrink-0 text-xs text-fg-3">{t("harnessSubagent.readOnly")}</span>}
-			{usage && durationMs !== undefined ? (
-				<UsageLine usage={usage} durationMs={durationMs} />
-			) : (
-				liveTools && liveTools.length > 0 && <span className="shrink-0 text-xs tabular-nums text-fg-3">{t.plural("harnessSubagent.calls", liveTools.length)}</span>
-			)}
+			<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5 shrink-0 text-agent" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+				<circle cx="4.5" cy="3.5" r="1.5" />
+				<circle cx="11.5" cy="3.5" r="1.5" />
+				<circle cx="8" cy="12.5" r="1.5" />
+				<path d="M4.5 5v1.5A1.5 1.5 0 0 0 6 8h4a1.5 1.5 0 0 0 1.5-1.5V5M8 8v3" />
+			</svg>
+			<span className="shrink-0 rounded-full bg-agent/15 px-2 py-px text-micro font-semibold text-agent">{t("harnessSubagent.kind")}</span>
+			<span className="min-w-0 truncate text-sm font-semibold text-fg" data-testid="harness-subagent-label">{label}</span>
+			<span className="flex shrink-0 items-center gap-1 text-xs text-fg-3" data-testid="harness-subagent-verdict">
+				<VerdictMark verdict={verdict} />
+				{word}
+			</span>
+			{role === "scout" && <span className="shrink-0 rounded-full bg-raised px-1.5 text-micro text-fg-3">{t("harnessSubagent.readOnly")}</span>}
+			<SubagentMeta view={view} />
 		</>
 	);
 }
@@ -136,7 +182,7 @@ function SubagentHeadline({ view }: { view: SubagentView }) {
 /** What the child was asked, its model, its own tool calls and its answer. */
 function SubagentBody({ view, projectId, taskId, fill = false }: { view: SubagentView; projectId: string; taskId: string; fill?: boolean }) {
 	const t = useT();
-	const { summary, cardKey, verdict, model, task, stored, liveTools, tools, answer } = view;
+	const { summary, cardKey, verdict, model, task, stored, liveTools, tools, answer, usage, durationMs } = view;
 	const childRunning = verdict === "running";
 	// A tab has the height for all of it; the card keeps each part short.
 	const taskBox = fill ? "" : "max-h-40 overflow-auto";
@@ -149,7 +195,12 @@ function SubagentBody({ view, projectId, taskId, fill = false }: { view: Subagen
 					<p className={`mt-1 ${taskBox} whitespace-pre-wrap break-words text-xs leading-relaxed text-fg-2`} data-testid="harness-subagent-task">{task}</p>
 				</div>
 			)}
-			{model && <p className="text-xs text-fg-3">{t("harnessSubagent.model", { model })}</p>}
+			{(model || (usage && durationMs !== undefined)) && (
+				<p className="flex min-w-0 flex-wrap gap-x-3 text-xs text-fg-3">
+					{model && <span>{t("harnessSubagent.model", { model })}</span>}
+					{usage && durationMs !== undefined && <UsageLine usage={usage} durationMs={durationMs} />}
+				</p>
+			)}
 			{summary && summary.notRun > 0 && <p className="text-xs text-warning-strong" data-testid="harness-subagent-not-run">{t.plural("harnessSubagent.notRun", summary.notRun)}</p>}
 			<div className="flex min-w-0 flex-col gap-1.5">
 				<h4 className="text-xs font-medium text-fg-3">{t("harnessSubagent.steps")}</h4>
@@ -186,7 +237,7 @@ export function SubagentDetail(props: ToolCardProps) {
 	const view = useSubagentView(props, () => true);
 	return (
 		<InlineToolsContext.Provider value={true}>
-			<div className="flex min-w-0 items-center gap-2" data-testid="harness-subagent-detail" data-subagent-card={view.cardKey}>
+			<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5" data-testid="harness-subagent-detail" data-subagent-card={view.cardKey}>
 				<SubagentHeadline view={view} />
 			</div>
 			<SubagentBody view={view} projectId={props.projectId} taskId={props.taskId} fill />
@@ -229,7 +280,7 @@ export const SubagentCard = memo(function SubagentCard(props: ToolCardProps) {
 
 	return (
 		<section
-			className={`min-w-0 rounded-lg text-sm ${selected ? "bg-accent/10 shadow-[0_0_0_1px_rgb(var(--accent)/0.5)]" : "bg-base shadow-[0_0_0_1px_rgb(var(--border-default))]"}`}
+			className={`min-w-0 rounded-xl text-sm ${selected ? "bg-accent/10 shadow-[0_0_0_1px_rgb(var(--accent)/0.5)]" : "bg-agent/5 shadow-[0_0_0_1px_rgb(var(--agent)/0.35)]"}`}
 			data-testid="harness-subagent"
 			data-subagent-id={subagentId}
 			data-subagent-card={cardKey}
@@ -243,10 +294,16 @@ export const SubagentCard = memo(function SubagentCard(props: ToolCardProps) {
 				aria-controls={asTab ? undefined : bodyId}
 				aria-current={selected || undefined}
 				onClick={onClick}
-				className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-raised-hover focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
+				className="flex min-h-10 w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-xl px-3 py-2 text-start transition-colors hover:bg-agent/10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
 			>
 				<SubagentHeadline view={view} />
-				{!asTab && (
+				{asTab ? (
+					// Opens in the dock beside the chat: the mockup's inspector mark.
+					<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5 shrink-0 text-agent" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+						<rect x="2" y="3" width="12" height="10" rx="1.5" />
+						<path d="M10 3v10" />
+					</svg>
+				) : (
 					<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 shrink-0 text-fg-muted transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5">
 						<path d="M6 4l4 4-4 4" />
 					</svg>

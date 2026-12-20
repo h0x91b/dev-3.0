@@ -84,6 +84,8 @@ export interface SubagentDetails {
 	label: string;
 	role: HarnessSubagentRole;
 	model?: string;
+	/** The model's display name ("Haiku 5.5") as the account knows it; absent for a model it does not. */
+	modelLabel?: string;
 	/** The child's session file, relative to the task's conversation folder. */
 	sessionFile?: string;
 	outcome: HarnessTurnOutcome;
@@ -96,6 +98,8 @@ export interface SubagentDetails {
 	/** How long it waited for a slot first. */
 	queuedMs: number;
 	notRun: SubagentNotRun[];
+	/** Tool calls the child started; absent on results stored before it was counted. */
+	toolCalls?: number;
 	/** The answer was longer than {@link SUBAGENT_RESULT_LIMIT} and its head was cut. */
 	truncated?: true;
 	/** The task was longer than the child takes, and its tail was cut. */
@@ -330,6 +334,8 @@ export interface SubagentToolHost {
 	emit?: (event: HarnessSubagentEvent) => void;
 	/** A model's effort levels (pi's `getSupportedThinkingLevels`); undefined for a model the account does not know. */
 	thinkingLevels?: (model: { provider: string; id: string }) => readonly string[] | undefined;
+	/** A model's display name; undefined for a model the account does not know. */
+	modelLabel?: (model: { provider: string; id: string }) => string | undefined;
 }
 
 /** Runs one child to its end under the wall and idle deadlines and the parent's stop. */
@@ -346,6 +352,7 @@ export async function runSubagent(
 	const label = labelOf(params);
 	const model = resolveSubagentModel(params.model, parentModel);
 	const modelName = model ? `${model.provider}/${model.id}` : undefined;
+	const modelLabel = model ? host.modelLabel?.(model)?.trim() || undefined : undefined;
 	const spawn = host.pool.nextSpawn();
 	const base = {
 		subagentId: `${host.parent.runId}:sub:${spawn}`,
@@ -353,6 +360,7 @@ export async function runSubagent(
 		label,
 		role,
 		...(modelName ? { model: modelName } : {}),
+		...(modelLabel ? { modelLabel } : {}),
 		...(params.taskTruncated ? { taskTruncated: true as const } : {}),
 	};
 	const queuedAt = performance.now();
@@ -361,6 +369,7 @@ export async function runSubagent(
 	}
 	const startedAt = performance.now();
 	let toolsRunning = 0;
+	let toolCalls = 0;
 	let waitingForUser = false;
 	let stopCause: SubagentDetails["stopCause"];
 	let idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -377,7 +386,10 @@ export async function runSubagent(
 	const onEvent = (event: HarnessEvent) => {
 		if (event.type === SUBAGENT_CONFIRM_WAIT) waitingForUser = event.waiting === true;
 		if (FORWARDED_CHILD_EVENTS.has(event.type)) host.emit?.({ type: "subagent_event", subagentId: base.subagentId, event });
-		if (event.type === "tool_execution_start") toolsRunning += 1;
+		if (event.type === "tool_execution_start") {
+			toolsRunning += 1;
+			toolCalls += 1;
+		}
 		else if (event.type === "tool_execution_end") toolsRunning = Math.max(0, toolsRunning - 1);
 		armIdle();
 		const line = progressLine(event);
@@ -401,6 +413,7 @@ export async function runSubagent(
 			label,
 			role,
 			...(modelName ? { model: modelName } : {}),
+			...(modelLabel ? { modelLabel } : {}),
 			task: params.task.length > SUBAGENT_EVENT_TASK_CHARS ? `${params.task.slice(0, SUBAGENT_EVENT_TASK_CHARS - 1)}…` : params.task,
 			startedAt: new Date().toISOString(),
 			sessionId: request.sessionId,
@@ -434,6 +447,7 @@ export async function runSubagent(
 		durationMs: Math.round(performance.now() - startedAt),
 		queuedMs: Math.round(startedAt - queuedAt),
 		notRun: (result.parked ?? []).map((call) => ({ name: call.name, summary: call.summary, gated: call.gated })),
+		toolCalls,
 	};
 	host.emit?.({ type: "subagent_end", subagentId: base.subagentId, outcome: details.outcome, usage: details.usage, durationMs: details.durationMs });
 	return { details, answer: result.lastText };

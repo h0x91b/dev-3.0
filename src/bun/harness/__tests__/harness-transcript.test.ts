@@ -547,17 +547,22 @@ describe("toolResultView: a subagent's summary (H9 slice 4)", () => {
 			label: "scan⟨U+202E⟩logs",
 			role: "scout",
 			model: "fake⟨U+202E⟩/m",
+			modelLabel: null,
 			outcome: "settled",
 			usage: details.usage,
 			durationMs: 1200,
 			notRun: 2,
 		});
+		// The display name and tool count, when the child's result carries them; a bad count reads as none.
+		expect(toolResultView(result({ modelLabel: "Haiku\u202E 5.5", toolCalls: 3 }), false, { toolName: "subagent" }).subagent).toMatchObject({ modelLabel: "Haiku⟨U+202E⟩ 5.5", toolCalls: 3 });
+		expect(toolResultView(result({ toolCalls: -2 }), false, { toolName: "subagent" }).subagent).toMatchObject({ toolCalls: 0 });
 		expect(toolResultView(result({ role: "root", outcome: "won", model: 7, label: "", durationMs: -4, notRun: "x", usage: { input: "9", cost: Number.NaN, billing: "card" } }), false, { toolName: "subagent" }).subagent).toEqual({
 			subagentId: "run-1:sub:2",
 			cardId: "run-1:sub:2",
 			label: "subagent",
 			role: "worker",
 			model: null,
+			modelLabel: null,
 			outcome: "error",
 			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" },
 			durationMs: 0,

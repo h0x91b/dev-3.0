@@ -41,11 +41,15 @@ export interface HarnessSubagentSummary {
 	label: string;
 	role: "worker" | "scout";
 	model: string | null;
+	/** The model's display name, when the account knew it. */
+	modelLabel: string | null;
 	outcome: HarnessTurnOutcome;
 	usage: HarnessSubagentUsage;
 	durationMs: number;
 	/** Calls it asked to run that never ran: gated and unanswered, or waiting beside those. */
 	notRun: number;
+	/** Tool calls it started; absent on results stored before v1.68. */
+	toolCalls?: number;
 }
 
 export type HarnessBlock =
@@ -477,7 +481,7 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		 * One of the turn's subagents (H9) started, as the parent's `subagent` call `toolCallId`. `subagentId` names it
 		 * in the events below and in `getHarnessSubagentTranscript`; `task` is clipped, the transcript has it whole.
 		 */
-		| { kind: "subagent-started"; subagentId: string; toolCallId: string; label: string; role: "worker" | "scout"; model: string | null; task: string; startedAt: string }
+		| { kind: "subagent-started"; subagentId: string; toolCallId: string; label: string; role: "worker" | "scout"; model: string | null; modelLabel: string | null; task: string; startedAt: string }
 		/** A subagent's own tool calls, shaped like the turn's own `tool-*` events. */
 		| { kind: "subagent-tool-started"; subagentId: string; toolCallId: string; name: string; args: Record<string, unknown> }
 		| { kind: "subagent-tool-progress"; subagentId: string; toolCallId: string; tail: string }
