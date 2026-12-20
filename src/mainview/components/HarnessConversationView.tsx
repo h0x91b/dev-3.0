@@ -349,7 +349,9 @@ function shownResult(result: HarnessToolResult | undefined, held: boolean): Harn
 	return held && result?.isError && !result.notRun ? { ...result, notRun: true } : result;
 }
 
-function toolState(result: HarnessToolResult | undefined, running: boolean): ToolState {
+function toolState(result: HarnessToolResult | undefined, running: boolean, waiting: boolean): ToolState {
+	// A parked call's stored "not run" is pi's placeholder while the user decides: it waits, it was not skipped.
+	if (waiting && (!result || result.notRun)) return "waiting";
 	if (result?.notRun) return "not-run";
 	if (result) return result.isError ? "failed" : "done";
 	return running ? "running" : "unfinished";
@@ -364,6 +366,8 @@ export interface AgentMessageProps {
 	toolsRun: boolean;
 	/** Calls of batches held for the user: parked, decided, or stopped while asked. */
 	heldIds?: ReadonlySet<string>;
+	/** Calls of the batch waiting for the user's Run or Don't run now. */
+	waitingIds?: ReadonlySet<string>;
 	/** The last block is still arriving. */
 	streaming?: boolean;
 	error?: string;
@@ -387,7 +391,7 @@ export function sameOwnTools(prev: AgentMessageProps, next: AgentMessageProps): 
 	return next.blocks.every((block) => block.kind !== "tool" || prev.tools[block.id] === next.tools[block.id]);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, streaming = false, error, stopped = false, dropped = false, pendingQuestion = null, questionAnswer, at = null, day = false, glyph = null }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, streaming = false, error, stopped = false, dropped = false, pendingQuestion = null, questionAnswer, at = null, day = false, glyph = null }: AgentMessageProps) {
 	const t = useT();
 	const answeredId = questionAnswer === undefined ? null : lastQuestionId(blocks);
 	const shown: ReactNode[] = [];
@@ -415,12 +419,11 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 		const question = result?.isError ? null : askedQuestion(block);
 		if (question) {
 			endStep();
-			// The question it waits on sits in the decision dock; the stream marks where it was asked.
-			if (pendingQuestion?.toolCallId === block.id) shown.push(<DecisionMarker key={block.id} taskId={taskId} decisionKey={questionDecision(block.id)} />);
-			else shown.push(<QuestionCard key={block.id} question={question} answer={answeredId === block.id ? questionAnswer : undefined} projectId={projectId} taskId={taskId} />);
+			// The question it waits on sits in the decision dock; the stream's one waiting line points there.
+			if (pendingQuestion?.toolCallId !== block.id) shown.push(<QuestionCard key={block.id} question={question} answer={answeredId === block.id ? questionAnswer : undefined} projectId={projectId} taskId={taskId} />);
 			return;
 		}
-		const state = toolState(result, toolsRun);
+		const state = toolState(result, toolsRun, waitingIds?.has(block.id) === true);
 		const card = (
 			<ToolCardChain
 				key={block.id}
@@ -705,6 +708,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		if (!same) lastFixed.current = next;
 		return lastFixed.current;
 	}, [messages, liveTurn, livePrompt, tools, heldIds]);
+	const waitingIds = useMemo(() => new Set(shownApproval && !shownApproval.expired ? shownApproval.calls.map((call) => call.toolCallId) : []), [shownApproval]);
 	// A parked batch once the turn ended, or the running turn's live confirm (H4b-2b).
 	const waitingApproval = shownApproval?.live || (state.status === "ready" && state.conversation.runningRunId === null && !live) ? shownApproval : null;
 	const waitingApprovalId = waitingApproval && !waitingApproval.expired ? `${waitingApproval.parkedAt}:${waitingApproval.calls[0]?.toolCallId ?? ""}` : null;
@@ -864,6 +868,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 					tools={tools}
 					toolsRun={storedToolsRun && index > lastPrompt}
 					heldIds={heldIds}
+					waitingIds={waitingIds}
 					error={message.error}
 					stopped={message.stopped}
 					dropped={message.dropped}
@@ -874,7 +879,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 					projectId={projectId}
 					taskId={taskId}
 				/>
-				{waitsHere && <StreamRow>{pendingApproval.expired ? <ApprovalCard approval={pendingApproval} onDecide={decideApproval} /> : <DecisionMarker taskId={taskId} decisionKey={APPROVAL_DECISION} />}</StreamRow>}
+				{waitsHere && pendingApproval.expired && <StreamRow><ApprovalCard approval={pendingApproval} onDecide={decideApproval} /></StreamRow>}
 			</ItemScopeContext.Provider>
 		);
 	});
@@ -919,10 +924,11 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 							{live && showLivePrompt && <UserMessage {...livePromptTime} text={live.prompt} parts={live.parts} sentImages={sentImagesOf(taskId, live.runId)} imageCount={live.images} projectId={projectId} taskId={taskId} />}
 							{liveTurn && liveTurn.blocks.length > 0 && (
 								<ItemScopeContext.Provider value={liveItemScope(liveTurn.runId)}>
-									<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun heldIds={heldIds} projectId={projectId} taskId={taskId} streaming={liveTurn.open} glyph={liveGlyph} />
+									<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun heldIds={heldIds} waitingIds={waitingIds} projectId={projectId} taskId={taskId} streaming={liveTurn.open} glyph={liveGlyph} />
 								</ItemScopeContext.Provider>
 							)}
-							{liveApproval && <StreamRow>{liveApproval.expired ? <ApprovalCard approval={liveApproval} onDecide={decideApproval} /> : <DecisionMarker taskId={taskId} decisionKey={APPROVAL_DECISION} />}</StreamRow>}
+							{liveApproval?.expired && <StreamRow><ApprovalCard approval={liveApproval} onDecide={decideApproval} /></StreamRow>}
+							{decisions.length > 0 && <StreamRow><DecisionMarker taskId={taskId} decisionKey={decisions[0].key} count={decisions.length} /></StreamRow>}
 							{activity && !liveApproval && (
 								<StreamRow>
 									<p className="dev3-ui" data-testid="harness-working">

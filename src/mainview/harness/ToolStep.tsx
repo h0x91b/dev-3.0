@@ -14,6 +14,7 @@ const DOT_CLASS: Record<ToolState, string> = {
 	running: "bg-accent motion-safe:animate-pulse",
 	unfinished: "ring-1 ring-inset ring-fg-muted",
 	"not-run": "ring-1 ring-inset ring-fg-muted",
+	waiting: "bg-warning",
 };
 
 /** Failed calls a later call of their turn redid and that worked (`fixedCalls`), held by the view: "1 failed, then fixed". */
@@ -48,6 +49,7 @@ export function ToolStep({ calls, active, taskId }: { calls: readonly ToolGroupC
 	const failed = calls.filter((call) => call.state === "failed");
 	const fixed = failed.filter((call) => fixedIds.has(call.id)).length;
 	const running = calls.filter((call) => call.state === "running").length;
+	const waiting = calls.filter((call) => call.state === "waiting").length;
 	const summarized = calls.filter((call) => call.summarized).length;
 	const needsLook = calls.some((call) => call.state !== "done" && !(call.state === "failed" && fixedIds.has(call.id)));
 	const openInline = shared !== null && calls.some((call) => shared.open.has(scopedItemId(scope, call.id)));
@@ -55,7 +57,7 @@ export function ToolStep({ calls, active, taskId }: { calls: readonly ToolGroupC
 	const open = !grouped || (chosen ?? (active || needsLook || openInline || inFront));
 	const timed = calls.filter((call) => call.durationMs !== undefined);
 	// A step is one message's calls, and pi runs those in parallel: the step took as long as its longest call.
-	const took = running === 0 && timed.length > 0 ? formatDuration(Math.max(...timed.map((call) => call.durationMs ?? 0)), locale) : null;
+	const took = running === 0 && waiting === 0 && timed.length > 0 ? formatDuration(Math.max(...timed.map((call) => call.durationMs ?? 0)), locale) : null;
 	const failedPart =
 		failed.length === 0
 			? []
@@ -66,6 +68,7 @@ export function ToolStep({ calls, active, taskId }: { calls: readonly ToolGroupC
 		t.plural("harness.toolGroupCalls", calls.length),
 		...failedPart,
 		...(running ? [t.plural("harness.toolGroupRunning", running)] : []),
+		...(waiting ? [t.plural("harness.toolGroupWaiting", waiting)] : []),
 		...(summarized ? [t.plural("harness.toolGroupSummarized", summarized)] : []),
 		...(took ? [took] : []),
 	].join(" · ");
