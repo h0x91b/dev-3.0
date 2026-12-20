@@ -101,6 +101,8 @@ interface TurnObservation {
 	/** From runTurn to its result, on the host: the deadlines are armed here, before the worker starts `result.durationMs`. */
 	hostElapsedMs: number;
 	events: Record<string, number>;
+	/** From runTurn to the first event of each type, on the host's clock. */
+	firstEventAtMs: Record<string, number>;
 	toolResults: string[];
 	/** The subagent events of the parent's run, whole (H9 slice 3). */
 	subagentEvents: HarnessEvent[];
@@ -126,10 +128,13 @@ async function observe(
 ): Promise<TurnObservation> {
 	const before = fake.requests.length;
 	const events: Record<string, number> = {};
+	const firstEventAtMs: Record<string, number> = {};
 	const toolResults: string[] = [];
 	const subagentEvents: HarnessEvent[] = [];
+	const startedAt = performance.now();
 	const onEvent = (event: HarnessEvent) => {
 		events[event.type] = (events[event.type] ?? 0) + 1;
+		firstEventAtMs[event.type] ??= Math.round(performance.now() - startedAt);
 		if (event.type.startsWith("subagent_")) subagentEvents.push(event);
 		if (event.type === "tool_execution_end") {
 			const content = ((event.result as { content?: { type: string; text?: string }[] })?.content ?? [])
@@ -138,7 +143,6 @@ async function observe(
 			toolResults.push(`${String(event.toolName)}${event.isError ? " (error)" : ""}: ${content}`);
 		}
 	};
-	const startedAt = performance.now();
 	const pending = worker.runTurn(req, onEvent, deadlines, onConfirm);
 	if (during) await during(req.runId, events);
 	const result = await pending;
@@ -153,7 +157,7 @@ async function observe(
 		raw: r.raw,
 		settledAfterMs: Math.round(settledAt - r.receivedAt),
 	}));
-	return { result, hostElapsedMs, events, toolResults, subagentEvents, requests };
+	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, subagentEvents, requests };
 }
 
 function writePng(path: string, size: number): void {
@@ -1262,14 +1266,14 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const idle = await observe(worker, request({ model: { provider: "fake", id: "fake-slow" } }), undefined, {
 			idleMs: 800,
 		});
-		// A 5 s tool counts as activity, so the 800 ms idle deadline never fires; the wall one does.
-		const wall = await observe(worker, request({ model: { provider: "fake", id: "fake-sleep" } }), undefined, {
-			idleMs: 800,
-			wallMs: 2_500,
-		});
+		// A tool that outlives every deadline counts as activity, so the idle deadline never fires while it
+		// runs; the wall one does. Not 800 ms here: idle also covers the turn's start before the tool, which
+		// a starved CI box stretched past that, and the wall leaves the tool more than one idle span to run.
+		const wallDeadlines = { idleMs: 3_000, wallMs: 9_000 };
+		const wall = await observe(worker, request({ model: { provider: "fake", id: "fake-hold" } }), undefined, wallDeadlines);
 		const after = await observe(worker, request());
 		await worker.terminate();
-		return { idle, wall, after };
+		return { idle, wall, wallDeadlines, after };
 	},
 
 	async heartbeat() {
@@ -1291,17 +1295,25 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	async "slow-load"() {
-		// 2 s checks convict after 4–6 s of silence, as in `heartbeat`: 1 s checks convicted a starved CI worker
-		// outside any load. The 7 s spin would be convicted without the load window, which is 12 s.
+		// 2 s checks convict after two silent ones, as in `heartbeat`: 1 s checks convicted a starved CI worker
+		// outside any load. The load window allows six. The healthy load blocks until the host has counted three:
+		// past the limit outside a load, however slowly the box reached the spin, and still inside the window.
 		const policy = { heartbeatCheckMs: 2_000, loadWindowMs: 12_000 };
-		const slow = spawnWorker({ CONTRACT_LOAD_SPIN_MS: "7000" }, policy);
-		const healthy = await observe(slow, request({ extensionPaths: [join(extDir, "slow-load.ts")] }));
+		const release = join(workDir, "release-load");
+		const slow = spawnWorker({ CONTRACT_LOAD_RELEASE: release }, policy);
+		let silentChecksSurvived = -1;
+		const healthy = await observe(slow, request({ extensionPaths: [join(extDir, "slow-load.ts")] }), async () => {
+			await waitFor(() => existsSync(`${release}.spinning`) || !slow.isAlive, "the extension's blocking load");
+			await waitFor(() => slow.silentHeartbeatChecks >= 3 || !slow.isAlive, "three silent heartbeat checks");
+			silentChecksSurvived = slow.isAlive ? slow.silentHeartbeatChecks : -1;
+			writeFileSync(release, "");
+		});
 		const healthyAlive = slow.isAlive;
 		await slow.terminate();
-		const stuck = spawnWorker({ CONTRACT_LOAD_SPIN_MS: "forever" }, policy);
+		const stuck = spawnWorker({}, policy);
 		const t0 = performance.now();
 		const frozen = await observe(stuck, request({ extensionPaths: [join(extDir, "slow-load.ts")] }));
-		return { healthy, healthyAlive, frozen, frozenAfterMs: Math.round(performance.now() - t0), frozenAlive: stuck.isAlive };
+		return { healthy, healthyAlive, silentChecksSurvived, frozen, frozenAfterMs: Math.round(performance.now() - t0), frozenAlive: stuck.isAlive };
 	},
 
 	async recycle() {

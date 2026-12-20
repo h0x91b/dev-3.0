@@ -242,6 +242,11 @@ export class HarnessAccountWorker {
 		return this.live.size;
 	}
 
+	/** Heartbeat checks in a row that saw no beat; the worker is ended when this reaches its limit. */
+	get silentHeartbeatChecks(): number {
+		return this.silentChecks;
+	}
+
 	/** False from the moment it starts stopping: its `exit` event comes later, and a turn sent meanwhile is lost. */
 	get isAlive(): boolean {
 		return !this.exited && !this.stopping;

@@ -1,0 +1,1 @@
+The harness contract tests for the worker watchdog no longer fail on a busy CI runner: the slow extension load now blocks until the host has counted three silent heartbeat checks instead of for a fixed 7 seconds, and the wall-deadline turn gives the turn's start 3 seconds of idle time and checks that its tool outlived the idle deadline.
