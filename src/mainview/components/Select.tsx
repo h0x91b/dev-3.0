@@ -82,6 +82,8 @@ interface ListboxProps {
 	onHover: (index: number) => void;
 	onPick: (index: number) => void;
 	onDismiss: () => void;
+	/** Shown in place of rows when there are none. */
+	emptyLabel?: string;
 	/** Filter field rendered inside the panel; focus lives on it while open. */
 	search?: {
 		query: string;
@@ -91,7 +93,6 @@ interface ListboxProps {
 		 *  of values rather than a name. */
 		label?: string;
 		inputMode?: "text" | "decimal";
-		emptyLabel: string;
 		onQueryChange: (query: string) => void;
 		onKeyDown: (e: ReactKeyboardEvent<HTMLInputElement>) => void;
 	};
@@ -114,6 +115,7 @@ function SelectListbox({
 	onHover,
 	onPick,
 	onDismiss,
+	emptyLabel,
 	search,
 }: ListboxProps) {
 	const reducedMotion = useReducedMotion();
@@ -255,8 +257,8 @@ function SelectListbox({
 					</Fragment>
 				);
 			})}
-			{options.length === 0 && search && (
-				<div className="px-3 py-2 text-sm text-fg-muted">{search.emptyLabel}</div>
+			{options.length === 0 && emptyLabel && (
+				<div className="px-3 py-2 text-sm text-fg-muted">{emptyLabel}</div>
 			)}
 		</>
 	);
@@ -298,11 +300,6 @@ function SelectListbox({
 					autoComplete="off"
 					onChange={(e) => search.onQueryChange(e.target.value)}
 					onKeyDown={search.onKeyDown}
-					// Opened by a typed key, the field already holds it: keep the caret after it.
-					onFocus={(e) => {
-						const end = e.currentTarget.value.length;
-						e.currentTarget.setSelectionRange(end, end);
-					}}
 					className="w-full bg-elevated text-fg text-sm rounded-md px-2.5 py-1.5 border border-edge focus:border-accent outline-none placeholder:text-fg-muted"
 				/>
 			</div>
@@ -325,7 +322,7 @@ function Select({
 	onOptionDisabledClick,
 	onOpen,
 	searchable,
-	typeToOpen,
+	inlineSearch,
 	allowCustom,
 	placeholder,
 	searchPlaceholder,
@@ -353,9 +350,9 @@ function Select({
 	onOpen?: () => void;
 	/** Show a filter field inside the panel. Implied by `allowCustom`. */
 	searchable?: boolean;
-	/** With a filter field: typing on the closed trigger opens the list with
-	 *  that key already in the filter, so the field reads as a search box. */
-	typeToOpen?: boolean;
+	/** The field itself is a text input: typing in it filters the list, which
+	 *  then holds only the results. Replaces the in-panel filter field. */
+	inlineSearch?: boolean;
 	/** Let the typed text commit as the value, so a list the app shipped never
 	 *  caps what the user can enter (model ids, modes, budgets). */
 	allowCustom?: boolean;
@@ -381,12 +378,18 @@ function Select({
 	const [activeIndex, setActiveIndex] = useState(-1);
 	const [query, setQuery] = useState("");
 	const buttonRef = useRef<HTMLButtonElement>(null);
+	const fieldRef = useRef<HTMLDivElement>(null);
+	const inputRef = useRef<HTMLInputElement>(null);
 	const dropdownRef = useRef<HTMLDivElement>(null);
+	const inline = !!inlineSearch;
+	const triggerRef = inline ? fieldRef : buttonRef;
+	/** Inline field: the input shows the query once the user typed, the selected label otherwise. */
+	const [typed, setTyped] = useState(false);
 	const reactId = useId();
 	const listboxId = `${reactId}-listbox`;
 	const optionIdFor = useCallback((index: number) => `${reactId}-option-${index}`, [reactId]);
 	const closeList = useCallback(() => setOpen(false), []);
-	const withSearch = !!(searchable || allowCustom);
+	const withSearch = !!(searchable || allowCustom || inline);
 	const declared = options.find((o) => o.value === value);
 	/** An off-list current value is a row of its own, so it can read as selected. */
 	const currentCustom: SelectOption | undefined = !declared && value && allowCustom
@@ -404,8 +407,9 @@ function Select({
 	const selectedIndex = rowOptions.findIndex((o) => o.value === value);
 	const selected = declared ?? currentCustom;
 
-	function openList(index = selectedIndex === -1 ? 0 : selectedIndex, initialQuery = "") {
-		setQuery(initialQuery);
+	function openList(index = selectedIndex === -1 ? 0 : selectedIndex) {
+		setQuery("");
+		setTyped(false);
 		setActiveIndex(index);
 		setOpen(true);
 		onOpen?.();
@@ -420,6 +424,45 @@ function Select({
 			return;
 		}
 		onChange(opt.value);
+	}
+
+	function commitFromQuery() {
+		// Nothing was arrowed to: take what the user typed when it is a value
+		// of its own, and only otherwise fall back to the first row. Loose
+		// matching means "5.5" still lists the shipped "5", and committing
+		// that instead of the typed amount silently changes the value.
+		const typedRow = typedIsNew ? rowOptions.findIndex((o) => o.custom && o.value === trimmed) : -1;
+		const fallback = typedRow >= 0 ? typedRow : 0;
+		commitOption(activeIndex >= 0 ? activeIndex : fallback);
+	}
+
+	function handleInlineChange(text: string) {
+		setQuery(text);
+		setTyped(true);
+		// Same rule as the in-panel field: a creatable list highlights nothing while typing.
+		setActiveIndex(allowCustom ? -1 : 0);
+		if (!open) {
+			setOpen(true);
+			onOpen?.();
+		}
+	}
+
+	function handleInlineKeyDown(e: ReactKeyboardEvent<HTMLInputElement>) {
+		switch (e.key) {
+			case "ArrowDown":
+			case "ArrowUp":
+				e.preventDefault();
+				if (!open) return openList();
+				moveActive(e.key === "ArrowDown" ? 1 : -1);
+				return;
+			case "Enter":
+				e.preventDefault();
+				if (!open) return openList();
+				commitFromQuery();
+				return;
+			case "Tab":
+				setOpen(false);
+		}
 	}
 
 	function moveActive(step: number) {
@@ -440,18 +483,11 @@ function Select({
 				e.preventDefault();
 				setActiveIndex(e.key === "Home" ? 0 : rowOptions.length - 1);
 				return;
-			case "Enter": {
+			case "Enter":
 				e.preventDefault();
-				// Nothing was arrowed to: take what the user typed when it is a value
-				// of its own, and only otherwise fall back to the first row. Loose
-				// matching means "5.5" still lists the shipped "5", and committing
-				// that instead of the typed amount silently changes the value.
-				const typedRow = typedIsNew ? rowOptions.findIndex((o) => o.custom && o.value === trimmed) : -1;
-				const fallback = typedRow >= 0 ? typedRow : 0;
-				commitOption(activeIndex >= 0 ? activeIndex : fallback);
+				commitFromQuery();
 				buttonRef.current?.focus();
 				return;
-			}
 			case "Tab":
 				setOpen(false);
 		}
@@ -486,17 +522,8 @@ function Select({
 				commitOption(activeIndex);
 				return;
 			default: {
-				if (e.key.length !== 1 || e.altKey || e.ctrlKey || e.metaKey) return;
-				if (withSearch) {
-					// Otherwise the panel's input owns typing, once the list is open.
-					if (!typeToOpen) return;
-					e.preventDefault();
-					const seededIndex = allowCustom ? -1 : 0;
-					if (!open) return openList(seededIndex, e.key);
-					setQuery((q) => q + e.key);
-					setActiveIndex(seededIndex);
-					return;
-				}
+				// With a filter field the panel's input owns typing.
+				if (withSearch || e.key.length !== 1 || e.altKey || e.ctrlKey || e.metaKey) return;
 				const match = rowOptions.findIndex((o) => o.label.toLowerCase().startsWith(e.key.toLowerCase()));
 				if (match === -1) return;
 				e.preventDefault();
@@ -510,7 +537,7 @@ function Select({
 		function handleClick(e: MouseEvent) {
 			const target = e.target as Node;
 			if (
-				buttonRef.current && !buttonRef.current.contains(target) &&
+				triggerRef.current && !triggerRef.current.contains(target) &&
 				(!dropdownRef.current || !dropdownRef.current.contains(target))
 			) {
 				setOpen(false);
@@ -518,10 +545,80 @@ function Select({
 		}
 		if (open) document.addEventListener("mousedown", handleClick);
 		return () => document.removeEventListener("mousedown", handleClick);
-	}, [open]);
+	}, [open, triggerRef]);
+
+	const chevron = (
+		<svg
+			className={`w-3.5 h-3.5 text-fg-3 flex-shrink-0 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
+			viewBox="0 0 12 12"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.8"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		>
+			<polyline points="2,4 6,8 10,4" />
+		</svg>
+	);
 
 	return (
 		<div className="relative w-full">
+			{inline ? (
+				<div
+					ref={fieldRef}
+					onClick={(e) => {
+						if (e.target !== e.currentTarget) return;
+						inputRef.current?.focus();
+						if (!open) openList();
+					}}
+					className={`w-full flex items-center justify-between gap-2 bg-elevated text-fg text-sm rounded-lg px-3 py-1.5 border transition-colors cursor-text ${
+						open ? "border-accent" : "border-edge hover:border-edge-active focus-within:border-accent"
+					}${triggerClassName ? ` ${triggerClassName}` : ""}`}
+				>
+					<input
+						id={id}
+						ref={inputRef}
+						type="text"
+						role="combobox"
+						aria-label={ariaLabel}
+						aria-describedby={ariaDescribedBy}
+						aria-expanded={open}
+						aria-controls={listboxId}
+						aria-autocomplete="list"
+						aria-activedescendant={open && activeIndex >= 0 ? optionIdFor(activeIndex) : undefined}
+						value={open && typed ? query : (selected?.label ?? "")}
+						placeholder={open && typed ? (searchPlaceholder ?? placeholder) : placeholder}
+						inputMode={inputMode}
+						spellCheck={false}
+						autoComplete="off"
+						// Selected text, so the first key typed replaces the current label.
+						onFocus={(e) => e.currentTarget.select()}
+						onClick={(e) => {
+							if (open) return;
+							openList();
+							e.currentTarget.select();
+						}}
+						onChange={(e) => handleInlineChange(e.target.value)}
+						onKeyDown={handleInlineKeyDown}
+						className="flex-1 min-w-0 bg-transparent text-fg outline-none placeholder:text-fg-muted"
+					/>
+					<button
+						type="button"
+						tabIndex={-1}
+						aria-hidden
+						onMouseDown={(e) => e.preventDefault()}
+						onClick={() => {
+							inputRef.current?.focus();
+							if (open) return setOpen(false);
+							openList();
+							inputRef.current?.select();
+						}}
+						className="flex-shrink-0"
+					>
+						{chevron}
+					</button>
+				</div>
+			) : (
 			<button
 				id={id}
 				ref={buttonRef}
@@ -546,24 +643,15 @@ function Select({
 						? (renderOption && !selected.custom ? renderOption(selected, "trigger") : selected.label)
 						: (placeholder ?? "")}
 				</OverflowScroll>
-				<svg
-					className={`w-3.5 h-3.5 text-fg-3 flex-shrink-0 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
-					viewBox="0 0 12 12"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth="1.8"
-					strokeLinecap="round"
-					strokeLinejoin="round"
-				>
-					<polyline points="2,4 6,8 10,4" />
-				</svg>
+				{chevron}
 			</button>
+			)}
 
-			{open && buttonRef.current && (
+			{open && triggerRef.current && (
 				<SelectListbox
-					anchor={buttonRef.current}
+					anchor={triggerRef.current}
 					panelRef={dropdownRef}
-					triggerRef={buttonRef}
+					triggerRef={triggerRef}
 					listboxId={listboxId}
 					optionIdFor={optionIdFor}
 					options={rowOptions}
@@ -575,12 +663,12 @@ function Select({
 					onHover={setActiveIndex}
 					onPick={commitOption}
 					onDismiss={closeList}
-					search={withSearch ? {
+					emptyLabel={withSearch ? emptyLabel : undefined}
+					search={withSearch && !inline ? {
 						query,
 						placeholder: searchPlaceholder ?? "Filter…",
 						label: searchLabel,
 						inputMode,
-						emptyLabel,
 						// A creatable field highlights nothing while typing: pre-highlighting
 						// the first match makes Enter take a shipped option over the value
 						// the user is in the middle of writing.

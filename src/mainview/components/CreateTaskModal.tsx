@@ -734,8 +734,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 								label: projectDisplayName(candidate, t("ops.boardName")),
 							}))}
 							onChange={handleProjectChange}
-							searchable
-							typeToOpen
+							inlineSearch
 							searchPlaceholder={t("createTask.projectSearch")}
 							emptyLabel={t("createTask.projectNoMatch")}
 						/>

@@ -137,12 +137,10 @@ function CreatableHarness({
 	onChange,
 	initial = "auto",
 	allowCustom = true,
-	typeToOpen = false,
 }: {
 	onChange?: (v: string) => void;
 	initial?: string;
 	allowCustom?: boolean;
-	typeToOpen?: boolean;
 }) {
 	const [value, setValue] = useState(initial);
 	return (
@@ -150,7 +148,6 @@ function CreatableHarness({
 			value={value}
 			options={modes}
 			searchable
-			typeToOpen={typeToOpen}
 			allowCustom={allowCustom}
 			searchPlaceholder="Filter or type your own"
 			customOptionLabel={(q) => `Use “${q}”`}
@@ -215,29 +212,6 @@ describe("Select — searchable + creatable", () => {
 		expect(screen.getByRole("option", { name: "claude-opus-6" })).toHaveAttribute("aria-selected", "true");
 	});
 
-	it("leaves the list closed when typing on the trigger without typeToOpen", async () => {
-		const user = userEvent.setup();
-		render(<CreatableHarness allowCustom={false} />);
-		openBtn().focus();
-		await user.keyboard("x");
-		expect(screen.queryByRole("listbox")).toBeNull();
-		expect(openBtn()).toHaveAttribute("aria-expanded", "false");
-	});
-
-	it("with typeToOpen, typing on the closed trigger opens the filter with what was typed", async () => {
-		const user = userEvent.setup();
-		const onChange = vi.fn();
-		render(<CreatableHarness allowCustom={false} typeToOpen onChange={onChange} />);
-		openBtn().focus();
-		await user.keyboard("xhi");
-		expect(filterField()).toHaveFocus();
-		expect(filterField()).toHaveValue("xhi");
-		expect(screen.getByRole("option", { name: "X-High" })).not.toBeNull();
-		expect(screen.queryByRole("option", { name: "Auto" })).toBeNull();
-		await user.keyboard("{Enter}");
-		expect(onChange).toHaveBeenCalledWith("xhigh");
-	});
-
 	it("says so when nothing matches and custom values are off", async () => {
 		const user = userEvent.setup();
 		render(<CreatableHarness allowCustom={false} />);
@@ -245,6 +219,78 @@ describe("Select — searchable + creatable", () => {
 		await user.type(filterField(), "zzz");
 		expect(screen.getByText("Nothing matches")).not.toBeNull();
 		expect(screen.queryAllByRole("option")).toHaveLength(0);
+	});
+});
+
+function InlineHarness({ onChange }: { onChange?: (v: string) => void }) {
+	const [value, setValue] = useState("alpha");
+	return (
+		<>
+			<label htmlFor="inline-select">Fruit</label>
+			<Select
+				id="inline-select"
+				value={value}
+				options={options.filter((o) => !o.disabled)}
+				inlineSearch
+				searchPlaceholder="Search fruit"
+				emptyLabel="Nothing matches"
+				onChange={(v) => {
+					setValue(v);
+					onChange?.(v);
+				}}
+			/>
+		</>
+	);
+}
+
+const inlineField = () => screen.getByRole("combobox", { name: "Fruit" });
+
+describe("Select — inline search field", () => {
+	it("is one text field showing the selected label, with no second filter field in the list", async () => {
+		const user = userEvent.setup();
+		render(<InlineHarness />);
+		expect(inlineField()).toHaveValue("Alpha");
+
+		await user.click(inlineField());
+		expect(screen.getByRole("listbox")).not.toBeNull();
+		expect(screen.getAllByRole("combobox")).toHaveLength(1);
+		expect(screen.getAllByRole("option")).toHaveLength(3);
+	});
+
+	it("filters the list as the user types in the field, and Enter picks the first match", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		render(<InlineHarness onChange={onChange} />);
+		await user.clear(inlineField());
+		await user.keyboard("del");
+
+		expect(inlineField()).toHaveValue("del");
+		expect(screen.getByRole("option", { name: "Delta" })).not.toBeNull();
+		expect(screen.queryByRole("option", { name: "Beta" })).toBeNull();
+
+		await user.keyboard("{Enter}");
+		expect(onChange).toHaveBeenCalledWith("delta");
+		expect(inlineField()).toHaveValue("Delta");
+		expect(screen.queryByRole("listbox")).toBeNull();
+	});
+
+	it("says so when nothing matches", async () => {
+		const user = userEvent.setup();
+		render(<InlineHarness />);
+		await user.clear(inlineField());
+		await user.keyboard("zzz");
+		expect(screen.getByText("Nothing matches")).not.toBeNull();
+		expect(screen.queryAllByRole("option")).toHaveLength(0);
+	});
+
+	it("Escape closes the list and puts the selected label back", async () => {
+		const user = userEvent.setup();
+		render(<InlineHarness />);
+		await user.clear(inlineField());
+		await user.keyboard("del");
+		await user.keyboard("{Escape}");
+		expect(screen.queryByRole("listbox")).toBeNull();
+		expect(inlineField()).toHaveValue("Alpha");
 	});
 });
 

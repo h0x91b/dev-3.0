@@ -1,5 +1,5 @@
 Short: Search projects in the New Task modal
 
-The project field in the New Task modal now has a search box: open it and type part of a project name to shorten the list, then press Enter to pick the first match. You can also just start typing while the field is focused: it opens with what you typed already in the search box.
+The project field in the New Task modal is now also a text field: type part of a project name straight into it and the list below shrinks to the matches, then press Enter to pick the first one.
 
 Contributed by @BnayaZil (h0x91b/dev-3.0#2749)

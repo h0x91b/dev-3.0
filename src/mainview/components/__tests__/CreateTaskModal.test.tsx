@@ -212,29 +212,20 @@ describe("CreateTaskModal", () => {
 		renderModal({ projects: [mockProject, otherProject] });
 
 		const projectSelector = screen.getByLabelText("Project");
-		expect(projectSelector).toHaveTextContent("Test Project");
+		expect(projectSelector).toHaveValue("Test Project");
 
 		await userEvent.click(projectSelector);
 		expect(screen.getByRole("option", { name: "Other Project" })).toBeInTheDocument();
 	});
 
-	it("filters the project list by what the user types", async () => {
+	it("filters the project list as the user types in the project field itself", async () => {
 		renderModal({ projects: [mockProject, otherProject] });
 
-		await userEvent.click(screen.getByLabelText("Project"));
-		await userEvent.type(screen.getByRole("combobox", { name: "Search projects…" }), "other");
+		const projectField = screen.getByLabelText("Project");
+		await userEvent.clear(projectField);
+		await userEvent.keyboard("other");
 
-		expect(screen.getByRole("option", { name: "Other Project" })).toBeInTheDocument();
-		expect(screen.queryByRole("option", { name: "Test Project" })).not.toBeInTheDocument();
-	});
-
-	it("opens the project search when the user types on the focused field", async () => {
-		renderModal({ projects: [mockProject, otherProject] });
-
-		screen.getByLabelText("Project").focus();
-		await userEvent.keyboard("oth");
-
-		expect(screen.getByRole("combobox", { name: "Search projects…" })).toHaveValue("oth");
+		expect(projectField).toHaveValue("other");
 		expect(screen.getByRole("option", { name: "Other Project" })).toBeInTheDocument();
 		expect(screen.queryByRole("option", { name: "Test Project" })).not.toBeInTheDocument();
 	});
