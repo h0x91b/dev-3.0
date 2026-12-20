@@ -1,3 +1,4 @@
+import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
 import type { RPCSchema } from "electrobun/bun";
@@ -2750,6 +2751,12 @@ export type AppRPCSchema = {
 				/** One-line, length-clamped preview of what was sent. */
 				preview: string;
 			};
+			/**
+			 * A task was completed or cancelled with no approval dialog (`--force`
+			 * self-completion, a raw socket move). Sole emitter: `pushAgentClosedTask`
+			 * in `src/bun/rpc-handlers/shared.ts`.
+			 */
+			agentClosedTask: AgentClosedTaskPayload;
 			/**
 			 * Attention signal (`dev3 attention`, or a task newly entering User
 			 * questions). Lights the red badge on the task card with a hoverable

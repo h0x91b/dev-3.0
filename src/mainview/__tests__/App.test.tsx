@@ -3085,6 +3085,80 @@ it("digits follow the order just chosen, before the host has stored it", async (
 		});
 	});
 
+	describe("task closed without an approval dialog", () => {
+		const projects = [
+			{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+			{ id: "p2", name: "Secret", path: "/b", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "", sensitive: true },
+		];
+		const coordinator = { kind: "task", taskId: "t-coord", projectId: "p1", seq: 7, title: "Coordinator" };
+		// Arrivals are batched until they go quiet for 1.5s.
+		const AFTER_BATCH = { timeout: 4000 };
+
+		afterEach(() => {
+			setStreamerMode(false);
+			delete (api.request as { getTasks?: unknown }).getTasks;
+		});
+
+		async function renderWithBoard() {
+			vi.mocked(api.request.getProjects).mockResolvedValue(projects);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "project", projectId: "p1" }),
+			});
+			await renderApp();
+		}
+
+		function dispatchClosed(detail: Record<string, unknown> = {}) {
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:agentClosedTask", {
+					detail: { taskId: "t-42", projectId: "p1", seq: 42, title: "Ship it", status: "completed", by: coordinator, ...detail },
+				}));
+			});
+		}
+
+		it("names the task and the coordinator that completed it, and the coordinator action opens it", async () => {
+			(api.request as { getTasks?: unknown }).getTasks = vi.fn(() =>
+				Promise.resolve([{ id: "t-coord", status: "in-progress" }, { id: "t-42", status: "completed" }]),
+			);
+			await renderWithBoard();
+			dispatchClosed();
+
+			const card = await screen.findByRole("button", { name: "Open task #42 Ship it: #42 · Alpha · Ship it — Completed by #7 Coordinator" }, AFTER_BATCH);
+			expect(card).toBeInTheDocument();
+
+			await userEvent.click(screen.getByRole("button", { name: "Open #7 Coordinator, which closed it" }));
+			await waitFor(() => {
+				expect(screen.getByTestId("project-screen")).toHaveAttribute("data-active-task-id", "t-coord");
+			});
+		});
+
+		it("says when the task's own agent completed it", async () => {
+			await renderWithBoard();
+			dispatchClosed({ by: { kind: "self" } });
+
+			expect(await screen.findByText("Its agent completed it on its own", undefined, AFTER_BATCH)).toBeInTheDocument();
+		});
+
+		it("folds a bulk completion into one toast instead of one per task", async () => {
+			await renderWithBoard();
+			for (const [id, seq, title] of [["t-41", 41, "One"], ["t-42", 42, "Two"], ["t-43", 43, "Three"], ["t-44", 44, "Four"]] as const) {
+				dispatchClosed({ taskId: id, seq, title });
+			}
+
+			expect(await screen.findByText("4 tasks completed by #7 Coordinator: #41 One, #42 Two, #43 Three and 1 more", undefined, AFTER_BATCH)).toBeInTheDocument();
+			expect(screen.getAllByText(/completed by #7/)).toHaveLength(1);
+		});
+
+		it("drops the toast when the closed task's project is sensitive on camera", async () => {
+			await renderWithBoard();
+			setStreamerMode(true);
+			dispatchClosed({ projectId: "p2" });
+			dispatchClosed({ taskId: "t-43", seq: 43, title: "Visible" });
+
+			expect(await screen.findByText("Completed by #7 Coordinator", undefined, AFTER_BATCH)).toBeInTheDocument();
+			expect(screen.queryByText(/Ship it/)).not.toBeInTheDocument();
+		});
+	});
+
 	describe("toast overflow attention routing", () => {
 		const oneProject = [
 			{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },

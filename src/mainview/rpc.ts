@@ -141,6 +141,7 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	agentMessageLogChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:agentMessageLogChanged", { detail: payload })),
 	notificationLogChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:notificationLogChanged", { detail: payload })),
 	agentMessage: (payload) => window.dispatchEvent(new CustomEvent("rpc:agentMessage", { detail: payload })),
+	agentClosedTask: (payload) => window.dispatchEvent(new CustomEvent("rpc:agentClosedTask", { detail: payload })),
 	cliAttention: (payload) => window.dispatchEvent(new CustomEvent("rpc:cliAttention", { detail: payload })),
 	heldAgentMessages: (payload) => window.dispatchEvent(new CustomEvent("rpc:heldAgentMessages", { detail: payload })),
 	cliShowImage: (payload) => window.dispatchEvent(new CustomEvent("rpc:cliShowImage", { detail: payload })),

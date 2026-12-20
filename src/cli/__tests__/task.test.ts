@@ -893,6 +893,12 @@ describe("task move --status completed", () => {
 		expect(stderrOutput).toContain("has not opted in to self-completion");
 	});
 
+	it("tells the app which task ran --force, so its toast can name who completed the task", async () => {
+		mockSend.mockResolvedValue(okResp({ approved: true, task: { ...FAKE_TASK, status: "completed" } }));
+		await handleTask("move", args([], { task: "bbbbbbbb", status: "completed", force: "true" }), SOCKET, CTX);
+		expect(mockSend).toHaveBeenCalledWith(SOCKET, "task.requestCompletion", expect.objectContaining({ taskId: "bbbbbbbb", force: true, sourceTaskId: CTX.taskId }), expect.anything());
+	});
+
 	// The task reached Completed another way (board, merged PR) while the dialog
 	// was open: the app voids the request and the agent got what it asked for.
 	it("succeeds when the request was voided because the task is already completed, Codex hook included", async () => {

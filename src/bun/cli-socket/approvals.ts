@@ -17,6 +17,7 @@ import { isHalfRemovedWorktree, WorktreeHalfRemovedError } from "../worktree-lef
 import { loadBoardTasks, resolveAgentMessageSource, resolveTaskAcrossProjects, resolveTaskFromParams } from "./task-resolution";
 import { type ApprovalReason, approvalReasonFromParams } from "../../shared/approval-reason";
 import { awaitLaunchPreparation } from "./launch-preparation";
+import { announceClosedWithoutDialog } from "./closed-without-dialog";
 import type { LaunchPreparationOutcome } from "../../shared/launch-preparation";
 import type { ResolvedDependency } from "../../shared/task-dependencies";
 import { log } from "./shared";
@@ -171,6 +172,7 @@ export async function requestDestructiveApproval(
 			throw new Error(SELF_COMPLETION_NOT_ALLOWED);
 		}
 		const forced = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, ...soundBatchField(params) });
+		await announceClosedWithoutDialog(params, forced);
 		return { approved: true, task: forced };
 	}
 	const push = getPushMessage();

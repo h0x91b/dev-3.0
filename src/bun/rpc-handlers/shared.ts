@@ -38,6 +38,7 @@ import { postNativeTaskNotification } from "../native-notifications";
 import { outboundNotify } from "../notification-transports";
 import { log, getPushMessage } from "./shared-pure";
 import { isHiddenHarnessTask } from "../harness-visibility";
+import type { AgentClosedTaskPayload } from "../../shared/agent-closed-task";
 
 const rendererLog = createLogger("renderer");
 
@@ -216,6 +217,7 @@ export interface AgentMessagePayload {
 type QueuedTerminalNotification =
 	| { kind: "task"; task: Task; body: string; projectName?: string }
 	| { kind: "agentMessage"; payload: AgentMessagePayload }
+	| { kind: "agentClosedTask"; payload: AgentClosedTaskPayload }
 	| { kind: "toast"; payload: TerminalFocusToastPayload }
 	| { kind: "attention"; payload: TerminalFocusAttentionPayload }
 	| { kind: "showImage"; payload: TerminalFocusImagePayload }
@@ -252,6 +254,8 @@ function flushQueuedNotifications(): void {
 			deliverTaskNotification(notification.task, notification.body, notification.projectName, true);
 		} else if (notification.kind === "agentMessage") {
 			getPushMessage()?.("agentMessage", notification.payload);
+		} else if (notification.kind === "agentClosedTask") {
+			getPushMessage()?.("agentClosedTask", notification.payload);
 		} else if (notification.kind === "toast") {
 			getPushMessage()?.("cliToast", notification.payload);
 		} else if (notification.kind === "attention") {
@@ -328,6 +332,21 @@ export function pushAgentMessage(payload: AgentMessagePayload): void {
 		return;
 	}
 	getPushMessage()?.("agentMessage", payload);
+}
+
+/**
+ * Announce a task closed with no approval dialog. Dropped when either the closed
+ * task's or the closer's project is sensitive on camera (the toast names both),
+ * queued while Focus Mode or immersive fullscreen holds notifications back.
+ */
+export function pushAgentClosedTask(payload: AgentClosedTaskPayload): void {
+	const closerProjectId = payload.by.kind === "task" ? payload.by.projectId : null;
+	if (isProjectSilenced(payload.projectId) || isProjectSilenced(closerProjectId)) return;
+	if (isNotificationSuppressed()) {
+		queuedTerminalNotifications.push({ kind: "agentClosedTask", payload });
+		return;
+	}
+	getPushMessage()?.("agentClosedTask", payload);
 }
 
 /** Drop a task's queued questions badges once it left User questions, so a Focus Mode flush cannot raise a stale one. */
