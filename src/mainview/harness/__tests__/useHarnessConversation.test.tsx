@@ -1,0 +1,44 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { HarnessConversation, HarnessConversationEvent } from "../../../shared/harness-conversation";
+import { HARNESS_EVENT, useHarnessConversation } from "../useHarnessConversation";
+
+const request = vi.hoisted(() => ({ getHarnessConversation: vi.fn() }));
+vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
+
+const ids = { projectId: "p1", taskId: "t1" };
+const running: HarnessConversation = {
+	messages: [],
+	truncated: false,
+	runningRunId: "run-1",
+	runningMessage: [],
+	runStarts: {},
+	interrupted: false,
+	newerVersion: false,
+	queued: 0,
+	question: null,
+	approval: null,
+	extensionFailure: null,
+	unsentTurn: null,
+	composer: { account: null, choice: null },
+};
+
+type EventBody = HarnessConversationEvent extends infer E ? (E extends unknown ? Omit<E, "projectId" | "taskId" | "runId"> & { runId?: string } : never) : never;
+
+function push(event: EventBody) {
+	act(() => {
+		window.dispatchEvent(new CustomEvent(HARNESS_EVENT, { detail: { ...ids, runId: "run-1", ...event } }));
+	});
+}
+
+describe("useHarnessConversation: thinking times (parity slice 6)", () => {
+	it("puts a pushed thinking time on the live thinking block, and ignores one for another run", async () => {
+		request.getHarnessConversation.mockResolvedValue(running);
+		const { result } = renderHook(() => useHarnessConversation(ids.projectId, ids.taskId));
+		await waitFor(() => expect(result.current.live?.runId).toBe("run-1"));
+		push({ kind: "thinking-delta", delta: "plan" });
+		push({ kind: "thinking-done", durationMs: 1_200 });
+		push({ kind: "thinking-done", durationMs: 50, runId: "run-0" });
+		expect(result.current.live?.blocks).toEqual([{ kind: "thinking", text: "plan", durationMs: 1_200 }]);
+	});
+});

@@ -865,7 +865,8 @@ export class HarnessConversations {
 				}
 			}
 		};
-		const thinking = new ThinkingClock(() => this.deps.now?.() ?? Date.now());
+		// Monotonic, as pi's own tool timer: a wall-clock step mid-block would skew the time.
+		const thinking = new ThinkingClock(() => this.deps.now?.() ?? performance.now());
 		// Thinking blocks that streamed text: only those have a live block for their time to land on.
 		const shownThinking = new Set<number>();
 		const thinkingEvent = (runId: string, type: string | undefined, index: unknown) => {

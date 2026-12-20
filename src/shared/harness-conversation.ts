@@ -20,7 +20,10 @@ export interface HarnessToolResult {
 	contextReplacement?: string;
 	/** Tool start to result, as pi timed it; absent when the call never ran or pi recorded no time (results before pi 1.7). */
 	durationMs?: number;
-	/** A `bash` call's exit code: 0 for a result that did not fail, else the code pi's error names; absent when it never exited (timeout, abort). */
+	/**
+	 * A `bash` call's exit code: the code pi's error names, or 0 inferred for a result that did not fail (pi's bash fails
+	 * every non-zero exit). Absent when it never exited (timeout, abort). Show `exit N` only with `isError`.
+	 */
 	exitCode?: number;
 }
 

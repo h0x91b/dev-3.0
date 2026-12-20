@@ -762,7 +762,7 @@ describe("harness conversations", () => {
 				child({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "ls" } }),
 				child({ type: "tool_execution_update", toolCallId: "c1", toolName: "bash", partialResult: { content: [{ type: "text", text: "a b" }] } }),
 				child({ type: "tool_execution_start", toolCallId: "c1/1", parentToolCallId: "c1", toolName: "read", args: {} }),
-				child({ type: "tool_execution_end", toolCallId: "c1", toolName: "bash", isError: false, result: { content: [{ type: "text", text: "a b" }] } }),
+				child({ type: "tool_execution_end", toolCallId: "c1", toolName: "bash", isError: false, durationMs: 340, result: { content: [{ type: "text", text: "a b" }] } }),
 				{ type: "subagent_event", event: { type: "tool_execution_start", toolCallId: "x" } },
 				{ type: "subagent_end", subagentId: "run-1:sub:1", outcome: "settled", usage: { ...usage, cost: -1, billing: "card" }, durationMs: 1200 },
 				// The provider repeats its call id; the second child still has its own id.
@@ -783,7 +783,7 @@ describe("harness conversations", () => {
 			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan⟨U+202E⟩logs", role: "worker", model: "fake⟨U+202E⟩/m", task: "find⟨U+202E⟩it\n  then report", startedAt: "2026-12-18T00:00:00.000Z" },
 			{ ...ids, kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "c1", name: "bash", args: { command: "ls" } },
 			{ ...ids, kind: "subagent-tool-progress", subagentId: "run-1:sub:1", toolCallId: "c1", tail: "a b" },
-			{ ...ids, kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "a b", isError: false, exitCode: 0 } },
+			{ ...ids, kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "a b", isError: false, durationMs: 340, exitCode: 0 } },
 			{ ...ids, kind: "subagent-ended", subagentId: "run-1:sub:1", outcome: "settled", usage: { ...usage, cost: 0, billing: "api" }, durationMs: 1200 },
 			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:2", toolCallId: "call_s", label: "two", role: "scout", model: null, task: "t", startedAt: "2026-12-18T00:00:01.000Z" },
 			{ ...ids, kind: "subagent-tool-started", subagentId: "run-1:sub:2", toolCallId: "c2", name: "bash", args: { command: "make" } },

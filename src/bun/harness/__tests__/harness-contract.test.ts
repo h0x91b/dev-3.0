@@ -1473,7 +1473,7 @@ describe("ask_user (H4b-1)", () => {
 		lastText: string;
 		requests: number;
 		parkedAgain: unknown;
-		approval: { role: string; decision: string; parked: string[]; blocks: { name: string; id: string; result?: { text: string; isError: boolean } }[] } | null;
+		approval: { role: string; decision: string; parked: string[]; blocks: { name: string; id: string; result?: { text: string; isError: boolean; durationMs?: number; exitCode?: number } }[] } | null;
 	};
 	const parkOut = () => output<{ off: { parked: unknown; ran: number }; run: ParkOut; deny: ParkOut; changed: ParkOut; unknown: Record<string, unknown> }>("approvals");
 
@@ -1505,6 +1505,11 @@ describe("ask_user (H4b-1)", () => {
 		expect(out.approval?.blocks.map((block) => [block.name, block.id, block.result?.isError])).toEqual([
 			["bash", `${out.parked[0].toolCallId}:approved`, false],
 			["read", `${out.parked[1].toolCallId}:approved`, false],
+		]);
+		// pi's own time for each approved call, stored in dev3's approval message and read back with it.
+		expect(out.approval?.blocks.map((block) => [typeof block.result?.durationMs, block.result?.exitCode])).toEqual([
+			["number", 0],
+			["number", undefined],
 		]);
 	});
 
