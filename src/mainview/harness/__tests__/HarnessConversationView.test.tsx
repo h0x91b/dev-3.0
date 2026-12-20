@@ -2503,6 +2503,8 @@ describe("editing the newest message (H8 item 8)", () => {
 		expect(screen.getByTestId("harness-edited")).toHaveTextContent("edited");
 		// Inline after the words, as " · edited", not a line of its own.
 		expect(screen.getByTestId("harness-edited").closest("p")).toHaveTextContent(/^second ask · edited$/);
+		// Shown, never copied with the words into the next prompt (review 2737 W1).
+		expect(screen.getByTestId("harness-edited")).toHaveClass("select-none");
 		push({ kind: "turn-started", runId: "run-e", prompt: "second ask, fixed", at, replaces: "u2" });
 		expect(screen.queryByText("second ask")).toBeNull();
 		expect(screen.queryByText("second reply")).toBeNull();

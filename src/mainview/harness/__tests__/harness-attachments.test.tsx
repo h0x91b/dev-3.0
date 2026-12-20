@@ -253,9 +253,17 @@ describe("attaching images to a message (A1)", () => {
 		expect(sized).toHaveTextContent("Image 1");
 		expect(within(sized).getByTestId("harness-message-image-facts")).toHaveTextContent("1440 × 900 · 212 KB");
 		expect(sized).toHaveAccessibleName("Image 1: 1440 × 900 · 212 KB");
+		expect(screen.getByTestId("harness-message-attachments")).toHaveClass("pt-2.5");
 		// A result stored before the host read sizes still has its card, named only by its number.
 		expect(bare).toHaveTextContent(/^Image 2$/);
 		expect(within(bare).queryByTestId("harness-message-image-facts")).toBeNull();
+	});
+
+	it("gives an image-only message no gap above its cards: the card's own padding is the gap", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", at: "", text: "", images: [{ index: 0, mimeType: "image/png" }] }] }));
+		await renderView();
+		await screen.findAllByTestId("harness-message-image");
+		expect(screen.getByTestId("harness-message-attachments")).not.toHaveClass("pt-2.5");
 	});
 
 	it("keeps an image message out of an answered question's card", async () => {
