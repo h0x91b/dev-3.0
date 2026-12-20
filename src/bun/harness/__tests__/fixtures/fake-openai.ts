@@ -87,6 +87,7 @@ export const FAKE_MODELS = [
 	"fake-compact",
 	"fake-resume",
 	"fake-compact-ask",
+	"fake-compact-park",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -353,8 +354,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 								: rounds === 1
 									? toolCalls([{ name: "compact", args: { instructions: FAKE_RESUME_INSTRUCTIONS } }])
 									: text("compacting now");
-			} else if (body.model === "fake-compact-ask") {
-				// Asks to compact, then asks the user: the turn ends on the question and must not resume (review 2709 W1).
+			} else if (body.model === "fake-compact-ask" || body.model === "fake-compact-park") {
+				// Asks to compact, then asks the user or parks a gated call: the turn ends waiting for them and must not resume (review 2709 W1).
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
 				parts =
 					(body.tools ?? []).length === 0
@@ -363,7 +364,9 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 							? text("resumed past the question")
 							: rounds === 0
 								? toolCalls([{ name: "compact", args: { instructions: FAKE_COMPACT_INSTRUCTIONS } }])
-								: toolCalls([{ name: "ask_user", args: FAKE_ASK_QUESTION }]);
+								: body.model === "fake-compact-park"
+									? toolCalls([{ name: "bash", args: { command: FAKE_PARK_COMMAND } }])
+									: toolCalls([{ name: "ask_user", args: FAKE_ASK_QUESTION }]);
 			} else if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
 				// Review 2577 W1: calls in a message cut at the token limit (pi fails them), or under a plain `stop` (pi runs them).
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
