@@ -31,6 +31,7 @@ import { captureFrameStill, captureImageStill, composeCompareStill } from "../ut
 import { matchesShortcut, paletteShortcutKeys } from "../keymap";
 import { confirmDeleteSharedMedia, useOlderClipsCleanup } from "../shared-media-delete";
 import { formatBytes } from "../utils/formatBytes";
+import { useHoldUnsolicitedDialogs } from "../unsolicited-dialog-turn";
 
 interface TaskImageViewerProps {
 	images: SharedImage[];
@@ -733,6 +734,9 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		el.setAttribute("data-image-viewer", "open");
 		return () => el.removeAttribute("data-image-viewer");
 	}, []);
+
+	// Agent asks, merge offers and launch requests wait until the lightbox closes.
+	useHoldUnsolicitedDialogs(true);
 
 	// Escape is owned by the overlay-layer stack, not by a listener of our own: a
 	// modal that opened this lightbox (the archived task modal) registered its

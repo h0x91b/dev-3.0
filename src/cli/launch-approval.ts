@@ -36,7 +36,7 @@ export const IDLE_HINT_AFTER_MS = 3_000;
 export async function withWaitHeartbeat<T>(wait: Promise<T>): Promise<T> {
 	const started = Date.now();
 	const hint = setTimeout(() => {
-		process.stderr.write(`The app shows the dialog once nobody has typed or clicked in it for ${UNSOLICITED_DIALOG_IDLE_MS / 1000} seconds.\n`);
+		process.stderr.write(`The app shows the dialog once nobody has typed or clicked in it for ${UNSOLICITED_DIALOG_IDLE_MS / 1000} seconds and no full-screen image or artifact viewer is open.\n`);
 	}, IDLE_HINT_AFTER_MS);
 	const timer = setInterval(() => {
 		const minutes = Math.round((Date.now() - started) / 60_000);

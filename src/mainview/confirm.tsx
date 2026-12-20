@@ -9,7 +9,7 @@ import AgentRequestDialogScope from "./components/AgentRequestDialogScope";
 import { noteWorkInput } from "./user-input-activity";
 import { useFocusTrap } from "./utils/useFocusTrap";
 import { matchesShortcut, shortcutById, shortcutKeysFor } from "./keymap";
-import { useUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
+import { useUnsolicitedDialogTurn, useViewerHoldsUnsolicitedDialogs } from "./unsolicited-dialog-turn";
 import type { ApprovalReason } from "../shared/approval-reason";
 import ApprovalReasonNote from "./components/ApprovalReasonNote";
 import { renderTaskLinks, type TaskLinkSlots, type TaskSeqLinkSpec } from "./components/TaskSeqLink";
@@ -44,6 +44,11 @@ export interface ConfirmOptions {
 	 * waits until the user stops typing and clicking (`unsolicited-dialog-turn.ts`).
 	 */
 	agentInitiated?: boolean;
+	/**
+	 * Nobody asked for it, yet it opens at once like an asked dialog, outside the agent
+	 * stack: it waits only while a full-screen viewer is open (the lone "Branch merged" offer).
+	 */
+	waitsForViewer?: boolean;
 	/**
 	 * Colour the dialog's own chrome — border, agent badge, subject card — rather
 	 * than only the confirm button. `danger` exists for the one dialog that must
@@ -229,14 +234,19 @@ export function whenConfirmHostMounted(timeoutMs = 10_000): Promise<boolean> {
 export function ConfirmHost({ onBusyChange }: { onBusyChange?: (busy: boolean) => void } = {}) {
 	const [queue, setQueue] = useState<PendingConfirm[]>([]);
 	const unsolicited = queue.filter(isUnsolicited);
-	const firstAsked = queue.find((entry) => !isUnsolicited(entry));
+	const viewerHolds = useViewerHoldsUnsolicitedDialogs();
+	// The asked dialog last on screen: a viewer opening later never takes it away.
+	const askedOnScreen = useRef<number | null>(null);
+	const firstAsked = queue.find((entry) => !isUnsolicited(entry) && (!entry.waitsForViewer || !viewerHolds || entry.id === askedOnScreen.current));
+	// One held for the viewer still keeps the agent stack behind it, as it would on screen.
+	const askedWaiting = queue.some((entry) => !isUnsolicited(entry));
 	// Each stack takes a turn key of its own, so a later stack never inherits an earlier
 	// one's grant. `round` moves when the user leaves for a task: the turn is re-earned.
 	const [stack, setStack] = useState<{ start: number; round: number; width: number } | null>(null);
 	if (unsolicited.length === 0 && stack !== null) setStack(null);
 	if (unsolicited.length > 0 && stack === null) setStack({ start: unsolicited[0]!.id, round: 0, width: 0 });
 	const turnKey = stack && unsolicited.length > 0 ? `confirm:stack:${stack.start}:${stack.round}` : null;
-	const unsolicitedTurn = useUnsolicitedDialogTurn(turnKey, !firstAsked, true);
+	const unsolicitedTurn = useUnsolicitedDialogTurn(turnKey, !askedWaiting, true);
 	// The request on screen, pinned by id so one resolved elsewhere never swaps it. `index`
 	// is where it last stood: once it is gone, the request that took its place is pinned.
 	const [view, setView] = useState<{ id: number; index: number } | null>(null);
@@ -251,6 +261,7 @@ export function ConfirmHost({ onBusyChange }: { onBusyChange?: (busy: boolean) =
 	const pending = viewed && unsolicitedTurn ? viewed : firstAsked;
 	const inStack = pending !== undefined && pending === viewed;
 	useEffect(() => { onBusyChange?.(pending !== undefined); }, [pending, onBusyChange]);
+	useEffect(() => { askedOnScreen.current = pending && !inStack ? pending.id : null; }, [pending, inStack]);
 
 	useEffect(() => {
 		listener = (req) => setQueue((current) => [...current, req]);
