@@ -5,7 +5,7 @@ import HarnessConversationView from "../../components/HarnessConversationView";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT } from "../useHarnessConversation";
-import { _hasImageDraft, _resetComposerMemory, MAX_DRAFT_IMAGE_BYTES, rememberImageDraft } from "../HarnessComposer";
+import { _hasAttachmentDraft, _resetComposerMemory, MAX_DRAFT_ATTACHMENT_BYTES, rememberAttachmentDraft } from "../HarnessComposer";
 import { _cachedImageChars, _hasSentImages, _resetComposerImages, admitImages, base64Bytes, MAX_CACHED_IMAGE_CHARS, messageImageUrl, type TrayImage } from "../composer-images";
 
 const request = vi.hoisted(() => ({
@@ -37,9 +37,11 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		runningRunId: null,
 		runningMessage: null,
 		runStarts: {},
+		runStats: {},
 		interrupted: false,
 		newerVersion: false,
 		queued: 0,
+		queue: { items: [], together: true, held: false, waitsFor: null },
 		question: null,
 		approval: null,
 		extensionFailure: null,
@@ -113,6 +115,38 @@ describe("attaching images to a message (A1)", () => {
 		pick(file);
 		await waitFor(() => expect(trayImages()).toHaveLength(1));
 		expect(send).toBeEnabled();
+		// A card, as mockup C has it: the name, then the pixel size once decoded and the file size.
+		const card = trayImages()[0];
+		expect(card).toHaveTextContent("shot.png");
+		expect(card).toHaveTextContent(`${file.size} B`);
+		fireEvent.load(within(card).getByRole("img"));
+		expect(card).toHaveTextContent(`0 × 0 · ${file.size} B`);
+		// The 20px remove button reaches 44px wide through an invisible hit area, so it never grows into a pill on a phone.
+		const remove = within(card).getByTestId("harness-tray-remove");
+		expect(remove.className).toContain("after:-inset-x-3");
+		// Above the card it reaches the dot's 6px plus its own 6px: exactly the 12px row gap, never the card in the
+		// row above, which a click there would remove instead (review 2707 B1).
+		const spacing = (classes: string, prefix: string) => {
+			const token = classes.split(" ").find((name) => name.startsWith(prefix));
+			return token ? Number(token.slice(prefix.length)) * 4 : Number.NaN;
+		};
+		const reachAbove = spacing(remove.className, "-top-") + spacing(remove.className, "after:-top-");
+		const row = card.closest("ul") as HTMLElement;
+		expect(reachAbove).toBeLessThanOrEqual(spacing(row.className, "gap-y-"));
+		// On touch the same, in px both ways: rem shrinks on a phone (review 2707 W1'). ::after starts 1px inside the border.
+		for (const touch of ["max-sm:", "[@media(pointer:coarse)]:"]) {
+			const px = (classes: string, name: string) => {
+				const token = classes.split(" ").find((c) => c.startsWith(`${touch}${name}[`));
+				return token ? Number(token.slice(`${touch}${name}[`.length, -"px]".length)) : Number.NaN;
+			};
+			const dot = px(remove.className, "!size-");
+			const pastBorder = (name: string) => px(remove.className, `after:-${name}-`) - 1;
+			// Strictly under each gap: a card's height is fractional, so an equal reach still covers a pixel row.
+			expect(px(remove.className, "-top-") + pastBorder("top")).toBeLessThan(px(row.className, "gap-y-"));
+			expect(px(remove.className, "-end-") + pastBorder("end")).toBeLessThan(px(row.className, "gap-x-"));
+			expect(dot + pastBorder("start") + pastBorder("end")).toBeGreaterThanOrEqual(44);
+			expect(dot + pastBorder("top") + pastBorder("bottom")).toBeGreaterThanOrEqual(44);
+		}
 		fireEvent.click(send);
 		const data = await base64Of(file);
 		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "", images: [{ data, mimeType: "image/png" }] }));
@@ -126,13 +160,13 @@ describe("attaching images to a message (A1)", () => {
 		await renderView();
 		pick(new File(["<svg/>"], "logo.svg", { type: "image/svg+xml" }), ...Array.from({ length: MAX_PROMPT_IMAGES + 1 }, (_, n) => png(`${n}.png`)));
 		await waitFor(() => expect(trayImages()).toHaveLength(MAX_PROMPT_IMAGES));
-		const refused = screen.getAllByTestId("harness-image-refused");
+		const refused = screen.getAllByTestId("harness-tray-refused");
 		expect(refused.map((line) => line.dataset.reason)).toEqual(["type", "count"]);
 		expect(refused[1]).toHaveTextContent(`at most ${MAX_PROMPT_IMAGES} images`);
 		// Removing one clears the notes and frees a place.
 		fireEvent.click(screen.getAllByTestId("harness-tray-remove")[0]);
 		expect(trayImages()).toHaveLength(MAX_PROMPT_IMAGES - 1);
-		expect(screen.queryAllByTestId("harness-image-refused")).toHaveLength(0);
+		expect(screen.queryAllByTestId("harness-tray-refused")).toHaveLength(0);
 	});
 
 	it("warns before send when the chosen model cannot see images", async () => {
@@ -208,6 +242,30 @@ describe("attaching images to a message (A1)", () => {
 		await waitFor(() => expect(request.editHarnessMessage).toHaveBeenCalledWith({ ...ids, entryId: "u1", text: "look", images: [{ data: "c3RvcmVk1", mimeType: "image/png" }] }));
 	});
 
+	it("names a stored image as a card: its number over the pixel size and file size the host read", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [{ id: "u1", role: "user", at: "", text: "look", images: [{ index: 0, mimeType: "image/png", width: 1440, height: 900, bytes: 217_088 }, { index: 1, mimeType: "image/png" }] }],
+			}),
+		);
+		await renderView();
+		const [sized, bare] = await screen.findAllByTestId("harness-message-image");
+		expect(sized).toHaveTextContent("Image 1");
+		expect(within(sized).getByTestId("harness-message-image-facts")).toHaveTextContent("1440 × 900 · 212 KB");
+		expect(sized).toHaveAccessibleName("Image 1: 1440 × 900 · 212 KB");
+		expect(screen.getByTestId("harness-message-attachments")).toHaveClass("pt-2.5");
+		// A result stored before the host read sizes still has its card, named only by its number.
+		expect(bare).toHaveTextContent(/^Image 2$/);
+		expect(within(bare).queryByTestId("harness-message-image-facts")).toBeNull();
+	});
+
+	it("gives an image-only message no gap above its cards: the card's own padding is the gap", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", at: "", text: "", images: [{ index: 0, mimeType: "image/png" }] }] }));
+		await renderView();
+		await screen.findAllByTestId("harness-message-image");
+		expect(screen.getByTestId("harness-message-attachments")).not.toHaveClass("pt-2.5");
+	});
+
 	it("keeps an image message out of an answered question's card", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({
@@ -267,7 +325,7 @@ describe("attachments, review 2693", () => {
 		await screen.findAllByTestId("harness-message-image");
 		fireEvent.click(screen.getByTestId("harness-edit-message"));
 		await waitFor(() => expect(trayImages()).toHaveLength(1));
-		expect(screen.getByTestId("harness-image-refused").dataset.reason).toBe("gone");
+		expect(screen.getByTestId("harness-tray-refused").dataset.reason).toBe("gone");
 	});
 
 	it("gives a not-run edit back with its images (N5)", async () => {
@@ -313,16 +371,16 @@ describe("attachments, review 2693", () => {
 	});
 
 	it("bounds the images waiting in drafts by size, keeping the task being written in (W3)", () => {
-		const images = (mb: number): TrayImage[] => [{ key: "k", name: "x", data: "", mimeType: "image/png", bytes: mb * 1024 * 1024 }];
-		const each = MAX_DRAFT_IMAGE_BYTES / (1024 * 1024) / 2;
-		rememberImageDraft("a", images(each));
-		rememberImageDraft("b", images(each));
-		expect(_hasImageDraft("a")).toBe(true);
-		rememberImageDraft("c", images(each));
-		expect(_hasImageDraft("a")).toBe(false);
-		expect(_hasImageDraft("b") && _hasImageDraft("c")).toBe(true);
-		rememberImageDraft("c", []);
-		expect(_hasImageDraft("c")).toBe(false);
+		const images = (mb: number) => ({ images: [{ key: "k", name: "x", data: "", mimeType: "image/png", bytes: mb * 1024 * 1024 }] as TrayImage[], pastes: [] });
+		const each = MAX_DRAFT_ATTACHMENT_BYTES / (1024 * 1024) / 2;
+		rememberAttachmentDraft("a", images(each));
+		rememberAttachmentDraft("b", images(each));
+		expect(_hasAttachmentDraft("a")).toBe(true);
+		rememberAttachmentDraft("c", images(each));
+		expect(_hasAttachmentDraft("a")).toBe(false);
+		expect(_hasAttachmentDraft("b") && _hasAttachmentDraft("c")).toBe(true);
+		rememberAttachmentDraft("c", { images: [], pastes: [] });
+		expect(_hasAttachmentDraft("c")).toBe(false);
 	});
 });
 

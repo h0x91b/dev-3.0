@@ -1,13 +1,17 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Context } from "cordis";
 import type { ReactNode } from "react";
 import type { BranchStatus, Project, Task } from "../../../shared/types";
 import type { HarnessApproval, HarnessConversation, HarnessQuestion } from "../../../shared/harness-conversation";
 import { I18nProvider } from "../../i18n";
 import { ApprovalCard } from "../../harness/HarnessApproval";
-import { QuestionCard } from "../../components/HarnessConversationView";
+import { QuestionCard, QuestionRecord } from "../../components/HarnessConversationView";
 import { branchStatusCacheKey, clearBranchStatusCache, writeCachedBranchStatus } from "../../components/task-info-panel/branchStatusCache";
 import { SESSION_MAX_FILES, SessionPanel } from "../session-panel";
+import { _resetHarnessModels, loadHarnessModels } from "../../harness/model-lists";
+import { _resetUsageLive, applyUsageEvent } from "../../harness/usage-live";
+import { decisionCount, resetDecisionCounts } from "../../harness/decision-count";
+import type { TaskInlineDiffRequest } from "../../components/task-inline-diff";
 import { APPROVAL_DECISION, DecisionDock, questionDecision } from "../../harness/DecisionDock";
 import { markSeen, resetLastSeenForTests, useLastSeenMarker } from "../../harness/last-seen";
 import type { TaskPanelPresentation } from "../registry";
@@ -16,6 +20,8 @@ const { request } = vi.hoisted(() => ({
 	request: {
 		getHarnessConversation: vi.fn(),
 		getBranchStatus: vi.fn(),
+		getHarnessUsage: vi.fn(),
+		listHarnessModels: vi.fn(),
 	},
 }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
@@ -34,9 +40,11 @@ function conversation(overrides: Partial<HarnessConversation> = {}): HarnessConv
 		runningRunId: null,
 		runningMessage: null,
 		runStarts: {},
+		runStats: {},
 		interrupted: false,
 		newerVersion: false,
 		queued: 0,
+		queue: { items: [], together: true, held: false, waitsFor: null },
 		question: null,
 		approval: null,
 		extensionFailure: null,
@@ -56,23 +64,28 @@ function branch(paths: string[]): BranchStatus {
 const TASK = { id: "t1", projectId: "p1", worktreePath: "/wt/t1", baseBranch: "main" } as Task;
 const PROJECT = { id: "p1", defaultBaseBranch: "main", defaultCompareRef: "origin/develop" } as Project;
 
-type PanelOptions = { presentation?: TaskPanelPresentation; withApproval?: boolean; project?: Project; cards?: ReactNode };
+type PanelOptions = { presentation?: TaskPanelPresentation; withApproval?: boolean; project?: Project; cards?: ReactNode; openDiff?: (request: TaskInlineDiffRequest) => void };
 
 function renderPanel(options: PanelOptions = {}) {
 	return render(panelTree(options));
 }
 
-function panelTree({ presentation = "docked", withApproval = false, project = PROJECT, cards }: PanelOptions = {}) {
+function panelTree({ presentation = "docked", withApproval = false, project = PROJECT, cards, openDiff }: PanelOptions = {}) {
 	return (
 		<I18nProvider>
 			<div data-task-workspace="t1">{withApproval && <ApprovalCard approval={APPROVAL} onDecide={async () => {}} />}{cards}</div>
-			<SessionPanel ctx={{} as Context} taskId="t1" task={TASK} project={project} presentation={presentation} close={() => {}} />
+			<SessionPanel ctx={{} as Context} taskId="t1" task={TASK} project={project} presentation={presentation} close={() => {}} openDiff={openDiff} />
 		</I18nProvider>
 	);
 }
 
 beforeEach(() => {
 	clearBranchStatusCache();
+	resetDecisionCounts();
+	_resetUsageLive();
+	_resetHarnessModels();
+	request.getHarnessUsage.mockReset().mockResolvedValue(null);
+	request.listHarnessModels.mockReset().mockResolvedValue([]);
 	request.getHarnessConversation.mockReset();
 	request.getBranchStatus.mockReset();
 	Element.prototype.scrollIntoView = vi.fn();
@@ -89,8 +102,14 @@ describe("Session panel", () => {
 		request.getBranchStatus.mockResolvedValue(branch(["src/a.ts"]));
 		renderPanel({ withApproval: true });
 
-		expect(await screen.findByText("Approve or deny taskkill /F /IM conpty.exe")).toBeTruthy();
-		expect(screen.getByText("Answer: Which fix should I ship?")).toBeTruthy();
+		const approvalRow = await screen.findByTestId("session-approval");
+		expect(approvalRow.textContent).toBe("Approve or deny taskkill /F /IM conpty.exe");
+		// The command reads as code, the way the chat shows it.
+		expect(approvalRow.querySelector("code")?.textContent).toBe("taskkill /F /IM conpty.exe");
+		// It reads as an action, like the approval row beside it; the verb is for screen readers only.
+		expect(screen.getByTestId("session-question").textContent).toBe("Answer: Which fix should I ship?");
+		// The tab and the Show pill read the same count while this panel is not on screen.
+		expect(decisionCount("t1")).toBe(2);
 		expect(screen.getByText("Waiting on you · 2")).toBeTruthy();
 		expect(screen.getByTestId("session-queued").textContent).toBe("2 messages queued");
 		// The run is parked on the user, so it is not "working".
@@ -116,7 +135,7 @@ describe("Session panel", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ approval: { ...APPROVAL, subagent: { id: "call_1", label: "scan logs" } }, runningRunId: "r1" }));
 		request.getBranchStatus.mockResolvedValue(branch([]));
 		renderPanel({ withApproval: true });
-		expect(await screen.findByText("Subagent “scan logs” asks: approve or deny taskkill /F /IM conpty.exe")).toBeTruthy();
+		expect((await screen.findByTestId("session-approval")).textContent).toBe("Subagent “scan logs” asks: approve or deny taskkill /F /IM conpty.exe");
 	});
 
 	it("brings the waiting question into focus, not an earlier answered one", async () => {
@@ -127,7 +146,7 @@ describe("Session panel", () => {
 		renderPanel({
 			cards: (
 				<>
-					<QuestionCard question={old} answer="Yes" projectId="p1" taskId="t1" />
+					<QuestionRecord question={old} answer="Yes" projectId="p1" taskId="t1" />
 					<QuestionCard question={waiting} onAnswer={async () => {}} projectId="p1" taskId="t1" />
 				</>
 			),
@@ -167,7 +186,7 @@ describe("Session panel", () => {
 		renderPanel({
 			cards: (
 				<>
-					<QuestionCard question={old} answer="Yes" projectId="p1" taskId="t1" />
+					<QuestionRecord question={old} answer="Yes" projectId="p1" taskId="t1" />
 					<QuestionCard question={waiting} onAnswer={async () => {}} projectId="p1" taskId="t1" />
 				</>
 			),
@@ -181,7 +200,7 @@ describe("Session panel", () => {
 		const old: HarnessQuestion = { toolCallId: "q-old", question: "Old question?", options: ["Yes", "No"] };
 		request.getHarnessConversation.mockResolvedValue(conversation({ question: { toolCallId: "q-new", question: "Which fix should I ship?", options: [] } }));
 		request.getBranchStatus.mockResolvedValue(branch([]));
-		renderPanel({ cards: <QuestionCard question={old} answer="Yes" projectId="p1" taskId="t1" /> });
+		renderPanel({ cards: <QuestionRecord question={old} answer="Yes" projectId="p1" taskId="t1" /> });
 
 		const row = await screen.findByTestId("session-question");
 		row.focus();
@@ -285,7 +304,8 @@ describe("Session panel", () => {
 			expect(screen.getByTestId("session-since").querySelector("h3")?.textContent).toBe("Since you left · 14 min");
 			vi.mocked(Date.now).mockRestore();
 			expect(screen.getByTestId("session-since-reply").textContent).toBe("Found the cause: the terminal still holds the folder.");
-			expect(since.textContent).toContain("1 reply · 1 file changed");
+			// One reply is the row itself; a count would only repeat it.
+			expect(since.textContent).not.toContain("1 reply");
 			expect(screen.getByTestId("session-since-file").textContent).toBe("src/f1.ts");
 			expect(screen.queryByTestId("session-since-partial")).toBeNull();
 			// Nothing waits on the user, so the summary leads.
@@ -311,6 +331,130 @@ describe("Session panel", () => {
 			expect(screen.getByTestId("session-since-partial")).toBeTruthy();
 			const order = [...screen.getByTestId("session-panel").querySelectorAll("section")].map((section) => section.dataset.testid);
 			expect(order.indexOf("session-waiting")).toBeLessThan(order.indexOf("session-since"));
+		});
+	});
+
+	it("counts the replies and gives a since-you-left file the branch's +/−", async () => {
+		const reply = (id: string, text: string) => ({ id, at: "x", role: "assistant" as const, blocks: [{ kind: "text" as const, text }] });
+		request.getHarnessConversation.mockResolvedValue(conversation({
+			messages: [
+				{ id: "u0", at: "x", role: "user", text: "Fix it" },
+				reply("a1", "Looking."),
+				{ id: "a2", at: "x", role: "assistant", blocks: [{ kind: "tool", id: "e1", name: "edit", args: { path: "src/b.ts" }, result: { text: "", isError: false } }, { kind: "text", text: "Fixed." }] },
+			],
+		}));
+		request.getBranchStatus.mockResolvedValue(branch(["src/a.ts", "src/b.ts"]));
+		localStorage.clear();
+		resetLastSeenForTests();
+		markSeen("t1", "u0", Date.now() - 60_000);
+		function Seen() {
+			useLastSeenMarker("t1", "a2");
+			return null;
+		}
+		renderPanel({ cards: <Seen /> });
+
+		const since = await screen.findByTestId("session-since");
+		expect(since.textContent).toContain("2 replies");
+		await waitFor(() => expect(since.textContent).toContain("+2 −1"));
+	});
+
+	it("opens a changed file in the branch diff, against the panel's compare ref", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		request.getBranchStatus.mockResolvedValue(branch(["src/a.ts"]));
+		const openDiff = vi.fn();
+		renderPanel({ openDiff });
+
+		const row = await screen.findByTestId("session-file");
+		expect(row.tagName).toBe("BUTTON");
+		expect(row.getAttribute("aria-label")).toBe("Open the diff of src/a.ts (+1 −0)");
+		expect(row.getAttribute("title")).toBe("src/a.ts");
+		fireEvent.click(row);
+		expect(openDiff).toHaveBeenCalledWith({ mode: "branch", pinMode: true, compareRef: "origin/develop", compareLabel: "origin/develop", focusFile: "src/a.ts" });
+	});
+
+	it("lists files as plain rows when no diff can open", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		request.getBranchStatus.mockResolvedValue(branch(["src/a.ts"]));
+		renderPanel();
+
+		expect((await screen.findByTestId("session-file")).tagName).toBe("DIV");
+	});
+
+	describe("usage", () => {
+		const USAGE = { tokens: { input: 120_000, output: 12_400, cacheRead: 48_000, cacheWrite: 2_000 }, contextTokens: 72_000, model: null, costUsd: 1.84, subscription: false, replies: 3, freedTokens: 0 };
+		const CHOICE = { accountId: "acc", model: { provider: "anthropic", id: "opus" } } as unknown as HarnessConversation["composer"]["choice"];
+
+		it("shows the context bar, tokens and cost from the composer's store, and moves with a push", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
+			request.getBranchStatus.mockResolvedValue(branch([]));
+			request.getHarnessUsage.mockResolvedValue(USAGE);
+			request.listHarnessModels.mockResolvedValue([{ provider: "anthropic", id: "other", contextWindow: 100_000 }, { provider: "anthropic", id: "opus", contextWindow: 200_000 }]);
+			renderPanel();
+
+			const card = await screen.findByTestId("session-usage");
+			await waitFor(() => expect(card.textContent).toContain("72k of 200k · 64% left"));
+			expect(card.textContent).toContain("182k");
+			expect(card.textContent).toContain("$1.84");
+			expect(screen.getByTestId("session-usage-bar").getAttribute("aria-valuenow")).toBe("36");
+			expect(request.getHarnessUsage).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1" });
+
+			act(() => applyUsageEvent({ kind: "turn-stats", projectId: "p1", taskId: "t1", usage: { ...USAGE, contextTokens: 190_000 } } as never));
+			expect(card.textContent).toContain("190k of 200k · 5% left");
+			expect(screen.getByTestId("session-usage-bar").firstElementChild?.className).toContain("bg-danger");
+		});
+
+		it("drops the cost row on a subscription with nothing priced, and says the partial sum when some replies were", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
+			request.getBranchStatus.mockResolvedValue(branch([]));
+			request.getHarnessUsage.mockResolvedValue({ ...USAGE, costUsd: null, subscription: true });
+			renderPanel();
+
+			const card = await screen.findByTestId("session-usage");
+			expect(card.textContent).toContain("182k");
+			expect(card.textContent).not.toContain("Cost");
+			expect(card.textContent).not.toContain("subscription");
+
+			act(() => applyUsageEvent({ kind: "turn-stats", projectId: "p1", taskId: "t1", usage: { ...USAGE, costUsd: 0.4, subscription: true } } as never));
+			expect(card.textContent).toContain("$0.40, not counting replies on your subscription");
+		});
+
+		it("shares the composer's model list: no second read, and a fresh list moves the window", async () => {
+			request.listHarnessModels.mockResolvedValueOnce([{ provider: "anthropic", id: "opus", contextWindow: 200_000 }]);
+			await loadHarnessModels("acc");
+			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
+			request.getBranchStatus.mockResolvedValue(branch([]));
+			request.getHarnessUsage.mockResolvedValue(USAGE);
+			renderPanel();
+
+			const card = await screen.findByTestId("session-usage");
+			expect(card.textContent).toContain("72k of 200k · 64% left");
+			expect(request.listHarnessModels).toHaveBeenCalledTimes(1);
+
+			request.listHarnessModels.mockResolvedValueOnce([{ provider: "anthropic", id: "opus", contextWindow: 1_000_000 }]);
+			await act(() => loadHarnessModels("acc"));
+			expect(card.textContent).toContain("72k of 1.0M · 93% left");
+		});
+
+		it("stays out until a reply spent anything", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
+			request.getBranchStatus.mockResolvedValue(branch([]));
+			request.getHarnessUsage.mockResolvedValue({ ...USAGE, replies: 0, contextTokens: null });
+			renderPanel();
+
+			await screen.findByTestId("session-files");
+			await waitFor(() => expect(request.getHarnessUsage).toHaveBeenCalled());
+			expect(screen.queryByTestId("session-usage")).toBeNull();
+		});
+
+		it("says a failed read with nothing to show, and reads again on Retry", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
+			request.getBranchStatus.mockResolvedValue(branch([]));
+			request.getHarnessUsage.mockRejectedValueOnce(new Error("no session file")).mockResolvedValueOnce(USAGE);
+			renderPanel();
+
+			const card = await screen.findByTestId("session-usage");
+			fireEvent.click(within(card).getByRole("button", { name: "Retry" }));
+			await waitFor(() => expect(card.textContent).toContain("$1.84"));
 		});
 	});
 

@@ -15,7 +15,7 @@ vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 
 const ids = { projectId: "p1", taskId: "t1" };
 const usage = { input: 1200, output: 340, cacheRead: 0, cacheWrite: 0, cost: 0.5, priced: true, billing: "api" as const };
-const summary: HarnessSubagentSummary = { subagentId: "run-1:sub:1", cardId: "run-1:sub:1", label: "scan logs", role: "worker", model: "fake/m", outcome: "settled", usage, durationMs: 2400, notRun: 0 };
+const summary: HarnessSubagentSummary = { subagentId: "run-1:sub:1", cardId: "run-1:sub:1", label: "scan logs", role: "worker", model: "fake/m", modelLabel: null, outcome: "settled", usage, durationMs: 2400, notRun: 0 };
 const props: ToolCardProps = { id: "call_1", name: "subagent", args: { task: "find the bug", label: "scan logs" }, state: "done", ...ids };
 const stored = (over: Partial<HarnessSubagentSummary> = {}, text = "the bug is in x.ts"): HarnessToolResult => ({ text, isError: false, subagent: { ...summary, ...over } });
 

@@ -21,6 +21,7 @@ export interface SubagentLive {
 	label: string;
 	role: "worker" | "scout";
 	model: string | null;
+	modelLabel: string | null;
 	task: string;
 	tools: SubagentLiveTool[];
 	end?: { outcome: HarnessTurnOutcome; usage?: HarnessSubagentUsage; durationMs?: number };
@@ -79,7 +80,7 @@ export function applySubagentEvent(event: HarnessConversationEvent): void {
 		tasks.delete(key);
 		tasks.set(key, children);
 		while (tasks.size > MAX_TASKS) tasks.delete(tasks.keys().next().value as string);
-		children.set(event.subagentId, { subagentId: event.subagentId, toolCallId: event.toolCallId, runId: event.runId, label: event.label, role: event.role, model: event.model, task: event.task, tools: [] });
+		children.set(event.subagentId, { subagentId: event.subagentId, toolCallId: event.toolCallId, runId: event.runId, label: event.label, role: event.role, model: event.model, modelLabel: event.modelLabel, task: event.task, tools: [] });
 		notify();
 		return;
 	}

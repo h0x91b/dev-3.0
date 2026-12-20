@@ -18,6 +18,7 @@ import { useFocusTrap } from "../utils/useFocusTrap";
 import { registerOverlayLayer } from "../utils/overlay-layers";
 import { downloadDataUrl, downloadUrl } from "../utils/downloadBytes";
 import ImageSaveMenu from "./ImageSaveMenu";
+import ControlMenu, { type ControlMenuEntry } from "./ControlMenu";
 import { copyImageDataUrl } from "../utils/copyImage";
 import Tooltip from "./Tooltip";
 import VideoFrameThumb, { ClipPlayBadge } from "./VideoFrameThumb";
@@ -31,6 +32,7 @@ import { captureFrameStill, captureImageStill, composeCompareStill } from "../ut
 import { matchesShortcut, paletteShortcutKeys } from "../keymap";
 import { confirmDeleteSharedMedia, useOlderClipsCleanup } from "../shared-media-delete";
 import { formatBytes } from "../utils/formatBytes";
+import { useHoldUnsolicitedDialogs } from "../unsolicited-dialog-turn";
 
 interface TaskImageViewerProps {
 	images: SharedImage[];
@@ -89,6 +91,13 @@ const fileStem = (name: string) => name.replace(/\.[^.]+$/, "");
 type DraftMark = ReviewMarker & { side?: CompareSide };
 const stripSide = ({ side: _side, ...marker }: DraftMark): ReviewMarker => marker;
 const NO_MARKS: Record<CompareSide, SavedMarks[]> = { a: [], b: [] };
+
+/** The header actions that work on one stored file — in compare they ask "A or B?" first. */
+type FileAction = "download" | "copy-image" | "copy-path" | "open" | "reveal";
+
+function mediaKindOf(item: SharedImage): "audio" | "video" | null {
+	return isSharedClip(item) ? (isSharedAudio(item) ? "audio" : "video") : null;
+}
 const NO_COMMENTS: ReviewComment[] = [];
 
 /** The one remembered choice: annotating is on until the reviewer switches it off. */
@@ -167,6 +176,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	// Our own right-click menu over the image: WKWebView's native "Save Image As…"
 	// does nothing useful here (same reason the artifact viewer injects its own).
 	const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+	// In compare a header file action asks which version it is for before it runs.
+	const [sidePick, setSidePick] = useState<{ action: FileAction; pos: { top: number; left: number }; trigger: HTMLElement } | null>(null);
 	// Natural size of the active image (from onLoad) → drives the tall-image default.
 	const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
 	// null = auto (decide from aspect ratio); otherwise a manual override.
@@ -352,6 +363,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	}, []);
 	// A compare whose B is gone (deleted, or A moved to another kind) ends instead of lingering.
 	useEffect(() => { if (compare && !comparing) setCompare(null); }, [compare, comparing]);
+	useEffect(() => { if (!comparing) setSidePick(null); }, [comparing]);
 	// `--vs` arrivals open compared: on open when the first new item is half of a pair,
 	// and live when a new pair lands while the reviewer is idle (not commenting or playing).
 	const seenNewRef = useRef<Set<string> | null>(null);
@@ -734,6 +746,9 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		return () => el.removeAttribute("data-image-viewer");
 	}, []);
 
+	// Agent asks, merge offers and launch requests wait until the lightbox closes.
+	useHoldUnsolicitedDialogs(true);
+
 	// Escape is owned by the overlay-layer stack, not by a listener of our own: a
 	// modal that opened this lightbox (the archived task modal) registered its
 	// capture-phase Escape first and stops immediate propagation, so a private
@@ -777,6 +792,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			// A focused comment field owns its own text (typing "f" or using arrow
 			// keys to move the cursor must not fall through to lightbox navigation).
 			if (target?.closest("input, textarea, [contenteditable='true']")) return;
+			// An open A/B menu owns its arrows, Home/End and letters.
+			if (target?.closest("[role='menu']")) return;
 			// The scrubber and the speed menu own their arrows and Home/End.
 			if (target?.closest("[role='slider'], select") && (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End")) return;
 			const video = playerRef.current instanceof HTMLVideoElement ? playerRef.current : null;
@@ -843,6 +860,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	useEffect(() => {
 		setCopied(false);
 		setMenu(null);
+		setSidePick(null);
 		setNatural(null);
 		setFitOverride(null);
 		setPendingMoment(null);
@@ -884,49 +902,105 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		return <span className="flex h-full w-full items-center justify-center bg-elevated text-fg-muted text-xs" style={{ fontFamily: ICON }}>{"\u{F02E9}"}</span>;
 	};
 
-	const copyPath = async () => {
+	const copyPath = async (item: SharedImage) => {
 		try {
-			await navigator.clipboard.writeText(current.storedPath);
+			await navigator.clipboard.writeText(item.storedPath);
 			setCopied(true);
 		} catch {
 			toast.error(t("imageViewer.copyFailed"), { taskId });
 		}
 	};
 
+	/** The bytes of a file are on hand: loaded, loadable and not swept away. */
+	const hasBytes = (item: SharedImage) => {
+		const url = urls[item.id];
+		return Boolean(url) && url !== "__error__" && !item.removedAt;
+	};
+
 	// Renderer-side anchor download (Electrobun → ~/Downloads, browser → its own
 	// download dir). An image is already here as a data URL; a clip is streamed, so
-	// its bytes are fetched only now, on an explicit click.
-	const saveImage = async () => {
+	// its bytes are fetched only now, on an explicit click. Several files, one toast.
+	const saveItems = async (items: SharedImage[]) => {
 		setMenu(null);
-		if (!currentUrl || isError || isRemoved) return;
+		const ready = items.filter(hasBytes);
+		if (ready.length === 0) return;
+		const kind = mediaKindOf(ready[0]);
 		try {
-			if (isClip) await downloadUrl(currentUrl, current.name);
-			else downloadDataUrl(currentUrl, current.name);
-			toast.success(t(clip === "audio" ? "imageViewer.audioSaved" : clip === "video" ? "imageViewer.videoSaved" : "imageViewer.saved"), { taskId });
+			for (const item of ready) {
+				const url = urls[item.id];
+				if (mediaKindOf(item)) await downloadUrl(url, item.name);
+				else downloadDataUrl(url, item.name);
+			}
+			toast.success(t(ready.length > 1 ? "imageViewer.compareSavedBoth" : kind === "audio" ? "imageViewer.audioSaved" : kind === "video" ? "imageViewer.videoSaved" : "imageViewer.saved"), { taskId });
 		} catch {
-			toast.error(t(clip === "audio" ? "imageViewer.audioSaveFailed" : clip === "video" ? "imageViewer.videoSaveFailed" : "imageViewer.saveFailed"), { taskId });
+			toast.error(t(kind === "audio" ? "imageViewer.audioSaveFailed" : kind === "video" ? "imageViewer.videoSaveFailed" : "imageViewer.saveFailed"), { taskId });
 		}
 	};
 
-	const copyImage = async () => {
+	const copyImage = async (item: SharedImage) => {
 		setMenu(null);
-		if (!currentUrl || isError || isRemoved || isClip) return;
+		if (!hasBytes(item) || mediaKindOf(item)) return;
 		try {
-			await copyImageDataUrl(currentUrl);
+			await copyImageDataUrl(urls[item.id]);
 			toast.success(t("imageViewer.imageCopied"), { taskId });
 		} catch {
 			toast.error(t("imageViewer.copyImageFailed"), { taskId });
 		}
 	};
 
-	const revealFile = async () => {
+	// Remote: `window.open` must run synchronously inside the click, or the popup blocker eats it.
+	const openItem = (item: SharedImage) => {
+		(isRemote() ? openFileInBrowser(item.storedPath) : api.request.openImageFile({ path: item.storedPath }))
+			.catch((err) => toast.error(t(err instanceof PopupBlockedError ? "imageViewer.popupBlocked" : "imageViewer.openFailed"), { taskId }));
+	};
+
+	const revealFile = async (item: SharedImage) => {
 		setMenu(null);
 		try {
-			await api.request.revealImageFile({ path: current.storedPath });
+			await api.request.revealImageFile({ path: item.storedPath });
 		} catch {
 			toast.error(t("imageViewer.revealFailed"), { taskId });
 		}
 	};
+
+	const runFileAction = (action: FileAction, item: SharedImage) => {
+		if (action === "download") void saveItems([item]);
+		else if (action === "copy-image") void copyImage(item);
+		else if (action === "copy-path") void copyPath(item);
+		else if (action === "open") openItem(item);
+		else void revealFile(item);
+	};
+	/** Whether an action can run on this file; path actions need only the record, byte actions the bytes. */
+	const fileActionReady = (action: FileAction, item: SharedImage) => (
+		action === "download" || action === "copy-image" ? hasBytes(item) : !item.removedAt
+	);
+	// Outside compare the button acts on the item on stage, exactly as before; in compare it opens the A/B menu.
+	const fileActionClick = (action: FileAction) => (e: React.MouseEvent<HTMLButtonElement>) => {
+		if (!(comparing && compareB)) { runFileAction(action, current); return; }
+		const rect = e.currentTarget.getBoundingClientRect();
+		setSidePick({ action, pos: { top: rect.bottom + 4, left: rect.left }, trigger: e.currentTarget });
+	};
+	const sidePickEntries = (action: FileAction): ControlMenuEntry[] => {
+		if (!compareB) return [];
+		const sides = [{ side: "A", item: current }, { side: "B", item: compareB }];
+		const entries: ControlMenuEntry[] = sides.map(({ side, item }) => ({
+			key: side.toLowerCase(),
+			label: t("imageViewer.compareSideItem", { side, name: item.name }),
+			disabled: !fileActionReady(action, item),
+			onSelect: () => runFileAction(action, item),
+		}));
+		if (action === "download") {
+			entries.push({
+				key: "both",
+				label: t("imageViewer.compareDownloadBoth"),
+				separated: true,
+				disabled: !sides.every(({ item }) => hasBytes(item)),
+				onSelect: () => void saveItems([current, compareB]),
+			});
+		}
+		return entries;
+	};
+	const anyCompareSide = (action: FileAction) => [current, ...(comparing && compareB ? [compareB] : [])].some((item) => fileActionReady(action, item));
 
 	const canDelete = Boolean(projectId && taskId) && isDeletableSharedMedia(current);
 	const canPin = Boolean(projectId && taskId) && !isRemoved;
@@ -1101,6 +1175,13 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const commentsHere = comparing ? compareComments : clip === "video" ? videoComments : imageComments;
 	const copyLabel = t(clip === "audio" ? "imageViewer.copyAudioPath" : clip === "video" ? "imageViewer.copyVideoPath" : "imageViewer.copyPath");
 	const downloadLabel = t(clip === "audio" ? "imageViewer.downloadAudio" : clip === "video" ? "imageViewer.downloadVideo" : "imageViewer.download");
+	const sidePickLabel = (action: FileAction) => (
+		action === "download" ? downloadLabel
+			: action === "copy-image" ? t("imageViewer.copyImage")
+				: action === "copy-path" ? copyLabel
+					: action === "open" ? t(isRemote() ? "imageViewer.openInTab" : "imageViewer.open")
+						: t(isMac() ? "imageViewer.revealFinder" : "imageViewer.revealFolder")
+	);
 
 	return (
 		<div
@@ -1185,9 +1266,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						<Tooltip content={t("imageViewer.copyImage")}>
 							<button
 								type="button"
-								onClick={() => void copyImage()}
-								disabled={!currentUrl || isError || isRemoved}
+								onClick={fileActionClick("copy-image")}
+								disabled={!anyCompareSide("copy-image")}
 								aria-label={t("imageViewer.copyImage")}
+								aria-haspopup={comparing ? "menu" : undefined}
+								aria-expanded={comparing ? sidePick?.action === "copy-image" : undefined}
 								data-testid="image-viewer-copy-image"
 								className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
 							>
@@ -1198,9 +1281,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 					<Tooltip content={copyLabel}>
 						<button
 							type="button"
-							onClick={copyPath}
-							disabled={isRemoved}
+							onClick={fileActionClick("copy-path")}
+							disabled={!anyCompareSide("copy-path")}
 							aria-label={copyLabel}
+							aria-haspopup={comparing ? "menu" : undefined}
+							aria-expanded={comparing ? sidePick?.action === "copy-path" : undefined}
 							data-testid="image-viewer-copy-path"
 							className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
 						>
@@ -1210,9 +1295,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 					<Tooltip content={downloadLabel}>
 						<button
 							type="button"
-							onClick={saveImage}
-							disabled={!currentUrl || isError || isRemoved}
+							onClick={fileActionClick("download")}
+							disabled={!anyCompareSide("download")}
 							aria-label={downloadLabel}
+							aria-haspopup={comparing ? "menu" : undefined}
+							aria-expanded={comparing ? sidePick?.action === "download" : undefined}
 							data-testid="image-viewer-download"
 							className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
 						>
@@ -1222,10 +1309,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 					<Tooltip content={isRemote() ? t("imageViewer.openInTab") : t("imageViewer.open")}>
 						<button
 							type="button"
-							onClick={() => (isRemote() ? openFileInBrowser(current.storedPath) : api.request.openImageFile({ path: current.storedPath }))
-								.catch((err) => toast.error(t(err instanceof PopupBlockedError ? "imageViewer.popupBlocked" : "imageViewer.openFailed"), { taskId }))}
-							disabled={isRemoved}
+							onClick={fileActionClick("open")}
+							disabled={!anyCompareSide("open")}
 							aria-label={isRemote() ? t("imageViewer.openInTab") : t("imageViewer.open")}
+							aria-haspopup={comparing ? "menu" : undefined}
+							aria-expanded={comparing ? sidePick?.action === "open" : undefined}
 							data-testid="image-viewer-open"
 							className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
 						>
@@ -1236,9 +1324,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						<Tooltip content={t(isMac() ? "imageViewer.revealFinder" : "imageViewer.revealFolder")}>
 							<button
 								type="button"
-								onClick={() => void revealFile()}
-								disabled={isRemoved}
+								onClick={fileActionClick("reveal")}
+								disabled={!anyCompareSide("reveal")}
 								aria-label={t(isMac() ? "imageViewer.revealFinder" : "imageViewer.revealFolder")}
+								aria-haspopup={comparing ? "menu" : undefined}
+								aria-expanded={comparing ? sidePick?.action === "reveal" : undefined}
 								data-testid="image-viewer-reveal"
 								className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
 							>
@@ -1621,13 +1711,21 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 					</div>
 				)}
 
+				{sidePick && comparing && (
+					<ControlMenu
+						pos={sidePick.pos}
+						label={sidePickLabel(sidePick.action)}
+						entries={sidePickEntries(sidePick.action)}
+						onClose={() => { const trigger = sidePick.trigger; setSidePick(null); trigger.focus(); }}
+					/>
+				)}
 				{menu && (
 					<ImageSaveMenu
 						at={menu}
-						onDownload={saveImage}
-						onCopyPath={() => { setMenu(null); void copyPath(); }}
-						onCopyImage={!isClip && currentUrl && !isError && !isRemoved ? () => void copyImage() : undefined}
-						onReveal={!isRemote() && !isRemoved ? () => void revealFile() : undefined}
+						onDownload={() => void saveItems([current])}
+						onCopyPath={() => { setMenu(null); void copyPath(current); }}
+						onCopyImage={!isClip && currentUrl && !isError && !isRemoved ? () => void copyImage(current) : undefined}
+						onReveal={!isRemote() && !isRemoved ? () => void revealFile(current) : undefined}
 						onClose={() => setMenu(null)}
 						onDelete={canDelete ? () => void deleteCurrent() : undefined}
 						onTogglePin={canPin ? () => void togglePin() : undefined}

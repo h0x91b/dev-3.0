@@ -1,5 +1,7 @@
 # Antigravity CLI adapter keeps its hooks, skill and protocol in the worktree
 
+> Superseded for Antigravity workspace trust on 2026-12-17 by `decisions/2026/12/17/agy-review-workspace-trust.md`. Verified foreign workspaces can receive session trust.
+
 ## Context
 
 `agy` (Antigravity CLI, 1.5.12 checked) has no system-prompt flag, and its `--settings` carries only settings.json keys, never hooks, skills or prompts. It reads customization from `~/.gemini/config/` and from `.agents/` found by walking up from its cwd. Users often start it through a launcher that overrides HOME. A rule file is capped at 24 KB and the dev3 protocol is about 32 KB. It has no hook for a permission wait and none for a session end, but its statusLine payload carries `quota`, `email`, `plan_tier`, `conversation_id` and `tool_confirmation_pending`. Its quit command is `/quit` (also `/exit`). `agy models` prints one `<slug>  <display name>` per line, effort baked into the slug.

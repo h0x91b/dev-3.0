@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState } from "react";
-import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignIn, type HarnessSignInState, harnessProviderName } from "../../../shared/harness-accounts";
+import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignIn, type HarnessSignInState, harnessSignInName } from "../../../shared/harness-accounts";
 import { confirm } from "../../confirm";
 import type { TFunction } from "../../i18n";
 import { api } from "../../rpc";
@@ -15,7 +15,7 @@ function errorText(err: unknown): string {
 }
 
 function SignInChip({ signIn, onSignOut, t }: { signIn: HarnessSignIn; onSignOut: () => void; t: TFunction }) {
-	const name = harnessProviderName(signIn.provider);
+	const name = harnessSignInName(signIn);
 	return (
 		<span className="inline-flex items-center gap-1 text-fg-2 text-xs pl-2 pr-0.5 py-0.5 bg-raised rounded" data-testid={`harness-sign-in-chip-${signIn.provider}`}>
 			<span>{name}</span>
@@ -238,7 +238,7 @@ export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 	}
 
 	async function signOut(account: HarnessAccountInfo, signIn: HarnessSignIn) {
-		const provider = harnessProviderName(signIn.provider);
+		const provider = harnessSignInName(signIn);
 		const ok = await confirm({
 			title: t("harnessAccounts.signOutTitle", { provider }),
 			message: t("harnessAccounts.signOutBody", { label: account.label }),

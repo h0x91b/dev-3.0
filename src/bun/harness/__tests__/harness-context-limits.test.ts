@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { contextLimits, DEFAULT_CONTEXT_LIMITS, effectiveHard, limitsForModel, limitsOnWindow, MIN_RESERVE_TOKENS, parseContextLimitsSetting, reserveTokensFor } from "../../../shared/harness-context-limits";
-import { COMPACT_REFUSED, COMPACT_REQUESTED, compactExtension } from "../compact-tool";
+import { contextLimits, DEFAULT_CONTEXT_LIMITS, effectiveHard, limitsForModel, limitsOnWindow, MIN_RESERVE_TOKENS, modelFamily, parseContextLimitsSetting, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../../shared/harness-context-limits";
+import { COMPACT_REFUSED, COMPACT_REFUSED_RAN, COMPACT_REQUESTED, COMPACT_RESUME, compactExtension } from "../compact-tool";
 import { isGatedTool } from "../approvals";
-import { formatMeter, type MeterMessage, type MeterPricing, type SoftLimit, softLimitWords, withMeters } from "../meter";
+import { formatMeter, LIMITS_ENTRY_TYPE, type LineLimits, limitsAtLines, type MeterMessage, type MeterPricing, recordMeterLimits, type SoftLimit, softLimitWords, withMeters } from "../meter";
 import { compactsAt, hardLimitOverrides, meterLimits } from "../turn";
 
 describe("contextLimits (H10b)", () => {
-	it("defaults to 60 % soft and 85 % hard", () => {
-		expect(contextLimits()).toEqual({ soft: 0.6, hard: 0.85 });
-		expect(DEFAULT_CONTEXT_LIMITS).toEqual({ soft: 0.6, hard: 0.85 });
+	it("defaults to 70 % soft and 85 % hard", () => {
+		expect(contextLimits()).toEqual({ soft: 0.7, hard: 0.85 });
+		expect(DEFAULT_CONTEXT_LIMITS).toEqual({ soft: 0.7, hard: 0.85 });
 	});
 
 	it("keeps the hard limit above the soft one, raising it when it is not (coordinator ruling)", () => {
@@ -38,7 +38,7 @@ describe("contextLimits (H10b)", () => {
 					{ provider: "anthropic", id: "big", contextWindow: 1_000_000 },
 					{ provider: "openai", id: "unknown-window", contextWindow: 0 },
 				],
-				() => 0.85,
+				() => ({ soft: 0.7, hard: 0.85 }),
 			),
 		).toEqual({ "anthropic/big": { reserveTokens: 150_000 } });
 	});
@@ -48,30 +48,53 @@ describe("contextLimits (H10b)", () => {
 			{ provider: "anthropic", id: "a", contextWindow: 1_000 },
 			{ provider: "anthropic", id: "b", contextWindow: 1_000 },
 		];
-		expect(hardLimitOverrides(models, () => 0.85, { reserveTokens: 10 })).toEqual({});
-		expect(hardLimitOverrides(models, () => 0.85, { modelOverrides: { "anthropic/a": { reserveTokens: 10 } } })).toEqual({ "anthropic/b": { reserveTokens: 250 } });
-		expect(hardLimitOverrides(models, () => 0.85, { modelOverrides: { "anthropic/a": {} } })).toEqual({ "anthropic/a": { reserveTokens: 250 }, "anthropic/b": { reserveTokens: 250 } });
+		expect(hardLimitOverrides(models, () => ({ soft: 0.7, hard: 0.85 }), { reserveTokens: 10 })).toEqual({});
+		expect(hardLimitOverrides(models, () => ({ soft: 0.7, hard: 0.85 }), { modelOverrides: { "anthropic/a": { reserveTokens: 10 } } })).toEqual({ "anthropic/b": { reserveTokens: 250 } });
+		expect(hardLimitOverrides(models, () => ({ soft: 0.7, hard: 0.85 }), { modelOverrides: { "anthropic/a": {} } })).toEqual({ "anthropic/a": { reserveTokens: 250 }, "anthropic/b": { reserveTokens: 250 } });
 	});
 });
 
 describe("the soft-limit words in the meter (H10b)", () => {
 	const PRICING: MeterPricing = { subscriptions: new Set(), subagentTool: null };
-	const LIMITS = { soft: 0.6, compactsAt: 0.85 };
+	const LIMITS: LineLimits = { soft: 0.6, compactsAt: 0.85, repeat: true, words: 2 };
 	const user = (timestamp: number): MeterMessage => ({ role: "user", timestamp });
 	const reply = (timestamp: number, totalTokens: number): MeterMessage => ({ role: "assistant", timestamp, stopReason: "toolUse", provider: "fake", usage: { totalTokens } });
 	const tool = (timestamp: number): MeterMessage => ({ role: "toolResult", timestamp });
-	const lines = (context: MeterMessage[], limits: SoftLimit = LIMITS) =>
+	const lines = (context: MeterMessage[], limits: LineLimits = LIMITS) =>
 		withMeters(context, [], 1_000, PRICING, limits)
 			.filter((message) => message.role === "custom")
 			.map((message) => (message as { content: string }).content);
 	const over = (line: string) => line.includes("soft limit");
 
-	it("says it on the first line past the limit, not on the lines after, and again after the context fell back", () => {
+	it("says it on every line at or above the limit, and stops once the context fell below it", () => {
 		const context = [user(1), reply(2, 500), tool(3), reply(4, 650), tool(5), reply(6, 700), tool(7), reply(8, 400), tool(9), reply(10, 900), tool(11)];
-		expect(lines(context).map(over)).toEqual([false, false, true, false, false, true]);
+		expect(lines(context).map(over)).toEqual([false, false, true, true, false, true]);
 		expect(lines(context)[2]).toBe(
-			"[dev3 meter] message 1 · call 3 · context 650 of 1.0k tokens (65%) · over the 60% soft limit: free space with context_list and context_edit, or compact (pi compacts at 85%)",
+			"[dev3 meter] message 1 · call 3 · context 650 of 1.0k tokens (65%) · over the 60% soft limit, pi compacts at 85%: before a step that could reach 85%, free space with context_edit or context_fold, or compact (keep goal, constraints, progress, next step)",
 		);
+		expect(lines(context)[3]).toBe(
+			"[dev3 meter] message 1 · call 4 · context 700 of 1.0k tokens (70%) · over the 60% soft limit, pi compacts at 85%: before a step that could reach 85%, free space with context_edit or context_fold, or compact (keep goal, constraints, progress, next step)",
+		);
+		// A line an older build pinned names only the crossing, in the words it was sent with.
+		const legacy = lines(context, { ...LIMITS, repeat: false });
+		expect(legacy.map(over)).toEqual([false, false, true, false, false, true]);
+		expect(legacy[2]).toBe(`[dev3 meter] message 1 · call 3 · context 650 of 1.0k tokens (65%) · ${"over the 60% soft limit: free space with context_list and context_edit, or compact (pi compacts at 85%)"}`);
+	});
+
+	it("repeats it on every call of a turn above the limit, and on the first call after a new user message", () => {
+		// The user's run: 73 % twice, then 80 %, then the next two messages' first calls at 80 %.
+		const context = [user(1), reply(2, 730), tool(3), reply(4, 730), tool(5), reply(6, 800), user(7), reply(8, 800), user(9), reply(10, 800), tool(11)];
+		const all = lines(context);
+		expect(all.map(over)).toEqual([false, true, true, true, true, true]);
+		expect(all[4]).toBe(
+			"[dev3 meter] message 3 · call 1 · context 800 of 1.0k tokens (80%) · over the 60% soft limit, pi compacts at 85%: before a step that could reach 85%, free space with context_edit or context_fold, or compact (keep goal, constraints, progress, next step)",
+		);
+	});
+
+	it("stops once a context_edit brings the context back under the limit, and comes back when it grows past again", () => {
+		// After the edit the next reply reports the smaller context; the lines that read it carry no words.
+		const context = [user(1), reply(2, 750), tool(3), reply(4, 760), tool(5), reply(6, 520), tool(7), reply(8, 540), tool(9), reply(10, 610), tool(11)];
+		expect(lines(context).map(over)).toEqual([false, true, true, false, false, true]);
 	});
 
 	it("is a function of the messages before it: each request's earlier lines are the previous request's, byte for byte", () => {
@@ -82,7 +105,7 @@ describe("the soft-limit words in the meter (H10b)", () => {
 		}
 	});
 
-	it("is said again once a compaction left the size unknown, and never without limits", () => {
+	it("is not said while a compaction left the size unknown, is said again once a reply reads past the limit, and never without limits", () => {
 		const context = [user(1), reply(2, 700), tool(3), reply(4, 700), tool(5), { role: "compactionSummary", timestamp: 6 }, user(7), reply(8, 650), tool(9)];
 		expect(lines(context).map(over)).toEqual([false, true, false, true]);
 		expect(withMeters(context, [], 1_000, PRICING).some((message) => message.role === "custom" && over((message as { content: string }).content))).toBe(false);
@@ -91,8 +114,8 @@ describe("the soft-limit words in the meter (H10b)", () => {
 
 	it("names where pi compacts only when dev3's hard limit is what pi uses (review 2690 N2)", () => {
 		const context = [user(1), reply(2, 700), tool(3)];
-		expect(lines(context, { soft: 0.6, compactsAt: null })[1]).toBe(
-			"[dev3 meter] message 1 · call 2 · context 700 of 1.0k tokens (70%) · over the 60% soft limit: free space with context_list and context_edit, or compact",
+		expect(lines(context, { soft: 0.6, compactsAt: null, repeat: true, words: 2 })[1]).toBe(
+			"[dev3 meter] message 1 · call 2 · context 700 of 1.0k tokens (70%) · over the 60% soft limit: before a large step, free space with context_edit or context_fold, or compact (keep goal, constraints, progress, next step)",
 		);
 		expect(compactsAt("a/m", 0.85)).toBe(0.85);
 		expect(compactsAt("a/m", 0.85, { enabled: false })).toBeNull();
@@ -107,7 +130,215 @@ describe("the soft-limit words in the meter (H10b)", () => {
 		// H10c: each model's own limits, by its key.
 		const perModel = meterLimits({}, (key) => limitsForModel({ models: { "a/small": { soft: 0.3, hard: 0.5 } } }, key));
 		expect(perModel?.("a/small", null)).toEqual({ soft: 0.3, compactsAt: 0.5 });
-		expect(perModel?.("a/other", null)).toEqual({ soft: 0.6, compactsAt: 0.85 });
+		expect(perModel?.("a/other", null)).toEqual({ soft: 0.7, compactsAt: 0.85 });
+	});
+});
+
+describe("limits pinned in the session, so a changed setting or default rewrites no line already sent", () => {
+	const PRICING: MeterPricing = { subscriptions: new Set(), subagentTool: null };
+	const OLD = { soft: 0.6, compactsAt: 0.85 };
+	const NEW = { soft: 0.7, compactsAt: 0.85 };
+	const user = (timestamp: number): MeterMessage => ({ role: "user", timestamp });
+	const reply = (timestamp: number, totalTokens: number): MeterMessage => ({ role: "assistant", timestamp, stopReason: "toolUse", provider: "fake", usage: { totalTokens } });
+	const message = (m: MeterMessage) => ({ type: "message", message: m });
+	const store = () => {
+		const branch: { type: string; message?: MeterMessage; customType?: string; data?: unknown }[] = [];
+		return { branch, manager: { getBranch: () => branch, appendCustomEntry: (customType: string, data?: unknown) => (branch.push({ type: "custom", customType, data }), String(branch.length)) } };
+	};
+	const lines = (context: MeterMessage[], branch: unknown[], fallback: SoftLimit) =>
+		withMeters(context, [], 1_000, PRICING, limitsAtLines(branch as never, context, fallback))
+			.filter((m) => m.role === "custom")
+			.map((m) => (m as { content: string }).content);
+
+	it("records the limits only when they change, the first time with what the lines before it used", () => {
+		const { branch, manager } = store();
+		expect(recordMeterLimits(manager, NEW, OLD)).toBe(true);
+		expect(branch).toEqual([{ type: "custom", customType: LIMITS_ENTRY_TYPE, data: { ...NEW, repeat: true, words: 2, before: OLD } }]);
+		expect(recordMeterLimits(manager, NEW, OLD)).toBe(false);
+		expect(recordMeterLimits(manager, OLD, OLD)).toBe(true);
+		expect(branch[1].data).toEqual({ ...OLD, repeat: true, words: 2 });
+		// A switch from a 200k model at 85 % to a 64k one that compacts at 75 %: same soft limit, new words (review 2697 N1).
+		expect(recordMeterLimits(manager, { soft: 0.6, compactsAt: 0.75 }, OLD)).toBe(true);
+		expect(branch[2].data).toEqual({ soft: 0.6, compactsAt: 0.75, repeat: true, words: 2 });
+	});
+
+	it("records the same limits again, with repeat, after an entry an older build wrote without it", () => {
+		const { branch, manager } = store();
+		branch.push({ type: "custom", customType: LIMITS_ENTRY_TYPE, data: { ...NEW, before: OLD } });
+		expect(recordMeterLimits(manager, NEW, OLD)).toBe(true);
+		expect(branch[1].data).toEqual({ ...NEW, repeat: true, words: 2 });
+		expect(recordMeterLimits(manager, NEW, OLD)).toBe(false);
+	});
+
+	it("keeps a line written under words version 1 byte-identical after the upgrade, and names context_fold from the next turn on", () => {
+		const tool = (timestamp: number): MeterMessage => ({ role: "toolResult", timestamp });
+		const v1 = "over the 70% soft limit, pi compacts at 85%: before a step that could reach 85%, free space with context_edit or compact (keep goal, constraints, progress, next step)";
+		const v2 = "over the 70% soft limit, pi compacts at 85%: before a step that could reach 85%, free space with context_edit or context_fold, or compact (keep goal, constraints, progress, next step)";
+		const { branch, manager } = store();
+		// The build before this one pinned the same limits, repeat on, with no words version.
+		branch.push({ type: "custom", customType: LIMITS_ENTRY_TYPE, data: { ...NEW, repeat: true, before: OLD } });
+		const before = [user(1), reply(2, 720), tool(3), reply(4, 730), tool(5)];
+		branch.push(...before.map(message));
+		const sent = lines(before, branch, OLD);
+		expect(sent.slice(1).map((line) => line.slice(line.indexOf("over the")))).toEqual([v1, v1]);
+		// The upgraded build appends an entry even though the limits did not change, because its words did.
+		expect(recordMeterLimits(manager, NEW, OLD)).toBe(true);
+		expect(branch[branch.length - 1].data).toEqual({ ...NEW, repeat: true, words: 2 });
+		expect(recordMeterLimits(manager, NEW, OLD)).toBe(false);
+		const after = [...before, user(6), reply(7, 740), tool(8)];
+		branch.push(...after.slice(before.length).map(message));
+		const now = lines(after, branch, OLD);
+		expect(now.slice(0, sent.length - 1)).toEqual(sent.slice(0, -1));
+		expect(now.slice(sent.length - 1).map((line) => line.slice(line.indexOf("over the")))).toEqual([v2, v2]);
+	});
+
+	/** One turn per limit: each records its limits before its prompt, and every earlier line stays as it was sent. */
+	const turns = (fills: number[][], limits: SoftLimit[]) => {
+		const tool = (timestamp: number): MeterMessage => ({ role: "toolResult", timestamp });
+		const { branch, manager } = store();
+		const context: MeterMessage[] = [];
+		let sent: string[] = [];
+		let clock = 0;
+		const perTurn = limits.map((limit, index) => {
+			recordMeterLimits(manager, limit, limits[0]);
+			const added: MeterMessage[] = [user(++clock)];
+			for (const fill of fills[index]) added.push(reply(++clock, fill), tool(++clock));
+			context.push(...added);
+			branch.push(...added.map(message));
+			// The last request's fresh line ends at its tool result; this turn's first line moves past the new user message.
+			const now = lines(context, branch, limits[0]);
+			const kept = Math.max(0, sent.length - 1);
+			expect(now.slice(0, kept)).toEqual(sent.slice(0, kept));
+			const fresh = now.slice(kept);
+			sent = now;
+			return fresh;
+		});
+		return perTurn.map((fresh) => fresh.filter((line) => line.includes("soft limit")).map((line) => line.slice(line.indexOf("over the"))));
+	};
+
+	it("announces a soft limit lowered below the context's fill from the next line on (review 2697 W1)", () => {
+		// 65 % under 70 %: no words. Warn lowered to 50 %: every line of the next turn, from its first call, says so.
+		const words = "over the 50% soft limit, pi compacts at 85%: before a step that could reach 85%, free space with context_edit or context_fold, or compact (keep goal, constraints, progress, next step)";
+		expect(turns([[600, 650], [680, 690]], [NEW, { soft: 0.5, compactsAt: 0.85 }])).toEqual([[], [words, words, words]]);
+	});
+
+	it("announces a new compaction point under the same soft limit, as on a switch from 200k at 85 % to 64k at 75 % (review 2697 N1)", () => {
+		const said = turns([[720, 730], [740, 745]], [{ soft: 0.7, compactsAt: 0.85 }, { soft: 0.7, compactsAt: 0.75 }]);
+		expect(said.map((words) => words.length)).toEqual([2, 3]);
+		expect(said[0].every((words) => words.includes("pi compacts at 85%"))).toBe(true);
+		expect(said[1].every((words) => words.includes("pi compacts at 75%"))).toBe(true);
+	});
+
+	it("stops the words once a raised soft limit is above the fill", () => {
+		expect(turns([[720, 730], [740, 745]], [NEW, { soft: 0.8, compactsAt: 0.85 }]).map((words) => words.length)).toEqual([2, 0]);
+	});
+
+	it("announces GPT Astra's default as the conversation switches to it, and stays quiet as it switches back under 70 %", () => {
+		const acting = (key: string): SoftLimit => {
+			const { soft, hard } = limitsOnWindow(limitsForModel(undefined, key, { contextWindow: 1_050_000 }), 1_050_000);
+			return { soft, compactsAt: hard };
+		};
+		const [astra, plain] = [acting("openai/gpt-astra"), acting("openai/gpt-5")];
+		const said = turns([[240, 250], [260, 270], [280, 300], [310, 320]], [plain, astra, plain, astra]);
+		expect(said.map((words) => words.length)).toEqual([0, 3, 0, 3]);
+		expect(said[1][0]).toMatch(/^over the 21% soft limit.*pi compacts at 29%/);
+	});
+
+	it("keeps every line as sent while one GPT Astra model moves between a 272k and a 1.05M window (review 2697 N2)", () => {
+		const acting = (window: number): SoftLimit => {
+			const { soft, hard } = limitsOnWindow(limitsForModel(undefined, "openai/gpt-astra", { contextWindow: window }), window);
+			return { soft, compactsAt: hard };
+		};
+		const [small, wide] = [acting(272_000), acting(1_050_000)];
+		expect(small).toEqual({ soft: 0.7, compactsAt: 0.85 });
+		const said = turns([[240, 250], [260, 270], [280, 300], [310, 320], [720, 730]], [small, wide, small, wide, small]);
+		expect(said.map((words) => words.length)).toEqual([0, 3, 0, 3, 2]);
+		expect(said[1][0]).toMatch(/^over the 21% soft limit.*pi compacts at 29%/);
+		expect(said[4][0]).toMatch(/^over the 70% soft limit.*pi compacts at 85%/);
+	});
+
+	it("keeps every line written before the new default byte-identical, and uses it from the next turn on", () => {
+		const tool = (timestamp: number): MeterMessage => ({ role: "toolResult", timestamp });
+		// The last request before the upgrade: its fresh line saw 65 %, past the old 60 % soft limit.
+		const first = [user(1), reply(2, 650), tool(3)];
+		const before = lines(first, [], OLD);
+		expect(before[1]).toContain("over the 60% soft limit");
+		// The default is now 70 %: the next turn records it before its prompt.
+		const { branch, manager } = store();
+		branch.push(...[...first, reply(4, 700)].map(message));
+		recordMeterLimits(manager, NEW, OLD);
+		const second = [...first, reply(4, 700), user(5), reply(6, 760), tool(7)];
+		branch.push(...second.slice(4).map(message));
+		const after = lines(second, branch, NEW);
+		expect(after.slice(0, before.length)).toEqual(before);
+		// The next turn's lines read under 70 % and repeat the words: 70 %, then 76 %.
+		expect(after[2]).toContain("over the 70% soft limit");
+		expect(after[3]).toContain("over the 70% soft limit");
+		// Without the record the same history is re-read under 70 % and the line already sent is rewritten.
+		expect(lines(second, branch.filter((entry) => entry.type === "message"), NEW)[1]).not.toEqual(before[1]);
+	});
+});
+
+describe("lines an older build wrote, which named the soft limit only where the context crossed it", () => {
+	const PRICING: MeterPricing = { subscriptions: new Set(), subagentTool: null };
+	const LIMITS = { soft: 0.7, compactsAt: 0.85 };
+	const user = (timestamp: number): MeterMessage => ({ role: "user", timestamp });
+	const reply = (timestamp: number, totalTokens: number): MeterMessage => ({ role: "assistant", timestamp, stopReason: "toolUse", provider: "fake", usage: { totalTokens } });
+	const tool = (timestamp: number): MeterMessage => ({ role: "toolResult", timestamp });
+	const message = (m: MeterMessage) => ({ type: "message", message: m });
+	const lines = (context: MeterMessage[], branch: unknown[]) =>
+		withMeters(context, [], 1_000, PRICING, limitsAtLines(branch as never, context, LIMITS))
+			.filter((m) => m.role === "custom")
+			.map((m) => (m as { content: string }).content);
+	const over = (line: string) => line.includes("soft limit");
+
+	it("keeps them byte-identical, and repeats the words from the first turn after the upgrade on", () => {
+		// The older build recorded the limits without repeat, and its lines named the 73 % crossing once.
+		const branch: { type: string; message?: MeterMessage; customType?: string; data?: unknown }[] = [{ type: "custom", customType: LIMITS_ENTRY_TYPE, data: { ...LIMITS, before: LIMITS } }];
+		const first = [user(1), reply(2, 730), tool(3), reply(4, 730), tool(5), reply(6, 800), tool(7)];
+		branch.push(...first.map(message));
+		const sent = lines(first, branch);
+		expect(sent.map(over)).toEqual([false, true, false, false]);
+		// That request's reply ends the turn; the upgraded build records the same limits with repeat before its first prompt.
+		branch.push(message(reply(8, 800)));
+		const manager = { getBranch: () => branch, appendCustomEntry: (customType: string, data?: unknown) => (branch.push({ type: "custom", customType, data }), String(branch.length)) };
+		recordMeterLimits(manager, LIMITS, LIMITS);
+		const second = [...first, reply(8, 800), user(9), reply(10, 800), tool(11)];
+		branch.push(...second.slice(first.length + 1).map(message));
+		const now = lines(second, branch);
+		expect(now.slice(0, sent.length)).toEqual(sent);
+		expect(now.slice(sent.length).map(over)).toEqual([true, true]);
+	});
+});
+
+describe("lines from before a session's first limits entry (review 2706 W1)", () => {
+	const PRICING: MeterPricing = { subscriptions: new Set(), subagentTool: null };
+	const OLD = { soft: 0.6, compactsAt: 0.85 };
+	const NEW = { soft: 0.7, compactsAt: 0.85 };
+	const user = (timestamp: number): MeterMessage => ({ role: "user", timestamp });
+	const reply = (timestamp: number, totalTokens: number): MeterMessage => ({ role: "assistant", timestamp, stopReason: "toolUse", provider: "fake", usage: { totalTokens } });
+	const tool = (timestamp: number): MeterMessage => ({ role: "toolResult", timestamp });
+	const message = (m: MeterMessage) => ({ type: "message", message: m });
+	const OLD_WORDS = "over the 60% soft limit: free space with context_list and context_edit, or compact (pi compacts at 85%)";
+
+	it("keep the crossing-only rule and the old words, byte for byte, once the first entry is recorded after them", () => {
+		// A session from before limits were recorded: it crossed 60 % at 65 % and stayed past it at 70 %.
+		const first = [user(1), reply(2, 500), tool(3), reply(4, 650), tool(5), reply(6, 700), tool(7)];
+		const branch: { type: string; message?: MeterMessage; customType?: string; data?: unknown }[] = [...first, reply(8, 720)].map(message);
+		const manager = { getBranch: () => branch, appendCustomEntry: (customType: string, data?: unknown) => (branch.push({ type: "custom", customType, data }), String(branch.length)) };
+		recordMeterLimits(manager, NEW, OLD);
+		const second = [...first, reply(8, 720), user(9), reply(10, 730), tool(11)];
+		branch.push(...second.slice(first.length + 1).map(message));
+		const all = withMeters(second, [], 1_000, PRICING, limitsAtLines(branch as never, second, NEW))
+			.filter((m) => m.role === "custom")
+			.map((m) => (m as { content: string }).content);
+		expect(all.slice(0, 5)).toEqual([
+			"[dev3 meter] message 1 · call 1 · context unknown of 1.0k tokens",
+			"[dev3 meter] message 1 · call 2 · context 500 of 1.0k tokens (50%)",
+			`[dev3 meter] message 1 · call 3 · context 650 of 1.0k tokens (65%) · ${OLD_WORDS}`,
+			"[dev3 meter] message 1 · call 4 · context 700 of 1.0k tokens (70%)",
+			"[dev3 meter] message 2 · call 1 · context 720 of 1.0k tokens (72%) · over the 70% soft limit, pi compacts at 85%: before a step that could reach 85%, free space with context_edit or context_fold, or compact (keep goal, constraints, progress, next step)",
+		]);
 	});
 });
 
@@ -127,6 +358,7 @@ describe("the compact tool's request (review 2690 W1, N1)", () => {
 			compactions,
 			ran,
 			notice: handle.notice,
+			takeResume: handle.takeResume,
 		};
 	}
 
@@ -175,6 +407,64 @@ describe("the compact tool's request (review 2690 W1, N1)", () => {
 		stopped.emit("agent_before_settle");
 		stopped.emit("session_compact_failed", { aborted: true });
 		expect(stopped.notice()).toContain("was stopped");
+		expect([failed.takeResume(), stopped.takeResume()]).toEqual([false, false]);
+	});
+
+	it("resumes the agent once after its own compaction ran, and never without a request", async () => {
+		const tool = load();
+		expect(tool.takeResume()).toBe(false);
+		await tool.call("next: read a.ts from line 40");
+		expect(tool.takeResume()).toBe(false);
+		tool.emit("agent_before_settle");
+		tool.emit("session_compact");
+		tool.compactions[0].onComplete();
+		await tool.ran[0];
+		expect(tool.takeResume()).toBe(true);
+		expect(tool.takeResume()).toBe(false);
+		// The resumed run cannot ask again in the same turn, so compact and resume never loop, and it is told nothing is
+		// queued, so it keeps working instead of stopping for a compaction that will not come (review 2709 W2).
+		expect(await tool.call()).toBe(COMPACT_REFUSED_RAN);
+		expect(COMPACT_REFUSED_RAN).toContain("Keep working");
+	});
+
+	it("says a compaction is queued only while it is, and that it already ran once pi compacted first (review 2709 W2)", async () => {
+		const queued = load();
+		await queued.call();
+		expect(await queued.call()).toBe(COMPACT_REFUSED);
+		const skipped = load();
+		await skipped.call();
+		skipped.emit("session_compact");
+		expect(await skipped.call()).toBe(COMPACT_REFUSED_RAN);
+	});
+
+	it("resumes without pushing past a question the agent asked in plain text (review 2709 W3)", () => {
+		expect(COMPACT_RESUME).toContain("If your last reply asked the user something, repeat the question in one line and stop.");
+		expect(COMPACT_RESUME).toContain("If nothing is left to do, say so in one line.");
+		expect(COMPACT_RESUME).not.toContain("do not wait for the user");
+	});
+
+	it("resumes after pi compacted past the agent's last reply, not after pi compacted mid-run and the run replied on", async () => {
+		const reply = { message: { role: "assistant" } };
+		const after = load();
+		await after.call();
+		after.emit("message_end", reply);
+		after.emit("session_compact");
+		after.emit("agent_before_settle");
+		expect(after.takeResume()).toBe(true);
+		const mid = load();
+		await mid.call();
+		mid.emit("session_compact");
+		mid.emit("message_end", { message: { role: "toolResult" } });
+		mid.emit("message_end", reply);
+		mid.emit("agent_before_settle");
+		expect(mid.takeResume()).toBe(false);
+	});
+
+	it("does not resume a request still waiting for its settle", async () => {
+		const tool = load(() => true);
+		await tool.call();
+		tool.emit("agent_before_settle");
+		expect(tool.takeResume()).toBe(false);
 	});
 });
 
@@ -205,6 +495,77 @@ describe("an account's limits per model (H10c)", () => {
 	});
 });
 
+describe("GPT Astra's built-in limits in tokens", () => {
+	const tokens = (fraction: number, window: number) => Math.round(fraction * window);
+
+	it("belongs to every model id containing astra, from any provider, and never by the provider's name", () => {
+		expect(modelFamily("openai/gpt-astra", 1_050_000)?.family).toBe("GPT Astra");
+		expect(modelFamily("openrouter/openai/GPT-Astra-mini", 1_050_000)?.family).toBe("GPT Astra");
+		expect(modelFamily("astra/gpt-5", 1_050_000)).toBeNull();
+		expect(modelFamily("gpt-astra", 1_050_000)).toBeNull();
+		expect(modelFamily(null, 1_050_000)).toBeNull();
+	});
+
+	it("applies only on a window where pi can compact at 300k: 300k plus its 16,384 reserve floor (review 2697 N2, round-3 N2)", () => {
+		expect(modelFamily("openai/gpt-astra", 316_384)?.family).toBe("GPT Astra");
+		expect(tokens(limitsOnWindow(limitsForModel(undefined, "openai/gpt-astra", { contextWindow: 316_384 }), 316_384).hard, 316_384)).toBe(300_000);
+		expect(modelFamily("openai/gpt-astra", 316_383)).toBeNull();
+		expect(modelFamily("openai/gpt-astra", 300_001)).toBeNull();
+		expect(modelFamily("openai/gpt-astra", 272_000)).toBeNull();
+		expect(modelFamily("openai/gpt-astra", 0)).toBeNull();
+		expect(modelFamily("openai/gpt-astra", null)).toBeNull();
+	});
+
+	it("warns at 220k and compacts at 300k on a 1.05M window", () => {
+		const limits = limitsForModel(undefined, "openrouter/openai/gpt-astra", { contextWindow: 1_050_000 });
+		expect(tokens(limits.soft, 1_050_000)).toBe(220_000);
+		expect(tokens(limits.hard, 1_050_000)).toBe(300_000);
+		expect(tokens(limitsOnWindow(limits, 1_050_000).hard, 1_050_000)).toBe(300_000);
+		// pi's reserve for it: the rest of the window, so it compacts at 300k too.
+		expect(hardLimitOverrides([{ provider: "openrouter", id: "openai/gpt-astra", contextWindow: 1_050_000 }], (key, window) => limitsForModel(undefined, key, { contextWindow: window }))).toEqual({
+			"openrouter/openai/gpt-astra": { reserveTokens: 750_000 },
+		});
+	});
+
+	it("on 272k runs on the account's values, else 70/85: about 190k and 231k (review 2697 N2)", () => {
+		const limits = limitsForModel(undefined, "openai/gpt-astra", { contextWindow: 272_000 });
+		expect(limits).toEqual(DEFAULT_CONTEXT_LIMITS);
+		expect([tokens(limits.soft, 272_000), tokens(limits.hard, 272_000)]).toEqual([190_400, 231_200]);
+		expect(limitsForModel({ soft: 0.5, hard: 0.6 }, "openai/gpt-astra", { contextWindow: 272_000 })).toEqual({ soft: 0.5, hard: 0.6 });
+		expect(hardLimitOverrides([{ provider: "openai", id: "gpt-astra", contextWindow: 272_000 }], (key, window) => limitsForModel(undefined, key, { contextWindow: window }))).toEqual({
+			"openai/gpt-astra": { reserveTokens: 40_800 },
+		});
+	});
+
+	it("loses to the user's model override, field by field, and beats the account's values", () => {
+		const window = { contextWindow: 1_050_000 };
+		const account = { soft: 0.5, hard: 0.6 };
+		expect(tokens(limitsForModel(account, "openai/gpt-astra", window).soft, 1_050_000)).toBe(220_000);
+		expect(limitsForModel({ ...account, models: { "openai/gpt-astra": { soft: 0.3, hard: 0.4 } } }, "openai/gpt-astra", window)).toEqual({ soft: 0.3, hard: 0.4 });
+		const softOnly = limitsForModel({ ...account, models: { "openai/gpt-astra": { soft: 0.15 } } }, "openai/gpt-astra", window);
+		expect(softOnly.soft).toBe(0.15);
+		expect(tokens(softOnly.hard, 1_050_000)).toBe(300_000);
+		// Another model still runs on the account's values.
+		expect(limitsForModel(account, "openai/gpt-5", window)).toEqual(account);
+	});
+
+	it("resolves a saved override exactly, so an edited row still compacts at 300k, and rounds only the account's values (review 2697 round-3 W1)", () => {
+		const saved = { soft: 0.5, hard: 0.95, models: { "vercel/openai/gpt-astra": { soft: 0.22, hard: 300_000 / 1_050_000 } } };
+		const limits = limitsForModel(saved, "vercel/openai/gpt-astra", { contextWindow: 1_050_000 });
+		expect(limits.hard * 1_050_000).toBe(300_000);
+		expect(hardLimitOverrides([{ provider: "vercel", id: "openai/gpt-astra", contextWindow: 1_050_000 }], (key, window) => limitsForModel(saved, key, { contextWindow: window }))).toEqual({
+			"vercel/openai/gpt-astra": { reserveTokens: 750_000 },
+		});
+		expect(limitsForModel({ soft: 0.333, hard: 0.6 }, "a/m")).toEqual({ soft: 0.33, hard: 0.6 });
+		expect(limitsForModel({ soft: 0.333, hard: 0.6, models: { "a/m": { soft: 0.2 } } }, "a/m")).toEqual({ soft: 0.2, hard: 0.6 });
+	});
+
+	it("applies only where the window is known, and never to the limits a session ran on before it recorded any", () => {
+		expect(limitsForModel({ soft: 0.5, hard: 0.6 }, "openai/gpt-astra")).toEqual({ soft: 0.5, hard: 0.6 });
+		expect(limitsForModel(undefined, "openai/gpt-astra", { contextWindow: 1_050_000, defaults: PRE_RECORD_CONTEXT_LIMITS, families: false })).toEqual(PRE_RECORD_CONTEXT_LIMITS);
+	});
+});
+
 describe("where pi really compacts once the reserve floor applies (review 2690 N-b)", () => {
 	it("reports the effective point, and keeps the soft limit 5 points below it", () => {
 		expect(effectiveHard(64_000, 0.85)).toBe(0.75);
@@ -218,8 +579,8 @@ describe("where pi really compacts once the reserve floor applies (review 2690 N
 	it("names the effective point in the soft words, and leaves the account's own pi threshold alone", () => {
 		const limits = meterLimits({}, () => ({ soft: 0.8, hard: 0.85 }));
 		expect(limits?.("a/m", 64_000)).toEqual({ soft: 0.7, compactsAt: 0.75 });
-		expect(softLimitWords({ soft: 0.7, compactsAt: 0.75 })).toContain("over the 70% soft limit");
-		expect(softLimitWords({ soft: 0.7, compactsAt: 0.872 })).toContain("(pi compacts at 87%)");
+		expect(softLimitWords({ soft: 0.7, compactsAt: 0.75, repeat: true, words: 2 })).toContain("over the 70% soft limit");
+		expect(softLimitWords({ soft: 0.7, compactsAt: 0.872, repeat: true, words: 2 })).toContain("pi compacts at 87%: before a step that could reach 87%");
 		expect(meterLimits({}, () => ({ soft: 0.8, hard: 0.85 }), { reserveTokens: 100 })?.("a/m", 64_000)).toEqual({ soft: 0.8, compactsAt: null });
 	});
 });

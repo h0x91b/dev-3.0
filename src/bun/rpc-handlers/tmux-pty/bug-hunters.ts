@@ -1,3 +1,4 @@
+import { isSetupPending } from "../../setup-failure-watch";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import type { AgentFamily, Project, Task } from "../../../shared/types";
 import { getPrimaryStopTarget, taskProtocolMode } from "../../../shared/types";
@@ -103,6 +104,7 @@ async function spawnSingleBugHunterPane(opts: {
 		accountId: opts.accountId,
 		projectEnv,
 		foreignCode: opts.task.foreignCode,
+		setupPending: opts.task.foreignCode && isSetupPending(opts.task.id),
 		// Hunters audit the task's own work, so they run on its AWS account.
 		bedrockProfile: opts.task.bedrockProfile,
 		autoRouting: await autoRoutingContext(opts.project, `${opts.task.id}:hunter:${freshSessionId}`, projectEnv),

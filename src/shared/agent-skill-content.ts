@@ -124,7 +124,7 @@ The title is auto-generated from the description's first 80 characters. If it en
 
 **Respect user-edited titles.** If \`dev3 current\` marks one \`(user-edited — do NOT rename)\`, skip the rename and never pass \`--force\`.
 
-\`--task <id>\` targets a task other than the auto-detected one (\`task show|update|move\`, \`note\`, \`overview\`, \`label add\`). **Many tasks: one call**, never a loop — \`--task a,b,c\` or \`--tasks-from -\` on \`task move|hibernate|wake|update\`, \`note add\`, \`label add\`: approvals share one dialog, a result per task, exit ${CLI_EXIT_CODE_BULK_PARTIAL_FAILURE} = mixed.
+\`--task <id>\` targets a task other than the auto-detected one (\`task show|update|move\`, \`note\`, \`overview\`, \`label add\`). **Many tasks: one call**, never a loop — \`--task a,b,c\` or \`--tasks-from -\` on \`task move|hibernate|wake|update\`, \`note add\`, \`label add\`: cancels, completions, hibernates share one dialog; starts and wakes ask one by one (slow: run in background), a result per task, exit ${CLI_EXIT_CODE_BULK_PARTIAL_FAILURE} = mixed.
 
 Labels, same session-start pass: \`dev3 label list\` first and reuse existing ones, aiming for **1-2 meaningful labels**; no good fit → create **one short reusable label** (\`dev3 label create "name"\`) and attach it at once. \`dev3 label add <id> [<id>...]\` attaches them — creating without attaching does **not** complete this step. Keep existing task labels: no spam, no near-duplicates, no workflow-state labels (\`in-progress\`, \`review\`, \`blocked\`).
 
@@ -528,8 +528,15 @@ const SKILL_LONG_WAIT_HARNESS = `
 A command that waits for the user's approval can block 13+ minutes: run it with no \`timeout\`, or one of at least 900 seconds.
 `;
 
+// Only dev3's harness draws the fence (src/mainview/harness/inline-blocks/); the full catalog is the harness-only skill.
+export const SKILL_INLINE_UI_BLOCKS_HARNESS = `
+## Inline UI blocks
+
+Your replies can show dev3's own UI inline: a fenced block tagged \`dev3\` holding static HTML with kit classes. Use it for a status summary, stats, a checklist, key facts or a small comparison; a long report is an artifact. No script, style, images or handlers: anything off the allowlist is stripped. Classes: \`card\`, \`callout info|success|warning|danger\`, \`pill success|warning|danger|accent\`, \`stats\` > \`stat\` (\`stat-label\`, \`stat-value\`, \`stat-delta up|down\`), \`dl.kv\`, \`ul.checklist\`/\`ol.steps\` (\`li.done|active|failed\`), \`row\`, \`muted\`; a plain \`<table>\` scrolls. Read the \`dev3-ui-blocks\` skill for the full catalog.
+`;
+
 const renderHarness = (mode: ProtocolMode): string =>
-	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH_HARNESS + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + SKILL_ARTIFACTS + SKILL_GET_ATTENTION + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + SKILL_LONG_WAIT_HARNESS + SKILL_MANUAL_COMPLETION;
+	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH_HARNESS + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + SKILL_ARTIFACTS + SKILL_INLINE_UI_BLOCKS_HARNESS + SKILL_GET_ATTENTION + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + SKILL_LONG_WAIT_HARNESS + SKILL_MANUAL_COMPLETION;
 
 // Rendered once at module load, like the constants below always were: the PR
 // section reads `process.platform`, and a launch must not see a different body.

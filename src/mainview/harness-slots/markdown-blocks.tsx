@@ -1,5 +1,6 @@
 import { useMemo, useSyncExternalStore, type ComponentType } from "react";
 import { CodeBlock, type CustomRenderer, type CustomRendererProps } from "streamdown";
+import { ReplyCodeFrame } from "../components/pr-review/reply-blocks";
 import { useLocale } from "../i18n";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
@@ -11,9 +12,13 @@ const SLOT = "harnessMarkdownBlocks";
 
 type Chain = readonly SlotEntry<HarnessMarkdownBlockDef>[];
 
-/** What Streamdown draws for a fence nobody renders, with the reply's settings (no controls, no line numbers). */
+/** What the reply draws for a fence nobody renders: its framed code block, no line numbers. */
 function PlainCodeBlock({ code, language, isIncomplete }: CustomRendererProps) {
-	return <CodeBlock code={code} language={language} isIncomplete={isIncomplete} lineNumbers={false} />;
+	return (
+		<ReplyCodeFrame code={code} language={language}>
+			<CodeBlock code={code} language={language} isIncomplete={isIncomplete} lineNumbers={false} />
+		</ReplyCodeFrame>
+	);
 }
 
 /**

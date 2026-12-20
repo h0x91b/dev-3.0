@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
-import { applyCodexCatalog, catalogFailureReason, type CodexCatalogState } from "../harness/codex-catalog";
+import { applyChatgptCatalogs, catalogFailureReason, type ChatgptCatalogState } from "../harness/chatgpt-catalog";
 import {
 	HEARTBEAT_INTERVAL_MS,
 	type HarnessModelInfo,
@@ -31,8 +31,8 @@ const loading = new Set<string>();
 const abortedWhileLoading = new Set<string>();
 let piModule: Promise<PiModule> | null = null;
 let turnsServed = 0;
-/** This account's ChatGPT model list, shared by its listings and turns (`codex-catalog.ts`). */
-const codexCatalog: CodexCatalogState = { cache: null };
+/** This account's ChatGPT model lists, shared by its listings and turns (`chatgpt-catalog.ts`). */
+const chatgptCatalog: ChatgptCatalogState = {};
 const onCatalogError = (error: unknown) => post({ type: "catalog-error", reason: catalogFailureReason(error) });
 let sessionsCreated = 0;
 let sessionsCollected = 0;
@@ -99,7 +99,7 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 	}
 	try {
 		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
-		await applyCodexCatalog(runtime, codexCatalog, { refresh: true, onError: onCatalogError });
+		await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError });
 		const available = await runtime.getAvailable();
 		return { models: signedInModels(available, (provider) => runtime.getProviderAuthStatus(provider)).map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id, ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}), ...(model.reasoning ? { thinkingLevels: pi.getSupportedThinkingLevels(model) } : {}), ...(model.input?.includes("image") ? { images: true as const } : {}) })) };
 	} catch (error) {
@@ -205,6 +205,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		else if (loading.has(request.runId)) abortedWhileLoading.add(request.runId);
 		return;
 	}
+	if (request.op === "steer") {
+		live.get(request.runId)?.steer(request.steer);
+		return;
+	}
 	if (request.op === "confirm-answer") {
 		live.get(request.runId)?.answerConfirm(request);
 		return;
@@ -255,7 +259,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			},
 			whileLoadingCode,
 			onConfirm: (message) => post({ ...message, runId }),
-			prepareRuntime: (runtime) => applyCodexCatalog(runtime, codexCatalog, { refresh: false, onError: onCatalogError }),
+			prepareRuntime: (runtime) => applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError }),
 		},
 	);
 	live.set(runId, handle);

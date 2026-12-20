@@ -71,6 +71,7 @@ export const FAKE_MODELS = [
 	"fake-env",
 	"fake-shell-env",
 	"fake-sleep",
+	"fake-hold",
 	"fake-stream",
 	"fake-ask",
 	"fake-ask-unknown",
@@ -83,7 +84,13 @@ export const FAKE_MODELS = [
 	"fake-subagent",
 	"fake-reasoning",
 	"fake-context",
+	"fake-fold",
+	"fake-topic",
 	"fake-compact",
+	"fake-resume",
+	"fake-compact-ask",
+	"fake-compact-park",
+	"fake-steer",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -117,6 +124,8 @@ export const FAKE_MARKDOWN_REPLY = [
 export const FAKE_SLOW_MS = 5_000;
 /** How long the bash call `fake-sleep` asks for runs. */
 export const FAKE_SLEEP_MS = 5_000;
+/** How long the bash call `fake-hold` asks for runs: past any deadline a contract turn sets. */
+export const FAKE_HOLD_MS = 60_000;
 
 export const FAKE_THINKING = ["Let me check ", "the folder first."];
 export const FAKE_THINK_COMMAND = "echo think-line-1; echo think-line-2";
@@ -130,13 +139,33 @@ export const FAKE_ASK_GHOST_FILE = "ghost-proof.txt";
 export const FAKE_PARK_FILE = "park-proof.txt";
 export const FAKE_PARK_COMMAND = `echo parked-ran >> ${FAKE_PARK_FILE}`;
 
+/**
+ * `fake-steer` (the user steering a running turn): a prompt starting `steer:` is answered `steered: <it>`, and one
+ * starting `after:` with `after: <it>`; a prompt naming `final` gets a slow text reply, anything else one slow bash
+ * call and then text. The waits leave a steer room to land mid-run.
+ */
+export const FAKE_STEER_TOOL_MS = 1_500;
+export const FAKE_STEER_FINAL_MS = 1_500;
+
 /** What `fake-context`'s loop step runs before it edits its own output. */
 export const FAKE_CONTEXT_LOOP_COMMAND = "echo loop-output-in-this-turn";
+/** `fake-fold`'s summary of the block it folds. */
+export const FAKE_FOLD_SUMMARY = "build log: 3,400 GET lines, all 200; nothing failing in it";
+/** `fake-topic`: the summary it folds turns 1-2 into, and the command each `topic-work <n>` turn runs. */
+export const FAKE_TOPIC_SUMMARY = { done: "added the retry to the uploader and its test", decided: "three attempts, no backoff", open: "the docs still say one attempt" };
+export const fakeTopicCommand = (n: string) => `for i in $(seq 1 400); do echo topic-${n}-output-line-$i; done`;
 /** `fake-compact`: what it asks the summary to keep, and the summary it writes when pi asks for one. */
 export const FAKE_COMPACT_INSTRUCTIONS = "keep the open task list";
 export const FAKE_COMPACT_SUMMARY = "Summary: the user asked twice; nothing is open.";
 /** Asked for by a prompt that says "slowly": its summary request waits `slowMs`, so a stop lands during it. */
 export const FAKE_COMPACT_SLOW_INSTRUCTIONS = "keep it slow";
+/** `fake-resume` reads this file two lines at a time and compacts after the first chunk with the next step. */
+export const FAKE_RESUME_FILE = "chunks.txt";
+export const FAKE_RESUME_INSTRUCTIONS = `Goal: read ${FAKE_RESUME_FILE} in chunks. Next step: read ${FAKE_RESUME_FILE} from line 3`;
+/** `fake-read-big` reads this file: its output alone outgrows a small window, so pi compacts mid-run. */
+export const FAKE_BIG_FILE = "big.txt";
+const RESUMED_PROMPT = "[dev3] The conversation was compacted at your request.";
+const SUMMARY_PREFIX = "The conversation history before this point was compacted into the following summary:";
 
 type ChatMessage = { role: string; content: unknown };
 
@@ -147,6 +176,8 @@ function isMeter(message: ChatMessage): boolean {
 function messageText(message: ChatMessage | undefined): string {
 	if (!message) return "";
 	if (typeof message.content === "string") return message.content;
+	// An assistant message that only calls tools has `content: null`.
+	if (!Array.isArray(message.content)) return "";
 	return (message.content as { type: string; text?: string }[]).map((c) => c.text ?? "").join("");
 }
 
@@ -291,15 +322,88 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 							: step === 1
 								? toolCalls([{ name: "context_edit", args: { edits: [{ id, action, ...(replacement ? { text: replacement } : {}) }] } }, ...beside])
 								: text(`edited: ${messageText(tools[tools.length - 1])}`);
+			} else if (body.model === "fake-fold") {
+				// Request 1: lists the context, folds the first block of a user message it lists, then reads the original
+				// back by lines twice, and answers.
+				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
+				const listed = tools[0] ? messageText(tools[0]).split("\n").find((line) => line.includes("block in a user message")) : undefined;
+				const id = listed?.match(/^\[([^\]]+)\]/)?.[1] ?? "missing";
+				parts =
+					tools.length === 0
+						? toolCalls([{ name: "context_list", args: {} }])
+						: tools.length === 1
+							? toolCalls([{ name: "context_edit", args: { edits: [{ id, action: "fold", text: FAKE_FOLD_SUMMARY }] } }])
+							: tools.length === 2
+								? toolCalls([{ name: "context_read", args: { id, offset: 1000, limit: 50 } }])
+								: tools.length === 3
+									? toolCalls([{ name: "context_read", args: { id, offset: 1050, limit: 50 } }])
+									: text("read on");
+			} else if (body.model === "fake-topic") {
+				// Request 2: `topic-work <n>` runs one bash call and answers; `topic-fold` lists the context, folds its first two
+				// finished turns into one summary keeping the first one's words, reads the folded topic back, and answers.
+				const prompt = messageText(messages[promptIndex]);
+				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
+				const work = prompt.match(/^topic-work (\S+)/)?.[1];
+				const turns = tools[0] ? [...messageText(tools[0]).matchAll(/^\[([^\]]+)\] turn · /gm)].map((match) => match[1]) : [];
+				const [from = "missing", to = "missing"] = turns;
+				parts = work
+					? tools.length === 0
+						? toolCalls([{ name: "bash", args: { command: fakeTopicCommand(work) } }])
+						: text(`work ${work} done`)
+					: !prompt.startsWith("topic-fold")
+						? text("carrying on")
+						: tools.length === 0
+							? toolCalls([{ name: "context_list", args: {} }])
+							: tools.length === 1
+								? toolCalls([{ name: "context_fold", args: { from, to, ...FAKE_TOPIC_SUMMARY, keep: [from] } }])
+								: tools.length === 2
+									? toolCalls([{ name: "context_read", args: { id: `${from}/topic` } }])
+									: text("topic folded");
 			} else if (body.model === "fake-compact") {
 				// H10b: calls `compact` twice (the second is refused), then answers; a summary request has no tools.
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
 				parts =
 					(body.tools ?? []).length === 0
 						? text(FAKE_COMPACT_SUMMARY)
-						: rounds < 2
+						: messageText(messages[promptIndex]).startsWith(RESUMED_PROMPT)
+							? text("nothing is left to do")
+							: rounds < 2
 							? toolCalls([{ name: "compact", args: { instructions: messageText(messages[promptIndex]).includes("slowly") ? FAKE_COMPACT_SLOW_INSTRUCTIONS : FAKE_COMPACT_INSTRUCTIONS } }])
 							: text("done");
+			} else if (body.model === "fake-resume") {
+				// Reads a file in chunks, compacts with the next step, and once dev3 resumes it reads on from the line the
+				// summary saved; a summary request (no tools) writes the next step it was asked to keep.
+				const all = messages.map(messageText);
+				const prompt = messageText(messages[promptIndex]);
+				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
+				const saved = all.find((t) => t.startsWith(SUMMARY_PREFIX))?.match(/read (\S+) from line (\d+)/);
+				parts =
+					(body.tools ?? []).length === 0
+						? text(`## Next Steps\n1. ${all.join("\n").match(/Additional focus: ([^\n]*)/)?.[1] ?? "(none)"}`)
+						: prompt.startsWith(RESUMED_PROMPT)
+							? !saved
+								? text("lost the next step")
+								: rounds === 0
+									? toolCalls([{ name: "read", args: { path: saved[1], offset: Number(saved[2]), limit: 2 } }])
+									: text(`resumed ${saved[1]} at line ${saved[2]}`)
+							: rounds === 0
+								? toolCalls([{ name: "read", args: { path: FAKE_RESUME_FILE, offset: 1, limit: 2 } }])
+								: rounds === 1
+									? toolCalls([{ name: "compact", args: { instructions: FAKE_RESUME_INSTRUCTIONS } }])
+									: text("compacting now");
+			} else if (body.model === "fake-compact-ask" || body.model === "fake-compact-park") {
+				// Asks to compact, then asks the user or parks a gated call: the turn ends waiting for them and must not resume (review 2709 W1).
+				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
+				parts =
+					(body.tools ?? []).length === 0
+						? text(FAKE_COMPACT_SUMMARY)
+						: messageText(messages[promptIndex]).startsWith(RESUMED_PROMPT)
+							? text("resumed past the question")
+							: rounds === 0
+								? toolCalls([{ name: "compact", args: { instructions: FAKE_COMPACT_INSTRUCTIONS } }])
+								: body.model === "fake-compact-park"
+									? toolCalls([{ name: "bash", args: { command: FAKE_PARK_COMMAND } }])
+									: toolCalls([{ name: "ask_user", args: FAKE_ASK_QUESTION }]);
 			} else if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
 				// Review 2577 W1: calls in a message cut at the token limit (pi fails them), or under a plain `stop` (pi runs them).
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
@@ -354,12 +458,22 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 								{ name: "ask_user", args: FAKE_ASK_QUESTION },
 								{ name: "bash", args: { command: FAKE_ASK_BLOCKED_COMMAND } },
 							]);
+			} else if (body.model === "fake-steer") {
+				const said = messageText(messages[promptIndex]);
+				parts = said.startsWith("steer:") || said.startsWith("after:")
+					? text(`${said.startsWith("steer:") ? "steered" : "after"}: ${said}`)
+					: afterTool || said.includes("final")
+						? text("final answer")
+						: toolCalls([{ name: "bash", args: { command: `sleep ${FAKE_STEER_TOOL_MS / 1000}; echo slept` } }]);
 			} else if (body.model === "fake-think" && !afterTool) {
 				parts = [...reasoning(...FAKE_THINKING), ...toolCalls([{ name: "bash", args: { command: FAKE_THINK_COMMAND } }])];
 			} else if (body.model === "fake-markdown") {
 				parts = text(...FAKE_MARKDOWN_REPLY);
 			} else if (afterTool || body.model === "fake-text" || body.model === "fake-vision" || body.model === "fake-slow" || body.model === "fake-reasoning") {
 				parts = text(`done after ${messages.length} messages`);
+			} else if (body.model === "fake-read-big") {
+				// A summary request has no tools.
+				parts = (body.tools ?? []).length === 0 ? text("Summary: the user is reading big.txt.") : toolCalls([{ name: "read", args: { path: FAKE_BIG_FILE } }]);
 			} else if (body.model === "fake-ext") {
 				parts = toolCalls([{ name: "contract_echo", args: { text: "hi" } }]);
 			} else if (body.model === "fake-codemode") {
@@ -376,6 +490,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = toolCalls([{ name: "bash", args: { command: "for i in $(seq 1 12); do echo build step $i; sleep 0.5; done" } }]);
 			} else if (body.model === "fake-sleep") {
 				parts = toolCalls([{ name: "bash", args: { command: `sleep ${FAKE_SLEEP_MS / 1000}; echo slept` } }]);
+			} else if (body.model === "fake-hold") {
+				parts = toolCalls([{ name: "bash", args: { command: `sleep ${FAKE_HOLD_MS / 1000}; echo held` } }]);
 			} else if (body.model === "fake-shell-env") {
 				parts = toolCalls([{ name: "bash", args: { command: "echo GEMINI_API_KEY=$GEMINI_API_KEY" } }]);
 			} else if (body.model === "fake-env") {
@@ -385,7 +501,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = toolCalls([{ name: "bash", args: { command: "echo hello-from-tool task=$DEV3_TASK_ID" } }]);
 			}
 			const slowSummary = body.model === "fake-compact" && (body.tools ?? []).length === 0 && messages.some((m) => messageText(m).includes(`Additional focus: ${FAKE_COMPACT_SLOW_INSTRUCTIONS}`));
-			const delay = body.model === "fake-slow" || slowSummary ? (options.slowMs ?? FAKE_SLOW_MS) : 0;
+			const steerFinal = body.model === "fake-steer" && !afterTool && messageText(messages[promptIndex]).includes("final") && !messageText(messages[promptIndex]).startsWith("steer:");
+			const delay = body.model === "fake-slow" || slowSummary ? (options.slowMs ?? FAKE_SLOW_MS) : steerFinal ? FAKE_STEER_FINAL_MS : 0;
 			const gap = body.model === "fake-markdown" ? (options.markdownChunkMs ?? 0) : 0;
 			const stream = new ReadableStream({
 				async start(controller) {

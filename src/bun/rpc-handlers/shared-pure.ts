@@ -315,7 +315,7 @@ export function buildSetupStartupWrapper(opts: {
 	launchMode: "parallel" | "blocking";
 	/** Where the fail branch records the setup exit code for the app to read. */
 	setupExitPath: string;
-	/** OpenCode V2 only: where a successful setup leaves its marker, since the brief waits for it. */
+	/** The startup exit code distinguishes a failed setup from one still running. Only zero releases the brief. */
 	setupSuccessPath?: string;
 	/** OpenCode V2 on tmux only: where the split records the exact pane it creates for the agent. */
 	setupAgentPanePath?: string;
@@ -323,7 +323,7 @@ export function buildSetupStartupWrapper(opts: {
 	const d = launchDialect();
 	const cmdRunner = d.runScript(opts.cmdPath, { shellPath: opts.shellPath });
 	const setupDone = d.print(d.style("✓ Setup done", "success"));
-	const setupSuccess = opts.setupSuccessPath ? [d.writeExitCodeFile("S", opts.setupSuccessPath)] : [];
+	const recordSetupResult = opts.setupSuccessPath ? [d.writeExitCodeFile("S", opts.setupSuccessPath)] : [];
 	// The script runs inside the pane, so bun never sees its exit code. Writing it
 	// is the ONLY report: the app watches this path itself (watchSetupFailure) and
 	// turns the code into the pane's "start the agent anyway" card. Deliberately
@@ -335,13 +335,14 @@ export function buildSetupStartupWrapper(opts: {
 		...d.branchOnFailure("S", {
 			fail: indentLines(2, [
 				d.print(d.style("✗ Setup failed (exit %s)", "error"), { args: [d.exitCodeArg("S")] }),
+				...recordSetupResult,
 				d.writeExitCodeFile("S", opts.setupExitPath),
 				d.execReplacing(d.interactiveShellCommand(opts.shellPath)),
 			]),
 		}),
 	];
 	if (opts.nativeBackend) {
-		return [...d.header(), ...runSetup, setupDone, ...setupSuccess, d.execReplacing(cmdRunner)].join("\n") + "\n";
+		return [...d.header(), ...runSetup, setupDone, ...recordSetupResult, d.execReplacing(cmdRunner)].join("\n") + "\n";
 	}
 	assertPosixLaunchDialect("the tmux setup/startup wrapper");
 	// `-b` puts the agent ABOVE the wrapper's own pane, so the setup log sits at
@@ -359,7 +360,7 @@ export function buildSetupStartupWrapper(opts: {
 		...runSetup,
 		...(opts.launchMode === "blocking" ? [splitCmd] : []),
 		setupDone,
-		...setupSuccess,
+		...recordSetupResult,
 		d.print(d.style("Closing in 15s — press any key to close now", "dim")),
 		// Wrapper runs under the user's login shell (often zsh), so use a
 		// shell-portable read — bash's `read -n 1 -s` crashes zsh.
@@ -381,6 +382,7 @@ export function buildSetupRerunScript(opts: {
 	setupPath: string;
 	shellPath: string;
 	setupExitPath: string;
+	setupSuccessPath?: string;
 }): string {
 	const d = launchDialect();
 	return [
@@ -394,6 +396,7 @@ export function buildSetupRerunScript(opts: {
 				d.execReplacing(d.interactiveShellCommand(opts.shellPath)),
 			]),
 		}),
+		...(opts.setupSuccessPath ? [d.writeExitCodeFile("S", opts.setupSuccessPath)] : []),
 		d.print(d.style("✓ Setup done", "success")),
 		d.print(d.style("Closing in 15s — press any key to close now", "dim")),
 		d.readKey({ timeoutSeconds: 15 }),

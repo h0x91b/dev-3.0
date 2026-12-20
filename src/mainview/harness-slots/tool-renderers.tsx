@@ -55,7 +55,8 @@ export const ToolCardChain = memo(function ToolCardChain(props: ToolCardProps) {
 		id,
 		name,
 		args: frozenArgs,
-		state,
+		// The public API has no waiting state: a held call reads as it did before, not run when parked, else unfinished.
+		state: state === "waiting" ? (result?.notRun ? "not-run" : "unfinished") : state,
 		output: result?.text ?? null,
 		isError: result?.isError === true,
 		patch: result?.patch ?? null,

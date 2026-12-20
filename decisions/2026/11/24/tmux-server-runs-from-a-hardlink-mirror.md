@@ -1,5 +1,9 @@
 # The launchd tmux server runs from a hardlink mirror of the bundle
 
+> Superseded on 2026-12-18 by `decisions/2026/12/18/tmux-server-runs-from-a-cdhash-keyed-clone.md`: the server now runs
+> from an APFS clone of the bundle keyed by the tmux CDHash, which a same-tmux update leaves untouched. Inode-named mirrors
+> are only pruned.
+
 > Superseded in part on 2026-12-18 by `decisions/2026/12/18/restart-terminals-only-on-tmux-version-change.md`: `staleServerBinary` is gone, so a `k0` executable no
 > longer raises "Restart terminals"; that pill fires only on a tmux version change. The mirror itself stays.
 

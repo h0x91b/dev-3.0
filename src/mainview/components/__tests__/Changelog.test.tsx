@@ -1,3 +1,4 @@
+// dev3-test: real-locales (reads non-English dictionaries; see src/mainview/i18n/test-dictionaries.ts)
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Changelog from "../Changelog";

@@ -17,12 +17,14 @@ vi.mock("../../completion-offers", () => ({
 vi.mock("../../toast", () => ({
 	toast: { info: vi.fn(), error: vi.fn() },
 }));
+vi.mock("../../task-sounds", () => ({ leaveCompletionSoundBatch: vi.fn() }));
 
 import { offerMergeCompletion } from "../offerMergeCompletion";
 import { _resetMergeCompletionPromptInFlightForTests } from "../mergeCompletionPrompt";
 import { api } from "../../rpc";
 import { offerCompletion } from "../../completion-offers";
 import { toast } from "../../toast";
+import { leaveCompletionSoundBatch } from "../../task-sounds";
 import type { TFunction } from "../../i18n";
 import { setSensitiveProjectIds } from "../../sensitive-projects";
 import { setStreamerMode } from "../../streamer-mode";
@@ -101,6 +103,20 @@ describe("offerMergeCompletion", () => {
 		expect(outcome).toBe("dismissed");
 		expect(onComplete).not.toHaveBeenCalled();
 		expect(mockedDismiss).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", fingerprint: "fp-1" });
+	});
+
+	it("drops the task from a shared chime only when it does not complete", async () => {
+		mockedConfirm.mockResolvedValue(true);
+		await offerMergeCompletion({ context: wireContext, t, fingerprint: "fp-1", onComplete: vi.fn() });
+		expect(leaveCompletionSoundBatch).not.toHaveBeenCalled();
+
+		for (const answer of [false, "manual"] as const) {
+			_resetMergeCompletionPromptInFlightForTests();
+			mockedConfirm.mockResolvedValue(answer);
+			await offerMergeCompletion({ context: wireContext, t, fingerprint: `fp-${answer}`, onComplete: vi.fn() });
+		}
+		expect(leaveCompletionSoundBatch).toHaveBeenCalledTimes(2);
+		expect(leaveCompletionSoundBatch).toHaveBeenCalledWith("t1");
 	});
 
 	it("persists manual completion and neither completes nor dismisses", async () => {
@@ -367,6 +383,8 @@ describe("offerMergeCompletion", () => {
 		});
 
 		expect(mockedPrepare).toHaveBeenCalledWith(expect.objectContaining({ force: true }));
+		// The user asked: no settle wait for a poll burst.
+		expect(mockedConfirm).toHaveBeenCalledWith(expect.objectContaining({ asksAtOnce: true }));
 	});
 
 	it("de-dupes a concurrent identical prompt (non-force)", async () => {

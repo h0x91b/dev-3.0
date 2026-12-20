@@ -1,18 +1,34 @@
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
-import type { HarnessComposerChoice, HarnessModelOption, HarnessModelRef, HarnessThinkingLevel, HarnessUsage } from "../../shared/harness-conversation";
+import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { HarnessComposerChoice, HarnessModelOption, HarnessModelRef, HarnessThinkingLevel } from "../../shared/harness-conversation";
+import type { HarnessSignInKind } from "../../shared/harness-accounts";
 import { useT } from "../i18n";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
-import { formatTokens, formatUsd } from "./composer-commands";
+import { formatTokens } from "./composer-commands";
+import { effortColumns, labelFit } from "./effort-columns";
 import { effortLabelKey } from "./effort-labels";
+import HarnessAccountName from "./HarnessAccountName";
 import HarnessModelList from "./HarnessModelList";
-import { TOUCH_TARGET } from "./touch-target";
+import { POPOVER_TOUCH_TARGET } from "./touch-target";
 
-/** What a `/model`, `/thinking` or `/usage` asks the chip to open on; `n` changes on every ask. */
+/** What a `/model` or `/thinking` asks the chip to open on; `n` changes on every ask. */
 export interface SettingsChipOpen {
 	view: "main" | "model";
-	focus?: "effort" | "usage";
+	focus?: "effort";
 	n: number;
 }
+
+/** How many models the panel lists before "More models…". */
+const SHORTLIST_SIZE = 4;
+
+interface ShortlistRow {
+	key: string;
+	label: string;
+	contextWindow: number | undefined;
+	checked: boolean;
+	/** null for a current model the list lacks: it can only stay checked. */
+	pick: HarnessModelRef | null;
+}
+
 
 const sameModel = (a: HarnessModelRef | null | undefined, b: HarnessModelRef | null | undefined) => !!a && !!b && a.provider === b.provider && a.id === b.id;
 
@@ -20,38 +36,15 @@ function modelInfo(models: HarnessModelOption[] | null, model: HarnessModelRef |
 	return model ? models?.find((option) => sameModel(option, model)) : undefined;
 }
 
-export function contextPercent(usage: HarnessUsage | null, contextWindow: number | undefined): number | null {
-	if (!usage || usage.contextTokens === null || !contextWindow) return null;
-	return Math.round((usage.contextTokens / contextWindow) * 100);
-}
-
-/** `/usage`'s lines, in the words the Session panel uses too. */
-export function usageLines(t: ReturnType<typeof useT>, usage: HarnessUsage, contextWindow: number | undefined): string[] {
-	if (usage.replies === 0) return [t("harness.usageNone")];
-	const { input, output, cacheRead } = usage.tokens;
-	const lines = [t("harness.usageTokens", { input: formatTokens(input), output: formatTokens(output), cacheRead: formatTokens(cacheRead) })];
-	const percent = contextPercent(usage, contextWindow);
-	if (usage.contextTokens === null) lines.push(t("harness.usageContextUnknown"));
-	else if (percent !== null && contextWindow) lines.push(t("harness.usageContext", { used: formatTokens(usage.contextTokens), window: formatTokens(contextWindow), percent: String(percent) }));
-	else lines.push(t("harness.usageContextUsed", { used: formatTokens(usage.contextTokens) }));
-	if (usage.freedTokens > 0) lines.push(t("harness.usageFreed", { tokens: formatTokens(usage.freedTokens) }));
-	if (usage.costUsd !== null) lines.push(t(usage.subscription ? "harness.usageCostPartial" : "harness.usageCost", { cost: formatUsd(usage.costUsd) }));
-	else if (usage.subscription) lines.push(t("harness.usageSubscription"));
-	return lines;
-}
-
 interface HarnessSettingsChipProps {
-	account: { label: string | null; email: string | null } | null;
+	account: { label: string | null; email: string | null; signIns?: HarnessSignInKind[] } | null;
 	choice: HarnessComposerChoice;
 	models: HarnessModelOption[] | null;
 	modelsFailed: boolean;
-	usage: HarnessUsage | null;
-	/** Why the last usage read failed; shown while no usage has been read. */
-	usageError?: string | null;
 	/** A turn runs: a change applies from the next message. */
 	running: boolean;
 	disabled: boolean;
-	/** Each open lists the models and reads the usage again. */
+	/** Each open lists the models again. */
 	onOpen: () => void;
 	onModel: (model: HarnessModelRef | null) => void;
 	onThinkingLevel: (level: HarnessThinkingLevel | null) => void;
@@ -60,19 +53,18 @@ interface HarnessSettingsChipProps {
 }
 
 /**
- * The composer's one settings control (H8 item 5): the chip names the model and how full the context is; its popover
- * holds the model, the effort, the task's account (read-only: it is fixed at launch) and the usage.
+ * The composer's settings control (H8 item 5): the chip names the model and its effort; its popover holds the model,
+ * the effort and the task's account (read-only: it is fixed at launch). The usage has its own meter.
  */
-function HarnessSettingsChip({ account, choice, models, modelsFailed, usage, usageError = null, running, disabled, onOpen, onModel, onThinkingLevel, open, triggerClassName = "" }: HarnessSettingsChipProps) {
+function HarnessSettingsChip({ account, choice, models, modelsFailed, running, disabled, onOpen, onModel, onThinkingLevel, open, triggerClassName = "" }: HarnessSettingsChipProps) {
 	const t = useT();
 	const [view, setView] = useState<"main" | "model">("main");
 	/** What the next open shows, set by a command; a plain click opens the main view. */
 	const pendingRef = useRef<Omit<SettingsChipOpen, "n"> | null>(null);
 	const effortRef = useRef<HTMLDivElement>(null);
-	const usageRef = useRef<HTMLElement>(null);
 	const panelId = useId();
 	const focusOn = (target: SettingsChipOpen["focus"]) =>
-		requestAnimationFrame(() => (target === "effort" ? (effortRef.current?.querySelector<HTMLElement>('[tabindex="0"]') ?? effortRef.current) : target === "usage" ? usageRef.current : null)?.focus());
+		requestAnimationFrame(() => (target === "effort" ? (effortRef.current?.querySelector<HTMLElement>('[tabindex="0"]') ?? effortRef.current) : null)?.focus());
 	// A settings panel, not a menu: its buttons drill in, go back or set a value, and the panel stays open.
 	const { triggerRef, panelRef } = usePopover({
 		haspopup: "dialog",
@@ -85,8 +77,11 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, usage, usa
 		},
 	});
 
+	// Opens on a new command only: a chip that mounts again later must not pop its panel open by itself.
+	const seenOpen = useRef(open?.n);
 	useEffect(() => {
-		if (!open) return;
+		if (!open || open.n === seenOpen.current) return;
+		seenOpen.current = open.n;
 		if (triggerRef.current?.getAttribute("aria-expanded") === "true") {
 			setView(open.view);
 			focusOn(open.focus);
@@ -96,7 +91,7 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, usage, usa
 		}
 	}, [open?.n]);
 	// The kit caps the panel at the height it measured when placing it: anything that grows the content places it again.
-	useEffect(() => overlayKit().scheduleReposition(), [view, usage, usageError, models, choice, running]);
+	useEffect(() => overlayKit().scheduleReposition(), [view, models, choice, running]);
 
 	const picked = modelInfo(models, choice.model);
 	// The model the next turn runs: the pick, else the launch default, which `listHarnessModels` puts first.
@@ -107,24 +102,53 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, usage, usa
 			? t("harness.modelDefaultNamed", { model: next.name || `${next.provider}/${next.id}` })
 			: t("harness.modelDefault");
 	const levels = next?.thinkingLevels ?? [];
-	const percent = contextPercent(usage, next?.contextWindow);
-	const chipLabel = percent === null ? t("harness.settingsLabel", { model: modelName }) : t("harness.settingsLabelContext", { model: modelName, percent: String(percent) });
+	// Only a level the model has: a saved one it lacks runs as its default.
+	const effort = choice.thinkingLevel && levels.includes(choice.thinkingLevel) ? t(effortLabelKey(choice.thinkingLevel)) : null;
+	const chipLabel = effort ? t("harness.settingsLabelEffort", { model: modelName, effort }) : t("harness.settingsLabel", { model: modelName });
 
 	const efforts: (HarnessThinkingLevel | null)[] = [null, ...levels];
+	const effortLabels = efforts.map((level) => t(effortLabelKey(level)));
+	const [effortGrid, setEffortGrid] = useState<HTMLDivElement | null>(null);
+	const [columns, setColumns] = useState(() => effortColumns(efforts.length, () => true));
+	// Columns follow what the labels need in this locale and panel width: ru "По умолчанию" never fits four across.
+	const labelsKey = effortLabels.join("\n");
+	useLayoutEffect(() => {
+		const fit = () => setColumns(effortColumns(efforts.length, effortGrid ? labelFit(effortGrid, effortLabels) : () => true));
+		fit();
+		if (!effortGrid) return;
+		const observer = new ResizeObserver(fit);
+		observer.observe(effortGrid);
+		return () => observer.disconnect();
+	}, [effortGrid, labelsKey]);
 	// A saved level this model lacks checks nothing; Default then keeps the group reachable by Tab.
 	const reachable = efforts.includes(choice.thinkingLevel) ? choice.thinkingLevel : null;
-	const moveEffort = (e: KeyboardEvent<HTMLDivElement>) => {
+	// The first few models in the account's order, the current one always among them: a pick never reorders the rows.
+	// A current model the list lacks (still loading, failed, or gone) keeps its own row, so the setting never vanishes.
+	const shortlist: ShortlistRow[] = (() => {
+		const listed: ShortlistRow[] = (models ?? []).map((option) => ({
+			key: `${option.provider}/${option.id}`,
+			label: sameModel(option, next) && !choice.model ? modelName : option.name || `${option.provider}/${option.id}`,
+			contextWindow: option.contextWindow,
+			checked: sameModel(option, next),
+			pick: { provider: option.provider, id: option.id },
+		}));
+		const current: ShortlistRow = listed.find((row) => row.checked) ?? { key: "current", label: modelName, contextWindow: undefined, checked: true, pick: null };
+		const first = listed.slice(0, SHORTLIST_SIZE);
+		return first.includes(current) ? first : [...first.slice(0, SHORTLIST_SIZE - 1), current];
+	})();
+	const moveRadio = (e: KeyboardEvent<HTMLDivElement>) => {
 		const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
 		if (!step) return;
 		// The kit's panel steps focus on Up/Down too: run first (capture) and keep the key from it (review 2678 S1).
 		e.preventDefault();
 		e.stopPropagation();
 		const radios = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')];
-		const next = radios[(radios.indexOf(document.activeElement as HTMLElement) + step + radios.length) % radios.length];
-		next?.focus();
-		next?.click();
+		const target = radios[(radios.indexOf(document.activeElement as HTMLElement) + step + radios.length) % radios.length];
+		target?.focus();
+		target?.click();
 	};
 
+	// Focus returns to the control that opened the list: the picked row may not exist yet, or may be gone (review 2719 B1).
 	const backToMain = () => {
 		setView("main");
 		requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>("[data-settings-model]")?.focus());
@@ -138,14 +162,17 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, usage, usa
 				disabled={disabled}
 				aria-label={chipLabel}
 				aria-controls={panelId}
-				className={`ghost flex min-w-0 max-w-[16rem] items-center gap-1.5 px-2 py-1 text-xs ${triggerClassName}`}
+				data-popover-edge="[data-composer-card]"
+				className={`flex min-w-0 max-w-[18rem] items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${triggerClassName}`}
 				data-testid="harness-settings-chip"
 			>
-				<span className="truncate text-fg-2">{modelName}</span>
-				{percent !== null && <span className={`shrink-0 tabular-nums ${percent >= 90 ? "text-danger" : "text-fg-muted"}`}>· {percent}%</span>}
-				<span aria-hidden className="popover-caret text-fg-muted">▾</span>
+				<span className="truncate text-fg">{modelName}</span>
+				{effort && <span className="shrink-0 text-fg-2">· {effort}</span>}
+				<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3 shrink-0 text-fg-2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+					<path d="M6 3.5 10.5 8 6 12.5" />
+				</svg>
 			</button>
-			<div ref={panelRef} id={panelId} role="dialog" aria-label={t("harness.settings")} className="popover w-[20rem] max-w-[calc(100vw-1.5rem)]" data-testid="harness-settings">
+			<div ref={panelRef} id={panelId} role="dialog" aria-label={t("harness.settings")} className="popover w-[22.5rem]" data-testid="harness-settings">
 				{view === "model" ? (
 					// Escape in the list goes back to the settings, as Back does; capture runs before the kit's close.
 					<div
@@ -171,18 +198,56 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, usage, usa
 						/>
 					</div>
 				) : (
-					<div className="flex flex-col gap-2">
-						<button type="button" data-popover-keep-open data-settings-model onClick={() => setView("model")} data-testid="harness-settings-model">
-							<span className="shrink-0 text-fg-muted">{t("harness.model")}</span>
-							<span className="ms-auto min-w-0 truncate">{modelName}</span>
-							<span aria-hidden className="text-fg-muted">›</span>
+					<div className="flex flex-col">
+						<div className="popover-title" id={`${panelId}-model`}>{t("harness.model")}</div>
+						<div role="radiogroup" aria-labelledby={`${panelId}-model`} onKeyDownCapture={moveRadio} data-testid="harness-model-shortlist">
+							{shortlist.map((row) => (
+								<button
+									key={row.key}
+									type="button"
+									role="radio"
+									aria-checked={row.checked}
+									tabIndex={row.checked ? 0 : -1}
+									data-popover-keep-open
+									onClick={() => !row.checked && row.pick && onModel(row.pick)}
+									className={`!min-h-[34px] !py-1.5 ${POPOVER_TOUCH_TARGET}`}
+								>
+									<span className={`min-w-0 truncate ${row.checked ? "font-medium text-fg" : "text-fg-2"}`}>{row.label}</span>
+									<span className="ms-auto flex shrink-0 items-center gap-2 text-xs tabular-nums text-fg-2">
+										{row.contextWindow ? t("harness.modelWindow", { tokens: formatTokens(row.contextWindow) }) : null}
+										<span aria-hidden className={`w-3 text-center text-accent ${row.checked ? "" : "invisible"}`}>✓</span>
+									</span>
+								</button>
+							))}
+						</div>
+						{!models && (
+							<p className="px-2.5 pb-1 pt-0.5 text-xs text-fg-2" data-testid="harness-models-status">
+								{t(modelsFailed ? "harness.modelsFailed" : "harness.modelsLoading")}
+							</p>
+						)}
+						<button type="button" data-popover-keep-open data-settings-model onClick={() => setView("model")} className={`!min-h-[34px] !py-1.5 ${POPOVER_TOUCH_TARGET}`} data-testid="harness-settings-model">
+							<span className="text-fg-2">{t("harness.moreModels")}</span>
+							<span className="ms-auto flex shrink-0 items-center gap-2 text-xs tabular-nums text-fg-2">
+								{models && models.length > shortlist.length ? models.length : null}
+								<span aria-hidden className="w-3 text-center">›</span>
+							</span>
 						</button>
-						{levels.length > 1 && (
-							<div className="flex flex-col gap-1 px-2.5">
-								<span id={`${panelId}-effort`} className="text-xs text-fg-muted">
-									{t("harness.effort")}
-								</span>
-								<div ref={effortRef} role="radiogroup" aria-labelledby={`${panelId}-effort`} onKeyDownCapture={moveEffort} className="flex flex-wrap gap-1" data-testid="harness-effort">
+						{next && levels.length > 1 && (
+							<>
+								<hr />
+								<div className="popover-title" id={`${panelId}-effort`}>{t("harness.effort")}</div>
+								<div
+									ref={(grid) => {
+										effortRef.current = grid;
+										setEffortGrid(grid);
+									}}
+									role="radiogroup"
+									aria-labelledby={`${panelId}-effort`}
+									onKeyDownCapture={moveRadio}
+									className="mx-1.5 mb-1.5 grid gap-1"
+									style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+									data-testid="harness-effort"
+								>
 									{efforts.map((level) => {
 										const checked = choice.thinkingLevel === level;
 										return (
@@ -194,43 +259,33 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, usage, usa
 												aria-checked={checked}
 												tabIndex={level === reachable ? 0 : -1}
 												onClick={() => !checked && onThinkingLevel(level)}
-												className={`!w-auto gap-1 px-2 py-1 text-xs ${TOUCH_TARGET} ${checked ? "font-medium text-fg" : "text-fg-2"}`}
+												className={`!min-h-[32px] !justify-center !rounded-lg !border !border-solid !px-1 !py-1 !text-xs whitespace-nowrap ${POPOVER_TOUCH_TARGET} ${checked ? "!border-accent/60 !bg-accent/15 font-medium !text-accent" : "!border-edge text-fg hover:!border-edge-active hover:!bg-overlay-hover hover:!text-fg"}`}
 											>
-												{checked && <span aria-hidden>✓</span>}
 												{t(effortLabelKey(level))}
 											</button>
 										);
 									})}
 								</div>
-							</div>
+							</>
 						)}
 						{next && levels.length <= 1 && (
-							<div ref={effortRef} tabIndex={-1} className="px-2.5 text-xs text-fg-muted outline-none" data-testid="harness-effort-none">
+							<div ref={effortRef} tabIndex={-1} className="px-2.5 pb-1 pt-2 text-xs text-fg-2 outline-none" data-testid="harness-effort-none">
 								{t("harness.effortNone")}
 							</div>
 						)}
 						{account?.label != null && (
-							<div className="flex min-w-0 items-baseline gap-2 px-2.5 text-xs" data-testid="harness-account">
-								<span className="shrink-0 text-fg-muted">{t("harness.account")}</span>
-								<span className="streamer-private ms-auto min-w-0 truncate text-fg-2">
-									{account.label}
-									{account.email && account.email !== account.label && <span className="text-fg-muted"> · {account.email}</span>}
-								</span>
-							</div>
+							<>
+								<hr />
+								<div className="popover-title">{t("harness.account")}</div>
+								<div className="flex min-w-0 items-baseline gap-2 px-2.5 pb-1.5 text-sm" data-testid="harness-account">
+									<span className="streamer-private min-w-0 truncate text-fg">
+										<HarnessAccountName t={t} label={account.label} email={account.email} signIns={account.signIns} />
+									</span>
+									<span className="ms-auto shrink-0 text-xs text-fg-2">{t("harness.accountFixed")}</span>
+								</div>
+							</>
 						)}
-						<section ref={usageRef} tabIndex={-1} aria-label={t("harness.usageHeading")} className="flex flex-col gap-0.5 border-t border-edge px-2.5 pt-2 text-xs outline-none" data-testid="harness-usage">
-							<h3 className="font-medium text-fg">{t("harness.usageHeading")}</h3>
-							{usage ? (
-								usageLines(t, usage, next?.contextWindow).map((line) => (
-									<p key={line} className="tabular-nums text-fg-2">
-										{line}
-									</p>
-								))
-							) : (
-								<p className={usageError ? "text-danger" : "text-fg-muted"}>{usageError ? t("harness.usageFailed", { error: usageError }) : t("harness.usageLoading")}</p>
-							)}
-						</section>
-						{running && <p className="px-2.5 text-xs text-fg-muted text-pretty">{t("harness.settingsNextMessage")}</p>}
+						{running && <p className="border-t border-edge px-2.5 pb-1 pt-2 text-xs text-fg-2 text-pretty">{t("harness.settingsNextMessage")}</p>}
 					</div>
 				)}
 			</div>

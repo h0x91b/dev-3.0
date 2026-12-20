@@ -3,6 +3,7 @@
  * ledger, the version refusal's input, and the deadlines. H4a's `harness` delivery arm calls this.
  */
 import { failedAgentExtension } from "./trusted-tier";
+import { harnessSkillsDir } from "./skills";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
@@ -10,10 +11,11 @@ import type { HarnessAccountWorker, HarnessTurnDeadlines } from "./account-worke
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { HarnessUnavailableError } from "./runner";
 import { inboxLedgerState, removeInboxMessages } from "./inbox";
-import { appendLedger, harnessSessionId, type HarnessStoppedBy, type LedgerRecord, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
+import { appendLedger, harnessSessionId, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import type { TrustedExtensionRef } from "./trusted-extensions";
+import type { HarnessTurnStats } from "../../shared/harness-conversation";
 
 
 export class HarnessTaskBusyError extends Error {
@@ -53,6 +55,8 @@ export interface HarnessTaskTurn {
 	compact?: HarnessTurnRequest["compact"];
 	/** Replaces the newest user message instead of answering after it (the user's edit). */
 	edit?: HarnessTurnRequest["edit"];
+	/** How `prompt` was built from typed and pasted text: recorded in `run-start` for the view's split. */
+	promptPieces?: readonly PromptPiece[];
 	/** The inbox messages `prompt` was built from: named in `run-start`; their files go once pi had the prompt. */
 	inboxIds?: readonly string[];
 	model?: HarnessTurnRequest["model"];
@@ -70,8 +74,13 @@ export interface HarnessTaskTurn {
 	onEvent?: (event: HarnessEvent) => void;
 	/** Called once the worker has the turn (so `worker.abort(runId)` reaches it); a throw here never breaks the turn. */
 	onStarted?: (runId: string) => void;
+	/** The turn's numbers as it ends: recorded in its `run-end` for the view's turn footer. */
+	/** Awaited before the run-end is written: the caller may read the session once more for the final numbers. */
+	stats?: () => HarnessTurnStats | undefined | Promise<HarnessTurnStats | undefined>;
 	/** Who asked the turn to stop, if anyone: recorded in its `run-end`, the one source of a held queue. */
 	stoppedBy?: () => HarnessStoppedBy | null;
+	/** The steers handed to this run that pi never took, asked once it ended: its `run-end` queues them again. */
+	undeliveredSteers?: () => readonly string[];
 	/** Park a batch with a call that can change things for the user's approval (H4b-2a). */
 	approvals?: boolean;
 	/** How long such a batch first waits for the user inside the turn (H4b-2b); 0 or absent parks at once. */
@@ -135,6 +144,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			instance: DEV3_INSTANCE,
 			piVersion: turn.worker.piVersion || undefined,
 			...(inboxIds.length ? { inbox: [...inboxIds] } : {}),
+			...(turn.promptPieces?.length ? { prompt: [...turn.promptPieces] } : {}),
 		});
 		const running = turn.worker.runTurn(
 			{
@@ -154,6 +164,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				projectTrusted: turn.projectTrusted,
 				taskEnv: { DEV3_TASK_ID: turn.task.id, ...turn.taskEnv },
 				extensionPaths: turn.extensionPaths,
+				skillPaths: [harnessSkillsDir(turn.dev3Home)],
 				...(turn.trustedExtensions?.length ? { trustedExtensions: turn.trustedExtensions } : {}),
 				...(turn.approvals ? { approvals: true, ...(turn.liveConfirmMs ? { liveConfirmMs: turn.liveConfirmMs } : {}) } : {}),
 				...(decision ? { decision } : {}),
@@ -172,6 +183,9 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		}
 		const result = await running;
 		const stoppedBy = turn.stoppedBy?.() ?? null;
+		// Steers close first: the last usage read below must not widen the window in which one reaches an ended turn.
+		const undelivered = turn.undeliveredSteers?.() ?? [];
+		const stats = await Promise.resolve(turn.stats?.()).catch(() => undefined);
 		const head = result.parked ? await (turn.headSha?.(turn.task.worktreePath) ?? Promise.resolve(null)).catch(() => null) : null;
 		if (lockLost) result.error = result.error ? `${HARNESS_LOCK_TAKEN_OVER}: ${result.error}` : HARNESS_LOCK_TAKEN_OVER;
 		const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, turn.trustedExtensions ?? []) : null;
@@ -191,6 +205,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(result.question ? { question: result.question } : {}),
 				...(result.parked ? { parked: { calls: result.parked, head, worktree: turn.task.worktreePath } } : {}),
 				...(failed ? { extension: failed } : {}),
+				...(stats ? { stats } : {}),
+				...(undelivered.length ? { steersUndelivered: [...undelivered] } : {}),
 			});
 		} catch (error) {
 			// The turn happened (a full disk, say); its run-end is missing, so the next turn closes it as interrupted.

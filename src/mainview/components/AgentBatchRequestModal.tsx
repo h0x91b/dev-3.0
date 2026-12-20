@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CodingAgent, UnsavedWork } from "../../shared/types";
+import type { UnsavedWork } from "../../shared/types";
 import { type Batch, type BatchAction, type BatchAnswer, type BatchRow, removeBatchRows, useAgentBatches } from "../agent-batch-requests";
 import { api } from "../rpc";
 import { useT, type TFunction, type TranslationKey } from "../i18n";
@@ -29,9 +29,7 @@ const COPY: Record<BatchAction, { title: string; effect: TranslationKey; confirm
 	complete: { title: "agentBatch.titleComplete", effect: "agentBatch.effectComplete", confirm: "agentBatch.confirmComplete" },
 	cancel: { title: "agentBatch.titleCancel", effect: "agentBatch.effectCancel", confirm: "agentBatch.confirmCancel" },
 	reset: { title: "agentBatch.titleReset", effect: "agentBatch.effectReset", confirm: "agentBatch.confirmReset" },
-	start: { title: "agentBatch.titleStart", effect: "agentBatch.effectStart", confirm: "agentBatch.confirmStart" },
 	hibernate: { title: "agentBatch.titleHibernate", effect: "agentBatch.effectHibernate", confirm: "agentBatch.confirmHibernate" },
-	wake: { title: "agentBatch.titleWake", effect: "agentBatch.effectWake", confirm: "agentBatch.confirmWake" },
 };
 
 function formatCountdown(totalSeconds: number): string {
@@ -95,7 +93,6 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 	const destructive = DESTRUCTIVE.includes(batch.action);
 	const danger = batch.action === "cancel" || batch.action === "reset";
 	const copy = COPY[batch.action];
-	const agentNames = useAgentNames(batch.action === "start");
 
 	const [checks, setChecks] = useState<Record<string, CheckState>>({});
 	const [included, setIncluded] = useState<Set<string>>(() => new Set());
@@ -128,7 +125,7 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 		}
 	}, [batch.rows, destructive, shownAt, t]);
 
-	// Launch rows count down on the server; the dialog mirrors the earliest deadline.
+	// Hibernate rows count down on the server; the dialog mirrors the earliest deadline.
 	const launchRows = useMemo(() => batch.rows.filter((r) => r.kind === "launch"), [batch.rows]);
 	const [autoApproveAt, setAutoApproveAt] = useState<number | null>(null);
 	const heldRef = useRef(false);
@@ -155,7 +152,7 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 		return () => clearInterval(timer);
 	}, [autoApproveAt]);
 
-	/** Someone is reading: no launch in this batch may start on its own behind their back. */
+	/** Someone is reading: no row in this batch may approve itself behind their back. */
 	function takeOver() {
 		if (heldRef.current || launchRows.length === 0) return;
 		heldRef.current = true;
@@ -172,11 +169,7 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 			const approved = approveIncluded && included.has(row.requestId);
 			const check = checks[row.requestId];
 			const attachedRepo = check && (check.state === "clean" || check.state === "warn") ? check.attachedRepo : null;
-			const plainLaunch = row.kind === "launch" && !row.launch?.sessionAction && !row.launch?.resume;
-			answer(row, approved, {
-				attachedRepo,
-				...(approved && plainLaunch ? { launch: { variants: [row.launch?.suggested ?? { agentId: null, configId: null }] } } : {}),
-			});
+			answer(row, approved, { attachedRepo });
 			if (approved) approvedRows.push(row);
 		}
 		removeBatchRows(batch.rows.map((r) => r.requestId));
@@ -293,7 +286,6 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 							check={checks[row.requestId]}
 							checked={included.has(row.requestId)}
 							late={row.arrivedAt > shownAt}
-							agentNames={agentNames}
 							onToggle={() => toggle(row.requestId)}
 							expanded={expandedIds.has(row.requestId)}
 							onToggleExpanded={() => toggleExpanded(row.requestId)}
@@ -343,25 +335,11 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 	);
 }
 
-function useAgentNames(enabled: boolean): Map<string, string> {
-	const [names, setNames] = useState<Map<string, string>>(() => new Map());
-	useEffect(() => {
-		if (!enabled) return;
-		let cancelled = false;
-		api.request.getAgents().then((agents: CodingAgent[]) => {
-			if (!cancelled) setNames(new Map(agents.map((a) => [a.id, a.name])));
-		}).catch(() => {});
-		return () => { cancelled = true; };
-	}, [enabled]);
-	return names;
-}
-
-function BatchRowItem({ row, check, checked, late, agentNames, onToggle, expanded, onToggleExpanded, onOpenTask }: {
+function BatchRowItem({ row, check, checked, late, onToggle, expanded, onToggleExpanded, onOpenTask }: {
 	row: BatchRow;
 	check: CheckState | undefined;
 	checked: boolean;
 	late: boolean;
-	agentNames: Map<string, string>;
 	onToggle: () => void;
 	expanded: boolean;
 	onToggleExpanded: () => void;
@@ -370,7 +348,6 @@ function BatchRowItem({ row, check, checked, late, agentNames, onToggle, expande
 	const t = useT();
 	const { maskClass } = useProjectPrivacy();
 	const mask = maskClass(row.projectId);
-	const isLaunch = row.kind === "launch" && !row.launch?.sessionAction && !row.launch?.resume;
 	const inputId = `agent-batch-row-${row.requestId}`;
 	const detailsId = `${inputId}-details`;
 	const titleId = `${inputId}-title`;
@@ -387,10 +364,6 @@ function BatchRowItem({ row, check, checked, late, agentNames, onToggle, expande
 	else if (check?.state === "unknown") detail = { text: t("agentBatch.checkUnknown"), tone: "text-warning-strong" };
 	else if (check?.state === "clean") detail = { text: t("agentBatch.checkClean"), tone: "text-fg-3" };
 	else if (row.nothingToDestroy) detail = { text: t("agentBatch.nothingToDestroy"), tone: "text-fg-3" };
-	else if (isLaunch) {
-		const agentId = row.launch?.suggested?.agentId;
-		detail = { text: agentId ? t("agentBatch.withAgent", { agent: agentNames.get(agentId) ?? agentId }) : t("agentBatch.defaultAgent"), tone: "text-fg-3" };
-	}
 
 	return (
 		<li data-testid="agent-batch-row" data-request-id={row.requestId} data-checked={checked || undefined}>

@@ -12,8 +12,9 @@ import {
 const repoRoot = join(import.meta.dirname, "..", "..", "..");
 
 describe("concurrent test worker budget", () => {
-	it("keeps the vitest default when nothing asks for a cap", () => {
-		expect(resolveMaxWorkers("bun", {})).toBeUndefined();
+	it("keeps the vitest default on CI and caps a local solo run at the budget", () => {
+		expect(resolveMaxWorkers("bun", { CI: "true" })).toBeUndefined();
+		expect(resolveMaxWorkers("bun", {})).toBe(concurrentBudget());
 	});
 
 	it("splits the chosen budget of 9 across the three concurrent suites", () => {
@@ -49,8 +50,8 @@ describe("concurrent test worker budget", () => {
 
 	it("lets an explicit override win, and ignores junk", () => {
 		expect(resolveMaxWorkers("bun", { DEV3_TEST_MAX_WORKERS: "3" })).toBe(3);
-		expect(resolveMaxWorkers("bun", { DEV3_TEST_MAX_WORKERS: "0" })).toBeUndefined();
-		expect(resolveMaxWorkers("bun", { DEV3_TEST_MAX_WORKERS: "nope" })).toBeUndefined();
+		expect(resolveMaxWorkers("bun", { DEV3_TEST_MAX_WORKERS: "0", CI: "true" })).toBeUndefined();
+		expect(resolveMaxWorkers("bun", { DEV3_TEST_MAX_WORKERS: "nope", CI: "true" })).toBeUndefined();
 	});
 
 	// Without the flag the three scripts fall back to the vitest default and put ~3

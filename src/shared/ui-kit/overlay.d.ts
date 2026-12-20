@@ -1,6 +1,10 @@
 export interface OverlayOptions {
 	gap?: number;
 	matchWidth?: boolean;
+	/** Opens above or below this box instead of the anchor, e.g. a whole card around the trigger. */
+	edge?: HTMLElement;
+	/** "end" lines up the panel's right edge with the anchor's. */
+	align?: "start" | "end";
 }
 
 export interface PopoverHandle {

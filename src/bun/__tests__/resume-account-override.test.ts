@@ -34,7 +34,6 @@ vi.mock("../codex-task-selection", () => ({ chooseTaskCodexConversations: vi.fn(
 vi.mock("../repo-config", () => ({ resolveProjectEnv: vi.fn(async () => ({})) }));
 vi.mock("../ops-worktree", () => ({ resolveLaunchProject: vi.fn(async (p: Project) => p), rootProjectFor: vi.fn((p: Project) => p) }));
 vi.mock("../tmux", () => ({ DEFAULT_TMUX_SOCKET: "dev3", taskSessionName: (id: string) => `dev3-${id}`, tmux: { killSession: vi.fn(async () => undefined) } }));
-vi.mock("../temp-paths", () => ({ dev3TaskTempPath: (_id: string, name: string) => `/tmp/${name}` }));
 vi.mock("../opencode-server", () => ({
 	prepareOpenCodeLaunch: vi.fn(),
 	stopOpenCodeServer: vi.fn(async () => undefined),
@@ -155,7 +154,7 @@ describe("resume of a foreign-code task", () => {
 	};
 
 	it("tells the launch so, and leaves it out for an ordinary task", async () => {
-		expect(await launchOptions({ foreignCode: true })).toMatchObject({ foreignCode: true });
+		expect(await launchOptions({ foreignCode: true })).toMatchObject({ foreignCode: true, setupPending: false });
 		expect(await launchOptions({})).not.toHaveProperty("foreignCode");
 	});
 });

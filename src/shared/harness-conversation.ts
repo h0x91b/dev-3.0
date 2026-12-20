@@ -1,3 +1,5 @@
+import type { HarnessSignInKind } from "./harness-accounts";
+
 /**
  * What the renderer sees of a harness task's conversation (design D4, H2b, H3a): user messages,
  * assistant messages as text, thinking and tool blocks, the composer's account and model, and the
@@ -16,6 +18,15 @@ export interface HarnessToolResult {
 	subagent?: HarnessSubagentSummary;
 	/** The agent shortened this result in its own context (H10a): it reads this instead of the text here. */
 	contextReplacement?: string;
+	/** Tool start to result, as pi timed it; absent when the call never ran or pi recorded no time (results before pi 1.7). */
+	durationMs?: number;
+	/**
+	 * A `bash` call's exit code: the code pi's error names, or 0 inferred for a result that did not fail (pi's bash fails
+	 * every non-zero exit). Absent when it never exited (timeout, abort). Show `exit N` only with `isError`.
+	 */
+	exitCode?: number;
+	/** Lines of the whole text, set only when `text` was clipped: what a card counts ("184 lines") then. */
+	lines?: number;
 }
 
 /** dev3's own tool that starts a subagent: the host and the renderer name it from here. */
@@ -32,17 +43,22 @@ export interface HarnessSubagentSummary {
 	label: string;
 	role: "worker" | "scout";
 	model: string | null;
+	/** The model's display name, when the account knew it. */
+	modelLabel: string | null;
 	outcome: HarnessTurnOutcome;
 	usage: HarnessSubagentUsage;
 	durationMs: number;
 	/** Calls it asked to run that never ran: gated and unanswered, or waiting beside those. */
 	notRun: number;
+	/** Tool calls it started; absent on results stored before v1.68. */
+	toolCalls?: number;
 }
 
 export type HarnessBlock =
 	/** Markdown from the agent. */
 	| { kind: "text"; text: string }
-	| { kind: "thinking"; text: string; redacted?: true; shortened?: true }
+	/** `durationMs`: pi's start of it to its end, as dev3 timed the stream; absent when no dev3 watched it stream. */
+	| { kind: "thinking"; text: string; redacted?: true; shortened?: true; durationMs?: number }
 	/** A tool call; `result` is absent until the tool has ended. */
 	| { kind: "tool"; id: string; name: string; args: Record<string, unknown>; result?: HarnessToolResult; shortened?: true };
 
@@ -54,6 +70,20 @@ interface HarnessMessageBase {
 	id: string;
 	/** ISO time of the session entry. */
 	at: string;
+	/** The agent folded this message into a topic summary in its own context: the id of the message carrying it. */
+	topic?: string;
+}
+
+/** A finished topic the agent folded into one summary in its own context (`context_fold`); the history keeps it whole. */
+export interface HarnessTopicFold {
+	messages: number;
+	userMessages: number;
+	/** User messages it kept word for word. */
+	kept: number;
+	done: string;
+	decided: string;
+	open: string;
+	freedTokens: number;
 }
 
 /** Who sent a message dev3 delivered to the agent, as dev3 recorded it at delivery: never read back out of the text. */
@@ -75,7 +105,107 @@ export interface HarnessAgentMessagePart {
  * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
  * delivered that message; text that merely looks like an envelope stays `text`.
  */
-export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart;
+export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart | HarnessPastedPart;
+
+/**
+ * Text the user pasted as a chip (A2): it went to the model inside the prompt, and the host matched it against its own
+ * record of what it sent. Only its size travels; `readHarnessPastedText` reads the text by `index`.
+ */
+export interface HarnessPastedPart {
+	kind: "pasted";
+	/** Its place among the message's pasted texts. */
+	index: number;
+	lines: number;
+	chars: number;
+}
+
+/** A block of a user message the agent folded into its summary in its own context (`context_edit` fold). */
+export interface HarnessBlockFold {
+	/** Its number in the message, as the agent's tools name it. */
+	block: number;
+	kind: "fenced" | "image";
+	lines?: number;
+	chars?: number;
+	/** What the agent's context holds in its place. */
+	summary: string;
+	/** Where it sits in the stored text, so a pasted chip that is exactly this block can say it is folded. */
+	at?: [number, number];
+	/** The pasted chip it is, by `HarnessPastedPart.index`. */
+	paste?: number;
+	/** The image it is, by `HarnessMessageImage.index`. */
+	image?: number;
+}
+
+export const isPastedPart = (part: HarnessUserPart): part is HarnessPastedPart => part.kind === "pasted";
+
+/** A message longer than this is refused rather than sent; pasted text counts, as part of the prompt. About 1 MB. */
+export const MAX_MESSAGE_CHARS = 1_000_000;
+
+/**
+ * A message estimated past this share of the model's context window is refused before it is sent: it would leave no
+ * room to answer, and once stored it would stay the newest message of every later request.
+ */
+export const MESSAGE_WINDOW_SHARE = 0.8;
+
+/** A message's tokens as the context tools estimate them: four characters each. */
+export const messageTokens = (chars: number): number => Math.ceil(chars / 4);
+
+/** The most tokens one message may hold on a context window of `contextWindow` tokens. */
+export const windowMessageTokens = (contextWindow: number): number => Math.floor(contextWindow * MESSAGE_WINDOW_SHARE);
+
+/** The most characters one message may hold on that window: `overContextWindow` passes them and refuses one more. */
+export const windowMessageChars = (contextWindow: number): number => windowMessageTokens(contextWindow) * 4;
+
+/** Whether a message of `chars` characters is too big for a context window of `contextWindow` tokens; an unknown window passes. */
+export function overContextWindow(chars: number, contextWindow: number | null | undefined): boolean {
+	return typeof contextWindow === "number" && contextWindow > 0 && messageTokens(chars) > windowMessageTokens(contextWindow);
+}
+
+/** A paste this long becomes a chip instead of filling the message box. */
+export const PASTE_CHIP_MIN_LINES = 20;
+export const PASTE_CHIP_MIN_CHARS = 2_000;
+/** Per message; their text counts toward the message's own character limit. */
+export const MAX_PROMPT_PASTES = 8;
+
+/** Lines as the chip counts them: a trailing newline ends the last line, it does not start one. */
+export function pastedLineCount(text: string): number {
+	if (text === "") return 0;
+	return text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+}
+
+export function isChipPaste(text: string): boolean {
+	return text.length >= PASTE_CHIP_MIN_CHARS || pastedLineCount(text) >= PASTE_CHIP_MIN_LINES;
+}
+
+/** Between the typed text and each paste in the prompt the host builds: fixed, so the split walks exact lengths. */
+export const PROMPT_SEPARATOR = "\n\n";
+
+function fenceFor(text: string): string {
+	let longest = 0;
+	for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
+	return "`".repeat(Math.max(3, longest + 1));
+}
+
+function pasteHeader(text: string): string {
+	const lines = pastedLineCount(text);
+	return `Pasted text (${lines === 1 ? "1 line" : `${lines} lines`}):\n`;
+}
+
+/** A paste as the model reads it: under a header, fenced longer than any backtick run inside it. */
+export function pastedPiece(text: string): string {
+	const fence = fenceFor(text);
+	return `${pasteHeader(text)}${fence}\n${text}\n${fence}`;
+}
+
+/**
+ * The length of the prompt the host builds from `typed` (trimmed) and `pastes`: the one count both the composer and
+ * the host hold against `MAX_MESSAGE_CHARS`, taken without building or hashing anything.
+ */
+export function composedPromptLength(typed: string, pastes: readonly string[]): number {
+	const pieces = (typed ? 1 : 0) + pastes.length;
+	const pasted = pastes.reduce((sum, text) => sum + pasteHeader(text).length + 2 * fenceFor(text).length + 2 + text.length, 0);
+	return typed.length + pasted + Math.max(0, pieces - 1) * PROMPT_SEPARATOR.length;
+}
 
 /** An image the user attaches to a message: pi takes it as base64 (`ImageContent`) and stores it in the session. */
 export interface HarnessPromptImage {
@@ -96,6 +226,10 @@ export interface HarnessMessageImage {
 	/** Its place among the message's images, for `readHarnessMessageImage`. */
 	index: number;
 	mimeType: string;
+	/** Its decoded size and pixel size, read by the host; absent when it could not tell. */
+	bytes?: number;
+	width?: number;
+	height?: number;
 }
 
 export type HarnessTranscriptMessage = HarnessMessageBase &
@@ -108,8 +242,14 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				parts?: HarnessUserPart[];
 				/** Images the user attached, as metadata: never their bytes. */
 				images?: HarnessMessageImage[];
+				/** Blocks the agent folded in its own context; this message keeps them whole. */
+				folds?: HarnessBlockFold[];
+				/** It carries a topic the agent folded, starting with it. */
+				topicFold?: HarnessTopicFold;
 				/** The user edited it: it replaced an earlier message, which stays in the session on its own branch. */
 				edited?: true;
+				/** The user steered the running turn with it: pi took it in at a step boundary, mid-run. */
+				steered?: true;
 		  }
 		| {
 				role: "assistant";
@@ -229,6 +369,30 @@ export interface HarnessUsage {
 	freedTokens: number;
 }
 
+/** What a running turn is busy with besides its calls: pi compacting the context, or waiting to retry a failed request. */
+export type HarnessTurnPhase = { kind: "compacting" } | { kind: "retrying"; attempt: number; maxAttempts: number; delayMs: number };
+
+/** A turn's own numbers: so far while it runs (`turn-stats`, `runningStats`), in total once it ended (`runStats`). */
+export interface HarnessTurnStats {
+	/** Measured on the host: at the push while it runs, start to end once it ended. Waiting on the user included. */
+	elapsedMs: number;
+	/** The part of `elapsedMs` a live approval sat waiting on the user. */
+	waitedMs: number;
+	/** Assistant replies that reached the model and came back with tokens. */
+	modelCalls: number;
+	/** The turn's own tool calls that ended, a codemode call's nested ones and subagents' own left out. */
+	toolCalls: number;
+	failedToolCalls: number;
+	/** What the provider processed over every call, ended subagents included. */
+	tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	/** The part of `tokens` that subagents spent. */
+	subagentTokens: number;
+	/** USD at list prices over the calls billed per token; null when none was. */
+	costUsd: number | null;
+	/** Only while it runs. */
+	phase?: HarnessTurnPhase;
+}
+
 export interface HarnessComposerAccount {
 	id: string;
 	label: string;
@@ -236,6 +400,8 @@ export interface HarnessComposerAccount {
 	email: string | null;
 	/** False when its last verification found no provider sign-in: it cannot run a turn. */
 	signedIn: boolean;
+	/** What it is signed in with, to name the kind beside the label. */
+	signIns?: HarnessSignInKind[];
 }
 
 export interface HarnessComposerChoice {
@@ -253,7 +419,7 @@ export interface HarnessComposerState {
 	 * The variant's account: fixed at launch or by its first turn, the registry default until then; null when there is
 	 * none. `label` is the stored one once removed. `not-harness`: an id dev3 never fixed (a pre-#2578 pi account).
 	 */
-	account: { id: string; label: string | null; email: string | null; signedIn: boolean; status: HarnessAccountStatus } | null;
+	account: { id: string; label: string | null; email: string | null; signedIn: boolean; status: HarnessAccountStatus; signIns?: HarnessSignInKind[] } | null;
 	/** Null when that account cannot run a turn: the composer is disabled and names it. */
 	choice: HarnessComposerChoice | null;
 }
@@ -263,6 +429,46 @@ export interface FailedAgentExtension {
 	id: string;
 	name: string;
 	error: string;
+}
+
+/** One row of the queue a harness task's next turn takes: the composer's "Up next" tray. */
+export interface HarnessQueueItem {
+	id: string;
+	/** `you`: the user queued it; `steer`: handed to the running turn, not taken by it yet; `agent`: dev3 delivered it. */
+	kind: "you" | "steer" | "agent";
+	/** The typed text, or an agent message's body, clipped to `QUEUE_ROW_CHARS`. */
+	text: string;
+	images: number;
+	pastes: number;
+	/** Who sent an `agent` row, when dev3 recorded it. */
+	from?: HarnessMessageSender;
+	subject?: string;
+	/** When the user queued their own row: ↑ pulls back the newest, whatever the tray order. */
+	at?: string;
+}
+
+export interface HarnessQueue {
+	/** In the order they go; steers last, as pi takes them at the run's next step (the tray shows them first). */
+	items: HarnessQueueItem[];
+	/** The queue goes as one turn (the default), or one turn per row. */
+	together: boolean;
+	/** The user's Stop holds it: it goes when they send again or press Send now. */
+	held: boolean;
+	/** What it waits behind: the agent's question or a parked approval, which a queued message never answers. */
+	waitsFor: "question" | "approval" | null;
+}
+
+/** A queue row carries at most this much of its text; the whole message is read when the user edits it. */
+export const QUEUE_ROW_CHARS = 500;
+
+/** How the host took a message sent while a turn may be running. */
+export type HarnessSteerResult = { mode: "steered"; id: string } | { mode: "queued"; id: string } | { mode: "sent"; runId: string };
+
+/** A queued message of the user's own, whole, to edit or take back into the composer. */
+export interface HarnessQueuedMessage {
+	text: string;
+	pastes: string[];
+	images: HarnessPromptImage[];
 }
 
 /** How many of the newest run starts the host sends and the view keeps: an older run settled long ago. */
@@ -281,12 +487,18 @@ export interface HarnessConversation {
 	runningCompact?: true;
 	/** When the newest runs of this conversation started (ledger `run-start.at`), by run id: what tells stored messages apart by run. */
 	runStarts: Record<string, string>;
+	/** The running turn's numbers so far; later `turn-stats` pushes replace them. */
+	runningStats?: HarnessTurnStats;
+	/** The ended runs' numbers (ledger `run-end.stats`), by run id; a run from before dev3 kept them has none. */
+	runStats: Record<string, HarnessTurnStats>;
 	/** The last turn started and never ended, and no dev3 runs it now: it died with the dev3 that ran it. */
 	interrupted: boolean;
 	/** A newer dev3 continued this conversation: this one refuses its turns, so the composer is disabled. */
 	newerVersion: boolean;
-	/** Messages dev3 queued for the agent (`dev3 message`, the description) that no turn has taken yet. */
+	/** Messages queued for the agent (the user's own, `dev3 message`, the description) that no turn has taken yet. */
 	queued: number;
+	/** Those messages as the tray shows them, with the running turn's steers pi has not taken yet. */
+	queue: HarnessQueue;
 	/** The question the last turn ended on, while no turn has answered it; null while a turn runs. */
 	question: HarnessQuestion | null;
 	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
@@ -339,6 +551,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; images?: number; compact?: true; replaces?: string }
 		| { kind: "assistant-delta"; delta: string }
 		| { kind: "thinking-delta"; delta: string }
+		/** The thinking just streamed ended: its time goes on the last thinking block, added up when two stream as one. */
+		| { kind: "thinking-done"; durationMs: number }
 		/** One assistant message finished; the next delta starts a new one. */
 		| { kind: "assistant-done" }
 		/** `args` are clipped like a stored tool block's. */
@@ -351,8 +565,15 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		 * `notRun`: the turn ended before its prompt reached the model, so the message was never sent.
 		 */
 		| { kind: "turn-ended"; outcome: string; error?: string; extension?: { id: string; name: string }; notRun?: true }
+		/**
+		 * The running turn's numbers so far, each push replacing the last. `usage` is the whole session's after the newest
+		 * model call (its context included), null until the turn's first call ended.
+		 */
+		| { kind: "turn-stats"; stats: HarnessTurnStats; usage: HarnessUsage | null }
 		/** The inbox changed; `runId` is the running turn's, or empty. */
-		| { kind: "queued"; count: number }
+		| { kind: "queued"; count: number; queue: HarnessQueue }
+		/** pi took the user's steer `steerId` into the running turn: its row goes here, after what streamed so far. */
+		| { kind: "steer-delivered"; steerId: string; prompt: string; at: string; parts?: HarnessUserPart[]; images?: number }
 		/** The user restarted the task: what the view shows belongs to the old conversation. */
 		| { kind: "restarted" }
 		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
@@ -361,7 +582,7 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		 * One of the turn's subagents (H9) started, as the parent's `subagent` call `toolCallId`. `subagentId` names it
 		 * in the events below and in `getHarnessSubagentTranscript`; `task` is clipped, the transcript has it whole.
 		 */
-		| { kind: "subagent-started"; subagentId: string; toolCallId: string; label: string; role: "worker" | "scout"; model: string | null; task: string; startedAt: string }
+		| { kind: "subagent-started"; subagentId: string; toolCallId: string; label: string; role: "worker" | "scout"; model: string | null; modelLabel: string | null; task: string; startedAt: string }
 		/** A subagent's own tool calls, shaped like the turn's own `tool-*` events. */
 		| { kind: "subagent-tool-started"; subagentId: string; toolCallId: string; name: string; args: Record<string, unknown> }
 		| { kind: "subagent-tool-progress"; subagentId: string; toolCallId: string; tail: string }

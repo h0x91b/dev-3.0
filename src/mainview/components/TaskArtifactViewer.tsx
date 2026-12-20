@@ -24,6 +24,7 @@ import ArtifactVersionPicker from "./ArtifactVersionPicker";
 import ArtifactFrame, { type ArtifactFrameHandle } from "./ArtifactFrame";
 import { registerOverlayLayer } from "../utils/overlay-layers";
 import { artifactInputSeen, artifactViewerClosed, artifactViewerOpened } from "../artifact-activity";
+import { useHoldUnsolicitedDialogs } from "../unsolicited-dialog-turn";
 import { setArtifactThemeMode, useArtifactThemeMode } from "../artifact-theme-prefs";
 import { assetFileName, downloadBase64, parseDataUrl } from "../utils/downloadBytes";
 
@@ -513,6 +514,10 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 		el.setAttribute("data-artifact-viewer", "open");
 		return () => el.removeAttribute("data-artifact-viewer");
 	}, [modal]);
+
+	// Covering the page (popup or fullscreen), it holds unsolicited dialogs until it stops.
+	// The docked panel does not: the task beside it is live, and it can stay open for hours.
+	useHoldUnsolicitedDialogs(modal);
 
 	const go = useCallback((delta: number) => {
 		// Drop the version pick with the artifact: paging back to an artifact must

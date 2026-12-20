@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useT } from "../i18n";
+import { useT, type TFunction } from "../i18n";
 import type { Task } from "../../shared/types";
 import { useOverlayLayer } from "../utils/useOverlayLayer";
 import { OverflowDotsIcon } from "../components/HeaderIcons";
@@ -9,7 +9,7 @@ import { isMac, isRemote } from "../utils/platform";
 import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
 import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_BODY_ATTR, DOCK_REGION_ATTR, dockedPanelIds, isTaskDockDrawerOpen, isTaskDockDrawerUnseen, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, resolveActiveTab, setTaskDockDrawerOpen, setTaskDockSeat, setTaskDockShown, subscribeTaskDocks, tabDomId, takeTaskDockDrawerReturn, useTaskDock, useTaskDockHidden } from "./dock-store";
 import { TOGGLE_DOCK_SHORTCUT } from "./side-panels-shortcut";
-import { getTaskPanelsRegistry, panelOpenable, panelTitle, type TaskPanelDef } from "./registry";
+import { getTaskPanelsRegistry, panelBadgeCount, panelOpenable, panelTitle, type TaskPanelDef } from "./registry";
 
 const DEFAULT_WIDTH = 560;
 const MIN_WIDTH = 360;
@@ -316,7 +316,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 
 	if (!show) {
 		if (covered || !canDock || tabs.length === 0 || !away) return null;
-		return <ShowDockButton taskId={taskId} buttonRef={showRef} floating={dev3} drawer={drawer} />;
+		return <ShowDockButton taskId={taskId} buttonRef={showRef} floating={dev3} drawer={drawer} panels={tabs.map((tab) => tab.def)} />;
 	}
 	const strip = showStrip && <DockTabs taskId={taskId} tabs={stripTabs} active={active} addable={addable} />;
 	const bodyElement = (
@@ -346,7 +346,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 					setTaskDockDrawerOpen(taskId, false, { moveFocus: !back });
 					back?.focus();
 				}}
-				className="absolute right-0 top-0 bottom-0 z-30 flex min-h-0 flex-col overflow-hidden bg-base shadow-[-1px_0_0_rgb(var(--border-default)),-16px_0_32px_-16px_rgb(0_0_0/0.45)]"
+				className="absolute right-0 top-0 bottom-0 z-30 flex min-h-0 flex-col overflow-hidden bg-raised shadow-[-1px_0_0_rgb(var(--border-default)),-16px_0_32px_-16px_rgb(0_0_0/0.45)]"
 				style={{ width: "min(520px, 62%)" }}
 			>
 				{strip}
@@ -388,13 +388,15 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 				ref={columnRef}
 				data-testid="task-dock"
 				{...{ [DOCK_REGION_ATTR]: "" }}
-				className="min-h-0 min-w-0 flex-shrink-0 overflow-hidden flex"
+				className={`min-h-0 min-w-0 flex-shrink-0 overflow-hidden flex ${dev3 ? "bg-raised" : ""}`}
 				style={{ width }}
 			>
 				{pinnedTab && (
 					<div data-testid="task-dock-pinned" role="region" aria-label={panelTitle(pinnedTab.def, t)} className="flex min-h-0 flex-shrink-0 flex-col border-r border-edge" style={{ width: PINNED_WIDTH }}>
 						<div className="flex flex-shrink-0 items-center border-b border-edge bg-raised px-1.5 py-1">
-							<span className="flex h-7 items-center truncate px-2.5 text-xs font-medium text-fg">{panelTitle(pinnedTab.def, t)}</span>
+							<span className="flex h-7 min-w-0 items-center px-2.5 text-xs font-medium text-fg">
+								<PanelTitle def={pinnedTab.def} taskId={taskId} title={panelTitle(pinnedTab.def, t)} />
+							</span>
 						</div>
 						<div ref={setPinnedBody} className="min-h-0 flex-1 flex flex-col" />
 					</div>
@@ -451,9 +453,9 @@ function DockTabs({ taskId, tabs, active, addable }: { taskId: string; tabs: rea
 								aria-controls={selected ? `task-dock-panel-${taskId}` : undefined}
 								tabIndex={selected ? 0 : -1}
 								onClick={() => activateTaskPanel(taskId, tab.def.id, { remember: !tab.def.foldable })}
-								className="min-w-0 truncate px-2.5 py-1 text-xs font-medium"
+								className="flex min-w-0 items-center px-2.5 py-1 text-xs font-medium"
 							>
-								{title}
+								<PanelTitle def={tab.def} taskId={taskId} title={title} />
 							</button>
 							{tab.def.closable !== false && (
 								// Mouse affordance only: keyboard users close the focused tab with Delete.
@@ -477,6 +479,49 @@ function DockTabs({ taskId, tabs, active, addable }: { taskId: string; tabs: rea
 			<HideDockButton taskId={taskId} />
 		</div>
 	);
+}
+
+const BADGE = "ml-1.5 flex-shrink-0 rounded-full bg-warning/20 px-1.5 text-micro font-bold leading-4 tabular-nums text-warning-strong";
+
+/** A tab's title and its count (Session: what waits on the user); the count's meaning is read with the title. */
+function PanelTitle({ def, taskId, title }: { def: TaskPanelDef; taskId: string; title: string }) {
+	if (!def.badge) return <span className="truncate">{title}</span>;
+	return <BadgedTitle def={def} taskId={taskId} title={title} />;
+}
+
+function BadgedTitle({ def, taskId, title }: { def: TaskPanelDef; taskId: string; title: string }) {
+	const t = useT();
+	const count = useSyncExternalStore(def.badge!.subscribe, () => panelBadgeCount(def, taskId));
+	return (
+		<>
+			<span className="truncate">
+				{title}
+				{count > 0 && <span className="sr-only">{`, ${badgeLabel(def, t, count)}`}</span>}
+			</span>
+			{count > 0 && <span aria-hidden="true" data-testid="task-dock-badge" className={BADGE}>{count}</span>}
+		</>
+	);
+}
+
+function badgeLabel(def: TaskPanelDef, t: TFunction, count: number): string {
+	try {
+		return def.badge!.label(t, count);
+	} catch {
+		return String(count);
+	}
+}
+
+/** The open panels' counts added up, for the Show pill while the dock is hidden. */
+function useBadgeTotal(taskId: string, panels: readonly TaskPanelDef[]): number {
+	const badged = useRef<TaskPanelDef[]>([]);
+	badged.current = panels.filter((def) => def.badge);
+	const key = badged.current.map((def) => def.id).join("\u0000");
+	const subscribe = useCallback((onChange: () => void) => {
+		const offs = badged.current.map((def) => def.badge!.subscribe(onChange));
+		return () => offs.forEach((off) => off());
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- resubscribe when the badged panels change
+	}, [key]);
+	return useSyncExternalStore(subscribe, () => badged.current.reduce((sum, def) => sum + panelBadgeCount(def, taskId), 0));
 }
 
 function useToggleKeys(): string {
@@ -523,9 +568,10 @@ function HideDockButton({ taskId }: { taskId: string }) {
  * floats top right in the empty margin; beside a terminal it takes a thin rail of its own, so it never
  * covers terminal cells.
  */
-function ShowDockButton({ taskId, buttonRef, floating, drawer }: { taskId: string; buttonRef: React.RefObject<HTMLButtonElement | null>; floating: boolean; drawer: boolean }) {
+function ShowDockButton({ taskId, buttonRef, floating, drawer, panels }: { taskId: string; buttonRef: React.RefObject<HTMLButtonElement | null>; floating: boolean; drawer: boolean; panels: readonly TaskPanelDef[] }) {
 	const t = useT();
 	const keys = useToggleKeys();
+	const waiting = useBadgeTotal(taskId, panels);
 	// An agent brought a panel to the front of the closed drawer: a dot says so, the drawer stays shut.
 	const unseen = useSyncExternalStore(subscribeTaskDocks, () => drawer && isTaskDockDrawerUnseen(taskId));
 	const label = withKeys(t("taskDock.show"), keys);
@@ -544,7 +590,7 @@ function ShowDockButton({ taskId, buttonRef, floating, drawer }: { taskId: strin
 			ref={buttonRef}
 			type="button"
 			onClick={show}
-			aria-label={unseen ? t("taskDock.showUnseen") : t("taskDock.show")}
+			aria-label={[unseen ? t("taskDock.showUnseen") : t("taskDock.show"), waiting > 0 && t.plural("taskDock.showWaiting", waiting)].filter(Boolean).join(", ")}
 			aria-expanded={drawer ? false : undefined}
 			title={label}
 			data-testid="task-dock-show"
@@ -554,6 +600,7 @@ function ShowDockButton({ taskId, buttonRef, floating, drawer }: { taskId: strin
 			<PanelGlyph />
 			{t("taskDock.showShort")}
 			{keys && <kbd className="rounded border border-edge px-1 font-sans text-micro text-fg-3">{keys}</kbd>}
+			{waiting > 0 && <span aria-hidden="true" data-testid="task-dock-show-badge" className={`${BADGE} -ml-0.5`}>{waiting}</span>}
 			{unseen && <span aria-hidden="true" data-testid="task-dock-show-unseen" className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-accent shadow-[0_0_0_2px_rgb(var(--surface-raised))]" />}
 		</button>
 	);

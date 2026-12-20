@@ -1,5 +1,6 @@
 import { api } from "../rpc";
 import { hasCompletionOffer, offerCompletion } from "../completion-offers";
+import { leaveCompletionSoundBatch } from "../task-sounds";
 import { toast } from "../toast";
 import { isProjectSilencedForDisplay } from "../sensitive-projects";
 import type { TFunction } from "../i18n";
@@ -138,6 +139,7 @@ export async function offerMergeCompletion(
 		const answer = offerCompletion({
 			taskId, projectId, kind: "merge", branchName,
 			dialogInfo: info,
+			...(force ? { asksAtOnce: true } : {}),
 			signal: abort.signal,
 		});
 		if (isNew) onOffered?.();
@@ -151,10 +153,15 @@ export async function offerMergeCompletion(
 		abort.cleanup();
 	}
 
+	// Not completing here: a chime batch the list's Complete put this task in must not outlive it.
 	// Resolved elsewhere (second window / remote browser): the dialog auto-closed.
-	if (abort.signal.aborted) return "aborted";
+	if (abort.signal.aborted) {
+		leaveCompletionSoundBatch(taskId);
+		return "aborted";
+	}
 	// Another in-renderer listener is already showing this exact prompt.
 	if (choice === null) return "deduped";
+	if (choice !== true) leaveCompletionSoundBatch(taskId);
 
 	if (choice === "manual") {
 		try {

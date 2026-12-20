@@ -6,8 +6,9 @@
  *   ~/.dev3.0/agent-accounts/claude/<id>/          — full CLAUDE_CONFIG_DIR per account
  *       .claude.json                               — per-account identity/trust/onboarding
  *       .credentials.json                          — per-account OAuth token (0600)
- *       everything else                            — symlinks into ~/.claude,
- *                                                    minus private entries (isPrivateClaudeEntry)
+ *       everything else                            — symlinks into ~/.claude, minus private
+ *                                                    (isPrivateClaudeEntry) and transient
+ *                                                    (isTransientClaudeEntry) entries
  *       a symlink instead of a dir                 — a slot the user's own tool linked to its
  *                                                    folder: never scaffolded into, never removed
  *                                                    through (see isLinkedClaudeSlot)
@@ -176,9 +177,18 @@ const CLAUDE_PRIVATE_PATTERNS = [/credential/i, /^auth/i, /token/i, /\.key$/i];
 /** OS junk — no reason to share, just noise in the account dir. */
 const CLAUDE_IGNORED_ENTRIES = [".DS_Store", ".localized"];
 
+/** Files a running Claude Code holds for a moment: locks (`history.jsonl.lock`, `.oauth_refresh.lock`
+ *  and its `.owner`), atomic-write temps (`*.tmp.<pid>`) and pid files. A link to one outlives it and,
+ *  dangling, blocks every session of the account: a lock it can neither take nor clear. */
+const CLAUDE_TRANSIENT_PATTERNS = [/\.(lock|lck|pid)$/i, /\.lock\.owner$/i, /\.tmp(\.[0-9a-f]+)*$/i];
+
+export function isTransientClaudeEntry(entry: string): boolean {
+	return CLAUDE_TRANSIENT_PATTERNS.some((pattern) => pattern.test(entry));
+}
+
 /** Whether scaffolding links this ~/.claude entry into every managed account dir. */
 function isSharedClaudeEntry(entry: string): boolean {
-	return !isPrivateClaudeEntry(entry) && !CLAUDE_IGNORED_ENTRIES.includes(entry);
+	return !isPrivateClaudeEntry(entry) && !isTransientClaudeEntry(entry) && !CLAUDE_IGNORED_ENTRIES.includes(entry);
 }
 
 export function isPrivateClaudeEntry(entry: string): boolean {
@@ -1146,6 +1156,7 @@ export async function getActiveAgentDirSessionEnv(
 function scaffoldClaudeAccountDir(dir: string, paths: AccountPaths): void {
 	if (isLinkedClaudeSlot(dir)) return; // the user's own folder: never fill it with links into ~/.claude
 	mkdirSync(dir, { recursive: true });
+	removeDanglingTransientLinks(dir);
 	let entries: string[] = [];
 	try {
 		entries = readdirSync(paths.claudeHome);
@@ -1169,6 +1180,69 @@ function scaffoldClaudeAccountDir(dir: string, paths: AccountPaths): void {
 	}
 	removeStalePrivateLinks(dir, paths);
 	warnOnUnresolvableOutputStyle(dir);
+}
+
+/** Older builds linked whatever lock or temp file ~/.claude held at that moment. Once Claude Code
+ *  released it the link dangles, and Claude Code can neither take nor clear the lock behind it.
+ *  Only such a dangling link goes: a live link, a real file or dir, and ~/.claude stay untouched. */
+function removeDanglingTransientLinks(dir: string): void {
+	let entries: string[] = [];
+	try {
+		entries = readdirSync(dir);
+	} catch {
+		return; // no account dir yet
+	}
+	for (const entry of entries) {
+		if (!isTransientClaudeEntry(entry)) continue;
+		const linkPath = join(dir, entry);
+		try {
+			if (!lstatSync(linkPath).isSymbolicLink() || !isDanglingLink(linkPath)) continue;
+			if (unlinkSymlinkOnly(linkPath)) log.info("Removed dangling link to a transient claude file", { entry });
+		} catch (err) {
+			log.warn("Failed to remove dangling transient link", { entry, error: String(err) });
+		}
+	}
+}
+
+/** Plain `unlink`, never the rmdir fallback of `unlinkLinkedSlot`: in the gap after the lstat a
+ *  concurrent healer may have removed the link and Claude Code taken a mkdir-style lock in its
+ *  place. A directory there now (EISDIR/EPERM) is that live lock and stays; ENOENT means done. */
+export function unlinkSymlinkOnly(path: string): boolean {
+	try {
+		unlinkSync(path);
+		return true;
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException).code;
+		if (code === "ENOENT" || code === "EISDIR" || code === "EPERM") return false;
+		throw err;
+	}
+}
+
+function isDanglingLink(linkPath: string): boolean {
+	try {
+		statSync(linkPath);
+		return false;
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException).code;
+		return code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP";
+	}
+}
+
+/** Startup pass over every managed Claude account dir, registered or staged, so a pane resumed
+ *  without a fresh launch is healed too. A linked slot is the user's own folder and is skipped. */
+export function healClaudeAccountDirs(paths: AccountPaths = defaultAccountPaths()): void {
+	const root = join(paths.accountsDir, "claude");
+	let ids: string[] = [];
+	try {
+		ids = readdirSync(root);
+	} catch {
+		return; // switcher never used
+	}
+	for (const id of ids) {
+		const dir = join(root, id);
+		if (isLinkedClaudeSlot(dir) || !isDirectory(dir)) continue;
+		removeDanglingTransientLinks(dir);
+	}
 }
 
 /** Entries that became private after an account was created still hold the old

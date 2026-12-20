@@ -21,6 +21,8 @@ export const MERGE_BATCH_ARM_MS = 600;
  * as one checklist grouped by project. Ticked rows complete with one chime; the rest
  * answer Not now. Rows come and go with the offer store, so a merge that lands while
  * it is open joins the list (unticked, marked New) and an offer answered elsewhere leaves it.
+ * A New row the user never ticked is not answered: the list opens afresh with it, still unticked
+ * and New, so a second Complete click cannot finish a task nobody looked at.
  */
 export function MergeCompletionBatchHost({ sessionId, offers, onShown }: {
 	/** Stable while the list stays open: the dialog's turn and its ticks belong to it. */
@@ -29,15 +31,24 @@ export function MergeCompletionBatchHost({ sessionId, offers, onShown }: {
 	/** The list is on screen: the single dialog it replaces may close. */
 	onShown: () => void;
 }) {
-	// Takes a free turn at once, as the single merge dialog it grows out of did.
+	// Takes a free turn at once, as the single merge dialog it grows out of did. It holds
+	// queued agent requests while the user works through it, as that dialog did by leaving
+	// the turn free (`agentRequestsHeldForInput`): without it they would approve themselves mid-list.
 	const onScreen = useUnsolicitedDialogTurn(`merge-batch:${sessionId}`, true, true, { waitForQuiet: false });
+	// Bumped by each answer: rows left unanswered get a fresh, re-armed list and stay New there.
+	const [round, setRound] = useState<{ n: number; carried: ReadonlySet<string> }>({ n: 0, carried: new Set() });
 	const latestShown = useRef(onShown);
 	latestShown.current = onShown;
 	useEffect(() => { if (onScreen) latestShown.current(); }, [onScreen]);
 	if (!onScreen || offers.length === 0) return null;
 	return (
 		<AgentRequestDialogScope>
-			<MergeCompletionBatchModal offers={offers} />
+			<MergeCompletionBatchModal
+				key={round.n}
+				offers={offers}
+				carried={round.carried}
+				onAnswered={(left) => setRound((prev) => ({ n: prev.n + 1, carried: new Set(left) }))}
+			/>
 		</AgentRequestDialogScope>
 	);
 }
@@ -59,14 +70,25 @@ function groupByProject(offers: readonly CompletionOffer[]): ProjectGroup[] {
 	return [...groups.values()];
 }
 
-export function MergeCompletionBatchModal({ offers }: { offers: readonly CompletionOffer[] }) {
+export function MergeCompletionBatchModal({ offers, carried, onAnswered }: {
+	offers: readonly CompletionOffer[];
+	/** New rows an earlier answer left pending: they open unticked and New again. */
+	carried?: ReadonlySet<string>;
+	/** The answer settled every row but `left`: New rows the user never ticked. */
+	onAnswered?: (left: string[]) => void;
+}) {
 	const t = useT();
 	const [shownAt] = useState(() => Date.now());
+	const [isArmed, setIsArmed] = useState(false);
+	useEffect(() => {
+		const timer = setTimeout(() => setIsArmed(true), MERGE_BATCH_ARM_MS);
+		return () => clearTimeout(timer);
+	}, []);
 	const [aside, setAside] = useState(false);
 	const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
-	const [included, setIncluded] = useState<ReadonlySet<string>>(() => new Set(offers.filter((o) => o.offeredAt <= shownAt).map((o) => o.id)));
+	const isNew = (o: CompletionOffer) => o.offeredAt > shownAt || carried?.has(o.id) === true;
+	const [included, setIncluded] = useState<ReadonlySet<string>>(() => new Set(offers.filter((o) => !isNew(o)).map((o) => o.id)));
 	const answered = useRef(false);
-	const armed = () => Date.now() - shownAt >= MERGE_BATCH_ARM_MS;
 
 	const ids = offers.map((o) => o.id);
 	const selected = ids.filter((id) => included.has(id)).length;
@@ -76,8 +98,13 @@ export function MergeCompletionBatchModal({ offers }: { offers: readonly Complet
 		if (answered.current) return;
 		answered.current = true;
 		const completing = complete ? offers.filter((o) => included.has(o.id)) : [];
+		// Not now suppresses a row until its branch merges again, which may never happen: an
+		// unticked New row keeps asking, unless it is all the list shows and Not now means it.
+		const onlyNew = offers.every(isNew);
+		const answering = offers.filter((o) => !isNew(o) || included.has(o.id) || (onlyNew && !complete));
 		startCompletionSoundBatch(completing.map((o) => o.taskId));
-		for (const offer of offers) offer.answer(completing.includes(offer));
+		for (const offer of answering) offer.answer(completing.includes(offer));
+		onAnswered?.(offers.filter((o) => !answering.includes(o)).map((o) => o.id));
 	}
 
 	const toggle = (id: string) => setIncluded((prev) => {
@@ -151,7 +178,7 @@ export function MergeCompletionBatchModal({ offers }: { offers: readonly Complet
 						key={group.projectId}
 						group={group}
 						included={included}
-						shownAt={shownAt}
+						isNew={isNew}
 						expandedIds={expandedIds}
 						onToggle={toggle}
 						onToggleExpanded={toggleExpanded}
@@ -161,22 +188,24 @@ export function MergeCompletionBatchModal({ offers }: { offers: readonly Complet
 			</div>
 
 			<div className="px-6 pt-3 pb-5 space-y-3 shrink-0 border-t border-edge">
-				{selected < offers.length && <p className="text-fg-3 text-xs" data-testid="merge-batch-unticked-note">{t("mergeBatch.untickedNote")}</p>}
-				<div className="flex flex-wrap items-center justify-end gap-2">
+				{offers.some((o) => !isNew(o) && !included.has(o.id)) && <p className="text-fg-3 text-xs" data-testid="merge-batch-unticked-note">{t("mergeBatch.untickedNote")}</p>}
+				{/* No autofocus: a stray Enter must not answer every row, as the single dialog it replaces never did. */}
+				<div className={`flex flex-wrap items-center justify-end gap-2 transition-opacity duration-150 ${isArmed ? "" : "opacity-60"}`}>
 					<button
 						type="button"
+						aria-disabled={!isArmed || undefined}
 						data-testid="merge-batch-not-now"
-						onClick={() => { if (armed()) finish(false); }}
+						onClick={() => { if (isArmed) finish(false); }}
 						className="px-4 py-2 text-sm whitespace-nowrap rounded-lg text-fg-2 hover:text-fg hover:bg-overlay-hover transition-colors active:scale-[0.96]"
 					>
 						{t("app.branchMergedNotNow")}
 					</button>
 					<button
 						type="button"
-						autoFocus
+						aria-disabled={!isArmed || undefined}
 						data-testid="merge-batch-complete"
 						disabled={selected === 0}
-						onClick={() => { if (armed()) finish(true); }}
+						onClick={() => { if (isArmed) finish(true); }}
 						className={`px-4 py-2 text-sm whitespace-nowrap rounded-lg text-white transition-colors tabular-nums ${
 							selected === 0 ? "bg-fg-muted/40 cursor-not-allowed" : "bg-accent-fill hover:bg-accent-fill-hover active:scale-[0.96]"
 						}`}
@@ -189,10 +218,10 @@ export function MergeCompletionBatchModal({ offers }: { offers: readonly Complet
 	);
 }
 
-function ProjectRows({ group, included, shownAt, expandedIds, onToggle, onToggleExpanded, onOpenTask }: {
+function ProjectRows({ group, included, isNew, expandedIds, onToggle, onToggleExpanded, onOpenTask }: {
 	group: ProjectGroup;
 	included: ReadonlySet<string>;
-	shownAt: number;
+	isNew: (offer: CompletionOffer) => boolean;
 	expandedIds: ReadonlySet<string>;
 	onToggle: (id: string) => void;
 	onToggleExpanded: (id: string) => void;
@@ -211,7 +240,7 @@ function ProjectRows({ group, included, shownAt, expandedIds, onToggle, onToggle
 						key={offer.id}
 						offer={offer}
 						checked={included.has(offer.id)}
-						late={offer.offeredAt > shownAt}
+						late={isNew(offer)}
 						expanded={expandedIds.has(offer.id)}
 						onToggle={() => onToggle(offer.id)}
 						onToggleExpanded={() => onToggleExpanded(offer.id)}

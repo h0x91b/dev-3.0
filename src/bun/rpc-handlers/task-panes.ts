@@ -28,7 +28,7 @@ import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { buildTaskLifecycleEnv } from "./shared-pure";
 import { auxPaneTitle, auxPurposeOfCommand } from "../task-aux-panes";
 import { sameSplitShape } from "../../shared/main-half-layout";
-import { markMainHalfManual, reapplyMainHalfLayout } from "../main-half-layout";
+import { markTmuxMainHalfManual, reapplyMainHalfLayout } from "../main-half-layout";
 import { listNativeTaskAgents } from "../native-agent-attribution";
 import { stopOpenCodeServer, stopOpenCodeServers } from "../opencode-server";
 import {
@@ -389,7 +389,7 @@ async function tmuxPaneAction(task: Task, action: TaskPaneAction): Promise<TaskP
 			// bestEffort: a single-pane window has nobody to trade with and tmux says so
 			// rather than no-opping — that is not a failure worth surfacing.
 			await tmux.swapPaneStep(tmuxSession, action.step, { socket, bestEffort: true });
-			await markMainHalfManual(task, socket);
+			await markTmuxMainHalfManual(task, socket);
 			break;
 		}
 		case "close": {
@@ -402,19 +402,19 @@ async function tmuxPaneAction(task: Task, action: TaskPaneAction): Promise<TaskP
 		}
 		case "resize": {
 			await tmux.resizePaneDirection(tmuxSession, action.direction, action.amount ?? 5, { socket });
-			await markMainHalfManual(task, socket);
+			await markTmuxMainHalfManual(task, socket);
 			break;
 		}
 		case "layoutPreset": {
 			const layout = paneLayoutPresetToSplitPreset(action.preset);
 			// paneLayoutPresetToSplitPreset returns the SplitTree name which is also the tmux name
 			await tmux.selectLayout(tmuxSession, layout, { socket });
-			await markMainHalfManual(task, socket);
+			await markTmuxMainHalfManual(task, socket);
 			break;
 		}
 		case "layoutCycle": {
 			await tmux.nextLayout(tmuxSession, { socket });
-			await markMainHalfManual(task, socket);
+			await markTmuxMainHalfManual(task, socket);
 			break;
 		}
 	}
@@ -448,11 +448,8 @@ async function nativePaneAction(task: Task, action: TaskPaneAction): Promise<Tas
 	const activePaneId = tree.activePaneId ?? "";
 	let updatedState: NativeTaskPanesState | null = null;
 	/** Publishes a layout the user shaped by hand; the main window is theirs from then on, unless nothing changed. */
-	const publishByHand = async (next: SplitTree) => {
-		const state = await setNativeTaskPaneLayout(taskId, next);
-		if (!sameSplitShape(next, tree)) await markMainHalfManual(task, pty.getSessionSocket(taskId));
-		return state;
-	};
+	const publishByHand = (next: SplitTree) =>
+		setNativeTaskPaneLayout(taskId, next, sameSplitShape(next, tree) ? {} : { mainHalf: "manual" });
 
 	switch (action.kind) {
 		case "splitH":
@@ -460,8 +457,7 @@ async function nativePaneAction(task: Task, action: TaskPaneAction): Promise<Tas
 			const orientation = paneActionToSplitOrientation(action.kind);
 			const fromPaneId = action.paneId ?? activePaneId;
 			if (!fromPaneId) throw new Error("No active pane to split from");
-			const { state } = await splitNativeTaskPane(taskId, fromPaneId, orientation, await splitContext(taskId));
-			await markMainHalfManual(task, pty.getSessionSocket(taskId));
+			const { state } = await splitNativeTaskPane(taskId, fromPaneId, orientation, { ...await splitContext(taskId), mainHalf: "manual" });
 			updatedState = state;
 			break;
 		}
