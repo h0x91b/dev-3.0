@@ -1,6 +1,6 @@
 import { sendRequest } from "./socket-client";
 import { LAUNCH_PREPARATION_REPORT_BUDGET_MS } from "../shared/launch-preparation";
-import { UNSOLICITED_DIALOG_IDLE_MS } from "../shared/agent-approval";
+import { LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS } from "../shared/agent-approval";
 
 const BASE_TIMEOUT_MS = 10 * 60 * 1000;
 const GRACE_MS = 2 * 60 * 1000;
@@ -36,7 +36,11 @@ export const IDLE_HINT_AFTER_MS = 3_000;
 export async function withWaitHeartbeat<T>(wait: Promise<T>): Promise<T> {
 	const started = Date.now();
 	const hint = setTimeout(() => {
-		process.stderr.write(`The app shows the dialog once nobody has typed or clicked in it for ${UNSOLICITED_DIALOG_IDLE_MS / 1000} seconds and no full-screen image or artifact viewer is open.\n`);
+		process.stderr.write(
+			`The app shows the dialog once nobody has typed or clicked in it for ${UNSOLICITED_DIALOG_IDLE_MS / 1000} seconds`
+			+ ` (a launch: a ${LAUNCH_DIALOG_SHORT_PAUSE_MS / 1000}-second pause once it has waited that long, and at ${LAUNCH_DIALOG_MAX_WAIT_MS / 1000} seconds regardless)`
+			+ " and no full-screen image or artifact viewer is open.\n",
+		);
 	}, IDLE_HINT_AFTER_MS);
 	const timer = setInterval(() => {
 		const minutes = Math.round((Date.now() - started) / 60_000);
