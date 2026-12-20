@@ -37,13 +37,27 @@ export function focusDecisionCard(card: HTMLElement): void {
 	card.focus({ preventScroll: true });
 }
 
-/** Where a decision was asked in the stream: one line pointing at its card in the dock. */
-export function DecisionMarker({ taskId, decisionKey }: { taskId: string; decisionKey: string }) {
+/**
+ * The stream's one line while the agent waits on the user (direction C): how many decisions, and where they are.
+ * It sits at the end of the turn; a click brings the first one forward in the dock.
+ */
+export function DecisionMarker({ taskId, decisionKey, count }: { taskId: string; decisionKey: string; count: number }) {
 	const t = useT();
 	return (
 		<p data-testid="harness-decision-marker" data-decision={decisionKey}>
-			<button type="button" className={`${FOCUS_RING} rounded-md text-xs text-accent hover:text-accent-emphasis`} onClick={() => showDecision(taskId, decisionKey)}>
-				{t(decisionKey === APPROVAL_DECISION ? "harness.decisionMarkerApproval" : "harness.decisionMarker")}
+			<button
+				type="button"
+				className={`${FOCUS_RING} flex min-h-9 w-full items-center gap-2.5 rounded-[0.625rem] bg-warning/10 px-3 py-2 text-left text-sm-plus font-semibold text-warning-strong transition-colors hover:bg-warning/15 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]`}
+				onClick={() => showDecision(taskId, decisionKey)}
+			>
+				<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+					<path d="M2 9.5l1.8-6h8.4l1.8 6v3.5H2z" />
+					<path d="M2 9.5h3.5l1 1.5h3l1-1.5H14" />
+				</svg>
+				<span className="min-w-0 text-pretty">{t.plural("harness.decisionMarker", count)}</span>
+				<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+					<path d="M8 3v10M4 9l4 4 4-4" />
+				</svg>
 			</button>
 		</p>
 	);

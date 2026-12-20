@@ -13,8 +13,8 @@ import { InlineToolsContext, ItemScopeContext, itemPanelId, openHarnessItem, pub
 const COPIED_MS = 1500;
 const PATH_TOOLS = new Set(["read", "edit", "write"]);
 
-/** `not-run`: dev3 held the call back (the batch rule, a cancel): nothing failed. */
-export type ToolState = "running" | "done" | "failed" | "unfinished" | "not-run";
+/** `not-run`: dev3 held the call back (the batch rule, a cancel): nothing failed. `waiting`: its batch waits for the user's Run or Don't run. */
+export type ToolState = "running" | "done" | "failed" | "unfinished" | "not-run" | "waiting";
 
 /**
  * Which tool cards the reader opened, by call id, held by the view: the live card and the stored one that
@@ -121,10 +121,17 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 }
 
 /** The kit's verdict pill per tool state that carries a word. */
-const TOOL_STATE_PILL: Record<ToolState, string> = { running: "accent", failed: "danger", unfinished: "warning", "not-run": "warning", done: "" };
+const TOOL_STATE_PILL: Record<ToolState, string> = { running: "accent", failed: "danger", unfinished: "warning", "not-run": "warning", waiting: "warning", done: "" };
 
 function StatusGlyph({ state }: { state: ToolState }) {
 	if (state === "running") return <span aria-hidden="true" className="size-3 shrink-0 rounded-full border-2 border-fg-3 border-t-transparent motion-safe:animate-spin" />;
+	if (state === "waiting")
+		return (
+			<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5 shrink-0 text-warning-strong" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+				<circle cx="8" cy="8" r="5.8" />
+				<path d="M8 5v3.2l2 1.3" />
+			</svg>
+		);
 	const glyph = state === "done" ? "✓" : state === "failed" ? "✕" : "–";
 	const tone = state === "done" ? "text-success" : state === "failed" ? "text-danger" : "text-fg-muted";
 	return <span aria-hidden="true" className={`w-3 shrink-0 text-center text-xs ${tone}`}>{glyph}</span>;
@@ -138,7 +145,7 @@ const TAB_BOX = `whitespace-pre-wrap break-words pr-9 ${BOX}`;
 /** The state as a word, for every state but `done`. */
 export function useToolStateWord(state: ToolState): string | null {
 	const t = useT();
-	return state === "running" ? t("harness.toolRunning") : state === "failed" ? t("harness.toolFailed") : state === "unfinished" ? t("harness.toolNoResult") : state === "not-run" ? t("harness.toolNotRun") : null;
+	return state === "running" ? t("harness.toolRunning") : state === "failed" ? t("harness.toolFailed") : state === "unfinished" ? t("harness.toolNoResult") : state === "not-run" ? t("harness.toolNotRun") : state === "waiting" ? t("harness.toolWaiting") : null;
 }
 
 /** Plural keys per counted unit: plain, then capped ("100+ matches"). Spelled out so the keys stay greppable. */
@@ -152,7 +159,7 @@ const COUNT_KEYS = {
 /** The state as the row's outcome says it, lower-case beside "184 lines" and "0.1s". */
 function useToolOutcomeWord(state: ToolState): string | null {
 	const t = useT();
-	return state === "running" ? t("harness.toolOutcomeRunning") : state === "failed" ? t("harness.toolOutcomeFailed") : state === "unfinished" ? t("harness.toolOutcomeNoResult") : state === "not-run" ? t("harness.toolOutcomeNotRun") : null;
+	return state === "running" ? t("harness.toolOutcomeRunning") : state === "failed" ? t("harness.toolOutcomeFailed") : state === "unfinished" ? t("harness.toolOutcomeNoResult") : state === "not-run" ? t("harness.toolOutcomeNotRun") : state === "waiting" ? t("harness.toolOutcomeWaiting") : null;
 }
 
 /** A finished call's outcome and duration, right-aligned on its row: "184 lines · 0.1s", "exit 1 · 6.2s", "+12 −3 · 0.1s". */
@@ -176,7 +183,7 @@ export function ToolMeta({ name, args, result, state }: Pick<ToolCardProps, "nam
 	const outcome = state === "done" || (state === "failed" && count?.kind === "exit") ? counted : word;
 	const duration = result?.durationMs !== undefined && state !== "running" ? formatDuration(result.durationMs, locale) : null;
 	if (!outcome && !stat && !duration) return null;
-	const tone = state === "failed" ? "text-danger-strong" : state === "unfinished" ? "text-warning-strong" : "text-fg-3";
+	const tone = state === "failed" ? "text-danger-strong" : state === "waiting" ? "font-medium text-warning-strong" : state === "unfinished" ? "text-warning-strong" : "text-fg-3";
 	return (
 		<span className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${tone}`} data-testid="harness-tool-meta">
 			{stat && state === "done" ? (

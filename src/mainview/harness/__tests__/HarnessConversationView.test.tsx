@@ -1475,7 +1475,7 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		}
 	});
 
-	it("shows a held batch's calls as not run, also where a Stop aborted them, and a call outside it as failed (review 2590 N5)", async () => {
+	it("shows a held batch's calls as waiting, then not run, also where a Stop aborted them, and a call outside it as failed (review 2590 N5)", async () => {
 		const aborted = { text: "Operation aborted", isError: true };
 		const message = {
 			id: "a1",
@@ -1491,7 +1491,8 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0], message], approval: heldOnly }));
 		renderView();
 		await screen.findByTestId("harness-approval");
-		expect(screen.getAllByTestId("harness-tool-card").map((card) => card.dataset.state)).toEqual(["not-run", "not-run", "failed"]);
+		// While the batch waits, its calls wait too (parity slice 8); once decided they read as not run.
+		expect(screen.getAllByTestId("harness-tool-card").map((card) => card.dataset.state)).toEqual(["waiting", "waiting", "failed"]);
 		cleanup();
 		// Once decided, the record still names the batch it held.
 		const record = { id: "r1", role: "approval" as const, at: "", decision: "deny" as const, parked: ["c-bash", "c-read"], blocks: [] };
@@ -2466,7 +2467,7 @@ describe("HarnessConversationView decision dock (slice 3a)", () => {
 		expect(docked.contains(older)).toBe(false);
 		const marker = screen.getByTestId("harness-decision-marker");
 		expect(marker.getAttribute("data-decision")).toBe("question:ask-2");
-		expect(marker).toHaveTextContent("Waiting on you · answer above the message box");
+		expect(marker).toHaveTextContent("Waiting on you · 1 decision, above the message box");
 		expect(docked.compareDocumentPosition(input()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		// Never focused on its own: the reader keeps their place.
 		expect(docked.contains(document.activeElement)).toBe(false);
@@ -2489,7 +2490,8 @@ describe("HarnessConversationView decision dock (slice 3a)", () => {
 		expect(tabs.map((tab) => tab.textContent)).toEqual(["Run the calls?", "Which database?"]);
 		expect(tabs[0].getAttribute("aria-selected")).toBe("true");
 		expect(within(docked).getByRole("tabpanel")).toContainElement(within(docked).getByTestId("harness-approval"));
-		expect(screen.getAllByTestId("harness-decision-marker").map((marker) => marker.getAttribute("data-decision"))).toEqual(["question:ask-2", "approval"]);
+		// One line in the stream for both, pointing at the one in front (parity slice 8).
+		expect(screen.getAllByTestId("harness-decision-marker").map((marker) => marker.getAttribute("data-decision"))).toEqual(["approval"]);
 
 		tabs[0].focus();
 		fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
@@ -2504,10 +2506,10 @@ describe("HarnessConversationView decision dock (slice 3a)", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
 		renderView();
 		await screen.findByTestId("harness-decision-dock");
-		const marker = screen.getAllByTestId("harness-decision-marker").find((node) => node.getAttribute("data-decision") === "question:ask-2") as HTMLElement;
-		fireEvent.click(within(marker).getByRole("button"));
-		expect(screen.getByRole("tab", { name: "Which database?" }).getAttribute("aria-selected")).toBe("true");
-		expect((document.activeElement as HTMLElement).dataset.testid).toBe("harness-question");
+		fireEvent.click(screen.getByRole("tab", { name: "Which database?" }));
+		fireEvent.click(within(screen.getByTestId("harness-decision-marker")).getByRole("button"));
+		expect(screen.getByRole("tab", { name: "Run the calls?" }).getAttribute("aria-selected")).toBe("true");
+		expect((document.activeElement as HTMLElement).dataset.testid).toBe("harness-approval");
 		expect(document.activeElement?.tagName).not.toBe("BUTTON");
 	});
 
@@ -2613,11 +2615,27 @@ describe("HarnessConversationView decision dock (slice 3a)", () => {
 		await waitFor(() => expect((document.activeElement as HTMLElement).dataset.testid).toBe("harness-question"));
 	});
 
-	it("says which kind of decision a marker stands for", async () => {
+	it("says how many decisions wait in one line at the end of the stream, and the parked call reads as waiting (parity slice 8)", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, approval }));
 		renderView();
 		await screen.findByTestId("harness-decision-dock");
-		expect(screen.getAllByTestId("harness-decision-marker").map((marker) => marker.textContent)).toEqual(["Waiting on you · answer above the message box", "Waiting on you · Run or Don't run, above the message box"]);
+		const marker = screen.getByTestId("harness-decision-marker");
+		expect(marker).toHaveTextContent("Waiting on you · 2 decisions, above the message box");
+		const transcript = screen.getByTestId("harness-transcript");
+		const rows = within(transcript).getAllByTestId("harness-stream-row");
+		expect(rows[rows.length - 1]).toContainElement(marker);
+		const parked = screen.getAllByTestId("harness-tool-card").find((card) => card.dataset.toolCallId === "c-bash") as HTMLElement;
+		expect(parked.dataset.state).toBe("waiting");
+		expect(within(parked).getByTestId("harness-tool-meta")).toHaveTextContent("waiting for you");
+		expect(within(parked).queryByText(/No result|Not run/i)).toBeNull();
+	});
+
+	it("lets a parked call read as not run once its batch is no longer waiting", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: { ...approval, expired: "head" } }));
+		renderView();
+		await screen.findByTestId("harness-approval");
+		const parked = screen.getAllByTestId("harness-tool-card").find((card) => card.dataset.toolCallId === "c-bash" && card.closest("[data-testid=harness-agent-message]")) as HTMLElement;
+		expect(parked.dataset.state).toBe("not-run");
 	});
 });
 
