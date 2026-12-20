@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { pastedPiece, PROMPT_SEPARATOR } from "../../../shared/harness-conversation";
-import { type ContextDraft, type ContextProjectedEntry, formatContextList, listContext, planContextEdits, readFolded } from "../context-edit";
+import { type ContextDraft, contextExtension, type ContextProjectedEntry, formatContextList, listContext, planContextEdits, readFolded } from "../context-edit";
 import { type BlockFoldRecord, fencedSpans, FOLD_ENTRY_TYPE, foldedContent, readBlock, userBlocks } from "../context-fold";
 import { isGatedTool } from "../approvals";
 
@@ -46,6 +46,16 @@ describe("blocks in a user message", () => {
 		// A longer fence is closed only by one at least as long; a tilde fence never by backticks.
 		expect(fencedSpans("````\n```\n````").map((s) => [s.bodyStart, s.bodyEnd])).toEqual([[5, 8]]);
 		expect(fencedSpans("~~~\n```\n~~~")).toHaveLength(1);
+	});
+
+	it("never lets a fence the user left open swallow their words and the A2 paste after it (review 2711 W2)", () => {
+		const open = "here is my config:\n```\nkey7 = 1\nnote: do NOT change key7";
+		const text = [open, pastedPiece(log)].join(PROMPT_SEPARATOR);
+		const spans = fencedSpans(text);
+		expect(spans.map((span) => text.slice(span.start, span.end))).toEqual([pastedPiece(log)]);
+		const [block] = userBlocks(text);
+		const folded = foldedContent("u1", text, [{ kind: "block", target: "u1", block, summary: "s", freedTokens: 0 }]) as string;
+		expect(folded.startsWith(`${open}${PROMPT_SEPARATOR}[Folded by the agent`)).toBe(true);
 	});
 
 	it("numbers fences and images in order of appearance", () => {
@@ -97,6 +107,22 @@ describe("folding a block (request 1)", () => {
 		expect(listContext(committed(history(two), [...first, ...second]), []).items.map((item) => item.id)).toEqual([]);
 	});
 
+	it("lets a second call in the same run fold the same message again, replacing the queued edit, counted once (review 2711 N1)", async () => {
+		const two = `${prompt}${PROMPT_SEPARATOR}${pastedPiece(log.replaceAll("GET", "PUT"))}`;
+		const tools = new Map<string, { execute: (...args: unknown[]) => Promise<{ content: { text: string }[] }> }>();
+		const handlers = new Map<string, () => unknown>();
+		contextExtension()({ on: (event: string, fn: () => unknown) => handlers.set(event, fn), registerTool: (tool: { name: string }) => tools.set(tool.name, tool as never) } as never);
+		const ctx = { sessionManager: { buildSessionProjection: () => ({ entries: history(two) }) } };
+		const edit = (id: string, text: string) => tools.get("context_edit")!.execute("c", { edits: [{ id, action: "fold", text }] }, undefined, undefined, ctx);
+		expect((await edit("u1/b1", "the GET log")).content[0].text).toMatch(/^Queued 1 edit /);
+		expect((await edit("u1/b2", "the PUT log")).content[0].text).toMatch(/^Queued 1 edit /);
+		const { entries } = handlers.get("turn_end")!() as { entries: ContextDraft[] };
+		expect(entries.map((draft) => draft.type)).toEqual(["custom", "context_edit", "custom"]);
+		const content = (entries[1] as Extract<ContextDraft, { type: "context_edit" }>).replacement?.content as string;
+		expect(content).toContain("Summary: the GET log");
+		expect(content).toContain("Summary: the PUT log");
+	});
+
 	it("folds an image into text, the message's other blocks untouched", () => {
 		const content = [{ type: "text", text: typed }, { type: "image", data: "A".repeat(100), mimeType: "image/png" }];
 		const result = drafts(planContextEdits(history(content), [], [{ id: "u1/b1", action: "fold", text: "a screenshot of the failing CI page" }]));
@@ -110,6 +136,9 @@ describe("folding a block (request 1)", () => {
 		expect(refusals(planContextEdits(history(), [], [{ id: "u1/b1", action: "fold" }]))).toEqual(["[u1/b1]: a fold needs a summary in text"]);
 		expect(refusals(planContextEdits(history(), [], [{ id: "u1/b1", action: "fold", text: "y".repeat(2_001) }]))).toEqual(["[u1/b1]: a fold's summary is at most 2000 characters"]);
 		expect(refusals(planContextEdits(history(), [], [{ id: "u1/b1", action: "fold", text: "a" }, { id: "u1/b1", action: "fold", text: "b" }]))).toEqual(["[u1/b1]: it is folded twice in this call"]);
+		// An alias of a block's number is no id at all, so one call never folds one block twice (review 2711 W1).
+		expect(refusals(planContextEdits(history(), [], [{ id: "u1/b01", action: "fold", text: "x" }]))).toEqual(["[u1/b01]: a fold takes the id of a block in a user message, like <entry>/b1, from context_list"]);
+		expect(refusals(planContextEdits(history(), [], [{ id: "u1/b0", action: "fold", text: "x" }]))[0]).toMatch(/a fold takes the id of a block/);
 		expect(refusals(planContextEdits(history(), [], [{ id: "u1", action: "drop" }]))[0]).toMatch(/a user message is never dropped or replaced/);
 		const queued = drafts(planContextEdits(history(), [], [{ id: "u1/b1", action: "fold", text: "a" }]));
 		expect(refusals(planContextEdits(history(), queued, [{ id: "u1/b1", action: "fold", text: "b" }]))).toEqual(["[u1/b1]: it is already folded"]);
@@ -126,6 +155,11 @@ describe("context_read", () => {
 		const result = drafts(planContextEdits(history(), [], [{ id: "u1/b1", action: "fold", text: "the log" }]));
 		return committed(history(), result);
 	};
+
+	it("says so when compaction took the folded message, not that it no longer matches (review 2711 N3)", () => {
+		const compacted = folded().filter((entry) => entry.sourceEntry.id !== "u1");
+		expect(readFolded(compacted, [], "u1/b1")).toEqual({ kind: "refused", text: "[u1/b1]: its message was compacted away, so the original is no longer in your context's reach." });
+	});
 
 	it("reads the original by line ranges, and says where to go on", () => {
 		const read = readFolded(folded(), [], "u1/b1", 1_000, 50);

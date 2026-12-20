@@ -44,10 +44,17 @@ paste's longest run, so a fence scan finds them by exact offsets.
 ## Risks
 
 - A fold of a message with images stores those images again inside the `context_edit` entry (pi needs the whole
-  content), so the session file grows by them once per fold of that message.
+  content), so the session file grows by them once per fold of that message. Folding four screenshots one per turn
+  stores them about six times over, so the tool's guideline asks for every block of a message in one call.
 - The real providers have not been tried with a rewritten user message. pi's projection sends the same shape a plain
   prompt has, and the fake endpoint accepts anything.
-- An unclosed fence is never a block, so a paste whose fence a user typed by hand and never closed cannot be folded.
+- An unclosed fence is never a block. When typed text leaves a fence open, the A2 paste after it is found by its
+  `Pasted text (N lines):` header: the fence line right under that header starts the paste's block instead of closing
+  the typed one. A typed fence the paste's fence cannot close (tildes, or one longer) still hides the paste, so that
+  paste cannot be folded; the user's words are never folded either way.
+- Older builds (N-2) ignore the `dev3-context-fold` entries, as pi does every plain custom entry, and never render a
+  user message's edit, so the message shows whole there. A model running on an older build still sees the marker,
+  which names `context_read`, a tool that build does not have.
 - The composer refuses messages over 100,000 characters (`MAX_MESSAGE_CHARS`). A 150 KB log therefore reaches a
   conversation only through a file or a tool, not a paste. Folding makes raising that limit possible, but it is not
   raised here.

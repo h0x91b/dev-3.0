@@ -322,7 +322,7 @@ export function planContextEdits(
 		if (edit.action === "fold") {
 			const fold = planFold(view, edit);
 			if (typeof fold === "string") refused.push(`[${edit.id}]: ${fold}`);
-			else if (claim(edit.id, "it is folded twice in this call")) {
+			else if (claim(blockId(fold.target, fold.block.n), "it is folded twice in this call")) {
 				newFolds.set(fold.target, [...(newFolds.get(fold.target) ?? []), fold]);
 				freedTokens += fold.freedTokens;
 			}
@@ -453,7 +453,7 @@ export function contextExtension(): ExtensionFactory {
 			description:
 				"Free context space: drop an earlier reply together with its tool results, replace an earlier tool result with a shorter summary, or fold a block inside a user message into your summary of it (the rest of the message stays word for word, and context_read reads the original back by lines). Ids come from context_list. A user message is never dropped or replaced, and your latest reply with its results cannot be edited. The edits take effect from your next call; the user's history is kept.",
 			promptSnippet: "Drop or shorten earlier replies and tool results, or fold big blocks in user messages, to free context",
-			promptGuidelines: ["Use context_edit only on entries you no longer need word for word, and send all your edits in one call."],
+			promptGuidelines: ["Use context_edit only on entries you no longer need word for word, and send all your edits in one call: fold every block of a message you are done with together, since each fold re-sends that message."],
 			parameters: {
 				type: "object",
 				properties: {
@@ -524,5 +524,8 @@ export function readFolded(entries: readonly ContextProjectedEntry[], pending: r
 	const ref = parseBlockId(id);
 	const fold = ref && view.foldsOf(ref.entryId).find((candidate) => candidate.block.n === ref.n);
 	if (!ref || !fold) return { kind: "refused", text: `Only a folded block can be read, by the id its marker names: [${id}] is not one.` };
-	return readBlock(view.byId.get(ref.entryId)?.sourceEntry.message?.content, fold.block, offset, limit);
+	// Its record outlives a compaction that took the message itself (review 2711 N3).
+	const source = view.byId.get(ref.entryId);
+	if (!source) return { kind: "refused", text: `[${id}]: its message was compacted away, so the original is no longer in your context's reach.` };
+	return readBlock(source.sourceEntry.message?.content, fold.block, offset, limit);
 }

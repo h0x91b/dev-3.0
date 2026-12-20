@@ -17,7 +17,8 @@ export const READ_MAX_LINES = 2_000;
 export const READ_MAX_CHARS = 40_000;
 
 const PASTE_HEADER = /^Pasted text \(\d+ lines?\):$/;
-const BLOCK_ID = /^(.+)\/b(\d+)$/;
+// Canonical numbers only: `b01` naming `b1` would let one call fold one block twice.
+const BLOCK_ID = /^(.+)\/b([1-9]\d*)$/;
 
 /** A foldable block of a user message. `part` is its index in the message's content (0 for a plain string). */
 export type UserBlock =
@@ -70,8 +71,13 @@ export function fencedSpans(text: string): { start: number; end: number; bodySta
 		} else {
 			const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
 			if (closing && closing[1][0] === open.char && closing[1].length >= open.length) {
-				spans.push({ start: open.start, end: lineEnd, bodyStart: open.bodyStart, bodyEnd: Math.max(open.bodyStart, at - 1) });
-				open = null;
+				if (previous && PASTE_HEADER.test(previous.text)) {
+					// Typed text left a fence open and an A2 paste starts here: that fence is never a block, the paste is.
+					open = { char: closing[1][0], length: closing[1].length, start: previous.start, bodyStart: Math.min(lineEnd + 1, text.length) };
+				} else {
+					spans.push({ start: open.start, end: lineEnd, bodyStart: open.bodyStart, bodyEnd: Math.max(open.bodyStart, at - 1) });
+					open = null;
+				}
 			}
 		}
 		previous = { start: at, text: line };

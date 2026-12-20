@@ -60,7 +60,10 @@ export function splitComposedPrompt(text: string, pieces: readonly PromptPiece[]
 	return { typed, parts, pastes };
 }
 
-/** The folds, each naming the pasted chip it is exactly, by the recorded pieces' offsets: never by parsing the text. */
+/**
+ * The folds, each naming the pasted chip it is exactly, by the recorded pieces' offsets: never by parsing the text.
+ * A `/skill:` message's `at` counts the expanded text, so no piece matches: its marker says "a code block" instead.
+ */
 export function pastedFolds(folds: readonly HarnessBlockFold[], pieces: readonly PromptPiece[]): HarnessBlockFold[] {
 	const spans = new Map<string, number>();
 	let at = 0;
