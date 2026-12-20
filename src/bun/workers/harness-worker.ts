@@ -9,7 +9,8 @@ import { heapStats } from "bun:jsc";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
-import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signOutWithoutRuntime } from "../harness/account-dir";
+import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
+import { applyChatgptCatalogs, catalogFailureReason, type ChatgptCatalogState } from "../harness/chatgpt-catalog";
 import {
 	HEARTBEAT_INTERVAL_MS,
 	type HarnessModelInfo,
@@ -30,6 +31,9 @@ const loading = new Set<string>();
 const abortedWhileLoading = new Set<string>();
 let piModule: Promise<PiModule> | null = null;
 let turnsServed = 0;
+/** This account's ChatGPT model lists, shared by its listings and turns (`chatgpt-catalog.ts`). */
+const chatgptCatalog: ChatgptCatalogState = {};
+const onCatalogError = (error: unknown) => post({ type: "catalog-error", reason: catalogFailureReason(error) });
 let sessionsCreated = 0;
 let sessionsCollected = 0;
 const sessionGone = new FinalizationRegistry<undefined>(() => {
@@ -95,8 +99,9 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 	}
 	try {
 		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
+		await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError });
 		const available = await runtime.getAvailable();
-		return { models: available.map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id })) };
+		return { models: signedInModels(available, (provider) => runtime.getProviderAuthStatus(provider)).map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id, ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}), ...(model.reasoning ? { thinkingLevels: pi.getSupportedThinkingLevels(model) } : {}), ...(model.input?.includes("image") ? { images: true as const } : {}) })) };
 	} catch (error) {
 		return { error: String((error as Error)?.message ?? error) };
 	}
@@ -240,7 +245,8 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	const handle = startHarnessTurn(
 		pi,
 		config.agentDir,
-		request.request,
+		// The task's own env still wins over the shell credentials handed back to its commands.
+		{ ...request.request, taskEnv: { ...config.toolEnv, ...request.request.taskEnv } },
 		(event) => post({ type: "event", runId, event }),
 		{
 			onSession: (session) => {
@@ -249,6 +255,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			},
 			whileLoadingCode,
 			onConfirm: (message) => post({ ...message, runId }),
+			prepareRuntime: (runtime) => applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError }),
 		},
 	);
 	live.set(runId, handle);

@@ -1,6 +1,6 @@
 import { act, render, waitFor } from "@testing-library/react";
 import { plainTaskLinks } from "../TaskSeqLink";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 
 vi.mock("../../confirm", () => ({
@@ -13,7 +13,7 @@ vi.mock("../../rpc", () => ({ api: { request: { getUnsavedWork: vi.fn(), resolve
 import { confirm, type ConfirmOptions } from "../../confirm";
 import { api } from "../../rpc";
 import { _resetCompletionOffersForTests, getCompletionOfferStyle, useCompletionAskOnScreen, hasCompletionOffer, offerAsksInDialog, offerCompletion, useCompletionOffers, setCompletionOfferStyle, type CompletionOfferAnswer, type CompletionOfferKind } from "../../completion-offers";
-import CompletionOfferDialogHost from "../CompletionOfferDialogHost";
+import CompletionOfferDialogHost, { _setMergeSettleMsForTests } from "../CompletionOfferDialogHost";
 import { setSensitiveProjectIds } from "../../sensitive-projects";
 import { setStreamerMode } from "../../streamer-mode";
 
@@ -50,7 +50,13 @@ function lastConfirmRaw(): ConfirmOptions {
 	return calls[calls.length - 1]![0];
 }
 
+// A lone merge offer's settle window is covered in merge-completion-batch.test.tsx.
+beforeEach(() => {
+	_setMergeSettleMsForTests(0);
+});
+
 afterEach(() => {
+	_setMergeSettleMsForTests(null);
 	_resetCompletionOffersForTests();
 	vi.clearAllMocks();
 });

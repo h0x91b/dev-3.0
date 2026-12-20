@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import type { AgentLaunchRequest, CodingAgent, GlobalSettings } from "../../shared/types";
@@ -56,13 +56,17 @@ vi.mock("../rpc", () => ({
 let pickerHooks: {
 	onChange?: (next: { agentId: string | null; configId: string | null }) => void;
 	onAccountChange?: (accountId: string | null | undefined) => void;
+	onThinkingLevelChange?: (level: string | null | undefined) => void;
+	taskThinkingLevel?: string | null;
 } = {};
 vi.mock("../components/AgentConfigPicker", () => ({
 	default: (props: {
 		onChange?: (next: { agentId: string | null; configId: string | null }) => void;
 		onAccountChange?: (accountId: string | null | undefined) => void;
+		onThinkingLevelChange?: (level: string | null | undefined) => void;
+		taskThinkingLevel?: string | null;
 	}) => {
-		pickerHooks = { onChange: props.onChange, onAccountChange: props.onAccountChange };
+		pickerHooks = { onChange: props.onChange, onAccountChange: props.onAccountChange, onThinkingLevelChange: props.onThinkingLevelChange, taskThinkingLevel: props.taskThinkingLevel };
 		return <div data-testid="agent-config-picker" />;
 	},
 }));
@@ -346,6 +350,32 @@ describe("AgentLaunchRequestModal", () => {
 		renderModal(makeRequest({ canAddVariants: false, sessionAction: { kind: "hibernate", paneCount: 1 } }));
 		await screen.findByRole("heading", { name: "Agent wants to hibernate this task" });
 		expect(screen.queryByTestId("approval-reason")).not.toBeInTheDocument();
+	});
+
+	it("says which task of a one-at-a-time bulk start this is, next to the agent's reason", async () => {
+		renderModal(makeRequest({ queuePosition: { index: 1, size: 4 }, reason: { text: "Triage picked these" } }));
+		expect(await screen.findByTestId("agent-launch-queue-position")).toHaveTextContent("Task 2 of 4 in this request");
+		expect(screen.getByTestId("approval-reason")).toHaveTextContent("Triage picked these");
+	});
+
+	it("says which task of a one-at-a-time bulk wake this is, on the resume and plain-shell dialogs", async () => {
+		const resume = renderModal(makeRequest({
+			canAddVariants: false, queuePosition: { index: 0, size: 2 },
+			resume: { panes: [{ agentId: "builtin-claude", configId: "claude-auto", sessionId: null, agentCmd: "claude" }] },
+		}));
+		await screen.findByRole("heading", { name: "Agent wants to resume this task's saved session" });
+		expect(screen.getByTestId("agent-launch-queue-position")).toHaveTextContent("Task 1 of 2 in this request");
+		resume.unmount();
+
+		renderModal(makeRequest({ canAddVariants: false, sessionAction: { kind: "wake-shell" }, queuePosition: { index: 1, size: 2 } }));
+		await screen.findByRole("heading", { name: "Agent wants to wake this task with a plain shell" });
+		expect(screen.getByTestId("agent-launch-queue-position")).toHaveTextContent("Task 2 of 2 in this request");
+	});
+
+	it("shows no queue position for a single start", async () => {
+		renderModal(makeRequest());
+		await screen.findByRole("heading");
+		expect(screen.queryByTestId("agent-launch-queue-position")).not.toBeInTheDocument();
 	});
 
 	it("shows a plain-shell wake request", async () => {
@@ -934,6 +964,27 @@ describe("AgentLaunchRequestModal — dev3", () => {
 		await waitFor(() => expect(accept).toBeEnabled());
 		await user.click(accept);
 		expect(onRespond).toHaveBeenCalledWith(true, expect.objectContaining({ variants: [{ agentId: "builtin-dev3", configId: "dev3-ask-changes" }] }));
+	});
+
+	it("sends the effort picked in the row with the launch (review 2680 S2)", async () => {
+		const user = userEvent.setup();
+		const { onRespond } = renderModal();
+		const accept = screen.getByTestId("agent-launch-accept");
+		await waitFor(() => expect(accept).toBeEnabled());
+		act(() => pickerHooks.onThinkingLevelChange?.("high"));
+		await user.click(accept);
+		expect(onRespond).toHaveBeenCalledWith(true, expect.objectContaining({ variants: [{ agentId: "builtin-dev3", configId: "dev3-ask-changes", harnessThinkingLevel: "high" }] }));
+	});
+
+	it("starts the effort row on the task's stored level, not Default (review 2680 delta N-b)", async () => {
+		renderModal(makeRequest({ taskThinkingLevel: "high" }));
+		await waitFor(() => expect(pickerHooks.taskThinkingLevel).toBe("high"));
+	});
+
+	it("offers Default when the task stores no level (review 2680 delta N-b)", async () => {
+		renderModal();
+		await waitFor(() => expect(screen.getByTestId("agent-config-picker")).toBeInTheDocument());
+		expect(pickerHooks.taskThinkingLevel).toBeNull();
 	});
 
 	it("blocks approval and holds the countdown while a dev3 row has no signed-in account (review-2583 W5)", async () => {

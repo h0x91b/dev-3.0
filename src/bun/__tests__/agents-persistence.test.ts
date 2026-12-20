@@ -100,7 +100,7 @@ describe("getAllAgents persistence", () => {
 		const persistedDefault = persisted
 			.find((agent) => agent.id === "builtin-codex")!
 			.configurations.find((config) => config.id === "codex-default")!;
-		expect(persistedDefault.groupLabel).toBe("GPT-6 Astra");
+		expect(persistedDefault.groupLabel).toBe("GPT-6.3 Astra");
 	});
 });
 

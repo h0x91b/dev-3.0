@@ -20,6 +20,9 @@ vi.mock("../../../rpc", () => ({
 			cancelHarnessSignIn: vi.fn(),
 			resetHarnessSignIn: vi.fn(),
 			closeHarnessSignIn: vi.fn(),
+			getHarnessContextLimits: vi.fn(),
+			setHarnessContextLimits: vi.fn(),
+			listHarnessModels: vi.fn(),
 		},
 	},
 }));
@@ -47,6 +50,7 @@ const SESSION: HarnessSignInState = {
 	providers: [
 		{ id: "anthropic", name: "Anthropic", oauth: { name: "Anthropic (Claude Pro/Max)", label: null, subscription: true }, apiKey: { name: "Anthropic API key" } },
 		{ id: "openai-codex", name: "OpenAI Codex", oauth: { name: "OpenAI (ChatGPT Plus/Pro)", label: null, subscription: true } },
+		{ id: "openai", name: "OpenAI", oauth: { name: "OpenAI (ChatGPT subscription)", label: "Sign in with ChatGPT", subscription: true } },
 		{ id: "google", name: "Google", apiKey: { name: "Gemini API key" } },
 	],
 	providerId: null,
@@ -82,6 +86,9 @@ function push(state: HarnessSignInState) {
 beforeEach(() => {
 	vi.clearAllMocks();
 	mockedApi.request.listHarnessAccounts.mockResolvedValue(ACCOUNTS);
+	mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: {}, piReserve: { global: null, models: {} } });
+	mockedApi.request.setHarnessContextLimits.mockImplementation(async ({ setting }) => ({ setting, piReserve: { global: null, models: {} } }));
+	mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "anthropic", id: "claude-x", name: "Claude X" }]);
 	mockedApi.request.openHarnessSignIn.mockResolvedValue(SESSION);
 	mockedApi.request.getHarnessSignIn.mockResolvedValue(null);
 	mockedApi.request.closeHarnessSignIn.mockResolvedValue(undefined);
@@ -142,6 +149,9 @@ describe("HarnessSignInModal", () => {
 		expect(screen.getByText("Add a dev3 harness account")).toBeTruthy();
 		expect(screen.getByRole("button", { name: /Sign in with Claude/ })).toBeTruthy();
 		expect(screen.getByRole("button", { name: /Sign in with ChatGPT \(Codex\)/ })).toBeTruthy();
+		// The two ChatGPT sign-ins name the same plan: dev3's own line says which route each takes (review 2705 N4).
+		expect(screen.getByTestId("harness-sign-in-oauth-openai-codex")).toHaveTextContent("Your ChatGPT plan, through the Codex backend");
+		expect(screen.getByTestId("harness-sign-in-oauth-openai")).toHaveTextContent(/^Sign in with ChatGPT \(OpenAI\)Your ChatGPT plan, through the OpenAI API$/);
 		const select = screen.getByTestId("harness-sign-in-key-provider") as HTMLSelectElement;
 		expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["Choose a provider", "Anthropic API key", "Gemini API key"]);
 		expect(select.value).toBe("");
@@ -236,5 +246,232 @@ describe("HarnessSignInModal", () => {
 		const title = await screen.findByRole("heading", { name: "Add a sign-in to Personal" });
 		const masked = title.querySelector(".streamer-private");
 		expect(masked?.textContent).toBe("Personal");
+	});
+});
+
+describe("context limits (H10c)", () => {
+	const openLimits = async (user: ReturnType<typeof userEvent.setup>, id = "a1") => {
+		await user.click(await screen.findByTestId(`context-limits-toggle-${id}`));
+		return screen.findByTestId(`context-limits-${id}`);
+	};
+
+	it("opens from the account row without making it the default, and saves a clamped value with a note", async () => {
+		const user = userEvent.setup();
+		renderBlock();
+		const toggle = await screen.findByTestId("context-limits-toggle-a2");
+		expect(toggle).toHaveTextContent("Context limits");
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		const panel = await openLimits(user, "a2");
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		expect(mockedApi.request.setDefaultHarnessAccount).not.toHaveBeenCalled();
+		// The panel sits beside the radio, not inside it.
+		expect(screen.getByTestId("harness-account-a2").contains(panel)).toBe(false);
+		const warn = within(panel).getByLabelText("Warn the agent at");
+		expect(warn).toHaveValue(70);
+		// What the percent is of, at the field itself.
+		expect(within(panel).getAllByText("% of context window")).toHaveLength(2);
+		await user.clear(warn);
+		await user.type(warn, "97{Enter}");
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenCalledWith({ accountId: "a2", setting: { soft: 0.9, hard: 0.95 } }));
+		expect(within(panel).getByTestId("context-limits-note")).toHaveTextContent("Set to 90%, the highest allowed. Compact at moved to 95% to stay 5 points above Warn.");
+		await waitFor(() => expect(toggle).toHaveTextContent("Context limits (custom)"));
+	});
+
+	it("puts the stored value back on Escape and saves nothing", async () => {
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		const compact = within(panel).getByLabelText("Compact at");
+		await user.clear(compact);
+		await user.type(compact, "70{Escape}");
+		expect(compact).toHaveValue(85);
+		expect(mockedApi.request.setHarnessContextLimits).not.toHaveBeenCalled();
+	});
+
+	it("adds a model override from the account's models, starting from the account's values, and removes it", async () => {
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
+		await user.click(await screen.findByRole("option", { name: "anthropic/claude-x" }));
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: { "anthropic/claude-x": { soft: 0.7, hard: 0.85 } } } }));
+		await user.click(await within(panel).findByRole("button", { name: "Remove the override for anthropic/claude-x" }));
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: {} } }));
+	});
+
+	it("adds a model the account does not list when typed as provider/id, and says so when it is not", async () => {
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
+		await user.type(await screen.findByRole("combobox"), "no-slash");
+		await user.click(screen.getByRole("option", { name: "Add “no-slash”" }));
+		expect(within(panel).getByTestId("context-limits-add-note")).toHaveTextContent("Type the model as provider/id");
+		expect(mockedApi.request.setHarnessContextLimits).not.toHaveBeenCalled();
+		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
+		await user.type(await screen.findByRole("combobox"), "local/my-model");
+		await user.click(screen.getByRole("option", { name: "Add “local/my-model”" }));
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: { "local/my-model": { soft: 0.7, hard: 0.85 } } } }));
+		expect(within(panel).getByTestId("context-limits-add-note")).toBeEmptyDOMElement();
+	});
+
+	it("says when the account's own pi settings set reserveTokens, and locks Compact at", async () => {
+		mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: {}, piReserve: { global: 4096, models: {} } });
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		expect(within(panel).getByTestId("context-limits-pi-global")).toHaveTextContent("reserveTokens (4,096 tokens), which replaces Compact at");
+		expect(within(panel).getByLabelText("Compact at")).toBeDisabled();
+		expect(within(panel).getByLabelText("Warn the agent at")).not.toBeDisabled();
+	});
+
+	it("shows where pi really compacts on a window too small for the stated limits", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([
+			{ provider: "small", id: "m", name: "Small", contextWindow: 64_000 },
+			{ provider: "big", id: "m", name: "Big", contextWindow: 1_000_000 },
+			{ provider: "mid", id: "m", name: "Mid", contextWindow: 128_000 },
+			{ provider: "wide", id: "m", name: "Wide", contextWindow: 200_000 },
+		]);
+		mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: { models: { "mid/m": { soft: 0.6, hard: 0.95 }, "wide/m": { soft: 0.7, hard: 0.85 } } }, piReserve: { global: null, models: {} } });
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		expect(await within(panel).findByTestId("context-limits-effective")).toHaveTextContent("Smaller windows compact earlier, to leave room for the reply: small/m (75%).");
+		expect(within(panel).getByTestId("context-limits-tokens-mid/m")).toHaveTextContent("On its 128k-token window pi compacts earlier, at 87% = 112k, and warns at 60% = 77k, to leave room for the reply.");
+		// Where the window fits the limits, the row still says what its percents are in tokens.
+		expect(within(panel).getByTestId("context-limits-tokens-wide/m")).toHaveTextContent("Warns at 70% = 140k and compacts at 85% = 170k of its 200k-token window.");
+		expect(within(panel).getByLabelText("wide/m: Compact at")).toHaveAccessibleDescription(/170k of its 200k-token window/);
+	});
+
+	it("gives a GPT Astra model on a 1.05M window a row on its built-in token limits, with no Remove, until an override replaces it", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([
+			{ provider: "vercel", id: "openai/gpt-astra", name: "Astra", contextWindow: 1_050_000 },
+			{ provider: "openai", id: "gpt-astra", name: "Astra", contextWindow: 272_000 },
+			{ provider: "small", id: "m", name: "Small", contextWindow: 64_000 },
+		]);
+		mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: { soft: 0.5, hard: 0.95 }, piReserve: { global: null, models: {} } });
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		const wide = await within(panel).findByTestId("context-limits-model-vercel/openai/gpt-astra");
+		expect(within(wide).getByTestId("context-limits-family-vercel/openai/gpt-astra")).toHaveTextContent("dev3 default for GPT Astra on windows of 316k tokens or more: warns at 220k and compacts at 300k.");
+		// The account's 50 / 95 do not apply: 220k and 300k of a 1.05M window.
+		expect(within(wide).getByLabelText("vercel/openai/gpt-astra: Warn the agent at")).toHaveValue(21);
+		expect(within(wide).getByTestId("context-limits-tokens-vercel/openai/gpt-astra")).toHaveTextContent("Warns at 21% = 220k and compacts at 29% = 300k of its 1.05M-token window.");
+		expect(within(wide).queryByRole("button", { name: /Remove the override/ })).toBeNull();
+		// On 272k there is no family default (review 2697 N2): no row, it runs on the account's values and can get an override.
+		expect(within(panel).queryByTestId("context-limits-model-openai/gpt-astra")).toBeNull();
+		const effective = within(panel).getByTestId("context-limits-effective");
+		expect(effective).toHaveTextContent("small/m");
+		expect(effective).toHaveTextContent("openai/gpt-astra");
+		expect(effective).not.toHaveTextContent("vercel/");
+		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
+		expect(await screen.findByRole("option", { name: "small/m" })).toBeInTheDocument();
+		expect(screen.queryByRole("option", { name: "vercel/openai/gpt-astra" })).toBeNull();
+		await user.keyboard("{Escape}");
+		// Editing one value stores an override; the other keeps its exact 300k, and no note claims it moved (review 2697 W1).
+		const warn = within(wide).getByLabelText("vercel/openai/gpt-astra: Warn the agent at");
+		await user.clear(warn);
+		await user.type(warn, "22{Enter}");
+		await waitFor(() =>
+			expect(mockedApi.request.setHarnessContextLimits).toHaveBeenCalledWith({ accountId: "a1", setting: { soft: 0.5, hard: 0.95, models: { "vercel/openai/gpt-astra": { soft: 0.22, hard: 300_000 / 1_050_000 } } } }),
+		);
+		expect(within(wide).queryByText(/moved to/)).toBeNull();
+		// The saved override resolves exactly: still 300k, not 29 % = 304.5k (review 2697 round-3 W1).
+		await waitFor(() => expect(within(wide).getByTestId("context-limits-tokens-vercel/openai/gpt-astra")).toHaveTextContent("Warns at 22% = 231k and compacts at 29% = 300k of its 1.05M-token window."));
+		expect(within(wide).getByRole("button", { name: "Remove the override for vercel/openai/gpt-astra" })).toBeInTheDocument();
+		// The 272k one's override starts from the account's values, not from 220k / 300k.
+		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
+		await user.click(await screen.findByRole("option", { name: "openai/gpt-astra" }));
+		await waitFor(() =>
+			expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({
+				accountId: "a1",
+				setting: { soft: 0.5, hard: 0.95, models: { "vercel/openai/gpt-astra": { soft: 0.22, hard: 300_000 / 1_050_000 }, "openai/gpt-astra": { soft: 0.5, hard: 0.95 } } },
+			}),
+		);
+	});
+
+	it("moves the other GPT Astra value only when the 5-point gap forces it, and says so then", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "vercel", id: "openai/gpt-astra", name: "Astra", contextWindow: 1_050_000 }]);
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		const warn = await within(panel).findByLabelText("vercel/openai/gpt-astra: Warn the agent at");
+		await user.clear(warn);
+		await user.type(warn, "29{Enter}");
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenCalledWith({ accountId: "a1", setting: { models: { "vercel/openai/gpt-astra": { soft: 0.29, hard: 0.34 } } } }));
+		expect(within(panel).getByText(/Compact at moved to 34%/)).toBeInTheDocument();
+	});
+
+	it("treats a GPT Astra model listed without a window as any other model, and seeds a typed Astra override from its family values", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([
+			{ provider: "openai", id: "gpt-astra", name: "Astra", contextWindow: 0 },
+			{ provider: "vercel", id: "openai/gpt-astra", name: "Astra", contextWindow: 1_050_000 },
+		]);
+		mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: { soft: 0.5, hard: 0.6 }, piReserve: { global: null, models: {} } });
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		await within(panel).findByTestId("context-limits-model-vercel/openai/gpt-astra");
+		// No window, no token conversion: no family row, and its override starts from the account's values.
+		expect(within(panel).queryByTestId("context-limits-model-openai/gpt-astra")).toBeNull();
+		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
+		await user.click(await screen.findByRole("option", { name: "openai/gpt-astra" }));
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { soft: 0.5, hard: 0.6, models: { "openai/gpt-astra": { soft: 0.5, hard: 0.6 } } } }));
+		// A typed key for a model with a window starts from the family's exact values.
+		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
+		await user.keyboard("vercel/openai/gpt-astra");
+		await user.click(await screen.findByRole("option", { name: "Add “vercel/openai/gpt-astra”" }));
+		await waitFor(() =>
+			expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({
+				accountId: "a1",
+				setting: { soft: 0.5, hard: 0.6, models: { "openai/gpt-astra": { soft: 0.5, hard: 0.6 }, "vercel/openai/gpt-astra": { soft: 220_000 / 1_050_000, hard: 300_000 / 1_050_000 } } },
+			}),
+		);
+	});
+
+	it("shows an overridden GPT Astra model as an ordinary override: the user's values, and Remove", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "openai", id: "gpt-astra", name: "Astra", contextWindow: 272_000 }]);
+		mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: { models: { "openai/gpt-astra": { soft: 0.5, hard: 0.6 } } }, piReserve: { global: null, models: {} } });
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		const row = await within(panel).findByTestId("context-limits-model-openai/gpt-astra");
+		await waitFor(() => expect(within(row).getByTestId("context-limits-tokens-openai/gpt-astra")).toHaveTextContent("Warns at 50% = 136k and compacts at 60% = 163k"));
+		expect(within(row).queryByTestId("context-limits-family-openai/gpt-astra")).toBeNull();
+		expect(within(row).getByRole("button", { name: "Remove the override for openai/gpt-astra" })).toBeInTheDocument();
+		expect(within(panel).getAllByTestId(/^context-limits-model-/)).toHaveLength(1);
+	});
+
+	it("leaves the effective point out where pi's own reserveTokens decides it", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "small", id: "m", name: "Small", contextWindow: 64_000 }]);
+		mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: { models: { "small/m": { soft: 0.6, hard: 0.85 } } }, piReserve: { global: null, models: { "small/m": 4096 } } });
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		await within(panel).findByTestId("context-limits-model-small/m");
+		await waitFor(() => expect(mockedApi.request.listHarnessModels).toHaveBeenCalled());
+		// pi's own reserve sets the compaction point: 64k − 4,096 is 94 %.
+		expect(await within(panel).findByTestId("context-limits-tokens-small/m")).toHaveTextContent("Warns at 60% = 38k; this account's pi settings compact at 94% = 60k of its 64k-token window.");
+		expect(within(panel).queryByTestId("context-limits-effective")).toBeNull();
+	});
+
+	it("flags a warning that pi's own reserveTokens compacts before (review 2697 N3)", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([
+			{ provider: "big", id: "m", name: "Big", contextWindow: 200_000 },
+			{ provider: "wide", id: "m", name: "Wide", contextWindow: 200_000 },
+		]);
+		mockedApi.request.getHarnessContextLimits.mockResolvedValue({
+			setting: { models: { "big/m": { soft: 0.9, hard: 0.95 }, "wide/m": { soft: 0.7, hard: 0.85 } } },
+			piReserve: { global: 10_000, models: { "big/m": 40_000 } },
+		});
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		// The model's own reserve beats the global one, as in pi: 200k − 40k is 80 %, under the 90 % warning.
+		expect(await within(panel).findByTestId("context-limits-tokens-big/m")).toHaveTextContent(
+			"This account's pi settings compact at 80% = 160k of its 200k-token window, before the warning at 90% = 180k can show. Set Warn below 80%.",
+		);
+		expect(within(panel).getByTestId("context-limits-tokens-wide/m")).toHaveTextContent("Warns at 70% = 140k; this account's pi settings compact at 95% = 190k of its 200k-token window.");
 	});
 });

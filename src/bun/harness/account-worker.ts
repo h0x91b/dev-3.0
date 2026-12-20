@@ -77,6 +77,8 @@ export interface HarnessAccountWorkerOptions {
 	baseEnv?: NodeJS.ProcessEnv;
 	policy?: Partial<HarnessWorkerPolicy>;
 	onStrayError?: (error: string) => void;
+	/** The ChatGPT model list could not be read; `reason` is already redacted (an HTTP status or an error class). */
+	onCatalogError?: (reason: string) => void;
 }
 
 /** The bundled pi's version, from the package.json the chunk build writes beside it; empty when unreadable. */
@@ -89,20 +91,35 @@ export function chunkPiVersion(chunkPath: string): string {
 	}
 }
 
+function definedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const [key, value] of Object.entries(env)) if (value !== undefined) out[key] = value;
+	return out;
+}
+
 /**
- * Worker env (design n1): dev3's env, then the account's, then what the harness forces. Like terminal pi,
- * a turn sees the user's own shell keys; a scoped QA board or a test sees only the account's.
+ * Worker env (design n1): dev3's env without any provider credential, then the account's, then what the harness forces.
+ * A dev3 account is exactly its auth.json: a key in the user's shell must never sign a turn in (H8 item 1).
  */
 export function harnessWorkerEnv(
 	baseEnv: NodeJS.ProcessEnv,
 	accountEnv: Record<string, string> | undefined,
 	agentDir: string,
 ): Record<string, string> {
-	let env: Record<string, string> = {};
-	for (const [key, value] of Object.entries(baseEnv)) if (value !== undefined) env[key] = value;
-	if (isolatesUserCredentials(baseEnv)) env = withoutUserCredentials(env);
+	const env = withoutUserCredentials(definedEnv(baseEnv));
 	// jiti would otherwise run its transform cache under $TMPDIR, which nothing hashes, instead of an extension's source.
 	return { ...env, ...accountEnv, PI_CODING_AGENT_DIR: agentDir, ...PI_PRIVACY_ENV, JITI_FS_CACHE: "false" };
+}
+
+/**
+ * The shell's credential variables `harnessWorkerEnv` hid from pi, handed back to the commands a turn runs, so `gh` or
+ * `aws` in the agent's shell work as in a terminal. None on a scoped QA board or in a test; never the user's `PI_*`.
+ */
+export function harnessToolEnv(baseEnv: NodeJS.ProcessEnv): Record<string, string> {
+	if (isolatesUserCredentials(baseEnv)) return {};
+	const all = definedEnv(baseEnv);
+	const kept = withoutUserCredentials(all);
+	return Object.fromEntries(Object.entries(all).filter(([key]) => !(key in kept) && !key.toUpperCase().startsWith("PI_")));
 }
 
 interface LiveTurn {
@@ -178,6 +195,7 @@ export class HarnessAccountWorker {
 			chunkPath: options.chunkPath,
 			agentDir: options.agentDir,
 			quickjsWasmPath: options.quickjsWasmPath,
+			toolEnv: harnessToolEnv(options.baseEnv ?? process.env),
 		};
 		this.worker = new Worker(options.workerPath, {
 			name: "dev3-harness",
@@ -192,6 +210,7 @@ export class HarnessAccountWorker {
 			else if (message.type === "stats") for (const waiter of this.statsWaiters.splice(0)) waiter(message.stats);
 			else if (message.type === "models") this.settleModels(message.requestId, message.models, message.error);
 			else if (message.type === "stray-error") options.onStrayError?.(message.error);
+			else if (message.type === "catalog-error") options.onCatalogError?.(message.reason);
 			else if (message.type === "loading-code") this.codeLoads = message.depth;
 			else if (message.type === "sign-in-providers" || message.type === "sign-out") this.settleRequest(message.requestId, message);
 			else if (message.type === "sign-in-prompt") this.signIns.get(message.loginId)?.handlers.onPrompt(message.prompt);
@@ -428,7 +447,7 @@ export class HarnessAccountWorker {
 		if (!turn) return;
 		this.live.delete(runId);
 		turn.clearDeadlines();
-		if (result.outcome === "interrupted" && !this.exited) this.tainted = true;
+		if ((result.outcome === "interrupted" || result.childrenHung) && !this.exited) this.tainted = true;
 		turn.resolve(turn.stopCause && !result.stopCause ? { ...result, stopCause: turn.stopCause } : result);
 		if (this.live.size === 0 && this.signIns.size === 0 && !this.exited) this.onIdle();
 	}

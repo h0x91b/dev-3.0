@@ -4,6 +4,7 @@
  * The pi module is never imported here: only types, which the bundler erases.
  */
 import { createHash } from "node:crypto";
+import { visibleApprovalText } from "../../shared/visible-text";
 import type { HarnessApprovalDecision, HarnessParkedCall } from "../../shared/harness-conversation";
 import type { HarnessLiveCall } from "./protocol";
 import type { ExtensionFactory } from "./turn";
@@ -11,6 +12,9 @@ import type { ExtensionFactory } from "./turn";
 /** The names dev3 gives its own extensions in a turn; pi loads each as `<inline:name>`. */
 export const ASK_USER_EXTENSION = "dev3-ask-user";
 export const TOOL_SEARCH_EXTENSION = "tool-search";
+export const SUBAGENT_EXTENSION = "dev3-subagent";
+export const CONTEXT_EXTENSION = "dev3-context";
+export const COMPACT_EXTENSION = "dev3-compact";
 
 /**
  * The tools that never wait for an approval, by identity: pi's own read-only built-ins, dev3's question and pi's
@@ -24,7 +28,17 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["ls", "builtin:ls"],
 	["ask_user", `<inline:${ASK_USER_EXTENSION}>`],
 	["tool_search", `<inline:${TOOL_SEARCH_EXTENSION}>`],
+	// Starting a subagent changes nothing by itself; each of its own changing calls is gated in its turn.
+	["subagent", `<inline:${SUBAGENT_EXTENSION}>`],
+	// They change only what the model is sent, never a file: the session file and the user's history keep everything.
+	["context_list", `<inline:${CONTEXT_EXTENSION}>`],
+	["context_edit", `<inline:${CONTEXT_EXTENSION}>`],
+	["context_read", `<inline:${CONTEXT_EXTENSION}>`],
+	// Summarises what the model is sent, never a file; it runs once the turn settles.
+	["compact", `<inline:${COMPACT_EXTENSION}>`],
 ]);
+
+const ASK_USER_TOOL_NAME = "ask_user";
 
 export const PARKED_REASON =
 	"Not run: it waits for the user's approval. If they approve, dev3 runs it itself and its output arrives as a message: do not call it again.";
@@ -51,6 +65,17 @@ export function isGatedTool(name: string, sourcePath: string | undefined): boole
 	return sourcePath === undefined || UNGATED_TOOLS.get(name) !== sourcePath;
 }
 
+/**
+ * dev3's context tools queue edits for the run they are called in; an approved batch runs before the next run starts,
+ * which would drop them unseen (review 2686 W1). dev3 does not run them for the model: it is told to call them again.
+ */
+export function runsOnlyInItsTurn(name: string, sourcePath: string | undefined): boolean {
+	return (name === "context_list" || name === "context_edit") && sourcePath === UNGATED_TOOLS.get(name);
+}
+
+/** What dev3 reports for a parked call it did not run on approval. */
+export const CALL_AGAIN_TEXT = "Not run: context tools only work inside your own turn. Call it again if you still need it.";
+
 function canonical(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(canonical);
 	if (value && typeof value === "object") {
@@ -66,23 +91,6 @@ function canonical(value: unknown): unknown {
 /** sha256 of a call's arguments, independent of key order: the same call parked and approved hashes the same. */
 export function argsHash(args: unknown): string {
 	return createHash("sha256").update(JSON.stringify(canonical(args ?? {}))).digest("hex");
-}
-
-/** Controls, bidi overrides, zero-width and other invisible code points: shown as `⟨U+XXXX⟩`, never rendered. */
-const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2028\u2029\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}]/gu;
-const WIDE_GAP = /[ \t\u00A0\u2000-\u200A\u202F\u205F\u3000]{40,}/g;
-const BLANK_RUN = /\n(?:[ \t]*\n){2,}/g;
-
-/**
- * The arguments as the card may show them: nothing that runs is hidden from the reader (review 2577 D1). Invisible
- * code points become visible escapes (a bidi override would reorder what is read), and blank lines or wide gaps
- * that could push a tail out of view become one marker naming their size.
- */
-export function visibleApprovalText(text: string): string {
-	return text
-		.replace(INVISIBLE, (char) => `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`)
-		.replace(BLANK_RUN, (run) => `\n⟨${run.split("\n").length - 2} blank lines⟩\n`)
-		.replace(WIDE_GAP, (gap) => `⟨${gap.length} spaces⟩`);
 }
 
 /**
@@ -125,6 +133,42 @@ function toolCalls(message: { content?: unknown }): ToolCallBlock[] {
 
 /** The user's answer to a live confirm; any failure to get one (a timeout, an abort, an error) is `park`. */
 export type LiveConfirmAnswer = "run" | "deny" | "park";
+
+/**
+ * One live confirm open at a time across a turn and its subagents (H9): the host shows one card per task. The rest
+ * wait in order; one whose turn stops while it waits gets `fallback` at once, never after the open one.
+ */
+export class ConfirmQueue {
+	private busy = false;
+	private readonly waiting: (() => void)[] = [];
+
+	run<T>(signal: AbortSignal, fallback: T, show: () => Promise<T>): Promise<T> {
+		return new Promise<T>((resolve) => {
+			const start = () => {
+				signal.removeEventListener("abort", onAbort);
+				this.busy = true;
+				// A show() that throws at once fails closed like one that rejects, and frees the queue (review 2674 N1).
+				Promise.resolve()
+					.then(show)
+					.then(resolve, () => resolve(fallback))
+					.finally(() => {
+						this.busy = false;
+						this.waiting.shift()?.();
+					});
+			};
+			const onAbort = () => {
+				const index = this.waiting.indexOf(start);
+				if (index < 0) return;
+				this.waiting.splice(index, 1);
+				resolve(fallback);
+			};
+			if (signal.aborted) return resolve(fallback);
+			if (!this.busy) return start();
+			signal.addEventListener("abort", onAbort, { once: true });
+			this.waiting.push(start);
+		});
+	}
+}
 export type LiveConfirm = (calls: HarnessLiveCall[]) => Promise<LiveConfirmAnswer>;
 /** A call's arguments as pi will hand them to `tool_call` (prepared, coerced, validated); throws where pi would fail the call. */
 export type ValidateArgs = (name: string, args: unknown) => unknown;
@@ -156,8 +200,10 @@ export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confi
 			const message = event.message as { role?: string; content?: unknown; stopReason?: string };
 			if (message.role !== "assistant" || !piRunsCalls(message) || parked.size > 0) return;
 			const calls = toolCalls(message);
-			if (calls.length === 0 || calls.some((call) => call.name === "ask_user")) return;
+			if (calls.length === 0) return;
 			const sources = new Map(pi.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
+			// Left to dev3's own question, which blocks its siblings; a call merely named so (a subagent has none) is not (review 2665 B1).
+			if (calls.some((call) => call.name === ASK_USER_TOOL_NAME && sources.get(call.name) === UNGATED_TOOLS.get(ASK_USER_TOOL_NAME))) return;
 			const gated = calls.map((call) => isGatedTool(call.name, sources.get(call.name)));
 			if (!gated.some(Boolean)) return;
 			const batch = calls.map((call, index) => ({ toolCallId: call.id, name: call.name, argsHash: argsHash(call.arguments), gated: gated[index], summary: callSummary(call.name, call.arguments) }));
@@ -218,6 +264,8 @@ export interface ApprovedRun {
 	args: unknown;
 	result: { content: unknown; details?: unknown };
 	isError: boolean;
+	/** pi's time for the call; absent on older runs. */
+	durationMs?: number;
 }
 
 export interface ApprovalDetails {

@@ -9,8 +9,9 @@ import type { GlobalSettings } from "./global-settings";
 import { taskUsesWorktree, type Project } from "./project";
 import type { Label } from "./labels-columns";
 import { getTaskOverview, taskSeqLabel } from "./task-display";
-import type { ApprovalBatch } from "../approval-batch";
+import type { ApprovalBatch, ApprovalQueuePosition } from "../approval-batch";
 import type { ApprovalReason } from "../approval-reason";
+import type { HarnessThinkingLevel } from "../harness-conversation";
 
 /** One row of the Launch modal: the agent + configuration to run, plus the
  *  per-launch managed account (`undefined` → the registry default; `null` → the
@@ -23,6 +24,8 @@ export interface LaunchVariant {
 	/** Per-launch AWS profile pick for a Bedrock agent: `undefined` → the agent's
 	 *  default; `null` → none; a name → that `ProviderSettings.profiles` entry. */
 	bedrockProfile?: string | null;
+	/** dev3's own harness only, saved as `Task.harnessThinkingLevel`: `undefined` keeps the task's; `null` → Default. */
+	harnessThinkingLevel?: HarnessThinkingLevel | null;
 }
 
 /**
@@ -119,6 +122,7 @@ export interface PendingMergeOffer {
 	taskId: string;
 	projectId: string;
 	taskTitle: string;
+	/** What landed: the task's branch, or a review task's reviewed PR (`#N title`). */
 	branchName: string;
 	fingerprint: string;
 	subject: TaskDialogSubject;
@@ -251,6 +255,8 @@ export interface AgentLaunchRequest {
 	 * An urgent agent's helpers inherit its urgency instead of sinking to P3.
 	 */
 	defaultPriority: TaskPriority;
+	/** The target's stored dev3 effort: a kept Effort pick starts on it instead of Default (review 2680 delta N-b). */
+	taskThinkingLevel?: HarnessThinkingLevel;
 	/**
 	 * May the user turn this launch into a variant group? Only a plain `todo`
 	 * task that is not already in a group can be spawned as variants; anything
@@ -266,8 +272,10 @@ export interface AgentLaunchRequest {
 	autoApproveAt: number | null;
 	/** Why the requester asks (`--reason`), plain text; the dialog already names who asked. */
 	reason?: ApprovalReason;
-	/** Asked together with other tasks by one CLI call: shown in one batch dialog. */
+	/** A hibernate asked together with other tasks by one CLI call: shown in one batch dialog. */
 	batch?: ApprovalBatch;
+	/** A start or wake that one CLI call asked for several tasks, one at a time: the dialog shows "Task 2 of 5". */
+	queuePosition?: ApprovalQueuePosition;
 }
 
 /**

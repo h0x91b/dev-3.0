@@ -1,0 +1,1 @@
+The dev3 harness compact tool no longer promises to resume the agent without waiting for the user: its reply and description now say the resume is skipped when the reply ends on a question or a call the user must approve, so the agent is not nudged away from asking.

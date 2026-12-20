@@ -14,9 +14,13 @@ vi.mock("../../analytics", () => ({
 vi.mock("../confirmTaskCompletion", () => ({
 	confirmTaskCompletion: vi.fn().mockResolvedValue(true),
 }));
-vi.mock("../../task-sounds", () => ({
-	playTaskCompletionSound: vi.fn(() => true),
-}));
+vi.mock("../../task-sounds", () => {
+	const playTaskCompletionSound = vi.fn((_status: string) => true);
+	return {
+		playTaskCompletionSound,
+		claimTaskCompletionSound: vi.fn((_taskId: string, status: string) => ({ clientPlayedSound: playTaskCompletionSound(status) })),
+	};
+});
 
 import { moveTaskToStatus } from "../moveTaskToStatus";
 import { api } from "../../rpc";

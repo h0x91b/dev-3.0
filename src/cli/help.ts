@@ -18,7 +18,9 @@ import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA
 const BULK_HELP = [
 	"Several tasks: --task a,b,c (repeatable) or --tasks-from <file|-> (one per line).",
 	"  Each runs exactly like the single command; one failing never stops the rest.",
-	"  Approval moves land in ONE dialog. --dry-run previews, --json prints a row",
+	"  Complete/cancel/reset and hibernate asks land in ONE dialog. Starts and wakes",
+	"  ask one launch dialog at a time, the next once the previous is declined or",
+	"  has started: run those in the background. --dry-run previews, --json prints a row",
 	`  per task. Exit 0 = all ok; a uniform failure keeps its code; mixed = ${CLI_EXIT_CODE_BULK_PARTIAL_FAILURE}.`,
 ];
 

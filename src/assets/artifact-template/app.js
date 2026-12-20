@@ -177,19 +177,21 @@
     function placeOverlay(panel, anchor, options = {}) {
       const gap = options.gap ?? 5;
       const box = anchor.getBoundingClientRect();
+      // `edge` places the panel above or below a larger box (a whole card) while it still lines up with the anchor.
+      const edge = options.edge ? options.edge.getBoundingClientRect() : box;
       panel.style.position = "fixed";
       if (options.matchWidth) panel.style.width = `${Math.round(box.width)}px`;
       panel.style.maxHeight = "";
       const natural = panel.getBoundingClientRect().height;
-      const roomBelow = win.innerHeight - box.bottom - gap - VIEWPORT_MARGIN;
-      const roomAbove = box.top - gap - VIEWPORT_MARGIN;
+      const roomBelow = win.innerHeight - edge.bottom - gap - VIEWPORT_MARGIN;
+      const roomAbove = edge.top - gap - VIEWPORT_MARGIN;
       const flip = natural > roomBelow && roomAbove > roomBelow;
       const height = Math.min(natural, Math.max(flip ? roomAbove : roomBelow, 96));
       panel.style.maxHeight = `${Math.round(height)}px`;
-      panel.style.top = `${Math.round(flip ? box.top - gap - height : box.bottom + gap)}px`;
+      panel.style.top = `${Math.round(flip ? edge.top - gap - height : edge.bottom + gap)}px`;
       const width = panel.getBoundingClientRect().width;
-      const overflowRight = box.left + width - (win.innerWidth - VIEWPORT_MARGIN);
-      const left = Math.max(VIEWPORT_MARGIN, box.left - Math.max(0, overflowRight));
+      const start = options.align === "end" ? box.right - width : box.left;
+      const left = Math.max(VIEWPORT_MARGIN, Math.min(start, win.innerWidth - VIEWPORT_MARGIN - width));
       panel.style.left = `${Math.round(left)}px`;
       panel.dataset.placement = flip ? "top" : "bottom";
     }
@@ -247,9 +249,16 @@
       const trigger = popoverTriggers.get(panel);
       if (!trigger) return;
       closeAllPopovers(panel);
-      openOverlay(panel, trigger, { gap: 6 });
+      openOverlay(panel, trigger, popoverPlacement(trigger));
       trigger.setAttribute("aria-expanded", "true");
       (popoverItems(panel)[0] || panel).focus({ preventScroll: true });
+    }
+
+    // data-popover-edge="<selector>" opens clear of the closest such box; data-popover-align="end" lines up right edges.
+    function popoverPlacement(trigger) {
+      const selector = trigger.getAttribute("data-popover-edge");
+      const edge = selector ? trigger.closest(selector) : null;
+      return { gap: edge ? 8 : 6, ...(edge ? { edge } : {}), ...(trigger.getAttribute("data-popover-align") === "end" ? { align: "end" } : {}) };
     }
 
     function togglePopover(panel) {

@@ -1,0 +1,420 @@
+/**
+ * The model's meter (design note §7, "give the model a meter"): before every model call the agent sees where it
+ * stands, as one line that is never stored in the session.
+ *
+ * The request stays append-only, which a provider's prompt cache needs (review 2662 B1): each past call's meter is
+ * re-created at its own place with the same bytes, a pure function of what came before it, and the fresh one goes
+ * last. `meterAt` is the seam anything that later manages the context for the model reads its numbers from.
+ */
+
+import { isSubscriptionSignIn } from "../../shared/harness-accounts";
+/** The soft limit the meter names, and where pi compacts; null when the account's own pi settings decide that (review 2690 N2). */
+export interface SoftLimit {
+	soft: number;
+	compactsAt: number | null;
+}
+import { SUBAGENT_EXTENSION } from "./subagents";
+import { SUBAGENT_TOOL } from "./protocol";
+import type { ExtensionFactory } from "./turn";
+
+export const METER_CUSTOM_TYPE = "dev3-meter";
+/** A custom entry with the soft limit the meter used from there on; the model never sees it. */
+export const LIMITS_ENTRY_TYPE = "dev3-context-limits";
+
+export interface Meter {
+	/** The user's messages so far in the session, compacted ones included. */
+	message: number;
+	/** Model calls since the latest user message, this one included. */
+	call: number;
+	/** Tokens the context held at the last reply before this call; null when there is none in view. */
+	contextTokens: number | null;
+	contextWindow: number | null;
+	/** What the session cost the user so far, in USD; null when nothing shown was priced. */
+	costUsd: number | null;
+}
+
+interface Usage {
+	input?: unknown;
+	output?: unknown;
+	cacheRead?: unknown;
+	cacheWrite?: unknown;
+	totalTokens?: unknown;
+	cost?: { total?: unknown };
+}
+
+/** The fields of pi's agent messages the meter reads. */
+export interface MeterMessage {
+	role: string;
+	timestamp?: number;
+	stopReason?: string;
+	/** A reply's provider: whether its spend is the user's bill depends on that sign-in (review 2671 W1). */
+	provider?: string;
+	/** A reply's usage; on a tool result, what the tool spent on models itself (codemode's `models.*`). */
+	usage?: Usage;
+	/** A tool result's tool. */
+	toolName?: string;
+	/** A tool result's details: a subagent puts its own run's usage here (H9). */
+	details?: unknown;
+}
+
+/** Which spend the meter shows. */
+export interface MeterPricing {
+	/**
+	 * Providers the account reaches through a subscription: their list prices are not what the user pays (review 2662
+	 * W3). Each spend is judged by its own provider, so a model switch changes no past line (review 2671 W1).
+	 */
+	subscriptions: ReadonlySet<string>;
+	/** The name of dev3's own subagent tool in this session; null when another extension holds the name (review 2665 D7). */
+	subagentTool: string | null;
+}
+
+interface BranchEntry {
+	type: string;
+	message?: MeterMessage;
+	/** What a compaction, branch summary or `usage` entry spent on its own model call. */
+	usage?: Usage;
+	/** A `usage` entry's own provider; a compaction or branch summary names none and takes the reply's before it. */
+	provider?: string;
+	customType?: string;
+	data?: unknown;
+}
+
+/**
+ * What a limits entry stores; the first one on a branch also keeps what the lines before it were written with.
+ * `repeat` marks lines that name the soft limit on every line at or above it; an entry without it, from an older
+ * build, keeps its lines naming the limit only where it was crossed, as they were sent.
+ */
+export interface LimitsRecord extends SoftLimit {
+	before?: SoftLimit;
+	repeat?: true;
+}
+
+/** The limits one meter line was written with, and whether it repeats the soft-limit words or names only the crossing. */
+export interface LineLimits extends SoftLimit {
+	repeat: boolean;
+}
+
+function limitsRecordOf(entry: BranchEntry): LimitsRecord | null {
+	if (entry.type !== "custom" || entry.customType !== LIMITS_ENTRY_TYPE) return null;
+	const data = entry.data as Partial<LimitsRecord> | undefined;
+	return typeof data?.soft === "number" ? (data as LimitsRecord) : null;
+}
+
+const sameLimits = (a: SoftLimit, b: SoftLimit) => a.soft === b.soft && a.compactsAt === b.compactsAt;
+
+/**
+ * Pins the limits this turn's meter lines use, so a changed setting or default never rewrites a line already sent and the
+ * prompt cache holds: only lines after the entry change. Appends nothing while they still match the newest entry.
+ */
+export function recordMeterLimits(
+	manager: { getBranch(): unknown[]; appendCustomEntry(customType: string, data?: unknown): string },
+	current: SoftLimit,
+	before: SoftLimit,
+): boolean {
+	const records = (manager.getBranch() as BranchEntry[]).flatMap((entry) => limitsRecordOf(entry) ?? []);
+	const latest = records[records.length - 1];
+	if (latest?.repeat && sameLimits(latest, current)) return false;
+	const record: LimitsRecord = { soft: current.soft, compactsAt: current.compactsAt, repeat: true };
+	manager.appendCustomEntry(LIMITS_ENTRY_TYPE, latest ? record : { ...record, before: { soft: before.soft, compactsAt: before.compactsAt } });
+	return true;
+}
+
+/**
+ * The limits of the line that ends just before `context[end]`: the newest limits entry before it, else `fallback`.
+ * Lines before the first entry were written by an older build, so they name only the crossing.
+ */
+export function limitsAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[], fallback: SoftLimit): (end: number) => LineLimits {
+	const shownAt = new Map<string, number>();
+	context.forEach((message, index) => {
+		if (!shownAt.has(key(message))) shownAt.set(key(message), index);
+	});
+	const placed: { at: number; limits: LineLimits }[] = [];
+	let first: LimitsRecord | null = null;
+	let next = context.length;
+	for (let index = branch.length - 1; index >= 0; index--) {
+		const entry = branch[index];
+		const shown = entry.type === "message" && entry.message ? shownAt.get(key(entry.message)) : undefined;
+		if (shown !== undefined) next = Math.min(next, shown);
+		const record = limitsRecordOf(entry);
+		if (record) {
+			placed.unshift({ at: next, limits: { soft: record.soft, compactsAt: record.compactsAt, repeat: record.repeat === true } });
+			first = record;
+		}
+	}
+	const legacy = first?.before ?? fallback;
+	const start: LineLimits = { soft: legacy.soft, compactsAt: legacy.compactsAt, repeat: false };
+	return (end) => {
+		let limits = start;
+		for (const each of placed) if (each.at <= end) limits = each.limits;
+		return limits;
+	};
+}
+
+/**
+ * What the session holds that the request does not show (compacted, or omitted by a `context_edit`), each placed
+ * before the request's message it preceded on the branch: a meter counts it only from that place on, so an
+ * omission changes no meter before it (review 2662 D1).
+ */
+export interface MeterHidden {
+	/** Index in the context of the first shown message after it; the context's length when none follows. */
+	at: number;
+	user: boolean;
+	costUsd: number;
+}
+
+const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
+
+interface SubagentUsage {
+	cost?: unknown;
+	priced?: unknown;
+	billing?: unknown;
+}
+
+/**
+ * A subagent's spend, read only from dev3's own subagent tool (review 2665 D7). It counts where it is the user's bill:
+ * per token at real prices (W4), and then even under a parent whose own cost is hidden, as the child's key pays it (D6).
+ */
+function subagentCost(message: MeterMessage, pricing: MeterPricing, billed: boolean): number {
+	if (pricing.subagentTool === null || message.toolName !== pricing.subagentTool) return 0;
+	const usage = (message.details as { usage?: SubagentUsage } | undefined)?.usage;
+	if (!usage || usage.billing === "subscription" || usage.priced === false) return 0;
+	return usage.billing === "api" || billed ? count(usage.cost) : 0;
+}
+
+/** Whether spend on `provider` is the user's bill; a spend that names none is. */
+const billedOn = (pricing: MeterPricing, provider: string | undefined) => provider === undefined || !pricing.subscriptions.has(provider);
+
+/**
+ * What a message cost that the meter shows. A reply is judged by its own provider; a tool result by `before`, the
+ * provider of the reply that called it, as `/usage` attributes it.
+ */
+function costOf(message: MeterMessage, pricing: MeterPricing, before: string | undefined): number {
+	if (message.role === "assistant") return billedOn(pricing, message.provider) ? count(message.usage?.cost?.total) : 0;
+	if (message.role !== "toolResult") return 0;
+	const billed = billedOn(pricing, before);
+	return (billed ? count(message.usage?.cost?.total) : 0) + subagentCost(message, pricing, billed);
+}
+
+/** A spending entry's cost the meter shows: a `usage` entry by its own provider, a summary by the reply's before it. */
+function entryCost(entry: BranchEntry, pricing: MeterPricing, before: string | undefined): number {
+	if (!SPENDING_ENTRIES.has(entry.type)) return 0;
+	return billedOn(pricing, entry.type === "usage" ? entry.provider : before) ? count(entry.usage?.cost?.total) : 0;
+}
+
+/** Entries that are not messages but record a model call's spend: a compaction's summary, a branch summary, `usage`. */
+const SPENDING_ENTRIES = new Set(["compaction", "branch_summary", "usage"]);
+
+/** Tokens a reply reports for its whole request, as pi counts context: 0 for a failed or aborted one. */
+function contextOf(message: MeterMessage): number {
+	if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted") return 0;
+	const usage = message.usage;
+	return count(usage?.totalTokens) || count(usage?.input) + count(usage?.output) + count(usage?.cacheRead) + count(usage?.cacheWrite);
+}
+
+const key = (message: MeterMessage) => `${message.role}:${message.timestamp ?? ""}`;
+
+/** The branch's user messages and spend that `context` does not show, each placed by its position on the branch. */
+export function meterHidden(branch: readonly BranchEntry[], context: readonly MeterMessage[], pricing: MeterPricing): MeterHidden[] {
+	const shownAt = new Map<string, number>();
+	context.forEach((message, index) => {
+		if (!shownAt.has(key(message))) shownAt.set(key(message), index);
+	});
+	// The provider of the newest reply before each entry, for spend that names none of its own.
+	const before: (string | undefined)[] = [];
+	let provider: string | undefined;
+	for (const entry of branch) {
+		before.push(provider);
+		if (entry.type === "message" && entry.message?.role === "assistant") provider = entry.message.provider;
+	}
+	const hidden: MeterHidden[] = [];
+	let next = context.length;
+	// Backwards, so each hidden entry knows the first shown message after it.
+	for (let index = branch.length - 1; index >= 0; index--) {
+		const entry = branch[index];
+		const message = entry.type === "message" ? entry.message : undefined;
+		const shown = message ? shownAt.get(key(message)) : undefined;
+		if (shown !== undefined) {
+			next = Math.min(next, shown);
+			continue;
+		}
+		const user = message?.role === "user";
+		const costUsd = message ? costOf(message, pricing, before[index]) : entryCost(entry, pricing, before[index]);
+		if (user || costUsd > 0) hidden.push({ at: next, user, costUsd });
+	}
+	return hidden.reverse();
+}
+
+/** The meter of the call whose request ends just before `context[end]`; it reads nothing at or after `end`. */
+export function meterAt(context: readonly MeterMessage[], end: number, hidden: readonly MeterHidden[], contextWindow: number | null, pricing: MeterPricing): Meter {
+	let message = 0;
+	let cost = 0;
+	let priced = false;
+	for (const entry of hidden) {
+		if (entry.at > end) continue;
+		if (entry.user) message += 1;
+		if (entry.costUsd > 0) {
+			cost += entry.costUsd;
+			priced = true;
+		}
+	}
+	let call = 1;
+	let contextTokens: number | null = null;
+	// Replies kept through a compaction measured the context before it: none counts until one newer than the summary.
+	let summarizedAt = -Infinity;
+	let replyProvider: string | undefined;
+	for (let index = 0; index < end; index++) {
+		const each = context[index];
+		if (each.role === "user") {
+			message += 1;
+			call = 1;
+		} else if (each.role === "compactionSummary") {
+			contextTokens = null;
+			summarizedAt = each.timestamp ?? Infinity;
+		} else if (each.role === "assistant") {
+			call += 1;
+			if ((each.timestamp ?? -Infinity) > summarizedAt) contextTokens = contextOf(each) || contextTokens;
+			replyProvider = each.provider;
+		}
+		const spent = costOf(each, pricing, replyProvider);
+		if (spent > 0) {
+			cost += spent;
+			priced = true;
+		}
+	}
+	return { message, call, contextTokens, contextWindow, costUsd: priced ? cost : null };
+}
+
+function tokens(value: number): string {
+	if (value < 1_000) return String(value);
+	const thousands = value / 1_000;
+	const k = thousands.toFixed(thousands >= 100 ? 0 : 1);
+	if (Number(k) < 1_000) return `${k}k`;
+	const millions = value / 1_000_000;
+	return `${millions.toFixed(millions >= 10 ? 0 : 1)}M`;
+}
+
+/** The ratio of the context to its window; null when either is unknown. */
+const fullness = (meter: Meter) => (meter.contextTokens === null || meter.contextWindow === null ? null : meter.contextTokens / meter.contextWindow);
+const percent = (fraction: number) => Math.round(fraction * 100);
+
+/**
+ * What a meter line at or above the soft limit adds: fixed words that say what to do, the same each time. A line an
+ * older build pinned (`repeat: false`) keeps the words it was sent with.
+ */
+export function softLimitWords(limits: LineLimits): string {
+	const soft = percent(limits.soft);
+	if (!limits.repeat) {
+		const words = `over the ${soft}% soft limit: free space with context_list and context_edit, or compact`;
+		return limits.compactsAt === null ? words : `${words} (pi compacts at ${percent(limits.compactsAt)}%)`;
+	}
+	const keep = "free space with context_edit or compact (keep goal, constraints, progress, next step)";
+	if (limits.compactsAt === null) return `over the ${soft}% soft limit: before a large step, ${keep}`;
+	const at = percent(limits.compactsAt);
+	return `over the ${soft}% soft limit, pi compacts at ${at}%: before a step that could reach ${at}%, ${keep}`;
+}
+
+/** One line, in the same words every time, so the model can rely on it. */
+export function formatMeter(meter: Meter, softLimit: LineLimits | null = null): string {
+	const parts = [`message ${meter.message}`, `call ${meter.call}`];
+	if (meter.contextWindow !== null) {
+		parts.push(
+			meter.contextTokens === null
+				? `context unknown of ${tokens(meter.contextWindow)} tokens`
+				: `context ${tokens(meter.contextTokens)} of ${tokens(meter.contextWindow)} tokens (${Math.round((meter.contextTokens / meter.contextWindow) * 100)}%)`,
+		);
+	}
+	if (meter.costUsd !== null) parts.push(`cost so far $${meter.costUsd.toFixed(meter.costUsd < 1 ? 3 : 2)}`);
+	if (softLimit) parts.push(softLimitWords(softLimit));
+	return `[dev3 meter] ${parts.join(" · ")}`;
+}
+
+export interface MeterLine {
+	role: "custom";
+	customType: typeof METER_CUSTOM_TYPE;
+	content: string;
+	display: false;
+	timestamp: number;
+}
+
+/**
+ * `context` with a meter before every reply (the line that call saw) and a fresh one last. Same input, same bytes:
+ * each line takes its timestamp from the message before it, and its numbers from what precedes it. With limits, every
+ * line whose known fill is at or above the soft limit says so, with the limits pinned for that line, so the words too
+ * depend only on what precedes them. A line pinned by an older build (`repeat: false`) names only the crossing, read
+ * from the line before; limits changed since that line count as crossed when the fill is already past (review 2697).
+ */
+export function withMeters<M extends MeterMessage>(
+	context: readonly M[],
+	hidden: readonly MeterHidden[],
+	contextWindow: number | null,
+	pricing: MeterPricing,
+	limitsAt: LineLimits | null | ((end: number) => LineLimits | null) = null,
+): (M | MeterLine)[] {
+	let before: number | null = null;
+	let beforeLimits: SoftLimit | null = null;
+	const line = (end: number): MeterLine => {
+		const limits = typeof limitsAt === "function" ? limitsAt(end) : limitsAt;
+		const meter = meterAt(context, end, hidden, contextWindow, pricing);
+		const now = fullness(meter);
+		const past = limits !== null && now !== null && now >= limits.soft;
+		const says = past && (limits.repeat || !(before !== null && before >= limits.soft && beforeLimits !== null && sameLimits(beforeLimits, limits)));
+		before = now;
+		beforeLimits = limits;
+		return { role: "custom", customType: METER_CUSTOM_TYPE, content: formatMeter(meter, says ? limits : null), display: false, timestamp: context[end - 1]?.timestamp ?? 0 };
+	};
+	const out: (M | MeterLine)[] = [];
+	context.forEach((message, index) => {
+		if (message.role === "assistant" && index > 0) out.push(line(index));
+		out.push(message);
+	});
+	out.push(line(context.length));
+	return out;
+}
+
+/**
+ * The providers the account reaches through a subscription. Credentials that cannot be read never fail the turn over
+ * a cost label (review 2662 N-b): none counts as a subscription, and the cost shows at list price.
+ */
+export async function subscriptionProviders(listCredentials: () => Promise<readonly { providerId: string; type: string }[]>): Promise<Set<string>> {
+	let credentials: readonly { providerId: string; type: string }[] = [];
+	try {
+		credentials = await listCredentials();
+	} catch {
+		// Wrong only for a subscription, and only in the cost segment.
+	}
+	return new Set(credentials.filter((credential) => isSubscriptionSignIn(credential.providerId, credential.type)).map((credential) => credential.providerId));
+}
+
+export interface MeterOptions {
+	/** The providers the account reaches through a subscription, read on each call. */
+	subscriptions: () => ReadonlySet<string>;
+	/** The soft limit for the model in use (`provider/id`); null: no words (a subagent has no context tools). */
+	limits?: ((modelKey: string | null, contextWindow: number | null) => SoftLimit) | null;
+	/** What lines before a session's first limits entry were written with ({@link PRE_RECORD_CONTEXT_LIMITS}). */
+	before?: ((modelKey: string | null, contextWindow: number | null) => SoftLimit) | null;
+}
+
+/**
+ * Re-creates the meters on every call from `context_with_system`: it runs after every `context` handler (anything
+ * that prunes the context runs first) and leaves pi's system messages where they are (review 2662 W2). Register it
+ * last, so no later handler sees the meters as conversation.
+ */
+export function meterExtension(options: MeterOptions): ExtensionFactory {
+	return (pi) => {
+		pi.on("context_with_system", (event, ctx) => {
+			const context = event.messages as unknown as MeterMessage[];
+			const window = ctx.model && ctx.model.contextWindow > 0 ? ctx.model.contextWindow : null;
+			const subagent = pi.getAllTools().find((tool) => tool.name === SUBAGENT_TOOL);
+			const pricing: MeterPricing = {
+				subscriptions: options.subscriptions(),
+				subagentTool: subagent?.sourceInfo?.path === `<inline:${SUBAGENT_EXTENSION}>` ? SUBAGENT_TOOL : null,
+			};
+			const branch = ctx.sessionManager.getBranch() as unknown as BranchEntry[];
+			const hidden = meterHidden(branch, context, pricing);
+			const modelKey = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null;
+			const current = options.limits?.(modelKey, window) ?? null;
+			const limitsAt = current && limitsAtLines(branch, context, options.before?.(modelKey, window) ?? current);
+			return { messages: withMeters(context, hidden, window, pricing, limitsAt) as unknown as typeof event.messages };
+		});
+	};
+}

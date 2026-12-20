@@ -4,7 +4,7 @@ import { DOCS_URL, classifyAccessError, findTerminalHost, macPrivacyFolder, type
 
 // Names the dev3 tmux server hosting this pane, whether the file it runs survived updates, and
 // probes a protected project folder from this terminal's own process (it shares the server's access).
-// See decisions/2026/11/24/tmux-server-runs-from-a-hardlink-mirror.md.
+// See decisions/2026/12/18/tmux-server-runs-from-a-cdhash-keyed-clone.md.
 
 export interface TmuxServerDeps extends Pick<RepoAccessDeps, "platform" | "home" | "pid" | "processInfo" | "probeDir"> {
 	/** `lsof -a -p <pid> -d txt -Fikn` output; null when it fails. */
@@ -13,14 +13,14 @@ export interface TmuxServerDeps extends Pick<RepoAccessDeps, "platform" | "home"
 	inode: (path: string) => number | null;
 	/** Paths of the projects on the boards; empty when unreadable. */
 	projectPaths: () => string[];
-	/** Root of the bundle mirrors the launchd server runs from; each is named by its tmux inode. */
+	/** Root of the bundle copies the launchd server runs from (build-keyed clones, legacy inode-named mirrors). */
 	mirrorRoot: string;
 }
 
 const LABEL = "tmux server";
 const RESTART_HINTS = [
 	"An update, reinstall or uninstall replaced the dev-3.0 copy this server runs, so macOS can cut every pane's folder access at its next check.",
-	"Click \"Restart terminals\" in dev-3.0's header once no agent is mid-turn; agents come back with `dev3 agent resume`.",
+	"Click the yellow ! (Restart terminals) in dev-3.0's header once no agent is mid-turn; running agents are hibernated and woken again on their own.",
 ];
 // This check cannot tell a launchd server from one an older dev3 daemonized, and a restart is the fix for the latter.
 const DENIED_HINTS = [

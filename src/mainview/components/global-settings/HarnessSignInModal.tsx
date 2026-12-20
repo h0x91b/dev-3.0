@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
 	type HarnessSignInMethod,
+	type HarnessSignInProvider,
 	type HarnessSignInPrompt,
 	type HarnessSignInState,
 	harnessApiKeyOptions,
 	harnessSignInDetail,
 	harnessSignInLabel,
 } from "../../../shared/harness-accounts";
-import type { TFunction } from "../../i18n";
+import type { TFunction, TranslationKey } from "../../i18n";
 import { api } from "../../rpc";
 import { toast } from "../../toast";
 import { useFocusTrap } from "../../utils/useFocusTrap";
@@ -125,7 +126,7 @@ function ChooseStep({ state, onStart, busy, t }: { state: HarnessSignInState; on
 								className="text-left px-3.5 py-2.5"
 							>
 								<span className="block text-fg text-sm font-medium">{t("harnessSignIn.signInWith", { name: harnessSignInLabel(provider) })}</span>
-								{harnessSignInDetail(provider) ? <span className="block text-fg-3 text-xs mt-0.5 truncate">{harnessSignInDetail(provider)}</span> : null}
+								{signInDetail(t, provider) ? <span className="block text-fg-3 text-xs mt-0.5 truncate">{signInDetail(t, provider)}</span> : null}
 							</button>
 						))}
 					</div>
@@ -168,6 +169,17 @@ function ChooseStep({ state, onStart, busy, t }: { state: HarnessSignInState; on
  * shown here (a link to open, a device code, a field to paste into), so it works the same on the
  * desktop and in a remote browser. Closing it ends the session on the host.
  */
+/** dev3's own line where the runtime's would not tell two sign-ins apart: both ChatGPT ones name the same plan. */
+const DEV3_SIGN_IN_DETAILS: Record<string, TranslationKey> = {
+	"openai-codex": "harnessSignIn.detailCodex",
+	openai: "harnessSignIn.detailOpenai",
+};
+
+function signInDetail(t: TFunction, provider: HarnessSignInProvider): string | null {
+	const key = DEV3_SIGN_IN_DETAILS[provider.id];
+	return key ? t(key) : harnessSignInDetail(provider);
+}
+
 export default function HarnessSignInModal({
 	initial,
 	accountLabel,

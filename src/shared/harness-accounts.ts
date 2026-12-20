@@ -8,7 +8,12 @@
 export interface HarnessSignIn {
 	provider: string;
 	type: "oauth" | "api_key";
+	/** The provider account's email, when its sign-in carries one (a ChatGPT token does). Personal: streamer-masked. */
+	email?: string;
 }
+
+/** A sign-in without its email: enough to name what the account is signed in with. */
+export type HarnessSignInKind = Pick<HarnessSignIn, "provider" | "type">;
 
 export interface HarnessAccountInfo {
 	id: string;
@@ -78,6 +83,7 @@ export interface HarnessSignInState {
 const SIGN_IN_NAMES: Record<string, string> = {
 	anthropic: "Claude",
 	"openai-codex": "ChatGPT (Codex)",
+	openai: "ChatGPT (OpenAI)",
 	"github-copilot": "GitHub Copilot",
 };
 
@@ -108,6 +114,13 @@ export function harnessApiKeyOptions(providers: readonly HarnessSignInProvider[]
 
 /** The subscription sign-ins offered, in the order a user expects. Others the runtime has stay API-key only. */
 const SUBSCRIPTION_SIGN_INS = ["anthropic", "openai-codex", "openai", "github-copilot", "xai", "kimi-coding", "meta", "openrouter"];
+/** OpenRouter's sign-in issues an API key that draws on pay-as-you-go credits (pi-ai `openRouterOAuth`). */
+const PAY_AS_YOU_GO_SIGN_INS: ReadonlySet<string> = new Set(["openrouter"]);
+/** A sign-in the user pays for as a subscription, where a model's list price is not what they pay. */
+export function isSubscriptionSignIn(provider: string, type: string): boolean {
+	return type === "oauth" && SUBSCRIPTION_SIGN_INS.includes(provider) && !PAY_AS_YOU_GO_SIGN_INS.has(provider);
+}
+
 /** Runtime-internal providers a user would not recognise (Radius is the runtime's own message gateway). */
 const HIDDEN_PROVIDERS = new Set(["radius"]);
 
@@ -132,9 +145,38 @@ export function parseHarnessSignIns(json: unknown): HarnessSignIn[] {
 	const signIns: HarnessSignIn[] = [];
 	for (const [provider, credential] of Object.entries(json as Record<string, unknown>)) {
 		const type = credential && typeof credential === "object" ? (credential as { type?: unknown }).type : undefined;
-		if (type === "oauth" || type === "api_key") signIns.push({ provider, type });
+		if (type !== "oauth" && type !== "api_key") continue;
+		const email = type === "oauth" ? signInEmail(credential as Record<string, unknown>) : null;
+		signIns.push(email ? { provider, type, email } : { provider, type });
 	}
 	return signIns;
+}
+
+/** Claims of a JWT, without checking it: only read for display. */
+function jwtClaims(token: unknown): Record<string, unknown> | null {
+	if (typeof token !== "string") return null;
+	const payload = token.split(".")[1];
+	if (!payload) return null;
+	try {
+		const base64 = payload.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(payload.length / 4) * 4, "=");
+		const claims = JSON.parse(atob(base64)) as unknown;
+		return claims && typeof claims === "object" ? (claims as Record<string, unknown>) : null;
+	} catch {
+		return null;
+	}
+}
+
+/** An OAuth sign-in's email: a field pi stored, else the token's own claim (OpenAI keeps it under its profile claim). */
+function signInEmail(credential: Record<string, unknown>): string | null {
+	const claims = jwtClaims(credential.access) ?? jwtClaims(credential.idToken);
+	const profile = claims?.["https://api.openai.com/profile"] as { email?: unknown } | undefined;
+	const email = [credential.email, profile?.email, claims?.email].find((value) => typeof value === "string" && value.includes("@"));
+	return typeof email === "string" ? email : null;
+}
+
+/** The email the account is signed in with, for telling two accounts of one provider apart; null when none carries one. */
+export function harnessAccountEmail(account: { signIns: readonly HarnessSignIn[] }): string | null {
+	return account.signIns.find((signIn) => signIn.email)?.email ?? null;
 }
 
 /** A signed-in provider's name on an account row; the runtime's provider list is not at hand there. */
@@ -151,4 +193,12 @@ const PROVIDER_NAMES: Record<string, string> = {
 
 export function harnessProviderName(providerId: string): string {
 	return PROVIDER_NAMES[providerId] ?? providerId;
+}
+
+/** A sign-in's name where it differs by credential: OpenAI signed in with ChatGPT is a ChatGPT subscription, not an API key. */
+const OAUTH_SIGN_IN_NAMES: Record<string, string> = { openai: SIGN_IN_NAMES.openai };
+
+/** What one sign-in is, named the way the sign-in button named it; an API key sign-in gets "API key" added by the view. */
+export function harnessSignInName(signIn: HarnessSignInKind): string {
+	return (signIn.type === "oauth" ? OAUTH_SIGN_IN_NAMES[signIn.provider] : undefined) ?? harnessProviderName(signIn.provider);
 }

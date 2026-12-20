@@ -15,6 +15,8 @@ export interface LiveModel {
 	provider: string;
 	id: string;
 	name: string;
+	/** dev3's own harness only: the efforts a reasoning model takes, listed when there is a choice. */
+	thinkingLevels?: string[];
 }
 
 export type AgentLiveModels = { status: "unknown" } | { status: "resolved"; models: LiveModel[] };
@@ -97,6 +99,16 @@ function compareVersionsDesc(a: number[], b: number[]): number {
 		if (diff !== 0) return diff;
 	}
 	return 0;
+}
+
+/**
+ * The order a dev3 account's models are offered in: its own startup model first, then newest first. The Launch
+ * dialog preselects the head and a turn with no model runs it, so the two never disagree (review 2661 S3).
+ */
+export function dev3ModelOrder<T extends LiveModel>(models: readonly T[], startup: { provider: string; id: string } | null): T[] {
+	const lead = startup ? models.find((model) => model.provider === startup.provider && model.id === startup.id) : undefined;
+	const rest = sortLiveModelsNewestFirst(models.filter((model) => model !== lead)) as T[];
+	return lead ? [lead, ...rest] : rest;
 }
 
 /** Newest first. Models group into families by their id up to the first digit

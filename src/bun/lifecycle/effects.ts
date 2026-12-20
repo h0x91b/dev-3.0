@@ -136,6 +136,7 @@ export type LifecycleEffect =
 	| ({ type: "queueLaunchPrompt" } & EffectPolicy)
 	| ({ type: "notifyStatusChange"; from: TaskStatus; to: TaskStatus } & EffectPolicy)
 	| ({ type: "raisePrAttention"; reason: string } & EffectPolicy)
-	| ({ type: "emitTaskSound"; status: TaskSoundStatus } & EffectPolicy)
+	/** `batchId`: moves one bulk approval made together share one chime. */
+	| ({ type: "emitTaskSound"; status: TaskSoundStatus; batchId?: string } & EffectPolicy)
 	| ({ type: "raiseQuestionsAttention" } & EffectPolicy)
 	| LifecyclePushEffect;

@@ -558,7 +558,7 @@ archive (H4c). *Built: see `decisions/2026/12/12/dev3-conversation-retention.md`
   - make the shared skill harness-aware;
   - state precedence in the body.
 
-  A meter line (turn, context, cost) comes from dev3's extension.
+  A meter line (turn, context, cost) comes from dev3's extension (built: `decisions/2026/12/18/harness-model-meter.md`).
 - **tmux (W6):** the agent itself needs no terminal. `dev3 dev-server` and `dev3 pane run` keep working through a
   terminal session created on demand (tmux or native) that is not attached to the agent. A user terminal is a plain
   shell opened on demand.
@@ -617,7 +617,7 @@ refuses while the setting is off.
   and never ends the first one's turn. `onStarted` fires once the worker holds the turn, so a Stop pressed while the
   turn starts is passed on and reaches pi's cancel guard. Lifecycle teardown (`destroyTaskPty`) ends a harness
   task's turn, waiting at most 15 s, before its worktree goes. Text deltas are coalesced (60 ms or 4 KB). A
-  message is capped at 100 000 chars, and the prompt and error a push carries are clipped.
+  message is capped at 100 000 chars (raised to about 1 MB by `decisions/2026/12/20/harness-message-limit-1mb.md`), and the prompt and error a push carries are clipped.
 - **Transcript reading:** the session file is read backwards, asynchronously, in 64 KB chunks. Each line's id,
   parent and role come from its first 512 bytes, which relies on pi's key order, with a full parse as the
   fallback. Only the user and assistant entries on the path are parsed. A line stays as the chunks it was read in and is
@@ -628,7 +628,7 @@ refuses while the setting is off.
   resolution, `models.json` and extensions included. dev3 refuses a `HOME` override for a dev server, and the QA scope
   keeps `HOME` real on purpose, so `qaScopeEnv` sets `DEV3_PI_AGENT_HOME` to an empty dir instead;
   `defaultAccountPaths` reads it.
-- **Provider keys from the shell (decided 2026-12-12):** parity with terminal pi. A turn sees the user's own
+- **Provider keys from the shell (decided 2026-12-12; superseded on 2026-12-18 by `decisions/2026/12/18/harness-account-models.md`: the worker now drops them on every board, and only a turn's commands get them back):** parity with terminal pi. A turn sees the user's own
   `*_API_KEY`/`*_TOKEN` variables, because they are the user's credentials on their own machine. With `DEV3_QA_SCOPE`
   set or under vitest, `harnessWorkerEnv` drops them and the user's `PI_*` config (`withoutUserCredentials`), so only
   the scoped account's own env and dir can authenticate.

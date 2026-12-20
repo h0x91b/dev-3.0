@@ -1,10 +1,12 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Project, Task } from "../../../shared/types";
 import { I18nProvider } from "../../i18n";
 import TaskWorkspacePane from "../TaskWorkspacePane";
 import { isArtifactViewerShowing, showArtifactViewer } from "../../task-panels/artifact-panel";
 import TaskPanelInstances from "../../task-panels/TaskPanelInstances";
 import { installTaskPanelBuiltins } from "../../task-panels/__tests__/install-builtins";
+import { getTaskDock } from "../../task-panels/dock-store";
+import { SESSION_PANEL_ID } from "../../task-panels/session-panel";
 
 vi.mock("../../rpc", () => ({
 	api: { request: {
@@ -12,6 +14,8 @@ vi.mock("../../rpc", () => ({
 		readArtifactContent: vi.fn(() => Promise.resolve({ html: "<p>hi</p>", assets: [], downloadKind: "html" })),
 		getTaskReview: vi.fn(() => Promise.resolve(null)),
 		wakeDev3Task: vi.fn(() => Promise.resolve({ id: "t1", hibernated: false })),
+		getHarnessConversation: vi.fn(() => new Promise(() => {})),
+		getBranchStatus: vi.fn(() => new Promise(() => {})),
 	} },
 	isElectrobun: false,
 }));
@@ -181,6 +185,66 @@ describe("TaskWorkspacePane — harness task", () => {
 		expect(screen.getByTestId("harness-conversation-view")).toHaveTextContent("harness:t1");
 		expect(screen.queryByTestId("terminal-view")).toBeNull();
 		expect(api.request.exitCopyModeAllPanes).not.toHaveBeenCalled();
+	});
+
+	it("keeps a file dropped on a dev3 task's dock from leaving the app, and leaves a terminal task's drops alone (review 2693 N8)", () => {
+		const files = { types: ["Files"], files: [] };
+		const { unmount } = renderPane({ tasks: [{ ...task, agentId: "builtin-dev3" }] });
+		const tab = screen.getByRole("tab", { name: "Session" });
+		expect(fireEvent.dragOver(tab, { dataTransfer: files })).toBe(false);
+		expect(fireEvent.drop(tab, { dataTransfer: files })).toBe(false);
+		expect(fireEvent.drop(tab, { dataTransfer: { types: ["text/plain"], files: [] } })).toBe(true);
+		unmount();
+		renderPane();
+		// A terminal task's own drop goes on to the terminal's worktree upload.
+		const row = document.querySelector("[data-task-workspace] > div") as HTMLElement;
+		expect(fireEvent.drop(row, { dataTransfer: files })).toBe(true);
+	});
+
+	it("shows the no-drop cursor over a dev3 task's dock, and leaves the conversation's own drop alone (review 2693 n6)", () => {
+		renderPane({ tasks: [{ ...task, agentId: "builtin-dev3" }] });
+		const dragOver = (target: HTMLElement) => {
+			const event = createEvent.dragOver(target, { dataTransfer: { types: ["Files"], files: [], dropEffect: "copy" } });
+			fireEvent(target, event);
+			return (event as DragEvent).dataTransfer?.dropEffect;
+		};
+		expect(dragOver(screen.getByRole("tab", { name: "Session" }))).toBe("none");
+		// The conversation takes the drop and prevents first, as its own handler does.
+		const conversation = screen.getByTestId("harness-conversation-view");
+		conversation.addEventListener("dragover", (event) => event.preventDefault());
+		expect(dragOver(conversation)).toBe("copy");
+	});
+
+	it("opens the Session tab behind the conversation on a dev3 task, and never on a terminal task", () => {
+		const { unmount } = renderPane();
+		expect(getTaskDock("t1").open).not.toContain(SESSION_PANEL_ID);
+		unmount();
+		renderPane({ tasks: [{ ...task, agentId: "builtin-dev3" }] });
+		expect(getTaskDock("t1").open).toContain(SESSION_PANEL_ID);
+		expect(screen.getByRole("tab", { name: "Session" })).toBeInTheDocument();
+	});
+
+	it("hands the pane's measured width to the dock: under 1180 px a dev3 task's panels wait in a closed drawer", () => {
+		const original = HTMLElement.prototype.getBoundingClientRect;
+		let paneWidth = 1000;
+		vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+		const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			return this.hasAttribute("data-task-workspace") ? ({ width: paneWidth, height: 800, top: 0, left: 0, right: paneWidth, bottom: 800, x: 0, y: 0, toJSON() {} } as DOMRect) : original.call(this);
+		});
+		try {
+			const dev3Task = { ...task, agentId: "builtin-dev3" };
+			const { unmount } = renderPane({ tasks: [dev3Task] });
+			expect(screen.queryByTestId("task-dock")).toBeNull();
+			expect(screen.getByTestId("task-dock-show")).toBeInTheDocument();
+			unmount();
+
+			paneWidth = 1400;
+			renderPane({ tasks: [dev3Task] });
+			expect(screen.getByTestId("task-dock")).not.toHaveAttribute("data-drawer");
+		} finally {
+			spy.mockRestore();
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it("tells a hibernated dev3 task's conversation so, and its Wake wakes the task and updates the board", async () => {

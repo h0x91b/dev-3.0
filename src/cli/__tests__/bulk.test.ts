@@ -14,7 +14,7 @@ import {
 	CLI_EXIT_CODE_CANCELLATION_DECLINED,
 	CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE,
 } from "../../shared/cli-exit-codes";
-import { approvalBatchFromParams } from "../../shared/approval-batch";
+import { approvalBatchFromParams, approvalQueuePositionFromParams } from "../../shared/approval-batch";
 
 vi.mock("../stdin", () => ({ readStdin: vi.fn() }));
 vi.mock("../socket-client", () => ({ sendRequest: vi.fn() }));
@@ -161,11 +161,68 @@ describe("task move with several tasks", () => {
 		expect(moves.every((c) => c[2].batch === undefined)).toBe(true);
 	});
 
-	it("marks agent-asked launches as one batch", async () => {
-		mockSend.mockImplementation(async (_s, method) => method === "approval.policy" ? ok({ autoApproveMs: 60_000 }) : ok({ approved: false }));
-		await expect(handleTask("move", cli(["--task", "aaaaaaaa,bbbbbbbb", "--status", "in-progress"]), SOCKET, CTX)).rejects.toThrow();
-		const moves = callsOf("task.move");
-		expect(moves.map((c) => approvalBatchFromParams(c[2])?.size)).toEqual([2, 2]);
+	// The app chimes once per call: every row of a bulk move, asking or not, shares one sound batch.
+	it("gives every row of one bulk move the same sound batch, a new one per call", async () => {
+		mockSend.mockImplementation(async (_s, method, params) => method === "task.move"
+			? ok(task(`${(params as { taskId: string }).taskId}-1111`, 1, "review-by-user"))
+			: ok({ approved: true, task: task(`${(params as { taskId: string }).taskId}-x`, 1, "completed") }));
+		const soundBatchesOf = (method: string) => callsOf(method).map((c) => c[2].soundBatchId as string | undefined);
+
+		await expect(handleTask("move", cli(["--task", "aaaaaaaa,bbbbbbbb", "--status", "review-by-user"]), SOCKET, null)).rejects.toThrow("EXIT_0");
+		const plain = soundBatchesOf("task.move");
+		expect(plain[0]).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+		expect(plain).toEqual([plain[0], plain[0]]);
+
+		await expect(handleTask("move", cli(["--task", "aaaaaaaa,bbbbbbbb", "--status", "completed", "--force"]), SOCKET, null)).rejects.toThrow("EXIT_0");
+		const forced = soundBatchesOf("task.requestCompletion");
+		expect(forced[0]).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+		expect(forced).toEqual([forced[0], forced[0]]);
+		expect(forced[0]).not.toBe(plain[0]);
+
+		mockSend.mockClear();
+		await expect(handleTask("move", cli(["--task", "aaaaaaaa,bbbbbbbb", "--status", "completed"]), SOCKET, null)).rejects.toThrow("EXIT_0");
+		const asked = callsOf("task.requestCompletion").map((c) => c[2]);
+		expect(asked.map((p) => p.soundBatchId)).toEqual(asked.map((p) => approvalBatchFromParams(p)?.id));
+
+		mockSend.mockClear();
+		await handleTask("move", cli(["--task", "aaaaaaaa", "--status", "review-by-user"]), SOCKET, null).catch(() => {});
+		expect(callsOf("task.move")[0]?.[2].soundBatchId).toBeUndefined();
+	});
+
+	// Each start gets the ordinary launch dialog with its own agent pick, and the user's pace.
+	it("asks for agent-asked starts one at a time, never as a batch, and a decline moves on to the next", async () => {
+		const pending: Array<(resp: CliResponse) => void> = [];
+		mockSend.mockImplementation((_s, method) => method === "task.move"
+			? new Promise<CliResponse>((resolve) => pending.push(resolve))
+			: Promise.resolve(ok({ autoApproveMs: 60_000 })));
+		const run = handleTask("move", cli(["--task", "aaaaaaaa,bbbbbbbb,dddddddd", "--status", "in-progress", "--reason", "triage"]), SOCKET, CTX);
+		const nextMove = async (count: number) => {
+			await vi.waitFor(() => expect(callsOf("task.move")).toHaveLength(count));
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(callsOf("task.move")).toHaveLength(count);
+		};
+
+		await nextMove(1);
+		pending[0]!(ok({ approved: true, launched: [{ taskId: "aaaaaaaa-1", seq: 1 }] }));
+		await nextMove(2);
+		// Each answer is reported as it lands, long before the summary.
+		expect(stderr).toMatch(/\[1\/3\] ok\s+aaaaaaaa/);
+		expect(stdout).toBe("");
+		pending[1]!(ok({ approved: false }));
+		await nextMove(3);
+		expect(stderr).toMatch(/\[2\/3\] failed\s+bbbbbbbb/);
+		pending[2]!(ok({ approved: true, launched: [{ taskId: "dddddddd-1", seq: 3 }] }));
+		await expect(run).rejects.toThrow(`EXIT_${CLI_EXIT_CODE_BULK_PARTIAL_FAILURE}`);
+
+		const moves = callsOf("task.move").map((c) => c[2]);
+		expect(moves.map((p) => p.taskId)).toEqual(["aaaaaaaa", "bbbbbbbb", "dddddddd"]);
+		expect(moves.every((p) => approvalBatchFromParams(p) === null)).toBe(true);
+		expect(moves.map((p) => approvalQueuePositionFromParams(p))).toEqual([{ index: 0, size: 3 }, { index: 1, size: 3 }, { index: 2, size: 3 }]);
+		expect(moves.every((p) => p.reason === "triage")).toBe(true);
+		expect(stdout).toMatch(/failed\s+bbbbbbbb/);
+		expect(stderr).toContain("one at a time");
+		expect(stderr).toContain("run it in the background");
+		expect(stderr).not.toContain("in one dialog");
 	});
 
 	it("--dry-run resolves every task and changes nothing", async () => {
@@ -204,10 +261,20 @@ describe("task hibernate / wake / update with several tasks", () => {
 		expect(callsOf("task.hibernate").every((c) => c[2].batch === undefined)).toBe(true);
 	});
 
-	it("batches wake requests made from inside a task", async () => {
+	it("asks wake requests made from inside a task one at a time, never as a batch", async () => {
 		mockSend.mockResolvedValue(ok({ outcome: "woke-shell", taskId: "x", seq: 1, backend: "tmux" }));
 		await expect(handleTask("wake", cli(["--task", "aaaaaaaa,bbbbbbbb", "--shell"]), SOCKET, CTX)).rejects.toThrow("EXIT_0");
-		expect(callsOf("task.wake").map((c) => approvalBatchFromParams(c[2])?.index)).toEqual([0, 1]);
+		const wakes = callsOf("task.wake").map((c) => c[2]);
+		expect(wakes.every((p) => approvalBatchFromParams(p) === null)).toBe(true);
+		expect(wakes.map((p) => approvalQueuePositionFromParams(p)?.index)).toEqual([0, 1]);
+	});
+
+	it("still batches hibernate requests made from inside a task", async () => {
+		mockSend.mockResolvedValue(ok({ outcome: "hibernated", taskId: "x", seq: 1, freedRssBytes: 0 }));
+		await expect(handleTask("hibernate", cli(["--task", "aaaaaaaa,bbbbbbbb"]), SOCKET, CTX)).rejects.toThrow("EXIT_0");
+		const hibernates = callsOf("task.hibernate").map((c) => c[2]);
+		expect(hibernates.map((p) => approvalBatchFromParams(p)?.index)).toEqual([0, 1]);
+		expect(hibernates.every((p) => approvalQueuePositionFromParams(p) === null)).toBe(true);
 	});
 
 	it("updates shared fields on every task but refuses per-task text", async () => {
