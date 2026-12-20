@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
 import { tokensOf } from "./context-edit";
+import { base64ImageFacts } from "./image-size";
 import { type BlockFoldRecord, FOLD_ENTRY_TYPE, isBlockFoldRecord, isTopicFoldRecord, type TopicFoldRecord } from "./context-fold";
 import { EDIT_ENTRY_TYPE } from "./edit";
 import { LIMITS_ENTRY_TYPE } from "./meter";
@@ -65,13 +66,25 @@ function textOf(content: unknown): string {
 		.join("\n\n");
 }
 
-/** A user message's images, by place and type: the bytes were cut before the parse. */
+type ImageBlock = { mimeType?: unknown; data?: unknown; [IMAGE_FACTS]?: unknown };
+
+/** What the cut left of an image's bytes, or what a small kept one says itself. */
+function factsOf(block: ImageBlock): Pick<HarnessMessageImage, "bytes" | "width" | "height"> {
+	const facts = block[IMAGE_FACTS] ?? (typeof block.data === "string" && block.data ? base64ImageFacts(block.data) : null);
+	if (!facts || typeof facts !== "object") return {};
+	const { bytes, width, height } = facts as Record<string, unknown>;
+	const count = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined);
+	const [b, w, h] = [count(bytes), count(width), count(height)];
+	return { ...(b ? { bytes: b } : {}), ...(w && h ? { width: w, height: h } : {}) };
+}
+
+/** A user message's images, by place, type, size and pixel size: the bytes were cut before the parse. */
 function imagesOf(content: unknown): HarnessMessageImage[] {
 	if (!Array.isArray(content)) return [];
 	// Indexed among every image block, as readUserMessageImage counts them.
 	return content
 		.filter((block) => block?.type === "image")
-		.flatMap((block: { mimeType?: unknown }, index) => (typeof block.mimeType === "string" ? [{ index, mimeType: block.mimeType }] : []));
+		.flatMap((block: ImageBlock, index) => (typeof block.mimeType === "string" ? [{ index, mimeType: block.mimeType, ...factsOf(block) }] : []));
 }
 
 /** The blocks the agent folded on a user message, by their records. */
@@ -199,12 +212,17 @@ function headOf(line: Line): { head: EntryHead | null; parsed?: SessionEntry } {
  * An image block's base64, in a tool result or a user's attachment: the view only names it, so it is cut before the
  * parse (review 2571 n8). Anchored to the block's type, so a tool argument named `data` survives (review 2693 W1).
  */
-const IMAGE_DATA = /("type":"image",(?:"mimeType":"[^"\\]*",)?)"data":"[A-Za-z0-9+/=]{256,}"/g;
+const IMAGE_DATA = /("type":"image",(?:"mimeType":"[^"\\]*",)?)"data":"([A-Za-z0-9+/=]{256,})"/g;
+
+/** Where the cut leaves an image's size and pixel size, read from its head first: a key no pi block has. */
+const IMAGE_FACTS = "dev3ImageFacts";
+
+const cutImageData = (_match: string, head: string, data: string) => `${head}"data":"","${IMAGE_FACTS}":${JSON.stringify(base64ImageFacts(data))}`;
 
 function parseLine(line: Line, withoutImageData = false): SessionEntry | null {
 	try {
 		const text = line.whole().toString("utf8");
-		const entry = JSON.parse(withoutImageData ? text.replace(IMAGE_DATA, '$1"data":""') : text) as SessionEntry;
+		const entry = JSON.parse(withoutImageData ? text.replace(IMAGE_DATA, cutImageData) : text) as SessionEntry;
 		return entry && typeof entry.type === "string" ? entry : null;
 	} catch {
 		// A torn last line: the write in progress, or a crash mid-write.

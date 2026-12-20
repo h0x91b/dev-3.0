@@ -226,6 +226,10 @@ export interface HarnessMessageImage {
 	/** Its place among the message's images, for `readHarnessMessageImage`. */
 	index: number;
 	mimeType: string;
+	/** Its decoded size and pixel size, read by the host; absent when it could not tell. */
+	bytes?: number;
+	width?: number;
+	height?: number;
 }
 
 export type HarnessTranscriptMessage = HarnessMessageBase &

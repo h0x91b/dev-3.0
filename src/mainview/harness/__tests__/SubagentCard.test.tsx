@@ -102,7 +102,7 @@ describe("SubagentCard (H9 slice 4)", () => {
 		expect(within(root).getByTestId("harness-subagent-verdict")).toHaveTextContent("Done");
 		expect(screen.getByTestId("harness-subagent-label")).toHaveTextContent("scan logs");
 		// Collapsed, one line of facts: the model without its provider, time, all tokens, cost. No count was stored.
-		expect(screen.getByTestId("harness-subagent-meta")).toHaveTextContent("m · 2 sec · 1.5k tok");
+		expect(screen.getByTestId("harness-subagent-meta")).toHaveTextContent(/^m · 2 sec · 1.5k tok$/);
 		expect(request.getHarnessSubagentTranscript).not.toHaveBeenCalled();
 		const header = screen.getByRole("button", { name: /scan logs/ });
 		expect(header).toHaveAttribute("aria-expanded", "false");
@@ -115,13 +115,21 @@ describe("SubagentCard (H9 slice 4)", () => {
 		expect(screen.getByTestId("harness-subagent-answer")).toHaveTextContent("the bug is in x.ts");
 		// Open, the split usage; the loaded steps now give the count.
 		expect(screen.getByTestId("harness-subagent-usage")).toHaveTextContent("1.2k in · 340 out · $0.50 · 2 sec");
-		expect(screen.getByTestId("harness-subagent-meta")).toHaveTextContent("m · 1 tool · 2 sec");
+		expect(screen.getByTestId("harness-subagent-meta")).toHaveTextContent(/^m · 1 tool · 2 sec · 1.5k tok$/);
 	});
 
 	it("names its model as the account does and counts the tools the host stored", () => {
 		render(card({ result: stored({ modelLabel: "Haiku 5.5", toolCalls: 3, durationMs: 21_000 }), state: "done" }));
 		expect(screen.getByTestId("harness-subagent-meta")).toHaveTextContent("Haiku 5.5 · 3 tools · 21 sec · 1.5k tok");
 		expect(screen.getByTestId("harness-subagent")).toHaveClass("bg-agent/5");
+	});
+
+	it("keeps the open mark with the verdict and facts at the end edge, and hides a zero tool count", () => {
+		render(card({ result: stored({ toolCalls: 0 }), state: "done" }));
+		const trailing = screen.getByTestId("harness-subagent-trailing");
+		expect(within(trailing).getByTestId("harness-subagent-verdict")).toBeInTheDocument();
+		expect(trailing.lastElementChild?.tagName.toLowerCase()).toBe("svg");
+		expect(screen.getByTestId("harness-subagent-meta")).toHaveTextContent(/^m · 2 sec · 1.5k tok$/);
 	});
 
 	it("names how it ended, and never shows dollars for a subscription or an unpriced model", () => {
@@ -154,7 +162,7 @@ describe("SubagentCard (H9 slice 4)", () => {
 			push({ kind: "subagent-tool-progress", subagentId: "run-1:sub:1", toolCallId: "c1", tail: "building" });
 		});
 		expect(screen.getByTestId("harness-subagent")).toHaveAttribute("data-subagent-id", "run-1:sub:1");
-		expect(screen.getByTestId("harness-subagent-meta")).toHaveTextContent("m · 1 tool");
+		expect(screen.getByTestId("harness-subagent-meta")).toHaveTextContent(/^m · 1 tool$/);
 		expect(screen.getByText("Read-only")).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: /scan logs/ }));
 		expect(screen.getByTestId("harness-tool-card")).toHaveAttribute("data-state", "running");
@@ -166,7 +174,7 @@ describe("SubagentCard (H9 slice 4)", () => {
 		expect(screen.getByText("Done")).toBeInTheDocument();
 		expect(screen.getByTestId("harness-tool-card")).toHaveAttribute("data-state", "done");
 		expect(screen.getByTestId("harness-subagent-usage")).toHaveTextContent("$0.50");
-		expect(screen.getByTestId("harness-subagent-meta")).toHaveTextContent("m · 1 tool · 2 sec · 1.5k tok");
+		expect(screen.getByTestId("harness-subagent-meta")).toHaveTextContent(/^m · 1 tool · 2 sec · 1.5k tok$/);
 		expect(request.getHarnessSubagentTranscript).not.toHaveBeenCalled();
 	});
 

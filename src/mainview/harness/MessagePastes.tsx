@@ -4,18 +4,21 @@ import { currentLocale, type TFunction, useT } from "../i18n";
 import { messagePastedText } from "./composer-pastes";
 import { InlineToolsContext, itemPanelId, openHarnessItem, useItemInFront, useItemTabsAvailable } from "./item-tabs";
 import { FoldGlyph } from "./ContextMarker";
-import { ReadFailed } from "./MessageImages";
+import { ATTACHMENT_CARD, ReadFailed } from "./MessageImages";
 import { READ_FAILED, useAttachmentRead } from "./read-cache";
 import { TOUCH_TARGET } from "./touch-target";
 
 /** The item id of a stored message's pasted text: no call id can look like it. */
 export const messagePasteItemId = (entryId: string, index: number): string => `pasted:${entryId}/${index}`;
 
+/** The paste's mark: a page in a tinted square, the size of an image card's thumbnail. */
 function PasteIcon() {
 	return (
-		<svg viewBox="0 0 16 16" aria-hidden="true" className="size-4 shrink-0 text-fg-2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-			<path d="M4.5 2.5h5l3 3v8h-8z M9.5 2.5v3h3 M6.5 8.5h4 M6.5 11h4" />
-		</svg>
+		<span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-md bg-agent/15 text-agent">
+			<svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+				<path d="M4.5 2.5h5l3 3v8h-8z M9.5 2.5v3h3 M6.5 8.5h4 M6.5 11h4" />
+			</svg>
+		</span>
 	);
 }
 
@@ -30,14 +33,14 @@ export function PastedTextLabel({ lines, chars }: { lines: number; chars: number
 		<span className="flex min-w-0 items-center gap-2 text-start">
 			<PasteIcon />
 			<span className="flex min-w-0 flex-col text-xs leading-tight">
-				<span className="truncate font-medium text-fg">{t("harness.pastedText")}</span>
+				<span className="truncate font-semibold text-fg">{t("harness.pastedText")}</span>
 				<span className="truncate tabular-nums text-fg-2">{pasteSize(t, lines, chars)}</span>
 			</span>
 		</span>
 	);
 }
 
-const CHIP = "flex h-12 max-w-[14rem] shrink-0 items-center rounded-md border border-edge bg-raised px-2.5";
+const CHIP = ATTACHMENT_CARD;
 
 function StoredPaste({ projectId, taskId, entryId, at, part, position, folded }: { projectId: string; taskId: string; entryId: string; at?: string; part: HarnessPastedPart; position: number; folded: boolean }) {
 	const t = useT();
@@ -61,7 +64,7 @@ function StoredPaste({ projectId, taskId, entryId, at, part, position, folded }:
 				aria-label={`${label}: ${pasteSize(t, part.lines, part.chars)}`}
 				aria-current={selected || undefined}
 				aria-expanded={asTab ? undefined : inline}
-				className={`ghost ${CHIP} hover:border-edge-active ${selected ? "ring-2 ring-accent/60" : ""} ${TOUCH_TARGET}`}
+				className={`ghost ${CHIP} transition-colors hover:border-accent/50 ${selected ? "ring-2 ring-accent/60" : ""} ${TOUCH_TARGET}`}
 				data-testid="harness-message-paste"
 			>
 				<PastedTextLabel lines={part.lines} chars={part.chars} />
@@ -89,7 +92,7 @@ function StoredPaste({ projectId, taskId, entryId, at, part, position, folded }:
 export function MessagePastes({ projectId, taskId, entryId, at, pasted, folded }: { projectId: string; taskId: string; entryId?: string; at?: string; pasted: readonly HarnessPastedPart[]; folded?: ReadonlySet<number> }) {
 	if (pasted.length === 0) return null;
 	return (
-		<div className="flex flex-wrap gap-2 pt-1" data-testid="harness-message-pastes">
+		<div className="contents" data-testid="harness-message-pastes">
 			{pasted.map((part, position) =>
 				entryId ? (
 					<StoredPaste key={part.index} projectId={projectId} taskId={taskId} entryId={entryId} at={at} part={part} position={position} folded={folded?.has(part.index) ?? false} />

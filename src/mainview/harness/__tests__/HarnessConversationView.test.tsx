@@ -2420,6 +2420,8 @@ describe("editing the newest message (H8 item 8)", () => {
 		renderView();
 		await screen.findByText("second reply");
 		expect(screen.getByTestId("harness-edited")).toHaveTextContent("edited");
+		// Inline after the words, as " · edited", not a line of its own.
+		expect(screen.getByTestId("harness-edited").closest("p")).toHaveTextContent(/^second ask · edited$/);
 		push({ kind: "turn-started", runId: "run-e", prompt: "second ask, fixed", at, replaces: "u2" });
 		expect(screen.queryByText("second ask")).toBeNull();
 		expect(screen.queryByText("second reply")).toBeNull();
@@ -2778,7 +2780,7 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", "2026-12-18T10:00:00.000Z", "make it so"), reply("a1", "2026-12-18T10:00:05.000Z", [{ kind: "text", text: "done" }])] }));
 		renderView();
 		const row = (await screen.findByText("make it so")).closest("article") as HTMLElement;
-		expect(row.className).toContain("border-s-2");
+		expect(row.className).toContain("border-s-[3px]");
 		expect(row.className).not.toContain("justify-end");
 		expect(row.lastElementChild).toBe(within(row).getByRole("button", { name: "Edit message" }));
 	});

@@ -915,10 +915,11 @@ describe("features the chunk must carry", () => {
 		expect(out.blind).toBe("settled");
 		expect(out.blindRaw.join("\n")).not.toContain(out.data);
 		expect(out.blindRaw.join("\n")).toContain("image omitted");
-		// pi keeps the bytes in the session; the transcript the view reads names the image only.
+		// pi keeps the bytes in the session; the transcript the view reads names the image and its size only.
 		expect(out.stored).toBe(true);
-		expect(out.users).toEqual([{ text: "what is this", images: [{ index: 0, mimeType: "image/png" }] }]);
-		expect(out.blindUsers).toEqual([{ text: "", images: [{ index: 0, mimeType: "image/png" }] }]);
+		const image = { index: 0, mimeType: "image/png", bytes: Buffer.from(out.data, "base64").length, width: 8, height: 8 };
+		expect(out.users).toEqual([{ text: "what is this", images: [image] }]);
+		expect(out.blindUsers).toEqual([{ text: "", images: [image] }]);
 	});
 });
 
