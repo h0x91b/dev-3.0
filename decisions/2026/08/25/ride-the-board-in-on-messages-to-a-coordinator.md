@@ -1,5 +1,7 @@
 # Ride the board in on messages to a coordinator
 
+> Superseded on 2026-12-21 by `decisions/2026/12/21/send-coordinator-board-changes-only.md`: the board still rides on messages, but only the first one per recipient is whole; later ones carry the changed rows, or nothing.
+
 ## Context
 
 `COORDINATOR_PROMPT` used to admit the problem outright: "YOUR PICTURE OF THE

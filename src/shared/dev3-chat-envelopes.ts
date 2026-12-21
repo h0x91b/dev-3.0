@@ -3,7 +3,8 @@
  *
  * Producers, all in `agent-message-envelope.ts` and `coordinator-board.ts`: `<dev3-ai-message>` (a task's agent, an
  * external sender, a held-batch pointer), `<dev3-pr-status>` (a `dev3 pr watch` event), `<dev3-board>` (the snapshot
- * that rides every delivery to a coordinator) and `<dev3-artifact-message>` (a human writing from an artifact).
+ * that rides every delivery to a coordinator), `<dev3-artifact-message>` (a human writing from an artifact), and
+ * `review.ts`'s `<reviews>` (the user's review comments, recognized only with the producer's `---` footer).
  *
  * The split is lossless and strict: an envelope is recognized only as whole lines, outside a fenced code block, with
  * its closing line present and every line in the shape its producer writes. Anything else (an inline mention, a
@@ -11,12 +12,15 @@
  * wrote a block: the view decides how much to trust it (`decisions/2026/12/21/harness-chat-dev3-event-rows.md`).
  */
 
+import { REVIEW_FOOTER } from "./review";
+
 export type Dev3Segment =
 	| { kind: "text"; text: string }
 	| PrStatusEvent
 	| BoardEvent
 	| EnvelopeMessageEvent
-	| ArtifactMessageEvent;
+	| ArtifactMessageEvent
+	| ReviewsEvent;
 
 export type PrNoticeView =
 	| { kind: "merged"; ref: string; guidance: string }
@@ -56,9 +60,37 @@ export interface BoardEvent {
 	/** The counts the tag declares: the rows below can be fewer, when the board was over its cap. */
 	liveCount: number | null;
 	finishedCount: number | null;
+	/** Set on a board that lists only what changed since the board of this time. */
+	since: string | null;
 	live: BoardRowView[];
 	finished: BoardRowView[];
 	omitted: number;
+}
+
+/** Where a review comment points, reduced to what a person reads: no tags, no paths beyond a file's name. */
+export type ReviewAnchorView =
+	| { kind: "quote"; excerpt: string }
+	| { kind: "terminal"; excerpt: string }
+	| { kind: "file"; name: string; line: string | null }
+	| { kind: "artifact"; title: string; version: string; excerpt: string }
+	| { kind: "image"; name: string; caption: string | null }
+	| { kind: "video"; name: string; time: string | null; caption: string | null }
+	| { kind: "compare" }
+	| { kind: "other"; excerpt: string };
+
+export interface ReviewView {
+	github: boolean;
+	author: string | null;
+	anchor: ReviewAnchorView;
+	comment: string;
+	replies: { author: string; body: string }[];
+}
+
+/** The user's review comments (`buildReviewPrompt`): the agent reads the whole block, the view shows the comments. */
+export interface ReviewsEvent {
+	kind: "reviews";
+	raw: string;
+	reviews: ReviewView[];
 }
 
 export type EnvelopeSender =
@@ -194,6 +226,7 @@ function board(openLine: string, inner: string[], raw: string): BoardEvent | nul
 		project: attrs.get("project") ?? null,
 		liveCount: count(attrs.get("live")),
 		finishedCount: count(attrs.get("finished-24h")),
+		since: attrs.get("since") ?? null,
 		live: [],
 		finished: [],
 		omitted: 0,
@@ -219,6 +252,121 @@ function board(openLine: string, inner: string[], raw: string): BoardEvent | nul
 		section.push(boardRow(line));
 	}
 	return event;
+}
+
+const REVIEW_TEXT_TAG = /&lt;(\/?)(reviews|review|file|artifact|compare|image|video|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply)\b/gi;
+const REVIEW_OPEN = /^<review((?: (?:id|origin|author)="[^"]*")*)>$/;
+const REPLY_OPEN = /^<reply author="([^"]*)">/;
+const FOOTER_SUBJECTS = new Set<string>([REVIEW_FOOTER.github, REVIEW_FOOTER.other, REVIEW_FOOTER.code]);
+const FOOTER_ORDER: string[] = Object.values(REVIEW_FOOTER).filter((line) => !FOOTER_SUBJECTS.has(line));
+
+/** What `escapeText` turned into `&lt;tag`, back as the person wrote it. */
+function restoreReviewText(text: string): string {
+	return text.replace(REVIEW_TEXT_TAG, "<$1$2");
+}
+
+function attrsOf(line: string): Map<string, string> {
+	const attrs = new Map<string, string>();
+	for (const match of line.matchAll(BOARD_ATTR)) attrs.set(match[1], unescapeXml(match[2]));
+	return attrs;
+}
+
+function fileName(path: string | undefined): string {
+	return (path ?? "").split(/[\\/]/).pop() ?? "";
+}
+
+/** The body between an opening line and its `</tag>` line, or null when the shape is not the producer's. */
+function wrapped(lines: string[], open: string, tag: string): string | null {
+	if (lines[0] !== open || lines[lines.length - 1] !== `</${tag}>` || lines.length < 2) return null;
+	return restoreReviewText(lines.slice(1, -1).join("\n"));
+}
+
+function reviewAnchor(lines: string[]): ReviewAnchorView | null {
+	const [first] = lines;
+	if (!first) return null;
+	if (first === "<quote>") {
+		const excerpt = wrapped(lines, "<quote>", "quote");
+		return excerpt === null ? null : { kind: "quote", excerpt };
+	}
+	if (first === "<terminal>") {
+		const excerpt = wrapped(lines, "<terminal>", "terminal");
+		return excerpt === null ? null : { kind: "terminal", excerpt };
+	}
+	const tag = /^<(file|artifact|image|video|compare|anchor) /.exec(first)?.[1];
+	if (!tag) return null;
+	const attrs = attrsOf(first);
+	const selfClosed = first.endsWith("/>");
+	if (!selfClosed && lines[lines.length - 1] !== `</${tag}>`) return null;
+	if (selfClosed && lines.length !== 1) return null;
+	const body = restoreReviewText(lines.slice(1, -1).join("\n"));
+	switch (tag) {
+		case "file": {
+			const line = /\bline=(?:"([^"]*)"|(\d+))/.exec(first);
+			return { kind: "file", name: fileName(attrs.get("src")), line: line ? line[1] ?? line[2] : null };
+		}
+		case "artifact":
+			return { kind: "artifact", title: attrs.get("title") ?? "", version: attrs.get("version") ?? "", excerpt: body };
+		case "image":
+			return { kind: "image", name: fileName(attrs.get("src")), caption: attrs.get("caption") ?? null };
+		case "video":
+			return { kind: "video", name: fileName(attrs.get("src")), time: attrs.get("time") ?? null, caption: attrs.get("caption") ?? null };
+		case "compare":
+			return { kind: "compare" };
+		default:
+			return { kind: "other", excerpt: body };
+	}
+}
+
+/** One multi-line `<open>…</tag>` run starting at `at`: its text and the index after it, or null. */
+function tagged(inner: string[], at: number, open: RegExp, tag: string): { head: RegExpExecArray; text: string; next: number } | null {
+	const head = open.exec(inner[at] ?? "");
+	if (!head) return null;
+	const close = `</${tag}>`;
+	for (let end = at; end < inner.length; end++) {
+		if (!inner[end].endsWith(close)) continue;
+		const text = [inner[at].slice(head[0].length), ...inner.slice(at + 1, end + 1)].join("\n");
+		return { head, text: restoreReviewText(text.slice(0, -close.length)), next: end + 1 };
+	}
+	return null;
+}
+
+function reviewsBlock(inner: string[], raw: string): ReviewsEvent | null {
+	const reviews: ReviewView[] = [];
+	let at = 0;
+	while (at < inner.length) {
+		const open = REVIEW_OPEN.exec(inner[at]);
+		if (!open) return null;
+		const attrs = attrsOf(open[1]);
+		let commentAt = at + 1;
+		while (commentAt < inner.length && !inner[commentAt].startsWith("<comment>")) commentAt++;
+		const anchor = reviewAnchor(inner.slice(at + 1, commentAt));
+		const comment = tagged(inner, commentAt, /^<comment>/, "comment");
+		if (!anchor || !comment) return null;
+		at = comment.next;
+		const replies: ReviewView["replies"] = [];
+		for (let reply = tagged(inner, at, REPLY_OPEN, "reply"); reply; reply = tagged(inner, at, REPLY_OPEN, "reply")) {
+			replies.push({ author: unescapeXml(reply.head[1]), body: reply.text });
+			at = reply.next;
+		}
+		if (inner[at] !== "</review>") return null;
+		at++;
+		reviews.push({ github: attrs.get("origin") === "github", author: attrs.get("author") ?? null, anchor, comment: comment.text, replies });
+	}
+	return reviews.length ? { kind: "reviews", raw, reviews } : null;
+}
+
+/** A review block ends on `---`, one subject line and the producer's own footer lines, in its order. */
+function reviewsFooterEnd(lines: string[], close: number): number | null {
+	if (lines[close + 1] !== "---" || !FOOTER_SUBJECTS.has(lines[close + 2] ?? "")) return null;
+	let end = close + 2;
+	let order = -1;
+	while (end + 1 < lines.length) {
+		const next = FOOTER_ORDER.indexOf(lines[end + 1]);
+		if (next <= order) break;
+		order = next;
+		end++;
+	}
+	return end;
 }
 
 const HEADER_TAGS = ["from-task", "from-title", "from-role", "subject", "reply-with", "reply-unavailable", "message-id"] as const;
@@ -287,6 +435,8 @@ interface EnvelopeKind {
 	tag: string;
 	opens: (line: string) => boolean;
 	parse: (openLine: string, inner: string[], raw: string) => Exclude<Dev3Segment, { kind: "text" }> | null;
+	/** Lines the block keeps after its closing tag: the index of its last line, or null when they are not there. */
+	end?: (lines: string[], close: number) => number | null;
 }
 
 const KINDS: EnvelopeKind[] = [
@@ -294,12 +444,13 @@ const KINDS: EnvelopeKind[] = [
 	{ tag: "dev3-board", opens: (line) => BOARD_OPEN.test(line), parse: board },
 	{ tag: "dev3-ai-message", opens: (line) => line === "<dev3-ai-message>", parse: (_open, inner, raw) => envelopeMessage(inner, raw) },
 	{ tag: "dev3-artifact-message", opens: (line) => line === "<dev3-artifact-message>", parse: (_open, inner, raw) => artifactMessage(inner, raw) },
+	{ tag: "reviews", opens: (line) => line === "<reviews>", parse: (_open, inner, raw) => reviewsBlock(inner, raw), end: reviewsFooterEnd },
 ];
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
 /** Cheap gate for the common case: text with no envelope opening at a line start. */
-const ANY_OPEN = /(?:^|\n)<dev3-(?:pr-status|board|ai-message|artifact-message)[\s>]/;
+const ANY_OPEN = /(?:^|\n)(?:<dev3-(?:pr-status|board|ai-message|artifact-message)[\s>]|<reviews>(?:\n|$))/;
 
 /**
  * `text` as its plain runs and the dev3 envelopes between them, in order. Joining each segment's `text` or `raw`
@@ -332,14 +483,16 @@ export function splitDev3Envelopes(text: string): Dev3Segment[] {
 		if (!kind) continue;
 		const close = lines.indexOf(`</${kind.tag}>`, index + 1);
 		if (close < 0) continue;
+		const last = kind.end ? kind.end(lines, close) : close;
+		if (last === null) continue;
 		const from = starts[index];
-		const to = starts[close] + lines[close].length;
+		const to = starts[last] + lines[last].length;
 		const event = kind.parse(line, lines.slice(index + 1, close), text.slice(from, to));
 		if (!event) continue;
 		if (from > textFrom) segments.push({ kind: "text", text: text.slice(textFrom, from) });
 		segments.push(event);
 		textFrom = to;
-		index = close;
+		index = last;
 	}
 	if (textFrom < text.length) segments.push({ kind: "text", text: text.slice(textFrom) });
 	return segments;

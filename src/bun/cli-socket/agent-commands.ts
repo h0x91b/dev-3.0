@@ -9,6 +9,7 @@ import type { PromptSubmitHarness } from "../../shared/agent-terminal-prompt";
 import { agentPromptLedger } from "../agent-prompt-ledger";
 import { capturePaneSession, taskCodexHomes } from "./pane-sessions";
 import { isInteractiveCodexConversation } from "../codex-resume-home";
+import { forgetTerminalBoardBaselines } from "../coordinator-board-baselines";
 import { agentSessionRecord, isLatestAgentLaunch, noteAgentExited, noteAgentSessionActive, noteAgentSessionStarted } from "../agent-session-receipts";
 import { forgetApprovalResumeStatus, getApprovalResumeStatus, rememberResumeStatus } from "../approval-resume-status";
 import { forgetAgyPane, addAgyPending, agyPendingSessionsOf, forgetReplacedAgyConversations, removeAgyPending } from "../agy-session-state";
@@ -132,6 +133,8 @@ export const agentHandlers: Record<string, Handler> = {
 		if (!sessionId) throw new Error("sessionId is required");
 		const paneId = typeof params.paneId === "string" && params.paneId.trim() ? params.paneId.trim() : null;
 		noteAgentSessionStarted(task.id, sessionId, paneId);
+		// Startup, /clear and compaction all leave a context without the last board: the next one goes whole.
+		forgetTerminalBoardBaselines(task.id);
 		return { ok: true };
 	},
 	// The launch wrapper saw its agent exit. An agent that died — before Claude's

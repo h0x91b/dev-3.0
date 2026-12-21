@@ -196,7 +196,7 @@ export interface HookDeliverable {
 	 * Text added once after the whole drain, like the typed epilogue: the coordinator's
 	 * board snapshot. The newest message's trailer wins; null or too long adds nothing.
 	 */
-	trailer?: () => Promise<string | null>;
+	trailer?: { (): Promise<string | null>; lost?: () => void };
 }
 
 /**
@@ -617,7 +617,10 @@ async function hookTrailer(hold: Hold, newest: HeldDelivery, budgetChars: number
 	if (!newest.hook?.trailer || budgetChars <= 0) return null;
 	try {
 		const trailer = await newest.hook.trailer();
-		return trailer && trailer.length <= budgetChars ? trailer : null;
+		if (!trailer) return null;
+		if (trailer.length <= budgetChars) return trailer;
+		newest.hook.trailer.lost?.();
+		return null;
 	} catch (err) {
 		log.warn("hook drain trailer failed", { ...hold.context, error: String(err) });
 		return null;

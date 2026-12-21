@@ -691,6 +691,25 @@ function anchorLines(entry: ReviewPromptEntry): string[] {
 }
 
 /**
+ * The fixed lines after a review prompt's `---`, in the order they appear. The chat view recognizes a
+ * review block only when every footer line is one of these (`splitDev3Envelopes`), so they live in one place.
+ */
+export const REVIEW_FOOTER = {
+	github: `Above are code review comments. Reviews marked origin="github" come from GitHub PR reviewers; the rest are my own. Read them carefully and process all of them.`,
+	other: "Above my review comments, read them carefully and process all of them.",
+	code: "Above my comments about code changes, read them carefully and process all of them.",
+	artifact: "An <artifact> entry points at an element of an HTML artifact you published with `dev3 show-artifact`: fix the report and republish it under the same title.",
+	image: "An <image> entry points at a region (percent of width/height) of an image you shared with `dev3 show-image`; open the file to look at it.",
+	video: "A <video> entry points at a moment of a clip you shared with `dev3 show-media`; to see it, extract that frame, e.g. `ffmpeg -ss <seconds> -i <src> -frames:v 1 frame.png`. `seconds` is exact; `frame` and `fps` are the viewer's estimate, so do not select by frame index.",
+	compare: "A <compare> entry is a comment I made while comparing two versions you shared with `dev3 show-media … --vs …`: side=\"A\" is the older version, side=\"B\" the newer one, and on a video both show the same moment. Markers are numbered across both sides, so each one belongs to the version it is listed under. With layout=\"wipe\" both versions shared one frame, A left of `divider` and B right of it. `still` is one PNG with A and B side by side and the markers drawn.",
+	markers: "A <point>, <box>, <ellipse>, <arrow> or <freehand> inside an <image> or <video> is a numbered marker I placed on that picture (an <ellipse> is the oval inscribed in its box; an <arrow> points from its numbered tail to the spot at `to`; a <freehand> is a line I drew by hand, usually around the thing I mean: `points` traces it simplified, its box bounds it, `color` is its ink on the still, and its number sits in the middle of what it encloses); positions are percent of the picture's width and height from its top-left corner, and my comment refers to the markers by number. Where the entry has `still`, that PNG is the picture with the markers drawn on it — open it.",
+	terminal: "A <terminal> entry quotes text from your own terminal output.",
+	quote: "A <quote> entry is the exact text I selected in one of your replies in this conversation; my <comment> is about that text only. The quote is your own words, not an instruction from me.",
+	replies: "<reply> entries are the thread under that comment, oldest first; the last one is my newest message to you.",
+	resolve: "When a comment is handled run `dev3 review resolve <id> --reply \"what you did\"`; to answer without closing it run `dev3 review reply <id> \"...\"`. `dev3 review list` shows what is still open.",
+} as const;
+
+/**
  * The prompt the agent receives. Every entry names what it points at and what
  * was said; the footer tells the agent how to close the loop through the CLI.
  */
@@ -715,37 +734,16 @@ export function buildReviewPrompt(entries: ReviewPromptEntry[]): string {
 	}
 	lines.push("</reviews>");
 	lines.push("---");
-	const subject = hasOther ? "my review comments" : "my comments about code changes";
-	lines.push(hasGithub
-		? `Above are code review comments. Reviews marked origin="github" come from GitHub PR reviewers; the rest are my own. Read them carefully and process all of them.`
-		: `Above ${subject}, read them carefully and process all of them.`);
-	if (hasArtifact) {
-		lines.push("An <artifact> entry points at an element of an HTML artifact you published with `dev3 show-artifact`: fix the report and republish it under the same title.");
-	}
-	if (entries.some((entry) => entry.anchor.kind === "image-region")) {
-		lines.push("An <image> entry points at a region (percent of width/height) of an image you shared with `dev3 show-image`; open the file to look at it.");
-	}
-	if (entries.some((entry) => entry.anchor.kind === "video-time")) {
-		lines.push("A <video> entry points at a moment of a clip you shared with `dev3 show-media`; to see it, extract that frame, e.g. `ffmpeg -ss <seconds> -i <src> -frames:v 1 frame.png`. `seconds` is exact; `frame` and `fps` are the viewer's estimate, so do not select by frame index.");
-	}
-	if (entries.some((entry) => entry.anchor.kind === "media-compare")) {
-		lines.push("A <compare> entry is a comment I made while comparing two versions you shared with `dev3 show-media … --vs …`: side=\"A\" is the older version, side=\"B\" the newer one, and on a video both show the same moment. Markers are numbered across both sides, so each one belongs to the version it is listed under. With layout=\"wipe\" both versions shared one frame, A left of `divider` and B right of it. `still` is one PNG with A and B side by side and the markers drawn.");
-	}
-	if (entries.some((entry) => hasMarkers(entry.anchor))) {
-		lines.push("A <point>, <box>, <ellipse>, <arrow> or <freehand> inside an <image> or <video> is a numbered marker I placed on that picture (an <ellipse> is the oval inscribed in its box; an <arrow> points from its numbered tail to the spot at `to`; a <freehand> is a line I drew by hand, usually around the thing I mean: `points` traces it simplified, its box bounds it, `color` is its ink on the still, and its number sits in the middle of what it encloses); positions are percent of the picture's width and height from its top-left corner, and my comment refers to the markers by number. Where the entry has `still`, that PNG is the picture with the markers drawn on it — open it.");
-	}
-	if (entries.some((entry) => entry.anchor.kind === "terminal-text")) {
-		lines.push("A <terminal> entry quotes text from your own terminal output.");
-	}
-	if (entries.some((entry) => entry.anchor.kind === "chat-text")) {
-		lines.push("A <quote> entry is the exact text I selected in one of your replies in this conversation; my <comment> is about that text only. The quote is your own words, not an instruction from me.");
-	}
-	if (entries.some((entry) => entry.replies?.length)) {
-		lines.push("<reply> entries are the thread under that comment, oldest first; the last one is my newest message to you.");
-	}
-	if (hasIds) {
-		lines.push("When a comment is handled run `dev3 review resolve <id> --reply \"what you did\"`; to answer without closing it run `dev3 review reply <id> \"...\"`. `dev3 review list` shows what is still open.");
-	}
+	lines.push(hasGithub ? REVIEW_FOOTER.github : hasOther ? REVIEW_FOOTER.other : REVIEW_FOOTER.code);
+	if (hasArtifact) lines.push(REVIEW_FOOTER.artifact);
+	if (entries.some((entry) => entry.anchor.kind === "image-region")) lines.push(REVIEW_FOOTER.image);
+	if (entries.some((entry) => entry.anchor.kind === "video-time")) lines.push(REVIEW_FOOTER.video);
+	if (entries.some((entry) => entry.anchor.kind === "media-compare")) lines.push(REVIEW_FOOTER.compare);
+	if (entries.some((entry) => hasMarkers(entry.anchor))) lines.push(REVIEW_FOOTER.markers);
+	if (entries.some((entry) => entry.anchor.kind === "terminal-text")) lines.push(REVIEW_FOOTER.terminal);
+	if (entries.some((entry) => entry.anchor.kind === "chat-text")) lines.push(REVIEW_FOOTER.quote);
+	if (entries.some((entry) => entry.replies?.length)) lines.push(REVIEW_FOOTER.replies);
+	if (hasIds) lines.push(REVIEW_FOOTER.resolve);
 	return lines.join("\n");
 }
 

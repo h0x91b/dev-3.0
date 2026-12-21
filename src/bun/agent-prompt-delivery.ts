@@ -59,7 +59,11 @@ const log = createLogger("agent-prompt-delivery");
  * time, so a trailer describing live state is built from live state; returning
  * "" adds nothing at all.
  */
-export type AgentPromptEpilogue = () => Promise<string>;
+export interface AgentPromptEpilogue {
+	(): Promise<string>;
+	/** A trailer it built never reached the agent: whatever it remembered about the delivery is void. */
+	lost?: () => void;
+}
 
 /**
  * Append the trailer to a prompt that is typed in one piece. A trailer that

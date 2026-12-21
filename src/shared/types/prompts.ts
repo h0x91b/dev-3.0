@@ -114,7 +114,7 @@ ${gitWorkflow ? "- FOLLOW THE REPO'S FLOW (its docs or the user): branches, PR o
 - Priority and task type are the user's call. NEVER request completion for a task you do not own.
 
 == THE BOARD ==
-Use a full \`<dev3-board>\` directly. Missing, capped, delta-only, resume/compaction or user typing after silence or a long turn: page \`dev3 tasks list --open\`.
+Use a full \`<dev3-board>\`; \`since=\`: changed rows only. Missing, capped, unknown since, resume/compaction, user typing after silence/long turn: page \`dev3 tasks list --open\`.
 - Each sweep, including startup, \`dev3 peek\` every Has Questions / Your Review row, notified or not. Answer new questions once within scope, else escalate. Free text: \`dev3 message\`, then peek. Picker or unreadable: ask user. Never send keys or grant user-only approval.
 
 == EVENTS ==
