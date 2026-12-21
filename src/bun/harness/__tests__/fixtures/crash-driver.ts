@@ -8,6 +8,7 @@ import { dev3ConfigId, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent
 import { harnessConversationKey } from "../../../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { buildReviewPrompt } from "../../../../shared/review";
+import type { ConversationDeps } from "../../conversation";
 import { composePrompt } from "../../prompt-pastes";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 
@@ -42,7 +43,7 @@ async function host(root: string, scenario: Scenario, phase: string) {
 	const sent = review ? buildReviewPrompt([{
 		id: "local", origin: "local", author: null, comment: prompt,
 		anchor: scenario !== "text-review"
-			? { kind: "image-region", imageId: "img", path: join(dir, "shot.png"), name: "shot.png", still: join(dir, "markers.png"), caption: null, x: 0, y: 0, w: 1, h: 1 }
+			? { kind: "image-region", imageId: "img", path: join(dir, "shot.png"), name: "shot.png", points: [{ n: 1, x: 0.5, y: 0.5 }], caption: null, x: 0, y: 0, w: 1, h: 1 }
 			: { kind: "file-range", path: join(dir, "file.ts"), startLine: 1, endLine: 2, excerpt: "example" },
 	}]).trim() : prompt;
 	const data = harnessTaskDataDir(dev3Home, project, task.id);
@@ -54,7 +55,7 @@ async function host(root: string, scenario: Scenario, phase: string) {
 		workerPath: resolve(import.meta.dir, "../../../workers/harness-worker.ts"),
 	});
 	const ended = Promise.withResolvers<string>();
-	const conversations = new HarnessConversations({
+	const deps: ConversationDeps = {
 		dev3Home,
 		harnessAccounts: async () => ({ accounts: [{ id: task.accountId, label: "Contract", email: null, signedIn: true }], activeId: null }),
 		defaultModel: () => model,
@@ -66,7 +67,10 @@ async function host(root: string, scenario: Scenario, phase: string) {
 		bundledPiVersion: () => chunkPiVersion(chunkPath),
 		turnStatus: async () => {}, reconcile: async () => {},
 		liveTask: async ({ taskId }) => taskId === task.id ? task : null,
-	});
+	};
+	const conversations = new HarnessConversations(deps);
+	const ids = { projectId: project.id, taskId: task.id };
+	const rpc = scenario === "annotation" ? await reviewRpc(project, task, deps) : null;
 	try {
 		if (phase === "send") {
 			if (scenario === "mixed" || scenario === "peer") {
@@ -74,7 +78,8 @@ async function host(root: string, scenario: Scenario, phase: string) {
 					hold: scenario === "mixed", origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:12>" }, body: "peer context" },
 				});
 			}
-			if (review) conversations.enqueue(project, task, sent, { origin: "user" });
+			if (rpc) await rpc.sendAgentMessageNow({ ...ids, text: sent });
+			else if (review) conversations.enqueue(project, task, sent, { origin: "user" });
 			else if (scenario === "queued") conversations.queue(project, task, sent, attachments);
 			else if (scenario !== "peer") await conversations.send(project, task, sent);
 			if (scenario === "steer") assert.equal((await conversations.steer(project, task, "follow up", attachments)).mode, "steered");
@@ -90,12 +95,19 @@ async function host(root: string, scenario: Scenario, phase: string) {
 			const run = latestRun(before);
 			assert.ok(run?.boundary);
 			if (review || scenario === "queued") assert.equal(run.start.inbox?.length, scenario === "mixed" ? 2 : 1);
-			assert.ok(run?.start.checkpoint);
+			if (scenario === "annotation" || scenario === "peer") {
+				const { readInboxLog } = await import("../../inbox");
+				const logged = readInboxLog(data).get(run.start.inbox![0]);
+				assert.equal(logged?.human, scenario === "annotation" ? true : undefined);
+				assert.equal(logged?.origin?.kind, scenario === "peer" ? "agent-message" : undefined);
+			}
+			assert.ok(run.start.checkpoint);
 			assert.ok(!latestRun(before)?.end);
 			assert.equal(original.filter(e => e.message?.role === "toolResult").length, missingResult(scenario) ? 0 : scenario === "recheck" || scenario === "steer" ? 2 : 1);
 		}
 		const expected = phase === "recover" && scenario !== "peer";
-		assert.equal(await conversations.recoverAtBoot(project, task), expected, `${scenario}: ${phase} should start a turn: ${expected}`);
+		if (rpc) await rpc.drainHarnessInbox(ids, true);
+		else assert.equal(await conversations.recoverAtBoot(project, task), expected, `${scenario}: ${phase} should start a turn: ${expected}`);
 		if (expected) assert.equal(await ended.promise, "settled");
 		const rows = entries();
 		if (!expected) assert.deepEqual(rows, original);
@@ -124,6 +136,35 @@ async function host(root: string, scenario: Scenario, phase: string) {
 	} finally {
 		await worker.terminate();
 	}
+}
+
+/** Stub the board and desktop shell in this child only. Delivery, inbox, worker and boot use production code. */
+async function reviewRpc(project: object, task: object, deps: ConversationDeps) {
+	const { mock } = await import("bun:test");
+	const boardTask = { ...task, projectId: "project", seq: 1, title: "Review", status: "in-progress", agentId: "builtin-dev3", taskType: "coordinator" };
+	mock.module("../../../pty-server", () => ({}));
+	mock.module("../../../agent-prompt-native", () => ({
+		resolveNativeAgentPane: assert.fail, sendPromptToNativeAgentPane: assert.fail, sendPromptToNativePane: assert.fail,
+	}));
+	mock.module("../../../agent-prompt", () => ({
+		holdMessageForPane: assert.fail, resolveHandoffPane: assert.fail, sendPromptToAgentPane: assert.fail, sendPromptToPane: assert.fail,
+	}));
+	mock.module("../../../scheduled-message-author", () => ({ resolveScheduledMessageAuthorPane: assert.fail }));
+	mock.module("../../../agent-hooks-refresh", () => ({ refreshClaudeHooksForTask: assert.fail }));
+	const data = await import("../../../data");
+	mock.module("../../../data", () => ({ ...data, getProject: async () => project, getTask: async () => boardTask }));
+	mock.module("../../../rpc-handlers", () => ({ pushCliToast: assert.fail, pushCliAttention: assert.fail, pushAgentMessage: assert.fail, getPushMessage: () => null }));
+	mock.module("../../../rpc-handlers/shared", () => ({ getPushMessage: () => null }));
+	mock.module("../../../rpc-handlers/tmux-pty/task-state", () => ({ wakeIfHibernated: assert.fail }));
+	mock.module("../../../agent-message-target", () => ({ agentPaneRoles: async () => new Map(), isSoleMainAgent: assert.fail, addressedAgentRefusal: assert.fail, resolveMainAgentTarget: assert.fail }));
+	mock.module("../../../coordinator-board", () => ({ coordinatorBoardEpilogue: async () => "" }));
+	const { _setHarnessConversationDeps, drainHarnessInbox } = await import("../../../rpc-handlers/harness-conversation");
+	_setHarnessConversationDeps({
+		...deps, agentExtensions: undefined, mcpServers: undefined, turnContext: undefined, contextLimits: undefined,
+		signIns: undefined, saveAccount: undefined, saveConfigId: undefined, saveThinkingLevel: undefined,
+	});
+	const { prCommentsHandlers } = await import("../../../rpc-handlers/pr-comments");
+	return { ...prCommentsHandlers, drainHarnessInbox };
 }
 
 const missingResult = (scenario: Scenario) => scenario === "ambiguous" || scenario === "review-missing";
@@ -158,7 +199,7 @@ async function prove(root: string, scenario: Scenario) {
 		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
 		models.providers.fake.models.find((m: { id: string }) => m.id === model.id).input = ["text", "image"];
 		writeFileSync(join(dir, "agent/models.json"), JSON.stringify(models));
-		for (const name of ["shot.png", "markers.png"]) writeFileSync(join(dir, name), Buffer.from(png, "base64"));
+		writeFileSync(join(dir, "shot.png"), Buffer.from(png, "base64"));
 		writeFileSync(join(dir, "agent/auth.json"), "{}");
 		for (const phase of ["send", "recover", "reopen"]) {
 			const proc = spawn([process.execPath, import.meta.path, root, scenario, phase], {
@@ -187,6 +228,10 @@ async function prove(root: string, scenario: Scenario) {
 				if (scenario === "queued" || scenario === "steer") {
 					assert.equal(wire.join("").split(png).length, 2);
 					assert.equal(wire.join("").split("pasted context").length, 2);
+				}
+				if (scenario === "annotation") {
+					assert.equal(wire.join("").split("shot.png").length, 2);
+					assert.equal(wire.join("").split(JSON.stringify('id="local"').slice(1, -1)).length, 2);
 				}
 				if (scenario === "mixed") assert.equal(wire.join("").split("peer context").length, 2);
 				if (ambiguous) assert.ok(wire.some(line => line.includes("No result provided")));
