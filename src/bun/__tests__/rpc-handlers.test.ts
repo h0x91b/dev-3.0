@@ -599,6 +599,7 @@ const {
 	isNotificationSuppressed,
 	pushCliAttention,
 	dropQueuedAttention,
+	dropQueuedAttentionReason,
 	emitTaskSound,
 	runCleanupScript,
 	portableReadKey,
@@ -19701,6 +19702,30 @@ describe("dropQueuedAttention (dev3 attention --clear)", () => {
 
 		expect(push).toHaveBeenCalledTimes(1);
 		expect(push).toHaveBeenCalledWith("cliAttention", expect.objectContaining({ taskId: "task-other" }));
+	});
+});
+
+describe("dropQueuedAttentionReason (a closed question's badge)", () => {
+	afterEach(() => {
+		setTerminalFocus(false);
+		setPushMessage(() => {});
+	});
+
+	it("drops only that task's queued badge with that reason", () => {
+		const push = vi.fn();
+		setPushMessage(push);
+		setTerminalFocus(true);
+		pushCliAttention({ taskId: "task-a", projectId: "proj-1", reason: "The agent asks: Which db?" });
+		pushCliAttention({ taskId: "task-a", projectId: "proj-1", reason: "CI failed" });
+		pushCliAttention({ taskId: "task-b", projectId: "proj-1", reason: "The agent asks: Which db?" });
+
+		dropQueuedAttentionReason("task-a", "The agent asks: Which db?");
+		setTerminalFocus(false);
+
+		expect(push.mock.calls.map(([, payload]) => [payload.taskId, payload.reason])).toEqual([
+			["task-a", "CI failed"],
+			["task-b", "The agent asks: Which db?"],
+		]);
 	});
 });
 

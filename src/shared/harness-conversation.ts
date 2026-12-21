@@ -341,6 +341,14 @@ export interface HarnessApprovalBinding {
 	argsHashes: string[];
 }
 
+/** A question closed without an answer: the user dismissed it, or the agent withdrew it with a short reason. */
+export interface HarnessClosedQuestion {
+	toolCallId: string;
+	by: "user" | "agent";
+	at: string;
+	reason?: string;
+}
+
 /** A question the agent asked with `ask_user`: its turn ended on it, and the user's next message answers it. */
 export interface HarnessQuestion {
 	toolCallId: string;
@@ -549,6 +557,10 @@ export interface HarnessConversation {
 	queue: HarnessQueue;
 	/** The question the last turn ended on, while no turn has answered it; null while a turn runs. */
 	question: HarnessQuestion | null;
+	/** Questions closed unanswered in this conversation: their records say so instead of folding an answer. */
+	closedQuestions?: HarnessClosedQuestion[];
+	/** The user's answer to `question`, given while a turn ran beside it: it goes first when that turn ends. */
+	queuedAnswer?: { toolCallId: string; text: string };
 	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
 	approval: HarnessApproval | null;
 	/** The newest turn failed to load this agent extension and never ran, until a later turn starts. */
@@ -626,6 +638,12 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		/** The user restarted the task: what the view shows belongs to the old conversation. */
 		| { kind: "restarted" }
 		| { kind: "mode-changed"; mode: import("./dev3-agent").Dev3Mode }
+		/** The user dismissed the waiting question `toolCallId` without answering it: read the conversation again. */
+		| { kind: "question-closed"; toolCallId: string }
+		/** The user answered `toolCallId` while a turn ran beside it: the answer goes first when that turn ends. */
+		| { kind: "answer-queued"; toolCallId: string; answer: string }
+		/** The queued answer to `toolCallId` never reached the agent: the question closed first, or sending failed (`error`). */
+		| { kind: "answer-dropped"; toolCallId: string; answer: string; error?: string }
 		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
 		| { kind: "approval"; approval: HarnessApproval | null }
 		/**

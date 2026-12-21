@@ -1075,12 +1075,20 @@ export type AppRPCSchema = {
 			};
 			/**
 			 * Answers the `ask_user` question `toolCallId` from its card: its option `option`, taken from the host's record,
-			 * or the user's own `text`. False when that question no longer waits (answered, replaced, or a turn runs): never
-			 * a second answer.
+			 * or the user's own `text`. `queued` while a turn of this dev3 runs beside it: the answer goes first when that turn
+			 * ends, to that question only. False when it no longer waits, or another dev3 runs a turn: never a second answer.
 			 */
 			answerHarnessQuestion: {
 				params: { taskId: string; projectId: string; toolCallId: string; option?: number; text?: string };
-				response: { answered: boolean };
+				response: { answered: boolean; queued?: true };
+			};
+			/**
+			 * Closes the waiting `ask_user` question `toolCallId` without answering it. False when that question no longer
+			 * waits or a turn runs: nothing else is ever closed.
+			 */
+			dismissHarnessQuestion: {
+				params: { taskId: string; projectId: string; toolCallId: string };
+				response: { dismissed: boolean };
 			};
 			/** Runs or declines the batch the agent parked (H4b-2a), named by when it parked and its hashes; false when it no longer waits. */
 			decideHarnessApproval: {
@@ -2930,7 +2938,8 @@ export type AppRPCSchema = {
 			 * `clear: true` (`dev3 attention --clear`) lowers the badge and drops
 			 * every accumulated reason instead of adding one.
 			 */
-			cliAttention: { taskId: string; reason: string; kind?: "questions"; clear?: boolean };
+			/** `withdraw`: take back the one bell with this `reason`; `clear`: every bell on the task. */
+			cliAttention: { taskId: string; reason: string; kind?: "questions"; clear?: boolean; withdraw?: boolean };
 			/** A task's count of messages waiting behind an open agent prompt changed; 0 clears it. */
 			heldAgentMessages: { taskId: string; count: number };
 			/**

@@ -255,6 +255,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(inboxIds.length ? { inbox: [...inboxIds] } : {}),
 			...(turn.promptPieces?.length ? { prompt: [...turn.promptPieces] } : {}),
 			...(question.carried ? { question: question.carried } : {}),
+			...(question.note?.kind === "dismissed" ? { dismissalTold: question.note.toolCallId } : {}),
 		});
 		activeRuns.set(runId, dir);
 		turn.cancel?.addEventListener("abort", cancelled);
@@ -384,6 +385,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(result.promptSent === false ? { promptSent: false } : {}),
 				...(stoppedBy ? { stoppedBy } : {}),
 				...(result.question ? { question: result.question } : {}),
+				// Only the question this run carried can be withdrawn by it: never another chat's, or a newer one.
+				...(result.withdrawn && result.withdrawn.toolCallId === question.carried?.toolCallId ? { questionWithdrawn: result.withdrawn } : {}),
 				...(result.parked ? { parked: { calls: result.parked, head, worktree: turn.task.worktreePath } } : {}),
 				...(failed ? { extension: failed } : {}),
 				...(stats ? { stats } : {}),

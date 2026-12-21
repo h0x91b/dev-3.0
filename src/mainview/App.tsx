@@ -2043,12 +2043,17 @@ function App() {
 	// questions (`kind: "questions"`). Carries a hoverable reason.
 	useEffect(() => {
 		function onCliAttention(e: Event) {
-			const { taskId, projectId, reason, kind, clear } = (e as CustomEvent).detail as { taskId: string; projectId?: string; reason: string; kind?: "questions"; clear?: boolean };
+			const { taskId, projectId, reason, kind, clear, withdraw } = (e as CustomEvent).detail as { taskId: string; projectId?: string; reason: string; kind?: "questions"; clear?: boolean; withdraw?: boolean };
 			if (!taskId) return;
 			// Clearing shows nothing, so a silenced project must not keep a stale
 			// badge lit; only raising a badge is gated on display silencing.
 			if (clear) {
 				dispatch({ type: "clearBell", taskId });
+				return;
+			}
+			// Its cause went away (a question closed unanswered): only that bell goes, the others keep ringing.
+			if (withdraw) {
+				dispatch({ type: "removeBellReason", taskId, reason });
 				return;
 			}
 			if (isProjectSilencedForDisplay(projectId)) return;

@@ -28,6 +28,8 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["find", "builtin:find"],
 	["ls", "builtin:ls"],
 	["ask_user", `<inline:${ASK_USER_EXTENSION}>`],
+	// Closes the agent's own waiting question and nothing else: no file, no consent.
+	["withdraw_question", `<inline:${ASK_USER_EXTENSION}>`],
 	["tool_search", `<inline:${TOOL_SEARCH_EXTENSION}>`],
 	// Starting a subagent changes nothing by itself; each of its own changing calls is gated in its turn.
 	["subagent", `<inline:${SUBAGENT_EXTENSION}>`],

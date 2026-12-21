@@ -6,7 +6,7 @@
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { type FailedAgentExtension, type HarnessParkedCall, type HarnessQuestion, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
+import { type FailedAgentExtension, type HarnessClosedQuestion, type HarnessParkedCall, type HarnessQuestion, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 import { readInboxLog } from "./inbox";
 import { compareVersions } from "./versions";
@@ -90,6 +90,8 @@ export type LedgerRecord =
 			prompt?: PromptPiece[];
 			/** The `ask_user` question this run was sent beside, not as its answer: it stays waiting through the run. */
 			question?: HarnessQuestion;
+			/** The question the user dismissed, which this run's prompt told the model about (`dismissed` note). */
+			dismissalTold?: string;
 	  }
 	| {
 			type: "run-end";
@@ -106,6 +108,8 @@ export type LedgerRecord =
 			stoppedBy?: HarnessStoppedBy;
 			/** The `ask_user` question it ended on: waiting until a later turn starts (H4b-1). */
 			question?: HarnessQuestion;
+			/** The agent withdrew the waiting question this run carried (`withdraw_question`), with its reason. */
+			questionWithdrawn?: { toolCallId: string; reason: string };
 			/** The batch it parked for the user's approval (H4b-2a): waiting until a later turn starts. */
 			parked?: HarnessParked;
 			/** The installed agent extension that failed to load, so the turn never ran (H5b-2): the view offers Disable. */
@@ -123,6 +127,8 @@ export type LedgerRecord =
 	 */
 	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[] }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string }
+	/** The user dismissed the waiting `ask_user` question `toolCallId` without answering it: it no longer waits. */
+	| { type: "question-dismissed"; at: string; toolCallId: string; question: string }
 	/** The user restarted the task: later turns go to a fresh pi session, and nothing before this record waits. */
 	| { type: "new-conversation"; at: string; generation: number };
 
@@ -249,13 +255,46 @@ function newestReachedRun(all: LedgerRecord[]): { start: Extract<LedgerRecord, {
  */
 export function pendingQuestion(records: LedgerRecord[]): HarnessQuestion | null {
 	const run = newestReachedRun(records);
-	return run?.end?.question ?? run?.start.question ?? null;
+	const question = run?.end?.question ?? run?.start.question ?? null;
+	return question && !closedQuestionIds(records).has(question.toolCallId) ? question : null;
 }
 
 /** The waiting question came through a turn sent beside it: other messages now stand between it and its answer. */
 export function questionCarried(records: LedgerRecord[]): boolean {
 	const run = newestReachedRun(records);
-	return !run?.end?.question && !!run?.start.question;
+	return !run?.end?.question && !!run?.start.question && !closedQuestionIds(records).has(run.start.question.toolCallId);
+}
+
+/** The current conversation's questions closed without an answer, oldest first; a call id closes once. */
+export function closedQuestions(records: LedgerRecord[]): HarnessClosedQuestion[] {
+	const closed = new Map<string, HarnessClosedQuestion>();
+	for (const record of currentConversation(records)) {
+		if (record.type === "question-dismissed" && !closed.has(record.toolCallId)) closed.set(record.toolCallId, { toolCallId: record.toolCallId, by: "user", at: record.at });
+		if (record.type === "run-end" && record.questionWithdrawn && !closed.has(record.questionWithdrawn.toolCallId)) {
+			closed.set(record.questionWithdrawn.toolCallId, { toolCallId: record.questionWithdrawn.toolCallId, by: "agent", at: record.at, reason: record.questionWithdrawn.reason });
+		}
+	}
+	return [...closed.values()];
+}
+
+function closedQuestionIds(records: LedgerRecord[]): Set<string> {
+	return new Set(closedQuestions(records).map((closed) => closed.toolCallId));
+}
+
+/**
+ * The question the user dismissed that the model has not been told about yet: no run that reached pi named it since.
+ * The next turn's prompt carries a note saying it was dismissed, never an answer.
+ */
+export function untoldDismissal(records: LedgerRecord[]): { toolCallId: string; question: string } | null {
+	const current = currentConversation(records);
+	const unreached = new Set<string>();
+	for (const record of current) if (record.type === "run-end" && (record.promptSent === false || record.outcome === "refused")) unreached.add(record.runId);
+	for (let index = current.length - 1; index >= 0; index--) {
+		const record = current[index];
+		if (record.type === "run-start" && record.dismissalTold && !unreached.has(record.runId)) return null;
+		if (record.type === "question-dismissed") return { toolCallId: record.toolCallId, question: record.question };
+	}
+	return null;
 }
 
 /** The batch waiting for the user's approval, with when it parked (H4b-2a). */

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN, CANCELLED_TOOL_REASON, askUserExtension, askUserWaitingReason, cancelGuard, projectSessionEvent, projectTrustFor, thinkingLevelFor } from "../turn";
+import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN, CANCELLED_TOOL_REASON, WITHDRAW_QUESTION_DONE, askUserExtension, askUserWaitingReason, cancelGuard, projectSessionEvent, projectTrustFor, thinkingLevelFor } from "../turn";
 import { withoutTerminalSkills } from "../skills";
 
 describe("projectTrustFor", () => {
@@ -73,15 +73,40 @@ describe("askUserExtension (H4b-1)", () => {
 		const handlers = new Map<string, (event: unknown, ctx?: { abort: () => void }) => unknown>();
 		const tools: Tool[] = [];
 		const asked: unknown[] = [];
+		const withdrawn: unknown[] = [];
 		const pi = {
 			on: (event: string, handler: (event: unknown, ctx?: { abort: () => void }) => unknown) => handlers.set(event, handler),
 			registerTool: (tool: Tool) => tools.push(tool),
 		};
-		(askUserExtension((question) => asked.push(question), waiting) as unknown as (api: typeof pi) => void)(pi);
+		const carried = waiting === undefined ? undefined : { toolCallId: "q-waiting", question: waiting };
+		(askUserExtension((question) => asked.push(question), carried, (closed) => withdrawn.push(closed)) as unknown as (api: typeof pi) => void)(pi);
 		const assistant = (...calls: string[]) =>
 			handlers.get("message_end")?.({ message: { role: "assistant", content: calls.map((name, i) => ({ type: "toolCall", id: `${name}-${i}`, name })) } });
-		return { handlers, tool: tools[0], asked, assistant, call: (toolCallId: string) => handlers.get("tool_call")?.({ toolCallId }) };
+		return { handlers, tool: tools[0], tools, asked, withdrawn, assistant, call: (toolCallId: string) => handlers.get("tool_call")?.({ toolCallId }) };
 	}
+
+	it("offers withdraw_question only beside a waiting question, closing that one question once, with its reason", async () => {
+		expect(load().tools.map((tool) => tool.name)).toEqual(["ask_user"]);
+		const { tools, withdrawn } = load("Which database?");
+		const withdraw = tools.find((tool) => tool.name === "withdraw_question") as unknown as { exposure: string; execute: (id: string, params: { reason: string }) => Promise<{ content: { text: string }[]; details: unknown }> };
+		expect(withdraw.exposure).toBe("model-only");
+		await expect(withdraw.execute("w-0", { reason: "  \n " })).rejects.toThrow(/needs a short reason/);
+		expect(withdrawn).toEqual([]);
+		const done = await withdraw.execute("w-1", { reason: "  Resolved:\n the user   picked SQLite above " + "x".repeat(400) });
+		expect(done.content[0].text).toBe(WITHDRAW_QUESTION_DONE);
+		expect(withdrawn).toEqual([{ toolCallId: "q-waiting", reason: `Resolved: the user picked SQLite above ${"x".repeat(400)}`.slice(0, 200) }]);
+		expect((await withdraw.execute("w-2", { reason: "again" })).content[0].text).toMatch(/Already withdrawn/);
+		expect(withdrawn).toHaveLength(1);
+	});
+
+	it("lets the agent ask anew once it withdrew the question it was sent beside", async () => {
+		const { tools, asked } = load("Which database?");
+		const [ask, withdraw] = tools as unknown as { execute: (id: string, params: Record<string, unknown>) => Promise<unknown> }[];
+		await expect(ask.execute("a-0", { question: "Which port?" })).rejects.toThrow(/still waits/);
+		await withdraw.execute("w-0", { reason: "Obsolete" });
+		await ask.execute("a-1", { question: "Which port?" });
+		expect(asked).toEqual([expect.objectContaining({ toolCallId: "a-1", question: "Which port?" })]);
+	});
 
 	it("registers ask_user for the model only, ending the turn on a trimmed, bounded question", async () => {
 		const { tool, asked } = load();

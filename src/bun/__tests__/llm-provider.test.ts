@@ -209,6 +209,23 @@ describe("buildProviderEnv", () => {
 		expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe(env.ANTHROPIC_MODEL);
 	});
 
+	it("bedrock: a 5.6 launch maps to the verified global./us. profiles, but 5.6 never fills a slot it did not pick", () => {
+		for (const geo of ["global", "us"] as const) {
+			const opus = buildProviderEnv(LLM_PROVIDER.BedrockClaude, { bedrock: { geo } }, "claude-opus-5-6[1m]");
+			expect(opus.ANTHROPIC_MODEL, geo).toBe(`${geo}.anthropic.claude-opus-5-6[1m]`);
+			expect(opus.ANTHROPIC_DEFAULT_OPUS_MODEL, geo).toBe(opus.ANTHROPIC_MODEL);
+			expect(opus.ANTHROPIC_DEFAULT_SONNET_MODEL, geo).toBe(`${geo}.anthropic.claude-sonnet-5-5`);
+			const sonnet = buildProviderEnv(LLM_PROVIDER.BedrockClaude, { bedrock: { geo } }, "claude-sonnet-5-6");
+			expect(sonnet.ANTHROPIC_MODEL, geo).toBe(`${geo}.anthropic.claude-sonnet-5-6`);
+			expect(sonnet.ANTHROPIC_DEFAULT_OPUS_MODEL, geo).toBe(`${geo}.anthropic.claude-opus-5-5[1m]`);
+		}
+		for (const geo of ["global", "us", "eu", "jp"] as const) {
+			const env = buildProviderEnv(LLM_PROVIDER.BedrockClaude, { bedrock: { geo } }, "claude-haiku-5-5");
+			expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL, geo).not.toContain("5-6");
+			expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL, geo).not.toContain("5-6");
+		}
+	});
+
 	it("bedrock: the launching model owns its own slot, even when a newer one exists", () => {
 		const env = buildProviderEnv(LLM_PROVIDER.BedrockClaude, undefined, "claude-opus-4-8[1m]");
 		expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe("global.anthropic.claude-opus-4-8[1m]");
@@ -244,6 +261,12 @@ describe("bedrockModelServedInGeo", () => {
 			[LLM_PROVIDER.BedrockClaude, "claude-opus-5[1m]", "eu", true],
 			[LLM_PROVIDER.BedrockClaude, "claude-opus-5[1m]", "jp", false],
 			[LLM_PROVIDER.BedrockClaude, "claude-opus-4-8[1m]", "jp", true],
+			[LLM_PROVIDER.BedrockClaude, "claude-opus-5-6[1m]", "global", true],
+			[LLM_PROVIDER.BedrockClaude, "claude-sonnet-5-6", "us", true],
+			[LLM_PROVIDER.BedrockClaude, "claude-opus-5-6[1m]", "eu", false],
+			[LLM_PROVIDER.BedrockClaude, "claude-sonnet-5-6", "eu", false],
+			[LLM_PROVIDER.BedrockClaude, "claude-sonnet-5-6", "jp", false],
+			[LLM_PROVIDER.BedrockClaude, "claude-opus-5-5[1m]", "global", true],
 			[LLM_PROVIDER.BedrockCodex, "gpt-6-astra", "global", true],
 			[LLM_PROVIDER.BedrockCodex, "gpt-6-astra", "eu", false],
 			[LLM_PROVIDER.BedrockClaude, "claude-future-9", "eu", true],

@@ -216,8 +216,8 @@ describe("AgentSettingsSection — per-agent provider selector", () => {
 		renderSection({ llmProvider: "bedrock", providerConfig: { bedrock: { geo: "eu" } } });
 		await expandAgent(user, "Claude");
 		const notServed = screen.getAllByText("settings.providerModelNotServed");
-		// Fable 5, 5.1 and 5.2 have no eu. profile; every other preset family does.
-		expect(notServed.length).toBe(3);
+		// Fable 5, 5.1, 5.2, Opus 5.6 and Sonnet 5.6 have no eu. profile; every other preset family does.
+		expect(notServed.length).toBe(5);
 		expect(screen.getByPlaceholderText("eu.anthropic.claude-opus-5[1m]")).toBeTruthy();
 	});
 
