@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isDeletableSharedMedia, isSharedAudio, isSharedClip, taskSharedMedia, type SharedImage, type Task } from "../../shared/types";
-import { FREEHAND_WIDTHS, FREEHAND_WIDTH_ORDER, clipReviewExcerpt, compareExcerpt, formatReviewMoment, markerBounds, nextMarkerNumber, type FreehandWidth, videoMomentExcerpt, type ReviewComment, type ReviewCompareSide, type ReviewImageRegionAnchor, type ReviewMarker, type ReviewMarkerKind, type ReviewMediaCompareAnchor, type ReviewVideoTimeAnchor } from "../../shared/review";
+import { FREEHAND_WIDTHS, FREEHAND_WIDTH_ORDER, clipReviewExcerpt, compareExcerpt, formatReviewMoment, freehandInk, markerBounds, nextFreehandColor, numberedMarker, type FreehandWidth, videoMomentExcerpt, type ReviewComment, type ReviewCompareSide, type ReviewImageRegionAnchor, type ReviewMarker, type ReviewMarkerKind, type ReviewMediaCompareAnchor, type ReviewVideoTimeAnchor } from "../../shared/review";
 import { ReviewAside } from "../review/ReviewAside";
 import { ImageRegionOverlay, pictureContentRect, regionLabel } from "../review/ImageRegionOverlay";
 import { useReviewSend } from "../review/useReviewSend";
@@ -296,6 +296,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const newCount = useMemo(() => entries.filter(({ a, b }) => newSet.has(a.id) || (b !== null && newSet.has(b.id))).length, [entries, newSet]);
 	const isRemoved = Boolean(current?.removedAt);
 	const clip = current && isSharedClip(current) ? (isSharedAudio(current) ? "audio" : "video") : null;
+	// A video's first marker starts a fresh draft, so before it the next stroke is colour 1 whatever is left over.
+	const strokeColor = freehandInk({ color: nextFreehandColor(clip === "video" && !pendingMoment ? [] : draftMarks) });
 	const isClip = clip !== null;
 	const hasClips = useMemo(() => images.some(isSharedClip), [images]);
 	const currentCompareKind = current ? compareKind(current) : null;
@@ -522,7 +524,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			setActiveCommentId(null);
 			setCommentMode(true);
 		} else if (returnToDraftFrame(video)) return;
-		setDraftMarks((prev) => [...prev, { n: nextMarkerNumber(prev), ...shape }]);
+		setDraftMarks((prev) => [...prev, numberedMarker(prev, shape)]);
 		setSelectedMark(null);
 		focusStage();
 	}, [pendingMoment, fps, returnToDraftFrame, focusStage]);
@@ -551,7 +553,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		if (!imageDraft) { setActiveCommentId(null); draftFromMarkRef.current = true; }
 		setImageDraft(true);
 		setCommentMode(true);
-		setDraftMarks((prev) => [...prev, { n: nextMarkerNumber(prev), ...shape }]);
+		setDraftMarks((prev) => [...prev, numberedMarker(prev, shape)]);
 		setSelectedMark(null);
 		focusStage();
 	}, [imageDraft, focusStage, commentMode, fit, spotOnScreen]);
@@ -633,6 +635,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		placing: comparePlacing,
 		tool: markTool,
 		stroke,
+		strokeColor,
 		draft: compareDraftShown
 			? { a: draftMarks.filter((mark) => mark.side === "a"), b: draftMarks.filter((mark) => mark.side === "b") }
 			: { a: [], b: [] },
@@ -1527,6 +1530,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 								placing={annotate}
 								tool={markTool}
 								stroke={stroke}
+								strokeColor={strokeColor}
 								selected={selectedMark}
 								onSelect={setSelectedMark}
 								onAdd={addImageMark}
@@ -1551,6 +1555,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 								placing={framePlacing}
 								tool={markTool}
 								stroke={stroke}
+								strokeColor={strokeColor}
 								selected={selectedMark}
 								onSelect={setSelectedMark}
 								onAdd={addFrameMark}

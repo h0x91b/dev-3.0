@@ -552,21 +552,34 @@ describe("TaskImageViewer comment mode", () => {
 		// A second finger landing mid-stroke does not bend it.
 		fireEvent.pointerMove(layer, { clientX: 390, clientY: 290, pointerId: 2, pointerType: "touch" });
 		expect(screen.getByTestId("freehand-live")).toBeInTheDocument();
+		expect(screen.getByTestId("freehand-live").querySelectorAll("path")[1]).toHaveAttribute("stroke", "#facc15");
 		fireEvent.pointerUp(layer, { clientX: 100, clientY: 70, pointerId: 1, pointerType: "pen" });
 		expect(screen.queryByTestId("freehand-live")).toBeNull();
 		expect(screen.getAllByTestId("review-marker").map((el) => el.dataset.kind)).toEqual(["freehand"]);
 		expect(screen.getByRole("button", { name: "Outline 1" })).toBeInTheDocument();
-		// A second stroke, then undo (button or Ctrl+Z) takes back the newest one.
-		drag(markerLayer(), [300, 200], [360, 260]);
+		// Its number sits inside the loop (x 100–240, y 40–120), not on the stroke's start at (100, 60).
+		const badge = screen.getByTestId("review-marker-badge");
+		expect(parseFloat(badge.style.left)).toBeGreaterThan(150);
+		expect(parseFloat(badge.style.left)).toBeLessThan(190);
+		expect(parseFloat(badge.style.top)).toBeGreaterThan(65);
+		expect(parseFloat(badge.style.top)).toBeLessThan(95);
+		// A second stroke is drawn, live and kept, in the next colour; undo (button or Ctrl+Z) takes back the newest one.
+		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 300, clientY: 200, pointerId: 1 });
+		fireEvent.pointerMove(markerLayer(), { clientX: 360, clientY: 260, pointerId: 1 });
+		expect(screen.getByTestId("freehand-live").querySelectorAll("path")[1]).toHaveAttribute("stroke", "#1cd5ed");
+		fireEvent.pointerUp(markerLayer(), { clientX: 360, clientY: 260, pointerId: 1 });
 		expect(markerNumbers()).toEqual([1, 2]);
+		const shapeColors = () => Array.from(document.querySelectorAll<SVGGElement>('[data-marker-shape="freehand"]')).map((g) => g.dataset.color);
+		expect(shapeColors()).toEqual(["yellow", "cyan"]);
 		fireEvent.keyDown(window, { key: "z", code: "KeyZ", ctrlKey: true });
 		expect(markerNumbers()).toEqual([1]);
+		expect(shapeColors()).toEqual(["yellow"]);
 		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "#1 is clipped");
 		await user.click(screen.getByRole("button", { name: "Add comment" }));
 		await waitFor(() => expect(reviewApi().addReviewComment).toHaveBeenCalled());
 		const { comment } = reviewApi().addReviewComment.mock.calls[0][0] as { comment: ReviewComment };
 		const [stroke] = (comment.anchor as { points: ReviewMarker[] }).points;
-		expect(stroke).toMatchObject({ n: 1, kind: "freehand", x: 0.425, y: 0.2667, w: 0.35, h: 0.2667, sw: 0.008 });
+		expect(stroke).toMatchObject({ n: 1, kind: "freehand", x: 0.425, y: 0.2667, w: 0.35, h: 0.2667, sw: 0.008, color: "yellow" });
 		expect(stroke.path?.slice(0, 2)).toEqual([0.25, 0.2]);
 		expect((comment.anchor as { x: number; w: number }).x).toBeCloseTo(0.23, 4);
 	});

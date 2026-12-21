@@ -32,7 +32,7 @@ vi.mock("../../utils/platform", async (importOriginal) => ({
 }));
 
 import { api } from "../../rpc";
-import type { ReviewComment } from "../../../shared/review";
+import type { ReviewComment, ReviewMediaCompareAnchor } from "../../../shared/review";
 const mockedApi = vi.mocked(api, true);
 const reviewApi = () => mockedApi.request as unknown as Record<string, ReturnType<typeof vi.fn>>;
 
@@ -473,6 +473,32 @@ describe("TaskImageViewer A/B compare — comments on images", () => {
 		expect(frameStill.captureImageStill).toHaveBeenCalledWith("data:image/png;base64,/wt/shared-images/two.png", [{ n: 2, kind: "box", x: 0.625, y: 0.25, w: 0.25, h: 0.3 }]);
 		await waitFor(() => expect(reviewApi().setReviewCommentStill).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", commentId: comment.id, still: "/up/compare.png" }));
 		expect(screen.getByTestId("compare-review-thread")).toHaveTextContent("#2 is new on B");
+	});
+
+	it("cycles free-hand colours across A and B, stores them on each side and hands them to the still", async () => {
+		layoutAt400x300();
+		const user = userEvent.setup();
+		renderViewer(IMAGES, 1, { taskId: "t1", projectId: "p1", task: { id: "t1", review: [] } });
+		key("v", "KeyV");
+		await screen.findByTestId("compare-stage");
+		await user.click(screen.getByTestId("image-viewer-comment"));
+		key("d", "KeyD");
+		dragOn(sideLayer("a"), [100, 60], [200, 160]);
+		dragOn(sideLayer("b"), [150, 60], [250, 160]);
+		const colorsOn = (side: "a" | "b") => Array.from(sideLayer(side).querySelectorAll<SVGGElement>('[data-marker-shape="freehand"]')).map((g) => g.dataset.color);
+		expect(colorsOn("a")).toEqual(["yellow"]);
+		expect(colorsOn("b")).toEqual(["cyan"]);
+		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "#1 vs #2");
+		await user.click(screen.getByRole("button", { name: "Add comment" }));
+		await waitFor(() => expect(reviewApi().addReviewComment).toHaveBeenCalled());
+		const { comment } = reviewApi().addReviewComment.mock.calls[0][0] as { comment: ReviewComment };
+		const anchor = comment.anchor as ReviewMediaCompareAnchor;
+		expect(anchor.a.points).toMatchObject([{ n: 1, kind: "freehand", color: "yellow" }]);
+		expect(anchor.b.points).toMatchObject([{ n: 2, kind: "freehand", color: "cyan" }]);
+		expect(frameStill.captureImageStill).toHaveBeenCalledWith("data:image/png;base64,/wt/shared-images/two.png", [expect.objectContaining({ n: 2, color: "cyan" })]);
+		// Stored, the strokes keep their colours on their own versions.
+		await waitFor(() => expect(colorsOn("b")).toEqual(["cyan"]));
+		expect(colorsOn("a")).toEqual(["yellow"]);
 	});
 
 	it("draws a stored compare comment's markers on the version they belong to, also after a swap", async () => {

@@ -143,10 +143,12 @@ export interface ReviewMarker {
 	/** Arrow tail, where its number sits. */
 	fx?: number;
 	fy?: number;
-	/** Free-hand stroke, simplified: x0, y0, x1, y1, … in 0..1 of the picture. Its number sits on the first point. */
+	/** Free-hand stroke, simplified: x0, y0, x1, y1, … in 0..1 of the picture. Its number sits at {@link freehandCentre}. */
 	path?: number[];
 	/** Free-hand line width as a fraction of the picture's longer side, so it scales with the picture. */
 	sw?: number;
+	/** Free-hand ink, a {@link FREEHAND_PALETTE} name; absent on strokes drawn before colours, which are yellow. */
+	color?: FreehandColor;
 }
 
 const MARKER_KINDS: readonly ReviewMarkerKind[] = ["box", "arrow", "ellipse", "freehand"];
@@ -159,6 +161,85 @@ export function markerKind(marker: Pick<ReviewMarker, "kind">): ReviewMarkerKind
 export const FREEHAND_WIDTHS = { thin: 0.002, medium: 0.004, thick: 0.008 } as const;
 export type FreehandWidth = keyof typeof FREEHAND_WIDTHS;
 export const FREEHAND_WIDTH_ORDER: readonly FreehandWidth[] = ["thin", "medium", "thick"];
+
+/**
+ * Free-hand inks, handed out in this order, one per stroke. Picture-space colours,
+ * not theme chrome: the same on screen in either theme and on the PNG still. Each
+ * is light enough to read over the dark halo (at least 4.5:1 against black), and
+ * neighbours differ in hue so consecutive strokes never look alike.
+ */
+export const FREEHAND_PALETTE = [
+	["yellow", "#facc15"], ["cyan", "#1cd5ed"], ["magenta", "#f558ed"], ["lime", "#a8ed4d"],
+	["orange", "#fe8c2c"], ["blue", "#5896fd"], ["red", "#f94144"], ["mint", "#72e7c2"],
+	["violet", "#a37aff"], ["white", "#f8f8f8"], ["pink", "#fdb0d4"], ["green", "#23a136"],
+	["raspberry", "#de1994"], ["tan", "#c8a27a"], ["sky", "#a8e1fd"], ["olive", "#b8b83a"],
+] as const;
+export type FreehandColor = (typeof FREEHAND_PALETTE)[number][0];
+const FREEHAND_INK = new Map<string, string>(FREEHAND_PALETTE);
+
+/** The stroke's colour name; one this build does not know, or none, reads as the first. */
+export function freehandColor(marker: Pick<ReviewMarker, "color">): FreehandColor {
+	return typeof marker.color === "string" && FREEHAND_INK.has(marker.color) ? marker.color : FREEHAND_PALETTE[0][0];
+}
+
+/** The stroke's ink as a CSS / canvas colour. */
+export function freehandInk(marker: Pick<ReviewMarker, "color">): string {
+	return FREEHAND_INK.get(freehandColor(marker)) ?? FREEHAND_PALETTE[0][1];
+}
+
+/**
+ * The colour the next free-hand stroke gets: the first palette colour no stroke
+ * in `markers` uses, so stroke 1 is colour 1 and an undone colour is reused,
+ * like numbers. With all of them taken it wraps: stroke 17 is colour 1 again.
+ */
+export function nextFreehandColor(markers: readonly ReviewMarker[]): FreehandColor {
+	const strokes = markers.filter((marker) => markerKind(marker) === "freehand");
+	const used = new Set(strokes.map((marker) => marker.color));
+	const free = FREEHAND_PALETTE.find(([name]) => !used.has(name));
+	return free ? free[0] : FREEHAND_PALETTE[strokes.length % FREEHAND_PALETTE.length][0];
+}
+
+/** A gesture's marker joined to `markers`: the next free number, and for a stroke the next colour. */
+export function numberedMarker(markers: readonly ReviewMarker[], shape: Omit<ReviewMarker, "n">): ReviewMarker {
+	const marker: ReviewMarker = { n: nextMarkerNumber(markers), ...shape };
+	return markerKind(marker) === "freehand" ? { ...marker, color: nextFreehandColor(markers) } : marker;
+}
+
+/** Below this share of its box a stroke encloses nothing to centre on: a line, a squiggle, a figure eight. */
+const FREEHAND_MIN_ENCLOSED = 0.05;
+
+/**
+ * The centre of what a free-hand stroke encloses: the centroid of the shape it
+ * outlines, closed back to where it started. A loop's overshoot or tail adds no
+ * area, so a hand-drawn oval centres on the oval, not on its box. A stroke that
+ * encloses next to nothing falls back to its box's centre. Always inside the box.
+ */
+export function freehandCentre(marker: Pick<ReviewMarker, "x" | "y" | "path">): { x: number; y: number } {
+	const points = freehandPoints(marker);
+	if (points.length === 0) return { x: marker.x, y: marker.y };
+	const xs = points.map((p) => p.x);
+	const ys = points.map((p) => p.y);
+	const left = Math.min(...xs);
+	const right = Math.max(...xs);
+	const top = Math.min(...ys);
+	const bottom = Math.max(...ys);
+	const middle = { x: (left + right) / 2, y: (top + bottom) / 2 };
+	let twiceArea = 0;
+	let cx = 0;
+	let cy = 0;
+	for (let i = 0; i < points.length; i++) {
+		const a = points[i];
+		const b = points[(i + 1) % points.length];
+		const cross = a.x * b.y - b.x * a.y;
+		twiceArea += cross;
+		cx += (a.x + b.x) * cross;
+		cy += (a.y + b.y) * cross;
+	}
+	if (Math.abs(twiceArea / 2) < FREEHAND_MIN_ENCLOSED * (right - left) * (bottom - top) || twiceArea === 0) return middle;
+	const x = cx / (3 * twiceArea);
+	const y = cy / (3 * twiceArea);
+	return { x: Math.min(right, Math.max(left, x)), y: Math.min(bottom, Math.max(top, y)) };
+}
 
 /** A free-hand stroke's points as pairs; a malformed or odd tail is dropped. */
 export function freehandPoints(marker: Pick<ReviewMarker, "path">): { x: number; y: number }[] {
@@ -221,12 +302,12 @@ export function isSizedMarker(kind: ReviewMarkerKind): kind is "box" | "ellipse"
 /** cos 45°: an ellipse's number sits on its outline, up and to the left. */
 const ELLIPSE_BADGE = Math.SQRT1_2;
 
-/** Where a marker's number sits: a box's top-left corner, an ellipse's upper-left outline, an arrow's tail, a stroke's start, beside a point. */
+/** Where a marker's number sits: a box's top-left corner, an ellipse's upper-left outline, an arrow's tail, a stroke's centre, beside a point. */
 export function markerBadgeAnchor(marker: ReviewMarker): { x: number; y: number } {
 	const kind = markerKind(marker);
 	if (kind === "freehand") {
-		const start = freehandPoints(marker)[0];
-		return start ? { x: clamp01(start.x), y: clamp01(start.y) } : { x: marker.x, y: marker.y };
+		const centre = freehandCentre(marker);
+		return { x: clamp01(centre.x), y: clamp01(centre.y) };
 	}
 	if (kind === "box") return { x: clamp01(marker.x - (marker.w ?? 0) / 2), y: clamp01(marker.y - (marker.h ?? 0) / 2) };
 	if (kind === "ellipse") return { x: clamp01(marker.x - ((marker.w ?? 0) / 2) * ELLIPSE_BADGE), y: clamp01(marker.y - ((marker.h ?? 0) / 2) * ELLIPSE_BADGE) };
@@ -298,7 +379,7 @@ function markerPromptLine(marker: ReviewMarker): string {
 	if (kind === "freehand") {
 		const w = marker.w ?? 0;
 		const h = marker.h ?? 0;
-		return `<freehand n="${n}" left="${pct(marker.x - w / 2)}" top="${pct(marker.y - h / 2)}" width="${pct(w)}" height="${pct(h)}" points="${promptFreehandPoints(marker)}"/>`;
+		return `<freehand n="${n}" color="${freehandColor(marker)}" left="${pct(marker.x - w / 2)}" top="${pct(marker.y - h / 2)}" width="${pct(w)}" height="${pct(h)}" points="${promptFreehandPoints(marker)}"/>`;
 	}
 	if (kind === "arrow") {
 		return `<arrow n="${n}" from="${pct(marker.fx ?? marker.x)},${pct(marker.fy ?? marker.y)}" to="${pct(marker.x)},${pct(marker.y)}"/>`;
@@ -651,7 +732,7 @@ export function buildReviewPrompt(entries: ReviewPromptEntry[]): string {
 		lines.push("A <compare> entry is a comment I made while comparing two versions you shared with `dev3 show-media … --vs …`: side=\"A\" is the older version, side=\"B\" the newer one, and on a video both show the same moment. Markers are numbered across both sides, so each one belongs to the version it is listed under. With layout=\"wipe\" both versions shared one frame, A left of `divider` and B right of it. `still` is one PNG with A and B side by side and the markers drawn.");
 	}
 	if (entries.some((entry) => hasMarkers(entry.anchor))) {
-		lines.push("A <point>, <box>, <ellipse>, <arrow> or <freehand> inside an <image> or <video> is a numbered marker I placed on that picture (an <ellipse> is the oval inscribed in its box; an <arrow> points from its numbered tail to the spot at `to`; a <freehand> is a line I drew by hand, usually around the thing I mean: `points` traces it simplified, its box bounds it); positions are percent of the picture's width and height from its top-left corner, and my comment refers to the markers by number. Where the entry has `still`, that PNG is the picture with the markers drawn on it — open it.");
+		lines.push("A <point>, <box>, <ellipse>, <arrow> or <freehand> inside an <image> or <video> is a numbered marker I placed on that picture (an <ellipse> is the oval inscribed in its box; an <arrow> points from its numbered tail to the spot at `to`; a <freehand> is a line I drew by hand, usually around the thing I mean: `points` traces it simplified, its box bounds it, `color` is its ink on the still, and its number sits in the middle of what it encloses); positions are percent of the picture's width and height from its top-left corner, and my comment refers to the markers by number. Where the entry has `still`, that PNG is the picture with the markers drawn on it — open it.");
 	}
 	if (entries.some((entry) => entry.anchor.kind === "terminal-text")) {
 		lines.push("A <terminal> entry quotes text from your own terminal output.");

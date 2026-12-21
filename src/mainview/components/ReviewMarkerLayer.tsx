@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { FREEHAND_WIDTHS, freehandPoints, freehandStrokePx, markerBadgeAnchor, markerKind, simplifyPolyline, type ReviewMarker, type ReviewMarkerKind } from "../../shared/review";
+import { FREEHAND_PALETTE, FREEHAND_WIDTHS, freehandColor, freehandInk, freehandPoints, freehandStrokePx, markerBadgeAnchor, markerKind, simplifyPolyline, type ReviewMarker, type ReviewMarkerKind } from "../../shared/review";
 import { useT } from "../i18n";
 
 const ICON = "'JetBrainsMono Nerd Font Mono'";
@@ -175,10 +175,11 @@ function MarkerShapes({ markers, box, dashed }: { markers: { marker: MarkerShape
 				if (markerKind(marker) === "freehand") {
 					const d = smoothStrokePath(freehandPoints(marker).map((p) => ({ x: p.x * box.width, y: p.y * box.height })));
 					const width = freehandStrokePx(marker, box.width, box.height);
+					// A stroke keeps its own colour everywhere; another comment's steps back as far as its badge (opacity-70).
 					return (
-						<g key={key} data-marker-shape="freehand">
+						<g key={key} data-marker-shape="freehand" data-color={freehandColor(marker)} opacity={tone === "quiet" ? 0.7 : undefined}>
 							<path d={d} className="fill-none stroke-black/60" strokeWidth={width + 2.5} strokeLinecap="round" strokeLinejoin="round" />
-							<path d={d} className={`fill-none ${ink}`} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" />
+							<path d={d} className="fill-none" stroke={freehandInk(marker)} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" />
 						</g>
 					);
 				}
@@ -224,10 +225,22 @@ function MarkerShapes({ markers, box, dashed }: { markers: { marker: MarkerShape
 	);
 }
 
-/** Where a marker's number is drawn: beside a point's crosshair, centred on a box corner, an ellipse's outline or an arrow tail. */
-function badgeStyle(marker: ReviewMarker): React.CSSProperties {
+/** A badge ring in the colour of its stroke (`--marker-ink`, set by {@link badgeStyle}); other kinds keep the marker yellow. */
+const markerRing = (marker: ReviewMarker) => (markerKind(marker) === "freehand" ? "ring-[color:var(--marker-ink)]" : "ring-warning");
+
+/** Half a badge and a little air: a stroke's number, centred in it, never hangs off the picture. */
+const BADGE_INSET_PX = 12;
+const inset = (value: number, size: number) => (size > 2 * BADGE_INSET_PX ? Math.min(size - BADGE_INSET_PX, Math.max(BADGE_INSET_PX, value)) : size / 2);
+
+/**
+ * Where a marker's number is drawn: beside a point's crosshair, centred on a box corner, an ellipse's outline,
+ * an arrow tail or in the middle of a free-hand stroke.
+ */
+export function badgeStyle(marker: ReviewMarker, box: { width: number; height: number }): React.CSSProperties {
 	const at = markerBadgeAnchor(marker);
-	if (markerKind(marker) === "point") return { left: `calc(${at.x * 100}% + 10px)`, top: `calc(${at.y * 100}% - 26px)` };
+	const kind = markerKind(marker);
+	if (kind === "point") return { left: `calc(${at.x * 100}% + 10px)`, top: `calc(${at.y * 100}% - 26px)` };
+	if (kind === "freehand") return { left: inset(at.x * box.width, box.width), top: inset(at.y * box.height, box.height), transform: "translate(-50%, -50%)", "--marker-ink": freehandInk(marker) } as React.CSSProperties;
 	return { left: `${at.x * 100}%`, top: `${at.y * 100}%`, transform: "translate(-50%, -50%)" };
 }
 
@@ -255,6 +268,8 @@ interface ReviewMarkerLayerProps {
 	tool: ReviewMarkerKind;
 	/** Line width a free-hand stroke is drawn with, as a fraction of the picture's longer side. */
 	stroke?: number;
+	/** Ink of the next free-hand stroke, so the line being drawn already has the colour it will keep. */
+	strokeColor?: string;
 	selected: number | null;
 	onSelect: (n: number | null) => void;
 	onAdd: (marker: MarkerShape) => void;
@@ -271,7 +286,7 @@ interface ReviewMarkerLayerProps {
  * comment being written can be selected and removed (click the number, then × or
  * Delete); stored ones are only drawn.
  */
-export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placing, tool, stroke = FREEHAND_WIDTHS.medium, selected, onSelect, onAdd, onRemove }: ReviewMarkerLayerProps) {
+export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placing, tool, stroke = FREEHAND_WIDTHS.medium, strokeColor = FREEHAND_PALETTE[0][1], selected, onSelect, onAdd, onRemove }: ReviewMarkerLayerProps) {
 	const t = useT();
 	const selectedRef = useRef<HTMLButtonElement | null>(null);
 	useEffect(() => { selectedRef.current?.focus(); }, [selected]);
@@ -367,12 +382,12 @@ export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placi
 			{livePath && (
 				<svg aria-hidden="true" data-testid="freehand-live" className="pointer-events-none absolute inset-0 overflow-visible" width={box.width} height={box.height}>
 					<path d={livePath} className="fill-none stroke-black/60" strokeWidth={liveWidth + 2.5} strokeLinecap="round" strokeLinejoin="round" />
-					<path d={livePath} className="fill-none stroke-warning" strokeWidth={liveWidth} strokeLinecap="round" strokeLinejoin="round" />
+					<path d={livePath} className="fill-none" stroke={strokeColor} strokeWidth={liveWidth} strokeLinecap="round" strokeLinejoin="round" />
 				</svg>
 			)}
 			{preview && markerKind(preview) !== "point" && <MarkerShapes markers={[{ marker: preview, tone: "draft", key: "preview" }]} box={box} dashed />}
 			{saved.flatMap(({ commentId, points, active, label }) => points.map((marker) => {
-				const badge = `absolute ${BADGE} ${active ? "ring-2 ring-warning" : "opacity-70"}`;
+				const badge = `absolute ${BADGE} ${active ? `ring-2 ${markerRing(marker)}` : "opacity-70"}`;
 				return (
 					<span key={`${commentId}:${marker.n}`} data-testid="review-marker-saved" data-kind={markerKind(marker)} className="pointer-events-none">
 						{markerKind(marker) === "point" && <Crosshair marker={marker} tone={active ? "saved" : "quiet"} />}
@@ -384,12 +399,12 @@ export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placi
 								onPointerDown={(e) => e.stopPropagation()}
 								onClick={(e) => { e.stopPropagation(); onActivate(commentId); }}
 								className={`pointer-events-auto ${badge} outline-none transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)] hover:opacity-100 active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-accent`}
-								style={badgeStyle(marker)}
+								style={badgeStyle(marker, box)}
 							>
 								{marker.n}
 							</button>
 						) : (
-							<span aria-hidden="true" className={badge} style={badgeStyle(marker)}>{marker.n}</span>
+							<span aria-hidden="true" className={badge} style={badgeStyle(marker, box)}>{marker.n}</span>
 						)}
 					</span>
 				);
@@ -400,7 +415,7 @@ export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placi
 				return (
 					<span key={marker.n} data-testid="review-marker" data-marker={marker.n} data-kind={kind}>
 						{kind === "point" && <Crosshair marker={marker} tone="draft" />}
-						<span className="absolute flex items-center gap-0.5" style={badgeStyle(marker)}>
+						<span className="absolute flex items-center gap-0.5" style={badgeStyle(marker, box)} data-testid="review-marker-badge">
 							<button
 								type="button"
 								ref={isSelected ? selectedRef : undefined}
@@ -414,7 +429,7 @@ export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placi
 									e.stopPropagation();
 									onRemove(marker.n);
 								}}
-								className={`pointer-events-auto ${BADGE} ring-2 outline-none transition-transform duration-150 ease-[cubic-bezier(0.2,0,0,1)] active:scale-[0.96] ${isSelected ? "ring-accent" : "ring-warning"} focus-visible:ring-accent`}
+								className={`pointer-events-auto ${BADGE} ring-2 outline-none transition-transform duration-150 ease-[cubic-bezier(0.2,0,0,1)] active:scale-[0.96] ${isSelected ? "ring-accent" : markerRing(marker)} focus-visible:ring-accent`}
 							>
 								{marker.n}
 							</button>

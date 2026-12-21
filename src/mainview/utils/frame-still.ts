@@ -1,4 +1,4 @@
-import { freehandPoints, freehandStrokePx, markerBadgeAnchor, markerKind, type ReviewMarker } from "../../shared/review";
+import { freehandInk, freehandPoints, freehandStrokePx, markerBadgeAnchor, markerKind, type ReviewMarker } from "../../shared/review";
 
 /** Wider pictures are scaled down: the still is for reading markers, not for pixel-peeping. */
 const MAX_STILL_WIDTH = 1920;
@@ -23,12 +23,12 @@ function haloStroke(ctx: CanvasRenderingContext2D, unit: number, path: () => voi
 	}
 }
 
-/** A free-hand stroke, smoothed through its midpoints, halo first like every other marker. */
-function strokeFreehand(ctx: CanvasRenderingContext2D, points: readonly { x: number; y: number }[], ink: number, halo: number): void {
+/** A free-hand stroke in its own colour, smoothed through its midpoints, halo first like every other marker. */
+function strokeFreehand(ctx: CanvasRenderingContext2D, points: readonly { x: number; y: number }[], color: string, ink: number, halo: number): void {
 	if (points.length === 0) return;
 	ctx.lineCap = "round";
 	ctx.lineJoin = "round";
-	for (const [stroke, lineWidth] of [[MARKER_HALO, halo], [MARKER_INK, ink]] as const) {
+	for (const [stroke, lineWidth] of [[MARKER_HALO, halo], [color, ink]] as const) {
 		ctx.strokeStyle = stroke;
 		ctx.lineWidth = lineWidth;
 		ctx.beginPath();
@@ -43,7 +43,7 @@ function strokeFreehand(ctx: CanvasRenderingContext2D, points: readonly { x: num
 	}
 }
 
-function drawBadge(ctx: CanvasRenderingContext2D, width: number, height: number, unit: number, cx: number, cy: number, n: number): void {
+function drawBadge(ctx: CanvasRenderingContext2D, width: number, height: number, unit: number, cx: number, cy: number, n: number, ring: string = MARKER_INK): void {
 	const radius = unit * 0.95;
 	const x = Math.min(width - radius, Math.max(radius, cx));
 	const y = Math.min(height - radius, Math.max(radius, cy));
@@ -52,7 +52,7 @@ function drawBadge(ctx: CanvasRenderingContext2D, width: number, height: number,
 	ctx.fillStyle = "rgba(0,0,0,0.8)";
 	ctx.fill();
 	ctx.lineWidth = unit * 0.2;
-	ctx.strokeStyle = MARKER_INK;
+	ctx.strokeStyle = ring;
 	ctx.stroke();
 	ctx.fillStyle = "#ffffff";
 	ctx.font = `bold ${Math.round(unit * 1.1)}px sans-serif`;
@@ -64,7 +64,7 @@ function drawBadge(ctx: CanvasRenderingContext2D, width: number, height: number,
 /**
  * Draws numbered markers — crosshairs, boxes, ellipses, arrows and free-hand strokes — onto a picture. Fixed
  * colours on purpose: the PNG goes to the agent, not into a themed UI, and must
- * read the same on any picture.
+ * read the same on any picture. A free-hand stroke and its badge ring take the stroke's palette colour.
  */
 export function drawMarkers(ctx: CanvasRenderingContext2D, width: number, height: number, markers: readonly ReviewMarker[]): void {
 	const unit = Math.max(10, width / 90);
@@ -82,9 +82,10 @@ export function drawMarkers(ctx: CanvasRenderingContext2D, width: number, height
 		if (kind === "freehand") {
 			const points = freehandPoints(marker).map((p) => ({ x: p.x * width, y: p.y * height }));
 			const ink = freehandStrokePx(marker, width, height, unit * 0.2);
-			strokeFreehand(ctx, points, ink, ink + unit * 0.25);
+			const color = freehandInk(marker);
+			strokeFreehand(ctx, points, color, ink, ink + unit * 0.25);
 			const at = markerBadgeAnchor(marker);
-			drawBadge(ctx, width, height, unit, at.x * width, at.y * height, marker.n);
+			drawBadge(ctx, width, height, unit, at.x * width, at.y * height, marker.n, color);
 			continue;
 		}
 		if (kind === "ellipse") {

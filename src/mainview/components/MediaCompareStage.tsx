@@ -151,6 +151,8 @@ export interface CompareMarking {
 	tool: ReviewMarkerKind;
 	/** Free-hand line width, as a fraction of the picture's longer side. */
 	stroke?: number;
+	/** Ink of the next free-hand stroke; numbers and colours are shared by A and B. */
+	strokeColor?: string;
 	/** The comment being written, split by the version each marker sits on. */
 	draft: Record<CompareSide, ReviewMarker[]>;
 	saved: Record<CompareSide, SavedMarks[]>;
@@ -304,6 +306,7 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 					placing={marking.placing}
 					tool={marking.tool}
 					stroke={marking.stroke}
+					strokeColor={marking.strokeColor}
 					selected={marking.selected}
 					onSelect={marking.onSelect}
 					onAdd={(shape) => marking.onAdd(side, shape)}
