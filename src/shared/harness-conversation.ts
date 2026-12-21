@@ -367,6 +367,11 @@ export interface HarnessUsage {
 	replies: number;
 	/** Roughly what the agent's own context edits took out of its context (H10a), over the whole active branch. */
 	freedTokens: number;
+	/**
+	 * Roughly what the edits committed since the newest reply took out of `contextTokens`: the context now is about
+	 * their difference, an estimate until the next reply measures it again. 0 when there are none, or no context.
+	 */
+	contextFreed: number;
 }
 
 /** What a running turn is busy with besides its calls: pi compacting the context, or waiting to retry a failed request. */

@@ -13,7 +13,7 @@ import type { TaskPanelProps } from "./registry";
 import { APPROVAL_DECISION, focusDecisionCard, questionDecision, showDecision } from "../harness/DecisionDock";
 import { pendingDecisions, waitingApproval } from "../harness/decision-count";
 import { refreshHarnessUsage, useHarnessUsage } from "../harness/usage-live";
-import { contextPercent } from "../harness/ComposerUsageMeter";
+import { contextPercent, contextSummary, liveContext } from "../harness/ComposerUsageMeter";
 import { formatTokens, formatUsd } from "../harness/composer-commands";
 import { useHarnessModels } from "../harness/model-lists";
 
@@ -365,11 +365,14 @@ function useContextWindow(choice: HarnessComposerChoice | null): number | undefi
 
 const totalTokens = (usage: HarnessUsage) => usage.tokens.input + usage.tokens.output + usage.tokens.cacheRead + usage.tokens.cacheWrite;
 
-function UsageRow({ label, value }: { label: string; value: string }) {
+function UsageRow({ label, value, hint }: { label: string; value: string; hint?: string }) {
 	return (
 		<div className="flex items-baseline justify-between gap-3 py-[3px]">
 			<dt className="flex-shrink-0 text-fg-2">{label}</dt>
-			<dd className="min-w-0 truncate text-end tabular-nums text-fg" title={value}>{value}</dd>
+			<dd className="min-w-0 text-end tabular-nums text-fg">
+				<span className="block truncate" title={value}>{value}</span>
+				{hint && <span className="mt-0.5 block text-xs text-fg-muted text-pretty">{hint}</span>}
+			</dd>
 		</div>
 	);
 }
@@ -392,14 +395,8 @@ function UsageSection({ projectId, taskId, choice }: { projectId: string; taskId
 	}
 	if (usage.replies === 0) return null;
 	const percent = contextPercent(usage, contextWindow);
-	const left = percent === null ? null : 100 - percent;
 	const cost = usage.costUsd != null ? `$${formatUsd(usage.costUsd)}` : null;
-	const context =
-		usage.contextTokens === null
-			? t("harness.sessionContextUnknown")
-			: contextWindow && left !== null
-				? t("harness.sessionContextOf", { used: formatTokens(usage.contextTokens), window: formatTokens(contextWindow), percent: String(left) })
-				: formatTokens(usage.contextTokens);
+	const context = contextSummary(t, usage, contextWindow);
 	return (
 		<Section title={t("sessionPanel.usage")} testId="session-usage">
 			{percent !== null && (
@@ -417,7 +414,7 @@ function UsageSection({ projectId, taskId, choice }: { projectId: string; taskId
 				</div>
 			)}
 			<dl className="flex flex-col">
-				<UsageRow label={t("harness.sessionContext")} value={context} />
+				<UsageRow label={t("harness.sessionContext")} value={context} hint={liveContext(usage)?.estimated ? t("harness.sessionContextEstimated") : undefined} />
 				<UsageRow label={t("sessionPanel.usageTokens")} value={formatTokens(totalTokens(usage))} />
 				{/* A subscription with no priced call costs nothing to show: the row goes, as the composer's meter drops it. */}
 				{cost !== null && <UsageRow label={t("sessionPanel.usageCost")} value={usage.subscription ? t("harness.sessionCostPartial", { cost }) : cost} />}

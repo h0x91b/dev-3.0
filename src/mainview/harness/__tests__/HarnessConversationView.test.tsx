@@ -101,7 +101,7 @@ function push(event: EventBody) {
 	});
 }
 
-const NO_USAGE = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0, freedTokens: 0 };
+const NO_USAGE = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0, freedTokens: 0, contextFreed: 0 };
 
 const input = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
 
@@ -2086,7 +2086,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 	it("answers /usage by opening the usage meter's panel, even while a turn runs, and keeps the meter current", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9" }));
 		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000 }]);
-		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 12_000, output: 800, cacheRead: 40_000, cacheWrite: 0 }, contextTokens: 50_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.4321, subscription: false, replies: 3, freedTokens: 0 });
+		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 12_000, output: 800, cacheRead: 40_000, cacheWrite: 0 }, contextTokens: 50_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.4321, subscription: false, replies: 3, freedTokens: 0, contextFreed: 0 });
 		renderView();
 		await screen.findByTestId("harness-stop");
 		const meter = screen.getByTestId("harness-usage-meter");
@@ -2105,7 +2105,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 		expect(usage).toHaveTextContent("Cost (estimated)$0.43");
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 		// Each turn's end reads it again.
-		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 13_000, output: 900, cacheRead: 41_000, cacheWrite: 0 }, contextTokens: 60_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.5, subscription: false, replies: 4, freedTokens: 0 });
+		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 13_000, output: 900, cacheRead: 41_000, cacheWrite: 0 }, contextTokens: 60_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.5, subscription: false, replies: 4, freedTokens: 0, contextFreed: 0 });
 		push({ kind: "turn-ended", runId: "run-9", outcome: "settled" });
 		await waitFor(() => expect(usage).toHaveTextContent("60k of 200k · 70% left"));
 		expect(meter).toHaveAccessibleName(/^Usage: 60k tok\s*,\s*70% context left\s*,\s*\$0\.50$/);
@@ -2137,6 +2137,36 @@ describe("composer commands and skills (H8 item 6)", () => {
 		push({ kind: "turn-stats", runId: "run-9", stats, usage: { ...NO_USAGE, contextTokens: 100_000, replies: 3 } });
 		await act(async () => answer({ ...NO_USAGE, contextTokens: 20_000, replies: 2 }));
 		expect(meter).toHaveTextContent("50% context left");
+	});
+
+	it("moves the meter on a committed context edit mid-turn as a marked estimate, then back to the measure (live meter)", async () => {
+		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 100_000 }]);
+		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, contextTokens: 92_000, replies: 5 });
+		renderView();
+		const meter = await screen.findByTestId("harness-usage-meter");
+		await waitFor(() => expect(meter).toHaveTextContent("8% context left"));
+		const reads = request.getHarnessUsage.mock.calls.length;
+		const stats = { elapsedMs: 9_000, waitedMs: 0, modelCalls: 2, toolCalls: 2, failedToolCalls: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, subagentTokens: 0, costUsd: null };
+		// The batch is in: the reply's measure stays, what its edits freed comes off, and the meter leaves the red.
+		push({ kind: "turn-stats", runId: "run-9", stats, usage: { ...NO_USAGE, contextTokens: 92_000, contextFreed: 30_000, replies: 5 } });
+		expect(meter).toHaveTextContent("~62k tok");
+		expect(meter).toHaveTextContent("~38% context left");
+		expect(meter).toHaveAccessibleName(/~38% context left\s*, estimated$/);
+		expect(meter.querySelector(".text-danger")).toBeNull();
+		// A later edit while the next usage is still withheld.
+		push({ kind: "turn-stats", runId: "run-9", stats, usage: { ...NO_USAGE, contextTokens: 92_000, contextFreed: 55_000, replies: 5 } });
+		expect(meter).toHaveTextContent("~63% context left");
+		fireEvent.click(meter);
+		const panel = screen.getByTestId("harness-usage");
+		expect(panel).toHaveTextContent("~37k of 100k · ~63% left");
+		expect(panel).toHaveTextContent("Estimated until the agent's next reply");
+		// The next reply measures it: no estimate left, nothing taken off twice.
+		push({ kind: "turn-stats", runId: "run-9", stats: { ...stats, modelCalls: 3 }, usage: { ...NO_USAGE, contextTokens: 39_000, replies: 6 } });
+		expect(meter).toHaveTextContent("39k tok");
+		expect(meter).toHaveTextContent("61% context left");
+		expect(meter).not.toHaveTextContent("~");
+		expect(panel).not.toHaveTextContent("Estimated");
+		expect(request.getHarnessUsage.mock.calls.length).toBe(reads + 1);
 	});
 
 	it("never shows an unread or failed usage as an empty, healthy ring", async () => {
