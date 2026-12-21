@@ -61,7 +61,7 @@ describe("errorEvent — a prepared task whose save failed", () => {
 	});
 });
 
-describe("errorEvent — the compensation a failed delete step dispatches", () => {
+describe("errorEvent: the compensation a failed delete step dispatches", () => {
 	it("keeps the step's own error message, so the delete toast reads as before", async () => {
 		const { errorEvent } = await import("../service");
 		const effect = {
