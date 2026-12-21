@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type HarnessComposerAccount, type HarnessConversationEvent, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES } from "../../../shared/harness-conversation";
+import { harnessConversationKey } from "../../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../../shared/project-storage";
 import { DEV3_MODE_NEVER_ASK, dev3ConfigId } from "../../../shared/dev3-agent";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
@@ -994,8 +995,8 @@ describe("harness conversations", () => {
 		});
 		afterEach(() => { vi.useRealTimers(); });
 
-		async function orphan(target = task, prompt = text) {
-			const { conversations } = service({}, undefined, null, { deltas: [] });
+		async function orphan(target = task, prompt = text, handoffSummary?: string) {
+			const { conversations } = service({ turnContext: async () => ({ handoffSummary }) }, undefined, null, { deltas: [] });
 			const { runId } = await conversations.send(project, target, prompt, { images, pastes });
 			const dir = harnessTaskDataDir(dev3Home, project, target.id);
 			const file = join(dir, "retry-input.json");
@@ -1171,13 +1172,24 @@ describe("harness conversations", () => {
 			expect(requests).toHaveLength(1);
 		});
 
+		it("does not recover automatically when the chat's handoff went missing during restart", async () => {
+			const chat = { ...task, id: harnessConversationKey(task.id, "a") };
+			const runId = await orphan(chat, text, "earlier context");
+			const { conversations } = service({ liveTask: async () => chat });
+			await expect(conversations.recoverAtBoot(project, chat)).rejects.toThrow("no longer available");
+			await tick(10_000);
+			expect(requests).toHaveLength(1);
+			expect((await conversations.conversation(project, chat)).recovery?.runId).toBe(runId);
+		});
+
 		it("keeps retries, locks, images and Stop isolated for two conversations in the same worktree", async () => {
-			const first = { ...task, id: "conversation-a" };
-			const second = { ...task, id: "conversation-b" };
-			const oldFirst = await orphan(first, "first conversation");
+			const first = { ...task, id: harnessConversationKey(task.id, "a") };
+			const second = { ...task, id: harnessConversationKey(task.id, "b") };
+			const oldFirst = await orphan(first, "first conversation", "earlier context");
 			const oldSecond = await orphan(second, "second conversation");
 			const { conversations } = service({
 				liveTask: async ({ taskId }) => [first, second].find((chat) => chat.id === taskId) ?? null,
+				turnContext: async ({ taskId }) => taskId === first.id ? { handoffSummary: "earlier context" } : {},
 			});
 			expect(await conversations.retry(project, second, oldFirst)).toBe(false);
 			expect(await conversations.retry(project, first, oldSecond)).toBe(false);
@@ -1191,7 +1203,7 @@ describe("harness conversations", () => {
 			expect(requests[2]).toMatchObject({
 				taskId: first.id, sessionId: harnessSessionId(first.id),
 				sessionDir: harnessTaskDataDir(dev3Home, project, first.id),
-				prompt: requests[0].prompt, images, retries: 1,
+				prompt: requests[0].prompt, images, retries: 1, handoffSummary: "earlier context",
 			});
 			expect(requests[2].prompt).not.toContain("second conversation");
 			release();

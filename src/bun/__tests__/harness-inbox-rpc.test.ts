@@ -14,7 +14,9 @@ import { dispatchLifecycleEvent } from "../lifecycle/service";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { INBOX_DIR } from "../harness/inbox";
-import { appendLedger, readLedger } from "../harness/ledger";
+import { DEV3_MODE_ASK_CHANGES } from "../../shared/dev3-agent";
+import { harnessConversationKey } from "../../shared/harness-chats";
+import { appendLedger, harnessSessionId, readLedger } from "../harness/ledger";
 import {
 	_setHarnessConversationDeps,
 	dev3LaunchModels,
@@ -113,14 +115,19 @@ describe("a hibernated dev3 task is parked, not gone", () => {
 describe("retrying only the requested harness run", () => {
 	const ids = { projectId: "p1", taskId: "t1", runId: "follow" };
 
-	it("continues from the stored entry once even if the same RPC arrives again", async () => {
-		const task = harness({ accountId: "a1", accountLabel: "A" });
-		vi.mocked(data.getTask).mockResolvedValue(task as never);
-		const dir = harnessTaskDataDir(dev3Home, project, task.id);
+	it.each([false, true])("continues the addressed entry once, including after promotion (added tab %s)", async (added) => {
+		const account = { accountId: "a1", accountLabel: "A" };
+		const owner = harness(added ? {
+			agentId: "builtin-claude", primaryChatId: "b",
+			harnessChats: ["a", "b"].map((id) => ({ id, ...account, configId: DEV3_MODE_ASK_CHANGES })),
+		} : account);
+		const target = { ...ids, taskId: harnessConversationKey(ids.taskId, added ? "a" : undefined) };
+		vi.mocked(data.getTask).mockResolvedValue(owner as never);
+		const dir = harnessTaskDataDir(dev3Home, project, target.taskId);
 		mkdirSync(dir, { recursive: true });
 		const at = "2026-12-21T12:17:21.063Z";
 		appendLedger(dir, { type: "run-start", runId: ids.runId, at, pid: 2147483640, instance: "old" });
-		writeFileSync(join(dir, "fixture_dev3-t1.jsonl"), JSON.stringify({ type: "message", id: "entry", parentId: null, timestamp: at, message: { role: "user", content: "again" } }) + "\n");
+		writeFileSync(join(dir, "fixture_" + harnessSessionId(target.taskId) + ".jsonl"), JSON.stringify({ type: "message", id: "entry", parentId: null, timestamp: at, message: { role: "user", content: "again" } }) + "\n");
 		const runTurn = vi.fn(async ({ runId }: HarnessTurnRequest) => ({ runId, outcome: "settled", piVersion: "1.7.0" }));
 		_setHarnessConversationDeps({
 			dev3Home,
@@ -129,12 +136,16 @@ describe("retrying only the requested harness run", () => {
 			defaultModel: () => null, contextLimits: () => null, signIns: () => [], agentExtensions: async () => [], turnContext: async () => ({}),
 			worker: () => ({ piVersion: "1.7.0", runTurn } as unknown as HarnessAccountWorker),
 			bundledPiVersion: () => null, push: () => {}, turnStatus: async () => {}, reconcile: async () => {},
-			liveTask: async () => task,
 		});
-		await expect(harnessConversationHandlers.retryHarnessTurn(ids)).resolves.toEqual({ retried: true });
-		await expect(harnessConversationHandlers.retryHarnessTurn(ids)).resolves.toEqual({ retried: false });
+		if (added) {
+			const primary = { ...ids, taskId: harnessConversationKey(ids.taskId, "b") };
+			await expect(harnessConversationHandlers.retryHarnessTurn(primary)).resolves.toEqual({ retried: false });
+			expect(runTurn).not.toHaveBeenCalled();
+		}
+		await expect(harnessConversationHandlers.retryHarnessTurn(target)).resolves.toEqual({ retried: true });
+		await expect(harnessConversationHandlers.retryHarnessTurn(target)).resolves.toEqual({ retried: false });
 		expect(runTurn).toHaveBeenCalledTimes(1);
-		expect(runTurn.mock.calls[0][0]).toMatchObject({ taskId: ids.taskId, resumeEntryId: "entry", prompt: "" });
+		expect(runTurn.mock.calls[0][0]).toMatchObject({ taskId: target.taskId, sessionDir: dir, sessionId: harnessSessionId(target.taskId), resumeEntryId: "entry", prompt: "" });
 		await vi.waitFor(() => expect(readLedger(dir).some((r) => r.type === "run-end" && r.outcome === "settled")).toBe(true));
 	});
 

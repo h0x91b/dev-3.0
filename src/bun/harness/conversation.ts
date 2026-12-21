@@ -1490,15 +1490,14 @@ export class HarnessConversations {
 		// The session as the turn found it, read before the worker starts: what the turn spent is every later read minus
 		// this one. An edit moves the session to another branch, where that difference means nothing: it counts events.
 		const before = entry.edit ? Promise.resolve(null) : this.usage(project, task).catch(() => null);
-		const context = this.deps.turnContext?.(ids) ?? Promise.resolve({});
+		const context: Promise<HarnessTurnContext> = this.deps.turnContext?.(ids) ?? Promise.resolve({});
 		// The question this run was sent beside: it still waits when the run ends, so the card stays on it.
 		let carriedQuestion: HarnessQuestion | undefined;
-		const binding = checkpointBinding(project.id, task.id, task.worktreePath, !!task.foreignCode, this.approvalsOn(task), choice, entry.extensions.set);
 		const turn = context.then((extra) => runHarnessTaskTurn({
 			...extra,
 			dev3Home: this.deps.dev3Home,
 			input: entry.input,
-			binding,
+			binding: checkpointBinding(project.id, task.id, task.worktreePath, !!task.foreignCode, this.approvalsOn(task), choice, entry.extensions.set, extra.handoffSummary),
 			retry: entry.retry,
 			cancel: entry.cancel.signal,
 			canRetry: async () => {

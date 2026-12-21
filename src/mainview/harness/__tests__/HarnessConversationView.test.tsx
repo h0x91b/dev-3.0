@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type HarnessBlock, type HarnessConversation, type HarnessConversationEvent, type HarnessTurnStats, type HarnessUsage, SUBAGENT_TOOL } from "../../../shared/harness-conversation";
+import { harnessConversationKey } from "../../../shared/harness-chats";
 import HarnessConversationView, { type AgentMessageProps, _resetAnswerDrafts, mergedToolSteps, sameOwnTools } from "../../components/HarnessConversationView";
 import { HarnessReplyMarkdown, remoteImageUrl } from "../../components/pr-review/markdown";
 import { ToolCard } from "../HarnessBlocks";
@@ -1304,18 +1305,22 @@ describe("HarnessConversationView run states", () => {
 	});
 
 	it("does not refresh or send into the next chat when a retry response arrives after a switch", async () => {
+		const first = harnessConversationKey(ids.taskId, "first");
+		const second = harnessConversationKey(ids.taskId, "second");
 		const view = (taskId: string) => <I18nProvider><HarnessConversationView projectId={ids.projectId} taskId={taskId} navigate={vi.fn()} /></I18nProvider>;
 		request.getHarnessConversation.mockResolvedValueOnce(conversation({ messages: stored, recovery: { runId: "old", reason: "worker", action: "retry", retries: 0 } }));
 		let finish!: (result: { retried: boolean }) => void;
 		request.retryHarnessTurn.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
-		const { rerender } = render(view(ids.taskId));
+		const { rerender } = render(view(first));
 		fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
-		rerender(view("t2"));
+		rerender(view(second));
 		await screen.findByRole("heading", { name: "Start the conversation" });
 		fireEvent.change(input(), { target: { value: "second draft" } });
+		push({ taskId: first, runId: "new", kind: "turn-started", prompt: "only in the first chat", at: "" });
 		await act(async () => finish({ retried: false }));
+		expect(screen.queryByText("only in the first chat")).toBeNull();
 		expect(input().value).toBe("second draft");
-		expect(request.retryHarnessTurn).toHaveBeenCalledExactlyOnceWith({ ...ids, runId: "old" });
+		expect(request.retryHarnessTurn).toHaveBeenCalledExactlyOnceWith({ ...ids, taskId: first, runId: "old" });
 		expect(request.getHarnessConversation).toHaveBeenCalledTimes(2);
 		expect(screen.queryByTestId("harness-interrupted")).toBeNull();
 	});
