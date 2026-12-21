@@ -299,6 +299,11 @@ describe("wrapPrStatusMessage", () => {
 			expect(messageFor([failed, { kind: "closed" }], ["merged"])).toContain(FINISHED);
 		});
 
+		it("suggests no CI watch after a red run when the agent still holds one", () => {
+			expect(messageFor([failed], ["ci,merged", "merged"])).not.toContain("After you push");
+			expect(messageFor([failed], ["ci"])).not.toContain("After you push");
+		});
+
 		it("suggests the label of the watch that ended when a replaced notice is alone and nothing remains", () => {
 			for (const until of ["ci", "merged", "ci,merged"] as const) {
 				const out = messageFor([{ kind: "replaced", oldNumber: 4, until }], []);

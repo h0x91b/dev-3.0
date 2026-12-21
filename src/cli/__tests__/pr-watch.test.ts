@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ParsedArgs } from "../args";
+import { parseArgs, type ParsedArgs } from "../args";
 import type { CliContext } from "../context";
 import { CLI_EXIT_CODE_PR_WATCH_NO_PR, CLI_EXIT_CODE_PR_WATCH_PR_FINISHED } from "../../shared/cli-exit-codes";
 import { PR_WATCH_NO_PR_PREFIX, PR_WATCH_PR_FINISHED_PREFIX } from "../../shared/pr-watch";
@@ -22,14 +22,18 @@ let stdout = "";
 let stderr = "";
 const spies: Array<{ mockRestore(): void }> = [];
 
-function args(flags: Record<string, string> = {}, repeated?: Record<string, string[]>): ParsedArgs {
-	return { positional: [], flags, ...(repeated ? { repeated } : {}) };
+function args(flags: Record<string, string> = {}): ParsedArgs {
+	return { positional: [], flags };
 }
 
 /** Run the command; returns the exit code it asked for, or null when it returned normally. */
-async function run(flags: Record<string, string>, context: CliContext | null = ctx, repeated?: Record<string, string[]>): Promise<number | null> {
+async function run(flags: Record<string, string>, context: CliContext | null = ctx): Promise<number | null> {
+	return runParsed(args(flags), context);
+}
+
+async function runParsed(parsed: ParsedArgs, context: CliContext | null = ctx): Promise<number | null> {
 	try {
-		await handlePrWatch(args(flags, repeated), "/tmp/x.sock", context);
+		await handlePrWatch(parsed, "/tmp/x.sock", context);
 		return null;
 	} catch (err) {
 		const match = /^EXIT_(\d+)$/.exec((err as Error).message);
@@ -193,7 +197,7 @@ describe("dev3 pr watch", () => {
 	});
 
 	it("refuses a repeated --until without calling the app", async () => {
-		expect(await run({ until: "merged" }, ctx, { until: ["ci", "merged"] })).toBe(3);
+		expect(await runParsed(parseArgs(["--until", "ci", "--until", "merged"]))).toBe(3);
 		expect(stderr).toContain("--until takes one value; list both as --until ci,merged.");
 		expect(send).not.toHaveBeenCalled();
 	});

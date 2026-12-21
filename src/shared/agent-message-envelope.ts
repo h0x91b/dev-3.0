@@ -232,6 +232,8 @@ function prNextStepSentence(notices: readonly PrStatusNotice[], remaining: reado
 	const coversMerge = remaining.length > 0;
 	if (has("merged") || has("closed")) return "The PR is finished: do not watch it again.";
 	if (has("ci-failed")) {
+		// A CI watch added after this run finished can still be waiting for its own confirmation.
+		if (remaining.includes("ci") || remaining.includes("ci,merged")) return null;
 		return `After you push a fix or rerun CI, run \`dev3 pr watch --until ${coversMerge ? "ci" : "ci,merged"}${flag}\`; not before, this run's result will not change.`;
 	}
 	if (has("ci-passed") && !coversMerge) {
@@ -239,8 +241,8 @@ function prNextStepSentence(notices: readonly PrStatusNotice[], remaining: reado
 	}
 	if (!coversMerge && notices.every((notice) => notice.kind === "replaced")) {
 		const labels = new Set(notices.flatMap((notice) => (notice.kind === "replaced" ? [notice.until] : [])));
-		// Different labels collapse into one watch: it covers ci when any of them did, and every watch covers the merge.
-		const until = labels.size === 1 ? [...labels][0] : [...labels].some((label) => label !== "merged") ? "ci,merged" : "merged";
+		// Different labels collapse into one watch that covers both.
+		const until = labels.size === 1 ? [...labels][0] : "ci,merged";
 		return `Run \`dev3 pr watch --until ${until}\` again if you still need it.`;
 	}
 	return null;

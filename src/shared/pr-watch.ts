@@ -24,7 +24,7 @@ export function parsePrWatchUntil(raw: string): PrWatchRequest | null {
 export interface PrWatch {
 	id: string;
 	until: PrWatchUntil;
-	/** Only on `until: ci`: a ci watch already ends on merge or close, so this records that both were asked for. It drives the `--list` label and the remaining-watch line only. Older app versions read it as a plain ci watch. */
+	/** Only on `until: ci`: a ci watch already ends on merge or close, so this records that both were asked for. It drives the `--list` label, the remaining-watch line and the re-watch hint. Older app versions read it as a plain ci watch. */
 	alsoMerged?: true;
 	prNumber: number;
 	/** Local HEAD at subscribe time, moved to the PR head when the agent pushes again. */

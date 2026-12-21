@@ -350,6 +350,12 @@ describe("subscribers of one PR", () => {
 		expect(upsertPrWatch([owner, reviewer], again).map((w) => w.id)).toEqual(["reviewer", "owner-2"]);
 	});
 
+	it("replaces the old watch of an agent resumed in the same pane", () => {
+		const before = watch("ci", { id: "before", author: { ...author("%1")!, agentProcess: "1@x" } });
+		const resumed = watch("ci", { id: "resumed", author: { ...author("%1")!, agentProcess: "2@y", sessionId: "s2" } });
+		expect(upsertPrWatch([before], resumed).map((w) => w.id)).toEqual(["resumed"]);
+	});
+
 	it("lets one agent's ci and ci,merged replace each other", () => {
 		const plain = watch("ci", { id: "plain", author: author("%1") });
 		const both = watch("ci", { id: "both", alsoMerged: true, author: author("%1") });
