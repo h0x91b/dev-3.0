@@ -1,8 +1,10 @@
 import { api, isElectrobun } from "./rpc";
+import { heartbeatClientId, setHeartbeatClientId } from "./heartbeat-client";
 import { artifactActivity, artifactIdleMs } from "./artifact-activity";
 import { session } from "./terminal-session-stats";
 import { msSinceTyping, userInput } from "./user-input-activity";
 import { agentRequestsHeldForInput } from "./unsolicited-dialog-turn";
+import { hasUnsentDraft, onUnsentDraftsChanged } from "./harness/unsent-drafts";
 
 /**
  * Beat into the backend log so a frozen window leaves a record.
@@ -33,6 +35,7 @@ function newClientId(): string {
 }
 
 export function startRendererHeartbeat(clientId = newClientId()): () => void {
+	setHeartbeatClientId(clientId);
 	let lastBeatAt = Date.now();
 	let lastFrameAt = lastBeatAt;
 	let frame: number | null = null;
@@ -40,8 +43,10 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 	// spanning a hidden stretch is not a stall. Only this page can tell the two
 	// apart — the backend just sees a big number.
 	let hiddenSinceLastBeat = document.visibilityState !== "visible";
+	let reportedDraft: boolean | null = null;
 	function beat() {
 		const at = Date.now();
+		reportedDraft = hasUnsentDraft();
 		const sinceLastBeatMs = at - lastBeatAt;
 		if (frame === null) {
 			frame = requestAnimationFrame(() => { lastFrameAt = Date.now(); frame = null; });
@@ -70,6 +75,8 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 					// so it travels apart and the backend uses it only where host HID idle is unknown.
 					artifactInputIdleMs: Math.max(0, at - artifactActivity.lastInputAt),
 					typingIdleMs: msSinceTyping(at),
+					// Whether any chat here holds unsent input: a pending restart waits for it. Never the input itself.
+					unsentDraft: reportedDraft,
 					projectId: onScreen.projectId,
 					taskId: onScreen.taskId,
 					// The beat is the hold's lease (10 s on the host); auto-approval is a minute or more, so 2 s of lag is harmless.
@@ -82,15 +89,33 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 	}
 
 	const timer = setInterval(beat, INTERVAL_MS);
-	// A key or click beats at once (at most once a second), so a pending restart never misses the user starting to type.
+	// A key or click beats at once (at most once a second, then once more when the gap ends), so a pending restart
+	// never misses the user typing, even while it waits out the short pause after an agreement to lose drafts.
 	let lastTypingBeatAt = 0;
+	let trailingBeat: ReturnType<typeof setTimeout> | null = null;
 	function onTyping() {
 		const now = Date.now();
-		if (now - lastTypingBeatAt < TYPING_BEAT_MIN_GAP_MS) return;
+		const gap = now - lastTypingBeatAt;
+		if (gap < TYPING_BEAT_MIN_GAP_MS) {
+			trailingBeat ??= setTimeout(() => {
+				trailingBeat = null;
+				lastTypingBeatAt = Date.now();
+				beat();
+			}, TYPING_BEAT_MIN_GAP_MS - gap);
+			return;
+		}
 		lastTypingBeatAt = now;
 		setTimeout(beat, 0);
 	}
 	for (const type of TYPING_EVENTS) window.addEventListener(type, onTyping, { capture: true, passive: true });
+	// A draft appearing or going (a file dropped in, the last message sent) is told at once, not two seconds later.
+	let draftCheck: ReturnType<typeof setTimeout> | null = null;
+	const stopDraftWatch = onUnsentDraftsChanged(() => {
+		draftCheck ??= setTimeout(() => {
+			draftCheck = null;
+			if (hasUnsentDraft() !== reportedDraft) beat();
+		}, 0);
+	});
 	// Say goodbye on the way out. A closed or reloaded window falls silent exactly
 	// like a frozen one, and without this line every window close would read as the
 	// freeze the backend is watching for. `pagehide` fires where `unload` does not
@@ -117,6 +142,10 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 		if (frame !== null) cancelAnimationFrame(frame);
 		document.removeEventListener("visibilitychange", onVisibilityChange);
 		for (const type of TYPING_EVENTS) window.removeEventListener(type, onTyping, { capture: true });
+		stopDraftWatch();
+		if (draftCheck) clearTimeout(draftCheck);
+		if (trailingBeat) clearTimeout(trailingBeat);
 		window.removeEventListener("pagehide", onPageHide);
+		if (heartbeatClientId() === clientId) setHeartbeatClientId(null);
 	};
 }

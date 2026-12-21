@@ -22,10 +22,13 @@ import { useEscapeKey } from "../hooks/useEscapeKey";
 import { msUntilQuiet } from "../user-input-activity";
 import { useUpdateDownloadProgress } from "../hooks/useUpdateDownloadProgress";
 import { useRestartWait } from "../hooks/useRestartWait";
+import { heartbeatClientId } from "../heartbeat-client";
 import { api, isElectrobun } from "../rpc";
 import { digitKeyLabel, isMac, isRemote } from "../utils/platform";
 import { subscribeFullscreen, isFullscreenActive, isFullscreenSupported, toggleFullscreen } from "../fullscreen";
 import { toast, usePinnedToastSlot } from "../toast";
+import { confirm } from "../confirm";
+import UnsentDraftList from "./UnsentDraftList";
 import TmuxSessionManager from "./TmuxSessionManager";
 import InlineRename from "./InlineRename";
 import NativeBackendMark from "./NativeBackendMark";
@@ -166,7 +169,11 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	const waitingForAgents = restartWait.phase === "waiting" ? restartWait.working : null;
 	// The chats are done and the host now waits for 30 s without typing in any window.
 	const waitingForTyping = restartWait.phase === "waiting" && restartWait.typing;
-	const waitingLabel = waitingForTyping ? t("update.waitingTypingBody") : t.plural("update.waitingBody", waitingForAgents ?? 0);
+	// Then unsent chat input in some window holds it: only a person agreeing to lose it lets it go sooner.
+	const waitingForDrafts = restartWait.phase === "waiting" ? restartWait.drafts : 0;
+	const waitingLabel = waitingForDrafts > 0
+		? t.plural("update.waitingDraftsBody", waitingForDrafts)
+		: waitingForTyping ? t("update.waitingTypingBody") : t.plural("update.waitingBody", waitingForAgents ?? 0);
 	const highlightHelp = !helpDiscovered && !tourRunning && !suppressHelpCallout && HELP_ATTRACTOR_SCREENS.has(route.screen);
 	const privacy = useProjectPrivacy();
 	const { file: spacesFile } = useSpaces();
@@ -485,7 +492,9 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 			// The chip then follows the host's state: waiting, or the restart already under way.
 			if (outcome && typeof outcome.waiting === "number") {
 				setRestarting(false);
-				if (!automatic && outcome.waiting > 0) toast.info(t.plural("update.waitingBody", outcome.waiting), { source: "update" });
+				if (automatic) return;
+				if ((outcome.drafts ?? 0) > 0) await askToDiscardDrafts(outcome.drafts ?? 0);
+				else if (outcome.waiting > 0) toast.info(t.plural("update.waitingBody", outcome.waiting), { source: "update" });
 				return;
 			}
 			// Installed, but this process is not being replaced (a foreground headless
@@ -496,6 +505,24 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 			}
 		} catch (err) {
 			setRestarting(false);
+			toast.error(t("update.applyFailed", { error: String(err) }), { source: "update" });
+		}
+	}
+
+	/** Only a person can let a restart drop unsent drafts, and only those there are now: later input holds it again. */
+	async function askToDiscardDrafts(count: number) {
+		const agreed = await confirm({
+			title: t("update.discardDraftsTitle"),
+			message: t.plural("update.discardDraftsBody", count),
+			confirmLabel: t("update.discardDraftsConfirm"),
+			cancelLabel: t("update.discardDraftsKeep"),
+			danger: true,
+			focusCancel: true,
+		});
+		if (!agreed) return;
+		try {
+			await api.request.discardDraftsAndRestart({ clientId: heartbeatClientId() ?? undefined });
+		} catch (err) {
 			toast.error(t("update.applyFailed", { error: String(err) }), { source: "update" });
 		}
 	}
@@ -1290,7 +1317,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 								aria-label={restartRuns ? busyLabel : waitingForAgents !== null ? waitingLabel : t("update.readyTooltip", { version: updateVersion })}
 							>
 								{restartRuns || waitingForAgents !== null ? <UpdateSpinner /> : <UpdateReadyIcon className="w-4 h-4" />}
-								<span className="text-micro font-semibold tabular-nums whitespace-nowrap">{restartRuns ? busyLabel : waitingForTyping ? t("update.waitingTypingChip") : waitingForAgents !== null ? t.plural("update.waitingChip", waitingForAgents) : t("update.readyLabel")}</span>
+								<span className="text-micro font-semibold tabular-nums whitespace-nowrap">{restartRuns ? busyLabel : waitingForDrafts > 0 ? t("update.waitingDraftsChip") : waitingForTyping ? t("update.waitingTypingChip") : waitingForAgents !== null ? t.plural("update.waitingChip", waitingForAgents) : t("update.readyLabel")}</span>
 							</button>
 					</Tooltip>
 						{showUpdateDropdown && (
@@ -1303,6 +1330,9 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 									agentsWorking={restartContext?.agentsWorking ?? 0}
 									waitingForAgents={waitingForAgents}
 									waitingForTyping={waitingForTyping}
+									waitingForDrafts={waitingForDrafts}
+									draftSpots={<UnsentDraftList tasks={tasks} navigate={navigate} onOpen={() => setShowUpdateDropdown(false)} />}
+									onDiscardDrafts={() => void askToDiscardDrafts(waitingForDrafts)}
 									onCancelRestart={cancelRestart}
 									keepsRemoteLink={restartContext?.headless ?? false}
 									onRestart={() => void handleRestart()}

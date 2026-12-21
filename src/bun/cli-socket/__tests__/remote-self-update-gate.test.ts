@@ -32,7 +32,7 @@ describe("dev3 update against a running headless server", () => {
 
 	it("answers at once that it waits, then updates and restarts once by itself after the last turn", async () => {
 		const turn = restartGate.admit("harness:p1:t1")!;
-		expect(await selfUpdate()).toEqual({ ok: true, restarting: false, waiting: 1, message: deferredUpdateMessage(1) });
+		expect(await selfUpdate()).toEqual({ ok: true, restarting: false, waiting: 1, message: deferredUpdateMessage({ waiting: 1, drafts: 0, typing: false, underWay: false }) });
 		expect(await selfUpdate()).toMatchObject({ waiting: 1 });
 		expect(run).not.toHaveBeenCalled();
 		turn.release();
@@ -49,8 +49,11 @@ describe("dev3 update against a running headless server", () => {
 	});
 
 	it("words the wait for the CLI", () => {
-		expect(deferredUpdateMessage(1)).toMatch(/^1 dev3 Agent conversation is still working/);
-		expect(deferredUpdateMessage(3)).toMatch(/^3 dev3 Agent conversations are still working/);
-		expect(deferredUpdateMessage(0)).toBe("A restart of this server is already under way.");
+		const idle = { waiting: 0, drafts: 0, typing: false, underWay: false };
+		expect(deferredUpdateMessage({ ...idle, waiting: 1 })).toMatch(/^1 dev3 Agent conversation is still working/);
+		expect(deferredUpdateMessage({ ...idle, waiting: 3 })).toMatch(/^3 dev3 Agent conversations are still working/);
+		expect(deferredUpdateMessage({ ...idle, underWay: true })).toBe("A restart of this server is already under way.");
+		expect(deferredUpdateMessage({ ...idle, drafts: 2 })).toMatch(/^A dev3 Agent chat in 2 windows or tabs holds unsent text/);
+		expect(deferredUpdateMessage({ ...idle, typing: true })).toMatch(/^Someone is typing in the app/);
 	});
 });

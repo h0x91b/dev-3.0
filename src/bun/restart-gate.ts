@@ -2,10 +2,12 @@
  * The one place an app restart waits for dev3 Agent work (decisions/2026/12/21/restart-waits-for-dev3-agent-work.md).
  * Work takes a lease; a restart asked for while any lease is out waits, and runs once the last one goes. The gate seals
  * in that same tick, so no turn starts between "nothing works" and the restart. There is no timeout: no turn is cut off.
- * A restart that waited also waits for the user to stop typing (`untilQuiet`), and keeps taking work while it does.
+ * A restart that waited also waits for the user to stop typing (`untilQuiet`), then for every unsent chat draft in
+ * any window (`draftsHeld`), and keeps taking work while it does. Only the user's explicit agreement lets it drop the
+ * drafts there were at that moment (`discardDrafts`); it never shortens the wait for agents.
  */
 import { createLogger } from "./logger";
-import { IDLE_RESTART_WAIT, type RestartSource, type RestartWaitState } from "../shared/restart-wait";
+import { IDLE_RESTART_WAIT, type RestartConsent, type RestartSource, type RestartWaitState } from "../shared/restart-wait";
 
 const log = createLogger("restart-gate");
 
@@ -20,6 +22,13 @@ const QUIET_RECHECK_MIN_MS = 250;
  * at the controls, so it runs at once; any restart that had to wait checks the typing before it runs.
  */
 const UNATTENDED_SOURCES: ReadonlySet<RestartSource> = new Set(["update-auto", "update-silent"]);
+/** How often a restart held by unsent drafts looks again; heartbeats tell a cleared draft within this. */
+export const DRAFT_RECHECK_MS = 1_000;
+/**
+ * After the user agrees to lose their drafts the restart waits this long before it seals, so a key pressed in another
+ * page just after reaches the host first: a page beats on input within a second, and every two seconds anyway.
+ */
+export const CONSENT_SETTLE_MS = 2_500;
 
 export interface Lease {
 	/** Idempotent. */
@@ -36,6 +45,8 @@ export class RestartSealedError extends Error {
 
 export interface RestartRequest<T extends { restarting: boolean }> {
 	source: RestartSource;
+	/** The user agreed, just now, to lose the unsent drafts there are: see {@link RestartGate.discardDrafts}. */
+	discardDrafts?: boolean;
 	/** Does the restart. Resolving `restarting: false`, or throwing, means this process stays: the gate opens again. */
 	perform: () => Promise<T>;
 }
@@ -49,13 +60,25 @@ interface Pending {
 	source: RestartSource;
 	since: number;
 	perform: () => Promise<{ restarting: boolean; message?: string }>;
+	/** Asked for by a person at the controls: input before the ask is not typing against it. */
+	attended: boolean;
+	/** When, and in which page, the user agreed to lose the drafts there were; null: every draft holds it. */
+	consent: RestartConsent | null;
 }
 
 export interface RestartGateClock {
 	now: () => number;
 	stuckMs: number;
-	/** Milliseconds until nobody has typed for the quiet window; 0 = quiet. The host reads every window's heartbeat. */
-	untilQuiet?: (now: number) => number;
+	/** Milliseconds until nobody has typed (after `since`) for the quiet window; 0 = quiet. Read off every window's heartbeat. */
+	untilQuiet?: RestartProbes["untilQuiet"];
+	/** Windows whose unsent chat input holds the restart; those the agreement covers do not count. */
+	draftsHeld?: RestartProbes["draftsHeld"];
+}
+
+export interface RestartProbes {
+	/** `by`: the page that agreed; only its own click may land just after `since`. */
+	untilQuiet: (now: number, since: number, by: string | null) => number;
+	draftsHeld: (now: number, consent: RestartConsent | null) => number;
 }
 
 export class RestartGate {
@@ -67,16 +90,18 @@ export class RestartGate {
 	private listeners = new Set<(state: RestartWaitState) => void>();
 	private stuckTimer: ReturnType<typeof setTimeout> | null = null;
 	private quietTimer: ReturnType<typeof setTimeout> | null = null;
-	private typing = false;
-	private untilQuiet: (now: number) => number;
+	/** What holds a restart once no work is left: the user typing, or unsent drafts in `heldDrafts` windows. */
+	private holdBy: "typing" | "drafts" | "settle" | null = null;
+	private heldDrafts = 0;
+	private probes: RestartProbes;
 
 	constructor(private readonly clock: RestartGateClock = { now: Date.now, stuckMs: RESTART_STUCK_MS }) {
-		this.untilQuiet = clock.untilQuiet ?? (() => 0);
+		this.probes = { untilQuiet: clock.untilQuiet ?? (() => 0), draftsHeld: clock.draftsHeld ?? (() => 0) };
 	}
 
-	/** The host wires its heartbeat reading in here (`settings-config.ts`). */
-	setQuietProbe(probe: (now: number) => number): void {
-		this.untilQuiet = probe;
+	/** The host wires its heartbeat readings in here (`settings-config.ts`). */
+	setProbes(probes: RestartProbes): void {
+		this.probes = probes;
 	}
 
 	/** New work: a lease, or null while the restart runs. Same-tick with the check, so it cannot race the seal. */
@@ -106,9 +131,10 @@ export class RestartGate {
 	state(): RestartWaitState {
 		if (!this.pending) return { ...IDLE_RESTART_WAIT, working: this.leases.size, failure: this.failure };
 		return {
-			phase: this.sealed ? "restarting" : "waiting",
+			phase: this.sealed || (this.holdBy === "settle" && this.leases.size === 0) ? "restarting" : "waiting",
 			working: this.leases.size,
-			typing: !this.sealed && this.typing && this.leases.size === 0,
+			typing: !this.sealed && this.holdBy === "typing" && this.leases.size === 0,
+			drafts: !this.sealed && this.holdBy === "drafts" && this.leases.size === 0 ? this.heldDrafts : 0,
 			source: this.pending.source,
 			since: this.pending.since,
 			failure: this.failure,
@@ -124,11 +150,13 @@ export class RestartGate {
 	requestRestart<T extends { restarting: boolean; message?: string }>(request: RestartRequest<T>): RestartDecision<T> {
 		if (this.pending) {
 			log.info("Restart asked again: joined the pending one", { source: request.source, pending: this.pending.source, working: this.leases.size });
+			if (request.discardDrafts) this.discardDrafts();
 			return { state: "joined", working: this.leases.size, phase: this.sealed ? "restarting" : "waiting" };
 		}
-		this.pending = { source: request.source, since: this.clock.now(), perform: request.perform };
-		if (this.leases.size === 0 && !(UNATTENDED_SOURCES.has(request.source) && this.untilQuiet(this.clock.now()) > 0)) {
-			log.info("Restarting now: no dev3 Agent work", { source: request.source });
+		const now = this.clock.now();
+		this.pending = { source: request.source, since: now, perform: request.perform, attended: !UNATTENDED_SOURCES.has(request.source), consent: request.discardDrafts ? { at: now, by: null } : null };
+		if (this.leases.size === 0 && this.holdNow(now) === null) {
+			log.info("Restarting now: no dev3 Agent work, nobody typing, no unsent draft", { source: request.source });
 			return { state: "now", result: this.seal(false) as Promise<T> };
 		}
 		if (this.leases.size === 0) this.fireWhenQuiet();
@@ -139,10 +167,24 @@ export class RestartGate {
 		return { state: "deferred", working: this.leases.size };
 	}
 
+	/**
+	 * The user agreed to lose the unsent drafts there are right now. Drafts that begin, and windows that see input,
+	 * after this still hold the restart; agents are waited for as before. `by`: the page that agreed. It seals only after
+	 * {@link CONSENT_SETTLE_MS}, so input another page sends right after the agreement still holds it. False when none waits.
+	 */
+	discardDrafts(by: string | null = null): boolean {
+		if (!this.pending || this.sealed) return false;
+		this.pending.consent = { at: this.clock.now(), by };
+		log.info("The user agreed to lose the unsent drafts", { source: this.pending.source, working: this.leases.size });
+		if (this.leases.size === 0) this.fireWhenQuiet();
+		else this.notify();
+		return true;
+	}
+
 	/** Drops a restart that still waits. False once it runs: by then it cannot be taken back. */
 	cancel(): boolean {
 		if (!this.pending || this.sealed) return false;
-		log.info("Pending restart cancelled", { source: this.pending.source, working: this.leases.size, typing: this.typing });
+		log.info("Pending restart cancelled", { source: this.pending.source, working: this.leases.size, hold: this.holdBy });
 		this.pending = null;
 		this.stopQuietWait();
 		this.notify();
@@ -186,35 +228,51 @@ export class RestartGate {
 		};
 	}
 
+	/** What would hold the restart now that no work is left: typing first (it may be making a draft), then drafts. */
+	private holdNow(now: number): { hold: "typing" | "settle"; waitMs: number } | { hold: "drafts"; pages: number } | null {
+		const { consent, attended, since: askedAt } = this.pending as Pending;
+		// An agreement is a person at the controls, whatever asked for the restart.
+		const since = consent ? consent.at : attended ? askedAt : 0;
+		const waitMs = this.probes.untilQuiet(now, since, consent?.by ?? null);
+		if (waitMs > 0) return { hold: "typing", waitMs };
+		const pages = this.probes.draftsHeld(now, consent);
+		if (pages > 0) return { hold: "drafts", pages };
+		const settleMs = consent ? consent.at + CONSENT_SETTLE_MS - now : 0;
+		return settleMs > 0 ? { hold: "settle", waitMs: settleMs } : null;
+	}
+
 	/**
-	 * The deferred restart's last step. While someone types it stays open (new turns still start, cancel still works)
-	 * and looks again later; once quiet it seals in this same tick, so no turn slips in between the check and the seal.
+	 * The deferred restart's last step. While someone types or a draft waits it stays open (new turns still start,
+	 * cancel still works) and looks again later; once clear it seals in this same tick, so no turn slips in between.
 	 */
 	private fireWhenQuiet(): void {
 		if (!this.pending || this.sealed || this.leases.size > 0) return;
-		const wait = this.untilQuiet(this.clock.now());
-		if (wait > 0) {
+		const held = this.holdNow(this.clock.now());
+		if (held) {
 			if (this.quietTimer) clearTimeout(this.quietTimer);
 			this.quietTimer = setTimeout(() => {
 				this.quietTimer = null;
 				this.fireWhenQuiet();
-			}, Math.max(QUIET_RECHECK_MIN_MS, wait));
+			}, held.hold === "drafts" ? DRAFT_RECHECK_MS : Math.max(QUIET_RECHECK_MIN_MS, held.waitMs));
 			(this.quietTimer as { unref?: () => void }).unref?.();
-			if (this.typing) return;
-			log.info("dev3 Agent work ended: the restart waits for typing to stop", { source: this.pending.source, waitMs: wait });
-			this.typing = true;
+			const pages = held.hold === "drafts" ? held.pages : 0;
+			if (this.holdBy === held.hold && this.heldDrafts === pages) return;
+			log.info("dev3 Agent work ended: the restart waits", { source: this.pending.source, hold: held.hold, pages });
+			this.holdBy = held.hold;
+			this.heldDrafts = pages;
 			this.notify();
 			return;
 		}
 		this.stopQuietWait();
-		log.info("Last dev3 Agent work ended and nobody types: restarting", { source: this.pending.source });
+		log.info("dev3 Agent work ended, nobody types and no draft is unsent: restarting", { source: this.pending.source });
 		void this.seal(true).catch(() => {});
 	}
 
 	private stopQuietWait(): void {
 		if (this.quietTimer) clearTimeout(this.quietTimer);
 		this.quietTimer = null;
-		this.typing = false;
+		this.holdBy = null;
+		this.heldDrafts = 0;
 	}
 
 	/** Seals synchronously, then runs the restart. `deferred`: nobody awaits it, so a failure is reported here. */
@@ -294,8 +352,18 @@ export async function restartWhenIdle<T extends { restarting: boolean; message?:
 	source: RestartSource,
 	perform: () => Promise<T>,
 	gate: RestartGate = restartGate,
-): Promise<{ result: T } | { waiting: number }> {
-	const decision = gate.requestRestart({ source, perform });
+	options: { discardDrafts?: boolean } = {},
+): Promise<{ result: T } | RestartWaitAnswer> {
+	const decision = gate.requestRestart({ source, perform, discardDrafts: options.discardDrafts });
 	if (decision.state === "now") return { result: await decision.result };
-	return { waiting: decision.working };
+	const state = gate.state();
+	return { waiting: decision.working, drafts: state.drafts, typing: state.typing, underWay: state.phase === "restarting" };
+}
+
+/** What holds a restart that did not run at once: agents, typing, unsent drafts, or one already under way. */
+export interface RestartWaitAnswer {
+	waiting: number;
+	drafts: number;
+	typing: boolean;
+	underWay: boolean;
 }

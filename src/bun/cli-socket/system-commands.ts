@@ -207,15 +207,24 @@ export const systemHandlers: Record<string, Handler> = {
 		const { restartWhenIdle } = await import("../restart-gate");
 		const outcome = await restartWhenIdle("update-cli", () => runSelfUpdate({ channel, restart: true }));
 		if ("result" in outcome) return outcome.result;
-		return { ok: true, restarting: false, waiting: outcome.waiting, message: deferredUpdateMessage(outcome.waiting) };
+		return { ok: true, restarting: false, waiting: outcome.waiting, message: deferredUpdateMessage(outcome) };
 	},
 };
 
-/** What `dev3 update` prints when the server's restart waits for dev3 Agent work (0: one already runs). */
-export function deferredUpdateMessage(waiting: number): string {
-	if (waiting === 0) return "A restart of this server is already under way.";
-	const what = waiting === 1 ? "1 dev3 Agent conversation is" : `${waiting} dev3 Agent conversations are`;
-	return `${what} still working, so the update waits instead of cutting their turns off: it installs and the server restarts by itself once they finish and nobody has typed in the app for 30 seconds. Cancel the wait from the Update chip in the app.`;
+/** What `dev3 update` prints when the server's restart does not run at once, by what holds it. */
+export function deferredUpdateMessage({ waiting, drafts, typing, underWay }: { waiting: number; drafts: number; typing: boolean; underWay: boolean }): string {
+	if (underWay) return "A restart of this server is already under way.";
+	const after = "it installs and the server restarts by itself once they finish, nobody has typed in the app for 30 seconds and no chat holds unsent text. Cancel the wait from the Update chip in the app.";
+	if (waiting > 0) {
+		const what = waiting === 1 ? "1 dev3 Agent conversation is" : `${waiting} dev3 Agent conversations are`;
+		return `${what} still working, so the update waits instead of cutting their turns off: ${after}`;
+	}
+	if (drafts > 0) {
+		const where = drafts === 1 ? "1 window or tab" : `${drafts} windows or tabs`;
+		return `A dev3 Agent chat in ${where} holds unsent text, so the update waits: it installs and the server restarts by itself once that text is sent or cleared. The Update chip in the app can restart anyway, after asking, or cancel the wait.`;
+	}
+	if (typing) return "Someone is typing in the app, so the update waits: the server restarts by itself after 30 seconds without typing. Cancel the wait from the Update chip in the app.";
+	return "The update waits: the server restarts by itself shortly. Cancel the wait from the Update chip in the app.";
 }
 
 /** Project, worktree and trust of the checkout a `dev3 config` call targets. */

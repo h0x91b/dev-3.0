@@ -89,7 +89,7 @@ async function getLaunchLocationIssue(): Promise<LaunchLocationIssue> {
 // "Move to Applications" from the launch-location gate. On success the app quits a beat
 // later (so this reply reaches the renderer) and a detached helper reopens the new copy.
 // The copy goes now; the relaunch is a restart, so it waits for dev3 Agent work (restart-gate.ts).
-async function moveAppToApplications(): Promise<{ ok: true; destination: string; waiting?: number } | { ok: false; error: string }> {
+async function moveAppToApplications(): Promise<{ ok: true; destination: string; waiting?: number; drafts?: number } | { ok: false; error: string }> {
 	const issue = await getLaunchLocationIssue();
 	if (!issue) return { ok: false, error: "dev3 is not running from an installer location." };
 	log.info("→ moveAppToApplications", { from: issue.bundlePath, to: issue.destination });
@@ -113,7 +113,7 @@ async function moveAppToApplications(): Promise<{ ok: true; destination: string;
 			}, 300);
 			return { restarting: true };
 		});
-		return "waiting" in outcome ? { ok: true, destination: issue.destination, waiting: outcome.waiting } : { ok: true, destination: issue.destination };
+		return "waiting" in outcome ? { ok: true, destination: issue.destination, waiting: outcome.waiting, drafts: outcome.drafts } : { ok: true, destination: issue.destination };
 	} catch (err) {
 		const error = err instanceof Error ? err.message : String(err);
 		log.error("moveAppToApplications: relaunch failed", { error });

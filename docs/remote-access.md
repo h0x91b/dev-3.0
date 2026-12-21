@@ -88,7 +88,9 @@ Past **72 hours** of waiting, browser and observable terminal activity stop dela
 update, but the supervisor safety gate still applies. A working **dev3 Agent** chat always
 holds the restart, with no time limit: the update waits until every one is done and nobody has
 typed in the app for 30 seconds, then installs and restarts once (the same holds for the Update
-button and `dev3 update`). Turn the whole thing off in
+button and `dev3 update`). Unsent text in a dev3 Agent chat of any open window or tab holds it
+too, for as long as it sits there: the Update chip says "Waiting for unsent text", its popover
+lists the chats of that window, and **Restart Anyway…** restarts after you confirm the text is lost. Turn the whole thing off in
 **Settings → System → "Update a remote box on its own"** to hold a box on one build while
 you investigate something.
 

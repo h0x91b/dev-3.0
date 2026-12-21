@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { UpdateChangelog } from "../../shared/types";
 import { parseDisplayVersion } from "../../shared/update-channel";
 import { useT } from "../i18n";
@@ -82,6 +83,12 @@ interface UpdateReadyPopoverProps {
 	waitingForAgents?: number | null;
 	/** The chats are done; the restart waits for 30 s without typing. */
 	waitingForTyping?: boolean;
+	/** Nobody types; unsent chat input in this many windows or tabs holds the restart. */
+	waitingForDrafts?: number;
+	/** Where this window holds that input, so it can be found (`UnsentDraftList`). */
+	draftSpots?: ReactNode;
+	/** Restart anyway: the caller asks the user to agree to lose the drafts. */
+	onDiscardDrafts?: () => void;
 	onCancelRestart?: () => void;
 	onRestart: () => void;
 	onSeeAllChanges: () => void;
@@ -104,6 +111,9 @@ export default function UpdateReadyPopover({
 	agentsWorking = 0,
 	waitingForAgents = null,
 	waitingForTyping = false,
+	waitingForDrafts = 0,
+	draftSpots,
+	onDiscardDrafts,
 	onCancelRestart,
 	onRestart,
 	onSeeAllChanges,
@@ -139,9 +149,9 @@ export default function UpdateReadyPopover({
 			{waitingForAgents !== null ? (
 				<>
 					<p className="text-fg-2 text-xs" role="status" data-testid="update-waiting-for-agents">
-						{waitingForTyping ? t("update.waitingTypingBody") : t.plural("update.waitingBody", waitingForAgents)}
+						{waitingForDrafts > 0 ? t.plural("update.waitingDraftsBody", waitingForDrafts) : waitingForTyping ? t("update.waitingTypingBody") : t.plural("update.waitingBody", waitingForAgents)}
 					</p>
-					<p className="text-fg-3 text-xs" data-testid="update-unsent-draft-warning">{t("update.unsentDraftWarning")}</p>
+					{waitingForDrafts > 0 ? draftSpots : <p className="text-fg-3 text-xs" data-testid="update-drafts-hold-note">{t("update.draftsHoldNote")}</p>}
 				</>
 			) : agentsWorking > 0 && (
 				<p className="text-fg-3 text-xs" data-testid="update-agents-wait-note">
@@ -173,14 +183,26 @@ export default function UpdateReadyPopover({
 					</button>
 				</div>
 			) : waitingForAgents !== null ? (
-				<button
-					type="button"
-					onClick={onCancelRestart}
-					data-testid="update-cancel-restart"
-					className="w-full px-3 py-2 text-sm font-medium rounded-lg bg-raised text-fg border border-edge hover:bg-raised-hover transition-colors"
-				>
-					{t("update.cancelRestart")}
-				</button>
+				<div className="flex flex-wrap gap-2">
+					{waitingForDrafts > 0 && onDiscardDrafts && (
+						<button
+							type="button"
+							onClick={onDiscardDrafts}
+							data-testid="update-restart-anyway"
+							className="flex-1 whitespace-nowrap px-3 py-2 text-sm font-medium rounded-lg bg-raised text-danger border border-edge hover:bg-raised-hover transition-colors"
+						>
+							{t("update.restartAnyway")}
+						</button>
+					)}
+					<button
+						type="button"
+						onClick={onCancelRestart}
+						data-testid="update-cancel-restart"
+						className="flex-1 whitespace-nowrap px-3 py-2 text-sm font-medium rounded-lg bg-raised text-fg border border-edge hover:bg-raised-hover transition-colors"
+					>
+						{t("update.cancelRestart")}
+					</button>
+				</div>
 			) : (
 				<button
 					onClick={onRestart}

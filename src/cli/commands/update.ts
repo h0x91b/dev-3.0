@@ -27,7 +27,9 @@ What it does:
   running agents, so wait for them before applying a manual update. A dev3 Agent
   turn that is running is never cut off: the server answers at once, installs and
   restarts by itself once every one of them is done and nobody has typed in the
-  app for 30 seconds (cancel it from the Update chip).
+  app for 30 seconds, and while a dev3 Agent chat in an open window or tab holds
+  unsent text (cancel it from the Update chip, or Restart Anyway there to lose
+  that text on purpose).
 
   With no server running, the files are simply replaced and nothing restarts.
 

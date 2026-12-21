@@ -10,6 +10,7 @@ vi.mock("../rpc", () => ({
 	isElectrobun: true,
 }));
 
+import { heartbeatClientId } from "../heartbeat-client";
 import { api } from "../rpc";
 import { renderHook } from "@testing-library/react";
 import { onScreen, startRendererHeartbeat } from "../renderer-heartbeat";
@@ -17,6 +18,7 @@ import { resetUserInputActivity } from "../user-input-activity";
 import { queuedAgentRequests, resetUnsolicitedDialogTurn, UNSOLICITED_DIALOG_IDLE_MS, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 import { artifactInputSeen, artifactViewerClosed, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
 import { session } from "../terminal-session-stats";
+import { registerUnsentDraftSource, unsentDraftsChanged } from "../harness/unsent-drafts";
 
 const heartbeat = api.request.rendererHeartbeat as unknown as ReturnType<typeof vi.fn>;
 const heartbeatStop = api.request.rendererHeartbeatStop as unknown as ReturnType<typeof vi.fn>;
@@ -109,7 +111,7 @@ describe("startRendererHeartbeat", () => {
 		expect(open).toMatchObject({ artifactOpen: true });
 		expect(Object.keys(open).sort()).toEqual([
 			"animationFrameAgeMs", "artifactIdleMs", "artifactInputIdleMs", "artifactOpen", "clientId", "desktop", "focused", "frameErrorPanes",
-			"heldRequestIds", "hiddenSinceLastBeat", "inputIdleMs", "projectId", "sinceLastBeatMs", "taskId", "terminals", "typingIdleMs", "viewport", "visible",
+			"heldRequestIds", "hiddenSinceLastBeat", "inputIdleMs", "projectId", "sinceLastBeatMs", "taskId", "terminals", "typingIdleMs", "unsentDraft", "viewport", "visible",
 		]);
 
 		artifactViewerClosed();
@@ -178,6 +180,61 @@ describe("startRendererHeartbeat", () => {
 		expect(heartbeat).toHaveBeenCalledTimes(before + 1);
 		vi.advanceTimersByTime(2_000);
 		expect(last().typingIdleMs).toBe(2_000);
+	});
+
+	it("a key inside the one-second gap is told when the gap ends, not at the next two-second beat", () => {
+		const last = () => heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0];
+		stop = startRendererHeartbeat("win-a");
+		vi.advanceTimersByTime(500);
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA" }));
+		window.dispatchEvent(new KeyboardEvent("keyup", { key: "a", code: "KeyA" }));
+		vi.advanceTimersByTime(300);
+		const before = heartbeat.mock.calls.length;
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", code: "KeyB" }));
+		window.dispatchEvent(new KeyboardEvent("keyup", { key: "b", code: "KeyB" }));
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "c", code: "KeyC" }));
+		window.dispatchEvent(new KeyboardEvent("keyup", { key: "c", code: "KeyC" }));
+		vi.advanceTimersByTime(699);
+		expect(heartbeat).toHaveBeenCalledTimes(before);
+		vi.advanceTimersByTime(1);
+		expect(heartbeat).toHaveBeenCalledTimes(before + 1); // one trailing beat for both keys, at 1.5 s
+		expect(last().typingIdleMs).toBe(700);
+	});
+
+	it("names this page to the restart gate while it beats, and forgets it once stopped", () => {
+		stop = startRendererHeartbeat("win-a");
+		expect(heartbeatClientId()).toBe("win-a");
+		stop();
+		stop = null;
+		expect(heartbeatClientId()).toBeNull();
+	});
+
+	it("says only whether a chat holds unsent input, and beats at once when that changes, not on every keystroke", () => {
+		const last = () => heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0];
+		let held: { chatKey: string; kind: "text" }[] = [];
+		const unregister = registerUnsentDraftSource(() => held);
+		try {
+			stop = startRendererHeartbeat("win-a");
+			expect(last().unsentDraft).toBe(false);
+			const before = heartbeat.mock.calls.length;
+			held = [{ chatKey: "t1", kind: "text" }];
+			unsentDraftsChanged();
+			unsentDraftsChanged();
+			vi.advanceTimersByTime(0);
+			expect(heartbeat).toHaveBeenCalledTimes(before + 1);
+			expect(last().unsentDraft).toBe(true);
+			expect(JSON.stringify(last())).not.toContain("t1");
+			unsentDraftsChanged(); // more typing into the same draft: the flag did not change
+			vi.advanceTimersByTime(0);
+			expect(heartbeat).toHaveBeenCalledTimes(before + 1);
+			held = [];
+			unsentDraftsChanged();
+			vi.advanceTimersByTime(0);
+			expect(heartbeat).toHaveBeenCalledTimes(before + 2);
+			expect(last().unsentDraft).toBe(false);
+		} finally {
+			unregister();
+		}
 	});
 
 	it("counts text input that never sent a keydown (dictation, autocorrect)", () => {

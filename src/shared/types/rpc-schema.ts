@@ -1483,17 +1483,18 @@ export type AppRPCSchema = {
 				response: { ok: boolean; error?: string };
 			};
 			applyUpdate: {
-				/** `automatic`: the countdown ran out, nobody clicked. */
-				params: { automatic?: boolean } | void;
+				/** `automatic`: the countdown ran out, nobody clicked. `discardDrafts`: the user agreed to lose the unsent drafts. */
+				params: { automatic?: boolean; discardDrafts?: boolean } | void;
 				/**
 				 * `restarting: false` means the update is INSTALLED but this process is not
 				 * going to be replaced — a headless server with nothing out there to relaunch
 				 * it. The button has to stop spinning and say so, or it reads "Restarting…"
 				 * forever for an update that already succeeded.
 				 * `waiting`: dev3 Agent work holds the restart off; it runs on its own once
-				 * that many conversations are through (`restartWaitChanged` follows it).
+				 * that many conversations are through (`restartWaitChanged` follows it). `drafts`: with no work
+				 * left, unsent chat input in that many windows holds it; the renderer asks before discarding it.
 				 */
-				response: { restarting: boolean; message?: string; waiting?: number };
+				response: { restarting: boolean; message?: string; waiting?: number; drafts?: number };
 			};
 			getUpdateRestartContext: {
 				params: void;
@@ -1504,6 +1505,12 @@ export type AppRPCSchema = {
 			getRestartWait: {
 				params: void;
 				response: RestartWaitState;
+			};
+			/** The user agreed to lose the unsent drafts there are now; later input still holds the restart. */
+			discardDraftsAndRestart: {
+				/** `clientId`: this page's heartbeat id, so only its own click counts as part of the agreement. */
+				params: { clientId?: string } | void;
+				response: { agreed: boolean };
 			};
 			/** Drops a restart that still waits; false once it runs. */
 			cancelPendingRestart: {
@@ -1548,7 +1555,7 @@ export type AppRPCSchema = {
 			/** Copy the bundle into Applications, then quit and relaunch from there; `ok: true` arrives just before the quit. */
 			moveAppToApplications: {
 				params: void;
-				response: { ok: true; destination: string; waiting?: number } | { ok: false; error: string };
+				response: { ok: true; destination: string; waiting?: number; drafts?: number } | { ok: false; error: string };
 			};
 			/** macOS: the live tmux server can lose (or has lost) folder access for task terminals. */
 			getTmuxServerNotice: {
@@ -2267,6 +2274,8 @@ export type AppRPCSchema = {
 					artifactInputIdleMs?: number;
 					/** Since the last key or click, 0 while a key is held, null when untouched: a pending restart waits on it. */
 					typingIdleMs?: number | null;
+					/** Some dev3 Agent chat in this page holds unsent input (never the input itself): a pending restart waits on it. */
+					unsentDraft?: boolean;
 					/** On screen, so focus time is credited per window instead of to the last route reported. */
 					projectId?: string | null;
 					taskId?: string | null;

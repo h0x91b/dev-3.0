@@ -180,6 +180,11 @@ export function noteAgentRequestInput(e: Event): void {
  * Input that came through an agent-request dialog but is work all the same: a key typed
  * blind at it (the guard swallowed it), or opening a task from it.
  */
+/** Unsent chat input changed without a key or click here (a file dropped in, a stash restored): it counts like one. */
+export function noteDraftInput(): void {
+	stampRelease(Date.now());
+}
+
 export function noteWorkInput(): void {
 	userInput.lastWorkInputAt = Date.now();
 }

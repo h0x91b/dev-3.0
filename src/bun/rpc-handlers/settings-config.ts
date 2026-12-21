@@ -51,7 +51,7 @@ import { projectTasksFile, storesInProject } from "../../shared/project-storage"
 import { withFileLock } from "../file-lock";
 import { recordStorageSwitch } from "../project-storage-live";
 import { RESTART_TYPING_QUIET_MS, restartGate, restartWhenIdle } from "../restart-gate";
-import { msUntilClientsQuiet } from "../focus-tracker";
+import { msUntilClientsQuiet, pagesHoldingDrafts } from "../focus-tracker";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import type { RestartWaitState } from "../../shared/restart-wait";
 import { extractConfigFromParams, getPushMessage, getSystemRequirements, log, pushCliToast, resolveBinaryPath, setFocusMode } from "./shared";
@@ -706,12 +706,14 @@ async function downloadUpdate(): Promise<{ ok: boolean; error?: string }> {
 	return { ok: result.ok, error: result.error };
 }
 
-async function applyUpdate(params?: { automatic?: boolean } | void): Promise<{ restarting: boolean; message?: string; waiting?: number }> {
+async function applyUpdate(params?: { automatic?: boolean; discardDrafts?: boolean } | void): Promise<{ restarting: boolean; message?: string; waiting?: number; drafts?: number }> {
 	const automatic = !!(params && params.automatic);
-	log.info("-> applyUpdate", { automatic });
-	// Never while a dev3 Agent works: it waits for them all, then restarts once (restart-gate.ts).
-	const outcome = await restartWhenIdle(automatic ? "update-auto" : "update", performUpdateRestart);
-	if ("waiting" in outcome) return { restarting: false, waiting: outcome.waiting };
+	// Only a person can agree to lose drafts: the countdown never carries it.
+	const discardDrafts = !automatic && !!(params && params.discardDrafts);
+	log.info("-> applyUpdate", { automatic, discardDrafts });
+	// Never while a dev3 Agent works, someone types or a chat holds unsent input (restart-gate.ts).
+	const outcome = await restartWhenIdle(automatic ? "update-auto" : "update", performUpdateRestart, restartGate, { discardDrafts });
+	if ("waiting" in outcome) return { restarting: false, waiting: outcome.waiting, drafts: outcome.drafts };
 	return outcome.result;
 }
 
@@ -744,14 +746,24 @@ function getRestartWait(): RestartWaitState {
 	return restartGate.state();
 }
 
+/** `clientId`: the page that agreed, from a window or a remote tab (untrusted); it only marks whose click this was. */
+function discardDraftsAndRestart(params?: { clientId?: unknown } | void): { agreed: boolean } {
+	const by = params && typeof params.clientId === "string" && params.clientId.length <= 64 ? params.clientId : null;
+	return { agreed: restartGate.discardDrafts(by) };
+}
+
 function cancelPendingRestart(): { cancelled: boolean } {
 	return { cancelled: restartGate.cancel() };
 }
 
 // Every window follows the gate: the update chip says what the restart waits for, and a failed one is shown.
 restartGate.subscribe((state) => getPushMessage()?.("restartWaitChanged", state));
-// A restart that waited, or that nobody clicked for, also waits until no window or remote tab has typed for 30 s.
-restartGate.setQuietProbe((now) => msUntilClientsQuiet(RESTART_TYPING_QUIET_MS, now));
+// A restart that waited, or that nobody clicked for, also waits until no window or remote tab has typed for 30 s,
+// and then until no window or tab holds unsent dev3 Agent chat input.
+restartGate.setProbes({
+	untilQuiet: (now, since, by) => msUntilClientsQuiet(RESTART_TYPING_QUIET_MS, now, since, by),
+	draftsHeld: (now, consent) => pagesHoldingDrafts(now, consent),
+});
 
 /**
  * What the update popover needs to warn before restarting: whether this is a
@@ -1249,6 +1261,7 @@ export const settingsConfigHandlers = {
 	applyUpdate,
 	getUpdateRestartContext,
 	getRestartWait,
+	discardDraftsAndRestart,
 	cancelPendingRestart,
 	saveLastRoute,
 	getLastRoute,

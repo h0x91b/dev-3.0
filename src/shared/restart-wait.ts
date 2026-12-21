@@ -6,7 +6,7 @@
 /** Who asked for the restart. Every value is a restart of the dev3 process itself, never a plain quit. */
 export type RestartSource = "update" | "update-auto" | "update-cli" | "update-silent" | "move-to-applications";
 
-/** `waiting`: work holds it. `restarting`: sealed, the restart runs and no new turn starts. */
+/** `waiting`: work holds it. `restarting`: it runs, or runs in a moment after the user agreed to lose their drafts. */
 export type RestartPhase = "idle" | "waiting" | "restarting";
 
 export interface RestartWaitState {
@@ -15,6 +15,8 @@ export interface RestartWaitState {
 	working: number;
 	/** No dev3 Agent work is left, and the restart now waits for the user to stop typing for 30 seconds. */
 	typing: boolean;
+	/** No work is left and nobody types, and unsent dev3 Agent chat input in this many windows or tabs holds the restart. */
+	drafts: number;
 	source: RestartSource | null;
 	/** Epoch ms the pending restart was first asked for. */
 	since: number | null;
@@ -22,4 +24,10 @@ export interface RestartWaitState {
 	failure: { message: string; at: number } | null;
 }
 
-export const IDLE_RESTART_WAIT: RestartWaitState = { phase: "idle", working: 0, typing: false, source: null, since: null, failure: null };
+export const IDLE_RESTART_WAIT: RestartWaitState = { phase: "idle", working: 0, typing: false, drafts: 0, source: null, since: null, failure: null };
+
+/** The user agreed, at `at`, to lose the unsent drafts there were; `by` is the page that agreed (its heartbeat client id). */
+export interface RestartConsent {
+	at: number;
+	by: string | null;
+}

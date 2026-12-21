@@ -160,8 +160,8 @@ describe("restart gate", () => {
 		const { g } = gate();
 		expect(await restartWhenIdle("update", async () => ({ restarting: false, message: "x", ok: true }), g)).toEqual({ result: { restarting: false, message: "x", ok: true } });
 		const a = g.admit("k")!;
-		expect(await restartWhenIdle("update", restarted(), g)).toEqual({ waiting: 1 });
-		expect(await restartWhenIdle("update", restarted(), g)).toEqual({ waiting: 1 });
+		expect(await restartWhenIdle("update", restarted(), g)).toEqual({ waiting: 1, drafts: 0, typing: false, underWay: false });
+		expect(await restartWhenIdle("update", restarted(), g)).toEqual({ waiting: 1, drafts: 0, typing: false, underWay: false });
 		a.release();
 	});
 });
@@ -173,7 +173,8 @@ function typingGate() {
 	const g = new RestartGate({
 		now: () => Date.now(),
 		stuckMs: 10 * 60_000,
-		untilQuiet: (now) => (typedAt === null ? 0 : Math.max(0, typedAt + RESTART_TYPING_QUIET_MS - now)),
+		// As the host reads it: only input after `since` counts, so the click that asked is not typing against it.
+		untilQuiet: (now, since) => (typedAt === null || typedAt <= since ? 0 : Math.max(0, typedAt + RESTART_TYPING_QUIET_MS - now)),
 	});
 	return { g, type: () => (typedAt = Date.now()) };
 }
@@ -231,6 +232,7 @@ describe("restart gate: the 30 s typing guard", () => {
 		const turn = g.admit("k")!;
 		const perform = restarted();
 		g.requestRestart({ source: "update", perform });
+		await vi.advanceTimersByTimeAsync(1_000);
 		type();
 		turn.release();
 		expect(g.cancel()).toBe(true);
@@ -263,6 +265,7 @@ describe("restart gate: the 30 s typing guard", () => {
 		const { g, type } = typingGate();
 		const turn = g.admit("k")!;
 		g.requestRestart({ source: "update", perform: async () => { throw new Error("swap failed"); } });
+		await vi.advanceTimersByTimeAsync(1_000);
 		type();
 		turn.release();
 		await vi.advanceTimersByTimeAsync(RESTART_TYPING_QUIET_MS);

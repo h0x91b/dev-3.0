@@ -14,6 +14,7 @@ vi.mock("../../rpc", () => ({
 			quitApp: vi.fn(() => Promise.resolve()),
 			getRestartWait: vi.fn(() => Promise.resolve({ phase: "idle", working: 0, source: null, since: null, failure: null })),
 			cancelPendingRestart: vi.fn(() => Promise.resolve({ cancelled: true })),
+			discardDraftsAndRestart: vi.fn(() => Promise.resolve({ agreed: true })),
 		},
 	},
 }));
@@ -98,10 +99,10 @@ describe("LaunchLocationGate", () => {
 		move.mockResolvedValue({ ok: true, destination: ISSUE.destination, waiting: 2 });
 		renderGate();
 		await user.click(screen.getByRole("button", { name: "Move to Applications" }));
-		pushWait({ phase: "waiting", working: 2, typing: false, source: "move-to-applications", since: 1, failure: null });
+		pushWait({ phase: "waiting", working: 2, typing: false, drafts: 0, source: "move-to-applications", since: 1, failure: null });
 		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent("once 2 dev3 Agent chats finish");
 		expect(screen.getByRole("button", { name: "Quit" })).toBeEnabled();
-		pushWait({ phase: "waiting", working: 1, typing: false, source: "move-to-applications", since: 1, failure: null });
+		pushWait({ phase: "waiting", working: 1, typing: false, drafts: 0, source: "move-to-applications", since: 1, failure: null });
 		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent("once 1 dev3 Agent chat finishes");
 		await user.click(screen.getByTestId("launch-location-cancel-wait"));
 		expect(api.request.cancelPendingRestart).toHaveBeenCalledOnce();
@@ -114,9 +115,36 @@ describe("LaunchLocationGate", () => {
 		move.mockResolvedValue({ ok: true, destination: ISSUE.destination, waiting: 1 });
 		renderGate();
 		await user.click(screen.getByRole("button", { name: "Move to Applications" }));
-		pushWait({ phase: "waiting", working: 0, typing: true, source: "move-to-applications", since: 1, failure: null });
+		pushWait({ phase: "waiting", working: 0, typing: true, drafts: 0, source: "move-to-applications", since: 1, failure: null });
 		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent("once nobody has typed for 30 seconds");
 		expect(screen.getByTestId("launch-location-cancel-wait")).toBeEnabled();
+	});
+
+	it("a relaunch held only by typing or drafts (nothing working) still shows the wait, never a stuck Moving", async () => {
+		const user = userEvent.setup();
+		move.mockResolvedValue({ ok: true, destination: ISSUE.destination, waiting: 0 });
+		renderGate();
+		await user.click(screen.getByRole("button", { name: "Move to Applications" }));
+		pushWait({ phase: "waiting", working: 0, typing: true, drafts: 0, source: "move-to-applications", since: 1, failure: null });
+		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent("once nobody has typed for 30 seconds");
+		expect(screen.getByTestId("launch-location-cancel-wait")).toBeEnabled();
+	});
+
+	it("unsent drafts: asks at once, inline; Keep Waiting keeps it held, Relaunch Anyway asks again and agrees", async () => {
+		const user = userEvent.setup();
+		move.mockResolvedValue({ ok: true, destination: ISSUE.destination, waiting: 0, drafts: 1 });
+		renderGate();
+		await user.click(screen.getByRole("button", { name: "Move to Applications" }));
+		pushWait({ phase: "waiting", working: 0, typing: false, drafts: 1, source: "move-to-applications", since: 1, failure: null });
+		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent("once unsent chat text in 1 window or tab is sent or cleared");
+		expect(screen.getByTestId("launch-location-discard")).toHaveTextContent("Restarting now loses it");
+		await user.click(screen.getByRole("button", { name: "Keep Waiting" }));
+		expect(screen.queryByTestId("launch-location-discard")).not.toBeInTheDocument();
+		expect(api.request.discardDraftsAndRestart).not.toHaveBeenCalled();
+
+		await user.click(screen.getByTestId("launch-location-relaunch-anyway"));
+		await user.click(screen.getByTestId("launch-location-discard-confirm"));
+		expect(api.request.discardDraftsAndRestart).toHaveBeenCalledOnce();
 	});
 
 	it("goes to the relaunch once the wait is over", async () => {
@@ -124,7 +152,7 @@ describe("LaunchLocationGate", () => {
 		move.mockResolvedValue({ ok: true, destination: ISSUE.destination, waiting: 1 });
 		renderGate();
 		await user.click(screen.getByRole("button", { name: "Move to Applications" }));
-		pushWait({ phase: "restarting", working: 0, typing: false, source: "move-to-applications", since: 1, failure: null });
+		pushWait({ phase: "restarting", working: 0, typing: false, drafts: 0, source: "move-to-applications", since: 1, failure: null });
 		expect(screen.queryByTestId("launch-location-waiting")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /Moving/ })).toBeDisabled();
 	});

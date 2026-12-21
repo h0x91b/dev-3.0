@@ -28,6 +28,7 @@ import HarnessStashStrip from "./HarnessStashStrip";
 import { HarnessIcon } from "./HarnessIcon";
 import { caretOnFirstLine, caretOnLastLine, type HistoryPrompt } from "./composer-keys";
 import { _resetComposerStash, MAX_STASHED_DRAFTS, popStashedDraft, stashDraft, stashedDrafts } from "./composer-stash";
+import { CHAT_DRAFT_STORAGE_PREFIX, noteDraftProject, registerUnsentDraftSource, unsentDraftsChanged } from "./unsent-drafts";
 
 const NO_ACCOUNT_MESSAGE = {
 	none: "harness.noAccount",
@@ -39,7 +40,7 @@ const NO_ACCOUNT_MESSAGE = {
 
 /** Only an added chat's plain text survives a reload of this window. Attachments stay in the bounded tray. */
 const drafts = new Map<string, string>();
-const draftKey = (id: string) => `dev3-chat-draft:${id}`;
+const draftKey = (id: string) => `${CHAT_DRAFT_STORAGE_PREFIX}${id}`;
 
 function textDraft(id: string): string {
 	const text = drafts.get(id);
@@ -49,6 +50,7 @@ function textDraft(id: string): string {
 
 function rememberText(id: string, text: string): void {
 	drafts.set(id, text);
+	unsentDraftsChanged();
 	if (harnessOwnerTaskId(id) === id) return;
 	try {
 		// A full store must not restore an older draft after a reload.
@@ -73,6 +75,7 @@ export const MAX_DRAFT_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 /** Pasted text counts as it sits in memory: two bytes a character. */
 const draftBytes = ({ images, pastes }: Attachments) => images.reduce((bytes, image) => bytes + image.bytes, 0) + pastes.reduce((bytes, paste) => bytes + paste.text.length * 2, 0);
 export function rememberAttachmentDraft(taskId: string, draft: Attachments): void {
+	unsentDraftsChanged();
 	attachmentDrafts.delete(taskId);
 	clearedDrafts.delete(taskId);
 	if (draft.images.length === 0 && draft.pastes.length === 0) return void pinnedDrafts.delete(taskId);
@@ -111,6 +114,15 @@ interface Browse {
 	copies: Map<string, HistoryCopy>;
 }
 const browses = new Map<string, Browse>();
+
+// What every chat of this page holds unsent: a pending restart waits for it (`unsent-drafts.ts`).
+registerUnsentDraftSource(function* () {
+	for (const [chatKey, text] of drafts) if (text.trim()) yield { chatKey, kind: "text" as const };
+	for (const chatKey of attachmentDrafts.keys()) yield { chatKey, kind: "attachments" as const };
+	for (const [chatKey, browse] of browses) {
+		for (const copy of browse.copies.values()) if (copy.text !== copy.original) yield { chatKey, kind: "text" as const };
+	}
+});
 
 /** The message this window last sent per task, until its turn shows whether the prompt reached the model. */
 const sent = new Map<string, { text: string; runId: string | null } & Attachments>();
@@ -449,6 +461,14 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const textRef = useRef(text);
 	textRef.current = text;
 	const editingRef = useRef(editing);
+	// An edit in progress lives only in the box: the draft memory keeps the draft it borrowed the box from.
+	useEffect(() => {
+		noteDraftProject(taskId, projectId);
+		return registerUnsentDraftSource(() => {
+			const box = textRef.current;
+			return editingRef.current && box.trim() && box !== original.current ? [{ chatKey: taskId, kind: "text" as const }] : [];
+		});
+	}, [taskId, projectId]);
 	editingRef.current = editing;
 	const shownTask = useRef(taskId);
 	shownTask.current = taskId;
@@ -533,6 +553,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		if (copy) copy.text = value;
 		// An edit's text is not the draft: the draft is what comes back afterwards.
 		else if (!editing) rememberText(taskId, value);
+		if (copy || editing) unsentDraftsChanged();
 		if (error) setError(null);
 	};
 
