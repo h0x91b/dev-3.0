@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { HarnessRecovery } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
 import { api } from "../rpc";
+import { HARNESS_MEASURE } from "./column";
 import { HarnessIcon } from "./HarnessIcon";
 import { TOUCH_TARGET } from "./touch-target";
 
@@ -61,7 +62,7 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 		}
 	};
 	return (
-		<div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[10px] border-s-[3px] border-danger bg-danger/[0.08] px-3 py-3 text-sm text-fg" data-testid="harness-interrupted">
+		<div role="alert" className={`${HARNESS_MEASURE} flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[10px] border-s-[3px] border-danger bg-danger/[0.08] px-3 py-3 text-sm text-fg`} data-testid="harness-interrupted">
 			<div className="flex min-w-0 flex-[1_1_16rem] items-start gap-2">
 				<HarnessIcon name="triangle-alert" className="mt-0.5 size-4 shrink-0 text-danger-strong" />
 				<div className="space-y-0.5 text-pretty">
