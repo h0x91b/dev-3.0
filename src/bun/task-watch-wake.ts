@@ -1,0 +1,245 @@
+/**
+ * Task Watch wake engine: tells an opted-in, live coordinator once about each actionable
+ * change in the tasks it watches. Event-driven end to end — a board save, a memory write
+ * or one timer armed for the earliest due moment (a grace period ending, a next check, the
+ * per-parent gap). There is no periodic tick, no GitHub call and no model call here: a
+ * wake costs the coordinator one turn only when something new and actionable happened.
+ *
+ * What it never does: start, resume or wake a hibernated agent; type into a prompt or
+ * answer a question (delivery goes through `dev3 message`'s held path, which gates both);
+ * move, approve or close a task; repeat an event it already delivered.
+ *
+ * Rules: `src/shared/task-watch-wake.ts`. Ledger and opt-in: `task-watch-wake-store.ts`.
+ * The watched set comes from the Task Watch snapshot (<seq:3102>) and its memory overlay
+ * (<seq:3103>) through {@link WakeTargetsSource}, so this module derives no conditions itself.
+ */
+
+import {
+	decideWake,
+	taskWatchWakeSubject,
+	wrapTaskWatchWakeMessage,
+	type WakeDecision,
+	type WakeParentState,
+	type WakeTargetInput,
+} from "../shared/task-watch-wake";
+import { applyDelivery, deliveredView, listOptedInParents, readWakeFile, updateWakeFile, type WakeLedgerEntry } from "./task-watch-wake-store";
+import { createLogger } from "./logger";
+
+const log = createLogger("task-watch-wake");
+
+/** A burst of board saves becomes one evaluation: this much quiet, at most this long a wait. */
+export const WAKE_QUIET_MS = 3_000;
+export const WAKE_MAX_WAIT_MS = 20_000;
+
+export interface WakeClock {
+	now(): number;
+	setTimeout(fn: () => void, ms: number): unknown;
+	clearTimeout(handle: unknown): void;
+}
+
+export const realClock: WakeClock = {
+	now: () => Date.now(),
+	setTimeout: (fn, ms) => setTimeout(fn, ms),
+	clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+export interface WakeParentRef {
+	parentTaskId: string;
+	projectId: string;
+}
+
+export interface WakeParentView {
+	state: WakeParentState;
+	/** PR numbers the parent has its own `dev3 pr watch` on. */
+	watchedPrs: ReadonlySet<number>;
+}
+
+export interface WakeDeliveryResult {
+	status: WakeLedgerEntry["status"];
+	messageId: string | null;
+	durable: boolean;
+}
+
+export interface WakeTargetsSource {
+	/** The parent's watched tasks with their conditions and memory overlay, at `now`. */
+	targets(parent: WakeParentRef, now: number): Promise<WakeTargetInput[]>;
+}
+
+export interface WakeDeps extends WakeTargetsSource {
+	clock: WakeClock;
+	/** Differs per app process: a non-durable delivery from another boot may have been lost. */
+	bootId: string;
+	listOptedIn(): Promise<WakeParentRef[]>;
+	parent(ref: WakeParentRef): Promise<WakeParentView>;
+	/** Hands the text to the parent's agent; throws when it was not delivered. */
+	deliver(ref: WakeParentRef, text: string, subject: string): Promise<WakeDeliveryResult>;
+}
+
+/** What the last evaluation of one parent concluded, for `wake status`. */
+export interface WakeParentStatus {
+	evaluatedAt: number;
+	blocked: WakeDecision["blocked"];
+	pending: number;
+	nextDueAt: number | null;
+	lastError: string | null;
+}
+
+export class TaskWatchWakeEngine {
+	private debounce: unknown = null;
+	private burstStartedAt: number | null = null;
+	private dueTimer: unknown = null;
+	private dueAt: number | null = null;
+	private running: Promise<void> | null = null;
+	private rerun = false;
+	private stopped = false;
+	private readonly statuses = new Map<string, WakeParentStatus>();
+
+	constructor(private readonly deps: WakeDeps) {}
+
+	/** Startup reconcile: whatever changed while dev3 was down is judged once, now. */
+	start(): Promise<void> {
+		this.stopped = false;
+		return this.evaluateNow();
+	}
+
+	stop(): void {
+		this.stopped = true;
+		if (this.debounce !== null) this.deps.clock.clearTimeout(this.debounce);
+		if (this.dueTimer !== null) this.deps.clock.clearTimeout(this.dueTimer);
+		this.debounce = this.dueTimer = null;
+		this.burstStartedAt = this.dueAt = null;
+	}
+
+	/** Any board save, any memory write, an opt-in change: coalesced into one evaluation. */
+	noteChange(): void {
+		if (this.stopped) return;
+		const now = this.deps.clock.now();
+		this.burstStartedAt ??= now;
+		if (this.debounce !== null) this.deps.clock.clearTimeout(this.debounce);
+		const wait = Math.max(0, Math.min(WAKE_QUIET_MS, this.burstStartedAt + WAKE_MAX_WAIT_MS - now));
+		this.debounce = this.deps.clock.setTimeout(() => {
+			this.debounce = null;
+			this.burstStartedAt = null;
+			void this.evaluateNow();
+		}, wait);
+	}
+
+	/** Resolves once no evaluation is running (tests, and a clean shutdown). */
+	async idle(): Promise<void> {
+		while (this.running) await this.running;
+	}
+
+	/** Timers this engine holds right now: a debounce and/or one due timer, never a periodic tick. */
+	pendingTimers(): { debounce: boolean; dueAt: number | null } {
+		return { debounce: this.debounce !== null, dueAt: this.dueTimer !== null ? this.dueAt : null };
+	}
+
+	status(parentTaskId: string): WakeParentStatus | null {
+		return this.statuses.get(parentTaskId) ?? null;
+	}
+
+	/** One evaluation at a time; a change during one runs another right after it. */
+	evaluateNow(): Promise<void> {
+		if (this.running) {
+			this.rerun = true;
+			return this.running;
+		}
+		this.running = (async () => {
+			try {
+				do {
+					this.rerun = false;
+					await this.evaluateAll();
+				} while (this.rerun && !this.stopped);
+			} finally {
+				this.running = null;
+			}
+		})();
+		return this.running;
+	}
+
+	private async evaluateAll(): Promise<void> {
+		if (this.stopped) return;
+		let parents: WakeParentRef[];
+		try {
+			parents = await this.deps.listOptedIn();
+		} catch (err) {
+			log.warn("Task Watch wake could not list opted-in parents", { error: String(err) });
+			return;
+		}
+		const live = new Set(parents.map((parent) => parent.parentTaskId));
+		for (const id of this.statuses.keys()) if (!live.has(id)) this.statuses.delete(id);
+		let earliest: number | null = null;
+		for (const parent of parents) {
+			const due = await this.evaluateParent(parent);
+			if (due !== null) earliest = earliest === null ? due : Math.min(earliest, due);
+		}
+		this.armDue(earliest);
+	}
+
+	/** Re-arm the single due timer. It only ever fires for a moment some rule named. */
+	private armDue(at: number | null): void {
+		if (this.stopped) return;
+		if (at === this.dueAt && this.dueTimer !== null) return;
+		if (this.dueTimer !== null) this.deps.clock.clearTimeout(this.dueTimer);
+		this.dueTimer = null;
+		this.dueAt = at;
+		if (at === null) return;
+		this.dueTimer = this.deps.clock.setTimeout(() => {
+			this.dueTimer = null;
+			this.dueAt = null;
+			void this.evaluateNow();
+		}, Math.max(0, at - this.deps.clock.now()));
+	}
+
+	/** Returns the moment this parent wants to be looked at again, if any. */
+	private async evaluateParent(ref: WakeParentRef): Promise<number | null> {
+		const now = this.deps.clock.now();
+		const record = (status: Omit<WakeParentStatus, "evaluatedAt">) => this.statuses.set(ref.parentTaskId, { evaluatedAt: now, ...status });
+		try {
+			const read = await readWakeFile(ref.parentTaskId);
+			if (read.kind !== "ok" || !read.file.optIn?.enabled) return null;
+			const parent = await this.deps.parent(ref);
+			const targets = await this.deps.targets(ref, now);
+			const lastDeliveryAt = read.file.lastDeliveryAt ? Date.parse(read.file.lastDeliveryAt) : null;
+			const decision = decideWake({
+				parent: parent.state,
+				targets,
+				delivered: deliveredView(read.file, this.deps.bootId),
+				parentWatchedPrs: parent.watchedPrs,
+				lastDeliveryAt: Number.isFinite(lastDeliveryAt) ? lastDeliveryAt : null,
+				now,
+			});
+			record({ blocked: decision.blocked, pending: decision.deliver.length, nextDueAt: decision.nextDueAt, lastError: null });
+			if (decision.deliver.length === 0) return decision.nextDueAt;
+
+			// Re-check right before speaking: the parent may have gone to sleep or to a question meanwhile.
+			const fresh = await this.deps.parent(ref);
+			if (fresh.state !== "receivable") {
+				record({ blocked: fresh.state, pending: decision.deliver.length, nextDueAt: null, lastError: null });
+				return null;
+			}
+			const result = await this.deps.deliver(ref, wrapTaskWatchWakeMessage(decision.deliver), taskWatchWakeSubject(decision.deliver));
+			const observed = targets.flatMap((target) => [
+				...target.conditions.map((condition) => ({ key: target.key, id: condition.id })),
+				...(target.memory.nextCheck ? [{ key: target.key, id: "next-check" }] : []),
+			]);
+			await updateWakeFile(ref.parentTaskId, ref.projectId, (file) => applyDelivery(file, {
+				events: decision.deliver, observed, messageId: result.messageId, status: result.status, durable: result.durable,
+				bootId: this.deps.bootId, now: new Date(this.deps.clock.now()),
+			}));
+			log.info("Task Watch wake delivered", {
+				parent: ref.parentTaskId.slice(0, 8), events: decision.deliver.length, status: result.status,
+				kinds: [...new Set(decision.deliver.map((event) => event.kind))].join(","),
+			});
+			record({ blocked: null, pending: 0, nextDueAt: decision.nextDueAt, lastError: null });
+			return decision.nextDueAt;
+		} catch (err) {
+			// Not delivered: nothing is recorded, and only the next change tries again — never a retry loop.
+			log.warn("Task Watch wake skipped a parent", { parent: ref.parentTaskId.slice(0, 8), error: String(err) });
+			record({ blocked: null, pending: 0, nextDueAt: null, lastError: String((err as Error)?.message ?? err) });
+			return null;
+		}
+	}
+}
+
+export { listOptedInParents };
