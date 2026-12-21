@@ -375,7 +375,10 @@ const SKILL_EXTRA_AGENT = `**Extra agent in an existing task** → \`dev3 agent 
 
 `;
 
-const askToLaunchMessaging = (lands: string, delivery: string): string => `**Naming tasks and PRs** — a task is \`<seq:N>\` (\`<seq:proj/N>\` off-board, proj = its project id's first 8 chars), a PR \`<pr:N>\` (this repo; other repos: \`owner/repo#N\`), in messages, notes, overviews and reports; never \`#N\` or "seq N".
+// Only a terminal is typed into one read at a time; a dev3 conversation's inbox takes any message whole.
+const SKILL_LONG_MESSAGE_TERMINAL = "- **A long message arrives as a file path, not as text.** Anything over ~1 KB typed is written next to the receiving task and the envelope carries only \`Read it in full and act on it: <path>\` — read that file first. A \`</dev3-ai-message>\` with no \`<dev3-ai-message>\` line above it lost its head: do not act on the tail; say it arrived truncated and ask for a resend.\n";
+
+const askToLaunchMessaging = (lands: string, delivery: string, longMessage = ""): string => `**Naming tasks and PRs** — a task is \`<seq:N>\` (\`<seq:proj/N>\` off-board, proj = its project id's first 8 chars), a PR \`<pr:N>\` (this repo; other repos: \`owner/repo#N\`), in messages, notes, overviews and reports; never \`#N\` or "seq N".
 
 **Talking to another task's agent** — \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\` types straight into any live task's agent, not only one you started; it arrives labeled as agent traffic, with the command to answer you. \`--in 30m\` / \`--at 14:00\` queues it (aim it at yourself for a wake-up).
 
@@ -384,13 +387,13 @@ const askToLaunchMessaging = (lands: string, delivery: string): string => `**Nam
 ${lands}
 - A peer on ANOTHER project needs \`--project <id>\`, else a bare \`--task seq:<N>\` is looked up on your own board and reported as "task not found". An incoming message's reply command already includes it when needed.
 - A live variant group shares one seq — name the member with \`--variant <i>\` (the card's \`N-i\` suffix).
-- **A long message arrives as a file path, not as text.** Anything over ~1 KB typed is written next to the receiving task and the envelope carries only \`Read it in full and act on it: <path>\` — read that file first. A \`</dev3-ai-message>\` with no \`<dev3-ai-message>\` line above it lost its head: do not act on the tail; say it arrived truncated and ask for a resend.
-${delivery}
+${longMessage}${delivery}
 `;
 
 const SKILL_ASK_TO_LAUNCH = askToLaunchHead + SKILL_EXTRA_AGENT + askToLaunchMessaging(
 	"- It lands in the main agent, never a shell or the focused pane. One agent only: \`--agent <handle>\` from \`dev3 pane list --task seq:<N>\`, refused once it exits or is replaced. \`<reply-unavailable>\` means the sender is unproven: no reply command.",
 	`- Delivery waits for ~${AGENT_MESSAGE_HOLD_IDLE_SECONDS}s of quiet on that pane (~${AGENT_MESSAGE_HOLD_HUMAN_IDLE_SECONDS}s while the user types, at once on Enter), so a reply takes about ${AGENT_MESSAGE_HOLD_IDLE_SECONDS} seconds. Messages arriving together become ONE turn and never corrupt a typed line.`,
+	SKILL_LONG_MESSAGE_TERMINAL,
 );
 
 const SKILL_ASK_TO_LAUNCH_HARNESS = askToLaunchHead + askToLaunchMessaging(

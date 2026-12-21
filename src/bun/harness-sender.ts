@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { chatIdFromHandle } from "../shared/agent-handle";
 import { mainPaneEntry } from "../shared/main-pane-entry";
+import { isDev3Variant } from "../shared/dev3-agent";
 import type { AgentMessageSource, ScheduledMessageTarget, Task } from "../shared/types";
 import { senderEvidenceOf } from "./sender-evidence";
 import { isOwnHarnessEnabled } from "./harness-visibility";
@@ -36,6 +37,14 @@ export function primaryChat(task: Task): string | undefined {
 /** Reserve a non-terminal address in the existing pinned target shape so older hosts fail closed. */
 export function targetChatId(task: Task, target: ScheduledMessageTarget): string | undefined {
 	return target.kind === "agent" ? primaryChat(task) : chatIdFromHandle(target.paneId);
+}
+
+/**
+ * Whether a prompt for `target` joins a dev3 conversation's inbox rather than a terminal. The
+ * inbox takes the whole text, so only a terminal recipient needs a long body spilled to a file.
+ */
+export function routesToHarness(task: Task, target: ScheduledMessageTarget): boolean {
+	return !!targetChatId(task, target) || isDev3Variant(task);
 }
 
 export function speaksForTask(task: Task, source: Pick<AgentMessageSource, "chatId" | "agent">): boolean {
