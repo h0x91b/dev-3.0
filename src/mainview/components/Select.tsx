@@ -79,6 +79,7 @@ interface ListboxProps {
 	grow?: boolean;
 	maxHeight?: string;
 	renderOption?: (option: SelectOption, where: "row" | "trigger") => ReactNode;
+	privateValues?: boolean;
 	onHover: (index: number) => void;
 	onPick: (index: number) => void;
 	onDismiss: () => void;
@@ -112,6 +113,7 @@ function SelectListbox({
 	grow,
 	maxHeight,
 	renderOption,
+	privateValues,
 	onHover,
 	onPick,
 	onDismiss,
@@ -233,7 +235,7 @@ function SelectListbox({
 					>
 						{/* The lock is the option's state, not its content, so it survives a
 						    caller's renderOption — a custom row must not silently drop it. */}
-						<OverflowScroll className="flex-1" fullText={opt.label}>
+						<OverflowScroll className={privateValues ? "flex-1 streamer-private" : "flex-1"} fullText={privateValues ? undefined : opt.label}>
 							{renderOption && !opt.custom ? (
 								opt.disabled ? (
 									<span className="flex items-center gap-1.5 opacity-70">
@@ -300,7 +302,7 @@ function SelectListbox({
 					autoComplete="off"
 					onChange={(e) => search.onQueryChange(e.target.value)}
 					onKeyDown={search.onKeyDown}
-					className="w-full bg-elevated text-fg text-sm rounded-md px-2.5 py-1.5 border border-edge focus:border-accent outline-none placeholder:text-fg-muted"
+					className={`w-full bg-elevated text-fg text-sm rounded-md px-2.5 py-1.5 border border-edge focus:border-accent outline-none placeholder:text-fg-muted${privateValues ? " streamer-private" : ""}`}
 				/>
 			</div>
 			<div id={listboxId} role="listbox" className="overflow-y-auto overscroll-contain max-h-64">
@@ -334,6 +336,7 @@ function Select({
 	emptyLabel = "Nothing matches",
 	inputMode,
 	triggerClassName,
+	privateValues,
 }: {
 	id?: string;
 	value: string;
@@ -377,6 +380,8 @@ function Select({
 	inputMode?: "text" | "decimal";
 	/** Extra classes for the trigger button, such as a larger touch target. */
 	triggerClassName?: string;
+	/** Values are the user's own (profile names, paths): blurred in streamer mode wherever they show. */
+	privateValues?: boolean;
 }) {
 	const [open, setOpen] = useState(false);
 	const [activeIndex, setActiveIndex] = useState(-1);
@@ -659,7 +664,10 @@ function Select({
 					open ? "border-accent" : "border-edge hover:border-edge-active"
 				}${triggerClassName ? ` ${triggerClassName}` : ""}`}
 			>
-				<OverflowScroll className={selected ? "" : "text-fg-muted"} fullText={selected?.label ?? placeholder}>
+				<OverflowScroll
+					className={selected ? (privateValues ? "streamer-private" : "") : "text-fg-muted"}
+					fullText={selected && privateValues ? undefined : (selected?.label ?? placeholder)}
+				>
 					{selected
 						? (renderOption && !selected.custom ? renderOption(selected, "trigger") : selected.label)
 						: (placeholder ?? "")}
@@ -681,6 +689,7 @@ function Select({
 					grow={growList}
 					maxHeight={maxListHeight}
 					renderOption={renderOption}
+					privateValues={privateValues}
 					onHover={setActiveIndex}
 					onPick={commitOption}
 					onDismiss={closeList}

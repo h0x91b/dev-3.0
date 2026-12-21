@@ -186,6 +186,16 @@ describe("Select — searchable + creatable", () => {
 		expect(screen.queryByRole("option", { name: "Auto" })).toBeNull();
 	});
 
+	it("blurs the user's own values in streamer mode: listed, typed and off-list ones, and the filter text", async () => {
+		const user = userEvent.setup();
+		render(<Select value="off-list" options={modes} allowCustom privateValues onChange={() => {}} />);
+		expect(screen.getByText("off-list").closest(".streamer-private")).not.toBeNull();
+		await user.click(openBtn());
+		await user.type(screen.getByRole("combobox"), "typed");
+		expect(screen.getByRole("combobox")).toHaveClass("streamer-private");
+		for (const option of screen.getAllByRole("option")) expect(option.querySelector(".streamer-private")).not.toBeNull();
+	});
+
 	it("filters options loosely, so “xhigh” finds “X-High”", async () => {
 		const user = userEvent.setup();
 		render(<CreatableHarness />);

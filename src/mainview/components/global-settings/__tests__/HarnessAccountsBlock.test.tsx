@@ -301,8 +301,13 @@ describe("HarnessSignInModal", () => {
 		const user = await openNew();
 		vi.mocked(openFilePicker).mockResolvedValue("/fake/custom/config");
 		push(AWS_PROMPT);
-		await user.click(await screen.findByTestId("harness-aws-choose-file"));
+		await user.click(await screen.findByRole("button", { name: "AWS profile" }));
+		await user.click(screen.getByRole("option", { name: /og/ }));
+		await user.click(screen.getByTestId("harness-aws-choose-file"));
 		await waitFor(() => expect(mockedApi.request.listAwsProfiles).toHaveBeenCalledWith({ configFile: "/fake/custom/config" }));
+		// A profile the default files named is not one the chosen file names.
+		await waitFor(() => expect(screen.getByRole("button", { name: "AWS profile" })).toHaveTextContent("Choose a profile"));
+		expect((screen.getByLabelText("Region") as HTMLInputElement).value).toBe("");
 		expect(await screen.findByText("/fake/custom/config")).toHaveClass("streamer-private");
 		await user.click(await screen.findByRole("button", { name: "AWS profile" }));
 		await user.click(screen.getByRole("option", { name: /custom-one/ }));

@@ -119,7 +119,10 @@ function AwsProfileForm({ onAnswer, t }: { onAnswer: (value: string, env: Record
 	const [region, setRegion] = useState("");
 	useEffect(() => {
 		let live = true;
+		// A profile from the other files is not one this file names: start the pick over.
 		setList(null);
+		setProfile("");
+		setRegion("");
 		api.request.listAwsProfiles({ configFile }).then(
 			(next) => live && setList(next),
 			(err) => live && setList({ profiles: [], source: { kind: "default" }, error: errorText(err) }),
@@ -166,6 +169,7 @@ function AwsProfileForm({ onAnswer, t }: { onAnswer: (value: string, env: Record
 					options={profiles.map((p) => ({ value: p.name, label: p.name }))}
 					onChange={pick}
 					allowCustom
+					privateValues
 					placeholder={list ? t("harnessSignIn.awsProfileChoose") : t("harnessSignIn.awsProfilesLoading")}
 					searchPlaceholder={t("harnessSignIn.awsProfileSearch")}
 					searchLabel={t("harnessSignIn.awsProfile")}
@@ -174,8 +178,8 @@ function AwsProfileForm({ onAnswer, t }: { onAnswer: (value: string, env: Record
 					renderOption={(option, where) => {
 						const r = profiles.find((p) => p.name === option.value)?.region;
 						return (
-							<span className="flex min-w-0 items-baseline gap-2">
-								<span className="truncate streamer-private">{option.label}</span>
+							<span className="flex w-full min-w-0 items-baseline gap-2">
+								<span className="truncate">{option.label}</span>
 								{r && where === "row" ? <span className="ml-auto shrink-0 text-fg-3 text-xs tabular-nums">{r}</span> : null}
 							</span>
 						);
@@ -218,7 +222,6 @@ function AwsProfileForm({ onAnswer, t }: { onAnswer: (value: string, env: Record
 					value={region}
 					autoComplete="off"
 					spellCheck={false}
-					placeholder="us-east-1"
 					aria-describedby="harness-aws-region-hint"
 					onChange={(event) => setRegion(event.target.value)}
 					className="w-full text-sm"
