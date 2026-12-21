@@ -86,7 +86,8 @@ export async function withEpilogue(prompt: string, epilogue?: AgentPromptEpilogu
 /**
  * A caller's own condition for a held message, re-asked at release (e.g. the Task Watch
  * wake: the parent still opted in and still reachable). `onRefused` hears every refusal,
- * the bound agent's included, so the caller can undo its own record of the send.
+ * the bound agent's included, so the caller can undo its own record of the send. A native
+ * pane another dev3 process owns cannot run it at release, so such a message is refused there.
  */
 export interface AgentPromptReleaseCheck {
 	verify?: () => Promise<string | null>;
@@ -157,7 +158,7 @@ export async function deliverAgentPrompt(
 		// a closure that may be forwarded to whichever process owns the pane's
 		// writer lease, and a closure does not cross a process boundary — a stale
 		// trailer beats a trailer that silently vanishes on the forwarding path.
-		return sendPromptToNativePane(task, bound.paneId, await withEpilogue(prompt, opts.epilogue), { hold: true, verify });
+		return sendPromptToNativePane(task, bound.paneId, await withEpilogue(prompt, opts.epilogue), { hold: true, verify, ...(opts.releaseCheck ? { localRelease: true } : {}) });
 	}
 	const gatedPane = await handoffPaneBehindPrompt(task, target, native);
 	if (gatedPane) return holdHandoffBehindPrompt(task, gatedPane, prompt, native, opts.epilogue);

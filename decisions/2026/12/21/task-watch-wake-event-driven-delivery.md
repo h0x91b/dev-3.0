@@ -25,12 +25,17 @@ Coordinators lose track of children whose agent stopped, that sit in review with
   - Handled stays separate: it is <seq:3103>'s ack.
   - A non-durable entry (a terminal hold, or `sending`) written by another boot is re-sent once.
 - Delivery (`src/bun/task-watch-wake-live.ts`) uses `sendMessageImmediately` with `origin: "dev3"` and `hold: true`. A new `releaseCheck` on that path re-asks whether the parent is still opted in and receivable when a held message is released. On a refusal, including the bound-agent check, the message is dropped and the wake undone.
+- A coordinator is told only while idle, never mid-turn or while the user is being asked something:
+  - a dev3 conversation needs no live run lock, no `ask_user` question, no parked approval and no stopped queue (all read from disk, so it holds across processes). Enqueued into an idle inbox, the wake starts its turn at once, so nothing waits there for an opt-out to miss;
+  - a terminal agent whose last turn hook is `UserPromptSubmit` counts as busy.
+- A release-checked message to a native pane another dev3 process owns is refused, not forwarded: the check is a closure and cannot cross the process boundary. The next event tries again.
 
 ## Risks
 
 - Delivery is not exactly-once. A crash between typing and settling can repeat one notice, and only once.
-- A wake already queued in a conversation inbox is not recalled by opt-out; the user sees it in the tray.
-- On native panes owned by another process, the release check may not run (closure forwarding).
+- A conversation can turn busy between the last look and the enqueue (milliseconds). The wake then waits in the inbox and opt-out does not recall it.
+- A terminal coordinator in another process's native pane hears nothing until that process owns the scheduler or the pane.
+- The terminal busy signal is the last hook this process saw. With no hook, the pane hold's quiet window decides.
 - Each notice to an idle conversation costs one model turn; `notify on` says so.
 
 ## Alternatives considered

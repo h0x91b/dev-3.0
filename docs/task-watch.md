@@ -69,7 +69,7 @@ Off by default. A coordinator that turns it on is told once per event, through t
 
 Snooze, mute, ack and closed tasks are respected, and a hold on the user or someone else silences events. A due next check still fires. Each notice lists at most 8 events as `- <seq:N> … [id@version]`; the rest come in the next one. A coordinator hears at most one notice a minute.
 
-dev3 never sends a notice to a coordinator that is hibernated, without a live agent, in Has Questions or closed, and never launches or wakes one to deliver it. A terminal notice waits in the pane hold, so it is never typed into a prompt. It is dropped if notices are turned off, the coordinator stops being reachable, or another agent takes its pane before it lands. A conversation notice waits in its inbox behind any question or approval.
+dev3 never sends a notice to a coordinator that is hibernated, without a live agent, in Has Questions or closed, and never launches or wakes one to deliver it. A terminal notice waits in the pane hold, so it is never typed into a prompt. It is dropped if notices are turned off, the coordinator stops being reachable, or another agent takes its pane before it lands. A notice never interrupts a turn: it waits until the coordinator's turn ends and no question or approval waits for the user.
 
 Each notice starts one turn of the coordinator's agent, which uses model tokens.
 

@@ -6,7 +6,7 @@ vi.mock("../paths", () => ({ DEV3_HOME: home, OPS_DIR: `${home}/ops`, SANDBOX_DI
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 const current = vi.hoisted(() => ({ task: null as unknown }));
 vi.mock("../cli-socket/task-resolution", () => ({
-	resolveTaskFromParams: vi.fn(async () => ({ project: { id: "a1c9fe4e-8389-4214-9018-4a2580c261f0" }, task: current.task })),
+	resolveTaskFromParams: vi.fn(async () => ({ project: { id: "a1c9fe4e-8389-4214-9018-4a2580c261f0", path: "/tmp/wake-cmd-project" }, task: current.task })),
 }));
 
 import type { Task } from "../../shared/types";

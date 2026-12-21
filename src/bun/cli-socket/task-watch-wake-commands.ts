@@ -5,7 +5,8 @@
 
 import { isCoordinatorTask } from "../../shared/types";
 import { readWakeFile, setWakeOptIn } from "../task-watch-wake-store";
-import { taskWatchWakeEngine, wakeParentStateOf } from "../task-watch-wake-live";
+import { taskWatchWakeEngine, wakeParentLiveState } from "../task-watch-wake-live";
+import type { WakeParentState } from "../../shared/task-watch-wake";
 import type { Handler } from "./shared";
 import { resolveTaskFromParams } from "./task-resolution";
 
@@ -16,7 +17,7 @@ export interface TaskWatchNotifyStatus {
 	since: string | null;
 	/** False until the wake engine runs in this app (it needs the Task Watch snapshot). */
 	running: boolean;
-	parent: ReturnType<typeof wakeParentStateOf>;
+	parent: WakeParentState;
 	lastDeliveryAt: string | null;
 	delivered: number;
 	blocked: string | null;
@@ -25,7 +26,7 @@ export interface TaskWatchNotifyStatus {
 	lastError: string | null;
 }
 
-async function statusOf(taskId: string, seq: number, parent: ReturnType<typeof wakeParentStateOf>): Promise<TaskWatchNotifyStatus> {
+async function statusOf(taskId: string, seq: number, parent: WakeParentState): Promise<TaskWatchNotifyStatus> {
 	const read = await readWakeFile(taskId);
 	const file = read.kind === "ok" ? read.file : null;
 	if (read.kind === "corrupt") throw new Error("This task's Task Watch wake file is unreadable; nothing was changed.");
@@ -49,8 +50,8 @@ async function statusOf(taskId: string, seq: number, parent: ReturnType<typeof w
 
 export const taskWatchWakeHandlers: Record<string, Handler> = {
 	"taskWatch.notify.get": async (params) => {
-		const { task } = await resolveTaskFromParams(params);
-		return statusOf(task.id, task.seq, wakeParentStateOf(task));
+		const { project, task } = await resolveTaskFromParams(params);
+		return statusOf(task.id, task.seq, wakeParentLiveState(project, task));
 	},
 	"taskWatch.notify.set": async (params) => {
 		if (typeof params.enabled !== "boolean") throw new Error("enabled must be true or false");
@@ -60,6 +61,6 @@ export const taskWatchWakeHandlers: Record<string, Handler> = {
 		}
 		await setWakeOptIn(task.id, project.id, params.enabled, new Date());
 		taskWatchWakeEngine()?.noteChange();
-		return statusOf(task.id, task.seq, wakeParentStateOf(task));
+		return statusOf(task.id, task.seq, wakeParentLiveState(project, task));
 	},
 };

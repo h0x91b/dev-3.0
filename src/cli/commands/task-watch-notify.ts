@@ -26,6 +26,7 @@ export const NOTIFY_COST_WARNING =
 
 const PARENT_STATE: Record<string, string> = {
 	receivable: "can be told now",
+	busy: "in the middle of a turn, notices wait for its end",
 	"waiting-on-user": "waiting on the user, notices wait",
 	hibernated: "hibernated, notices wait (nothing wakes it)",
 	"no-live-agent": "no live agent, notices wait (nothing launches one)",
