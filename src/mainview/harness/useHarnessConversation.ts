@@ -138,7 +138,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			const superseded = active.current && active.current !== previousRun && active.current !== conversation.runningRunId;
 			if (!superseded) active.current = conversation.runningRunId;
 			else if (conversation.runningRunId) retire(conversation.runningRunId);
-			for (const [id, at] of Object.entries(conversation.runStarts)) {
+			for (const [id, at] of Object.entries(conversation.runStarts ?? {})) {
 				if (id !== active.current) retire(id);
 				newest.current = Math.max(newest.current, Date.parse(at) || 0);
 			}
