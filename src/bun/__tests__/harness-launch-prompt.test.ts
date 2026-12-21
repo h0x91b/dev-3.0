@@ -15,9 +15,9 @@ vi.mock("../harness-turn-status", () => ({
 }));
 
 import type { Task } from "../../shared/types";
-import { launchPromptSettledSince, queueHarnessLaunchPrompt } from "../harness-launch-prompt";
+import { armLaunchPrompt, queueHarnessLaunchPrompt, releaseLaunchPrompt, takeLaunchPrompt } from "../harness-launch-prompt";
 
-const task = (id: string, description: string) => ({ id, projectId: "p1", description }) as unknown as Task;
+const task = (description: string) => ({ id: "task-1", projectId: "p1", description }) as unknown as Task;
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -25,33 +25,74 @@ beforeEach(() => {
 	applyHarnessTurnChange.mockResolvedValue(undefined);
 });
 
-describe("launchPromptSettledSince", () => {
-	it("is false for a task whose launch description step has not run", () => {
-		expect(launchPromptSettledSince("never-ran", 0)).toBe(false);
+describe("launch prompt outcome of an armed run", () => {
+	it("is pending until the description settles", () => {
+		armLaunchPrompt("pending-run");
+		expect(takeLaunchPrompt("pending-run")).toBeNull();
+		expect(takeLaunchPrompt("pending-run"), "still pending, not consumed").toBeNull();
+		releaseLaunchPrompt("pending-run");
 	});
 
-	it("is set once a description is queued, and false for a start after it", async () => {
-		const before = Date.now();
-		await queueHarnessLaunchPrompt(task("queued-1", "Do the thing"));
-		expect(enqueueHarnessPrompt).toHaveBeenCalledTimes(1);
-		expect(launchPromptSettledSince("queued-1", before)).toBe(true);
-		expect(launchPromptSettledSince("queued-1", Date.now() + 60_000)).toBe(false);
+	it("is queued when the description is enqueued first", async () => {
+		armLaunchPrompt("queued-run");
+		await queueHarnessLaunchPrompt(task("Do the thing"), { runId: "queued-run", withDescription: true });
+		expect(enqueueHarnessPrompt).toHaveBeenCalledWith(expect.anything(), "Do the thing", { first: true });
+		expect(takeLaunchPrompt("queued-run")).toBe("queued");
 	});
 
-	it("is set when a blank or scratch-placeholder description sends nothing", async () => {
-		const before = Date.now();
-		await queueHarnessLaunchPrompt(task("scratch-1", "Scratch — 10:30"));
-		await queueHarnessLaunchPrompt(task("blank-1", "  "));
+	it.each([
+		["a start without a description", task("Do the thing"), false],
+		["a blank description", task("  "), true],
+		["a scratch placeholder", task("Scratch — 10:30"), true],
+	])("is skipped for %s, sending nothing", async (_, subject, withDescription) => {
+		armLaunchPrompt("skipped-run");
+		await queueHarnessLaunchPrompt(subject, { runId: "skipped-run", withDescription });
 		expect(enqueueHarnessPrompt).not.toHaveBeenCalled();
-		expect(launchPromptSettledSince("scratch-1", before)).toBe(true);
-		expect(launchPromptSettledSince("blank-1", before)).toBe(true);
+		expect(takeLaunchPrompt("skipped-run")).toBe("skipped");
 	});
 
-	it("is set when queueing the description fails", async () => {
-		enqueueHarnessPrompt.mockRejectedValue(new Error("inbox unavailable"));
-		const before = Date.now();
-		await queueHarnessLaunchPrompt(task("failed-1", "Do the thing"));
+	it("is failed when queueing throws, and the card says so", async () => {
+		enqueueHarnessPrompt.mockRejectedValue(new Error("too long"));
+		armLaunchPrompt("failed-run");
+		await queueHarnessLaunchPrompt(task("Do the thing"), { runId: "failed-run", withDescription: true });
 		expect(applyHarnessTurnChange).toHaveBeenCalledTimes(1);
-		expect(launchPromptSettledSince("failed-1", before)).toBe(true);
+		expect(takeLaunchPrompt("failed-run")).toBe("failed");
+	});
+
+	it("is failed even when marking the card also fails", async () => {
+		enqueueHarnessPrompt.mockRejectedValue(new Error("too long"));
+		applyHarnessTurnChange.mockRejectedValue(new Error("no status"));
+		armLaunchPrompt("failed-run-2");
+		await queueHarnessLaunchPrompt(task("Do the thing"), { runId: "failed-run-2", withDescription: true });
+		expect(takeLaunchPrompt("failed-run-2")).toBe("failed");
+	});
+
+	it("is consumed by take", async () => {
+		armLaunchPrompt("taken-run");
+		await queueHarnessLaunchPrompt(task("Do the thing"), { runId: "taken-run", withDescription: true });
+		expect(takeLaunchPrompt("taken-run")).toBe("queued");
+		expect(takeLaunchPrompt("taken-run")).toBeNull();
+	});
+
+	it("is dropped by release, so a later settle stores nothing", async () => {
+		armLaunchPrompt("released-run");
+		releaseLaunchPrompt("released-run");
+		await queueHarnessLaunchPrompt(task("Do the thing"), { runId: "released-run", withDescription: true });
+		expect(takeLaunchPrompt("released-run")).toBeNull();
+	});
+
+	it("is not stored for a run nobody armed", async () => {
+		await queueHarnessLaunchPrompt(task("Do the thing"), { runId: "unarmed-run", withDescription: true });
+		expect(takeLaunchPrompt("unarmed-run")).toBeNull();
+		armLaunchPrompt("unarmed-run");
+		expect(takeLaunchPrompt("unarmed-run"), "arming afterwards starts pending, not from the old settle").toBeNull();
+		releaseLaunchPrompt("unarmed-run");
+	});
+
+	it("keeps arming idempotent: a settled run is not reset to pending", async () => {
+		armLaunchPrompt("rearmed-run");
+		await queueHarnessLaunchPrompt(task("Do the thing"), { runId: "rearmed-run", withDescription: true });
+		armLaunchPrompt("rearmed-run");
+		expect(takeLaunchPrompt("rearmed-run")).toBe("queued");
 	});
 });

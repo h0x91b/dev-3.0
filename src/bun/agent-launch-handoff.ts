@@ -5,7 +5,7 @@ import { ACTIVE_STATUSES, type AgentMessageSource, getTaskTitle, type Project, t
 import { type AgentSessionRecord, latestAgentLaunch } from "./agent-session-receipts";
 import * as data from "./data";
 import { taskDir } from "./git";
-import { launchPromptSettledSince } from "./harness-launch-prompt";
+import { armLaunchPrompt, releaseLaunchPrompt, takeLaunchPrompt } from "./harness-launch-prompt";
 import { routesToHarness } from "./harness-sender";
 import { createLogger } from "./logger";
 import { sendMessageImmediately } from "./scheduled-message-scheduler";
@@ -90,12 +90,21 @@ export const HANDOFF_SUBJECT = "Started by a peer agent";
  * agent running (none started, or its pane parked after it died). Every abandoned note also
  * messages the launching task.
  *
- * A dev3 variant (Own Harness) has no pane: its note joins the conversation inbox once the description is queued
- * (or after the settle window when none is); a variant put back in To Do abandons as no agent.
+ * A dev3 variant (Own Harness) has no pane: its note joins the conversation inbox after the start has queued its
+ * description; a variant put back in To Do abandons as no agent, one whose description failed as no brief.
  *
  * Best-effort and never throws — the child still runs if the note never lands.
  */
-export async function deliverLaunchHandoff(opts: {
+export async function deliverLaunchHandoff(opts: HandoffOptions): Promise<boolean> {
+	const armed: { runId: string | null } = { runId: null };
+	try {
+		return await pollForHandoff(opts, armed);
+	} finally {
+		if (armed.runId) releaseLaunchPrompt(armed.runId);
+	}
+}
+
+interface HandoffOptions {
 	projectId: string;
 	childTaskId: string;
 	source: AgentMessageSource;
@@ -103,7 +112,9 @@ export async function deliverLaunchHandoff(opts: {
 	launcherNote?: string | null;
 	sleep?: (ms: number) => Promise<void>;
 	now?: () => number;
-}): Promise<boolean> {
+}
+
+async function pollForHandoff(opts: HandoffOptions, armed: { runId: string | null }): Promise<boolean> {
 	const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 	const now = opts.now ?? (() => Date.now());
 	const startedAt = now();
@@ -112,10 +123,9 @@ export async function deliverLaunchHandoff(opts: {
 	let failingSince: number | null = null;
 	let boundLaunchId: string | null = null;
 	let boundPaneId: string | null = null;
-	let harnessReadySince: number | null = null;
-	const startedAtWallClock = Date.now();
+	let ceilingFrom = startedAt;
 
-	while (now() < startedAt + STARTUP_CEILING_MS) {
+	while (now() < ceilingFrom + STARTUP_CEILING_MS) {
 		try {
 			const project = await data.getProject(opts.projectId);
 			const task = await data.getTask(project, opts.childTaskId);
@@ -126,14 +136,24 @@ export async function deliverLaunchHandoff(opts: {
 			}
 			const panes = task.sessionState?.panes ?? [];
 			if (task.preparing) {
-				// A dev3 variant runs its setup script inside preparation (up to 30 min), so only the startup ceiling bounds it.
-				if (!isDev3Variant(task) && now() >= startedAt + MAX_WAIT_MS) break;
+				if (isDev3Variant(task)) {
+					// Its preparation runs the setup script, so the ceiling counts from the preparation's end.
+					ceilingFrom = now();
+					const runId = task.runtimeState?.runId;
+					if (runId && runId !== armed.runId) {
+						if (armed.runId) releaseLaunchPrompt(armed.runId);
+						armLaunchPrompt(runId);
+						armed.runId = runId;
+					}
+				} else if (now() >= startedAt + MAX_WAIT_MS) break;
 			} else if (isDev3Variant(task)) {
-				// A dev3 variant has no pane: its note goes once its description is queued, or after the settle window when none is.
 				// Failed or cancelled preparation puts it back in To Do: no agent will run.
 				if (!ACTIVE_STATUSES.includes(task.status)) return await abandon(project, task, opts, { kind: "no-agent" });
-				harnessReadySince ??= now();
-				if (launchPromptSettledSince(task.id, startedAtWallClock) || now() >= harnessReadySince + LAUNCH_SETTLE_MS) {
+				// A dev3 variant has no pane: its note follows its description, which the start queues first.
+				const outcome = armed.runId ? takeLaunchPrompt(armed.runId) : "skipped";
+				if (outcome === "failed") return await abandon(project, task, opts, { kind: "no-brief" });
+				if (outcome !== null) {
+					armed.runId = null;
 					return await sendHandoff(project, task, opts, null);
 				}
 			} else if (panes.length === 0 || panes[0]!.parked) {
@@ -259,13 +279,19 @@ async function sendHandoff(
 	return true;
 }
 
-type AbandonReason = { kind: "exited"; exitCode: number | null } | { kind: "restarted" } | { kind: "never-ready" } | { kind: "no-agent" };
+type AbandonReason =
+	| { kind: "exited"; exitCode: number | null }
+	| { kind: "restarted" }
+	| { kind: "never-ready" }
+	| { kind: "no-agent" }
+	| { kind: "no-brief" };
 
 const TOAST_TEXT: Record<AbandonReason["kind"], string> = {
 	exited: "This task was launched by an agent, but its agent exited before the handoff note could be delivered.",
 	restarted: "This task was launched by an agent, but its agent was restarted before the handoff note could be delivered.",
 	"never-ready": "This task was launched by an agent, but the handoff note could not be delivered.",
 	"no-agent": "This task was launched by an agent, but no agent is running in it, so the handoff note could not be delivered.",
+	"no-brief": "This task was launched by an agent, but its description could not be sent, so the handoff note was held back.",
 };
 
 async function abandon(project: Project, task: Task, opts: { source: AgentMessageSource }, reason: AbandonReason): Promise<false> {
@@ -287,6 +313,8 @@ function launcherText(ref: string, reason: AbandonReason): string {
 			return `Task ${ref} was launched by you, but its agent never became ready for the handoff note, so it was not delivered. Check that task's terminal or conversation.`;
 		case "no-agent":
 			return `Task ${ref} was launched by you, but no agent is running in it, so the handoff note was not delivered. Check that task's terminal or conversation.`;
+		case "no-brief":
+			return `Task ${ref} was launched by you, but its description could not be sent to its agent, so the handoff note was not delivered either. Check that task's conversation.`;
 	}
 }
 

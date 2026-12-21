@@ -132,8 +132,8 @@ export type LifecycleEffect =
 	| ({ type: "dismissMergePromptForCurrentHead" } & EffectPolicy)
 	| ({ type: "persistPrStatus"; payload: unknown } & EffectPolicy)
 	| ({ type: "launchColumnAgent"; column: LifecycleColumn } & EffectPolicy)
-	/** A fresh start from To Do: a dev3 variant takes its description as its first message; a terminal agent already has it. */
-	| ({ type: "queueLaunchPrompt" } & EffectPolicy)
+	/** A dev3 variant settles its launch: `withDescription` (a fresh start from To Do) queues the description as its first message. */
+	| ({ type: "queueLaunchPrompt"; runId: string; withDescription: boolean } & EffectPolicy)
 	| ({ type: "notifyStatusChange"; from: TaskStatus; to: TaskStatus } & EffectPolicy)
 	| ({ type: "raisePrAttention"; reason: string } & EffectPolicy)
 	/** `batchId`: moves one bulk approval made together share one chime. */

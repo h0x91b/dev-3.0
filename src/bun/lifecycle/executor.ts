@@ -1797,7 +1797,9 @@ export async function executeLifecycleEffect(
 		case "queueLaunchPrompt":
 			{
 				const fresh = await data.getTask(ctx.project, ctx.task.id);
-				if (isDev3Variant(fresh)) await (await import("../harness-launch-prompt")).queueHarnessLaunchPrompt(fresh);
+				if (isDev3Variant(fresh)) {
+					await (await import("../harness-launch-prompt")).queueHarnessLaunchPrompt(fresh, { runId: effect.runId, withDescription: effect.withDescription });
+				}
 			}
 			return {};
 		case "launchColumnAgent":
