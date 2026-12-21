@@ -7,8 +7,14 @@
 // the gate because the flag is now set.
 
 let quitConfirmed = false;
+let updateRelaunch = false;
 
-export function markQuitConfirmed(): void {
+export function isUpdateRelaunch(): boolean {
+	return updateRelaunch;
+}
+
+export function markQuitConfirmed(reason?: "update"): void {
+	updateRelaunch = reason === "update";
 	quitConfirmed = true;
 	cancelQuitDialogWatchdog();
 }
@@ -82,6 +88,7 @@ function cancelQuitDialogWatchdog(): void {
 /** Test-only: reset between cases. */
 export function __resetQuitConfirmedForTests(): void {
 	quitConfirmed = false;
+	updateRelaunch = false;
 	quitDialogPending = false;
 	cancelQuitDialogWatchdog();
 }

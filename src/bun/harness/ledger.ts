@@ -36,13 +36,22 @@ export interface PromptPiece {
 	sha256: string;
 }
 
+export interface TurnCheckpoint {
+	inputHash: string;
+	binding: string;
+	origin: string;
+}
+
 export type LedgerRecord =
+	| { type: "recovery"; runId: string; at: string; state: "partial" | "completed" | "cancelled" | "shutdown" | "blocked" | "failed" | "waiting" | "attempt"; attempt?: number; due?: number }
 	| {
 			type: "run-start";
 			runId: string;
 			at: string;
 			pid: number;
 			instance: string;
+			checkpoint?: TurnCheckpoint;
+			retries?: number;
 			/** Written up front: a newer pi that dies mid-turn must still block an older one (W8). */
 			piVersion?: string;
 			/** The inbox messages this turn took (H4a-2): never sent again unless its run-end hands them back. */
@@ -158,19 +167,14 @@ export function newestLedgerPiVersion(records: LedgerRecord[]): string | undefin
 	return newest;
 }
 
-/**
- * The one rule for a held queue (review 2575 W1): the newest run was stopped by the user, or never reached pi
- * (refused, failed before the prompt), so sending the queue again unasked would be ignoring the Stop or
- * failing the same way. A teardown is not a hold (the task takes nothing while torn down, and a wake sends
- * the queue); a deadline is not one either, and a newest run with no end died with dev3: its queue goes.
- */
-export function lastRunHeld(all: LedgerRecord[]): boolean {
-	const records = currentConversation(all);
-	let last: string | null = null;
-	for (const record of records) if (record.type === "run-start") last = record.runId;
-	if (!last) return false;
-	const end = records.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === last);
-	return Boolean(end && (end.stoppedBy === "user" || end.promptSent === false || end.outcome === "refused"));
+/** Keep an interrupted request ahead of its queue until it recovers or the user chooses what goes next. */
+export function lastRunHeld(records: LedgerRecord[]): boolean {
+	const run = latestRun(records);
+	if (!run) return false;
+	const { end, start } = run;
+	if (!end) return run.marked("cancelled") || (Boolean(start.checkpoint) && !run.marked("completed"));
+	return end.stoppedBy === "user" || end.promptSent === false || end.outcome === "refused" ||
+		(!end.stoppedBy && (end.outcome === "error" || end.outcome === "interrupted"));
 }
 
 /**
@@ -261,14 +265,19 @@ export function latestRun(records: LedgerRecord[]) {
 		const start = current[i];
 		if (start.type !== "run-start") continue;
 		const end = current.slice(i + 1).find((r): r is Extract<LedgerRecord, { type: "run-end" }> => r.type === "run-end" && r.runId === start.runId);
-		return { start, end };
+		const marks = current.slice(i + 1).filter((r): r is Extract<LedgerRecord, { type: "recovery" }> => r.type === "recovery" && r.runId === start.runId);
+		const marked = (state: typeof marks[number]["state"]) => marks.some((m) => m.state === state);
+		const last = marks[marks.length - 1];
+		const retries = marks.reduce((used, m) => Math.max(used, m.attempt ?? 0), start.retries ?? 0);
+		const steered = current.slice(i + 1).some((r) => r.type === "steer" && r.runId === start.runId);
+		return { start, end, marked, last, retries, steered };
 	}
 	return null;
 }
 
 export function lastRunInterrupted(records: LedgerRecord[]): boolean {
 	const run = latestRun(records);
-	return !!run && !run.end;
+	return !!run && !run.end && !run.marked("completed") && !run.marked("cancelled");
 }
 
 /** Turns that started and never ended: they died with the dev3 that ran them. */

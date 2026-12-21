@@ -72,6 +72,6 @@ export async function reconcileHarnessTask(ids: { projectId: string; taskId: str
 export async function recoverHarnessTask(ids: { projectId: string; taskId: string }, dev3Home = DEV3_HOME): Promise<void> {
 	await reconcileHarnessTask(ids, dev3Home);
 	void import("./rpc-handlers/harness-conversation")
-		.then(({ drainHarnessInbox }) => drainHarnessInbox(ids))
+		.then(({ drainHarnessInbox }) => drainHarnessInbox(ids, true))
 		.catch((error) => log.warn("Could not send a harness task's queued messages", { taskId: ids.taskId.slice(0, 8), error: String(error) }));
 }

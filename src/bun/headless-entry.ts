@@ -1,3 +1,4 @@
+import { recordHarnessShutdown } from "./harness/run-turn";
 import { stopAgentMessageLogWatches } from "./agent-message-log-watch";
 import { startBoardCopy, stopBoardCopy } from "./board-copy";
 import { startAutoHibernate, stopAutoHibernate } from "./auto-hibernate";
@@ -640,6 +641,7 @@ function shutdown(signal: string): void {
 		return;
 	}
 	shuttingDown = true;
+	recordHarnessShutdown();
 	log.info(`Received ${signal}, shutting down`);
 	stopAgentMessageLogWatches();
 	stopBoardCopy();

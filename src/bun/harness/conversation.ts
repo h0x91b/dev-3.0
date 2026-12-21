@@ -3,6 +3,8 @@
  * model (design option B: host-owned, kept per task in its D2 folder), and sending a message as
  * one turn whose events are pushed to the renderer. Never imports pi.
  */
+import { randomUUID } from "node:crypto";
+import { checkpointBinding, clearInput, matchesInput, readInput, recoveryFor, type RetryInput, type RetryPlan } from "./recovery";
 import { mkdirSync } from "node:fs";
 import { dev3FallbackAccount, type HarnessSignIn, isSubscriptionSignIn } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
@@ -42,10 +44,10 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessTurnDecision, type HarnessTurnOutcome, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
-import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, questionCarried, readLedger, newestLedgerPiVersion, runStarts, runStats, lastRunInterrupted, unsentRun } from "./ledger";
+import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, latestRun, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, questionCarried, readLedger, newestLedgerPiVersion, runStarts, runStats, lastRunInterrupted, unsentRun } from "./ledger";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
-import { runLockLive } from "./lock";
+import { acquireRunLock, runLockLive } from "./lock";
 import { createLogger } from "../logger";
 import { enqueueInbox, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
 import { batchParts, pastedTextOf, splitComposedPrompt, withUserParts } from "./user-parts";
@@ -117,6 +119,10 @@ function approvalDetail(call: StoredToolCall): string | null {
 }
 
 interface TaskTurn {
+	cancel: AbortController;
+	input?: RetryInput;
+	retry?: RetryPlan;
+	backoff?: boolean;
 	runId: string | null;
 	worker: HarnessAccountWorker | null;
 	/** The agent extensions this turn loads: its worker is the one for this set. */
@@ -215,6 +221,7 @@ export class HarnessQueueItemGoneError extends Error {
 
 /** What a turn is besides its text: who it came from, what it answers, and what it carries. */
 interface SendOptions {
+	retry?: RetryPlan;
 	/** The inbox messages the prompt was built from. */
 	inboxIds?: readonly string[];
 	parts?: HarnessUserPart[];
@@ -549,7 +556,9 @@ export class HarnessConversations {
 			const messages = withUserParts(transcript.messages, ledger, readInboxLog(dir));
 			const asked = runningRunId ? (now as TaskTurn).live : null;
 			const approval = runningRunId ? (asked && !asked.answered ? asked.approval : null) : await this.approvalView(project, task, ledger);
-			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...this.runState(project, task), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			const state = this.runState(project, task);
+			const recovery = !now && !state.newerVersion && !runLockLive(dir) ? recoveryFor(dir, ledger, transcript.messages)?.view : undefined;
+			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 
@@ -707,6 +716,11 @@ export class HarnessConversations {
 			const { runId } = await this.send(project, task, text, options);
 			return { mode: "sent", runId };
 		}
+		// A second window may still offer Send while a relaunched host is already retrying the same input.
+		const checkpoint = entry.retry?.checkpoint;
+		if (entry.runId && checkpoint && matchesInput({ text: message.typed, images: message.images, pastes: message.pastes }, checkpoint)) {
+			return { mode: "sent", runId: entry.runId };
+		}
 		if (entry.window && overContextWindow(message.prompt.length, entry.window.contextWindow)) {
 			throw new HarnessWindowRefusalError(messageTokens(message.prompt.length), entry.window.contextWindow, entry.window.name);
 		}
@@ -730,7 +744,7 @@ export class HarnessConversations {
 	 */
 	private steerFiled(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, message: InboxMessage): void {
 		const runId = entry.runId;
-		if (runId && entry.worker && !entry.compact && !entry.stoppedBy && !entry.closed) {
+		if (runId && entry.worker && !entry.compact && !entry.backoff && !entry.stoppedBy && !entry.closed) {
 			const dir = this.dir(project, task.id);
 			appendLedger(dir, { type: "steer", runId, at: new Date().toISOString(), inbox: message.id, ...(message.pieces?.length ? { prompt: message.pieces } : {}) });
 			const own = ownMessage(message);
@@ -1228,6 +1242,34 @@ export class HarnessConversations {
 		return { decision: expired ? "expired" : approval ? (approval.run ? "run" : "deny") : "replaced", calls: parked.calls };
 	}
 
+	/** Only boot and the just-ended worker ask for automatic recovery. Opening a chat never does. */
+	async retry(project: StorageProject & { id: string }, task: ConversationTask, expected: string, automatic = false, previous?: TaskTurn): Promise<boolean> {
+		this.assertEnabled();
+		const dir = this.dir(project, task.id);
+		const records = readLedger(dir);
+		if (this.turns.get(task.id) !== previous || this.closing.has(task.id) || latestRun(records)?.start.runId !== expected || runLockLive(dir) || this.runState(project, task).newerVersion) return false;
+		const { messages } = await readHarnessTranscript(dir, harnessSessionId(task.id, records));
+		const target = recoveryFor(dir, records, messages);
+		if (!target || target.view.action !== "retry" || (automatic && !target.plan.automatic)) return false;
+		const { entryId, checkpoint } = target.plan;
+		const input = checkpoint ? readInput(dir, checkpoint) : null;
+		if (!input && (!entryId || checkpoint)) return false;
+		const live = await this.deps.liveTask({ projectId: project.id, taskId: task.id });
+		if (!live?.worktreePath || live.id !== task.id || this.closing.has(task.id) || this.turns.get(task.id) !== previous || previous?.stoppedBy || previous?.steers.size) return false;
+		if (latestRun(readLedger(dir))?.start.runId !== expected) return false;
+		// Transfer the in-process reservation straight to send (it claims synchronously). The disk lock arbitrates other hosts.
+		if (previous) this.turns.delete(task.id);
+		// A legacy user message is already in the session. The worker checks its entry id before continuing.
+		await this.send(project, live, input?.text ?? "", { ...input, retry: { ...target.plan, automatic } });
+		return true;
+	}
+
+	async recoverAtBoot(project: StorageProject & { id: string }, task: ConversationTask): Promise<boolean> {
+		const latest = latestRun(readLedger(this.dir(project, task.id)));
+		if (!latest?.start.checkpoint || latest.end || latest.marked("cancelled") || latest.marked("shutdown")) return false;
+		return this.retry(project, task, latest.start.runId, true);
+	}
+
 	/** Starts one turn and resolves once it holds the task's lock; the turn's events arrive as pushes. */
 	async send(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: SendOptions = {}): Promise<{ runId: string }> {
 		const { inboxIds, approval, compact, edit } = options;
@@ -1240,13 +1282,15 @@ export class HarnessConversations {
 		const { prompt, pieces } = pastes.length ? composePrompt(typed, pastes) : { prompt: typed, pieces: undefined };
 		// The live row shows the chips at once, from the same split the stored message gets.
 		const parts = options.parts ?? (pieces ? splitComposedPrompt(prompt, pieces)?.parts : undefined);
-		if (!prompt && images.length === 0) throw new Error("An empty message is not sent");
+		if (!prompt && images.length === 0 && !options.retry?.entryId) throw new Error("An empty message is not sent");
 		if (!task.worktreePath) throw new Error("This harness task has no worktree yet: start it first");
 		const busy = this.turns.get(task.id);
 		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
 		// Claimed before the first await: a second send while this one starts is refused, never raced.
 		let settle: () => void = () => {};
-		const entry: TaskTurn = { runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), steers: new Map() };
+		const entry: TaskTurn = { cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), steers: new Map() };
+		entry.retry = options.retry;
+		if (!inboxIds && !approval && !compact && !edit && !options.answers && !options.retry) entry.input = { text: typed, images, pastes };
 		this.turns.set(task.id, entry);
 		const release = () => {
 			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);
@@ -1255,7 +1299,8 @@ export class HarnessConversations {
 		try {
 			const { choice, account } = await this.composer(task);
 			if (!choice) throw new HarnessNoAccountError();
-			await this.fixAccount(project, task, account);
+			if (options.retry && task.accountId !== choice.accountId) throw new HarnessNoAccountError();
+			if (!options.retry) await this.fixAccount(project, task, account);
 			entry.extensions = await turnAgentExtensions(task, this.activeAgentExtensions);
 			entry.worker = this.deps.worker({ ...(await this.deps.account(choice.accountId)), extensionSet: entry.extensions.set });
 			const { model, contextWindow, name } = await this.turnModel(entry.worker, choice.accountId, choice.model);
@@ -1410,9 +1455,11 @@ export class HarnessConversations {
 				if (event.aborted !== true) entry.stats?.usage.refresh();
 				entry.stats?.push.now();
 			} else if (event.type === "auto_retry_start") {
-				entry.stats?.tracker.setPhase({ kind: "retrying", attempt: wireCount(event.attempt), maxAttempts: wireCount(event.maxAttempts), delayMs: wireCount(event.delayMs) });
+				entry.backoff = true;
+				entry.stats?.tracker.setPhase({ kind: "retrying", attempt: wireCount(event.attempt), maxAttempts: wireCount(event.maxAttempts), delayMs: wireCount(event.delayMs), dueAt: Date.now() + wireCount(event.delayMs) });
 				entry.stats?.push.now();
-			} else if (event.type === "auto_retry_end") {
+			} else if (event.type === "auto_retry_end" || event.type === "retry_dispatched") {
+				entry.backoff = false;
 				entry.stats?.tracker.setPhase(undefined);
 				entry.stats?.push.now();
 			} else if (event.type === STEER_DELIVERED) {
@@ -1434,9 +1481,20 @@ export class HarnessConversations {
 		const context = this.deps.turnContext?.(ids) ?? Promise.resolve({});
 		// The question this run was sent beside: it still waits when the run ends, so the card stays on it.
 		let carriedQuestion: HarnessQuestion | undefined;
+		const binding = checkpointBinding(project.id, task.id, task.worktreePath, !!task.foreignCode, this.approvalsOn(task), choice, entry.extensions.set);
 		const turn = context.then((extra) => runHarnessTaskTurn({
 			...extra,
 			dev3Home: this.deps.dev3Home,
+			input: entry.input,
+			binding,
+			retry: entry.retry,
+			cancel: entry.cancel.signal,
+			canRetry: async () => {
+				const current = await this.deps.liveTask(ids);
+				return !!current && current.id === task.id && current.worktreePath === task.worktreePath && current.accountId === choice.accountId &&
+					current.configId === task.configId && current.harnessThinkingLevel === task.harnessThinkingLevel && !!current.foreignCode === !!task.foreignCode &&
+					!this.closing.has(task.id) && !entry.stoppedBy && this.turns.get(task.id) === entry;
+			},
 			project,
 			task: { id: task.id, worktreePath: task.worktreePath as string, foreignCode: task.foreignCode },
 			worker,
@@ -1488,10 +1546,10 @@ export class HarnessConversations {
 					...ids,
 					runId,
 					kind: "turn-started",
-					prompt: entry.compact ? "" : clip(entry.typed ?? prompt, MAX_PUSHED_PROMPT_CHARS),
+					prompt: entry.compact || entry.retry?.entryId ? "" : clip(entry.typed ?? prompt, MAX_PUSHED_PROMPT_CHARS),
 					at: new Date().toISOString(),
-					...(parts ? { parts: parts.map(clipPart) } : {}),
-					...(entry.images ? { images: entry.images.length } : {}),
+					...(!entry.retry?.entryId && parts ? { parts: parts.map(clipPart) } : {}),
+					...(!entry.retry?.entryId && entry.images ? { images: entry.images.length } : {}),
 					...(entry.compact ? { compact: true as const } : {}),
 					...(entry.edit ? { replaces: entry.edit.entryId } : {}),
 					...(carried ? { question: carried } : {}),
@@ -1512,8 +1570,17 @@ export class HarnessConversations {
 		const after = (answered: boolean): boolean => answered && entry.runId !== null && !entry.stoppedBy;
 		void turn
 			.then(
-				(result) => {
-					const drainNext = after(result.outcome !== "refused" && result.promptSent !== false);
+				async (result) => {
+					const drainNext = after(result.outcome === "settled" && result.promptSent !== false);
+					const recover = !entry.stoppedBy && !entry.steers.size && (result.outcome === "interrupted" || result.outcome === "error");
+					if (recover && entry.runId && await this.retry(project, task, entry.runId, true, entry).catch(() => false)) {
+						stream.close();
+						progress.close();
+						entry.stats?.push.close();
+						entry.stats?.usage.close();
+						release();
+						return false;
+					}
 					// Fail closed: an agent extension that did not load ran no turn; the view names it and offers Disable.
 					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
 					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failed, stopCause: result.stopCause, question: (result.question ?? carriedQuestion)?.question, ...(!result.question && carriedQuestion ? { carried: true } : {}), approval: approvalSummary(result.parked) }, release, result.promptSent === false);
@@ -1533,9 +1600,10 @@ export class HarnessConversations {
 	}
 
 	/** True when a turn of this task was running or starting here; one still starting stops as it starts. */
-	abort(taskId: string, by: HarnessStoppedBy = "user"): boolean {
+	abort(taskId: string, by: HarnessStoppedBy = "user", expected?: string): boolean {
 		const entry = this.turns.get(taskId);
-		if (!entry) return false;
+		if (!entry || (expected !== undefined && expected !== (entry.runId ?? entry.retry?.runId))) return false;
+		entry.cancel.abort();
 		entry.stoppedBy ??= by;
 		if (entry.runId && entry.worker) entry.worker.abort(entry.runId);
 		return true;
@@ -1568,8 +1636,15 @@ export class HarnessConversations {
 			const dir = this.dir(project, task.id);
 			if (this.turns.has(task.id) || runLockLive(dir)) throw new Error("The task's turn has not stopped yet: try again in a moment");
 			mkdirSync(dir, { recursive: true });
-			removeInboxMessages(dir, this.waiting(project, task).map((message) => message.id));
-			appendLedger(dir, { type: "new-conversation", at: new Date().toISOString(), generation: conversationGeneration(readLedger(dir)) + 1 });
+			const acquired = acquireRunLock(dir, randomUUID());
+			if (!acquired.ok) throw new HarnessTaskBusyError(task.id, acquired.holder);
+			try {
+				removeInboxMessages(dir, this.waiting(project, task).map((message) => message.id));
+				appendLedger(dir, { type: "new-conversation", at: new Date().toISOString(), generation: conversationGeneration(readLedger(dir)) + 1 });
+				clearInput(dir);
+			} finally {
+				acquired.lock.release();
+			}
 		} finally {
 			this.reopen(task.id);
 		}

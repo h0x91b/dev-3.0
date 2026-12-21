@@ -275,6 +275,15 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 					.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
 					.join("\n"),
 			});
+			if (body.model === "fake-text") {
+				const prompt = messageText(last);
+				const attempts = requests.filter((r) => r.lastText === prompt).length;
+				if (prompt === "retry-throttled" && attempts === 1) {
+					return Response.json({ error: { message: "rate limited" } }, { status: 429, headers: { "Retry-After": "2" } });
+				}
+				if (prompt === "retry-unauthorized") return Response.json({ error: { message: "network timeout" } }, { status: 401 });
+				if (prompt === "retry-exhaust" || prompt === "retry-stop") return Response.json({ error: { message: "overloaded" } }, { status: 503 });
+			}
 			const base = { id: "fake", object: "chat.completion.chunk", created: 0, model: body.model };
 			const sse = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
 			// `fake-afold` asks to compact with 100k of its 128k window filled, as an agent near the limit does: dev3's compact

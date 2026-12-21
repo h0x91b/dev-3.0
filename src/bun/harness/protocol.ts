@@ -24,6 +24,13 @@ export interface HarnessTurnRequest {
 	prompt: string;
 	/** Summarize a terminal retelling in one model call, outside the chat's session and without tools. */
 	summarizeHandoff?: true;
+	/** The retry budget already spent when this worker took over. */
+	retries?: number;
+	/** The prompt is already in this session. Continue only from this exact user entry. */
+	resumeEntryId?: string;
+	retrySince?: string;
+	/** A host-owned checkpoint needs synchronous progress marks before this worker can execute tools. */
+	checkpoint?: true;
 	/** Images sent with `prompt` (pi's `PromptOptions.images`), checked by the host. */
 	images?: HarnessPromptImage[];
 	/** Compacts the session (pi's `AgentSession.compact`) instead of sending `prompt`; the user's `/compact`. */

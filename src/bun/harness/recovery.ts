@@ -1,0 +1,95 @@
+import { createHash } from "node:crypto";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { HarnessPromptImage, HarnessRecovery, HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { pidAlive } from "./lock";
+import { composePrompt } from "./prompt-pastes";
+import { latestRun, type LedgerRecord, pendingApproval, pendingQuestion, type TurnCheckpoint } from "./ledger";
+import { MAX_RETRIES, RECOVERY_WINDOW_MS, retryDelay, transientFailure } from "./retry";
+
+export interface RetryInput {
+	text: string;
+	images: HarnessPromptImage[];
+	pastes: string[];
+}
+
+export interface RetryPlan {
+	runId: string;
+	automatic: boolean;
+	entryId?: string;
+	attempt: number;
+	due?: number;
+	checkpoint?: TurnCheckpoint;
+}
+
+const inputFile = (dir: string) => join(dir, "retry-input.json");
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+
+export function matchesInput(input: RetryInput, checkpoint: TurnCheckpoint): boolean {
+	return digest(JSON.stringify(input)) === checkpoint.inputHash;
+}
+
+export function clearInput(dir: string): void {
+	rmSync(inputFile(dir), { force: true });
+}
+
+/** One short-lived copy for the gap before pi persists the user entry, never prompt bytes in the ledger or RPC. */
+export function saveInput(dir: string, input: RetryInput, binding: string, origin: string): TurnCheckpoint {
+	const body = JSON.stringify(input);
+	clearInput(dir);
+	writeFileSync(inputFile(dir), body, { mode: 0o600, flag: "wx" });
+	return { inputHash: digest(body), binding, origin };
+}
+
+export function readInput(dir: string, checkpoint: TurnCheckpoint): RetryInput | null {
+	try {
+		const body = readFileSync(inputFile(dir), "utf8");
+		return digest(body) === checkpoint.inputHash ? JSON.parse(body) : null;
+	} catch {
+		return null;
+	}
+}
+
+export function checkpointBinding(...scope: unknown[]): string {
+	return digest(JSON.stringify(scope));
+}
+
+export function recoveryFor(dir: string, records: LedgerRecord[], messages: HarnessTranscriptMessage[]) {
+	const run = latestRun(records);
+	if (!run) return null;
+	const { start, end, marked, last, retries, steered } = run;
+	if (end?.stoppedBy || marked("cancelled") || marked("completed") || end?.outcome === "refused" || end?.extension || end?.parked || end?.question) return null;
+	if (end && end.outcome !== "interrupted" && end.outcome !== "error" && !end.stopCause) return null;
+
+	const { checkpoint, runId } = start;
+	if (!end && checkpoint && pidAlive(start.pid)) return null;
+	const since = Date.parse(checkpoint?.origin ?? start.at);
+	const recent = messages.filter((m) => Date.parse(m.at) >= since);
+	const user = recent.find((m) => m.role === "user");
+	const tail = recent[recent.length - 1];
+	// A crash between the final answer and run-end must never repeat the request.
+	if (tail?.role === "assistant" && !tail.error && !tail.stopped && !tail.blocks.some((b) => b.kind === "tool")) return null;
+	const input = checkpoint && readInput(dir, checkpoint);
+	const mismatched = checkpoint && (!input || (user && (
+		user.text !== (input.pastes.length ? composePrompt(input.text, input.pastes).prompt : input.text) ||
+		(user.images?.length ?? 0) !== input.images.length
+	)));
+	const ambiguous = mismatched || steered || start.inbox?.length || start.question || marked("partial") || pendingApproval(records) || pendingQuestion(records) ||
+		recent.some((m) => m !== user && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
+	const action = !ambiguous && (user || input) ? "retry" : "review";
+	const reason = marked("shutdown") ? "shutdown" : !end ? "interrupted" : end.stopCause || end.outcome === "interrupted" ? "worker" : transientFailure(end.error ?? "") ? "provider" : "failed";
+	const view: HarnessRecovery = { runId, action, reason, retries };
+	const age = Date.now() - since;
+	const waiting = last?.state === "waiting" && last.due !== undefined;
+	const attempt = waiting ? retries : retries + 1;
+	const orphan = !end && last?.state !== "failed";
+	const workerLost = end?.outcome === "interrupted" && (end.stopCause === "worker-stopped" || end.stopCause === "unresponsive-worker");
+	const due = waiting ? last.due! : Math.max(last?.due ?? 0, Date.now() + retryDelay(retries));
+	const automatic = action === "retry" && !!input && !marked("blocked") && reason !== "shutdown" && (orphan || workerLost || reason === "provider") &&
+		Number.isSafeInteger(due) && due - Date.now() <= 2_147_483_647 && age >= 0 && age <= RECOVERY_WINDOW_MS && Number.isInteger(attempt) && attempt >= 1 && attempt <= MAX_RETRIES;
+	const plan: RetryPlan = {
+		runId, automatic, entryId: user?.id, checkpoint, attempt,
+		due,
+	};
+	return { view, plan };
+}

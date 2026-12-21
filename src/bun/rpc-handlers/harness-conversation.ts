@@ -183,9 +183,10 @@ export async function enqueueHarnessPrompt(
 }
 
 /** Sends what waits in a harness task's inbox, e.g. at boot after dev3 died with messages queued. */
-export async function drainHarnessInbox(ids: { projectId: string; taskId: string }): Promise<void> {
+export async function drainHarnessInbox(ids: { projectId: string; taskId: string }, boot = false): Promise<void> {
 	if (!isOwnHarnessEnabled()) return;
 	const { project, task } = await harnessTask(ids);
+	if (boot && harnessTaskTakesMessages(task) && await conversations.recoverAtBoot(project, task)) return;
 	await conversations.drain(project, task, { respectHold: true });
 }
 
@@ -389,8 +390,13 @@ export const harnessConversationHandlers = {
 		if (!isOwnHarnessEnabled()) return [];
 		return listHarnessSkills(undefined, DEV3_HOME);
 	},
-	async abortHarnessTurn(params: { projectId: string; taskId: string }) {
+	async retryHarnessTurn(params: { projectId: string; taskId: string; runId: string }) {
+		const { project, task } = await harnessTask(params);
+		if (!params.runId || !harnessTaskTakesMessages(task)) return { retried: false };
+		return { retried: await conversations.retry(project, task, params.runId) };
+	},
+	async abortHarnessTurn(params: { projectId: string; taskId: string; runId?: string }) {
 		const { task } = await harnessTask(params);
-		return { aborted: conversations.abort(task.id) };
+		return { aborted: conversations.abort(task.id, "user", params.runId) };
 	},
 };

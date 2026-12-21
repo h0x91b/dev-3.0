@@ -378,7 +378,7 @@ export interface HarnessUsage {
 }
 
 /** What a running turn is busy with besides its calls: pi compacting the context, or waiting to retry a failed request. */
-export type HarnessTurnPhase = { kind: "compacting" } | { kind: "retrying"; attempt: number; maxAttempts: number; delayMs: number };
+export type HarnessTurnPhase = { kind: "compacting" } | { kind: "retrying"; attempt: number; maxAttempts: number; delayMs: number; dueAt?: number };
 
 /** A turn's own numbers: so far while it runs (`turn-stats`, `runningStats`), in total once it ended (`runStats`). */
 export interface HarnessTurnStats {
@@ -488,8 +488,16 @@ export type HarnessSteerRecall = { status: "recalled"; message: HarnessQueuedMes
 /** How many of the newest run starts the host sends and the view keeps: an older run settled long ago. */
 export const MAX_RUN_STARTS = 50;
 
+export interface HarnessRecovery {
+	runId: string;
+	action: "retry" | "review";
+	reason: "interrupted" | "worker" | "provider" | "failed" | "shutdown";
+	retries: number;
+}
+
 export interface HarnessConversation {
 	handoff?: ChatHandoff & { summary?: string };
+	recovery?: HarnessRecovery;
 	/** The newest messages only, oldest first. */
 	messages: HarnessTranscriptMessage[];
 	/** Older messages exist that `messages` leaves out. */
