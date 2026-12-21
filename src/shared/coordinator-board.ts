@@ -22,10 +22,10 @@
  *  - Board state is a PASSENGER of a turn, never its driver. Nothing here may
  *    wake an agent up; a timer that pushed the board into a pane on its own
  *    would make the coordinator chatter and burn tokens on "nothing changed".
- *  - It reports what the board IS, not what changed. Marking changed rows would
- *    need the previous snapshot kept somewhere, and the freshly-finished tasks
- *    section covers the one delta that actually matters — a task the user
- *    completed while the coordinator was not looking.
+ *  - The first board a recipient gets is whole; after that only the rows that
+ *    changed ride along, and nothing at all when nothing changed. A full board
+ *    on every message put ~12k characters into the model's history per report.
+ *    See `decisions/2026/12/21/send-coordinator-board-changes-only.md`.
  *  - The right-hand column is how long the task has sat in its column, NOT how
  *    long its terminal has been silent. tmux's `window_activity` looked like the
  *    better signal and is not: an app-wide redraw repaints every idle shell at
@@ -85,7 +85,7 @@ export interface BoardSnapshot {
 const MAX_TITLE = 64;
 
 const INSTRUCTION =
-	"Board state as of this message — read it instead of running `dev3 task list`. "
+	"Board state as of this message — read it instead of running `dev3 task list`. Later messages carry only the rows that change. "
 	+ "It does NOT arrive when the user types to you directly, so re-read the board before answering him after a silence. "
 	+ "Name a task by its `<seq:N>` token; a variant shows `v<index> (id)` and is addressed by that id. "
 	+ "The `P0`…`P4` cell is the task's priority, and the rows are sorted by it — highest first, exactly as the board ranks them. "
@@ -142,6 +142,72 @@ function renderRows(rows: BoardRow[], nowMs: number): string[] {
 			+ `${titles[i].padEnd(titleWidth)}  ${activityCell(row, nowMs)}`).trimEnd(),
 	);
 }
+
+/**
+ * What makes a row "changed" for the delta. The relative age printed in the last
+ * column is NOT part of it — it moves on every message — but the absolute times
+ * it is computed from are: a task that left and re-entered a column moved.
+ */
+export function boardRowSignature(row: BoardRow): string {
+	return JSON.stringify([
+		boardRef(row),
+		truncate(row.title, MAX_TITLE),
+		row.priority,
+		row.column,
+		row.hibernated,
+		row.draft,
+		row.columnSince,
+		row.finishedAt,
+	]);
+}
+
+export interface BoardDelta {
+	/** ISO time of this board. */
+	at: string;
+	/** ISO time of the board this one updates: the recipient's last delivered board. */
+	since: string;
+	projectName: string;
+	/** Whole-board counts, so the recipient still knows the board's size. */
+	liveCount: number;
+	finishedCount: number;
+	live: BoardRow[];
+	finished: BoardRow[];
+	/** Tasks that were live on the earlier board and no longer exist. */
+	removed: { seq: number; taskId: string; seqShared: boolean; variantIndex: number | null }[];
+	omitted: number;
+}
+
+const DELTA_INSTRUCTION =
+	"Board CHANGES since your board of the `since` time: only rows that changed are listed, every other row is as it was. "
+	+ "Counts are for the whole board. If that earlier board is not in your context, page `dev3 tasks list --open`.";
+
+/** Render the rows of a {@link BoardDelta} as a `<dev3-board since="…">` block; "" when nothing changed. */
+export function renderCoordinatorBoardDelta(delta: BoardDelta, now: Date): string {
+	if (delta.live.length + delta.finished.length + delta.removed.length === 0) return "";
+	const nowMs = now.getTime();
+	const out: string[] = [
+		`<dev3-board at="${escapeAttr(delta.at)}" since="${escapeAttr(delta.since)}" project="${escapeAttr(delta.projectName)}"`
+		+ ` live="${delta.liveCount}" finished-24h="${delta.finishedCount}">`,
+		DELTA_INSTRUCTION,
+		"",
+		...renderRows(delta.live, nowMs),
+		...delta.removed.map((row) => `${boardRef({ ...row, title: "", priority: "", column: "", hibernated: false, draft: false, columnSince: null, finishedAt: null })}  ${REMOVED_CELL}`),
+	];
+	if (delta.finished.length > 0) {
+		out.push("");
+		out.push("Finished in the last 24 hours:");
+		out.push(...renderRows(delta.finished, nowMs));
+	}
+	if (delta.omitted > 0) {
+		out.push("");
+		out.push(`(${delta.omitted} more rows not shown — the board is over the ${BOARD_MAX_ROWS}-row cap.)`);
+	}
+	out.push("</dev3-board>");
+	return out.join("\n");
+}
+
+/** The cell a deleted task's row carries in a delta. */
+export const REMOVED_CELL = "deleted";
 
 function escapeAttr(value: string): string {
 	return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

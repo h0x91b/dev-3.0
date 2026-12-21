@@ -25,10 +25,14 @@ import {
 import {
 	BOARD_FINISHED_WINDOW_MS,
 	BOARD_MAX_ROWS,
+	boardRowSignature,
 	renderCoordinatorBoard,
+	renderCoordinatorBoardDelta,
+	type BoardDelta,
 	type BoardRow,
 	type BoardSnapshot,
 } from "../shared/coordinator-board";
+import { type BoardBaseline, boardBaseline, forgetBoardBaseline, setBoardBaseline } from "./coordinator-board-baselines";
 import * as data from "./data";
 import { createLogger } from "./logger";
 
@@ -96,20 +100,25 @@ function sharedSeqsOf(live: Task[]): Set<number> {
 	return new Set([...seen].filter(([, count]) => count > 1).map(([seq]) => seq));
 }
 
+/** A board older than this goes out whole again, the recovery for a context dev3 cannot see being lost. */
+export const BOARD_FULL_REFRESH_MS = 60 * 60 * 1000;
+
 /**
- * The board snapshot to append to a message being delivered to `task`, or "" if
- * it is not a coordinator. Never throws and never blocks a delivery: a message
- * that arrives without its trailer is worth incomparably more than one that does
- * not arrive.
+ * The board trailer for a message being delivered to `task`, or "" if it is not
+ * a coordinator or nothing on its board changed since `recipient` last got one.
+ * The first board, and one after its baseline was forgotten or went stale, is
+ * whole; later ones list only the rows that changed. The baseline advances as
+ * the trailer is built — a caller that then loses the trailer calls
+ * `forgetBoardBaseline(recipient)`. Never throws and never blocks a delivery.
  */
-export async function coordinatorBoardEpilogue(task: Task): Promise<string> {
+export async function coordinatorBoardEpilogue(task: Task, recipient: string): Promise<string> {
 	if (!isCoordinatorTask(task)) return "";
 	try {
 		const project = await data.getProject(task.projectId);
 		const tasks = await data.loadTasks(project);
-		const now = new Date();
-		return renderCoordinatorBoard(collectCoordinatorBoard(project, tasks, now), now);
+		return coordinatorBoardTrailer(project, tasks, recipient, new Date());
 	} catch (err) {
+		forgetBoardBaseline(recipient);
 		log.warn("could not build the coordinator board trailer", {
 			taskId: task.id.slice(0, 8),
 			error: String(err),
@@ -118,13 +127,68 @@ export async function coordinatorBoardEpilogue(task: Task): Promise<string> {
 	}
 }
 
-/**
- * Build the snapshot for a coordinator's own board. Never throws: the caller is
- * standing between an agent and a message it is owed.
- */
-export function collectCoordinatorBoard(project: Project, tasks: Task[], now: Date): BoardSnapshot {
-	const nowMs = now.getTime();
+/** The pure part of {@link coordinatorBoardEpilogue}: decide full, delta or nothing, and advance the baseline. */
+export function coordinatorBoardTrailer(project: Project, tasks: Task[], recipient: string, now: Date): string {
+	const rows = collectBoardRows(project, tasks, now);
+	const signatures = new Map<string, { signature: string; finished: boolean }>();
+	for (const row of rows.live) signatures.set(row.taskId, { signature: boardRowSignature(row), finished: false });
+	for (const row of rows.finished) signatures.set(row.taskId, { signature: boardRowSignature(row), finished: true });
+	const at = now.toISOString();
+	const previous = boardBaseline(recipient);
+	const full = () => {
+		setBoardBaseline(recipient, { rows: signatures, at, fullAt: now.getTime() });
+		return renderCoordinatorBoard(capBoard(project, rows, at), now);
+	};
+	if (!previous || now.getTime() - previous.fullAt >= BOARD_FULL_REFRESH_MS) return full();
 
+	const changed = (row: BoardRow) => previous.rows.get(row.taskId)?.signature !== boardRowSignature(row);
+	const live = rows.live.filter(changed);
+	const finished = rows.finished.filter(changed);
+	// A live task that left the board went back to To Do or was deleted. A finished one
+	// that left only aged out of the 24-hour window, which is not news.
+	const parked: BoardRow[] = [];
+	const removed: BoardDelta["removed"] = [];
+	const byId = new Map(tasks.map((t) => [t.id, t]));
+	for (const [taskId, before] of previous.rows) {
+		if (before.finished || signatures.has(taskId)) continue;
+		const task = byId.get(taskId);
+		if (task) parked.push(toRow(task, project, new Set()));
+		else removed.push({ taskId, seq: seqOf(previous, taskId), seqShared: false, variantIndex: null });
+	}
+	const listed = live.length + parked.length + finished.length + removed.length;
+	if (listed === 0) {
+		setBoardBaseline(recipient, { ...previous, rows: signatures, at });
+		return "";
+	}
+	// A delta that lists most of the board says less than the board itself.
+	if (listed * 2 > rows.live.length + rows.finished.length) return full();
+	const shownLive = [...live, ...parked].slice(0, BOARD_MAX_ROWS);
+	const shownFinished = finished.slice(0, Math.max(0, BOARD_MAX_ROWS - shownLive.length));
+	const text = renderCoordinatorBoardDelta({
+		at,
+		since: previous.at,
+		projectName: project.name,
+		liveCount: rows.live.length,
+		finishedCount: rows.finished.length,
+		live: shownLive,
+		finished: shownFinished,
+		removed,
+		omitted: live.length + parked.length + finished.length - shownLive.length - shownFinished.length,
+	}, now);
+	setBoardBaseline(recipient, { ...previous, rows: signatures, at });
+	return text;
+}
+
+/** The seq a deleted task had, read back from the ref in its stored signature. */
+function seqOf(baseline: BoardBaseline, taskId: string): number {
+	const signature = baseline.rows.get(taskId)?.signature ?? "";
+	const match = /<seq:(\d+)>/.exec(signature);
+	return match ? Number(match[1]) : 0;
+}
+
+/** Every row the board has, before the cap: what the delta is computed over. */
+export function collectBoardRows(project: Project, tasks: Task[], now: Date): { live: BoardRow[]; finished: BoardRow[] } {
+	const nowMs = now.getTime();
 	const live = tasks
 		.filter((t) => isLive(t.status as TaskStatus))
 		.sort((a, b) => compareTaskSortRank(a, b) || a.seq - b.seq);
@@ -132,22 +196,31 @@ export function collectCoordinatorBoard(project: Project, tasks: Task[], now: Da
 		.filter((t) => isFinished(t.status as TaskStatus))
 		.filter((t) => nowMs - Date.parse(finishedAt(t)) <= BOARD_FINISHED_WINDOW_MS)
 		.sort((a, b) => Date.parse(finishedAt(b)) - Date.parse(finishedAt(a)));
-
 	const sharedSeqs = sharedSeqsOf(live);
 	const row = (task: Task) => toRow(task, project, sharedSeqs);
+	return { live: live.map(row), finished: finished.map(row) };
+}
 
-	// Live rows are what the coordinator manages, so the cap eats the finished
-	// tail first and reports honestly how much it dropped.
-	const liveRows = live.slice(0, BOARD_MAX_ROWS).map(row);
-	const finishedBudget = Math.max(0, BOARD_MAX_ROWS - liveRows.length);
-	const finishedRows = finished.slice(0, finishedBudget).map(row);
-	const omitted = (live.length - liveRows.length) + (finished.length - finishedRows.length);
-
+/**
+ * Live rows are what the coordinator manages, so the cap eats the finished tail
+ * first and reports honestly how much it dropped.
+ */
+function capBoard(project: Project, rows: { live: BoardRow[]; finished: BoardRow[] }, at: string): BoardSnapshot {
+	const live = rows.live.slice(0, BOARD_MAX_ROWS);
+	const finished = rows.finished.slice(0, Math.max(0, BOARD_MAX_ROWS - live.length));
 	return {
-		at: now.toISOString(),
+		at,
 		projectName: project.name,
-		live: liveRows,
-		finished: finishedRows,
-		omitted,
+		live,
+		finished,
+		omitted: rows.live.length - live.length + rows.finished.length - finished.length,
 	};
+}
+
+/**
+ * Build the snapshot for a coordinator's own board. Never throws: the caller is
+ * standing between an agent and a message it is owed.
+ */
+export function collectCoordinatorBoard(project: Project, tasks: Task[], now: Date): BoardSnapshot {
+	return capBoard(project, collectBoardRows(project, tasks, now), now.toISOString());
 }

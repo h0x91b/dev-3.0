@@ -344,16 +344,21 @@ function BoardCard({ event, projectId, taskId }: { event: BoardEvent } & Scope) 
 	const live = event.liveCount ?? event.live.length;
 	const finished = event.finishedCount ?? event.finished.length;
 	const time = clockMinute(event.at, locale);
-	const summary = [t.plural("harness.event.boardLive", live), t.plural("harness.event.boardFinishedCount", finished), ...(time ? [t("harness.event.boardAsOf", { time: time.minute })] : [])].join(" · ");
+	// A delta board lists only what moved; its counts still describe the whole board, so the summary says what changed.
+	const counts = event.since !== null
+		? [t.plural("harness.event.boardChanged", event.live.length + event.finished.length + event.omitted)]
+		: [t.plural("harness.event.boardLive", live), t.plural("harness.event.boardFinishedCount", finished)];
+	const summary = [...counts, ...(time ? [t("harness.event.boardAsOf", { time: time.minute })] : [])].join(" · ");
+	const label = t(event.since !== null ? "harness.event.boardChangesLabel" : "harness.event.boardLabel");
 	return (
 		<EventFrame
 			testId="harness-event-board"
 			memoryKey={eventToggleKey(taskId, "details", event.raw)}
-			label={t("harness.event.boardLabel")}
+			label={label}
 			lead={
 				<>
 					<BoardGlyph />
-					<span className="text-sm font-semibold text-fg">{t("harness.event.boardLabel")}</span>
+					<span className="text-sm font-semibold text-fg">{label}</span>
 				</>
 			}
 			summary={<span title={time?.full}>{summary}</span>}

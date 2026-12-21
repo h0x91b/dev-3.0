@@ -2,7 +2,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { wrapAgentMessage, wrapArtifactMessage, wrapPrStatusMessage } from "../../../shared/agent-message-envelope";
-import { type BoardRow, renderCoordinatorBoard } from "../../../shared/coordinator-board";
+import { type BoardRow, renderCoordinatorBoard, renderCoordinatorBoardDelta } from "../../../shared/coordinator-board";
+import { buildReviewPrompt } from "../../../shared/review";
+import { clipBoardsWhole } from "../../../shared/clip-boards-whole";
 import type { HarnessConversation, HarnessConversationEvent, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import HarnessConversationView from "../../components/HarnessConversationView";
 import { I18nProvider } from "../../i18n";
@@ -111,6 +113,41 @@ describe("dev3 events in a user-role turn", () => {
 		expect(within(boardEvent).queryByTestId("harness-event-details")).toBeNull();
 		expect(screen.getByTestId("harness-transcript").textContent).not.toContain("<dev3-");
 		expect(screen.getByTestId("harness-transcript").textContent).not.toContain("Board state as of this message");
+	});
+
+	it("labels a changes-only board by what changed, collapsed to one line", async () => {
+		const delta = renderCoordinatorBoardDelta({ at: NOW.toISOString(), since: "2026-12-21T10:41:34.000Z", projectName: "dev-3.0", liveCount: 28, finishedCount: 72, live: [row(3049, { column: "Your Review" })], finished: [], removed: [], omitted: 0 }, NOW);
+		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text: `${prStatus}\n\n${delta}`, at: NOW.toISOString() }]));
+		renderView();
+		const boardEvent = await screen.findByTestId("harness-event-board");
+		expect(screen.getByRole("heading", { level: 3, name: "dev3 · Board changes" })).toBeInTheDocument();
+		expect(boardEvent).toHaveTextContent(/1 task changed · as of/);
+		expect(boardEvent).not.toHaveTextContent("28 live");
+		expect(within(boardEvent).getByTestId("harness-event-toggle")).toHaveAttribute("aria-expanded", "false");
+		expect(screen.getByTestId("harness-transcript").textContent).not.toContain("<dev3-");
+	});
+
+	// The case reported live: a screenshot comment, its inline <reviews>, and a board past the 8,000-character push cap.
+	it("shows a comment with a board over 8k as the comment plus one collapsed board, live and after reload", async () => {
+		const reviews = buildReviewPrompt([{ anchor: { kind: "chat-text", excerpt: "the margin" }, comment: "Tighten this margin", origin: "local" } as never]);
+		const wide = renderCoordinatorBoard({ at: NOW.toISOString(), projectName: "QA", live: Array.from({ length: 25 }, (_, i) => row(3100 + i, { title: `A long synthetic task title for row ${i} of the board` })), finished: Array.from({ length: 75 }, (_, i) => row(2000 + i, { column: "Completed", finishedAt: "2026-12-21T08:42:00.000Z", title: `A long synthetic finished title ${i}` })), omitted: 0 }, NOW);
+		expect(wide.length).toBeGreaterThan(8_000);
+		const text = `${reviews}\n\n${wide}`;
+		request.getHarnessConversation.mockResolvedValueOnce(conversation([]));
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		act(() => void window.dispatchEvent(new CustomEvent(HARNESS_EVENT, { detail: { ...ids, runId: "r1", kind: "turn-started", prompt: clipBoardsWhole(text, 8_000), parts: [{ kind: "text", text: clipBoardsWhole(text, 8_000) }], at: "" } })));
+		const live = await screen.findByTestId("harness-event-board");
+		expect(live).toHaveTextContent(/25 live · 75 finished in 24 h/);
+		expect(within(live).getByTestId("harness-event-toggle")).toHaveAttribute("aria-expanded", "false");
+		expect(screen.getByTestId("harness-user-message")).toHaveTextContent("Tighten this margin");
+		expect(screen.getByTestId("harness-transcript").textContent).not.toContain("<dev3-board");
+		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text, at: "" }, { id: "a1", role: "assistant", blocks: [{ kind: "text", text: "Done." }], at: "" }]));
+		act(() => void window.dispatchEvent(new CustomEvent(HARNESS_EVENT, { detail: { ...ids, runId: "r1", kind: "turn-ended", outcome: "completed" } })));
+		await screen.findByText("Done.");
+		expect(screen.getByTestId("harness-event-board")).toHaveTextContent(/25 live · 75 finished in 24 h/);
+		expect(screen.getByTestId("harness-user-message")).toHaveTextContent("Tighten this margin");
+		expect(screen.getByTestId("harness-transcript").textContent).not.toContain("<dev3-board");
 	});
 
 	it("opens the board by keyboard into readable live and finished rows with priority, status, title, variant and time", async () => {

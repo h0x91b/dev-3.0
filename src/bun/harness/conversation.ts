@@ -64,6 +64,9 @@ import type { HarnessQuestionNote } from "./question-note";
 import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, readHarnessUsage, readStoredToolCalls, readUserMessageImage, readUserMessageText, type StoredToolCall } from "./transcript";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
+import { harnessOwnerTaskId } from "../../shared/harness-chats";
+import { clipBoardsWhole } from "../../shared/clip-boards-whole";
+import { boardRecipientKey, forgetBoardBaseline } from "../coordinator-board-baselines";
 
 /** Pushes carry at most this much of a prompt or an error; the transcript has the whole text. */
 export const MAX_PUSHED_PROMPT_CHARS = 8_000;
@@ -287,13 +290,20 @@ function text(value: unknown, max = 200): string | null {
 	return typeof value === "string" && value !== "" ? clip(value, max) : null;
 }
 
+/** Anything that may have taken an earlier board out of the model's context: the next board goes whole. */
+function forgetConversationBoard(conversationKey: string): void {
+	forgetBoardBaseline(boardRecipientKey(harnessOwnerTaskId(conversationKey), { conversation: conversationKey }));
+}
+
+const clipPrompt = (text: string) => clipBoardsWhole(text, MAX_PUSHED_PROMPT_CHARS);
+
 function clip(text: string, max: number): string {
 	return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 function clipPart(part: HarnessUserPart): HarnessUserPart {
 	if (part.kind === "pasted") return part;
-	return part.kind === "text" ? { ...part, text: clip(part.text, MAX_PUSHED_PROMPT_CHARS) } : { ...part, body: clip(part.body, MAX_PUSHED_PROMPT_CHARS) };
+	return part.kind === "text" ? { ...part, text: clipPrompt(part.text) } : { ...part, body: clip(part.body, MAX_PUSHED_PROMPT_CHARS) };
 }
 
 type StreamKind = HarnessStreamBlock["kind"];
@@ -568,7 +578,7 @@ export class HarnessConversations {
 			const recovery = target?.view;
 			if (recovery?.action === "retry" && target?.input && target.plan.checkpoint && !target.plan.entryId) {
 				const { typed, images, parts } = userMessage(target.input.text, target.input.images, target.input.pastes);
-				recovery.preview = { text: clip(typed, MAX_PUSHED_PROMPT_CHARS), at: target.plan.checkpoint.origin, images: images.length, parts: parts?.map(clipPart) };
+				recovery.preview = { text: clipPrompt(typed), at: target.plan.checkpoint.origin, images: images.length, parts: parts?.map(clipPart) };
 			}
 			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
@@ -1073,6 +1083,7 @@ export class HarnessConversations {
 	private dropOverWindow(project: StorageProject & { id: string }, task: ConversationTask, message: InboxMessage, refusal: HarnessWindowRefusalError): void {
 		const ids = { projectId: project.id, taskId: task.id };
 		removeInboxMessages(this.dir(project, task.id), [message.id]);
+		forgetConversationBoard(task.id);
 		this.deps.dropped?.(ids, { id: message.id, reason: "overWindow", bytes: Buffer.byteLength(message.text) });
 		const tokens = thousands(messageTokens(message.text.trim().length));
 		const error = `A queued message of about ${tokens} tokens was not delivered: ${windowLimit(refusal.model, refusal.contextWindow)}. To take messages this long, pick a model with a larger context.`;
@@ -1094,6 +1105,7 @@ export class HarnessConversations {
 		if (pendingApproval(ledger)) throw new Error("Decide the waiting approval before editing");
 		const { messages } = await readHarnessTranscript(dir, harnessSessionId(task.id, ledger));
 		if (editableMessageId(messages) !== entryId) throw new Error("Only your newest message can be edited");
+		forgetConversationBoard(task.id);
 		return this.send(project, task, text, { edit: { entryId }, images, pastes, dropsQuestion: editDropsQuestion(messages, entryId, pendingQuestion(ledger)) });
 	}
 
@@ -1503,6 +1515,7 @@ export class HarnessConversations {
 			} else if (event.type === "entry_appended" && (event.entry as { type?: unknown } | undefined)?.type === "context_edit") {
 				// An edit the agent queued is committed at its step's end, in the file already: the meter shows it now, not at the next reply.
 				entry.stats?.usage.refresh();
+				forgetConversationBoard(task.id);
 			} else if (event.type.startsWith("subagent_")) {
 				forwardSubagent(runId, event);
 			} else if (event.type === "compaction_start") {
@@ -1511,7 +1524,10 @@ export class HarnessConversations {
 			} else if (event.type === "compaction_end") {
 				entry.stats?.tracker.setPhase(undefined);
 				// A compaction that went through leaves the context unknown until the next reply: the read says so.
-				if (event.aborted !== true) entry.stats?.usage.refresh();
+				if (event.aborted !== true) {
+					entry.stats?.usage.refresh();
+					forgetConversationBoard(task.id);
+				}
 				entry.stats?.push.now();
 			} else if (event.type === "auto_retry_start") {
 				entry.backoff = true;
@@ -1530,7 +1546,7 @@ export class HarnessConversations {
 				// What streamed before it is one message; what follows answers the steer.
 				stream.flush();
 				steer.delivered = true;
-				this.deps.push({ ...ids, runId, kind: "steer-delivered", steerId, prompt: clip(steer.typed, MAX_PUSHED_PROMPT_CHARS), at: new Date().toISOString(), ...(steer.parts ? { parts: steer.parts.map(clipPart) } : {}), ...(steer.images ? { images: steer.images } : {}) });
+				this.deps.push({ ...ids, runId, kind: "steer-delivered", steerId, prompt: clipPrompt(steer.typed), at: new Date().toISOString(), ...(steer.parts ? { parts: steer.parts.map(clipPart) } : {}), ...(steer.images ? { images: steer.images } : {}) });
 				// pi took one: what another agent sent past this step's share goes at the next.
 				if (steer.agent) this.steerAgentMessages(project, task);
 				this.pushQueued(project, task);
@@ -1609,7 +1625,7 @@ export class HarnessConversations {
 					...ids,
 					runId,
 					kind: "turn-started",
-					prompt: entry.compact || entry.retry?.entryId ? "" : clip(entry.typed ?? prompt, MAX_PUSHED_PROMPT_CHARS),
+					prompt: entry.compact || entry.retry?.entryId ? "" : clipPrompt(entry.typed ?? prompt),
 					at: new Date().toISOString(),
 					...(!entry.retry?.entryId && parts ? { parts: parts.map(clipPart) } : {}),
 					...(!entry.retry?.entryId && entry.images ? { images: entry.images.length } : {}),
@@ -1705,6 +1721,7 @@ export class HarnessConversations {
 			if (!acquired.ok) throw new HarnessTaskBusyError(task.id, acquired.holder);
 			try {
 				removeInboxMessages(dir, this.waiting(project, task).map((message) => message.id));
+				forgetConversationBoard(task.id);
 				appendLedger(dir, { type: "new-conversation", at: new Date().toISOString(), generation: conversationGeneration(readLedger(dir)) + 1 });
 				clearInput(dir);
 			} finally {

@@ -174,8 +174,8 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(prompt).toContain("After checking results AND on each board sweep");
 		expect(prompt).toContain("ALL open children you explicitly own (shared epic/project proves nothing), even handled waiting rows");
 		expect(prompt).not.toMatch(/acceptance checks, then stop|act only on a move or question\/result not yet handled/);
-		expect(prompt).toContain("Use a full `<dev3-board>` directly");
-		expect(prompt).toContain("Missing, capped, delta-only, resume/compaction or user typing after silence or a long turn: page `dev3 tasks list --open`");
+		expect(prompt).toContain("Use a full `<dev3-board>`; `since=`: changed rows only");
+		expect(prompt).toContain("`since=`: changed rows only. Missing, capped, unknown since, resume/compaction, user typing after silence/long turn: page `dev3 tasks list --open`");
 		expect(prompt).toContain("Each sweep, including startup, `dev3 peek` every Has Questions / Your Review row, notified or not");
 		expect(prompt).toContain("Answer new questions once within scope, else escalate");
 		expect(prompt).toContain("Free text: `dev3 message`, then peek");

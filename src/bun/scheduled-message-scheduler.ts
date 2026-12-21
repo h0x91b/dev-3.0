@@ -15,9 +15,11 @@ import {
 import * as data from "./data";
 import { AGENT_PROMPT_QUEUED_FOR_HARNESS, type AgentPromptDelivery } from "../shared/agent-prompt-delivery";
 import type { AgentMessageOrigin } from "../shared/agent-message-log";
-import { announceHeldBehindPrompt, deliverAgentPrompt, handoffPaneBehindPrompt } from "./agent-prompt-delivery";
+import { type AgentPromptEpilogue, announceHeldBehindPrompt, deliverAgentPrompt, handoffPaneBehindPrompt } from "./agent-prompt-delivery";
 import { agentPromptLedger } from "./agent-prompt-ledger";
 import { coordinatorBoardEpilogue } from "./coordinator-board";
+import { boardRecipientKey, forgetBoardBaseline } from "./coordinator-board-baselines";
+import { harnessConversationKey } from "../shared/harness-chats";
 import { agentMessageView, type ExternalSenderStamp, wrapAgentMessage, wrapExternalSenderMessage } from "../shared/agent-message-envelope";
 import type { HarnessAgentMessagePart } from "../shared/harness-conversation";
 import { primaryChat, routesToHarness, speaksForTask, targetChatId } from "./harness-sender";
@@ -177,11 +179,6 @@ async function deliverToTarget(
 	const current = !sender && message.source ? await currentSender(message.source) : undefined;
 	if (current) message = { ...message, source: current.source };
 	const alone = current?.alone ?? false;
-	// A coordinator's picture of the board goes stale between the messages it
-	// receives: things moved while it was not being spoken to. So every message
-	// reaching one ends on a fresh board snapshot — once per burst, built when the
-	// text is actually typed. Empty for every task that is not a coordinator.
-	const epilogue = () => coordinatorBoardEpilogue(task);
 	// A self-reminder goes back to the agent that wrote it, and an addressed message
 	// to the agent it names, never to a sibling. The hold checks it again at release.
 	let target = message.target;
@@ -194,6 +191,14 @@ async function deliverToTarget(
 	// conversation and a terminal since the message was queued. The spill measures the
 	// envelope with `--agent`, the longest it gets, so a pointer fits one pty read.
 	const harness = routesToHarness(task, target);
+	// A coordinator's picture of the board goes stale between the messages it
+	// receives, so a message reaching one ends on what moved meanwhile — once per
+	// burst, built when the text is actually typed: the whole board the first time,
+	// only the changed rows after, nothing when nothing changed. Empty for any other task.
+	const recipient = harness
+		? boardRecipientKey(task.id, { conversation: harnessConversationKey(task.id, targetChatId(task, target)) })
+		: boardRecipientKey(task.id, target.kind === "pane" ? { pane: target.paneId } : {});
+	const epilogue: AgentPromptEpilogue = Object.assign(() => coordinatorBoardEpilogue(task, recipient), { lost: () => forgetBoardBaseline(recipient) });
 	const envelope: AgentMessageEnvelope | null = sender
 		? { sender, subject: message.subject }
 		: message.source ? { source: message.source, subject: message.subject } : null;
@@ -221,6 +226,7 @@ async function deliverToTarget(
 	const delivery = await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness });
 	// Refused, the stored body is still the only whole copy: the log row keeps pointing at it.
 	const refused = delivery.status === "not-delivered";
+	if (refused) epilogue.lost?.();
 	if (sized.stored && !refused) await discardStoredBody(task, sized.stored);
 	if (message.source) announceAgentMessage(task, message, delivery);
 	const chatId = targetChatId(task, target);

@@ -56,6 +56,8 @@ export interface BoardEvent {
 	/** The counts the tag declares: the rows below can be fewer, when the board was over its cap. */
 	liveCount: number | null;
 	finishedCount: number | null;
+	/** Set on a board that lists only what changed since the board of this time. */
+	since: string | null;
 	live: BoardRowView[];
 	finished: BoardRowView[];
 	omitted: number;
@@ -194,6 +196,7 @@ function board(openLine: string, inner: string[], raw: string): BoardEvent | nul
 		project: attrs.get("project") ?? null,
 		liveCount: count(attrs.get("live")),
 		finishedCount: count(attrs.get("finished-24h")),
+		since: attrs.get("since") ?? null,
 		live: [],
 		finished: [],
 		omitted: 0,

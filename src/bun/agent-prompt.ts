@@ -390,6 +390,7 @@ function holdAgentMessageForPane(
 								trailerBytes: String(utf8Length(trailer)),
 								budgetBytes: String(budgetBytes),
 							});
+							epilogue.lost?.();
 							return false;
 						}
 						const sent = await sendPaneInput(
@@ -398,6 +399,7 @@ function holdAgentMessageForPane(
 							agentMessageTextStages(`${AGENT_MESSAGE_BURST_SEPARATOR}${trailer}`),
 							{ idPrefix: "agent-epilogue" },
 						);
+						if (sent.status !== "delivered") epilogue.lost?.();
 						return sent.status === "delivered";
 					},
 				}
