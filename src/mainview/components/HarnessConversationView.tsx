@@ -14,7 +14,7 @@ import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, type DockedDecision, questionDecision } from "../harness/DecisionDock";
 import { carryLiveItemTabs, ItemScopeContext, liveItemScope, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
-import { isTouchPrimary } from "../utils/platform";
+import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
 import { ConversationHandoff, HandoffFailed, HandoffProgress } from "../harness/ConversationHandoff";
 import HarnessComposer from "../harness/HarnessComposer";
@@ -938,10 +938,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	useEffect(() => () => closeAttachmentPreviewOf(`${projectId}/${taskId}`), [projectId, taskId]);
 	const composerInput = useRef<HTMLTextAreaElement>(null);
 	const focusComposer = useCallback(() => composerInput.current?.focus(), []);
-	useLayoutEffect(() => {
-		// Keyboard navigation keeps focus on the tab strip. A new chat takes focus after its dialog closes.
-		if (chat && state.status === "ready" && !isTouchPrimary() && document.activeElement === document.body) composerInput.current?.focus({ preventScroll: true });
-	}, [chat?.id, state.status]);
+	useComposerEntryFocus(taskId, composerInput, state.status === "ready");
 	const dropImages = useRef<((files: File[], place?: StrayDropPlace) => void) | null>(null);
 	// A drop on the side panels' drawer is not attached: the drawer steps aside so the composer's note and the
 	// conversation to drop on show. Panels are portaled, so this is where such a drop arrives.
