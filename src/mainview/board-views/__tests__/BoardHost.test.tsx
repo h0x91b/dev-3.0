@@ -27,6 +27,7 @@ import { toast } from "../../toast";
 import { resetPluginsForTests, setExtensionLoadForTests } from "../../plugins/runtime";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../../state";
 import { READABLE_GUTTER } from "../readable-width";
+import { forgetRememberedFiltersInMemoryForTests, rememberedFilterStorageKey } from "../../hooks/useRememberedFilter";
 
 vi.mock("../../rpc", () => ({
 	api: {
@@ -166,6 +167,54 @@ describe("BoardHost", () => {
 	it("renders Kanban before any plugin has registered, once the saved visibility has settled", async () => {
 		renderHost();
 		expect(await screen.findByTestId("kanban")).toBeInTheDocument();
+	});
+
+	describe("filter persistence across a reload", () => {
+		const search = () => screen.getByRole("textbox", { name: /search/i });
+		const project2: Project = { ...project, id: "p2", name: "Second" };
+		const p2Tasks = [makeTask("t7", "gamma", { projectId: "p2" }), makeTask("t8", "delta", { projectId: "p2" })];
+
+		it("brings each project's filter back, with the funnel badge showing it", async () => {
+			const first = renderHost();
+			await screen.findByTestId("kanban");
+			fireEvent.change(search(), { target: { value: "priority:P3 beta" } });
+			first.unmount();
+			const second = renderHost({ project: project2, tasks: p2Tasks });
+			await screen.findByTestId("kanban");
+			fireEvent.change(search(), { target: { value: "gamma" } });
+			second.unmount();
+
+			forgetRememberedFiltersInMemoryForTests();
+			const reloaded = renderHost();
+			await screen.findByTestId("kanban");
+			expect(search()).toHaveValue("priority:P3 beta");
+			expect(screen.getByTestId("kanban")).toHaveAttribute("data-shown", "t2");
+			expect(screen.getByTestId("filter-funnel-badge")).toHaveTextContent("1");
+			reloaded.unmount();
+
+			renderHost({ project: project2, tasks: p2Tasks });
+			await screen.findByTestId("kanban");
+			expect(search()).toHaveValue("gamma");
+			expect(screen.getByTestId("kanban")).toHaveAttribute("data-shown", "t7");
+		});
+
+		it("drops a label deleted since, and opens unfiltered on a corrupted value", async () => {
+			const withLabels: Project = { ...project, labels: [{ id: "l1", name: "Bug", color: "#ef4444" }] };
+			localStorage.setItem(rememberedFilterStorageKey("board:p1"), JSON.stringify({ v: 1, q: "label:Bug label:Removed is:retired alpha" }));
+			const { unmount } = renderHost({ project: withLabels });
+			await screen.findByTestId("kanban");
+			await waitFor(() => expect(search()).toHaveValue("label:Bug alpha"));
+			expect(JSON.parse(localStorage.getItem(rememberedFilterStorageKey("board:p1"))!).q).toBe("label:Bug alpha");
+			unmount();
+
+			forgetRememberedFiltersInMemoryForTests();
+			localStorage.setItem(rememberedFilterStorageKey("board:p1"), "{not json");
+			renderHost();
+			await screen.findByTestId("kanban");
+			expect(search()).toHaveValue("");
+			expect(screen.getByTestId("kanban")).toHaveAttribute("data-shown", "t1,t2");
+			expect(screen.queryByTestId("filter-funnel-badge")).not.toBeInTheDocument();
+		});
 	});
 
 	it("filters through the shared row: views get board ∩ query, all statuses", async () => {

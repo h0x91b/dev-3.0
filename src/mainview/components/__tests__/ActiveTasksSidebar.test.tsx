@@ -10,6 +10,7 @@ import { installTaskMarkerBuiltins } from "../../task-markers/__tests__/install-
 import { getTaskMarkerRegistry } from "../../task-markers/registry";
 import { getAppRoot } from "../../plugins/root";
 import type { Context } from "cordis";
+import { forgetRememberedFiltersInMemoryForTests, rememberedFilterStorageKey } from "../../hooks/useRememberedFilter";
 
 // The menu's rows come from the taskMenu slot; every test starts on a fresh root with its built-ins,
 // and the identity glyphs from the taskMarkers slot.
@@ -1646,6 +1647,47 @@ function makeTask(overrides?: Partial<Task>): Task {
 		);
 		expect(screen.getByPlaceholderText("Search tasks...")).toHaveValue("");
 		expect(screen.getByText("Alpha task")).toBeInTheDocument();
+	});
+
+	it("brings the filter back after a reload, and opens unfiltered on a corrupted value", async () => {
+		const user = userEvent.setup();
+		const tasks = [
+			makeTask({ id: "a", title: "Alpha task", description: "Alpha", status: "in-progress", groupId: null as unknown as string, variantIndex: null }),
+			makeTask({ id: "b", title: "Beta task", description: "Beta", status: "in-progress", agentId: "builtin-codex", configId: "codex-default", groupId: null as unknown as string, variantIndex: null }),
+		];
+		const props = {
+			project,
+			tasks,
+			activeTaskId: "none",
+			dispatch: vi.fn(),
+			navigate: vi.fn(),
+			agents: [claudeAgent, codexAgent],
+			bellCounts: new Map<string, number>(),
+			taskPorts: new Map(),
+		};
+		const sidebar = () => (
+			<I18nProvider>
+				<ActiveTasksSidebar {...props} />
+			</I18nProvider>
+		);
+		const first = render(sidebar());
+		await user.type(screen.getByPlaceholderText("Search tasks..."), "agent:Codex");
+		first.unmount();
+
+		forgetRememberedFiltersInMemoryForTests();
+		const reloaded = render(sidebar());
+		expect(screen.getByPlaceholderText("Search tasks...")).toHaveValue("agent:Codex");
+		expect(screen.getByTestId("filter-funnel-badge")).toHaveTextContent("1");
+		expect(screen.queryByText("Alpha task")).not.toBeInTheDocument();
+		expect(screen.getByText("Beta task")).toBeInTheDocument();
+		reloaded.unmount();
+
+		forgetRememberedFiltersInMemoryForTests();
+		localStorage.setItem(rememberedFilterStorageKey("active-tasks"), JSON.stringify({ v: 1, q: 42 }));
+		render(sidebar());
+		expect(screen.getByPlaceholderText("Search tasks...")).toHaveValue("");
+		expect(screen.getByText("Alpha task")).toBeInTheDocument();
+		expect(screen.getByText("Beta task")).toBeInTheDocument();
 	});
 
 	// A task that predates status-time tracking has no statusEnteredAt and no

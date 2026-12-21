@@ -403,3 +403,36 @@ export function toggleFacetToken(query: string, facet: FacetKey, value: string):
 	const token = facetToken(facet, value);
 	return trimmed ? `${trimmed} ${token}` : token;
 }
+
+/** Names a restored query is checked against; an omitted list is not checked. */
+export interface KnownFacetNames {
+	labels?: readonly string[];
+	spaces?: readonly string[];
+}
+
+/**
+ * Drops the facet tokens no task can match any more: a known facet key with a value
+ * it rejects (`is:gone`, `label:""`), or a `label:`/`space:` naming none of `known`.
+ * Free text and unknown keys stay, since `fix:` may be words the user typed.
+ */
+export function pruneStaleFacetTokens(query: string, known: KnownFacetNames = {}): string {
+	const kept: string[] = [];
+	const lowered = {
+		label: known.labels?.map((n) => n.toLowerCase()),
+		space: known.spaces?.map((n) => n.toLowerCase()),
+	};
+	TOKEN_RE.lastIndex = 0;
+	let m: RegExpExecArray | null;
+	while ((m = TOKEN_RE.exec(query)) !== null) {
+		const key = m[1] ?? m[4];
+		if (key !== undefined && (FACET_KEYS as readonly string[]).includes(key.toLowerCase())) {
+			const value = m[1] !== undefined ? unescapeDslValue(m[2]) + (m[3] ?? "") : m[5];
+			const classified = classifyToken(key, value);
+			if (!classified) continue;
+			const names = classified.facet === "label" || classified.facet === "space" ? lowered[classified.facet] : undefined;
+			if (names && !names.some((n) => n.includes(classified.value))) continue;
+		}
+		kept.push(m[0]);
+	}
+	return kept.join(" ");
+}
