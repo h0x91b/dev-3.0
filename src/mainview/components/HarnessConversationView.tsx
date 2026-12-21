@@ -44,6 +44,7 @@ import { MessageFolds } from "../harness/MessageFolds";
 import { ContextMarker } from "../harness/ContextMarker";
 import { TopicFoldGroup } from "../harness/TopicFold";
 import { useReplyComments } from "../harness/ReplyComments";
+import { CHAT_TEXT_ATTR } from "../harness/reply-selection";
 import type { ReviewComment } from "../../shared/review";
 import { type Dev3Event, Dev3EventRow, eventGlyph } from "../harness/Dev3EventRows";
 import { splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
@@ -200,10 +201,10 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 							<div className="min-w-0 flex-1">
 								{steered && index === 0 && <SteeredKicker />}
 								{(part.text || editedHere(index)) && (
-									<p className="whitespace-pre-wrap break-words font-mono text-chat text-fg">
+									<p className="whitespace-pre-wrap break-words font-mono text-chat text-fg" {...{ [CHAT_TEXT_ATTR]: "" }}>
 										<TaskRefText text={part.text} contextProjectId={projectId} taskId={taskId} pathLinks={false} />
 										{editedHere(index) && (
-											<span className="select-none whitespace-nowrap text-micro text-fg-3" data-testid="harness-edited">
+											<span className="select-none whitespace-nowrap text-micro text-fg-3" data-testid="harness-edited" data-quote-skip="">
 												{part.text ? " · " : ""}
 												{t("harness.edited")}
 											</span>
@@ -1595,7 +1596,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					</ToolStepChoicesContext.Provider>
 					</FixedToolsContext.Provider>
 					</OpenToolsContext.Provider>
-					{replyComments.chip}
+					{replyComments.menu}
 				</div>
 				{!stuck && !empty && !handoffAlone && (
 					<div className="dev3-ui absolute bottom-3 left-1/2 -translate-x-1/2">

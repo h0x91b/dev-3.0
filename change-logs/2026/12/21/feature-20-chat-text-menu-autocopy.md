@@ -1,0 +1,3 @@
+Short: One text menu for dev3 Agent chat
+
+Selecting text in a dev3 Agent chat, or right-clicking it, now opens one menu with Copy, Copy as Markdown (the selected fragment keeps its bold, links, code, lists, quotes and tables) and Comment on this text, replacing the lone Add comment button; a right-click inside the selection keeps it, and a right-click elsewhere acts on the clicked paragraph, item, code block or table without selecting anything. A finished selection is also copied as plain text automatically, which Settings → dev3 Agent → "Copy selected text automatically" turns off; Shift+right-click still opens the browser's own menu.

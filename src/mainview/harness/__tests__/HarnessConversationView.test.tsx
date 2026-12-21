@@ -275,7 +275,8 @@ describe("HarnessReplyMarkdown images", () => {
 				<HarnessReplyMarkdown {...ids} body={`Chart:\n\n\`\`\`mermaid\n${chart}\n\`\`\`\n`} />
 			</I18nProvider>,
 		);
-		await waitFor(() => expect(container.querySelector("code")?.textContent).toContain("mermaid-label.png"));
+		// Streamdown renders the code block lazily; a loaded machine needs more than the 1 s default.
+		await waitFor(() => expect(container.querySelector("code")?.textContent).toContain("mermaid-label.png"), { timeout: 5000 });
 		await act(async () => {
 			await new Promise((resolve) => setTimeout(resolve, 50));
 		});

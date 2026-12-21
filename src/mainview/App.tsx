@@ -59,6 +59,7 @@ import NativePaneLayoutLab from "./labs/native-pane/NativePaneLayoutLab";
 import { setToastSuppressed, taskToastContext, ToastHost, toast, type ToastEntry, type ToastOrigin } from "./toast";
 import { resolveToastOriginFrom } from "./utils/toastOrigin";
 import { toastClearanceRef } from "./toast-clearance";
+import { setChatAutoCopy } from "./harness/selection-autocopy";
 import { completionOfferTitle, endAgentAsk, forgetCompletionHandOffUnlessOn, getCompletionOfferStyle, hasCompletionOffer, hasMergeOfferOnScreen, holdMergeOffersForAgentAsk, isCompletionStripMounted, offerCompletion, retainAgentAsks, setCompletionOfferStyle, startCompletionHandOff, takeCompletionReturnRoute } from "./completion-offers";
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
 import { AgentBatchRequestHost } from "./components/AgentBatchRequestModal";
@@ -1967,6 +1968,11 @@ function App() {
 	useEffect(() => {
 		setDesktopAutoFullscreen(autoFullscreen);
 	}, [autoFullscreen]);
+
+	const chatAutoCopy = globalSettings.harnessAutoCopySelection !== false;
+	useEffect(() => {
+		setChatAutoCopy(chatAutoCopy);
+	}, [chatAutoCopy]);
 
 	const completionOfferStyle = globalSettings.completionOfferStyle ?? DEFAULT_COMPLETION_OFFER_STYLE;
 	useEffect(() => {
