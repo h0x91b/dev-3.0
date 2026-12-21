@@ -34,6 +34,15 @@ describe("```dev3 inline UI blocks in a harness reply", () => {
 		expect(screen.getByText("Done.")).toBeInTheDocument();
 	});
 
+	it("labels checklist states and leaves step numbers and skipped markers in CSS", async () => {
+		render(reply(fence(`<ul class="checklist"><li>Next</li><li class="active">Work</li><li class="skipped">Later</li></ul>
+			<ol class="steps"><li class="done">Read</li><li class="failed">Write</li><li class="active">Retry</li></ol>`)));
+		const block = await screen.findByTestId("harness-ui-block");
+		const marks = within(block).getAllByRole("img");
+		expect(marks.map((mark) => mark.querySelector("svg")?.getAttribute("data-harness-icon"))).toEqual(["list-todo", "play", "badge-check", "triangle-alert"]);
+		expect(marks.map((mark) => mark.getAttribute("aria-label"))).toEqual(["Not run", "Running", "Done", "Failed"]);
+	});
+
 	it("shows a placeholder while the fence is still arriving, never half the HTML", async () => {
 		const { rerender } = render(reply("Status:\n\n```dev3\n<div class=\"card\"><span class=\"pill\">par", true));
 		expect(await screen.findByTestId("harness-ui-block-pending")).toHaveTextContent(/^Drawing block…/);
@@ -176,7 +185,8 @@ describe("```dev3 inline UI blocks in a harness reply", () => {
 		const run = within(block).getByRole("link", { name: /^Run\s+evil\.test$/ });
 		expect(run.className).toBe("");
 		expect(run).toHaveAttribute("href", "https://evil.test/approve");
-		expect(run.querySelector(".dev3-block-link-host")).toHaveTextContent("↗ evil.test");
+		expect(run.querySelector(".dev3-block-link-host")).toHaveTextContent("evil.test");
+		expect(run.querySelector('.dev3-block-link-host [data-harness-icon="external-link"]')).toHaveAttribute("aria-hidden", "true");
 		expect(within(block).getByRole("link", { name: "github.com" }).querySelector(".dev3-block-link-host")).toBeNull();
 	});
 

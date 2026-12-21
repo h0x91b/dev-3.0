@@ -2293,6 +2293,9 @@ describe("composer commands and skills (H8 item 6)", () => {
 		const meter = screen.getByTestId("harness-usage-meter");
 		// Beside "context left" the number is the context's fill (50k), not the session's 53k with cache reads.
 		await waitFor(() => expect(meter).toHaveAccessibleName(/^Usage: 50k tok\s*,\s*75% context left\s*,\s*\$0\.43$/));
+		const sector = meter.querySelector('circle[pathLength="100"]');
+		expect(sector).toHaveAttribute("stroke-dasharray", "25 100");
+		expect(sector).toHaveAttribute("stroke-width", "6.7");
 		// The chip names the model only: the context lives in the meter.
 		expect(screen.getByTestId("harness-settings-chip")).not.toHaveTextContent("%");
 		type("/usage");
@@ -2309,6 +2312,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 13_000, output: 900, cacheRead: 41_000, cacheWrite: 0 }, contextTokens: 60_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.5, subscription: false, replies: 4, freedTokens: 0, contextFreed: 0 });
 		push({ kind: "turn-ended", runId: "run-9", outcome: "settled" });
 		await waitFor(() => expect(usage).toHaveTextContent("60k of 200k · 70% left"));
+		expect(sector).toHaveAttribute("stroke-dasharray", "30 100");
 		expect(meter).toHaveAccessibleName(/^Usage: 60k tok\s*,\s*70% context left\s*,\s*\$0\.50$/);
 	});
 
@@ -3100,8 +3104,7 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		await screen.findByText("third part");
 		expect(glyphOf(screen.getByTestId("harness-traffic-message"))).toBe("coordinator");
 		expect(screen.getAllByTestId("harness-user-message").map(glyphOf)).toEqual(["you", "you"]);
-		// Text badges, not icons: CO / YOU / AG, each spelled out on hover.
-		expect(screen.getAllByTestId("harness-row-glyph").map((badge) => badge.textContent)).toEqual(["CO", "You", "AG", "You", "AG"]);
+		expect(screen.getAllByTestId("harness-row-glyph").map((badge) => badge.querySelector("svg")?.getAttribute("data-harness-icon"))).toEqual(["network", "user", "bot", "user", "bot"]);
 		expect(screen.getAllByTestId("harness-row-glyph")[0].getAttribute("title")).toBe("Coordinator");
 		expect(screen.getAllByTestId("harness-agent-message").map(glyphOf)).toEqual(["agent", null, "agent"]);
 		const times = screen.getAllByTestId("harness-row-time");
@@ -3409,7 +3412,12 @@ describe("tool steps as one group (parity slice 7)", () => {
 		// The state word is gone from sight but still read out.
 		expect(within(row("bash", "bun test")).queryByText("Failed")).toBeNull();
 		expect(row("bash", "bun test").querySelector(".sr-only")).toHaveTextContent("Failed");
-		expect(screen.getByTestId("harness-thinking")).toHaveTextContent("Thought for 8s");
+		const thought = screen.getByTestId("harness-thinking");
+		expect(within(thought).getByRole("button")).toHaveAccessibleName("Thought for 8s");
+		expect(thought.querySelector('[data-harness-icon="sparkles"]')).toHaveAttribute("aria-hidden", "true");
+		expect(toggle.querySelector('[data-harness-icon="list-collapse"]')).toHaveAttribute("aria-hidden", "true");
+		expect(row("bash", "bun test").querySelector('[data-harness-icon="triangle-alert"]')).toBeInTheDocument();
+		expect(row("read", "src/a.ts").querySelector('[data-harness-icon="check-check"]')).toBeInTheDocument();
 	});
 
 	it("keeps a failure nobody redid open and unfixed, and frames a lone call without a header", async () => {

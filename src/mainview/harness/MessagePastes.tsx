@@ -7,17 +7,16 @@ import { FoldGlyph } from "./ContextMarker";
 import { ATTACHMENT_CARD, ReadFailed } from "./MessageImages";
 import { READ_FAILED, useAttachmentRead } from "./read-cache";
 import { TOUCH_TARGET } from "./touch-target";
+import { HarnessIcon } from "./HarnessIcon";
 
 /** The item id of a stored message's pasted text: no call id can look like it. */
 export const messagePasteItemId = (entryId: string, index: number): string => `pasted:${entryId}/${index}`;
 
-/** The paste's mark: a page in a tinted square, the size of an image card's thumbnail. */
+/** The paste's mark: a clipboard in a tinted square, the size of an image card's thumbnail. */
 function PasteIcon() {
 	return (
 		<span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-md bg-agent/15 text-agent">
-			<svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-				<path d="M4.5 2.5h5l3 3v8h-8z M9.5 2.5v3h3 M6.5 8.5h4 M6.5 11h4" />
-			</svg>
+			<HarnessIcon name="clipboard-list" className="size-4" />
 		</span>
 	);
 }

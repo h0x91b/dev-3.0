@@ -1,5 +1,6 @@
 import { type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
@@ -14,7 +15,6 @@ import { type HarnessLiveBlock, type HarnessLiveSteer, type HarnessLiveTurn, typ
 import { type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
-import { AgentTrafficIcon } from "./HeaderIcons";
 import { clockMinute, gutterSpeakers, gutterTimes, type RowGlyph, StreamRow } from "../harness/StreamRow";
 import { FixedToolsContext, type ToolGroupCall, ToolStep, type ToolStepChoice, type ToolStepChoices, ToolStepChoicesContext } from "../harness/ToolStep";
 import { type CallOutcome, fixedCalls } from "../harness/tool-outcome";
@@ -83,7 +83,7 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 	return (
 		<article className={`${MESSAGE_CARD} ${tone.card}`} data-testid="harness-traffic-message" data-speaker={trafficSpeaker(part)}>
 			<h3 className={`flex min-w-0 items-center gap-1.5 text-xs ${tone.ink}`}>
-				<AgentTrafficIcon className="h-3.5 w-3.5 shrink-0" />
+				<HarnessIcon name="messages-square" className="h-3.5 w-3.5 shrink-0" />
 				<span className="shrink-0 font-semibold">
 					{t("harness.trafficFrom")}{" "}
 					{from.kind === "task" ? <TaskRefText text={from.ref} contextProjectId={projectId} taskId={taskId} pathLinks={false} /> : from.label}
@@ -203,9 +203,7 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 									className={`ghost flex shrink-0 items-center justify-center rounded-md p-1.5 text-fg-muted opacity-0 transition-opacity hover:text-fg focus-visible:opacity-100 group-hover:opacity-100 max-sm:opacity-100 [@media(pointer:coarse)]:opacity-100 ${TOUCH_TARGET}`}
 									data-testid="harness-edit-message"
 								>
-									<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-										<path d="M11.5 2.5l2 2L6 12l-2.75.75L4 10l7.5-7.5z" />
-									</svg>
+									<HarnessIcon name="square-pen" className="size-3.5" />
 								</button>
 							)}
 						</article>
@@ -221,9 +219,7 @@ function SteeredKicker() {
 	const t = useT();
 	return (
 		<p className="mb-0.5 flex items-center gap-1 text-xs font-semibold text-accent-emphasis" data-testid="harness-steered">
-			<svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-				<path d="M3 3v4.5A2.5 2.5 0 0 0 5.5 10H13M10 7l3 3-3 3" />
-			</svg>
+			<HarnessIcon name="corner-up-right" className="size-3.5 shrink-0" />
 			{t("harness.steered")}
 		</p>
 	);
@@ -381,14 +377,6 @@ interface QuestionCardProps {
 	taskId: string;
 	/** Shown in the decision dock: amber frame, its kind named, its answers pinned. */
 	docked?: boolean;
-}
-
-function CheckIcon() {
-	return (
-		<svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0 text-accent-emphasis" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-			<path d="M3.5 8.5l3 3 6-7" />
-		</svg>
-	);
 }
 
 const ANSWER_FIELD_MAX_PX = 128;
@@ -565,7 +553,7 @@ export function QuestionRecord({ question, answer, answeredAt, projectId, taskId
 							aria-current={index === chosen ? "true" : undefined}
 							data-testid={index === chosen ? "harness-question-chosen" : undefined}
 						>
-							{index === chosen && <CheckIcon />}
+							{index === chosen && <HarnessIcon name="square-check" className="size-3.5 shrink-0 text-accent-emphasis" />}
 							<span className="min-w-0">
 								{option}
 								{index === chosen && <span className="sr-only"> ({t("harness.questionChosen")})</span>}

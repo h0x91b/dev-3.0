@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { HarnessIcon } from "../../harness/HarnessIcon";
 import { toast } from "../../toast";
 import { createPortal } from "react-dom";
 import type { DevServerStatus, Project, Task } from "../../../shared/types";
@@ -99,9 +100,7 @@ function DevServerMenu({ position, scriptArgs, onRestart, onStop, onClose, onSho
 					data-testid="dev-server-show-output"
 					className={`w-full text-left px-3 py-2 text-sm text-fg-2 hover:bg-fg/10 hover:text-fg flex items-center gap-2.5 transition-colors ${FOCUS_ROW}`}
 				>
-					<svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
-						<path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h10" />
-					</svg>
+					<HarnessIcon name="terminal" className="size-4 shrink-0" />
 					{t("taskOutput.show")}
 				</button>
 			)}

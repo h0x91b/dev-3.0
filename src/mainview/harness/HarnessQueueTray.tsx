@@ -3,6 +3,8 @@ import type { HarnessQueue, HarnessQueueItem } from "../../shared/harness-conver
 import { type TranslationKey, useT } from "../i18n";
 import { matchesShortcut } from "../keymap";
 import { api } from "../rpc";
+import { SpeakerBadge } from "./StreamRow";
+import { HarnessIcon } from "./HarnessIcon";
 
 interface HarnessQueueTrayProps {
 	projectId: string;
@@ -43,34 +45,21 @@ function senderName(item: HarnessQueueItem): string | null {
 }
 
 function Glyph({ item, position }: { item: HarnessQueueItem; position: number }) {
-	const t = useT();
 	if (item.kind === "steer") {
 		return (
 			<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-md bg-accent/15 text-accent-emphasis">
-				<SteerIcon className="size-3" />
+				<HarnessIcon name="corner-up-right" className="size-3" />
 			</span>
 		);
 	}
 	if (item.kind === "agent") {
 		const coordinator = item.from?.kind === "task" && item.from.role === "coordinator";
-		return (
-			<span aria-hidden="true" className={`flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md px-1 text-dense font-bold uppercase leading-none ${coordinator ? "bg-role-coordinator/15 text-role-coordinator" : "bg-agent/15 text-agent"}`}>
-				{t(coordinator ? "harness.badgeCoordinator" : "harness.badgePeer")}
-			</span>
-		);
+		return <SpeakerBadge kind={coordinator ? "coordinator" : "peer"} />;
 	}
 	return (
 		<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-md bg-edge/30 text-dense font-semibold tabular-nums text-fg-2">
 			{position}
 		</span>
-	);
-}
-
-export function SteerIcon({ className }: { className: string }) {
-	return (
-		<svg aria-hidden="true" viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-			<path d="M3 3v4.5A2.5 2.5 0 0 0 5.5 10H13M10 7l3 3-3 3" />
-		</svg>
 	);
 }
 
@@ -303,9 +292,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 					className={`ghost flex shrink-0 items-center gap-1.5 !rounded-md !border-transparent !px-1 !py-0.5 text-micro font-bold uppercase tracking-wider hover:!translate-y-0 hover:!border-transparent ${queue.held ? "text-warning-strong" : "text-fg-2"}`}
 					data-testid="harness-queue-toggle"
 				>
-					<svg aria-hidden="true" viewBox="0 0 16 16" className={`size-3 transition-transform duration-150 ${collapsed ? "-rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-						<path d="M4 6l4 4 4-4" />
-					</svg>
+					<HarnessIcon name="smallDown" className={`size-3 transition-transform duration-150 ${collapsed ? "-rotate-90" : ""}`} />
 					{t(queue.held ? "harness.queueHeld" : "harness.upNext")}
 					<span className="rounded-full bg-edge/35 px-1.5 text-micro font-semibold normal-case tracking-normal tabular-nums">{count}</span>
 				</button>
@@ -384,9 +371,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 										className="flex h-7 w-3.5 cursor-grab items-center justify-center text-fg-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 active:cursor-grabbing max-sm:opacity-100 [@media(pointer:coarse)]:opacity-100"
 										data-testid="harness-queue-handle"
 									>
-										<svg viewBox="0 0 8 14" className="h-3.5 w-2" fill="currentColor">
-											<circle cx="2" cy="2" r="1.1" /><circle cx="6" cy="2" r="1.1" /><circle cx="2" cy="7" r="1.1" /><circle cx="6" cy="7" r="1.1" /><circle cx="2" cy="12" r="1.1" /><circle cx="6" cy="12" r="1.1" />
-										</svg>
+										<HarnessIcon name="grip-horizontal" className="size-3.5" />
 									</span>
 								) : (
 									<span className="w-3.5" />
@@ -444,8 +429,8 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 											<span className="flex shrink-0 items-center gap-1">
 												<span className="flex items-center gap-1.5 ps-1 text-xs text-accent-emphasis" title={t(recalling.has(item.id) ? "harness.steerRecalling" : "harness.steerPending")} data-testid="harness-queue-steer-pending">
 													<span aria-hidden="true" className="relative flex size-1.5">
-														{!recalling.has(item.id) && <span className="absolute inset-0 rounded-full bg-accent motion-safe:animate-ping" />}
-														<span className="relative size-1.5 rounded-full bg-accent" />
+														{!recalling.has(item.id) && <HarnessIcon name="beadRing" className="absolute inset-0 size-1.5 text-accent motion-safe:animate-ping" />}
+														<HarnessIcon name="beadRing" className="relative size-1.5 text-accent" />
 													</span>
 													<span className="max-sm:sr-only">{t(recalling.has(item.id) ? "harness.steerRecalling" : "harness.steerPending")}</span>
 												</span>
@@ -460,7 +445,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 														className={`${ICON_BUTTON} disabled:!cursor-wait disabled:opacity-50`}
 														data-testid="harness-queue-steer-recall"
 													>
-														<svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+														<HarnessIcon name="circle-minus" className="size-3.5" />
 													</button>
 												)}
 											</span>
@@ -468,18 +453,14 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 											<span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 max-sm:opacity-100 [@media(pointer:coarse)]:opacity-100">
 												{!queue.waitsFor && (
 													<button type="button" tabIndex={-1} onClick={() => void flush(item.id)} aria-label={t(running ? "harness.steerNow" : "harness.sendNow")} title={t(running ? "harness.steerNow" : "harness.sendNow")} className={`${ICON_BUTTON} !text-accent-emphasis`} data-testid="harness-queue-item-flush">
-														{running ? (
-															<SteerIcon className="size-3.5" />
-														) : (
-															<svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
-														)}
+														<HarnessIcon name={running ? "corner-up-right" : "send-horizontal"} className="size-3.5" />
 													</button>
 												)}
 												<button type="button" tabIndex={-1} onClick={() => startEdit(item)} aria-label={t("harness.queueEditLabel")} title={t("harness.queueEditLabel")} className={ICON_BUTTON} data-testid="harness-queue-item-edit">
-													<svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M11.5 2.5l2 2L6 12l-2.75.75L4 10l7.5-7.5z" /></svg>
+													<HarnessIcon name="square-pen" className="size-3.5" />
 												</button>
 												<button type="button" tabIndex={-1} onClick={() => remove(item)} aria-label={t("harness.queueRemove")} title={t("harness.queueRemove")} className={ICON_BUTTON} data-testid="harness-queue-item-remove">
-													<svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+													<HarnessIcon name="circle-minus" className="size-3.5" />
 												</button>
 											</span>
 										) : (

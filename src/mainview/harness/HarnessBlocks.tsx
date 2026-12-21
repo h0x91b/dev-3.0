@@ -1,3 +1,4 @@
+import { HarnessIcon } from "./HarnessIcon";
 import { createContext, memo, type ReactNode, useContext, useEffect, useId, useState } from "react";
 import type { HarnessToolResult } from "../../shared/harness-conversation";
 import Tooltip from "../components/Tooltip";
@@ -113,9 +114,11 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 				className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-3 hover:bg-raised-hover hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:size-[44px] [@media(pointer:coarse)]:size-[44px]"
 				data-testid="harness-tool-copy"
 			>
-				<svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-					{copied ? <path d="M3 8.5l3 3 7-7" /> : <><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></>}
-				</svg>
+				{copied ? <HarnessIcon name="check-check" className="size-3.5" /> : (
+					<svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+						<rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" />
+					</svg>
+				)}
 			</button>
 		</Tooltip>
 	);
@@ -130,9 +133,9 @@ function StatusGlyph({ state }: { state: ToolState }) {
 				<path d="M8 5v3.2l2 1.3" />
 			</svg>
 		);
-	const glyph = state === "done" ? "✓" : state === "failed" ? "✕" : "–";
-	const tone = state === "done" ? "text-success" : state === "failed" ? "text-danger" : "text-fg-muted";
-	return <span aria-hidden="true" className={`w-3 shrink-0 text-center text-xs ${tone}`}>{glyph}</span>;
+	if (state === "done") return <HarnessIcon name="check-check" className="size-3 shrink-0 text-success" />;
+	if (state === "failed") return <HarnessIcon name="triangle-alert" className="size-3 shrink-0 text-danger" />;
+	return <span aria-hidden="true" className="w-3 shrink-0 text-center text-xs text-fg-muted">–</span>;
 }
 
 const BOX = "overflow-auto rounded-md bg-raised px-2.5 py-2 font-mono text-xs leading-relaxed text-fg-2";
@@ -477,13 +480,6 @@ interface ThinkingCardProps {
 	durationMs?: number;
 }
 
-const BRAIN = (
-	<>
-		<path d="M6 2.5a2.2 2.2 0 0 0-2.2 2.2v.3A2.3 2.3 0 0 0 2.5 9a2.3 2.3 0 0 0 1.8 2.3A2.2 2.2 0 0 0 6.5 13.5H8V2.5z" />
-		<path d="M10 2.5a2.2 2.2 0 0 1 2.2 2.2v.3A2.3 2.3 0 0 1 13.5 9a2.3 2.3 0 0 1-1.8 2.3 2.2 2.2 0 0 1-2.2 2.2H8" />
-	</>
-);
-
 export const ThinkingCard = memo(function ThinkingCard({ text, projectId, taskId, redacted = false, shortened = false, streaming = false, durationMs }: ThinkingCardProps) {
 	const t = useT();
 	const [locale] = useLocale();
@@ -500,9 +496,7 @@ export const ThinkingCard = memo(function ThinkingCard({ text, projectId, taskId
 				onClick={() => setOpen((value) => !value)}
 				className="group/think -mx-1 flex min-h-7 items-center gap-1.5 rounded-md px-1 text-xs italic text-fg-3 transition-colors hover:text-fg-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
 			>
-				<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3.5 shrink-0 ${streaming ? "motion-safe:animate-pulse" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-					{BRAIN}
-				</svg>
+				<HarnessIcon name="sparkles" className={`size-3.5 shrink-0 ${streaming ? "motion-safe:animate-pulse" : ""}`} />
 				{label}
 				{/* The chevron says it opens; it stays faint until the line is hovered or open. */}
 				<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 shrink-0 not-italic transition-[transform,opacity] duration-150 ${open ? "rotate-90 opacity-100" : "opacity-0 group-hover/think:opacity-100 group-focus-visible/think:opacity-100 [@media(hover:none)]:opacity-60"}`} fill="none" stroke="currentColor" strokeWidth="1.5">
