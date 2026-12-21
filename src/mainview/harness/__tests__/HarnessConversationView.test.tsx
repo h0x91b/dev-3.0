@@ -28,6 +28,7 @@ const request = vi.hoisted(() => ({
 	retryHarnessTurn: vi.fn(),
 	listHarnessModels: vi.fn(),
 	setHarnessModel: vi.fn(),
+	setHarnessMode: vi.fn(),
 	setHarnessThinkingLevel: vi.fn(),
 	setHarnessAccount: vi.fn(),
 	readFilePreview: vi.fn(),
@@ -2221,11 +2222,63 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		expect(within(asked).getByRole("heading")).toHaveTextContent("Run this call?");
 	});
 
-	it("says why a batch expired once the task no longer asks first", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: { ...approval, expired: "off" } }));
-		renderView();
+	it("changes a secondary chat's permissions without deciding its parked batch or disturbing its draft", async () => {
+		const taskId = harnessConversationKey(ids.taskId, "second");
+		const composer = { ...conversation().composer, mode: "dev3-ask-changes" as const };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval, composer }));
+		request.setHarnessMode.mockImplementation(async ({ mode }) => ({ ...composer, mode }));
+		render(<I18nProvider><HarnessConversationView projectId={ids.projectId} taskId={taskId} navigate={vi.fn()} /></I18nProvider>);
 		const asked = await screen.findByTestId("harness-approval");
-		expect(within(asked).getByTestId("harness-approval-expired")).toHaveTextContent("this task no longer asks before changes");
+		fireEvent.change(input(), { target: { value: "my draft" } });
+		fireEvent.click(screen.getByTestId("harness-settings-chip"));
+		const group = within(screen.getByRole("group", { name: "Permissions" }));
+		const bypass = group.getByRole("button", { name: "Bypass permissions" });
+		const ask = group.getByRole("button", { name: "Ask before changes" });
+		expect(ask).toHaveAttribute("aria-pressed", "true");
+		fireEvent.click(bypass);
+		await waitFor(() => expect(bypass).toHaveAttribute("aria-pressed", "true"));
+		expect(request.setHarnessMode).toHaveBeenCalledExactlyOnceWith({ ...ids, taskId, mode: "dev3-never-ask" });
+		push({ kind: "mode-changed", runId: "", mode: "dev3-ask-changes" });
+		expect(bypass).toHaveAttribute("aria-pressed", "true");
+		fireEvent.click(ask);
+		await waitFor(() => expect(ask).toHaveAttribute("aria-pressed", "true"));
+		expect(request.setHarnessMode).toHaveBeenLastCalledWith({ ...ids, taskId, mode: "dev3-ask-changes" });
+		expect(input().value).toBe("my draft");
+		expect(screen.getByTestId("harness-approval")).toBe(asked);
+		expect(request.decideHarnessApproval).not.toHaveBeenCalled();
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+		expect(request.setHarnessModel).not.toHaveBeenCalled();
+		expect(request.setHarnessThinkingLevel).not.toHaveBeenCalled();
+	});
+
+	it("keeps Stop and live approval available while switching and shows the confirmed mode after failure", async () => {
+		const composer = { ...conversation().composer, mode: "dev3-ask-changes" as const };
+		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run", messages: stored, approval: { ...approval, live: { until: new Date(Date.now() + 10000).toISOString() } }, composer }));
+		request.setHarnessMode.mockRejectedValueOnce(new Error("write failed"));
+		renderView();
+		await screen.findByTestId("harness-approval");
+		fireEvent.click(screen.getByTestId("harness-settings-chip"));
+		const bypass = screen.getByRole("button", { name: "Bypass permissions" });
+		fireEvent.click(bypass);
+		await screen.findByText(/Couldn’t update permissions/);
+		expect(bypass).toHaveAttribute("aria-pressed", "false");
+		push({ kind: "mode-changed", runId: "run", mode: "dev3-never-ask" });
+		expect(bypass).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByTestId("harness-stop")).toBeEnabled();
+		expect(screen.getByTestId("harness-approval")).toBeVisible();
+		expect(request.decideHarnessApproval).not.toHaveBeenCalled();
+		expect(request.abortHarnessTurn).not.toHaveBeenCalled();
+	});
+
+	it("shows the enforced mode and prevents bypass for foreign code", async () => {
+		const composer = { ...conversation().composer, mode: "dev3-ask-changes" as const, modeLocked: true };
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer }));
+		renderView();
+		fireEvent.click(await screen.findByTestId("harness-settings-chip"));
+		const bypass = screen.getByRole("button", { name: "Bypass permissions" });
+		expect(bypass).toHaveAttribute("aria-disabled", "true");
+		fireEvent.click(bypass);
+		expect(request.setHarnessMode).not.toHaveBeenCalled();
 	});
 
 	it("reads the conversation again when the batch was already decided", async () => {
