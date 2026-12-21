@@ -1,5 +1,7 @@
 # 150 — Reuse the packaged Bun as the Windows terminal host
 
+Superseded on 2026-12-21 by `decisions/2026/12/21/package-bun-1-4-5.md`: `build.bunVersion` now follows `PACKAGED_BUN_VERSION` (1.4.5); 1.3.14 remains only the ConPTY floor.
+
 ## Context
 
 Electrobun 1.18.1 defaults every platform package to Bun 1.3.13, while the

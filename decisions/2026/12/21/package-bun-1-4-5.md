@@ -1,0 +1,23 @@
+# Package Bun 1.4.5 on Electrobun 1.18.1
+
+## Context
+
+The packaged Bun 1.3.14 corrupts the JSC handle heap when a threadsafe `bun:ffi` `JSCallback` fires from a foreign thread (oven-sh/bun#33840, fixed by oven-sh/bun#31332 in 1.4.0). Electrobun runs the whole app in a Worker, so every window, webview, menu and bridge callback takes that path; it crashed a desktop host after ~38 h (h0x91b/dev-3.0#2538). Electrobun 2.x is a separate upgrade (<seq:2868>), so the bump has to work on Electrobun 1.18.1.
+
+## Investigation
+
+Bun 1.4 reimplements `bun:ffi` on an engine-native FFI (oven-sh/bun#35246). A C probe firing callbacks from a pthread, run on 1.3.14 and 1.4.5, found one break: a `FFIType.cstring` callback argument arrives as a JS string, and `new CString(string)` throws `ptr must be a number`. Electrobun 1.18.1 does that in 11 callbacks (renderer→bun RPC bridge, webview events incl. `dom-ready`, menus, tray, URL open, shortcuts, `getMimeType`), so an unpatched bump leaves the app without RPC. Everything else checked is unchanged on macOS arm64: pointers stay numbers, `toArrayBuffer().slice` works in a Worker, `cstring` returns, Electrobun's FFI contract tests, a frozen-lockfile install and the bare-`bun test` guard; OS floors do not rise.
+
+## Decision
+
+`PACKAGED_BUN_VERSION = "1.4.5"` (`src/shared/native-terminal-runtime.ts`) feeds `build.bunVersion` in `electrobun.config.ts`, the ConPTY package fixture and every workflow `bun-version` pin (`workflow-bun-pins.test.ts`). `MINIMUM_WINDOWS_CONPTY_BUN_VERSION` stays 1.3.14: it is the ConPTY floor, not the pin, and `electrobun-config.test.ts` keeps asserting pin ≥ floor. `patches/electrobun@1.18.1.patch` adds `ffiCStringToString`, the helper upstream Electrobun 2 introduced for the same break (blackboardsh/electrobun `e44a7bc8`), and routes every `cstring` callback argument through it; it accepts both a string and a pointer, so the patch is correct on 1.3 and 1.4. `electrobun-config.test.ts` fails if a future Electrobun bump drops it.
+
+## Risks
+
+Bun 1.4 is a Zig→Rust rewrite; the full test suite and the packaged-runtime proofs are the gate, and macOS/Linux packages are only built, never launched, in CI. The same crash class is still open against 1.4.3-canary (oven-sh/bun#41857: threadsafe callbacks plus Workers), so 1.4.5 removes the known #33840 race but may not end heap corruption; `decisions/2026/12/09/keep-host-stderr-and-crash-reports.md` keeps the evidence for the next one. A future Electrobun 1.x bump must regenerate the patch.
+
+## Alternatives considered
+
+- Bun 1.5.0 (released three days earlier): newest, but no point release yet; the issue asked for 1.4.x.
+- Raising `MINIMUM_WINDOWS_CONPTY_BUN_VERSION` to 1.4.5: one line, but it would turn the pin into a fake ConPTY floor.
+- Waiting for Electrobun 2.x (<seq:2868>): it pins Bun 1.4 natively, but it is a much larger migration and leaves the crash shipping until then.

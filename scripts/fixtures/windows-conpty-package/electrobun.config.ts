@@ -1,5 +1,5 @@
 import type { ElectrobunConfig } from "electrobun";
-import { MINIMUM_WINDOWS_CONPTY_BUN_VERSION } from "../../../src/shared/native-terminal-runtime";
+import { PACKAGED_BUN_VERSION } from "../../../src/shared/native-terminal-runtime";
 
 export default {
 	app: {
@@ -8,7 +8,7 @@ export default {
 		version: "1.0.0",
 	},
 	build: {
-		bunVersion: MINIMUM_WINDOWS_CONPTY_BUN_VERSION,
+		bunVersion: PACKAGED_BUN_VERSION,
 		bun: {
 			entrypoint: "src/bun/index.ts",
 		},

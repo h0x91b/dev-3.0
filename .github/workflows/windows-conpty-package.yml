@@ -27,7 +27,7 @@ jobs:
       - name: Setup build Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.3.14"
+          bun-version: "1.4.5"
 
       # Windows only, and the asymmetry is the point: the same command in the same run
       # takes 4-5s on ubuntu, 10-36s on macOS and 255s on windows-latest — ~94k files
@@ -430,7 +430,7 @@ jobs:
       - name: Setup build Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.3.14"
+          bun-version: "1.4.5"
 
       # Same 255s-on-Windows install as the matrix job above, paid a second time in
       # parallel, so both jobs have to be cached or the gate's duration does not move.
@@ -555,7 +555,7 @@ jobs:
       - name: Setup build Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.3.14"
+          bun-version: "1.4.5"
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install

@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
 import type { ElectrobunConfig } from "electrobun";
-import { MINIMUM_WINDOWS_CONPTY_BUN_VERSION } from "./src/shared/native-terminal-runtime";
+import { PACKAGED_BUN_VERSION } from "./src/shared/native-terminal-runtime";
 import { RELEASE_BASE_URL } from "./src/shared/release-feed";
 
 /**
@@ -72,8 +72,9 @@ export default {
 		baseUrl: RELEASE_BASE_URL,
 	},
 	build: {
-		// This is global across Electrobun platforms; decision 150 records why.
-		bunVersion: MINIMUM_WINDOWS_CONPTY_BUN_VERSION,
+		// Global across Electrobun platforms: decisions/2026/07/22/package-conpty-capable-bun.md,
+		// and why 1.4.5: decisions/2026/12/21/package-bun-1-4-5.md.
+		bunVersion: PACKAGED_BUN_VERSION,
 		mac: {
 			bundleCEF: false,
 			icons: "icon.iconset",

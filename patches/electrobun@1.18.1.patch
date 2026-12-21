@@ -29,3 +29,120 @@ index 8af542a997e3fb25cab3700875063cead1493f26..f73f682b17f74e5b0539be847772d1a2
  };
  
  // Electrobun
+diff --git a/dist/api/bun/proc/native.ts b/dist/api/bun/proc/native.ts
+index f0f6c2532ba2eb467ec1d452a25c835b6db72661..346dd9765bb7ba039d8e92544f1296a0b510d278 100644
+--- a/dist/api/bun/proc/native.ts
++++ b/dist/api/bun/proc/native.ts
+@@ -2036,7 +2036,7 @@ const windowKeyCallback = new JSCallback(
+ 
+ const getMimeType = new JSCallback(
+ 	(filePath) => {
+-		const _filePath = new CString(filePath).toString();
++		const _filePath = ffiCStringToString(filePath);
+ 		const mimeType = Bun.file(_filePath).type; // || "application/octet-stream";
+ 
+ 		// For this usecase we generally don't want the charset included in the mimetype
+@@ -2074,7 +2074,7 @@ const globalShortcutHandlers = new Map<string, () => void>();
+ if (native) {
+ 	const urlOpenCallback = new JSCallback(
+ 		(urlPtr) => {
+-			const url = new CString(urlPtr).toString();
++			const url = ffiCStringToString(urlPtr);
+ 			const handler = electrobunEventEmitter.events.app.openUrl;
+ 			const event = handler({ url });
+ 			electrobunEventEmitter.emitEvent(event);
+@@ -2111,7 +2111,7 @@ if (native) {
+ 
+ 	const globalShortcutCallback = new JSCallback(
+ 		(acceleratorPtr) => {
+-			const accelerator = new CString(acceleratorPtr).toString();
++			const accelerator = ffiCStringToString(acceleratorPtr);
+ 			const handler = globalShortcutHandlers.get(accelerator);
+ 			if (handler) handler();
+ 		},
+@@ -2505,8 +2505,8 @@ const webviewEventJSCallback = new JSCallback(
+ 
+ 		try {
+ 			// Convert cstring pointers to actual strings
+-			eventName = new CString(_eventName).toString();
+-			detail = new CString(_detail).toString();
++			eventName = ffiCStringToString(_eventName);
++			detail = ffiCStringToString(_detail);
+ 		} catch (err) {
+ 			console.error("[webviewEventJSCallback] Error converting strings:", err);
+ 			console.error("[webviewEventJSCallback] Raw values:", {
+@@ -2528,12 +2528,7 @@ const webviewEventJSCallback = new JSCallback(
+ const bunBridgePostmessageHandler = new JSCallback(
+ 	(id, msg) => {
+ 		try {
+-			const msgStr = new CString(msg);
+-
+-			if (!msgStr.length) {
+-				return;
+-			}
+-			const rawMessage = msgStr.toString().trim();
++			const rawMessage = ffiCStringToString(msg).trim();
+ 			if (!rawMessage || (rawMessage[0] !== "{" && rawMessage[0] !== "[")) {
+ 				return;
+ 			}
+@@ -2564,8 +2559,7 @@ const bunBridgePostmessageHandler = new JSCallback(
+ const eventBridgeHandler = new JSCallback(
+ 	(_id: number, msg: number) => {
+ 		try {
+-			const message = new CString(msg as unknown as Pointer);
+-			const rawMessage = message.toString().trim();
++			const rawMessage = ffiCStringToString(msg).trim();
+ 			if (!rawMessage || (rawMessage[0] !== "{" && rawMessage[0] !== "[")) {
+ 				return;
+ 			}
+@@ -2593,8 +2587,7 @@ const eventBridgeHandler = new JSCallback(
+ const internalBridgeHandler = new JSCallback(
+ 	(_id: number, msg: number) => {
+ 		try {
+-			const batchMessage = new CString(msg as unknown as Pointer);
+-			const jsonBatch = JSON.parse(batchMessage.toString());
++			const jsonBatch = JSON.parse(ffiCStringToString(msg));
+ 
+ 			if (jsonBatch.id === "webviewEvent") {
+ 				// Note: Some WebviewEvents from inside the webview are routed through here
+@@ -2664,7 +2657,7 @@ const trayItemHandler = new JSCallback(
+ 	(id, action) => {
+ 		// Note: Some invisible character that doesn't appear in .length
+ 		// is causing issues
+-		const actionString = (new CString(action).toString() || "").trim();
++		const actionString = ffiCStringToString(action).trim();
+ 
+ 		// Use shared deserialization method
+ 		const { action: actualAction, data } = deserializeMenuAction(actionString);
+@@ -2688,7 +2681,7 @@ const trayItemHandler = new JSCallback(
+ 
+ const applicationMenuHandler = new JSCallback(
+ 	(id, action) => {
+-		const actionString = new CString(action).toString();
++		const actionString = ffiCStringToString(action);
+ 
+ 		// Use shared deserialization method
+ 		const { action: actualAction, data } = deserializeMenuAction(actionString);
+@@ -2711,7 +2704,7 @@ const applicationMenuHandler = new JSCallback(
+ 
+ const contextMenuHandler = new JSCallback(
+ 	(_id, action) => {
+-		const actionString = new CString(action).toString();
++		const actionString = ffiCStringToString(action);
+ 
+ 		// Use shared deserialization method
+ 		const { action: actualAction, data } = deserializeMenuAction(actionString);
+@@ -2732,6 +2725,13 @@ const contextMenuHandler = new JSCallback(
+ 
+ // Note: When passed over FFI JS will GC the buffer/pointer. Make sure to use strdup() or something
+ // on the c side to duplicate the string so objc/c++ gc can own it
++// Bun 1.4's engine-native FFI hands `FFIType.cstring` callback arguments over as
++// JS strings; Bun 1.3 hands over pointers. Accept both (dev3: h0x91b/dev-3.0#2538).
++export function ffiCStringToString(value: unknown): string {
++	if (typeof value === "string") return value;
++	return value ? new CString(value as Pointer).toString() : "";
++}
++
+ export function toCString(
+ 	jsString: string,
+ 	addNullTerminator: boolean = true,
