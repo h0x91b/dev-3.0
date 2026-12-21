@@ -71,7 +71,10 @@ async function bootOnce(): Promise<AttemptResult> {
 	const shutdown = async (): Promise<string> => {
 		proc.kill();
 		const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-		rmSync(dir, { recursive: true, force: true });
+		// Pipe EOF is not process exit: on Windows under Bun 1.4 the proxy still holds
+		// its app dir when the pipes close, and rm fails with EBUSY.
+		await proc.exited;
+		rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 		return `${out}\n${err}`.trim().split("\n").slice(-20).join("\n");
 	};
 
