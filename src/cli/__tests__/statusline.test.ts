@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
 import { withFileLock } from "../../bun/file-lock";
 import { claudeDumpFilePath, claudeLoginDigest, configDirDumpName } from "../../shared/claude-config-dir";
 import { ENV_UNSET, parseClaudeIdentity } from "../../shared/agent-accounts";
@@ -17,6 +18,12 @@ import {
 	statusLineAccountLabel,
 	saveClaudeUsage,
 } from "../commands/statusline";
+
+const fsFaults = vi.hoisted(() => ({ rmSync: null as null | (() => never) }));
+vi.mock("node:fs", async (importOriginal) => {
+	const real = await importOriginal<typeof import("node:fs")>();
+	return { ...real, rmSync: (...args: Parameters<typeof real.rmSync>) => (fsFaults.rmSync ?? real.rmSync)(...args) };
+});
 
 let tmp: string;
 let projectDir: string;
@@ -134,6 +141,29 @@ describe("runOriginalStatusLine", () => {
 		const started = Date.now();
 		expect(runOriginalStatusLine({ command: "echo seg; (sleep 5 &)" }, "", tmp)).toBe("seg");
 		expect(Date.now() - started).toBeLessThan(1500);
+	});
+
+	it("returns what a command printed before it timed out", () => {
+		const started = Date.now();
+		expect(runOriginalStatusLine({ command: "echo partial; sleep 5" }, "", tmp, 200)).toBe("partial");
+		expect(Date.now() - started).toBeLessThan(1500);
+	});
+
+	it("caps the output at 1 MiB", () => {
+		const out = runOriginalStatusLine({ command: "head -c 3000000 /dev/zero | tr '\\0' x" }, "", tmp);
+		expect(out.length).toBe(1024 * 1024);
+	});
+
+	// Windows: a background job still holding the output file makes the cleanup fail with EBUSY.
+	it("still returns the output when removing its temp dir throws", () => {
+		fsFaults.rmSync = () => {
+			throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+		};
+		try {
+			expect(runOriginalStatusLine({ command: "echo seg" }, "", tmp)).toBe("seg");
+		} finally {
+			fsFaults.rmSync = null;
+		}
 	});
 });
 

@@ -21,7 +21,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { withFileLock } from "../../bun/file-lock";
@@ -107,7 +107,12 @@ const ORIGINAL_STATUSLINE_MAX_OUTPUT = 1024 * 1024;
  * so a script that refreshes a cache in the background (`(update &)`) would hold every render
  * until the timeout. A file is done when the shell exits.
  */
-export function runOriginalStatusLine(original: OriginalStatusLine, input: string, cwd: string | null): string {
+export function runOriginalStatusLine(
+	original: OriginalStatusLine,
+	input: string,
+	cwd: string | null,
+	timeoutMs: number = ORIGINAL_STATUSLINE_TIMEOUT_MS,
+): string {
 	let dir: string | null = null;
 	try {
 		dir = mkdtempSync(join(tmpdir(), "dev3-statusline-"));
@@ -119,17 +124,41 @@ export function runOriginalStatusLine(original: OriginalStatusLine, input: strin
 				stdio: ["pipe", fd, "ignore"],
 				cwd: cwd && existsSync(cwd) ? cwd : undefined,
 				env: { ...process.env, [STATUSLINE_NESTED_ENV]: "1" },
-				timeout: ORIGINAL_STATUSLINE_TIMEOUT_MS,
+				timeout: timeoutMs,
 			});
 		} finally {
 			closeSync(fd);
 		}
-		return readFileSync(outPath, "utf-8").slice(0, ORIGINAL_STATUSLINE_MAX_OUTPUT).replace(/\s+$/, "");
+		return readCapped(outPath, ORIGINAL_STATUSLINE_MAX_OUTPUT).replace(/\s+$/, "");
 	} catch {
 		// original statusLine crashed/timed out — show only our segment
 		return "";
 	} finally {
-		if (dir) rmSync(dir, { recursive: true, force: true });
+		// On Windows a leftover background job still holds the file (EBUSY); a stray temp dir is
+		// cheaper than losing the whole status line to a throw that replaces the return.
+		if (dir) {
+			try {
+				rmSync(dir, { recursive: true, force: true });
+			} catch {}
+		}
+	}
+}
+
+/** Reads at most `maxBytes`, so a runaway command that filled the file never lands in memory whole. */
+function readCapped(path: string, maxBytes: number): string {
+	const fd = openSync(path, "r");
+	try {
+		const size = Math.min(fstatSync(fd).size, maxBytes);
+		const buf = Buffer.alloc(size);
+		let length = 0;
+		while (length < size) {
+			const n = readSync(fd, buf, length, size - length, length);
+			if (n === 0) break;
+			length += n;
+		}
+		return buf.subarray(0, length).toString("utf-8");
+	} finally {
+		closeSync(fd);
 	}
 }
 
