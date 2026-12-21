@@ -28,12 +28,8 @@ function args(flags: Record<string, string> = {}): ParsedArgs {
 
 /** Run the command; returns the exit code it asked for, or null when it returned normally. */
 async function run(flags: Record<string, string>, context: CliContext | null = ctx): Promise<number | null> {
-	return runParsed(args(flags), context);
-}
-
-async function runParsed(parsed: ParsedArgs, context: CliContext | null = ctx): Promise<number | null> {
 	try {
-		await handlePrWatch(parsed, "/tmp/x.sock", context);
+		await handlePrWatch(args(flags), "/tmp/x.sock", context);
 		return null;
 	} catch (err) {
 		const match = /^EXIT_(\d+)$/.exec((err as Error).message);
@@ -197,7 +193,7 @@ describe("dev3 pr watch", () => {
 	});
 
 	it("refuses a repeated --until without calling the app", async () => {
-		expect(await runParsed(parseArgs(["--until", "ci", "--until", "merged"]))).toBe(3);
+		await expect(handlePrWatch(parseArgs(["--until", "ci", "--until", "merged"]), "/tmp/x.sock", ctx)).rejects.toThrow("EXIT_3");
 		expect(stderr).toContain("--until takes one value; list both as --until ci,merged.");
 		expect(send).not.toHaveBeenCalled();
 	});

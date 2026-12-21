@@ -161,7 +161,7 @@ export function prWatchSubscriberKey(watch: PrWatch): string {
  * Keyed by pane, not process: an agent resumed in its pane replaces its own old watch; other panes' watches stay.
  */
 export function upsertPrWatch(watches: readonly PrWatch[], next: PrWatch): PrWatch[] {
-	const pane = (watch: PrWatch) => watch.author?.paneId ?? "";
-	const sameSlot = (watch: PrWatch) => watch.until === next.until && watchTarget(watch) === watchTarget(next) && pane(watch) === pane(next);
+	const sameSlot = (watch: PrWatch) =>
+		watch.until === next.until && watchTarget(watch) === watchTarget(next) && watch.author?.paneId === next.author?.paneId;
 	return [...watches.filter((watch) => !sameSlot(watch)), next];
 }
