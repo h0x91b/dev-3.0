@@ -90,6 +90,7 @@ const SCENARIOS = [
 	"thinking-level",
 	"edit-message",
 	"context-limits",
+	"luna-compact",
 	"steer",
 	"recall-steer",
 ] as const;
@@ -565,6 +566,39 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			]);
 			expect(out.transcriptText).toContain("hello-from-tool");
 			expect(out.transcriptText).toContain("# contract worktree");
+		});
+	});
+
+	describe("Luna summaries", () => {
+		type Run = { outcome: string; calls: string[][]; saved: unknown[][] };
+		const runs = () => output<Record<"own" | "manual" | "fallback" | "abort" | "auto", Run>>("luna-compact");
+		const luna = ["gpt-6.10-luna", "summary"];
+		const work = ["fake-compact", "work"];
+
+		it("routes only the summary and resumes on the original model", () => {
+			expect(runs().own).toEqual({ outcome: "settled", calls: [work, work, work, luna, work], saved: [[true, 25, luna[0]]] });
+		});
+
+		it("uses Luna for both parts of a manual split and saves combined usage once", () => {
+			expect(runs().manual).toEqual({ outcome: "settled", calls: [luna, luna], saved: [[true, 25, luna[0]], [true, 50, luna[0]]] });
+		});
+
+		it("falls back through pi after one rejected request, preserving the previous checkpoint", () => {
+			const regular = ["fake-compact", "summary"];
+			expect(runs().fallback).toEqual({ outcome: "settled", calls: [luna, regular, regular], saved: [[true, 25, luna[0]], [false, 50, null]] });
+		});
+
+		it("carries the file list from a Luna checkpoint through a later default compaction", () => {
+			expect(output<{ files: string[][] }>("luna-compact").files).toEqual([["chunks.txt"], ["chunks.txt"]]);
+		});
+
+		it("never falls back or appends a checkpoint after cancellation", () => {
+			expect(runs().abort).toEqual({ outcome: "aborted", calls: [work, work, work, luna], saved: [] });
+		});
+
+		it("uses Luna at the automatic threshold, leaving the tool loop on its own model", () => {
+			const read = ["fake-read-big", "work"];
+			expect(runs().auto).toEqual({ outcome: "settled", calls: [read, luna, read], saved: [[true, 25, luna[0]]] });
 		});
 	});
 

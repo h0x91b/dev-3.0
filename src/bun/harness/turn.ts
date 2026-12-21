@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
 import { METER_CUSTOM_TYPE, meterExtension, recordMeterLimits, subscriptionProviders } from "./meter";
 import { QUESTION_NOTE_EXTENSION, questionNoteExtension } from "./question-note";
@@ -685,6 +686,7 @@ export function startHarnessTurn(
 				// A subagent runs one short task: it has no long history to manage.
 				...(request.subagent ? [] : [{ name: CONTEXT_EXTENSION, factory: contextExtension((queued) => (cleanupQueued = queued)) }]),
 				...(compact ? [{ name: COMPACT_EXTENSION, factory: compact.factory }] : []),
+				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined) },
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
 				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore }) },
 			],
