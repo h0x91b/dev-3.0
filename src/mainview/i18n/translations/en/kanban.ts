@@ -30,6 +30,8 @@ const kanban = {
 	"kanban.columnAgentNoTerminal": "Can't start the \"{columnName}\" agent: this task's terminal isn't running. Open the task to start it, then try again.",
 	"kanban.columnAgentNoTerminalMoved": "Can't start the \"{columnName}\" agent: this task's terminal isn't running, so the task was moved to {status}. Open the task to start its terminal, then move it back.",
 	"kanban.launchAccountRemoved": "The account this task used was removed — launched on the default account.",
+	"kanban.claudeFolderLoginExposed": "This project's own Claude folder is not used: git would track its login file (.claude/.credentials.json), so agents run on ~/.claude. Untrack that file and remove any .gitignore line that un-ignores it.",
+	"kanban.claudeFolderGitError": "This project's own Claude folder is not used: git could not check whether it ignores the login file, so agents run on ~/.claude. Run git status in the project to see why (on WSL often a safe.directory entry).",
 	"kanban.cleanupFailed": "Cleanup script failed (exit {code}). Leftovers may remain — see the task's notes.",
 	"kanban.cleanupFailedDeleted": "Cleanup script failed (exit {code}). Leftovers may remain.",
 	"kanban.cleanupTimedOut": "Cleanup script ran past {minutes} min and was stopped. Leftovers may remain — see the task's notes.",
