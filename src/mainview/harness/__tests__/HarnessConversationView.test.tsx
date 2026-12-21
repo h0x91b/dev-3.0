@@ -3446,3 +3446,60 @@ describe("steering a running turn and queueing for after it", () => {
 		expect(await screen.findByTestId("harness-steered")).toBeInTheDocument();
 	});
 });
+
+describe("an opened thought reads as a reply", () => {
+	const card = '```dev3\n<div class="card fixed"><span class="pill success">checked</span><script>alert(1)</script></div>\n```';
+	const thought = (text: string, over: object = {}) =>
+		conversation({ messages: [{ id: "u1", at: "", role: "user", text: "sum" }, { id: "a1", at: "", role: "assistant", blocks: [{ kind: "thinking", text, durationMs: 3_000, ...over }, { kind: "text", text: "5" }] }] });
+	const openThought = async (name: RegExp | string) => {
+		fireEvent.click(await screen.findByRole("button", { name }));
+		return screen.getByTestId("harness-thinking");
+	};
+
+	it("renders a stored thought's Markdown and dev3 card, sanitized, in its own small muted type", async () => {
+		request.getHarnessConversation.mockResolvedValue(thought(`**Computing 2+3 separately**\n\n- take \`2\`\n- add *3*\n\n${card}\n\n<b>literal</b>`));
+		renderView();
+		const box = await openThought("Thought for 3s");
+		expect(within(box).getByText("Computing 2+3 separately").tagName).toBe("STRONG");
+		expect(within(box).getAllByRole("listitem")).toHaveLength(2);
+		expect(within(box).getByText("2").tagName).toBe("CODE");
+		expect(within(box).getByText("3").tagName).toBe("EM");
+		const block = await within(box).findByTestId("harness-ui-block");
+		expect(block.querySelector(".card")!.className).toBe("card");
+		expect(block.querySelector("script")).toBeNull();
+		expect(box.querySelector("b")).toBeNull();
+		expect(box).toHaveTextContent("<b>literal</b>");
+		expect(box.textContent).not.toMatch(/\*\*|```/);
+		expect(within(box).getByTestId("harness-reply-markdown")).toHaveClass("dev3-reply-compact", "text-xs", "text-fg-3");
+		// The disclosure, its heading and the shortened notice stay as they were.
+		expect(screen.getByRole("button", { name: "Thought for 3s" })).toHaveAttribute("aria-expanded", "true");
+	});
+
+	it("keeps an ordinary code fence as code, a redacted thought hidden, and the shortened notice above the text", async () => {
+		const stored = thought("```html\n<div class=\"card\">x</div>\n```", { shortened: true });
+		const reply = stored.messages[1] as Extract<HarnessConversation["messages"][number], { role: "assistant" }>;
+		reply.blocks.splice(1, 0, { kind: "thinking", text: "", redacted: true });
+		request.getHarnessConversation.mockResolvedValue(stored);
+		renderView();
+		const box = await openThought("Thought for 3s");
+		expect(screen.getByTestId("harness-thinking-hidden")).toBeInTheDocument();
+		const notice = within(box).getByText(/^Shortened:/);
+		expect(notice.compareDocumentPosition(within(box).getByTestId("harness-reply-markdown")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(within(box).queryByTestId("harness-ui-block")).toBeNull();
+		expect(within(box).getByTestId("harness-reply-code")).toHaveAttribute("data-language", "html");
+	});
+
+	it("draws a placeholder while a streamed thought's dev3 fence is still open, then the finished card", async () => {
+		renderView();
+		await screen.findByRole("textbox", { name: "Message" });
+		push({ runId: "run-1", kind: "turn-started", prompt: "sum", at: "" });
+		push({ runId: "run-1", kind: "thinking-delta", delta: "**Plan**\n\n```dev3\n<div class=\"card\"><span class=\"pill\">half" });
+		const box = await openThought("Thinking…");
+		expect(within(box).getByText("Plan").tagName).toBe("STRONG");
+		expect(within(box).getByTestId("harness-ui-block-pending")).toBeInTheDocument();
+		expect(box).not.toHaveTextContent("half");
+		push({ runId: "run-1", kind: "thinking-delta", delta: " done</span></div>\n```\n" });
+		expect(await within(box).findByTestId("harness-ui-block")).toHaveTextContent("half done");
+		expect(within(box).queryByTestId("harness-ui-block-pending")).toBeNull();
+	});
+});
