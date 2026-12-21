@@ -121,6 +121,32 @@ describe("```dev3 inline UI blocks in a harness reply", () => {
 		expect(card.querySelectorAll("li")).toHaveLength(2);
 	});
 
+	it("streams a group card by card in source order and finishes with the same group and cards in place", async () => {
+		const open = (html: string) => reply(`Three ways to fix it:\n\n\`\`\`dev3\n${html}`, true);
+		const card = (n: number) => `<div class="card"><h3>Option ${n}</h3><p>Body ${n}.</p></div>`;
+		const { rerender } = render(open(`<div class="group">${card(1)}<div class="card"><h3>Opt`));
+		const block = await screen.findByTestId("harness-ui-block");
+		const group = block.querySelector(".group")!;
+		expect(group).not.toBeNull();
+		expect(group.children).toHaveLength(1);
+		expect(screen.queryByText(/<div|Opt$/)).toBeNull();
+
+		rerender(open(`<div class="group">${card(1)}${card(2)}<div class="card"><h3>Option 3</h3><p>Bo`));
+		await waitFor(() => expect(group.children).toHaveLength(3));
+		const [first, second] = [...group.children];
+		expect([...group.querySelectorAll("h3")].map((h) => h.textContent)).toEqual(["Option 1", "Option 2", "Option 3"]);
+		expect(group.children[2]).toHaveTextContent(/^Option 3$/);
+
+		rerender(reply(fence(`<div class="group">${card(1)}${card(2)}${card(3)}</div>`), true));
+		await waitFor(() => expect(screen.queryByTestId("harness-ui-block-pending")).toBeNull());
+		expect(screen.getByTestId("harness-ui-block")).toBe(block);
+		expect(block.querySelector(".group")).toBe(group);
+		expect(group.children[0]).toBe(first);
+		expect(group.children[1]).toBe(second);
+		expect(group.children[2]).toHaveTextContent("Option 3Body 3.");
+		expect(block.querySelectorAll(".group")).toHaveLength(1);
+	});
+
 	it("says a block past the size cap will show as source, instead of silently dropping what it drew", async () => {
 		const open = (html: string) => reply(`\`\`\`dev3\n${html}`, true);
 		const { rerender } = render(open("<p>early</p><p>x"));

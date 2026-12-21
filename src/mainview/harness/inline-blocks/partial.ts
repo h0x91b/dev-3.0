@@ -4,6 +4,7 @@ import { MAX_BLOCK_SOURCE_CHARS, sanitizeBlock, type SanitizedBlock } from "./sa
 
 interface LocatedNode {
 	nodeName: string;
+	value?: string;
 	childNodes?: LocatedNode[];
 	sourceCodeLocation?: { startOffset: number; endOffset: number; endTag?: { endOffset: number } } | null;
 }
@@ -31,6 +32,8 @@ function cutIn(nodes: LocatedNode[], depth: number): number {
 		// Both, not either: parse5 rebuilds a formatting element left open across a `</p>` as a new sibling that
 		// carries the original tag's earlier offset, and preferring that would move the cut backwards.
 		const closed = Math.max(bySibling, node.sourceCodeLocation?.endTag?.endOffset ?? -1);
+		// Indentation alone draws nothing: counting it would draw a card that has only just opened as an empty frame.
+		if (node.nodeName === "#text" && !node.value?.trim()) return;
 		if (closed > end) end = closed;
 		else if (index === nodes.length - 1 && depth < MAX_DESCENT && DESCEND.has(node.nodeName)) {
 			end = Math.max(end, cutIn(node.childNodes ?? [], depth + 1));

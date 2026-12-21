@@ -42,6 +42,8 @@ Default to inline UI for:
 
 Prefer cards, stats, pills, progress bars, callouts, checklists and comparison tables over their Markdown equivalents, with a visual hierarchy that can be scanned in seconds.
 
+When a reply has two or three related but independent sections of the same kind (options, findings, risks, workstreams), put them in one \`group\` so they sit side by side (\`group pair\` for exactly two); dev3 fits them to the chat width, so never guess the screen. Steps, cause and effect and anything read in order stay prose or a list, and tables and code stay full width.
+
 Keep conversational replies, explanations, reasoning and code in prose or Markdown. Mix prose and UI naturally, and never repeat the same information in both.
 
 Do not force UI into trivial answers or add decorative clutter: one or two well-designed blocks are usually enough. Put secondary information in expandable details.
@@ -52,7 +54,7 @@ const RICH = `You are responding inside a graphical application, not a terminal,
 
 Use inline UI for progress and status updates, completion summaries, metrics and before/after results, comparisons and trade-offs, plans, checklists and verification steps, test results, findings and recommendations, and any set of labelled facts.
 
-Reach for cards, stats, pills, progress bars, callouts, checklists and comparison tables first; Markdown lists and tables are the fallback. Several blocks in one reply are fine when each carries different information.
+Reach for cards, stats, pills, progress bars, callouts, checklists and comparison tables first; Markdown lists and tables are the fallback. Several blocks in one reply are fine when each carries different information. Set related independent sections of the same kind (options, findings, risks, workstreams) side by side in a \`group\` (\`group pair\` for exactly two), which dev3 fits to the chat width; keep anything read in order as prose or a list, and tables and code full width.
 
 Keep short conversational replies, reasoning and code in prose or Markdown, and never repeat the same information in both. Put secondary information in expandable details.`;
 
