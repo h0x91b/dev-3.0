@@ -156,7 +156,9 @@ function useWatchText() {
 	return (watch: PrStatusEvent["watch"]): string | null => {
 		if (!watch) return null;
 		if (watch.remaining.length === 0) return t("harness.event.watchEnded");
-		const names = watch.remaining.map((each) => (WATCH_KEYS[each] ? t(WATCH_KEYS[each]) : each));
+		// A `ci,merged` watch waits for both, so it reads as CI and the merge.
+		const kinds = [...new Set(watch.remaining.flatMap((each) => each.split(",")))];
+		const names = kinds.map((each) => (WATCH_KEYS[each] ? t(WATCH_KEYS[each]) : each));
 		return t("harness.event.watchActive", { watches: new Intl.ListFormat(locale, { type: "conjunction" }).format(names) });
 	};
 }
@@ -207,6 +209,11 @@ function PrStatusCard({ event, projectId, taskId }: { event: PrStatusEvent } & S
 					</li>
 				))}
 			</ul>
+			{event.nextStep && (
+				<p className="mt-1.5 text-xs text-fg-3 text-pretty" data-testid="harness-event-pr-next-step">
+					<span className="font-medium">{t("harness.event.toAgent")}</span> <Refs text={event.nextStep} projectId={projectId} taskId={taskId} />
+				</p>
+			)}
 			{url && (
 				<a href={url} target="_blank" rel="noopener noreferrer" className="mt-1.5 inline-block break-all text-xs text-accent hover:text-accent-emphasis" data-testid="harness-event-pr-url">
 					{url}
