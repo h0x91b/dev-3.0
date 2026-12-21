@@ -245,8 +245,8 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "file-preview-search", primary: [mod("KeyF")], descKey: "keymap.shortcut.filePreviewSearch", category: "view", conflictGroup: "file-preview" },
 	// Only the focused review composer listens, so it cannot shadow an app combo.
 	{ id: "review-comment-send", primary: [mod("Enter")], descKey: "keymap.shortcut.reviewCommentSend", category: "create", conflictGroup: "review-composer" },
-	// Only an empty dev3 composer listens (H8 item 8). Plain ↑ belongs to the prompt history.
-	{ id: "harness-edit-last", primary: [{ code: "ArrowUp", mods: ["Shift"] }], descKey: "keymap.shortcut.harnessEditLast", category: "create", conflictGroup: "harness-composer" },
+	// Only an empty dev3 composer listens (H8 item 8). Plain ↑ is the prompt history, ⇧↑ the effort step.
+	{ id: "harness-edit-last", primary: [{ code: "ArrowUp", mods: ["Alt", "Shift"] }], descKey: "keymap.shortcut.harnessEditLast", category: "create", conflictGroup: "harness-composer" },
 	// Only from the caret's first (↑) or last (↓) line of the dev3 composer, so multi-line text still moves the caret.
 	{ id: "harness-history-prev", primary: [{ code: "ArrowUp", mods: [] }], descKey: "keymap.shortcut.harnessHistoryPrev", category: "create", conflictGroup: "harness-composer" },
 	{ id: "harness-history-next", primary: [{ code: "ArrowDown", mods: [] }], descKey: "keymap.shortcut.harnessHistoryNext", category: "create", conflictGroup: "harness-composer" },

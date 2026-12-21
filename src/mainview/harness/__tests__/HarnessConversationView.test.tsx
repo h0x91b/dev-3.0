@@ -3272,19 +3272,39 @@ describe("editing the newest message (H8 item 8)", () => {
 		expect(screen.queryByTestId("harness-editing")).toBeNull();
 	});
 
-	it("edits on ⇧↑ in an empty message box, and only there", async () => {
+	it("edits on ⌥⇧↑ in an empty message box, and only there", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
 		renderView();
 		await screen.findByText("second reply");
 		// Focused, as in the app: a bare key in a focused field is normally left to typing.
 		input().focus();
 		fireEvent.change(input(), { target: { value: "typed" } });
-		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", shiftKey: true });
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", altKey: true, shiftKey: true });
 		expect(screen.queryByTestId("harness-editing")).toBeNull();
 		fireEvent.change(input(), { target: { value: "" } });
-		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", shiftKey: true });
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", altKey: true, shiftKey: true });
 		expect(screen.getByTestId("harness-editing")).toBeInTheDocument();
 		expect(input().value).toBe("second ask");
+	});
+
+	it("gives ⇧↑ in an empty box to the effort step and ⌥⇧↑ to edit-last, never both at once", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000, thinkingLevels: ["off", "low", "high"] }]);
+		renderView();
+		await screen.findByText("second reply");
+		await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalled());
+		input().focus();
+		fireEvent.keyDown(input(), { key: "ArrowDown", code: "ArrowDown", shiftKey: true });
+		expect(request.setHarnessThinkingLevel).toHaveBeenCalledTimes(1);
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", shiftKey: true });
+		expect(request.setHarnessThinkingLevel).toHaveBeenCalledTimes(2);
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", altKey: true, shiftKey: true, isComposing: true });
+		expect(screen.queryByTestId("harness-editing")).toBeNull();
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", altKey: true, shiftKey: true });
+		expect(screen.getByTestId("harness-editing")).toBeInTheDocument();
+		expect(request.setHarnessThinkingLevel).toHaveBeenCalledTimes(2);
 	});
 
 	it("keeps the edit when the host refuses it, and says why", async () => {
@@ -4153,7 +4173,7 @@ describe("steering a running turn and queueing for after it", () => {
 		expect(request.steerHarnessMessage).not.toHaveBeenCalled();
 	});
 
-	it("takes the newest queued message of the user's own back into an empty box with ⇧↑, whatever the tray order, asking once", async () => {
+	it("takes the newest queued message of the user's own back into an empty box with ⌥⇧↑, whatever the tray order, asking once", async () => {
 		// Reordered: the newest sits first, so the tray's last own row is the older one (review 2744 nit 4).
 		const queue = { ...NO_QUEUE, items: [queueItem("q2", "newer", { at: "2026-12-20T10:00:02.000Z" }), queueItem("q1", "older", { at: "2026-12-20T10:00:01.000Z" }), queueItem("c1", "from the coordinator", { kind: "agent" })] };
 		request.getHarnessConversation.mockResolvedValue(running({ queue }));
@@ -4161,8 +4181,8 @@ describe("steering a running turn and queueing for after it", () => {
 		request.takeQueuedHarnessMessage.mockReturnValue(new Promise((resolve) => (answer = resolve)));
 		renderView();
 		await screen.findByTestId("harness-queue-tray");
-		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", shiftKey: true });
-		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", shiftKey: true });
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", altKey: true, shiftKey: true });
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", altKey: true, shiftKey: true });
 		// A second ↑ while the first is in flight asks for nothing more (review 2744 nit 5).
 		expect(request.takeQueuedHarnessMessage).toHaveBeenCalledTimes(1);
 		expect(request.takeQueuedHarnessMessage).toHaveBeenCalledWith({ ...ids, id: "q2" });

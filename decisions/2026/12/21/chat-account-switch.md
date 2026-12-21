@@ -37,7 +37,9 @@ choice change.
   the title and shows no thumb, only a mark where Default runs. Steps from Default start at that level: the account's
   `modelThinkingLevels` / `defaultThinkingLevel` (sent as `choice.effortDefaults`), else pi's medium, clamped like pi.
 - Shift+↑/↓ in the message box steps the same effort (keymap `harness-effort-up/down`, exact modifiers, not while
-  composing or with the suggestion menu open). A model with no levels keeps the keys for selecting text.
+  composing or with the suggestion menu open), also in an empty box. A model with no levels keeps the keys for selecting
+  text. That took ⇧↑ from edit-last (`harness-edit-last`, PR 2803), which moved to ⌥⇧↑ in an empty box: the user asked
+  for ⇧↑/⇧↓ on effort after that PR shipped, and edit-last is the rarer, empty-box-only action.
   `usePendingEffort` makes the newest pick lead the RPC-saved level, so held keys never step from a stale one.
   The bun side applies one task's model, effort and account edits one at a time in arrival order (`inChoiceOrder`):
   parallel read-modify-writes were measured storing an older pick than the last one sent.
