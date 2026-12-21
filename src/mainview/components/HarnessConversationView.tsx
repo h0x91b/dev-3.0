@@ -4,7 +4,8 @@ import { type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useE
 import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
-import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
+import { CopyButton, type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
+import { replyTurns, turnMarkdown } from "../harness/message-markdown";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { useLastSeenMarker } from "../harness/last-seen";
 import { runCallMessages, runLastMessages } from "../harness/run-scope";
@@ -114,6 +115,10 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 
 type MessageRow = { kind: "text"; text: string } | HarnessAgentMessagePart | Dev3Event;
 
+/** A message's own actions show on hover or focus inside it, and always on touch, where there is no hover. */
+const ROW_ACTION_REVEAL = "opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 max-sm:opacity-100 [@media(pointer:coarse)]:opacity-100";
+const TURN_ACTION_REVEAL = "opacity-0 transition-opacity duration-150 focus-visible:opacity-100 group-hover/turn:opacity-100 group-focus-within/turn:opacity-100 max-sm:opacity-100 [@media(hover:none)]:opacity-100";
+
 /**
  * A user-role turn's rows in order: the host's parts, with each text part split at the dev3 envelopes in it (PR
  * status, board, agent and artifact messages). Text with no envelope is kept exactly as it was; around envelopes, the
@@ -206,18 +211,23 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 								)}
 								{index === imagesAt && <MessageFolds folds={folds} />}
 							</div>
-							{onEdit && !editing && (
-								// Shown on hover or focus; always on touch, where there is no hover.
-								<button
-									type="button"
-									onClick={onEdit}
-									aria-label={t("harness.editMessage")}
-									title={t("harness.editMessage")}
-									className={`ghost flex shrink-0 items-center justify-center rounded-md p-1.5 text-fg-muted opacity-0 transition-opacity hover:text-fg focus-visible:opacity-100 group-hover:opacity-100 max-sm:opacity-100 [@media(pointer:coarse)]:opacity-100 ${TOUCH_TARGET}`}
-									data-testid="harness-edit-message"
-								>
-									<HarnessIcon name="square-pen" className="size-3.5" />
-								</button>
+							{(part.text.trim() || (onEdit && !editing)) && (
+								<div className="flex shrink-0 items-center">
+									{part.text.trim() && <CopyButton text={part.text} label={t("harness.copyMessage")} testId="harness-copy-message" className={ROW_ACTION_REVEAL} />}
+									{onEdit && !editing && (
+										// Shown on hover or focus; always on touch, where there is no hover.
+										<button
+											type="button"
+											onClick={onEdit}
+											aria-label={t("harness.editMessage")}
+											title={t("harness.editMessage")}
+											className={`ghost flex shrink-0 items-center justify-center rounded-md p-1.5 text-fg-muted hover:text-fg ${ROW_ACTION_REVEAL} ${TOUCH_TARGET}`}
+											data-testid="harness-edit-message"
+										>
+											<HarnessIcon name="square-pen" className="size-3.5" />
+										</button>
+									)}
+								</div>
 							)}
 						</article>
 					)}
@@ -636,6 +646,10 @@ export interface AgentMessageProps {
 	newestTurn?: boolean;
 	/** Approved MCP servers its turn could not use, when this is the last message it wrote. */
 	mcpProblems?: HarnessMcpProblem[];
+	/** The Markdown its turn wrote, when this is the turn's last message: "Copy as Markdown" goes under it. */
+	copyText?: string;
+	/** Copy shows at rest, not only on hover: the newest reply. */
+	copyResting?: boolean;
 }
 
 /** A progress push renews the whole overlay; a message re-renders only when one of its own tools changed (review 2571 n6). */
@@ -671,7 +685,7 @@ export function McpTurnNote({ problems }: { problems: HarnessMcpProblem[] }) {
 	);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, streaming = false, error, stopped = false, dropped = false, pendingQuestion = null, questionAnswer, questionAnsweredAt, at = null, day = false, glyph = null, turnStats, newestTurn = false, mcpProblems }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, streaming = false, error, stopped = false, dropped = false, pendingQuestion = null, questionAnswer, questionAnsweredAt, at = null, day = false, glyph = null, turnStats, newestTurn = false, mcpProblems, copyText, copyResting = false }: AgentMessageProps) {
 	const t = useT();
 	const ownScope = useContext(ItemScopeContext);
 	const answeredId = questionAnswer === undefined ? null : lastQuestionId(blocks);
@@ -741,7 +755,13 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 				{stopped && !turnStats && <p className="text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
 				{dropped && <ContextMarker label={t("harness.droppedFromContext")} testId="harness-dropped" />}
 				{mcpProblems && mcpProblems.length > 0 && <McpTurnNote problems={mcpProblems} />}
-				{turnStats && <TurnFooter stats={turnStats} newest={newestTurn} stopped={stopped} />}
+				{(turnStats || copyText) && (
+					// The turn's own line: Copy first, where the eye leaves the reply, then its figures.
+					<div className="flex min-h-7 items-center gap-2" data-testid="harness-turn-actions">
+						{copyText && <CopyButton text={copyText} label={t("harness.copyAsMarkdown")} testId="harness-copy-reply" className={`-ms-1.5 ${copyResting ? "" : TURN_ACTION_REVEAL}`} />}
+						{turnStats && <TurnFooter stats={turnStats} newest={newestTurn} stopped={stopped} />}
+					</div>
+				)}
 			</article>
 		</StreamRow>
 	);
@@ -1191,6 +1211,16 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		};
 	}, [ended, unsent, failed]);
 
+	// Each ended turn's reply as Markdown, keyed by its last message: joined once per transcript, not per streamed delta.
+	const replyCopies = useMemo(() => {
+		const copies = new Map<number, string>();
+		for (const [end, indices] of replyTurns(messages, runStarts, runningNow)) {
+			const text = turnMarkdown(messages, indices);
+			if (text) copies.set(end, text);
+		}
+		return copies;
+	}, [messages, runStarts, runningNow]);
+
 	if (state.status === "loading") {
 		return (
 			<section data-testid="harness-conversation-view" className="flex h-full w-full items-center justify-center bg-base text-xs text-fg-muted" aria-busy="true">
@@ -1286,6 +1316,15 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const timeOf = gutterTimes();
 	const speaker = gutterSpeakers();
 	let joinedUntil = -1;
+	const newestCopy = Math.max(-1, ...replyCopies.keys());
+	// A row standing for several merged messages carries the copy of a turn that ends inside it.
+	const replyCopy = (first: number, last: number) => {
+		for (let index = last; index >= first; index--) {
+			const text = replyCopies.get(index);
+			if (text) return { copyText: text, copyResting: index === newestCopy };
+		}
+		return {};
+	};
 	const messageRows = messages.map((message, index) => {
 		if (folded.has(index) || index <= joinedUntil) return null;
 		// pi keeps failed attempts for accounting. A later reply or the current recovery notice supersedes them.
@@ -1350,6 +1389,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					turnStats={turnEnds.has(index) ? runStats[turnEnds.get(index) as string] : undefined}
 					newestTurn={turnEnds.get(index) === newestEnded}
 					mcpProblems={turnEnds.has(index) ? state.conversation.runMcp?.[turnEnds.get(index) as string] : undefined}
+					{...replyCopy(index, run?.last ?? index)}
 				/>
 				{waitsHere && pendingApproval.expired && <StreamRow><ApprovalCard approval={pendingApproval} onDecide={decideApproval} /></StreamRow>}
 			</ItemScopeContext.Provider>

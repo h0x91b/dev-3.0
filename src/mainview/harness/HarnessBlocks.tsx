@@ -10,6 +10,7 @@ import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
 import { useLocale, useT } from "../i18n";
 import { visibleApprovalText, visibleBidi } from "../../shared/visible-text";
 import { copyTextToClipboard } from "../utils/clipboard";
+import { toast } from "../toast";
 import { failureExcerpt, namesFailure } from "./failure-excerpt";
 import { formatDuration, toolCount } from "./tool-outcome";
 import { InlineToolsContext, ItemScopeContext, itemPanelId, openHarnessItem, publishHarnessItem, scopedItemId, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
@@ -98,7 +99,17 @@ export function toolCopyText(name: string, args: Record<string, unknown>, result
 	return result?.text ?? tail ?? "";
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
+interface CopyButtonProps {
+	/** What goes on the clipboard; a function is read at the click, so a long reply is joined only when copied. */
+	text: string | (() => string);
+	label: string;
+	testId?: string;
+	/** Extra classes, e.g. how the button shows on hover only. */
+	className?: string;
+}
+
+/** An icon button that copies `text` and says, on screen and to a screen reader, whether it did. */
+export function CopyButton({ text, label, testId = "harness-tool-copy", className = "" }: CopyButtonProps) {
 	const t = useT();
 	const [copied, setCopied] = useState<boolean | null>(null);
 	useEffect(() => {
@@ -112,15 +123,24 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 			<button
 				type="button"
 				aria-label={said}
-				onClick={() => void copyTextToClipboard(text).then(setCopied)}
-				className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-3 hover:bg-raised-hover hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:size-[44px] [@media(pointer:coarse)]:size-[44px]"
-				data-testid="harness-tool-copy"
+				onClick={() =>
+					void copyTextToClipboard(typeof text === "function" ? text() : text).then((ok) => {
+						setCopied(ok);
+						// On touch there is no tooltip to read: a failure is said in words too.
+						if (!ok) toast.error(t("harness.copyFailed"));
+					})
+				}
+				className={`flex size-7 shrink-0 select-none items-center justify-center rounded-md text-fg-3 hover:bg-raised-hover hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:size-[44px] [@media(pointer:coarse)]:size-[44px] ${className}`}
+				data-testid={testId}
+				data-copied={copied === null ? undefined : String(copied)}
 			>
-				{copied ? <HarnessIcon name="check-check" className="size-3.5" /> : (
+				{copied ? <HarnessIcon name="check-check" className="size-3.5 text-success" /> : copied === false ? <HarnessIcon name="triangle-alert" className="size-3.5 text-danger" /> : (
 					<svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
 						<rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" />
 					</svg>
 				)}
+				{/* The label changes under focus, which not every screen reader repeats: the outcome is also announced. */}
+				<span role="status" className="sr-only">{copied === null ? "" : said}</span>
 			</button>
 		</Tooltip>
 	);

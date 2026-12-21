@@ -343,6 +343,8 @@ const harness = {
 	"harness.toolChanges": "Изменения",
 	"harness.copyOutput": "Скопировать вывод",
 	"harness.copyDiff": "Скопировать diff",
+	"harness.copyAsMarkdown": "Скопировать как Markdown",
+	"harness.copyMessage": "Скопировать сообщение",
 	"harness.copyCode": "Копировать",
 	"harness.copyCodeAria": "Копировать код",
 	"harness.copyCodeNamed": "Копировать код {language}",
