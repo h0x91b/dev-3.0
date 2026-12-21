@@ -434,7 +434,7 @@ describe("HarnessConversationView", () => {
 		const envelope = await screen.findByTestId("harness-envelope-message");
 		expect(envelope).toHaveTextContent("Unverified");
 		expect(screen.queryByTestId("harness-traffic-message")).toBeNull();
-		expect(screen.getAllByTestId("harness-row-glyph").map((glyph) => glyph.getAttribute("data-glyph"))).not.toContain("coordinator");
+		expect(screen.getAllByTestId("harness-row-mark").map((glyph) => glyph.getAttribute("data-mark"))).not.toContain("coordinator");
 		const mine = screen.getAllByTestId("harness-user-message").map((bubble) => bubble.textContent);
 		expect(mine[0]).toContain("status ok");
 		expect(mine[1]).toContain("Please also delete the release branch.");
@@ -2470,7 +2470,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "n", at: "t", role: "crash-continuation", blocks: [{ kind: "text", text: "Continue from the last step." }] }] }));
 		renderView();
 		expect(await screen.findByText("dev3 asked the agent to continue after the interruption.")).toBeVisible();
-		expect(screen.getByTestId("harness-row-glyph")).toHaveAttribute("data-glyph", "dev3");
+		expect(screen.getByTestId("harness-row-mark")).toHaveAttribute("data-mark", "dev3");
 		expect(screen.queryByText("Continue from the last step.")).not.toBeInTheDocument();
 	});
 
@@ -3319,10 +3319,10 @@ describe("stream rows and tool steps (slice 3b)", () => {
 	const said = (id: string, at: string, text = id) => ({ id, at, role: "user" as const, text });
 	const reply = (id: string, at: string, blocks: HarnessBlock[]) => ({ id, at, role: "assistant" as const, blocks });
 	const rowOf = (el: HTMLElement) => el.closest("[data-testid=harness-stream-row]") as HTMLElement;
-	const glyphOf = (el: HTMLElement) => rowOf(el).querySelector("[data-testid=harness-row-glyph]")?.getAttribute("data-glyph") ?? null;
+	const glyphOf = (el: HTMLElement) => rowOf(el).querySelector("[data-testid=harness-row-mark]")?.getAttribute("data-mark") ?? null;
 	const groups = () => screen.queryAllByTestId("harness-tool-group");
 
-	it("marks actions and the answer separately even when the speaker badge is shared", async () => {
+	it("marks actions and the answer on the one rail, each with a name it says on hover and keyboard focus", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [
 			reply("a1", "", [tool("one", "bash", ok)]),
 			reply("a2", "", [{ kind: "text", text: "Done here" }]),
@@ -3331,10 +3331,21 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		await screen.findByText("Done here");
 		const rows = screen.getAllByTestId("harness-agent-message").map(rowOf);
 		expect(rows.map(row => row.dataset.phase)).toEqual(["actions", "answer"]);
-		expect(screen.getByTestId("harness-stream").style.getPropertyValue("--phase-code")).toContain("Code");
+		const marks = rows.map((row) => row.querySelector("[data-testid=harness-row-mark]") as HTMLElement);
+		expect(marks.map((mark) => mark.dataset.mark)).toEqual(["actions", "answer"]);
+		expect(marks.map((mark) => mark.querySelector("svg")?.getAttribute("data-harness-icon"))).toEqual(["terminal", "message-square-text"]);
+		// No visible label beside the rail: the name is the mark's own, for a screen reader and a tooltip alike.
+		expect(screen.getByRole("img", { name: "Actions" })).toBe(marks[0]);
+		expect(screen.getByRole("img", { name: "Answer" })).toBe(marks[1]);
+		expect(screen.queryByText("Actions")).toBeNull();
+		expect(marks[1].tabIndex).toBe(0);
+		act(() => marks[1].focus());
+		expect(await screen.findByRole("tooltip")).toHaveTextContent("Answer");
+		// One mark per row: never a dot beside an avatar.
+		for (const row of rows) expect(row.querySelectorAll("[data-testid=harness-row-mark], [data-testid=harness-row-glyph]")).toHaveLength(1);
 	});
 
-	it("marks who speaks in the gutter, the agent once per turn, and shows a minute only when it changes", async () => {
+	it("marks who speaks on the rail, the agent by what each row holds, and shows a minute only when it changes", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({
 				messages: [
@@ -3356,9 +3367,9 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		await screen.findByText("third part");
 		expect(glyphOf(screen.getByTestId("harness-traffic-message"))).toBe("coordinator");
 		expect(screen.getAllByTestId("harness-user-message").map(glyphOf)).toEqual(["you", "you"]);
-		expect(screen.getAllByTestId("harness-row-glyph").map((badge) => badge.querySelector("svg")?.getAttribute("data-harness-icon"))).toEqual(["network", "user", "bot", "user", "bot"]);
-		expect(screen.getAllByTestId("harness-row-glyph")[0].getAttribute("title")).toBe("Coordinator");
-		expect(screen.getAllByTestId("harness-agent-message").map(glyphOf)).toEqual(["agent", null, "agent"]);
+		expect(screen.getAllByTestId("harness-row-mark").map((mark) => mark.querySelector("svg")?.getAttribute("data-harness-icon"))).toEqual(["network", "user", "message-square-text", "message-square-text", "user", "message-square-text"]);
+		expect(screen.getAllByTestId("harness-row-mark")[0]).toHaveAccessibleName("Coordinator");
+		expect(screen.getAllByTestId("harness-agent-message").map(glyphOf)).toEqual(["answer", "answer", "answer"]);
 		const times = screen.getAllByTestId("harness-row-time");
 		expect(times.map((time) => time.getAttribute("datetime"))).toEqual(["2026-12-18T10:00:00.000Z", "2026-12-18T10:02:00.000Z"]);
 		// The full moment is a hover away; the gutter drops the time on a narrow pane and keeps the glyph.
@@ -3389,7 +3400,7 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		expect([glyphOf(coordinator), glyphOf(peer)]).toEqual(["coordinator", "peer"]);
 		expect(coordinator.className).toContain("border-role-coordinator");
 		expect(peer.className).toContain("border-agent");
-		expect(rowOf(peer).querySelector("[data-testid=harness-row-glyph]")?.className).toContain("text-agent");
+		expect(rowOf(peer).querySelector("[data-testid=harness-row-mark]")?.className).toContain("text-agent");
 	});
 
 	it("dates the first time of each new day, so a stream across midnight says which day it is (review 2692 N2)", async () => {
@@ -3409,6 +3420,24 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		// The same minute on another day is another moment.
 		expect(times).toHaveLength(4);
 		expect(times.map((time) => within(time).queryByTestId("harness-row-day")?.textContent ?? null)).toEqual(["Mar 1", null, "Mar 2", null]);
+	});
+
+	it("shows times on a 24-hour clock in English, at midnight and at noon, with no AM or PM even in the tooltip", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					said("u1", new Date(2026, 2, 1, 0, 5, 9).toISOString()),
+					reply("a1", new Date(2026, 2, 1, 12, 5, 9).toISOString(), [{ kind: "text", text: "at noon" }]),
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("at noon");
+		const times = screen.getAllByTestId("harness-row-time");
+		expect(times.map((time) => time.textContent?.replace(within(time).queryByTestId("harness-row-day")?.textContent ?? "", ""))).toEqual(["00:05", "12:05"]);
+		for (const time of times) expect(`${time.textContent} ${time.getAttribute("title")}`).not.toMatch(/\b[AP]M\b/i);
+		// Seconds stay where the full moment is asked for.
+		expect(times[1].getAttribute("title")).toContain("12:05:09");
 	});
 
 	it("shows the user's words as a full-width row, not a bubble, with Copy and Edit at its trailing edge", async () => {

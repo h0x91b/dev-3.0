@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { HarnessApproval, HarnessApprovalBinding, HarnessApprovalDecision, HarnessBlock } from "../../shared/harness-conversation";
 import { useLocale, useT } from "../i18n";
+import { clockMinute } from "./StreamRow";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { APPROVAL_DECISION, DecisionIcon, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW } from "./DecisionDock";
 
@@ -71,7 +72,7 @@ export function ApprovalCard({ approval, onDecide, docked = false }: ApprovalCar
 		<p className="mt-2 text-xs text-fg-3 text-pretty" data-testid={approval.live ? "harness-approval-live" : "harness-approval-write"}>
 			{approval.live
 				? t(approval.subagent ? "harness.approvalSubagentLiveWaits" : "harness.approvalLiveWaits", {
-						time: new Date(approval.live.until).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }),
+						time: clockMinute(approval.live.until, locale)?.minute ?? "",
 					})
 				: t("harness.approvalWriteDeclines")}
 		</p>

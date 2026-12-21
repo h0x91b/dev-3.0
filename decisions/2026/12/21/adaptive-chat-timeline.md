@@ -1,5 +1,7 @@
 # Adaptive chat timeline
 
+Superseded on 2026-12-21 by `decisions/2026/12/21/chat-timeline-one-icon-rail.md`: the dots, stage labels and code/metrics markers became one rail of role and step icons; side-by-side pairs at 100rem stay.
+
 ## Context
 
 The pane-wide chat kept lines readable but left large gaps beside short blocks on wide displays. The selected design uses that space for related material and keeps the composer docked.
