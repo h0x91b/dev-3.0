@@ -12,9 +12,20 @@ export const MAIN_HALF_MANUAL = "manual";
 /** Stored when a pane joined a zoomed window: it is re-cut at the next event, whatever its geometry. */
 export const MAIN_HALF_PENDING = "pending";
 
+/** How the panes besides main are arranged in the right half. */
+export type MainHalfArrangement = "rows" | "columns" | "grid";
+
+/** The order the Layout button walks them in. */
+const MAIN_HALF_ARRANGEMENTS: readonly MainHalfArrangement[] = ["rows", "columns", "grid"];
+
+/** A stored value, or nothing / anything unknown, as an arrangement: `rows` is the default. */
+export function parseMainHalfArrangement(value: string | undefined | null): MainHalfArrangement {
+	return MAIN_HALF_ARRANGEMENTS.find((arrangement) => arrangement === value) ?? "rows";
+}
+
 /** What dev3 remembers of a native window: the tree it cut, for what window size, or a marker. */
 export type NativeMainHalfBaseline =
-	| { tree: SplitTree; grid: { cols: number; rows: number }; reported: { cols: number; rows: number } | null }
+	| { tree: SplitTree; grid: { cols: number; rows: number }; reported: { cols: number; rows: number } | null; arrangement?: MainHalfArrangement }
 	| typeof MAIN_HALF_MANUAL
 	| typeof MAIN_HALF_PENDING;
 
@@ -66,6 +77,7 @@ export interface MainHalfGridInput {
 	others: number;
 	/** The cells one divider takes: 1 in tmux, 0 in the native SplitTree. */
 	separator: number;
+	arrangement?: MainHalfArrangement;
 }
 
 export interface MainHalfGrid {
@@ -75,12 +87,13 @@ export interface MainHalfGrid {
 }
 
 /**
- * Columns for the right half: the fewest that give every row the minimum height;
- * when even the widest cut cannot, the widest cut (at least one column) with short rows.
+ * Columns for the right half. `rows`: the fewest that give every row the minimum height; when even
+ * the widest cut cannot, the widest cut (at least one column) with short rows. `columns`: the widest
+ * cut. `grid`: about as many columns as rows, `ceil(sqrt(others))`, capped by the widest cut.
  * `null` when a pane would get less than one cell.
  */
 export function planMainHalfGrid(input: MainHalfGridInput): MainHalfGrid | null {
-	const { cols, rows, others, separator } = input;
+	const { cols, rows, others, separator, arrangement = "rows" } = input;
 	const rightCols = Math.floor((cols - separator) / 2);
 	const maxColumns = Math.max(1, Math.floor((rightCols + separator) / (PANE_SPLIT_MIN_COLS + separator)));
 	const rowsFit = (columnCount: number) => {
@@ -89,7 +102,9 @@ export function planMainHalfGrid(input: MainHalfGridInput): MainHalfGrid | null 
 	};
 	const widest = Math.max(1, Math.min(maxColumns, others));
 	let count = 1;
-	while (count < widest && !rowsFit(count)) count++;
+	if (arrangement === "columns") count = widest;
+	else if (arrangement === "grid") count = Math.min(widest, Math.ceil(Math.sqrt(others)));
+	else while (count < widest && !rowsFit(count)) count++;
 	const widths = evenShares(rightCols - (count - 1) * separator, count);
 	const sizes = evenShares(others, count);
 	const mainCols = cols - separator - rightCols;
@@ -98,11 +113,45 @@ export function planMainHalfGrid(input: MainHalfGridInput): MainHalfGrid | null 
 	return smallest >= 1 ? { mainCols, columns } : null;
 }
 
+export interface MainHalfCycleInput extends Omit<MainHalfGridInput, "arrangement"> {
+	/** The window still has dev3's main-half shape. */
+	shape: boolean;
+	/** A pane joined a window that dev3 could not re-cut yet: its cut is not on screen, so the remembered one is applied. */
+	pending: boolean;
+	remembered: MainHalfArrangement;
+}
+
+/**
+ * What a click on the Layout button applies: outside dev3's shape the default arrangement, inside it
+ * the next one whose cut differs from the current one. `unchanged` when none does, `tooSmall` when the
+ * window cannot hold the cut (the caller then falls back to the plain preset cycle).
+ */
+export function chooseCycleArrangement(input: MainHalfCycleInput): MainHalfArrangement | "unchanged" | "tooSmall" {
+	const { shape, pending, remembered, ...grid } = input;
+	if (grid.others === 0) return "unchanged";
+	if (shape && !planMainHalfGrid({ ...grid, arrangement: remembered })) return "tooSmall";
+	const target = shape ? (pending ? remembered : nextDistinctArrangement(grid, remembered)) : "rows";
+	if (target === "unchanged") return target;
+	return planMainHalfGrid({ ...grid, arrangement: target }) ? target : "tooSmall";
+}
+
+function nextDistinctArrangement(grid: Omit<MainHalfGridInput, "arrangement">, current: MainHalfArrangement): MainHalfArrangement | "unchanged" {
+	const cut = (arrangement: MainHalfArrangement) => JSON.stringify(planMainHalfGrid({ ...grid, arrangement }));
+	const now = cut(current);
+	const start = MAIN_HALF_ARRANGEMENTS.indexOf(current);
+	for (let step = 1; step < MAIN_HALF_ARRANGEMENTS.length; step++) {
+		const candidate = MAIN_HALF_ARRANGEMENTS[(start + step) % MAIN_HALF_ARRANGEMENTS.length];
+		if (cut(candidate) !== now) return candidate;
+	}
+	return "unchanged";
+}
+
 export interface MainHalfLayoutInput {
 	width: number;
 	height: number;
 	/** Main first, then the others in the order they fill the columns. Pane ids as `%N`. */
 	paneIds: readonly string[];
+	arrangement?: MainHalfArrangement;
 }
 
 /** A full tmux layout string, `checksum,WxH,X,Y…`. */
@@ -120,9 +169,9 @@ function describeCell(width: number, height: number, left: number, top: number):
 	return `${width}x${height},${left},${top}`;
 }
 
-/** The tmux layout for main on the left half and the rest as even rows in as few columns as fit; `null` when they do not fit. */
+/** The tmux layout for main on the left half and the rest arranged on the right; `null` when they do not fit. */
 export function planMainHalfLayout(input: MainHalfLayoutInput): MainHalfLayout | null {
-	const { width, height, paneIds } = input;
+	const { width, height, paneIds, arrangement } = input;
 	const [mainId, ...others] = paneIds;
 	const rects = new Map<string, CellRect>();
 	const leaf = (id: string, rect: CellRect) => {
@@ -131,7 +180,7 @@ export function planMainHalfLayout(input: MainHalfLayoutInput): MainHalfLayout |
 	};
 	if (others.length === 0) return { layout: finish(leaf(mainId, { left: 0, top: 0, width, height })), rects };
 
-	const grid = planMainHalfGrid({ cols: width, rows: height, others: others.length, separator: SEPARATOR });
+	const grid = planMainHalfGrid({ cols: width, rows: height, others: others.length, separator: SEPARATOR, arrangement });
 	if (!grid) return null;
 	const main = leaf(mainId, { left: 0, top: 0, width: grid.mainCols, height });
 	let left = grid.mainCols + SEPARATOR;

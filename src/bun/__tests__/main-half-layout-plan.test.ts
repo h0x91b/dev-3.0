@@ -8,11 +8,13 @@ import { describe, it, expect } from "vitest";
 import {
 	MAIN_HALF_MANUAL,
 	MAIN_HALF_PENDING,
+	chooseCycleArrangement,
 	evenShares,
 	layoutChecksum,
 	mainHalfLayoutManaged,
 	nativeMainHalfManaged,
 	parseLayoutCells,
+	parseMainHalfArrangement,
 	planMainHalfGrid,
 	planMainHalfLayout,
 } from "../../shared/main-half-layout";
@@ -353,5 +355,94 @@ describe("nativeMainHalfManaged", () => {
 	it("is manual after the user split a pane by hand", () => {
 		const stored = applied(3);
 		expect(nativeMainHalfManaged({ stored, current: splitPane(stored, "pane-2", "horizontal") })).toBe(false);
+	});
+});
+
+describe("arrangements of the right half", () => {
+	const tmuxGrid = (others: number, arrangement?: "rows" | "columns" | "grid") => mustGrid({ cols: 332, rows: 93, others, separator: 1, arrangement });
+	const shape = (others: number, arrangement?: "rows" | "columns" | "grid") => tmuxGrid(others, arrangement).columns.map((column) => column.rows.length);
+
+	it("rows keeps the fewest columns, columns the widest cut, grid about as many columns as rows", () => {
+		expect(shape(5, "rows")).toEqual([5]);
+		expect(shape(5, "columns")).toEqual([2, 1, 1, 1]);
+		expect(shape(5, "grid")).toEqual([2, 2, 1]);
+		expect(shape(3, "columns")).toEqual([1, 1, 1]);
+		expect(shape(3, "grid")).toEqual([2, 1]);
+		expect(shape(5)).toEqual(shape(5, "rows"));
+	});
+
+	it("caps every arrangement by the columns that fit and gives one pane the whole half", () => {
+		expect(shape(9, "columns")).toHaveLength(4);
+		expect(shape(16, "grid")).toHaveLength(4);
+		expect(shape(1, "columns")).toEqual([1]);
+		expect(shape(1, "grid")).toEqual([1]);
+		expect(mustGrid({ cols: 220, rows: 50, others: 6, separator: 0, arrangement: "columns" }).columns).toHaveLength(2);
+	});
+
+	it("builds the tmux layout and the native tree per arrangement", () => {
+		const columns = mustPlan({ width: 332, height: 93, paneIds: ids(4), arrangement: "columns" });
+		expect(["%1", "%2", "%3"].map((id) => sizeOf(columns, id))).toEqual(["55x93", "54x93", "54x93"]);
+		expect(mustPlan({ width: 332, height: 93, paneIds: ids(4) }).layout).toBe(mustPlan({ width: 332, height: 93, paneIds: ids(4), arrangement: "rows" }).layout);
+
+		let tree = createSplitTree();
+		for (let i = 1; i < 4; i++) tree = splitPane(tree, listPaneIds(tree)[i - 1], "horizontal");
+		const columnsTree = mustTree(tree, "pane-1", { cols: 220, rows: 50 }, "columns");
+		const rects = getPaneRects(columnsTree);
+		expect(new Set(["pane-2", "pane-3", "pane-4"].map((id) => rects.get(id)!.x)).size).toBe(2);
+		expect(rects.get("pane-1")).toMatchObject({ x: 0, width: 0.5, height: 1 });
+	});
+
+	it("gives no plan when the panes would get less than one cell, in every arrangement", () => {
+		for (const arrangement of ["rows", "columns", "grid"] as const) {
+			expect(planMainHalfLayout({ width: 100, height: 3, paneIds: ids(6), arrangement })).toBeNull();
+			expect(planMainHalfGrid({ cols: 100, rows: 3, others: 5, separator: 1, arrangement })).toBeNull();
+		}
+	});
+
+	it("reads a stored arrangement, with rows for nothing or anything unknown", () => {
+		expect(["columns", "grid", "rows"].map(parseMainHalfArrangement)).toEqual(["columns", "grid", "rows"]);
+		expect([undefined, null, "", "diagonal"].map(parseMainHalfArrangement)).toEqual(["rows", "rows", "rows", "rows"]);
+	});
+});
+
+describe("chooseCycleArrangement", () => {
+	const base = { cols: 332, rows: 93, separator: 1, shape: true, pending: false } as const;
+	const walk = (others: number) => {
+		const seen = ["rows"];
+		for (let step = 0; step < 4; step++) {
+			const next = chooseCycleArrangement({ ...base, others, remembered: seen[seen.length - 1] as "rows" });
+			if (next === "unchanged" || next === "tooSmall") return next;
+			seen.push(next);
+		}
+		return seen;
+	};
+
+	it("walks rows -> columns -> grid -> rows when every cut differs (three and five other panes)", () => {
+		expect(walk(3)).toEqual(["rows", "columns", "grid", "rows", "columns"]);
+		expect(walk(5)).toEqual(["rows", "columns", "grid", "rows", "columns"]);
+	});
+
+	it("skips grid when it cuts the same cells as columns (two other panes), and stops with one", () => {
+		expect(walk(2)).toEqual(["rows", "columns", "rows", "columns", "rows"]);
+		expect(walk(1)).toBe("unchanged");
+		expect(chooseCycleArrangement({ ...base, others: 0, remembered: "rows" })).toBe("unchanged");
+	});
+
+	it("restores rows outside dev3's shape, whatever was remembered", () => {
+		expect(chooseCycleArrangement({ ...base, others: 5, shape: false, remembered: "grid" })).toBe("rows");
+		expect(chooseCycleArrangement({ ...base, others: 1, shape: false, remembered: "columns" })).toBe("rows");
+	});
+
+	it("applies the remembered arrangement while a pane is pending", () => {
+		expect(chooseCycleArrangement({ ...base, others: 5, pending: true, remembered: "columns" })).toBe("columns");
+	});
+
+	it("reports a window too small for the cut it already has, instead of reporting nothing to change", () => {
+		expect(chooseCycleArrangement({ ...base, cols: 100, rows: 3, others: 5, remembered: "rows" })).toBe("tooSmall");
+		expect(chooseCycleArrangement({ ...base, cols: 128, rows: 12, others: 8, remembered: "columns" })).toBe("tooSmall");
+	});
+
+	it("reports a window too small for the cut", () => {
+		expect(chooseCycleArrangement({ ...base, cols: 100, rows: 3, others: 5, shape: false, remembered: "rows" })).toBe("tooSmall");
 	});
 });

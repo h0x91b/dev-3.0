@@ -20,7 +20,7 @@
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { MAIN_HALF_MANUAL, MAIN_HALF_PENDING, type NativeMainHalfBaseline } from "../../shared/main-half-layout";
+import { MAIN_HALF_MANUAL, MAIN_HALF_PENDING, parseMainHalfArrangement, type NativeMainHalfBaseline } from "../../shared/main-half-layout";
 import { listPaneIds, restoreSplitTree, serializeSplitTree, type SplitTree } from "../../shared/split-tree";
 import { isValidSessionId } from "../native-terminal-registry/paths";
 import {
@@ -63,20 +63,22 @@ function parseCellSize(value: unknown): { cols: number; rows: number } | null {
 /** Lenient: anything missing, malformed or of an unknown kind is absent, never a reason to reject the record. */
 function parseMainHalf(value: unknown): NativeMainHalfBaseline | undefined {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-	const { kind, layout, grid, reported } = value as Record<string, unknown>;
+	const { kind, layout, grid, reported, arrangement } = value as Record<string, unknown>;
 	if (kind === MAIN_HALF_MANUAL || kind === MAIN_HALF_PENDING) return kind;
 	if (kind !== "applied" || typeof layout !== "string") return undefined;
 	const tree = restoreSplitTree(layout);
 	const parsedGrid = parseCellSize(grid);
 	const parsedReported = parseCellSize(reported);
 	if (!tree || !parsedGrid || (reported !== null && !parsedReported)) return undefined;
-	return { tree, grid: parsedGrid, reported: parsedReported };
+	// Additive field: a record from an older build has none, and rows is what none means.
+	const known = typeof arrangement === "string" && parseMainHalfArrangement(arrangement) === arrangement ? parseMainHalfArrangement(arrangement) : undefined;
+	return { tree, grid: parsedGrid, reported: parsedReported, ...(known ? { arrangement: known } : {}) };
 }
 
 export function serializeMultipaneRecord(record: NativeMultipaneRecord): string {
 	const { mainHalf, ...rest } = record;
 	const stored = typeof mainHalf === "object"
-		? { kind: "applied", layout: serializeSplitTree(mainHalf.tree), grid: mainHalf.grid, reported: mainHalf.reported }
+		? { kind: "applied", layout: serializeSplitTree(mainHalf.tree), grid: mainHalf.grid, reported: mainHalf.reported, ...(mainHalf.arrangement ? { arrangement: mainHalf.arrangement } : {}) }
 		: mainHalf && { kind: mainHalf };
 	return `${JSON.stringify({ ...rest, mainHalf: stored }, null, 2)}\n`;
 }

@@ -12142,7 +12142,7 @@ describe("addVirtualShellPane — the shell pane goes through the main-half layo
 		vi.mocked(data.getProject).mockResolvedValue(project);
 		const original = mockSpawn.getMockImplementation();
 		let split = false;
-		const row = (paneId: string, index: number, layout: string, stored = "") => ["@1", "1", index, paneId, 0, stored, layout].join("\t");
+		const row = (paneId: string, index: number, layout: string, stored = "") => ["@1", "1", index, paneId, index === 0 ? 1 : 0, 0, stored, "", layout].join("\t");
 		const single = "0000,220x50,0,0,1";
 		const pair = "0000,220x50,0,0{132x50,0,0,1,87x50,133,0,2}";
 		mockSpawn.mockImplementation((args: string[]) => {
@@ -12247,7 +12247,7 @@ describe("handlers.spawnAgentInTask", () => {
 		const reply = (stdout: string, exitCode = 0) => ({ stderr: new Response(""), stdout: new TextEncoder().encode(stdout), exited: Promise.resolve(exitCode) });
 		const paneEntry = (paneId: string) => ({ paneId, agentCmd: "claude", sessionId: null, agentId: "builtin-claude", configId: "claude-default" });
 		/** One `list-panes` line: window, active, pane index, pane id, zoomed, stored layout, current layout. */
-		const rowText = (paneId: string, index: number, layout: string, stored = "") => ["@1", "1", index, paneId, 0, stored, layout].join("\t");
+		const rowText = (paneId: string, index: number, layout: string, stored = "") => ["@1", "1", index, paneId, index === 0 ? 1 : 0, 0, stored, "", layout].join("\t");
 		const window200 = (...cells: string[]) => `0000,200x50,0,0${cells.length > 1 ? `{${cells.join(",")}}` : cells[0]}`;
 		const mainHalf = (...ids: string[]) => planMainHalfLayout({ width: 200, height: 50, paneIds: ids })!.layout;
 
@@ -12792,7 +12792,7 @@ describe("handlers.spawnBugHuntersInTask", () => {
 		(data.getTask as any).mockResolvedValue(task);
 		(agents.resolveCommandForAgent as any).mockResolvedValue({ command: "claude", extraEnv: {} });
 		const layout = planMainHalfLayout({ width: 200, height: 50, paneIds: ["%1", "%2", "%3"] })!.layout;
-		const rows = ["%1", "%2", "%3"].map((paneId, index) => ["@1", "1", index, paneId, 0, layout, layout].join("\t"));
+		const rows = ["%1", "%2", "%3"].map((paneId, index) => ["@1", "1", index, paneId, index === 0 ? 1 : 0, 0, layout, "", layout].join("\t"));
 		const server = makeSplitMock(["%10"], { mainWindowRows: rows });
 
 		await runLaunch(
@@ -14653,7 +14653,7 @@ describe("Codex conversation survives pane-exit reconciliation into a wake", () 
 		const original = mockSpawn.getMockImplementation();
 		mockSpawn.mockImplementation((args: string[]) => ({
 			stderr: new Response(""),
-			stdout: new TextEncoder().encode(args.includes("list-panes") ? ["@1\t1\t0\t%1\t0\t" + stored + "\t" + current, "@1\t1\t1\t%3\t0\t" + stored + "\t" + current].join("\n") : ""),
+			stdout: new TextEncoder().encode(args.includes("list-panes") ? ["@1\t1\t0\t%1\t1\t0\t" + stored + "\t\t" + current, "@1\t1\t1\t%3\t0\t0\t" + stored + "\t\t" + current].join("\n") : ""),
 			exited: Promise.resolve(0),
 		}));
 

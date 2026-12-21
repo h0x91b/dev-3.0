@@ -28,7 +28,7 @@ import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { buildTaskLifecycleEnv } from "./shared-pure";
 import { auxPaneTitle, auxPurposeOfCommand } from "../task-aux-panes";
 import { sameSplitShape } from "../../shared/main-half-layout";
-import { markTmuxMainHalfManual, reapplyMainHalfLayout } from "../main-half-layout";
+import { cycleMainHalfLayout, markTmuxMainHalfManual, reapplyMainHalfLayout } from "../main-half-layout";
 import { listNativeTaskAgents } from "../native-agent-attribution";
 import { stopOpenCodeServer, stopOpenCodeServers } from "../opencode-server";
 import {
@@ -413,6 +413,7 @@ async function tmuxPaneAction(task: Task, action: TaskPaneAction): Promise<TaskP
 			break;
 		}
 		case "layoutCycle": {
+			if (await cycleMainHalfLayout(task, socket) !== "fallback") break;
 			await tmux.nextLayout(tmuxSession, { socket });
 			await markTmuxMainHalfManual(task, socket);
 			break;
@@ -568,6 +569,7 @@ async function nativePaneAction(task: Task, action: TaskPaneAction): Promise<Tas
 			break;
 		}
 		case "layoutCycle": {
+			if (await cycleMainHalfLayout(task, pty.getSessionSocket(taskId)) !== "fallback") break;
 			const currentPreset = detectLayoutPreset(tree);
 			const nextPreset = nextTaskPaneLayoutPreset(currentPreset);
 			const splitPreset = paneLayoutPresetToSplitPreset(nextPreset);

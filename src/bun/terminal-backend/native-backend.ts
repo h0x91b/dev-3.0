@@ -706,7 +706,7 @@ export class NativeTerminalBackend implements TerminalBackend {
 	}
 
 	/** Publish a geometry-only layout change via the coordinator. */
-	async publishPaneGeometry(id: TerminalSessionId, tree: SplitTree, options: { mainHalf?: NativeMainHalfBaseline } = {}): Promise<void> {
+	async publishPaneGeometry(id: TerminalSessionId, tree: SplitTree, options: { mainHalf?: NativeMainHalfBaseline; byUser?: boolean } = {}): Promise<void> {
 		const coordinator = await this.getOrRecover(id);
 		if (!coordinator) throw sessionNotFound(id);
 		await this.guard("publishPaneGeometry", id, () => coordinator.publishGeometry(tree, options));

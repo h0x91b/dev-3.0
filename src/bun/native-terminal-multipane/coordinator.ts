@@ -653,26 +653,24 @@ export class NativeMultipaneCoordinator {
 
 	/**
 	 * Publish a geometry-only layout change: same pane set, new ratios/shape.
-	 * Rejects when the new tree's pane id set differs from the current one (order
-	 * differences also count as a mismatch — no silent reconciliation).
+	 * Rejects when the new tree's pane id set differs from the current one (a missing or extra
+	 * id); the order is free, since a swap is a reorder. The record's pane list is rebuilt from
+	 * the tree, so it follows. `byUser` lets a new main-half baseline replace a `manual` marker.
 	 */
-	async publishGeometry(tree: SplitTree, options: { mainHalf?: NativeMainHalfBaseline } = {}): Promise<void> {
+	async publishGeometry(tree: SplitTree, options: { mainHalf?: NativeMainHalfBaseline; byUser?: boolean } = {}): Promise<void> {
 		const validation = validateSplitTree(tree);
 		if (!validation.valid) {
 			throw new Error(`invalid SplitTree: ${validation.errors.join("; ")}`);
 		}
 		const newIds = listPaneIds(tree);
 		const currentIds = this.paneIds();
-		if (
-			newIds.length !== currentIds.length ||
-			newIds.some((id, i) => currentIds[i] !== id)
-		) {
+		if (newIds.length !== currentIds.length || newIds.some((id) => !currentIds.includes(id))) {
 			throw new LayoutPaneSetMismatchError(this.coordinatorId, currentIds, newIds);
 		}
 		return this.withOwnedRecord(async (current) => {
-			// A manual resize can land after the automatic cut was planned.
+			// A manual resize can land after the automatic cut was planned; a cut the user asked for wins.
 			const mainHalf = options.mainHalf;
-			if (current.mainHalf === "manual" && mainHalf && mainHalf !== "manual") return;
+			if (current.mainHalf === "manual" && mainHalf && mainHalf !== "manual" && !options.byUser) return;
 			// Zoom rides along with the geometry: the toolbar drives zoom through this
 			// path, so clearing it here would make the Zoom button a silent no-op.
 			this.publish(current, { ...tree }, mainHalf);

@@ -9,7 +9,7 @@
  * fraction that would collapse below `MIN_SPLIT_RATIO` on wide fan-outs.
  */
 
-import { planMainHalfGrid } from "./main-half-layout";
+import { planMainHalfGrid, type MainHalfArrangement } from "./main-half-layout";
 import {
 	listPaneIds,
 	type SplitNode,
@@ -147,14 +147,14 @@ export function applySplitLayout(tree: SplitTree, preset: SplitLayoutPreset): Sp
 }
 
 /**
- * The main agent on the left half, the other panes as even rows in as few right-hand
- * columns as keep every row tall enough. `grid` is the window in cells, scaled from the
+ * The main agent on the left half, the other panes on the right in `arrangement`
+ * (by default as even rows in as few columns as keep every row tall enough). `grid` is the window in cells, scaled from the
  * main pane's real size, since the tree has none. Panes fill the columns in tree order.
  */
-export function buildMainHalfTree(tree: SplitTree, mainPaneId: string, grid: { cols: number; rows: number }): SplitTree | null {
+export function buildMainHalfTree(tree: SplitTree, mainPaneId: string, grid: { cols: number; rows: number }, arrangement: MainHalfArrangement = "rows"): SplitTree | null {
 	const others = listPaneIds(tree).filter((id) => id !== mainPaneId);
 	if (others.length === 0) return tree;
-	const plan = planMainHalfGrid({ cols: grid.cols, rows: grid.rows, others: others.length, separator: 0 });
+	const plan = planMainHalfGrid({ cols: grid.cols, rows: grid.rows, others: others.length, separator: 0, arrangement });
 	if (!plan) return null;
 	const minter = new SplitIdMinter(tree.nextSplitOrdinal);
 	let next = 0;

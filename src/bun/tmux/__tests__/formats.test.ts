@@ -73,13 +73,13 @@ describe("format declarations", () => {
 		]);
 	});
 
-	it("MAIN_HALF_LAYOUT_FORMAT carries window, activity, pane order, zoom flag, the stored layout and the current one", () => {
+	it("MAIN_HALF_LAYOUT_FORMAT carries window, activity, pane order, pane activity, zoom flag, the stored layout, its arrangement and the current one", () => {
 		expect(MAIN_HALF_LAYOUT_FORMAT.formatString).toBe(
-			"#{window_id}\t#{window_active}\t#{pane_index}\t#{pane_id}\t#{window_zoomed_flag}\t#{@dev3_main_half_layout}\t#{window_layout}",
+			"#{window_id}\t#{window_active}\t#{pane_index}\t#{pane_id}\t#{pane_active}\t#{window_zoomed_flag}\t#{@dev3_main_half_layout}\t#{@dev3_main_half_arrangement}\t#{window_layout}",
 		);
-		expect(MAIN_HALF_LAYOUT_FORMAT.parse("@1\t1\t0\t%3\t0\t\tL1\n@2\t0\t2\t%9\t1\tS2\tL2\n")).toEqual([
-			{ windowId: "@1", windowActive: true, paneIndex: 0, paneId: "%3", zoomed: false, stored: "", layout: "L1" },
-			{ windowId: "@2", windowActive: false, paneIndex: 2, paneId: "%9", zoomed: true, stored: "S2", layout: "L2" },
+		expect(MAIN_HALF_LAYOUT_FORMAT.parse("@1\t1\t0\t%3\t1\t0\t\t\tL1\n@2\t0\t2\t%9\t0\t1\tS2\tcolumns\tL2\n")).toEqual([
+			{ windowId: "@1", windowActive: true, paneIndex: 0, paneId: "%3", paneActive: true, zoomed: false, stored: "", arrangement: "", layout: "L1" },
+			{ windowId: "@2", windowActive: false, paneIndex: 2, paneId: "%9", paneActive: false, zoomed: true, stored: "S2", arrangement: "columns", layout: "L2" },
 		]);
 	});
 

@@ -39,3 +39,6 @@ export const TMUX_WINDOW_NAME_OPTION = "@dev3_window_name";
 
 /** Window option: the main-half layout dev3 last applied, or the manual / pending marker (shared/main-half-layout.ts). */
 export const TMUX_MAIN_HALF_LAYOUT_OPTION = "@dev3_main_half_layout";
+
+/** Window option: how the right half of a managed main window is arranged (`rows`, `columns`, `grid`); unset means `rows`. */
+export const TMUX_MAIN_HALF_ARRANGEMENT_OPTION = "@dev3_main_half_arrangement";
