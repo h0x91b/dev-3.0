@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { closeSync, fsyncSync, openSync, readFileSync } from "node:fs";
+import { closeSync, fsyncSync, openSync, readSync } from "node:fs";
 import { readInboxMessage } from "./inbox";
 import { worktreeIdentity } from "./continuation";
 import type { PlannedRestart } from "./ledger";
@@ -14,7 +14,16 @@ export function syncFile(path: string): void {
 }
 
 export function sessionDigest(path: string): string {
-	return createHash("sha256").update(readFileSync(path)).digest("hex");
+	const hash = createHash("sha256");
+	const chunk = Buffer.allocUnsafe(128 * 1024);
+	const fd = openSync(path, "r");
+	try {
+		for (;;) {
+			const size = readSync(fd, chunk);
+			if (!size) return hash.digest("hex");
+			hash.update(chunk.subarray(0, size));
+		}
+	} finally { closeSync(fd); }
 }
 
 /** The active branch must contain exactly one result per call in its final batch, including failed calls. */
@@ -48,18 +57,18 @@ export function steerDigest(dir: string, ids: string[]): string {
 }
 
 export function validSession(point: PlannedRestart, file: string | undefined, cwd: string, version: string): boolean {
-	return !!file && point.format === 1 && typeof point.leaf === "string" && !!point.leaf && !!point.worktree && !!version && point.piVersion === version &&
+	return (point.compactInstructions === undefined || typeof point.compactInstructions === "string") &&
+		!!file && point.format === 1 && typeof point.leaf === "string" && !!point.leaf && !!point.worktree && !!version && point.piVersion === version &&
 		worktreeIdentity(cwd) === point.worktree && sessionDigest(file) === point.file;
 }
 
 /** pi 1.7.0 has agent.continue(), but only AgentSession owns compaction, retries and before-settle handlers. */
-export async function resumeBatch(session: Session, signal: AbortSignal): Promise<void> {
+export async function resumeBatch(session: Session, signal: AbortSignal, prepare: Session["agent"]["prepareNextTurnWithContext"]): Promise<void> {
 	const runtime = session as unknown as {
 		_startRun(): Promise<void>;
 		_prepareRun(): Promise<unknown[]>;
 	};
 	const agent = session.agent;
-	const prepare = agent.prepareNextTurnWithContext;
 	if (!prepare || typeof runtime._startRun !== "function" || typeof runtime._prepareRun !== "function") {
 		throw new Error("This pi version cannot resume a planned restart");
 	}
@@ -75,6 +84,7 @@ export async function resumeBatch(session: Session, signal: AbortSignal): Promis
 	runtime._prepareRun = async () => {
 		runtime._prepareRun = original;
 		const next = await prepare({ message, toolResults, context: { messages, tools }, newMessages: [] }, signal);
+		if (next?.context) agent.state.messages = next.context.messages;
 		if (signal.aborted) throw new Error("Stopped before resuming");
 		return next?.messages ?? [];
 	};

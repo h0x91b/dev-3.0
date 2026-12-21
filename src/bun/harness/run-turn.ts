@@ -193,7 +193,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		const identity = turn.task.foreignCode || !turn.model ? undefined : directory;
 		const previous = latestRun(records);
 		if (planned && (previous?.start.runId !== runId || previous.marked("cancelled") ||
-			JSON.stringify(previous.planned) !== JSON.stringify(planned) || !turn.model || !turn.binding ||
+			JSON.stringify(previous.planned?.point) !== JSON.stringify(planned) || !turn.model || !turn.binding ||
 			planned.binding !== turn.binding || planned.steerDigest !== steerDigest(dir, planned.steers) ||
 			planned.piVersion !== previous.start.piVersion || !validSession(planned, findHarnessSessionFile(dir, sessionId) ?? undefined, turn.task.worktreePath, turn.worker.piVersion) ||
 			!(await turn.canRetry?.()))) throw new Error("The planned restart could not be verified");
@@ -212,11 +212,12 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		const { taken } = inboxLedgerState(records);
 		if (!planned && inboxIds.some((id) => taken.has(id))) throw new HarnessInboxTakenError(turn.task.id);
 		const decision = planned ? undefined : await turn.decide?.(records);
-		const question = planned ? { carried: previous?.start.question, note: undefined } : turn.question?.(records) ?? {};
-		if (lockLost || !lock.touch() || ((retry || planned) && (turn.cancel?.aborted || latestRun(readLedger(dir))?.start.runId !== (retry ?? planned)?.runId))) throw new Error("This turn no longer owns the conversation");
+		const question = turn.question?.(records) ?? {};
+		const expected = retry ?? planned;
+		if (lockLost || !lock.touch() || (expected && (turn.cancel?.aborted || latestRun(readLedger(dir))?.start.runId !== expected.runId))) throw new Error("This turn no longer owns the conversation");
 		const at = new Date().toISOString();
 		let checkpoint = planned ? previous?.start.checkpoint : retry?.checkpoint;
-		if (!retry && turn.input && turn.binding && !decision && !question.note && !question.carried) {
+		if (!planned && !retry && turn.input && turn.binding && !decision && !question.note && !question.carried) {
 			checkpoint = { ...saveInput(dir, turn.input, turn.binding, at), worktree: identity };
 		} else if (!retry && !planned) clearInput(dir);
 		if (acquired.tookOver) {
@@ -268,7 +269,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				sessionDir: dir,
 				sessionId,
 				...(checkpoint ? { checkpoint: true as const, worktreeIdentity: identity } : {}),
-				...(planned ? { planned, retries: previous?.retries } : {}),
+				...(planned ? { planned: { ...planned, crashBoundary: previous?.boundary?.point }, retries: previous?.retries } : {}),
 				...(retry?.continuation ? { continuation: retry.continuation } : {}),
 				...(retry?.checkpoint ? { retrySince: retry.checkpoint.origin } : {}),
 				...(retry?.entryId ? { resumeEntryId: retry.entryId } : {}),

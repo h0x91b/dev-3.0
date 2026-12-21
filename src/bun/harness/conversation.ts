@@ -1457,8 +1457,8 @@ export class HarnessConversations {
 		if (latest?.planned) {
 			if (this.turns.has(task.id) || this.closing.has(task.id) || runLockLive(dir) || this.runState(project, task).newerVersion) return false;
 			try {
-				if (latest.start.runId !== latest.planned.runId) throw new Error("Invalid restart run");
-				await this.send(project, task, "", { planned: latest.planned });
+				if (latest.start.runId !== latest.planned.point?.runId) throw new Error("Invalid restart run");
+				await this.send(project, task, "", { planned: latest.planned.point });
 				return true;
 			} catch (error) {
 				if (error instanceof HarnessTaskBusyError || error instanceof RestartSealedError) return false;
@@ -1471,7 +1471,7 @@ export class HarnessConversations {
 					appendLedger(dir, {
 						type: "run-end", runId: run.start.runId, at: new Date().toISOString(), outcome: "error",
 						error: "The planned restart could not be verified. Review this chat before continuing.",
-						piVersion: run.start.piVersion ?? "", steersUndelivered: Array.isArray(run.planned.steers) ? run.planned.steers : [],
+						piVersion: run.start.piVersion ?? "", steersUndelivered: Array.isArray(run.planned.point?.steers) ? run.planned.point.steers : [],
 					});
 				} finally { acquired.lock.release(); }
 				this.board({ projectId: project.id, taskId: task.id }, ids => this.deps.turnStatus(ids, { kind: "ended", outcome: "error", error: "Review this chat before continuing after restart" }));

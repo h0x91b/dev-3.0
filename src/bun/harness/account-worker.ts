@@ -225,8 +225,7 @@ export class HarnessAccountWorker {
 				turn.suspend?.(true);
 				if (turn.onBatch) turn.onBatch(leaf, resume, message.compactInstructions);
 				else resume();
-			}
-			else if (message.type === "confirm" || message.type === "confirm-closed") this.live.get(message.runId)?.onConfirm?.(message);
+			} else if (message.type === "confirm" || message.type === "confirm-closed") this.live.get(message.runId)?.onConfirm?.(message);
 			else if (message.type === "task-watch") this.answerTaskWatch(message.runId, message.callId, message.call);
 			else if (message.type === "result") this.settle(message.runId, message.result);
 			else if (message.type === "stats") for (const waiter of this.statsWaiters.splice(0)) waiter(message.stats);
@@ -465,15 +464,15 @@ export class HarnessAccountWorker {
 			idleTimer = toolsRunning > 0 || confirming ? null : setTimeout(() => expire("idle-deadline"), limits.idleMs);
 		};
 		let remaining = limits.wallMs;
-		let started = Date.now();
+		let started = performance.now();
 		let wallTimer = setTimeout(() => expire("wall-deadline"), remaining);
 		turn.suspend = (paused) => {
 			if (paused) {
 				clearTimeout(wallTimer);
 				if (idleTimer) clearTimeout(idleTimer);
-				remaining -= Date.now() - started;
+				remaining -= performance.now() - started;
 			} else {
-				started = Date.now();
+				started = performance.now();
 				wallTimer = setTimeout(() => expire("wall-deadline"), remaining);
 				rearmIdle();
 			}

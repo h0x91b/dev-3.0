@@ -872,8 +872,8 @@ export function startHarnessTurn(
 			return response?.(info, model);
 		};
 		let retryPending = false;
-		const delivered: string[] = [];
-		let pointUser: string | undefined;
+		const delivered = [...(request.planned?.crashBoundary?.steers ?? [])];
+		let pointUser = request.planned?.crashBoundary?.entryId;
 		let steerPendingPoint = false;
 		let lastLeaf: string | undefined;
 		const checkpointBoundary = () => {
@@ -958,15 +958,13 @@ export function startHarnessTurn(
 			for (const steer of early.splice(0)) queueSteer(session, steer);
 			await steering;
 		}
-		let restoring = !!request.planned;
 		const prepare = session.agent.prepareNextTurnWithContext;
 		if (prepare && hooks.onBatch && !request.subagent) {
 			const notify = hooks.onBatch;
 			// pi only reaches this hook for a continuing turn, after every sibling's message_end and turn_end.
 			session.agent.prepareNextTurnWithContext = async (turn, signal) => {
 				const leaf = sessionManager.getLeafId();
-				if (restoring) restoring = false;
-				else if (leaf && turn.toolResults.length && !question && !parked && !aborted && completeBatch(sessionManager)) {
+				if (leaf && turn.toolResults.length && !question && !parked && !aborted && completeBatch(sessionManager)) {
 					await new Promise<void>(resolve => {
 						nextStep = resolve;
 						notify(leaf, compact?.pending());
@@ -977,7 +975,7 @@ export function startHarnessTurn(
 				return prepare(turn, signal);
 			};
 		}
-		if (request.planned) await resumeBatch(session, cancel.signal);
+		if (request.planned) await resumeBatch(session, cancel.signal, prepare);
 		else if (request.compact) await session.compact(request.compact.instructions || undefined);
 		else if (request.continuation) {
 			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: CONTINUATION_MESSAGE, display: true }, { triggerTurn: true });

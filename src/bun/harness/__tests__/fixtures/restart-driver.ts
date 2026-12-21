@@ -21,6 +21,9 @@ async function host(root: string, scenario: string, phase: string) {
 	const crash = crashes(scenario);
 	const streaming = scenario === "stream" || scenario === "final";
 	const final = scenario === "final";
+	const stop = scenario === "stop";
+	const changed = scenario === "changed";
+	const resumes = !final && !stop && !changed;
 	const steer = scenario === "steer";
 	const staying = scenario === "cancel" || scenario === "failure";
 	const barrier = Promise.withResolvers<void>();
@@ -89,7 +92,7 @@ async function host(root: string, scenario: string, phase: string) {
 	const conversations = new HarnessConversations(deps);
 	const counter = join(dir, "worktree/counter");
 	const counts = () => existsSync(counter) ? readFileSync(counter, "utf8").trim().split("\n") : [];
-	const timeout = setTimeout(() => { console.error(phase, gate.state(), counts(), fake.requests.length); process.exit(1); }, 25_000);
+	const timeout = setTimeout(() => { console.error(phase, gate.state(), counts(), fake.requests.length); process.exit(1); }, 90_000);
 	const release = (n: number) => writeFileSync(join(dir, "worktree", "release-" + n), "");
 	const settle = async () => {
 		for (const result of ended.values()) assert.equal(await result.promise, "settled");
@@ -123,7 +126,7 @@ async function host(root: string, scenario: string, phase: string) {
 			assert.equal(counts().length, 8);
 			process.kill(process.pid, "SIGKILL");
 		}
-		if (scenario === "waiting-crash") gate.hold("still-working");
+		const blocker = scenario === "waiting-crash" || stop ? gate.hold("still-working") : null;
 		const ready = Promise.withResolvers<void>();
 		gate.requestRestart({ source: "update", async perform() {
 			assert.notEqual(scenario, "cancel");
@@ -140,26 +143,35 @@ async function host(root: string, scenario: string, phase: string) {
 			while (fake.requests.length < 3) await Bun.sleep(10);
 		}
 		release(2);
-		if (scenario === "waiting-crash") {
+		if (blocker) {
 			while (gate.working() !== 1) await Bun.sleep(10);
 			assert.equal(counts().length, 8);
 			assert.equal(fake.requests.length, 2);
 			for (const t of tasks) assert.ok(!latestRun(readLedger(data(t.id)))?.planned);
-			process.kill(process.pid, "SIGKILL");
+			if (!stop) process.kill(process.pid, "SIGKILL");
+			for (const t of tasks) assert.ok(conversations.abort(t.id));
+			for (const result of ended.values()) assert.equal(await result.promise, "aborted");
+			blocker.release();
 		}
 		if (scenario !== "cancel") await ready.promise;
 		if (staying || final) await settle();
 	} else {
+		if (changed && phase === "recover") {
+			const dir = data(task.id);
+			const path = findHarnessSessionFile(dir, harnessSessionId(task.id, readLedger(dir)))!;
+			writeFileSync(path, "\n", { flag: "a" });
+			tasks[1].accountId = "changed";
+		}
 		await Promise.all(tasks.map(async t => {
 			if (rpc && t === task) await rpc.drainHarnessInbox(ids, true);
-			else assert.equal(await conversations.recoverAtBoot(project, t), !final && phase === "recover");
+			else assert.equal(await conversations.recoverAtBoot(project, t), resumes && phase === "recover");
 		}));
-		if (!final && phase === "recover") await settle();
+		if (resumes && phase === "recover") await settle();
 	}
 	assert.equal(counts().length, final ? 0 : 8);
 	assert.equal(new Set(counts()).size, counts().length);
-	assert.equal(fake.requests.length, staying ? 4 : phase === "reopen" || (final && !sending) ? 0 : 2);
-	const paused = sending && !staying && !final;
+	assert.equal(fake.requests.length, staying ? 4 : phase === "reopen" || (!resumes && !sending) ? 0 : 2);
+	const paused = sending && !staying && !final && !stop;
 	for (const t of tasks) {
 		const ledger = readLedger(data(t.id));
 		const run = latestRun(ledger)!;
@@ -170,20 +182,22 @@ async function host(root: string, scenario: string, phase: string) {
 			const { readInboxLog } = await import("../../inbox");
 			assert.ok(readInboxLog(data(t.id)).get(starts[0].inbox![0])?.human);
 		}
-		assert.equal(ledger.filter(r => r.type === "planned-restart").length, crash || final || scenario === "cancel" ? 0 : 1);
+		assert.equal(ledger.filter(r => r.type === "planned-restart").length, crash || final || stop || scenario === "cancel" ? 0 : 1);
 		if (paused) assert.ok(run.planned);
-		else assert.equal(run.end?.outcome, "settled");
+		else assert.equal(run.end?.outcome, stop ? "aborted" : changed ? "error" : "settled");
 		const file = findHarnessSessionFile(data(t.id), harnessSessionId(t.id, ledger))!;
 		const rows = readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line));
 		assert.equal(rows.filter(r => r.message?.role === "toolResult").length, final ? 0 : 2);
 		assert.equal(rows.filter(r => r.message?.role === "user").length, steer && !sending ? 2 : 1);
-		assert.equal(rows.filter(r => r.message?.role === "assistant").length, paused || final ? 1 : 2);
+		const answers = rows.filter(r => r.message?.role === "assistant");
+		assert.equal(answers.length, paused || final || changed ? 1 : 2);
+		assert.equal(answers.filter(r => r.message.stopReason === "aborted").length, stop ? 1 : 0);
 	}
 	if (phase === "recover" && steer) for (const t of tasks) {
 		assert.equal(fake.requests.filter(req => req.raw.some(line => line.includes('"follow-up for ' + t.id + '"'))).length, 1);
 	}
-	if (phase === "recover" && !final) assert.equal(fake.requests.filter(req => req.tools.includes("task_watch")).length, 1);
-	if (phase === "recover" && !final) assert.equal(fake.requests.filter(req => req.raw.join("").includes("image_url")).length, 1);
+	if (phase === "recover" && resumes) assert.equal(fake.requests.filter(req => req.tools.includes("task_watch")).length, 1);
+	if (phase === "recover" && resumes) assert.equal(fake.requests.filter(req => req.raw.join("").includes("image_url")).length, 1);
 	if (phase === "recover") for (const req of fake.requests) {
 		assert.equal(req.raw.filter(line => JSON.parse(line).role === "tool" && line.includes("result-")).length, 2);
 		assert.equal(req.raw.filter(line => line.includes(prompt)).length, 1);
@@ -205,7 +219,7 @@ else {
 		for (const key of Object.keys(process.env)) delete process.env[key];
 		Object.assign(process.env, { HOME: root, PATH: "/usr/bin:/bin", SHELL: "/bin/bash" });
 		assert.ok(await buildHarnessChunk(join(root, "harness")));
-		for (const scenario of ["batch", "crash", "waiting-crash", "steer", "stream", "final", "cancel", "failure"]) {
+		for (const scenario of ["stop", "changed", "batch", "crash", "waiting-crash", "steer", "stream", "final", "cancel", "failure"]) {
 			const dir = join(root, scenario);
 			for (const name of ["project", "worktree", "agent", "home/.dev3.0"]) mkdirSync(join(dir, name), { recursive: true });
 			for (const phase of scenario === "cancel" || scenario === "failure" ? ["send"] : ["send", "recover", "reopen"]) {

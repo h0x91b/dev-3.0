@@ -314,13 +314,13 @@ export function latestRun(records: LedgerRecord[]) {
 		const retries = marks.reduce((used, m) => Math.max(used, m.attempt ?? 0), start.retries ?? 0);
 		const steers = following.flatMap(r => r.type === "steer" && r.runId === start.runId ? [r.inbox] : []);
 		let boundary: Extract<LedgerRecord, { type: "continuation-point" }> | undefined;
-		let planned: PlannedRestart | undefined;
+		let planned: Extract<LedgerRecord, { type: "planned-restart" }> | undefined;
 		let pulse: string | undefined;
 		for (const r of following) {
 			if (!("runId" in r) || r.runId !== start.runId) continue;
 			if (r.type === "recovery" && r.state === "partial") boundary = undefined;
 			if (r.type === "continuation-point") boundary = r;
-			if (r.type === "planned-restart") planned = r.point;
+			if (r.type === "planned-restart") planned = r;
 			if (r.type === "restart-resumed") planned = undefined;
 			if (r.type === "run-pulse") pulse = r.at;
 		}

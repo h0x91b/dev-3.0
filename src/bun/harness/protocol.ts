@@ -31,7 +31,7 @@ export interface HarnessTurnRequest {
 	retries?: number;
 	/** The prompt is already in this session. Continue only from this exact user entry. */
 	resumeEntryId?: string;
-	planned?: import("./ledger").PlannedRestart;
+	planned?: import("./ledger").PlannedRestart & { crashBoundary?: import("./ledger").ContinuationPoint };
 	continuation?: import("./ledger").ContinuationPoint;
 	worktreeIdentity?: string;
 	retrySince?: string;

@@ -32,7 +32,7 @@ describe("planned chat restart", () => {
 	});
 
 	it("keeps review-only inbox work ahead of the queue without a crash alert, then consumes the point once", () => {
-		expect(latestRun(records)?.planned).toEqual(point);
+		expect(latestRun(records)?.planned?.point).toEqual(point);
 		expect(lastRunHeld(records, "unused")).toBe(true);
 		expect(lastRunInterrupted(records)).toBe(false);
 		expect(harnessIdleState("unused", () => records)).toBeNull();
@@ -43,6 +43,13 @@ describe("planned chat restart", () => {
 		expect(recoveryFor("unused", resumed, [])?.view.action).toBe("review");
 		expect(latestRun([...records, { type: "recovery", at, runId, state: "cancelled" }])?.planned).toBeUndefined();
 		expect(latestRun([...records, { type: "new-conversation", at, generation: 1 }])).toBeNull();
+	});
+
+	it("holds a malformed restart record for review without attempting crash recovery", () => {
+		const damaged = [records[0], { ...records[1], point: null }] as unknown as LedgerRecord[];
+		expect(lastRunHeld(damaged, "unused")).toBe(true);
+		expect(lastRunInterrupted(damaged)).toBe(false);
+		expect(recoveryFor("unused", damaged, [])).toBeNull();
 	});
 
 	it("rejects changed contents, worktree, schema and SDK even with the same session path", () => {
