@@ -226,6 +226,11 @@ export class TaskWatchWakeEngine {
 			const read = await readWakeFile(ref.parentTaskId);
 			if (read.kind !== "ok" || !read.file.optIn?.enabled) return null;
 			const parent = await this.deps.parent(ref);
+			// A parent that cannot be told is not worth a snapshot: its change back is a board save anyway.
+			if (parent.state !== "receivable") {
+				record({ blocked: parent.state, pending: 0, nextDueAt: null, lastError: null });
+				return null;
+			}
 			const targets = await this.deps.targets(ref, now);
 			const lastDeliveryAt = read.file.lastDeliveryAt ? Date.parse(read.file.lastDeliveryAt) : null;
 			const decision = decideWake({
