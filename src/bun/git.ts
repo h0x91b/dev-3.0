@@ -3059,6 +3059,17 @@ async function isMergedWithoutOwnCommits(worktreePath: string, ref: string): Pro
 	return false;
 }
 
+/**
+ * The commit `ref`'s first-parent line held as of `at`, by committer date: the base
+ * as it stood at that moment, including what was not fetched yet. Null when none.
+ */
+export async function commitOnRefAsOf(worktreePath: string, ref: string, at: Date): Promise<string | null> {
+	assertSafeRef(ref, "ref");
+	const result = await run(["git", "rev-list", "-1", "--first-parent", `--before=${Math.floor(at.getTime() / 1000)}`, ref], worktreePath);
+	if (!result.ok) return null;
+	return result.stdout.trim() || null;
+}
+
 export async function isContentMergedInto(
 	worktreePath: string,
 	ref: string,
