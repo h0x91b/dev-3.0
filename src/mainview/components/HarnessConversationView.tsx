@@ -1,4 +1,5 @@
 import "../harness/conversation.css";
+import "../harness/timeline.css";
 import { type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
@@ -177,7 +178,7 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 					) : part.kind !== "text" ? (
 						<Dev3EventRow event={part} projectId={projectId} taskId={taskId} />
 					) : (
-						<article className={`group ${MESSAGE_CARD} flex items-start gap-2.5 border-accent pe-1.5 ${steered ? "bg-gradient-to-r from-accent/12 to-accent/5" : "bg-accent/[0.07]"} ${editing ? "opacity-60" : ""}`} data-testid="harness-user-message" data-steered={steered || undefined}>
+						<article className={`harness-prompt group ${MESSAGE_CARD} flex items-start gap-2.5 border-accent pe-1.5 ${steered ? "bg-gradient-to-r from-accent/12 to-accent/5" : "bg-accent/[0.07]"} ${editing ? "opacity-60" : ""}`} data-testid="harness-user-message" data-steered={steered || undefined}>
 							<h3 className="sr-only">{t("harness.you")}</h3>
 							<div className="min-w-0 flex-1">
 								{steered && index === 0 && <SteeredKicker />}
@@ -696,8 +697,10 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 		} else step.push({ id: block.id, state, summarized: !dropped && !!result?.contextReplacement, durationMs: result?.durationMs, scope, batch: batches?.[index], node: card });
 	});
 	endStep();
+	const first = blocks.find((block) => block.kind !== "text" || block.text);
+	const phase = first?.kind === "text" ? "answer" : first && shown.length ? "actions" : undefined;
 	return (
-		<StreamRow at={at} day={day} glyph={glyph}>
+		<StreamRow at={at} day={day} glyph={glyph} phase={phase}>
 			<article className="group/turn flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
 				<h3 className="sr-only">{t("harness.agent")}</h3>
 				{shown}
@@ -1318,7 +1321,14 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 						</div>
 					) : (
 						// The stream rows' container (StreamRow). Its size containment also makes it the containing block of fixed descendants: portal a popover.
-						<div ref={followContent} className={`${HARNESS_COLUMN} flex flex-col gap-5 py-5 [container-type:inline-size]`} style={chatTextScaleStyle(textScale)} data-testid="harness-stream">
+						<div ref={followContent} className={`${HARNESS_COLUMN} harness-stream flex flex-col gap-5 py-5 [container-type:inline-size]`} style={{
+							...chatTextScaleStyle(textScale),
+							"--phase-you": JSON.stringify(t("harness.you")),
+							"--phase-actions": JSON.stringify(t("harness.timelineActions")),
+							"--phase-answer": JSON.stringify(t("harness.timelineAnswer")),
+							"--phase-metrics": JSON.stringify(t("harness.timelineMetrics")),
+							"--phase-code": JSON.stringify(t("harness.timelineCode")),
+						} as React.CSSProperties} data-testid="harness-stream">
 							{handoff && (
 								<ConversationHandoff handoff={handoff} onToggle={(open) => {
 									const el = scrollRef.current;

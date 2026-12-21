@@ -1,0 +1,31 @@
+.harness-tool-calls > * + * {
+	border-block-start: 1px solid rgb(var(--border-default) / 0.3);
+}
+
+@container harness-chat (min-width: 100rem) {
+	.harness-stream .harness-tools {
+		border-radius: 0.875rem;
+	}
+
+	.harness-tools > button {
+		padding: 0.75rem 1.125rem;
+	}
+
+	.harness-tools > .harness-tool-calls {
+		flex-flow: row wrap;
+		gap: 0.5rem 1.5rem;
+		padding: 0.75rem;
+	}
+
+	.harness-tool-calls > * {
+		flex: 1 0 100%;
+		border-block-start-width: 0;
+	}
+
+	/* Two summaries share a line only when both fit. Long commands, inline output and extension cards get a full line. */
+	.harness-tool-calls > [data-compact] {
+		flex-basis: max-content;
+		min-inline-size: calc(50% - 0.75rem);
+		max-inline-size: 100%;
+	}
+}

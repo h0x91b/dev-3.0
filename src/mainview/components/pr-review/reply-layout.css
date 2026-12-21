@@ -1,0 +1,67 @@
+@container harness-chat (min-width: 100rem) {
+	/* The prose track keeps its measure when a list arrives. Code can use the middle track too. */
+	.dev3-reply-md[data-reply-quote] > div {
+		display: grid;
+		grid-template-columns: 48rem minmax(0, 1fr) minmax(24rem, 38%);
+		row-gap: 1.375rem;
+		align-items: start;
+	}
+
+	/* Streamdown uses a display:contents wrapper for each streamed block. */
+	.dev3-reply-md[data-reply-quote] > div,
+	.dev3-reply-md[data-reply-quote] > div > div[dir]:not([class]) {
+		& > * {
+			grid-column: 1 / -1;
+			min-width: 0;
+			margin-block: 0;
+		}
+
+		& > :is(p, ul, ol) {
+			line-height: 1.8;
+		}
+
+		& > [data-reply-cell] {
+			grid-row-start: var(--reply-row);
+		}
+
+		& > [data-reply-cell="main"] {
+			grid-column: 1;
+		}
+
+		& > :is([data-reply-cell="list-heading"], [data-reply-cell="list"]) {
+			grid-column: 2 / -1;
+			margin-inline-start: 1.75rem;
+			padding-inline-start: 2.25rem;
+			border-inline-start: 1px solid rgb(var(--border-default) / 0.6);
+		}
+
+		& > [data-reply-cell="list-heading"] {
+			align-self: stretch;
+			font-weight: 550;
+		}
+
+		& > [data-reply-cell="list"] {
+			margin-block-start: -1.375rem;
+			padding-block-start: 1.375rem;
+			padding-inline-start: 3.5rem;
+		}
+
+		& > :is([data-reply-cell="code"], [data-reply-cell="code-with-note"]) {
+			grid-column: 1 / 3;
+		}
+
+		& > [data-reply-cell="code-with-note"] {
+			grid-row-end: span 2;
+		}
+
+		& > :is([data-reply-cell="code-heading"], [data-reply-cell="note"]) {
+			grid-column: 3;
+			margin-inline-start: 2.5rem;
+		}
+
+		& > [data-reply-cell="note"] {
+			padding-block-start: 1rem;
+			border-block-start: 1px solid rgb(var(--border-default) / 0.6);
+		}
+	}
+}

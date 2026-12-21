@@ -1,5 +1,5 @@
 import { harnessOwnerTaskId } from "../../../shared/harness-chats";
-import { createContext, useContext, useEffect, useMemo, useState, type ComponentProps } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { createMermaidPlugin } from "@streamdown/mermaid";
 import type { MermaidConfig } from "mermaid";
 import remarkBreaks from "remark-breaks";
@@ -26,6 +26,8 @@ import { INLINE_BLOCK_RENDERER } from "../../harness/inline-blocks/InlineUiBlock
 import { CHART_RENDERERS } from "../../harness/inline-charts/renderers";
 import { parseGitHubRef } from "../../../shared/github-refs";
 import { ReplyCell, ReplyTable, replyCodePre } from "./reply-blocks";
+import { placeReplyBlocks } from "./reply-layout";
+import "./reply-layout.css";
 import { replyCodeHighlighter } from "./reply-syntax";
 import { REPLY_QUOTE_ATTR, REPLY_STREAMING_ATTR } from "../../harness/reply-selection";
 
@@ -445,11 +447,25 @@ export function HarnessReplyMarkdown({
 	const code = useHarnessCodeRenderers(projectId, scope.taskId, Nested, extensionBlocks, CHART_RENDERERS);
 	// ```dev3 is dev3's own inline UI block: always first, so no extension can take the language.
 	const renderers = useMemo(() => [INLINE_BLOCK_RENDERER, ...(code.renderers ?? [])], [code.renderers]);
+	const reply = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const blocks = reply.current?.firstElementChild;
+		if (!quotable || !blocks) return;
+		placeReplyBlocks(blocks);
+		if (!streaming) return;
+		// Streamdown commits new blocks in its own transition. Ignore edits inside a block, like code highlighting.
+		const observer = new MutationObserver((changes) => {
+			if (changes.some(({ target }) => target === blocks || target.parentNode === blocks)) placeReplyBlocks(blocks);
+		});
+		observer.observe(blocks, { childList: true, subtree: true });
+		return () => observer.disconnect();
+	}, [streaming ? null : body, streaming, quotable, rendererConfig.theme, code.key]);
 	return (
 		<TaskRefScopeContext.Provider value={scope}>
 			<ReplyImagesContext.Provider value={images}>
 				<div
 					className={`dev3-pr-md dev3-task-desc-md dev3-reply-md min-w-0 leading-relaxed ${compact ? `dev3-reply-compact text-xs ${COMPACT_TONE[compact]}` : "font-mono text-chat text-fg"}`}
+					ref={reply}
 					data-testid="harness-reply-markdown"
 					{...(quotable && { [REPLY_QUOTE_ATTR]: "", [REPLY_STREAMING_ATTR]: streaming ? "true" : "false" })}
 				>

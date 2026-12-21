@@ -6,6 +6,7 @@ import { InToolStepContext, OpenToolsContext, type ToolState } from "./HarnessBl
 import { ItemScopeContext, itemPanelId, scopedItemId, useFrontItem } from "./item-tabs";
 import { formatDuration } from "./tool-outcome";
 import { TOUCH_TARGET } from "./touch-target";
+import "./tool-step.css";
 
 /** Status dots past this many say nothing more than the count beside them. */
 const MAX_DOTS = 12;
@@ -138,7 +139,7 @@ export function ToolStep({ calls, taskId }: { calls: readonly ToolGroupCall[]; t
 			<div
 				id={bodyId}
 				hidden={!open}
-				className={open ? `flex flex-col divide-y divide-edge/30 px-1 ${grouped ? "border-t border-edge/30 pb-1" : "py-0.5"}` : undefined}
+				className={open ? `flex flex-col px-1 ${grouped ? "harness-tool-calls border-t border-edge/30 pb-1" : "py-0.5"}` : undefined}
 				data-testid={grouped ? "harness-tool-group-body" : undefined}
 				onFocus={() => setFocusInside(true)}
 				onBlur={(event) => {

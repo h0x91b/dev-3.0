@@ -1,0 +1,153 @@
+.harness-chat {
+	container: harness-chat / inline-size;
+}
+
+/* Keep the 4.5rem speaker gutter. The timeline sits just outside it and uses the same
+   origin for row markers and flush-left Markdown blocks. Generated labels stay out of quotes. */
+@container harness-chat (min-width: 45rem) {
+	.harness-stream {
+		--phase-gap: 1.25rem;
+		--phase-size: 0px;
+		--phase-offset: 0.75rem;
+		--speaker-gutter: 4.5rem;
+	}
+
+	.harness-row {
+		position: relative;
+	}
+
+	.harness-row::before {
+		content: "";
+		position: absolute;
+		inset-inline-start: calc(-1 * var(--phase-offset));
+		inset-block: 0 calc(-1 * var(--phase-gap));
+		width: 1px;
+		background: rgb(var(--text-secondary) / 0.22);
+	}
+
+	.harness-row:last-child::before {
+		inset-block-end: 0;
+		background: linear-gradient(rgb(var(--text-secondary) / 0.22) 75%, transparent);
+	}
+
+	.harness-row[data-phase="you"] {
+		--phase: var(--phase-you);
+		--dot: var(--role-user);
+	}
+
+	.harness-row[data-phase="actions"] {
+		--phase: var(--phase-actions);
+		--dot: var(--success);
+	}
+
+	.harness-row[data-phase="actions"] [data-reply-quote] {
+		position: relative;
+	}
+
+	.harness-row[data-phase="actions"] [data-reply-quote],
+	.harness-row[data-phase="answer"] {
+		--phase: var(--phase-answer);
+		--dot: var(--role-agent);
+	}
+
+	/* Streamdown adds a wrapper around each streaming block. The first block already
+	   has the row's dot. Nested fences, charts and subagent replies never get a dot. */
+	[data-reply-quote] > div > .dev3-reply-code:not(:first-child, .dev3-chart),
+	[data-reply-quote] > div > div:not([class]):not(:first-child) > .dev3-reply-code:not(.dev3-chart) {
+		--phase: var(--phase-code);
+		--dot: var(--agent);
+		position: relative;
+		overflow: visible;
+	}
+
+	[data-reply-quote] > div > .dev3-block:not(:first-child):has(> .stats),
+	[data-reply-quote] > div > div:not([class]):not(:first-child) > .dev3-block:has(> .stats) {
+		--phase: var(--phase-metrics);
+		--dot: var(--accent);
+	}
+
+	.harness-row[data-phase]::after,
+	.harness-row[data-phase="actions"] [data-reply-quote]::after,
+	[data-reply-quote] > div > :is(.dev3-reply-code:not(.dev3-chart), .dev3-block:has(> .stats)):not(:first-child)::after,
+	[data-reply-quote] > div > div:not([class]):not(:first-child) > :is(.dev3-reply-code:not(.dev3-chart), .dev3-block:has(> .stats))::after {
+		content: var(--phase) / "";
+		position: absolute;
+		inset-block-start: 0.25rem;
+		inset-inline-end: calc(100% + var(--phase-offset) + var(--speaker-gutter) - 0.5rem);
+		padding-inline-end: 2.375rem;
+		background: radial-gradient(circle at calc(100% - 0.5rem) 50%, rgb(var(--dot)) 0 3px, rgb(var(--dot) / 0.16) 4px 7px, transparent 8px);
+		color: rgb(var(--text-secondary));
+		font: 500 var(--phase-size)/1.5rem theme("fontFamily.sans");
+		white-space: nowrap;
+		pointer-events: none;
+		user-select: none;
+	}
+
+	.harness-row[data-phase]::after {
+		--speaker-gutter: 0rem;
+	}
+
+	.harness-prompt {
+		border-radius: 0.875rem;
+	}
+
+	.harness-prompt:not([data-steered]) {
+		background: linear-gradient(95deg, rgb(var(--accent) / 0.17), rgb(var(--accent) / 0.05));
+	}
+
+	.harness-prompt p {
+		max-width: 48rem;
+		text-wrap: balance;
+	}
+}
+
+@container harness-chat (min-width: 64rem) {
+	.harness-stream {
+		--phase-size: 0.8125rem;
+		padding-inline: 10.375rem 1.875rem;
+	}
+
+	[data-reply-quote] > div > .dev3-reply-code:not(.dev3-chart),
+	[data-reply-quote] > div > div:not([class]) > .dev3-reply-code:not(.dev3-chart),
+	.harness-stream :is(.harness-prompt, .harness-tools) {
+		width: 100%;
+		max-width: 100%;
+	}
+}
+
+@container harness-chat (min-width: 100rem) {
+	.harness-stream {
+		--phase-gap: 2.25rem;
+		--phase-size: 0.875rem;
+		gap: var(--phase-gap);
+		max-width: 107.5rem;
+		padding-inline: 10.75rem 4rem;
+		padding-top: 2.625rem;
+	}
+
+	.harness-stream [data-reply-quote] .dev3-reply-code[data-reply-first]::after {
+		display: none;
+	}
+
+	.harness-stream .harness-prompt {
+		padding: 1.25rem 1.375rem;
+	}
+
+	[data-reply-quote] > div > p:first-child,
+	[data-reply-quote] > div > div:not([class]):first-child > p {
+		font-weight: 550;
+	}
+
+	[data-reply-quote] .dev3-reply-code:not(.dev3-chart) > .dev3-reply-code-head {
+		padding: 0.75rem 1.375rem;
+	}
+
+	[data-reply-quote] .dev3-reply-code:not(.dev3-chart) pre {
+		padding: 1.375rem;
+		line-height: 1.8;
+	}
+
+	[data-reply-quote] .dev3-block > .stats > .stat {
+		padding: 1.25rem 1.5rem;
+	}
+}

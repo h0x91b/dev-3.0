@@ -1,9 +1,5 @@
-/**
- * The conversation's one column: the transcript, the decision dock and the composer share both edges. It spans the
- * chat pane; prose keeps a readable measure of its own (`HARNESS_MEASURE`, `.dev3-reply-md` in TaskDiffViewer.css),
- * so only code, tables and tool output use the room a wide pane gives.
- */
-export const HARNESS_COLUMN = "w-full px-4 sm:px-6";
+/** Transcript, decision dock and composer stay on the same axis as the chat pane resizes. */
+export const HARNESS_COLUMN = "w-full mx-auto max-w-[103.75rem] px-4 sm:px-6";
 
 /**
  * The longest line prose gets, about 85 characters of the 15 px monospace prose (`text-chat`).
