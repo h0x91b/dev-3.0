@@ -51,8 +51,16 @@ async function host(root: string, scenario: string, phase: string) {
 	const { enqueueInbox } = await import("../../inbox");
 	const gate = new RestartGate();
 	const data = (id: string) => harnessTaskDataDir(dev3Home, project, id);
+	// Both resumed chats must run their next fresh batch under the saved bypass mode.
+	const probeMode = scenario === "batch" && phase === "recover";
 	const fake = startFakeOpenAI({ streamBarrier: sending && streaming ? barrier.promise : undefined, async bashReply(n) {
 		if (sending && n > 2 && scenario === "crash") await barrier.promise;
+		if (probeMode && n <= 2) {
+			// Wait for both chats so a fast first chat cannot consume both replies.
+			if (n === 2) barrier.resolve();
+			await barrier.promise;
+			return [`echo resumed-${n} >> counter`];
+		}
 		if (!sending || final || n > 2) return null;
 		return [60, 550 + n * 150].map(ms => `echo start-${n}-${ms} >> counter; sleep ${ms / 1000}; ${ms > 60 ? 'for i in {1..300}; do [ -f release-' + n + ' ] && break; sleep 0.05; done;' : ''} echo end-${n}-${ms} >> counter; echo result-${n}-${ms}`);
 	} });
@@ -168,9 +176,10 @@ async function host(root: string, scenario: string, phase: string) {
 		}));
 		if (resumes && phase === "recover") await settle();
 	}
-	assert.equal(counts().length, final ? 0 : 8);
+	const resumed = scenario === "batch" && !sending;
+	assert.equal(counts().length, final ? 0 : resumed ? 10 : 8);
 	assert.equal(new Set(counts()).size, counts().length);
-	assert.equal(fake.requests.length, staying ? 4 : phase === "reopen" || (!resumes && !sending) ? 0 : 2);
+	assert.equal(fake.requests.length, staying || probeMode ? 4 : phase === "reopen" || (!resumes && !sending) ? 0 : 2);
 	const paused = sending && !staying && !final && !stop;
 	for (const t of tasks) {
 		const ledger = readLedger(data(t.id));
@@ -187,17 +196,17 @@ async function host(root: string, scenario: string, phase: string) {
 		else assert.equal(run.end?.outcome, stop ? "aborted" : changed ? "error" : "settled");
 		const file = findHarnessSessionFile(data(t.id), harnessSessionId(t.id, ledger))!;
 		const rows = readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line));
-		assert.equal(rows.filter(r => r.message?.role === "toolResult").length, final ? 0 : 2);
+		assert.equal(rows.filter(r => r.message?.role === "toolResult").length, final ? 0 : resumed ? 3 : 2);
 		assert.equal(rows.filter(r => r.message?.role === "user").length, steer && !sending ? 2 : 1);
 		const answers = rows.filter(r => r.message?.role === "assistant");
-		assert.equal(answers.length, paused || final || changed ? 1 : 2);
+		assert.equal(answers.length, paused || final || changed ? 1 : resumed ? 3 : 2);
 		assert.equal(answers.filter(r => r.message.stopReason === "aborted").length, stop ? 1 : 0);
 	}
 	if (phase === "recover" && steer) for (const t of tasks) {
 		assert.equal(fake.requests.filter(req => req.raw.some(line => line.includes('"follow-up for ' + t.id + '"'))).length, 1);
 	}
-	if (phase === "recover" && resumes) assert.equal(fake.requests.filter(req => req.tools.includes("task_watch")).length, 1);
-	if (phase === "recover" && resumes) assert.equal(fake.requests.filter(req => req.raw.join("").includes("image_url")).length, 1);
+	if (phase === "recover" && resumes) assert.equal(fake.requests.filter(req => req.tools.includes("task_watch")).length, probeMode ? 2 : 1);
+	if (phase === "recover" && resumes) assert.equal(fake.requests.filter(req => req.raw.join("").includes("image_url")).length, probeMode ? 2 : 1);
 	if (phase === "recover") for (const req of fake.requests) {
 		assert.equal(req.raw.filter(line => JSON.parse(line).role === "tool" && line.includes("result-")).length, 2);
 		assert.equal(req.raw.filter(line => line.includes(prompt)).length, 1);

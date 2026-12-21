@@ -1529,7 +1529,8 @@ export class HarnessConversations {
 		// Claimed before the first await: a second send while this one starts is refused, never raced.
 		let settle: () => void = () => {};
 		const approvals = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
-		Atomics.store(approvals, 0, -1);
+		// A planned restart skips decide(). Its checkpoint and canRetry verify this mode before dispatch.
+		Atomics.store(approvals, 0, options.planned ? Number(this.approvalsOn(task)) : -1);
 		const entry: TaskTurn = { lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), steers: new Map() };
 		entry.retry = options.retry;
 		entry.planned = options.planned;

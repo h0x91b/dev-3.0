@@ -2278,6 +2278,25 @@ describe("harness conversations", () => {
 				});
 			});
 
+			it("keeps a parked request undecided through bypass and boot recovery", async () => {
+				const { binding } = await parked();
+				let current = task;
+				const saved = service({
+					headSha: async () => head, now: () => clock,
+					saveConfigId: async (_ids, change) => current = { ...current, configId: change(current) },
+				});
+				await saved.conversations.setMode(project, current, "dev3-never-ask");
+				const boot = service({ headSha: async () => head, now: () => clock });
+				await boot.conversations.recoverAtBoot(project, current);
+				await boot.conversations.drain(project, current);
+				const view = await boot.conversations.conversation(project, current);
+				expect(view.composer.mode).toBe(neverAsk.configId);
+				expect(view.approval).toEqual({ calls: shown, parkedAt: binding.parkedAt, expired: null, reviewable: true });
+				expect(requests).toHaveLength(1);
+				expect(boot.answerConfirm).not.toHaveBeenCalled();
+				expect(saved.answerConfirm).not.toHaveBeenCalled();
+			});
+
 			it("parks a batch: the card shows it in full, the queue waits, and only Run on that batch runs it", async () => {
 				const { conversations, binding } = await parked();
 				expect(requests[0].approvals).toEqual(new Int32Array([1]));
