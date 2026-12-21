@@ -108,7 +108,7 @@ describe("Session panel", () => {
 		expect(approvalRow.querySelector("code")?.textContent).toBe("taskkill /F /IM conpty.exe");
 		// It reads as an action, like the approval row beside it; the verb is for screen readers only.
 		expect(screen.getByTestId("session-question").textContent).toBe("Answer: Which fix should I ship?");
-		// The tab and the Show pill read the same count while this panel is not on screen.
+		// The tab and the Show rail read the same count while this panel is not on screen.
 		expect(decisionCount("t1")).toBe(2);
 		expect(screen.getByText("Waiting on you · 2")).toBeTruthy();
 		expect(screen.getByTestId("session-queued").textContent).toBe("2 messages queued");

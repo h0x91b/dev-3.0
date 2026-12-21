@@ -980,7 +980,6 @@ const common = {
 	"taskDock.hide": "Ocultar los paneles laterales",
 	"taskDock.show": "Mostrar los paneles laterales",
 	"taskDock.showUnseen": "Mostrar paneles laterales: hay algo nuevo",
-	"taskDock.showShort": "Paneles",
 	"taskDock.showWaiting_one": "{count} en espera",
 	"taskDock.showWaiting_many": "{count} en espera",
 	"taskDock.showWaiting_other": "{count} en espera",

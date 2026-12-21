@@ -114,7 +114,7 @@ export function getTaskDocks(): ReadonlyMap<string, TaskDockState> {
  * Opens a panel's tab for a task. `activate` brings it to the front; otherwise it
  * goes in front only when the user last picked it here, or nothing else is open.
  * `reveal`: the user asked for it. Only that opens a drawer over the chat; anything
- * else (an agent's artifact) marks the drawer's Show pill instead.
+ * else (an agent's artifact) marks the drawer's Show rail instead.
  */
 export function openTaskPanel(taskId: string, panelId: string, { activate = true, floating = false, reveal = false }: { activate?: boolean; floating?: boolean; reveal?: boolean } = {}): void {
 	// Bringing a panel to the front is asking to see it: a hidden dock shows again.

@@ -12,7 +12,7 @@ export function pendingDecisions(conversation: Pick<HarnessConversation, "approv
 
 /**
  * Per task, the waiting count the last loaded conversation showed, for chrome that is on screen
- * while no Session panel is (its dock tab, the Show pill). Any view holding the conversation publishes.
+ * while no Session panel is (its dock tab, the Show rail). Any view holding the conversation publishes.
  */
 const counts = new Map<string, number>();
 const listeners = new Set<() => void>();
