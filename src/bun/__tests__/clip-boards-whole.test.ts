@@ -29,6 +29,18 @@ describe("clipBoardsWhole", () => {
 		expect(clipPrompt(comment)).toBe(comment);
 	});
 
+	// The live case: an agent message's board is its own part (`envelopeTrailer`), so the cut fell ~7,940 characters
+	// into the board itself, inside one row, not 8,000 characters into the message.
+	it("keeps a board that is a whole part on its own, past 12k, down to its last row", () => {
+		const rows = [...Array.from({ length: 27 }, (_, i) => `<seq:${3030 + i}>  P2  Agent is Working  A synthetic live task title that is long enough to fill the row ${i}  moved 41m ago (2026-12-21)`), ...Array.from({ length: 73 }, (_, i) => `<seq:${3200 + i}>  P2  Completed  A synthetic finished task title that is long enough to fill a row ${i}  finished 2h ago (2026-12-21)`), "<seq:3029>  P3  Completed  The last synthetic row  finished 5h ago"];
+		const part = ['<dev3-board at="2026-12-21T15:45:38.000Z" project="QA" live="27" finished-24h="74">', "Board state as of this message.", "", ...rows, "</dev3-board>"].join("\n");
+		expect(part.length).toBeGreaterThan(12_000);
+		const clipped = clipPrompt(part);
+		expect(clipped).toBe(part);
+		expect(clipped.endsWith("<seq:3029>  P3  Completed  The last synthetic row  finished 5h ago\n</dev3-board>")).toBe(true);
+		expect(`${part.slice(0, 7_999)}…`).not.toContain("</dev3-board>");
+	});
+
 	it("clips only the text around boards, and keeps every board whole", () => {
 		const text = `${"a".repeat(9_000)}\n\n${board(100)}\n\n${"b".repeat(50)}\n\n${board(3)}`;
 		const clipped = clipPrompt(text);

@@ -188,6 +188,18 @@ describe("coordinatorBoardTrailer", () => {
 		expect(delta.length * 10).toBeLessThan(full.length);
 	});
 
+	it("lists exactly the three rows whose status changed on the next delivery, on a 27 live + 73 finished board", () => {
+		const long = (i: number) => `A synthetic task title long enough to reach the sixty-four cap ${i}`;
+		const live = board(27, (t) => ({ ...t, title: long(t.seq) }) as Task);
+		const done = Array.from({ length: 73 }, (_, i) => task({ id: `d${i}`, seq: 500 + i, title: long(500 + i), status: "completed", movedAt: "2026-08-25T15:00:00.000Z" }));
+		const first = coordinatorBoardTrailer(project, [...live, ...done], "r", NOW);
+		expect(first.length).toBeGreaterThan(8_000);
+		const moved = live.map((t) => (["t3", "t9", "t20"].includes(t.id) ? { ...t, status: "review-by-user", statusEnteredAt: at(30_000).toISOString() } as Task : t));
+		const delta = coordinatorBoardTrailer(project, [...moved, ...done], "r", at(71_000));
+		expect(delta.split("\n").filter((line) => line.startsWith("<seq:")).map((line) => line.split(" ")[0])).toEqual(["<seq:103>", "<seq:109>", "<seq:120>"]);
+		expect(delta).toContain('live="27" finished-24h="73"');
+	});
+
 	it("keeps one baseline per recipient", () => {
 		const tasks = board(10);
 		expect(coordinatorBoardTrailer(project, tasks, "a", NOW)).toContain("<dev3-board");
