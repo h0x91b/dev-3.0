@@ -881,11 +881,6 @@ export function startHarnessTurn(
 			finish("error", `model ${request.model.provider}/${request.model.id} is not configured for this account`);
 			return;
 		}
-		// Checked before the prompt goes: a model whose provider the account lost would otherwise fail mid-request.
-		if (model && signedInModels([model], (provider) => modelRuntime.getProviderAuthStatus(provider)).length === 0) {
-			finish("error", `model ${model.provider}/${model.id} is not signed in for this account`);
-			return;
-		}
 		const bash = pi.createBashTool(request.cwd, {
 			spawnHook: (context) => ({ ...context, env: { ...context.env, ...request.taskEnv } }),
 		});

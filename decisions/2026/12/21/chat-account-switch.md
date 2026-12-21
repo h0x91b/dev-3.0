@@ -30,7 +30,8 @@ choice change.
 - A switch appends a ledger `account` record. `accountReplayBoundary` gives the time before which replies may be another
   account's; `accountReplayContext` (`harness/account-replay.ts`) strips their thinking blocks and signatures on every
   model call, exactly as pi does for another model. Runs without a route count as the account the first switch left.
-- The main turn refuses a model whose provider the account is not signed in for (as subagents already did).
+- The worker adds no sign-in check of its own to the main turn: pi's preflight already refuses a keyless provider, and an
+  earlier check would run before pi's input hooks and break the edit-restore contract (review 2683 W1, D2).
 - The transcript marks where the account changed (`runAccounts`, `accountDividers`).
 - Effort is one `role="slider"` over the model's own levels, lowest to highest, ends labelled; Default is a Reset beside
   the title and shows no thumb, only a mark where Default runs. Steps from Default start at that level: the account's
