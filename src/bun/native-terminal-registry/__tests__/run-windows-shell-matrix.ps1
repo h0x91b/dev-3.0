@@ -74,7 +74,8 @@ function Get-PowerShell7Selection {
 $bunPath = Get-ApplicationPath -Name "bun"
 if (-not $bunPath) { throw "bun is required on PATH" }
 $bunVersion = ((& $bunPath --version) | Select-Object -First 1).ToString().Trim()
-if ($bunVersion -ne "1.3.14") { throw "Bun 1.3.14 is required; detected $bunVersion" }
+$expectedBun = (Select-String -LiteralPath (Join-Path $repo "src\shared\native-terminal-runtime.ts") -Pattern 'PACKAGED_BUN_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+if ($bunVersion -ne $expectedBun) { throw "Bun $expectedBun is required; detected $bunVersion" }
 
 function Get-ApplicationDetection {
 	param(

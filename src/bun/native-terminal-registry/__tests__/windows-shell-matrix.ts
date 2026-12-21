@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PACKAGED_BUN_VERSION } from "../../../shared/native-terminal-runtime";
 import { waitForProcessesToExit } from "./windows-shell-matrix-support";
 import { NativeSessionClient } from "../client";
 import { isProcessAlive } from "../process-identity";
@@ -368,7 +369,7 @@ async function main(): Promise<void> {
 
 	const runtime: Check = {
 		id: "bun-version",
-		passed: Bun.version === "1.3.14",
+		passed: Bun.version === PACKAGED_BUN_VERSION,
 		detail: `native ${process.platform} ${process.arch}; Bun ${Bun.version}`,
 	};
 	const missingExecutable = await proveMissingExecutable(rawDir);

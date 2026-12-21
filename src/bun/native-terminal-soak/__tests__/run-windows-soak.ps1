@@ -18,8 +18,9 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "Could not run Bun from '$Bun'."
     }
-    if ($version -ne "1.3.14") {
-        throw "Expected Bun 1.3.14, found $version."
+    $expected = (Select-String -LiteralPath (Join-Path $repoRoot "src\shared\native-terminal-runtime.ts") -Pattern 'PACKAGED_BUN_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+    if ($version -ne $expected) {
+        throw "Expected Bun $expected, found $version."
     }
 
     & $Bun "src/bun/native-terminal-soak/run-soak.ts" `

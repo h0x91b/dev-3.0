@@ -7,7 +7,7 @@
  * Case 2: the app never exits                 → bounded wait, force-closes only what runs from the old
  *                                               tree, swaps anyway. This is Arseny's hang, made to end.
  */
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, copyFileSync, readFileSync } from "fs";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, copyFileSync, readFileSync, openSync, closeSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { buildWindowsSwapScript } from "../script";
@@ -35,7 +35,7 @@ function makeCase(label: string) {
 	writeFileSync(join(newApp, "bin", "which-version.txt"), "new");
 	// The "launcher" only has to exist and be startable; it records that it ran.
 	const launcher = join(target, "bin", "launcher.cmd");
-	writeFileSync(join(newApp, "bin", "launcher.cmd"), `@echo off\r\necho started > "${join(root, "launched.txt")}"\r\n`);
+	writeFileSync(join(newApp, "bin", "launcher.cmd"), `@echo off\r\necho started > "${join(root, "launched.txt")}"\r\nexit\r\n`);
 	return { root, target, extraction, newApp, launcher, launched: join(root, "launched.txt") };
 }
 
@@ -47,9 +47,17 @@ function startProcessInside(dir: string, seconds: number): number {
 	return proc.pid;
 }
 
+// Output goes to a file, not a pipe: since Bun 1.4 spawnSync waits for pipe EOF, so the
+// detached launcher window `start` opens (it inherits the handles) would block it.
 function runScript(scriptPath: string): string {
-	const proc = Bun.spawnSync(["cmd", "/c", scriptPath]);
-	return proc.stdout.toString() + proc.stderr.toString();
+	const outPath = `${scriptPath}.out`;
+	const fd = openSync(outPath, "w");
+	try {
+		Bun.spawnSync(["cmd", "/c", scriptPath], { stdout: fd, stderr: fd });
+	} finally {
+		closeSync(fd);
+	}
+	return readFileSync(outPath, "utf8");
 }
 
 async function runCase(label: string, exitAfterSeconds: number, exitWaitSeconds: number) {

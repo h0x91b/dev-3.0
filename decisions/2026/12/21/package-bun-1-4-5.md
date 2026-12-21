@@ -6,7 +6,7 @@ The packaged Bun 1.3.14 corrupts the JSC handle heap when a threadsafe `bun:ffi`
 
 ## Investigation
 
-Bun 1.4 reimplements `bun:ffi` on an engine-native FFI (oven-sh/bun#35246). A C probe firing callbacks from a pthread, run on 1.3.14 and 1.4.5, found one break: a `FFIType.cstring` callback argument arrives as a JS string, and `new CString(string)` throws `ptr must be a number`. Electrobun 1.18.1 does that in 11 callbacks (renderer→bun RPC bridge, webview events incl. `dom-ready`, menus, tray, URL open, shortcuts, `getMimeType`), so an unpatched bump leaves the app without RPC. Everything else checked is unchanged on macOS arm64: pointers stay numbers, `toArrayBuffer().slice` works in a Worker, `cstring` returns, Electrobun's FFI contract tests, a frozen-lockfile install and the bare-`bun test` guard; OS floors do not rise.
+Bun 1.4 reimplements `bun:ffi` on an engine-native FFI (oven-sh/bun#35246). A C probe firing callbacks from a pthread, run on 1.3.14 and 1.4.5, found one break: a `FFIType.cstring` callback argument arrives as a JS string, and `new CString(string)` throws `ptr must be a number`. Electrobun 1.18.1 does that in 11 callbacks (renderer→bun RPC bridge, webview events incl. `dom-ready`, menus, tray, URL open, shortcuts, `getMimeType`), so an unpatched bump leaves the app without RPC. Second change: `spawnSync` (Bun's and `node:child_process`'s) now waits for pipe EOF, so a child that leaves a background process holding its stdout blocks the caller until that process exits (`sh -c 'sleep 3 &'`: 0.0 s on 1.3.14, 3.0 s on 1.4.5); the 41 non-test call sites are short probes or use inherited stdio, and only the Windows swap e2e hung on it. Everything else checked is unchanged on macOS arm64: pointers stay numbers, `toArrayBuffer().slice` works in a Worker, `cstring` returns, Electrobun's FFI contract tests, a frozen-lockfile install and the bare-`bun test` guard; OS floors do not rise.
 
 ## Decision
 
@@ -14,7 +14,7 @@ Bun 1.4 reimplements `bun:ffi` on an engine-native FFI (oven-sh/bun#35246). A C 
 
 ## Risks
 
-Bun 1.4 is a Zig→Rust rewrite; the full test suite and the packaged-runtime proofs are the gate, and macOS/Linux packages are only built, never launched, in CI. The same crash class is still open against 1.4.3-canary (oven-sh/bun#41857: threadsafe callbacks plus Workers), so 1.4.5 removes the known #33840 race but may not end heap corruption; `decisions/2026/12/09/keep-host-stderr-and-crash-reports.md` keeps the evidence for the next one. A future Electrobun 1.x bump must regenerate the patch.
+Bun 1.4 is a Zig→Rust rewrite; the full test suite and the packaged-runtime proofs are the gate, and macOS/Linux packages are only built, never launched, in CI. The same crash class is still open against 1.4.3-canary (oven-sh/bun#41857: threadsafe callbacks plus Workers), so 1.4.5 removes the known #33840 race but may not end heap corruption; `decisions/2026/12/09/keep-host-stderr-and-crash-reports.md` keeps the evidence for the next one. A new `spawnSync` with piped output must never start something long-lived; use `Bun.spawn` or a file/inherited stdio. A future Electrobun 1.x bump must regenerate the patch.
 
 ## Alternatives considered
 
