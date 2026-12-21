@@ -15,10 +15,13 @@ export type HarnessTurnChange =
 	| { kind: "started" }
 	/** The running turn asks the user before a call that can change things (H4b-2b); `started` again once answered. */
 	| { kind: "confirm"; approval: string }
-	/** `question`: the turn settled on an `ask_user` question, which waits for the user; `carried`: one it was sent beside, still waiting. */
-	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; question?: string; carried?: boolean; approval?: string }
-	/** The user dismissed the waiting question unanswered; `approval`: a parked batch still waits. */
-	| { kind: "question-closed"; approval?: string }
+	/**
+	 * `question`: the turn settled on an `ask_user` question, which waits for the user; `carried`: one it was sent beside,
+	 * still waiting; `withdrawn`: the one it was sent beside, which the agent withdrew.
+	 */
+	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; question?: string; carried?: boolean; withdrawn?: string; approval?: string }
+	/** The user dismissed the waiting `question` unanswered; `approval`: a parked batch still waits. */
+	| { kind: "question-closed"; question?: string; approval?: string }
 	/** No turn runs: what the ledger says about the last one. */
 	| { kind: "idle"; interrupted: boolean; everRan: boolean; question?: string; approval?: string };
 
@@ -55,6 +58,12 @@ function approvalReason(summary: string): string {
 function waitingReason(change: { question?: string; approval?: string }): string | null {
 	if (change.question) return questionReason(change.question);
 	return change.approval ? approvalReason(change.approval) : null;
+}
+
+/** The badge reason a question raised that no longer waits after `change`: closed by the user, or withdrawn by the agent. */
+export function closedQuestionReason(change: HarnessTurnChange): string | null {
+	if (change.kind === "question-closed") return change.question ? questionReason(change.question) : null;
+	return change.kind === "ended" && change.withdrawn ? questionReason(change.withdrawn) : null;
 }
 
 /** Why an ended turn needs the user, or null when it ended as asked. */

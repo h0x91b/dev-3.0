@@ -3268,6 +3268,28 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "0"));
 		});
 
+		it("takes back only the bell whose cause went away, leaving the task's other bells ringing", async () => {
+			vi.mocked(api.request.getProjects).mockResolvedValue(oneProject);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "project", projectId: "p1" }),
+			});
+
+			await renderApp();
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:cliAttention", { detail: { taskId: "t-overflow", projectId: "p1", reason: "The agent asks: Which database?" } }));
+				window.dispatchEvent(new CustomEvent("rpc:cliAttention", { detail: { taskId: "t-overflow", projectId: "p1", reason: "CI failed" } }));
+			});
+			await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "2"));
+
+			act(() => {
+				// A question that never rang here, then the one that did.
+				window.dispatchEvent(new CustomEvent("rpc:cliAttention", { detail: { taskId: "t-overflow", reason: "The agent asks: Which port?", withdraw: true } }));
+				window.dispatchEvent(new CustomEvent("rpc:cliAttention", { detail: { taskId: "t-overflow", reason: "The agent asks: Which database?", withdraw: true } }));
+			});
+			await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "1"));
+			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-reasons", JSON.stringify(["CI failed"]));
+		});
+
 		it("words a questions badge itself instead of showing the empty reason", async () => {
 			vi.mocked(api.request.getProjects).mockResolvedValue(oneProject);
 			vi.mocked(api.request.getLastRoute).mockResolvedValue({

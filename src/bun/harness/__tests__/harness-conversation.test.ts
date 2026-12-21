@@ -2178,7 +2178,7 @@ describe("harness conversations", () => {
 				expect(view.closedQuestions).toEqual([expect.objectContaining({ toolCallId: "call-ask", by: "user" })]);
 				expect(readLedger(taskDir()).filter((record) => record.type === "question-dismissed")).toHaveLength(1);
 				expect(pushes.some((push) => push.kind === "question-closed" && push.toolCallId === "call-ask")).toBe(true);
-				await vi.waitFor(() => expect(boardChanges.some(({ change }) => change.kind === "question-closed")).toBe(true));
+				await vi.waitFor(() => expect(boardChanges.filter(({ change }) => change.kind === "question-closed").map(({ change }) => change)).toEqual([{ kind: "question-closed", question: "Which database?" }]));
 				// No reply is made up: the peer's message is the next prompt, the dismissal a note beside it.
 				await vi.waitFor(() => expect(requests).toHaveLength(2));
 				expect(requests[1].prompt).toContain("from a peer");
@@ -3590,6 +3590,10 @@ describe("another agent's message steers a running turn", () => {
 			const view = await conversations.conversation(project, task);
 			expect(view.question).toBeNull();
 			expect(view.closedQuestions).toEqual([expect.objectContaining({ toolCallId: "call-ask", by: "agent", reason: "A peer settled it: SQLite" })]);
+			// The board hears which question went, so its badge goes too; nothing carried waits any more.
+			const end = boardChanges.filter(({ change }) => change.kind === "ended")[1].change;
+			expect(end).toMatchObject({ kind: "ended", withdrawn: "Which database?" });
+			expect(end).not.toHaveProperty("carried");
 			await vi.waitFor(() => expect(requests).toHaveLength(3));
 			expect(requests[2]).toMatchObject({ prompt: "after: mine" });
 			expect(requests[2].questionNote).toBeUndefined();

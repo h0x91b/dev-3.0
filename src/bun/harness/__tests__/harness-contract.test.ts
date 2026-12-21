@@ -2302,8 +2302,8 @@ describe("closing a waiting question with no answer", () => {
 		expect(withdraw.tool?.result).toMatchObject({ isError: false, text: expect.stringContaining("Withdrawn: the question is closed") });
 		expect(withdraw.runEnd).toMatchObject({ questionWithdrawn: { toolCallId: withdraw.asked?.toolCallId, reason: FAKE_WITHDRAW_REASON } });
 		expect(withdraw.after).toEqual({ question: null, closed: [{ toolCallId: withdraw.asked?.toolCallId, by: "agent", at: expect.any(String), reason: FAKE_WITHDRAW_REASON }], queued: 0 });
-		// The turn ends on nothing waiting: no question on the card, no repeat alert.
-		expect(withdraw.board).toEqual({ kind: "ended", outcome: "settled" });
+		// The turn ends on nothing waiting: no question on the card, no repeat alert, and its old badge named to go down.
+		expect(withdraw.board).toEqual({ kind: "ended", outcome: "settled", withdrawn: withdraw.asked?.question });
 		// The peer's message that waited behind the question goes now, bare: no note, no fabricated answer.
 		expect(withdraw.peerSent[withdraw.peerSent.length - 1]?.text).toContain("a peer's message");
 		expect(withdraw.peerSent.some((m) => m.text.startsWith("[dev3] The user"))).toBe(false);
@@ -2316,7 +2316,7 @@ describe("closing a waiting question with no answer", () => {
 		expect(dismiss.staleAnswer).toEqual({ answered: false });
 		expect(dismiss.sentOnDismiss).toBe(0);
 		expect(dismiss.after).toEqual({ question: null, closed: [{ toolCallId: dismiss.asked?.toolCallId, by: "user", at: expect.any(String) }] });
-		expect(dismiss.board).toEqual([{ kind: "question-closed" }]);
+		expect(dismiss.board).toEqual([{ kind: "question-closed", question: dismiss.asked?.question }]);
 		expect(dismiss.pushed).toEqual(["t-dismiss"]);
 		expect(dismiss.sent).toEqual([
 			{ role: "user", text: "carry on with the schema" },

@@ -1420,17 +1420,19 @@ export class HarnessConversations {
 		const acquired = acquireRunLock(dir, randomUUID());
 		if (!acquired.ok) return { dismissed: false };
 		let approval: string | undefined;
+		let closed = "";
 		try {
 			const ledger = readLedger(dir);
 			const question = pendingQuestion(ledger);
 			if (question?.toolCallId !== toolCallId) return { dismissed: false };
+			closed = question.question;
 			appendLedger(dir, { type: "question-dismissed", at: new Date().toISOString(), toolCallId, question: question.question });
 			approval = approvalSummary(pendingApproval(ledger)?.calls);
 		} finally {
 			acquired.lock.release();
 		}
 		const ids = { projectId: project.id, taskId: task.id };
-		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "question-closed", ...(approval ? { approval } : {}) }));
+		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "question-closed", question: closed, ...(approval ? { approval } : {}) }));
 		this.deps.push({ ...ids, runId: "", kind: "question-closed", toolCallId });
 		this.pushQueued(project, task);
 		void this.drain(project, task, { respectHold: true });
@@ -1978,7 +1980,7 @@ export class HarnessConversations {
 					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
 					// The agent withdrew the question it was sent beside: nothing waits on the user for it any more.
 					const stillCarried = result.withdrawn?.toolCallId === carriedQuestion?.toolCallId ? undefined : carriedQuestion;
-					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failed, stopCause: result.stopCause, question: (result.question ?? stillCarried)?.question, ...(!result.question && stillCarried ? { carried: true } : {}), approval: approvalSummary(result.parked) }, release, result.promptSent === false);
+					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failed, stopCause: result.stopCause, question: (result.question ?? stillCarried)?.question, ...(!result.question && stillCarried ? { carried: true } : {}), ...(carriedQuestion && !stillCarried ? { withdrawn: carriedQuestion.question } : {}), approval: approvalSummary(result.parked) }, release, result.promptSent === false);
 					// Undelivered steers wait in the queue again; a held or waiting queue shows as such.
 					if (entry.steers.size) this.pushQueued(project, task);
 					return drainNext;
@@ -2059,7 +2061,7 @@ export class HarnessConversations {
 		entry: TaskTurn,
 		stream: DeltaStream,
 		progress: ToolProgress,
-		end: { outcome: HarnessTurnOutcome; error?: string; failed?: FailedAgentExtension | null; stopCause?: HarnessStopCause; question?: string; carried?: boolean; approval?: string },
+		end: { outcome: HarnessTurnOutcome; error?: string; failed?: FailedAgentExtension | null; stopCause?: HarnessStopCause; question?: string; carried?: boolean; withdrawn?: string; approval?: string },
 		release: () => void,
 		notRun = false,
 	): void {
