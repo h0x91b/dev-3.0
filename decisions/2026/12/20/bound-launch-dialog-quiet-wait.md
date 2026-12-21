@@ -1,3 +1,5 @@
+Extended on 2026-12-21 by `decisions/2026/12/18/held-key-counts-as-activity.md`: a key held down counts as input in both steps, so a launch opens under a held key only at the 45 s cap.
+
 # Bound the quiet wait of agent launch dialogs
 
 ## Context

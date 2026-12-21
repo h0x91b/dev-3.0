@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { serializeTaskIndex, taskIndexPath } from "../../shared/task-context-index";
+import { renameSync, existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { requireTestSandbox } from "../../../test-isolation";
 
 // The hooks below delete settings.json and projects.json under HOME, so HOME must be a sandbox.
@@ -74,6 +75,46 @@ afterEach(() => {
 	} else if (existsSync(PROJECTS_FILE)) {
 		rmSync(PROJECTS_FILE);
 	}
+});
+
+describe("CLI task index", () => {
+	const file = `${TEST_TASK_DATA_DIR}/tasks.json`;
+	const rows = [
+		{ id: TEST_TASK_ID, title: "first", seq: 1 },
+		{ id: TEST_TASK_ID.replace("1111", "2222"), title: "second", seq: 2 },
+	];
+	const board = JSON.stringify(rows);
+
+	beforeEach(() => {
+		writeFileSync(file, board);
+	});
+
+	it.each(["valid", "missing", "broken"])("parses the full board only when needed with a %s index", async (state) => {
+		const { detectContext, resolveSocketPath, readTaskDirect } = await import("../context");
+		if (state === "valid") writeFileSync(taskIndexPath(file), serializeTaskIndex(file, rows));
+		if (state === "broken") writeFileSync(taskIndexPath(file), "{");
+		const parse = vi.spyOn(JSON, "parse");
+		const boardParses = () => parse.mock.calls.filter(([input]) => input === board).length;
+		try {
+			expect(detectContext(TEST_WORKTREE)?.taskId).toBe(TEST_TASK_ID);
+			resolveSocketPath(TEST_WORKTREE);
+			expect(boardParses()).toBe(state === "valid" ? 0 : 1);
+			expect(readTaskDirect(TEST_PROJECT_ID, TEST_TASK_ID)?.title).toBe("first");
+			expect(readTaskDirect(TEST_PROJECT_ID, "seq:2")?.title).toBe("second");
+			expect(boardParses()).toBe(1);
+		} finally {
+			parse.mockRestore();
+		}
+	});
+
+	it("rejects both cached and on-disk identities after a same-size older-app save", async () => {
+		const { detectContext } = await import("../context");
+		writeFileSync(taskIndexPath(file), serializeTaskIndex(file, rows));
+		expect(detectContext(TEST_WORKTREE)?.taskId).toBe(TEST_TASK_ID);
+		writeFileSync(file + ".tmp", JSON.stringify([...rows].reverse()));
+		renameSync(file + ".tmp", file);
+		expect(detectContext(TEST_WORKTREE)?.taskId).toBe(rows[1].id);
+	});
 });
 
 describe("detectContext", () => {
@@ -372,6 +413,9 @@ describe("dev3 tasks (agentId builtin-dev3 in tasks.json)", () => {
 	});
 
 	it("resolves a dev3 task only while the own-harness setting is on", async () => {
+		writeFileSync(taskIndexPath(TASKS_FILE), serializeTaskIndex(TASKS_FILE, [
+			{ id: TEST_TASK_ID }, { id: TASK_ID, seq: 7, agentId: "builtin-dev3" },
+		]));
 		const { detectContext, readTaskDirect, expandShortId } = await import("../context");
 		expect(detectContext(HARNESS_WORKTREE)).toBeNull();
 		expect(readTaskDirect(TEST_PROJECT_ID, TASK_ID)).toBeNull();

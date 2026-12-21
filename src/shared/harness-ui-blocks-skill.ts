@@ -88,6 +88,71 @@ export const HARNESS_UI_BLOCK_RECIPES: readonly { title: string; html: string }[
 </div>`,
 	},
 	{
+		title: "Grouped options",
+		html: `<div class="group">
+  <div class="card">
+    <div class="eyebrow">Option A</div>
+    <h3>Replay from the acked offset</h3>
+    <p class="muted">Resend from the last acked message. Duplicates are possible after a crash, so the worker must skip ids it has seen.</p>
+    <div class="row"><span class="pill success">Small</span><span class="pill">2 files</span></div>
+  </div>
+  <div class="card">
+    <div class="eyebrow">Option B · recommended</div>
+    <h3>Replay acked, dedupe by id</h3>
+    <p class="muted">Option A plus a bounded set of recent ids in the worker: exactly once, as the user sees it.</p>
+    <div class="row"><span class="pill accent">Recommended</span><span class="pill">4 files</span></div>
+  </div>
+  <div class="card">
+    <div class="eyebrow">Option C</div>
+    <h3>Re-read the inbox on reconnect</h3>
+    <p class="muted">Make the inbox the only source of truth. The cleanest model, but it touches every steer path.</p>
+    <div class="row"><span class="pill warning">Large</span><span class="pill">11 files</span></div>
+  </div>
+</div>`,
+	},
+	{
+		title: "Grouped pair",
+		html: `<div class="group pair">
+  <div class="card">
+    <div class="spread"><span class="title">Keep the retry timer</span><span class="pill">For</span></div>
+    <ul><li>Recovers when the worker never reconnects</li><li>Already covered by the soak run</li></ul>
+  </div>
+  <div class="card">
+    <div class="spread"><span class="title">Drop the retry timer</span><span class="pill warning">Against</span></div>
+    <ul><li>Retries race the reconnect replay and duplicate steers</li><li>One less moving part in every steer path</li></ul>
+  </div>
+</div>`,
+	},
+	{
+		title: "Grouped findings",
+		html: `<div class="group">
+  <div class="callout success"><strong>Queue writer is fine</strong><p>412 of 412 steers reached <code>inbox/</code> before the ack.</p></div>
+  <div class="callout danger"><strong>Replay skips in-flight messages</strong><p>It resumes from the delivered offset, not the acked one.</p></div>
+  <div class="callout warning"><strong>The tray hides the loss</strong><p>Up next clears before the worker confirms.</p></div>
+</div>`,
+	},
+	{
+		title: "Grouped workstreams",
+		html: `<div class="group">
+  <section>
+    <h3>Fix the replay</h3>
+    <p class="muted">Host side, one module.</p>
+    <ul class="checklist"><li class="done">Reproduce with the fake socket</li><li class="active">Replay from the acked offset</li><li>Dedupe in the worker</li></ul>
+  </section>
+  <section>
+    <h3>Make the tray honest</h3>
+    <p class="muted">Keep a message in Up next until it is acked.</p>
+    <ul class="checklist"><li>Pending state per message</li><li>Retry after reconnect</li></ul>
+  </section>
+  <section>
+    <h3>Prove it stays fixed</h3>
+    <p class="muted">A contract test that kills the worker between write and ack.</p>
+    <ul class="checklist"><li>200 forced restarts, 0 lost</li></ul>
+  </section>
+  <div class="wide callout info"><strong>Order</strong><p>The tray work waits on the replay fix; the test can start now.</p></div>
+</div>`,
+	},
+	{
 		title: "Comparison table",
 		html: `<table>
   <thead><tr><th></th><th>A · allowlist</th><th class="pick">B · own renderer</th><th>C · iframe</th></tr></thead>
@@ -121,7 +186,7 @@ const recipes = HARNESS_UI_BLOCK_RECIPES.map(({ title, html }) => `### ${title}\
 
 export const HARNESS_UI_BLOCKS_SKILL_CONTENT = `---
 name: ${HARNESS_UI_BLOCKS_SKILL_NAME}
-description: "The full catalog of dev3's inline UI blocks: a fenced block tagged dev3 holding static HTML with kit classes, drawn inline in your reply. Read it before writing a block: status summaries, stats, callouts, checklists, steps, key-value facts, pills, comparison and data tables, progress bars."
+description: "The full catalog of dev3's inline UI blocks: a fenced block tagged dev3 holding static HTML with kit classes, drawn inline in your reply. Read it before writing a block: status summaries, stats, callouts, checklists, steps, key-value facts, pills, groups of side-by-side sections, comparison and data tables, progress bars."
 ---
 
 # dev3 inline UI blocks
@@ -138,7 +203,7 @@ One or two blocks in a reply is plenty.
   vanish. A block with nothing left, or over ~24 KB, is shown as its source instead.
 - Links: \`<a href>\` with \`https:\` or \`http:\` only; they open in a new tab. A link is always plain underlined text (no class, never inside a pill), and its host is shown after it unless the text already names it.
 - Write task and PR refs as plain text (\`seq:12\`, \`pr:7\`): they become the usual ref chips. Not inside \`<code>\` or links.
-- While the fence streams, each element is drawn as soon as it closes, also inside an outer card, stack or list; a table
+- While the fence streams, each element is drawn as soon as it closes, also inside an outer card, stack, group or list; a table
   appears only once it closes. Put what matters most first.
 
 ## Allowed tags
@@ -158,7 +223,10 @@ Attributes: \`class\`, \`title\`, \`aria-label\`, \`dir\` anywhere; \`href\` on 
 | \`row\` | div | Wrapping horizontal row with gaps (pills, chips) |
 | \`spread\` | div | Two ends of a line: title left, status right |
 | \`stack\` | div | Vertical stack with even gaps |
-| \`grid\` | div | Responsive columns of cards |
+| \`grid\` | div | Responsive columns of many small cards |
+| \`group\` | div | 2–3 related sections side by side; dev3 fits 3, 2 or 1 across to the pane. Each direct child is one section |
+| \`pair\` | group | Exactly two sections, split in halves on a wide pane: \`group pair\` |
+| \`wide\` | group child | Takes the group's whole row (tables and \`pre\` already do) |
 | \`pill\` + \`success\\|warning\\|danger\\|accent\` | span | Small rounded label; plain \`pill\` is neutral |
 | \`status\` + \`warning\\|danger\\|accent\\|neutral\` | span | Status chip (green by default); put \`<span class="dot"></span>\` first |
 | \`dot\` + tone | span | Small status dot |
@@ -171,6 +239,20 @@ Attributes: \`class\`, \`title\`, \`aria-label\`, \`dir\` anywhere; \`href\` on 
 | tones on \`progress\` | progress | \`success\\|warning\\|danger\`; default accent |
 
 A plain \`<table>\` gets a frame and scrolls sideways when it is wider than the reply.
+
+## Groups
+
+Put sibling sections of the same kind in one \`<div class="group">\`: two or three options, findings, risks, areas,
+workstreams or before/after states, each a \`card\`, \`callout\` or \`section\` with its own heading, text, list or
+pills. dev3 sets them three across on a wide chat pane, two plus one on a medium one, and stacks them on a narrow one,
+in source order, so never guess the screen size and never repeat the content for a layout. Rules:
+
+- Only independent siblings. Steps, cause and effect, an argument or anything read in order stays prose, \`steps\` or a list.
+- Two or three children; for four or more, write two groups or a table. Children read alike: similar kind and length.
+- Exactly two (for/against, before/after, two options) is \`<div class="group pair">\`: halves of the row instead of two
+  thirds. Name it in the opening tag, never add it later.
+- A short answer or one item needs no group. A table, code or a long paragraph goes outside the group, or in a \`wide\` child.
+- One section is one child: wrap a heading with its text and list in one \`section\` or \`card\`, never loose siblings.
 
 ## Style
 

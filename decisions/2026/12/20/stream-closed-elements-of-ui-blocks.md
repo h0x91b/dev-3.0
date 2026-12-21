@@ -1,5 +1,7 @@
 # Draw the closed top-level elements of a streaming dev3 block
 
+> Amended on 2026-12-21 by `decisions/2026/12/21/harness-reply-groups.md`: whitespace-only text no longer counts as a closed node, so a container whose only closed content is indentation is not drawn.
+
 ## Context
 A ```dev3 block used to show only a placeholder until its fence closed (`decisions/2026/12/20/harness-inline-ui-blocks.md`), so a large block looked frozen for its whole stream. The user wanted the finished parts drawn as they arrive, without ever showing raw HTML and without a second path to the DOM.
 

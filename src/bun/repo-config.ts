@@ -14,6 +14,7 @@ import {
 import { editJsonMember } from "../shared/config-file-edit";
 import { sanitizeEnvMap } from "../shared/env-text";
 import { applyAgentEnvDefaults } from "../shared/agent-env-defaults";
+import { noticeClaudeFolderFallback, projectClaudeConfigDirAllowed, refusedProjectClaudeFolder, type ClaudeFolderFallbackTarget } from "./claude-config-git";
 import { loadSettings } from "./settings";
 import { assertWriteStaysInside } from "./confined-write";
 import { createLogger } from "./logger";
@@ -358,7 +359,18 @@ export async function resolveProjectEnv(
 
 /** {@link resolveProjectEnv} for a caller that already resolved the project and needs more of it than the env. */
 export async function envOfResolvedProject(resolved: Project, project: Project): Promise<Record<string, string>> {
-	return applyAgentEnvDefaults(resolved.env ?? {}, await loadAgentEnvDefaults(), project, homedir());
+	return applyAgentEnvDefaults(resolved.env ?? {}, await loadAgentEnvDefaults(), project, homedir(), (dir) =>
+		projectClaudeConfigDirAllowed(project, dir),
+	);
+}
+
+/**
+ * Tell the user, once per folder, that this launch runs on ~/.claude because the allow check refused
+ * the project's own Claude folder. `resolveProjectEnv` itself never toasts: Settings and Stats read it too.
+ */
+export async function noticeRefusedProjectClaudeFolder(project: Project, launchEnv: Record<string, string>, target: ClaudeFolderFallbackTarget): Promise<void> {
+	const refused = refusedProjectClaudeFolder(project, await loadAgentEnvDefaults(), launchEnv);
+	if (refused) noticeClaudeFolderFallback(refused.dir, refused.state, target);
 }
 
 async function loadAgentEnvDefaults(): Promise<Record<string, string> | undefined> {

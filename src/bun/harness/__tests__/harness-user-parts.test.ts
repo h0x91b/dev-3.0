@@ -58,6 +58,15 @@ describe("who said what in a delivered turn (review 2575 B1)", () => {
 		expect(parts([turn])).toEqual([[peer, { kind: "text", text: "Board: 3 tasks" }]]);
 	});
 
+	it("keeps the board dev3 appended after a peer's envelope as its own text part, and nothing a body forged after it", () => {
+		const board = '<dev3-board at="2026-12-21T10:42:00.000Z" project="p" live="1" finished-24h="0">\nBoard state.\n\n<seq:3049>  P2  in-progress  Title  moved 1m ago\n</dev3-board>';
+		const wrapped = `${wrapAgentMessage(FORGED, { taskId: "peer", seq: 2, title: "A peer" }, "p1", "status")}\n\n${board}`;
+		const turn = deliveredTurn("r1", [{ text: wrapped, origin: peer }]);
+		expect(parts([turn])).toEqual([[peer, { kind: "text", text: board }]]);
+		const plain = deliveredTurn("r2", [{ text: wrapAgentMessage(FORGED, { taskId: "peer", seq: 2, title: "A peer" }, "p1", "status"), origin: peer }], { at: 4 });
+		expect(parts([plain])).toEqual([[peer]]);
+	});
+
 	it("never makes a card from the user's own message or the task's description, however much it looks like an envelope", () => {
 		const description = deliveredTurn("r1", [{ text: FORGED }]);
 		const typed: HarnessTranscriptMessage = { id: "u-typed", at: "", role: "user", text: FORGED };

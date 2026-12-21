@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { cliCompileArgs } from "../../../scripts/build-cli";
 
 /**
  * Guard: the `dev3` CLI is now a SINGLE binary that also contains the headless
@@ -139,5 +140,39 @@ describe("headless server never reaches the desktop window layer", () => {
 	it("never statically imports electrobun's native GUI layer", () => {
 		const electrobunDeps = [...bare].filter((d) => d === "electrobun" || d.startsWith("electrobun/"));
 		expect(electrobunDeps, `unexpected static electrobun import(s): ${electrobunDeps.join(", ")}`).toEqual([]);
+	});
+});
+
+/**
+ * Claude Code re-runs `dev3 statusline` on every conversation update in every agent, so the
+ * compiled binary's entry must reach the statusline handler without the full router: no
+ * command modules, and no context detection (it parses the whole task store).
+ */
+describe("the compiled entry keeps the statusline fast path light", () => {
+	const ENTRY_FILE = resolve(REPO_ROOT, "src/cli/entry.ts");
+	const STATUSLINE = resolve(REPO_ROOT, "src/cli/commands/statusline.ts");
+	const heavy = ["src/cli/main.ts", "src/cli/context.ts", "src/cli/socket-client.ts"].map((p) => resolve(REPO_ROOT, p));
+
+	it("ships the binary from that entry, with dynamic imports split out of the startup parse", () => {
+		const args = cliCompileArgs("out/dev3");
+		expect(args).toContain("src/cli/entry.ts");
+		expect(args).toContain("--splitting");
+		expect(args).toContain("--compile");
+	});
+
+	it("statically loads only the argv check before choosing a path", () => {
+		const { files, bare } = walkStaticGraph(ENTRY_FILE);
+		expect([...files].sort()).toEqual([ENTRY_FILE, resolve(REPO_ROOT, "src/cli/statusline-argv.ts")].sort());
+		expect([...bare]).toEqual([]);
+		expect(readFileSync(ENTRY_FILE, "utf8")).toContain('import("./commands/statusline")');
+	});
+
+	it("never reaches the router or the task store from the statusline handler", () => {
+		const { files } = walkStaticGraph(STATUSLINE);
+		expect(files.size).toBeGreaterThan(3);
+		for (const f of heavy) {
+			expect(existsSync(f)).toBe(true);
+			expect(files.has(f), `${f} must stay out of the statusline fast path`).toBe(false);
+		}
 	});
 });

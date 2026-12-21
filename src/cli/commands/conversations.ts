@@ -3,7 +3,7 @@ import { formatTaskRef } from "../../shared/task-refs";
 import type { Task, TaskHistoryEntry, TaskStatus } from "../../shared/types";
 import { ALL_STATUSES } from "../../shared/types";
 import { projectDataDir, type StorageProject } from "../../shared/project-storage";
-import { readProjectTaskRecordsSync } from "../../shared/project-task-files";
+import { cliTasks } from "../../shared/project-task-files";
 import { toPosixSeparators } from "../../shared/project-storage-key";
 import { searchConversations, type EngineTask } from "../../bun/conversation-search";
 import {
@@ -71,7 +71,7 @@ function taskContainerOf(info: NonNullable<ReturnType<typeof detectFromWorktreeP
 /** The project's tasks as the user may see them: harness tasks only while the beta is on. */
 function loadProjectTasks(dev3Home: string, project: StorageProject): Task[] {
 	try {
-		return readProjectTaskRecordsSync<Task>(dev3Home, project, "visible") ?? [];
+		return cliTasks.full(dev3Home, project) ?? [];
 	} catch {
 		return [];
 	}

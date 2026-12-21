@@ -6,7 +6,7 @@
  * the real glass-card layer stack (worst-case reading surface, per DESIGN.md §9)
  * before measuring APCA Lc.
  *
- * Floors (APCA W3 0.1.9):
+ * Floors (APCA W3 0.1.9; the dark text ladder steps by WCAG instead, see its block):
  *   • |Lc| ≥ 75  — body text
  *   • |Lc| ≥ 60  — non-body text (UI labels, badges)
  *   • |Lc| ≥ 15  — non-text elements that must be discernible (borders, grips)
@@ -24,6 +24,7 @@ import {
 	glassCardSurface,
 	parseHex,
 	parseRgbTriple,
+	wcagRatio,
 } from "../contrast-check";
 import type { TaskStatus } from "../../shared/types";
 import {
@@ -63,8 +64,14 @@ function cssVar(name: string, scope: "dark" | "light" | "any" = "any"): string {
 	return match[1].trim();
 }
 
-function darkRgb(name: string): RGB  { return parseRgbTriple(cssVar(name, "dark")); }
-function lightRgb(name: string): RGB { return parseRgbTriple(cssVar(name, "light")); }
+// Follows a `var(--other)` alias inside the same theme block.
+function themeRgb(name: string, scope: "dark" | "light"): RGB {
+	const value = cssVar(name, scope);
+	const alias = /^var\(--([\w-]+)\)$/.exec(value);
+	return alias ? themeRgb(alias[1], scope) : parseRgbTriple(value);
+}
+function darkRgb(name: string): RGB  { return themeRgb(name, "dark"); }
+function lightRgb(name: string): RGB { return themeRgb(name, "light"); }
 
 // Pre-compute glass card surfaces once
 const darkCard  = glassCardSurface("dark");
@@ -79,26 +86,35 @@ function lcLabel(text: RGB, bg: RGB, pair: string): string {
 
 // ─── 1. Text tokens on glass-card surface ────────────────────────────────────
 
-describe("text tokens — dark theme on glass card", () => {
-	it("text-primary clears body-text floor (|Lc| ≥ 75)", () => {
+// Dark steps by WCAG, not APCA: the softened off-white ladder keeps primary at
+// Lc ≥ 75 on the card, but secondary/tertiary land at Lc 66/55 while still
+// clearing 7:1 and 4.5:1 on every dark surface, overlay-hover included.
+describe("text tokens — dark theme", () => {
+	const DARK_SURFACES = ["surface-base", "surface-raised", "surface-elevated", "surface-elevated-hover", "surface-overlay", "surface-overlay-hover"] as const;
+	const surfaces = (): [string, RGB][] => [["glass card", darkCard], ...DARK_SURFACES.map((n) => [n, darkRgb(n)] as [string, RGB])];
+	const ratioLabel = (token: string, bg: string, r: number) => `dark/${token} on ${bg}: ${r.toFixed(2)}:1`;
+
+	it("text-primary clears body-text floor on the card (|Lc| ≥ 75)", () => {
 		const lc = apcaContrast(darkRgb("text-primary"), darkCard);
 		expect(Math.abs(lc), lcLabel(darkRgb("text-primary"), darkCard, "dark/text-primary")).toBeGreaterThanOrEqual(75);
 	});
 
-	it("text-secondary clears body-text floor (|Lc| ≥ 75)", () => {
-		const lc = apcaContrast(darkRgb("text-secondary"), darkCard);
-		expect(Math.abs(lc), lcLabel(darkRgb("text-secondary"), darkCard, "dark/text-secondary")).toBeGreaterThanOrEqual(75);
-	});
+	for (const [token, floor] of [["text-primary", 7], ["text-secondary", 7], ["text-tertiary", 4.5]] as const) {
+		it(`${token} clears ${floor}:1 on every dark surface`, () => {
+			for (const [name, bg] of surfaces()) {
+				const r = wcagRatio(darkRgb(token), bg);
+				expect(r, ratioLabel(token, name, r)).toBeGreaterThanOrEqual(floor);
+			}
+		});
+	}
 
-	it("text-tertiary clears non-body floor (|Lc| ≥ 60)", () => {
-		const lc = apcaContrast(darkRgb("text-tertiary"), darkCard);
-		expect(Math.abs(lc), lcLabel(darkRgb("text-tertiary"), darkCard, "dark/text-tertiary")).toBeGreaterThanOrEqual(60);
+	it("the ladder keeps its hierarchy: primary > secondary > tertiary > muted", () => {
+		const steps = ["text-primary", "text-secondary", "text-tertiary", "text-muted"].map((t) => wcagRatio(darkRgb(t), darkCard));
+		for (let i = 1; i < steps.length; i++) expect(steps[i], `step ${i}`).toBeLessThan(steps[i - 1]);
 	});
 
 	// text-muted is decoration/disabled only (DESIGN.md §2 "never for text that
-	// has to be read").  Its Lc 41 is deliberately below the text floors; it
-	// clears only the non-text floor of 15, which is all that is required for
-	// purely decorative elements.
+	// has to be read"); it clears only the non-text floor of 15.
 	it("text-muted clears non-text floor (|Lc| ≥ 15)", () => {
 		const lc = apcaContrast(darkRgb("text-muted"), darkCard);
 		expect(Math.abs(lc), lcLabel(darkRgb("text-muted"), darkCard, "dark/text-muted")).toBeGreaterThanOrEqual(15);
@@ -307,7 +323,7 @@ describe("role band — discernible from the card and the sidebar row (|Lc| ≥ 
 
 	for (const [theme, rgb, card] of themes) {
 		const raised = rgb("surface-raised");
-		const cleanupOn = (bg: RGB) => compositeOver(rgb("text-primary"), 0.3, bg);
+		const cleanupOn = (bg: RGB) => compositeOver(rgb("role-neutral"), 0.3, bg);
 
 		it(`${theme}: white on accent-fill clears the non-body floor (|Lc| ≥ 60)`, () => {
 			const lc = apcaContrast(white, rgb("accent-fill"));
@@ -352,7 +368,7 @@ describe("role band — discernible from the card and the sidebar row (|Lc| ≥ 
 
 		it(`${theme}: board-cleanup ink (text-fg) on its band clears the non-body floor (|Lc| ≥ 60)`, () => {
 			const band = cleanupOn(card);
-			expect(Math.abs(apcaContrast(rgb("text-primary"), band)), lcLabel(rgb("text-primary"), band, `${theme}/cleanup ink`)).toBeGreaterThanOrEqual(60);
+			expect(Math.abs(apcaContrast(rgb("role-neutral"), band)), lcLabel(rgb("role-neutral"), band, `${theme}/cleanup ink`)).toBeGreaterThanOrEqual(60);
 		});
 	}
 });

@@ -30,6 +30,8 @@ const kanban = {
 	"kanban.columnAgentNoTerminal": "Não é possível iniciar o agente \"{columnName}\": o terminal desta tarefa não está em execução. Abra a tarefa para iniciá-lo e tente novamente.",
 	"kanban.columnAgentNoTerminalMoved": "Não é possível iniciar o agente \"{columnName}\": o terminal desta tarefa não está em execução, então a tarefa foi movida para {status}. Abra a tarefa para iniciar o terminal e depois mova-a de volta.",
 	"kanban.launchAccountRemoved": "A conta usada por esta tarefa foi removida — iniciada com a conta padrão.",
+	"kanban.claudeFolderLoginExposed": "A pasta do Claude própria deste projeto não está em uso: o git rastrearia o arquivo de login (.claude/.credentials.json), então os agentes usam ~/.claude. Pare de rastrear esse arquivo e remova qualquer linha do .gitignore que o inclua de volta.",
+	"kanban.claudeFolderGitError": "A pasta do Claude própria deste projeto não está em uso: o git não conseguiu verificar se ignora o arquivo de login, então os agentes usam ~/.claude. Rode git status no projeto para ver o motivo (no WSL costuma faltar uma entrada safe.directory).",
 	"kanban.cleanupFailed": "O script de limpeza falhou (saída {code}). Podem restar resíduos — veja as notas da tarefa.",
 	"kanban.cleanupFailedDeleted": "O script de limpeza falhou (saída {code}). Podem restar resíduos.",
 	"kanban.cleanupTimedOut": "O script de limpeza passou de {minutes} min e foi interrompido. Podem restar resíduos — veja as notas da tarefa.",

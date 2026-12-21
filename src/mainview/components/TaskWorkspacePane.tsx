@@ -158,6 +158,7 @@ function TaskWorkspacePane({
 								taskId={taskId}
 								navigate={navigate}
 								hibernated={task?.hibernated === true}
+								review={task?.review}
 								onWake={async () => dispatch({ type: "updateTask", task: await api.request.wakeDev3Task({ projectId, taskId }) })}
 							/>
 						)}
