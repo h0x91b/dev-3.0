@@ -6,7 +6,7 @@
  * file never imports pi itself — only types, which the bundler erases.
  */
 import { TurnRetries } from "./retry";
-import { completedCalls, CONTINUATION_MESSAGE, replayGuard, sessionStamp } from "./continuation";
+import { canContinue, CONTINUATION_MESSAGE, sessionStamp } from "./continuation";
 import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -640,8 +640,8 @@ export function startHarnessTurn(
 			finish("error", "The conversation changed before the reply could be retried");
 			return;
 		}
-		const completed = request.continuation && completedCalls(sessionManager, request.continuation, request.cwd);
-		if (request.continuation && (!completed || request.foreignCode || !request.model || request.resumeEntryId !== request.continuation.entryId)) {
+		if (request.continuation && (request.foreignCode || !request.model || request.resumeEntryId !== request.continuation.entryId ||
+			!canContinue(sessionManager, request.continuation, request.cwd))) {
 			finish("error", "The interrupted work could not be verified");
 			return;
 		}
@@ -695,7 +695,6 @@ export function startHarnessTurn(
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
-				...(completed ? [{ name: "dev3-replay-guard", factory: replayGuard(completed, validateArgs) }] : []),
 				// A subagent cannot ask the user: a question is its answer to the parent.
 				...(request.subagent
 					? []
@@ -731,7 +730,10 @@ export function startHarnessTurn(
 											// Shared: one card open at a time across the turn and its children.
 											confirmQueue,
 											// Wrapped: the child asks through the parent's card, labelled with who is asking.
-											onConfirm: onConfirm ? (message: HarnessConfirmMessage) => onConfirm({ ...message, subagent: source }) : undefined,
+											onConfirm: onConfirm ? (message: HarnessConfirmMessage) => {
+												if (message.type === "confirm") mark("partial");
+												onConfirm({ ...message, subagent: source });
+											} : undefined,
 										};
 										return startHarnessTurn(pi, agentDir, child, onChildEvent, childHooks);
 									},
@@ -806,23 +808,23 @@ export function startHarnessTurn(
 		};
 		let retryPending = false;
 		let pointUser: string | undefined;
-		let safeBoundary = !!request.worktreeIdentity && !request.continuation;
+		let lastLeaf: string | undefined;
 		const checkpointBoundary = () => {
-			if (!safeBoundary || !request.worktreeIdentity || question || parked || cancel.signal.aborted) return;
+			if (!request.worktreeIdentity || request.continuation || question || parked || cancel.signal.aborted) return;
 			pointUser ??= sessionManager.getBranch().reverse().find(e => e.type === "message" && e.message.role === "user")?.id;
 			const leaf = sessionManager.getLeafId();
+			if (!pointUser || !leaf || leaf === lastLeaf) return;
 			const file = sessionStamp(sessionFile);
-			if (pointUser && leaf && file) appendLedger(request.sessionDir, {
+			if (!file) return;
+			lastLeaf = leaf;
+			appendLedger(request.sessionDir, {
 				type: "continuation-point", runId: request.runId, at: new Date().toISOString(),
 				point: { entryId: pointUser, leaf, file, worktree: request.worktreeIdentity },
 			});
 		};
 		unsubscribe = session.subscribe((event) => {
-			// message_end listeners run before pi persists the result. turn_end runs after the whole batch.
-			if (event.type === "turn_end") {
-				if (event.toolResults.some(r => r.isError)) safeBoundary = false;
-				if (event.toolResults.length) checkpointBoundary();
-			}
+			// pi stores the call before tool_execution_start and the results before turn_end.
+			if (event.type === "turn_end" && event.toolResults.length) checkpointBoundary();
 			const message = (event as { message?: { role?: string } }).message;
 			const steerId = event.type === "message_start" && message?.role === "user" ? steerIds.get(message) : undefined;
 			if (steerId) onEvent({ type: STEER_DELIVERED, steerId });
@@ -844,6 +846,7 @@ export function startHarnessTurn(
 				mark("partial");
 				if (streamed) checkpointBoundary();
 			}
+			if (event.type === "tool_execution_start") checkpointBoundary();
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const reply = event.message;
 				providerError = reply.stopReason === "error" ? reply.errorMessage || "The model returned an error" : undefined;

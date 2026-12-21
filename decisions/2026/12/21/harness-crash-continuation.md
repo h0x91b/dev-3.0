@@ -1,21 +1,21 @@
-# Continue only from a verified model boundary
+# Continue interrupted work with a message, not a replay
 
 ## Context
 
-A dead host can leave a direct request half finished. Replaying it may duplicate a mutation, but asking for manual recovery every time also strands long runs between calls.
+A dead host can leave a direct request half finished. A missing tool result does not tell us whether the action ran.
 
 ## Investigation
 
-In pi 1.7 the session subscriber sees `message_end` before the message reaches disk. The assistant message is stored before tool execution, and `turn_end` sees the whole batch persisted. Live approval can wait before that assistant append.
+In pi 1.7 the subscriber sees `message_end` before persistence. The call is on disk at `tool_execution_start`, results at `turn_end`. When a new message follows an orphaned call, pi supplies “No result provided” on the wire.
 
 ## Decision
 
-`harness/turn.ts` records the first stream boundary and successful batches, invalidating the previous point before a live confirmation. Only boot can claim a partial reply under `run-turn.ts`'s lock; a minute pulse keeps the five-minute freshness test tied to activity. `continuation.ts` verifies the same directory, file stamp, leaf and matching successful results on the raw branch before the worker appends a dev3 custom message. One continuation spends the existing retry budget and is itself review-only after another crash.
+`harness/turn.ts` checkpoints streaming, tool starts and batch ends, revoking the point before a live confirmation. Boot claims the run under `run-turn.ts`'s lock using recent activity, not the age of the prompt. `continuation.ts` verifies the directory, session stamp, leaf and original user entry before dev3 sends one English custom message asking the agent to check what happened and continue.
 
 ## Risks
 
-Conservative checks can pause on compaction, a failed tool, or a changed file even when no damage occurred. The guard catches repeated calls with matching arguments, not equivalent operations expressed differently; it permits known read tools and literal Git status checks. Unknown in-flight outcomes never reach that guard: the turn stays paused.
+The agent can misjudge an external effect and request another operation. Ordinary approval rules still apply, and a second crash requires manual review.
 
 ## Alternatives considered
 
-An instruction alone cannot decide whether an external write landed. A transaction log for arbitrary subprocesses cannot prove that either, so missing evidence leads to the existing follow-up action instead of a model inference.
+Pausing on every missing result would strand the agent even when it can verify the outcome. Matching arguments cannot identify equivalent actions and can block legitimate repeat checks, so recovery neither replays nor filters tool calls.

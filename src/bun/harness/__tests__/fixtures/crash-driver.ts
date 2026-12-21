@@ -11,7 +11,7 @@ import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 
 const prompt = "Count once for the crash fixture.";
 const model = { provider: "fake", id: "fake-bash" };
-const scenarios = ["ambiguous", "primary", "secondary", "replay", "second-crash"] as const;
+const scenarios = ["ambiguous", "primary", "secondary", "recheck", "second-crash"] as const;
 type Scenario = typeof scenarios[number];
 
 async function host(root: string, scenario: Scenario, phase: string) {
@@ -70,9 +70,9 @@ async function host(root: string, scenario: Scenario, phase: string) {
 			assert.ok(existsSync(join(data, LOCK_FILE)));
 			assert.ok(latestRun(before)?.start.checkpoint);
 			assert.ok(!latestRun(before)?.end);
-			assert.equal(original.filter(e => e.message?.role === "toolResult").length, scenario === "ambiguous" ? 0 : 1);
+			assert.equal(original.filter(e => e.message?.role === "toolResult").length, scenario === "ambiguous" ? 0 : scenario === "recheck" ? 2 : 1);
 		}
-		const expected = phase === "recover" && scenario !== "ambiguous";
+		const expected = phase === "recover";
 		assert.equal(await conversations.recoverAtBoot(project, task), expected, `${scenario}: ${phase} should start a turn: ${expected}`);
 		if (expected) assert.equal(await ended.promise, "settled");
 		const rows = entries();
@@ -82,10 +82,10 @@ async function host(root: string, scenario: Scenario, phase: string) {
 		const content = users[0].message.content;
 		assert.equal(typeof content === "string" ? content : content[0].text, prompt);
 		assert.equal(users[0].id, original.find(e => e.message?.role === "user")?.id);
-		assert.equal(rows.filter(e => e.type === "custom_message" && e.customType === "dev3-crash-continuation").length, scenario === "ambiguous" ? 0 : 1);
+		assert.equal(rows.filter(e => e.type === "custom_message" && e.customType === "dev3-crash-continuation").length, 1);
 		const records = readLedger(data);
-		assert.equal(records.filter(r => r.type === "run-start").length, scenario === "ambiguous" ? 1 : 2);
-		if (scenario === "ambiguous" || scenario === "second-crash") {
+		assert.equal(records.filter(r => r.type === "run-start").length, 2);
+		if (scenario === "second-crash") {
 			assert.equal((await conversations.conversation(project, task)).recovery?.action, "review");
 		} else {
 			assert.equal(latestRun(records)?.end?.outcome, "settled");
@@ -112,9 +112,12 @@ async function prove(root: string, scenario: Scenario) {
 		return new Response("released");
 	} });
 	const ambiguous = scenario === "ambiguous";
+	const recheck = scenario === "recheck";
+	const beforeCrash = ambiguous ? 1 : recheck ? 3 : 2;
 	const fake = startFakeOpenAI({ async bashReply(n) {
-		if (n === 1 || (scenario === "replay" && n === 3)) return "echo ran >> counter; echo incremented" + (ambiguous ? `; exec curl -fsS --max-time 30 http://127.0.0.1:${shell.port}/` : "");
-		if ((n === 2 && !ambiguous) || (n === 3 && scenario === "second-crash")) {
+		if (n === 1) return "echo ran >> counter; echo incremented" + (ambiguous ? `; exec curl -fsS --max-time 30 http://127.0.0.1:${shell.port}/` : "");
+		if ((recheck && n === 2) || ((ambiguous || recheck) && n === beforeCrash + 1)) return "echo checked:$(wc -l < counter | tr -d ' ')";
+		if (n === beforeCrash || (n === 3 && scenario === "second-crash")) {
 			blocked.resolve();
 			await release.promise;
 		}
@@ -142,12 +145,16 @@ async function prove(root: string, scenario: Scenario) {
 				clearTimeout(timer);
 			}
 			assert.equal(readFileSync(join(dir, "worktree/counter"), "utf8"), "ran\n");
-			assert.equal(fake.requests.length, ambiguous ? 1 : phase === "send" ? 2 : scenario === "replay" ? 4 : 3);
-			if (!ambiguous && phase !== "send") {
-				const wire = fake.requests[2].raw;
+			assert.equal(fake.requests.length, beforeCrash + (phase === "send" ? 0 : ambiguous || recheck ? 2 : 1));
+			if (phase !== "send") {
+				const wire = fake.requests[beforeCrash].raw;
 				assert.equal(wire.filter(line => line.includes(prompt)).length, 1);
-				assert.equal(wire.filter(line => line.includes("dev3: The connection was interrupted.")).length, 1);
-				if (scenario === "replay") assert.ok(fake.requests[3].raw.some(line => line.includes("Already completed")));
+				assert.equal(wire.filter(line => line.includes("dev3: You were interrupted mid-task.")).length, 1);
+				if (ambiguous) assert.ok(wire.some(line => line.includes("No result provided")));
+				if (ambiguous || recheck) {
+					const checks = fake.requests[beforeCrash + 1].raw.filter(line => JSON.parse(line).role === "tool" && line.includes("checked:1"));
+					assert.equal(checks.length, recheck ? 2 : 1);
+				}
 			}
 			if (!ambiguous) assert.ok(fake.requests[fake.requests.length - 1].raw.some(line => JSON.parse(line).role === "tool" && line.includes("incremented")));
 		}
