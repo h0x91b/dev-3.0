@@ -1,4 +1,4 @@
-import { MAX_FREEHAND_POINTS, containedPictureBox, freehandFromStroke, markerFromGesture, normalisedSpot, smoothStrokePath } from "../ReviewMarkerLayer";
+import { MAX_FREEHAND_POINTS, badgeStyle, containedPictureBox, freehandFromStroke, markerFromGesture, normalisedSpot, smoothStrokePath } from "../ReviewMarkerLayer";
 
 describe("review marker geometry", () => {
 	it("finds the picture inside a letterboxed element, pillarboxed or not", () => {
@@ -86,5 +86,20 @@ describe("review marker geometry", () => {
 		expect(smoothStrokePath([{ x: 1, y: 2 }])).toBe("M1 2l0.01 0");
 		expect(smoothStrokePath([{ x: 0, y: 0 }, { x: 10, y: 0 }])).toBe("M0 0L10 0");
 		expect(smoothStrokePath([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }])).toBe("M0 0Q10 0 10 5L10 10");
+	});
+
+	it("centres a stroke's number in its shape and keeps it on the picture", () => {
+		const box = { width: 400, height: 200 };
+		const ring = Array.from({ length: 48 }, (_, i) => [0.5 + 0.2 * Math.cos((i / 48) * Math.PI * 2), 0.5 + 0.2 * Math.sin((i / 48) * Math.PI * 2)]).flat();
+		const centred = badgeStyle({ n: 1, kind: "freehand", x: 0.5, y: 0.5, w: 0.4, h: 0.4, path: ring, color: "magenta" }, box) as Record<string, unknown>;
+		expect(centred.left as number).toBeCloseTo(200, 6);
+		expect(centred.top as number).toBeCloseTo(100, 6);
+		expect(centred.transform).toBe("translate(-50%, -50%)");
+		expect(centred["--marker-ink"]).toBe("#f558ed");
+		// A loop in the very corner: the badge stops half a badge in from the edge.
+		const corner = badgeStyle({ n: 2, kind: "freehand", x: 0.01, y: 0.01, w: 0.02, h: 0.02, path: [0, 0, 0.02, 0, 0.02, 0.02, 0, 0.02] }, box) as Record<string, unknown>;
+		expect([corner.left, corner.top]).toEqual([12, 12]);
+		// Other kinds keep their places.
+		expect(badgeStyle({ n: 3, kind: "box", x: 0.5, y: 0.5, w: 0.2, h: 0.2 }, box)).toEqual({ left: "40%", top: "40%", transform: "translate(-50%, -50%)" });
 	});
 });
