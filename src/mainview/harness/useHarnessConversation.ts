@@ -333,5 +333,13 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		[projectId, taskId],
 	);
 
-	return { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel };
+	const setAccount = useCallback(
+		async (accountId: string, model: HarnessModelRef | null, level: HarnessThinkingLevel | null) => {
+			const composer = await api.request.setHarnessAccount({ projectId, taskId, accountId, model, level });
+			setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, composer } } : current));
+		},
+		[projectId, taskId],
+	);
+
+	return { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount };
 }

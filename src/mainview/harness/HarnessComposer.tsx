@@ -1,7 +1,7 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { takeHandoffInstruction } from "./chat-selection";
 import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
+import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
 import type { AgentSkillInfo } from "../../shared/types";
 import { useT, type TranslationKey } from "../i18n";
 import { api, getRpcConnectionState } from "../rpc";
@@ -17,6 +17,7 @@ import ComposerUsageMeter from "./ComposerUsageMeter";
 import { _resetUsageLive, refreshHarnessUsage, useHarnessUsage } from "./usage-live";
 import HarnessAccountName from "./HarnessAccountName";
 import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
+import { type AccountSwitchPlan, planAccountSwitch } from "./account-switch";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
 import { admitImages, base64Bytes, hasFiles, filesOf, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
 import type { StrayDropPlace } from "./stray-drop";
@@ -31,6 +32,8 @@ import { HarnessIcon } from "./HarnessIcon";
 import { caretOnFirstLine, caretOnLastLine, type HistoryPrompt } from "./composer-keys";
 import { _resetComposerStash, MAX_STASHED_DRAFTS, popStashedDraft, stashDraft, stashedDrafts } from "./composer-stash";
 import { CHAT_DRAFT_STORAGE_PREFIX, noteDraftProject, registerUnsentDraftSource, unsentDraftsChanged } from "./unsent-drafts";
+
+const NO_ACCOUNTS: readonly HarnessComposerAccount[] = [];
 
 const NO_ACCOUNT_MESSAGE = {
 	none: "harness.noAccount",
@@ -312,8 +315,10 @@ interface HarnessComposerProps {
 	hibernated?: boolean;
 	onWake?: () => Promise<void>;
 	onMode: (mode: import("../../shared/dev3-agent").Dev3Mode) => Promise<void>;
-	/** A model for the next turns (null: the account's default); the account is fixed per variant. */
+	/** A model for the next turns (null: the account's default). */
 	onModel: (model: HarnessModelRef | null) => Promise<void>;
+	/** Another account for the next turns, with the model and effort it runs there, stored together. */
+	onAccount: (accountId: string, model: HarnessModelRef | null, level: HarnessThinkingLevel | null) => Promise<void>;
 	/** An effort for the next turns (null: the account's default). */
 	onThinkingLevel: (level: HarnessThinkingLevel | null) => Promise<void>;
 	navigate: (route: Route) => void;
@@ -333,7 +338,7 @@ interface HarnessComposerProps {
 }
 const NO_HISTORY: readonly HistoryPrompt[] = [];
 
-function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onMode, onModel, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, dropRef, stopRef, history = NO_HISTORY }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onMode, onModel, onAccount, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, dropRef, stopRef, history = NO_HISTORY }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => textDraft(taskId));
 	const [images, setImages] = useState<TrayImage[]>(() => attachmentDrafts.get(taskId)?.images ?? []);
@@ -367,6 +372,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const ownInputRef = useRef<HTMLTextAreaElement>(null);
 	const inputRef = givenInputRef ?? ownInputRef;
 	const { choice, account } = composer;
+	const accounts = composer.accounts ?? NO_ACCOUNTS;
+	// The settings chip also stands in for an account that can no longer run, when another one can.
+	const switchable = !choice && accounts.some((entry) => entry.signedIn && entry.id !== account?.id);
 	const running = runningRunId !== null;
 
 	useEffect(() => {
@@ -710,6 +718,21 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 
 	const chooseModel = (model: HarnessModelRef | null) => {
 		onModel(model).catch((err) => setError(t("harness.modelChangeFailed", { error: String((err as Error)?.message ?? err) })));
+	};
+	/**
+	 * Lists the new account's models first: the model stays when it is there, else that account's default runs, and the
+	 * effort is clamped the way pi would. The chip says what changed; a list that cannot be read changes nothing.
+	 */
+	const chooseAccount = async (accountId: string): Promise<AccountSwitchPlan> => {
+		setError(null);
+		try {
+			const plan = planAccountSwitch(choice, await loadHarnessModels(accountId));
+			await onAccount(accountId, plan.model, plan.level);
+			return plan;
+		} catch (err) {
+			setError(t("harness.accountChangeFailed", { error: String((err as Error)?.message ?? err) }));
+			throw err;
+		}
 	};
 	const chooseThinkingLevel = (level: HarnessThinkingLevel | null) => {
 		onThinkingLevel(level).catch((err) => setError(t("harness.effortChangeFailed", { error: String((err as Error)?.message ?? err) })));
@@ -1260,8 +1283,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				{!choice && !hibernated && (
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2" data-testid="harness-no-account">
 						<span>{t(NO_ACCOUNT_MESSAGE[account?.status ?? "none"])}</span>
-						{/* Settings can sign an account in, never bring a removed or foreign one back to this task. */}
-						{(!account || account.status === "signed-out") && (
+						{/* Settings can sign an account in; another signed-in account is one pick away in the settings chip. */}
+						{(!account || account.status === "signed-out" || !switchable) && (
 							<button
 								type="button"
 								className="px-2.5 py-1 text-xs"
@@ -1377,6 +1400,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								<HarnessSettingsChip
 									account={account}
 									choice={choice}
+									accounts={accounts}
+									onAccount={chooseAccount}
 									models={models}
 									modelsFailed={modelsFailed}
 									running={running}
@@ -1392,6 +1417,26 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								/>
 								<ComposerUsageMeter usage={usage} usageError={usageError} contextWindow={chosenModel?.contextWindow} onOpen={() => void refreshHarnessUsage(projectId, taskId)} openSignal={usageOpen} />
 							</>
+						)}
+						{switchable && (
+							<HarnessSettingsChip
+								account={account}
+								choice={null}
+								accounts={accounts}
+								onAccount={chooseAccount}
+								models={null}
+								modelsFailed={false}
+								running={running}
+								disabled={newerVersion || hibernated}
+								onOpen={() => {}}
+								mode={composer.mode}
+								modeLocked={composer.modeLocked}
+								onMode={onMode}
+								onModel={chooseModel}
+								onThinkingLevel={chooseThinkingLevel}
+								open={chipOpen}
+								triggerClassName={PILL_HIT_TARGET}
+							/>
 						)}
 						{!choice && <span className="flex-1" />}
 						{steering ? (

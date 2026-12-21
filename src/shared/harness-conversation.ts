@@ -376,6 +376,15 @@ export interface HarnessModelOption extends HarnessModelRef {
 export const HARNESS_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type HarnessThinkingLevel = (typeof HARNESS_THINKING_LEVELS)[number];
 
+/** The level pi runs for `level` on a model offering `levels` (pi-ai's `clampThinkingLevel`): the next one up, else down. */
+export function clampEffort(level: HarnessThinkingLevel, levels: readonly HarnessThinkingLevel[]): HarnessThinkingLevel | null {
+	if (levels.includes(level)) return level;
+	const at = HARNESS_THINKING_LEVELS.indexOf(level);
+	const up = HARNESS_THINKING_LEVELS.slice(at + 1).find((candidate) => levels.includes(candidate));
+	const down = HARNESS_THINKING_LEVELS.slice(0, at).reverse().find((candidate) => levels.includes(candidate));
+	return up ?? down ?? null;
+}
+
 export function isHarnessThinkingLevel(value: unknown): value is HarnessThinkingLevel {
 	return typeof value === "string" && (HARNESS_THINKING_LEVELS as readonly string[]).includes(value);
 }

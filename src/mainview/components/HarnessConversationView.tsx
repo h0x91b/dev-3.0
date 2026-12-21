@@ -29,7 +29,7 @@ import { TaskRefText } from "./TaskRefText";
 import { OPEN_SETTINGS_SECTION_EVENT, type OpenSettingsSectionDetail, type Route } from "../state";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
-import { modelDividers } from "../harness/model-dividers";
+import { accountDividers, modelDividers } from "../harness/model-dividers";
 import { TurnRecovery } from "../harness/TurnRecovery";
 import { TOUCH_TARGET } from "../harness/touch-target";
 import type { HarnessEdit } from "../harness/HarnessComposer";
@@ -971,7 +971,7 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 
 function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, review, handoffSource = null }: HarnessConversationViewProps) {
 	const t = useT();
-	const { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel } = useHarnessConversation(projectId, taskId);
+	const { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount } = useHarnessConversation(projectId, taskId);
 	const stored = state.status === "ready" ? state.conversation.messages : null;
 	useLastSeenMarker(taskId, stored ? (stored[stored.length - 1]?.id ?? null) : undefined);
 	const decideApproval = useCallback(
@@ -1093,7 +1093,11 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		[messages, livePrompt?.prompt, livePrompt?.parts, livePrompt?.images, livePrompt?.startedAt, livePrompt?.question, closedQuestions],
 	);
 	const dividers = useMemo(() => modelDividers(messages), [messages]);
-	const merged = useMemo(() => mergedToolSteps(messages, folded, dividers), [messages, folded, dividers]);
+	const runAccounts = state.status === "ready" ? state.conversation.runAccounts : undefined;
+	const accountSwitches = useMemo(() => accountDividers(messages, runStarts, runAccounts), [messages, runStarts, runAccounts]);
+	// A reply on another account or model starts its own step group, under its divider.
+	const switches = useMemo(() => new Map([...dividers, ...accountSwitches]), [dividers, accountSwitches]);
+	const merged = useMemo(() => mergedToolSteps(messages, folded, switches), [messages, folded, switches]);
 	const liveTurn = useMemo(
 		() => live && { ...live, blocks: live.blocks.filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id)) },
 		[live, storedToolIds],
@@ -1456,10 +1460,16 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		const waitsHere = pendingApproval && blocks.some((block) => block.kind === "tool" && block.id === pendingApproval.calls[0]?.toolCallId);
 		return (
 			<ItemScopeContext.Provider key={key} value={storedItemScope(message.id)}>
-				{dividers.has(index) && (
+				{switches.has(index) && (
 					<div className="flex items-center gap-3 text-xs text-fg-muted" data-testid="harness-model-divider">
 						<span aria-hidden className="h-px flex-1 bg-edge" />
-						<span>{t("harness.modelChanged", { model: dividers.get(index) as string })}</span>
+						{accountSwitches.has(index) && (
+							<span data-testid="harness-account-divider">
+								{t("harness.accountChanged")} <span className="streamer-private">{accountSwitches.get(index)}</span>
+							</span>
+						)}
+						{accountSwitches.has(index) && dividers.has(index) && <span aria-hidden>·</span>}
+						{dividers.has(index) && <span>{t("harness.modelChanged", { model: dividers.get(index) as string })}</span>}
 						<span aria-hidden className="h-px flex-1 bg-edge" />
 					</div>
 				)}
@@ -1629,6 +1639,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				onMode={setMode}
 				onModel={setModel}
 				onThinkingLevel={setThinkingLevel}
+				onAccount={setAccount}
 				navigate={navigate}
 				editing={activeEdit}
 				onEditLast={startEdit}
