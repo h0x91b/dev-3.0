@@ -316,3 +316,55 @@ export async function listOpenPullRequests(project: Selection, cwd: string): Pro
 		}
 	}, 15_000);
 }
+
+/** One PR's lifecycle facts, for PRs whose CI and review status nobody shows. */
+export interface PullRequestStateSummary {
+	number: number;
+	url: string;
+	title: string | null;
+	state: "OPEN" | "MERGED" | "CLOSED";
+}
+
+/** Most PRs read in one request; a task's ledger never comes close. */
+export const MAX_PULL_REQUEST_STATES_PER_READ = 25;
+
+/**
+ * The state of several PRs in one metadata-only GraphQL request, keyed by number.
+ * A PR GitHub no longer has is left out; null when the read failed as a whole.
+ */
+export async function readPullRequestStates(project: Selection, cwd: string, numbers: number[]): Promise<Map<number, PullRequestStateSummary> | null> {
+	const wanted = [...new Set(numbers.filter((n) => Number.isInteger(n) && n > 0))].slice(0, MAX_PULL_REQUEST_STATES_PER_READ);
+	if (wanted.length === 0) return new Map();
+	try {
+		return await withinDeadline(async (signal, deadline) => {
+			const account = await resolveGitHubAccount(project);
+			signal.throwIfAborted();
+			const repo = await resolveRepository(project, cwd, account, deadline - Date.now());
+			signal.throwIfAborted();
+			// Honours the missing-repository backoff but never sets it: the task's own poll, which runs first, does.
+			if (!repo || isRepositoryInBackoff(identity(account, repo), Date.now())) return null;
+			const fields = wanted.map((n) => `pr${n}: pullRequest(number: ${n}) { number url title state mergedAt }`).join("\n");
+			type Raw = { number: number; url: string; title: string | null; state: string; mergedAt: string | null } | null;
+			let data: { repository: Record<string, Raw> };
+			try {
+				data = await queryGitHub(account, `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {\n${fields}\n} }`, { owner: repo.owner, name: repo.name }, signal);
+			} catch (error) {
+				// A PR that is gone answers NOT_FOUND on its own alias; the others still came back.
+				if (!(error instanceof GitHubGraphQLError && error.data && error.errors.length > 0
+					&& error.errors.every((item) => item.type === "NOT_FOUND" && item.path?.length === 2 && item.path[0] === "repository"))) throw error;
+				data = error.data as typeof data;
+			}
+			const states = new Map<number, PullRequestStateSummary>();
+			for (const n of wanted) {
+				const raw = data.repository?.[`pr${n}`];
+				if (!raw || raw.number !== n || !["OPEN", "MERGED", "CLOSED"].includes(raw.state)) continue;
+				const state = raw.mergedAt ? "MERGED" : raw.state as PullRequestStateSummary["state"];
+				states.set(n, { number: n, url: raw.url, title: raw.title || null, state });
+			}
+			return states;
+		}, 15_000);
+	} catch (error) {
+		log.warn("PR state lookup failed", { prs: wanted.length, error: String(error) });
+		return null;
+	}
+}

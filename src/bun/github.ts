@@ -3,7 +3,7 @@ import { createLogger } from "./logger";
 import { spawn } from "./spawn";
 import { which } from "./which";
 import { getPullRequestSnapshot, readTaskPullRequest, type GitHubPullRequestSummary } from "./github-pr-status";
-export { readTaskPullRequest, listOpenPullRequests, getPullRequestSnapshot } from "./github-pr-status";
+export { readTaskPullRequest, readPullRequestStates, listOpenPullRequests, getPullRequestSnapshot } from "./github-pr-status";
 
 const log = createLogger("github");
 

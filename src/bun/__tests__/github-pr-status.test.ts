@@ -357,3 +357,35 @@ describe("missing repository backoff", () => {
 		expect(query).toHaveBeenCalledTimes(2);
 	});
 });
+
+describe("readPullRequestStates", () => {
+	const meta = (number: number, state: string, mergedAt: string | null = null) => ({ number, url: `https://github.com/owner/repo/pull/${number}`, title: `PR ${number}`, state, mergedAt });
+
+	it("reads every PR in one metadata-only query and reports a merge as MERGED", async () => {
+		const { readPullRequestStates } = await import("../github-pr-status");
+		query.mockResolvedValue({ repository: { pr7: meta(7, "MERGED", "2026-12-01T00:00:00Z"), pr8: meta(8, "CLOSED"), pr9: meta(9, "CLOSED", "2026-12-02T00:00:00Z") } });
+		const states = await readPullRequestStates({}, "/repo", [7, 8, 9, 7]);
+		expect(query).toHaveBeenCalledTimes(1);
+		const text = query.mock.calls[0][1] as string;
+		expect(text).toContain("pr7: pullRequest(number: 7)");
+		expect(text).not.toContain("statusCheckRollup");
+		expect(text).not.toContain("reviewThreads");
+		expect([...states!.values()].map(({ number, state }) => [number, state])).toEqual([[7, "MERGED"], [8, "CLOSED"], [9, "MERGED"]]);
+	});
+
+	it("keeps the PRs GitHub returned when another one is gone, and gives up on any other error", async () => {
+		const { GitHubGraphQLError } = await import("../github");
+		const { readPullRequestStates } = await import("../github-pr-status");
+		const Err = GitHubGraphQLError as unknown as new (m: string, e: unknown[], d?: unknown) => Error;
+		query.mockRejectedValueOnce(new Err("not found", [{ type: "NOT_FOUND", path: ["repository", "pr8"] }], { repository: { pr7: meta(7, "MERGED", "2026-12-01T00:00:00Z"), pr8: null } }));
+		expect([...(await readPullRequestStates({}, "/repo", [7, 8]))!.keys()]).toEqual([7]);
+		query.mockRejectedValueOnce(new Err("rate limited", [{ type: "RATE_LIMITED" }], { repository: {} }));
+		expect(await readPullRequestStates({}, "/repo", [7, 8])).toBeNull();
+	});
+
+	it("asks nothing for an empty list", async () => {
+		const { readPullRequestStates } = await import("../github-pr-status");
+		expect((await readPullRequestStates({}, "/repo", []))?.size).toBe(0);
+		expect(query).not.toHaveBeenCalled();
+	});
+});

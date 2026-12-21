@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allPullRequests, earlierPullRequests, recordPullRequestSighting, savedPrMergedFromBranch, trustedPrStatusCache } from "../../shared/task-pull-requests";
+import { allPullRequests, applyEarlierPullRequestStates, earlierPullRequests, earlierPullRequestsToRefresh, recordPullRequestSighting, savedPrMergedFromBranch, trustedPrStatusCache } from "../../shared/task-pull-requests";
 import type { Task, TaskPRStatusCache } from "../../shared/types";
 
 const SEEN = "2026-09-29T10:00:00.000Z";
@@ -117,5 +117,34 @@ describe("stale OPEN on a finished task", () => {
 		expect(earlierPullRequests(ledgerTask).map((entry) => entry.state)).toEqual([null]);
 		const legacy = { status: "completed" as const, prNumber: 7, prUrl: "u7", prStatusCache: openCache, pullRequests: null };
 		expect(allPullRequests(legacy)[0].state).toBeNull();
+	});
+});
+
+describe("refreshing earlier PRs", () => {
+	const entry = (number: number, state: string | null) => ({ number, url: `u${number}`, ...(state ? { state } : {}), firstSeenAt: SEEN });
+	const task = { prNumber: 5, pullRequests: [entry(1, "MERGED"), entry(2, "CLOSED"), entry(3, "OPEN"), entry(4, null), entry(5, "OPEN")] };
+
+	it("asks only about earlier PRs that can still change; CLOSED only when forced", () => {
+		expect(earlierPullRequestsToRefresh(task, false)).toEqual([3, 4]);
+		expect(earlierPullRequestsToRefresh(task, true)).toEqual([2, 3, 4]);
+		expect(earlierPullRequestsToRefresh({ prNumber: 1, pullRequests: [entry(1, "OPEN")] }, true)).toEqual([]);
+	});
+
+	it("writes fresh states onto earlier PRs only, never undoing a merge or touching the current PR", () => {
+		const states = new Map([
+			[1, { number: 1, url: "u1", state: "CLOSED" }],
+			[3, { number: 3, url: "u3", state: "MERGED", title: "Third" }],
+			[5, { number: 5, url: "u5", state: "MERGED" }],
+			[9, { number: 9, url: "u9", state: "MERGED" }],
+		]);
+		expect(applyEarlierPullRequestStates(task, states)).toEqual([
+			entry(1, "MERGED"), entry(2, "CLOSED"), { ...entry(3, "MERGED"), title: "Third" }, entry(4, null), entry(5, "OPEN"),
+		]);
+		expect(applyEarlierPullRequestStates(task, new Map([[3, { number: 3, url: "u3", state: "OPEN" }]]))).toBeNull();
+	});
+
+	it("skips an answer from another repository's PR with the same number, and never rewrites the URL", () => {
+		expect(applyEarlierPullRequestStates(task, new Map([[3, { number: 3, url: "other/u3", state: "MERGED" }]]))).toBeNull();
+		expect(applyEarlierPullRequestStates(task, new Map([[3, { number: 3, url: "U3", state: "MERGED" }]]))?.[2]).toEqual(entry(3, "MERGED"));
 	});
 });

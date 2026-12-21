@@ -165,6 +165,8 @@ vi.mock("../git", () => ({
 vi.mock("../github", () => ({
 	runGitHub: vi.fn(),
 	readTaskPullRequest: vi.fn(),
+	// Batched state read of a task's earlier PRs. Default: GitHub knows none of them.
+	readPullRequestStates: vi.fn().mockResolvedValue(new Map()),
 	listOpenPullRequests: vi.fn(),
 	// Whether `gh` can operate here at all. Its own behaviour lives in
 	// github.test.ts; here it is a switch so a handler can be tested both ways.
@@ -16769,6 +16771,86 @@ describe("checkOpenPRsForPromotion", () => {
 		expect(data.updateTask).toHaveBeenCalledWith(project, task.id, expect.objectContaining({ prNumber: 42, pullRequests: [
 			expect.objectContaining({ number: 41, state: "MERGED" }), expect.objectContaining({ number: 42, state: "OPEN" }),
 		] }));
+	});
+
+	describe("earlier PRs a follow-up replaced", () => {
+		const url = (n: number) => `https://github.com/test/repo/pull/${n}`;
+		const ledger = [
+			{ number: 39, url: url(39), state: "MERGED", firstSeenAt: "2026-09-20T00:00:00.000Z" },
+			{ number: 40, url: url(40), state: "CLOSED", firstSeenAt: "2026-09-21T00:00:00.000Z" },
+			{ number: 41, url: url(41), state: "OPEN", firstSeenAt: "2026-09-22T00:00:00.000Z" },
+			{ number: 42, url: url(42), state: "OPEN", firstSeenAt: "2026-09-23T00:00:00.000Z" },
+		];
+		const states = (entries: [number, string][]) => new Map(entries.map(([number, state]) => [number, { number, url: url(number), title: null, state: state as "OPEN" }]));
+
+		beforeEach(() => { vi.mocked(github.readPullRequestStates).mockReset().mockResolvedValue(new Map()); });
+
+		it("Refresh PR status saves an earlier PR's merge and tells the renderer", async () => {
+			const { project, task } = setup({ prNumber: 42, prUrl: url(42), pullRequests: ledger });
+			vi.mocked(github.readTaskPullRequest).mockResolvedValue(answer());
+			vi.mocked(github.readPullRequestStates).mockResolvedValue(states([[40, "CLOSED"], [41, "MERGED"]]));
+			const push = vi.fn(); setPushMessage(push);
+
+			await handlers.refreshTaskPrStatus({ taskId: task.id, projectId: project.id });
+
+			// One read for every earlier PR that can still change; never MERGED, never the current PR.
+			const saved = [ledger[0], ledger[1], { ...ledger[2], state: "MERGED" }, ledger[3]];
+			await vi.waitFor(() => expect(data.updateTask).toHaveBeenCalledWith(project, task.id, { pullRequests: saved }));
+			expect(github.readPullRequestStates).toHaveBeenCalledTimes(1);
+			expect(github.readPullRequestStates).toHaveBeenCalledWith(project, task.worktreePath, [40, 41]);
+			expect(push).toHaveBeenCalledWith("taskUpdated", { projectId: project.id, task: expect.objectContaining({ pullRequests: saved }) });
+		});
+
+		it("the background poll re-reads only OPEN earlier PRs, and not on every tick", async () => {
+			const { task } = setup({ prNumber: 42, prUrl: url(42), pullRequests: ledger });
+			vi.mocked(github.readTaskPullRequest).mockResolvedValue(answer());
+			await checkOpenPRsForPromotion();
+			await vi.waitFor(() => expect(github.readPullRequestStates).toHaveBeenCalledTimes(1));
+			expect(github.readPullRequestStates).toHaveBeenLastCalledWith(expect.anything(), task.worktreePath, [41]);
+
+			// The task's own PR is due again at once; its earlier PRs are not.
+			delete lifecycleService.lifecycleActorRuntime(task.id).prNextDue;
+			await checkOpenPRsForPromotion();
+			await vi.waitFor(() => expect(github.readTaskPullRequest).toHaveBeenCalledTimes(2));
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(github.readPullRequestStates).toHaveBeenCalledTimes(1);
+		});
+
+		it("neither Refresh PR status nor the poll waits for a slow earlier-PR read", async () => {
+			const { project, task } = setup({ prNumber: 42, prUrl: url(42), pullRequests: ledger });
+			vi.mocked(github.readTaskPullRequest).mockResolvedValue(answer());
+			vi.mocked(github.readPullRequestStates).mockReturnValue(new Promise(() => {}));
+
+			expect(await handlers.refreshTaskPrStatus({ taskId: task.id, projectId: project.id })).toEqual({ outcome: "updated" });
+			delete lifecycleService.lifecycleActorRuntime(task.id).prNextDue;
+			await checkOpenPRsForPromotion();
+			expect(github.readTaskPullRequest).toHaveBeenCalledTimes(2);
+		});
+
+		it("asks again once the interval has passed, and a forced refresh never waits for it", async () => {
+			const { refreshEarlierPullRequests, EARLIER_PR_REFRESH_INTERVAL_MS } = await import("../lifecycle/earlier-pr-refresh");
+			const { project, task } = setup({ prNumber: 42, prUrl: url(42), pullRequests: ledger });
+			const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+			try {
+				await refreshEarlierPullRequests(project, task);
+				await refreshEarlierPullRequests(project, task);
+				expect(github.readPullRequestStates).toHaveBeenCalledTimes(1);
+				await refreshEarlierPullRequests(project, task, { force: true });
+				expect(github.readPullRequestStates).toHaveBeenCalledTimes(2);
+				now.mockReturnValue(1_000_000 + EARLIER_PR_REFRESH_INTERVAL_MS);
+				await refreshEarlierPullRequests(project, task);
+				expect(github.readPullRequestStates).toHaveBeenCalledTimes(3);
+			} finally {
+				now.mockRestore();
+			}
+		});
+
+		it("asks GitHub nothing when every earlier PR is already merged", async () => {
+			const { project, task } = setup({ prNumber: 42, prUrl: url(42), pullRequests: [ledger[0], ledger[3]] });
+			vi.mocked(github.readTaskPullRequest).mockResolvedValue(answer());
+			await handlers.refreshTaskPrStatus({ taskId: task.id, projectId: project.id });
+			expect(github.readPullRequestStates).not.toHaveBeenCalled();
+		});
 	});
 
 	describe("a saved PR that is already merged", () => {
