@@ -8713,28 +8713,35 @@ describe("handlers.getPtyUrl", () => {
 	describe("on a native task whose process outlived the app", () => {
 		const arrangeNative = () => {
 			const project = makeProject();
-			const task = makeTask({ status: "in-progress", worktreePath: "/tmp/wt", terminalBackend: "native" } as any);
+			const task = makeTask({ status: "in-progress", worktreePath: "/tmp/wt", terminalBackend: "native" });
 			vi.mocked(pty.hasSession).mockReturnValue(false);
 			vi.mocked(pty.getPtyPort).mockReturnValue(9999);
 			vi.mocked(data.loadProjects).mockResolvedValue([project]);
 			vi.mocked(data.getTask).mockResolvedValue(task);
-			mockNativePanes.nativeTaskPanesAlive.mockResolvedValue(true);
-			return vi.spyOn(lifecycleService, "dispatchLifecycleEvent");
+			mockNativePanes.nativeTaskPanesAlive.mockResolvedValueOnce(true);
+			dispatch = vi.spyOn(lifecycleService, "dispatchLifecycleEvent");
+			return dispatch;
 		};
+		let dispatch: ReturnType<typeof vi.spyOn> | undefined;
+
+		afterEach(() => {
+			dispatch?.mockRestore();
+			dispatch = undefined;
+		});
 
 		it("marks the terminal attached once the first pane is rebound", async () => {
-			const dispatch = arrangeNative();
-			vi.mocked(pty.reattachNativeTaskSession).mockResolvedValue(true);
+			const spy = arrangeNative();
+			vi.mocked(pty.reattachNativeTaskSession).mockResolvedValueOnce(true);
 			await handlers.getPtyUrl({ taskId: "task-1" });
-			expect(dispatch).toHaveBeenCalledWith(expect.anything(), expect.anything(), { type: "terminalAttached" }, expect.anything());
+			expect(spy).toHaveBeenCalledWith(expect.anything(), expect.anything(), { type: "terminalAttached" }, expect.anything());
 		});
 
 		it("does not mark it attached when the first pane is gone while others live", async () => {
-			const dispatch = arrangeNative();
-			vi.mocked(pty.reattachNativeTaskSession).mockResolvedValue(false);
+			const spy = arrangeNative();
+			vi.mocked(pty.reattachNativeTaskSession).mockResolvedValueOnce(false);
 			await handlers.getPtyUrl({ taskId: "task-1" });
 			expect(pty.reattachNativeTaskSession).toHaveBeenCalled();
-			expect(dispatch).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), { type: "terminalAttached" }, expect.anything());
+			expect(spy).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), { type: "terminalAttached" }, expect.anything());
 		});
 	});
 

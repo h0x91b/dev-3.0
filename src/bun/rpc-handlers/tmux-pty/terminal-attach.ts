@@ -171,7 +171,7 @@ export async function getPtyUrl(params: { taskId: string; resume?: boolean }) {
 						log.info("Reattached to existing native session", { taskId: params.taskId.slice(0, 8) });
 						await markTerminalAttached(foundProject, foundTask);
 					} else {
-						log.warn("Native session has no first pane to rebind; leaving the terminal unattached", { taskId: params.taskId.slice(0, 8) });
+						log.warn("Native reattachment failed; leaving the terminal unattached", { taskId: params.taskId.slice(0, 8) });
 					}
 				} catch (err) {
 					log.error("Failed to reattach to native session", { taskId: params.taskId.slice(0, 8), error: String(err) });
