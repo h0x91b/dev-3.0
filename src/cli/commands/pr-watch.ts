@@ -6,18 +6,19 @@ import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
 import { sendRequest } from "../socket-client";
 import { CLI_EXIT_CODE_PR_WATCH_NO_PR, CLI_EXIT_CODE_PR_WATCH_PR_FINISHED } from "../../shared/cli-exit-codes";
-import { PR_WATCH_NO_PR_PREFIX, PR_WATCH_PR_FINISHED_PREFIX, PR_WATCH_UNTIL, type PrWatchUntil } from "../../shared/pr-watch";
+import { PR_WATCH_NO_PR_PREFIX, PR_WATCH_PR_FINISHED_PREFIX, parsePrWatchUntil, type PrWatchRequest } from "../../shared/pr-watch";
 import { senderAgentParams } from "../sender-agent";
 import { requireValuelessFlag } from "./pr";
 
-const WATCH_USAGE = "Usage: dev3 pr watch [--until ci|merged] [--pr <N>] [--task <id>] [--project <id>] | dev3 pr watch --off [--pr <N>] | dev3 pr watch --list";
+const WATCH_USAGE = "Usage: dev3 pr watch [--until ci|merged|ci,merged] [--pr <N>] [--task <id>] [--project <id>] | dev3 pr watch --off [--pr <N>] | dev3 pr watch --list";
 
 /** Longer than the app's 15 s cap on each `gh` call it makes while subscribing. */
 const SUBSCRIBE_TIMEOUT_MS = 45_000;
 
-const WATCH_SUMMARY: Record<PrWatchUntil, string> = {
+const WATCH_SUMMARY: Record<PrWatchRequest, string> = {
 	ci: "CI finishes",
 	merged: "it is merged or closed",
+	"ci,merged": "CI finishes or it is merged or closed",
 };
 
 /** A URL or `owner/repo#N` is how an agent names another repo's PR, which no watch can follow. */
@@ -40,10 +41,8 @@ export async function handlePrWatch(args: ParsedArgs, socketPath: string, contex
 	if ((off || list) && args.flags.until !== undefined) exitUsage(`--off and --list take no --until.\n${WATCH_USAGE}`);
 	if (list && args.flags.pr !== undefined) exitUsage(`--list takes no --pr; it prints every watch.\n${WATCH_USAGE}`);
 
-	const until = (args.flags.until ?? "ci") as PrWatchUntil;
-	if (!(PR_WATCH_UNTIL as readonly string[]).includes(until)) {
-		exitUsage(`--until takes ${PR_WATCH_UNTIL.join(" or ")}, got "${args.flags.until}".\n${WATCH_USAGE}`);
-	}
+	const until = parsePrWatchUntil(args.flags.until ?? "ci");
+	if (!until) exitUsage(`--until takes ci, merged or ci,merged (either order), got "${args.flags.until}".\n${WATCH_USAGE}`);
 	let prNumber: number | undefined;
 	if (args.flags.pr !== undefined) {
 		prNumber = Number(args.flags.pr);

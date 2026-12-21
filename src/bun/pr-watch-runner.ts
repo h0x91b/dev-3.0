@@ -1,5 +1,5 @@
 import { taskCompletesManually, type Project, type Task } from "../shared/types";
-import { branchPrWatches, type PrWatch } from "../shared/pr-watch";
+import { branchPrWatches, prWatchLabel, type PrWatch } from "../shared/pr-watch";
 import { prStatusSubject, wrapPrStatusMessage, type PrMergedCompletion } from "../shared/agent-message-envelope";
 import { submissionMatchesTypedText } from "../shared/agent-terminal-prompt";
 import * as data from "./data";
@@ -315,7 +315,7 @@ async function deliverFired(
 			],
 			patches: Object.fromEntries(Object.entries(outcome.patches).filter(([id]) => ids.has(id))),
 		});
-		const remaining = [...new Set(watchesInScope(settle(fresh.prWatches ?? []), pinnedPr).filter((watch) => keys.includes(subscriberKey(watch))).map((watch) => watch.until))];
+		const remaining = [...new Set(watchesInScope(settle(fresh.prWatches ?? []), pinnedPr).filter((watch) => keys.includes(subscriberKey(watch))).map(prWatchLabel))];
 		const notices = live.map(({ notice }) => notice);
 		let text: string;
 		let handover: MergeCompletionFingerprint | null = null;
@@ -331,7 +331,7 @@ async function deliverFired(
 				handover = await deliveredHead;
 			}
 			const completion: PrMergedCompletion = pinnedPr !== undefined ? "pinned" : noOffer ? "not-offered" : !mergeCoversHead ? "after-local-work" : handover ? "agent-decides" : "offered";
-			text = wrapPrStatusMessage({ prNumber, url: prUrl, notices, remaining, completion });
+			text = wrapPrStatusMessage({ prNumber, url: prUrl, notices, remaining, completion, pinnedPr });
 			const target = paneId === DEV3_INBOX ? null : { kind: "pane" as const, paneId };
 			const delivery = await sendMessageImmediately(fresh, text, target, null, { subject: prStatusSubject(prNumber, notices), origin: "dev3" });
 			log.info("PR watch delivered", {

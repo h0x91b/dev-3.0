@@ -1505,7 +1505,7 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "watch",
-				usage: "dev3 pr watch [--until ci|merged] [--pr <N>] [--task <id>] [--project <id>] [--off [--pr <N>]|--list]",
+				usage: "dev3 pr watch [--until ci|merged|ci,merged] [--pr <N>] [--task <id>] [--project <id>] [--off [--pr <N>]|--list]",
 				summary: "Ask dev3 to message you when a PR (this task's own by default) finishes CI or is merged; returns at once.",
 				details: [
 					"--until ci       (default) One message when every check GitHub lists for the PR's current",
@@ -1514,6 +1514,8 @@ const COMMANDS: CommandHelp[] = [
 					"                 by then cannot be waited for.",
 					"--until merged   One message when the PR is merged or closed. A red CI on the way is",
 					"                 reported once per head and the watch stays.",
+					"--until ci,merged One message on the first of: CI finished (green or red), or the PR merged or",
+					"                 closed; then the watch ends. Each message says what to run next.",
 					"--pr <N>         Any open PR of the project's repository, fork heads included: a review",
 					"                 target, or a PR you handed to another task. The message still comes to you.",
 					"                 Its CI verdict is about the PR's head on GitHub; a push to it moves the",

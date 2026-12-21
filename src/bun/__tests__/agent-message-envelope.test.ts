@@ -241,6 +241,7 @@ describe("wrapPrStatusMessage", () => {
 				"<dev3-pr-status>",
 				"<pr:2041>: CI finished on 1a2b3c4: 2 of 14 checks GitHub listed failed; see `gh pr checks 2041`.",
 				URL,
+				"After you push a fix or rerun CI, run `dev3 pr watch --until ci`; not before, this run's result will not change.",
 				"Watch until merged stays active. Act per your task rules.",
 				"</dev3-pr-status>",
 			].join("\n"),
@@ -282,6 +283,61 @@ describe("wrapPrStatusMessage", () => {
 		const url = `https://github.com/${"o".repeat(39)}/${"r".repeat(100)}/pull/999999`;
 		const out = wrapPrStatusMessage({ prNumber: 999999, url, notices: [notice, { kind: "merged" }, { kind: "closed" }], remaining: ["ci", "merged"], completion: "agent-decides" });
 		expect(utf8Length(out)).toBeLessThanOrEqual(AGENT_MESSAGE_SPILL_THRESHOLD_BYTES);
+	});
+
+	describe("next step", () => {
+		const passed: PrStatusNotice = { kind: "ci-passed", sha: "abcdef0123", totalChecks: 9 };
+		const msg = (notices: PrStatusNotice[], remaining: Array<"ci" | "merged" | "ci,merged">, pinnedPr?: number) =>
+			wrapPrStatusMessage({ prNumber: 5, url: URL, notices, remaining, completion: "agent-decides", pinnedPr });
+		const FINISHED = "The PR is finished: do not watch it again.";
+		const AFTER_FIX = (until: string, flag = "") => `After you push a fix or rerun CI, run \`dev3 pr watch --until ${until}${flag}\`; not before, this run's result will not change.`;
+		const STILL_WAITING = (flag = "") => `Still waiting for the merge? Run \`dev3 pr watch --until merged${flag}\`. Do not watch CI again until a new push.`;
+
+		it("says a merged or closed PR needs no new watch", () => {
+			expect(msg([{ kind: "merged" }], [])).toContain(FINISHED);
+			expect(msg([{ kind: "closed" }], [])).toContain(FINISHED);
+			expect(msg([failed, { kind: "closed" }], ["merged"])).toContain(FINISHED);
+		});
+
+		it("points a replaced watch at the combined one", () => {
+			const out = msg([{ kind: "replaced", oldNumber: 4 }], []);
+			expect(out).toContain("Run `dev3 pr watch --until ci,merged` again if you still need it.");
+			expect(out).not.toContain(FINISHED);
+			expect(out).not.toContain("After you push");
+		});
+
+		it("after a red CI asks for no new watch while a ci watch remains, else for the one that is missing", () => {
+			expect(msg([failed], ["ci"])).not.toContain("After you push");
+			expect(msg([failed], ["ci,merged"])).not.toContain("After you push");
+			expect(msg([failed], ["merged"])).toContain(AFTER_FIX("ci"));
+			expect(msg([failed], [])).toContain(AFTER_FIX("ci,merged"));
+		});
+
+		it("after a green CI asks for a merge watch only when nothing remains, naming a pinned PR", () => {
+			expect(msg([passed], [])).toContain(STILL_WAITING());
+			expect(msg([passed], [], 2111)).toContain(STILL_WAITING(" --pr 2111"));
+			expect(msg([passed], ["merged"])).not.toContain("Still waiting");
+			expect(msg([passed], ["ci,merged"])).not.toContain("Still waiting");
+		});
+
+		it("names a pinned PR in the fix-and-rerun step", () => {
+			expect(msg([failed], [], 2111)).toContain(AFTER_FIX("ci,merged", " --pr 2111"));
+		});
+
+		it("puts the step right before the remaining line", () => {
+			const lines = msg([passed], []).split("\n");
+			expect(lines[lines.length - 3]).toBe(STILL_WAITING());
+			expect(lines[lines.length - 2]).toBe("No watch is left. Act per your task rules.");
+		});
+
+		it("stays under the spill threshold with the longest next step", () => {
+			const url = `https://github.com/${"o".repeat(39)}/${"r".repeat(100)}/pull/999999`;
+			const out = wrapPrStatusMessage({ prNumber: 999999, url, notices: [{ kind: "merged" }, { kind: "ci-failed", sha: "abcdef0", failedCount: 999, totalChecks: 9999 }], remaining: [], completion: "agent-decides", pinnedPr: 999999 });
+			expect(out).toContain(FINISHED);
+			expect(utf8Length(out)).toBeLessThanOrEqual(AGENT_MESSAGE_SPILL_THRESHOLD_BYTES);
+			const red = wrapPrStatusMessage({ prNumber: 999999, url, notices: [{ kind: "ci-failed", sha: "abcdef0", failedCount: 999, totalChecks: 9999 }], remaining: [], completion: "pinned", pinnedPr: 999999 });
+			expect(utf8Length(red)).toBeLessThanOrEqual(AGENT_MESSAGE_SPILL_THRESHOLD_BYTES);
+		});
 	});
 
 	it("names the event in the traffic-log subject", () => {

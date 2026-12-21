@@ -4,10 +4,28 @@ import type { ScheduledMessageAuthor } from "./types";
 export const PR_WATCH_UNTIL = ["ci", "merged"] as const;
 export type PrWatchUntil = (typeof PR_WATCH_UNTIL)[number];
 
+/** What `--until` may ask for: one stored kind, or both at once. */
+export type PrWatchRequest = PrWatchUntil | "ci,merged";
+export const PR_WATCH_REQUESTS: readonly PrWatchRequest[] = ["ci", "merged", "ci,merged"];
+
+/** Parses `--until`: a comma list of stored kinds, in either order; null for anything else. */
+export function parsePrWatchUntil(raw: string): PrWatchRequest | null {
+	const items = raw.split(",").map((item) => item.trim());
+	const kinds = new Set<PrWatchUntil>();
+	for (const item of items) {
+		if (!(PR_WATCH_UNTIL as readonly string[]).includes(item)) return null;
+		kinds.add(item as PrWatchUntil);
+	}
+	if (kinds.has("ci") && kinds.has("merged")) return "ci,merged";
+	return kinds.has("ci") ? "ci" : "merged";
+}
+
 /** One subscription on a task's PR; the app messages the agent once the event happens. */
 export interface PrWatch {
 	id: string;
 	until: PrWatchUntil;
+	/** Only on `until: ci`: a ci watch already ends on merge or close, so this records that both were asked for (listing, next-step text). Older app versions read it as a plain ci watch. */
+	alsoMerged?: true;
 	prNumber: number;
 	/** Local HEAD at subscribe time, moved to the PR head when the agent pushes again. */
 	headSha: string;
@@ -31,6 +49,11 @@ export interface PrWatch {
 
 /** Distinct pinned PRs one task may follow: each costs a GitHub read every poll. */
 export const PR_WATCH_MAX_PINNED_PRS = 10;
+
+/** The request this watch was made with, as `--until` spells it. */
+export function prWatchLabel(watch: Pick<PrWatch, "until" | "alsoMerged">): PrWatchRequest {
+	return watch.until === "ci" && watch.alsoMerged ? "ci,merged" : watch.until;
+}
 
 /** The watches that follow the task's own branch PR. */
 export function branchPrWatches(watches: readonly PrWatch[] | null | undefined): PrWatch[] {

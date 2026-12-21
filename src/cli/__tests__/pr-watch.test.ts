@@ -89,6 +89,21 @@ describe("dev3 pr watch", () => {
 		expect(stdout).toContain("until it is merged or closed");
 	});
 
+	it("sends --until merged,ci as the combined ci,merged request", async () => {
+		send.mockResolvedValue({ id: "1", ok: true, data: { prNumber: 9 } });
+
+		await run({ until: "merged,ci" });
+
+		expect(send.mock.calls[0][2]).toMatchObject({ until: "ci,merged" });
+		expect(stdout).toContain("until CI finishes or it is merged or closed");
+	});
+
+	it("refuses --until ci,foo with a usage error before contacting the app", async () => {
+		expect(await run({ until: "ci,foo" })).toBe(3);
+		expect(stderr).toContain("--until takes ci, merged or ci,merged (either order), got \"ci,foo\"");
+		expect(send).not.toHaveBeenCalled();
+	});
+
 	it("sends this agent's pane, pid and wrapper evidence so the message comes back to it", async () => {
 		vi.stubEnv("TMUX_PANE", "%4");
 		vi.stubEnv("TMUX", "/private/tmp/tmux-501/dev3,4242,0");

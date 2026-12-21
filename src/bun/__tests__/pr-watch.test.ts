@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PRCheckInfo } from "../../shared/types";
-import type { PrWatch } from "../../shared/pr-watch";
+import { parsePrWatchUntil, prWatchLabel, type PrWatch } from "../../shared/pr-watch";
 import { applyPrWatchOutcome, evaluatePrWatches, PINNED_PR_WATCH_GIT, upsertPrWatch, type PrWatchGit, type PrWatchSample } from "../pr-watch";
 
 const OLD = "1111111111111111111111111111111111111111";
@@ -336,6 +336,51 @@ describe("watch list helpers", () => {
 		expect(all.map((w) => w.id)).toEqual(["w-ci", "a", "b"]);
 		const replaced = upsertPrWatch(all, watch("ci", { id: "a2", prNumber: 2111, pinned: true }));
 		expect(replaced.map((w) => w.id)).toEqual(["w-ci", "b", "a2"]);
+	});
+});
+
+describe("a combined ci,merged watch", () => {
+	const both = (overrides: Partial<PrWatch> = {}) => watch("ci", { alsoMerged: true, ...overrides });
+
+	it("fires once on green, on red, on merge and on a confirmed close, and is removed each time", async () => {
+		const passed = await evaluatePrWatches([both()], sample(), fakeGit());
+		expect(notices(passed)).toEqual([{ kind: "ci-passed", sha: HEAD, totalChecks: 2 }]);
+		expect(passed.removeIds).toEqual(["w-ci"]);
+		const failed = await evaluatePrWatches([both()], sample({ checks: red }), fakeGit());
+		expect(notices(failed)).toEqual([{ kind: "ci-failed", sha: HEAD, failedCount: 1, totalChecks: 2 }]);
+		expect(failed.removeIds).toEqual(["w-ci"]);
+		const merged = await evaluatePrWatches([both()], sample({ state: "MERGED", checks: [] }), fakeGit());
+		expect(notices(merged)).toEqual([{ kind: "merged" }]);
+		expect(merged.removeIds).toEqual(["w-ci"]);
+		const closed = await evaluatePrWatches([both({ closedSeenAt: 0 })], sample({ state: "CLOSED" }), fakeGit(), NOW);
+		expect(notices(closed)).toEqual([{ kind: "closed" }]);
+		expect(closed.removeIds).toEqual(["w-ci"]);
+		// No merge watch is left behind.
+		for (const out of [passed, failed, merged, closed]) expect(applyPrWatchOutcome([both()], out)).toEqual([]);
+	});
+
+	it("is labelled ci,merged, and replaces a plain ci watch on the same PR but not a merged one", () => {
+		expect(prWatchLabel(both())).toBe("ci,merged");
+		expect(prWatchLabel(watch("ci"))).toBe("ci");
+		expect(prWatchLabel(watch("merged"))).toBe("merged");
+		const replaced = upsertPrWatch([watch("ci"), watch("merged")], both({ id: "w-both" }));
+		expect(replaced.map((w) => w.id)).toEqual(["w-merged", "w-both"]);
+		expect(upsertPrWatch([both()], watch("ci", { id: "w-plain" })).map((w) => w.id)).toEqual(["w-plain"]);
+	});
+});
+
+describe("parsePrWatchUntil", () => {
+	it("reads one kind or both, in either order, ignoring spaces and repeats", () => {
+		expect(parsePrWatchUntil("ci")).toBe("ci");
+		expect(parsePrWatchUntil("merged")).toBe("merged");
+		expect(parsePrWatchUntil("ci,merged")).toBe("ci,merged");
+		expect(parsePrWatchUntil("merged,ci")).toBe("ci,merged");
+		expect(parsePrWatchUntil(" ci , merged ")).toBe("ci,merged");
+		expect(parsePrWatchUntil("ci,ci")).toBe("ci");
+	});
+
+	it("rejects empty items and unknown kinds", () => {
+		for (const raw of ["", "ci,", ",ci", "ci,foo", "foo", "ci,,merged"]) expect(parsePrWatchUntil(raw), raw).toBeNull();
 	});
 });
 

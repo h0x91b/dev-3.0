@@ -1,4 +1,4 @@
-import type { PrStatusNotice, PrWatchUntil } from "./pr-watch";
+import type { PrStatusNotice, PrWatchRequest } from "./pr-watch";
 import { parseGitHubPullRequestUrl } from "./pr-status";
 import { ID_PREFIX_MIN_LENGTH, type AgentMessageSource } from "./types";
 import { encodeAgentHandle } from "./agent-handle";
@@ -193,7 +193,7 @@ function prNoticeSentence(prNumber: number, notice: PrStatusNotice, completion: 
 		case "merged":
 			return PR_MERGED_SENTENCE[completion](prNumber);
 		case "replaced":
-			return `${formatPrRef(notice.oldNumber)} is no longer this branch's open PR; watch ended. Run \`dev3 pr watch\` again if you still need it.`;
+			return `${formatPrRef(notice.oldNumber)} is no longer this branch's open PR; watch ended. Run \`dev3 pr watch --until ci,merged\` again if you still need it.`;
 		case "closed":
 			return `${formatPrRef(prNumber)} closed without merge.`;
 		case "ci-passed":
@@ -225,6 +225,25 @@ export function prStatusSubject(prNumber: number, notices: readonly PrStatusNoti
 	return `${formatPrRef(prNumber)}: ${first ? PR_NOTICE_SUBJECT[first.kind] : "status"}`;
 }
 
+/** Which watch to start next, so the agent neither polls CI by hand nor re-watches a finished PR. */
+function prNextStepSentence(notices: readonly PrStatusNotice[], remaining: readonly PrWatchRequest[], pinnedPr: number | undefined): string | null {
+	const has = (kind: PrStatusNotice["kind"]) => notices.some((notice) => notice.kind === kind);
+	const flag = pinnedPr === undefined ? "" : ` --pr ${pinnedPr}`;
+	const coversCi = remaining.includes("ci") || remaining.includes("ci,merged");
+	// Every kind of watch ends on merge or close, so any watch left covers the merge.
+	const coversMerge = remaining.length > 0;
+	if (has("merged") || has("closed")) return "The PR is finished: do not watch it again.";
+	if (has("replaced")) return null;
+	if (has("ci-failed")) {
+		if (coversCi) return null;
+		return `After you push a fix or rerun CI, run \`dev3 pr watch --until ${coversMerge ? "ci" : "ci,merged"}${flag}\`; not before, this run's result will not change.`;
+	}
+	if (has("ci-passed") && !coversMerge) {
+		return `Still waiting for the merge? Run \`dev3 pr watch --until merged${flag}\`. Do not watch CI again until a new push.`;
+	}
+	return null;
+}
+
 /**
  * The message dev3 itself types into an agent's pane when a `dev3 pr watch`
  * subscription fires. Not a task talking, so no `<reply-with>`.
@@ -239,13 +258,17 @@ export function wrapPrStatusMessage(input: {
 	url: string;
 	notices: readonly PrStatusNotice[];
 	/** Kinds of watch that remain on the task after this message. */
-	remaining: readonly PrWatchUntil[];
+	remaining: readonly PrWatchRequest[];
+	/** Set when the watch follows a pinned PR: the next command must name it. */
+	pinnedPr?: number;
 	/** What the merge path does next: leave completion to the agent, offer it itself, only post a notice, or wait for local work to land. */
 	completion: PrMergedCompletion;
 }): string {
 	const sentences = [...new Set(input.notices.map((notice) => prNoticeSentence(input.prNumber, notice, input.completion)))];
 	const lines = ["<dev3-pr-status>", ...sentences];
 	if (isPlainPullRequestUrl(input.url, input.prNumber)) lines.push(input.url);
+	const nextStep = prNextStepSentence(input.notices, input.remaining, input.pinnedPr);
+	if (nextStep) lines.push(nextStep);
 	lines.push(
 		`${input.remaining.length > 0 ? `Watch until ${input.remaining.join(" and ")} stays active.` : "No watch is left."} Act per your task rules.`,
 		"</dev3-pr-status>",
