@@ -7,13 +7,16 @@ import { buildHarnessChunk } from "../../../../../scripts/build-harness-chunk";
 import { dev3ConfigId, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
 import { harnessConversationKey } from "../../../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
+import { buildReviewPrompt } from "../../../../shared/review";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 
+const crashes = (scenario: string) => scenario === "crash" || scenario === "waiting-crash";
 const prompt = "Count once for the planned restart fixture.";
 const model = { provider: "fake", id: "fake-bash" };
 async function host(root: string, scenario: string, phase: string) {
 	const dir = join(root, scenario);
 	const sending = phase === "send";
+	const crash = crashes(scenario);
 	const streaming = scenario === "stream" || scenario === "final";
 	const final = scenario === "final";
 	const steer = scenario === "steer";
@@ -44,6 +47,7 @@ async function host(root: string, scenario: string, phase: string) {
 	const gate = new RestartGate();
 	const data = (id: string) => harnessTaskDataDir(dev3Home, project, id);
 	const fake = startFakeOpenAI({ streamBarrier: sending && streaming ? barrier.promise : undefined, async bashReply(n) {
+		if (sending && n > 2 && scenario === "crash") await barrier.promise;
 		if (!sending || final || n > 2) return null;
 		return [60, 550 + n * 150].map(ms => `echo start-${n}-${ms} >> counter; sleep ${ms / 1000}; ${ms > 60 ? 'for i in {1..300}; do [ -f release-' + n + ' ] && break; sleep 0.05; done;' : ''} echo end-${n}-${ms} >> counter; echo result-${n}-${ms}`);
 	} });
@@ -73,6 +77,9 @@ async function host(root: string, scenario: string, phase: string) {
 		},
 		bundledPiVersion: () => chunkPiVersion(chunkPath),
 		turnStatus: async () => {}, reconcile: async () => {},
+		turnContext: async ({ taskId }) => taskId === task.id ? {
+			taskWatch: { call: async () => ({ ok: true as const, entries: [] }) },
+		} : {},
 		liveTask: async ({ taskId }) => tasks.find(t => t.id === taskId) ?? null,
 	});
 	const counter = join(dir, "worktree/counter");
@@ -84,7 +91,12 @@ async function host(root: string, scenario: string, phase: string) {
 	};
 	if (sending) {
 		const image = { mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
-		enqueueInbox(data(tasks[1].id), prompt, { user: { images: [image] } });
+		for (const name of ["shot.png", "markers.png"]) writeFileSync(join(dir, name), Buffer.from(image.data, "base64"));
+		const review = buildReviewPrompt([{
+			id: "local", origin: "local", author: null, comment: prompt,
+			anchor: { kind: "image-region", imageId: "img", path: join(dir, "shot.png"), name: "shot.png", still: join(dir, "markers.png"), caption: null, x: 0, y: 0, w: 1, h: 1 },
+		}]).trim();
+		enqueueInbox(data(tasks[1].id), review, { user: { images: [image] } });
 		await Promise.all([conversations.send(project, task, prompt), conversations.drain(project, tasks[1])]);
 		if (streaming) {
 			while (deltas.size !== 2) await Bun.sleep(10);
@@ -99,6 +111,14 @@ async function host(root: string, scenario: string, phase: string) {
 				assert.equal(result.mode, "steered");
 			}
 		}
+		if (scenario === "crash") {
+			release(1);
+			release(2);
+			while (fake.requests.length < 4) await Bun.sleep(10);
+			assert.equal(counts().length, 8);
+			process.kill(process.pid, "SIGKILL");
+		}
+		if (scenario === "waiting-crash") gate.hold("still-working");
 		const ready = Promise.withResolvers<void>();
 		gate.requestRestart({ source: "update", async perform() {
 			assert.notEqual(scenario, "cancel");
@@ -115,6 +135,13 @@ async function host(root: string, scenario: string, phase: string) {
 			while (fake.requests.length < 3) await Bun.sleep(10);
 		}
 		release(2);
+		if (scenario === "waiting-crash") {
+			while (gate.working() !== 1) await Bun.sleep(10);
+			assert.equal(counts().length, 8);
+			assert.equal(fake.requests.length, 2);
+			for (const t of tasks) assert.ok(!latestRun(readLedger(data(t.id)))?.planned);
+			process.kill(process.pid, "SIGKILL");
+		}
 		if (scenario !== "cancel") await ready.promise;
 		if (staying || final) await settle();
 	} else {
@@ -130,8 +157,10 @@ async function host(root: string, scenario: string, phase: string) {
 	for (const t of tasks) {
 		const ledger = readLedger(data(t.id));
 		const run = latestRun(ledger)!;
-		assert.equal(ledger.filter(r => r.type === "run-start").length, 1);
-		if (t !== task) assert.ok(run.start.reviewOnly && run.start.inbox);
+		const starts = ledger.filter(r => r.type === "run-start");
+		assert.equal(starts.length, crash ? 2 : 1);
+		if (t !== task) assert.ok(starts[0].inbox);
+		assert.equal(ledger.filter(r => r.type === "planned-restart").length, crash || final || scenario === "cancel" ? 0 : 1);
 		if (paused) assert.ok(run.planned);
 		else assert.equal(run.end?.outcome, "settled");
 		const file = findHarnessSessionFile(data(t.id), harnessSessionId(t.id, ledger))!;
@@ -143,11 +172,13 @@ async function host(root: string, scenario: string, phase: string) {
 	if (phase === "recover" && steer) for (const t of tasks) {
 		assert.equal(fake.requests.filter(req => req.raw.some(line => line.includes('"follow-up for ' + t.id + '"'))).length, 1);
 	}
+	if (phase === "recover" && !final) assert.equal(fake.requests.filter(req => req.tools.includes("task_watch")).length, 1);
 	if (phase === "recover" && !final) assert.equal(fake.requests.filter(req => req.raw.join("").includes("image_url")).length, 1);
 	if (phase === "recover") for (const req of fake.requests) {
 		assert.equal(req.raw.filter(line => JSON.parse(line).role === "tool" && line.includes("result-")).length, 2);
-		assert.equal(req.raw.filter(line => JSON.parse(line).role === "user" && !line.includes("[dev3 meter]")).length, steer ? 2 : 1);
-		assert.ok(!req.raw.join("").includes("You were interrupted mid-task"));
+		assert.equal(req.raw.filter(line => line.includes(prompt)).length, 1);
+		assert.equal(req.raw.filter(line => line.includes("You were interrupted mid-task")).length, crash ? 1 : 0);
+		assert.equal(req.raw.filter(line => JSON.parse(line).role === "user" && !line.includes("[dev3 meter]")).length, steer || crash ? 2 : 1);
 	}
 	console.log("PASS", process.pid, scenario, phase, fake.requests.length, counts());
 	clearTimeout(timeout);
@@ -164,7 +195,7 @@ else {
 		for (const key of Object.keys(process.env)) delete process.env[key];
 		Object.assign(process.env, { HOME: root, PATH: "/usr/bin:/bin", SHELL: "/bin/bash" });
 		assert.ok(await buildHarnessChunk(join(root, "harness")));
-		for (const scenario of ["steer", "batch", "stream", "final", "cancel", "failure"]) {
+		for (const scenario of ["batch", "crash", "waiting-crash", "steer", "stream", "final", "cancel", "failure"]) {
 			const dir = join(root, scenario);
 			for (const name of ["project", "worktree", "agent", "home/.dev3.0"]) mkdirSync(join(dir, name), { recursive: true });
 			for (const phase of scenario === "cancel" || scenario === "failure" ? ["send"] : ["send", "recover", "reopen"]) {
@@ -173,7 +204,9 @@ else {
 					cwd: dir, env: { HOME: join(dir, "home"), DEV3_HOME: join(dir, "home/.dev3.0") },
 					stdout: "inherit", stderr: "inherit",
 				});
-				assert.equal(await proc.exited, 0);
+				const exit = await proc.exited;
+				if (crashes(scenario) && phase === "send") assert.equal(proc.signalCode, "SIGKILL");
+				else assert.equal(exit, 0);
 			}
 		}
 	} finally {
