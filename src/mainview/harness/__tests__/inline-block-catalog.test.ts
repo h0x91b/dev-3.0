@@ -57,6 +57,10 @@ describe("groups: side-by-side sections in one reply", () => {
 		expect(groups).toMatch(/table, code or a long paragraph goes outside the group/i);
 		const titles = HARNESS_UI_BLOCK_RECIPES.filter((recipe) => recipe.html.startsWith('<div class="group">')).map((recipe) => recipe.title);
 		expect(titles).toEqual(["Grouped options", "Grouped findings", "Grouped workstreams"]);
+		expect(HARNESS_UI_BLOCK_RECIPES.find((recipe) => recipe.title === "Grouped pair")?.html).toMatch(/^<div class="group pair">/);
+		expect(groups).toMatch(/Exactly two .* is `<div class="group pair">`/);
+		expect(HARNESS_UI_BLOCK_RECIPES.find((recipe) => recipe.title === "Grouped pair")?.html).toMatch(/^<div class="group pair">/);
+		expect(groups).toMatch(/Exactly two .* is `<div class="group pair">`/);
 	});
 
 	it("the system prompt names the class, and Balanced and Rich ask for groups while Minimal stays text-first", () => {
@@ -65,6 +69,8 @@ describe("groups: side-by-side sections in one reply", () => {
 			const text = responseStyleInstruction(level);
 			expect(text).toMatch(/related (but )?independent sections of the same kind/);
 			expect(text).toContain("`group`");
+			expect(text).toContain("`group pair` for exactly two");
+			expect(text).toContain("`group pair` for exactly two");
 			expect(text).toMatch(/tables and code (stay )?full width/);
 		}
 		expect(responseStyleInstruction("minimal")).not.toContain("group");
@@ -73,6 +79,10 @@ describe("groups: side-by-side sections in one reply", () => {
 	it("lays a group out from its own width, at most three across, never from how many children have arrived", () => {
 		expect(groupCss).toMatch(/grid-template-columns: repeat\(auto-fill, minmax\(min\(100%, max\(var\(--b-col-min\), \(100% - 2 \* var\(--b-col-gap\)\) \/ 3\)\), 1fr\)\)/);
 		expect(groupCss.slice(0, groupCss.indexOf("}"))).toMatch(/max-inline-size: calc\(3 \* 48rem/);
+		// A pair is named in the opening tag: halves of the row, never thirds, each column within the prose measure.
+		expect(groupCss).toMatch(/\.group\.pair \{\n\tgrid-template-columns: repeat\(auto-fill, minmax\(min\(100%, max\(var\(--b-col-min\), \(100% - var\(--b-col-gap\)\) \/ 2\)\), 1fr\)\);\n\tmax-inline-size: calc\(2 \* 48rem/);
+		// A pair is named in the opening tag: halves of the row, never thirds, each column within the prose measure.
+		expect(groupCss).toMatch(/\.group\.pair \{\n\tgrid-template-columns: repeat\(auto-fill, minmax\(min\(100%, max\(var\(--b-col-min\), \(100% - var\(--b-col-gap\)\) \/ 2\)\), 1fr\)\);\n\tmax-inline-size: calc\(2 \* 48rem/);
 		// A count-based rule would re-flow drawn cards as a streaming group grows.
 		expect(groupCss).not.toMatch(/nth-child|nth-last-child|only-child|auto-fit|@media/);
 	});

@@ -121,6 +121,13 @@ describe("useStreamingBlock", () => {
 		expect(text(result.current!.nodes).trim()).toBe("Option 1Body 1.Option 2Body 2.Option 3Body 3.");
 	});
 
+	it("draws a pair's first card already inside `group pair`, so the layout is known before the second arrives", () => {
+		const { result } = renderHook(() => useStreamingBlock('<div class="group pair">\n  <div class="card"><h3>For</h3><p>a</p></div>\n  <div class="card">\n    <h3>Aga'));
+		const group = result.current!.nodes[0] as Extract<BlockNode, { kind: "element" }>;
+		expect(group.attrs.className).toBe("group pair");
+		expect(text(group.children).trim()).toBe("Fora");
+	});
+
 	it("re-parses a long stream at most every 200 ms, always ending on the latest chunk", () => {
 		vi.useFakeTimers();
 		const row = (n: number) => `<p>row ${n} ${"z".repeat(60)}</p>`;

@@ -118,6 +118,11 @@
 	gap: 12px var(--b-col-gap);
 	max-inline-size: calc(3 * 48rem + 2 * var(--b-col-gap));
 }
+/* A pair (`group pair`, named up front so the stream never re-flows it) splits the row in halves, each at most 48rem. */
+.dev3-ui.dev3-block .group.pair {
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, max(var(--b-col-min), (100% - var(--b-col-gap)) / 2)), 1fr));
+	max-inline-size: calc(2 * 48rem + var(--b-col-gap));
+}
 /* Plain sections have no panel padding to lose, and no panel to part them: space does it, over twice the inner gap. */
 .dev3-ui.dev3-block .group:not(:has(> :is(.card, .callout))) { --b-col-min: 14.5em; --b-col-gap: 28px; row-gap: 20px; align-items: start; }
 /* While a group streams, a card still arriving keeps its own height instead of an empty frame as tall as the row. */

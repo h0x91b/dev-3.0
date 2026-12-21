@@ -34,7 +34,7 @@ export const BLOCK_CLASSES: ReadonlySet<string> = new Set([
 	"card", "pill", "status", "dot",
 	"success", "warning", "danger", "accent", "neutral", "info",
 	"title", "eyebrow", "muted", "small", "num", "mono", "text",
-	"row", "spread", "stack", "grid", "group", "wide",
+	"row", "spread", "stack", "grid", "group", "pair", "wide",
 	"stats", "stat", "stat-label", "stat-value", "stat-delta", "up", "down",
 	"callout",
 	"kv", "checklist", "steps", "done", "active", "failed", "skipped",

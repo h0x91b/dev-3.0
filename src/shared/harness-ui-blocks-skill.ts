@@ -111,6 +111,19 @@ export const HARNESS_UI_BLOCK_RECIPES: readonly { title: string; html: string }[
 </div>`,
 	},
 	{
+		title: "Grouped pair",
+		html: `<div class="group pair">
+  <div class="card">
+    <div class="spread"><span class="title">Keep the retry timer</span><span class="pill">For</span></div>
+    <ul><li>Recovers when the worker never reconnects</li><li>Already covered by the soak run</li></ul>
+  </div>
+  <div class="card">
+    <div class="spread"><span class="title">Drop the retry timer</span><span class="pill warning">Against</span></div>
+    <ul><li>Retries race the reconnect replay and duplicate steers</li><li>One less moving part in every steer path</li></ul>
+  </div>
+</div>`,
+	},
+	{
 		title: "Grouped findings",
 		html: `<div class="group">
   <div class="callout success"><strong>Queue writer is fine</strong><p>412 of 412 steers reached <code>inbox/</code> before the ack.</p></div>
@@ -212,6 +225,7 @@ Attributes: \`class\`, \`title\`, \`aria-label\`, \`dir\` anywhere; \`href\` on 
 | \`stack\` | div | Vertical stack with even gaps |
 | \`grid\` | div | Responsive columns of many small cards |
 | \`group\` | div | 2–3 related sections side by side; dev3 fits 3, 2 or 1 across to the pane. Each direct child is one section |
+| \`pair\` | group | Exactly two sections, split in halves on a wide pane: \`group pair\` |
 | \`wide\` | group child | Takes the group's whole row (tables and \`pre\` already do) |
 | \`pill\` + \`success\\|warning\\|danger\\|accent\` | span | Small rounded label; plain \`pill\` is neutral |
 | \`status\` + \`warning\\|danger\\|accent\\|neutral\` | span | Status chip (green by default); put \`<span class="dot"></span>\` first |
@@ -235,6 +249,8 @@ in source order, so never guess the screen size and never repeat the content for
 
 - Only independent siblings. Steps, cause and effect, an argument or anything read in order stays prose, \`steps\` or a list.
 - Two or three children; for four or more, write two groups or a table. Children read alike: similar kind and length.
+- Exactly two (for/against, before/after, two options) is \`<div class="group pair">\`: halves of the row instead of two
+  thirds. Name it in the opening tag, never add it later.
 - A short answer or one item needs no group. A table, code or a long paragraph goes outside the group, or in a \`wide\` child.
 - One section is one child: wrap a heading with its text and list in one \`section\` or \`card\`, never loose siblings.
 

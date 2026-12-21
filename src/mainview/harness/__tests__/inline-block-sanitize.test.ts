@@ -39,6 +39,7 @@ describe("sanitizeBlock: what is kept", () => {
 		expect(
 			kept(`<div class="group fixed inset-0" style="columns:3"><div class="card" onclick="x()">A<script>alert(1)</script></div><section>B</section><div class="wide callout info">C</div></div>`),
 		).toBe(`<div className="group"><div className="card">A</div><section>B</section><div className="wide callout info">C</div></div>`);
+		expect(kept(`<div class="group pair grid-cols-2"><div class="card">A</div><div class="card">B</div></div>`)).toBe(`<div className="group pair"><div className="card">A</div><div className="card">B</div></div>`);
 	});
 
 	it("maps outer heading levels onto the calm ones", () => {
