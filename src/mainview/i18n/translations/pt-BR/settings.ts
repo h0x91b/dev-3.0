@@ -450,6 +450,8 @@ const settings = {
 	"settings.harnessResponseStyleBalancedDesc": "Blocos para status, resultados e comparações; texto para explicações.",
 	"settings.harnessResponseStyleRich": "Rico",
 	"settings.harnessResponseStyleRichDesc": "Cartões, métricas, comparações e progresso onde ajudarem.",
+	"settings.harnessAutoCopySelection": "Copiar o texto selecionado automaticamente",
+	"settings.harnessAutoCopySelectionDesc": "Ao terminar de selecionar texto em um chat do dev3 Agent, ele vai para a área de transferência como texto simples. Copiar e Copiar como Markdown no menu do texto funcionam de qualquer forma.",
 	"settings.agentEnvDefaults": "Ambiente padrão dos agentes",
 	"settings.agentEnvDefaultsDesc": "KEY=value por linha, # para comentários. Exportado em toda sessão de agente de um projeto que não define a chave na própria configuração .dev3 nem em Configurações do projeto. {home} expande para o seu diretório home, {projectPath} e {projectName} para o projeto. Vale na próxima inicialização.",
 	"settings.agentEnvDefaultsNotice": "Guardado nas configurações globais do dev3. Os valores do projeto sempre vencem, e nada é gravado em nenhum repositório.",

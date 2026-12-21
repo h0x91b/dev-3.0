@@ -418,6 +418,7 @@ describe("saveSettings", () => {
 			freezeDiagnosticsEnabled: true,
 			experimentalOwnHarness: true,
 			harnessResponseStyle: "rich",
+			harnessAutoCopySelection: false,
 			autoCleanupTaskHistory: false,
 			logRetentionDays: 730,
 			leanAgentProtocol: true,
@@ -488,6 +489,13 @@ describe("saveSettings", () => {
 
 		writeFileSync(settingsPath, JSON.stringify({ agentEnvDefaults: { "BAD-KEY": "v" } }));
 		expect((await loadSettings()).agentEnvDefaults).toBeUndefined();
+	});
+
+	it("keeps chat selection auto-copy on unless an explicit false turns it off", async () => {
+		for (const [stored, loaded] of [[undefined, undefined], [true, undefined], ["no", undefined], [false, false]] as const) {
+			writeFileSync(settingsPath, JSON.stringify({ harnessAutoCopySelection: stored }));
+			expect((await loadSettings()).harnessAutoCopySelection, String(stored)).toBe(loaded);
+		}
 	});
 
 	it("reads the retention a prune may act on from the raw file, and refuses anything unclear", () => {

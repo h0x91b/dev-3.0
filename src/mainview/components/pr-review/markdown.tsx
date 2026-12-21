@@ -29,7 +29,7 @@ import { ReplyCell, ReplyTable, replyCodePre } from "./reply-blocks";
 import { placeReplyBlocks } from "./reply-layout";
 import "./reply-layout.css";
 import { replyCodeHighlighter } from "./reply-syntax";
-import { REPLY_QUOTE_ATTR, REPLY_STREAMING_ATTR } from "../../harness/reply-selection";
+import { CHAT_TEXT_ATTR, REPLY_QUOTE_ATTR, REPLY_STREAMING_ATTR } from "../../harness/reply-selection";
 
 const mermaidPlugin = createMermaidPlugin();
 const plugins = { mermaid: mermaidPlugin };
@@ -467,7 +467,7 @@ export function HarnessReplyMarkdown({
 					className={`dev3-pr-md dev3-task-desc-md dev3-reply-md min-w-0 leading-relaxed ${compact ? `dev3-reply-compact text-xs ${COMPACT_TONE[compact]}` : "font-mono text-chat text-fg"}`}
 					ref={reply}
 					data-testid="harness-reply-markdown"
-					{...(quotable && { [REPLY_QUOTE_ATTR]: "", [REPLY_STREAMING_ATTR]: streaming ? "true" : "false" })}
+					{...(quotable && { [CHAT_TEXT_ATTR]: "", [REPLY_QUOTE_ATTR]: "", [REPLY_STREAMING_ATTR]: streaming ? "true" : "false" })}
 				>
 					<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} gatedImages codeFrames codeRenderers={renderers} codeRenderersKey={`dev3:${code.key}`} />
 				</div>

@@ -1,3 +1,5 @@
+> Superseded on 2026-12-21 by `decisions/2026/12/21/chat-text-menu-and-autocopy.md`: the Add comment chip became the Comment item of one chat text menu.
+
 # Comment on selected text in a dev3 conversation reply
 
 ## Context
