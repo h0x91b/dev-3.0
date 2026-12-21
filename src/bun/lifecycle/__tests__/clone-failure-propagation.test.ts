@@ -197,6 +197,26 @@ describe("clone failures during task preparation", () => {
 	});
 });
 
+describe("which paths a new worktree receives", () => {
+	it("copies the shared list then the personal extraClonePaths, once each", async () => {
+		clonePaths.mockResolvedValue([]);
+		const proj = { ...project(["node_modules", "dist"]), extraClonePaths: ["CLAUDE.local.md", "./dist"] } as Project;
+
+		await executeLifecycleEffect(prepareEffect, context(proj, task()));
+
+		expect(clonePaths).toHaveBeenCalledWith("/repo", "/tmp/wt", ["node_modules", "dist", "CLAUDE.local.md"]);
+	});
+
+	it("still copies the personal list when the shared one is turned off with []", async () => {
+		clonePaths.mockResolvedValue([]);
+		const proj = { ...project([]), extraClonePaths: ["CLAUDE.local.md"] } as Project;
+
+		await executeLifecycleEffect(prepareEffect, context(proj, task()));
+
+		expect(clonePaths).toHaveBeenCalledWith("/repo", "/tmp/wt", ["CLAUDE.local.md"]);
+	});
+});
+
 describe("missing harness at the launch boundary", () => {
 	it("refuses before a worktree exists or an agent pane is opened", async () => {
 		assertLaunchAgentsInstalled.mockRejectedValueOnce(new Error("Oh My Pi is not installed on the machine running dev3"));

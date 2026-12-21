@@ -15,9 +15,9 @@ vi.mock("../../../../shared/config-schema", async (importOriginal) => {
 
 import { ConfigForm } from "../ConfigForm";
 
-function renderForm(onChange = vi.fn()) {
+function renderForm(onChange = vi.fn(), showPersonalClonePaths = true) {
 	return render(
-		<ConfigForm config={{ sparseCheckoutEnabled: true }} onChange={onChange} projectId="p" envStorageScope="repo" />,
+		<ConfigForm config={{ sparseCheckoutEnabled: true }} onChange={onChange} projectId="p" envStorageScope="local" showPersonalClonePaths={showPersonalClonePaths} />,
 	);
 }
 
@@ -30,6 +30,11 @@ describe("Project Settings follows the config schema", () => {
 			if (fieldUi(key) === "none") expect(found, key).toBeNull();
 			else expect(found, key).not.toBeNull();
 		}
+	});
+
+	it("keeps the personal clone list off a form that edits a committed file", () => {
+		const { container } = renderForm(vi.fn(), false);
+		expect(container.querySelector('[data-config-keys="extraClonePaths"]')).toBeNull();
 	});
 
 	it("renders a generic field from its schema and saves its value", () => {

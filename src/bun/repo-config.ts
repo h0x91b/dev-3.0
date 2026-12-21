@@ -4,8 +4,9 @@ import { dirname } from "node:path";
 import type { Project, Dev3RepoConfig, ConfigSourceEntry, ResolvedConfigSource } from "../shared/types";
 import { DEV3_REPO_CONFIG_KEYS, hasGitWorkflow, remapColumnAgents, repoConfigEnabled } from "../shared/types";
 import {
-	COMMAND_BEARING_CONFIG_KEYS,
 	EXPLICIT_EMPTY_ARRAY_CONFIG_KEYS,
+	TRUSTED_LAYERS_ONLY_CONFIG_KEYS,
+	UNION_ACROSS_LAYERS_CONFIG_KEYS,
 	configDefaults,
 	isConfigKey,
 	migrateConfig,
@@ -13,6 +14,7 @@ import {
 } from "../shared/config-schema";
 import { editJsonMember } from "../shared/config-file-edit";
 import { sanitizeEnvMap } from "../shared/env-text";
+import { unionClonePaths } from "../shared/clone-paths";
 import { applyAgentEnvDefaults } from "../shared/agent-env-defaults";
 import { noticeClaudeFolderFallback, projectClaudeConfigDirAllowed, refusedProjectClaudeFolder, type ClaudeFolderFallbackTarget } from "./claude-config-git";
 import { loadSettings } from "./settings";
@@ -181,13 +183,6 @@ export function resolveConfigProvenance(
 }
 
 /**
- * Fields a repo file can turn into a running command (schema `executes`): a
- * shell script, the environment every session inherits, or an agent dev3
- * launches by itself. Everything else is read from any layer.
- */
-const COMMAND_BEARING_KEYS: ReadonlySet<keyof Dev3RepoConfig> = COMMAND_BEARING_CONFIG_KEYS;
-
-/**
  * One config file plus whether its content is trusted to carry commands.
  * `trusted: false` marks a layer read out of a worktree standing on someone
  * else's branch: its non-executable fields still apply, its commands never do.
@@ -196,7 +191,7 @@ type ConfigLayer = { config: Dev3RepoConfig | null; trusted: boolean };
 
 /** Layer value for one key, or undefined when this layer may not supply it. */
 function layerValue(layer: ConfigLayer, key: keyof Dev3RepoConfig): unknown {
-	if (!layer.trusted && COMMAND_BEARING_KEYS.has(key)) return undefined;
+	if (!layer.trusted && TRUSTED_LAYERS_ONLY_CONFIG_KEYS.has(key)) return undefined;
 	return effective(layer.config?.[key], key);
 }
 
@@ -252,6 +247,15 @@ async function applyConfigCascade(
 		Object.assign(envMerged, sanitizeEnvMap(layerValue(layers[i], "env"), (m) => log.warn(m)));
 	}
 	resolved.env = Object.keys(envMerged).length > 0 ? envMerged : undefined;
+
+	// `extraClonePaths` joins every layer's list, lowest first: it adds to the
+	// winning `clonePaths` instead of competing with it.
+	for (const key of UNION_ACROSS_LAYERS_CONFIG_KEYS) {
+		const lists = [(project as any)[key] as string[] | undefined];
+		for (let i = layers.length - 1; i >= 0; i--) lists.push(layerValue(layers[i], key) as string[] | undefined);
+		const joined = unionClonePaths(...lists);
+		(resolved as any)[key] = joined.length > 0 ? joined : undefined;
+	}
 
 	// defaultCompareRef: explicit value wins; else derive from mode + base branch;
 	// else auto-detect from git. A configured ref the repo lacks falls back to the
@@ -325,7 +329,7 @@ export async function resolveProjectConfig(project: Project, configPath?: string
  *
  * ONE exception, and it is a security boundary: pass `foreignCode` for a task
  * standing on a branch the user did not write (`Task.foreignCode`). The worktree's
- * layers then stop supplying {@link COMMAND_BEARING_KEYS} — a pull request cannot
+ * layers then stop supplying {@link TRUSTED_LAYERS_ONLY_CONFIG_KEYS} — a pull request cannot
  * hand dev3 a `setupScript` or a `BASH_ENV` to run before anyone read the diff.
  * The worktree still supplies everything that does not execute, and the project's
  * own checkout still supplies the commands, so the task launches normally.
@@ -414,7 +418,7 @@ export async function migrateProjectConfig(project: Project, configPath?: string
 	const config: Dev3RepoConfig = {};
 	let hasSettings = false;
 	for (const key of DEV3_REPO_CONFIG_KEYS) {
-		if (key === "env") continue;
+		if (key === "env" || key === "extraClonePaths") continue;
 		const val = (project as any)[key];
 		if (val !== undefined && val !== DEFAULTS[key]) {
 			// For arrays, check if non-empty
@@ -445,6 +449,8 @@ export async function migrateProjectConfig(project: Project, configPath?: string
  * Only keys ALREADY present in an existing file are redirected, so no file is
  * created and no key silently migrates into git. `env` is never redirected: it
  * merges per key across layers (decision 179) and may hold personal secrets.
+ * `extraClonePaths` is the personal list, so it always goes to config.local.json,
+ * creating that file when needed; an empty list removes the key.
  *
  * Returns the keys that still belong on the Project object.
  */
@@ -457,15 +463,24 @@ export async function saveConfigToWinningLayer(
 	const localPatch: Record<string, unknown> = {};
 	const repoPatch: Record<string, unknown> = {};
 	const leftover: Record<string, unknown> = {};
+	let localRemovals: string[] = [];
 	for (const [key, value] of Object.entries(config)) {
 		const field = key as keyof Dev3RepoConfig;
+		if (field === "extraClonePaths") {
+			if (Array.isArray(value) && value.length > 0) localPatch[key] = value;
+			else if (local && local[field] !== undefined) localRemovals = [key];
+			continue;
+		}
 		if (field !== "env" && local && effective(local[field], field) !== undefined) localPatch[key] = value;
 		else if (field !== "env" && repo && effective(repo[field], field) !== undefined) repoPatch[key] = value;
 		else leftover[key] = value;
 	}
-	if (Object.keys(localPatch).length > 0) {
-		writeFileSync(`${basePath}/${LOCAL_CONFIG_FILE}`, JSON.stringify({ ...local, ...localPatch }, null, 2) + "\n");
-		log.info("Saved settings into overriding local config", { path: basePath, fields: Object.keys(localPatch) });
+	if (Object.keys(localPatch).length > 0 || localRemovals.length > 0) {
+		const next: Record<string, unknown> = { ...local, ...localPatch };
+		for (const key of localRemovals) delete next[key];
+		if (!local) await saveRepoLocalConfig(basePath, next as Dev3RepoConfig);
+		else writeFileSync(`${basePath}/${LOCAL_CONFIG_FILE}`, JSON.stringify(next, null, 2) + "\n");
+		log.info("Saved settings into local config", { path: basePath, fields: [...Object.keys(localPatch), ...localRemovals] });
 	}
 	if (Object.keys(repoPatch).length > 0) {
 		writeFileSync(`${basePath}/${CONFIG_FILE}`, JSON.stringify({ ...repo, ...repoPatch }, null, 2) + "\n");
@@ -651,11 +666,12 @@ export function describeEditReach(
 	const shadow = higher.find((l) => {
 		const v = layerValue(l, key);
 		if (v === undefined) return false;
+		if (UNION_ACROSS_LAYERS_CONFIG_KEYS.has(key)) return false;
 		if (sub === undefined || key !== "env") return true;
 		return Object.prototype.hasOwnProperty.call(v, sub);
 	});
 	return {
 		shadowedBy: shadow?.id,
-		ignoredAsForeign: index !== -1 && !layers[index].trusted && COMMAND_BEARING_KEYS.has(key),
+		ignoredAsForeign: index !== -1 && !layers[index].trusted && TRUSTED_LAYERS_ONLY_CONFIG_KEYS.has(key),
 	};
 }

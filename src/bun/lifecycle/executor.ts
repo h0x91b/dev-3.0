@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { effectiveClonePaths } from "../../shared/clone-paths";
 import { mkdir, rm } from "node:fs/promises";
 import type {
 	ColumnAgentConfig,
@@ -478,9 +479,8 @@ function derivedPreparationPath(project: Project, task: Task): string {
  * without the file (issue #1728).
  */
 async function runCowClones(project: Project, task: Task, worktreePath: string, sourceRoot = project.path): Promise<void> {
-	const results = project.clonePaths?.length
-		? await clonePaths(sourceRoot, worktreePath, project.clonePaths)
-		: [];
+	const paths = effectiveClonePaths(project);
+	const results = paths.length ? await clonePaths(sourceRoot, worktreePath, paths) : [];
 	const failures: CloneFailure[] = results
 		.filter((r) => r.error)
 		.map((r) => ({ path: r.path, error: r.error! }));

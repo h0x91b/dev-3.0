@@ -3,7 +3,8 @@ import {
 	CONFIG_FIELDS,
 	CONFIG_KEYS,
 	CONFIG_SCHEMA_VERSION,
-	COMMAND_BEARING_CONFIG_KEYS,
+	TRUSTED_LAYERS_ONLY_CONFIG_KEYS,
+	UNION_ACROSS_LAYERS_CONFIG_KEYS,
 	configDefaults,
 	configJsonSchema,
 	fieldUi,
@@ -44,10 +45,18 @@ describe("config schema registry", () => {
 		});
 	});
 
-	it("keeps the command-bearing set of the security boundary", () => {
-		expect([...COMMAND_BEARING_CONFIG_KEYS].sort()).toEqual(
-			["builtinColumnAgents", "cleanupScript", "devScript", "devServers", "env", "setupScript", "setupScriptLaunchMode"].sort(),
+	it("keeps the set of the security boundary: the command-bearing keys plus extraClonePaths", () => {
+		expect([...TRUSTED_LAYERS_ONLY_CONFIG_KEYS].sort()).toEqual(
+			["builtinColumnAgents", "cleanupScript", "devScript", "devServers", "env", "extraClonePaths", "setupScript", "setupScriptLaunchMode"].sort(),
 		);
+		expect(getFieldSpec("extraClonePaths").executes).toBeUndefined();
+		expect([...UNION_ACROSS_LAYERS_CONFIG_KEYS]).toEqual(["extraClonePaths"]);
+	});
+
+	it("validates extraClonePaths as a list of strings", () => {
+		expect(validateConfigFile({ extraClonePaths: ["CLAUDE.local.md"] }).errors).toEqual([]);
+		expect(validateConfigFile({ extraClonePaths: "CLAUDE.local.md" }).errors).toHaveLength(1);
+		expect(validateConfigFile({ extraClonePaths: ["ok", 3] }).errors).toHaveLength(1);
 	});
 
 	it("every field documents itself with a valid example and default", () => {

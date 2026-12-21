@@ -178,6 +178,8 @@ export interface Project {
 	githubAuthHost?: string | null;
 	githubAuthLogin?: string | null;
 	clonePaths?: string[];
+	/** Personal paths copied on top of `clonePaths`; joined across config layers. */
+	extraClonePaths?: string[];
 	env?: Record<string, string>;
 	createdAt: string;
 	deleted?: boolean;

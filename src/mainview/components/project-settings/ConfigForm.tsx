@@ -28,9 +28,27 @@ interface ConfigFormProps {
 	onEnvErrorChange?: (hasError: boolean) => void;
 	/** The form edits a task worktree's own `.dev3` files, which project-only fields never read. */
 	worktreeLayer?: boolean;
+	/** Show the personal `extraClonePaths` list: only where the save lands in a git-ignored file. */
+	showPersonalClonePaths?: boolean;
+	/** The clone list shown here is hidden in tasks by the repository's committed one. */
+	clonePathsShadowedInTasks?: boolean;
+	/** `extraClonePaths` entries another config file adds: shown, not editable here. */
+	inheritedExtraClonePaths?: string[];
 }
 
-export function ConfigForm({ config, onChange, inherited, projectId, projectPath, envStorageScope, onEnvErrorChange, worktreeLayer = false }: ConfigFormProps) {
+export function ConfigForm({
+	config,
+	onChange,
+	inherited,
+	projectId,
+	projectPath,
+	envStorageScope,
+	onEnvErrorChange,
+	worktreeLayer = false,
+	showPersonalClonePaths = false,
+	clonePathsShadowedInTasks = false,
+	inheritedExtraClonePaths = [],
+}: ConfigFormProps) {
 	const t = useT();
 	const [detecting, setDetecting] = useState(false);
 	const [detectFeedback, setDetectFeedback] = useState<string | null>(null);
@@ -229,6 +247,11 @@ export function ConfigForm({ config, onChange, inherited, projectId, projectPath
 				{detectFeedback && (
 					<p className="text-fg-3 text-xs mb-2" aria-live="polite">{detectFeedback}</p>
 				)}
+				{clonePathsShadowedInTasks && (
+					<div className="mb-3">
+						<WarningNote>{t("projectSettings.clonePathsShadowedInTasks")}</WarningNote>
+					</div>
+				)}
 				<ListEditor
 					items={config.clonePaths ?? []}
 					onChange={(items) => {
@@ -241,6 +264,30 @@ export function ConfigForm({ config, onChange, inherited, projectId, projectPath
 					browse={repoBrowse}
 				/>
 			</div>
+
+			{showPersonalClonePaths && (
+				<div data-config-keys="extraClonePaths">
+					<span className="block text-fg text-sm font-semibold mb-2">
+						{t("projectSettings.extraClonePaths")}
+					</span>
+					<p className="text-fg-3 text-sm mb-3">
+						{t("projectSettings.extraClonePathsDesc")}
+					</p>
+					<ListEditor
+						items={config.extraClonePaths ?? []}
+						onChange={(items) => update("extraClonePaths", items)}
+						placeholder={inheritedHint("extraClonePaths") || "CLAUDE.local.md"}
+						addLabel={t("projectSettings.addExtraClonePath")}
+						removeLabel={t("listEditor.removeItem")}
+						browse={repoBrowse}
+					/>
+					{inheritedExtraClonePaths.length > 0 && (
+						<p className="text-fg-3 text-xs mt-2" data-testid="inherited-extra-clone-paths">
+							{t("projectSettings.extraClonePathsInherited", { paths: inheritedExtraClonePaths.join(", ") })}
+						</p>
+					)}
+				</div>
+			)}
 
 			{/* Worktree File Filter (Sparse Checkout) */}
 			<div data-config-keys="sparseCheckoutEnabled sparseCheckoutPaths">
