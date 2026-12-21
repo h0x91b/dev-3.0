@@ -6,6 +6,7 @@
  * file never imports pi itself — only types, which the bundler erases.
  */
 import { TurnRetries } from "./retry";
+import { completedCalls, CONTINUATION_MESSAGE, replayGuard, sessionStamp } from "./continuation";
 import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -489,6 +490,8 @@ export function startHarnessTurn(
 	const confirm: LiveConfirm | undefined =
 		onConfirm && liveConfirmMs > 0
 			? (calls) => {
+					// Approval waits inside message_end, before pi appends the new batch. Revoke the earlier safe point now.
+					mark("partial");
 					// A subagent's idle deadline pauses while it waits for the user, queued or asked (review 2674 N2).
 					if (request.subagent) onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true });
 					const asked = confirmQueue.run(cancel.signal, "park" as LiveConfirmAnswer, () => new Promise<LiveConfirmAnswer>((resolve) => {
@@ -637,6 +640,11 @@ export function startHarnessTurn(
 			finish("error", "The conversation changed before the reply could be retried");
 			return;
 		}
+		const completed = request.continuation && completedCalls(sessionManager, request.continuation, request.cwd);
+		if (request.continuation && (!completed || request.foreignCode || !request.model || request.resumeEntryId !== request.continuation.entryId)) {
+			finish("error", "The interrupted work could not be verified");
+			return;
+		}
 		sessionFile = sessionManager.getSessionFile();
 		sessionHeaderVersion = sessionManager.getHeader()?.version;
 
@@ -687,6 +695,7 @@ export function startHarnessTurn(
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
+				...(completed ? [{ name: "dev3-replay-guard", factory: replayGuard(completed, validateArgs) }] : []),
 				// A subagent cannot ask the user: a question is its answer to the parent.
 				...(request.subagent
 					? []
@@ -796,7 +805,24 @@ export function startHarnessTurn(
 			return response?.(info, model);
 		};
 		let retryPending = false;
+		let pointUser: string | undefined;
+		let safeBoundary = !!request.worktreeIdentity && !request.continuation;
+		const checkpointBoundary = () => {
+			if (!safeBoundary || !request.worktreeIdentity || question || parked || cancel.signal.aborted) return;
+			pointUser ??= sessionManager.getBranch().reverse().find(e => e.type === "message" && e.message.role === "user")?.id;
+			const leaf = sessionManager.getLeafId();
+			const file = sessionStamp(sessionFile);
+			if (pointUser && leaf && file) appendLedger(request.sessionDir, {
+				type: "continuation-point", runId: request.runId, at: new Date().toISOString(),
+				point: { entryId: pointUser, leaf, file, worktree: request.worktreeIdentity },
+			});
+		};
 		unsubscribe = session.subscribe((event) => {
+			// message_end listeners run before pi persists the result. turn_end runs after the whole batch.
+			if (event.type === "turn_end") {
+				if (event.toolResults.some(r => r.isError)) safeBoundary = false;
+				if (event.toolResults.length) checkpointBoundary();
+			}
 			const message = (event as { message?: { role?: string } }).message;
 			const steerId = event.type === "message_start" && message?.role === "user" ? steerIds.get(message) : undefined;
 			if (steerId) onEvent({ type: STEER_DELIVERED, steerId });
@@ -816,6 +842,7 @@ export function startHarnessTurn(
 			if (!partial && (streamed || event.type === "tool_execution_start")) {
 				partial = true;
 				mark("partial");
+				if (streamed) checkpointBoundary();
 			}
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const reply = event.message;
@@ -853,7 +880,9 @@ export function startHarnessTurn(
 			await steering;
 		}
 		if (request.compact) await session.compact(request.compact.instructions || undefined);
-		else if (request.resumeEntryId) {
+		else if (request.continuation) {
+			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: CONTINUATION_MESSAGE, display: true }, { triggerTurn: true });
+		} else if (request.resumeEntryId) {
 			const branch = session.sessionManager.getBranch();
 			const index = branch.findIndex((entry) => entry.id === request.resumeEntryId && entry.type === "message" && entry.message.role === "user");
 			if (index < 0 || branch.slice(index + 1).some((entry) => entry.type === "compaction" || (entry.type === "message" && entry.message.role !== "system" && (entry.message.role !== "assistant" || entry.message.stopReason !== "error" || entry.message.content.length > 0)))) {

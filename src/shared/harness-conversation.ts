@@ -276,6 +276,13 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				blocks: HarnessBlock[];
 		  }
 		| {
+				/** dev3's instruction to resume an interrupted turn. Plain-text readers keep the original. */
+				role: "crash-continuation";
+				blocks: [{ kind: "text"; text: string }];
+				error?: never;
+				stopped?: never;
+		  }
+		| {
 				/** pi summarized what came before for the model (`/compact`, or its own limit); the messages stay here. */
 				role: "compaction";
 				/** The context's size before, when pi recorded it. */

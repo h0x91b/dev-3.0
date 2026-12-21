@@ -6,7 +6,8 @@ import { failedAgentExtension } from "./trusted-tier";
 import { harnessSkillsDir } from "./skills";
 import { clearInput, recoveryFor, type RetryInput, type RetryPlan, saveInput } from "./recovery";
 import { MAX_RETRIES, waitToRetry } from "./retry";
-import { readHarnessTranscript } from "./transcript";
+import { findHarnessSessionFile, readHarnessTranscript } from "./transcript";
+import { worktreeIdentity } from "./continuation";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
@@ -143,6 +144,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 	if (!acquired.ok) throw new HarnessTaskBusyError(turn.task.id, acquired.holder);
 	const { lock } = acquired;
 	let lockLost = false;
+	let lastPulse = Date.now();
 	const cancelled = () => {
 		if (!activeRuns.has(runId)) return;
 		try {
@@ -154,7 +156,14 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 	};
 	// Another dev3 took the lock over (ours went untouched past the stale window): stop writing.
 	const toucher = setInterval(() => {
-		if (lockLost || lock.touch()) return;
+		if (lockLost) return;
+		if (lock.touch()) {
+			if (activeRuns.has(runId) && turn.input && Date.now() - lastPulse >= 60_000) {
+				lastPulse = Date.now();
+				try { appendLedger(dir, { type: "run-pulse", runId, at: new Date(lastPulse).toISOString() }); } catch { /* A stale request stays paused. */ }
+			}
+			return;
+		}
 		lockLost = true;
 		turn.worker.abort(runId);
 	}, LOCK_TOUCH_MS);
@@ -162,10 +171,15 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		const records = readLedger(dir);
 		const { retry } = turn;
 		const sessionId = harnessSessionId(turn.task.id, records);
+		const identity = turn.task.foreignCode || !turn.model ? undefined : worktreeIdentity(turn.task.worktreePath);
 		if (retry) {
 			const transcript = await readHarnessTranscript(dir, sessionId);
-			const current = recoveryFor(dir, records, transcript.messages);
-			if (!current || current.view.action !== "retry" || current.plan.runId !== retry.runId || current.plan.entryId !== retry.entryId ||
+			const current = recoveryFor(dir, records, transcript.messages, retry.continuation ? findHarnessSessionFile(dir, sessionId) : null);
+			const eligible = retry.continuation
+				? retry.automatic && identity && identity === retry.continuation.worktree && current?.plan.continuation?.file === retry.continuation.file
+				: current?.view.action === "retry";
+			const replaced = retry.automatic && retry.checkpoint?.worktree && identity !== retry.checkpoint.worktree;
+			if (!current || !eligible || replaced || current.plan.runId !== retry.runId || current.plan.entryId !== retry.entryId ||
 				(retry.automatic && (!current.plan.automatic || current.plan.attempt !== retry.attempt || retry.checkpoint?.binding !== turn.binding)) ||
 				!(await turn.canRetry?.())) throw new Error("This reply is no longer available to retry");
 		}
@@ -178,7 +192,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		const at = new Date().toISOString();
 		let checkpoint = retry?.checkpoint;
 		if (!retry && turn.input && turn.binding && !decision && !question.note && !question.carried) {
-			checkpoint = saveInput(dir, turn.input, turn.binding, at);
+			checkpoint = { ...saveInput(dir, turn.input, turn.binding, at), worktree: identity };
 		} else if (!retry) clearInput(dir);
 		if (acquired.tookOver) {
 			appendLedger(dir, { type: "lock-takeover", at: new Date().toISOString(), previous: acquired.tookOver, instance: DEV3_INSTANCE });
@@ -201,6 +215,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			at,
 			...(checkpoint ? { checkpoint } : !retry ? { reviewOnly: true as const } : {}),
 			...(retry?.automatic ? { retries: retry.attempt } : {}),
+			...(retry?.continuation ? { continuation: true as const, reviewOnly: true as const } : {}),
 			pid: process.pid,
 			instance: DEV3_INSTANCE,
 			piVersion: turn.worker.piVersion || undefined,
@@ -219,12 +234,13 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				cwd: turn.task.worktreePath,
 				sessionDir: dir,
 				sessionId,
-				...(checkpoint ? { checkpoint: true as const } : {}),
+				...(checkpoint ? { checkpoint: true as const, worktreeIdentity: identity } : {}),
+				...(retry?.continuation ? { continuation: retry.continuation } : {}),
 				...(retry?.checkpoint ? { retrySince: retry.checkpoint.origin } : {}),
 				...(retry?.entryId ? { resumeEntryId: retry.entryId } : {}),
 				...(retry?.automatic ? { retries: retry.attempt } : {}),
-				prompt: turn.prompt,
-				...(turn.images?.length ? { images: turn.images } : {}),
+				prompt: retry?.continuation ? "" : turn.prompt,
+				...(!retry?.continuation && turn.images?.length ? { images: turn.images } : {}),
 				...(turn.compact ? { compact: turn.compact } : {}),
 				...(turn.edit ? { edit: turn.edit } : {}),
 				model: turn.model,
@@ -267,7 +283,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			turn.onEvent?.({ type: "auto_retry_start", attempt, maxAttempts: MAX_RETRIES, delayMs: delay });
 			await waitToRetry(delay, signal);
 			const allowed = await turn.canRetry?.().catch(() => false);
-			if (signal.aborted || !allowed || lockLost || !lock.touch() || !isOwnHarnessEnabled()) result = cancelledTurn(runId, turn.worker.piVersion);
+			if (signal.aborted || !allowed || lockLost || !lock.touch() || !isOwnHarnessEnabled() || latestRun(readLedger(dir))?.start.runId !== runId) result = cancelledTurn(runId, turn.worker.piVersion);
 			else {
 				appendLedger(dir, { type: "recovery", state: "attempt", runId, at: new Date().toISOString(), attempt });
 				turn.onEvent?.({ type: "retry_dispatched" });

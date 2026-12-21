@@ -1,5 +1,7 @@
 # Recovering an interrupted reply
 
+Superseded in part on 2026-12-21 by `decisions/2026/12/21/harness-crash-continuation.md`: boot can continue verified partial work and judge freshness by recent activity.
+
 ## Context
 An update can exit between a follow-up and its reply. The original muted warning offered no way to recover and could outlive the affected conversation.
 

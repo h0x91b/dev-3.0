@@ -379,6 +379,7 @@ const harness = {
 	"harness.loadImage": "Загрузить",
 	"harness.loadImageNamed": "Загрузить изображение: {label}",
 	"harness.interrupted": "Ответ прервался",
+	"harness.crashContinuation": "После сбоя dev3 попросил агента продолжить работу.",
 	"harness.closedDuringReply": "dev3 закрылся до конца ответа",
 	"harness.workerStopped": "Агент перестал отвечать",
 	"harness.connectionFailed": "Сервис не ответил",

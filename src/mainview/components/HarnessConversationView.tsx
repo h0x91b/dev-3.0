@@ -1267,6 +1267,13 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				</ItemScopeContext.Provider>
 			);
 		}
+		if (message.role === "crash-continuation") {
+			return (
+				<StreamRow key={key} {...timeOf(message.at)} glyph={speaker("dev3")}>
+					<h3 className="text-sm text-fg-2">{t("harness.crashContinuation")}</h3>
+				</StreamRow>
+			);
+		}
 		if (message.role === "compaction") {
 			speaker(null);
 			return <CompactionDivider key={key} tokensBefore={message.tokensBefore} />;

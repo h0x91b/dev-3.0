@@ -55,6 +55,8 @@ export interface FakeOpenAIOptions {
 	slowMs?: number;
 	/** The pause between `fake-markdown`'s chunks, so a viewer sees the reply stream in. */
 	markdownChunkMs?: number;
+	/** Override fake-bash per request. Await a barrier to hold a call; null finishes the turn. */
+	bashReply?: (requestNumber: number) => Promise<string | null>;
 }
 
 export const FAKE_MODELS = [
@@ -333,7 +335,10 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const reasoning = (...chunks: string[]) =>
 				chunks.map((reasoning_content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", reasoning_content }, finish_reason: null }] }));
 			let parts: Uint8Array[];
-			if (body.model === "fake-flaky") {
+			if (body.model === "fake-bash" && options.bashReply) {
+				const command = await options.bashReply(requests.length);
+				parts = command === null ? text("finished without replay") : toolCalls([{ name: "bash", args: { command } }]);
+			} else if (body.model === "fake-flaky") {
 				const calls = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
 				parts =
 					calls === 0

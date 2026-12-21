@@ -134,6 +134,8 @@ describe("subagentRequest", () => {
 		summarizeHandoff: "excluded",
 		retries: "excluded",
 		resumeEntryId: "excluded",
+		continuation: "excluded",
+		worktreeIdentity: "excluded",
 		retrySince: "excluded",
 		checkpoint: "excluded",
 		// The user's images go with the parent's prompt; a child gets its task in words.

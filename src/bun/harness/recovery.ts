@@ -3,8 +3,9 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HarnessPromptImage, HarnessRecovery, HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { pidAlive } from "./lock";
+import { sessionStamp } from "./continuation";
 import { composePrompt } from "./prompt-pastes";
-import { latestRun, type LedgerRecord, pendingApproval, pendingQuestion, type TurnCheckpoint } from "./ledger";
+import { type ContinuationPoint, latestRun, type LedgerRecord, pendingApproval, pendingQuestion, type TurnCheckpoint } from "./ledger";
 import { MAX_RETRIES, RECOVERY_WINDOW_MS, retryDelay, transientFailure, permanentFailure } from "./retry";
 
 export interface RetryInput {
@@ -17,6 +18,7 @@ export interface RetryPlan {
 	runId: string;
 	automatic: boolean;
 	entryId?: string;
+	continuation?: ContinuationPoint;
 	attempt: number;
 	due?: number;
 	checkpoint?: TurnCheckpoint;
@@ -64,7 +66,7 @@ function failureReason(end: Extract<LedgerRecord, { type: "run-end" }> | undefin
 	return transientFailure(error) ? "provider" : "failed";
 }
 
-export function recoveryFor(dir: string, records: LedgerRecord[], messages: HarnessTranscriptMessage[]) {
+export function recoveryFor(dir: string, records: LedgerRecord[], messages: HarnessTranscriptMessage[], bootFile?: string | null) {
 	const run = latestRun(records);
 	if (!run) return null;
 	const { start, end, marked, last, retries, steered } = run;
@@ -84,7 +86,8 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 		user.text !== (input.pastes.length ? composePrompt(input.text, input.pastes).prompt : input.text) ||
 		(user.images?.length ?? 0) !== input.images.length
 	)));
-	const ambiguous = start.reviewOnly || mismatched || steered || start.inbox?.length || start.question || marked("partial") || pendingApproval(records) || pendingQuestion(records) ||
+	const needsUser = start.continuation || start.reviewOnly || mismatched || steered || start.inbox?.length || start.question || pendingApproval(records) || pendingQuestion(records);
+	const ambiguous = needsUser || marked("partial") ||
 		recent.some((m) => m !== user && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
 	const action = !ambiguous && (user || input) ? "retry" : "review";
 	const reason = failureReason(end, marked("shutdown"));
@@ -95,10 +98,16 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 	const orphan = !end && last?.state !== "failed";
 	const workerLost = end?.outcome === "interrupted" && (end.stopCause === "worker-stopped" || end.stopCause === "unresponsive-worker");
 	const due = waitingUntil ?? Math.max(last?.due ?? 0, Date.now() + retryDelay(retries));
-	const automatic = action === "retry" && !!input && !marked("blocked") && reason !== "shutdown" && (orphan || workerLost || reason === "provider") &&
-		Number.isSafeInteger(due) && due - Date.now() <= 2_147_483_647 && age >= 0 && age <= RECOVERY_WINDOW_MS && Number.isInteger(attempt) && attempt >= 1 && attempt <= MAX_RETRIES;
+	// A partial reply is never a manual Retry. Only a boot scan can claim a verified model boundary.
+	const { boundary, pulse } = run;
+	const point = boundary?.point;
+	const idle = Date.now() - Math.max(since, pulse ? Date.parse(pulse) : since, boundary ? Date.parse(boundary.at) : since);
+	const continuation = bootFile && orphan && !needsUser && marked("partial") && !marked("failed") &&
+		point?.file && sessionStamp(bootFile) === point.file && (!user || user.id === point.entryId) ? point : undefined;
+	const automatic = (!!continuation || action === "retry") && idle >= 0 && idle <= RECOVERY_WINDOW_MS && !!input && !marked("blocked") && reason !== "shutdown" && (orphan || workerLost || reason === "provider") &&
+		Number.isSafeInteger(due) && due - Date.now() <= 2_147_483_647 && age >= 0 && Number.isInteger(attempt) && attempt >= 1 && attempt <= MAX_RETRIES;
 	const plan: RetryPlan = {
-		runId, automatic, entryId: user?.id, checkpoint, attempt,
+		runId, automatic, entryId: continuation?.entryId ?? user?.id, checkpoint, attempt, continuation,
 		due,
 	};
 	return { view, plan, input };

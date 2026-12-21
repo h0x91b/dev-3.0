@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type HarnessComposerAccount, type HarnessConversationEvent, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES } from "../../../shared/harness-conversation";
 import { harnessConversationKey } from "../../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../../shared/project-storage";
+import { sessionStamp, worktreeIdentity } from "../continuation";
 import { DEV3_MODE_NEVER_ASK, dev3ConfigId } from "../../../shared/dev3-agent";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
@@ -1239,6 +1240,52 @@ describe("harness conversations", () => {
 			else appendLedger(taskDir(), { type: "recovery", runId, at, state });
 			const { conversations } = service();
 			expect(await conversations.recoverAtBoot(project, task).catch(() => false)).toBe(false);
+			await tick(8000);
+			expect(requests).toHaveLength(1);
+		});
+
+		async function interruptedStream() {
+			const target = { ...task, worktreePath: dev3Home };
+			liveTask = target;
+			const runId = await orphan(target);
+			const file = join(taskDir(), "stream_dev3-t1.jsonl");
+			const at = new Date().toISOString();
+			const content = [{ type: "text", text: requests[0].prompt }, { type: "image", ...images[0] }];
+			writeFileSync(file, JSON.stringify({ type: "message", id: "u", parentId: null, timestamp: at, message: { role: "user", content } }) + "\n");
+			appendLedger(taskDir(), { type: "recovery", runId, at, state: "partial" });
+			appendLedger(taskDir(), { type: "continuation-point", runId, at, point: { entryId: "u", leaf: "u", file: sessionStamp(file)!, worktree: worktreeIdentity(dev3Home)! } });
+			return { target, runId, file };
+		}
+
+		it("continues a long active stream once from a pulse, never by opening or manually retrying it", async () => {
+			const { target, runId } = await interruptedStream();
+			await tick(3_600_000);
+			appendLedger(taskDir(), { type: "run-pulse", runId, at: new Date().toISOString() });
+			const { conversations } = service();
+			expect((await conversations.conversation(project, target)).recovery?.action).toBe("review");
+			expect(await conversations.retry(project, target, runId)).toBe(false);
+			expect(await conversations.recoverAtBoot(project, target)).toBe(true);
+			expect(await service().conversations.recoverAtBoot(project, target)).toBe(false);
+			await tick(1000);
+			expect(requests[1]).toMatchObject({ continuation: { entryId: "u" }, resumeEntryId: "u", retries: 1 });
+			release();
+			await tick();
+			expect(await conversations.recoverAtBoot(project, target)).toBe(false);
+		});
+
+		it.each(["stale", "cancelled", "shutdown", "completed", "approval", "steer", "foreign", "worktree", "model", "history", "second crash"] as const)("pauses a checkpointed stream after %s", async state => {
+			const { target, runId, file } = await interruptedStream();
+			const at = new Date().toISOString();
+			if (state === "stale") await tick(310_000);
+			else if (state === "history") writeFileSync(file, "{", { flag: "a" });
+			else if (state === "steer") appendLedger(taskDir(), { type: "steer", runId, at, inbox: "late" });
+			else if (state === "worktree") liveTask = task;
+			else if (state === "second crash") {
+				const path = join(taskDir(), "runs.jsonl");
+				writeFileSync(path, readFileSync(path, "utf8").replace('"checkpoint":', '"continuation":true,"checkpoint":'));
+			} else if (state !== "model" && state !== "foreign") appendLedger(taskDir(), { type: "recovery", runId, at, state: state === "approval" ? "partial" : state });
+			const { conversations } = service(state === "model" ? { defaultModel: () => ({ provider: "other", id: "other" }) } : {});
+			expect(await conversations.recoverAtBoot(project, { ...target, foreignCode: state === "foreign" }).catch(() => false)).toBe(false);
 			await tick(8000);
 			expect(requests).toHaveLength(1);
 		});
