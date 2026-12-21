@@ -2,8 +2,8 @@
  * The conversation view's RPC (H2b): a harness task's transcript, composer and turns. Every
  * handler refuses while `experimentalOwnHarness` is off. The work is in `harness/conversation.ts`.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
+import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
 import type { HarnessAgentMessagePart, HarnessModelRef, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
@@ -12,7 +12,7 @@ import { isDev3Variant } from "../../shared/dev3-agent";
 import { dev3FallbackAccount } from "../../shared/harness-accounts";
 import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
 import { chunkPiVersion } from "../harness/account-worker";
-import { defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns } from "../harness/accounts";
+import { harnessAccountDefaultModel, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns } from "../harness/accounts";
 import { listHarnessSkills } from "../harness/skills";
 import { dev3ModelOrder, type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
@@ -24,19 +24,6 @@ import { log } from "./shared-pure";
 import { assertTaskWorkspacePresent } from "../task-workspace-guard";
 import { wakeIfHibernated } from "./tmux-pty/task-state";
 import { isScratchPlaceholderDescription } from "../board-operations/task-metadata";
-
-/** The account's startup model in its settings.json (`defaultProvider` + `defaultModel`). */
-export function harnessAccountDefaultModel(agentDir: string): HarnessModelRef | null {
-	const file = join(agentDir, "settings.json");
-	try {
-		if (!existsSync(file)) return null;
-		const settings = JSON.parse(readFileSync(file, "utf8")) as { defaultProvider?: unknown; defaultModel?: unknown };
-		const { defaultProvider: provider, defaultModel: id } = settings;
-		return typeof provider === "string" && provider && typeof id === "string" && id ? { provider, id } : null;
-	} catch {
-		return null;
-	}
-}
 
 /** A queued message goes out only to a task at work: not To Do or finished, not hibernated, not being torn down. */
 export function harnessTaskTakesMessages(task: Task): boolean {
@@ -51,13 +38,30 @@ function harnessTaskParked(task: Task): boolean {
 /** The user's own act in a parked task's view is refused until they wake it: the view offers Wake. */
 function assertAwake(task: Task): void {
 	if (task.hibernated) throw new Error(HARNESS_TASK_HIBERNATED_ERROR);
+	const id = harnessChatId(task.id);
+	if (id && (!harnessTaskTakesMessages(task) || chatOf(task, id).handoff?.state === "preparing")) throw new Error("This chat is not ready to run.");
 }
 
 export const HARNESS_TASK_HIBERNATED_ERROR = "This dev3 task is hibernated: wake it first";
 
 async function loadHarnessTask(ids: { projectId: string; taskId: string }): Promise<{ project: Project; task: Task }> {
 	const project = liveStorage(await data.getProject(ids.projectId));
-	return { project, task: await data.getTask(project, ids.taskId) };
+	const owner = await data.getTask(project, harnessOwnerTaskId(ids.taskId));
+	const chatId = harnessChatId(ids.taskId);
+	return { project, task: chatId ? conversationTask(owner, chatId) : owner };
+}
+
+async function saveChoice(ids: { projectId: string; taskId: string }, patch: Partial<Pick<Task, "configId" | "harnessThinkingLevel" | "accountId" | "accountLabel">>) {
+	const { project } = await loadHarnessTask(ids);
+	if (!harnessChatId(ids.taskId)) {
+		await data.updateTask(project, ids.taskId, patch);
+		return;
+	}
+	await updateChat(project, ids.taskId, (chat) => ({
+		...chat, configId: patch.configId ?? chat.configId, accountId: patch.accountId ?? chat.accountId,
+		accountLabel: patch.accountLabel ?? chat.accountLabel,
+		...("harnessThinkingLevel" in patch ? { harnessThinkingLevel: patch.harnessThinkingLevel } : {}),
+	}));
 }
 
 /** The chunk ships with the app, so its version is read once per path (review 2572 n8). */
@@ -86,22 +90,15 @@ const defaultDeps: ConversationDeps = {
 	turnContext: async (ids) => (await import("../harness-turn-context")).harnessTurnContext(ids),
 	liveTask: async (ids) => {
 		const { task } = await loadHarnessTask(ids);
+		const id = harnessChatId(task.id);
+		if (id && chatOf(task, id).handoff?.state === "preparing") return null;
 		return harnessTaskTakesMessages(task) ? task : null;
 	},
 	dropped: (ids, drop) => log.warn("Dropped a harness inbox file that can never be sent", { taskId: ids.taskId.slice(0, 8), ...drop }),
 	// Lazy, like the board moves: tests mock these modules partially, and a top-level import breaks them.
-	saveConfigId: async (ids, configId) => {
-		const { project } = await loadHarnessTask(ids);
-		await data.updateTask(project, ids.taskId, { configId });
-	},
-	saveThinkingLevel: async (ids, level) => {
-		const { project } = await loadHarnessTask(ids);
-		await data.updateTask(project, ids.taskId, { harnessThinkingLevel: level });
-	},
-	saveAccount: async (ids, account) => {
-		const { project } = await loadHarnessTask(ids);
-		await data.updateTask(project, ids.taskId, account);
-	},
+	saveConfigId: (ids, configId) => saveChoice(ids, { configId }),
+	saveThinkingLevel: (ids, level) => saveChoice(ids, { harnessThinkingLevel: level }),
+	saveAccount: (ids, account) => saveChoice(ids, account),
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };
 
@@ -112,6 +109,13 @@ let conversations = new HarnessConversations(deps);
 export function _setHarnessConversationDeps(overrides: Partial<ConversationDeps>): void {
 	deps = { ...defaultDeps, ...overrides };
 	conversations = new HarnessConversations(deps);
+}
+
+export async function requireChatAccount(picked: string | null | undefined) {
+	const { accounts, activeId } = await deps.harnessAccounts();
+	const account = picked == null ? dev3FallbackAccount(accounts, activeId, (item) => item.signedIn) : accounts.find((item) => item.id === picked);
+	if (!account?.signedIn) throw new Error("Sign in to a dev3 account first.");
+	return account;
 }
 
 /** The account a dev3 launch with no account picked runs on: the registry default, else the first one signed in. */
@@ -168,18 +172,21 @@ async function harnessTask(params: { projectId: string; taskId: string }): Promi
 export async function enqueueHarnessPrompt(
 	task: Task,
 	text: string,
-	options: { first?: boolean; origin?: HarnessAgentMessagePart } = {},
+	options: { first?: boolean; origin?: HarnessAgentMessagePart; chatId?: string } = {},
 ): Promise<{ id: string }> {
-	const { project, task: fresh } = await harnessTask({ projectId: task.projectId, taskId: task.id });
+	const { chatId, ...delivery } = options;
+	const { project, task: fresh } = await harnessTask({ projectId: task.projectId, taskId: harnessConversationKey(task.id, chatId) });
 	const hold = harnessTaskParked(fresh);
 	if (!hold && !harnessTaskTakesMessages(fresh)) throw new Error(`A harness task in ${fresh.status} takes no messages`);
-	return conversations.enqueue(project, fresh, text, { ...options, hold });
+	const preparing = chatId && chatOf(fresh, chatId).handoff?.state === "preparing";
+	return conversations.enqueue(project, fresh, text, { ...delivery, hold: hold || !!preparing });
 }
 
 /** Sends what waits in a harness task's inbox, e.g. at boot after dev3 died with messages queued. */
-export async function drainHarnessInbox(ids: { projectId: string; taskId: string }): Promise<void> {
+export async function drainHarnessInbox(ids: { projectId: string; taskId: string }, boot = false): Promise<void> {
 	if (!isOwnHarnessEnabled()) return;
 	const { project, task } = await harnessTask(ids);
+	if (boot && harnessTaskTakesMessages(task) && await conversations.recoverAtBoot(project, task)) return;
 	await conversations.drain(project, task, { respectHold: true });
 }
 
@@ -205,6 +212,10 @@ export function wakeHarnessTask(ids: { projectId: string; taskId: string }): voi
 /** The setting went on: send what waited while it was off. Quiet, so a task that cannot answer stays as it was. */
 export function drainAllHarnessInboxes(tasks: readonly Task[]): void {
 	for (const task of tasks) {
+		for (const chat of task.harnessChats ?? []) {
+			const ids = { projectId: task.projectId, taskId: harnessConversationKey(task.id, chat.id) };
+			void drainHarnessInbox(ids).catch((error) => log.warn("Could not drain chat", { error: String(error) }));
+		}
 		if (!harnessTaskTakesMessages(task)) continue;
 		void harnessTask({ projectId: task.projectId, taskId: task.id })
 			.then(({ project, task: fresh }) => conversations.drain(project, fresh, { quiet: true }))
@@ -215,7 +226,9 @@ export function drainAllHarnessInboxes(tasks: readonly Task[]): void {
 export const harnessConversationHandlers = {
 	async getHarnessConversation(params: { projectId: string; taskId: string }) {
 		const { project, task } = await harnessTask(params);
-		return conversations.conversation(project, task);
+		const result = await conversations.conversation(project, task);
+		const handoff = chatHandoff(project, task, task.id);
+		return handoff ? { ...result, handoff } : result;
 	},
 	async listHarnessModels(params: { accountId: string }) {
 		return conversations.models(params.accountId);
@@ -233,7 +246,12 @@ export const harnessConversationHandlers = {
 		assertAwake(task);
 		// The user's own message: a task they still write to is not being torn down.
 		conversations.reopen(task.id);
-		return conversations.send(project, task, params.text, { images: params.images, pastes: params.pastes });
+		const sent = await conversations.send(project, task, params.text, { images: params.images, pastes: params.pastes });
+		const id = harnessChatId(task.id);
+		if (id && chatOf(task, id).continuationError) {
+			await updateChat(project, task.id, (chat) => ({ ...chat, continuationError: undefined }));
+		}
+		return sent;
 	},
 	async steerHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
 		const { project, task } = await harnessTask(params);
@@ -301,11 +319,13 @@ export const harnessConversationHandlers = {
 		conversations.reopen(task.id);
 		return conversations.edit(project, task, params.entryId, params.text, params.images, params.pastes);
 	},
-	async answerHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string; option: number }) {
+	async answerHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string; option?: number; text?: string }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
+		const choice = Number.isInteger(params.option) ? { option: params.option as number } : typeof params.text === "string" ? { text: params.text } : null;
+		if (typeof params.toolCallId !== "string" || !choice) throw new Error("An answer names the question and an option or its text");
 		conversations.reopen(task.id);
-		return conversations.answer(project, task, params.toolCallId, params.option);
+		return conversations.answer(project, task, params.toolCallId, choice);
 	},
 	async decideHarnessApproval(params: { projectId: string; taskId: string; parkedAt: string; argsHashes: string[]; run: boolean }) {
 		const { project, task } = await harnessTask(params);
@@ -331,6 +351,7 @@ export const harnessConversationHandlers = {
 	},
 	/** Wakes a hibernated dev3 task: it takes messages again, and what waited in its inbox goes now. */
 	async wakeDev3Task(params: { projectId: string; taskId: string }): Promise<Task> {
+		if (harnessChatId(params.taskId)) throw new Error("Wake the owning task");
 		const { project, task } = await harnessTask(params);
 		if (!task.hibernated) return task;
 		assertTaskWorkspacePresent(project, task.worktreePath, task);
@@ -340,6 +361,7 @@ export const harnessConversationHandlers = {
 	},
 	/** The menu's Restart: a fresh conversation that starts from the task's description; the old one stays on disk. */
 	async restartDev3Task(params: { projectId: string; taskId: string }): Promise<Task> {
+		if (harnessChatId(params.taskId)) throw new Error("Only a dev3 task can be restarted");
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
 		if (!harnessTaskTakesMessages(task) || task.draft) throw new Error(`A dev3 task in ${task.status} cannot be restarted`);
@@ -368,8 +390,13 @@ export const harnessConversationHandlers = {
 		if (!isOwnHarnessEnabled()) return [];
 		return listHarnessSkills(undefined, DEV3_HOME);
 	},
-	async abortHarnessTurn(params: { projectId: string; taskId: string }) {
+	async retryHarnessTurn(params: { projectId: string; taskId: string; runId: string }) {
+		const { project, task } = await harnessTask(params);
+		if (!params.runId || !harnessTaskTakesMessages(task)) return { retried: false };
+		return { retried: await conversations.retry(project, task, params.runId) };
+	},
+	async abortHarnessTurn(params: { projectId: string; taskId: string; runId?: string }) {
 		const { task } = await harnessTask(params);
-		return { aborted: conversations.abort(task.id) };
+		return { aborted: conversations.abort(task.id, "user", params.runId) };
 	},
 };

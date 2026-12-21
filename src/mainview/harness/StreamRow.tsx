@@ -1,3 +1,4 @@
+import { HarnessIcon } from "./HarnessIcon";
 import type { ReactNode } from "react";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 
@@ -17,13 +18,7 @@ const BADGE_CLASS: Record<RowGlyph, string> = {
 	dev3: "bg-fg/10 text-fg-2",
 };
 
-const BADGE_TEXT: Record<RowGlyph, TranslationKey> = {
-	you: "harness.badgeYou",
-	agent: "harness.badgeAgent",
-	coordinator: "harness.badgeCoordinator",
-	peer: "harness.badgePeer",
-	dev3: "harness.badgeSystem",
-};
+const SPEAKER_ICON = { you: "user", agent: "bot", coordinator: "network", peer: "users" } as const;
 
 const BADGE_NAME: Record<RowGlyph, TranslationKey> = {
 	you: "harness.you",
@@ -33,8 +28,8 @@ const BADGE_NAME: Record<RowGlyph, TranslationKey> = {
 	dev3: "harness.systemName",
 };
 
-/** The speaker's short name in the gutter. Hidden from screen readers: each message names its speaker in a heading. */
-function SpeakerBadge({ kind }: { kind: RowGlyph }) {
+/** The speaker's mark in the gutter. Hidden from screen readers: each message names its speaker in a heading. */
+export function SpeakerBadge({ kind }: { kind: RowGlyph }) {
 	const t = useT();
 	return (
 		<span
@@ -44,7 +39,7 @@ function SpeakerBadge({ kind }: { kind: RowGlyph }) {
 			data-testid="harness-row-glyph"
 			data-glyph={kind}
 		>
-			{t(BADGE_TEXT[kind])}
+			{kind === "dev3" ? t("harness.badgeSystem") : <HarnessIcon name={SPEAKER_ICON[kind]} className="size-5" />}
 		</span>
 	);
 }

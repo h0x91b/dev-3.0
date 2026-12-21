@@ -7,6 +7,7 @@ import { CONVERSATION_SOURCE_LABELS } from "../shared/conversation-import-model"
 import type { RenderTarget } from "../shared/conversation-render";
 import { conversationDumpDir, type TranscriptFingerprint } from "./conversation-parse";
 import { runHandoffJob } from "./conversation-handoff-runner";
+import type { HandoffJobResult } from "./conversation-handoff-job";
 import { atomicWriteFile } from "./atomic-write";
 
 /**
@@ -17,7 +18,7 @@ import { atomicWriteFile } from "./atomic-write";
  * intersect. So this is a *retelling* — `renderHandoffFile` writes it, and the new
  * agent is told where to read it.
  *
- * Delivery is a file plus a one-line pointer, never the text itself: the retelling
+ * Terminal delivery is a file plus a one-line pointer, never the text itself: the retelling
  * runs to tens of thousands of characters, and pane input silently truncates long
  * bodies. The file also outlives the pane, so the takeover can be re-read.
  */
@@ -97,23 +98,21 @@ export function _resetHandoffPreviewCacheForTests(): void {
 	previewsInFlight.clear();
 }
 
-/**
- * Write the retelling of this task's newest conversation and return where it went.
- *
- * The filename carries the source and its session, so a task handed over twice
- * keeps both files and a repeat of the same session overwrites its own.
- */
-export async function prepareTaskHandoff(
-	task: Task,
-	options: {
-		home?: string;
-		target?: RenderTarget;
-		/** The task's container when its folder is not a managed worktree, so its parent is not. */
-		containerDir?: string;
-		/** This task's own sessions when its folder is shared (`task-sessions.ts`). */
-		sessionIds?: string[] | null;
-	} = {},
-): Promise<PreparedHandoff | null> {
+interface HandoffOptions {
+	home?: string;
+	target?: RenderTarget;
+	/** The task's container when its folder is not a managed worktree, so its parent is not. */
+	containerDir?: string;
+	/** This task's own sessions when its folder is shared (`task-sessions.ts`). */
+	sessionIds?: string[] | null;
+}
+
+type InlineHandoff = Extract<HandoffJobResult, { kind: "render" }>;
+
+/** A dev3 account worker takes the retelling in memory, so it cannot overwrite a pane's handoff file. */
+export function prepareTaskHandoff(task: Task, options: HandoffOptions & { inline: true }): Promise<InlineHandoff | null>;
+export function prepareTaskHandoff(task: Task, options?: HandoffOptions): Promise<PreparedHandoff | null>;
+export async function prepareTaskHandoff(task: Task, options: HandoffOptions & { inline?: true } = {}): Promise<PreparedHandoff | InlineHandoff | null> {
 	if (!task.worktreePath) return null;
 	const result = await runHandoffJob(
 		{
@@ -126,6 +125,7 @@ export async function prepareTaskHandoff(
 		{ timeoutMs: RENDER_TIMEOUT_MS },
 	);
 	if (result.kind !== "render") return null;
+	if (options.inline) return result;
 
 	const { preview, text } = result;
 	const dir = handoffDir(task.worktreePath, options.containerDir);

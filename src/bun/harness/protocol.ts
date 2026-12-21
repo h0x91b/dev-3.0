@@ -4,6 +4,7 @@
  * Design: `decisions/2026/12/09/own-harness-design.md`, D1.
  */
 import type { TrustedExtensionRef } from "./trusted-extensions";
+import type { HarnessQuestionNote } from "./question-note";
 import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessQuestion, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
@@ -21,6 +22,15 @@ export interface HarnessTurnRequest {
 	/** pi session id; the same id resumes the same session file. */
 	sessionId: string;
 	prompt: string;
+	/** Summarize a terminal retelling in one model call, outside the chat's session and without tools. */
+	summarizeHandoff?: true;
+	/** The retry budget already spent when this worker took over. */
+	retries?: number;
+	/** The prompt is already in this session. Continue only from this exact user entry. */
+	resumeEntryId?: string;
+	retrySince?: string;
+	/** A host-owned checkpoint needs synchronous progress marks before this worker can execute tools. */
+	checkpoint?: true;
 	/** Images sent with `prompt` (pi's `PromptOptions.images`), checked by the host. */
 	images?: HarnessPromptImage[];
 	/** Compacts the session (pi's `AgentSession.compact`) instead of sending `prompt`; the user's `/compact`. */
@@ -49,8 +59,11 @@ export interface HarnessTurnRequest {
 	/** Installed extensions' agent parts (the trusted tier); the worker drops them on a `foreignCode` turn. */
 	trustedExtensions?: TrustedExtensionRef[];
 	appendSystemPrompt?: string[];
+	handoffSummary?: string;
 	/** The user's response style: sent as a conversation message when the context lacks it (`responseStyleExtension`). Omitted: none is sent. */
 	responseStyle?: HarnessResponseStyle;
+	/** Whether `prompt` answers the waiting `ask_user` question or goes beside it (`questionNoteExtension`). Omitted: no note. */
+	questionNote?: HarnessQuestionNote;
 	/** pi's `defaultTools` setting, e.g. `["+codemode"]`. */
 	defaultTools?: string[];
 	/** The newest pi version the task's ledger names (D2): a newer one than ours refuses the turn. */

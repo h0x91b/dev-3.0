@@ -20,6 +20,7 @@ import { agentPromptLedger } from "./agent-prompt-ledger";
 import { coordinatorBoardEpilogue } from "./coordinator-board";
 import { agentMessageView, type ExternalSenderStamp, wrapAgentMessage, wrapExternalSenderMessage } from "../shared/agent-message-envelope";
 import type { HarnessAgentMessagePart } from "../shared/harness-conversation";
+import { primaryChat, speaksForTask, targetChatId } from "./harness-sender";
 import { isDev3Variant } from "../shared/dev3-agent";
 import type { ExternalSender } from "../shared/external-senders";
 import { spillOversizedAgentMessage } from "./agent-message-spill";
@@ -98,20 +99,23 @@ async function recipientRole(task: Task, paneId: string | undefined): Promise<Ag
  * receiver reads it; an agent added after that still leaves the reply on the main
  * agent, which is the sender.
  */
-async function senderIsAlone(source: AgentMessageSource): Promise<boolean> {
-	if (!source.agent) return false;
+async function currentSender(source: AgentMessageSource): Promise<{ source: AgentMessageSource; alone: boolean }> {
+	if (!source.agent && source.role !== "coordinator") return { source, alone: false };
+	const coordinator = source.role === "coordinator";
 	try {
 		const { resolveTaskAcrossProjects } = await import("./cli-socket/task-resolution");
 		const sender = (await resolveTaskAcrossProjects(source.taskId))?.task;
-		return sender ? await isSoleMainAgent(sender, source.agent) : false;
+		// A scheduled message can outlive the sender's authority. Never upgrade a peer's old message.
+		if (coordinator && (!sender || !speaksForTask(sender, source))) return { source: { ...source, role: undefined }, alone: false };
+		return { source, alone: sender && source.agent ? await isSoleMainAgent(sender, source.agent) : false };
 	} catch {
-		return false;
+		return { source: coordinator ? { ...source, role: undefined } : source, alone: false };
 	}
 }
 
 /** Another agent's message as the harness view shows it, from this record and never from the wrapped text. */
-function harnessMessagePart(task: Task, message: ScheduledMessage, sender: ExternalSenderStamp | undefined): HarnessAgentMessagePart | undefined {
-	if (!isDev3Variant(task)) return undefined;
+function harnessMessagePart(task: Task, target: ScheduledMessageTarget, message: ScheduledMessage, sender: ExternalSenderStamp | undefined): HarnessAgentMessagePart | undefined {
+	if (!isDev3Variant(task) && !targetChatId(task, target)) return undefined;
 	if (sender) {
 		return { kind: "agent-message", from: { kind: "external", id: sender.id, label: sender.label }, ...(message.subject ? { subject: message.subject } : {}), body: message.text };
 	}
@@ -130,7 +134,9 @@ async function deliverToTarget(
 	// Agent-to-agent traffic is wrapped at delivery time, so the queue (and the
 	// card chip that previews it) keeps the plain text the sender wrote. The spill
 	// measured it at queue time with `--agent`, the longest it gets, so it fits one pty read.
-	const alone = !sender && message.source ? await senderIsAlone(message.source) : false;
+	const current = !sender && message.source ? await currentSender(message.source) : undefined;
+	if (current) message = { ...message, source: current.source };
+	const alone = current?.alone ?? false;
 	const text = sender
 		? wrapExternalSenderMessage(message.text, sender, message.subject)
 		: message.source
@@ -160,10 +166,11 @@ async function deliverToTarget(
 			delivered: () => recordHookDelivery(task, message),
 		}
 		: undefined;
-	const harnessOrigin = harnessMessagePart(task, message, sender);
+	const harnessOrigin = harnessMessagePart(task, target, message, sender);
 	const delivery = await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin });
 	if (message.source) announceAgentMessage(task, message, delivery);
-	const agentRole = await recipientRole(task, delivery.paneId);
+	const chatId = targetChatId(task, target);
+	const agentRole = chatId ? (primaryChat(task) === chatId ? "main" : "agent") : await recipientRole(task, delivery.paneId);
 	return agentRole ? { ...delivery, agentRole } : delivery;
 }
 

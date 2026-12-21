@@ -25,6 +25,12 @@ const HANDLE = encodeAgentHandle(AGENT);
 const reply = (address: string) => `<reply-with>dev3 message --task ${address} --agent ${HANDLE} --subject "what your reply is about" "your reply"</reply-with>`;
 
 describe("wrapAgentMessage", () => {
+	it("pins the reply to the sending chat across a primary change", () => {
+		const out = wrapAgentMessage("hi", { taskId: "t", seq: 9, projectId: PROJECT_A, chatId: PROJECT_B }, PROJECT_A);
+		expect(out).toContain(`<reply-with>dev3 message --task seq:9 --agent dev3-${PROJECT_B} --subject`);
+		expect(out).not.toContain("reply-unavailable");
+	});
+
 	it("drops --agent from the reply when the caller proved the sender is alone in its task", () => {
 		const source = { taskId: "t-1", seq: 1310, projectId: PROJECT_A, agent: AGENT };
 		const alone = wrapAgentMessage("hi", source, PROJECT_A, "s", true);

@@ -1,5 +1,7 @@
 # Let the user choose a task's main agent
 
+Partly superseded on 2026-12-21 by `decisions/2026/12/21/same-task-harness-chats.md`. In a task with added dev3 chats, the main pane owns terminal resume while the explicit primary agent owns routing and turn status.
+
 ## Context
 The main agent (the `sessionState.panes` entry with `main: true`) gets task-addressed `dev3 message`s, arbitrates the card's Stop (`mainAgentBusyBeside`) and is the pane resume relaunches first. It was fixed to the launch agent. After a "+ Agent" handoff the agent doing the work was an extra, so messages and the card followed an idle or closed original. A handoff also always retold the worktree's newest transcript, with no way to pick whose.
 

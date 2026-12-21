@@ -237,7 +237,7 @@ const terminal = {
 
 	// Spawn Agent
 	"tmux.spawnExtraAgent": "+ agente",
-	"tmux.spawnExtraAgentDesc": "Lanzar otro agente en un nuevo panel",
+	"tmux.spawnExtraAgentDesc": "Añadir otro agente a esta tarea",
 
 	// Bug Hunters lightbox
 	"bugHunters.buttonLabel": "Buscar bugs",

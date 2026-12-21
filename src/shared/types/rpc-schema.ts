@@ -68,6 +68,7 @@ import type { RemoteAccessStatus, RemoteNetInterface } from "./remote";
 import type { AgentCheckResult, AgentSkillInfo, HarnessReadinessReport, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, RuntimeVersions, TmuxRestartImpact, TmuxServerNotice } from "./environment";
 import type { ExplorerListing, FolderListing, ProjectFolder } from "./file-explorer";
 import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
+import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../claude-folder-notice";
 
 
 /** Renderer translation keys a host-raised toast may carry; the English `message` stays its fallback. */
@@ -344,11 +345,11 @@ export type AppRPCSchema = {
 				params: { path: string; name?: string; autoConfigure?: boolean; gitWorkflow?: boolean; boardCopy?: boolean };
 				/** `gitInit` is set when the folder could be made a repo in place (needs the user's confirmation).
 				 *  `notGitRepo` marks the refusal that `gitWorkflow: false` would lift. */
-				response: { ok: true; project: Project; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true } | { ok: false; error: string; gitInit?: GitInitOffer; notGitRepo?: true };
+				response: { ok: true; project: Project; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | { ok: false; error: string; gitInit?: GitInitOffer; notGitRepo?: true };
 			};
 			cloneAndAddProject: {
 				params: { url: string; baseDir: string; repoName?: string; progressId?: string; autoConfigure?: boolean; boardCopy?: boolean };
-				response: { ok: true; project: Project; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true } | { ok: false; error: string };
+				response: { ok: true; project: Project; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | { ok: false; error: string };
 			};
 			createDirectory: {
 				params: { parentPath: string; name: string };
@@ -357,7 +358,7 @@ export type AppRPCSchema = {
 			initAndAddProject: {
 				/** `initNonEmpty`: the user confirmed initializing a folder that already has files. */
 				params: { path: string; name?: string; initNonEmpty?: boolean; autoConfigure?: boolean; boardCopy?: boolean };
-				response: { ok: true; project: Project; gitInit?: GitInitOffer; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true } | { ok: false; error: string; gitInit?: GitInitOffer };
+				response: { ok: true; project: Project; gitInit?: GitInitOffer; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | { ok: false; error: string; gitInit?: GitInitOffer };
 			};
 			/**
 			 * Restore an EMPTY board from the copy in its project folder (`.dev3/board/`).
@@ -675,6 +676,11 @@ export type AppRPCSchema = {
 			listPinnedClaudeLogins: {
 				params: void;
 				response: PinnedClaudeLogin[];
+			};
+			/** Active tasks whose Claude folder the per-project folder switch, set to `enabled`, would change. */
+			claudeFolderSwitchImpact: {
+				params: { enabled: boolean };
+				response: ClaudeFolderSwitchImpact;
 			};
 			importAgentAccount: {
 				params: { kind: AgentAccountKind };
@@ -1023,11 +1029,12 @@ export type AppRPCSchema = {
 				response: { ok: true };
 			};
 			/**
-			 * Answers the `ask_user` question `toolCallId` with its option `option`, taken from the host's record. False
-			 * when that question no longer waits (answered, or a turn runs): never a second answer.
+			 * Answers the `ask_user` question `toolCallId` from its card: its option `option`, taken from the host's record,
+			 * or the user's own `text`. False when that question no longer waits (answered, replaced, or a turn runs): never
+			 * a second answer.
 			 */
 			answerHarnessQuestion: {
-				params: { taskId: string; projectId: string; toolCallId: string; option: number };
+				params: { taskId: string; projectId: string; toolCallId: string; option?: number; text?: string };
 				response: { answered: boolean };
 			};
 			/** Runs or declines the batch the agent parked (H4b-2a), named by when it parked and its hashes; false when it no longer waits. */
@@ -1076,9 +1083,13 @@ export type AppRPCSchema = {
 				params: Record<string, never>;
 				response: AgentSkillInfo[];
 			};
-			/** False when no turn of this task runs in this dev3. */
+			retryHarnessTurn: {
+				params: { taskId: string; projectId: string; runId: string };
+				response: { retried: boolean };
+			};
+			/** False when no matching turn of this task runs in this dev3. */
 			abortHarnessTurn: {
-				params: { taskId: string; projectId: string };
+				params: { taskId: string; projectId: string; runId?: string };
 				response: { aborted: boolean };
 			};
 			moveTask: {
@@ -1950,6 +1961,18 @@ export type AppRPCSchema = {
 			copyTerminalSelection: {
 				params: { taskId: string; text: string; mouseTracking: boolean };
 				response: { ok: boolean; tool: string | null };
+			};
+			addHarnessChat: {
+				params: { taskId: string; projectId: string; configId: string | null; accountId?: string | null; thinkingLevel?: HarnessThinkingLevel | null; handoff: boolean; handoffFromPaneId?: string; prompt?: string };
+				response: { chatId: string };
+			};
+			setPrimaryChat: {
+				params: { taskId: string; projectId: string; chatId: string | null };
+				response: Task;
+			};
+			stopFormerPrimary: {
+				params: { taskId: string; projectId: string; paneId: string };
+				response: void;
 			};
 			spawnAgentInTask: {
 				params: {

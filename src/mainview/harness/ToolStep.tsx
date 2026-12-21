@@ -1,5 +1,7 @@
+import { HarnessIcon } from "./HarnessIcon";
 import { createContext, type ReactNode, useContext, useId, useState } from "react";
 import { useLocale, useT } from "../i18n";
+import { HARNESS_FIT } from "./column";
 import { InToolStepContext, OpenToolsContext, type ToolState } from "./HarnessBlocks";
 import { ItemScopeContext, itemPanelId, scopedItemId, useFrontItem } from "./item-tabs";
 import { formatDuration } from "./tool-outcome";
@@ -112,7 +114,7 @@ export function ToolStep({ calls, taskId }: { calls: readonly ToolGroupCall[]; t
 	].join(" · ");
 	return (
 		<div
-			className="min-w-0 rounded-[0.625rem] bg-raised/60 shadow-[0_0_0_1px_rgb(var(--border-default)/0.5)]"
+			className={`${HARNESS_FIT} rounded-[0.625rem] bg-raised/60 shadow-[0_0_0_1px_rgb(var(--border-default)/0.5)]`}
 			data-testid={grouped ? "harness-tool-group" : "harness-tool-step"}
 			data-open={(grouped && open) || undefined}
 		>
@@ -130,9 +132,7 @@ export function ToolStep({ calls, taskId }: { calls: readonly ToolGroupCall[]; t
 					))}
 				</span>
 				<span className="min-w-0 truncate font-semibold tabular-nums text-fg">{summary}</span>
-				<svg viewBox="0 0 16 16" aria-hidden="true" className={`ml-auto size-3.5 shrink-0 text-fg-3 transition-transform duration-150 ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-					<path d="M6 4l4 4-4 4" />
-				</svg>
+				<HarnessIcon name="list-collapse" className={`ml-auto size-3.5 shrink-0 text-fg-3 ${open ? "[&>path:nth-child(-n+2)]:rotate-90" : ""}`} />
 			</button>}
 			{/* No display class while hidden: Tailwind's `flex` would override the attribute. */}
 			<div

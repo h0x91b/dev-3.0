@@ -1,3 +1,4 @@
+import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useSyncExternalStore } from "react";
 
 /**
@@ -280,8 +281,19 @@ export function setTaskDockShown(taskId: string, shown: boolean, options: { move
 	else setTaskDockHidden(!shown, options);
 }
 
+/** Chat panels follow their conversation. Task-level controls target the dock currently on screen. */
+export function activeDockKey(taskId: string): string {
+	for (const key of seats.keys()) if (harnessOwnerTaskId(key) === taskId) return key;
+	return taskId;
+}
+
+export function useChatSelected(taskId: string): boolean {
+	return useSyncExternalStore(subscribeTaskDocks, () => activeDockKey(taskId) !== taskId);
+}
+
 /** ⌘\ and its palette command: a no-op unless the task shows a dock, so the choice never flips unseen. */
-export function toggleTaskDockHiddenFor(taskId: string | null): void {
+export function toggleTaskDockHiddenFor(owner: string | null): void {
+	const taskId = owner && activeDockKey(owner);
 	if (!taskId || !taskCanDock(taskId) || dockedPanelIds(getTaskDock(taskId)).length === 0) return;
 	setTaskDockShown(taskId, isTaskDockAway(taskId));
 }

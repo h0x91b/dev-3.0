@@ -3,6 +3,9 @@
  * system prompt with the harness protocol plus the task's recent notes, read fresh so a note added mid-task reaches
  * the very next turn. The user's response style is read fresh too; the turn sends it as a message, not system text.
  */
+import { harnessChatId, harnessOwnerTaskId } from "../shared/harness-chats";
+import { chatHandoff } from "./harness-chat-store";
+import { harnessSenderEnv } from "./harness-sender";
 import { harnessSkillBodyFor } from "../shared/agent-skill-content";
 import { harnessResponseStyle } from "../shared/harness-response-style";
 import { renderRecentNotesContext } from "../shared/recent-notes-context";
@@ -17,16 +20,19 @@ const log = createLogger("harness-turn-context");
 
 export async function harnessTurnContext(ids: { projectId: string; taskId: string }): Promise<HarnessTurnContext> {
 	const project = await data.getProject(ids.projectId);
-	const task = await data.getTask(project, ids.taskId);
+	const task = await data.getTask(project, harnessOwnerTaskId(ids.taskId));
+	const chatId = harnessChatId(ids.taskId);
 	if (!task?.worktreePath) {
 		log.warn("Harness turn runs without the task's env or protocol: the task has no folder", { taskId: ids.taskId.slice(0, 8), found: !!task });
 		return {};
 	}
+	const handoff = chatId ? chatHandoff(project, task, ids.taskId) : undefined;
 	const notes = renderRecentNotesContext(task.notes ?? []);
 	const settings = await loadSettings();
 	return {
 		responseStyle: harnessResponseStyle(settings.harnessResponseStyle),
-		taskEnv: await dev3TaskEnv(project, task, task.worktreePath, task.branchName),
+		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId) },
+		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),
 		appendSystemPrompt: [harnessSkillBodyFor(taskProtocolMode(project, task)), ...(notes ? [notes] : [])],
 	};
 }

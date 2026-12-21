@@ -140,7 +140,15 @@ export async function rehydrateTaskLifecycles(): Promise<void> {
 				work.push(recoverHarnessTask({ projectId: project.id, taskId: task.id }));
 				continue;
 			}
-			if (!shouldRehydrate(task)) continue;
+			const recoverChats = async () => {
+				if (!task.harnessChats?.length || task.hibernated || !task.worktreePath) return;
+				await (await import("../rpc-handlers/harness-chats")).recoverAddedChats(project, task)
+					.catch((error) => log.warn("Chat recovery failed", { error: String(error) }));
+			};
+			if (!shouldRehydrate(task)) {
+				if (task.harnessChats?.length) work.push(recoverChats());
+				continue;
+			}
 			const owner = foreignRunOwner(task);
 			if (owner) {
 				log.info("Lifecycle boot left a run another live instance may own", {
@@ -158,7 +166,7 @@ export async function rehydrateTaskLifecycles(): Promise<void> {
 					error: String(error),
 				});
 			});
-			work.push(dev3 ? rehydrated.then(() => recoverHarnessTask({ projectId: project.id, taskId: task.id })) : rehydrated);
+			work.push(dev3 ? rehydrated.then(() => recoverHarnessTask({ projectId: project.id, taskId: task.id })) : rehydrated.then(recoverChats));
 		}
 	}
 	await Promise.all(work);

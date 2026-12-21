@@ -1,3 +1,4 @@
+import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { REVIEW_CHAT_EXCERPT_LIMIT, type ReviewChatTextAnchor, type ReviewComment } from "../../shared/review";
 import { useLocale, useT } from "../i18n";
@@ -83,9 +84,10 @@ interface UseReplyCommentsOptions {
 export function useReplyComments({ projectId, taskId, review: stored, scrollRef, composerInput }: UseReplyCommentsOptions): { chip: ReactNode; dock: ReactNode } {
 	const t = useT();
 	const [locale] = useLocale();
-	const reviewTask = useMemo(() => ({ id: taskId, review: stored }), [taskId, stored]);
+	const owner = harnessOwnerTaskId(taskId);
+	const reviewTask = useMemo(() => ({ id: owner, review: stored }), [owner, stored]);
 	const review = useTaskReview(reviewTask, projectId);
-	const send = useReviewSend(taskId, projectId, review);
+	const send = useReviewSend(owner, projectId, review);
 	const [spot, setSpot] = useState<ChipSpot | null>(null);
 	const [pending, setPending] = useState<string | null>(() => drafts.get(taskId)?.excerpt ?? null);
 	// Read by submit: a second submit before the re-render finds it spent and adds nothing.

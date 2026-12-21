@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignIn, type HarnessSignInState, harnessSignInName } from "../../../shared/harness-accounts";
 import { confirm } from "../../confirm";
+import { HarnessIcon } from "../../harness/HarnessIcon";
 import type { TFunction } from "../../i18n";
 import { api } from "../../rpc";
 import { toast } from "../../toast";
@@ -31,9 +32,7 @@ function SignInChip({ signIn, onSignOut, t }: { signIn: HarnessSignIn; onSignOut
 				title={t("harnessAccounts.signOutOf", { provider: name })}
 				className={`p-0.5 rounded text-fg-muted hover:text-danger hover:bg-danger/10 ${PRESS}`}
 			>
-				<svg aria-hidden className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round">
-					<path d="M6 18 18 6M6 6l12 12" />
-				</svg>
+				<HarnessIcon name="log-out" className="size-3" />
 			</button>
 		</span>
 	);
@@ -133,10 +132,7 @@ function AccountRow({
 						title={t("settings.accountsRename")}
 						aria-label={t("settings.accountsRenameFor", { label: account.label })}
 					>
-						<svg aria-hidden className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-							<path d="M12 20h9" />
-							<path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-						</svg>
+						<HarnessIcon name="text-cursor-input" className="size-3.5" />
 					</button>
 				) : null}
 				{account.signIns.map((signIn) => (

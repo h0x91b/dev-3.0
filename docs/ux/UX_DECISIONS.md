@@ -10,6 +10,8 @@ reasoning (48 of 50 dates), so the record wins and this file stays an index. Wri
 in full only while no record exists — the case for 84 below, whose reasoning lives nowhere
 else, so never compact them by deleting it.
 
+2026-12-21 — Chat tabs share a task, with explicit primary selection so browsing cannot redirect messages. Bible §5, yaml `harness_conversation`, record `same-task-harness-chats`.
+
 2026-12-16 - A task's priority badge is its picker everywhere but the `#ref` preview (yaml `priority_badge_picker`). Why: decisions/2026/12/16/priority-badge-is-a-picker-everywhere.md.
 
 2026-12-11 - Stale tmux server = header pill at every width, not a launch toast (yaml `global_header`). Why: decisions/2026/12/11/stale-tmux-server-pill.md.
@@ -153,7 +155,7 @@ One round floating button over the canvas, only while that pane is scrolled up, 
 
 - **Rule:** In the diff viewer's markdown preview, a text selection raises a floating `Add comment` button that opens the shared composer and writes to the same per-file/per-side/per-line thread as a gutter comment (blocks carry `data-md-line-start/end` from mdast positions); the preview must also render that file's existing local threads.
 - **Why:** A rendered document has no gutter, so the selection itself is the only trigger. Rejected: a toolbar "comment mode" toggle (a mode switch plus a toolbar slot for one action) and a per-block hover `+` (chrome on every paragraph). Rejected outright: creating comments without rendering them — the preview replaces the diff, so the click would look like a no-op.
-- **Status:** Proposed. Evidence: `src/mainview/components/TaskDiffViewer.tsx`, `src/mainview/components/pr-review/markdown-diff.tsx`, bible §5.3.
+- **Status:** Proposed. Evidence: `TaskDiffViewer.tsx`, `pr-review/markdown-diff.tsx`, bible §5.3.
 
 ## 2026-08-22 — A breadcrumb chevron switches that segment's own object
 
@@ -193,7 +195,7 @@ One round floating button over the canvas, only while that pane is scrolled up, 
 
 - **Rule:** The export cluster (count + Copy + Send + icon-only Reset) sits on the card's title line, renders nothing when the review is empty, and the count is plain text — never a bordered box; the composer gains `Send now`, which delivers one remark and drops it.
 - **Why:** A reviewer's single remark cost three clicks (add → send → delete) and the card spent a third of the aside on two full-width rare-use buttons plus a boxed number that read as an input; keeping the full-width batch buttons was rejected as the complaint itself.
-- **Status:** Implemented. Evidence: `src/mainview/components/TaskDiffViewer.tsx` (`addAndSendInlineComment`, `InlineCommentComposer`), bible §5.3.
+- **Status:** Implemented. Evidence: `TaskDiffViewer.tsx` (`addAndSendInlineComment`, `InlineCommentComposer`), bible §5.3.
 
 ## 2026-08-08 — The memory breakdown may kill leftover worktree processes, and nothing else
 - **Rule:** one conditional section in the memory popover lists processes still holding task worktrees, with ghost-danger kill controls — bible §12.6, yaml `global_header.ambient_resource_readout.reclaim_action`. **Why:** `decisions/2026/08/08/reap-worktree-cwd-holders-on-teardown.md`.
@@ -225,7 +227,7 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 
 - **Rule:** The artifact viewer header gets one neutral external-link icon beside download; desktop hands the stored HTML path to the OS browser via RPC, browser/remote opens a blob URL synchronously in the click (§10 hand-off row). The header is now full at six controls.
 - **Why:** The real browser owns find, print, zoom, devtools and a window that outlives dev3 navigation, so the escape hatch belongs on the document; rejected: a context-menu-only entry (the viewer has none, and it is invisible on touch).
-- **Status:** Implemented. Evidence: `src/mainview/components/TaskArtifactViewer.tsx`, `src/bun/rpc-handlers/app-handlers.ts`.
+- **Status:** Implemented. Evidence: `TaskArtifactViewer.tsx`, `src/bun/rpc-handlers/app-handlers.ts`.
 
 ## 2026-08-05 — A sensitive project is masked, locked and silent — but only while streamer mode is on
 - **Rule:** `Project.sensitive` (toggle in Project Settings → Board) is inert until `data-streamer="on"`; then the project name and its task text carry `streamer-private` everywhere outside the project, its dashboard row / picker option stays visible but `aria-disabled` with a lock glyph and an info toast on cl — bible §3 + §10 + yaml; yaml `sensitive-project-masked-locked-and-silent`.
@@ -241,20 +243,20 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 
 - **Rule:** An action cluster may not be hidden behind `opacity-0` → `group-hover:opacity-100`. It rests at a visible tone (`text-fg-3`, the quietest step clearing 3:1 on the light theme's `surface-raised`) and hover only lifts it to `text-fg` + `bg-elevated` — destructive to `text-danger` + `bg-danger/10`.
 - **Why:** The Dashboard project row hid settings / Finder / project-terminal / remove until hover: four undiscoverable actions beside the row's resting-visible drag + up/down reorder affordances. Rejected: keep hover-reveal and only raise its contrast — fixes legibility, not discoverability.
-- **Status:** Implemented. Evidence: `src/mainview/components/ProjectActionButtons.tsx`, `src/mainview/components/ActivityOverview.tsx`.
+- **Status:** Implemented. Evidence: `ProjectActionButtons.tsx`, `ActivityOverview.tsx`.
 - **Open tension:** the ✓ Complete action landed on the dashboard *task* row the same day is still hover-revealed on desktop. It is the one known exception to this rule and has not been reconciled yet.
 
 ## 2026-08-06 — Agent outputs ride the narrow summary bar, and are duplicated in the sheet
 
 - **Rule:** On narrow, `Images` / `Artifacts` render as conditional 44px readouts on the inspector summary bar next to priority AND stay as rows in the actions sheet (`surfaces.task_inspector`, bible §12.6).
 - **Why:** An unread output must be visible without opening a kebab — the same status-not-action logic as the ambient header readout; folding them (the shipped behaviour) hid a produced artifact behind two taps, and the sheet copy is kept because the sheet is the phone's complete action inventory.
-- **Status:** Implemented. Evidence: `src/mainview/components/TaskHeader.tsx`, `src/mainview/components/task-info-panel/TaskSharedImages.tsx`.
+- **Status:** Implemented. Evidence: `TaskHeader.tsx`, `task-info-panel/TaskSharedImages.tsx`.
 
 ## 2026-08-03 — Local review comments send one-by-one; the batch send covers only unsent ones
 
 - **Rule:** Every local inline review comment carries its own `Send to agent` (role `secondary`, beside Edit/Delete, sending/sent states + toasts); a sent comment is marked `Sent` and leaves the Review export card's copy/batch-send payload, which is now scoped to unsent comments. Bible §5.3, yaml `surfaces.diff_review_viewer.inline_comment_actions`.
 - **Why:** reviewers want a comment delivered as soon as it is written, and a batch that still carries already-sent comments makes the agent re-handle them. Rejected: keeping send batch-only (the reported pain) and hiding sent comments from the card (they must stay visible and re-readable).
-- **Status:** Decided. Evidence: `src/mainview/components/TaskDiffViewer.tsx`, `src/mainview/components/pr-review/GithubThreadView.tsx`.
+- **Status:** Decided. Evidence: `TaskDiffViewer.tsx`, `pr-review/GithubThreadView.tsx`.
 
 2026-08-03 - Every shortcut has a primary + an alias slot; no compatibility presets (bible §5.2). Why: decisions/2026/08/03/shortcut-slots-and-no-iterm2-preset.md.
 
@@ -279,7 +281,7 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 
 ## 2026-07-30 — A global default's rare per-object override lives in that object's detail modal
 
-- **Rule:** a durable machine-local preference lives in Global Settings (bible §10 `configuration`); its rare per-object exception lives in the object's **detail modal** as a low-emphasis segmented control — never on the board, a toolbar/header, the create modal, or live object chrome. An unavailable choice stays visible, `disabled`, with its reason in `--warning` text next to it. Evidence: `src/mainview/components/global-settings/TerminalBackendSetting.tsx`, `src/mainview/components/TaskTerminalBackendRow.tsx`.
+- **Rule:** a durable machine-local preference lives in Global Settings (bible §10 `configuration`); its rare per-object exception lives in the object's **detail modal** as a low-emphasis segmented control — never on the board, a toolbar/header, the create modal, or live object chrome. An unavailable choice stays visible, `disabled`, with its reason in `--warning` text next to it. Evidence: `global-settings/TerminalBackendSetting.tsx`, `TaskTerminalBackendRow.tsx`.
 - **Why:** the terminal-backend rollout needed both a fleet-wide default and a one-task escape hatch; the modal already allows `focused_config`, so the exception rides an existing surface, not new toolbar buttons (the project's top anti-pattern). Rejected: a board card affordance and a Create Task field — both advertise a rare expert switch on the happy path.
 
 ## 2026-07-30 — Find-in-content follows the content, not the viewer header
@@ -679,7 +681,7 @@ Folded into bible §12 (terminal windows row).
 
 - **Rule:** The board card is a 3px status strip + a full-width identity header + a 20px vertical lifecycle rail (44px on touch) (status control) + a body whose segmented bottom bar carries grouped signals above a reserved action strip; each zone has one admission rule (`surfaces.task_card.zone_model`).
 - **Why:** Nothing was zoned, so every feature added a badge row and the status control — the most important button on the card — read as a text label; the rejected alternative was a right-hand indicator rail (constant height, but a bare counter hides severity).
-- **Status:** Implemented. Evidence: `src/mainview/components/TaskCard.tsx`, `src/mainview/components/TaskCardRail.tsx`.
+- **Status:** Implemented. Evidence: `TaskCard.tsx`, `TaskCardRail.tsx`.
 
 ## 2026-05-29 — Button variants documented as role → token, not as a prop
 
@@ -750,7 +752,8 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-12 — Harness conversation replaces the terminal slot; one docked composer (bible §5).
 2026-12-12 — dev3 harness: Accounts block + HarnessSignInModal (Own harness on); `dev3-harness-account-kind`.
 2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, account row = its own harness accounts, no "Runs in" on New Task. Why: one launch pipeline; `decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`.
-2026-12-18 — dev3 composer: one settings chip (model + context %) replaces the account/model line; its popover holds model, effort, read-only account, usage. Rejected: separate model and effort controls, a usage notice. `harness-composer-settings-chip`.
+2026-12-18 — dev3 composer: one settings chip (model + context %) replaces the account/model line; popover = model, effort, read-only account, usage, text size. Rejected: separate model/effort controls, a usage notice. `harness-composer-settings-chip`.
+2026-12-21 — dev3 chat text size: A−/100%/A+ in the settings chip + ⇧⌘P; 15px mono prose, 13px tools; tool frames fit shown content from 48rem. Rejected: toolbar, Settings, CSS zoom.
 2026-12-12 — Harness UI slots: extension panels = ⇧⌘P-only dock tabs. Rejected: a strip by the composer. `harness-ui-plugin-slots`.
 2026-12-16 — Requests one CLI call bundled (`--task a,b,c`) share one checklist modal with per-row exclude; unbundled asks keep the pager. Why: the agent framed them as one decision; unsaved-work rows start excluded. A row unfolds to its task's overview, description and notes; opening a task sets the modal aside into a bottom bar until Back to request. `batch-agent-approvals`.
 2026-12-16 — Agent confirms waiting together share one dialog: pager `N of M`, ‹ › and ←/→, answering shows the next in place. Rejected: a list, a bulk accept. `stack-agent-requests-in-one-dialog`.

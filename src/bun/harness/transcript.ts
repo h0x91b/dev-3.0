@@ -12,6 +12,7 @@ import { base64ImageFacts } from "./image-size";
 import { type BlockFoldRecord, FOLD_ENTRY_TYPE, isBlockFoldRecord, isTopicFoldRecord, type TopicFoldRecord } from "./context-fold";
 import { EDIT_ENTRY_TYPE } from "./edit";
 import { LIMITS_ENTRY_TYPE } from "./meter";
+import { QUESTION_NOTE_TYPE, storedQuestionNote } from "./question-note";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
 import { readThinkingTimes, type ThinkingTimes } from "./thinking-times";
 import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "./tool-view";
@@ -367,6 +368,8 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 	const blockFolds = new Map<string, BlockFoldRecord[]>();
 	// Its topic folds by carrier, and which topic each folded entry went into: the newest fold wins.
 	const topics = new Map<string, TopicFoldRecord>();
+	// dev3's note on what the user message before it is to the waiting question: written after it, so met first.
+	let questionNote: { kind: "aside" | "answer"; toolCallId: string } | null = null;
 	const topicOf = new Map<string, string>();
 	const markTopic = (message: HarnessTranscriptMessage) => {
 		const topic = topicOf.get(message.id);
@@ -426,6 +429,10 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 			if (message) markTopic(message);
 			if (entry?.message?.role === "assistant") contextEdits.passReply();
 			if (message) newestFirst.push(message);
+			if (entry?.message?.role === "user" || entry?.message?.role === "assistant") {
+				if (message?.role === "user" && questionNote) message.question = questionNote;
+				questionNote = null;
+			}
 			if (message?.role === "user") {
 				const folds = blockFolds.get(head.id);
 				if (folds) message.folds = foldsOf(folds, entry?.message?.content);
@@ -444,6 +451,7 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 			if (newestFirst.length >= limit) return page(wanted !== null);
 		} else if (head.type === "custom_message") {
 			const entry = parsed ?? parseLine(line, true);
+			if (entry?.customType === QUESTION_NOTE_TYPE) questionNote = storedQuestionNote(entry.details);
 			const approval = entry ? toApproval(entry) : null;
 			if (approval) {
 				markTopic(approval);

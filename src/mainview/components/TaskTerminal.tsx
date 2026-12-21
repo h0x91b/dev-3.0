@@ -56,6 +56,7 @@ interface TaskTerminalProps {
 	navigate: (route: Route) => void;
 	dispatch: Dispatch<AppAction>;
 	hideInfoPanel?: boolean;
+	background?: boolean;
 }
 
 const PTY_CONNECT_TIMEOUT_MS = 10_000;
@@ -88,7 +89,7 @@ function LaunchFailureBlock({ failure, showTitle = true }: { failure: NonNullabl
 	);
 }
 
-function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, hideInfoPanel }: TaskTerminalProps) {
+function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, hideInfoPanel, background = false }: TaskTerminalProps) {
 	const t = useT();
 	const touchInput = !isElectrobun && isTouchPrimary();
 	// Which pane is scrolled into history, by pane id (the single tmux view uses
@@ -452,6 +453,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	// lands in the focused pane, and the keyboard follows it there. Touch compose
 	// mode owns text entry, so there it joins the composer draft instead.
 	useEffect(() => {
+		if (background) return;
 		return subscribeTerminalPaste(taskId, (text) => {
 			if (touchInput && !rawMode && composerApiRef.current) {
 				composerApiRef.current.appendPaths([text.trim()]);
@@ -462,7 +464,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			handle.paste(text);
 			handle.focus();
 		});
-	}, [taskId, isNative, nativeFocusPaneId, termHandle, touchInput, rawMode]);
+	}, [taskId, isNative, nativeFocusPaneId, termHandle, touchInput, rawMode, background]);
 
 	// A handle that registers later consumes the request from onReady; this covers
 	// the pane that was already attached when the request arrived.

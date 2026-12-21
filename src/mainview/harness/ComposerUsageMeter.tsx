@@ -45,29 +45,28 @@ const WIDE_ONLY = "hidden [@container(min-width:16rem)]:inline";
 
 const totalTokens = (usage: HarnessUsage) => usage.tokens.input + usage.tokens.output + usage.tokens.cacheRead + usage.tokens.cacheWrite;
 
-/** A ring that fills as the context does; a dashed track while the context is unknown, so it never reads as empty. */
-function ContextRing({ percent }: { percent: number | null }) {
-	const radius = 6;
-	const length = 2 * Math.PI * radius;
+/** A dashed outline distinguishes an unknown amount from an empty window. */
+function ContextPie({ percent }: { percent: number | null }) {
 	if (percent === null) {
 		return (
 			<svg viewBox="0 0 16 16" aria-hidden="true" className="size-4 shrink-0" data-ring="unknown">
-				<circle cx="8" cy="8" r={radius} fill="none" strokeWidth="1.5" strokeDasharray="2 2.71" className="stroke-fg-muted" />
+				<circle cx="8" cy="8" r="6" fill="none" strokeWidth="1.5" strokeDasharray="2 2.71" className="stroke-fg-muted" />
 			</svg>
 		);
 	}
+	// A stroke as wide as the diameter fills a sector from the centre. pathLength lets the dash animate in percent.
+	const tone = percent >= CONTEXT_DANGER_PERCENT ? "stroke-danger" : "stroke-accent";
 	return (
-		<svg viewBox="0 0 16 16" aria-hidden="true" className="size-4 shrink-0 -rotate-90">
-			<circle cx="8" cy="8" r={radius} fill="none" strokeWidth="2.5" className="stroke-edge" />
+		<svg viewBox="0 0 16 16" aria-hidden="true" className="size-4 shrink-0 -rotate-90" fill="none">
+			<circle cx="8" cy="8" r="6.7" strokeWidth="1.5" className={tone} />
 			<circle
 				cx="8"
 				cy="8"
-				r={radius}
-				fill="none"
-				strokeWidth="2.5"
-				strokeLinecap="round"
-				strokeDasharray={`${(percent / 100) * length} ${length}`}
-				className={`transition-[stroke-dasharray] duration-300 ${percent >= CONTEXT_DANGER_PERCENT ? "stroke-danger" : "stroke-accent"}`}
+				r="3.35"
+				strokeWidth="6.7"
+				pathLength="100"
+				strokeDasharray={`${percent} 100`}
+				className={`motion-safe:transition-[stroke-dasharray] duration-300 ${tone}`}
 			/>
 		</svg>
 	);
@@ -165,7 +164,7 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 			>
 				{/* Says what the button is; "Usage unavailable" already does. */}
 				{!failed && <span className="sr-only">{t("harness.meterName")} </span>}
-				<ContextRing percent={percent} />
+				<ContextPie percent={percent} />
 				{usage === null && !failed && <span className="sr-only">{t("harness.usageLoading")}</span>}
 				{failed && <span className="whitespace-nowrap">{t("harness.meterFailed")}</span>}
 				{usage !== null && !spent && <span className="sr-only">{t("harness.usageNone")}</span>}

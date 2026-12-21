@@ -18,6 +18,7 @@ import type { CodingAgent } from "../../shared/types";
 import { findAgentConfig } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignInState, dev3FallbackAccount, harnessAccountEmail } from "../../shared/harness-accounts";
+import { HarnessIcon } from "../harness/HarnessIcon";
 import HarnessAccountName, { harnessSignInKindText } from "../harness/HarnessAccountName";
 import HarnessSignInModal from "./global-settings/HarnessSignInModal";
 import type {
@@ -369,6 +370,7 @@ interface PopoverRow {
 }
 
 function SwitcherPopover({
+	dev3 = false,
 	anchor,
 	rows,
 	busy,
@@ -379,6 +381,7 @@ function SwitcherPopover({
 	onAddAccount,
 	triggerRef,
 }: {
+	dev3?: boolean;
 	anchor: DOMRect;
 	rows: PopoverRow[];
 	busy: boolean;
@@ -540,7 +543,9 @@ function SwitcherPopover({
 									) : null}
 									{row.usage ? <RowQuota usage={row.usage} now={now} /> : null}
 								</span>
-								{row.isActive ? (
+								{row.isActive && (dev3 ? (
+									<HarnessIcon name="square-check" className="size-3.5 mt-1 shrink-0 text-accent" />
+								) : (
 									<svg
 										aria-hidden
 										className="w-3.5 h-3.5 mt-1 shrink-0 text-accent"
@@ -551,7 +556,7 @@ function SwitcherPopover({
 									>
 										<path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
 									</svg>
-								) : null}
+								))}
 							</button>
 						</div>
 					);
@@ -572,9 +577,7 @@ function SwitcherPopover({
 						}}
 						className="w-full flex items-center gap-1.5 px-1.5 py-1.5 rounded-lg text-accent text-xs font-medium text-left hover:bg-accent/10 focus:bg-accent/10 transition-[color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]"
 					>
-						<span aria-hidden className="text-sm leading-none">
-							+
-						</span>
+						{dev3 ? <HarnessIcon name="user-plus" className="size-3.5 shrink-0" /> : <span aria-hidden className="text-sm leading-none">+</span>}
 						<span className="truncate">{t(rows.length > 0 ? "launch.accountAddAnother" : "settings.accountsAdd")}</span>
 					</button>
 				</div>
@@ -709,15 +712,11 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 				className="mt-1 flex items-center gap-1 max-w-full text-micro text-fg-3 hover:text-fg transition-colors"
 				title={t("launch.dev3AccountTooltip")}
 			>
-				<span aria-hidden className="text-xs leading-none shrink-0" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
-					{"\u{F0004}"}
-				</span>
+				<HarnessIcon name="circle-user-round" className="size-3 shrink-0" />
 				<span title={email ? undefined : label} className={`truncate ${active ? "streamer-private" : ""}`} data-testid="dev3-account-label">
 					{active ? <HarnessAccountName t={t} label={label} email={email} signIns={active.signIns} /> : label}
 				</span>
-				<span aria-hidden className="text-micro leading-none shrink-0 text-fg-muted" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
-					{"\u{F0140}"}
-				</span>
+				<HarnessIcon name="smallDown" className="size-[0.6875rem] shrink-0 text-fg-muted" />
 			</button>
 			{isLocal && state && !dev3AccountUsable(state, value) ? (
 				<p className="mt-0.5 text-micro text-danger" data-testid="dev3-account-needed">
@@ -729,6 +728,7 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 			) : null}
 			{anchor ? (
 				<SwitcherPopover
+					dev3
 					anchor={anchor}
 					rows={rows}
 					busy={busy}

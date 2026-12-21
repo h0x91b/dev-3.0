@@ -11,8 +11,10 @@
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { claudeTranscriptDir } from "../../../../shared/conversation-search-core";
+import type { Project, Task } from "../../../../shared/types";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { appendLedger, readLedger } from "../../ledger";
@@ -24,6 +26,7 @@ import { argsHash } from "../../approvals";
 import { findHarnessSessionFile, readHarnessTranscript, readHarnessUsage } from "../../transcript";
 import { readSessionHeaderVersion } from "../../versions";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
+import { DEV3_HOME } from "../../../paths";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import type { HarnessTurnChange } from "../../board";
 import { HarnessConversations } from "../../conversation";
@@ -286,6 +289,48 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			subagents: { outcome: delegated.result.outcome, childEfforts, toolResults: delegated.toolResults, started, childFiles },
 		};
 	},
+	async "luna-compact"() {
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.local = {
+			baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "local",
+			models: [
+				{ id: "fake-compact", contextWindow: 20_000 },
+				{ id: "fake-resume", contextWindow: 20_000 },
+				{ id: "fake-read-big", contextWindow: 100 },
+				...["gpt-6-luna", "gpt-6.10-luna", "gpt-6.2-luna"].map((id) => ({ id, contextWindow: 272_000, maxTokens: 128_000 })),
+			],
+		};
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const worker = spawnWorker();
+		const model = { provider: "local", id: "fake-compact" };
+		const checkpoints = (sessionId: string) => readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8").trim().split("\n")
+			.map((line) => JSON.parse(line)).filter((entry) => entry.type === "compaction");
+		const run = async (sessionId: string, options: Partial<HarnessTurnRequest> = {}, stop = false) => {
+			const start = fake.requests.length;
+			const turn = await observe(worker, request({ sessionId, model, ...options }), stop ? async (runId) => {
+				await waitFor(() => fake.requests.slice(start).some((r) => !r.tools.length), "the summary request");
+				worker.abort(runId, 10_000);
+			} : undefined);
+			return {
+				outcome: turn.result.outcome,
+				calls: fake.requests.slice(start).map((r) => [r.model, r.tools.length ? "work" : "summary"]),
+				saved: checkpoints(sessionId).map((entry) => [entry.fromHook, entry.usage?.totalTokens, entry.details?.dev3Luna]),
+			};
+		};
+		const own = await run("own");
+		const manual = await run("own", { compact: { instructions: "manual focus" } });
+		writeFileSync(join(worktree, "chunks.txt"), "first\nsecond\nthird\nfourth");
+		await run("failure", { model: { provider: "local", id: "fake-resume" } });
+		const fallback = await run("failure", { compact: { instructions: "fail luna" } });
+		const files = checkpoints("failure").map((entry) => entry.details.readFiles);
+		const abort = await run("stop", { prompt: "please compact slowly" }, true);
+		writeFileSync(join(worktree, FAKE_BIG_FILE), "a".repeat(4_000));
+		const auto = await run("auto", { model: { provider: "local", id: "fake-read-big" } });
+		await worker.terminate();
+		return { own, manual, fallback, abort, auto, files };
+	},
+
 	/** H8 items 1 and 2: only the account's own providers, and the ChatGPT list from the backend it signs in to. */
 	async "account-models"() {
 		const origin = new URL(fake.baseUrl).origin;
@@ -650,11 +695,127 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	async "retry-policy"() {
+		const worker = spawnWorker();
+		const turn = async (prompt: string, retries = 0) => {
+			const observed = await observe(worker, request({ prompt, retries, checkpoint: true, model: { provider: "fake", id: "fake-text" } }),
+				prompt === "retry-stop" ? async (runId, events) => {
+					await waitFor(() => !!events.auto_retry_start, "backoff");
+					worker.abort(runId);
+				} : undefined);
+			const calls = fake.requests.filter((req) => req.lastText === prompt);
+			return {
+				outcome: observed.result.outcome, requests: calls.length, attempts: observed.events.auto_retry_start ?? 0,
+				delay: calls.length >= 2 ? Math.round(calls[1].receivedAt - calls[0].receivedAt) : null,
+			};
+		};
+		const throttled = await turn("retry-throttled");
+		const unauthorized = await turn("retry-unauthorized");
+		const exhausted = await turn("retry-exhaust", 2);
+		const stopped = await turn("retry-stop");
+		// The earlier host exited after writing a user entry with an image and before writing any answer.
+		writePng(join(workDir, "input.png"), 8);
+		const data = readFileSync(join(workDir, "input.png")).toString("base64");
+		const timestamp = new Date().toISOString();
+		const prompt = "original input with a paste\n\nkept exactly";
+		const content = [{ type: "text", text: prompt }, { type: "image", mimeType: "image/png", data }];
+		const sessionId = "interrupted";
+		writeFileSync(join(sessionDir, "fixture_interrupted.jsonl"), [
+			{ type: "session", version: 3, cwd: worktree, id: sessionId, timestamp },
+			{ type: "message", id: "user", parentId: null, timestamp, message: { role: "user", content, timestamp: Date.parse(timestamp) } },
+		].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+		const resume = () => observe(worker, request({ sessionId, prompt: "", resumeEntryId: "user", model: { provider: "fake", id: "fake-vision" } }));
+		const resumed = await resume();
+		const stale = await resume();
+		const raw = resumed.requests[0]?.raw.join("") ?? "";
+		const recovery = {
+			outcome: resumed.result.outcome,
+			requests: resumed.requests.length,
+			users: (await readHarnessTranscript(sessionDir, sessionId)).messages.filter((m) => m.role === "user").length,
+			hasImage: raw.includes(data),
+			hasText: raw.includes(JSON.stringify(prompt)),
+			staleRequests: stale.requests.length,
+		};
+		await worker.terminate();
+		return { throttled, unauthorized, exhausted, stopped, recovery };
+	},
+
 	async "one-turn"() {
 		const worker = spawnWorker();
 		const turn = await observe(worker, request());
 		await worker.terminate();
 		return turn;
+	},
+
+	async "handoff-summary"() {
+		const { prepareHarnessHandoff } = await import("../../../harness-handoff");
+		const { configureHarnessRuntime, harnessAccountWorker, stopAllHarnessWorkers } = await import("../../runner");
+		const { createHarnessAccountDir, defaultHarnessAccountsRoot, registerHarnessAccount, harnessAccount } = await import("../../accounts");
+		const root = defaultHarnessAccountsRoot();
+		if (!resolve(root).startsWith(resolve(workDir) + sep)) throw new Error("A handoff fixture needs isolated accounts");
+		const id = createHarnessAccountDir(root);
+		const dir = harnessAccountDir(root, id);
+		writeFileSync(join(dir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(dir, "settings.json"), JSON.stringify({ defaultProvider: "fake", defaultModel: "fake-text" }));
+		writeFileSync(join(dir, "auth.json"), JSON.stringify({ fake: { type: "api_key", key: "fake" } }));
+		registerHarnessAccount(id, "Local", root);
+		// Load the same worker and chunk as the other scenarios through the host's own runtime.
+		for (const [file, source] of [["workers/harness-worker.js", WORKER_PATH], ["harness/pi-sdk.js", chunkPath]]) {
+			const path = join(workDir, file);
+			mkdirSync(dirname(path), { recursive: true });
+			writeFileSync(path, `export * from ${JSON.stringify(pathToFileURL(source).href)};\n`);
+		}
+		const source = claudeTranscriptDir(join(workDir, "home", ".claude"), worktree);
+		mkdirSync(source, { recursive: true });
+		const sessionId = "44444444-4444-4444-8444-444444444444";
+		const write = (sessionId: string, text: string, extra = "") => writeFileSync(join(source, sessionId + ".jsonl"),
+			JSON.stringify({ type: "user", uuid: "u", sessionId, cwd: worktree, message: { role: "user", content: [{ type: "text", text }] } }) + "\n" + extra);
+		write(sessionId, "the selected pane");
+		write("55555555-5555-4555-8555-555555555555", "a different task");
+		const project = { id: "p", path: worktree } as Project;
+		const task = { id: "t", worktreePath: worktree, sessionState: { panes: [{ paneId: "%1", sessionId }] } } as Task;
+		const chat = { id: "chat", configId: "dev3-never-ask", accountId: id, accountLabel: "Local" };
+		setOwnHarnessEnabled(false);
+		const disabled = await prepareHarnessHandoff(project, task, chat);
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(workDir);
+		try {
+			const complete = await prepareHarnessHandoff(project, task, chat, "%1");
+			const badPane = await prepareHarnessHandoff(project, task, chat, "%2");
+			const emptyPane = await prepareHarnessHandoff(project, task, chat, "");
+			const badModel = await prepareHarnessHandoff(project, task, { ...chat, configId: "dev3-never-ask|model=fake/missing" });
+			const toolAttempt = await prepareHarnessHandoff(project, task, { ...chat, configId: "dev3-never-ask|model=fake/fake-bash" });
+			write(sessionId, "newer record", "{");
+			const partial = await prepareHarnessHandoff(project, task, chat);
+			const cancel = new AbortController();
+			const running = prepareHarnessHandoff(project, task, { ...chat, configId: "dev3-never-ask|model=fake/fake-slow" }, undefined, cancel.signal);
+			await waitFor(() => fake.requests.some((r) => r.model === "fake-slow"), "the handoff to reach the model");
+			cancel.abort();
+			const cancelled = await running;
+			const missing = await prepareHarnessHandoff(project, { ...task, sessionState: undefined }, chat);
+			const removed = await prepareHarnessHandoff(project, task, { ...chat, accountId: "removed" });
+			const summaries = fake.requests.slice();
+			const wroteSession = existsSync(harnessTaskDataDir(DEV3_HOME, project, task.id));
+			if (complete.state === "failed") throw new Error(complete.error);
+			const worker = harnessAccountWorker(await harnessAccount(id));
+			for (const prompt of ["continue", "second turn"]) {
+				const follow = request({ sessionId: "follow", prompt, model: { provider: "fake", id: "fake-text" }, handoffSummary: complete.summary });
+				await worker.runTurn(follow);
+			}
+			const transcript = await readHarnessTranscript(sessionDir, "follow");
+			return {
+				complete, disabled, badPane, emptyPane, badModel, toolAttempt, partial, cancelled, missing, removed, wroteSession,
+				tools: summaries.map((r) => r.tools),
+				prompts: summaries.map((r) => r.lastText),
+				followUps: fake.requests.slice(summaries.length).map((r) => ({
+					summaries: r.raw.join("\n").split(complete.summary).length - 1,
+					replayedSource: r.raw.some((entry) => entry.includes("the selected pane")),
+				})),
+				visible: transcript.messages.map((m) => m.role === "user" ? m.text : m.role),
+			};
+		} finally {
+			await stopAllHarnessWorkers("done");
+		}
 	},
 
 	/**
@@ -684,7 +845,13 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const calls = (observed: TurnObservation) => ({ outcome: observed.result.outcome, requests: observed.requests.filter((r) => r.meters.length > 0).map((r) => ({ raw: r.raw, meter: r.meters[r.meters.length - 1] })) });
 		const branch = readdirSync(sessionDir).filter((name) => name.endsWith("_edges.jsonl")).map((name) => readFileSync(join(sessionDir, name), "utf8")).join("\n");
 		return {
-			retried: calls(retried),
+			retried: {
+				...calls(retried),
+				providerCalls: retried.requests.length,
+				toolStarts: retried.events.tool_execution_start,
+				toolEnds: retried.events.tool_execution_end,
+				retries: retried.events.auto_retry_start,
+			},
 			recovery,
 			compacted: calls(compacted),
 			after: calls(after),
@@ -1928,12 +2095,46 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const startsWhileAsked = pushes.filter((p) => p.kind === "turn-started").length;
 		const queuedWhileAsked = (await conversations.conversation(project, task)).queued;
 
-		const answer = await conversations.send(project, task, "Postgres");
-		await ended(answer.runId);
-		await waitFor(() => pushes.filter((p) => p.kind === "turn-ended").length === 3, "the queued message's turn");
+		// What a request carried, as role and text, dev3's meters left out.
+		const said = (raw: string[] | undefined) =>
+			(raw ?? [])
+				.map((line) => JSON.parse(line) as { role: string; content: unknown })
+				.map((m) => ({ role: m.role, text: typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((c: { text?: string }) => c.text ?? "").join("") : "" }))
+				.filter((m) => !m.text.startsWith("[dev3 meter]"));
+		// Typed in the composer while the question waits: each goes now, beside it, an option's own words included.
+		const besideRun = async (text: string) => {
+			const from = fake.requests.length;
+			const { runId } = await conversations.send(project, task, text);
+			const running = await conversations.conversation(project, task);
+			await ended(runId);
+			const view = await conversations.conversation(project, task);
+			const ran = view.messages.filter((m) => m.role === "assistant").slice(-2);
+			const blocks = ran.flatMap((m) => (m.role === "assistant" ? m.blocks : []));
+			return {
+				questionWhileRunning: running.question,
+				questionAfter: view.question,
+				sent: said(fake.requests[from]?.raw).slice(-3),
+				requests: fake.requests.length - from,
+				asked: blocks.filter((b) => b.kind === "tool" && b.name === "ask_user").map((b) => (b.kind === "tool" ? { args: b.args, result: b.result } : null)),
+				reply: blocks.filter((b) => b.kind === "text").map((b) => (b.kind === "text" ? b.text : "")).join(""),
+				board: changes.filter((c) => c.kind === "ended").slice(-1)[0],
+			};
+		};
+		const beside = [await besideRun("unrelated: which branch are you on?"), await besideRun("Postgres"), await besideRun("ask again: and the port?")];
+		const queuedBeside = (await conversations.conversation(project, task)).queued;
+
+		const toolCallId = waiting.question?.toolCallId ?? "";
+		const answerFrom = fake.requests.length;
+		const answered = await conversations.answer(project, task, toolCallId, { option: 1 });
+		await waitFor(() => pushes.filter((p) => p.kind === "turn-ended").length === 6, "the answer's and the queued message's turns");
+		const answerSent = said(fake.requests[answerFrom]?.raw).slice(-2);
 		const after = await conversations.conversation(project, task);
 		await worker.terminate();
 		return {
+			beside,
+			queuedBeside,
+			answered,
+			answerSent,
 			askRequests,
 			ended: pushes.find((p) => p.runId === asked.runId && p.kind === "turn-ended"),
 			question: waiting.question,
@@ -1942,7 +2143,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			changes,
 			startsWhileAsked,
 			queuedWhileAsked,
-			after: { question: after.question, queued: after.queued, messages: after.messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text } : m.role === "compaction" ? { role: m.role } : { role: m.role, blocks: m.blocks })) },
+			after: { question: after.question, queued: after.queued, messages: after.messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text, ...(m.question ? { question: m.question } : {}) } : m.role === "compaction" ? { role: m.role } : { role: m.role, blocks: m.blocks })) },
 		};
 	},
 

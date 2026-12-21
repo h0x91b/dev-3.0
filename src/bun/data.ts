@@ -1472,7 +1472,7 @@ export async function deleteTask(
 		const filtered = tasks.filter((t) => t.id !== taskId);
 		await rawSaveTasks(project, filtered);
 		// After the record: a crash in between leaves an orphan folder, never a task without its conversation.
-		if (tasks.some((t) => t.id === taskId && isDev3Variant(t))) await removeDev3TaskFolder(project, taskId);
+		if (tasks.some((t) => t.id === taskId && (isDev3Variant(t) || t.harnessChats?.length))) await removeDev3TaskFolder(project, taskId);
 	});
 }
 
@@ -1612,7 +1612,7 @@ export async function moveTaskToProject(
 			targetTasks.push(moved);
 
 			// The conversation goes first: a crash after it leaves a copy behind, never a task without its conversation.
-			const dev3Folder = isDev3Variant(source) && existsSync(dev3TaskFolder(sourceProject, taskId));
+			const dev3Folder = (isDev3Variant(source) || source.harnessChats?.length) && existsSync(dev3TaskFolder(sourceProject, taskId));
 			if (dev3Folder) await cp(dev3TaskFolder(sourceProject, taskId), dev3TaskFolder(targetProject, taskId), { recursive: true, force: false });
 			await rawSaveTasks(targetProject, targetTasks);
 

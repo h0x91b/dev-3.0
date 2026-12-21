@@ -196,7 +196,7 @@ const help = {
 		"Conversas do Claude Code e do Codex que rodaram na pasta deste projeto fora do dev3 viram tarefas comuns: um título, um relato da conversa como descrição e a etiqueta `imported`. O Claude dá nome às próprias conversas; uma do Codex recebe o nome do primeiro pedido. O trabalho da última semana mantém um worktree; o mais antigo vai para Concluída.",
 	"help.modal.spawnAgent.title": "Iniciar um agente",
 	"help.modal.spawnAgent.body":
-		"Coloque um segundo agente na sessão já existente desta tarefa — mesmo worktree, mesmo terminal. Útil para passar o trabalho a outro modelo ou rodar um ajudante ao lado do agente principal.",
+		"Os agentes compartilham a árvore de trabalho. Agentes de terminal abrem em um painel. Com o harness próprio ativado, escolha dev3 para abrir um chat em outra aba.",
 	"help.modal.taskDetail.title": "Detalhes da tarefa",
 	"help.modal.taskDetail.body":
 		"Edite tudo sobre a tarefa: título, descrição (o prompt do agente), etiquetas, prioridade e status. A linha do backend de terminal substitui tmux/nativo no próximo lançamento desta tarefa e fica travada enquanto o terminal dela está ativo.",

@@ -1,5 +1,6 @@
 import { createElement, useMemo, type ReactNode } from "react";
 import { CodeBlock, type CustomRenderer, type CustomRendererProps } from "streamdown";
+import { HarnessIcon } from "../HarnessIcon";
 import { useLocale, useT } from "../../i18n";
 import { TaskRefLink } from "../../components/TaskRefText";
 import { refUri } from "../../../shared/task-refs";
@@ -8,16 +9,37 @@ import { INLINE_BLOCK_LANGUAGE } from "./language";
 import { useStreamingBlock } from "./partial";
 import "./inline-blocks.css";
 
-function renderNodes(nodes: BlockNode[]): ReactNode[] {
+type ListStyle = "checklist" | "steps";
+
+function ListMark({ style, classes }: { style: ListStyle; classes?: string }) {
+	const t = useT();
+	const states = classes?.split(" ") ?? [];
+	if (states.includes("skipped")) return null;
+	const done = states.includes("done");
+	const failed = states.includes("failed");
+	if (style === "steps" && !done && !failed) return null;
+	const active = states.includes("active");
+	const icon = failed ? "triangle-alert" : done ? "badge-check" : active ? "play" : "list-todo";
+	const label = failed ? "harness.toolFailed" : done ? "harnessSubagent.done" : active ? "harness.toolRunning" : "harness.toolNotRun";
+	return (
+		<span className="dev3-list-mark" role="img" aria-label={t(label)}>
+			<HarnessIcon name={icon} className="size-full" />
+		</span>
+	);
+}
+
+function renderNodes(nodes: BlockNode[], list?: ListStyle): ReactNode[] {
 	return nodes.map((node, index) => {
 		if (node.kind === "text") return node.text;
 		if (node.kind === "ref") return <TaskRefLink key={index} taskRef={node.ref}>{refUri(node.ref)}</TaskRefLink>;
 		const { tag, attrs, children, linkHost } = node;
 		const props: Record<string, unknown> = { key: index, ...attrs };
 		if (tag === "a") Object.assign(props, { target: "_blank", rel: "noopener noreferrer" });
-		const kids = renderNodes(children);
+		const listStyle = attrs.className?.split(" ").find((token) => token === "checklist" || token === "steps");
+		const kids = renderNodes(children, listStyle);
+		if (tag === "li" && list) kids.unshift(<ListMark key="mark" style={list} classes={attrs.className} />);
 		// Where a link really goes, whenever its text does not already say so.
-		if (linkHost) kids.push(<span key="host" className="dev3-block-link-host"> <span aria-hidden="true">↗</span> {linkHost}</span>);
+		if (linkHost) kids.push(<span key="host" className="dev3-block-link-host"> <HarnessIcon name="external-link" className="inline-block size-3 align-middle" /> {linkHost}</span>);
 		const element = createElement(tag, props, ...kids);
 		// A table wider than the reply column scrolls inside its own frame.
 		return tag === "table" ? <div key={index} className="dev3-block-table">{element}</div> : element;

@@ -196,7 +196,7 @@ const help = {
 		"Claude Code and Codex conversations that ran in this project's folder outside dev3 become ordinary tasks: a title, a retelling of the conversation as the description, and the `imported` label. Claude names its own conversations; a Codex one is named after the first request. Work from the last week keeps a worktree; older work lands in Completed.",
 	"help.modal.spawnAgent.title": "Spawn an agent",
 	"help.modal.spawnAgent.body":
-		"Drop a second agent into this task's existing session — same worktree, same terminal. Useful to hand off to a different model or run a helper alongside the main agent.",
+		"All agents share this worktree. Terminal agents open in a pane. With Own harness on, choose dev3 for a separate chat tab.",
 	"help.modal.taskDetail.title": "Task details",
 	"help.modal.taskDetail.body":
 		"Edit everything about the task: title, description (the agent's prompt), labels, priority, and status. The terminal backend row overrides tmux/native for this task's next launch, and is locked while its terminal is live.",

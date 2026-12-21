@@ -16,8 +16,8 @@ import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
-import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
-import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN } from "../turn";
+import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_ASK_SECOND_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
+import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN, askUserWaitingReason } from "../turn";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
 const plain = (message: HarnessTranscriptMessage) =>
@@ -37,6 +37,7 @@ interface Turn {
 
 const SCENARIOS = [
 	"one-turn",
+	"handoff-summary",
 	"resume",
 	"handled-prompt",
 	"extension-tool",
@@ -80,6 +81,7 @@ const SCENARIOS = [
 	"account-models",
 	"shell-credentials",
 	"meter-edges",
+	"retry-policy",
 	"response-style",
 	"meter-subscription",
 	"context-edit",
@@ -90,6 +92,7 @@ const SCENARIOS = [
 	"thinking-level",
 	"edit-message",
 	"context-limits",
+	"luna-compact",
 	"steer",
 	"recall-steer",
 ] as const;
@@ -155,6 +158,34 @@ describe("the built chunk", () => {
 });
 
 describe("§1: one turn, resume, handled input, park, cancel", () => {
+	it("summarizes only the selected terminal session without exposing tools or replaying it in a chat", () => {
+		const result = output<{ tools: string[][]; prompts: string[] }>("handoff-summary");
+		expect(result).toMatchObject({
+			complete: { state: "ready", summary: "done after 2 messages" },
+			partial: { state: "partial", summary: "done after 2 messages" },
+			wroteSession: false,
+			followUps: [{ summaries: 1, replayedSource: false }, { summaries: 1, replayedSource: false }],
+			visible: ["continue", "assistant", "second turn", "assistant"],
+		});
+		expect(result.prompts[0]).toContain("the selected pane");
+		expect(result.prompts.join(" ")).not.toContain("a different task");
+		expect(result.prompts.join(" ")).not.toMatch(/Nothing is\s+still running/);
+		expect(result.tools).toEqual([[], [], [], []]);
+	});
+
+	it("reports lost or invalid handoffs without passing error text or old prompts to the new agent", () => {
+		expect(output("handoff-summary")).toMatchObject({
+			disabled: { state: "failed", error: "cancelled" },
+			badPane: { state: "failed", error: "source" },
+			emptyPane: { state: "failed", error: "source" },
+			missing: { state: "failed", error: "source" },
+			badModel: { state: "failed", error: "model" },
+			toolAttempt: { state: "failed", error: "summary" },
+			cancelled: { state: "failed", error: "cancelled" },
+			removed: { state: "failed", error: "account" },
+		});
+	});
+
 	it("runs a turn to settle, with the task env reaching bash through the spawn hook", () => {
 		const turn = output<Turn>("one-turn");
 		expect(turn.result.outcome).toBe("settled");
@@ -198,6 +229,16 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(extendsPrevious(calls).every(Boolean)).toBe(true);
 	});
 
+	it("runs only the remaining retries against HTTP errors and lets Stop interrupt the wait", () => {
+		const out = output<Record<string, { outcome: string; requests: number; attempts: number; delay: number }>>("retry-policy");
+		expect(out.throttled).toMatchObject({ outcome: "settled", requests: 2, attempts: 1 });
+		expect(out.throttled.delay).toBeGreaterThanOrEqual(1950);
+		expect(out.unauthorized).toMatchObject({ outcome: "error", requests: 1, attempts: 0 });
+		expect(out.exhausted).toMatchObject({ outcome: "error", requests: 2, attempts: 1 });
+		expect(out.stopped).toMatchObject({ outcome: "aborted", requests: 1, attempts: 1 });
+		expect(out.recovery).toEqual({ outcome: "settled", requests: 1, users: 1, hasImage: true, hasText: true, staleRequests: 0 });
+	});
+
 	it("keeps requests append-only through a retried priced failure and a compaction, and knows no context right after one (review 2662 D1, D2)", () => {
 		type Calls = { outcome: string; requests: { raw: string[]; meter: string }[] };
 		const out = output<{ retried: Calls; recovery: { dropped: number; failed: number; freedTokens: number }; compacted: Calls; after: Calls; contextEdits: number; compactions: number }>("meter-edges");
@@ -206,7 +247,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.compactions).toBe(2);
 		// Up to its fresh meter, every call starts with the whole call before it.
 		const extend = (calls: { raw: string[] }[]) => calls.slice(1).map((call, index) => calls[index].raw.slice(0, -1).every((message, at) => call.raw[at] === message));
-		expect(out.retried.outcome).toBe("settled");
+		expect(out.retried).toMatchObject({ outcome: "settled", providerCalls: 3, toolStarts: 1, toolEnds: 1, retries: 1 });
 		expect(extend(out.retried.requests)).toEqual([true, true]);
 		// The failed attempt cost $0.015 at the fake's price: the retry counts it, the call that made it does not yet.
 		expect(out.retried.requests.map((r) => r.meter)).toEqual([
@@ -565,6 +606,39 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			]);
 			expect(out.transcriptText).toContain("hello-from-tool");
 			expect(out.transcriptText).toContain("# contract worktree");
+		});
+	});
+
+	describe("Luna summaries", () => {
+		type Run = { outcome: string; calls: string[][]; saved: unknown[][] };
+		const runs = () => output<Record<"own" | "manual" | "fallback" | "abort" | "auto", Run>>("luna-compact");
+		const luna = ["gpt-6.10-luna", "summary"];
+		const work = ["fake-compact", "work"];
+
+		it("routes only the summary and resumes on the original model", () => {
+			expect(runs().own).toEqual({ outcome: "settled", calls: [work, work, work, luna, work], saved: [[true, 25, luna[0]]] });
+		});
+
+		it("uses Luna for both parts of a manual split and saves combined usage once", () => {
+			expect(runs().manual).toEqual({ outcome: "settled", calls: [luna, luna], saved: [[true, 25, luna[0]], [true, 50, luna[0]]] });
+		});
+
+		it("falls back through pi after one rejected request, preserving the previous checkpoint", () => {
+			const regular = ["fake-compact", "summary"];
+			expect(runs().fallback).toEqual({ outcome: "settled", calls: [luna, regular, regular], saved: [[true, 25, luna[0]], [false, 50, null]] });
+		});
+
+		it("carries the file list from a Luna checkpoint through a later default compaction", () => {
+			expect(output<{ files: string[][] }>("luna-compact").files).toEqual([["chunks.txt"], ["chunks.txt"]]);
+		});
+
+		it("never falls back or appends a checkpoint after cancellation", () => {
+			expect(runs().abort).toEqual({ outcome: "aborted", calls: [work, work, work, luna], saved: [] });
+		});
+
+		it("uses Luna at the automatic threshold, leaving the tool loop on its own model", () => {
+			const read = ["fake-read-big", "work"];
+			expect(runs().auto).toEqual({ outcome: "settled", calls: [read, luna, read], saved: [[true, 25, luna[0]]] });
 		});
 	});
 
@@ -1744,7 +1818,19 @@ describe("ask_user (H4b-1)", () => {
 		changes: unknown[];
 		startsWhileAsked: number;
 		queuedWhileAsked: number;
-		after: { question: HarnessConversation["question"]; queued: number; messages: ({ role: "user"; text: string } | { role: "assistant"; blocks: unknown[] })[] };
+		beside: {
+			questionWhileRunning: HarnessConversation["question"];
+			questionAfter: HarnessConversation["question"];
+			sent: { role: string; text: string }[];
+			requests: number;
+			asked: { args: unknown; result?: { text: string; isError: boolean } }[];
+			reply: string;
+			board: unknown;
+		}[];
+		queuedBeside: number;
+		answered: { answered: boolean };
+		answerSent: { role: string; text: string }[];
+		after: { question: HarnessConversation["question"]; queued: number; messages: ({ role: "user"; text: string; question?: { kind: string; toolCallId: string } } | { role: "assistant"; blocks: unknown[] })[] };
 	};
 
 	it("ends the turn on the question in one model request, and blocks the call batched with it", () => {
@@ -1871,10 +1957,53 @@ describe("ask_user (H4b-1)", () => {
 		const out = output<AskOut>("ask-user");
 		expect(out.startsWhileAsked).toBe(1);
 		expect(out.queuedWhileAsked).toBe(1);
+		// The user's own messages beside the question went; the peer's still waited for the answer.
+		expect(out.queuedBeside).toBe(1);
+		expect(out.answered).toEqual({ answered: true });
 		expect(out.after.question).toBeNull();
 		expect(out.after.queued).toBe(0);
-		expect(out.after.messages.filter((m) => m.role === "user").map((m) => (m as { text: string }).text)).toEqual(["set up a database", "Postgres", "a peer's message"]);
-		expect(out.after.messages[3]).toMatchObject({ role: "assistant", blocks: [{ kind: "text", text: "You answered: Postgres" }] });
+		expect(out.after.messages.filter((m) => m.role === "user").map((m) => (m as { text: string }).text)).toEqual(["set up a database", "unrelated: which branch are you on?", "Postgres", "ask again: and the port?", "SQLite", "a peer's message"]);
+	});
+
+	it("sends the user's message beside the waiting question to the model now, marked as not the answer, and keeps the question", () => {
+		const out = output<AskOut>("ask-user");
+		const toolCallId = out.question?.toolCallId;
+		for (const [index, typed] of ["unrelated: which branch are you on?", "Postgres"].entries()) {
+			const turn = out.beside[index];
+			expect(turn.requests).toBe(1);
+			// What the model received last: the user's words as typed, then dev3's note naming the question.
+			expect(turn.sent[1]).toEqual({ role: "user", text: typed });
+			expect(turn.sent[2]).toEqual({ role: "user", text: expect.stringContaining('is not their answer to your question "Which database should I set up?". That question stays open') });
+			expect(turn.questionWhileRunning).toEqual(out.question);
+			expect(turn.questionAfter).toEqual(out.question);
+		}
+		const replies = out.after.messages.filter((m) => m.role === "assistant").map((m) => (m as { blocks: { kind: string; text?: string }[] }).blocks.find((block) => block.kind === "text")?.text);
+		expect(replies.slice(1)).toEqual(["Not the answer: unrelated: which branch are you on?", "Not the answer: Postgres", undefined, expect.stringContaining("Not the answer: ask again"), "You answered: SQLite", expect.any(String)]);
+		// The card stays in Has Questions on the same question, with no second alert for it.
+		expect(out.beside.map((turn) => turn.board)).toEqual(Array(3).fill({ kind: "ended", outcome: "settled", question: FAKE_ASK_QUESTION.question, carried: true }));
+		// The card's answer, past other messages, goes marked as the answer to that question.
+		expect(out.answerSent).toEqual([{ role: "user", text: "SQLite" }, { role: "user", text: '[dev3] The user\'s message above is their answer to your question "Which database should I set up?".' }]);
+		// The transcript reads the notes back, so the view tells a message beside the question from its answer.
+		expect(out.after.messages.filter((m) => m.role === "user").map((m) => (m as { question?: unknown }).question)).toEqual([
+			undefined,
+			{ kind: "aside", toolCallId },
+			{ kind: "aside", toolCallId },
+			{ kind: "aside", toolCallId },
+			{ kind: "answer", toolCallId },
+			undefined,
+		]);
+	});
+
+	it("refuses a second question while the first waits: the model is told so, goes on, and the first question stays", () => {
+		const out = output<AskOut>("ask-user");
+		const turn = out.beside[2];
+		const refusal = askUserWaitingReason(FAKE_ASK_QUESTION.question);
+		expect(turn.asked).toEqual([{ args: FAKE_ASK_SECOND_QUESTION, result: expect.objectContaining({ isError: true, text: refusal }) }]);
+		// One request asked, the next one heard the refusal and replied: the run did not end on the second question.
+		expect(turn.requests).toBe(2);
+		expect(turn.reply).toBe(`Not the answer: ask again: and the port? · told: ${refusal}`);
+		expect(turn.questionWhileRunning).toEqual(out.question);
+		expect(turn.questionAfter).toEqual(out.question);
 	});
 });
 

@@ -101,9 +101,9 @@ describe("acquireRunLock", () => {
 		expect(JSON.parse(readFileSync(join(dir, LOCK_FILE), "utf8")).runId).toBe("r1");
 	});
 
-	it("takes over a lock nobody touched within the stale window, even if its pid is alive", () => {
+	it("never takes over a live owner after sleep or a stalled heartbeat", () => {
 		writeLock(other, clock - 61_000);
-		expect(acquireRunLock(dir, "r1", env())).toMatchObject({ ok: true, tookOver: other });
+		expect(acquireRunLock(dir, "r1", env())).toMatchObject({ ok: false, holder: other });
 	});
 
 	it("treats its own pid under another instance id as a previous dev3 that pid belonged to", () => {

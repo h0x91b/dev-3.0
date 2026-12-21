@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { HarnessIcon } from "../harness/HarnessIcon";
 import { useT, type TFunction } from "../i18n";
 import type { Task } from "../../shared/types";
 import { useOverlayLayer } from "../utils/useOverlayLayer";
@@ -82,6 +83,8 @@ interface TaskDockProps {
 	/** The task's record, for the panels "+" may open; a dev3 task also gets the wider default. */
 	task?: Task;
 	dev3?: boolean;
+	/** A chat sharing a task with a terminal always opens full width, with Session one click away. */
+	chatTab?: boolean;
 	/** The workspace pane's width, 0 before it is measured. A dev3 dock turns into a drawer below 1180 px. */
 	paneWidth?: number;
 }
@@ -106,11 +109,11 @@ export function dev3DockWidth(chosen: number | null, total: number): number {
  * panel itself: it publishes the body as the task's seat, and `TaskPanelInstances`
  * moves the open panels into it.
  */
-export default function TaskDock({ taskId, covered, canDock, task, dev3 = false, paneWidth = 0 }: TaskDockProps) {
+export default function TaskDock({ taskId, covered, canDock, task, dev3 = false, chatTab = false, paneWidth = 0 }: TaskDockProps) {
 	const t = useT();
 	const dock = useTaskDock(taskId);
 	const hidden = useTaskDockHidden();
-	const drawer = dev3 && paneWidth > 0 && paneWidth < DEV3_DRAWER_BELOW;
+	const drawer = chatTab || (dev3 && paneWidth > 0 && paneWidth < DEV3_DRAWER_BELOW);
 	const drawerOpen = useSyncExternalStore(subscribeTaskDocks, () => isTaskDockDrawerOpen(taskId));
 	const away = drawer ? !drawerOpen : hidden;
 	const registry = getTaskPanelsRegistry();
@@ -132,7 +135,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	const stripTabs = pinnedTab ? tabs.filter((tab) => tab !== pinnedTab) : tabs;
 	const active = resolveActiveTab(taskId, stripTabs.map((tab) => tab.def.id), dock.active);
 	// A lone panel needs no strip unless it is closable or "+" has more to open: then the strip carries them.
-	const showStrip = stripTabs.length > 1 || stripTabs.some((tab) => tab.def.closable !== false) || addable.length > 0;
+	const showStrip = chatTab || stripTabs.length > 1 || stripTabs.some((tab) => tab.def.closable !== false) || addable.length > 0;
 
 	const [owner] = useState(() => ({}));
 	const [body, setBody] = useState<HTMLDivElement | null>(null);
@@ -325,9 +328,9 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 
 	if (!show) {
 		if (covered || !canDock || tabs.length === 0 || !away) return null;
-		return <ShowDockButton taskId={taskId} buttonRef={showRef} drawer={drawer} panels={tabs.map((tab) => tab.def)} />;
+		return <ShowDockButton dev3={dev3} taskId={taskId} buttonRef={showRef} drawer={drawer} panels={tabs.map((tab) => tab.def)} />;
 	}
-	const strip = showStrip && <DockTabs taskId={taskId} tabs={stripTabs} active={active} addable={addable} />;
+	const strip = showStrip && <DockTabs dev3={dev3} taskId={taskId} tabs={stripTabs} active={active} addable={addable} />;
 	const bodyElement = (
 		<div
 			ref={setBody}
@@ -420,7 +423,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 }
 
 
-function DockTabs({ taskId, tabs, active, addable }: { taskId: string; tabs: readonly SlotEntry<TaskPanelDef>[]; active: string | null; addable: readonly SlotEntry<TaskPanelDef>[] }) {
+function DockTabs({ dev3, taskId, tabs, active, addable }: { dev3: boolean; taskId: string; tabs: readonly SlotEntry<TaskPanelDef>[]; active: string | null; addable: readonly SlotEntry<TaskPanelDef>[] }) {
 	const t = useT();
 	const { visible, more } = splitDockTabs(tabs, active);
 	const stripRef = useRef<HTMLDivElement>(null);
@@ -476,16 +479,16 @@ function DockTabs({ taskId, tabs, active, addable }: { taskId: string; tabs: rea
 									title={t("taskDock.closeTab", { title })}
 									className="mr-1 flex h-4 w-4 flex-shrink-0 items-center justify-center rounded text-fg-muted hover:bg-overlay-hover hover:text-fg"
 								>
-									<span aria-hidden="true" className="text-sm leading-none">×</span>
+									{dev3 ? <HarnessIcon name="circle-x" className="size-3.5" /> : <span aria-hidden="true" className="text-sm leading-none">×</span>}
 								</button>
 							)}
 						</div>
 					);
 				})}
 			</div>
-			{more.length > 0 && <MoreTabs taskId={taskId} tabs={more} />}
-			{addable.length > 0 && <AddPanel taskId={taskId} panels={addable} />}
-			<HideDockButton taskId={taskId} />
+			{more.length > 0 && <MoreTabs dev3={dev3} taskId={taskId} tabs={more} />}
+			{addable.length > 0 && <AddPanel dev3={dev3} taskId={taskId} panels={addable} />}
+			<HideDockButton dev3={dev3} taskId={taskId} />
 		</div>
 	);
 }
@@ -556,13 +559,13 @@ function withKeys(label: string, keys: string): string {
 	return keys ? `${label} (${keys})` : label;
 }
 
-function HideDockButton({ taskId }: { taskId: string }) {
+function HideDockButton({ dev3, taskId }: { dev3: boolean; taskId: string }) {
 	const t = useT();
 	const keys = useToggleKeys();
 	const label = t("taskDock.hide");
 	return (
 		<button type="button" onClick={() => setTaskDockShown(taskId, false, { moveFocus: true })} aria-label={label} title={withKeys(label, keys)} data-testid="task-dock-hide" className={PANEL_TOGGLE_BUTTON}>
-			<PanelRightIcon open className="h-3.5 w-3.5" />
+			{dev3 ? <HarnessIcon name="panel-right-close" className="size-3.5" /> : <PanelRightIcon open className="h-3.5 w-3.5" />}
 		</button>
 	);
 }
@@ -571,11 +574,11 @@ function HideDockButton({ taskId }: { taskId: string }) {
  * While the user has the dock hidden, the one way back besides the shortcut: a thin rail of its own, so it never
  * covers terminal cells or the chat's Copy buttons and tool rows, which run to the pane's edge.
  */
-function ShowDockButton({ taskId, buttonRef, drawer, panels }: { taskId: string; buttonRef: React.RefObject<HTMLButtonElement | null>; drawer: boolean; panels: readonly TaskPanelDef[] }) {
+function ShowDockButton({ dev3, taskId, buttonRef, drawer, panels }: { dev3: boolean; taskId: string; buttonRef: React.RefObject<HTMLButtonElement | null>; drawer: boolean; panels: readonly TaskPanelDef[] }) {
 	const t = useT();
 	const keys = useToggleKeys();
 	const waiting = useBadgeTotal(taskId, panels);
-	// An agent brought a panel to the front of the closed drawer: a dot says so, the drawer stays shut.
+	// An agent brought a panel to the front of the closed drawer: a diamond says so, the drawer stays shut.
 	const unseen = useSyncExternalStore(subscribeTaskDocks, () => drawer && isTaskDockDrawerUnseen(taskId));
 	const name = [unseen ? t("taskDock.showUnseen") : t("taskDock.show"), waiting > 0 && t.plural("taskDock.showWaiting", waiting)].filter(Boolean).join(", ");
 	return (
@@ -591,15 +594,19 @@ function ShowDockButton({ taskId, buttonRef, drawer, panels }: { taskId: string;
 				{...{ [DOCK_REGION_ATTR]: "" }}
 				className={`${PANEL_TOGGLE_BUTTON} mt-1`}
 			>
-				<PanelRightIcon className="h-3.5 w-3.5" />
-				{unseen && <span aria-hidden="true" data-testid="task-dock-show-unseen" className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-accent shadow-[0_0_0_2px_rgb(var(--surface-base))]" />}
+				{dev3 ? <HarnessIcon name="panel-right-open" className="size-3.5" /> : <PanelRightIcon className="h-3.5 w-3.5" />}
+				{unseen && (
+					<span aria-hidden="true" data-testid="task-dock-show-unseen" className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-base text-accent shadow-[0_0_0_2px_rgb(var(--surface-base))]">
+						<HarnessIcon name="beadDiamond" className="size-full" />
+					</span>
+				)}
 			</button>
 			{waiting > 0 && <span aria-hidden="true" data-testid="task-dock-show-badge" className={`${BADGE_PILL} mt-2`}>{waiting}</span>}
 		</div>
 	);
 }
 
-function AddPanel({ taskId, panels }: { taskId: string; panels: readonly SlotEntry<TaskPanelDef>[] }) {
+function AddPanel({ dev3, taskId, panels }: { dev3: boolean; taskId: string; panels: readonly SlotEntry<TaskPanelDef>[] }) {
 	const t = useT();
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
@@ -622,7 +629,7 @@ function AddPanel({ taskId, panels }: { taskId: string; panels: readonly SlotEnt
 				data-testid="task-dock-add"
 				className={`${STRIP_ICON_BUTTON} ${open ? "bg-elevated text-fg" : ""}`}
 			>
-				<PlusGlyph />
+				{dev3 ? <HarnessIcon name="square-plus" className="size-4" /> : <PlusGlyph />}
 			</button>
 			{open && (
 				<PanelMenu
@@ -639,7 +646,7 @@ function AddPanel({ taskId, panels }: { taskId: string; panels: readonly SlotEnt
 	);
 }
 
-function MoreTabs({ taskId, tabs }: { taskId: string; tabs: readonly SlotEntry<TaskPanelDef>[] }) {
+function MoreTabs({ dev3, taskId, tabs }: { dev3: boolean; taskId: string; tabs: readonly SlotEntry<TaskPanelDef>[] }) {
 	const t = useT();
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
@@ -663,7 +670,7 @@ function MoreTabs({ taskId, tabs }: { taskId: string; tabs: readonly SlotEntry<T
 					open ? "text-fg bg-elevated border-edge-active" : "text-fg-2 border-edge bg-raised/60 hover:text-fg hover:bg-elevated hover:border-edge-active"
 				}`}
 			>
-				<OverflowDotsIcon className="h-4 w-4" />
+				{dev3 ? <HarnessIcon name="chevrons-right" className="size-4" /> : <OverflowDotsIcon className="h-4 w-4" />}
 			</button>
 			{open && <PanelMenu items={tabs} triggerRef={triggerRef} onDismiss={() => setOpen(false)} onPick={(id) => {
 				activateTaskPanel(taskId, id, { remember: !tabs.find((tab) => tab.def.id === id)?.def.foldable });

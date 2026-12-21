@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN, CANCELLED_TOOL_REASON, askUserExtension, cancelGuard, contextFilesFor, isInsideDir, projectSessionEvent, projectTrustFor, thinkingLevelFor } from "../turn";
+import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN, CANCELLED_TOOL_REASON, askUserExtension, askUserWaitingReason, cancelGuard, contextFilesFor, isInsideDir, projectSessionEvent, projectTrustFor, thinkingLevelFor } from "../turn";
 import { withoutTerminalSkills } from "../skills";
 
 describe("projectTrustFor", () => {
@@ -97,7 +97,7 @@ describe("cancelGuard", () => {
 
 describe("askUserExtension (H4b-1)", () => {
 	type Tool = { name: string; exposure: string; execute: (id: string, params: { question: string; options?: string[] }) => Promise<{ content: unknown[]; details: unknown; terminate?: boolean }> };
-	function load() {
+	function load(waiting?: string) {
 		const handlers = new Map<string, (event: unknown, ctx?: { abort: () => void }) => unknown>();
 		const tools: Tool[] = [];
 		const asked: unknown[] = [];
@@ -105,7 +105,7 @@ describe("askUserExtension (H4b-1)", () => {
 			on: (event: string, handler: (event: unknown, ctx?: { abort: () => void }) => unknown) => handlers.set(event, handler),
 			registerTool: (tool: Tool) => tools.push(tool),
 		};
-		(askUserExtension((question) => asked.push(question)) as unknown as (api: typeof pi) => void)(pi);
+		(askUserExtension((question) => asked.push(question), waiting) as unknown as (api: typeof pi) => void)(pi);
 		const assistant = (...calls: string[]) =>
 			handlers.get("message_end")?.({ message: { role: "assistant", content: calls.map((name, i) => ({ type: "toolCall", id: `${name}-${i}`, name })) } });
 		return { handlers, tool: tools[0], asked, assistant, call: (toolCallId: string) => handlers.get("tool_call")?.({ toolCallId }) };
@@ -123,6 +123,18 @@ describe("askUserExtension (H4b-1)", () => {
 			question: "x".repeat(2_000),
 			options: ["y".repeat(200)],
 		});
+	});
+
+	it("refuses a question while an earlier one waits, holds nothing back, and lets the run go on", async () => {
+		const { tool, asked, assistant, call, handlers } = load("Which database?");
+		assistant("ask_user", "bash");
+		expect(call("bash-1")).toBeUndefined();
+		await expect(tool.execute("ask_user-0", { question: "Which port?" })).rejects.toThrow(askUserWaitingReason("Which database?"));
+		expect(asked).toEqual([]);
+		const abort = vi.fn();
+		handlers.get("turn_start")?.({}, { abort });
+		expect(abort).not.toHaveBeenCalled();
+		expect(askUserWaitingReason("q".repeat(1_000))).toContain(`"${"q".repeat(299)}…"`);
 	});
 
 	it("blocks, and terminates, every other call of the message that asks, and only of that message", () => {

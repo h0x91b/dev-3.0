@@ -58,6 +58,17 @@ describe("harness board moves (H4a)", () => {
 		expect(harnessBoardMove({ ...settled, question: "Which?" }, "completed")).toBeNull();
 	});
 
+	it("a turn sent beside a waiting question keeps the card in Has Questions without alerting again for that question", () => {
+		expect(harnessBoardMove({ ...settled, question: "Which database?", carried: true }, "in-progress")).toEqual({ status: "user-questions" });
+		expect(harnessBoardMove({ kind: "ended", outcome: "aborted", question: "Which database?", carried: true }, "in-progress")).toEqual({ status: "user-questions" });
+		// Something new still alerts: a batch it parked, or a failure.
+		expect(harnessBoardMove({ ...settled, question: "Which database?", carried: true, approval: "bash: rm -rf build" }, "in-progress")).toEqual({
+			status: "user-questions",
+			attention: "Approval needed: bash: rm -rf build",
+		});
+		expect(harnessBoardMove({ kind: "ended", outcome: "error", error: "boom", question: "Which database?", carried: true }, "in-progress")?.attention).toBe("The harness turn failed: boom");
+	});
+
 	it("a turn that parked a batch asks for the approval in Has Questions, naming the call (H4b-2a)", () => {
 		expect(harnessBoardMove({ ...settled, approval: "bash: rm -rf\nbuild (+1 more)" }, "in-progress")).toEqual({
 			status: "user-questions",

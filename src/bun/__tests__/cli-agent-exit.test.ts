@@ -1,3 +1,4 @@
+import { setOwnHarnessEnabled } from "../harness-visibility";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../shared/types";
 import { MAIN_AGENT_EXIT_MESSAGE } from "../../shared/agent-exit";
@@ -57,6 +58,14 @@ beforeEach(() => {
 afterEach(() => _resetAgentRequestsForTests());
 
 describe("dev3 agent exit — who may be closed", () => {
+	it("cannot close the original terminal pane after promotion of a chat", async ({ onTestFinished }) => {
+		setOwnHarnessEnabled(true);
+		onTestFinished(() => setOwnHarnessEnabled(false));
+		const mixed = { ...task, primaryChatId: "chat", sessionState: { panes: [{ ...entry, main: true }] } };
+		await expect(exit({ task: mixed })).resolves.toMatchObject({ outcome: "refused", message: expect.stringContaining("Stop agent") });
+		expect(scheduleExtraAgentExit).not.toHaveBeenCalled();
+	});
+
 	it("refuses the main agent with the way to finish a task", async () => {
 		await expect(exit({ selfPaneId: "%1" })).resolves.toEqual({ outcome: "refused", reason: "main-agent", message: MAIN_AGENT_EXIT_MESSAGE });
 		expect(push).not.toHaveBeenCalled();

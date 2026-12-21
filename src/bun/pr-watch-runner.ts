@@ -7,6 +7,8 @@ import * as git from "./git";
 import { loadSettings } from "./settings";
 import { getPushMessage, log } from "./rpc-handlers/shared-pure";
 import { applyPrWatchOutcome, evaluatePrWatches, PINNED_PR_WATCH_GIT, upsertPrWatch, type PrWatchOutcome, type PrWatchSample } from "./pr-watch";
+import { chatAgentHandle } from "../shared/agent-handle";
+import { hasChat, primaryChat } from "./harness-sender";
 import { isDev3Variant } from "../shared/dev3-agent";
 import { getAgentAdapter } from "../shared/agent-adapters/registry";
 import type { MergeCompletionFingerprint } from "./lifecycle/merge-prompt";
@@ -48,7 +50,7 @@ function isTerminal(task: Task): boolean {
 /** Can the agent be typed into right now? Not while it waits on a question, sleeps, or has no pane. */
 function agentCanReceive(task: Task): boolean {
 	// A dev3 task has no panes: its inbox holds the message, even past a question, until the agent's next turn.
-	if (isDev3Variant(task)) return !task.hibernated;
+	if (isDev3Variant(task) || primaryChat(task) || task.prWatches?.some((watch) => watch.chatId && hasChat(task, watch.chatId))) return !task.hibernated;
 	return !task.hibernated && task.status !== "user-questions" && (task.sessionState?.panes?.length ?? 0) > 0;
 }
 
@@ -235,6 +237,7 @@ async function branchWatchGit(taskId: string, worktree: string): Promise<Paramet
 
 /** The whole identity of the subscribing agent: a pane can host one agent after another. */
 function subscriberKey(watch: PrWatch): string {
+	if (watch.chatId) return chatAgentHandle(watch.chatId);
 	const author = watch.author;
 	return author ? JSON.stringify([author.paneId, author.sessionId, author.paneToken, author.agentProcess]) : "";
 }
@@ -267,8 +270,10 @@ async function deliverFired(
 	for (const [key, fired] of subscribers) {
 		const backoffKey = `${taskId}|${pinnedPr ?? "branch"}|${key}`;
 		if ((retryAfter.get(backoffKey) ?? 0) > Date.now()) continue;
-		const author = fired[0].watch.author;
-		let paneId: string | undefined = isDev3Variant(task) ? DEV3_INBOX : undefined;
+		const { author, chatId } = fired[0].watch;
+		if (chatId && !hasChat(task, chatId)) continue;
+		let paneId: string | undefined = chatId ? chatAgentHandle(chatId) : isDev3Variant(task) || (!author && primaryChat(task)) ? DEV3_INBOX : undefined;
+		if (!paneId && task.status === "user-questions") continue;
 		if (author && !paneId) {
 			const { resolveScheduledMessageAuthorPane } = await import("./scheduled-message-author");
 			const resolved = await resolveScheduledMessageAuthorPane(task, author);

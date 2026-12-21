@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type HarnessBlock, type HarnessConversation, type HarnessConversationEvent, type HarnessTurnStats, type HarnessUsage, SUBAGENT_TOOL } from "../../../shared/harness-conversation";
-import HarnessConversationView, { type AgentMessageProps, mergedToolSteps, sameOwnTools } from "../../components/HarnessConversationView";
+import { harnessConversationKey } from "../../../shared/harness-chats";
+import HarnessConversationView, { type AgentMessageProps, _resetAnswerDrafts, mergedToolSteps, sameOwnTools } from "../../components/HarnessConversationView";
 import { HarnessReplyMarkdown, remoteImageUrl } from "../../components/pr-review/markdown";
 import { ToolCard } from "../HarnessBlocks";
 import { I18nProvider } from "../../i18n";
@@ -14,6 +15,8 @@ import { markSeen, readLastSeen, resetLastSeenForTests, useVisit } from "../last
 import { APPROVAL_DECISION, questionDecision, showDecision } from "../DecisionDock";
 import { HARNESS_COLUMN, HARNESS_MEASURE } from "../column";
 import { RPC_STATUS_EVENT } from "../../diagnostics";
+import userEvent from "@testing-library/user-event";
+import { _resetChatTextScale, CHAT_TEXT_SCALE_KEY } from "../chat-text-size";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -21,6 +24,7 @@ const request = vi.hoisted(() => ({
 	answerHarnessQuestion: vi.fn(),
 	decideHarnessApproval: vi.fn(),
 	abortHarnessTurn: vi.fn(),
+	retryHarnessTurn: vi.fn(),
 	listHarnessModels: vi.fn(),
 	setHarnessModel: vi.fn(),
 	setHarnessThinkingLevel: vi.fn(),
@@ -117,6 +121,7 @@ function queueItem(id: string, text: string, over: Partial<HarnessConversation["
 beforeEach(() => {
 	vi.clearAllMocks();
 	_resetComposerMemory();
+	_resetAnswerDrafts();
 	request.getHarnessConversation.mockResolvedValue(conversation());
 	request.sendHarnessMessage.mockResolvedValue({ runId: "run-1" });
 	request.abortHarnessTurn.mockResolvedValue({ aborted: true });
@@ -474,7 +479,7 @@ describe("HarnessConversationView", () => {
 		expect(screen.queryByText(/LEAK/)).toBeNull();
 
 		fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-		expect(request.abortHarnessTurn).toHaveBeenCalledWith(ids);
+		expect(request.abortHarnessTurn).toHaveBeenCalledWith({ ...ids, runId: "run-1" });
 
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({
@@ -577,14 +582,16 @@ describe("HarnessConversationView", () => {
 		it("leaves the composer empty when the prompt was sent, failed or not", async () => {
 			await sendAndWaitForClear("this one ran");
 			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "provider down" });
-			await screen.findByTestId("harness-turn-end");
+			expect(screen.queryByTestId("harness-turn-end")).toBeNull();
+			expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
 			expect(input().value).toBe("");
 		});
 
 		it("never restores a message this window did not send", async () => {
 			await sendAndWaitForClear("mine");
 			push({ runId: "run-other", kind: "turn-ended", outcome: "error", notRun: true });
-			await screen.findByTestId("harness-turn-end");
+			expect(screen.queryByTestId("harness-turn-end")).toBeNull();
+			expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
 			expect(input().value).toBe("");
 		});
 	});
@@ -610,7 +617,7 @@ describe("HarnessConversationView", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9" }));
 		renderView();
 		fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
-		expect(request.abortHarnessTurn).toHaveBeenCalledWith(ids);
+		expect(request.abortHarnessTurn).toHaveBeenCalledWith({ ...ids, runId: "run-9" });
 		expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
 	});
 
@@ -1154,20 +1161,20 @@ describe("HarnessConversationView tools and thinking", () => {
 	});
 });
 
+const figures = (over: Partial<HarnessTurnStats> = {}): HarnessTurnStats => ({
+	elapsedMs: 42_000,
+	waitedMs: 0,
+	modelCalls: 2,
+	toolCalls: 3,
+	failedToolCalls: 0,
+	tokens: { input: 1_000, output: 500, cacheRead: 0, cacheWrite: 0 },
+	subagentTokens: 0,
+	costUsd: null,
+	...over,
+});
+
 describe("HarnessConversationView turn footer (parity W2)", () => {
 	const at = (s: number) => `2026-12-20T10:00:${String(s).padStart(2, "0")}.000Z`;
-	const figures = (over: Partial<HarnessTurnStats> = {}): HarnessTurnStats => ({
-		elapsedMs: 42_000,
-		waitedMs: 0,
-		modelCalls: 2,
-		toolCalls: 3,
-		failedToolCalls: 0,
-		tokens: { input: 1_000, output: 500, cacheRead: 0, cacheWrite: 0 },
-		subagentTokens: 0,
-		costUsd: null,
-		...over,
-	});
-
 	it("foots each ended turn: the newest at rest, an older one on hover or focus, a stopped one always and in one line", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({
@@ -1239,14 +1246,123 @@ describe("HarnessConversationView run states", () => {
 		expect(screen.queryByTestId("harness-queue-tray")).toBeNull();
 	});
 
+	it("restores an interrupted follow-up with an inline error and Retry", async () => {
+		const followUp = { id: "u2", role: "user" as const, text: "And the next step?", at: "" };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [...stored, followUp], interrupted: true, recovery: { reason: "interrupted", runId: "follow", action: "retry", retries: 0 } }));
+		renderView();
+		await screen.findByText(followUp.text);
+		const note = screen.getByTestId("harness-interrupted");
+		expect.soft(note, note.textContent ?? "").toHaveAttribute("role", "alert");
+		expect(within(note).queryByRole("button", { name: "Retry" })).toBeEnabled();
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	it("displays one pending message when the worker died before the user entry reached the session", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({
+			recovery: { reason: "worker", action: "retry", runId: "lost", retries: 0, preview: { text: "kept message", at: "", images: 1 } },
+		}));
+		renderView();
+		await screen.findByText("kept message");
+		expect(screen.getAllByTestId("harness-user-message")).toHaveLength(1);
+		expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+	});
+
+	it("does not report earlier attempts as failures after successful recovery", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [
+			stored[0], { id: "failed", role: "assistant", blocks: [], at: "", error: "503" }, stored[1],
+		] }));
+		renderView();
+		await screen.findByText("Starting");
+		expect(screen.queryByText(/503/)).toBeNull();
+		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+	});
+
+	it("reconciles a successful Retry even when the turn-started push was lost", async () => {
+		request.getHarnessConversation.mockResolvedValueOnce(conversation({ messages: stored, recovery: { reason: "auth", action: "retry", runId: "old", retries: 0 } }))
+			.mockResolvedValue(conversation({ messages: stored, runningRunId: "next" }));
+		request.retryHarnessTurn.mockResolvedValueOnce({ retried: true });
+		renderView();
+		fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+		await screen.findByRole("button", { name: "Stop" });
+		expect(screen.queryByTestId("harness-interrupted")).toBeNull();
+	});
+
+	it("binds Retry to the failed run exactly once and leaves the draft alone", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, recovery: { runId: "old", reason: "worker", action: "retry", retries: 3 } }));
+		let finish!: (result: { retried: boolean }) => void;
+		request.retryHarnessTurn.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+		renderView();
+		const retry = await screen.findByRole("button", { name: "Retry" });
+		expect(screen.getByText(/All 3 automatic retries failed/)).toBeVisible();
+		fireEvent.change(input(), { target: { value: "my unrelated draft" } });
+		fireEvent.click(retry);
+		fireEvent.click(retry);
+		expect(request.retryHarnessTurn).toHaveBeenCalledExactlyOnceWith({ ...ids, runId: "old" });
+		await act(async () => finish({ retried: false }));
+		expect(input().value).toBe("my unrelated draft");
+		expect(screen.getByText(/Couldn’t retry safely/)).toBeVisible();
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	it("does not refresh or send into the next chat when a retry response arrives after a switch", async () => {
+		const first = harnessConversationKey(ids.taskId, "first");
+		const second = harnessConversationKey(ids.taskId, "second");
+		const view = (taskId: string) => <I18nProvider><HarnessConversationView projectId={ids.projectId} taskId={taskId} navigate={vi.fn()} /></I18nProvider>;
+		request.getHarnessConversation.mockResolvedValueOnce(conversation({ messages: stored, recovery: { runId: "old", reason: "worker", action: "retry", retries: 0 } }));
+		let finish!: (result: { retried: boolean }) => void;
+		request.retryHarnessTurn.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+		const { rerender } = render(view(first));
+		fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+		rerender(view(second));
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		fireEvent.change(input(), { target: { value: "second draft" } });
+		push({ taskId: first, runId: "new", kind: "turn-started", prompt: "only in the first chat", at: "" });
+		await act(async () => finish({ retried: false }));
+		expect(screen.queryByText("only in the first chat")).toBeNull();
+		expect(input().value).toBe("second draft");
+		expect(request.retryHarnessTurn).toHaveBeenCalledExactlyOnceWith({ ...ids, taskId: first, runId: "old" });
+		expect(request.getHarnessConversation).toHaveBeenCalledTimes(2);
+		expect(screen.queryByTestId("harness-interrupted")).toBeNull();
+	});
+
+	it("hands partial work to the user without inserting or sending a prompt", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, recovery: { runId: "old", reason: "interrupted", action: "review", retries: 0 } }));
+		renderView();
+		const follow = await screen.findByRole("button", { name: "Write a follow-up" });
+		fireEvent.change(input(), { target: { value: "check it" } });
+		fireEvent.click(follow);
+		expect(input()).toHaveFocus();
+		expect(input().value).toBe("check it");
+		expect(request.retryHarnessTurn).not.toHaveBeenCalled();
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	it("keeps the retry countdown and Stop on the new run across stale events and a late read", async () => {
+		const waiting = { ...figures({}), phase: { kind: "retrying" as const, attempt: 2, maxAttempts: 3, delayMs: 2000 } };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, runningRunId: "old" }));
+		renderView();
+		await screen.findByRole("button", { name: "Stop" });
+		let finish!: (result: HarnessConversation) => void;
+		request.getHarnessConversation.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+		push({ runId: "old", kind: "turn-ended", outcome: "interrupted" });
+		push({ runId: "new", kind: "turn-started", prompt: "", at: "2026-12-21T12:18:29Z" });
+		push({ runId: "new", kind: "turn-stats", stats: waiting, usage: null });
+		push({ runId: "old", kind: "turn-started", prompt: "late", at: "2026-12-21T12:17:21Z" });
+		push({ runId: "old", kind: "turn-ended", outcome: "error" });
+		push({ runId: "old", kind: "turn-stats", stats: figures({}), usage: null });
+		await act(async () => finish(conversation({ messages: stored })));
+		expect(screen.getByTestId("harness-working-label")).toHaveTextContent("Retry 2 of 3 in 2 s");
+		fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+		expect(request.abortHarnessTurn).toHaveBeenCalledWith({ ...ids, runId: "new" });
+	});
+
 	it("says the last turn was cut short at the end of the transcript, until the next turn starts", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, interrupted: true }));
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, interrupted: true, recovery: { reason: "interrupted", runId: "follow", action: "retry", retries: 0 } }));
 		renderView();
 		const note = await screen.findByTestId("harness-interrupted");
-		expect(note).toHaveTextContent("The last turn was cut short when dev3 stopped; its last reply may be missing.");
+		expect(note).toHaveTextContent("Reply interrupted");
 		expect(note.compareDocumentPosition(screen.getByText("Starting")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
-		// Not a failure, and the next send still works.
-		expect(note.className).not.toContain("text-danger");
+		expect(note).toHaveAttribute("role", "alert");
 		expect(screen.getByRole("textbox", { name: "Message" })).toBeEnabled();
 		push({ runId: "run-1", kind: "turn-started", prompt: "again", at: "" });
 		expect(screen.queryByTestId("harness-interrupted")).toBeNull();
@@ -1294,7 +1410,7 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		expect(within(older).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["3000 (your answer)", "8080"]);
 		expect(pending).toHaveTextContent("Which database?");
 		expect(screen.queryByTestId("harness-tool-card")).toBeNull();
-		expect(input().placeholder).toBe("Answer the agent's question");
+		expect(input().placeholder).toBe("Message the agent — its question stays open");
 
 		fireEvent.click(options[1]);
 		// The host takes the option's text from its own record, by index, for this very question (review 2576 W2).
@@ -1441,23 +1557,137 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		expect(screen.getAllByTestId("harness-user-message").map((bubble) => bubble.querySelector("p")?.textContent)).toEqual(["set it up"]);
 	});
 
-	it("offers Other…, which moves to the message box for an answer in the user's own words (H8 item 7)", async () => {
+	it("sends a message typed in the composer beside the question, never as its answer, and keeps the same card", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
 		renderView();
-		const group = (await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement;
-		fireEvent.click(within(group).getByRole("button", { name: "Other…" }));
-		expect(document.activeElement).toBe(input());
+		await screen.findByRole("group", { name: "The agent asks" });
+		// The text of an option, typed in the composer, is still a message to the agent, not a pick.
+		fireEvent.change(input(), { target: { value: "SQLite" } });
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "SQLite" }));
 		expect(request.answerHarnessQuestion).not.toHaveBeenCalled();
+		// The host says the turn runs beside the question: the card stays, its answers wait for the turn.
+		push({ runId: "run-1", kind: "turn-started", prompt: "SQLite", at: "", question });
+		const card = within(group() as HTMLElement);
+		expect(card.getAllByRole("button").map((button) => button.textContent)).toEqual(["Postgres", "SQLite", "Other…"]);
+		expect(card.getByRole("button", { name: "Postgres" })).toBeDisabled();
+		expect(screen.getByTestId("harness-question-wait")).toHaveTextContent("You can answer once the agent finishes replying");
+		expect(card.getByRole("button", { name: "Postgres" })).toHaveAttribute("aria-describedby", screen.getByTestId("harness-question-wait").id);
+		// The message shows as the user's own bubble, not folded into the question as its answer.
+		expect(screen.getAllByTestId("harness-question").filter((q) => q.hasAttribute("data-answered"))).toHaveLength(1);
+		push({ runId: "run-1", kind: "turn-ended", outcome: "completed" });
+		await waitFor(() => expect(within(group() as HTMLElement).getByRole("button", { name: "Postgres" })).toBeEnabled());
+		expect(screen.queryByTestId("harness-question-wait")).toBeNull();
 	});
 
-	it("offers Write an answer for a question with no options (H8 item 7)", async () => {
+	it("keeps a stored message sent beside the question as its own bubble, and folds the later marked answer", async () => {
+		const ask = asking("ask-1", "Which port?", ["3000", "8080"]);
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					ask,
+					{ id: "u2", role: "user" as const, text: "8080 is busy?", at: "", question: { kind: "aside" as const, toolCallId: "ask-1" } },
+					{ id: "a2", role: "assistant" as const, blocks: [{ kind: "text" as const, text: "No, it is free." }], at: "" },
+					{ id: "u3", role: "user" as const, text: "8080", at: "", question: { kind: "answer" as const, toolCallId: "ask-1" } },
+				],
+			}),
+		);
+		renderView();
+		const card = await screen.findByTestId("harness-question");
+		expect(card).toHaveAttribute("data-answered", "true");
+		expect(within(card).getByTestId("harness-question-chosen")).toHaveTextContent("8080");
+		expect(screen.getAllByTestId("harness-user-message").map((bubble) => bubble.querySelector("p")?.textContent)).toEqual(["8080 is busy?"]);
+	});
+
+	it("offers Other…, which opens an answer field in the card, sends on Enter, and keeps Shift+Enter and IME for the text (H8 item 7)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		const card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		expect(screen.queryByTestId("harness-question-answer-field")).toBeNull();
+		fireEvent.click(card.getByRole("button", { name: "Other…" }));
+		const field = card.getByRole("textbox", { name: "Your answer" });
+		await waitFor(() => expect(document.activeElement).toBe(field));
+		expect(card.getByRole("button", { name: "Send answer" })).toBeDisabled();
+		fireEvent.change(field, { target: { value: "  MariaDB  " } });
+		fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+		fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+		expect(request.answerHarnessQuestion).not.toHaveBeenCalled();
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, toolCallId: "ask-2", text: "MariaDB" }));
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+		expect(input().value).toBe("");
+	});
+
+	it("closes an empty answer field on Escape and gives focus back to Other…", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		const card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		fireEvent.click(card.getByRole("button", { name: "Other…" }));
+		fireEvent.keyDown(card.getByRole("textbox", { name: "Your answer" }), { key: "Escape" });
+		const other = card.getByRole("button", { name: "Other…" });
+		await waitFor(() => expect(document.activeElement).toBe(other));
+		fireEvent.click(other);
+		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "draft" } });
+		fireEvent.keyDown(card.getByRole("textbox", { name: "Your answer" }), { key: "Escape" });
+		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveValue("draft");
+	});
+
+	it("keeps an unsent answer through a task switch and a turn beside the question, and forgets it once sent", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		let card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		fireEvent.click(card.getByRole("button", { name: "Other…" }));
+		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "half an ans" } });
+		cleanup();
+		renderView();
+		card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveValue("half an ans");
+		push({ runId: "run-1", kind: "turn-started", prompt: "unrelated", at: "", question });
+		card = within(group() as HTMLElement);
+		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveValue("half an ans");
+		// Still editable while the turn runs; only sending waits, and the hint says so.
+		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "half an answe" } });
+		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveValue("half an answe");
+		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveAttribute("aria-describedby", screen.getByTestId("harness-question-wait").id);
+		expect(card.getByRole("button", { name: "Send answer" })).toBeDisabled();
+		fireEvent.keyDown(card.getByRole("textbox", { name: "Your answer" }), { key: "Enter" });
+		expect(request.answerHarnessQuestion).not.toHaveBeenCalled();
+		push({ runId: "run-1", kind: "turn-ended", outcome: "completed" });
+		await waitFor(() => expect(screen.queryByTestId("harness-question-wait")).toBeNull());
+		card = within(group() as HTMLElement);
+		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "half an answer" } });
+		await waitFor(() => expect(card.getByRole("button", { name: "Send answer" })).toBeEnabled());
+		fireEvent.click(card.getByRole("button", { name: "Send answer" }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, toolCallId: "ask-2", text: "half an answer" }));
+		cleanup();
+		renderView();
+		card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		expect(card.queryByRole("textbox", { name: "Your answer" })).toBeNull();
+	});
+
+	it("keeps the typed answer when it is not sent", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		request.answerHarnessQuestion.mockRejectedValueOnce(new Error("disk full"));
+		renderView();
+		const card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		fireEvent.click(card.getByRole("button", { name: "Other…" }));
+		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "MariaDB" } });
+		fireEvent.click(card.getByRole("button", { name: "Send answer" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Not sent: disk full");
+		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveValue("MariaDB");
+	});
+
+	it("shows the answer field at once for a question with no options (H8 item 7)", async () => {
 		const free = { toolCallId: "ask-3", question: "What should it be called?", options: [] };
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [asking("ask-3", free.question, undefined)], question: free }));
 		renderView();
-		const group = (await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement;
-		expect(within(group).getAllByRole("button").map((button) => button.textContent)).toEqual(["Write an answer"]);
-		fireEvent.click(within(group).getByRole("button", { name: "Write an answer" }));
-		expect(document.activeElement).toBe(input());
+		const card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		expect(card.getAllByRole("button").map((button) => button.textContent)).toEqual(["Send answer"]);
+		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "dev3" } });
+		fireEvent.keyDown(card.getByRole("textbox", { name: "Your answer" }), { key: "Escape" });
+		expect(card.getByRole("textbox", { name: "Your answer" })).toBeInTheDocument();
+		fireEvent.click(card.getByRole("button", { name: "Send answer" }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, toolCallId: "ask-3", text: "dev3" }));
 	});
 
 	it("shows an ask_user call pi refused as a failed tool, not a question", async () => {
@@ -2178,6 +2408,9 @@ describe("composer commands and skills (H8 item 6)", () => {
 		const meter = screen.getByTestId("harness-usage-meter");
 		// Beside "context left" the number is the context's fill (50k), not the session's 53k with cache reads.
 		await waitFor(() => expect(meter).toHaveAccessibleName(/^Usage: 50k tok\s*,\s*75% context left\s*,\s*\$0\.43$/));
+		const sector = meter.querySelector('circle[pathLength="100"]');
+		expect(sector).toHaveAttribute("stroke-dasharray", "25 100");
+		expect(sector).toHaveAttribute("stroke-width", "6.7");
 		// The chip names the model only: the context lives in the meter.
 		expect(screen.getByTestId("harness-settings-chip")).not.toHaveTextContent("%");
 		type("/usage");
@@ -2194,6 +2427,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 13_000, output: 900, cacheRead: 41_000, cacheWrite: 0 }, contextTokens: 60_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.5, subscription: false, replies: 4, freedTokens: 0, contextFreed: 0 });
 		push({ kind: "turn-ended", runId: "run-9", outcome: "settled" });
 		await waitFor(() => expect(usage).toHaveTextContent("60k of 200k · 70% left"));
+		expect(sector).toHaveAttribute("stroke-dasharray", "30 100");
 		expect(meter).toHaveAccessibleName(/^Usage: 60k tok\s*,\s*70% context left\s*,\s*\$0\.50$/);
 	});
 
@@ -2985,8 +3219,7 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		await screen.findByText("third part");
 		expect(glyphOf(screen.getByTestId("harness-traffic-message"))).toBe("coordinator");
 		expect(screen.getAllByTestId("harness-user-message").map(glyphOf)).toEqual(["you", "you"]);
-		// Text badges, not icons: CO / YOU / AG, each spelled out on hover.
-		expect(screen.getAllByTestId("harness-row-glyph").map((badge) => badge.textContent)).toEqual(["CO", "You", "AG", "You", "AG"]);
+		expect(screen.getAllByTestId("harness-row-glyph").map((badge) => badge.querySelector("svg")?.getAttribute("data-harness-icon"))).toEqual(["network", "user", "bot", "user", "bot"]);
 		expect(screen.getAllByTestId("harness-row-glyph")[0].getAttribute("title")).toBe("Coordinator");
 		expect(screen.getAllByTestId("harness-agent-message").map(glyphOf)).toEqual(["agent", null, "agent"]);
 		const times = screen.getAllByTestId("harness-row-time");
@@ -3294,7 +3527,12 @@ describe("tool steps as one group (parity slice 7)", () => {
 		// The state word is gone from sight but still read out.
 		expect(within(row("bash", "bun test")).queryByText("Failed")).toBeNull();
 		expect(row("bash", "bun test").querySelector(".sr-only")).toHaveTextContent("Failed");
-		expect(screen.getByTestId("harness-thinking")).toHaveTextContent("Thought for 8s");
+		const thought = screen.getByTestId("harness-thinking");
+		expect(within(thought).getByRole("button")).toHaveAccessibleName("Thought for 8s");
+		expect(thought.querySelector('[data-harness-icon="sparkles"]')).toHaveAttribute("aria-hidden", "true");
+		expect(toggle.querySelector('[data-harness-icon="list-collapse"]')).toHaveAttribute("aria-hidden", "true");
+		expect(row("bash", "bun test").querySelector('[data-harness-icon="triangle-alert"]')).toBeInTheDocument();
+		expect(row("read", "src/a.ts").querySelector('[data-harness-icon="check-check"]')).toBeInTheDocument();
 	});
 
 	it("keeps a failure nobody redid open and unfixed, and frames a lone call without a header", async () => {
@@ -3842,5 +4080,91 @@ describe("taking a pending steer back for editing", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+describe("the conversation's text size", () => {
+	beforeEach(() => {
+		localStorage.removeItem(CHAT_TEXT_SCALE_KEY);
+		_resetChatTextScale();
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u1", role: "user", text: "Show me a table", at: "" },
+					{ id: "a1", role: "assistant", blocks: [{ kind: "text", text: "| a | b |\n|---|---|\n| 1 | 2 |" }], at: "" },
+				],
+			}),
+		);
+	});
+
+	const stream = () => screen.getByTestId("harness-stream");
+	const scaleOf = (el: HTMLElement) => el.style.getPropertyValue("--dev3-text-scale");
+	async function openSettings() {
+		await userEvent.click(screen.getByTestId("harness-settings-chip"));
+		return screen.getByTestId("harness-text-size");
+	}
+
+	it("sets no scale at 100%, so the chat renders as before", async () => {
+		renderView();
+		await screen.findByText("Show me a table");
+		expect([scaleOf(stream()), scaleOf(input())]).toEqual(["", ""]);
+	});
+
+	it("scales the transcript and the message box together from the settings panel", async () => {
+		renderView();
+		await screen.findByText("Show me a table");
+		const control = await openSettings();
+		await userEvent.click(within(control).getByRole("button", { name: "Larger text" }));
+		expect([scaleOf(stream()), scaleOf(input())]).toEqual(["1.1", "1.1"]);
+	});
+
+	it("keeps the draft while the size changes", async () => {
+		renderView();
+		await screen.findByText("Show me a table");
+		await userEvent.type(input(), "half a thought");
+		const control = await openSettings();
+		await userEvent.click(within(control).getByRole("button", { name: "Smaller text" }));
+		expect(input().value).toBe("half a thought");
+	});
+
+	it("keeps the panel open and focus on the button at the largest size", async () => {
+		localStorage.setItem(CHAT_TEXT_SCALE_KEY, "1.4");
+		_resetChatTextScale();
+		renderView();
+		await screen.findByText("Show me a table");
+		const control = await openSettings();
+		const larger = within(control).getByRole("button", { name: "Larger text" });
+		await userEvent.click(larger);
+		await userEvent.click(larger);
+		expect([larger.getAttribute("aria-disabled"), document.activeElement === larger, screen.getByTestId("harness-settings-chip").getAttribute("aria-expanded")]).toEqual(["true", true, "true"]);
+	});
+
+	it("says the new size to a screen reader", async () => {
+		renderView();
+		await screen.findByText("Show me a table");
+		const control = await openSettings();
+		await userEvent.click(within(control).getByRole("button", { name: "Larger text" }));
+		expect(within(control).getByTestId("harness-text-size-status")).toHaveTextContent("Text size 110%");
+	});
+
+	it("brings a chosen size to the next dev3 task it opens", async () => {
+		localStorage.setItem(CHAT_TEXT_SCALE_KEY, "1.3");
+		_resetChatTextScale();
+		renderView();
+		await screen.findByText("Show me a table");
+		expect(scaleOf(stream())).toBe("1.3");
+	});
+
+	it("resets to 100% from the readout, and the readout then does nothing", async () => {
+		localStorage.setItem(CHAT_TEXT_SCALE_KEY, "0.8");
+		_resetChatTextScale();
+		renderView();
+		await screen.findByText("Show me a table");
+		const control = await openSettings();
+		const reset = within(control).getByRole("button", { name: "80%" });
+		expect(reset).toHaveAccessibleDescription("Reset text size to 100%");
+		await userEvent.click(reset);
+		await userEvent.click(reset);
+		expect([scaleOf(stream()), reset.textContent, reset.getAttribute("aria-disabled"), localStorage.getItem(CHAT_TEXT_SCALE_KEY)]).toEqual(["", "100%", "true", null]);
 	});
 });

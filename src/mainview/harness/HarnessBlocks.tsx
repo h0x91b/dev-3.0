@@ -1,6 +1,9 @@
+import { HarnessIcon } from "./HarnessIcon";
+import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { createContext, memo, type ReactNode, useContext, useEffect, useId, useState } from "react";
 import type { HarnessToolResult } from "../../shared/harness-conversation";
 import Tooltip from "../components/Tooltip";
+import { HARNESS_MEASURE, HARNESS_NO_FIT } from "./column";
 import { ContextMarker } from "./ContextMarker";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
@@ -113,9 +116,11 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 				className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-3 hover:bg-raised-hover hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:size-[44px] [@media(pointer:coarse)]:size-[44px]"
 				data-testid="harness-tool-copy"
 			>
-				<svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-					{copied ? <path d="M3 8.5l3 3 7-7" /> : <><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></>}
-				</svg>
+				{copied ? <HarnessIcon name="check-check" className="size-3.5" /> : (
+					<svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+						<rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" />
+					</svg>
+				)}
 			</button>
 		</Tooltip>
 	);
@@ -130,9 +135,9 @@ function StatusGlyph({ state }: { state: ToolState }) {
 				<path d="M8 5v3.2l2 1.3" />
 			</svg>
 		);
-	const glyph = state === "done" ? "✓" : state === "failed" ? "✕" : "–";
-	const tone = state === "done" ? "text-success" : state === "failed" ? "text-danger" : "text-fg-muted";
-	return <span aria-hidden="true" className={`w-3 shrink-0 text-center text-xs ${tone}`}>{glyph}</span>;
+	if (state === "done") return <HarnessIcon name="check-check" className="size-3 shrink-0 text-success" />;
+	if (state === "failed") return <HarnessIcon name="triangle-alert" className="size-3 shrink-0 text-danger" />;
+	return <span aria-hidden="true" className="w-3 shrink-0 text-center text-xs text-fg-muted">–</span>;
 }
 
 const BOX = "overflow-auto rounded-md bg-raised px-2.5 py-2 font-mono text-xs leading-relaxed text-fg-2";
@@ -206,7 +211,8 @@ export function ToolHeadline({ name, args, result, state, wrap = false }: Pick<T
 		<>
 			<StatusGlyph state={state} />
 			<span className="shrink-0 rounded-md bg-edge/30 px-1.5 py-px font-mono text-micro font-semibold leading-4 text-fg-2">{visibleApprovalText(name)}</span>
-			<span className={`min-w-0 flex-1 font-mono text-xs text-fg ${wrap ? "break-all font-semibold" : "truncate"}`}>
+			{/* `wrap` is the dock tab's heading, which keeps the inspector's 12 px; a row in the stream reads at 13 px. */}
+			<span className={`min-w-0 flex-1 font-mono text-fg ${wrap ? "break-all text-xs font-semibold" : "truncate text-sm-plus"}`}>
 				{word && <span className="sr-only">{word}: </span>}
 				{toolSummary(name, args)}
 			</span>
@@ -274,7 +280,7 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 	return (
 		<>
 			{path && (
-				<TaskRefScopeContext.Provider value={{ projectId, taskId }}>
+				<TaskRefScopeContext.Provider value={{ projectId, taskId: harnessOwnerTaskId(taskId) }}>
 					<p className="min-w-0 text-xs">
 						<PathLink path={path}>
 							<span className="font-mono text-fg-2">{visibleApprovalText(path)}</span>
@@ -408,7 +414,7 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 				>
 					<StatusGlyph state={state} />
 					<span className="rounded-md bg-edge/30 px-1.5 py-px font-mono text-micro font-semibold leading-4 text-fg-2">{visibleApprovalText(name)}</span>
-					<span className="min-w-0 truncate font-mono text-xs text-fg">
+					<span className="min-w-0 truncate font-mono text-sm-plus text-fg">
 						{word && <span className="sr-only">{word}: </span>}
 						{toolSummary(name, args)}
 					</span>
@@ -430,8 +436,8 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 						chevron
 					)}
 				</button>
-				{failureLine && <p className="truncate pb-1 pl-[2.125rem] pr-2 font-mono text-xs text-danger" data-testid="harness-tool-failure">{visibleBidi(failureLine)}</p>}
-				{latestLine && <p className="truncate pb-1 pl-[2.125rem] pr-2 font-mono text-xs text-fg-3" data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
+				{failureLine && <p className={`${HARNESS_NO_FIT} truncate pb-1 pl-[2.125rem] pr-2 font-mono text-sm-plus text-danger`} data-testid="harness-tool-failure">{visibleBidi(failureLine)}</p>}
+				{latestLine && <p className={`${HARNESS_NO_FIT} truncate pb-1 pl-[2.125rem] pr-2 font-mono text-sm-plus text-fg-3`} data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
 				{body}
 			</div>
 		);
@@ -458,8 +464,8 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 				{/* The chevron promises an inline body; a row that opens a tab has none. */}
 				{!asTab && chevron}
 			</button>
-			{failureLine && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-danger" data-testid="harness-tool-failure">{visibleBidi(failureLine)}</p>}
-			{latestLine && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-fg-3" data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
+			{failureLine && <p className={`${HARNESS_NO_FIT} truncate px-2.5 pb-1.5 font-mono text-sm-plus text-danger`} data-testid="harness-tool-failure">{visibleBidi(failureLine)}</p>}
+			{latestLine && <p className={`${HARNESS_NO_FIT} truncate px-2.5 pb-1.5 font-mono text-sm-plus text-fg-3`} data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
 			{body}
 		</div>
 	);
@@ -477,19 +483,12 @@ interface ThinkingCardProps {
 	durationMs?: number;
 }
 
-const BRAIN = (
-	<>
-		<path d="M6 2.5a2.2 2.2 0 0 0-2.2 2.2v.3A2.3 2.3 0 0 0 2.5 9a2.3 2.3 0 0 0 1.8 2.3A2.2 2.2 0 0 0 6.5 13.5H8V2.5z" />
-		<path d="M10 2.5a2.2 2.2 0 0 1 2.2 2.2v.3A2.3 2.3 0 0 1 13.5 9a2.3 2.3 0 0 1-1.8 2.3 2.2 2.2 0 0 1-2.2 2.2H8" />
-	</>
-);
-
 export const ThinkingCard = memo(function ThinkingCard({ text, projectId, taskId, redacted = false, shortened = false, streaming = false, durationMs }: ThinkingCardProps) {
 	const t = useT();
 	const [locale] = useLocale();
 	const bodyId = useId();
 	const [open, setOpen] = useState(false);
-	if (redacted) return <p className="text-xs text-fg-muted" data-testid="harness-thinking-hidden">{t("harness.thinkingHidden")}</p>;
+	if (redacted) return <p className="text-sm-plus text-fg-muted" data-testid="harness-thinking-hidden">{t("harness.thinkingHidden")}</p>;
 	const label = streaming ? t("harness.thinking") : durationMs !== undefined ? t("harness.thoughtFor", { duration: formatDuration(durationMs, locale, { whole: true }) }) : t("harness.thought");
 	return (
 		<div className="min-w-0" data-testid="harness-thinking">
@@ -498,11 +497,9 @@ export const ThinkingCard = memo(function ThinkingCard({ text, projectId, taskId
 				aria-expanded={open}
 				aria-controls={bodyId}
 				onClick={() => setOpen((value) => !value)}
-				className="group/think -mx-1 flex min-h-7 items-center gap-1.5 rounded-md px-1 text-xs italic text-fg-3 transition-colors hover:text-fg-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
+				className={`group/think -mx-1 flex min-h-7 ${HARNESS_MEASURE} items-center gap-1.5 rounded-md px-1 text-sm-plus italic text-fg-3 transition-colors hover:text-fg-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]`}
 			>
-				<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3.5 shrink-0 ${streaming ? "motion-safe:animate-pulse" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-					{BRAIN}
-				</svg>
+				<HarnessIcon name="sparkles" className={`size-3.5 shrink-0 ${streaming ? "motion-safe:animate-pulse" : ""}`} />
 				{label}
 				{/* The chevron says it opens; it stays faint until the line is hovered or open. */}
 				<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 shrink-0 not-italic transition-[transform,opacity] duration-150 ${open ? "rotate-90 opacity-100" : "opacity-0 group-hover/think:opacity-100 group-focus-visible/think:opacity-100 [@media(hover:none)]:opacity-60"}`} fill="none" stroke="currentColor" strokeWidth="1.5">

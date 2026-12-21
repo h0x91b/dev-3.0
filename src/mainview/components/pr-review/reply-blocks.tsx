@@ -1,3 +1,4 @@
+import { HarnessIcon } from "../../harness/HarnessIcon";
 import { cloneElement, isValidElement, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode, type RefObject } from "react";
 import type { Components } from "streamdown";
 import { useT } from "../../i18n";
@@ -74,8 +75,8 @@ function ReplyCodeCopy({ code, language }: { code: string; language: string }) {
 			data-testid="harness-reply-code-copy"
 		>
 			<span className="dev3-reply-code-icon" aria-hidden="true">
-				<svg viewBox="0 0 16 16" data-icon="copy"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M3 10.5V3.5a1 1 0 0 1 1-1h6.5" /></svg>
-				<svg viewBox="0 0 16 16" data-icon="copied"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
+				<HarnessIcon name="clipboard" data-icon="copy" />
+				<HarnessIcon name="check-check" data-icon="copied" />
 			</span>
 			<span className="dev3-reply-code-label" aria-hidden="true">
 				{labels.map((text, index) => <span key={index} data-on={index === shown || undefined}>{text}</span>)}

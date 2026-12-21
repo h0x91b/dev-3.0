@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type HarnessComposerAccount, type HarnessConversationEvent, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES } from "../../../shared/harness-conversation";
+import { harnessConversationKey } from "../../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../../shared/project-storage";
 import { DEV3_MODE_NEVER_ASK, dev3ConfigId } from "../../../shared/dev3-agent";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
@@ -980,6 +981,311 @@ describe("harness conversations", () => {
 		await settledPushes();
 	});
 
+	describe("turn recovery", () => {
+		const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]).toString("base64");
+		const images = [{ data: png, mimeType: "image/png" }];
+		const text = "Follow-up ".repeat(1100).trim();
+		const pastes = ["exact paste\n```\nmore"];
+		const lost = { outcome: "interrupted", stopCause: "worker-stopped" } as const;
+		const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+		const phase = () => pushes.filter((e) => e.kind === "turn-stats").pop()?.stats.phase;
+		beforeEach(() => {
+			vi.useFakeTimers();
+			vi.setSystemTime(new Date("2026-12-21T12:17:21.063Z"));
+		});
+		afterEach(() => { vi.useRealTimers(); });
+
+		async function orphan(target = task, prompt = text, handoffSummary?: string) {
+			const { conversations } = service({ turnContext: async () => ({ handoffSummary }) }, undefined, null, { deltas: [] });
+			const { runId } = await conversations.send(project, target, prompt, { images, pastes });
+			const dir = harnessTaskDataDir(dev3Home, project, target.id);
+			const file = join(dir, "retry-input.json");
+			const input = readFileSync(file);
+			const records = readFileSync(join(dir, "runs.jsonl"), "utf8").replace(`"pid":${process.pid}`, '"pid":2147483640');
+			release();
+			await tick();
+			expect(existsSync(file)).toBe(false);
+			// Recreate only what the replacement host found after the updater quit during the follow-up.
+			writeFileSync(file, input);
+			writeFileSync(join(dir, "runs.jsonl"), records);
+			await tick(5400);
+			writeFileSync(join(dir, LOCK_FILE), JSON.stringify({ runId, pid: 2147483640, instance: "old", startedAt: "2026-12-21T12:17:21.063Z" }));
+			return runId;
+		}
+
+		it("retries 1/2/4 seconds apart, then leaves one manual action with exact text, image and paste", async () => {
+			const { conversations } = service({}, undefined, null, { deltas: [], result: lost });
+			await conversations.send(project, task, text, { images, pastes });
+			for (const [index, ms] of [1000, 2000, 4000].entries()) {
+				release();
+				await tick();
+				expect(phase()).toMatchObject({ kind: "retrying", attempt: index + 1, maxAttempts: 3, delayMs: ms });
+				await tick(ms - 1);
+				expect(requests).toHaveLength(index + 1);
+				await tick(1);
+				expect(requests[index + 1]).toMatchObject({ prompt: requests[0].prompt, images, retries: index + 1 });
+			}
+			release();
+			await tick(30_000);
+			expect(requests).toHaveLength(4);
+			expect(pushes.filter((e) => e.kind === "turn-ended")).toHaveLength(1);
+			expect(boardChanges.filter((e) => e.change.kind === "ended")).toHaveLength(1);
+			const { recovery } = await conversations.conversation(project, task);
+			expect(recovery).toMatchObject({ action: "retry", reason: "worker", retries: 3, preview: { images: 1 } });
+			expect(recovery?.preview?.text).toHaveLength(MAX_PUSHED_PROMPT_CHARS);
+			expect(JSON.stringify(recovery)).not.toContain(png);
+			const next = service().conversations;
+			expect(await next.retry(project, task, recovery!.runId)).toBe(true);
+			expect(requests[4]).toMatchObject({ prompt: requests[0].prompt, images });
+			release();
+			await tick();
+			expect((await next.conversation(project, task)).recovery).toBeUndefined();
+		});
+
+		it.each([["401 timeout", "auth"], ["400 validation failed", "rejected"], ["insufficient_quota", "rejected"]])("does not restart a permanent failure (%s)", async (error, reason) => {
+			const { conversations } = service({}, undefined, null, { deltas: [], result: { outcome: "error", error } });
+			await conversations.send(project, task, "test");
+			release();
+			await tick(30_000);
+			expect(requests).toHaveLength(1);
+			expect((await conversations.conversation(project, task)).recovery).toMatchObject({ action: "retry", reason, retries: 0 });
+		});
+
+		it("spends only the remaining retry after a provider failure and a worker loss, then settles once", async () => {
+			const { conversations } = service({}, undefined, null, {
+				deltas: [],
+				result: (request) => request.retries ? { outcome: "settled" } : lost,
+			});
+			const { runId } = await conversations.send(project, task, "test");
+			appendLedger(taskDir(), { type: "recovery", runId, at: new Date().toISOString(), state: "attempt", attempt: 2 });
+			release();
+			await tick(3999);
+			expect(requests).toHaveLength(1);
+			await tick(1);
+			expect(requests[1].retries).toBe(3);
+			release();
+			await tick(10_000);
+			expect(requests).toHaveLength(2);
+			expect(pushes.filter((e) => e.kind === "turn-ended")).toMatchObject([{ outcome: "settled" }]);
+			expect((await conversations.conversation(project, task)).recovery).toBeUndefined();
+		});
+
+		it("resumes the update once at boot, never from a read, accounting for a retry already in flight", async () => {
+			const runId = await orphan();
+			appendLedger(taskDir(), { type: "recovery", runId, state: "attempt", attempt: 1, at: new Date().toISOString() });
+			const { conversations } = service();
+			expect((await conversations.conversation(project, task)).interrupted).toBe(true);
+			expect(requests).toHaveLength(1);
+			expect(await conversations.recoverAtBoot(project, task)).toBe(true);
+			expect(await service().conversations.recoverAtBoot(project, task)).toBe(false);
+			await tick(1999);
+			expect(requests).toHaveLength(1);
+			await tick(1);
+			expect(requests[1]).toMatchObject({ prompt: requests[0].prompt, images, retries: 2 });
+			release();
+			await tick();
+			expect(await conversations.recoverAtBoot(project, task)).toBe(false);
+			expect(await conversations.retry(project, task, runId)).toBe(false);
+			expect(requests).toHaveLength(2);
+		});
+
+		it("lets a manual resend win while update recovery checks the task, even if the resend already finished", async () => {
+			const old = await orphan();
+			let unblock!: () => void;
+			const ready = new Promise<void>((resolve) => { unblock = resolve; });
+			const delayed = service({ liveTask: async () => { await ready; return task; } }).conversations;
+			const pending = delayed.recoverAtBoot(project, task);
+			await tick();
+			const manual = service().conversations;
+			await manual.send(project, task, text, { images, pastes });
+			release();
+			await tick();
+			unblock();
+			await tick(8000);
+			expect(await pending).toBe(false);
+			expect(await delayed.retry(project, task, old)).toBe(false);
+			expect(requests).toHaveLength(2);
+			expect(requests[1].retries).toBeUndefined();
+			expect((await manual.conversation(project, task)).recovery).toBeUndefined();
+		});
+
+		it("never queues a second copy of a manual resend during update backoff", async () => {
+			const old = await orphan();
+			const { conversations } = service();
+			expect(await conversations.recoverAtBoot(project, task)).toBe(true);
+			const { runningRunId } = await conversations.conversation(project, task);
+			expect(await conversations.steer(project, task, text, { images, pastes })).toEqual({ mode: "sent", runId: runningRunId });
+			expect(await service().conversations.steer(project, task, text, { images, pastes })).toEqual({ mode: "sent", runId: runningRunId });
+			expect(await conversations.retry(project, task, old)).toBe(false);
+			expect(steered).toHaveLength(0);
+			await tick(1000);
+			release();
+			await tick(8000);
+			expect(requests).toHaveLength(2);
+			expect((await conversations.conversation(project, task)).queue.items).toHaveLength(0);
+		});
+
+		it.each(["output", "tool"])("holds for review after the host saw %s even if the worker died before its final record", async (kind) => {
+			const { conversations } = service({}, undefined, null, {
+				deltas: kind === "output" ? ["partial"] : [],
+				events: kind === "tool" ? [{ type: "tool_execution_start", toolCallId: "write", toolName: "write", args: {} }] : [],
+				result: lost,
+			});
+			const { runId } = await conversations.send(project, task, "test");
+			release();
+			await tick(30_000);
+			expect(requests).toHaveLength(1);
+			expect((await conversations.conversation(project, task)).recovery?.action).toBe("review");
+			expect(await conversations.retry(project, task, runId)).toBe(false);
+		});
+
+		it("keeps the server deadline and the same attempt across a second restart", async () => {
+			const runId = await orphan();
+			const at = new Date().toISOString();
+			appendLedger(taskDir(), { type: "recovery", runId, at, state: "waiting", attempt: 2, due: Date.now() + 12_000 });
+			const { conversations } = service();
+			expect(await conversations.recoverAtBoot(project, task)).toBe(true);
+			await tick(11_999);
+			expect(requests).toHaveLength(1);
+			await tick(1);
+			expect(requests[1].retries).toBe(2);
+			release();
+			await tick();
+		});
+
+		it("does not trust changed image bytes, a replaced prompt or a live owner without a lock", async () => {
+			const runId = await orphan();
+			const { conversations } = service();
+			const dir = taskDir();
+			const records = readFileSync(join(dir, "runs.jsonl"), "utf8");
+			rmSync(join(dir, LOCK_FILE));
+			writeFileSync(join(dir, "runs.jsonl"), records.replace("2147483640", String(process.pid)));
+			expect(await conversations.recoverAtBoot(project, task)).toBe(false);
+			writeFileSync(join(dir, "runs.jsonl"), records);
+			const at = "2026-12-21T12:17:21.300Z";
+			writeFileSync(join(dir, "fixture_dev3-t1.jsonl"), JSON.stringify({ type: "message", id: "u", parentId: null, timestamp: at, message: { role: "user", content: "different" } }) + "\n");
+			expect(await conversations.retry(project, task, runId)).toBe(false);
+			rmSync(join(dir, "fixture_dev3-t1.jsonl"));
+			writeFileSync(join(dir, "retry-input.json"), JSON.stringify({ text, images: [], pastes }));
+			expect((await conversations.conversation(project, task)).recovery?.action).toBe("review");
+			expect(await conversations.retry(project, task, runId)).toBe(false);
+			expect(requests).toHaveLength(1);
+		});
+
+		it("does not recover automatically when the chat's handoff went missing during restart", async () => {
+			const chat = { ...task, id: harnessConversationKey(task.id, "a") };
+			const runId = await orphan(chat, text, "earlier context");
+			const { conversations } = service({ liveTask: async () => chat });
+			await expect(conversations.recoverAtBoot(project, chat)).rejects.toThrow("no longer available");
+			await tick(10_000);
+			expect(requests).toHaveLength(1);
+			expect((await conversations.conversation(project, chat)).recovery?.runId).toBe(runId);
+		});
+
+		it("keeps retries, locks, images and Stop isolated for two conversations in the same worktree", async () => {
+			const first = { ...task, id: harnessConversationKey(task.id, "a") };
+			const second = { ...task, id: harnessConversationKey(task.id, "b") };
+			const oldFirst = await orphan(first, "first conversation", "earlier context");
+			const oldSecond = await orphan(second, "second conversation");
+			const { conversations } = service({
+				liveTask: async ({ taskId }) => [first, second].find((chat) => chat.id === taskId) ?? null,
+				turnContext: async ({ taskId }) => taskId === first.id ? { handoffSummary: "earlier context" } : {},
+			});
+			expect(await conversations.retry(project, second, oldFirst)).toBe(false);
+			expect(await conversations.retry(project, first, oldSecond)).toBe(false);
+			expect(await conversations.recoverAtBoot(project, first)).toBe(true);
+			expect(await conversations.recoverAtBoot(project, second)).toBe(true);
+			const secondRun = (await conversations.conversation(project, second)).runningRunId!;
+			expect(conversations.abort(first.id, "user", secondRun)).toBe(false);
+			expect(conversations.abort(second.id, "user", secondRun)).toBe(true);
+			await tick(1000);
+			expect(requests).toHaveLength(3);
+			expect(requests[2]).toMatchObject({
+				taskId: first.id, sessionId: harnessSessionId(first.id),
+				sessionDir: harnessTaskDataDir(dev3Home, project, first.id),
+				prompt: requests[0].prompt, images, retries: 1, handoffSummary: "earlier context",
+			});
+			expect(requests[2].prompt).not.toContain("second conversation");
+			release();
+			await tick(10_000);
+			expect(requests).toHaveLength(3);
+			expect(await conversations.recoverAtBoot(project, second)).toBe(false);
+			expect((await conversations.conversation(project, first)).recovery).toBeUndefined();
+		});
+
+		it("guards a waiting attempt against Stop and delayed Stop for the wrong run, leaving steering queued", async () => {
+			const runId = await orphan();
+			const { conversations } = service();
+			await conversations.recoverAtBoot(project, task);
+			expect(conversations.abort(task.id, "user", runId)).toBe(false);
+			expect((await conversations.steer(project, task, "later")).mode).toBe("queued");
+			const { runningRunId } = await conversations.conversation(project, task);
+			expect(conversations.abort(task.id, "user", runningRunId!)).toBe(true);
+			await tick(30_000);
+			expect(await service().conversations.recoverAtBoot(project, task)).toBe(false);
+			expect(await conversations.conversation(project, task)).toMatchObject({ runningRunId: null, queue: { held: true, items: [{ text: "later" }] } });
+			expect(requests).toHaveLength(1);
+		});
+
+		it.each(["expired", "missing", "partial", "completed", "cancelled", "shutdown", "failed", "steer", "exhausted", "teardown", "account"] as const)("will not automatically replay %s work", async (state) => {
+			const runId = await orphan();
+			const at = new Date().toISOString();
+			if (state === "expired") await tick(310_000);
+			else if (state === "missing") rmSync(join(taskDir(), "retry-input.json"));
+			else if (state === "teardown") liveTask = null;
+			else if (state === "account") liveTask = { ...task, accountId: "removed" };
+			else if (state === "steer") appendLedger(taskDir(), { type: "steer", runId, at, inbox: "st1" });
+			else if (state === "exhausted") appendLedger(taskDir(), { type: "recovery", runId, at, state: "attempt", attempt: 3 });
+			else appendLedger(taskDir(), { type: "recovery", runId, at, state });
+			const { conversations } = service();
+			expect(await conversations.recoverAtBoot(project, task).catch(() => false)).toBe(false);
+			await tick(8000);
+			expect(requests).toHaveLength(1);
+		});
+
+		it("allows one window to retry, preserving the persisted message instead of appending a second user row", async () => {
+			const runId = await orphan();
+			const at = "2026-12-21T12:17:21.300Z";
+			const user = { type: "message", id: "user-entry", parentId: null, timestamp: at, message: { role: "user", content: [{ type: "text", text: requests[0].prompt }, { type: "image", ...images[0] }] } };
+			writeFileSync(join(taskDir(), "fixture_dev3-t1.jsonl"), JSON.stringify(user) + "\n");
+			const a = service().conversations;
+			const b = service().conversations;
+			const results = await Promise.allSettled([a.retry(project, task, runId), a.retry(project, task, runId), b.retry(project, task, runId)]);
+			expect(results.filter((r) => r.status === "fulfilled" && r.value)).toHaveLength(1);
+			expect(requests).toHaveLength(2);
+			expect(requests[1].resumeEntryId).toBe("user-entry");
+			expect(pushes.filter((e) => e.kind === "turn-started").pop()).toMatchObject({ prompt: "" });
+			release();
+			await tick();
+		});
+	});
+
+	it("restores an interrupted update after a follow-up, without sending just because a chat opened", async () => {
+		const { conversations } = service();
+		mkdirSync(taskDir(), { recursive: true });
+		const at = "2026-12-21T12:17:21.063Z";
+		const start = { type: "run-start", runId: "follow", at, pid: 2147483640, instance: "old" } as const;
+		appendLedger(taskDir(), { ...start, runId: "prior", at: "2026-12-21T12:15:01.000Z" });
+		appendLedger(taskDir(), { type: "run-end", runId: "prior", at: "2026-12-21T12:16:03.000Z", piVersion: "", outcome: "settled" });
+		appendLedger(taskDir(), start);
+		writeFileSync(join(taskDir(), LOCK_FILE), JSON.stringify({ ...start, startedAt: at }));
+		writeFileSync(join(taskDir(), "fixture_dev3-t1.jsonl"), JSON.stringify({ type: "message", id: "u2", parentId: null, timestamp: at, message: { role: "user", content: "And the next step?" } }) + "\n");
+		expect(await conversations.conversation(project, task)).toMatchObject({ interrupted: true, recovery: { runId: "follow", action: "retry" } });
+		expect(requests).toEqual([]);
+	});
+
+	it("ignores an old unmatched start after a newer settlement or a new conversation", async () => {
+		const { conversations } = service();
+		mkdirSync(taskDir(), { recursive: true });
+		const start = { type: "run-start", runId: "old", at: "x", pid: 1, instance: "gone" } as const;
+		appendLedger(taskDir(), start);
+		appendLedger(taskDir(), { ...start, runId: "new" });
+		appendLedger(taskDir(), { type: "run-end", runId: "new", at: "x", outcome: "settled", piVersion: "" });
+		expect((await conversations.conversation(project, task)).interrupted).toBe(false);
+		appendLedger(taskDir(), { type: "new-conversation", at: "x", generation: 1 });
+		expect((await conversations.conversation(project, task)).interrupted).toBe(false);
+	});
+
 	it("says a turn was cut short only when the ledger has an unended run that no live dev3 holds", async () => {
 		const { conversations } = service();
 		expect(await conversations.conversation(project, task)).toMatchObject({ interrupted: false, newerVersion: false });
@@ -1480,7 +1786,7 @@ describe("harness conversations", () => {
 			await conversations.drain(project, task);
 			expect(requests.map((request) => request.prompt)).toEqual(["set it up"]);
 
-			await conversations.send(project, task, "Postgres");
+			await conversations.answer(project, task, "call-ask", { option: 0 });
 			expect((await conversations.conversation(project, task)).question).toBeNull();
 			release();
 			await vi.waitFor(() => expect(requests.map((request) => request.prompt)).toEqual(["set it up", "Postgres", "from a peer"]));
@@ -1495,18 +1801,151 @@ describe("harness conversations", () => {
 			release();
 			await settledPushes();
 
-			await expect(conversations.answer(project, task, "call-older", 0)).resolves.toEqual({ answered: false });
-			await expect(conversations.answer(project, task, "call-ask", 2)).rejects.toThrow(/no option 2/);
+			await expect(conversations.answer(project, task, "call-older", { option: 0 })).resolves.toEqual({ answered: false });
+			await expect(conversations.answer(project, task, "call-ask", { option: 2 })).rejects.toThrow(/no option 2/);
+			await expect(conversations.answer(project, task, "call-ask", { text: "   " })).rejects.toThrow(/empty/);
 			expect(requests).toHaveLength(1);
 
-			await expect(conversations.answer(project, task, "call-ask", 1)).resolves.toEqual({ answered: true });
+			await expect(conversations.answer(project, task, "call-ask", { option: 1 })).resolves.toEqual({ answered: true });
 			expect(requests.map((request) => request.prompt)).toEqual(["set it up", "SQLite"]);
+			// Straight after the question, the answer goes as it always did: no note beside it.
+			expect(requests[1].questionNote).toBeUndefined();
 			// A second click, while the answer runs and after it: the question was answered already.
-			await expect(conversations.answer(project, task, "call-ask", 0)).resolves.toEqual({ answered: false });
+			await expect(conversations.answer(project, task, "call-ask", { option: 0 })).resolves.toEqual({ answered: false });
 			release();
 			await settledPushes();
-			await expect(conversations.answer(project, task, "call-ask", 0)).resolves.toEqual({ answered: false });
+			await expect(conversations.answer(project, task, "call-ask", { option: 0 })).resolves.toEqual({ answered: false });
 			expect(requests).toHaveLength(2);
+		});
+
+		describe("a message beside a waiting question", () => {
+			const question = { toolCallId: "call-ask", question: "Which database?", options: ["Postgres", "SQLite"] };
+			const asking = (more: (request: HarnessTurnRequest) => Partial<HarnessTurnResult> = () => ({})) =>
+				service({}, undefined, null, { result: (request) => (request.prompt === "set it up" ? { question } : more(request)) });
+			const turnsEnded = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));
+			const aside = { kind: "aside", toolCallId: "call-ask", question: "Which database?" };
+
+			it("reaches the agent now, told it is not the answer, and leaves the same question waiting", async () => {
+				const { conversations } = asking();
+				await conversations.send(project, task, "set it up");
+				release();
+				await turnsEnded(1);
+
+				await conversations.send(project, task, "unrelated: also bump the version");
+				expect(requests.map((request) => request.prompt)).toEqual(["set it up", "unrelated: also bump the version"]);
+				expect(requests[1].questionNote).toEqual(aside);
+				// While it runs the question still waits, and the view's live turn says so.
+				expect((await conversations.conversation(project, task)).question).toEqual(question);
+				expect(pushes.filter((push) => push.kind === "turn-started")[1]).toMatchObject({ question });
+				release();
+				await turnsEnded(2);
+				expect((await conversations.conversation(project, task)).question).toEqual(question);
+				// The card stays in Has Questions on the same question, not moved to review as if nothing waited.
+				await vi.waitFor(() => expect(boardChanges.filter(({ change }) => change.kind === "ended")).toHaveLength(2));
+				expect(boardChanges.filter(({ change }) => change.kind === "ended")[1].change).toMatchObject({ outcome: "settled", question: "Which database?" });
+
+				// An option's own words typed in the composer are a message too, never the answer.
+				await conversations.send(project, task, "Postgres");
+				expect(requests[2].questionNote).toEqual(aside);
+				release();
+				await turnsEnded(3);
+				expect((await conversations.conversation(project, task)).question).toEqual(question);
+
+				// Only the card's answer answers it, marked as the answer now that other messages came between.
+				await expect(conversations.answer(project, task, "call-ask", { text: "SQLite, with WAL" })).resolves.toEqual({ answered: true });
+				expect(requests[3]).toMatchObject({ prompt: "SQLite, with WAL", questionNote: { ...aside, kind: "answer" } });
+				expect((await conversations.conversation(project, task)).question).toBeNull();
+				release();
+				await turnsEnded(4);
+				expect((await conversations.conversation(project, task)).question).toBeNull();
+				expect(requests).toHaveLength(4);
+			});
+
+			it("takes a steer into a turn beside the question as a steer, and sends the card's answer once", async () => {
+				const { conversations } = asking();
+				await conversations.send(project, task, "set it up");
+				release();
+				await turnsEnded(1);
+
+				await conversations.send(project, task, "unrelated: look at the logs");
+				const steer = await conversations.steer(project, task, "also check the port");
+				expect(steer.mode).toBe("steered");
+				release();
+				await turnsEnded(2);
+				// This worker never hands the steer to pi: it waits in the queue again, behind the question, not as its answer.
+				expect(requests).toHaveLength(2);
+				const waiting = await conversations.conversation(project, task);
+				expect(waiting.question).toEqual(question);
+				expect(waiting.queue.items.map((item) => item.text)).toEqual(["also check the port"]);
+
+				const [first, second] = await Promise.all([conversations.answer(project, task, "call-ask", { option: 1 }), conversations.answer(project, task, "call-ask", { option: 0 })]);
+				expect([first, second].filter((result) => result.answered)).toHaveLength(1);
+				expect(requests[2].prompt).toBe(first.answered ? "SQLite" : "Postgres");
+				release();
+				await turnsEnded(3);
+				await expect(conversations.answer(project, task, "call-ask", { option: 1 })).resolves.toEqual({ answered: false });
+				// Then the steer goes, as a message of its own after the answer.
+				await vi.waitFor(() => expect(requests).toHaveLength(4));
+				expect(requests[3].prompt).toBe("also check the port");
+				expect(requests[3]).not.toHaveProperty("questionNote");
+				release();
+				await turnsEnded(4);
+				expect(requests).toHaveLength(4);
+			});
+
+			it("keeps the question through a stopped or failed turn, and lets the agent's own new question replace it", async () => {
+				const newer = { toolCallId: "call-2", question: "Which port?", options: [] };
+				const { conversations } = asking((request) => (request.prompt === "fails" ? { outcome: "error", error: "boom" } : request.prompt === "ask again" ? { question: newer } : {}));
+				await conversations.send(project, task, "set it up");
+				release();
+				await turnsEnded(1);
+
+				await conversations.send(project, task, "stop me");
+				conversations.abort(task.id);
+				release();
+				await turnsEnded(2);
+				expect((await conversations.conversation(project, task)).question).toEqual(question);
+
+				await conversations.send(project, task, "fails");
+				release();
+				await turnsEnded(3);
+				expect((await conversations.conversation(project, task)).question).toEqual(question);
+
+				await conversations.send(project, task, "ask again");
+				release();
+				await turnsEnded(4);
+				expect((await conversations.conversation(project, task)).question).toEqual(newer);
+				// An answer to the replaced question is stale; free text answers a question with no options.
+				await expect(conversations.answer(project, task, "call-ask", { option: 0 })).resolves.toEqual({ answered: false });
+				await expect(conversations.answer(project, task, "call-2", { text: "8080" })).resolves.toEqual({ answered: true });
+				// Asked by the turn before it, so its answer goes straight after it, bare.
+				expect(requests[requests.length - 1]).toMatchObject({ prompt: "8080" });
+				expect(requests[requests.length - 1].questionNote).toBeUndefined();
+				release();
+				await turnsEnded(5);
+			});
+
+			it("refuses an answer while a turn beside the question runs, and holds the queue until the answer", async () => {
+				const { conversations } = asking();
+				await conversations.send(project, task, "set it up");
+				release();
+				await turnsEnded(1);
+				conversations.queue(project, task, "after the answer");
+				conversations.enqueue(project, task, "from a peer");
+				await conversations.send(project, task, "beside it");
+				await expect(conversations.answer(project, task, "call-ask", { option: 0 })).resolves.toEqual({ answered: false });
+				release();
+				await turnsEnded(2);
+				expect(requests.map((request) => request.prompt)).toEqual(["set it up", "beside it"]);
+
+				await conversations.answer(project, task, "call-ask", { option: 0 });
+				release();
+				await vi.waitFor(() => expect(requests).toHaveLength(4));
+				expect(requests[3].prompt).toContain("after the answer");
+				expect(requests[3].questionNote).toBeUndefined();
+				release();
+				await turnsEnded(4);
+			});
 		});
 
 		describe("approvals (H4b-2a)", () => {
@@ -2382,20 +2821,24 @@ describe("steering a running turn and queueing for after it", () => {
 		await ended(1);
 	});
 
-	it("queues a steer that lands after the run ended on a question, never answering it (review 2735 W2)", async () => {
+	it("sends a steer that lands after the run ended on a question beside it, never answering it (review 2735 W2)", async () => {
 		mkdirSync(taskDir(), { recursive: true });
+		const question = { toolCallId: "q", question: "Which?", options: ["A"] };
 		appendLedger(taskDir(), { type: "run-start", runId: "old", at: "x", pid: 1, instance: "gone" });
-		appendLedger(taskDir(), { type: "run-end", runId: "old", at: "x", outcome: "settled", piVersion: "1.7.0", question: { toolCallId: "q", question: "Which?", options: ["A"] } });
+		appendLedger(taskDir(), { type: "run-end", runId: "old", at: "x", outcome: "settled", piVersion: "1.7.0", question });
 		const { conversations } = service();
 		const result = await conversations.steer(project, task, "typed during the run");
-		expect(result.mode).toBe("queued");
-		expect(requests).toEqual([]);
+		expect(result.mode).toBe("sent");
+		expect(requests.map((request) => [request.prompt, request.questionNote])).toEqual([["typed during the run", { kind: "aside", toolCallId: "q", question: "Which?" }]]);
+		release();
+		await ended(1);
+		expect((await conversations.conversation(project, task)).question).toEqual(question);
+		// A queued message still waits for the answer, and Send now says why it cannot go (review 2735 n7).
+		conversations.queue(project, task, "for after");
 		const view = await conversations.conversation(project, task);
-		expect(view.queue.items.map((item) => item.text)).toEqual(["typed during the run"]);
 		expect(view.queue.waitsFor).toBe("question");
-		// Send now says why it cannot go, instead of doing nothing (review 2735 n7).
 		await expect(conversations.flushQueue(project, task)).rejects.toThrow(HarnessQueueWaitsError);
-		expect(requests).toEqual([]);
+		expect(requests).toHaveLength(1);
 	});
 
 	it("lets the user edit, reorder and take back their own queued messages, never another agent's", async () => {
