@@ -16,7 +16,8 @@ const request = vi.hoisted(() => ({
 	readHarnessImage: vi.fn(async () => ({ dataUrl: null })),
 }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
-vi.mock("../../toast", () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
+const toast = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), success: vi.fn() }));
+vi.mock("../../toast", () => ({ toast }));
 
 installImmediateIntersectionObserver();
 
@@ -75,10 +76,10 @@ describe("the file explorer's Insert path on a dev3 chat", () => {
 		fireEvent.change(input, { target: { value: "look at please" } });
 		input.setSelectionRange(7, 7);
 		insert("src/app.ts ");
-		expect(input.value).toBe("look at src/app.ts  please");
+		expect(input.value).toBe("look at src/app.ts please");
 		input.setSelectionRange(input.value.length, input.value.length);
 		insert("README.md ");
-		expect(input.value).toBe("look at src/app.ts  please README.md ");
+		expect(input.value).toBe("look at src/app.ts please README.md ");
 		await waitFor(() => expect(document.activeElement).toBe(input));
 	});
 
@@ -90,10 +91,12 @@ describe("the file explorer's Insert path on a dev3 chat", () => {
 		expect(pasteTargetKind("t1")).toBe("terminal");
 	});
 
-	it("ignores a path meant for another task, and one sent while the task is hibernated", async () => {
+	it("ignores a path meant for another task, and says why one sent while the task is hibernated does not land", async () => {
 		const input = await renderView({ hibernated: true });
-		insert("src/app.ts ");
 		insert("src/other.ts ", "t2");
+		expect(toast.info).not.toHaveBeenCalled();
+		insert("src/app.ts ");
 		expect(input.value).toBe("");
+		expect(toast.info).toHaveBeenCalledWith("Wake the task to add a path to the message");
 	});
 });

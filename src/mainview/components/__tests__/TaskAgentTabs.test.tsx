@@ -15,6 +15,8 @@ import { SESSION_PANEL_ID } from "../../task-panels/session-panel";
 import TaskPanelInstances from "../../task-panels/TaskPanelInstances";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import TaskWorkspacePane from "../TaskWorkspacePane";
+import { setFileExplorerMode } from "../../file-explorer-prefs";
+import { pasteTargetKind, requestTerminalPaste } from "../../terminal-paste-request";
 
 const request = vi.hoisted(() => ({
 	exitCopyModeAllPanes: vi.fn().mockResolvedValue(undefined),
@@ -46,6 +48,10 @@ vi.mock("../TaskTerminal", async () => {
 		},
 	};
 });
+vi.mock("../FileExplorer", () => ({
+	default: ({ onOpenYazi }: { onOpenYazi?: () => void }) => <div data-testid="explorer-tree" data-yazi={String(!!onOpenYazi)} />,
+	ExplorerRailGlyph: () => null,
+}));
 installImmediateIntersectionObserver();
 
 const ids = { projectId: "project", taskId: "example" };
@@ -391,3 +397,36 @@ describe("a chat that took over from the terminal", () => {
 async function typeUnsentDraft() {
 	await userEvent.setup().type(await composer(), "unsent");
 }
+
+describe("the file explorer beside the terminal and its chats", () => {
+	const migrated = { ...task, primaryChatId: "second" };
+	beforeEach(() => act(() => setFileExplorerMode("pinned")));
+	afterEach(() => act(() => setFileExplorerMode("hidden")));
+
+	it("stays beside a chat tab, keeps tmux mounted across tabs, and inserts a path into the chat on screen", async () => {
+		const user = userEvent.setup();
+		mount();
+		const tmux = screen.getByTestId("tmux");
+		expect(screen.getByTestId("explorer-tree").dataset.yazi).toBe("true");
+		await user.click(await screen.findByRole("tab", { name: "dev3 Agent 1" }));
+		const box = await composer();
+		expect(screen.getByTestId("file-explorer-pinned")).toContainElement(screen.getByTestId("explorer-tree"));
+		expect(screen.getByTestId("file-explorer-pinned").closest("[inert], .hidden")).toBeNull();
+		expect(pasteTargetKind(task.id)).toBe("message");
+		act(() => requestTerminalPaste(task.id, "src/app.ts "));
+		expect(box).toHaveValue("src/app.ts ");
+		await user.click(screen.getByRole("tab", { name: "Terminal Primary" }));
+		expect(screen.getByTestId("tmux")).toBe(tmux);
+		expect(pasteTargetKind(task.id)).toBe("terminal");
+		expect(screen.getAllByTestId("explorer-tree")).toHaveLength(1);
+	});
+
+	it("keeps the explorer, without yazi, once the terminal of a migrated task ended", async () => {
+		mount(migrated);
+		await screen.findByRole("tab", { name: "Terminal", selected: true });
+		act(() => terminal.props?.onEnded?.());
+		await screen.findByRole("tab", { name: "dev3 Agent 2 Primary", selected: true });
+		expect(screen.queryByTestId("tmux")).toBeNull();
+		expect(screen.getByTestId("explorer-tree").dataset.yazi).toBe("false");
+	});
+});

@@ -6,11 +6,11 @@
 
 ## Decision
 
-`TaskWorkspacePane` wraps the standalone dev3 conversation in the same `TerminalCompanion` it gives the terminal, enabled under the same conditions (worktree present, not narrow, not immersive), without `onOpenYazi`. The header's `file-explorer` runtime item no longer excludes dev3 tasks. Insert path keeps its one channel (`terminal-paste-request.ts`): `HarnessComposer` subscribes on its conversation key as a `"message"` target and inserts the text at the caret; `pasteTargetKind` lets the file menu's Insert item read "Insert path in message" there instead of "in terminal". `FileMenuScope`, the extension-facing API, is unchanged.
+`TaskWorkspacePane` wraps the standalone dev3 conversation in the same `TerminalCompanion` it gives the terminal, enabled under the same conditions (worktree present, not narrow, not immersive), without `onOpenYazi`. On a terminal task one companion wraps the terminal panel and every chat tab, so the tree stays put across tabs and after the terminal ends (yazi only while the terminal is mounted); the terminal keeps its single `children` slot, so it never remounts. The header's `file-explorer` runtime item no longer excludes dev3 tasks. Insert path keeps its one channel (`terminal-paste-request.ts`): `HarnessComposer` subscribes on its owner task id as a `"message"` target (a chat tab mounts only while selected, and then the background terminal does not listen) and inserts the text at the caret; `pasteTargetKind` lets the file menu's Insert item read "Insert path in message" there instead of "in terminal". `FileMenuScope`, the extension-facing API, is unchanged.
 
 ## Risks
 
-The inserted path keeps shell quoting (`quoteForShell`), which reads fine to an agent but is not prose. Agent chat tabs inside a terminal task still show no explorer: their key is `<task>~<chat>`, and wrapping them would need a second frame beside the hidden terminal's.
+The inserted path keeps shell quoting (`quoteForShell`), which reads fine to an agent but is not prose. A task whose box cannot take text (hibernated, newer version) answers Insert with a toast instead of the path.
 
 ## Alternatives considered
 

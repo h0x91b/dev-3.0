@@ -223,49 +223,52 @@ function TaskWorkspacePane({
 						/>
 					</div>
 				)}
-				{!standalone && terminalMounted && (
-					<div {...panel()} inert={!!selected} className={selected ? "hidden" : "flex min-w-0 min-h-0 flex-1 flex-col"}>
-						<TerminalCompanion
-							projectId={projectId}
-							taskId={taskId}
-							rootLabel={task?.branchName ?? task?.title ?? ""}
-							enabled={!immersive && !isNarrow && !!task?.worktreePath}
-							onOpenYazi={task ? yazi.launch : undefined}
-							rootSectionLabel={task?.branchName ?? undefined}
-							onEditFolders={() => navigate({ screen: "project-settings", projectId, tab: "project" })}
-						>
-							<TaskTerminal
-								key={taskId}
-								projectId={projectId}
-								taskId={taskId}
-								tasks={tasks}
-								projects={projects}
-								navigate={navigate}
-								dispatch={dispatch}
-								hideInfoPanel
-								background={!!selected}
-								secondary={!!secondary}
-								reopened={reopened}
-								onEnded={secondary ? () => markTaskTerminalEnded(taskId, secondary.id) : undefined}
-							/>
-						</TerminalCompanion>
-						{yazi.dialog}
-					</div>
-				)}
-				{tabbed && chats.map((entry) => (
-					<div key={entry.id} {...panel(entry.id)} className={entry === selected ? "flex min-w-0 min-h-0 flex-1 flex-col" : "hidden"}>
-						{entry === selected && (
-							<HarnessConversationView
-								projectId={projectId}
-								taskId={conversationKey}
-								navigate={navigate}
-								review={task.review}
-								chat={entry}
-								handoffSource={handoffSourceName(task, agents)}
-							/>
+				{!standalone && (
+					// One explorer for the terminal and its chat tabs: switching tabs never moves the tree.
+					<TerminalCompanion
+						projectId={projectId}
+						taskId={taskId}
+						rootLabel={task?.branchName ?? task?.title ?? ""}
+						enabled={!immersive && !isNarrow && !!task?.worktreePath}
+						onOpenYazi={task && terminalMounted ? yazi.launch : undefined}
+						rootSectionLabel={task?.branchName ?? undefined}
+						onEditFolders={() => navigate({ screen: "project-settings", projectId, tab: "project" })}
+					>
+						{terminalMounted && (
+							<div {...panel()} inert={!!selected} className={selected ? "hidden" : "flex min-w-0 min-h-0 flex-1 flex-col"}>
+								<TaskTerminal
+									key={taskId}
+									projectId={projectId}
+									taskId={taskId}
+									tasks={tasks}
+									projects={projects}
+									navigate={navigate}
+									dispatch={dispatch}
+									hideInfoPanel
+									background={!!selected}
+									secondary={!!secondary}
+									reopened={reopened}
+									onEnded={secondary ? () => markTaskTerminalEnded(taskId, secondary.id) : undefined}
+								/>
+								{yazi.dialog}
+							</div>
 						)}
-					</div>
-				))}
+						{tabbed && chats.map((entry) => (
+							<div key={entry.id} {...panel(entry.id)} className={entry === selected ? "flex min-w-0 min-h-0 flex-1 flex-col" : "hidden"}>
+								{entry === selected && (
+									<HarnessConversationView
+										projectId={projectId}
+										taskId={conversationKey}
+										navigate={navigate}
+										review={task.review}
+										chat={entry}
+										handoffSource={handoffSourceName(task, agents)}
+									/>
+								)}
+							</div>
+						))}
+					</TerminalCompanion>
+				)}
 				<TaskDock key={conversationKey} taskId={conversationKey} covered={!!inlineDiffRequest || immersive} canDock={!isNarrow} task={task} dev3={standalone || !!selected} chatTab={!!selected} paneWidth={paneWidth} />
 			</div>
 
