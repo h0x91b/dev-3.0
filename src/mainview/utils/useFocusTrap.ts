@@ -30,12 +30,12 @@ function collect(root: HTMLElement): HTMLElement[] {
  * `aria-activedescendant`, so its options are `tabindex="-1"` and it deliberately
  * yields nothing here. See `utils/overlay-layers.ts`.
  */
-function tabbablePanel(container: HTMLElement): HTMLElement[] | null {
+function tabbablePanel(container: HTMLElement): { panel: HTMLElement; rows: HTMLElement[] } | null {
 	const layers = getTabbableOverlayLayerElements().filter((el) => !container.contains(el));
 	const top = layers[layers.length - 1];
 	if (!top) return null;
 	const rows = collect(top);
-	return rows.length > 0 ? rows : null;
+	return rows.length > 0 ? { panel: top, rows } : null;
 }
 
 /**
@@ -46,7 +46,7 @@ function tabbablePanel(container: HTMLElement): HTMLElement[] | null {
  * controls the panel covers.
  */
 function getFocusable(container: HTMLElement): HTMLElement[] {
-	return tabbablePanel(container) ?? collect(container);
+	return tabbablePanel(container)?.rows ?? collect(container);
 }
 
 const NON_TEXT_INPUT_TYPES = new Set(["button", "submit", "reset", "checkbox", "radio", "file", "image", "range", "color", "hidden"]);
@@ -59,8 +59,14 @@ function visitedByDefaultTab(el: HTMLElement): boolean {
 	return el.isContentEditable;
 }
 
-/** Mounted trap containers, oldest first, and where each one hands focus back on close. */
-const liveContainers = new Set<HTMLElement>();
+/**
+ * Mounted trap containers, each with its stacking stamp (higher = on top), and where
+ * each one hands focus back on close. The stamp is taken at first render, parent
+ * before child; registration runs in layout effects, child first, so its order is not
+ * the stacking order when an outer and an inner dialog mount in one commit.
+ */
+const liveContainers = new Map<HTMLElement, number>();
+let lastTrapStamp = 0;
 const restoreTargets = new WeakMap<HTMLElement, Element | null>();
 
 /**
@@ -72,8 +78,8 @@ function owningTrap(): HTMLElement | undefined {
 	const active = document.activeElement;
 	let owner: HTMLElement | undefined;
 	let newest: HTMLElement | undefined;
-	for (const candidate of liveContainers) {
-		newest = candidate;
+	for (const [candidate, stamp] of liveContainers) {
+		if (!newest || stamp > (liveContainers.get(newest) ?? 0)) newest = candidate;
 		if (active && candidate.contains(active) && (!owner || owner.contains(candidate))) owner = candidate;
 	}
 	return owner ?? newest;
@@ -99,7 +105,7 @@ function resolveRestoreTarget(target: Element | null): Element | null {
 function focusTakenByAnotherTrap(container: HTMLElement): boolean {
 	const active = document.activeElement;
 	if (!active) return false;
-	for (const other of liveContainers) {
+	for (const other of liveContainers.keys()) {
 		if (other !== container && other.contains(active)) return true;
 	}
 	return false;
@@ -141,13 +147,15 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
 	if (previouslyFocused.current === null) {
 		previouslyFocused.current = document.activeElement;
 	}
+	const stamp = useRef(0);
+	if (stamp.current === 0) stamp.current = ++lastTrapStamp;
 
 	// Layout phase, so a dialog that replaces another in one commit is registered
 	// before the replaced dialog's passive cleanup decides whether to restore focus.
 	useLayoutEffect(() => {
 		const container = ref.current;
 		if (!container) return;
-		liveContainers.add(container);
+		liveContainers.set(container, stamp.current);
 		restoreTargets.set(container, previouslyFocused.current);
 		return () => {
 			liveContainers.delete(container);
@@ -169,12 +177,20 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
 		// prevents (this trap's own wrap, a component's handler) moves nothing natively.
 		let nativeTab: KeyboardEvent | null = null;
 
-		/** Focus outside this dialog that belongs to nobody else: no open panel, no other trap. */
+		/**
+		 * Focus that left what owns the ring: the open panel when there is one, else this
+		 * dialog. Overlay layers and dialogs stacked above this one are not escapes; a
+		 * dialog underneath is — typing there would edit what this one covers.
+		 */
 		function escaped(el: Element | null): boolean {
-			if (!container || !el || container.contains(el)) return false;
+			if (!container || !el) return false;
+			const open = tabbablePanel(container);
+			if (open) return !open.panel.contains(el);
+			if (container.contains(el)) return false;
 			if (getOverlayLayerElements().some((layer) => layer.contains(el))) return false;
-			for (const other of liveContainers) {
-				if (other !== container && other.contains(el)) return false;
+			const mine = liveContainers.get(container) ?? 0;
+			for (const [other, stamp] of liveContainers) {
+				if (other !== container && stamp > mine && other.contains(el)) return false;
 			}
 			return true;
 		}
@@ -230,7 +246,7 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
 			// An open panel owns the ring. Focus still on its trigger (or anywhere
 			// else in the dialog) is pulled straight into the panel, so the very
 			// first Tab after opening a popover lands on one of its rows.
-			const panel = tabbablePanel(container);
+			const panel = tabbablePanel(container)?.rows;
 			if (panel && !panel.includes(active as HTMLElement)) {
 				e.preventDefault();
 				(e.shiftKey ? last : first).focus();

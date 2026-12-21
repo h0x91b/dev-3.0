@@ -382,6 +382,46 @@ describe("useFocusTrap", () => {
 			expect(document.activeElement).toBe(screen.getByText("inner-c"));
 		});
 
+		it("gives the first Tab to the inner dialog when both mount in one commit", async () => {
+			const user = userEvent.setup();
+			render(<Outer />);
+			(document.activeElement as HTMLElement | null)?.blur();
+
+			await user.tab();
+			expect(document.activeElement).toBe(screen.getByText("inner-a"));
+		});
+
+		it("catches an escape from the inner dialog into the one underneath", () => {
+			function FieldInner() {
+				const ref = useFocusTrap<HTMLDivElement>();
+				return (
+					<div ref={ref} role="alertdialog" tabIndex={-1}>
+						<button>cancel</button>
+						<input aria-label="inner-field" />
+						<button>accept</button>
+					</div>
+				);
+			}
+			function FieldOuter({ inner }: { inner: boolean }) {
+				const ref = useFocusTrap<HTMLDivElement>();
+				return (
+					<div ref={ref} role="dialog" tabIndex={-1}>
+						<input aria-label="outer-field" />
+						{inner && createPortal(<FieldInner />, document.body)}
+					</div>
+				);
+			}
+			const { rerender } = render(<FieldOuter inner={false} />);
+			rerender(<FieldOuter inner />);
+			const innerField = screen.getByLabelText("inner-field");
+			innerField.focus();
+
+			fireEvent.keyDown(innerField, { key: "Tab", shiftKey: true });
+			screen.getByLabelText("outer-field").focus();
+
+			expect(document.activeElement).toBe(innerField);
+		});
+
 		it("wraps within the inner dialog in both directions", async () => {
 			const user = userEvent.setup();
 			render(<Outer />);
@@ -449,6 +489,18 @@ describe("useFocusTrap", () => {
 
 			expect(document.activeElement).toBe(screen.getByText("middle"));
 			expect(panel.contains(document.activeElement)).toBe(false);
+			cleanup();
+		});
+
+		it("catches a native Tab that leaves the panel for the dialog behind it", () => {
+			const { panel, cleanup } = renderWithPanel(true);
+			const rowTwo = screen.getByText("row two");
+			rowTwo.focus();
+
+			fireEvent.keyDown(rowTwo, { key: "Tab", shiftKey: true });
+			screen.getByText("middle").focus();
+
+			expect(panel.contains(document.activeElement)).toBe(true);
 			cleanup();
 		});
 

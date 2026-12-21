@@ -20,11 +20,13 @@ read the keyboard mode. Such harnesses open windows and take keyboard focus: run
 
 ## 3. Decision
 
-Keep the native move and catch an escape after it. On a Tab nobody prevented, a capture-phase `focusin` outside the
-dialog (not inside an overlay layer, not inside another live trap) is stopped and focus wraps; a `setTimeout(0)`
+Keep the native move and catch an escape after it. On a Tab nobody prevented, a capture-phase `focusin` that left
+what owns the ring (the open panel if any, else the dialog; overlay layers and dialogs stacked above are not escapes,
+a dialog underneath is) is stopped and focus wraps; a `setTimeout(0)`
 check covers focus leaving the page, where no `focusin` fires. The wrap aims at the last (Shift+Tab) / first (Tab)
 element native order stops on (`visitedByDefaultTab`), falling back to the trap's own ends, then to the container if
-the target ignores `focus()`. Only one trap answers a Tab (`owningTrap`: the innermost holding focus, else the newest),
+the target ignores `focus()`. Only one trap answers a Tab (`owningTrap`: the innermost holding focus, else the top one by a stamp taken at first
+render, since layout effects register a child before its parent),
 which also fixes a dialog portalled over another dragging every Tab to the inner one's first element. New Task renders
 its attach button after the description in the DOM, so in browsers that visit buttons Shift+Tab reaches Project.
 
