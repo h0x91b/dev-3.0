@@ -1,7 +1,14 @@
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { harnessSkillBodyFor, SKILL_INLINE_UI_BLOCKS_HARNESS } from "../../../shared/agent-skill-content";
 import { HARNESS_UI_BLOCK_RECIPES, HARNESS_UI_BLOCKS_SKILL_CONTENT } from "../../../shared/harness-ui-blocks-skill";
+import { responseStyleInstruction } from "../../../shared/harness-response-style";
 import { BLOCK_CLASSES, sanitizeBlock } from "../inline-blocks/sanitize";
+
+const cwd = process.cwd();
+const mainviewRoot = cwd.endsWith(join("src", "mainview")) ? cwd : resolve(cwd, "src/mainview");
+const blockCss = readFileSync(resolve(mainviewRoot, "harness/inline-blocks/inline-blocks.css"), "utf8");
 
 /** Class-like tokens in backticks: `card`, `stat-delta up|down`, `li.done|active` (the part after the dot). */
 function taughtClasses(text: string): string[] {
@@ -35,5 +42,38 @@ describe("what the agent is taught matches what the renderer keeps", () => {
 	it("only the harness protocol carries the cheat sheet", () => {
 		expect(harnessSkillBodyFor("worktree")).toContain(SKILL_INLINE_UI_BLOCKS_HARNESS);
 		expect(harnessSkillBodyFor("shared-folder")).toContain(SKILL_INLINE_UI_BLOCKS_HARNESS);
+	});
+});
+
+describe("groups: side-by-side sections in one reply", () => {
+	const start = blockCss.indexOf(".dev3-ui.dev3-block .group {");
+	const groupCss = blockCss.slice(start, blockCss.indexOf("/* On a pane wider than prose", start));
+
+	it("the skill teaches when to group and when not, with recipes for options, findings and workstreams", () => {
+		const groups = HARNESS_UI_BLOCKS_SKILL_CONTENT.split("## Groups")[1].split("## Style")[0];
+		expect(groups).toContain("three across on a wide chat pane, two plus one on a medium one");
+		expect(groups).toMatch(/never guess the screen size/);
+		expect(groups).toMatch(/Steps, cause and effect.*stays prose/);
+		expect(groups).toMatch(/table, code or a long paragraph goes outside the group/i);
+		const titles = HARNESS_UI_BLOCK_RECIPES.filter((recipe) => recipe.html.startsWith('<div class="group">')).map((recipe) => recipe.title);
+		expect(titles).toEqual(["Grouped options", "Grouped findings", "Grouped workstreams"]);
+	});
+
+	it("the system prompt names the class, and Balanced and Rich ask for groups while Minimal stays text-first", () => {
+		expect(SKILL_INLINE_UI_BLOCKS_HARNESS).toContain("`group` (2–3 related sections side by side");
+		for (const level of ["balanced", "rich"] as const) {
+			const text = responseStyleInstruction(level);
+			expect(text).toMatch(/related (but )?independent sections of the same kind/);
+			expect(text).toContain("`group`");
+			expect(text).toMatch(/tables and code (stay )?full width/);
+		}
+		expect(responseStyleInstruction("minimal")).not.toContain("group");
+	});
+
+	it("lays a group out from its own width, at most three across, never from how many children have arrived", () => {
+		expect(groupCss).toMatch(/grid-template-columns: repeat\(auto-fill, minmax\(min\(100%, max\(var\(--b-col-min\), \(100% - 2 \* var\(--b-col-gap\)\) \/ 3\)\), 1fr\)\)/);
+		expect(groupCss.slice(0, groupCss.indexOf("}"))).toMatch(/max-inline-size: calc\(3 \* 48rem/);
+		// A count-based rule would re-flow drawn cards as a streaming group grows.
+		expect(groupCss).not.toMatch(/nth-child|nth-last-child|only-child|auto-fit|@media/);
 	});
 });

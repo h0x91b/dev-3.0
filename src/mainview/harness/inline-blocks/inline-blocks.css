@@ -106,6 +106,30 @@
 .dev3-ui.dev3-block .stack { display: grid; gap: 10px; }
 .dev3-ui.dev3-block .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 10px; }
 
+/* Group: related sibling sections side by side, at most three across, sized from the block's own width (the chat
+   pane, not the window). A card column stays above ~28 characters (16em, so it follows the text size) and never
+   passes the reply's 48rem prose measure. auto-fill keeps empty tracks, so a card streaming in never resizes the ones
+   already drawn. See decisions/2026/12/21/harness-reply-groups.md. */
+.dev3-ui.dev3-block .group {
+	--b-col-min: 16em;
+	--b-col-gap: 12px;
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, max(var(--b-col-min), (100% - 2 * var(--b-col-gap)) / 3)), 1fr));
+	gap: 12px var(--b-col-gap);
+	max-inline-size: calc(3 * 48rem + 2 * var(--b-col-gap));
+}
+/* Plain sections have no panel padding to lose, and no panel to part them: space does it, over twice the inner gap. */
+.dev3-ui.dev3-block .group:not(:has(> :is(.card, .callout))) { --b-col-min: 14.5em; --b-col-gap: 28px; row-gap: 20px; align-items: start; }
+/* While a group streams, a card still arriving keeps its own height instead of an empty frame as tall as the row. */
+.dev3-ui.dev3-block[data-streaming] .group { align-items: start; }
+.dev3-ui.dev3-block .group > * { min-width: 0; margin: 0; }
+.dev3-ui.dev3-block .group > section > * + * { margin-top: 8px; }
+/* What needs the width (a table, code, an explicit `wide`) takes the group's whole row. */
+.dev3-ui.dev3-block .group > :is(.wide, .dev3-block-table, pre) { grid-column: 1 / -1; }
+/* On a pane wider than prose, a lone section keeps the reply's 48rem measure; what lays out across (a group, grid,
+   stats, code, or anything holding one) keeps the block's width. */
+.dev3-ui.dev3-block > :not(.group, .grid, .stats, .wide, .dev3-block-table, pre):not(:has(.group, .grid, .stats, .dev3-block-table, pre)) { max-inline-size: 48rem; }
+
 /* Card: the kit card, a step quieter for a chat column. */
 .dev3-ui.dev3-block .card { padding: 14px 16px; border-radius: 14px; box-shadow: 0 8px 24px rgb(var(--dev3-shadow) / .07); }
 
@@ -217,6 +241,9 @@
 /* Tables scroll inside their own frame; the renderer adds the frame. */
 /* Edge shades show there is more to scroll: the `local` covers ride with the content and hide the `scroll` shades at either end. */
 .dev3-ui.dev3-block .dev3-block-table {
+	/* Like a reply table frame: the prose measure at least, wider only when its columns need it. */
+	width: fit-content;
+	min-width: min(100%, 48rem);
 	max-width: 100%;
 	overflow-x: auto;
 	border-radius: 12px;

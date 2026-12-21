@@ -35,6 +35,12 @@ describe("sanitizeBlock: what is kept", () => {
 		);
 	});
 
+	it("keeps a group and its wide child, and still cleans every section inside it", () => {
+		expect(
+			kept(`<div class="group fixed inset-0" style="columns:3"><div class="card" onclick="x()">A<script>alert(1)</script></div><section>B</section><div class="wide callout info">C</div></div>`),
+		).toBe(`<div className="group"><div className="card">A</div><section>B</section><div className="wide callout info">C</div></div>`);
+	});
+
 	it("maps outer heading levels onto the calm ones", () => {
 		expect(kept("<h1>a</h1><h5>b</h5><h6>c</h6>")).toBe("<h2>a</h2><h4>b</h4><h4>c</h4>");
 	});
