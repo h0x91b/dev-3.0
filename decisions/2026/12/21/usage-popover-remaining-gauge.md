@@ -1,5 +1,7 @@
 # Usage panel: a remaining-capacity gauge, in three groups
 
+Superseded on 2026-12-21 by `decisions/2026/12/21/context-gauge-fills-with-used.md`: the trigger pie and the panel gauge now fill with what is used; the words still say what is left. The three-group layout below still stands.
+
 ## Context
 
 The composer's usage panel listed five equal rows, so the one figure people open it for (how much context is left) read the same as a cumulative token split. Its small pie filled with what was used while the words beside it said what was left.

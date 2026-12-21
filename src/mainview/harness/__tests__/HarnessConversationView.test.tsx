@@ -2494,8 +2494,8 @@ describe("composer commands and skills (H8 item 6)", () => {
 		// Beside "context left" the number is the context's fill (50k), not the session's 53k with cache reads.
 		await waitFor(() => expect(meter).toHaveAccessibleName(/^Usage: 50k tok\s*,\s*75% context left\s*,\s*\$0\.43$/));
 		const sector = meter.querySelector('circle[pathLength="100"]');
-		// The pie shows what is left, as its words and the panel's gauge do.
-		expect(sector).toHaveAttribute("stroke-dasharray", "75 100");
+		// The pie fills with what is used, as the panel's gauge does, while its words say what is left.
+		expect(sector).toHaveAttribute("stroke-dasharray", "25 100");
 		expect(sector).toHaveAttribute("stroke-width", "6.7");
 		// The chip names the model only: the context lives in the meter.
 		expect(screen.getByTestId("harness-settings-chip")).not.toHaveTextContent("%");
@@ -2508,7 +2508,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 		const context = within(usage).getByTestId("harness-usage-context");
 		expect(context).toHaveTextContent("75%left");
 		expect(context).toHaveTextContent("In context now50kof 200k150k free");
-		expect(usage.querySelector(".usage-gauge-arc")).toHaveAttribute("stroke-dasharray", "75 100");
+		expect(usage.querySelector(".usage-gauge-arc")).toHaveAttribute("stroke-dasharray", "25 100");
 		const tokens = within(usage).getByTestId("harness-usage-tokens");
 		expect(tokens).toHaveTextContent("Tokens this session53k");
 		expect(tokens).toHaveTextContent("Input12kOutput800Cache40k");
@@ -2519,7 +2519,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 		push({ kind: "turn-ended", runId: "run-9", outcome: "settled" });
 		await waitFor(() => expect(usage).toHaveTextContent("60kof 200k140k free"));
 		expect(usage).toHaveTextContent("70%left");
-		expect(sector).toHaveAttribute("stroke-dasharray", "70 100");
+		expect(sector).toHaveAttribute("stroke-dasharray", "30 100");
 		expect(meter).toHaveAccessibleName(/^Usage: 60k tok\s*,\s*70% context left\s*,\s*\$0\.50$/);
 	});
 
@@ -2634,7 +2634,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 		const panel = screen.getByTestId("harness-usage");
 		await waitFor(() => expect(panel).toHaveTextContent("4%left"));
 		expect(panel).toHaveClass("usage-popover-danger");
-		expect(panel.querySelector(".usage-gauge-arc.stroke-danger")).toHaveAttribute("stroke-dasharray", "4 100");
+		expect(panel.querySelector(".usage-gauge-arc.stroke-danger")).toHaveAttribute("stroke-dasharray", "96 100");
 		expect(panel).toHaveTextContent("Tokens this session11.8B");
 		expect(panel).toHaveTextContent("Input1.8BOutput12.4MCache9.9B");
 		expect(panel).toHaveTextContent("Freed by the agent's edits~48.2M");
