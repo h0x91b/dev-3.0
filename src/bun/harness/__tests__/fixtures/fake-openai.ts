@@ -245,6 +245,10 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			});
 			const base = { id: "fake", object: "chat.completion.chunk", created: 0, model: body.model };
 			const sse = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
+			// `fake-afold` asks to compact with 100k of its 128k window filled, as an agent near the limit does: dev3's compact
+			// guard lets that request run, while pi itself compacts only past 108.8k.
+			const nearFull = body.model === "fake-afold" && (body.tools ?? []).length > 0 && messageText([...messages].reverse().find((m) => m.role === "user")).startsWith("afold-compact");
+			const usage = (prompt: number) => (nearFull ? { prompt_tokens: 100_000, completion_tokens: 5, total_tokens: 100_005 } : { prompt_tokens: prompt, completion_tokens: 5, total_tokens: prompt + 5 });
 			const toolCalls = (calls: { name: string; args: unknown }[], finish = "tool_calls") => [
 				sse({
 					...base,
@@ -264,11 +268,11 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 						},
 					],
 				}),
-				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
+				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: usage(10) }),
 			];
 			const text = (...chunks: string[]) => [
 				...chunks.map((content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] })),
-				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 } }),
+				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: usage(20) }),
 			];
 			// A read tool's image arrives as a user message after the tool result: still "after a tool".
 			const isPrompt = (m: ChatMessage) =>

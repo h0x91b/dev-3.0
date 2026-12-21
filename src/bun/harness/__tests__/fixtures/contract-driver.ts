@@ -504,6 +504,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-bash", "fake-text", "fake-read-big"].map((id) => ({ id, contextWindow: 100 })) };
 		// GPT Astra as a 1.05M-window provider lists it, and as openai lists it at 272k.
 		models.providers.big = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "gpt-astra", contextWindow: 1_050_000 }, { id: "gpt-astra-mini", contextWindow: 272_000 }] };
+		// pi compacts past 15k of a 20k window: a 25-token reading is far under it, yet leaves no 16k next step, so the compact tool runs.
+		const OWN_COMPACT_MODELS = ["fake-compact", "fake-resume", "fake-compact-ask", "fake-compact-park"];
+		models.providers.tight = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: OWN_COMPACT_MODELS.map((id) => ({ id, contextWindow: 20_000 })) };
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
 		// pi keeps 20k recent tokens by default, which would leave nothing this small to compact.
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
@@ -546,24 +549,28 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const undersized = [await turn("roomy", "one", small("fake-text")), await turn("roomy", "two", small("fake-text"))];
 		// The model's own compact: queued once, refused the second time, run once the turn settles.
 		const before = fake.requests.length;
-		const compacted = await turn("own", "please compact", { provider: "fake", id: "fake-compact" });
+		const compacted = await turn("own", "please compact", { provider: "tight", id: "fake-compact" });
 		// Read as the turn reports: it waits for the compaction it started.
 		const summaries = entries("own").filter((entry) => entry.type === "compaction").map((entry) => entry.summary ?? "");
 		const summaryAsks = fake.requests.slice(before).filter((r) => r.model === "fake-compact" && r.tools.length === 0);
 		// Review 2690 N4: a stop while that compaction runs; the next turn is told it did not happen (W1).
 		const stopFrom = fake.requests.length;
-		const stoppedCompact = await turn("own-stop", "please compact slowly", { provider: "fake", id: "fake-compact" }, undefined, async (runId) => {
+		const stoppedCompact = await turn("own-stop", "please compact slowly", { provider: "tight", id: "fake-compact" }, undefined, async (runId) => {
 			await waitFor(() => fake.requests.slice(stopFrom).some((r) => r.model === "fake-compact" && r.tools.length === 0), "the slow summary request");
 			worker.abort(runId, 10_000);
 		});
 		const notices = entries("own-stop").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice");
 		// The user's check: a chunked file read interrupted by the agent's own compact resumes from the saved line, unasked.
 		writeFileSync(join(worktree, "chunks.txt"), ["line one", "line two", "line three", "line four", "line five"].join("\n"));
-		const resumed = await turn("resume", "read chunks.txt two lines at a time", { provider: "fake", id: "fake-resume" });
+		const resumed = await turn("resume", "read chunks.txt two lines at a time", { provider: "tight", id: "fake-resume" });
 		// Review 2709 W1: compact, then a question. The turn ends waiting for the answer, with no resume after it.
-		const compactAsk = await turn("compact-ask", "compact, then ask me", { provider: "fake", id: "fake-compact-ask" });
+		const compactAsk = await turn("compact-ask", "compact, then ask me", { provider: "tight", id: "fake-compact-ask" });
 		// Review 2709 D1: compact, then a gated call the user must approve. The turn ends parked, with no resume after it.
-		const compactPark = await observe(worker, request({ sessionId: "compact-park", prompt: "compact, then run it", model: { provider: "fake", id: "fake-compact-park" }, approvals: true }));
+		const compactPark = await observe(worker, request({ sessionId: "compact-park", prompt: "compact, then run it", model: { provider: "tight", id: "fake-compact-park" }, approvals: true }));
+		// The same model on a 128k window: 25 tokens leave ample room, so both of its compact calls are declined.
+		const roomyFrom = fake.requests.length;
+		const ownRoomy = await turn("own-roomy", "please compact", { provider: "fake", id: "fake-compact" });
+		const roomySummaryAsks = fake.requests.slice(roomyFrom).filter((r) => r.model === "fake-compact" && r.tools.length === 0).length;
 		// pi's own compaction past the hard limit between a tool call and its reply: the run goes on by itself. Compacting at
 		// 50 %, the 25-token replies stay under it; the big read's result alone passes it.
 		writeFileSync(join(worktree, "big.txt"), "big file line\n".repeat(40));
@@ -599,6 +606,15 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				toolResults: compacted.toolResults,
 				summaries,
 				askedWith: summaryAsks.map((r) => r.lastText.includes("Additional focus: keep the open task list")),
+			},
+			ownRoomy: {
+				outcome: ownRoomy.result.outcome,
+				lastText: ownRoomy.result.lastText,
+				toolResults: ownRoomy.toolResults,
+				summaryAsks: roomySummaryAsks,
+				compactions: entries("own-roomy").filter((entry) => entry.type === "compaction").length,
+				resumes: entries("own-roomy").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
+				notices: entries("own-roomy").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice").length,
 			},
 			resume: {
 				outcome: resumed.result.outcome,

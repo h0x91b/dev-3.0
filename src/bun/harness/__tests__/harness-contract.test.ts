@@ -579,6 +579,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			hard: { outcomes: string[]; compactions: number };
 			roomy: { outcomes: string[]; compactions: number };
 			own: { outcome: string; lastText: string; resumes: number; toolResults: string[]; summaries: string[]; askedWith: boolean[] };
+			ownRoomy: { outcome: string; lastText: string; toolResults: string[]; summaryAsks: number; compactions: number; resumes: number; notices: number };
 			ownStop: { outcome: string; compactions: number; notices: string[]; toldNext: boolean };
 			resume: { outcome: string; lastText: string; toolResults: string[]; compactions: number; resumes: number; users: number };
 			compactAsk: { asked: string | null; compactions: number; resumes: number; stopped: boolean };
@@ -693,6 +694,17 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(own.summaries[0]).toContain("Summary: the user asked twice");
 			expect(own.askedWith.length).toBeGreaterThan(0);
 			expect(own.askedWith).not.toContain(false);
+		});
+
+		it("declines the model's compact while the context has ample room: no summary, no stop, no resume, the work goes on", () => {
+			const { ownRoomy } = output<Out>("context-limits");
+			expect(ownRoomy).toMatchObject({ outcome: "settled", lastText: "done", summaryAsks: 0, compactions: 0, resumes: 0, notices: 0 });
+			// Both calls are declined before anything promises a stop, and each says how much room is left.
+			expect(ownRoomy.toolResults).toHaveLength(2);
+			for (const line of ownRoomy.toolResults) {
+				expect(line).toMatch(/^compact: compact declined, nothing is queued: the context holds \d+ tokens and pi compacts past 109k/);
+				expect(line).toContain("send /compact, which always runs");
+			}
 		});
 
 		it("resumes the agent in the same turn after its own compact: a chunked read goes on from the line the summary saved", () => {

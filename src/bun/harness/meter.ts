@@ -291,7 +291,8 @@ export function meterAt(context: readonly MeterMessage[], end: number, hidden: r
 	return { message, call, contextTokens, contextWindow, costUsd: priced ? cost : null };
 }
 
-function tokens(value: number): string {
+/** A token count as the meter writes it: 950, 12.3k, 272k, 1.1M. */
+export function tokens(value: number): string {
 	if (value < 1_000) return String(value);
 	const thousands = value / 1_000;
 	const k = thousands.toFixed(thousands >= 100 ? 0 : 1);
