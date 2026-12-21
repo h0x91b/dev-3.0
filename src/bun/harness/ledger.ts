@@ -254,6 +254,23 @@ export function runStats(records: LedgerRecord[]): Record<string, HarnessTurnSta
 	return stats;
 }
 
+/** A stale unmatched start cannot make a later settled turn, or a new conversation, look interrupted. */
+export function latestRun(records: LedgerRecord[]) {
+	const current = currentConversation(records);
+	for (let i = current.length - 1; i >= 0; i--) {
+		const start = current[i];
+		if (start.type !== "run-start") continue;
+		const end = current.slice(i + 1).find((r): r is Extract<LedgerRecord, { type: "run-end" }> => r.type === "run-end" && r.runId === start.runId);
+		return { start, end };
+	}
+	return null;
+}
+
+export function lastRunInterrupted(records: LedgerRecord[]): boolean {
+	const run = latestRun(records);
+	return !!run && !run.end;
+}
+
 /** Turns that started and never ended: they died with the dev3 that ran them. */
 export function unfinishedRuns(records: LedgerRecord[]): string[] {
 	const open = new Set<string>();

@@ -1,7 +1,7 @@
 /**
  * `run.lock` (design W9): one turn per harness task across every dev3 instance on the machine,
- * so two of them never write one session tree. Created exclusively; alive while its pid runs and
- * its mtime is fresh (the holder touches it); a stale one is taken over.
+ * so two of them never write one session tree. Created exclusively; a readable owner lives until its process exits.
+ * Sleep and event-loop stalls can pause the heartbeat longer than the stale window.
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { LockOwner } from "./ledger";
 
 export const LOCK_FILE = "run.lock";
-/** The holder touches the lock this often; a lock untouched for `LOCK_STALE_MS` is dead. */
+/** The holder touches the lock this often; an unreadable lock expires after `LOCK_STALE_MS`. */
 export const LOCK_TOUCH_MS = 10_000;
 export const LOCK_STALE_MS = 60_000;
 
@@ -109,8 +109,7 @@ function isStale(mtimeMs: number, now: number, owner: LockOwner | null, env: Loc
 	// Unreadable but fresh: another instance is mid-takeover. Leave it alone.
 	if (!owner) return untouched;
 	// Our own pid under another instance id is a previous dev3 whose pid we inherited.
-	const holderGone = owner.pid === env.pid ? owner.instance !== env.instance : !env.isPidAlive(owner.pid);
-	return holderGone || untouched;
+	return owner.pid === env.pid ? owner.instance !== env.instance : !env.isPidAlive(owner.pid);
 }
 
 /**

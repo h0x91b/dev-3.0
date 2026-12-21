@@ -980,6 +980,18 @@ describe("harness conversations", () => {
 		await settledPushes();
 	});
 
+	it("ignores an old unmatched start after a newer settlement or a new conversation", async () => {
+		const { conversations } = service();
+		mkdirSync(taskDir(), { recursive: true });
+		const start = { type: "run-start", runId: "old", at: "x", pid: 1, instance: "gone" } as const;
+		appendLedger(taskDir(), start);
+		appendLedger(taskDir(), { ...start, runId: "new" });
+		appendLedger(taskDir(), { type: "run-end", runId: "new", at: "x", outcome: "settled", piVersion: "" });
+		expect((await conversations.conversation(project, task)).interrupted).toBe(false);
+		appendLedger(taskDir(), { type: "new-conversation", at: "x", generation: 1 });
+		expect((await conversations.conversation(project, task)).interrupted).toBe(false);
+	});
+
 	it("says a turn was cut short only when the ledger has an unended run that no live dev3 holds", async () => {
 		const { conversations } = service();
 		expect(await conversations.conversation(project, task)).toMatchObject({ interrupted: false, newerVersion: false });

@@ -42,7 +42,7 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessTurnDecision, type HarnessTurnOutcome, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
-import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, questionCarried, readLedger, newestLedgerPiVersion, runStarts, runStats, unfinishedRuns, unsentRun } from "./ledger";
+import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, questionCarried, readLedger, newestLedgerPiVersion, runStarts, runStats, lastRunInterrupted, unsentRun } from "./ledger";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { runLockLive } from "./lock";
@@ -566,7 +566,7 @@ export class HarnessConversations {
 		const dir = this.dir(project, task.id);
 		const records = readLedger(dir);
 		// A turn holds the lock from its run-start to its run-end, so a live lock means it still runs, here or in another dev3.
-		const interrupted = unfinishedRuns(records).length > 0 && !runLockLive(dir);
+		const interrupted = lastRunInterrupted(records) && !runLockLive(dir);
 		const piVersion = this.deps.bundledPiVersion();
 		const session = findHarnessSessionFile(dir, harnessSessionId(task.id, records));
 		const refusal =
