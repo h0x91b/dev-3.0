@@ -264,7 +264,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	 */
 	async mcp() {
 		const report = join(workDir, "mcp-report.jsonl");
-		const starts = () => (existsSync(report) ? readFileSync(report, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
+		const lines = () => (existsSync(report) ? readFileSync(report, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
+		const starts = () => lines().filter((line) => !("call" in line));
+		const calls = () => lines().filter((line) => "call" in line) as { call: string; argv: string[] }[];
 		const http = startHttpMcpFixture("sentinel-http-token-1234");
 		const hostEnv: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: process.env.HOME, GITHUB_TOKEN: "sentinel-shell-token-5678", DEV3_TASK_ID: "sentinel-dev3-identity", FIXTURE_SECRET: "sentinel-approved-9012" };
 		const dev3Home = join(workDir, "dev3");
@@ -284,7 +286,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			{ name: "remote", transport: "http", url: http.url, headers: [{ name: "Authorization", value: "Bearer sentinel-http-token-1234" }] },
 			{ name: "missing", transport: "stdio", command: "/nonexistent/dev3-mcp-fixture", args: [], env: [] },
 			{ name: "locked", transport: "http", url: http.url, headers: [{ name: "Authorization", value: "Bearer sentinel-wrong-token-0000" }] },
-			stdio("crashy", ["--crash"]),
+			stdio("crashy", ["--crash", "--api-key=sentinel-arg-token-8888"]),
+			{ name: "keyed", transport: "http", url: `${http.url}/nope?api_key=sentinel-url-key-7777`, headers: [{ name: "Authorization", value: "Bearer sentinel-http-token-1234" }] },
+			{ name: "unset", transport: "stdio", command: process.execPath, args: [], env: [{ name: "TOKEN", value: "${SENTINEL_UNSET_VARIABLE}" }] },
 		];
 		for (const input of inputs) {
 			const saved = await store.save(input);
@@ -295,6 +299,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const model = { provider: "fake", id: "fake-mcp" };
 		const set = await store.forTurn({ foreignCode: false });
 		const own = await observe(worker, request({ model, sessionId: "mcp-own", mcpServers: set.servers, mcpSecrets: set.secrets }));
+		const hostProblems = set.problems;
 		const startsAfterOwn = starts().length;
 
 		const probe = async (name: string) => {
@@ -309,6 +314,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const offeredBefore = fake.requests.length;
 		const foreign = await observe(worker, request({ model, foreignCode: true, sessionId: "mcp-foreign", mcpServers: set.servers, mcpSecrets: set.secrets }));
 		const compact = await observe(worker, request({ model, sessionId: "mcp-own", compact: {}, mcpServers: set.servers, mcpSecrets: set.secrets }));
+		const subagent = await observe(worker, request({ model, sessionId: "mcp-subagent", subagent: { role: "worker" }, mcpServers: set.servers, mcpSecrets: set.secrets }));
 		const foreignOffered = fake.requests.slice(offeredBefore).flatMap((r) => r.tools.filter((tool) => tool.startsWith("mcp__")));
 		const hostGuards = {
 			foreign: (await store.forTurn({ foreignCode: true })).servers.length,
@@ -337,15 +343,67 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const parked = await observe(worker, request({ model, sessionId: "mcp-park", approvals: true, mcpServers: localOnly.servers, mcpSecrets: localOnly.secrets }));
 		const ran = await observe(worker, request({ model, sessionId: "mcp-park", approvals: true, prompt: "go on", decision: { decision: "run", calls: parked.result.parked ?? [] }, mcpServers: localOnly.servers, mcpSecrets: localOnly.secrets }));
 
+		const approveLocal = async () => {
+			const view = (await reloaded.overview()).servers.find((server) => server.name === "local");
+			if (view) await reloaded.approve("local", view.hash);
+		};
+		// A parked call runs only on the approval it parked under: never once its server is off, back on, or replaced.
+		const localOf = async () => {
+			const turn = await reloaded.forTurn({ foreignCode: false });
+			return { servers: turn.servers.filter((server) => server.name === "local"), secrets: turn.secrets };
+		};
+		const replay = async (sessionId: string, change: () => Promise<void>) => {
+			if ((await reloaded.overview()).servers.find((server) => server.name === "local")?.state !== "on") await approveLocal();
+			const before = await localOf();
+			const held = await observe(worker, request({ model, sessionId, approvals: true, mcpServers: before.servers, mcpSecrets: before.secrets }));
+			await change();
+			const after = await localOf();
+			const callsBefore = calls().length;
+			const run = await observe(worker, request({ model, sessionId, approvals: true, prompt: "go on", decision: { decision: "run", calls: held.result.parked ?? [] }, mcpServers: after.servers, mcpSecrets: after.secrets }));
+			const approval = (await readHarnessTranscript(sessionDir, sessionId)).messages.find((message) => message.role === "approval") ?? null;
+			return { bound: held.result.parked?.[0]?.mcpApproval ?? null, loaded: after.servers.length, approval: JSON.stringify(approval), toolResults: run.toolResults, newCalls: calls().slice(callsBefore) };
+		};
+		const stale = {
+			off: await replay("mcp-stale-off", () => reloaded.disable("local")),
+			backOn: await replay("mcp-stale-back-on", async () => {
+				await reloaded.disable("local");
+				await approveLocal();
+			}),
+			replaced: await replay("mcp-stale-replaced", async () => {
+				await reloaded.remove("local");
+				await reloaded.save(stdio("local", ["--variant=replacement"]));
+				await approveLocal();
+			}),
+		};
+		const changedProbe = await reloaded.approvedLaunch("remote").then(() => "allowed", (error: Error) => error.message);
+
 		await worker.terminate();
 		http.stop();
+		// Everything the turns wrote (sessions, the account dir, dev3's logs), except the fixture's own report and the 0600 store.
+		const written: { file: string; text: string }[] = [];
+		const walk = (dir: string) => {
+			if (!existsSync(dir)) return;
+			for (const entry of readdirSync(dir, { withFileTypes: true })) {
+				const path = join(dir, entry.name);
+				if (entry.isDirectory()) walk(path);
+				// Bun's transpile cache holds this driver's own source, sentinels included.
+				else if (path !== report && !path.endsWith("harness-mcp-servers.json") && !path.includes(`${sep}Caches${sep}bun${sep}`)) written.push({ file: path.slice(workDir.length), text: readFileSync(path, "utf8") });
+			}
+		};
+		walk(workDir);
+		walk(join(DEV3_HOME, "logs"));
 		const fileMode = (await import("node:fs")).statSync(join(dev3Home, "harness-mcp-servers.json")).mode & 0o777;
 		return {
 			own: { outcome: own.result.outcome, toolResults: own.toolResults, mcp: own.result.mcp ?? [], activeTools: own.result.activeTools.filter((tool) => tool.startsWith("mcp__")), resultJson: JSON.stringify(own.result) },
 			startsAfterOwn,
 			probes,
 			unapprovedProbe,
-			guards: { foreign: foreign.result.outcome, compact: compact.result.outcome, compactError: compact.result.error, foreignOffered, foreignMcp: foreign.result.mcp ?? [], startsBeforeGuards, startsAfterGuards, hostGuards },
+			guards: { foreign: foreign.result.outcome, compact: compact.result.outcome, compactError: compact.result.error, subagent: subagent.result.outcome, subagentTools: subagent.result.activeTools.filter((tool) => tool.startsWith("mcp__")), foreignOffered, foreignMcp: foreign.result.mcp ?? [], startsBeforeGuards, startsAfterGuards, hostGuards },
+			hostProblems,
+			stale,
+			changedProbe,
+			calls: calls(),
+			written,
 			afterDisable: { names: afterDisableSet.servers.map((server) => server.name), toolResults: afterDisable.toolResults },
 			afterEdit,
 			states: Object.fromEntries(overview.servers.map((server) => [server.name, server.state])),

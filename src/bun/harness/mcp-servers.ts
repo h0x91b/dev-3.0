@@ -1,5 +1,5 @@
 /**
- * MCP servers for dev3 agent chats, host side and free of disk: masking what the renderer sees, the definition hash
+ * MCP servers for dev3 Agent chats, host side and free of disk: masking what the renderer sees, the definition hash
  * consent binds to, and the launch a turn hands the worker (`decisions/2026/12/21/harness-mcp-servers.md`).
  */
 import { createHash } from "node:crypto";
@@ -27,7 +27,12 @@ export function mcpBaseEnvNames(platform: NodeJS.Platform = process.platform): s
 }
 
 /** A launch the worker connects exactly as given: every value resolved, nothing for pi to expand or run. */
-export type HarnessMcpLaunch = { name: string; description?: string } & (
+export type HarnessMcpLaunch = {
+	name: string;
+	description?: string;
+	/** The consent this launch runs under, on a turn's launches: what a parked call of its tools is bound to. */
+	approval?: string;
+} & (
 	| { transport: "stdio"; command: string; args: string[]; cwd: string; env: Record<string, string> }
 	| { transport: "http"; url: string; headers: Record<string, string> }
 );

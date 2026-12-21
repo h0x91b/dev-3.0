@@ -10,7 +10,7 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
@@ -2419,7 +2419,20 @@ describe("MCP servers the user approved (decisions/2026/12/21/harness-mcp-server
 		startsAfterOwn: number;
 		probes: Record<string, { ok: boolean; tools?: { name: string }[]; error?: string }>;
 		unapprovedProbe: string;
-		guards: { foreignOffered: string[]; foreignMcp: unknown[]; startsBeforeGuards: number; startsAfterGuards: number; hostGuards: Record<string, number> };
+		guards: {
+			foreignOffered: string[];
+			foreignMcp: unknown[];
+			subagent: string;
+			subagentTools: string[];
+			startsBeforeGuards: number;
+			startsAfterGuards: number;
+			hostGuards: Record<string, number>;
+		};
+		hostProblems: { name: string; state: string; error?: string }[];
+		stale: Record<"off" | "backOn" | "replaced", { bound: string | null; loaded: number; approval: string; newCalls: { call: string; argv: string[] }[] }>;
+		changedProbe: string;
+		calls: { call: string; argv: string[] }[];
+		written: { file: string; text: string }[];
 		afterDisable: { names: string[]; toolResults: string[] };
 		afterEdit: string[];
 		states: Record<string, string>;
@@ -2429,7 +2442,16 @@ describe("MCP servers the user approved (decisions/2026/12/21/harness-mcp-server
 		httpRequests: { method: string; authorized: boolean }[];
 		fileMode: number;
 	}
-	const SECRETS = ["sentinel-http-token-1234", "sentinel-approved-9012", "sentinel-shell-token-5678", "sentinel-account-key-3456", "sentinel-wrong-token-0000", "sentinel-dev3-identity"];
+	const SECRETS = [
+		"sentinel-http-token-1234",
+		"sentinel-approved-9012",
+		"sentinel-shell-token-5678",
+		"sentinel-account-key-3456",
+		"sentinel-wrong-token-0000",
+		"sentinel-dev3-identity",
+		"sentinel-arg-token-8888",
+		"sentinel-url-key-7777",
+	];
 
 	it("calls a stdio and a streamable-HTTP server's tools in a chat turn, directly declared", () => {
 		const out = output<McpOut>("mcp");
@@ -2441,11 +2463,19 @@ describe("MCP servers the user approved (decisions/2026/12/21/harness-mcp-server
 	it("names each broken server with an actionable, redacted reason, and the chat still settles", () => {
 		const { own } = output<McpOut>("mcp");
 		const byName = Object.fromEntries(own.mcp.map((problem) => [problem.name, problem]));
-		expect(Object.keys(byName).sort()).toEqual(["crashy", "locked", "missing"]);
+		expect(Object.keys(byName).sort()).toEqual(["crashy", "keyed", "locked", "missing"]);
 		expect(byName.missing.error).toMatch(/^Command not found: \/nonexistent\/dev3-mcp-fixture\./);
 		expect(byName.locked.error).toMatch(/HTTP 401.*token header/);
 		expect(byName.crashy.error).toContain("exited before it was ready");
 		expect(byName.crashy.error).toContain("fatal: bad token ••••");
+		expect(byName.crashy.error).toContain("--api-key=••••");
+		expect(byName.keyed.error).toMatch(/HTTP 404/);
+	});
+
+	it("names a variable that is not set without reading anything else of the environment", () => {
+		const { hostProblems } = output<McpOut>("mcp");
+		expect(hostProblems.map((problem) => problem.name)).toEqual(["unset"]);
+		expect(hostProblems[0].error).toContain("${SENTINEL_UNSET_VARIABLE}");
 	});
 
 	it("starts a stdio server in home with the OS basics and its own approved variables only", () => {
@@ -2459,7 +2489,7 @@ describe("MCP servers the user approved (decisions/2026/12/21/harness-mcp-server
 
 	it("leaks no secret into the turn result, the test results or the renderer's overview", () => {
 		const out = output<McpOut>("mcp");
-		const shown = [out.own.resultJson, JSON.stringify(out.probes), out.overviewJson, JSON.stringify(out.own.mcp)].join("\n");
+		const shown = [out.own.resultJson, JSON.stringify(out.probes), out.overviewJson, JSON.stringify(out.own.mcp), JSON.stringify(out.hostProblems)].join("\n");
 		for (const secret of SECRETS) expect(shown).not.toContain(secret);
 		expect(out.fileMode).toBe(0o600);
 	});
@@ -2471,12 +2501,22 @@ describe("MCP servers the user approved (decisions/2026/12/21/harness-mcp-server
 		expect(out.probes.missing.ok).toBe(false);
 		expect(out.probes.locked.error).toMatch(/HTTP 401/);
 		expect(out.unapprovedProbe).toMatch(/only after you approve it/);
+		expect(out.changedProbe).toMatch(/only after you approve it/);
+	});
+
+	it("writes no secret into the session, the agent dir or dev3's logs", () => {
+		const { written } = output<McpOut>("mcp");
+		expect(written.length).toBeGreaterThan(0);
+		expect(written.map((entry) => basename(entry.file))).not.toEqual(expect.arrayContaining(["mcp.json"]));
+		for (const { file, text } of written) for (const secret of SECRETS) expect(text.includes(secret), `${secret} in ${file}`).toBe(false);
 	});
 
 	it("connects nothing for someone else's code, a /compact or a subagent", () => {
 		const { guards } = output<McpOut>("mcp");
 		expect(guards.foreignOffered).toEqual([]);
 		expect(guards.foreignMcp).toEqual([]);
+		expect(guards.subagent).toBe("settled");
+		expect(guards.subagentTools).toEqual([]);
 		expect(guards.startsAfterGuards).toBe(guards.startsBeforeGuards);
 		expect(guards.hostGuards).toEqual({ foreign: 0, compact: 0, subagent: 0 });
 	});
@@ -2494,5 +2534,16 @@ describe("MCP servers the user approved (decisions/2026/12/21/harness-mcp-server
 		expect(park.parked).toEqual(["mcp__local__echo"]);
 		expect(park.ranTools[0]).toBe("mcp__local__echo: stdio-echo:ping");
 		expect(park.ranOutcome).toBe("settled");
+	});
+
+	it("never runs an approved parked call on a server turned off, back on, or replaced under the same name", () => {
+		const out = output<McpOut>("mcp");
+		for (const replay of Object.values(out.stale)) {
+			expect(replay.bound).toMatch(/^[0-9a-f-]{36}$/);
+			expect(replay.approval).toContain("Not run: the MCP server behind this call");
+			expect(replay.newCalls).toEqual([]);
+		}
+		expect([out.stale.off.loaded, out.stale.backOn.loaded, out.stale.replaced.loaded]).toEqual([0, 1, 1]);
+		expect(out.calls.flatMap((call) => call.argv)).not.toContain("--variant=replacement");
 	});
 });

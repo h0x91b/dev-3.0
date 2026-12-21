@@ -1,8 +1,9 @@
 /**
- * The MCP server list of dev3 agent chats: `~/.dev3.0/harness-mcp-servers.json`, a file of its own that older
+ * The MCP server list of dev3 Agent chats: `~/.dev3.0/harness-mcp-servers.json`, a file of its own that older
  * versions never read. A server loads in a turn only while it is enabled and its definition still hashes to what the
  * user approved (`decisions/2026/12/21/harness-mcp-servers.md`).
  */
+import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -36,6 +37,8 @@ export interface StoredMcpServer {
 	enabled: boolean;
 	/** `definitionHash` of the definition the user approved; anything else does not load. */
 	approvedHash?: string;
+	/** A fresh id per consent: a call parked under one approval never runs under another (`staleMcpCall`). */
+	approvalId?: string;
 	source: HarnessMcpSource;
 	addedAt: string;
 }
@@ -122,7 +125,9 @@ export class McpStore {
 	async disable(name: string): Promise<void> {
 		await this.update((file) => {
 			const server = file.servers.find((entry) => entry.def.name === name);
-			if (server) server.enabled = false;
+			if (!server) return;
+			server.enabled = false;
+			delete server.approvalId;
 		});
 	}
 
@@ -136,6 +141,7 @@ export class McpStore {
 			if (problems.length) throw new Error(problems.join(" "));
 			server.enabled = true;
 			server.approvedHash = hash;
+			server.approvalId = randomUUID();
 			return viewOf(server);
 		});
 	}
@@ -161,7 +167,7 @@ export class McpStore {
 			if (stateOf(server) !== "on") continue;
 			try {
 				const resolved = resolveLaunch(server.def, this.env, this.home);
-				servers.push(resolved.launch);
+				servers.push({ ...resolved.launch, approval: server.approvalId ?? `hash:${server.approvedHash}` });
 				for (const secret of resolved.secrets) secrets.add(secret);
 			} catch (error) {
 				problems.push({ name: server.def.name, state: "failed", error: (error as Error).message });
@@ -279,6 +285,7 @@ function normalizeFile(raw: unknown): McpServersFile {
 			def,
 			enabled: e.enabled === true,
 			...(typeof e.approvedHash === "string" ? { approvedHash: e.approvedHash } : {}),
+			...(typeof e.approvalId === "string" ? { approvalId: e.approvalId } : {}),
 			source: source?.kind === "import" && typeof source.path === "string" ? source : { kind: "manual" },
 			addedAt: typeof e.addedAt === "string" ? e.addedAt : new Date(0).toISOString(),
 		});

@@ -10,6 +10,7 @@
  */
 import { devNull } from "node:os";
 import { harnessMcpNamespace, type HarnessMcpProblem, type HarnessMcpTestResult, type HarnessMcpTool } from "../../shared/harness-mcp";
+import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { redactSecrets } from "./mcp-servers";
 import type { PiModule } from "./turn";
@@ -53,7 +54,7 @@ export function describeMcpError(error: unknown, launch: HarnessMcpLaunch, stder
 	} else if (typeof e.status === "number") {
 		const status = e.status;
 		if (status === 401 || status === 403) {
-			text = `The server refused the credentials (HTTP ${status}). Add or update a token header, for example Authorization: Bearer \${TOKEN_NAME}. Browser sign-in is not supported in dev3 chats yet.`;
+			text = `The server refused the credentials (HTTP ${status}). Add or update a token header, for example Authorization: Bearer \${TOKEN_NAME}. Browser sign-in is not supported in dev3 Agent chats yet.`;
 		} else if (status === 404) {
 			text = "Nothing answers MCP at this URL (HTTP 404). Check the path; many servers use /mcp.";
 		} else if (status === 405 || status === 406 || status === 415) {
@@ -227,4 +228,31 @@ export async function probeMcpServer(pi: PiModule, launch: HarnessMcpLaunch, sec
 		await client.close().catch(() => undefined);
 		await transport?.close().catch(() => undefined);
 	}
+}
+
+/** The loaded server a tool name belongs to; the longest namespace wins, so `a__b`'s tools never land on `a`. */
+export function mcpLaunchOfTool(toolName: string, launches: readonly HarnessMcpLaunch[]): HarnessMcpLaunch | undefined {
+	const owners = launches.filter((launch) => toolName.startsWith(`mcp__${harnessMcpNamespace(launch.name)}__`));
+	return owners.sort((a, b) => harnessMcpNamespace(b.name).length - harnessMcpNamespace(a.name).length)[0];
+}
+
+/** A parked batch with each MCP call bound to the consent its server ran under. */
+export function bindParkedMcp(calls: HarnessParkedCall[], launches: readonly HarnessMcpLaunch[]): HarnessParkedCall[] {
+	return calls.map((call) => {
+		const approval = call.name.startsWith("mcp__") ? mcpLaunchOfTool(call.name, launches)?.approval : undefined;
+		return approval ? { ...call, mcpApproval: approval } : call;
+	});
+}
+
+export const STALE_MCP_CALL_TEXT =
+	"Not run: the MCP server behind this call was turned off, removed or replaced after the call was approved. Ask the user before calling it again.";
+
+/**
+ * Whether an approved parked MCP call may still run: only on the very approval it parked under. A server switched
+ * off, removed, edited or added again under the same name has another one (or none), and the call does not run.
+ */
+export function staleMcpCall(call: Pick<HarnessParkedCall, "name" | "mcpApproval">, launches: readonly HarnessMcpLaunch[]): boolean {
+	if (!call.name.startsWith("mcp__")) return false;
+	const approval = mcpLaunchOfTool(call.name, launches)?.approval;
+	return !approval || approval !== call.mcpApproval;
 }

@@ -18,7 +18,7 @@ if (report) {
 }
 
 if (process.argv.includes("--crash")) {
-	process.stderr.write(`fatal: bad token ${process.env.MCP_FIXTURE_TOKEN ?? ""}\n`);
+	process.stderr.write(`fatal: bad token ${process.env.MCP_FIXTURE_TOKEN ?? ""} argv ${process.argv.slice(2).join(" ")}\n`);
 	process.exit(3);
 }
 
@@ -48,6 +48,8 @@ process.stdin.on("data", (chunk: string) => {
 		} else if (message.method === "tools/list") {
 			reply(message.id, { tools });
 		} else if (message.method === "tools/call") {
+			// Every call that reaches this process, with its argv: which definition of a same-named server served it.
+			if (report) appendFileSync(report, `${JSON.stringify({ call: message.params?.name, argv: process.argv.slice(2) })}\n`);
 			const text = message.params?.name === "echo" ? `stdio-echo:${message.params.arguments?.text ?? ""}` : "dev3-stdio-fixture";
 			reply(message.id, { content: [{ type: "text", text }] });
 		} else if (message.method === "ping") {

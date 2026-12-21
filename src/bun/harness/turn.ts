@@ -9,7 +9,7 @@ import { TurnRetries } from "./retry";
 import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
 import type { HarnessMcpLaunch } from "./mcp-servers";
-import { MCP_STARTUP_WAIT_MS, mcpExtensionOptions, McpStatusRecorder } from "./mcp-turn";
+import { bindParkedMcp, MCP_STARTUP_WAIT_MS, mcpExtensionOptions, McpStatusRecorder, STALE_MCP_CALL_TEXT, staleMcpCall } from "./mcp-turn";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -565,13 +565,20 @@ export function startHarnessTurn(
 		const matched = matchParkedCalls(live.agent.state.messages, decision.calls);
 		if (!matched) return { decision: "changed", parked: parkedIds, ran: [] };
 		const ran: ApprovalDetails["ran"] = [];
+		// An MCP call runs only on the approval it parked under, never on a server switched off or replaced since.
+		const launches = mcp?.launches ?? [];
+		const stale = new Set(decision.calls.filter((record) => staleMcpCall(record, launches)).map((record) => record.toolCallId));
 		// This runs before MCP's own startup wait: an approved MCP call waits for its server's tools to register.
-		const mcpNames = matched.calls.map((call) => call.name).filter((name) => name.startsWith("mcp__"));
+		const mcpNames = matched.calls.filter((call) => call.name.startsWith("mcp__") && !stale.has(call.id)).map((call) => call.name);
 		if (mcp && mcpNames.length) await waitForTools(() => live.agent.state.tools.map((tool) => tool.name), mcpNames, MCP_STARTUP_WAIT_MS, cancel.signal);
 		const sources = new Map(live.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
 		for (const call of matched.calls) {
 			if (cancel.signal.aborted) break;
 			const id = `${call.id}:approved`;
+			if (stale.has(call.id)) {
+				ran.push({ id, name: call.name, args: call.arguments, result: { content: [{ type: "text", text: STALE_MCP_CALL_TEXT }] }, isError: true });
+				continue;
+			}
 			if (runsOnlyInItsTurn(call.name, sources.get(call.name))) {
 				ran.push({ id, name: call.name, args: call.arguments, result: { content: [{ type: "text", text: CALL_AGAIN_TEXT }] }, isError: true });
 				continue;
@@ -766,7 +773,7 @@ export function startHarnessTurn(
 						]
 					: []),
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => {
-							parked = calls;
+							parked = bindParkedMcp(calls, mcp?.launches ?? []);
 							holdAgentSteers();
 						}, confirm, validateArgs) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),

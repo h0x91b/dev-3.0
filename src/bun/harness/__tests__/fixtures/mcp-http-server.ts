@@ -19,6 +19,8 @@ export function startHttpMcpFixture(token: string): HttpMcpFixture {
 		port: 0,
 		async fetch(req) {
 			const authorized = req.headers.get("authorization") === `Bearer ${token}`;
+			// A careless server echoes the full URL it was asked for, query secret included: dev3 must redact it.
+			if (new URL(req.url).pathname !== "/mcp") return new Response(`no route for ${req.url}`, { status: 404 });
 			if (req.method !== "POST") {
 				requests.push({ method: req.method, authorized });
 				return new Response(null, { status: 405 });

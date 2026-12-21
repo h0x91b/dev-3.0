@@ -297,6 +297,8 @@ export interface HarnessParkedCall {
 	gated: boolean;
 	/** One line for the card: a bash command, a path, or the tool's name. */
 	summary: string;
+	/** An MCP tool's server approval when it parked: replayed only while that same approval is loaded. */
+	mcpApproval?: string;
 }
 
 /** A parked call as the card shows it: in full, so the user sees exactly what Run would run (review 2577 W5). */

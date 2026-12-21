@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { freeHarnessMcpName, harnessMcpNameClash, harnessMcpProblems, type HarnessMcpServerDef, type HarnessMcpServerInput } from "../../../shared/harness-mcp";
 import { definitionHash, looksSecret, mcpBaseEnv, redactSecrets, resolveLaunch, secretField, shownArgs, shownUrl } from "../mcp-servers";
 import { foreignEntryDef, type ImportSource, McpStore, MCP_SERVERS_FILE } from "../mcp-store";
-import { describeMcpError, McpStatusRecorder } from "../mcp-turn";
+import { bindParkedMcp, describeMcpError, mcpLaunchOfTool, McpStatusRecorder, staleMcpCall } from "../mcp-turn";
 import { turnMcp, waitForTools } from "../turn";
 
 const SENTINEL = "sentinel-literal-token-9f8e7d6c5b4a";
@@ -169,6 +169,24 @@ describe("McpStore", () => {
 		expect((await make().overview()).servers[0].state).toBe("off");
 	});
 
+	it("hands each consent a fresh approval id, and drops it on disable", async () => {
+		const store = make();
+		const added = await store.save(input());
+		await store.approve("files", added.hash);
+		const first = (await store.forTurn({ foreignCode: false })).servers[0].approval;
+		expect(first).toMatch(/^[0-9a-f-]{36}$/);
+		expect((await make().forTurn({ foreignCode: false })).servers[0].approval).toBe(first);
+		await store.disable("files");
+		await store.approve("files", added.hash);
+		const second = (await store.forTurn({ foreignCode: false })).servers[0].approval;
+		expect(second).toMatch(/^[0-9a-f-]{36}$/);
+		expect(second).not.toBe(first);
+		await store.remove("files");
+		const again = await store.save(input());
+		await store.approve("files", again.hash);
+		expect((await store.forTurn({ foreignCode: false })).servers[0].approval).not.toBe(second);
+	});
+
 	it("reports a server it cannot resolve as a problem of the turn, and still loads the rest", async () => {
 		const store = make();
 		const broken = await store.save({ name: "docs", transport: "http", url: "https://mcp.example.com/mcp", headers: [{ name: "Authorization", value: "Bearer ${MISSING_TOKEN}" }] });
@@ -269,6 +287,23 @@ describe("inside the worker", () => {
 		recorder.close();
 		recorder.fail(other, new Error("late"));
 		expect(recorder.problems([]).find((problem) => problem.name === "docs-2")).toEqual({ name: "docs-2", state: "pending" });
+	});
+
+	it("binds a parked MCP call to its server's approval, and runs it only on that approval", () => {
+		const files = { ...launch, approval: "consent-1" };
+		const filesV2 = { ...launch, name: "files_v2", approval: "consent-2" };
+		expect(mcpLaunchOfTool("mcp__files_v2__echo", [files, filesV2])).toBe(filesV2);
+		expect(mcpLaunchOfTool("mcp__files__echo", [files, filesV2])).toBe(files);
+		const call = { toolCallId: "c1", name: "mcp__files__echo", argsHash: "h", gated: true, summary: "echo" };
+		const bash = { ...call, toolCallId: "c2", name: "bash" };
+		const [bound, plain] = bindParkedMcp([call, bash], [files, filesV2]);
+		expect(bound.mcpApproval).toBe("consent-1");
+		expect(plain).toBe(bash);
+		expect(staleMcpCall(bound, [files])).toBe(false);
+		expect(staleMcpCall(bound, [])).toBe(true);
+		expect(staleMcpCall(bound, [{ ...files, approval: "consent-3" }])).toBe(true);
+		expect(staleMcpCall(call, [files])).toBe(true);
+		expect(staleMcpCall(bash, [])).toBe(false);
 	});
 
 	it("waits for late tools, and gives up at the deadline", async () => {
