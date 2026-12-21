@@ -1428,7 +1428,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	async "worker-env"() {
-		const worker = spawnWorker({ ACCOUNT_ONLY: "account-value" });
+		const worker = spawnWorker({ ACCOUNT_ONLY: "account-value", AWS_CONFIG_FILE: "/bedrock/only" });
 		const turn = await observe(
 			worker,
 			request({

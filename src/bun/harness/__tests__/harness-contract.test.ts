@@ -1109,6 +1109,8 @@ describe("§5: containment", () => {
 		const line = out.turn.toolResults[0] ?? "";
 		expect(line).toMatch(/PI_CODING_AGENT_DIR=\S+\/agent /);
 		expect(line).toContain("ACCOUNT_ONLY=account-value");
+		// The Bedrock AWS file is the SDK's alone: the agent's own `aws` keeps the user's ~/.aws.
+		expect(line).toMatch(/AWS_CONFIG_FILE=(\s|$)/);
 		expect(line).toContain("TASK_ONLY=task-value");
 		expect(line).toContain("PI_OFFLINE=1");
 		expect(line).toContain("PI_SKIP_VERSION_CHECK=1");

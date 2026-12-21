@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { isolatesUserCredentials, PI_PRIVACY_ENV, withoutUserCredentials } from "./privacy";
+import { AWS_FILE_ENV_KEYS } from "../../shared/aws-profiles";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type {
 	HarnessEvent,
@@ -198,6 +199,7 @@ export class HarnessAccountWorker {
 			agentDir: options.agentDir,
 			quickjsWasmPath: options.quickjsWasmPath,
 			toolEnv: harnessToolEnv(options.baseEnv ?? process.env),
+			piOnlyEnvKeys: Object.keys(options.accountEnv ?? {}).filter((key) => (AWS_FILE_ENV_KEYS as readonly string[]).includes(key)),
 		};
 		this.worker = new Worker(options.workerPath, {
 			name: "dev3-harness",

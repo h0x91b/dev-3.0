@@ -84,11 +84,9 @@ export function parseAwsProfiles(text: string, style: "config" | "credentials"):
 /** How a user-chosen file is read: `[profile x]` headers or any `region`/`sso_*` key make it a config file. */
 export function awsFileStyle(text: string): "config" | "credentials" {
 	const all = sections(text);
-	const configLike = all.some(
-		(s) => /^profile\s/.test(s.header) || /^sso-session\s/.test(s.header) || [...s.keys.keys()].some((k) => k === "region" || k.startsWith("sso_")),
-	);
-	if (configLike) return "config";
-	return all.some((s) => s.keys.has("aws_access_key_id")) ? "credentials" : "config";
+	// Only a config file has these headers; a credentials file may still carry `region`, so keys decide after them.
+	if (all.some((s) => /^(profile|sso-session)\s/.test(s.header))) return "config";
+	return all.some((s) => s.keys.has("aws_access_key_id") || s.keys.has("aws_secret_access_key")) ? "credentials" : "config";
 }
 
 /** One list from several files: first file wins a name, a later file fills in a missing region. */

@@ -253,11 +253,12 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		post({ type: "result", runId, result: unstartedResult(runId, "aborted", pi.VERSION) });
 		return;
 	}
+	// The task's own env still wins over the shell credentials handed back to its commands.
+	const taskEnv = { ...config.toolEnv, ...request.request.taskEnv };
 	const handle = startHarnessTurn(
 		pi,
 		config.agentDir,
-		// The task's own env still wins over the shell credentials handed back to its commands.
-		{ ...request.request, taskEnv: { ...config.toolEnv, ...request.request.taskEnv } },
+		{ ...request.request, taskEnv, taskEnvUnset: config.piOnlyEnvKeys ?? [] },
 		(event) => post({ type: "event", runId, event }),
 		{
 			onSession: (session) => {

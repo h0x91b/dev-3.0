@@ -23,6 +23,8 @@ provider's entry under pi's own auth.json lock.
   (`withBedrockProfileEnv` touches only an env-only api_key credential).
 - `bedrockWorkerEnv` (`harness/accounts.ts`) lifts `AWS_CONFIG_FILE` / `AWS_SHARED_CREDENTIALS_FILE` from that
   credential into the account's worker env; `accountConfig` then retires a worker whose files changed.
+  The agent's own shell does not get them (`taskEnvUnset`, `turn.ts` `bashEnv`): its `aws` keeps reading the user's
+  `~/.aws`, or whatever the user's shell set.
 - Profiles are listed by `listAwsProfiles` (`bun/aws-profiles.ts`): names and regions only, never a key.
 - The bundled chunk could never load Bedrock: pi-ai imports it through a variable specifier esbuild cannot follow, so
   every turn failed with "Cannot find module …/bedrock-converse-stream.js". `pi-entry.ts` exports pi's

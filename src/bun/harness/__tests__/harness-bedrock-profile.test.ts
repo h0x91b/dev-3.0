@@ -11,6 +11,7 @@ import { awsFileStyle, bedrockProfileEnv, mergeAwsProfiles, parseAwsProfiles } f
 import { listAwsProfiles } from "../../aws-profiles";
 import type { HarnessSignInHandlers, HarnessSignInResult } from "../account-worker";
 import { bedrockWorkerEnv, listHarnessAccounts } from "../accounts";
+import { bashEnv } from "../turn";
 import { HarnessSignIns, type SignInWorker } from "../sign-in";
 import type { WorkerToHost } from "../protocol";
 import { runSignIn, type SignInRuntime, type SignInRuntimePrompt, withBedrockProfileEnv } from "../sign-in-runner";
@@ -65,6 +66,9 @@ describe("AWS profile files", () => {
 	it("tells a config file from a credentials file", () => {
 		expect(awsFileStyle(CONFIG)).toBe("config");
 		expect(awsFileStyle("[x]\naws_access_key_id = A\naws_secret_access_key = B\n")).toBe("credentials");
+		// A credentials file may carry a region too; only config's own headers make it a config file.
+		expect(awsFileStyle("[prod]\naws_access_key_id = A\naws_secret_access_key = B\nregion = eu-west-1\n")).toBe("credentials");
+		expect(awsFileStyle("[profile prod]\naws_access_key_id = A\nregion = eu-west-1\n")).toBe("config");
 	});
 
 	it("never returns a key or secret", () => {
@@ -248,5 +252,15 @@ describe("the host's Bedrock profile sign-in", () => {
 		await vi.waitFor(() => expect(signIns.get(session.sessionId)?.phase).toBe("succeeded"));
 		expect(worker.answers).toEqual([{ value: "aws-profile" }, { value: "og-aws-claude-code", env: { AWS_REGION: "us-west-2" } }]);
 		expect(listHarnessAccounts(root).accounts.map((a) => a.label)).toEqual(["Amazon Bedrock · og-aws-claude-code"]);
+	});
+});
+
+describe("the agent's bash env", () => {
+	it("drops the account's own AWS file unless the task env sets it", () => {
+		const shell = { PATH: "/bin", AWS_CONFIG_FILE: "/bedrock/only", OTHER: "1" };
+		expect(bashEnv(shell, { taskEnv: { DEV3_TASK_ID: "t" }, taskEnvUnset: ["AWS_CONFIG_FILE"] })).toEqual({ PATH: "/bin", OTHER: "1", DEV3_TASK_ID: "t" });
+		// The user's own shell had one: harnessToolEnv hands it back through taskEnv, and it wins.
+		expect(bashEnv(shell, { taskEnv: { AWS_CONFIG_FILE: "/home/.aws/mine" }, taskEnvUnset: ["AWS_CONFIG_FILE"] }).AWS_CONFIG_FILE).toBe("/home/.aws/mine");
+		expect(bashEnv(shell, { taskEnv: {} }).AWS_CONFIG_FILE).toBe("/bedrock/only");
 	});
 });

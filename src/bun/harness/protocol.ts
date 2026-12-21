@@ -52,6 +52,8 @@ export interface HarnessTurnRequest {
 	projectTrusted?: boolean;
 	/** Extra env for the agent's bash only (DEV3_TASK_ID and the like). */
 	taskEnv: Record<string, string>;
+	/** Worker env the agent's bash must not inherit (the account's Bedrock AWS file), unless `taskEnv` sets it. */
+	taskEnvUnset?: string[];
 	/** pi extensions dev3 itself passes, loaded by pi's jiti. Never an installed extension's code. */
 	extensionPaths?: string[];
 	/** dev3's own harness-only skill dirs (`harnessSkillsDir`), loaded beside `~/.agents/skills`. */
@@ -309,4 +311,6 @@ export interface HarnessWorkerData {
 	quickjsWasmPath?: string;
 	/** The shell credentials pi must not see, for the commands a turn runs (`harnessToolEnv`). */
 	toolEnv?: Record<string, string>;
+	/** Account env pi alone needs (the AWS SDK reads its files from process.env): kept from the commands a turn runs. */
+	piOnlyEnvKeys?: string[];
 }
