@@ -1,6 +1,6 @@
 import { type ReactNode, useId } from "react";
 import { eventToggleKey, useRememberedToggle } from "./event-toggle-memory";
-import type { ArtifactMessageEvent, BoardActivity, BoardEvent, BoardRowView, Dev3Segment, EnvelopeMessageEvent, PrNoticeView, PrStatusEvent } from "../../shared/dev3-chat-envelopes";
+import type { ArtifactMessageEvent, BoardActivity, BoardEvent, BoardRowView, Dev3Segment, EnvelopeMessageEvent, PrNoticeView, PrStatusEvent, ReviewAnchorView, ReviewsEvent } from "../../shared/dev3-chat-envelopes";
 import { ALL_STATUSES, STATUS_LABELS, type TaskPriority, type TaskStatus } from "../../shared/types";
 import { parseGitHubPullRequestUrl } from "../../shared/pr-status";
 import { type TranslationKey, statusKey, useLocale, useT } from "../i18n";
@@ -419,9 +419,80 @@ function ArtifactCard({ event, projectId, taskId }: { event: ArtifactMessageEven
 	);
 }
 
+const EXCERPT_CHARS = 120;
+
+function excerptLine(text: string): string {
+	const line = text.split("\n").find((each) => each.trim()) ?? "";
+	return line.length > EXCERPT_CHARS ? `${line.slice(0, EXCERPT_CHARS - 1)}…` : line;
+}
+
+function useReviewAnchorText() {
+	const t = useT();
+	return (anchor: ReviewAnchorView): string => {
+		switch (anchor.kind) {
+			case "quote":
+				return t("harness.event.reviewOnQuote", { excerpt: excerptLine(anchor.excerpt) });
+			case "terminal":
+				return t("harness.event.reviewOnTerminal", { excerpt: excerptLine(anchor.excerpt) });
+			case "file":
+				return anchor.line ? t("harness.event.reviewOnFileLine", { name: anchor.name, line: anchor.line }) : t("harness.event.reviewOnFile", { name: anchor.name });
+			case "artifact":
+				return t("harness.event.reviewOnArtifact", { title: anchor.title, version: anchor.version, excerpt: excerptLine(anchor.excerpt) });
+			case "image":
+				return t("harness.event.reviewOnFile", { name: anchor.caption || anchor.name });
+			case "video":
+				return anchor.time ? t("harness.event.reviewOnVideo", { name: anchor.caption || anchor.name, time: anchor.time }) : t("harness.event.reviewOnFile", { name: anchor.caption || anchor.name });
+			case "compare":
+				return t("harness.event.reviewOnCompare");
+			case "other":
+				return excerptLine(anchor.excerpt);
+		}
+	};
+}
+
+/**
+ * The user's review comments as they wrote them: what each points at in one line, the comment, its thread. The
+ * agent got the whole block — tags, paths and the instructions after it — and Show original has it too.
+ */
+function ReviewsCard({ event, projectId, taskId }: { event: ReviewsEvent } & Scope) {
+	const t = useT();
+	const anchorText = useReviewAnchorText();
+	return (
+		<article className={`min-w-0 ${HARNESS_MEASURE} rounded-[0.625rem] border-s-[3px] border-accent bg-accent/[0.07] px-3 py-2.5`} data-testid="harness-reviews">
+			<h3 className="text-xs font-medium text-fg-2">{t.plural("harness.event.reviewsTitle", event.reviews.length)}</h3>
+			<ol className="mt-1.5 flex flex-col gap-2.5">
+				{event.reviews.map((review, index) => {
+					const where = anchorText(review.anchor);
+					const by = review.github && review.author ? `${t("harness.event.reviewFromGithub", { author: review.author })} · ` : "";
+					return (
+						<li key={index} className="min-w-0" data-testid="harness-review">
+							{(by || where) && (
+								<p className="truncate text-xs text-fg-3" title={`${by}${where}`}>
+									{by}
+									{where}
+								</p>
+							)}
+							<p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-fg">
+								<Refs text={review.comment} projectId={projectId} taskId={taskId} />
+							</p>
+							{review.replies.map((reply, at) => (
+								<p key={at} className="mt-1 whitespace-pre-wrap break-words border-s border-edge ps-2.5 text-sm text-fg-2" data-testid="harness-review-reply">
+									<span className="text-fg-3">{reply.author}: </span>
+									<Refs text={reply.body} projectId={projectId} taskId={taskId} />
+								</p>
+							))}
+						</li>
+					);
+				})}
+			</ol>
+			<Original raw={event.raw} taskId={taskId} />
+		</article>
+	);
+}
+
 /** Who a recognized envelope speaks for in the gutter. */
 export function eventGlyph(event: Dev3Event): "dev3" | "peer" | "you" {
-	return event.kind === "artifact-message" ? "you" : event.kind === "envelope-message" ? "peer" : "dev3";
+	return event.kind === "artifact-message" || event.kind === "reviews" ? "you" : event.kind === "envelope-message" ? "peer" : "dev3";
 }
 
 export function Dev3EventRow({ event, projectId, taskId }: { event: Dev3Event } & Scope) {
@@ -434,5 +505,7 @@ export function Dev3EventRow({ event, projectId, taskId }: { event: Dev3Event } 
 			return <EnvelopeCard event={event} projectId={projectId} taskId={taskId} />;
 		case "artifact-message":
 			return <ArtifactCard event={event} projectId={projectId} taskId={taskId} />;
+		case "reviews":
+			return <ReviewsCard event={event} projectId={projectId} taskId={taskId} />;
 	}
 }

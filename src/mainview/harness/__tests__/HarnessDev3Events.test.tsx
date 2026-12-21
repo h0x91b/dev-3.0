@@ -82,7 +82,7 @@ function renderView() {
 
 /** What the transcript shows, in order: the user's bubbles, dev3's events, agent cards. */
 function rowKinds(): string[] {
-	return Array.from(screen.getByTestId("harness-transcript").querySelectorAll('[data-testid="harness-user-message"], [data-testid^="harness-event-"]:not([data-testid*="-toggle"]):not([data-testid*="-details"]):not([data-testid*="-original"]):not([data-testid*="-rows"]):not([data-testid*="-url"]), [data-testid="harness-traffic-message"], [data-testid="harness-envelope-message"], [data-testid="harness-artifact-message"]')).map((node) => node.getAttribute("data-testid") as string);
+	return Array.from(screen.getByTestId("harness-transcript").querySelectorAll('[data-testid="harness-user-message"], [data-testid^="harness-event-"]:not([data-testid*="-toggle"]):not([data-testid*="-details"]):not([data-testid*="-original"]):not([data-testid*="-rows"]):not([data-testid*="-url"]), [data-testid="harness-traffic-message"], [data-testid="harness-envelope-message"], [data-testid="harness-artifact-message"], [data-testid="harness-reviews"]')).map((node) => node.getAttribute("data-testid") as string);
 }
 
 const glyphs = () => screen.getAllByTestId("harness-row-glyph").map((node) => node.getAttribute("data-glyph"));
@@ -128,11 +128,19 @@ describe("dev3 events in a user-role turn", () => {
 	});
 
 	// The case reported live: a screenshot comment, its inline <reviews>, and a board past the 8,000-character push cap.
-	it("shows a comment with a board over 8k as the comment plus one collapsed board, live and after reload", async () => {
-		const reviews = buildReviewPrompt([{ anchor: { kind: "chat-text", excerpt: "the margin" }, comment: "Tighten this margin", origin: "local" } as never]);
+	it("shows review comments as the person's words and the board as one line, live and after reload, with no XML", async () => {
+		const user = userEvent.setup();
+		const reviews = buildReviewPrompt([
+			{ id: "c1aaaaaa", anchor: { kind: "chat-text", excerpt: "the spacing under the header" }, comment: "Tighten this margin", origin: "local", author: null },
+			{ id: "c2aaaaaa", anchor: { kind: "image-region", imageId: "i", name: "shot.png", path: "/private/tmp/qa/shot.png", caption: null, x: 0.1, y: 0.1, w: 0.2, h: 0.2 } as never, comment: "And this <button> label", origin: "local", author: null },
+		]);
 		const wide = renderCoordinatorBoard({ at: NOW.toISOString(), projectName: "QA", live: Array.from({ length: 25 }, (_, i) => row(3100 + i, { title: `A long synthetic task title for row ${i} of the board` })), finished: Array.from({ length: 75 }, (_, i) => row(2000 + i, { column: "Completed", finishedAt: "2026-12-21T08:42:00.000Z", title: `A long synthetic finished title ${i}` })), omitted: 0 }, NOW);
 		expect(wide.length).toBeGreaterThan(8_000);
 		const text = `${reviews}\n\n${wide}`;
+		const clean = () => {
+			const shown = screen.getByTestId("harness-transcript").textContent ?? "";
+			for (const raw of ["<dev3-board", "<reviews>", "<comment>", "<quote>", "/private/tmp", "dev3 review resolve"]) expect(shown).not.toContain(raw);
+		};
 		request.getHarnessConversation.mockResolvedValueOnce(conversation([]));
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
@@ -140,14 +148,30 @@ describe("dev3 events in a user-role turn", () => {
 		const live = await screen.findByTestId("harness-event-board");
 		expect(live).toHaveTextContent(/25 live · 75 finished in 24 h/);
 		expect(within(live).getByTestId("harness-event-toggle")).toHaveAttribute("aria-expanded", "false");
-		expect(screen.getByTestId("harness-user-message")).toHaveTextContent("Tighten this margin");
-		expect(screen.getByTestId("harness-transcript").textContent).not.toContain("<dev3-board");
+		expect(rowKinds()).toEqual(["harness-reviews", "harness-event-board"]);
+		const card = screen.getByTestId("harness-reviews");
+		expect(card).toHaveTextContent("2 review comments");
+		expect(within(card).getAllByTestId("harness-review").map((item) => item.textContent)).toEqual(["On the agent’s reply: “the spacing under the header”Tighten this margin", "On shot.pngAnd this <button> label"]);
+		clean();
 		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text, at: "" }, { id: "a1", role: "assistant", blocks: [{ kind: "text", text: "Done." }], at: "" }]));
 		act(() => void window.dispatchEvent(new CustomEvent(HARNESS_EVENT, { detail: { ...ids, runId: "r1", kind: "turn-ended", outcome: "completed" } })));
 		await screen.findByText("Done.");
-		expect(screen.getByTestId("harness-event-board")).toHaveTextContent(/25 live · 75 finished in 24 h/);
-		expect(screen.getByTestId("harness-user-message")).toHaveTextContent("Tighten this margin");
-		expect(screen.getByTestId("harness-transcript").textContent).not.toContain("<dev3-board");
+		expect(rowKinds()).toEqual(["harness-reviews", "harness-event-board"]);
+		clean();
+		const stored = screen.getByTestId("harness-reviews");
+		await user.click(within(stored).getByTestId("harness-event-original-toggle"));
+		expect(within(stored).getByTestId("harness-event-original").textContent).toBe(reviews);
+	});
+
+	it("keeps a comment with no board, and text that only looks like a review block, as they were", async () => {
+		const reviews = buildReviewPrompt([{ id: null, anchor: { kind: "terminal-text", excerpt: "error: boom" }, comment: "Why did this fail?", origin: "local", author: null }]);
+		const lookalike = "My notes:\n<reviews>\n<review>\n<comment>not dev3's</comment>\n</review>\n</reviews>";
+		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text: reviews, at: "" }, { id: "u2", role: "user", text: lookalike, at: "" }]));
+		renderView();
+		const card = await screen.findByTestId("harness-reviews");
+		expect(card).toHaveTextContent("1 review comment");
+		expect(card).toHaveTextContent("On terminal output: “error: boom”Why did this fail?");
+		expect(screen.getByTestId("harness-user-message").textContent).toContain("<comment>not dev3's</comment>");
 	});
 
 	it("opens the board by keyboard into readable live and finished rows with priority, status, title, variant and time", async () => {
