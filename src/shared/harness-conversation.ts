@@ -584,6 +584,8 @@ export interface HarnessConversation {
 	runningRunId: string | null;
 	/** The running turn's unstored assistant message as streamed so far; later pushes continue it. Null with no turn. */
 	runningMessage: HarnessStreamBlock[] | null;
+	/** The running turn's calls that already ended while their batch goes on, by call id: the transcript has them only once all end. */
+	runningToolResults?: Record<string, HarnessToolResult>;
 	/** The running turn is the user's `/compact`. */
 	runningCompact?: true;
 	/** When the newest runs of this conversation started (ledger `run-start.at`), by run id: what tells stored messages apart by run. */

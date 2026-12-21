@@ -1340,6 +1340,28 @@ describe("HarnessConversationView tools and thinking", () => {
 		expect(document.querySelector("[data-testid=harness-tool-abort]")).toBeNull();
 	});
 
+	it("opens mid-batch onto a sibling that already ended as done, with no Abort, while the long call keeps its own", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				runningRunId: "run-9",
+				runningMessage: [],
+				runningToolResults: { quick: { text: "sibling-a-ok", isError: false, durationMs: 1500 } },
+				messages: [
+					{ id: "u1", role: "user", text: "batch", at: "" },
+					{ id: "a1", role: "assistant", at: "", blocks: [{ kind: "tool", id: "long", name: "bash", args: { command: "sleep 600" } }, { kind: "tool", id: "quick", name: "bash", args: { command: "sleep 1.5" } }] },
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("batch");
+		const row = (id: string) => document.querySelector(`[data-tool-call-id="${id}"]`) as HTMLElement;
+		expect(row("quick").dataset.state).toBe("done");
+		expect(within(row("quick")).queryByTestId("harness-tool-abort")).toBeNull();
+		expect(row("long").dataset.state).toBe("running");
+		fireEvent.click(within(row("long")).getByTestId("harness-tool-abort"));
+		await waitFor(() => expect(request.abortHarnessToolCall).toHaveBeenCalledWith({ ...ids, runId: "run-9", toolCallId: "long" }));
+	});
+
 	it("offers no Abort on a stored turn's calls", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({ messages: [{ id: "u1", role: "user", text: "old", at: "" }, { id: "a1", role: "assistant", at: "", blocks: [{ kind: "tool", id: "b1", name: "bash", args: { command: "make" } }] }] }),

@@ -180,8 +180,17 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				if (runningRunId) return current?.runId === runningRunId ? current : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, ...(runningCompact ? { compact: true } : {}), ...(question ? { question } : {}) };
 				return null;
 			});
-			// Results are in the transcript now; only a running turn's tools still need the overlay.
+			// Results are in the transcript now; only a running turn's tools still need the overlay, seeded with the
+			// calls of its batch that ended before this read. A push already here is newer and wins.
 			if (!conversation.runningRunId) setTools({});
+			else if (conversation.runningToolResults) {
+				const ended = conversation.runningToolResults;
+				setTools((current) => {
+					const next = { ...current };
+					for (const [id, result] of Object.entries(ended)) next[id] = { ...next[id], result: next[id]?.result ?? result };
+					return next;
+				});
+			}
 			const { runningRunId, runningStats } = conversation;
 			setLiveStats((current) =>
 				!runningRunId ? null : current?.runId === runningRunId && current.stats ? current : { runId: runningRunId, stats: runningStats ?? null, receivedAt: performance.now() },
