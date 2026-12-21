@@ -235,7 +235,7 @@ interface HarnessComposerProps {
 	runningRunId: string | null;
 	/** A newer dev3 continued the conversation: this one would refuse the turn, so nothing can be sent. */
 	newerVersion?: boolean;
-	/** The agent's last turn ended on a question: what the user writes next answers it. */
+	/** The agent's question waits: what the user writes here goes beside it, its card answers it. */
 	questionPending?: boolean;
 	/** The agent's parked calls wait: a message sent now declines them (H4b-2a). */
 	approvalPending?: boolean;
@@ -249,7 +249,7 @@ interface HarnessComposerProps {
 	/** An effort for the next turns (null: the account's default). */
 	onThinkingLevel: (level: HarnessThinkingLevel | null) => Promise<void>;
 	navigate: (route: Route) => void;
-	/** The message box, for the view to focus (an ask_user question answered in the user's own words). */
+	/** The message box, for the view to focus once the decision dock empties. */
 	inputRef?: RefObject<HTMLTextAreaElement | null>;
 	/** The message being edited: Send replaces it, Cancel or Escape gives the draft back. */
 	editing?: HarnessEdit | null;
@@ -1009,7 +1009,7 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 						aria-autocomplete="list"
 						aria-controls={suggesting ? listId : undefined}
 						aria-activedescendant={suggesting ? `${listId}-${active}` : undefined}
-						placeholder={t(questionPending ? "harness.answerPlaceholder" : approvalPending ? "harness.approvalPlaceholder" : running && !editing ? "harness.steerPlaceholder" : "harness.composerPlaceholder")}
+						placeholder={t(questionPending ? "harness.besideQuestionPlaceholder" : approvalPending ? "harness.approvalPlaceholder" : running && !editing ? "harness.steerPlaceholder" : "harness.composerPlaceholder")}
 						className="max-h-[11rem] min-h-[2.75rem] w-full resize-none !border-0 !bg-transparent px-2 pb-1 pt-2 text-base focus:shadow-none focus-visible:outline-none sm:text-sm"
 						data-testid="harness-composer-input"
 					/>

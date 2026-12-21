@@ -1029,11 +1029,12 @@ export type AppRPCSchema = {
 				response: { ok: true };
 			};
 			/**
-			 * Answers the `ask_user` question `toolCallId` with its option `option`, taken from the host's record. False
-			 * when that question no longer waits (answered, or a turn runs): never a second answer.
+			 * Answers the `ask_user` question `toolCallId` from its card: its option `option`, taken from the host's record,
+			 * or the user's own `text`. False when that question no longer waits (answered, replaced, or a turn runs): never
+			 * a second answer.
 			 */
 			answerHarnessQuestion: {
-				params: { taskId: string; projectId: string; toolCallId: string; option: number };
+				params: { taskId: string; projectId: string; toolCallId: string; option?: number; text?: string };
 				response: { answered: boolean };
 			};
 			/** Runs or declines the batch the agent parked (H4b-2a), named by when it parked and its hashes; false when it no longer waits. */

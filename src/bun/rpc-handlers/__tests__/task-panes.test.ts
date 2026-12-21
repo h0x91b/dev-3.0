@@ -8,6 +8,7 @@ import { applySplitLayout } from "../../../shared/split-tree-layouts";
 const mocks = vi.hoisted(() => ({
 	reapplyMainHalfLayout: vi.fn(),
 	markTmuxMainHalfManual: vi.fn(),
+	cycleMainHalfLayout: vi.fn(),
 	// data
 	loadProjects: vi.fn(),
 	loadVirtualProjects: vi.fn(),
@@ -124,7 +125,7 @@ vi.mock("../../native-task-panes", () => ({
 	setNativeTaskPaneLayout: mocks.setNativeTaskPaneLayout,
 }));
 
-vi.mock("../../main-half-layout", () => ({ reapplyMainHalfLayout: mocks.reapplyMainHalfLayout, markTmuxMainHalfManual: mocks.markTmuxMainHalfManual }));
+vi.mock("../../main-half-layout", () => ({ reapplyMainHalfLayout: mocks.reapplyMainHalfLayout, markTmuxMainHalfManual: mocks.markTmuxMainHalfManual, cycleMainHalfLayout: mocks.cycleMainHalfLayout }));
 vi.mock("../../native-agent-attribution", () => ({ listNativeTaskAgents: mocks.listNativeTaskAgents }));
 vi.mock("../../opencode-server", () => ({
 	stopOpenCodeServer: mocks.stopOpenCodeServer,
@@ -209,6 +210,7 @@ const threeWindowPanes = [
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	mocks.cycleMainHalfLayout.mockResolvedValue("fallback");
 	// The close runs inside the re-cut, as it does in main-half-layout.
 	mocks.reapplyMainHalfLayout.mockImplementation(async (_task: unknown, _socket: string, leave?: () => Promise<unknown>) => leave?.());
 	// Default: both paths find the task
@@ -480,6 +482,24 @@ describe("taskPaneAction (tmux)", () => {
 		// After nextLayout tmux cycles freely — we cannot name the preset
 		expect(state.layoutPreset).toBeNull();
 	});
+
+	it("layoutCycle leaves the plain preset cycle and the manual mark alone when the main-half layout handled the click", async () => {
+		for (const result of ["applied", "unchanged"] as const) {
+			mocks.cycleMainHalfLayout.mockResolvedValue(result);
+			mocks.tmuxNextLayout.mockClear();
+			mocks.markTmuxMainHalfManual.mockClear();
+			await act({ kind: "layoutCycle" });
+			expect(mocks.tmuxNextLayout, result).not.toHaveBeenCalled();
+			expect(mocks.markTmuxMainHalfManual, result).not.toHaveBeenCalled();
+		}
+	});
+
+	it("layoutCycle falls back to the plain preset cycle, marked manual, when the main-half layout cannot take the window", async () => {
+		mocks.cycleMainHalfLayout.mockResolvedValue("fallback");
+		await act({ kind: "layoutCycle" });
+		expect(mocks.tmuxNextLayout).toHaveBeenCalledTimes(1);
+		expect(mocks.markTmuxMainHalfManual).toHaveBeenCalledTimes(1);
+	});
 });
 
 // ── taskPaneAction — native path ──────────────────────────────────────────────
@@ -525,6 +545,18 @@ describe("taskPaneAction (native)", () => {
 		await act({ kind: "zoom" });
 		expect(mocks.setNativeTaskPaneLayout.mock.calls.every((args) => !args[2]?.mainHalf)).toBe(true);
 		expect(mocks.markTmuxMainHalfManual).not.toHaveBeenCalled();
+	});
+
+	it("layoutCycle publishes no preset tree and no manual mark when the main-half layout handled the click, and cycles presets on a fallback", async () => {
+		mocks.cycleMainHalfLayout.mockResolvedValue("applied");
+		mocks.setNativeTaskPaneLayout.mockClear();
+		await act({ kind: "layoutCycle" });
+		expect(mocks.setNativeTaskPaneLayout).not.toHaveBeenCalled();
+
+		mocks.cycleMainHalfLayout.mockResolvedValue("fallback");
+		await act({ kind: "layoutCycle" });
+		expect(mocks.setNativeTaskPaneLayout).toHaveBeenCalledTimes(1);
+		expect(mocks.setNativeTaskPaneLayout).toHaveBeenCalledWith(TASK_ID, expect.anything(), { mainHalf: "manual" });
 	});
 
 	it("focus, focusStep (wrapping both ways) and focusDirection focus the right pane", async () => {
@@ -584,6 +616,8 @@ describe("taskPaneAction (native)", () => {
 		expect(tree.root.ratio).toBe(0.5);
 		// Active pane is an identity, not a position: still pane-1, now on the right.
 		expect(tree.activePaneId).toBe("pane-1");
+		// The swap is published as a reorder of the same pane set, and the main window is the user's from then on.
+		expect(mocks.setNativeTaskPaneLayout.mock.calls[0][2]).toEqual({ mainHalf: "manual" });
 
 		// prev wraps to the same partner in a two-pane tree.
 		mocks.setNativeTaskPaneLayout.mockClear();
@@ -957,6 +991,15 @@ describe("getPanePtyUrl", () => {
 		const result = await taskPanesHandlers.getPanePtyUrl({ taskId: TASK_ID, paneId: "pane-1" });
 
 		expect(result).toEqual({ gone: true });
+	});
+
+	it("keeps pane-1 on the bare key and pane-2 on a composite key after a swap put pane-2 first", async () => {
+		const swapped = makeTwoPaneNativeState();
+		mocks.nativeTaskPanesState.mockResolvedValue({ ...swapped, panes: [...swapped.panes].reverse() });
+
+		expect(await taskPanesHandlers.getPanePtyUrl({ taskId: TASK_ID, paneId: "pane-1" })).toEqual({ url: ptyWsUrl(9999, TASK_ID) });
+		expect(await taskPanesHandlers.getPanePtyUrl({ taskId: TASK_ID, paneId: "pane-2" })).toEqual({ url: ptyWsUrl(9999, `${TASK_ID}~pane-2`) });
+		expect(mocks.ensureNativePanePtySession).toHaveBeenCalledWith(TASK_ID, "pane-2", "sess-2", "proj-1", "/tmp/wt");
 	});
 
 	it("reports a non-first pane gone when its host cannot be bound", async () => {

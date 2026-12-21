@@ -301,11 +301,13 @@ export const harnessConversationHandlers = {
 		conversations.reopen(task.id);
 		return conversations.edit(project, task, params.entryId, params.text, params.images, params.pastes);
 	},
-	async answerHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string; option: number }) {
+	async answerHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string; option?: number; text?: string }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
+		const choice = Number.isInteger(params.option) ? { option: params.option as number } : typeof params.text === "string" ? { text: params.text } : null;
+		if (typeof params.toolCallId !== "string" || !choice) throw new Error("An answer names the question and an option or its text");
 		conversations.reopen(task.id);
-		return conversations.answer(project, task, params.toolCallId, params.option);
+		return conversations.answer(project, task, params.toolCallId, choice);
 	},
 	async decideHarnessApproval(params: { projectId: string; taskId: string; parkedAt: string; argsHashes: string[]; run: boolean }) {
 		const { project, task } = await harnessTask(params);

@@ -31,6 +31,8 @@ import type {
 	HarnessSteerResult,
 	HarnessUserPart,
 	HarnessSubagentTranscript,
+	HarnessQuestion,
+	HarnessTranscriptMessage,
 	FailedAgentExtension,
 } from "../../shared/harness-conversation";
 import { composedPromptLength, editableMessageId, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, QUEUE_ROW_CHARS, overContextWindow, windowMessageChars, windowMessageTokens } from "../../shared/harness-conversation";
@@ -40,7 +42,7 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessTurnDecision, type HarnessTurnOutcome, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
-import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, runStarts, runStats, unfinishedRuns, unsentRun } from "./ledger";
+import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, questionCarried, readLedger, newestLedgerPiVersion, runStarts, runStats, unfinishedRuns, unsentRun } from "./ledger";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { runLockLive } from "./lock";
@@ -56,6 +58,7 @@ import { checkPromptImages } from "./prompt-images";
 import { appendThinkingTimes, ThinkingClock } from "./thinking-times";
 import { LiveUsage, TrailingThrottle, TURN_STATS_PUSH_MS, TurnStatsTracker } from "./turn-stats";
 import { clipMiddle, clipToolArgs, subagentRole, subagentUsage, THINKING_LIMIT, toolProgressTail, toolResultView, turnOutcome, wireCount } from "./tool-view";
+import type { HarnessQuestionNote } from "./question-note";
 import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, readHarnessUsage, readStoredToolCalls, readUserMessageImage, readUserMessageText, type StoredToolCall } from "./transcript";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
@@ -222,6 +225,40 @@ interface SendOptions {
 	images?: unknown;
 	/** Text the user pasted as chips (A2), unchecked like `images`: the host builds the prompt from it. */
 	pastes?: unknown;
+	/** The waiting question this answers, by its call id; any other turn goes beside a waiting question. */
+	answers?: string;
+	/** The turn leaves the waiting question behind: an edit above the message that asked it. */
+	dropsQuestion?: boolean;
+}
+
+/** An edit branches above the message that asked the waiting question: the question goes with that branch. */
+function editDropsQuestion(messages: readonly HarnessTranscriptMessage[], entryId: string, question: HarnessQuestion | null): boolean {
+	if (!question) return false;
+	const asked = messages.findIndex((message) => message.role === "assistant" && message.blocks.some((block) => block.kind === "tool" && block.id === question.toolCallId));
+	return asked > messages.findIndex((message) => message.id === entryId);
+}
+
+/** An answer to a question that no longer waits: answered or replaced meanwhile, here or in another window. */
+export class HarnessQuestionStaleError extends Error {
+	constructor() {
+		super("The agent's question was already answered or replaced");
+		this.name = "HarnessQuestionStaleError";
+	}
+}
+
+/**
+ * What a turn does to the waiting `ask_user` question, from the ledger under the turn's lock: an answer must name the
+ * question that waits, and anything else is sent beside it, which keeps it waiting and tells the model so.
+ */
+export function turnQuestion(records: LedgerRecord[], options: Pick<SendOptions, "answers" | "dropsQuestion" | "compact">): { carried?: HarnessQuestion; note?: HarnessQuestionNote } {
+	const waiting = pendingQuestion(records);
+	if (options.answers !== undefined) {
+		if (waiting?.toolCallId !== options.answers) throw new HarnessQuestionStaleError();
+		// Straight after the question its answer goes as it always did; past other messages it says what it answers.
+		return questionCarried(records) ? { note: { kind: "answer", toolCallId: waiting.toolCallId, question: waiting.question } } : {};
+	}
+	if (!waiting || options.dropsQuestion || options.compact) return {};
+	return { carried: waiting, note: { kind: "aside", toolCallId: waiting.toolCallId, question: waiting.question } };
 }
 
 /** Joins a subagent's id and its tool call's into one progress key; a turn's own tool call ids never hold it. */
@@ -659,9 +696,10 @@ export class HarnessConversations {
 		const entry = this.turns.get(task.id);
 		if (!entry) {
 			const dir = this.dir(project, task.id);
-			// Typed during a run that has since ended on a question or a parked batch: it waits, it answers nothing.
+			// Typed during a run that has since ended on a parked batch: it waits, it decides nothing.
 			const ledger = readLedger(dir);
-			const waits = runLockLive(dir) || pendingQuestion(ledger) || (await this.approvalWaits(ledger, task));
+			// A waiting question does not hold it: it goes now, beside the question, which stays.
+			const waits = runLockLive(dir) || (await this.approvalWaits(ledger, task));
 			// A turn that started while the expiry was checked takes the message as a steer.
 			if (this.turns.has(task.id)) return this.steer(project, task, text, options);
 			if (waits) return { mode: "queued", id: this.file(project, task, message).id };
@@ -982,7 +1020,7 @@ export class HarnessConversations {
 		if (pendingApproval(ledger)) throw new Error("Decide the waiting approval before editing");
 		const { messages } = await readHarnessTranscript(dir, harnessSessionId(task.id, ledger));
 		if (editableMessageId(messages) !== entryId) throw new Error("Only your newest message can be edited");
-		return this.send(project, task, text, { edit: { entryId }, images, pastes });
+		return this.send(project, task, text, { edit: { entryId }, images, pastes, dropsQuestion: editDropsQuestion(messages, entryId, pendingQuestion(ledger)) });
 	}
 
 	/**
@@ -1048,22 +1086,23 @@ export class HarnessConversations {
 	}
 
 	/**
-	 * Answers the pending `ask_user` question with one of its options, as the host recorded them (review 2576 W2).
-	 * Checked and claimed in one synchronous step, so a stale window or a second click never sends a second answer.
+	 * Answers the pending `ask_user` question from its card: one of its options, as the host recorded them (review 2576
+	 * W2), or the user's own words. The turn claims the question under its lock, so a stale window or a second click
+	 * never sends a second answer, and an answer never lands on a newer question.
 	 */
-	async answer(project: StorageProject & { id: string }, task: ConversationTask, toolCallId: string, option: number): Promise<{ answered: boolean }> {
+	async answer(project: StorageProject & { id: string }, task: ConversationTask, toolCallId: string, choice: { option: number } | { text: string }): Promise<{ answered: boolean }> {
 		this.assertEnabled();
-		// A running turn, the answer's own included, has no run-end yet, so nothing waits while it runs.
 		const question = pendingQuestion(readLedger(this.dir(project, task.id)));
 		if (question?.toolCallId !== toolCallId) return { answered: false };
-		const text = question.options[option];
-		if (text === undefined) throw new Error(`The question has no option ${option}`);
+		const text = "option" in choice ? question.options[choice.option] : typeof choice.text === "string" ? choice.text.trim() : "";
+		if (text === undefined) throw new Error(`The question has no option ${"option" in choice ? choice.option : ""}`);
+		if (!text) throw new Error("An empty answer is not sent");
 		try {
-			await this.send(project, task, text);
+			await this.send(project, task, text, { answers: toolCallId });
 			return { answered: true };
 		} catch (error) {
-			// Another dev3 runs a turn of this task: the question is being answered there.
-			if (error instanceof HarnessTaskBusyError) return { answered: false };
+			// A turn runs (beside the question, or in another dev3), or the question was answered or replaced meanwhile.
+			if (error instanceof HarnessTaskBusyError || error instanceof HarnessQuestionStaleError) return { answered: false };
 			throw error;
 		}
 	}
@@ -1225,7 +1264,8 @@ export class HarnessConversations {
 				throw new HarnessWindowRefusalError(messageTokens(prompt.length), contextWindow, name ?? "this model");
 			}
 			const decide = (records: LedgerRecord[]) => this.turnDecision(task, records, inboxIds !== undefined, approval);
-			return await this.start(project, task, prompt, { ...choice, model }, entry, release, inboxIds, parts, decide);
+			const question = (records: LedgerRecord[]) => turnQuestion(records, options);
+			return await this.start(project, task, prompt, { ...choice, model }, entry, release, inboxIds, parts, decide, question);
 		} catch (error) {
 			release();
 			throw error;
@@ -1242,6 +1282,7 @@ export class HarnessConversations {
 		inboxIds?: readonly string[],
 		parts?: HarnessUserPart[],
 		decide?: (records: LedgerRecord[]) => Promise<HarnessTurnDecision | undefined>,
+		question?: (records: LedgerRecord[]) => { carried?: HarnessQuestion; note?: HarnessQuestionNote },
 	): Promise<{ runId: string }> {
 		const worker = entry.worker as HarnessAccountWorker;
 		const ids = { projectId: project.id, taskId: task.id };
@@ -1390,6 +1431,8 @@ export class HarnessConversations {
 		// this one. An edit moves the session to another branch, where that difference means nothing: it counts events.
 		const before = entry.edit ? Promise.resolve(null) : this.usage(project, task).catch(() => null);
 		const context = this.deps.turnContext?.(ids) ?? Promise.resolve({});
+		// The question this run was sent beside: it still waits when the run ends, so the card stays on it.
+		let carriedQuestion: HarnessQuestion | undefined;
 		const turn = context.then((extra) => runHarnessTaskTurn({
 			...extra,
 			dev3Home: this.deps.dev3Home,
@@ -1415,6 +1458,7 @@ export class HarnessConversations {
 			liveConfirmMs: this.deps.liveConfirmMs ?? HARNESS_LIVE_CONFIRM_MS,
 			onConfirm: (message) => this.onConfirm(ids, entry, message),
 			decide,
+			question,
 			headSha: this.deps.headSha,
 			stats: async () => {
 				const stats = entry.stats;
@@ -1424,8 +1468,9 @@ export class HarnessConversations {
 				if (before && now) stats.tracker.sessionRead(before, now);
 				return stats.tracker.snapshot(true);
 			},
-			onStarted: (runId) => {
+			onStarted: (runId, carried) => {
 				entry.runId = runId;
+				carriedQuestion = carried;
 				const tracker = new TurnStatsTracker(() => this.deps.now?.() ?? Date.now(), this.subscription(task));
 				const push = new TrailingThrottle(() => this.deps.push({ ...ids, runId, kind: "turn-stats", stats: tracker.snapshot(), usage: usage.latest }), TURN_STATS_PUSH_MS, () => this.deps.now?.() ?? Date.now());
 				const usage = new LiveUsage(
@@ -1448,6 +1493,7 @@ export class HarnessConversations {
 					...(entry.images ? { images: entry.images.length } : {}),
 					...(entry.compact ? { compact: true as const } : {}),
 					...(entry.edit ? { replaces: entry.edit.entryId } : {}),
+					...(carried ? { question: carried } : {}),
 				});
 				// Stop pressed while the turn was starting: the worker already has it, so this reaches pi's cancel guard.
 				if (entry.stoppedBy) worker.abort(runId);
@@ -1469,7 +1515,7 @@ export class HarnessConversations {
 					const drainNext = after(result.outcome !== "refused" && result.promptSent !== false);
 					// Fail closed: an agent extension that did not load ran no turn; the view names it and offers Disable.
 					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
-					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failed, stopCause: result.stopCause, question: result.question?.question, approval: approvalSummary(result.parked) }, release, result.promptSent === false);
+					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failed, stopCause: result.stopCause, question: (result.question ?? carriedQuestion)?.question, ...(!result.question && carriedQuestion ? { carried: true } : {}), approval: approvalSummary(result.parked) }, release, result.promptSent === false);
 					// Undelivered steers wait in the queue again; a held or waiting queue shows as such.
 					if (entry.steers.size) this.pushQueued(project, task);
 					return drainNext;
@@ -1538,7 +1584,7 @@ export class HarnessConversations {
 		entry: TaskTurn,
 		stream: DeltaStream,
 		progress: ToolProgress,
-		end: { outcome: HarnessTurnOutcome; error?: string; failed?: FailedAgentExtension | null; stopCause?: HarnessStopCause; question?: string; approval?: string },
+		end: { outcome: HarnessTurnOutcome; error?: string; failed?: FailedAgentExtension | null; stopCause?: HarnessStopCause; question?: string; carried?: boolean; approval?: string },
 		release: () => void,
 		notRun = false,
 	): void {

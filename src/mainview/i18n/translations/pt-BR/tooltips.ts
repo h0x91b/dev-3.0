@@ -90,7 +90,7 @@ export const tooltips = {
 	"ttip.tmux.splitH":
 		"tmux: divide o painel atual em dois, lado a lado. Rode um shell, um tail de log ou uma segunda ferramenta ao lado do agente.",
 	"ttip.tmux.splitV": "tmux: divide o painel atual em dois, empilhados — o novo painel abre abaixo do ativo.",
-	"ttip.tmux.nextLayout": "tmux: alterna entre os layouts de painel predefinidos (colunas iguais, linhas, lado a lado…) desta janela.",
+	"ttip.tmux.nextLayout": "O agente principal fica na metade esquerda e os demais painéis da direita alternam a disposição: linhas, colunas, grade.",
 	"ttip.tmux.zoom":
 		"tmux: maximiza temporariamente o painel ativo para a janela inteira. Pressione de novo para restaurar o layout — nada é fechado.",
 	"ttip.tmux.closePane":

@@ -49,7 +49,7 @@ vi.mock("../native-task-terminal", () => ({
 import { spawn } from "../spawn";
 import { lastTurn } from "../extra-agent-exit-state";
 import { bindNativeTaskPane } from "../native-task-terminal";
-import { startNativeTaskPanes, stopNativeTaskPanes } from "../native-task-panes";
+import { recoverNativeTaskPanes, startNativeTaskPanes, stopNativeTaskPanes } from "../native-task-panes";
 import { tmux } from "../tmux";
 import {
 	createNativeTaskSession,
@@ -62,6 +62,7 @@ import {
 	hasDeadSession,
 	hasSession,
 	isNativeSessionSettling,
+	reattachNativeTaskSession,
 } from "../pty-server";
 
 const TASK_ID = "aabbccdd-1111-2222-3333-444444444444";
@@ -161,6 +162,21 @@ describe("createNativeTaskSession — the boot window", () => {
 		expect(hasSession(TASK_ID)).toBe(false);
 		expect(isNativeSessionSettling(TASK_ID)).toBe(false);
 		expect(spawn).not.toHaveBeenCalled();
+	});
+});
+
+describe("reattachNativeTaskSession binds the first pane by id", () => {
+	it("binds pane-1 under the bare key even when a swap put another pane first", async () => {
+		const state = fakePanesState();
+		const second = { ...state.panes[0], paneId: "pane-2", sessionId: `dev3-task-${TASK_ID}-pane-2` };
+		vi.mocked(recoverNativeTaskPanes).mockResolvedValueOnce({ ...state, panes: [second, state.panes[0]] } as never);
+		vi.mocked(bindNativeTaskPane).mockResolvedValue(fakeTerminal() as never);
+
+		await expect(reattachNativeTaskSession(TASK_ID, "proj-1", "/tmp/wt")).resolves.toBe(true);
+
+		expect(vi.mocked(bindNativeTaskPane).mock.calls[0][0]).toBe(`dev3-task-${TASK_ID}-pane-1`);
+		expect(vi.mocked(bindNativeTaskPane).mock.calls[0][2]).toBe("pane-1");
+		await destroySessionAwaited(TASK_ID);
 	});
 });
 

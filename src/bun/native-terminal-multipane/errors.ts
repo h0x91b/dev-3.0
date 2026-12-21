@@ -54,8 +54,8 @@ export class ObserverMutationError extends Error {
 
 /**
  * A geometry-only layout change was rejected because the new tree's pane id set
- * differs from the coordinator's current one. Order changes also count as a
- * mismatch — the tree must be a pure ratio/shape change over the exact same set.
+ * differs from the coordinator's current one (a pane missing or extra). The order of the
+ * panes may change: a swap publishes the same set in a new order.
  */
 export class LayoutPaneSetMismatchError extends Error {
 	readonly code = "layout-pane-set-mismatch";

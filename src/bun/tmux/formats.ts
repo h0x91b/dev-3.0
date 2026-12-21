@@ -12,7 +12,7 @@
  * one tail field per format, by construction.
  */
 
-import { TMUX_MAIN_HALF_LAYOUT_OPTION } from "./constants";
+import { TMUX_MAIN_HALF_ARRANGEMENT_OPTION, TMUX_MAIN_HALF_LAYOUT_OPTION } from "./constants";
 
 export const TMUX_FORMAT_SEPARATOR = "\t";
 
@@ -247,8 +247,8 @@ export const PANE_SPLIT_LAYOUT_FORMAT = tmuxFormat()
 	.build();
 
 /**
- * Every pane of a session with its window's zoom flag, the main-half layout dev3 last
- * applied to that window and the window's current layout: what the main-half layout
+ * Every pane of a session with its activity and its window's zoom flag, the main-half layout dev3 last
+ * applied to that window, how it arranged the right half and the window's current layout: what the main-half layout
  * needs to decide whether it may re-cut a window.
  */
 export const MAIN_HALF_LAYOUT_FORMAT = tmuxFormat()
@@ -256,8 +256,10 @@ export const MAIN_HALF_LAYOUT_FORMAT = tmuxFormat()
 	.flag("windowActive", "window_active")
 	.number("paneIndex", "pane_index")
 	.string("paneId", "pane_id")
+	.flag("paneActive", "pane_active")
 	.flag("zoomed", "window_zoomed_flag")
 	.string("stored", TMUX_MAIN_HALF_LAYOUT_OPTION)
+	.string("arrangement", TMUX_MAIN_HALF_ARRANGEMENT_OPTION)
 	.string("layout", "window_layout")
 	.build();
 

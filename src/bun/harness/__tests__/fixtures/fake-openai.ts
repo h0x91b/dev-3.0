@@ -134,6 +134,8 @@ export const FAKE_THINK_COMMAND = "echo think-line-1; echo think-line-2";
 /** `fake-ask`: the question it asks with `ask_user`, alongside a `bash` call the batch rule must block. */
 export const FAKE_ASK_QUESTION = { question: "Which database should I set up?", options: ["Postgres", "SQLite"] };
 export const FAKE_ASK_BLOCKED_COMMAND = "echo ran-before-the-answer";
+/** What `fake-ask` tries to ask in a run beside its waiting question when that run's message says "ask again". */
+export const FAKE_ASK_SECOND_QUESTION = { question: "Which port should it listen on?", options: ["3000", "8080"] };
 /** What a run that went on past its question would do: write this file into the worktree. */
 export const FAKE_ASK_GHOST_FILE = "ghost-proof.txt";
 /** What `fake-park` asks to run (H4b-2a): every run appends a line, so a count is a proof of how often it ran. */
@@ -178,6 +180,36 @@ type ChatMessage = { role: string; content: unknown };
 
 function isMeter(message: ChatMessage): boolean {
 	return message.role === "user" && messageText(message).startsWith("[dev3 meter]");
+}
+
+/** dev3's note beside a prompt sent while a question waits (`question-note.ts`): read the way a model would. */
+function questionNote(message: ChatMessage | undefined): "aside" | "answer" | null {
+	if (message?.role !== "user") return null;
+	const said = messageText(message);
+	if (!said.startsWith("[dev3] The user's message above ")) return null;
+	return said.includes("is not their answer") ? "aside" : "answer";
+}
+
+/**
+ * The run `fake-ask` is in when dev3's newest question note is an aside: the user's message before it (images
+ * counted), what the user steered in since, the newest tool result, and how many replies the run has given.
+ */
+function besideQuestionRun(messages: ChatMessage[]): { said: string; images: number; steers: string[]; toolText: string; rounds: number } | null {
+	let note = -1;
+	messages.forEach((m, i) => {
+		if (questionNote(m) !== null) note = i;
+	});
+	if (note < 1 || questionNote(messages[note]) !== "aside") return null;
+	const typed = messages[note - 1];
+	const after = messages.slice(note + 1);
+	const tools = after.filter((m) => m.role === "tool");
+	return {
+		said: messageText(typed),
+		images: Array.isArray(typed.content) ? (typed.content as { type: string }[]).filter((c) => c.type === "image_url").length : 0,
+		steers: after.filter((m) => m.role === "user" && !isMeter(m) && !isResponseStyle(m) && messageText(m).trim() !== "").map(messageText),
+		toolText: tools.length ? messageText(tools[tools.length - 1]) : "",
+		rounds: after.filter((m) => m.role === "assistant").length,
+	};
 }
 
 /** dev3's response style, a standing note beside the user's prompt: never the prompt the scripts answer. */
@@ -277,12 +309,14 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			// A read tool's image arrives as a user message after the tool result: still "after a tool".
 			const isPrompt = (m: ChatMessage) =>
 				m.role === "user" &&
+				questionNote(m) === null &&
 				(typeof m.content === "string" || !(m.content as { type: string }[]).some((c) => c.type === "image_url"));
 			let promptIndex = -1;
 			messages.forEach((m, i) => {
 				if (isPrompt(m)) promptIndex = i;
 			});
 			const afterTool = messages.slice(promptIndex + 1).some((m) => m.role === "tool");
+			const besideAsk = body.model === "fake-ask" ? besideQuestionRun(messages) : null;
 
 			// Thinking first, as reasoning-capable endpoints stream it, then the answer's own parts.
 			const reasoning = (...chunks: string[]) =>
@@ -509,6 +543,13 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 						: rounds === 1
 							? toolCalls([{ name: "bash", args: { command: `echo acted-before-the-answer > ${FAKE_ASK_GHOST_FILE}` } }])
 							: text("done");
+			} else if (body.model === "fake-ask" && besideAsk) {
+				// A run beside the waiting question: "ask again" tries a second question, and the reply says what dev3 told it.
+				const { said, images, steers, toolText, rounds } = besideAsk;
+				parts =
+					said.includes("ask again") && rounds === 0
+						? toolCalls([{ name: "ask_user", args: FAKE_ASK_SECOND_QUESTION }])
+						: text([`Not the answer: ${said}`, images ? `with ${images} image(s)` : "", ...steers.map((steer) => `steer: ${steer}`), toolText ? `told: ${toolText}` : ""].filter(Boolean).join(" · "));
 			} else if (body.model === "fake-ask") {
 				// Asks once; the prompt after an answered question is the answer, which it echoes.
 				const answered = messages
@@ -568,7 +609,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const steerFinal = body.model === "fake-steer" && !afterTool && messageText(messages[promptIndex]).includes("final") && !messageText(messages[promptIndex]).startsWith("steer:");
 			// `afold-compact hold`: the reply after the compact call waits, so a stop lands before the compaction starts.
 			const heldReply = body.model === "fake-afold" && (body.tools ?? []).length > 0 && afterTool && messageText(messages[promptIndex]).startsWith("afold-compact hold");
-			const delay = body.model === "fake-slow" || slowSummary || heldReply ? (options.slowMs ?? FAKE_SLOW_MS) : steerFinal ? FAKE_STEER_FINAL_MS : 0;
+			const slowAside = besideAsk?.said.includes("slowly") === true;
+			const delay = body.model === "fake-slow" || slowSummary || heldReply || slowAside ? (options.slowMs ?? FAKE_SLOW_MS) : steerFinal ? FAKE_STEER_FINAL_MS : 0;
 			const gap = body.model === "fake-markdown" ? (options.markdownChunkMs ?? 0) : 0;
 			const stream = new ReadableStream({
 				async start(controller) {
