@@ -30,6 +30,11 @@ vi.mock("../rpc-handlers", () => ({
 	pushCliAttention: (...args: unknown[]) => pushCliAttention(...args),
 }));
 
+const launchPromptSettledSince = vi.fn();
+vi.mock("../harness-launch-prompt", () => ({
+	launchPromptSettledSince: (...args: unknown[]) => launchPromptSettledSince(...args),
+}));
+
 vi.mock("../git", () => ({
 	taskDir: (_project: unknown, task: { id: string }) => `/tmp/wt/${task.id.slice(0, 8)}`,
 }));
@@ -57,6 +62,7 @@ beforeEach(() => {
 	resetAgentSessionRecordsForTests();
 	getProject.mockResolvedValue(project);
 	resolveTaskAcrossProjects.mockResolvedValue(null);
+	launchPromptSettledSince.mockReturnValue(false);
 	sendMessageImmediately.mockResolvedValue({ status: "delivered", spilledPath: null });
 });
 
@@ -679,7 +685,7 @@ describe("deliverLaunchHandoff — a launch that ran no agent", () => {
 	});
 });
 
-// A dev3 variant (Own Harness) runs a conversation, not a pane: once it stops preparing, the note joins its inbox.
+// A dev3 variant (Own Harness) runs a conversation, not a pane: its note joins the inbox after the description is queued.
 describe("deliverLaunchHandoff — a dev3 variant", () => {
 	const launcher = { id: "parent", seq: 7, status: "in-progress" };
 	const dev3Task = (overrides: Record<string, unknown> = {}) =>
@@ -697,6 +703,7 @@ describe("deliverLaunchHandoff — a dev3 variant", () => {
 	}
 
 	it("sends the note once with no pane target, and tells nobody it failed", async () => {
+		launchPromptSettledSince.mockReturnValue(true);
 		getTask.mockResolvedValue(dev3Task());
 		await expect(run()).resolves.toBe(true);
 		expect(sendMessageImmediately).toHaveBeenCalledTimes(1);
@@ -713,6 +720,7 @@ describe("deliverLaunchHandoff — a dev3 variant", () => {
 	});
 
 	it("waits while the task is preparing and sends once preparation ends", async () => {
+		launchPromptSettledSince.mockReturnValue(true);
 		let polls = 0;
 		getTask.mockImplementation(async () => dev3Task({ preparing: ++polls <= 3 }));
 		await expect(run()).resolves.toBe(true);
@@ -722,16 +730,61 @@ describe("deliverLaunchHandoff — a dev3 variant", () => {
 		expect(pushCliToast).not.toHaveBeenCalled();
 	});
 
-	it("never sends while the task keeps preparing, then abandons as never ready", async () => {
+	it("holds the note until the description is queued, then sends at once, inside the settle window", async () => {
+		let polls = 0;
+		getTask.mockImplementation(async () => {
+			polls += 1;
+			launchPromptSettledSince.mockReturnValue(polls >= 3);
+			return dev3Task();
+		});
+		await expect(run()).resolves.toBe(true);
+		expect(polls).toBe(3);
+		expect(handoffCalls()).toHaveLength(1);
+		expect(launchPromptSettledSince).toHaveBeenCalledWith("child-1234", expect.any(Number));
+	});
+
+	it("sends after the settle window when no description is ever queued, as on a reopen from Completed", async () => {
+		getTask.mockResolvedValue(dev3Task());
+		await expect(run()).resolves.toBe(true);
+		expect(getTask).toHaveBeenCalledTimes(6);
+		expect(handoffCalls()).toHaveLength(1);
+	});
+
+	it("keeps waiting through a long preparation, and delivers once it ends", async () => {
+		launchPromptSettledSince.mockReturnValue(true);
+		let polls = 0;
+		getTask.mockImplementation(async () => dev3Task({ preparing: ++polls <= 600 }));
+		await expect(run()).resolves.toBe(true);
+		expect(polls).toBe(601);
+		expect(handoffCalls()).toHaveLength(1);
+		expect(sendMessageImmediately).toHaveBeenCalledTimes(1);
+		expect(pushCliToast).not.toHaveBeenCalled();
+		expect(pushCliAttention).not.toHaveBeenCalled();
+	});
+
+	it("never sends while the task keeps preparing past the startup ceiling, then abandons as never ready", async () => {
+		launchPromptSettledSince.mockReturnValue(true);
 		getTask.mockResolvedValue(dev3Task({ preparing: true }));
 		await expect(run()).resolves.toBe(false);
+		expect(getTask.mock.calls.length).toBeGreaterThan(1_700);
 		expect(handoffCalls()).toHaveLength(0);
 		expect(launcherCalls()).toHaveLength(1);
-		expect(launcherCalls()[0]![1]).toContain("never became ready");
+		expect(launcherCalls()[0]![1]).toContain("was not delivered");
 		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ level: "error" }));
 	});
 
+	it("stays silent when the task is being torn down", async () => {
+		launchPromptSettledSince.mockReturnValue(true);
+		getTask.mockResolvedValue(dev3Task({ runtimeState: { runtime: "tearing-down" } }));
+		await expect(run()).resolves.toBe(false);
+		expect(getTask).toHaveBeenCalledTimes(1);
+		expect(sendMessageImmediately).not.toHaveBeenCalled();
+		expect(pushCliToast).not.toHaveBeenCalled();
+		expect(pushCliAttention).not.toHaveBeenCalled();
+	});
+
 	it("abandons as never ready when the send keeps failing, not as no agent", async () => {
+		launchPromptSettledSince.mockReturnValue(true);
 		getTask.mockResolvedValue(dev3Task());
 		sendMessageImmediately.mockImplementation(async (_task, _body, _target, _source, opts) => {
 			if (opts.subject === HANDOFF_SUBJECT) throw new Error("inbox unavailable");
@@ -743,5 +796,19 @@ describe("deliverLaunchHandoff — a dev3 variant", () => {
 		expect(launcherCalls()[0]![1]).toContain("never became ready");
 		expect(launcherCalls()[0]![1]).not.toContain("no agent is running");
 		expect(pushCliToast).toHaveBeenCalledTimes(1);
+	});
+
+	it("abandons at once as no agent when failed preparation put the task back in To Do, and a relaunch delivers on its own", async () => {
+		launchPromptSettledSince.mockReturnValue(true);
+		getTask.mockResolvedValue(dev3Task({ status: "todo" }));
+		await expect(run()).resolves.toBe(false);
+		expect(getTask).toHaveBeenCalledTimes(1);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]![1]).toContain("no agent is running");
+
+		getTask.mockResolvedValue(dev3Task());
+		await expect(run()).resolves.toBe(true);
+		expect(handoffCalls()).toHaveLength(1);
 	});
 });
