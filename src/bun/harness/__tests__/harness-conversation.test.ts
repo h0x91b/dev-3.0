@@ -30,6 +30,8 @@ import { visibleApprovalText } from "../../../shared/visible-text";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
 import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGE_CHARS, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
 import { appendLedger, readLedger } from "../ledger";
+import { readQueuedAnswer, writeQueuedAnswer } from "../queued-answer";
+import { RestartGate } from "../../restart-gate";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
 import { HarnessInboxTakenError } from "../run-turn";
 import { harnessSessionId } from "../ledger";
@@ -2151,6 +2153,74 @@ describe("harness conversations", () => {
 				const view = await conversations.conversation(project, task);
 				expect(view.question).toEqual(newer);
 				expect(view.queuedAnswer).toBeUndefined();
+			});
+
+			it("keeps an answer queued during a turn on disk, so a fresh host after a restart sends it once, first", async () => {
+				const { conversations } = asking();
+				await conversations.send(project, task, "set it up");
+				release();
+				await turnsEnded(1);
+				await conversations.send(project, task, "beside it");
+				await expect(conversations.answer(project, task, "call-ask", { option: 0 })).resolves.toEqual({ answered: true, queued: true });
+				expect(readQueuedAnswer(taskDir())).toEqual({ toolCallId: "call-ask", text: "Postgres" });
+				// A second host while the first still holds the turn's lock (another dev3): the answer stays, never dropped.
+				const next = asking();
+				expect((await next.conversations.conversation(project, task)).queuedAnswer).toEqual({ toolCallId: "call-ask", text: "Postgres" });
+				await expect(next.conversations.answer(project, task, "call-ask", { option: 1 })).resolves.toEqual({ answered: false });
+				await next.conversations.drain(project, task, { respectHold: true });
+				expect(readQueuedAnswer(taskDir())).toEqual({ toolCallId: "call-ask", text: "Postgres" });
+				expect(requests).toHaveLength(2);
+				// The first host's process is gone, as after a restart: its lock goes with it.
+				rmSync(join(taskDir(), LOCK_FILE), { force: true });
+				next.conversations.queue(project, task, "after the answer");
+				await next.conversations.drain(project, task, { respectHold: true });
+				await vi.waitFor(() => expect(requests).toHaveLength(3));
+				expect(requests[2]).toMatchObject({ prompt: "Postgres", questionNote: { kind: "answer", toolCallId: "call-ask" } });
+				expect(readQueuedAnswer(taskDir())).toBeNull();
+				release();
+				await vi.waitFor(() => expect(requests).toHaveLength(4));
+				expect(requests[3].prompt).toContain("after the answer");
+				release();
+				await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended").length).toBeGreaterThanOrEqual(3));
+				// A third start finds nothing left to send.
+				await asking().conversations.drain(project, task, { respectHold: true });
+				expect(requests.filter((request) => request.prompt === "Postgres" || request.prompt === "SQLite")).toHaveLength(1);
+				expect(pushes.some((push) => push.kind === "answer-dropped")).toBe(false);
+			});
+
+			it("never sends an answer left on disk for a question that closed or changed meanwhile, and says so", async () => {
+				const { conversations } = asking();
+				await conversations.send(project, task, "set it up");
+				release();
+				await turnsEnded(1);
+				writeQueuedAnswer(taskDir(), { toolCallId: "call-older", text: "Postgres" });
+				expect((await conversations.conversation(project, task)).queuedAnswer).toBeUndefined();
+				await asking().conversations.drain(project, task, { respectHold: true });
+				expect(readQueuedAnswer(taskDir())).toBeNull();
+				expect(pushes.filter((push) => push.kind === "answer-dropped")).toEqual([expect.objectContaining({ toolCallId: "call-older", answer: "Postgres" })]);
+				expect(requests).toHaveLength(1);
+				await expect(conversations.answer(project, task, "call-ask", { option: 1 })).resolves.toEqual({ answered: true });
+			});
+
+			it("keeps an answer clicked while a restart is sealed, and sends it once when the restart does not happen", async () => {
+				const gate = new RestartGate();
+				const { conversations } = service({ restartGate: gate }, undefined, null, { result: (request) => (request.prompt === "set it up" ? { question } : {}) });
+				await conversations.send(project, task, "set it up");
+				release();
+				await turnsEnded(1);
+				const restarted = Promise.withResolvers<{ restarting: boolean }>();
+				expect(gate.requestRestart({ source: "update", perform: () => restarted.promise }).state).toBe("now");
+				await expect(conversations.answer(project, task, "call-ask", { option: 0 })).resolves.toEqual({ answered: true, queued: true });
+				expect(readQueuedAnswer(taskDir())).toEqual({ toolCallId: "call-ask", text: "Postgres" });
+				expect(requests).toHaveLength(1);
+				restarted.resolve({ restarting: false });
+				await vi.waitFor(() => expect(requests).toHaveLength(2));
+				// Nothing stood between the question and its answer, so it goes as a plain answer, as an idle click does.
+				expect(requests[1]).toMatchObject({ prompt: "Postgres" });
+				expect(readQueuedAnswer(taskDir())).toBeNull();
+				release();
+				await turnsEnded(2);
+				gate.resetForTests();
 			});
 		});
 

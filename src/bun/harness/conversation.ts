@@ -49,6 +49,7 @@ import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessio
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { acquireRunLock, runLockLive } from "./lock";
+import { clearQueuedAnswer, hasQueuedAnswer, type QueuedAnswer, readQueuedAnswer, writeQueuedAnswer } from "./queued-answer";
 import { createLogger } from "../logger";
 import { enqueueInbox, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
 import { batchParts, pastedTextOf, splitComposedPrompt, withUserParts } from "./user-parts";
@@ -524,7 +525,6 @@ export class HarnessConversations {
 	/** The latest queue push per task, so a view that awaited an approval's expiry never lands over a newer one. */
 	private queueSeq = new Map<string, number>();
 	/** The user's answer given while a turn ran here, per conversation: it goes first when that turn ends, to that question only. */
-	private queuedAnswers = new Map<string, { toolCallId: string; text: string }>();
 	/** Recalls in flight, by task and steer: a second click joins the first instead of racing it. */
 	private recalls = new Map<string, Promise<HarnessSteerRecall>>();
 	/** Recalled steers no view has said it holds yet, by task: a lost answer or a reload never loses the text. */
@@ -630,7 +630,7 @@ export class HarnessConversations {
 				const { typed, images, parts } = userMessage(target.input.text, target.input.images, target.input.pastes);
 				recovery.preview = { text: clipPrompt(typed), at: target.plan.checkpoint.origin, images: images.length, parts: parts?.map(clipPart) };
 			}
-			return { messages, question: pendingQuestion(ledger), closedQuestions: closedQuestions(ledger), ...this.queuedAnswerView(task.id, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			return { messages, question: pendingQuestion(ledger), closedQuestions: closedQuestions(ledger), ...this.queuedAnswerView(dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 
@@ -1132,7 +1132,7 @@ export class HarnessConversations {
 			const parked = pendingApproval(ledger);
 			if (parked && !(await this.approvalExpiry(parked, task))) return;
 			// The user's answer given during the turn that just ended goes before any message queued behind it.
-			if ((this.queuedAnswers.has(task.id) && (await this.sendQueuedAnswer(project, task, ledger))) || options.answerOnly) return;
+			if ((hasQueuedAnswer(this.dir(project, task.id)) && (await this.sendQueuedAnswer(project, task, ledger))) || options.answerOnly) return;
 			// While a question waits only other agents' messages go, beside it; the user's own queue and traffic with no
 			// recorded sender (a Task Watch wake, a hand-off) wait for the answer.
 			const asked = pendingQuestion(ledger) !== null;
@@ -1345,7 +1345,8 @@ export class HarnessConversations {
 		if (text === undefined) throw new Error(`The question has no option ${"option" in choice ? choice.option : ""}`);
 		if (!text) throw new Error("An empty answer is not sent");
 		// One answer per question: a second click while the first waits for a turn's end changes nothing.
-		if (this.queuedAnswers.has(task.id)) return { answered: false };
+		const dir = this.dir(project, task.id);
+		if (hasQueuedAnswer(dir)) return { answered: false };
 		// A turn runs here beside the question (another agent's message, the user's own): the answer goes as it ends.
 		// One that answers it already (another window, a second click) leaves nothing to answer.
 		const running = this.turns.get(task.id);
@@ -1356,20 +1357,26 @@ export class HarnessConversations {
 		} catch (error) {
 			// Lost the race to a turn that just started here: the answer still goes first, when that turn ends.
 			const now = this.turns.get(task.id);
-			if (error instanceof HarnessTaskBusyError && now && now.answers !== toolCallId && !this.queuedAnswers.has(task.id)) return this.queueAnswer(project, task, toolCallId, text);
+			if (error instanceof HarnessTaskBusyError && now && now.answers !== toolCallId && !hasQueuedAnswer(dir)) return this.queueAnswer(project, task, toolCallId, text);
+			// A restart is about to run: the answer is kept on disk and goes after it, or when the restart fails.
+			if (error instanceof RestartSealedError && !hasQueuedAnswer(dir)) {
+				const queued = this.queueAnswer(project, task, toolCallId, text);
+				this.drainAfterRestart(project, task);
+				return queued;
+			}
 			// Another dev3 runs a turn, or the question was answered or replaced meanwhile.
-			if (error instanceof HarnessTaskBusyError || error instanceof HarnessQuestionStaleError) return { answered: false };
+			if (error instanceof HarnessTaskBusyError || error instanceof HarnessQuestionStaleError || error instanceof RestartSealedError) return { answered: false };
 			throw error;
 		}
 	}
 
-	private queuedAnswerView(taskId: string, ledger: LedgerRecord[]): { queuedAnswer?: { toolCallId: string; text: string } } {
-		const queued = this.queuedAnswers.get(taskId);
-		return queued && pendingQuestion(ledger)?.toolCallId === queued.toolCallId ? { queuedAnswer: { ...queued } } : {};
+	private queuedAnswerView(dir: string, ledger: LedgerRecord[]): { queuedAnswer?: QueuedAnswer } {
+		const queued = readQueuedAnswer(dir);
+		return queued && pendingQuestion(ledger)?.toolCallId === queued.toolCallId ? { queuedAnswer: queued } : {};
 	}
 
 	private queueAnswer(project: StorageProject & { id: string }, task: ConversationTask, toolCallId: string, text: string): { answered: true; queued: true } {
-		this.queuedAnswers.set(task.id, { toolCallId, text });
+		writeQueuedAnswer(this.dir(project, task.id), { toolCallId, text });
 		this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "answer-queued", toolCallId, answer: text });
 		return { answered: true, queued: true };
 	}
@@ -1377,13 +1384,18 @@ export class HarnessConversations {
 	/**
 	 * Sends the answer the user gave while a turn ran here, ahead of anything queued, and only to the question it named,
 	 * which must still wait. True when the drain stops here: the answer went, or a turn still holds it back.
+	 * The file goes just before the send, under the drain's lease, so a planned restart never falls between the two.
 	 */
 	private async sendQueuedAnswer(project: StorageProject & { id: string }, task: ConversationTask, ledger: LedgerRecord[]): Promise<boolean> {
-		const queued = this.queuedAnswers.get(task.id);
-		if (!queued) return false;
+		const dir = this.dir(project, task.id);
+		const queued = readQueuedAnswer(dir);
+		if (!queued) {
+			clearQueuedAnswer(dir);
+			return false;
+		}
 		const ids = { projectId: project.id, taskId: task.id };
 		const drop = (error?: string) => {
-			this.queuedAnswers.delete(task.id);
+			clearQueuedAnswer(dir);
 			this.deps.push({ ...ids, runId: "", kind: "answer-dropped", toolCallId: queued.toolCallId, answer: queued.text, ...(error ? { error } : {}) });
 		};
 		// Withdrawn, dismissed or replaced meanwhile: never carried over to another question.
@@ -1392,16 +1404,17 @@ export class HarnessConversations {
 			return false;
 		}
 		const live = await this.deps.liveTask(ids).catch(() => null);
-		if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id)) return true;
-		this.queuedAnswers.delete(task.id);
+		// A turn here, or another dev3's on this chat: the answer stays on disk for whichever host ends that turn.
+		if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id) || runLockLive(dir)) return true;
+		clearQueuedAnswer(dir);
 		try {
 			await this.send(project, live, queued.text, { answers: queued.toolCallId });
 		} catch (error) {
-			if (error instanceof HarnessTaskBusyError) {
-				if (!this.queuedAnswers.has(task.id)) this.queuedAnswers.set(task.id, queued);
+			if (error instanceof HarnessTaskBusyError || error instanceof RestartSealedError) {
+				if (!hasQueuedAnswer(dir)) writeQueuedAnswer(dir, queued);
+				if (error instanceof RestartSealedError) this.drainAfterRestart(project, task);
 			} else {
 				// Answered or replaced meanwhile, or the send failed: the card says it never went, and takes an answer again.
-				this.queuedAnswers.set(task.id, queued);
 				drop(error instanceof HarnessQuestionStaleError ? undefined : String((error as Error)?.message ?? error));
 			}
 		}
@@ -1992,7 +2005,7 @@ export class HarnessConversations {
 				},
 			)
 			// A stopped or failed turn sends nothing queued, except the answer the user gave while it ran.
-			.then((drainNext) => (drainNext ? this.drain(project, task) : this.queuedAnswers.has(task.id) ? this.drain(project, task, { answerOnly: true }) : undefined))
+			.then((drainNext) => (drainNext ? this.drain(project, task) : hasQueuedAnswer(this.dir(project, task.id)) ? this.drain(project, task, { answerOnly: true }) : undefined))
 			.catch((error) => log.warn("A harness turn's queued follow-up failed", { taskId: task.id.slice(0, 8), error: String(error) }))
 			.finally(() => entry.lease.release());
 		// Busy, off or a failed ledger write rejects before the turn starts: the caller hears it.

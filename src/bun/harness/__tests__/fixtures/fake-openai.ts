@@ -94,7 +94,8 @@ export interface FakeOpenAIOptions {
 	markdownChunkMs?: number;
 	/** Override fake-bash per request. Await a barrier to hold a call; null finishes the turn. */
 	streamBarrier?: Promise<void>;
-	bashReply?: (requestNumber: number) => Promise<string | string[] | null>;
+	/** Bash commands to run, other tool calls (`{ calls }`, e.g. an `ask_user`), or null to finish with text. */
+	bashReply?: (requestNumber: number) => Promise<string | string[] | { calls: { name: string; args: unknown }[] } | null>;
 }
 
 export const FAKE_MODELS = [
@@ -386,7 +387,9 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			let parts: Uint8Array[];
 			if (body.model === "fake-bash" && options.bashReply) {
 				const command = await options.bashReply(requests.length);
-				parts = command === null ? text("finished without replay") : toolCalls([command].flat().map(cmd => ({ name: "bash", args: { command: cmd } })));
+				parts = command === null ? text("finished without replay")
+					: typeof command === "object" && !Array.isArray(command) ? toolCalls(command.calls)
+					: toolCalls([command].flat().map(cmd => ({ name: "bash", args: { command: cmd } })));
 			} else if (body.model === "fake-flaky") {
 				const calls = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
 				parts =
