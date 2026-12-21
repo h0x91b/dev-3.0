@@ -1130,7 +1130,6 @@ const common = {
 	"contextPanel.summary": "В контексте",
 	"contextPanel.asOf": "На {time}",
 	"contextPanel.loaded": "Загружено до сообщений",
-	"contextPanel.conversation": "Переписка",
 	"contextPanel.model": "Модель",
 	"contextPanel.notYet": "Список появится, когда агент начнёт первый ответ.",
 	"contextPanel.loadFailed": "Не удалось прочитать, что загрузил этот разговор.",

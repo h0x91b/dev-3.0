@@ -141,22 +141,19 @@ function SummaryRow({ label, value, testId }: { label: string; value: string; te
 	);
 }
 
-/** How much of the context the loaded list takes, how much the conversation does, and when the list was taken. */
+/** How much the loaded list takes, the measured context beside it, and when the list was taken. */
 function SummarySection({ projectId, taskId, manifest, choice }: { projectId: string; taskId: string; manifest: HarnessContextManifest; choice: HarnessComposerChoice | null }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const { usage } = useHarnessUsage(projectId, taskId, choice?.accountId ?? null);
 	const contextWindow = useContextWindow(choice);
 	const loadedTokens = sum(manifest.items);
-	const contextTokens = usage?.contextTokens != null ? Math.max(0, usage.contextTokens - usage.contextFreed) : null;
-	const conversation = contextTokens !== null ? Math.max(0, contextTokens - loadedTokens) : null;
 	const at = new Date(manifest.at);
 	const time = Number.isNaN(at.getTime()) ? "" : new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
 	return (
 		<Section title={t("contextPanel.summary")} meta={time ? t("contextPanel.asOf", { time }) : undefined} testId="context-summary">
 			<dl className="flex flex-col">
 				<SummaryRow label={t("contextPanel.loaded")} value={`≈${formatTokens(loadedTokens)}`} testId="context-loaded" />
-				{conversation !== null && <SummaryRow label={t("contextPanel.conversation")} value={`≈${formatTokens(conversation)}`} testId="context-conversation" />}
 				{usage && usage.replies > 0 && <SummaryRow label={t("harness.sessionContext")} value={contextSummary(t, usage, contextWindow)} />}
 				{manifest.model && <SummaryRow label={t("contextPanel.model")} value={manifest.model} />}
 			</dl>
@@ -169,7 +166,9 @@ function SummarySection({ projectId, taskId, manifest, choice }: { projectId: st
 function ItemsSection({ section, items, open, onToggle, worktreePath }: { section: HarnessContextSection; items: HarnessContextItem[]; open: boolean; onToggle: () => void; worktreePath: string | null }) {
 	const t = useT();
 	const loaded = items.filter((item) => !item.skipped);
-	const meta = loaded.length === 0 ? t("contextPanel.none") : `${t.plural("contextPanel.items", loaded.length)} · ≈${formatTokens(sum(loaded))}`;
+	const tokens = sum(loaded);
+	const count = t.plural("contextPanel.items", loaded.length);
+	const meta = loaded.length === 0 ? t("contextPanel.none") : tokens > 0 ? `${count} · ≈${formatTokens(tokens)}` : count;
 	const groups = section === "mcp" ? groupByServer(items) : [{ server: null, items }];
 	return (
 		<DisclosureSection title={t(SECTION_TITLE[section])} meta={meta} testId={`context-section-${section}`} open={open} onToggle={onToggle}>

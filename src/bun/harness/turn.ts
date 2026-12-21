@@ -180,6 +180,9 @@ export function harnessLoaderSources(extensionPaths: string[] = [], skillPaths: 
 	};
 }
 
+/** A global file that is absent, or holds only dev3's own block, is normal: the Context tab does not call it skipped. */
+const QUIET_INSTRUCTION_MISSES = new Set(["ENOENT", "empty"]);
+
 /** No `mcp.json` from the account dir or the project: MCP comes back as a list dev3 asks consent for (H5). */
 export const NO_MCP_CONFIG = () => ({ servers: [], errors: [] });
 
@@ -923,7 +926,7 @@ export function startHarnessTurn(
 						at: new Date().toISOString(),
 						...(request.model ? { model: `${request.model.provider}/${request.model.id}` } : {}),
 						foreignCode: request.foreignCode,
-						skippedFiles: !userGlobal.ok && userGlobal.reason !== "ENOENT" ? [{ path: userGlobal.path, reason: userGlobal.reason }] : [],
+						skippedFiles: !userGlobal.ok && !QUIET_INSTRUCTION_MISSES.has(userGlobal.reason) ? [{ path: userGlobal.path, reason: userGlobal.reason }] : [],
 						systemPrompt: session.systemPrompt,
 						appended: systemParts,
 						contextFiles: resourceLoader.getAgentsFiles().agentsFiles,

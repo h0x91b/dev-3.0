@@ -1009,7 +1009,6 @@ const common = {
 	"contextPanel.summary": "In the context",
 	"contextPanel.asOf": "As of {time}",
 	"contextPanel.loaded": "Loaded before any message",
-	"contextPanel.conversation": "Conversation so far",
 	"contextPanel.model": "Model",
 	"contextPanel.notYet": "This list appears once the agent's first reply starts.",
 	"contextPanel.loadFailed": "Couldn't read what this conversation loaded.",

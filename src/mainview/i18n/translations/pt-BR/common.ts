@@ -1035,7 +1035,6 @@ const common = {
 	"contextPanel.summary": "No contexto",
 	"contextPanel.asOf": "Às {time}",
 	"contextPanel.loaded": "Carregado antes de qualquer mensagem",
-	"contextPanel.conversation": "Conversa até agora",
 	"contextPanel.model": "Modelo",
 	"contextPanel.notYet": "Esta lista aparece quando a primeira resposta do agente começa.",
 	"contextPanel.loadFailed": "Não foi possível ler o que esta conversa carregou.",
