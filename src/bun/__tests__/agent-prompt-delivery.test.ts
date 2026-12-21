@@ -396,8 +396,8 @@ describe("deliverAgentPrompt — harness tasks (H4a-2)", () => {
 	});
 
 	it("says not-delivered, safe to send again, when the inbox refuses, and for a pane it does not have", async () => {
-		vi.mocked(enqueueHarnessPrompt).mockRejectedValueOnce(new Error("The own harness is off"));
-		await expect(deliverAgentPrompt(harness(), "hi")).resolves.toMatchObject({ status: "not-delivered", detail: "The own harness is off" });
+		vi.mocked(enqueueHarnessPrompt).mockRejectedValueOnce(new Error("dev3 Agent is off"));
+		await expect(deliverAgentPrompt(harness(), "hi")).resolves.toMatchObject({ status: "not-delivered", detail: "dev3 Agent is off" });
 		await expect(deliverAgentPrompt(harness(), "hi", { kind: "pane", paneId: "%9" })).resolves.toMatchObject({ status: "not-delivered" });
 		expect(enqueueHarnessPrompt).toHaveBeenCalledTimes(1);
 	});

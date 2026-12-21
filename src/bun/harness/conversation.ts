@@ -495,7 +495,7 @@ export class HarnessConversations {
 
 	private assertEnabled(): void {
 		if (!isOwnHarnessEnabled()) {
-			throw new HarnessUnavailableError("disabled", "The own harness is off (Settings → Advanced Experience)");
+			throw new HarnessUnavailableError("disabled", "dev3 Agent is off (Settings → Advanced Experience)");
 		}
 	}
 

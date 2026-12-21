@@ -872,7 +872,7 @@ describe("LaunchVariantsModal — dev3", () => {
 
 	it("starts a row on the dev3 launch default while Own harness is on, and on the terminal default while it is off", () => {
 		const { unmount } = renderModal(makeProject(), { globalSettings: dev3Default(true), agents: [claudeAgent, DEV3_AGENT, codexAgent] });
-		expect(getSelectedText(getHarnessButtons()[0])).toBe("dev3");
+		expect(getSelectedText(getHarnessButtons()[0])).toBe("dev3 Agent");
 		unmount();
 		renderModal(makeProject(), { globalSettings: dev3Default(false) });
 		expect(getSelectedText(getHarnessButtons()[0])).toBe("Claude");
@@ -914,7 +914,7 @@ describe("LaunchVariantsModal — dev3", () => {
 		// Claude drops the row's dev3 pick, so on the way back only the task's own level can fill it.
 		await selectOption(user, getHarnessButtons()[0], "Claude");
 		await vi.waitFor(() => expect(screen.queryByLabelText("Effort")).toBeNull());
-		await selectOption(user, getHarnessButtons()[0], "dev3");
+		await selectOption(user, getHarnessButtons()[0], "dev3 Agent");
 		const effort = await screen.findByLabelText("Effort");
 		await vi.waitFor(() => expect(getSelectedText(effort as HTMLButtonElement)).toBe("High"));
 		await user.click(screen.getByRole("button", { name: "Launch" }));
@@ -935,7 +935,7 @@ describe("LaunchVariantsModal — coordinator on dev3", () => {
 
 	it("preselects dev3 in Ask before changing tools while it is offered, and the coordinator preset when it is not", () => {
 		const { unmount } = renderModal(makeProject(), { globalSettings: makeGlobalSettings({ ...preset, experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT, codexAgent], task: coordinator });
-		expect(getSelectedText(getHarnessButtons()[0])).toBe("dev3");
+		expect(getSelectedText(getHarnessButtons()[0])).toBe("dev3 Agent");
 		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changing tools");
 		unmount();
 		renderModal(makeProject(), { globalSettings: makeGlobalSettings(preset), task: coordinator });

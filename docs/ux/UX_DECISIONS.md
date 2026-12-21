@@ -10,6 +10,8 @@ reasoning (48 of 50 dates), so the record wins and this file stays an index. Wri
 in full only while no record exists — the case for 84 below, whose reasoning lives nowhere
 else, so never compact them by deleting it.
 
+2026-12-21 — Built-in harness = "dev3 Agent"; own Agents section. Record `dev3-agent-user-facing-name`.
+
 2026-12-21 — Chat tabs share a task, with explicit primary selection so browsing cannot redirect messages. Bible §5, yaml `harness_conversation`, record `same-task-harness-chats`.
 
 2026-12-16 - A task's priority badge is its picker everywhere but the `#ref` preview (yaml `priority_badge_picker`). Why: decisions/2026/12/16/priority-badge-is-a-picker-everywhere.md.
@@ -93,9 +95,7 @@ Two gated presentations; Coordination v3 replay/follow/focus live on the traffic
 
 One App viewer docks by default or uses a lightbox via `openArtifactsInPopup` in Settings → Tasks & Board; leaving a task hides it, preserving drafts. No second viewer or three-way mode — bible §3/§5/§12.3, yaml `task_artifact_viewer`. Why: `decisions/2026/09/07/artifact-panel-default-popup-opt-in.md`, `decisions/2026/09/07/docked-artifact-waits-offscreen.md`.
 
-## 2026-09-07 — Tasks can leave the Active Tasks queue without stopping
-
-`Task.hidden` hides a whole variant group from the Active Tasks sidebar only; row toggle, conditional reveal in the filter row (dot when one needs you), `is:hidden` token. Hibernated tasks and tasks with no agent (terminal gone, or agent exited to a shell; one "No agent" mark) are out by default too, behind the same eye (`is:hibernated`). Why: `decisions/2026/09/07/hide-tasks-from-active-sidebar.md`, `decisions/2026/10/01/active-tasks-hide-hibernated.md`.
+2026-09-07 — `Task.hidden` hides a variant group from Active Tasks only; hibernated and agentless tasks sit behind the same eye. Why: `decisions/2026/09/07/hide-tasks-from-active-sidebar.md`, `decisions/2026/10/01/active-tasks-hide-hibernated.md`.
 
 ## 2026-09-05 — HTML artifacts open as a popup
 

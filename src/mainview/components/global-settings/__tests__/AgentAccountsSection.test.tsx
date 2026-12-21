@@ -123,7 +123,7 @@ describe("AgentAccountsSection: the dev3 harness block", () => {
 		mockedApi.request.listHarnessAccounts.mockResolvedValue({ accounts: [], defaultId: null });
 		renderSection(true);
 		const block = await screen.findByTestId("harness-accounts-block");
-		expect(within(block).getByText("dev3 harness")).toBeTruthy();
+		expect(within(block).getByText("dev3 Agent")).toBeTruthy();
 		expect(await within(block).findByText(/No account yet/)).toBeTruthy();
 		expect(block.textContent).not.toMatch(/\bpi\b/i);
 	});

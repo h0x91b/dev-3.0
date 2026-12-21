@@ -134,7 +134,7 @@ function cancelledTurn(runId: string, piVersion: string): HarnessTurnResult {
 export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<HarnessTurnResult> {
 	// Off means nothing on disk either, whoever handed us a worker.
 	if (!isOwnHarnessEnabled()) {
-		throw new HarnessUnavailableError("disabled", "The own harness is off (Settings → Advanced Experience)");
+		throw new HarnessUnavailableError("disabled", "dev3 Agent is off (Settings → Advanced Experience)");
 	}
 	const dir = harnessTaskDataDir(turn.dev3Home, turn.project, turn.task.id);
 	mkdirSync(dir, { recursive: true });

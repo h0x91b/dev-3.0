@@ -68,7 +68,6 @@ function renderSection(claudePatch: Partial<CodingAgent> = {}, onAgentsChange = 
 				onCoordinatorDefaultChange={vi.fn()}
 				onGlobalSettingsChange={vi.fn()}
 				onLeanProtocolToggle={vi.fn()}
-				onHarnessResponseStyleChange={vi.fn()}
 			/>
 		</I18nProvider>,
 	);
@@ -202,8 +201,7 @@ describe("AgentSettingsSection — per-agent provider selector", () => {
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					onLeanProtocolToggle={vi.fn()}
-					onHarnessResponseStyleChange={vi.fn()}
-				/>
+					/>
 			</I18nProvider>,
 		);
 		await expandAgent(user, "Codex");
@@ -297,8 +295,7 @@ describe("AgentSettingsSection — preset library", () => {
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					onLeanProtocolToggle={vi.fn()}
-					onHarnessResponseStyleChange={vi.fn()}
-				/>
+					/>
 			</I18nProvider>,
 		);
 
@@ -390,8 +387,7 @@ describe("AgentSettingsSection — preset library", () => {
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					onLeanProtocolToggle={vi.fn()}
-					onHarnessResponseStyleChange={vi.fn()}
-				/>
+					/>
 			</I18nProvider>,
 		);
 		await openPreset(user, "claude-auto-fable51-medium");
@@ -421,8 +417,7 @@ describe("AgentSettingsSection — preset library", () => {
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					onLeanProtocolToggle={vi.fn()}
-					onHarnessResponseStyleChange={vi.fn()}
-				/>
+					/>
 			</I18nProvider>,
 		);
 		await openPreset(user, "claude-auto-fable51-medium");
@@ -602,8 +597,7 @@ describe("a deep-link that names one preset", () => {
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					onLeanProtocolToggle={vi.fn()}
-					onHarnessResponseStyleChange={vi.fn()}
-					focusPreset={{ agentId: claude.id, configId: target.id }}
+						focusPreset={{ agentId: claude.id, configId: target.id }}
 					onFocusPresetHandled={onHandled}
 				/>
 			</I18nProvider>,
@@ -634,8 +628,7 @@ describe("a deep-link that names one preset", () => {
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					onLeanProtocolToggle={vi.fn()}
-					onHarnessResponseStyleChange={vi.fn()}
-					focusPreset={{ agentId: claude.id, configId: target.id }}
+						focusPreset={{ agentId: claude.id, configId: target.id }}
 					onFocusPresetHandled={onHandled}
 				/>
 			</I18nProvider>,
@@ -658,8 +651,7 @@ describe("a deep-link that names one preset", () => {
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					onLeanProtocolToggle={vi.fn()}
-					onHarnessResponseStyleChange={vi.fn()}
-					focusPreset={{ agentId: claude.id, configId: "deleted-long-ago" }}
+						focusPreset={{ agentId: claude.id, configId: "deleted-long-ago" }}
 					onFocusPresetHandled={onHandled}
 				/>
 			</I18nProvider>,
@@ -742,8 +734,7 @@ describe("AgentSettingsSection - lean protocol toggle", () => {
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					onLeanProtocolToggle={onToggle}
-					onHarnessResponseStyleChange={vi.fn()}
-				/>
+					/>
 			</I18nProvider>,
 		);
 		return onToggle;
@@ -790,19 +781,18 @@ describe("AgentSettingsSection — dev3", () => {
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					onLeanProtocolToggle={vi.fn()}
-					onHarnessResponseStyleChange={vi.fn()}
-				/>
+					/>
 			</I18nProvider>,
 		);
 
-		expect(document.getElementById("default-agent-harness")?.textContent).toContain("dev3");
+		expect(document.getElementById("default-agent-harness")?.textContent).toContain(DEV3_AGENT.name);
 		// No command line to preview for dev3.
 		expect(screen.queryByText("settings.commandPreview")).toBeNull();
 
 		await user.click(document.getElementById("agent-library-agent") as HTMLElement);
 		const libraryOptions = Array.from(document.querySelectorAll("[role=option]")).map((o) => o.textContent?.trim());
 		expect(libraryOptions.length).toBeGreaterThan(0);
-		expect(libraryOptions).not.toContain("dev3");
+		expect(libraryOptions).not.toContain(DEV3_AGENT.name);
 		await user.keyboard("{Escape}");
 
 		await user.click(document.getElementById("coordinator-agent-harness") as HTMLElement);
@@ -824,11 +814,10 @@ describe("AgentSettingsSection — dev3", () => {
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					onLeanProtocolToggle={vi.fn()}
-					onHarnessResponseStyleChange={vi.fn()}
-				/>
+					/>
 			</I18nProvider>,
 		);
-		expect(document.getElementById("default-agent-harness")?.textContent).not.toContain("dev3");
+		expect(document.getElementById("default-agent-harness")?.textContent).not.toContain(DEV3_AGENT.name);
 		expect(screen.getByTestId("default-agent-dev3-off")).toBeInTheDocument();
 	});
 
@@ -851,56 +840,25 @@ describe("AgentSettingsSection agent library order", () => {
 	});
 });
 
-
-describe("AgentSettingsSection — dev3 response style", () => {
-	function renderStyle(settings: Partial<GlobalSettings>, onChange = vi.fn()) {
+describe("AgentSettingsSection — dev3 Agent's own settings live elsewhere", () => {
+	it("keeps Response style out from between the default and coordinator pickers, even with dev3 Agent on", () => {
 		render(
 			<I18nProvider>
 				<AgentSettingsSection
 					t={identityT as never}
 					agents={withDev3Agent(DEFAULT_AGENTS)}
-					globalSettings={{ ...baseSettings, ...settings }}
+					globalSettings={{ ...baseSettings, experimentalOwnHarness: true }}
 					onAgentsChange={vi.fn()}
 					onDefaultAgentChange={vi.fn()}
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					onLeanProtocolToggle={vi.fn()}
-					onHarnessResponseStyleChange={onChange}
 				/>
 			</I18nProvider>,
 		);
-		return onChange;
-	}
-
-	it("is hidden while Own harness is off", () => {
-		renderStyle({});
+		expect(document.getElementById("settings-entry-default-agent")).not.toBeNull();
 		expect(screen.queryByRole("radiogroup", { name: "settings.harnessResponseStyle" })).toBeNull();
-	});
-
-	it("shows Balanced when nothing is stored, and a pick reports its level", async () => {
-		const user = userEvent.setup();
-		const onChange = renderStyle({ experimentalOwnHarness: true });
-		const group = screen.getByRole("radiogroup", { name: "settings.harnessResponseStyle" });
-		expect(within(group).getByTestId("harness-response-style-balanced").getAttribute("aria-checked")).toBe("true");
-		await user.click(within(group).getByTestId("harness-response-style-rich"));
-		expect(onChange).toHaveBeenCalledWith("rich");
-	});
-
-	it("is one tab stop, and the arrows move focus with the checked level", async () => {
-		const user = userEvent.setup();
-		const onChange = renderStyle({ experimentalOwnHarness: true });
-		const radios = ["minimal", "balanced", "rich"].map((level) => screen.getByTestId(`harness-response-style-${level}`));
-		expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, 0, -1]);
-		radios[1].focus();
-		await user.keyboard("{ArrowRight}");
-		expect(onChange).toHaveBeenLastCalledWith("rich");
-		expect(document.activeElement).toBe(radios[2]);
-	});
-
-	it("marks the stored level", () => {
-		renderStyle({ experimentalOwnHarness: true, harnessResponseStyle: "minimal" });
-		expect(screen.getByTestId("harness-response-style-minimal").getAttribute("aria-checked")).toBe("true");
-		expect(screen.getByTestId("harness-response-style-balanced").getAttribute("aria-checked")).toBe("false");
+		expect(document.getElementById("settings-entry-harness-response-style")).toBeNull();
 	});
 });

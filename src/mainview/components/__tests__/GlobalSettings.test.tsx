@@ -1,7 +1,7 @@
 // dev3-test: real-locales (reads non-English dictionaries; see src/mainview/i18n/test-dictionaries.ts)
 import { syncGlobalSettingsCache } from "../../global-settings-cache";
 import { setHiddenControlsForTests } from "../../hidden-controls";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import GlobalSettings from "../GlobalSettings";
 import { I18nProvider } from "../../i18n";
@@ -1087,7 +1087,12 @@ describe("GlobalSettings", () => {
 			await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "response style");
 			await user.click(screen.getByRole("button", { name: /Response style/ }));
 			expect(document.getElementById("settings-category-title")).toHaveTextContent("Agents");
-			expect(screen.getByRole("radiogroup", { name: "Response style" })).toBeInTheDocument();
+			const group = screen.getByRole("radiogroup", { name: "Response style" });
+			// It lives in dev3 Agent's own section, after the terminal defaults, not wedged between them.
+			const section = group.closest("section") as HTMLElement;
+			expect(within(section).getByRole("heading", { name: "dev3 Agent" })).toBeInTheDocument();
+			const coordinator = document.getElementById("settings-entry-coordinator-agent") as HTMLElement;
+			expect(coordinator.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		});
 
 		it("matches Russian setting copy", async () => {
@@ -1221,9 +1226,9 @@ describe("GlobalSettings", () => {
 			renderGlobalSettings("system");
 			await waitForLoad();
 
-			await user.click(await screen.findByLabelText("Own harness (beta)"));
+			await user.click(await screen.findByLabelText("dev3 Agent (beta)"));
 
-			expect(await screen.findByText("2 harness tasks are kept on disk and hidden.")).toBeInTheDocument();
+			expect(await screen.findByText("2 dev3 Agent tasks are kept on disk and hidden.")).toBeInTheDocument();
 		});
 	});
 

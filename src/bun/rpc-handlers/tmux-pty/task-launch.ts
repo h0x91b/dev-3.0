@@ -435,7 +435,7 @@ async function rollbackOpenCodeLaunch(
 	return errors;
 }
 
-export const HARNESS_TASK_HAS_NO_TERMINAL_ERROR = "A harness task runs in dev3's own harness and has no terminal session";
+export const HARNESS_TASK_HAS_NO_TERMINAL_ERROR = "A dev3 Agent task runs as a chat and has no terminal session";
 
 type LaunchTaskPtyArgs = Parameters<typeof launchTaskPtyOnce> extends [unknown, ...infer Rest] ? Rest : never;
 

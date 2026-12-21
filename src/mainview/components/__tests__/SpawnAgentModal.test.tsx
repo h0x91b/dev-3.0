@@ -206,7 +206,7 @@ describe("SpawnAgentModal", () => {
 			const close = vi.fn();
 			renderModal(close);
 			await user.click(await screen.findByRole("combobox", { name: "Harness" }));
-			await user.click(await screen.findByText("dev3"));
+			await user.click(await screen.findByText("dev3 Agent"));
 			await user.click(await screen.findByTestId("spawn-agent-handoff"));
 			expect(screen.getByText(/summarizes the Claude Code conversation/)).toBeInTheDocument();
 			expect(screen.queryByTestId("spawn-agent-close-source")).toBeNull();

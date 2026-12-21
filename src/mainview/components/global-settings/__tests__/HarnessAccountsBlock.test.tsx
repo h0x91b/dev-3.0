@@ -146,7 +146,7 @@ describe("HarnessSignInModal", () => {
 	it("offers subscription sign-ins and an API key choice from the runtime's providers", async () => {
 		await openNew();
 		expect(mockedApi.request.openHarnessSignIn).toHaveBeenCalledWith({ accountId: null });
-		expect(screen.getByText("Add a dev3 harness account")).toBeTruthy();
+		expect(screen.getByText("Add a dev3 Agent account")).toBeTruthy();
 		expect(screen.getByRole("button", { name: /Sign in with Claude/ })).toBeTruthy();
 		expect(screen.getByRole("button", { name: /Sign in with ChatGPT \(Codex\)/ })).toBeTruthy();
 		// The two ChatGPT sign-ins name the same plan: dev3's own line says which route each takes (review 2705 N4).

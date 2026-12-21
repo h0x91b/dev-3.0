@@ -313,9 +313,9 @@ describe("HarnessConversationView", () => {
 	});
 
 	it("shows a load failure with a retry that reads the conversation again", async () => {
-		request.getHarnessConversation.mockRejectedValueOnce(new Error("The own harness is off"));
+		request.getHarnessConversation.mockRejectedValueOnce(new Error("dev3 Agent is off"));
 		renderView();
-		expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the conversation: The own harness is off");
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the conversation: dev3 Agent is off");
 		expect(screen.queryByRole("textbox")).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 		expect(await screen.findByRole("heading", { name: "Start the conversation" })).toBeInTheDocument();
@@ -622,7 +622,7 @@ describe("HarnessConversationView", () => {
 	});
 
 	it.each([
-		["no account at all", null, "No dev3 harness account is signed in."],
+		["no account at all", null, "No dev3 Agent account is signed in."],
 		["its account signed out", { id: "acc-1", label: "Work", email: null, signedIn: false, status: "signed-out" as const }, "Signed out. Sign this account in again to continue."],
 	])("disables the composer with %s and points to Settings → Accounts", async (_case, account, notice) => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account, choice: null } }));
@@ -638,7 +638,7 @@ describe("HarnessConversationView", () => {
 
 	it.each([
 		["its account removed, still named", { id: "acc-1", label: "Work", email: null, signedIn: false, status: "removed" as const }, "This task's account was removed. Start a new variant on another account to continue.", "Work"],
-		["a terminal agent's account", { id: "pi-7", label: null, email: null, signedIn: false, status: "not-harness" as const }, "This task ran on a terminal agent's account, not a dev3 harness account. Start a new variant on a dev3 harness account to continue.", null],
+		["a terminal agent's account", { id: "pi-7", label: null, email: null, signedIn: false, status: "not-harness" as const }, "This task ran on a terminal agent's account, not a dev3 Agent account. Start a new variant on a dev3 Agent account to continue.", null],
 	])("disables the composer with %s, offering no Settings link that cannot bring it back", async (_case, account, notice, label) => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account, choice: null } }));
 		renderView();

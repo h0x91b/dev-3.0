@@ -101,7 +101,7 @@ describe("getHarnessSubagentTranscript (review 2676 W3)", () => {
 		await expect(ask("run-1:sub:1")).rejects.toThrow(/Only a harness task/);
 		expect(read).not.toHaveBeenCalled();
 		setOwnHarnessEnabled(false);
-		await expect(ask("run-1:sub:1")).rejects.toThrow(/own harness is off/);
+		await expect(ask("run-1:sub:1")).rejects.toThrow(/dev3 Agent is off/);
 		read.mockRestore();
 	});
 });

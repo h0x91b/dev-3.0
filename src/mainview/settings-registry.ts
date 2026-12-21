@@ -106,6 +106,7 @@ export const BUILTIN_SETTINGS_SECTIONS = [
 	{ id: "keyboard", category: "keyboard" },
 	{ id: "terminal", category: "terminal" },
 	{ id: "agents", category: "agents" },
+	{ id: "dev3-agent", category: "agents" },
 	{ id: "agent-rate-limit", category: "agents" },
 	{ id: "agent-env-defaults", category: "agents" },
 	{ id: "claude-mods", category: "agents" },
@@ -760,7 +761,7 @@ export const SETTINGS_ENTRIES = [
 	{
 		id: "harness-response-style",
 		category: "agents",
-		section: "agents",
+		section: "dev3-agent",
 		titleKey: "settings.harnessResponseStyle",
 		descriptionKey: "settings.harnessResponseStyleDesc",
 		anchor: "harness-response-style",

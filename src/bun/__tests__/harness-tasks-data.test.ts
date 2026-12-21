@@ -83,7 +83,7 @@ function dev3Bytes(): string[] {
 
 describe("dev3 tasks in tasks.json (dev3-harness-is-a-launch-variant)", () => {
 	it("refuses to create a dev3 task while the setting is off", async () => {
-		await expect(data.addTask(project, "run it", "todo", { agentId: DEV3_AGENT_ID })).rejects.toThrow(/Own harness/);
+		await expect(data.addTask(project, "run it", "todo", { agentId: DEV3_AGENT_ID })).rejects.toThrow(/dev3 Agent/);
 		expect(existsSync(BOARD_FILE)).toBe(false);
 	});
 
@@ -121,7 +121,7 @@ describe("dev3 tasks in tasks.json (dev3-harness-is-a-launch-variant)", () => {
 
 	it("lets a To Do task without a worktree launch on dev3, but only while the setting is on", async () => {
 		const todo = await data.addTask(project, "not started", "todo", { agentId: "builtin-claude" });
-		await expect(data.updateTask(project, todo.id, { agentId: DEV3_AGENT_ID })).rejects.toThrow(/Own harness/);
+		await expect(data.updateTask(project, todo.id, { agentId: DEV3_AGENT_ID })).rejects.toThrow(/dev3 Agent/);
 		setOwnHarnessEnabled(true);
 		expect(await data.updateTask(project, todo.id, { agentId: DEV3_AGENT_ID, status: "in-progress" })).toMatchObject({ agentId: DEV3_AGENT_ID, status: "in-progress" });
 	});
