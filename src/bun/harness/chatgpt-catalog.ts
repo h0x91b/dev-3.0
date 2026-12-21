@@ -143,7 +143,7 @@ export async function fetchChatgptModels(options: {
 const versionOf = (id: string) => (id.match(/\d+(?:\.\d+)*/)?.[0] ?? "0").split(".").map(Number);
 const tierOf = (id: string) => id.replace(/^.*\d-?/, "");
 
-function newerFirst(a: CatalogModel, b: CatalogModel): number {
+export function newerFirst(a: Pick<CatalogModel, "id">, b: Pick<CatalogModel, "id">): number {
 	const [va, vb] = [versionOf(a.id), versionOf(b.id)];
 	for (let i = 0; i < Math.max(va.length, vb.length); i++) {
 		const diff = (vb[i] ?? 0) - (va[i] ?? 0);

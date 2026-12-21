@@ -19,3 +19,5 @@ export { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
 // and the modules pi hands extensions: never from a path, so jiti's disk cache never runs instead.
 export { createJiti } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/jiti-static-loader.js";
 export { VIRTUAL_MODULES } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/virtual-modules.js";
+// Estimate the serialized summary request with the same counter pi-ai uses for output headroom.
+export { estimateContextTokens as estimateSummaryInput } from "../../../node_modules/@earendil-works/pi-ai/dist/utils/estimate.js";

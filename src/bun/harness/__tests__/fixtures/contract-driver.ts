@@ -286,6 +286,48 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			subagents: { outcome: delegated.result.outcome, childEfforts, toolResults: delegated.toolResults, started, childFiles },
 		};
 	},
+	async "luna-compact"() {
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.local = {
+			baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "local",
+			models: [
+				{ id: "fake-compact", contextWindow: 20_000 },
+				{ id: "fake-resume", contextWindow: 20_000 },
+				{ id: "fake-read-big", contextWindow: 100 },
+				...["gpt-6-luna", "gpt-6.10-luna", "gpt-6.2-luna"].map((id) => ({ id, contextWindow: 272_000, maxTokens: 128_000 })),
+			],
+		};
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const worker = spawnWorker();
+		const model = { provider: "local", id: "fake-compact" };
+		const checkpoints = (sessionId: string) => readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8").trim().split("\n")
+			.map((line) => JSON.parse(line)).filter((entry) => entry.type === "compaction");
+		const run = async (sessionId: string, options: Partial<HarnessTurnRequest> = {}, stop = false) => {
+			const start = fake.requests.length;
+			const turn = await observe(worker, request({ sessionId, model, ...options }), stop ? async (runId) => {
+				await waitFor(() => fake.requests.slice(start).some((r) => !r.tools.length), "the summary request");
+				worker.abort(runId, 10_000);
+			} : undefined);
+			return {
+				outcome: turn.result.outcome,
+				calls: fake.requests.slice(start).map((r) => [r.model, r.tools.length ? "work" : "summary"]),
+				saved: checkpoints(sessionId).map((entry) => [entry.fromHook, entry.usage?.totalTokens, entry.details?.dev3Luna]),
+			};
+		};
+		const own = await run("own");
+		const manual = await run("own", { compact: { instructions: "manual focus" } });
+		writeFileSync(join(worktree, "chunks.txt"), "first\nsecond\nthird\nfourth");
+		await run("failure", { model: { provider: "local", id: "fake-resume" } });
+		const fallback = await run("failure", { compact: { instructions: "fail luna" } });
+		const files = checkpoints("failure").map((entry) => entry.details.readFiles);
+		const abort = await run("stop", { prompt: "please compact slowly" }, true);
+		writeFileSync(join(worktree, FAKE_BIG_FILE), "a".repeat(4_000));
+		const auto = await run("auto", { model: { provider: "local", id: "fake-read-big" } });
+		await worker.terminate();
+		return { own, manual, fallback, abort, auto, files };
+	},
+
 	/** H8 items 1 and 2: only the account's own providers, and the ChatGPT list from the backend it signs in to. */
 	async "account-models"() {
 		const origin = new URL(fake.baseUrl).origin;

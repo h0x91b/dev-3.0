@@ -457,6 +457,9 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 															: tools.length === 5
 																? toolCalls([{ name: "context_read", args: { id: `${second}/topic` } }])
 																: text("folded both");
+			} else if (body.model === "gpt-6.10-luna") {
+				if (messageText(last).includes("Additional focus: fail luna")) return new Response("Model unavailable", { status: 404 });
+				parts = text(FAKE_COMPACT_SUMMARY);
 			} else if (body.model === "fake-compact") {
 				// H10b: calls `compact` twice (the second is refused), then answers; a summary request has no tools.
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
@@ -605,7 +608,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			} else {
 				parts = toolCalls([{ name: "bash", args: { command: "echo hello-from-tool task=$DEV3_TASK_ID" } }]);
 			}
-			const slowSummary = (body.model === "fake-compact" || body.model === "fake-afold") && (body.tools ?? []).length === 0 && messages.some((m) => messageText(m).includes(`Additional focus: ${FAKE_COMPACT_SLOW_INSTRUCTIONS}`));
+			const slowSummary = (body.model === "gpt-6.10-luna" || body.model === "fake-compact" || body.model === "fake-afold") && (body.tools ?? []).length === 0 && messages.some((m) => messageText(m).includes(`Additional focus: ${FAKE_COMPACT_SLOW_INSTRUCTIONS}`));
 			const steerFinal = body.model === "fake-steer" && !afterTool && messageText(messages[promptIndex]).includes("final") && !messageText(messages[promptIndex]).startsWith("steer:");
 			// `afold-compact hold`: the reply after the compact call waits, so a stop lands before the compaction starts.
 			const heldReply = body.model === "fake-afold" && (body.tools ?? []).length > 0 && afterTool && messageText(messages[promptIndex]).startsWith("afold-compact hold");
