@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type PointerEvent, type Ref, useState } from "react";
+import { type KeyboardEvent, type PointerEvent, type Ref, useEffect, useRef, useState } from "react";
 import { HARNESS_THINKING_LEVELS, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
 import { effortLabelKey } from "./effort-labels";
@@ -13,6 +13,9 @@ interface EffortSliderProps {
 	titleId: string;
 	sliderRef?: Ref<HTMLDivElement>;
 }
+
+/** How long a pick may wait for its saved level before the slider shows the saved one again (a failed save). */
+const PENDING_MS = 3000;
 
 /** Steps from Default start here: the model's medium, else its middle level. */
 function anchorOf(levels: readonly HarnessThinkingLevel[]): number {
@@ -31,7 +34,21 @@ const at = (index: number, count: number) => `calc(0.5rem + (100% - 1rem) * ${co
 export function EffortSlider({ levels, value, onChange, titleId, sliderRef }: EffortSliderProps) {
 	const t = useT();
 	const steps = [...levels].sort((a, b) => HARNESS_THINKING_LEVELS.indexOf(a) - HARNESS_THINKING_LEVELS.indexOf(b));
-	const picked = value === null ? -1 : steps.indexOf(value);
+	// The saved level comes back over RPC; until it does, the last pick leads, or held arrow keys would lose steps.
+	const [pending, setPending] = useState<{ level: HarnessThinkingLevel | null } | null>(null);
+	useEffect(() => {
+		if (pending && pending.level === value) setPending(null);
+	}, [pending, value]);
+	useEffect(() => {
+		if (!pending) return;
+		const giveUp = setTimeout(() => setPending(null), PENDING_MS);
+		return () => clearTimeout(giveUp);
+	}, [pending]);
+	const current = pending ? pending.level : value;
+	const picked = current === null ? -1 : steps.indexOf(current);
+	// Keys that land before React re-renders still step from the newest pick.
+	const latest = useRef(current);
+	latest.current = current;
 	// While a pointer drags, the thumb follows it and the pick is sent once, on release.
 	const [dragging, setDragging] = useState<number | null>(null);
 	const shown = dragging ?? picked;
@@ -40,10 +57,14 @@ export function EffortSlider({ levels, value, onChange, titleId, sliderRef }: Ef
 
 	const pick = (index: number | null) => {
 		const level = index === null ? null : steps[index];
-		if (level !== value) onChange(level);
+		if (level === latest.current) return;
+		latest.current = level;
+		setPending({ level });
+		onChange(level);
 	};
 	const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-		const from = picked >= 0 ? picked : null;
+		const index = latest.current === null ? -1 : steps.indexOf(latest.current);
+		const from = index >= 0 ? index : null;
 		const anchor = anchorOf(steps);
 		const next: Record<string, () => number | null> = {
 			ArrowRight: () => (from === null ? anchor : Math.min(last, from + 1)),
@@ -78,7 +99,7 @@ export function EffortSlider({ levels, value, onChange, titleId, sliderRef }: Ef
 				<span className={`ms-auto text-xs tabular-nums ${picked >= 0 ? "font-medium text-fg" : "text-fg-2"}`} aria-hidden="true" data-testid="harness-effort-value">
 					{valueText}
 				</span>
-				{value !== null && (
+				{current !== null && (
 					<button
 						type="button"
 						data-popover-keep-open
