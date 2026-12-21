@@ -135,6 +135,8 @@ export const FAKE_MODELS = [
 	"fake-afold",
 	"fake-mcp",
 	"fake-watch",
+	"fake-abort-batch",
+	"fake-abort-child",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -196,6 +198,15 @@ export const FAKE_PARK_COMMAND = `echo parked-ran >> ${FAKE_PARK_FILE}`;
 export const FAKE_STEER_AGENT_ENVELOPE = "<dev3-ai-message>";
 export const FAKE_STEER_TOOL_MS = 1_500;
 export const FAKE_STEER_FINAL_MS = 1_500;
+
+/**
+ * `fake-abort-batch` (the user's Abort of one call): one parallel batch of a long bash with a background child, a
+ * subagent on `fake-abort-child` whose own bash runs as long, and two short healthy siblings; after the batch, text
+ * that echoes every result. Each long command writes its shell's and its child's pid into the worktree.
+ */
+export const FAKE_ABORT_LONG_COMMAND = "sleep 600 & echo $! > long-child.pid; echo $$ > long-shell.pid; echo long-started; wait";
+export const FAKE_ABORT_CHILD_COMMAND = "sleep 600 & echo $! > sub-child.pid; echo $$ > sub-shell.pid; echo sub-started; wait";
+export const FAKE_ABORT_SIBLINGS = ["sleep 1.5; echo sibling-a-ok", "sleep 2.5; echo sibling-b-ok"];
 
 /** What `fake-context`'s loop step runs before it edits its own output. */
 export const FAKE_CONTEXT_LOOP_COMMAND = "echo loop-output-in-this-turn";
@@ -677,6 +688,16 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = toolCalls([{ name: "codemode", args: { code: "return 6 * 7;" } }]);
 			} else if (body.model === "fake-image") {
 				parts = toolCalls([{ name: "read", args: { path: options.imagePath ?? "missing.png" } }]);
+			} else if (body.model === "fake-abort-batch") {
+				parts = afterTool
+					? text(`parent got: ${messages.slice(promptIndex + 1).filter((m) => m.role === "tool").map(messageText).join(" || ")}`)
+					: toolCalls([
+							{ name: "bash", args: { command: FAKE_ABORT_LONG_COMMAND } },
+							{ name: "subagent", args: { task: "run the slow child command", label: "slow child", model: "fake/fake-abort-child" } },
+							...FAKE_ABORT_SIBLINGS.map((command) => ({ name: "bash", args: { command } })),
+						]);
+			} else if (body.model === "fake-abort-child") {
+				parts = afterTool ? text("child finished") : toolCalls([{ name: "bash", args: { command: FAKE_ABORT_CHILD_COMMAND } }]);
 			} else if (body.model === "fake-batch") {
 				parts = toolCalls([
 					{ name: "read", args: { path: "README.md" } },

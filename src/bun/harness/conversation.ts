@@ -38,7 +38,9 @@ import type {
 	HarnessQuestion,
 	HarnessTranscriptMessage,
 	FailedAgentExtension,
+	HarnessToolAbortOutcome,
 } from "../../shared/harness-conversation";
+import { ABORTABLE_TOOLS } from "./tool-abort";
 import { composedPromptLength, editableMessageId, HARNESS_PROMPT_IMAGE_TYPES, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, QUEUE_ROW_CHARS, overContextWindow, windowMessageChars, windowMessageTokens } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";
@@ -161,6 +163,8 @@ interface TaskTurn {
 	typed?: string;
 	/** This turn's subagents by id, each to its pi session id: its transcript is found before the parent's result is stored. */
 	subagents: Map<string, string>;
+	/** Its calls running now, by call id (a child's: `<subagentId>\0<call id>`), each to its tool's name: what an Abort may name. */
+	running: Map<string, string>;
 	/** Its numbers, the session's usage after its newest model call, and their pushes; set once it started. */
 	stats?: { tracker: TurnStatsTracker; usage: LiveUsage; push: TrailingThrottle; before: Promise<HarnessUsage | null> };
 	/**
@@ -1723,7 +1727,7 @@ export class HarnessConversations {
 		const approvals = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
 		// A planned restart skips decide(). Its checkpoint and canRetry verify this mode before dispatch.
 		Atomics.store(approvals, 0, options.planned ? Number(this.approvalsOn(task)) : -1);
-		const entry: TaskTurn = { lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), steers: new Map() };
+		const entry: TaskTurn = { lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), running: new Map(), steers: new Map() };
 		entry.retry = options.retry;
 		entry.planned = options.planned;
 		if (options.answers) entry.answers = options.answers;
@@ -1824,10 +1828,12 @@ export class HarnessConversations {
 				const key = `${subagentId}${SUBAGENT_KEY}${toolCallId}`;
 				if (inner.type === "tool_execution_start") {
 					const name = text(inner.toolName) ?? "tool";
+					entry.running.set(key, name);
 					this.deps.push({ ...ids, runId, kind: "subagent-tool-started", subagentId, toolCallId, name, args: clipToolArgs(name, inner.args) });
 				} else if (inner.type === "tool_execution_update") {
 					progress.update(key, toolProgressTail(inner.partialResult));
 				} else if (inner.type === "tool_execution_end") {
+					entry.running.delete(key);
 					progress.end(key);
 					this.deps.push({ ...ids, runId, kind: "subagent-tool-ended", subagentId, toolCallId, result: toolResultView(inner.result, inner.isError === true, { toolName: text(inner.toolName) ?? undefined, durationMs: inner.durationMs }) });
 				}
@@ -1884,11 +1890,13 @@ export class HarnessConversations {
 			} else if (event.type === "tool_execution_start" && toolCallId) {
 				stream.flush();
 				const name = typeof event.toolName === "string" ? event.toolName : "tool";
+				entry.running.set(toolCallId, name);
 				this.deps.push({ ...ids, runId, kind: "tool-started", toolCallId, name, args: clipToolArgs(name, event.args) });
 			} else if (event.type === "tool_execution_update" && toolCallId) {
 				progress.update(toolCallId, toolProgressTail(event.partialResult));
 			} else if (event.type === "tool_execution_end" && toolCallId) {
 				stream.flush();
+				entry.running.delete(toolCallId);
 				progress.end(toolCallId);
 				this.deps.push({ ...ids, runId, kind: "tool-ended", toolCallId, result: toolResultView(event.result, event.isError === true, { toolName: typeof event.toolName === "string" ? event.toolName : undefined, durationMs: event.durationMs }) });
 				entry.stats?.tracker.toolEnded(event.isError === true);
@@ -2101,6 +2109,25 @@ export class HarnessConversations {
 		entry.stoppedBy ??= by;
 		if (entry.runId && entry.worker) entry.worker.abort(entry.runId);
 		return true;
+	}
+
+	/**
+	 * The user's Abort of one running call (`toolCallId`, inside child `subagentId` when set), bound to the run the view
+	 * saw: a click that reaches another run, or a call that already ended, aborts nothing. The turn itself goes on.
+	 */
+	async abortToolCall(taskId: string, runId: string, toolCallId: string, subagentId?: string): Promise<HarnessToolAbortOutcome> {
+		const entry = this.turns.get(taskId);
+		if (!entry || !entry.worker || !runId || entry.runId !== runId || entry.stoppedBy) return "stale";
+		if (!toolCallId) return "unknown";
+		const name = entry.running.get(subagentId ? `${subagentId}${SUBAGENT_KEY}${toolCallId}` : toolCallId);
+		if (name === undefined) return "not-running";
+		if (!ABORTABLE_TOOLS.has(name)) return "unsupported";
+		try {
+			return await entry.worker.abortToolCall(runId, toolCallId, subagentId);
+		} catch {
+			// The worker died: its turn ends as interrupted, and nothing is left to abort.
+			return "not-running";
+		}
 	}
 
 	/** Stops the task's turn and waits for it to end: its worktree is about to go, so nothing is sent until `reopen`. */

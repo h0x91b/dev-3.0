@@ -6,7 +6,7 @@
 import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestionNote } from "./question-note";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply, HarnessTaskWatchTurn } from "./task-watch-tool";
-import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessQuestion, HarnessTurnOutcome } from "../../shared/harness-conversation";
+import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessQuestion, HarnessToolAbortOutcome, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
@@ -252,6 +252,8 @@ export type HostToWorker =
 	| { op: "steer"; runId: string; steer: HarnessSteer }
 	/** The user takes steer `steerId` back: answered with `steer-cancelled`, decided atomically with pi's next drain. */
 	| { op: "cancel-steer"; requestId: string; runId: string; steerId: string }
+	/** The user's Abort of one running call of turn `runId`, or of its live child `subagentId`: answered with `tool-aborted`. */
+	| { op: "abort-tool"; requestId: string; runId: string; toolCallId: string; subagentId?: string }
 	/** Ignored unless it names the confirm the turn is waiting on, with the same hashes in the same order. */
 	| ({ op: "confirm-answer"; runId: string } & HarnessConfirmAnswer)
 	/** Memory and turn counters, for the recycle policy and the memory regression check. */
@@ -323,6 +325,7 @@ export type WorkerToHost =
 	| { type: "sign-in-done"; loginId: string; ok: boolean; cancelled?: boolean; error?: string }
 	| { type: "sign-out"; requestId: string; error?: string }
 	| { type: "steer-cancelled"; requestId: string; outcome: HarnessSteerCancelOutcome }
+	| { type: "tool-aborted"; requestId: string; outcome: HarnessToolAbortOutcome }
 	| { type: "mcp-probe"; requestId: string; result: HarnessMcpTestResult }
 	/** A `task_watch` call the running turn's model made; the host answers with `task-watch-reply`. */
 	| { type: "task-watch"; runId: string; callId: string; call: HarnessTaskWatchHostCall };

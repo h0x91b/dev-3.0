@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { spawn as spawnChild } from "node:child_process";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { claudeTranscriptDir } from "../../../../shared/conversation-search-core";
@@ -1384,6 +1385,105 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const settledAfterAbortMs = Math.round(performance.now() - abortSentAt);
 		await worker.terminate();
 		return { ...turn, settledAfterAbortMs };
+	},
+
+	async "abort-one-call"() {
+		// The user's Abort of single calls in one parallel batch: real pi, real bash process groups, a real child turn.
+		const worker = spawnWorker();
+		const alive = (pid: number) => {
+			try {
+				process.kill(pid, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		const pidFiles = ["long-shell.pid", "long-child.pid", "sub-shell.pid", "sub-child.pid"];
+		const readPids = () => Object.fromEntries(pidFiles.map((name) => [name, Number(readFileSync(join(worktree, name), "utf8").trim())]));
+		const clearPids = () => pidFiles.forEach((name) => rmSync(join(worktree, name), { force: true }));
+		// A process no turn started, and another chat's turn in the same worker: an Abort must touch neither.
+		const canary = spawnChild("sleep", ["600"], { stdio: "ignore" });
+		const storedFlags = (sessionId: string) => {
+			const file = findHarnessSessionFile(sessionDir, sessionId);
+			if (!file) return [];
+			return readFileSync(file, "utf8").split("\n").filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; message?: { role?: string; toolName?: string; toolCallId?: string; isError?: boolean; details?: Record<string, unknown> } })
+				.filter((entry) => entry.type === "message" && entry.message?.role === "toolResult")
+				.map((entry) => ({ toolName: entry.message?.toolName, isError: entry.message?.isError === true, userAborted: entry.message?.details?.dev3UserAborted === true }));
+		};
+		const part = async (sessionId: string, act: (runId: string, events: HarnessEvent[], pids: Record<string, number>) => Promise<Record<string, unknown>>) => {
+			clearPids();
+			const req = request({ sessionId, model: { provider: "fake", id: "fake-abort-batch" } });
+			const before = fake.requests.length;
+			const events: HarnessEvent[] = [];
+			const pending = worker.runTurn(req, (event) => events.push(event));
+			await waitFor(() => pidFiles.every((name) => existsSync(join(worktree, name)) && readFileSync(join(worktree, name), "utf8").trim() !== ""), "every long command's pids");
+			await waitFor(() => events.filter((event) => event.type === "tool_execution_start").length >= 4, "the batch's four calls");
+			const pids = readPids();
+			const acted = await act(req.runId, events, pids);
+			const abortedAt = performance.now();
+			const result = await pending;
+			const settledAfterAbortMs = Math.round(performance.now() - abortedAt);
+			const late = await worker.abortToolCall(req.runId, String(events.find((event) => event.type === "tool_execution_start")?.toolCallId));
+			// SIGKILL is sent before pi settles the call; give the kernel a moment to reap.
+			await Bun.sleep(300);
+			const ends = events.filter((event) => event.type === "tool_execution_end").map((event) => {
+				const r = event.result as { content?: { text?: string }[]; details?: Record<string, unknown> };
+				return { toolName: event.toolName, isError: event.isError === true, userAborted: r?.details?.dev3UserAborted === true, text: (r?.content ?? []).map((c) => c.text ?? "").join("\n") };
+			});
+			const childEnds = events.filter((event) => event.type === "subagent_event" && (event.event as HarnessEvent).type === "tool_execution_end").map((event) => {
+				const inner = event.event as HarnessEvent & { result?: { details?: Record<string, unknown> } };
+				return { isError: inner.isError === true, userAborted: inner.result?.details?.dev3UserAborted === true };
+			});
+			const models = fake.requests.slice(before).map((r) => r.model);
+			const lastParent = fake.requests.slice(before).filter((r) => r.model === "fake-abort-batch").at(-1);
+			return {
+				...acted,
+				outcome: result.outcome,
+				lastText: result.lastText,
+				settledAfterAbortMs,
+				late,
+				ends,
+				childEnds,
+				models,
+				lastParentRaw: lastParent?.raw.join("\n") ?? "",
+				stored: storedFlags(sessionId),
+				aliveAfter: Object.fromEntries(Object.entries(pids).map(([name, pid]) => [name, alive(pid)])),
+				aliveBefore: acted.aliveBefore,
+			};
+		};
+		const startedId = (events: HarnessEvent[], test: (event: HarnessEvent) => boolean) => String(events.find((event) => event.type === "tool_execution_start" && test(event))?.toolCallId ?? "");
+		const isLong = (event: HarnessEvent) => event.toolName === "bash" && String((event.args as { command?: string })?.command).startsWith("sleep 600");
+
+		const other = observe(worker, request({ sessionId: "abort-other-chat", model: { provider: "fake", id: "fake-sleep" } }));
+		// Part 1: Abort the long bash and the subagent; the two short siblings finish, and the parent answers.
+		const parent = await part("abort-one", async (runId, events, pids) => {
+			const aliveBefore = Object.fromEntries(Object.entries(pids).map(([name, pid]) => [name, alive(pid)]));
+			const longId = startedId(events, isLong);
+			const subagentId = startedId(events, (event) => event.toolName === "subagent");
+			const wrongRun = await worker.abortToolCall("run-not-this-one", longId);
+			const wrongCall = await worker.abortToolCall(runId, "call_never_made");
+			const first = await worker.abortToolCall(runId, longId);
+			const duplicate = await worker.abortToolCall(runId, longId);
+			const subagent = await worker.abortToolCall(runId, subagentId);
+			return { aliveBefore, wrongRun, wrongCall, first, duplicate, subagent };
+		});
+		// Part 2: Abort only the call inside the child: the child answers, then the parent's long bash is aborted too.
+		const nested = await part("abort-nested", async (runId, events, pids) => {
+			const aliveBefore = Object.fromEntries(Object.entries(pids).map(([name, pid]) => [name, alive(pid)]));
+			const start = events.find((event) => event.type === "subagent_start");
+			const childCall = events.find((event) => event.type === "subagent_event" && (event.event as HarnessEvent).type === "tool_execution_start")?.event as HarnessEvent | undefined;
+			const inner = await worker.abortToolCall(runId, String(childCall?.toolCallId), String(start?.subagentId));
+			await waitFor(() => events.some((event) => event.type === "subagent_end"), "the child's end");
+			const parentLongAliveAfterChild = alive(pids["long-child.pid"]);
+			const long = await worker.abortToolCall(runId, startedId(events, isLong));
+			return { aliveBefore, inner, parentLongAliveAfterChild, long, childOutcome: events.find((event) => event.type === "subagent_end")?.outcome };
+		});
+		const otherChat = await other;
+		const canaryAlive = alive(canary.pid ?? -1);
+		canary.kill("SIGKILL");
+		await worker.terminate();
+		return { parent, nested, otherChat: { outcome: otherChat.result.outcome, toolResults: otherChat.toolResults }, canaryAlive };
 	},
 
 	async "handler-throws"() {
