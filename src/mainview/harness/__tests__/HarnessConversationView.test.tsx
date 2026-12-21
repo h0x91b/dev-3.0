@@ -842,6 +842,46 @@ describe("HarnessConversationView model switching (choice on the task)", () => {
 		expect(request.setHarnessModel).toHaveBeenCalledWith({ ...ids, model: { provider: "fake", id: "fake-text" } });
 	});
 
+	const gptModels = [
+		["gpt-6.3-astra", "GPT-6.3-Astra", 272_000],
+		["gpt-6.2-astra", "GPT-6.2 Astra", 272_000],
+		["gpt-6.2-sol", "GPT-6.2 Sol", 500_000],
+		["gpt-6.1-sol", "GPT-6.1 Sol", 500_000],
+		["gpt-6-luna", "GPT-6 Luna", 500_000],
+		["gpt-5.6-terra", "GPT-5.6 Terra", 500_000],
+		["gpt-5.5", "GPT-5.5", 500_000],
+	].map(([id, name, contextWindow]) => ({ provider: "openai-codex", id: id as string, name: name as string, contextWindow: contextWindow as number }));
+	const gptChoice = (id: string) => ({ composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" as const }, choice: { ...choice, model: { provider: "openai-codex", id }, thinkingLevel: "high" as const } } });
+	const shortlistNames = () => within(screen.getByTestId("harness-model-shortlist")).getAllByRole("radio").map((row) => row.textContent?.replace(/\d+k context/, "").trim());
+
+	it("lists the newest model of each GPT class above More models, Astra, Sol, Terra, Luna, with the full count", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation(gptChoice("gpt-6.3-astra")));
+		request.listHarnessModels.mockResolvedValue(gptModels);
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		fireEvent.click(screen.getByTestId("harness-settings-chip"));
+		await waitFor(() => expect(shortlistNames()).toEqual(["GPT-6.3-Astra", "GPT-6.2 Sol", "GPT-5.6 Terra", "GPT-6 Luna"]));
+		expect(within(screen.getByTestId("harness-model-shortlist")).getByRole("radio", { checked: true })).toHaveTextContent("GPT-6.3-Astra");
+		expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("7");
+		fireEvent.click(screen.getByTestId("harness-settings-model"));
+		for (const id of ["gpt-6.2-astra", "gpt-6.1-sol", "gpt-5.5"]) expect(await screen.findByText(`openai-codex/${id}`)).toBeInTheDocument();
+	});
+
+	it("keeps an older current model checked after the class rows without changing it or its effort", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation(gptChoice("gpt-6.1-sol")));
+		request.listHarnessModels.mockResolvedValue(gptModels);
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		const chip = screen.getByTestId("harness-settings-chip");
+		await waitFor(() => expect(chip).toHaveTextContent("GPT-6.1 Sol"));
+		fireEvent.click(chip);
+		await waitFor(() => expect(shortlistNames()).toEqual(["GPT-6.3-Astra", "GPT-6.2 Sol", "GPT-5.6 Terra", "GPT-6 Luna", "GPT-6.1 Sol"]));
+		expect(within(screen.getByTestId("harness-model-shortlist")).getByRole("radio", { checked: true })).toHaveTextContent("GPT-6.1 Sol");
+		expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("7");
+		expect(request.setHarnessModel).not.toHaveBeenCalled();
+		expect(request.setHarnessThinkingLevel).not.toHaveBeenCalled();
+	});
+
 	it("marks where the transcript moved to another model, like /model", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({

@@ -11,6 +11,7 @@ import HarnessModelList from "./HarnessModelList";
 import { POPOVER_TOUCH_TARGET } from "./touch-target";
 import { ChatTextSizeControl } from "./ChatTextSizeControl";
 import { HarnessIcon } from "./HarnessIcon";
+import { newestPerGptClass } from "./model-quick-list";
 
 /** What a `/model` or `/thinking` asks the chip to open on; `n` changes on every ask. */
 export interface SettingsChipOpen {
@@ -124,20 +125,26 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, running, d
 	}, [effortGrid, labelsKey]);
 	// A saved level this model lacks checks nothing; Default then keeps the group reachable by Tab.
 	const reachable = efforts.includes(choice.thinkingLevel) ? choice.thinkingLevel : null;
-	// The first few models in the account's order, the current one always among them: a pick never reorders the rows.
-	// A current model the list lacks (still loading, failed, or gone) keeps its own row, so the setting never vanishes.
+	// The newest model of each GPT class the account lists, else the first few in its order; the current model always
+	// shows, after them when it is not one of them, so a pick never reorders the rows. A current model the list lacks
+	// (still loading, failed, or gone) keeps its own row, so the setting never vanishes.
 	const shortlist: ShortlistRow[] = (() => {
-		const listed: ShortlistRow[] = (models ?? []).map((option) => ({
+		const row = (option: HarnessModelOption): ShortlistRow => ({
 			key: `${option.provider}/${option.id}`,
 			label: sameModel(option, next) && !choice.model ? modelName : option.name || `${option.provider}/${option.id}`,
 			contextWindow: option.contextWindow,
 			checked: sameModel(option, next),
 			pick: { provider: option.provider, id: option.id },
-		}));
-		const current: ShortlistRow = listed.find((row) => row.checked) ?? { key: "current", label: modelName, contextWindow: undefined, checked: true, pick: null };
-		const first = listed.slice(0, SHORTLIST_SIZE);
-		return first.includes(current) ? first : [...first.slice(0, SHORTLIST_SIZE - 1), current];
+		});
+		const listed = models ?? [];
+		const classes = newestPerGptClass(listed);
+		const quick = (classes.length ? classes : listed.slice(0, SHORTLIST_SIZE)).map(row);
+		if (quick.some((r) => r.checked)) return quick;
+		const current = listed.find((option) => sameModel(option, next));
+		const currentRow: ShortlistRow = current ? row(current) : { key: "current", label: modelName, contextWindow: undefined, checked: true, pick: null };
+		return classes.length ? [...quick, currentRow] : [...quick.slice(0, SHORTLIST_SIZE - 1), currentRow];
 	})();
+	const hiddenModels = models ? models.length - shortlist.filter((r) => r.pick).length : 0;
 	const moveRadio = (e: KeyboardEvent<HTMLDivElement>) => {
 		const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
 		if (!step) return;
@@ -230,7 +237,7 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, running, d
 						<button type="button" data-popover-keep-open data-settings-model onClick={() => setView("model")} className={`!min-h-[34px] !py-1.5 ${POPOVER_TOUCH_TARGET}`} data-testid="harness-settings-model">
 							<span className="text-fg-2">{t("harness.moreModels")}</span>
 							<span className="ms-auto flex shrink-0 items-center gap-2 text-xs tabular-nums text-fg-2">
-								{models && models.length > shortlist.length ? models.length : null}
+								{models && hiddenModels > 0 ? models.length : null}
 								<span aria-hidden className="w-3 text-center">›</span>
 							</span>
 						</button>
