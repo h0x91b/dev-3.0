@@ -44,6 +44,7 @@ const SCENARIOS = [
 	"park",
 	"abort",
 	"abort-tool",
+	"abort-one-call",
 	"handler-throws",
 	"stray-throw",
 	"hung-abort",
@@ -1154,6 +1155,70 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(turn.result.outcome).toBe("aborted");
 		expect(turn.requests.map((r) => r.model)).toEqual(["fake-hold"]);
 		expect(turn.settledAfterAbortMs).toBeLessThan(FAKE_HOLD_MS / 4);
+	});
+});
+
+describe("the user's Abort of one running call", () => {
+	type Part = {
+		aliveBefore: Record<string, boolean>;
+		aliveAfter: Record<string, boolean>;
+		outcome: string;
+		late: string;
+		ends: { toolName: string; isError: boolean; userAborted: boolean; text: string }[];
+		childEnds: { isError: boolean; userAborted: boolean }[];
+		models: string[];
+		lastParentRaw: string;
+		stored: { toolName: string; isError: boolean; userAborted: boolean }[];
+		settledAfterAbortMs: number;
+	};
+	type Out = {
+		parent: Part & { wrongRun: string; wrongCall: string; first: string; duplicate: string; subagent: string };
+		nested: Part & { inner: string; parentLongAliveAfterChild: boolean; long: string; childOutcome: string };
+		otherChat: { outcome: string; toolResults: string[] };
+		canaryAlive: boolean;
+	};
+	const out = () => output<Out>("abort-one-call");
+	// Calls end in whatever order their work allows on a loaded box: compare what ended, not the order.
+	const ended = (part: Part) => part.ends.map((end) => `${end.toolName} error=${end.isError} aborted=${end.userAborted}`).sort();
+
+	it("kills the aborted bash's and subagent's whole process trees, and only theirs", () => {
+		const { parent, nested, canaryAlive, otherChat } = out();
+		for (const part of [parent, nested]) {
+			expect(Object.values(part.aliveBefore)).toEqual([true, true, true, true]);
+			expect(Object.values(part.aliveAfter)).toEqual([false, false, false, false]);
+		}
+		expect(canaryAlive).toBe(true);
+		expect(otherChat).toEqual({ outcome: "settled", toolResults: ["bash: slept\n"] });
+	});
+
+	it("acts only on the live call it names: another run, an unknown id, a repeat and a late click abort nothing", () => {
+		const { parent } = out();
+		expect(parent).toMatchObject({ wrongRun: "not-running", wrongCall: "not-running", first: "aborting", subagent: "aborting", late: "not-running" });
+		// The first Abort settled the call before the second click arrived: nothing is left to abort.
+		expect(["aborting", "not-running"]).toContain(parent.duplicate);
+	});
+
+	it("settles each aborted call once, with partial output and an explicit note; siblings finish; the parent goes on", () => {
+		const { parent } = out();
+		expect(parent.outcome).toBe("settled");
+		expect(ended(parent)).toEqual(["bash error=false aborted=false", "bash error=false aborted=false", "bash error=true aborted=true", "subagent error=true aborted=true"]);
+		const aborted = parent.ends.filter((end) => end.userAborted);
+		expect(aborted.find((end) => end.toolName === "bash")?.text).toContain("long-started");
+		expect(aborted.find((end) => end.toolName === "subagent")?.text).toContain("the user aborted it");
+		expect(parent.ends.filter((end) => !end.isError).map((end) => end.text).sort()).toEqual(["sibling-a-ok\n", "sibling-b-ok\n"]);
+		// The session file stores the calls in batch order: the long bash and the subagent first.
+		expect(parent.stored.map((entry) => entry.userAborted)).toEqual([true, true, false, false]);
+		// One more model call with every result and the note, and nothing run again.
+		expect(parent.models.filter((model) => model === "fake-abort-batch")).toHaveLength(2);
+		expect(parent.lastParentRaw.match(/The user aborted this tool call/g)).toHaveLength(2);
+		expect(parent.lastParentRaw.match(/sleep 600 & echo/g)).toHaveLength(1);
+	});
+
+	it("aborts a call inside a subagent alone: the child answers, the parent's own long call keeps running until aborted", () => {
+		const { nested } = out();
+		expect(nested).toMatchObject({ inner: "aborting", parentLongAliveAfterChild: true, long: "aborting", childOutcome: "settled", outcome: "settled" });
+		expect(nested.childEnds).toEqual([{ isError: true, userAborted: true }]);
+		expect(ended(nested)).toEqual(["bash error=false aborted=false", "bash error=false aborted=false", "bash error=true aborted=true", "subagent error=false aborted=false"]);
 	});
 });
 

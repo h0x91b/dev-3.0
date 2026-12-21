@@ -996,6 +996,28 @@ describe("harness conversations", () => {
 		expect(pushes.filter((push) => push.kind === "tool-progress")).toHaveLength(2);
 	});
 
+	it("reads back the calls of a running batch that already ended, until their results are stored", async () => {
+		const ok = (id: string): HarnessEvent => ({ type: "tool_execution_end", toolCallId: id, toolName: "bash", isError: false, result: { content: [{ type: "text", text: `${id} ok` }] } });
+		const { conversations } = service({}, undefined, null, {
+			deltas: [],
+			events: [
+				{ type: "tool_execution_start", toolCallId: "long", toolName: "bash", args: { command: "sleep 600" } },
+				{ type: "tool_execution_start", toolCallId: "quick", toolName: "bash", args: { command: "true" } },
+				{ type: "tool_execution_start", toolCallId: "stored", toolName: "bash", args: { command: "true" } },
+				ok("quick"),
+				ok("stored"),
+				{ type: "message_end", message: { role: "toolResult", toolCallId: "stored" } },
+			],
+		});
+		await conversations.send(project, task, "go");
+		await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "tool-ended")).toHaveLength(2));
+		const midway = await conversations.conversation(project, task);
+		expect(midway.runningToolResults).toEqual({ quick: expect.objectContaining({ text: "quick ok", isError: false }) });
+		release();
+		await settledPushes();
+		expect((await conversations.conversation(project, task)).runningToolResults).toBeUndefined();
+	});
+
 	it("pushes nothing for a call codemode makes inside its own, which the session never stores", async () => {
 		const { conversations } = service({}, undefined, null, {
 			deltas: [],

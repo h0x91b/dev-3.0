@@ -7,6 +7,7 @@
  * A dead worker turns every live turn into `interrupted`. Never imports pi: the worker loads it.
  */
 import type { HarnessMcpTestResult } from "../../shared/harness-mcp";
+import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -233,7 +234,7 @@ export class HarnessAccountWorker {
 			else if (message.type === "stray-error") options.onStrayError?.(message.error);
 			else if (message.type === "catalog-error") options.onCatalogError?.(message.reason);
 			else if (message.type === "loading-code") this.codeLoads = message.depth;
-			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled" || message.type === "mcp-probe") this.settleRequest(message.requestId, message);
+			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled" || message.type === "tool-aborted" || message.type === "mcp-probe") this.settleRequest(message.requestId, message);
 			else if (message.type === "sign-in-prompt") this.signIns.get(message.loginId)?.handlers.onPrompt(message.prompt);
 			else if (message.type === "sign-in-prompt-closed") this.signIns.get(message.loginId)?.handlers.onPromptClosed(message.promptId);
 			else if (message.type === "sign-in-event") this.signIns.get(message.loginId)?.handlers.onEvent(message.event);
@@ -328,6 +329,13 @@ export class HarnessAccountWorker {
 		if (!this.live.has(runId)) return "not-running";
 		const reply = await this.request((requestId) => ({ op: "cancel-steer", requestId, runId, steerId }));
 		return reply.type === "steer-cancelled" ? reply.outcome : "not-running";
+	}
+
+	/** The user's Abort of one running call of turn `runId` (or of its child `subagentId`); a worker that dies meanwhile rejects. */
+	async abortToolCall(runId: string, toolCallId: string, subagentId?: string): Promise<HarnessToolAbortOutcome> {
+		if (!this.live.has(runId)) return "not-running";
+		const reply = await this.request((requestId) => ({ op: "abort-tool", requestId, runId, toolCallId, ...(subagentId ? { subagentId } : {}) }));
+		return reply.type === "tool-aborted" ? reply.outcome : "not-running";
 	}
 
 	/** The user's answer to the turn's live confirm; the worker ignores one that does not match what it asked. */

@@ -32,6 +32,8 @@ import { withoutTerminalSkills } from "./skills";
 import { harnessContextFiles, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SubagentPool, subagentExtension } from "./subagents";
+import { ToolCallAborts } from "./tool-abort";
+import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { branchForEdit, undoUnsentEdit } from "./edit";
 import { TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { COMPACT_NOTICE_TYPE, COMPACT_RESUME, COMPACT_RESUME_TYPE, type CompactGuard, type CompactHandle, compactExtension } from "./compact-tool";
@@ -62,6 +64,8 @@ export interface HarnessTurnHandle {
 	steer(steer: HarnessSteer): boolean;
 	/** Takes steer `id` back unless pi already drained it; synchronous, so pi's own drain can never land halfway. */
 	cancelSteer(id: string): "cancelled" | "taken";
+	/** The user's Abort of one running call, of this turn or of its live child `subagentId`; the turn goes on. */
+	abortToolCall(toolCallId: string, subagentId?: string): HarnessToolAbortOutcome;
 }
 
 /** The compaction settings an account's own pi settings may hold. */
@@ -483,6 +487,7 @@ export function startHarnessTurn(
 	let mcp: TurnMcp | null = null;
 	// A subagent's turn starts none of its own (depth 1).
 	const children = request.subagent ? null : new SubagentPool();
+	const aborts = new ToolCallAborts();
 	let subscriptions: ReadonlySet<string> = new Set();
 	let resolveDone!: (result: HarnessTurnResult) => void;
 	const done = new Promise<HarnessTurnResult>((resolve) => {
@@ -811,6 +816,7 @@ export function startHarnessTurn(
 									pool: children,
 									parentSessionFile: () => sessionFile,
 									emit: onEvent,
+									aborts,
 									thinkingLevels: (wanted) => {
 										const known = modelRuntime.getModel(wanted.provider, wanted.id);
 										return known ? pi.getSupportedThinkingLevels(known) : undefined;
@@ -893,7 +899,7 @@ export function startHarnessTurn(
 			sessionManager,
 			settingsManager,
 			thinkingLevel: thinkingLevelFor(request.thinkingLevel, settingsManager, model ?? undefined, pi.DEFAULT_THINKING_LEVEL) as ThinkingLevelOption,
-			customTools: [bash],
+			customTools: [aborts.wrap(bash as never) as typeof bash],
 			...(request.subagent?.role === "scout" ? { tools: [...SCOUT_TOOLS] } : {}),
 		});
 		onSession?.(created.session);
@@ -933,6 +939,9 @@ export function startHarnessTurn(
 			});
 		};
 		unsubscribe = session.subscribe((event) => {
+			// pi announces a call before it runs its execute: an Abort in between must still reach it.
+			if (event.type === "tool_execution_start") aborts.started(event.toolCallId, event.toolName);
+			else if (event.type === "tool_execution_end") aborts.ended(event.toolCallId);
 			// pi stores the call before tool_execution_start and the results before turn_end.
 			if (event.type === "turn_end" && event.toolResults.length) checkpointBoundary();
 			const message = (event as { message?: { role?: string } }).message;
@@ -1140,6 +1149,11 @@ export function startHarnessTurn(
 		},
 		cancelSteer(id) {
 			return unqueueSteer(id) ? "cancelled" : "taken";
+		},
+		abortToolCall(toolCallId, subagentId) {
+			if (finished) return "not-running";
+			if (subagentId) return children?.abortToolCall(subagentId, toolCallId) ?? "not-running";
+			return aborts.abort(toolCallId);
 		},
 		answerConfirm(answer) {
 			const now = waiting;

@@ -231,6 +231,11 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		post({ type: "steer-cancelled", requestId: request.requestId, outcome: handle ? handle.cancelSteer(request.steerId) : "not-running" });
 		return;
 	}
+	if (request.op === "abort-tool") {
+		const handle = live.get(request.runId);
+		post({ type: "tool-aborted", requestId: request.requestId, outcome: handle ? handle.abortToolCall(request.toolCallId, request.subagentId) : "not-running" });
+		return;
+	}
 	if (request.op === "confirm-answer") {
 		live.get(request.runId)?.answerConfirm(request);
 		return;

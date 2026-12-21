@@ -29,10 +29,23 @@ export interface HarnessToolResult {
 	exitCode?: number;
 	/** Lines of the whole text, set only when `text` was clipped: what a card counts ("184 lines") then. */
 	lines?: number;
+	/** The user aborted this call while it ran: `text` is its partial output, and the model was told not to rerun it. */
+	userAborted?: true;
 }
+
+/**
+ * The answer to the user's Abort of one running call. `aborting`: its cancel is on its way, the call settles as
+ * aborted. `not-running`: it already ended (or never started under that id). `stale`: the chat runs another turn, or
+ * none. `unsupported`: the tool cannot stop on its own. `ambiguous`: the provider gave two running calls one id.
+ * `unknown`: no id at all.
+ */
+export type HarnessToolAbortOutcome = "aborting" | "not-running" | "stale" | "unsupported" | "ambiguous" | "unknown";
 
 /** dev3's own tool that starts a subagent: the host and the renderer name it from here. */
 export const SUBAGENT_TOOL = "subagent";
+
+/** The tools a user may abort one call of while the turn goes on: both are dev3's own and stop on their signal. */
+export const ABORTABLE_TOOLS: ReadonlySet<string> = new Set(["bash", SUBAGENT_TOOL]);
 
 /** One subagent as its parent's stored result describes it: what its card shows once the turn is over. */
 export interface HarnessSubagentSummary {
@@ -571,6 +584,8 @@ export interface HarnessConversation {
 	runningRunId: string | null;
 	/** The running turn's unstored assistant message as streamed so far; later pushes continue it. Null with no turn. */
 	runningMessage: HarnessStreamBlock[] | null;
+	/** The running turn's calls that already ended while their batch goes on, by call id: the transcript has them only once all end. */
+	runningToolResults?: Record<string, HarnessToolResult>;
 	/** The running turn is the user's `/compact`. */
 	runningCompact?: true;
 	/** When the newest runs of this conversation started (ledger `run-start.at`), by run id: what tells stored messages apart by run. */
