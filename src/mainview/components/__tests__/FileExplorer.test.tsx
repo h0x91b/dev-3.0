@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,7 +40,12 @@ function entry(relPath: string, kind: ExplorerEntry["kind"], ignored = false): E
 }
 
 const TREE: Record<string, ExplorerEntry[]> = {
-	"": [entry("src", "directory"), entry("node_modules", "directory", true), entry("README.md", "file")],
+	"": [
+		entry("src", "directory"),
+		entry("node_modules", "directory", true),
+		{ ...entry("skills", "directory"), linkTarget: "/Users/someone/shared/skills" },
+		entry("README.md", "file"),
+	],
 	src: [entry("src/index.ts", "file"), entry("src/lib", "directory")],
 	"src/lib": [entry("src/lib/util.ts", "file")],
 	node_modules: [entry("node_modules/react", "directory")],
@@ -145,6 +150,19 @@ describe("FileExplorerFrame", () => {
 		await userEvent.click(screen.getByRole("treeitem", { name: /^src/ }));
 		expect(await screen.findByRole("treeitem", { name: /index\.ts/ })).toBeInTheDocument();
 		expect(screen.getByRole("treeitem", { name: /^src/ })).toHaveAttribute("aria-expanded", "true");
+	});
+
+	it("marks a symlink and shows its target streamer-masked in the app tooltip, never in the native title", async () => {
+		setFileExplorerMode("pinned");
+		renderFrame();
+		const link = await screen.findByRole("treeitem", { name: /skills/ });
+		expect(link).toHaveAccessibleName(/skills.*Symlink/);
+		expect(link).toHaveAttribute("title", "skills");
+		await userEvent.hover(within(link).getByTestId("explorer-symlink-mark"));
+		expect(await screen.findByRole("tooltip")).toHaveTextContent("/Users/someone/shared/skills");
+		expect(screen.getByTestId("explorer-symlink-target")).toHaveClass("streamer-private");
+		const plain = screen.getByRole("treeitem", { name: /README/ });
+		expect(within(plain).queryByTestId("explorer-symlink-mark")).toBeNull();
 	});
 
 	it("shows long names in full and scrolls the tree sideways instead of truncating", async () => {

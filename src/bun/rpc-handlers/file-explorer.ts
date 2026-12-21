@@ -1,4 +1,4 @@
-import { readdir, stat } from "node:fs/promises";
+import { lstat, readdir, readlink, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 import { EXPLORER_MAX_ENTRIES, type ExplorerEntry, type ExplorerListing, type ProjectFolder } from "../../shared/types";
 import * as data from "../data";
@@ -101,14 +101,18 @@ async function listExplorerDirectory(params: {
 		names.filter((name) => !HIDDEN_NAMES.has(name)).map(async (name) => {
 			const path = join(absDir, name);
 			try {
+				const own = await lstat(path);
+				const isLink = own.isSymbolicLink();
 				// `stat` follows symlinks, so a linked directory still expands.
-				const st = await stat(path);
+				const st = isLink ? await stat(path) : own;
+				const linkTarget = isLink ? await readlink(path) : undefined;
 				entries.push({
 					name,
 					path,
 					relPath: relDir ? `${relDir}/${name}` : name,
 					kind: st.isDirectory() ? "directory" : "file",
 					ignored: ignored ? ignored.has(name) : true,
+					...(linkTarget !== undefined ? { linkTarget } : {}),
 				});
 			} catch {
 				// Broken symlink or permission denied: nothing to show or open.

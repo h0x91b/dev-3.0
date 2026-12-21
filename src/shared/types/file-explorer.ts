@@ -19,6 +19,8 @@ export interface ExplorerEntry {
 	kind: "file" | "directory";
 	/** Matched by the repo's ignore rules; the tree shows it dimmed. */
 	ignored: boolean;
+	/** Set only for a symlink: the target as the link stores it. `kind` is the target's kind. */
+	linkTarget?: string;
 }
 
 /**
