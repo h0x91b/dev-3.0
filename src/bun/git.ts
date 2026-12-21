@@ -981,6 +981,8 @@ function worktreePath(project: Project, task: Task): string {
 type WorktreeRegistration = {
 	path: string;
 	lockedReason: string | null;
+	/** `refs/heads/<name>` the worktree has checked out; null when detached or unknown. */
+	branch: string | null;
 };
 
 function parseWorktreeRegistrations(output: string): WorktreeRegistration[] {
@@ -997,9 +999,11 @@ function parseWorktreeRegistrations(output: string): WorktreeRegistration[] {
 		const value = separator < 0 ? "" : field.slice(separator + 1);
 		if (name === "worktree") {
 			if (current) registrations.push(current);
-			current = { path: value, lockedReason: null };
+			current = { path: value, lockedReason: null, branch: null };
 		} else if (name === "locked" && current) {
 			current.lockedReason = value || "locked";
+		} else if (name === "branch" && current) {
+			current.branch = value;
 		}
 	}
 	if (current) registrations.push(current);
@@ -1118,8 +1122,9 @@ async function localBranchExists(projectPath: string, branch: string): Promise<b
  */
 export class WorkspaceReclaimRefusedError extends Error {
 	constructor(
-		readonly kind: "dirty-dir" | "unknown-dir" | "unique-commits" | "inspect-failed" | "tip-changed" | "no-fresh-branch" | "base-missing" | "base-unverified" | "base-diverged",
-		readonly detail: { path?: string; branch?: string; sha?: string; commits?: number | null },
+		readonly kind: "dirty-dir" | "unknown-dir" | "unique-commits" | "inspect-failed" | "tip-changed" | "no-fresh-branch" | "base-missing" | "base-unverified" | "base-diverged" | "live-session",
+		/** `notAdopted`: why dev3 could not take the folder back as this task's own checkout. */
+		readonly detail: { path?: string; branch?: string; sha?: string; commits?: number | null; notAdopted?: string },
 	) {
 		const where = [detail.branch && `branch ${detail.branch}${detail.sha ? ` (tip ${detail.sha})` : ""}`, detail.path && `folder ${detail.path}`]
 			.filter(Boolean).join(" and ");
@@ -1133,9 +1138,14 @@ export class WorkspaceReclaimRefusedError extends Error {
 			"base-missing": "cannot be found any more, so there is nothing fresh to start from",
 			"base-unverified": "could not be refreshed from its remote, so its current tip is unknown",
 			"base-diverged": "differs between this machine and its remote",
+			"live-session": "still has its terminal session running",
 		}[kind];
+		const notAdopted = detail.notAdopted ? ` dev3 did not take it back as this task's own checkout: ${detail.notAdopted}.` : "";
 		super(
-			kind === "base-missing"
+			kind === "live-session"
+				? `This task ${why}, so dev3 did not start a second agent in its kept folder ${detail.path}. Nothing was started, stopped or deleted. `
+					+ "Open the task and finish in that session, or close the session, then start the task again."
+			: kind === "base-missing"
 				? `The branch this variant starts from (${detail.branch}) ${why}. Nothing was started or deleted. Start the task from a branch that exists.`
 				: kind === "base-unverified"
 					? `The branch this variant starts from (${detail.branch}) ${why}. Nothing was started or deleted. Check the network or the remote and start the task again.`
@@ -1144,7 +1154,7 @@ export class WorkspaceReclaimRefusedError extends Error {
 				: kind === "no-fresh-branch"
 					? `Every candidate name for a fresh variant branch (${detail.branch}) is taken or invalid, so nothing was started or deleted. `
 						+ "Earlier variant branches of this task are kept on purpose; review them and delete the ones you no longer need (git branch -D <name>), then start again."
-					: `This task still has ${where} from an earlier run, which ${why}. Nothing was started or deleted. `
+					: `This task still has ${where} from an earlier run, which ${why}.${notAdopted} Nothing was started or deleted. `
 						+ "Keep what you need (commit it, or rename the branch with git branch -m), remove the leftover, then start the task again.",
 		);
 		this.name = "WorkspaceReclaimRefusedError";
@@ -1487,7 +1497,13 @@ async function resolveVariantBase(projectPath: string, existingBranch: string): 
 	throw new WorkspaceReclaimRefusedError("base-diverged", { branch: existingBranch, sha: `${localTip.slice(0, 12)} vs ${remoteName}/${remoteBranch} ${remoteTip.slice(0, 12)}` });
 }
 
-type CreatedWorktree = { worktreePath: string; branchName: string; variantBranchesKept?: VariantBranchesKept };
+/** `adopted`: the task's own folder from an earlier run, taken back as it was (see {@link adoptRetainedTaskWorktree}). */
+type CreatedWorktree = { worktreePath: string; branchName: string; variantBranchesKept?: VariantBranchesKept; adopted?: true };
+
+export interface CreateWorktreeOptions {
+	/** Whether this task's terminal still runs; asked only before a kept folder is taken back. */
+	terminalAlive?: () => Promise<boolean>;
+}
 
 /** Creates the task's worktree and locks it for as long as the task stays open. */
 export async function createWorktree(
@@ -1495,10 +1511,107 @@ export async function createWorktree(
 	task: Task,
 	existingBranch?: string,
 	variantBranchName?: string,
+	options?: CreateWorktreeOptions,
 ): Promise<CreatedWorktree> {
-	const created = await addTaskWorktree(project, task, existingBranch, variantBranchName);
+	const created = await addTaskWorktree(project, task, existingBranch, variantBranchName, options);
 	await lockTaskWorktree(project, created.worktreePath);
 	return created;
+}
+
+/** What a kept folder may have checked out to count as this task's own. */
+interface RetainedOwnership {
+	/** The `dev3/task-*` branch this task creates; renamed later, it still counts. */
+	derivedBranch: string;
+	/** Refs a branch this task created may start from (its reflog's `Created from`). */
+	bases: readonly string[];
+	/** A branch the task names itself (Start from branch): checked out as is, no reflog needed. */
+	namedBranch?: string;
+}
+
+/**
+ * Take back the task's own folder that an earlier run left holding work (a Cancel or a failed
+ * preparation keeps it). Null when there is nothing to take back: no folder, or one the ordinary
+ * reclaim may clear. Throws when the folder holds work it cannot prove is this task's checkout of
+ * this repo. Read-only: nothing is moved, reset, stashed or deleted.
+ * See decisions/2026/12/21/adopt-retained-task-worktree.md.
+ */
+async function adoptRetainedTaskWorktree(
+	project: Project,
+	task: Task,
+	wtPath: string,
+	own: RetainedOwnership,
+	options?: CreateWorktreeOptions,
+): Promise<CreatedWorktree | null> {
+	let entry: ReturnType<typeof lstatSync>;
+	try {
+		entry = lstatSync(wtPath);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		throw new WorkspaceReclaimRefusedError("inspect-failed", { path: wtPath });
+	}
+	if (entry.isSymbolicLink()) {
+		throw new WorkspaceReclaimRefusedError("unknown-dir", { path: wtPath, notAdopted: "it is a symbolic link, not the folder dev3 created" });
+	}
+	if (!entry.isDirectory()) return null;
+	let holdsWork: WorkspaceReclaimRefusedError;
+	try {
+		await assertWorkspaceReclaimable(wtPath);
+		return null;
+	} catch (err) {
+		if (!(err instanceof WorkspaceReclaimRefusedError) || (err.kind !== "dirty-dir" && err.kind !== "unique-commits")) throw err;
+		holdsWork = err;
+	}
+	// The refusal the folder already earned, now also saying why it was not taken back.
+	const refuse = (notAdopted: string) => new WorkspaceReclaimRefusedError(holdsWork.kind, { ...holdsWork.detail, notAdopted });
+	if (task.foreignCode) throw refuse("the task runs someone else's code, so dev3 does not take a kept checkout of it back");
+	let gitLink: ReturnType<typeof lstatSync>;
+	try {
+		gitLink = lstatSync(joinPath(wtPath, ".git"));
+	} catch {
+		throw refuse("it has no .git");
+	}
+	if (!gitLink.isFile()) throw refuse("its .git is not a linked-worktree file");
+	const registrations = await listWorktreeRegistrations(project.path);
+	const target = canonicalWorktreePath(wtPath);
+	const registration = registrations.find((candidate) => canonicalWorktreePath(candidate.path) === target);
+	if (!registration) throw refuse("it is not registered as a worktree of this project's repository");
+	if (registration.lockedReason && !isTaskWorktreeLock(registration.lockedReason)) {
+		throw refuse(`git holds it locked for another reason (${registration.lockedReason})`);
+	}
+	const commonDir = async (cwd: string) => {
+		const result = await run(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd);
+		return result.ok && result.stdout.trim() ? canonicalWorktreePath(result.stdout.trim()) : null;
+	};
+	const [ownCommon, projectCommon] = await Promise.all([commonDir(wtPath), commonDir(project.path)]);
+	if (!ownCommon || ownCommon !== projectCommon) throw refuse("it belongs to a different repository");
+	if (!registration.branch?.startsWith("refs/heads/")) throw refuse("it is not on a branch (detached HEAD)");
+	const branch = registration.branch.slice("refs/heads/".length);
+	const elsewhere = registrations.find((candidate) => candidate !== registration && candidate.branch === registration.branch);
+	if (elsewhere) throw refuse(`its branch ${branch} is also checked out at ${elsewhere.path}`);
+	if (branch !== own.namedBranch) {
+		const reflog = await run(["git", "reflog", "show", "--format=%gs", `refs/heads/${branch}`, "--"], project.path);
+		if (!reflog.ok) throw refuse(`the history of its branch ${branch} could not be read`);
+		const entries = reflog.stdout.split("\n").map((line) => line.trim()).filter(Boolean);
+		// Newest first: walk each rename back to the name the branch was created under.
+		let name = branch;
+		for (const line of entries) {
+			const renamed = /^Branch: renamed refs\/heads\/(.+) to refs\/heads\/(.+)$/.exec(line);
+			if (renamed && renamed[2] === name) name = renamed[1];
+		}
+		if (name !== own.derivedBranch) {
+			throw refuse(`its branch ${branch} was neither created by this task nor renamed from ${own.derivedBranch}`);
+		}
+		const created = /^branch: Created from (.+)$/.exec(entries[entries.length - 1] ?? "");
+		if (!created || !own.bases.includes(created[1])) {
+			throw refuse(`its branch ${branch} was not created from this task's base (${own.bases.join(" or ")})`);
+		}
+	}
+	// An unanswerable probe counts as alive: a second agent in the same folder is the harm to avoid.
+	if (options?.terminalAlive && await options.terminalAlive().catch(() => true)) {
+		throw new WorkspaceReclaimRefusedError("live-session", { path: wtPath });
+	}
+	log.warn("Taking back the task's own folder kept from an earlier run", { taskId: task.id.slice(0, 8), wtPath, branch });
+	return { worktreePath: wtPath, branchName: branch, adopted: true };
 }
 
 async function addTaskWorktree(
@@ -1506,6 +1619,7 @@ async function addTaskWorktree(
 	task: Task,
 	existingBranch?: string,
 	variantBranchName?: string,
+	options?: CreateWorktreeOptions,
 ): Promise<CreatedWorktree> {
 	await reportCurrentPreparationStage("creating-worktree");
 	const startedAt = performance.now();
@@ -1575,6 +1689,12 @@ async function addTaskWorktree(
 			wtPath, existingBranch, resolvedBranch, isRemoteRef, taskId: task.id,
 		});
 
+		const adopted = await adoptRetainedTaskWorktree(project, task, wtPath, {
+			derivedBranch: branchName(task),
+			bases: [...new Set([resolvedBranch, existingBranch])],
+			namedBranch: resolvedBranch,
+		}, options);
+		if (adopted) return adopted;
 		await assertWorkspaceReclaimable(wtPath);
 		await reclaimStaleWorktreeDir(project, wtPath);
 
@@ -1678,6 +1798,11 @@ async function addTaskWorktree(
 	// Default: create a new branch
 	const branch = branchName(task);
 	const baseBranch = task.baseBranch || project.defaultBaseBranch || "main";
+	const adopted = await adoptRetainedTaskWorktree(project, task, wtPath, {
+		derivedBranch: branch,
+		bases: [`origin/${baseBranch}`, baseBranch],
+	}, options);
+	if (adopted) return adopted;
 
 	// Fetch origin so the worktree starts from the latest remote commit,
 	// not a potentially stale local branch.

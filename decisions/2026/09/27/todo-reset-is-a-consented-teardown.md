@@ -1,5 +1,7 @@
 # Moving a running task to To Do is a consented reset
 
+> Superseded in part on 2026-12-21 by `decisions/2026/12/21/adopt-retained-task-worktree.md`: a kept folder that verifies as this task's own checkout is now taken back by the next start instead of blocking it; one that does not still blocks it.
+
 ## Context
 
 A bug hunt (agent S, finding C1) traced a work-loss path, which was then reproduced in a temp repo. A plain move from an active column to To Do left the worktree, the branch and the agent running. The next activation then ran `createWorktree`, which reclaims the task's own path and runs `git branch -D dev3/task-<id>`. The commits became unreachable. Hooks from the still-running agent (`task move --status in-progress`, `task.agentHook`, `task.claudeStopFailure`) could trigger that activation silently. The user ruled on the semantics: moving an active task to To Do is a destructive reset, like cancellation, but it keeps the card. It must only ever happen after an explicit warning and consent.

@@ -3190,6 +3190,8 @@ describe("handlers.createTask", () => {
 			project,
 			expect.objectContaining({ id: task.id, status: "todo" }),
 			undefined,
+			undefined,
+			{ terminalAlive: expect.any(Function) },
 		);
 		expect(pty.createSession).toHaveBeenCalled();
 	});
@@ -3323,6 +3325,8 @@ describe("handlers.createTask", () => {
 			project,
 			expect.objectContaining({ id: task.id, status: "todo", existingBranch: "feature/login" }),
 			"feature/login",
+			undefined,
+			{ terminalAlive: expect.any(Function) },
 		);
 	});
 
@@ -3802,7 +3806,7 @@ describe("handlers.moveTask", () => {
 		vi.mocked(data.updateTask).mockResolvedValue(updatedTask);
 
 		await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" });
-		expect(git.createWorktree).toHaveBeenCalledWith(project, task, "feature/login");
+		expect(git.createWorktree).toHaveBeenCalledWith(project, task, "feature/login", undefined, { terminalAlive: expect.any(Function) });
 	});
 
 	it("completed → in-progress (reopen): clears description for launch", async () => {
@@ -5693,7 +5697,7 @@ describe("activateTask", () => {
 		const result = await activateTask(project, task);
 
 		expect(result).toEqual({ worktreePath: "/tmp/wt", branchName: "dev3/task-1" });
-		expect(git.createWorktree).toHaveBeenCalledWith(preResolved, task, undefined);
+		expect(git.createWorktree).toHaveBeenCalledWith(preResolved, task, undefined, undefined, { terminalAlive: expect.any(Function) });
 		expect(git.applySparseCheckout).toHaveBeenCalledWith("/tmp/wt", ["src", "tests"]);
 		expect(cowClone.clonePaths).toHaveBeenCalledWith(project.path, "/tmp/wt", ["branch-cache"]);
 		expect(pty.createSession).toHaveBeenCalledOnce();
@@ -6193,6 +6197,7 @@ describe("handlers.spawnVariants", () => {
 				}),
 				"feature/login",
 				undefined,
+				{ terminalAlive: expect.any(Function) },
 			);
 		});
 	});
@@ -6631,7 +6636,8 @@ describe("handlers.spawnVariants", () => {
 			const project = makeProject({ id: "vp1", kind: "virtual", path: "/tmp/test-dev3/ops/operations" });
 			const sourceTask = makeTask({ id: "src", projectId: "vp1", status: "todo", seq: 5 });
 			vi.mocked(data.getProject).mockResolvedValue(project);
-			mockTransformSource(sourceTask);
+			// The locked writes run against the board as it is, so the prepared save sees the run it belongs to.
+			bridgeLockedWrites();
 			mockTaskWrites(sourceTask);
 
 			await handlers.spawnVariants({
@@ -6858,6 +6864,7 @@ describe("handlers.addAttempts", () => {
 				}),
 				"feature/login",
 				undefined,
+				{ terminalAlive: expect.any(Function) },
 			);
 		});
 	});
@@ -7068,6 +7075,7 @@ describe("handlers.addAttempts", () => {
 				}),
 				"feature/login",
 				undefined,
+				{ terminalAlive: expect.any(Function) },
 			);
 		});
 	});
@@ -7268,6 +7276,43 @@ describe("handlers.addAttempts", () => {
 
 describe("handlers.cancelTaskPreparation", () => {
 	beforeEach(() => vi.clearAllMocks());
+
+	describe("when the run's agent already started and only saving that is stuck", () => {
+		const succeeded = {
+			type: "preparationSucceeded", runId: "run-a", worktreePath: "/tmp/wt-a", branchName: "fix/dev3-a",
+			origin: { status: "todo", customColumnId: null }, target: { status: "in-progress", customColumnId: null }, mode: "activation", columnReserved: true,
+		} as const;
+		const stuck = () => makeTask({
+			status: "in-progress", preparing: true, preparingStage: "launching-pty", worktreePath: null, branchName: null,
+			runtimeState: { runtime: "preparing", stage: "launching-pty", runId: "run-a" },
+		} as Partial<Task>);
+		afterEach(async () => {
+			(await import("../lifecycle/launched-runs")).forgetLaunchedRun("task-1");
+			(await import("../lifecycle/executor")).setPreparedPersistTimingForTests(null);
+		});
+
+		it("never stops the agent: a still-wedged store refuses with guidance, a recovered one ends Preparing", async () => {
+			const project = makeProject();
+			vi.mocked(data.getProject).mockResolvedValue(project);
+			mockTaskWrites(stuck());
+			(await import("../lifecycle/executor")).setPreparedPersistTimingForTests({ delays: [0, 0, 0], timeoutMs: 30, resaveDelayMs: 60_000 });
+			const { noteLaunchedRun, AGENT_ALREADY_RUNNING_CANCEL_ERROR } = await import("../lifecycle/launched-runs");
+			noteLaunchedRun("task-1", succeeded);
+			const wedged = vi.mocked(data.updateTaskWith).getMockImplementation()!;
+			vi.mocked(data.updateTaskWith).mockRejectedValue(new Error("lock timeout"));
+
+			await expect(handlers.cancelTaskPreparation({ taskId: "task-1", projectId: project.id })).rejects.toThrow(AGENT_ALREADY_RUNNING_CANCEL_ERROR);
+			expect(await data.getTask(project, "task-1")).toMatchObject({ status: "in-progress", preparing: true });
+			expect(pty.destroySession).not.toHaveBeenCalled();
+			expect(git.removeWorktree).not.toHaveBeenCalled();
+
+			vi.mocked(data.updateTaskWith).mockImplementation(wedged);
+			const saved = await handlers.cancelTaskPreparation({ taskId: "task-1", projectId: project.id });
+			expect(saved).toMatchObject({ status: "in-progress", preparing: false, worktreePath: "/tmp/wt-a", branchName: "fix/dev3-a" });
+			expect(pty.destroySession).not.toHaveBeenCalled();
+			expect(git.removeWorktree).not.toHaveBeenCalled();
+		});
+	});
 
 	it("waits for tracked preparation processes to exit before removing the worktree", async () => {
 		const project = makeProject();
@@ -15722,6 +15767,210 @@ describe("launchTaskPty", () => {
 		expect(pty.createSession).not.toHaveBeenCalled();
 	});
 
+	describe("once the terminal session exists", () => {
+		const settleWithin = <T>(work: Promise<T>, ms: number) => Promise.race([
+			work.then(() => "returned" as const, (error: unknown) => ({ rejected: String(error) })),
+			new Promise<"still preparing">((resolve) => setTimeout(() => resolve("still preparing"), ms)),
+		]);
+		afterEach(async () => {
+			(await import("../rpc-handlers/tmux-pty/task-launch")).setPostSessionTailBudgetForTests(null);
+		});
+
+		it("returns even when a post-session task write never settles", async () => {
+			(await import("../rpc-handlers/tmux-pty/task-launch")).setPostSessionTailBudgetForTests(50);
+			vi.mocked(data.updateTaskWith).mockImplementation(() => new Promise(() => {}));
+
+			const outcome = await settleWithin(launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default"), 1_500);
+
+			expect(pty.createSession).toHaveBeenCalledTimes(1);
+			expect(outcome).toBe("returned");
+		});
+
+		it("reports the agent started once its session exists, while the post-session steps still run, and never for a session that failed", async () => {
+			(await import("../rpc-handlers/tmux-pty/task-launch")).setPostSessionTailBudgetForTests(300);
+			vi.mocked(data.updateTaskWith).mockImplementation(() => new Promise(() => {}));
+			const onAgentStarted = vi.fn();
+			const launch = launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default", false, false, { onAgentStarted });
+
+			await vi.waitFor(() => expect(onAgentStarted).toHaveBeenCalledTimes(1));
+			expect(await settleWithin(launch, 50)).toBe("still preparing");
+			expect(await settleWithin(launch, 1_500)).toBe("returned");
+
+			bridgeLockedWrites();
+			const failed = vi.fn();
+			vi.mocked(pty.createSession).mockImplementationOnce(() => { throw new Error("spawn failed"); });
+			await expect(launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default", false, false, { onAgentStarted: failed })).rejects.toThrow("spawn failed");
+			expect(failed).not.toHaveBeenCalled();
+		});
+
+		it("a post-session tmux timeout never fails a launch whose agent is already running", async () => {
+			const portPool = await import("../port-pool");
+			const ports = vi.spyOn(portPool, "getPortAssignments").mockReturnValue([50001]);
+			const { TmuxTimeoutError } = await import("../tmux");
+			const setEnvironment = vi.spyOn(tmux, "setEnvironment").mockRejectedValue(new TmuxTimeoutError(["set-environment"], 10_000));
+			try {
+				const outcome = await settleWithin(launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default"), 1_500);
+
+				expect(setEnvironment).toHaveBeenCalled();
+				expect(outcome).toBe("returned");
+			} finally {
+				setEnvironment.mockRestore();
+				ports.mockRestore();
+			}
+		});
+
+		it("finishes a step that ran past the budget in the background, then the steps after it", async () => {
+			(await import("../rpc-handlers/tmux-pty/task-launch")).setPostSessionTailBudgetForTests(20);
+			let releaseBind: () => void = () => {};
+			vi.mocked(data.updateTaskWith).mockImplementationOnce(() => new Promise((resolve) => {
+				releaseBind = () => resolve({ task: makeTask(), result: true } as never);
+			}));
+			const portPool = await import("../port-pool");
+			const ports = vi.spyOn(portPool, "getPortAssignments").mockReturnValue([50001]);
+			const setEnvironment = vi.spyOn(tmux, "setEnvironment").mockResolvedValue(undefined);
+			try {
+				expect(await settleWithin(launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default"), 1_500)).toBe("returned");
+				expect(setEnvironment).not.toHaveBeenCalled();
+
+				releaseBind();
+				await vi.waitFor(() => expect(setEnvironment).toHaveBeenCalledWith("dev3-task-1", "DEV3_PORT0", "50001", expect.anything()));
+			} finally {
+				setEnvironment.mockRestore();
+				ports.mockRestore();
+			}
+		});
+
+		it("a bind that lands after the card went back to To Do writes nothing onto it", async () => {
+			const cancelled = makeTask({ status: "todo" });
+			vi.mocked(data.getTask).mockResolvedValueOnce(cancelled).mockResolvedValueOnce(cancelled);
+
+			await launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default");
+
+			const sessionWrites = vi.mocked(data.updateTask).mock.calls.filter(([, , updates]) => "sessionState" in updates && updates.sessionState?.panes[0]?.paneId);
+			expect(sessionWrites).toHaveLength(0);
+		});
+
+		/** Holds the next pane bind at the task lock until released, then runs it against the board as it is by then. */
+		function holdNextBind(): { reached: () => boolean; release: () => void } {
+			let release: () => void = () => {};
+			let reached = false;
+			vi.mocked(data.updateTaskWith).mockImplementationOnce(async (project, taskId, mutator) => {
+				reached = true;
+				await new Promise<void>((resolve) => { release = resolve; });
+				const current = await data.getTask(project, taskId);
+				const { updates, result } = await mutator(current);
+				if (Object.keys(updates).length > 0) await data.updateTask(project, taskId, updates);
+				return { task: current, result };
+			});
+			return { reached: () => reached, release: () => release() };
+		}
+		const paneBinds = () => vi.mocked(data.updateTask).mock.calls.filter(([, , updates]) => updates.sessionState?.panes[0]?.paneId);
+
+		it("a Cancel after the session started, inside the budget, stops the launch's remaining writes", async () => {
+			const project = makeProject();
+			const task = makeTask();
+			mockTaskWrites(task);
+			const portPool = await import("../port-pool");
+			const ports = vi.spyOn(portPool, "getPortAssignments").mockReturnValue([50001]);
+			const setEnvironment = vi.spyOn(tmux, "setEnvironment").mockResolvedValue(undefined);
+			const { invalidateTaskLaunches } = await import("../task-launch-generation");
+			const bind = holdNextBind();
+			try {
+				const launchA = launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default");
+				await vi.waitFor(() => expect(bind.reached()).toBe(true));
+
+				// What the Cancel does: its destroyTaskPty retires the launch, its write puts the card back in To Do.
+				invalidateTaskLaunches(task.id);
+				await data.updateTask(project, task.id, { status: "todo", worktreePath: null, branchName: null });
+				bind.release();
+
+				expect(await settleWithin(launchA, 1_500)).toBe("returned");
+				expect(paneBinds()).toHaveLength(0);
+				expect(setEnvironment).not.toHaveBeenCalled();
+				expect(pty.destroySession).not.toHaveBeenCalled();
+			} finally {
+				setEnvironment.mockRestore();
+				ports.mockRestore();
+			}
+		});
+
+		it("launch A's late steps never write onto, add a shell to, or stop launch B of the same card", async () => {
+			const project = makeProject({ kind: "virtual" } as Partial<Project>);
+			const task = makeTask();
+			mockTaskWrites(task);
+			const portPool = await import("../port-pool");
+			const ports = vi.spyOn(portPool, "getPortAssignments").mockReturnValue([50001]);
+			const setEnvironment = vi.spyOn(tmux, "setEnvironment").mockResolvedValue(undefined);
+			const splitWindow = vi.spyOn(tmux, "splitWindow").mockResolvedValue({ paneId: "%9" } as never);
+			const killSession = vi.spyOn(tmux, "killSession");
+			// Each launch opens a fresh session: the Cancel between them took A's down.
+			let sessionUp = false;
+			const hasSession = vi.spyOn(tmux, "hasSession").mockImplementation(async () => sessionUp);
+			vi.mocked(pty.createSession).mockImplementation(() => {
+				sessionUp = true;
+				vi.mocked(pty.tmuxSessionExists).mockResolvedValue(true);
+			});
+			const bind = holdNextBind();
+			try {
+				const launchA = launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default");
+				await vi.waitFor(() => expect(bind.reached()).toBe(true));
+				vi.mocked(pty.listPaneIds).mockResolvedValue(["%7"]);
+				sessionUp = false;
+				await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default");
+				const afterB = {
+					binds: paneBinds().length,
+					env: setEnvironment.mock.calls.length,
+					splits: splitWindow.mock.calls.length,
+					// The shell step starts by asking for the session: B's own step did.
+					shellSteps: hasSession.mock.calls.length,
+					createSessions: vi.mocked(pty.createSession).mock.calls.length,
+				};
+				expect(afterB.binds).toBe(1);
+				expect(afterB.shellSteps).toBeGreaterThan(2);
+				expect(paneBinds()[0]![2].sessionState!.panes[0]!.paneId).toBe("%7");
+				vi.mocked(pty.listPaneIds).mockResolvedValue(["%5"]);
+
+				bind.release();
+				expect(await settleWithin(launchA, 1_500)).toBe("returned");
+
+				expect(paneBinds()).toHaveLength(afterB.binds);
+				expect(setEnvironment).toHaveBeenCalledTimes(afterB.env);
+				expect(splitWindow).toHaveBeenCalledTimes(afterB.splits);
+				expect(hasSession).toHaveBeenCalledTimes(afterB.shellSteps);
+				expect(pty.createSession).toHaveBeenCalledTimes(afterB.createSessions);
+				expect(pty.destroySession).not.toHaveBeenCalled();
+				expect(killSession).not.toHaveBeenCalled();
+			} finally {
+				setEnvironment.mockRestore();
+				splitWindow.mockRestore();
+				killSession.mockRestore();
+				hasSession.mockRestore();
+				ports.mockRestore();
+				vi.mocked(pty.listPaneIds).mockResolvedValue(["%5"]);
+			}
+		});
+
+		it("never runs the project's setup script when a launch is told not to", async () => {
+			const project = makeProject({ setupScript: "touch SETUP_SENTINEL" });
+			const bun = globalThis as unknown as { Bun: { write: unknown } };
+			const originalWrite = bun.Bun.write;
+			const write = vi.fn(async () => 0);
+			bun.Bun.write = write;
+			const mentionsSentinel = () => [...write.mock.calls, ...vi.mocked(pty.createSession).mock.calls, ...mockSpawn.mock.calls]
+				.some((args) => JSON.stringify(args).includes("SETUP_SENTINEL"));
+			try {
+				await launchTaskPty(project, makeTask(), "/tmp/wt", "builtin-claude", "claude-default", false);
+				expect(mentionsSentinel()).toBe(false);
+
+				// Control: the same launch asked to run setup does write it, so the check above can fail.
+				await launchTaskPty(project, makeTask(), "/tmp/wt", "builtin-claude", "claude-default", true);
+				expect(mentionsSentinel()).toBe(true);
+			} finally {
+				bun.Bun.write = originalWrite;
+			}
+		});
+	});
+
 	it("injects the absolute task-local artifact starter path into the session", async () => {
 		const project = makeProject();
 		const task = makeTask();
@@ -16399,7 +16648,7 @@ describe("moveTaskToCustomColumn — resume logic", () => {
 
 		const result = await handlers.moveTaskToCustomColumn({ taskId: "task-1", projectId: "proj-1", customColumnId: "col-aaa" });
 
-		expect(git.createWorktree).toHaveBeenCalledWith(project, task, undefined);
+		expect(git.createWorktree).toHaveBeenCalledWith(project, task, undefined, undefined, { terminalAlive: expect.any(Function) });
 		expect(data.updateTask).toHaveBeenCalledWith(project, "task-1", expect.objectContaining({
 			status: "in-progress",
 			worktreePath: "/tmp/new-wt",

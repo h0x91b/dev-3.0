@@ -1417,7 +1417,7 @@ describe("a new launch supersedes the previous run's failure", () => {
 		expect(mainAgentNeverStarted(persisted)).toBe(true);
 	});
 
-	it("keeps the new binding of a live replacement when a later pane-id write fails", async () => {
+	it("keeps a live replacement, launched and with its new binding, when a later pane-id write fails", async () => {
 		// A Claude-like agent takes the new id before it starts; the default mock agent takes none.
 		vi.mocked(agents.supportsPreAssignedSessionId).mockReturnValue(true);
 		vi.mocked(getAgentAdapter).mockReturnValue({ trustKinds: [], hooksSpec: () => null } as never);
@@ -1434,7 +1434,8 @@ describe("a new launch supersedes the previous run's failure", () => {
 			return { task: persisted, result };
 		}) as never);
 
-		await expect(launchTaskPty(makeProject(), task, WORKTREE, null, null, false, true, { freshSessionId: "attempt-1", freshWithTaskPrompt: true })).rejects.toThrow("pane binding write failed after spawn");
+		// The agent already runs: failing the launch now would tear it down over bookkeeping.
+		await launchTaskPty(makeProject(), task, WORKTREE, null, null, false, true, { freshSessionId: "attempt-1", freshWithTaskPrompt: true });
 
 		expect(pty.createSession).toHaveBeenCalledTimes(1);
 		expect(persisted.sessionState?.panes[0]).toMatchObject({ sessionId: "attempt-1" });

@@ -236,6 +236,30 @@ describe("task lifecycle transition table", () => {
 		});
 	});
 
+	it("leaves a terminal the refusal found running, and the folder, when the retry stops for a live session", () => {
+		const preparing = state("in-progress", {
+			runtime: { phase: "preparing", stage: "creating-worktree", runId: "run-live", origin: { status: "todo", customColumnId: null } },
+			facts: { hasWorktree: false, usesWorktrees: true, hasPrIdentity: false, peerReviewEnabled: true },
+		});
+		const result = transition(preparing, {
+			type: "preparationFailed",
+			runId: "run-live",
+			error: "This task still has its terminal session running",
+			preserveWorkspace: true,
+			preserveTerminal: true,
+		});
+
+		expect(result.next.column).toEqual({ status: "todo", customColumnId: null });
+		expect(result.effects.map((effect) => effect.type)).toEqual([
+			"cancelPreparationProcesses",
+			"clearTaskRuntime",
+			"releasePorts",
+			"persistPreparationFailure",
+			"push",
+			"push",
+		]);
+	});
+
 	it("asks the agent to quit right before the terminal is killed on every teardown path", () => {
 		const cases = [
 			["completion", { type: "moveRequested", target: { status: "completed" }, runId: "run-x" }],
@@ -373,6 +397,34 @@ describe("task lifecycle transition table", () => {
 		expect(dismisses("completed", "review-by-user", "fix/thing"), "reopen").toBe(true);
 		expect(dismisses("todo", "in-progress", "feat/thing"), "first start").toBe(false);
 		expect(dismisses("completed", "review-by-user", null, false), "virtual project, no branch").toBe(false);
+	});
+
+	it("a prepared task whose save fails keeps its running agent: only that run, still preparing, gets the save retried", () => {
+		const preparing = state("in-progress", {
+			runtime: { phase: "preparing", stage: "launching-pty", runId: "run", origin: { status: "todo", customColumnId: null } },
+		});
+		const prepared = transition(preparing, {
+			type: "preparationSucceeded",
+			runId: "run",
+			worktreePath: "/tmp/wt",
+			branchName: "b",
+			origin: { status: "todo", customColumnId: null },
+			target: { status: "in-progress", customColumnId: null },
+			mode: "activation",
+		});
+		const persist = prepared.effects[0]!;
+		expect(persist).toMatchObject({ type: "persistColumn", retry: true, expectedRunId: "run", onError: "abort" });
+		expect(persist.compensatingEvent).toMatchObject({ type: "preparedPersistFailed", runId: "run" });
+
+		// The actor runs the compensation against the stored card, which still says this run is preparing.
+		const stored = transition(preparing, persist.compensatingEvent!);
+		expect(stored.next).toEqual(preparing);
+		expect(stored.effects).toEqual([expect.objectContaining({ type: "retryPreparedSave", runId: "run" })]);
+		// A card already running, preparing a newer run, or back in To Do: nothing, least of all a teardown.
+		const newerRun = state("in-progress", { runtime: { phase: "preparing", stage: "launching-pty", runId: "newer", origin: { status: "todo", customColumnId: null } } });
+		expect(transition(prepared.next, persist.compensatingEvent!).effects).toEqual([]);
+		expect(transition(newerRun, persist.compensatingEvent!).effects).toEqual([]);
+		expect(transition(state("todo"), persist.compensatingEvent!).effects).toEqual([]);
 	});
 
 	it("queues the launch prompt only on a first start from To Do, never on a reopen", () => {
