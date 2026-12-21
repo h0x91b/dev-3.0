@@ -145,6 +145,7 @@ vi.mock("../git", () => ({
 	getBranchDiffStats: vi.fn(),
 	canRebaseCleanly: vi.fn(),
 	isContentMergedInto: vi.fn(),
+	commitOnRefAsOf: vi.fn(async () => "base-at-decline"),
 	isBranchMergedViaGitHubPR: vi.fn(),
 	cloneRepo: vi.fn(),
 	extractRepoName: vi.fn(),
@@ -21054,5 +21055,300 @@ describe("replayed agent-request dialogs", () => {
 		const [replayed] = await handlers.listPendingCancellationRequests();
 		expect(replayed.requester).toEqual({ seq: 7, title: "Asker", taskId: "asker-7-2", variantIndex: 2, projectId: "proj-1", sameBoard: true });
 		resolveAgentRequest(requestId, { approved: false });
+	});
+});
+
+// The double dialog: an agent asks to complete its task (parked in Has Questions,
+// a merge-eligible column) and dev3 detects the merge of the same task. One
+// question per task: the agent's ask, which a CLI waits on, absorbs the merge offer.
+describe("a pending agent completion ask absorbs the merge offer", () => {
+	const FINGERPRINT = "v1:dev3/task-test:abc123";
+	let agentRequests: typeof import("../agent-requests");
+	let activities: typeof import("../lifecycle/activities");
+
+	beforeAll(async () => {
+		agentRequests = await import("../agent-requests");
+		activities = await import("../lifecycle/activities");
+	});
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.useFakeTimers();
+		stopMergeDetectionPoller();
+		_resetMergePollerState();
+		agentRequests._resetAgentRequestsForTests();
+		setAppForeground(true);
+		setActiveContext({ projectId: "proj-1", taskId: null });
+		_setScheduleRandomForTest(() => 0);
+		vi.mocked(mergeOfferHeld).mockReset().mockReturnValue(false);
+		vi.mocked(git.getHeadSha).mockResolvedValue("abc123");
+		vi.mocked(git.isWorktreeDirty).mockResolvedValue(false);
+		vi.mocked(git.fetchOrigin).mockResolvedValue(true);
+		vi.mocked(git.getCurrentBranch).mockResolvedValue("dev3/task-test");
+		vi.mocked(git.getUnpushedCount).mockResolvedValue(0);
+		vi.mocked(git.isContentMergedInto).mockResolvedValue(true);
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
+		vi.mocked(data.updateTask).mockImplementation(async (_project: Project, taskId: string, patch: Partial<Task>) => (
+			makeTask({ status: "user-questions", ...patch, id: taskId })
+		));
+		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable", taskSortOrder: "oldest-first" } as any);
+	});
+
+	afterEach(() => {
+		stopMergeDetectionPoller();
+		_resetMergePollerState();
+		agentRequests._resetAgentRequestsForTests();
+		setAppForeground(false);
+		setActiveContext({ projectId: null, taskId: null });
+		vi.mocked(data.updateTask).mockReset();
+		vi.useRealTimers();
+	});
+
+	function parked(overrides: Partial<Task> = {}): Task {
+		return makeTask({ status: "user-questions", worktreePath: "/tmp/test-worktree", branchName: "dev3/task-test", ...overrides });
+	}
+
+	function branchMergedPushes(push: ReturnType<typeof vi.fn>) {
+		return push.mock.calls.filter(([message]) => message === "branchMerged");
+	}
+
+	it("keeps the poller's merge offer off screen while the ask waits, but records it as unanswered", async () => {
+		const task = parked();
+		const other = parked({ id: "task-2", worktreePath: "/tmp/test-worktree-2" });
+		vi.mocked(data.loadTasks).mockResolvedValue([task, other]);
+		agentRequests.createAgentRequest("complete", task.id, "proj-1");
+		const push = vi.fn();
+		setPushMessage(push);
+
+		startMergeDetectionPoller();
+		await vi.advanceTimersByTimeAsync(60_000);
+
+		// Only the other task, which nobody asked about, is offered.
+		expect(branchMergedPushes(push).map(([, payload]) => payload.taskId)).toEqual(["task-2"]);
+		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), task.id, {
+			mergeCompletionPrompt: { fingerprint: FINGERPRINT, promptedAt: expect.any(String), dismissedAt: null, precise: true },
+		});
+	});
+
+	it("offers nothing for a task whose agent's ask was just approved", async () => {
+		const task = parked();
+		vi.mocked(data.loadTasks).mockResolvedValue([task]);
+		const push = vi.fn();
+		setPushMessage(push);
+
+		const approved = agentRequests.createAgentRequest("complete", task.id, "proj-1");
+		agentRequests.resolveAgentRequest(approved.requestId, { approved: true });
+		startMergeDetectionPoller();
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(branchMergedPushes(push)).toHaveLength(0);
+	});
+
+	it("leaves a pending cancel ask alone: only a completion ask asks the same question", async () => {
+		const task = parked();
+		vi.mocked(data.loadTasks).mockResolvedValue([task]);
+		agentRequests.createAgentRequest("cancel", task.id, "proj-1");
+		const push = vi.fn();
+		setPushMessage(push);
+
+		startMergeDetectionPoller();
+		await vi.advanceTimersByTimeAsync(60_000);
+
+		expect(branchMergedPushes(push)).toHaveLength(1);
+	});
+
+	it("tells the info panel not to prompt, even on a forced re-check, while the ask waits", async () => {
+		vi.mocked(data.getTask).mockResolvedValue(parked());
+		const { requestId } = agentRequests.createAgentRequest("complete", "task-1", "proj-1");
+		const params = { taskId: "task-1", projectId: "proj-1", fingerprint: FINGERPRINT };
+
+		expect(await handlers.prepareMergeCompletionPrompt(params)).toMatchObject({ shouldPrompt: false });
+		expect(await handlers.prepareMergeCompletionPrompt({ ...params, force: true })).toMatchObject({ shouldPrompt: false });
+		// The absorbed offer is recorded, so the decline can answer it.
+		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), "task-1", {
+			mergeCompletionPrompt: { fingerprint: FINGERPRINT, promptedAt: expect.any(String), dismissedAt: null, precise: true },
+		});
+
+		agentRequests.resolveAgentRequest(requestId, { approved: false });
+		// Held while the decline is judged against the merge, free once that is over.
+		expect(await handlers.prepareMergeCompletionPrompt({ ...params, force: true })).toMatchObject({ shouldPrompt: false });
+		agentRequests.endDeclineSettling("task-1", requestId);
+		_resetMergePollerState();
+		expect(await handlers.prepareMergeCompletionPrompt({ ...params, force: true })).toMatchObject({ shouldPrompt: true });
+	});
+
+	it("replays no merge offer for a task whose agent's ask waits, and replays it once nothing asks", async () => {
+		const offered = parked({ mergeCompletionPrompt: { fingerprint: FINGERPRINT, promptedAt: "2026-12-21T08:00:00.000Z", dismissedAt: null, precise: true } });
+		vi.mocked(data.loadTasks).mockResolvedValue([offered]);
+		const { requestId } = agentRequests.createAgentRequest("complete", offered.id, "proj-1");
+
+		expect(await handlers.listPendingMergeOffers()).toEqual([]);
+
+		agentRequests._resetAgentRequestsForTests();
+		expect(await handlers.listPendingMergeOffers()).toEqual([expect.objectContaining({ taskId: offered.id, fingerprint: FINGERPRINT })]);
+		void requestId;
+	});
+
+	// The decline answers the merge that had landed by then, seen by dev3 or not, and nothing after it.
+	describe("a declined ask", () => {
+		const declinedAt = Date.parse("2026-12-21T10:00:00.000Z");
+		let stored: Task;
+
+		function track(task: Task) {
+			stored = task;
+			vi.mocked(data.loadTasks).mockImplementation(async () => [stored]);
+			vi.mocked(data.getTask).mockImplementation(async () => stored);
+			vi.mocked(data.updateTask).mockImplementation(async (_p: Project, _id: string, patch: Partial<Task>) => (stored = { ...stored, ...patch }));
+		}
+
+		function decline(): string {
+			const { requestId } = agentRequests.createAgentRequest("complete", stored.id, "proj-1");
+			agentRequests.resolveAgentRequest(requestId, { approved: false });
+			return requestId;
+		}
+
+		beforeEach(() => {
+			vi.setSystemTime(declinedAt);
+			vi.mocked(git.commitOnRefAsOf).mockReset().mockResolvedValue("base-at-decline");
+		});
+
+		// The reported late duplicate: the merge landed before the decline, but the poller
+		// first sees it afterwards.
+		it("asks no second time about a merge that landed before the decline but was first seen after it", async () => {
+			track(parked());
+			const push = vi.fn();
+			setPushMessage(push);
+			const requestId = decline();
+			expect(await activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, declinedAt)).toBe("merged-at-decline");
+			expect(git.commitOnRefAsOf).toHaveBeenCalledWith("/tmp/test-worktree", "origin/main", new Date(declinedAt));
+			expect(git.isContentMergedInto).toHaveBeenCalledWith("/tmp/test-worktree", "base-at-decline", expect.anything());
+			expect(stored.mergeCompletionPrompt).toMatchObject({ fingerprint: FINGERPRINT, dismissedAt: expect.any(String), precise: true });
+
+			stored = { ...stored, status: "review-by-user" };
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(branchMergedPushes(push)).toHaveLength(0);
+		});
+
+		// Negative control: the same head merging after the decline is a new event.
+		it("still asks about a merge of the same head that landed after the decline", async () => {
+			track(parked());
+			const push = vi.fn();
+			setPushMessage(push);
+			vi.mocked(git.isContentMergedInto).mockImplementation(async (_wt: string, ref: string) => ref !== "base-at-decline");
+			const requestId = decline();
+			expect(await activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, declinedAt)).toBe("not-merged");
+			expect(stored.mergeCompletionPrompt).toBeUndefined();
+
+			stored = { ...stored, status: "review-by-user" };
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(branchMergedPushes(push).map(([, p]) => p.fingerprint)).toEqual([FINGERPRINT]);
+		});
+
+		it("dismisses a merge offer recorded before the decline, without looking at git", async () => {
+			track(parked({ mergeCompletionPrompt: { fingerprint: FINGERPRINT, promptedAt: "2026-12-21T09:59:00.000Z", dismissedAt: null, precise: true } }));
+			const push = vi.fn();
+			setPushMessage(push);
+			const requestId = decline();
+			expect(await activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, declinedAt)).toBe("dismissed-offer");
+			expect(git.commitOnRefAsOf).not.toHaveBeenCalled();
+			expect(push).toHaveBeenCalledWith("mergePromptResolved", expect.objectContaining({ taskId: stored.id, fingerprint: FINGERPRINT }));
+		});
+
+		// Race: the poller ticks while the decline is being judged.
+		it("holds a poll that lands during the check, then offers it when the merge came after the decline", async () => {
+			track(parked());
+			const push = vi.fn();
+			setPushMessage(push);
+			let finishCheck!: (sha: string) => void;
+			vi.mocked(git.commitOnRefAsOf).mockReturnValue(new Promise((resolve) => { finishCheck = resolve; }));
+			vi.mocked(git.isContentMergedInto).mockImplementation(async (_wt: string, ref: string) => ref !== "base-at-decline");
+			stored = { ...stored, status: "review-by-user" };
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(50_000);
+			const requestId = decline();
+			const settled = activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, Date.now());
+
+			// The poll at 60 s lands 10 s into the check.
+			await vi.advanceTimersByTimeAsync(10_000);
+			expect(git.isContentMergedInto).toHaveBeenCalledWith("/tmp/test-worktree", "origin/main", expect.anything());
+			expect(branchMergedPushes(push)).toHaveLength(0);
+			// Recorded unanswered after the decline: the check must not take it for the declined one.
+			expect(stored.mergeCompletionPrompt).toMatchObject({ dismissedAt: null });
+
+			finishCheck("base-at-decline");
+			expect(await settled).toBe("not-merged");
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(branchMergedPushes(push)).toHaveLength(1);
+		});
+
+		it.each([
+			["fails", () => Promise.reject(new Error("git exploded")), "failed"],
+			["never answers", () => new Promise<string | null>(() => {}), "timed-out"],
+		] as const)("releases the held merge offer when the check %s", async (_label, check, outcome) => {
+			track(parked());
+			const push = vi.fn();
+			setPushMessage(push);
+			vi.mocked(git.commitOnRefAsOf).mockImplementation(check);
+			const requestId = decline();
+			const settled = activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, declinedAt);
+			expect(agentRequests.completionAskAbsorbsMergeOffer(stored.id)).toBe(true);
+			await vi.advanceTimersByTimeAsync(activities.DECLINE_MERGE_CHECK_TIMEOUT_MS);
+			expect(await settled).toBe(outcome);
+			expect(agentRequests.completionAskAbsorbsMergeOffer(stored.id)).toBe(false);
+
+			stored = { ...stored, status: "review-by-user" };
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(branchMergedPushes(push)).toHaveLength(1);
+		});
+
+		it("lets the hold lapse on its own if nobody ever judges the decline", async () => {
+			track(parked());
+			decline();
+			expect(agentRequests.completionAskAbsorbsMergeOffer(stored.id)).toBe(true);
+			vi.setSystemTime(declinedAt + agentRequests.DECLINE_MERGE_SETTLE_MAX_MS);
+			expect(agentRequests.completionAskAbsorbsMergeOffer(stored.id)).toBe(false);
+		});
+
+		// Re-review N1: an offer left unanswered for an earlier merge of this branch is no answer for its new head.
+		it("still judges the current head when the offer recorded before the decline is an older merge's", async () => {
+			const OLD = "v1:dev3/task-test:old999";
+			track(parked({ mergeCompletionPrompt: { fingerprint: OLD, promptedAt: "2026-12-20T09:00:00.000Z", dismissedAt: null, precise: true } }));
+			const push = vi.fn();
+			setPushMessage(push);
+			const requestId = decline();
+			expect(await activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, declinedAt)).toBe("merged-at-decline");
+			expect(stored.mergeCompletionPrompt).toMatchObject({ fingerprint: FINGERPRINT, dismissedAt: expect.any(String) });
+
+			stored = { ...stored, status: "review-by-user" };
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(branchMergedPushes(push)).toHaveLength(0);
+		});
+
+		// Re-review N3: a check that finishes after its timeout already released the offer, so it must not dismiss it.
+		it("dismisses nothing when a timed-out check finishes late", async () => {
+			track(parked());
+			let finishCheck!: (sha: string) => void;
+			vi.mocked(git.commitOnRefAsOf).mockReturnValue(new Promise((resolve) => { finishCheck = resolve; }));
+			const requestId = decline();
+			const settled = activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, declinedAt);
+			await vi.advanceTimersByTimeAsync(activities.DECLINE_MERGE_CHECK_TIMEOUT_MS);
+			expect(await settled).toBe("timed-out");
+			finishCheck("base-at-decline");
+			await vi.advanceTimersByTimeAsync(10);
+			expect(git.isContentMergedInto).not.toHaveBeenCalledWith("/tmp/test-worktree", "base-at-decline", expect.anything());
+			expect(stored.mergeCompletionPrompt).toBeUndefined();
+		});
+
+		it("dismisses nothing when the head moved during the check: new work is a new event", async () => {
+			track(parked());
+			vi.mocked(git.getHeadSha).mockResolvedValueOnce("abc123").mockResolvedValue("def456");
+			const requestId = decline();
+			expect(await activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, declinedAt)).toBe("skipped");
+			expect(stored.mergeCompletionPrompt).toBeUndefined();
+		});
 	});
 });

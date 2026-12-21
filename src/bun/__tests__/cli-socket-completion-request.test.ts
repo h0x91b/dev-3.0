@@ -87,7 +87,13 @@ vi.mock("node:fs", () => ({
 	accessSync: vi.fn(),
 }));
 
+// The decline is judged against the task's merge; the judgement itself is tested in rpc-handlers.test.ts.
+vi.mock("../lifecycle/activities", () => ({
+	settleDeclinedCompletionMerge: vi.fn(async () => "not-merged"),
+}));
+
 import * as data from "../data";
+import { settleDeclinedCompletionMerge } from "../lifecycle/activities";
 import { moveTask, getPushMessage, pushAgentClosedTask } from "../rpc-handlers";
 import { listPendingAgentRequests, resolveAgentRequest, voidAgentRequestsForTask, getAgentRequestState, _resetAgentRequestsForTests } from "../agent-requests";
 
@@ -534,6 +540,62 @@ describe("task.requestCompletion", () => {
 // The reported bug: the dialog stayed open (or opened) after the task was
 // already completed by another path — the board, or a merged PR — so the user
 // had to answer a second time for a task that was already done.
+describe("task.requestCompletion and the merge offer it absorbs", () => {
+	async function ask(task = makeTask({ status: "review-by-user" })) {
+		setupTask(task);
+		const pushFn = vi.fn();
+		vi.mocked(getPushMessage).mockReturnValue(pushFn);
+		vi.mocked(moveTask).mockResolvedValue({ ...task, status: "completed" });
+		const respPromise = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1" }));
+		await vi.waitFor(() => expect(pushFn).toHaveBeenCalled());
+		const { requestId } = pushFn.mock.calls[0][1] as { requestId: string };
+		return { task, requestId, respPromise, pushFn };
+	}
+
+	it("judges the declined task's merge in the background, at the time of the decline, without holding the CLI", async () => {
+		vi.mocked(settleDeclinedCompletionMerge).mockReturnValueOnce(new Promise(() => {}));
+		const { task, requestId, respPromise } = await ask();
+		const before = Date.now();
+		resolveAgentRequest(requestId, { approved: false });
+		expect((await respPromise).data).toEqual({ approved: false });
+		await vi.waitFor(() => expect(settleDeclinedCompletionMerge).toHaveBeenCalledTimes(1));
+		const [projectId, taskId, judgedRequestId, declinedAt] = vi.mocked(settleDeclinedCompletionMerge).mock.calls[0]!;
+		expect([projectId, taskId, judgedRequestId]).toEqual(["proj-1", task.id, requestId]);
+		expect(declinedAt).toBeGreaterThanOrEqual(before);
+		expect(declinedAt).toBeLessThanOrEqual(Date.now());
+	});
+
+	it("judges one decline once, however many callers waited on it", async () => {
+		const { requestId, respPromise, pushFn } = await ask();
+		const retry = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1" }));
+		await vi.waitFor(() => expect(pushFn).toHaveBeenCalledTimes(2));
+		resolveAgentRequest(requestId, { approved: false });
+		await Promise.all([respPromise, retry]);
+		await vi.waitFor(() => expect(settleDeclinedCompletionMerge).toHaveBeenCalled());
+		await new Promise((r) => setTimeout(r, 10));
+		expect(settleDeclinedCompletionMerge).toHaveBeenCalledTimes(1);
+	});
+
+	it("judges nothing on approval or when nobody answered", async () => {
+		for (const decision of [{ approved: true }, { approved: false, stale: true }]) {
+			const { requestId, respPromise } = await ask();
+			resolveAgentRequest(requestId, decision);
+			await respPromise;
+		}
+		await new Promise((r) => setTimeout(r, 10));
+		expect(settleDeclinedCompletionMerge).not.toHaveBeenCalled();
+	});
+
+	it("still answers the CLI when the judgement fails", async () => {
+		vi.mocked(settleDeclinedCompletionMerge).mockRejectedValueOnce(new Error("disk full"));
+		const { requestId, respPromise } = await ask();
+		resolveAgentRequest(requestId, { approved: false });
+		const resp = await respPromise;
+		expect(resp.ok).toBe(true);
+		expect(resp.data).toEqual({ approved: false });
+	});
+});
+
 describe("task.requestCompletion with --force", () => {
 	it("completes an opted-in task at once, with no dialog and no connected window", async () => {
 		const task = makeTask({ selfCompletion: true });

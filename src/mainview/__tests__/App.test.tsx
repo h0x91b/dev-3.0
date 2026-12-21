@@ -276,6 +276,7 @@ import { api } from "../rpc";
 import { _resetMixedOrderStore, commitMixedOrder } from "../mixed-order-store";
 import { confirm } from "../confirm";
 import { offerCompletion, registerCompletionStrip } from "../completion-offers";
+import { isBatchRequest, resetAgentBatches } from "../agent-batch-requests";
 
 vi.mock("../completion-offers", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../completion-offers")>()),
@@ -4886,6 +4887,42 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			expect(confirm).not.toHaveBeenCalled();
 			// The strip was on screen, so no toast.
 			expect(screen.queryByText("The agent asks to complete this task.")).not.toBeInTheDocument();
+		});
+
+		it("lets a merge offer already on screen answer its task's batched ask alone, with no bell and no batch row", async () => {
+			const actual = await vi.importActual<typeof import("../completion-offers")>("../completion-offers");
+			vi.mocked(api.request.getProjects).mockResolvedValue([
+				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+			]);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({ route: JSON.stringify({ screen: "project", projectId: "p1" }) });
+			vi.mocked(offerCompletion).mockImplementation((params) => actual.offerCompletion(params));
+			await renderApp();
+			let merge!: Promise<unknown>;
+			act(() => { merge = actual.offerCompletion({ taskId: "t1", projectId: "p1", kind: "merge", branchName: "feat/x" }); });
+			const mergeOffer = actual._peekCompletionOffersForTests().find((o) => o.taskId === "t1")!;
+			act(() => actual.markCompletionOfferShown(mergeOffer.id));
+
+			const batch = (index: number) => ({ id: "batch-0001", size: 2, index });
+			await act(async () => {
+				for (const [requestId, taskId, index] of [["req-t1", "t1", 0], ["req-t2", "t2", 1]] as const) {
+					window.dispatchEvent(new CustomEvent("rpc:agentCompletionRequested", {
+						detail: { requestId, taskId, projectId: "p1", taskTitle: "Some task", batch: batch(index) },
+					}));
+				}
+			});
+			await waitFor(() => expect(isBatchRequest("req-t2")).toBe(true));
+			expect(isBatchRequest("req-t1")).toBe(false);
+			expect(vi.mocked(offerCompletion).mock.calls.map(([p]) => [p.kind, p.taskId])).toEqual([["agent", "t1"]]);
+			expect(actual._peekCompletionOffersForTests().map((o) => o.id)).toEqual([mergeOffer.id]);
+			expect(screen.queryByText("The agent asks to complete this task.")).not.toBeInTheDocument();
+
+			act(() => mergeOffer.answer(true));
+			await waitFor(() => expect(api.request.respondToAgentCompletionRequest).toHaveBeenCalledWith({ requestId: "req-t1", approved: true, attachedRepo: null }));
+			await expect(merge).resolves.toBeNull();
+			expect(api.request.respondToAgentCompletionRequest).toHaveBeenCalledTimes(1);
+			expect(isBatchRequest("req-t2")).toBe(true);
+			act(() => resetAgentBatches());
+			actual._resetCompletionOffersForTests();
 		});
 
 		it("hands the in-folder attached repo to the offer, and reports it approved only once its check succeeded", async () => {

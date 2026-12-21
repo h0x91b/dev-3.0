@@ -30,7 +30,7 @@ import {
 	taskUsesWorktree,
 	taskResetConsentMatches,
 } from "../../shared/types";
-import { voidAgentRequestsForTask } from "../agent-requests";
+import { completionAskAbsorbsMergeOffer, voidAgentRequestsForTask } from "../agent-requests";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { assertLaunchAgentsInstalled } from "../agent-launch-availability";
 import { requestGracefulAgentExit } from "../agent-graceful-exit";
@@ -1143,6 +1143,9 @@ function pushEffect(effect: Extract<LifecycleEffect, { type: "push" }>, ctx: Lif
 			return;
 		case "branchMerged": {
 			const { finding, noticeOnly, shouldNotify } = effect.payload;
+			// Checked here, synchronously before the push: the prompt is already saved
+			// unanswered, so the agent's decline can answer it and a restart re-offers it.
+			if (!noticeOnly && completionAskAbsorbsMergeOffer(ctx.sourceTask.id)) return;
 			const payload: BunMessagePayload<"branchMerged"> = {
 				taskId: ctx.sourceTask.id,
 				projectId: ctx.project.id,
