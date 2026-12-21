@@ -7,6 +7,7 @@ import {
 	type Project,
 	type Task,
 	type TaskPRBadgeInfo,
+	type TaskRebaseOutcome,
 	hasGitWorkflow,
 	resolveTaskCompareBaseBranch,
 } from "../../../shared/types";
@@ -22,6 +23,7 @@ import { moveTaskToStatus } from "../../utils/moveTaskToStatus";
 import { offerMergeCompletion } from "../../utils/offerMergeCompletion";
 import { startVisibilityAwarePoll } from "../../utils/poll";
 import posthog from "../../posthog";
+import type { TaskRebaseAction, TaskRebaseProblem } from "../TaskRebaseProblemModal";
 
 interface UseTaskBranchStatusParams {
 	task: Task;
@@ -59,7 +61,12 @@ export function useTaskBranchStatus({
 		status: null,
 	});
 	const [errorEntry, setErrorEntry] = useState<{ key: string; message: string } | null>(null);
-	const [rebasing, setRebasing] = useState(false);
+	const [rebaseAction, setRebaseAction] = useState<{ taskId: string; action: TaskRebaseAction } | null>(null);
+	const [rebaseProblemEntry, setRebaseProblemEntry] = useState<{ taskId: string; problem: TaskRebaseProblem } | null>(null);
+	// Keyed by task: switching tasks must neither carry a popup across nor show another task's busy state.
+	const rebaseBusy = rebaseAction?.taskId === task.id ? rebaseAction.action : null;
+	const rebasing = rebaseBusy !== null;
+	const rebaseProblem = rebaseProblemEntry?.taskId === task.id ? rebaseProblemEntry.problem : null;
 	const [committing, setCommitting] = useState(false);
 	const [merging, setMerging] = useState(false);
 	const [pushing, setPushing] = useState(false);
@@ -336,7 +343,6 @@ export function useTaskBranchStatus({
 			if (!detail.ok) {
 				const failureKey = {
 					push: "infoPanel.pushPaneFailed",
-					rebase: "infoPanel.rebasePaneFailed",
 					merge: "infoPanel.mergePaneFailed",
 				}[detail.operation];
 				if (failureKey) toast.error(t(failureKey as "infoPanel.pushPaneFailed"), { taskId: task.id });
@@ -410,49 +416,97 @@ export function useTaskBranchStatus({
 	const handleRefreshStatus = useCallback(() => refreshStatus(true), [refreshStatus]);
 	const refreshStatusQuietly = useCallback(() => refreshStatus(false), [refreshStatus]);
 
+	/**
+	 * Every direct rebase step — start, Continue, Abort — runs git in the worktree
+	 * and comes back with what git left there. Success is silent (the git bar
+	 * refreshes); anything the user must act on opens the rebase popup.
+	 */
+	const runRebaseStep = useCallback(async (action: TaskRebaseAction, request: () => Promise<TaskRebaseOutcome>) => {
+		const taskId = task.id;
+		setRebaseAction({ taskId, action });
+		try {
+			const outcome = await request();
+			if (outcome.kind === "rebased" || outcome.kind === "aborted") {
+				setRebaseProblemEntry(null);
+				if (outcome.kind === "rebased") posthog.capture("task_rebased", { via_agent: false });
+			} else {
+				setRebaseProblemEntry({ taskId, problem: outcome });
+			}
+		} catch (err) {
+			setRebaseProblemEntry({ taskId, problem: { kind: "error", error: String(err) } });
+		} finally {
+			setRebaseAction(null);
+		}
+		try {
+			applyStatus(cacheKey, await requestBranchStatus({
+				taskId,
+				projectId: project.id,
+				compareRef: compareRef || undefined,
+				refresh: true,
+			}, BRANCH_STATUS_REFRESH_TIMEOUT_MS));
+		} catch {
+			// The next poll catches up; the outcome above already told the user.
+		}
+	}, [applyStatus, cacheKey, compareRef, project.id, task.id]);
+
+	const startDirectRebase = useCallback(() => runRebaseStep("rebase", () => api.request.rebaseTask({
+		taskId: task.id,
+		projectId: project.id,
+		compareRef: compareRef || undefined,
+	})), [compareRef, project.id, runRebaseStep, task.id]);
+
 	const handleRebase = useCallback(async () => {
 		if (rebasing) {
 			return;
 		}
+		// A paused rebase is always answered by the direct path: it hands the pause
+		// back untouched, so the user can continue or abort it.
+		const requiresAgent = !branchStatus?.rebasePaused
+			&& !!(branchStatus && branchStatus.behind > 0 && !branchStatus.canRebase);
+		if (!requiresAgent) {
+			await startDirectRebase();
+			return;
+		}
 
-		setRebasing(true);
+		// Conflicting rebase (behind but can't apply cleanly) → hand it off to the
+		// agent in the task terminal, mirroring the Create-PR handoff.
+		setRebaseAction({ taskId: task.id, action: "rebase" });
 		try {
-			const requiresAgent = !!(branchStatus && branchStatus.behind > 0 && !branchStatus.canRebase);
-			let handedOff = false;
-			// Clean rebase → run it directly in a visible terminal pane (unchanged).
-			// Conflicting rebase (behind but can't apply cleanly) → hand it off to the
-			// agent in the task terminal, mirroring the Create-PR handoff.
-			if (requiresAgent) {
-				const { delivery } = await api.request.rebaseTaskViaAgent({
-					taskId: task.id,
-					projectId: project.id,
-					compareRef: compareRef || undefined,
-				});
-				handedOff = delivery.status !== "not-delivered";
-				// Three verdicts, three messages. "unconfirmed" may well have landed, so it
-				// is neither the success line nor the "no terminal" error.
-				if (delivery.status === "delivered") {
-					toast.info(t("infoPanel.rebaseAgentStarted"), { taskId: task.id });
-				} else if (delivery.status === "unconfirmed") {
-					toast.info(t("infoPanel.rebaseAgentUnconfirmed"), { taskId: task.id });
-				} else if (delivery.status !== "held") {
-					toast.error(t(undeliveredMessageKey(delivery, "infoPanel.rebaseAgentNoPane")), { taskId: task.id });
-				}
-			} else {
-				await api.request.rebaseTask({
-					taskId: task.id,
-					projectId: project.id,
-					compareRef: compareRef || undefined,
-				});
+			const { delivery } = await api.request.rebaseTaskViaAgent({
+				taskId: task.id,
+				projectId: project.id,
+				compareRef: compareRef || undefined,
+			});
+			// Three verdicts, three messages. "unconfirmed" may well have landed, so it
+			// is neither the success line nor the "no terminal" error.
+			if (delivery.status === "delivered") {
+				toast.info(t("infoPanel.rebaseAgentStarted"), { taskId: task.id });
+			} else if (delivery.status === "unconfirmed") {
+				toast.info(t("infoPanel.rebaseAgentUnconfirmed"), { taskId: task.id });
+			} else if (delivery.status === "not-delivered" && delivery.reason !== "input-occupied") {
+				// Nobody to hand the conflicts to (a chat with no terminal, a dead pane): offer the
+				// direct rebase, which pauses on them for Continue / Abort, rather than a dead end.
+				setRebaseProblemEntry({ taskId: task.id, problem: { kind: "agent-unavailable" } });
+			} else if (delivery.status !== "held") {
+				toast.error(t(undeliveredMessageKey(delivery, "infoPanel.rebaseAgentNoPane")), { taskId: task.id });
 			}
-			if (!requiresAgent || handedOff) {
-				posthog.capture("task_rebased", { via_agent: requiresAgent });
+			if (delivery.status !== "not-delivered") {
+				posthog.capture("task_rebased", { via_agent: true });
 			}
 		} catch (err) {
 			toast.error(t("infoPanel.rebaseFailed", { error: String(err) }), { taskId: task.id });
 		}
-		setRebasing(false);
-	}, [branchStatus, compareRef, project.id, rebasing, task.id, t]);
+		setRebaseAction(null);
+	}, [branchStatus, compareRef, project.id, rebasing, startDirectRebase, task.id, t]);
+
+	const resolveRebase = useCallback((action: "continue" | "abort") => {
+		if (rebasing || rebaseProblem?.kind !== "paused") return;
+		const pausedRebase = rebaseProblem.pausedRebase;
+		void runRebaseStep(action, () => api.request.resolveTaskRebase({ taskId: task.id, projectId: project.id, action, pausedRebase }));
+	}, [project.id, rebaseProblem, rebasing, runRebaseStep, task.id]);
+	const continueRebase = useCallback(() => resolveRebase("continue"), [resolveRebase]);
+	const abortRebase = useCallback(() => resolveRebase("abort"), [resolveRebase]);
+	const dismissRebaseProblem = useCallback(() => setRebaseProblemEntry(null), []);
 
 	// Commit is always an agent handoff — it picks what to stage and writes the
 	// message (issue #271), so there is no direct-git counterpart like rebase has.
@@ -615,6 +669,12 @@ export function useTaskBranchStatus({
 		mergeRoute,
 		pushing,
 		rebasing,
+		rebaseBusy,
+		rebaseProblem,
+		startDirectRebase,
+		continueRebase,
+		abortRebase,
+		dismissRebaseProblem,
 		refreshingStatus,
 		selectCompareRef,
 		statusError,

@@ -248,6 +248,7 @@ describe("reads on a virtual task with an attached repo", () => {
 		["pushTask", (p: any) => handlers.pushTask(p)],
 		["mergeTask", (p: any) => handlers.mergeTask(p)],
 		["rebaseTask", (p: any) => handlers.rebaseTask(p)],
+		["resolveTaskRebase", (p: any) => handlers.resolveTaskRebase({ ...p, action: "abort", pausedRebase: "x" })],
 		["createPullRequest", (p: any) => handlers.createPullRequest(p)],
 		["rebaseTaskViaAgent", (p: any) => handlers.rebaseTaskViaAgent(p)],
 		["commitTaskViaAgent", (p: any) => handlers.commitTaskViaAgent(p)],

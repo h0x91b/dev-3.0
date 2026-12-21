@@ -1,5 +1,7 @@
 # Git-op pane scripts: the decisions move to TypeScript, only the commands stay in the shell
 
+> Superseded for Rebase on 2026-12-21 by `decisions/2026/12/21/task-rebase-runs-git-directly.md`: Rebase now runs git directly with no pane; `rebaseGitOpSpec` is gone, push and merge panes are unchanged.
+
 ## Context
 
 The Rebase, Push and Merge panes built `#!/bin/bash` text inline in `src/bun/rpc-handlers/git-operations.ts` and launched it with `nativeLaunch: { executable: "/bin/bash", ... }`. On Windows that shell does not exist, so the panes were dead. Seq 1544 fixed the LAUNCH for the agent panes ([aux-pane-script-launch-through-the-dialect](../14/aux-pane-script-launch-through-the-dialect.md)) and deliberately left these alone: swapping only the launch would feed bash text to PowerShell, which is worse than failing because it looks like it ran.

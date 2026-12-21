@@ -6,7 +6,7 @@
  * its comparison base to the LOCAL base branch, and it stayed green while the
  * Rebase button announced `master` and ran `git rebase origin/master` (Seq 1642).
  * The resolution and its USE are two separate things: this file drives the
- * handlers and reads the script that reaches the pane.
+ * handlers and reads the ref that reaches git (or the agent's prompt).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -20,6 +20,14 @@ const mocks = vi.hoisted(() => ({
 	getBranchStatus: vi.fn(async () => ({ ahead: 1, behind: 0 })),
 	fetchCompareRef: vi.fn(async () => true),
 	deliverAgentPrompt: vi.fn(async (_task: unknown, _prompt: string) => ({ status: "delivered", reason: null })),
+	startTaskRebase: vi.fn(async (_worktree: string, _target: string) => ({ kind: "rebased" })),
+}));
+
+vi.mock("../../task-rebase", () => ({
+	startTaskRebase: mocks.startTaskRebase,
+	pausedTaskRebase: vi.fn(async () => null),
+	resolveTaskRebase: vi.fn(),
+	isRebasePaused: vi.fn(() => false),
 }));
 
 vi.mock("../shared", () => ({
@@ -94,10 +102,9 @@ const TASK = {
 	worktreePath: "/repo/wt",
 } as any;
 
-/** The script text the pane would run. */
-function paneScript(): string {
-	const call = mocks.writeLaunchScript.mock.calls.find(([path]) => !String(path).endsWith(".txt"));
-	return String(call?.[1] ?? "");
+/** The ref Rebase handed to git. */
+function rebaseTarget(): string {
+	return String(mocks.startTaskRebase.mock.calls[0]?.[1]);
 }
 
 beforeEach(() => {
@@ -114,14 +121,12 @@ beforeEach(() => {
 describe("rebase in a repo with no remote", () => {
 	it("rebases onto the local base branch, never origin/<base>", async () => {
 		await gitOperationHandlers.rebaseTask({ taskId: TASK.id, projectId: PROJECT.id });
-		const script = paneScript();
-		expect(script).toContain("git rebase master");
-		expect(script).not.toContain("origin/master");
+		expect(mocks.startTaskRebase).toHaveBeenCalledWith("/repo/wt", "master");
 	});
 
 	it("does not fetch at all", async () => {
 		await gitOperationHandlers.rebaseTask({ taskId: TASK.id, projectId: PROJECT.id });
-		expect(paneScript()).not.toContain("git fetch");
+		expect(mocks.fetchCompareRef).not.toHaveBeenCalled();
 	});
 
 	it("hands the agent a conflict prompt without a fetch it cannot run", async () => {
@@ -139,18 +144,17 @@ describe("rebase with a remote — the positive control", () => {
 
 	it("still rebases onto origin/<base> and fetches it first", async () => {
 		await gitOperationHandlers.rebaseTask({ taskId: TASK.id, projectId: PROJECT.id });
-		const script = paneScript();
-		expect(script).toContain("git fetch origin master");
-		expect(script).toContain("git rebase origin/master");
+		expect(mocks.fetchCompareRef).toHaveBeenCalledWith("/repo", "master");
+		expect(rebaseTarget()).toBe("origin/master");
 	});
 });
 
 describe("rebase target that is not there", () => {
-	it("refuses before opening a pane instead of dying on `invalid upstream`", async () => {
+	it("refuses before running git instead of dying on `invalid upstream`", async () => {
 		mocks.refExists.mockResolvedValue(false);
 		await expect(gitOperationHandlers.rebaseTask({ taskId: TASK.id, projectId: PROJECT.id }))
 			.rejects.toThrow(/does not exist in this repository/);
-		expect(mocks.openAuxPane).not.toHaveBeenCalled();
+		expect(mocks.startTaskRebase).not.toHaveBeenCalled();
 	});
 });
 
@@ -162,7 +166,7 @@ describe("the user's explicit compare ref", () => {
 			projectId: PROJECT.id,
 			compareRef: "review/base",
 		});
-		expect(paneScript()).toContain("git rebase review/base");
+		expect(rebaseTarget()).toBe("review/base");
 	});
 });
 
@@ -171,9 +175,7 @@ describe("a project compare ref the repo does not have", () => {
 		mocks.getProject.mockResolvedValue({ ...PROJECT, defaultCompareRef: "origin/master" });
 		mocks.refExists.mockImplementation(async (_path: string, ref: string) => ref !== "origin/master");
 		await gitOperationHandlers.rebaseTask({ taskId: TASK.id, projectId: PROJECT.id, compareRef: "origin/master" });
-		const script = paneScript();
-		expect(script).toContain("git rebase master");
-		expect(script).not.toContain("origin/master");
+		expect(rebaseTarget()).toBe("master");
 	});
 });
 

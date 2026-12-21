@@ -7,6 +7,7 @@ import {
 	type TaskDiffMode,
 	type TaskDiffResponse,
 	type ScheduledMessageTarget,
+	type TaskRebaseOutcome,
 	type UnsavedWork,
 	getTaskTitle,
 	hasGitWorkflow,
@@ -46,7 +47,6 @@ import {
 	buildMergeCommitMessage,
 	mergeGitOpSpec,
 	pushGitOpSpec,
-	rebaseGitOpSpec,
 	writeMergeCommitMessage,
 } from "../git-op-script";
 import { launchDialectId } from "../../shared/platform-launch";
@@ -64,6 +64,7 @@ import {
 } from "../lifecycle/activities";
 import { getMergeCompletionFingerprint } from "../lifecycle/merge-fingerprint";
 import { resolvePrUrl } from "../task-start-ref";
+import { isRebasePaused, pausedTaskRebase, resolveTaskRebase as resolvePausedRebase, startTaskRebase } from "../task-rebase";
 
 /**
  * Reject git-only RPCs for tasks without the git workflow. An Operations task has
@@ -374,7 +375,7 @@ async function getBranchStatusImpl(params: { taskId: string; projectId: string; 
 		return { pr: null, isGitHub: true };
 	})();
 
-	const [status, uncommitted, unpushed, preservedOutsideBranch, remoteAhead, branchDiff, detected] = await Promise.all([
+	const [status, uncommitted, unpushed, preservedOutsideBranch, remoteAhead, branchDiff, detected, rebasePaused] = await Promise.all([
 		git.getBranchStatus(task.worktreePath, ref),
 		git.getUncommittedChanges(task.worktreePath),
 		git.getUnpreservedCount(task.worktreePath, branchForPush),
@@ -384,6 +385,7 @@ async function getBranchStatusImpl(params: { taskId: string; projectId: string; 
 		hasRemote ? git.getBehindOriginCount(task.worktreePath, branchForPush) : Promise.resolve(0),
 		git.getBranchDiffStats(task.worktreePath, ref),
 		prDetection,
+		Promise.resolve(isRebasePaused(task.worktreePath)),
 	]);
 	const remoteIsGitHub = hasRemote && detected.isGitHub;
 	// Only the identity travels on from here; the probe's title/author exist for
@@ -439,7 +441,7 @@ async function getBranchStatusImpl(params: { taskId: string; projectId: string; 
 		diffFiles: branchDiff.files, diffInsertions: branchDiff.insertions, diffDeletions: branchDiff.deletions, diffFileStats: branchDiff.fileStats,
 		prNumber, prUrl, prState,
 		mergeCompletionFingerprint,
-		hasRemote, remoteIsGitHub, remoteAhead,
+		hasRemote, remoteIsGitHub, remoteAhead, rebasePaused,
 	};
 	log.debug("← getBranchStatus", result);
 
@@ -572,45 +574,74 @@ async function getTaskDiff(params: {
 	return result;
 }
 
-async function rebaseTask(params: { taskId: string; projectId: string; compareRef?: string }): Promise<void> {
+/**
+ * One rebase at a time per task. A second click, or Continue racing Abort, would
+ * otherwise start a second git against the worktree the first is rewriting.
+ */
+const rebasesInFlight = new Set<string>();
+
+async function withRebaseLock<T>(taskId: string, fn: () => Promise<T>): Promise<T> {
+	if (rebasesInFlight.has(taskId)) throw new Error("A rebase is already running for this task");
+	rebasesInFlight.add(taskId);
+	try {
+		return await fn();
+	} finally {
+		rebasesInFlight.delete(taskId);
+	}
+}
+
+/**
+ * Rebase runs git directly in the task's worktree, like the project Pull: no pane,
+ * no tmux, no script. A native coordinator owns no tmux session, so the old pane
+ * launch died before git ever ran. The answer is what git left in the worktree.
+ */
+async function rebaseTask(params: { taskId: string; projectId: string; compareRef?: string }): Promise<TaskRebaseOutcome> {
 	log.info("→ rebaseTask", params);
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
 
 	assertGitTask(project, task);
+	const worktree = task.worktreePath;
 
-	const baseBranch = resolveTaskCompareBaseBranch(task, project);
-	// The ref the UI promised, resolved the same way the status readout resolves
-	// it. `origin/${baseBranch}` here is what rebased a remoteless repo onto a ref
-	// that does not exist.
-	const rebaseTarget = await resolveCompareRef(project, baseBranch, params.compareRef);
+	const outcome = await withRebaseLock(task.id, async () => {
+		// A paused rebase is answered before any fetch or ref check: its target may be
+		// gone by now, and the user still has to be able to continue or abort it.
+		const paused = await pausedTaskRebase(worktree);
+		if (paused) return paused;
 
-	// Fetch exactly the ref we rebase onto, and only when it is a remote one. A
-	// local base branch is already current, and a repo with no remote must not be
-	// made to fetch at all.
-	const fetchBranch = rebaseTarget.startsWith("origin/")
-		? rebaseTarget.slice("origin/".length)
-		: null;
-
-	// `exit 128 — invalid upstream` opened a pane only to die, then told the user
-	// to resolve conflicts that do not exist. Refuse before the pane opens — but
-	// give a remote ref its fetch first, since that is what would create it.
-	if (!await git.refExists(task.worktreePath, rebaseTarget)) {
-		if (fetchBranch) await git.fetchCompareRef(project.path, fetchBranch);
-		if (!await git.refExists(task.worktreePath, rebaseTarget)) {
+		const baseBranch = resolveTaskCompareBaseBranch(task, project);
+		// The ref the UI promised, resolved the same way the status readout resolves it.
+		const rebaseTarget = await resolveCompareRef(project, baseBranch, params.compareRef);
+		// Fetch exactly the ref we rebase onto, and only a remote one. A failed fetch
+		// never blocked the rebase: it rebases onto the ref already on disk.
+		if (rebaseTarget.startsWith("origin/")) {
+			await git.fetchCompareRef(project.path, rebaseTarget.slice("origin/".length));
+		}
+		if (!await git.refExists(worktree, rebaseTarget)) {
 			throw new Error(`Cannot rebase: ${rebaseTarget} does not exist in this repository`);
 		}
-	}
+		return startTaskRebase(worktree, rebaseTarget);
+	});
 
-	const { scriptPath, exitFilePath } = gitOpPaths(task.id, "rebase");
-	const socket = task.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
+	log.info("← rebaseTask", { taskId: task.id.slice(0, 8), kind: outcome.kind });
+	return outcome;
+}
 
-	await writeLaunchScript(scriptPath, buildGitOpScript(rebaseGitOpSpec({ exitFilePath, fetchBranch, rebaseTarget })));
+async function resolveTaskRebase(params: {
+	taskId: string;
+	projectId: string;
+	action: "continue" | "abort";
+	pausedRebase: string;
+}): Promise<TaskRebaseOutcome> {
+	log.info("→ resolveTaskRebase", { taskId: params.taskId, projectId: params.projectId, action: params.action });
+	const project = await data.getProject(params.projectId);
+	const task = await data.getTask(project, params.taskId);
+	assertGitTask(project, task);
+	const worktree = task.worktreePath;
 
-	const paneId = await openGitOpPane(task, task.worktreePath, scriptPath, socket);
-	monitorGitPane(paneId, task, params.projectId, "rebase", socket);
-
-	log.info("← rebaseTask (pane opened)", { paneId });
+	const outcome = await withRebaseLock(task.id, () => resolvePausedRebase(worktree, params.action, params.pausedRebase));
+	log.info("← resolveTaskRebase", { taskId: task.id.slice(0, 8), action: params.action, kind: outcome.kind });
+	return outcome;
 }
 
 /** How long `gh pr merge` may take before we stop waiting on it. */
@@ -1194,6 +1225,7 @@ export const gitOperationHandlers = {
 	dismissMergeCompletionPrompt,
 	listPendingMergeOffers,
 	rebaseTask,
+	resolveTaskRebase,
 	rebaseTaskViaAgent,
 	commitTaskViaAgent,
 	mergeTask,

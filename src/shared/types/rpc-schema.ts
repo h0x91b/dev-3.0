@@ -59,7 +59,7 @@ import type { ScriptPlacement, ScriptRunner, ScriptSource, WorktreeScripts } fro
 import type { NativeTaskAgent, TaskSessionState } from "./task-lifecycle";
 import type { Automation, AutomationDraft } from "./automations";
 import type { NoteSource } from "./task-notes";
-import type { BranchStatus, MergeRoute, TaskDiffMode, TaskDiffResponse, UnsavedWork } from "./git-status";
+import type { BranchStatus, MergeRoute, TaskDiffMode, TaskDiffResponse, TaskRebaseOutcome, UnsavedWork } from "./git-status";
 import type { PRCheckInfo, PRCIStatus, PRInfo, PRMergeState, PRReviewDecision, PRReviewState, RefreshTaskPrStatusResult, ReviewedPullRequest, TaskPRCommentsPayload } from "./pull-requests";
 import type { ExposedPort, PortInfo, ResourceUsage, SystemLoadSnapshot, SystemMemorySnapshot, WorktreeDiskUsage, WorktreeOrphanGroup } from "./system-resources";
 import type { ProjectPtyAttach, ProjectTerminalState, PtyThroughputStats, TmuxLayout, TmuxSessionInfo, TmuxWindowEntry } from "./tmux";
@@ -1378,7 +1378,11 @@ export type AppRPCSchema = {
 			};
 			rebaseTask: {
 				params: { taskId: string; projectId: string; compareRef?: string };
-				response: void;
+				response: TaskRebaseOutcome;
+			};
+			resolveTaskRebase: {
+				params: { taskId: string; projectId: string; action: "continue" | "abort"; pausedRebase: string };
+				response: TaskRebaseOutcome;
 			};
 			rebaseTaskViaAgent: {
 				params: { taskId: string; projectId: string; compareRef?: string };

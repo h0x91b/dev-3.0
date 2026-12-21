@@ -1,5 +1,6 @@
 /**
- * The script a git-operation pane runs: rebase, merge, push.
+ * The script a git-operation pane runs: merge, push. (Rebase runs git directly —
+ * see `src/bun/task-rebase.ts`.)
  *
  * These were three hand-written `#!/bin/bash` blobs inside the RPC handlers, so
  * on Windows the pane was dead — it launched `/bin/bash`, which does not exist
@@ -27,24 +28,10 @@ export interface GitOpStep {
 	announce?: string;
 	/** The command, as argv. The dialect quotes every word. */
 	command: string[];
-	/**
-	 * Nothing downstream depends on this step, so a non-zero exit is printed and
-	 * ignored. The rebase's `git fetch` is the only one: a failed fetch has always
-	 * let the rebase run against the refs already on disk.
-	 */
-	optional?: boolean;
 	/** Name of the operation in this step's failure line, e.g. `Checkout`. */
 	failureLabel?: string;
 	/** Extra lines shown after this step's failure line (conflict guidance). */
 	failureAdvice?: string[];
-	/**
-	 * Advice that depends on HOW the step failed, because one blanket line lies in
-	 * the other case. `git rebase` exits 1 when it stopped mid-rebase (conflicts,
-	 * measured) and 128 when it refused before touching the branch — and telling
-	 * someone to `git rebase --continue` when no rebase is in progress sends them
-	 * looking for conflicts that do not exist.
-	 */
-	failureAdviceWhen?: { code: number; advice: string[]; otherwise: string[] };
 }
 
 export interface GitOpScriptSpec {
@@ -74,12 +61,6 @@ function failureTail(step: GitOpStep, exitVar: string, exitFilePath: string): st
 		d.writeExitCodeFile(exitVar, exitFilePath),
 		d.print(d.style(`✗ ${label} failed (exit %s)`, "error"), { blankBefore: true, args: [d.exitCodeArg(exitVar)] }),
 		...(step.failureAdvice ?? []).map((line) => d.print("%s", { args: [d.quote(line)] })),
-		...(step.failureAdviceWhen
-			? d.branchOnCode(exitVar, step.failureAdviceWhen.code, {
-				match: indentLines(2, step.failureAdviceWhen.advice.map((line) => d.print("%s", { args: [d.quote(line)] }))),
-				otherwise: indentLines(2, step.failureAdviceWhen.otherwise.map((line) => d.print("%s", { args: [d.quote(line)] }))),
-			})
-			: []),
 		d.print(CLOSE_PROMPT, { blankBefore: true }),
 		d.readKey(),
 		d.exitWith(exitVar),
@@ -96,36 +77,23 @@ function stepLines(step: GitOpStep, index: number, exitFilePath: string): string
 	lines.push(d.print(d.style("$ %s", "dim"), { args: [d.quote(d.describeCommand(step.command))] }));
 	lines.push(d.runCommand(step.command));
 	lines.push(d.captureExitCode(exitVar));
-	if (step.optional) {
-		lines.push(
-			...d.branchOnFailure(exitVar, {
-				fail: indentLines(2, [
-					d.print(d.style("! %s exited with %s — continuing", "dim"), {
-						args: [d.quote(step.failureLabel ?? "Command"), d.exitCodeArg(exitVar)],
-					}),
-				]),
-			}),
-		);
-		return lines;
-	}
 	lines.push(...d.branchOnFailure(exitVar, { fail: indentLines(2, failureTail(step, exitVar, exitFilePath)) }));
 	return lines;
 }
 
 /**
- * Render the script. The LAST step must be a gating one: it is the step whose
- * exit code becomes the operation's verdict.
+ * Render the script. The LAST step's exit code becomes the operation's verdict.
  */
 export function buildGitOpScript(spec: GitOpScriptSpec): string {
 	const d = launchDialect();
 	const last = spec.steps[spec.steps.length - 1];
-	if (!last || last.optional) {
-		throw new Error("a git-op script must end in a gating step — its exit code is the operation's verdict");
+	if (!last) {
+		throw new Error("a git-op script needs a step — its exit code is the operation's verdict");
 	}
 	return [
 		...d.header(),
 		...spec.steps.flatMap((step, index) => stepLines(step, index, spec.exitFilePath)),
-		// Reached only when every gating step passed, so the last step's captured
+		// Reached only when every step passed, so the last step's captured
 		// code is zero — the same way the bash originals wrote their verdict.
 		d.writeExitCodeFile(`__DEV3_EC${spec.steps.length - 1}`, spec.exitFilePath),
 		d.print(d.style(`✓ ${spec.successMessage}`, "success"), { blankBefore: true }),
@@ -133,57 +101,12 @@ export function buildGitOpScript(spec: GitOpScriptSpec): string {
 	].join("\n") + "\n";
 }
 
-// ── The three operations ──────────────────────────────────────────────────────
+// ── The operations ──────────────────────────────────────────────────────
 //
 // Spec builders, not inline literals in the handlers, for ONE reason: the E2E
 // that runs these scripts for real against a throwaway repo has to run the text
 // the app ships. A test that rebuilt an equivalent step list would stay green
 // while the handler drifted away from it.
-
-/**
- * `fetchBranch` is null when the rebase target is a LOCAL ref — a repo with no
- * remote, or a task based on a local branch. There is then no fetch step at all:
- * `git fetch origin <base>` in a remoteless repo exited 128, the script printed
- * "continuing", and the rebase went ahead against `origin/<base>` anyway.
- */
-export function rebaseGitOpSpec(opts: {
-	exitFilePath: string;
-	fetchBranch: string | null;
-	rebaseTarget: string;
-}): GitOpScriptSpec {
-	return {
-		exitFilePath: opts.exitFilePath,
-		successMessage: "Rebase complete",
-		successHoldSeconds: 5,
-		steps: [
-			...(opts.fetchBranch ? [{
-				announce: "Fetching origin...",
-				command: ["git", "fetch", "origin", opts.fetchBranch, "--quiet"],
-				// Unchanged from the bash original: a failed fetch never blocked the
-				// rebase, it just rebased onto the ref already on disk.
-				optional: true,
-				failureLabel: "Fetch",
-			}] : []),
-			{
-				announce: `Rebasing on ${opts.rebaseTarget}...`,
-				command: ["git", "rebase", opts.rebaseTarget],
-				failureLabel: "Rebase",
-				failureAdviceWhen: {
-					code: 1,
-					advice: [
-						"The rebase stopped part-way. Resolve the conflicts in the main terminal, then: git rebase --continue",
-						"Or abort with: git rebase --abort",
-						"If git refused to start (uncommitted changes), commit or stash them first — there is nothing to continue.",
-					],
-					otherwise: [
-						`git refused before touching your branch — it is still where it was, and no rebase is in progress.`,
-						"Nothing to continue or abort. Read git's message above.",
-					],
-				},
-			},
-		],
-	};
-}
 
 /**
  * `lease` turns this into a force push. It carries the branch and the sha the

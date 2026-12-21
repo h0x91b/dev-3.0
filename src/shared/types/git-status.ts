@@ -61,7 +61,23 @@ export interface BranchStatus {
 	// rebased after being pushed — so Push has to become a leased force push.
 	// 0 when never pushed, when up to date, or when there is no remote.
 	remoteAhead: number;
+	// A rebase is paused in the worktree, usually on conflicts. Its HEAD already sits
+	// on the base, so `behind` reads 0 — this keeps Rebase reachable to continue or abort.
+	rebasePaused?: boolean;
 }
+
+/**
+ * What the task's Rebase (and its Continue / Abort) left in the worktree, read
+ * back from git after it ran. `paused` carries an opaque token naming that exact
+ * paused rebase: Continue and Abort send it back, and anything else paused there
+ * by then answers `changed` without running git.
+ */
+export type TaskRebaseOutcome =
+	| { kind: "rebased" }
+	| { kind: "aborted" }
+	| { kind: "changed" }
+	| { kind: "refused"; output: string; timedOut: boolean }
+	| { kind: "paused"; pausedRebase: string; conflictedFiles: string[]; output: string; alreadyPaused: boolean };
 
 /**
  * Work that deleting this task's worktree would destroy, answered with LOCAL git

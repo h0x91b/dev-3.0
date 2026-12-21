@@ -2,14 +2,11 @@
 /**
  * The git-operation panes, EXECUTED, against throwaway repositories (Seq 1547).
  *
- * These scripts push, rebase and squash-merge — they rewrite history and touch a
+ * These scripts push and squash-merge — they rewrite history and touch a
  * remote — so "the pane opened" is not evidence about them. What is proved here
  * is that the git operation COMPLETED and that dev3 read the right verdict back:
  *
  *   push     the remote ref actually moved, and the verdict file reads "0"
- *   rebase   the branch is linear on top of the base, verdict "0"
- *   conflict git's own CONFLICT message reaches the pane, verdict NON-zero, and
- *            the script terminates rather than hanging on its own keypress prompt
  *   merge    a squash commit lands with a subject carrying a double quote — the
  *            case `-m '<title>'` mangles under PowerShell 5.1 argument quoting —
  *            and that subject is the branch commit's own message, not the task's
@@ -39,7 +36,6 @@ import {
 	buildMergeCommitMessage,
 	mergeGitOpSpec,
 	pushGitOpSpec,
-	rebaseGitOpSpec,
 	writeMergeCommitMessage,
 } from "../git-op-script";
 import { listBranchCommitMessages } from "../git";
@@ -250,83 +246,6 @@ async function testForcePushWithLease(root: string): Promise<void> {
 	check(stale.output.includes("origin has moved"), "the pane explains why the lease refused");
 }
 
-async function testRebaseClean(root: string): Promise<void> {
-	console.log("\nrebase — the branch lands on top of a base that moved");
-	const { origin, work, scripts } = await seedRepo(join(root, "rebase"));
-	const other = join(root, "rebase", "other").replaceAll("\\", "/");
-	await git(join(root, "rebase"), "clone", origin, other);
-	await git(other, "config", "user.email", "e2e@dev3.test");
-	await git(other, "config", "user.name", "dev3 e2e");
-	await Bun.write(join(other, "upstream.txt"), "upstream\n");
-	await git(other, "add", "-A");
-	await git(other, "commit", "-m", "upstream commit");
-	await git(other, "push", "origin", "main");
-
-	await git(work, "checkout", "-b", "feature");
-	await Bun.write(join(work, "mine.txt"), "mine\n");
-	await git(work, "add", "-A");
-	await git(work, "commit", "-m", "my commit");
-
-	const exitFilePath = join(scripts, "rebase.exit").replaceAll("\\", "/");
-	const { code, output } = await runPaneScript(
-		"git-rebase",
-		work,
-		scripts,
-		buildGitOpScript(rebaseGitOpSpec({ exitFilePath, fetchBranch: "main", rebaseTarget: "origin/main" })),
-	);
-
-	check(code === 0, `the script exits 0 (got ${code})`);
-	check(await readVerdict(exitFilePath) === "0", "the verdict file reads exactly \"0\"");
-	await checkVerdictBytes(exitFilePath);
-	const log = await git(work, "log", "--format=%s", "-3");
-	check(
-		log.split("\n").map((line) => line.trim()).slice(0, 3).join("|") === "my commit|upstream commit|base",
-		`the rebase really replayed the commit onto the moved base (log: ${log.replaceAll("\n", " / ")})`,
-	);
-	check(output.includes("git rebase origin/main"), "the pane echoed the git command it ran");
-}
-
-async function testRebaseConflict(root: string): Promise<void> {
-	console.log("\nrebase conflict — the real git message, a non-zero verdict, and no hang");
-	const { origin, work, scripts } = await seedRepo(join(root, "conflict"));
-	const other = join(root, "conflict", "other").replaceAll("\\", "/");
-	await git(join(root, "conflict"), "clone", origin, other);
-	await git(other, "config", "user.email", "e2e@dev3.test");
-	await git(other, "config", "user.name", "dev3 e2e");
-	await Bun.write(join(other, "base.txt"), "upstream side\n");
-	await git(other, "add", "-A");
-	await git(other, "commit", "-m", "upstream edit");
-	await git(other, "push", "origin", "main");
-
-	await git(work, "checkout", "-b", "feature");
-	await Bun.write(join(work, "base.txt"), "my side\n");
-	await git(work, "add", "-A");
-	await git(work, "commit", "-m", "my edit");
-
-	const exitFilePath = join(scripts, "conflict.exit").replaceAll("\\", "/");
-	const started = Date.now();
-	const { code, output } = await runPaneScript(
-		"git-rebase",
-		work,
-		scripts,
-		buildGitOpScript(rebaseGitOpSpec({ exitFilePath, fetchBranch: "main", rebaseTarget: "origin/main" })),
-	);
-	const elapsedMs = Date.now() - started;
-
-	check(code !== 0, `the script exits non-zero (got ${code})`);
-	const verdict = await readVerdict(exitFilePath);
-	check(verdict !== "" && verdict !== "0", `the verdict file reads a real failure code (got "${verdict}")`);
-	await checkVerdictBytes(exitFilePath);
-	check(/CONFLICT|could not apply|Merge conflict/i.test(output), "git's own conflict message reached the pane");
-	check(output.includes("Rebase failed"), "the pane says which operation failed");
-	check(output.includes("git rebase --abort"), "the pane shows the way out");
-	check(elapsedMs < 60_000, `the script terminated instead of blocking on its keypress prompt (${elapsedMs} ms)`);
-	// The rebase is left mid-flight on purpose: that is the state the user is told
-	// to resolve, and a script that silently aborted would be losing their work.
-	const status = await git(work, "status", "--porcelain=v2", "--branch");
-	check(!status.includes("fatal"), "the worktree is still a usable repository after the failure");
-}
-
 async function testMerge(root: string): Promise<void> {
 	console.log("\nmerge — a squash commit whose subject survives both dialects");
 	const { work, scripts } = await seedRepo(join(root, "merge"));
@@ -385,8 +304,6 @@ async function main(): Promise<void> {
 	try {
 		await testPush(root);
 		await testForcePushWithLease(root);
-		await testRebaseClean(root);
-		await testRebaseConflict(root);
 		await testMerge(root);
 	} finally {
 		removeTempTree(root);

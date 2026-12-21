@@ -32,6 +32,7 @@ vi.mock("../../rpc", () => ({
 			setTaskManualCompletion: vi.fn(),
 			setTaskCompletionOwner: vi.fn(),
 			rebaseTask: vi.fn(),
+			resolveTaskRebase: vi.fn(),
 			rebaseTaskViaAgent: vi.fn(),
 			commitTaskViaAgent: vi.fn(),
 			mergeTask: vi.fn(),
@@ -1808,7 +1809,7 @@ describe("TaskHeader", () => {
 			expect(screen.getAllByText("Rebase").length).toBeGreaterThan(0);
 		});
 
-		it("calls rebaseTask on rebase click, alerting when it fails", async () => {
+		it("rebases with no pane: a failure opens the rebase popup, Try again succeeds silently and closes it", async () => {
 			const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 			mockedApi.request.getBranchStatus.mockResolvedValue({
 				...defaultBranchStatus,
@@ -1816,26 +1817,77 @@ describe("TaskHeader", () => {
 				canRebase: true,
 			});
 			mockedApi.request.rebaseTask
-				.mockRejectedValueOnce(new Error("conflict"))
-				.mockResolvedValue(undefined);
+				.mockRejectedValueOnce(new Error("Cannot rebase: origin/main does not exist in this repository"))
+				.mockResolvedValue({ kind: "rebased" });
 
 			await act(async () => {
 				renderPanel(makeTask());
 			});
 
 			const enabledRebase = () => screen.getAllByText("Rebase").find(b => !b.closest("button")!.disabled);
-			expect(enabledRebase()).toBeTruthy();
 			await user.click(enabledRebase()!.closest("button")!);
-			await waitFor(() => expect(toast.error).toHaveBeenCalled());
+			const dialog = await screen.findByRole("dialog", { name: "Couldn't rebase" });
+			expect(within(dialog).getByTestId("task-rebase-output")).toHaveTextContent("does not exist in this repository");
+			expect(toast.error).not.toHaveBeenCalled();
 
-			await user.click(enabledRebase()!.closest("button")!);
+			await user.click(within(dialog).getByTestId("task-rebase-retry"));
 			await waitFor(() => expect(mockedApi.request.rebaseTask).toHaveBeenCalledTimes(2));
-
+			await waitFor(() => expect(screen.queryByRole("dialog", { name: "Couldn't rebase" })).not.toBeInTheDocument());
+			expect(toast.error).not.toHaveBeenCalled();
+			expect(toast.success).not.toHaveBeenCalled();
 			expect(mockedApi.request.rebaseTask).toHaveBeenCalledWith({
 				taskId: "t1",
 				projectId: "p1",
 				compareRef: "origin/main",
 			});
+		});
+
+		it("a rebase paused on conflicts shows its files; Continue sends that exact pause back", async () => {
+			const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+			mockedApi.request.getBranchStatus.mockResolvedValue({ ...defaultBranchStatus, behind: 2, canRebase: true });
+			mockedApi.request.rebaseTask.mockResolvedValue({
+				kind: "paused", pausedRebase: "token-1", conflictedFiles: ["src/app.ts"], output: "CONFLICT (content): Merge conflict in src/app.ts", alreadyPaused: false,
+			});
+			mockedApi.request.resolveTaskRebase.mockResolvedValue({ kind: "rebased" });
+
+			await act(async () => {
+				renderPanel(makeTask());
+			});
+			const enabledRebase = () => screen.getAllByText("Rebase").find(b => !b.closest("button")!.disabled);
+			await user.click(enabledRebase()!.closest("button")!);
+
+			const dialog = await screen.findByRole("dialog", { name: "Rebase paused on conflicts" });
+			expect(within(dialog).getByTestId("task-rebase-conflicts")).toHaveTextContent("src/app.ts");
+			await user.click(within(dialog).getByTestId("task-rebase-continue"));
+			await waitFor(() => expect(mockedApi.request.resolveTaskRebase).toHaveBeenCalledWith({
+				taskId: "t1", projectId: "p1", action: "continue", pausedRebase: "token-1",
+			}));
+			await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		});
+
+		it("keeps a paused rebase reachable at behind=0: the button reads Resolve rebase and reopens the pause", async () => {
+			const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+			mockedApi.request.getBranchStatus.mockResolvedValue({ ...defaultBranchStatus, behind: 0, canRebase: false, rebasePaused: true });
+			mockedApi.request.rebaseTask.mockResolvedValue({
+				kind: "paused", pausedRebase: "token-2", conflictedFiles: ["a.txt"], output: "", alreadyPaused: true,
+			});
+			mockedApi.request.resolveTaskRebase.mockResolvedValue({ kind: "aborted" });
+
+			await act(async () => {
+				renderPanel(makeTask());
+			});
+			const resolveButton = () => screen.getAllByText("Resolve rebase").find(b => !b.closest("button")!.disabled);
+			await waitFor(() => expect(resolveButton()).toBeTruthy());
+			await user.click(resolveButton()!.closest("button")!);
+
+			const dialog = await screen.findByRole("dialog", { name: "Rebase paused on conflicts" });
+			// Never the agent: a pause is the user's to continue or abort.
+			expect(mockedApi.request.rebaseTaskViaAgent).not.toHaveBeenCalled();
+			await user.click(within(dialog).getByTestId("task-rebase-abort"));
+			await waitFor(() => expect(mockedApi.request.resolveTaskRebase).toHaveBeenCalledWith({
+				taskId: "t1", projectId: "p1", action: "abort", pausedRebase: "token-2",
+			}));
+			await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		});
 
 		it("asks before merging into a pushed base: declined does nothing, a failure alerts, confirmed calls mergeTask", async () => {
@@ -2157,9 +2209,11 @@ describe("TaskHeader", () => {
 			);
 			expect(toast.error).not.toHaveBeenCalled();
 
-			// No agent terminal to hand it to: a warning.
+			// No agent terminal to hand it to: the rebase popup offers the direct rebase instead of a dead-end toast.
 			await user.click(enabledBtn()!.closest("button")!);
-			await waitFor(() => expect(toast.error).toHaveBeenCalled());
+			await screen.findByRole("dialog", { name: "No agent to hand this rebase to" });
+			expect(toast.error).not.toHaveBeenCalled();
+			await user.click(screen.getAllByRole("button", { name: "Close" })[0]);
 			vi.mocked(toast.info).mockClear();
 
 			await user.click(enabledBtn()!.closest("button")!);
@@ -2172,6 +2226,47 @@ describe("TaskHeader", () => {
 			// The auto-rebase path must NOT run for a conflicting rebase.
 			expect(mockedApi.request.rebaseTask).not.toHaveBeenCalled();
 			await waitFor(() => expect(toast.info).toHaveBeenCalled());
+		});
+
+		it("with no agent to resolve a predicted conflict, Start rebase runs it directly and pauses for Continue / Abort", async () => {
+			const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+			mockedApi.request.getBranchStatus.mockResolvedValue({ ...defaultBranchStatus, behind: 2, canRebase: false });
+			mockedApi.request.rebaseTaskViaAgent.mockResolvedValue({ delivery: { status: "not-delivered", reason: "pane-absent" } });
+			mockedApi.request.rebaseTask.mockResolvedValue({
+				kind: "paused", pausedRebase: "token-3", conflictedFiles: ["README.md"], output: "CONFLICT (content): Merge conflict in README.md", alreadyPaused: false,
+			});
+
+			await act(async () => {
+				renderPanel(makeTask());
+			});
+			const enabledBtn = () => screen.getAllByText("Rebase (AI)").find((b) => !b.closest("button")!.disabled);
+			await user.click(enabledBtn()!.closest("button")!);
+
+			const offer = await screen.findByRole("dialog", { name: "No agent to hand this rebase to" });
+			// Nothing runs until the user says so.
+			expect(mockedApi.request.rebaseTask).not.toHaveBeenCalled();
+			await user.click(within(offer).getByTestId("task-rebase-start"));
+
+			await waitFor(() => expect(mockedApi.request.rebaseTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", compareRef: "origin/main" }));
+			const paused = await screen.findByRole("dialog", { name: "Rebase paused on conflicts" });
+			expect(within(paused).getByTestId("task-rebase-conflicts")).toHaveTextContent("README.md");
+			expect(within(paused).getByTestId("task-rebase-continue")).toBeInTheDocument();
+			expect(within(paused).getByTestId("task-rebase-abort")).toBeInTheDocument();
+		});
+
+		it("keeps the toast when the agent's input holds a draft: that agent exists, so no direct rebase is offered", async () => {
+			const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+			mockedApi.request.getBranchStatus.mockResolvedValue({ ...defaultBranchStatus, behind: 2, canRebase: false });
+			mockedApi.request.rebaseTaskViaAgent.mockResolvedValue({ delivery: { status: "not-delivered", reason: "input-occupied" } });
+
+			await act(async () => {
+				renderPanel(makeTask());
+			});
+			const enabledBtn = () => screen.getAllByText("Rebase (AI)").find((b) => !b.closest("button")!.disabled);
+			await user.click(enabledBtn()!.closest("button")!);
+
+			await waitFor(() => expect(toast.error).toHaveBeenCalled());
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		});
 
 		it("hands the commit off to the agent when the worktree is dirty, warning when there is no agent terminal", async () => {

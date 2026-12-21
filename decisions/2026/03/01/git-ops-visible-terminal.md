@@ -1,5 +1,7 @@
 # 008 — Git operations in visible terminal panes
 
+> Superseded for Rebase on 2026-12-21 by `decisions/2026/12/21/task-rebase-runs-git-directly.md`: Rebase now runs git directly with no pane; push and merge still use panes.
+
 ## Context
 
 Git operations (push, rebase, merge) ran silently via `Bun.spawn` in `git.ts`, with errors shown through `alert()`. Users had no visibility into what was happening — errors were truncated, authentication prompts were invisible, and conflict details were lost.
