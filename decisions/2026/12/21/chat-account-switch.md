@@ -41,6 +41,8 @@ choice change.
   text. That took ⇧↑ from edit-last (`harness-edit-last`, PR 2803), which moved to ⌥⇧↑ in an empty box: the user asked
   for ⇧↑/⇧↓ on effort after that PR shipped, and edit-last is the rarer, empty-box-only action.
   `usePendingEffort` makes the newest pick lead the RPC-saved level, so held keys never step from a stale one.
+- The levels are pi's own (`getSupportedThinkingLevels`), never trimmed or invented: GPT-6.3 Astra takes minimal…max
+  and sends minimal as `low`, as pi maps it. The contract suite reads them off the real catalog and the wire.
   The bun side applies one task's model, effort and account edits one at a time in arrival order (`inChoiceOrder`):
   parallel read-modify-writes were measured storing an older pick than the last one sent.
 

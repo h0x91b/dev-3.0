@@ -3044,6 +3044,24 @@ describe("composer commands and skills (H8 item 6)", () => {
 				expect(input()).toHaveFocus();
 			});
 
+			it("climbs a model with Astra's six levels to Max, never past it, and shows them all on the slider", async () => {
+				const astra = { provider: "fake", id: "fake-markdown", name: "GPT-6.3 Astra", contextWindow: 400_000, thinkingLevels: ["minimal", "low", "medium", "high", "xhigh", "max"] };
+				request.listHarnessModels.mockResolvedValue([astra]);
+				request.setHarnessThinkingLevel.mockImplementation(async ({ level }: { level: string | null }) => composerWith(level));
+				renderView();
+				await screen.findByTestId("harness-composer");
+				await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalled());
+				input().focus();
+				for (let i = 0; i < 5; i++) shift("ArrowUp");
+				expect(levelsAsked()).toEqual(["high", "xhigh", "max"]);
+				await waitFor(() => expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("· Max"));
+				fireEvent.click(screen.getByTestId("harness-settings-chip"));
+				const slider = await screen.findByRole("slider");
+				expect(slider).toHaveAttribute("aria-valuemax", "5");
+				expect(slider).toHaveAttribute("aria-valuetext", "Max");
+				expect(screen.getByTestId("harness-effort")).toHaveTextContent(/Minimal.*Max/);
+			});
+
 			it("starts from the account's own default effort when its settings name one", async () => {
 				request.listHarnessModels.mockResolvedValue([reasoning]);
 				request.getHarnessConversation.mockResolvedValue(conversation({ composer: { ...conversation().composer, choice: { ...choice, effortDefaults: { global: "high", models: { "fake/fake-markdown": "low" } } } } }));

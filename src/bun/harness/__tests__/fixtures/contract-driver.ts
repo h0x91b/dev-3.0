@@ -38,6 +38,7 @@ import { composePrompt } from "../../prompt-pastes";
 import { FOLD_ENTRY_TYPE } from "../../context-fold";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
 import { McpStore } from "../../mcp-store";
+import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import { startHttpMcpFixture } from "./mcp-http-server";
 import type { HarnessMcpServerInput } from "../../../../shared/harness-mcp";
 import type { HarnessTaskWatchCall, HarnessTaskWatchHostCall, HarnessTaskWatchReply } from "../../task-watch-tool";
@@ -420,6 +421,11 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 	"thinking-level": async () => {
 		// H8 item 4: the task's effort reaches the provider; without one the account's default does, never a past pick.
+		// "astra-wire" carries pi's own Astra effort map, so every level it lists is sent and read back off the wire.
+		const astra = Object.values(OPENAI_CODEX_MODELS).find((model) => model.id === "gpt-6.2-astra");
+		const withAstra = JSON.parse(fakeModelsJson(fake.baseUrl));
+		withAstra.providers.fake.models.push({ id: "astra-wire", name: "Astra wire", contextWindow: 400_000, reasoning: true, thinkingLevelMap: astra?.thinkingLevelMap });
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(withAstra));
 		const worker = spawnWorker();
 		const listed = await worker.models();
 		const effort = async (overrides: Partial<HarnessTurnRequest>) => {
@@ -431,6 +437,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const high = await effort({ model: reasoning, thinkingLevel: "high", sessionId: "thinking" });
 		const resumed = await effort({ model: reasoning, sessionId: "thinking" });
 		const plain = await effort({ model: { provider: "fake", id: "fake-text" }, thinkingLevel: "high" });
+		const astraLevels = listed.find((model) => model.id === "astra-wire")?.thinkingLevels ?? [];
+		const astraWire: Record<string, string | null> = {};
+		for (const level of astraLevels) astraWire[level] = (await effort({ model: { provider: "fake", id: "astra-wire" }, thinkingLevel: level, sessionId: `astra-${level}` })).efforts[0];
 		// H9: a subagent runs at the effort its call asked for, else at the task's; one its model does not take is refused.
 		const before = fake.requests.length;
 		const delegatedRequest = request({
@@ -453,8 +462,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const subagentDir = join(sessionDir, "subagents");
 		const childFiles = existsSync(subagentDir) ? readdirSync(subagentDir).filter((name) => name.includes(`${delegatedRequest.sessionId}-sub-`)).length : 0;
 		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 		return {
 			levels: Object.fromEntries(listed.filter((model) => model.id === "fake-reasoning" || model.id === "fake-text").map((model) => [model.id, model.thinkingLevels ?? null])),
+			astra: { levels: astraLevels, wire: astraWire },
 			high,
 			resumed,
 			plain,
@@ -528,6 +539,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return {
 			models: listed.map((model) => `${model.provider}/${model.id}`),
 			names: Object.fromEntries(listed.map((model) => [model.id, model.name])),
+			astraLevels: listed.find((model) => model.provider === "openai-codex" && model.id === "gpt-6.3-astra")?.thinkingLevels ?? null,
 			codexRequests: fake.codexModelRequests.map((entry) => ({ ...entry, url: entry.url.replace(origin, "") })),
 			access,
 			hiddenError: hidden.result.error,

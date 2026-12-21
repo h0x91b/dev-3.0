@@ -246,6 +246,18 @@ describe("harness conversations", () => {
 		expect(requests[0].contextLimits).toEqual(setting);
 	});
 
+	it("keeps every effort level a model lists, up to xhigh and max, and drops only names pi does not have", async () => {
+		const astra = ["minimal", "low", "medium", "high", "xhigh", "max"];
+		const listed = [
+			{ provider: "openai-codex", id: "gpt-6.3-astra", name: "GPT-6.3 Astra", thinkingLevels: astra },
+			{ provider: "anthropic", id: "opus", name: "Opus", thinkingLevels: ["off", ...astra, "ultra"] },
+		];
+		const { conversations } = service({}, undefined, null, { models: () => listed });
+		const models = await conversations.models("acc-1");
+		expect(models.find((model) => model.id === "gpt-6.3-astra")?.thinkingLevels).toEqual(astra);
+		expect(models.find((model) => model.id === "opus")?.thinkingLevels).toEqual(["off", ...astra]);
+	});
+
 	it("lists the models in that order, so the composer reads a no-model task's levels off the head (review 2678 S2)", async () => {
 		const listed = [
 			{ provider: "openai-codex", id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },

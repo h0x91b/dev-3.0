@@ -1022,6 +1022,12 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.plain).toEqual({ outcome: "settled", efforts: [null] });
 	});
 
+	it("lists every effort level pi's Astra takes and sends each one as pi maps it, max included", () => {
+		const { astra } = output<{ astra: { levels: string[]; wire: Record<string, string | null> } }>("thinking-level");
+		expect(astra.levels).toEqual(["minimal", "low", "medium", "high", "xhigh", "max"]);
+		expect(astra.wire).toEqual({ minimal: "low", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" });
+	});
+
 	it("edits the newest message on a branch of its own, keeping earlier requests and the replaced reply's spend (H8 item 8)", () => {
 		type Users = { text: string; edited: boolean }[];
 		const out = output<{
@@ -1718,6 +1724,7 @@ describe("account models (H8)", () => {
 	type AccountModels = {
 		models: string[];
 		names: Record<string, string>;
+		astraLevels: string[] | null;
 		codexRequests: { url: string; authorization: string; accountId: string }[];
 		access: string;
 		hiddenError?: string;
@@ -1733,6 +1740,8 @@ describe("account models (H8)", () => {
 		const { models, names, codexRequests, access } = output<AccountModels>("account-models");
 		expect(models.filter((model) => model.startsWith("openai-codex/"))).toEqual(["openai-codex/gpt-6.3-astra", "openai-codex/gpt-6.2-sol"]);
 		expect(names["gpt-6.3-astra"]).toBe("GPT-6.3 Astra");
+		// The live list copies pi's own Astra, so the newest one keeps every effort level up to max.
+		expect(output<AccountModels>("account-models").astraLevels).toEqual(["minimal", "low", "medium", "high", "xhigh", "max"]);
 		expect(codexRequests[0]).toEqual({
 			url: expect.stringMatching(/^\/backend-api\/codex\/models\?client_version=\d+\.\d+\.\d+$/),
 			authorization: `Bearer ${access}`,
