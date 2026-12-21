@@ -2022,7 +2022,7 @@ describe("composer commands (H8 item 6)", () => {
 		it("counts the list price of API-key replies only: a subscription's replies are left out and said to be", async () => {
 			writeSession(entries);
 			const { conversations } = service({ signIns: () => [{ provider: "anthropic", type: "oauth" }, { provider: "openrouter-key", type: "api_key" }] });
-			expect(await conversations.usage(project, task)).toEqual({ tokens: { input: 20, output: 2, cacheRead: 0, cacheWrite: 0 }, contextTokens: 11, model: { provider: "openrouter-key", id: "m" }, costUsd: 0.5, subscription: true, replies: 2, freedTokens: 0 });
+			expect(await conversations.usage(project, task)).toEqual({ tokens: { input: 20, output: 2, cacheRead: 0, cacheWrite: 0 }, contextTokens: 11, model: { provider: "openrouter-key", id: "m" }, costUsd: 0.5, subscription: true, replies: 2, freedTokens: 0, contextFreed: 0 });
 		});
 
 		it("has no cost at all when every reply ran on a subscription, and the full cost on API keys", async () => {
@@ -2227,6 +2227,25 @@ describe("turn stats (parity W1)", () => {
 		await vi.waitFor(() => expect(lastStats()?.usage).toMatchObject({ contextTokens: null, replies: 1 }));
 		expect(statsPushes().map((push) => push.stats.phase)).toContainEqual({ kind: "compacting" });
 		expect(lastStats().stats.phase).toBeUndefined();
+		release();
+		await settledPushes();
+	});
+
+	it("reads the context again as soon as a context edit is committed, before the next reply (live meter)", async () => {
+		const result = { type: "message", id: "r1", parentId: "a1", timestamp: "t", message: { role: "toolResult", toolCallId: "c1", toolName: "bash", content: [{ type: "text", text: "x".repeat(4_000) }] } };
+		const asked = { ...reply("a2", "r1", usageOf(5_000, 40, 0, 0)), message: { ...reply("a2", "r1", usageOf(5_000, 40, 0, 0)).message, content: [{ type: "toolCall", id: "c2", name: "context_edit", arguments: {} }] } };
+		const committed = { type: "context_edit", id: "e1", parentId: "x2", timestamp: "t", targetId: "r1", replacement: null };
+		writeSession([reply("a1", "u1", usageOf(100, 0, 0, 0)), result, asked, { type: "message", id: "x2", parentId: "a2", timestamp: "t", message: { role: "toolResult", toolCallId: "c2", toolName: "context_edit", content: [] } }, committed]);
+		const { conversations } = service({}, undefined, null, {
+			// pi emits these right after it appends the batch, before it sends the next request; no reply event comes with them.
+			events: [{ type: "entry_appended", entry: { type: "custom", customType: "dev3-context-fold" } }, { type: "entry_appended", entry: committed }],
+		});
+		const reads = vi.spyOn(conversations, "usage");
+		await conversations.send(project, task, "go");
+		await vi.waitFor(() => expect(lastStats()?.usage).toMatchObject({ contextTokens: 5_040, contextFreed: 1_000 }));
+		// The turn's baseline and the edit: the custom entry beside it reads nothing of its own.
+		expect(reads).toHaveBeenCalledTimes(2);
+		expect(lastStats().stats.modelCalls).toBe(0);
 		release();
 		await settledPushes();
 	});

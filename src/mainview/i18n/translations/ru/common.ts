@@ -1067,7 +1067,6 @@ const common = {
 	"taskDock.hide": "Скрыть боковые панели",
 	"taskDock.show": "Показать боковые панели",
 	"taskDock.showUnseen": "Показать боковые панели: есть новое",
-	"taskDock.showShort": "Панели",
 	"taskDock.showWaiting_one": "{count} ждёт",
 	"taskDock.showWaiting_few": "{count} ждут",
 	"taskDock.showWaiting_many": "{count} ждут",

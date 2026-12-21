@@ -1,5 +1,7 @@
 # Hold unsolicited dialogs until the user is idle
 
+Partly superseded on 2026-12-20 by `decisions/2026/12/20/bound-launch-dialog-quiet-wait.md`: a launch request waits for 15 s of quiet only during its first 15 s, then a 2 s pause is enough, and at 45 s it opens regardless. Secrets and destructive asks keep the rule below.
+
 Partly superseded on 2026-12-19 by `decisions/2026/12/19/hold-unsolicited-dialogs-under-full-screen-viewers.md`: a full-screen viewer also holds every new turn, queued launch ids stay held under it whatever the input clock says, and the lone merge-completion offer now waits for the viewer too.
 
 Partly superseded on 2026-12-16 by `decisions/2026/12/16/stack-agent-requests-in-one-dialog.md`: agent confirms waiting at once share one dialog and one turn, so the next one shows in place without its own 15 s window. Launch/secret requests still wait their own.

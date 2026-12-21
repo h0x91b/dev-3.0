@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef } from "react";
 import type { HarnessUsage } from "../../shared/harness-conversation";
-import { useT } from "../i18n";
+import { type TFunction, useT } from "../i18n";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
 import { formatTokens, formatUsd } from "./composer-commands";
 import { TOUCH_TARGET } from "./touch-target";
@@ -8,9 +8,32 @@ import { TOUCH_TARGET } from "./touch-target";
 /** At this share of the window used, the meter turns red: pi compacts well before it on the defaults. */
 const CONTEXT_DANGER_PERCENT = 90;
 
+/**
+ * What the context holds now: the newest reply's measure, less what the agent's edits committed since took out.
+ * Only the reply's figure is measured; after an edit it is an estimate until the next reply measures again.
+ */
+export function liveContext(usage: HarnessUsage | null): { tokens: number; estimated: boolean } | null {
+	if (!usage || usage.contextTokens === null) return null;
+	return { tokens: Math.max(0, usage.contextTokens - usage.contextFreed), estimated: usage.contextFreed > 0 };
+}
+
 export function contextPercent(usage: HarnessUsage | null, contextWindow: number | undefined): number | null {
-	if (!usage || usage.contextTokens === null || !contextWindow) return null;
-	return Math.min(100, Math.round((usage.contextTokens / contextWindow) * 100));
+	const context = liveContext(usage);
+	if (!context || !contextWindow) return null;
+	return Math.min(100, Math.round((context.tokens / contextWindow) * 100));
+}
+
+/** An estimate reads "~", as every rough count in the harness does. */
+const approx = (estimated: boolean, value: string) => (estimated ? `~${value}` : value);
+
+/** The "Context" row of the usage panels: used of the window and what is left, or that it is not known yet. */
+export function contextSummary(t: TFunction, usage: HarnessUsage, contextWindow: number | undefined): string {
+	const context = liveContext(usage);
+	if (!context) return t("harness.sessionContextUnknown");
+	const percent = contextPercent(usage, contextWindow);
+	const used = approx(context.estimated, formatTokens(context.tokens));
+	if (!contextWindow || percent === null) return used;
+	return t("harness.sessionContextOf", { used, window: formatTokens(contextWindow), percent: approx(context.estimated, String(100 - percent)) });
 }
 
 /**
@@ -72,11 +95,14 @@ function Separator() {
 	);
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+function Row({ label, value, hint }: { label: string; value: string; hint?: string }) {
 	return (
 		<div className="flex items-baseline justify-between gap-2.5 px-2.5 py-[5px]">
-			<dt className="text-fg-2">{label}</dt>
-			<dd className="text-end tabular-nums text-fg">{value}</dd>
+			<dt className="shrink-0 text-fg-2">{label}</dt>
+			<dd className="text-end tabular-nums text-fg">
+				{value}
+				{hint && <span className="mt-0.5 block text-xs text-fg-muted text-pretty">{hint}</span>}
+			</dd>
 		</div>
 	);
 }
@@ -114,9 +140,11 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 
 	const percent = contextPercent(usage, contextWindow);
 	const left = percent === null ? null : 100 - percent;
+	const context = liveContext(usage);
+	const estimated = context?.estimated === true;
 	// The number is what fills the context, or none while that is unknown (right after a compaction): the session's
 	// total, cache reads and all, lives in the panel and never stands in for it (review 2720 W1).
-	const tokens = usage?.contextTokens != null ? formatTokens(usage.contextTokens) : null;
+	const tokens = context ? approx(estimated, formatTokens(context.tokens)) : null;
 	const cost = usage?.costUsd != null ? `$${formatUsd(usage.costUsd)}` : null;
 	const danger = percent !== null && percent >= CONTEXT_DANGER_PERCENT;
 	const failed = usage === null && usageError !== null;
@@ -145,9 +173,10 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 				{spent && tokens !== null && left !== null && <Separator />}
 				{left !== null && (
 					<span className={`whitespace-nowrap ${danger ? "text-danger" : ""}`}>
-						<LeftWords text={t("harness.meterLeft", { percent: String(left) })} />
+						<LeftWords text={t("harness.meterLeft", { percent: approx(estimated, String(left)) })} />
 					</span>
 				)}
+				{estimated && <span className="sr-only">{t("harness.meterEstimated")}</span>}
 				{cost !== null && spent && (tokens !== null || left !== null) && <Separator />}
 				{cost !== null && spent && <span className={NARROW_SR}>{cost}</span>}
 			</button>
@@ -175,16 +204,7 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 								</div>
 							)}
 							<dl className="flex flex-col">
-								<Row
-									label={t("harness.sessionContext")}
-									value={
-										usage.contextTokens === null
-											? t("harness.sessionContextUnknown")
-											: contextWindow && left !== null
-												? t("harness.sessionContextOf", { used: formatTokens(usage.contextTokens), window: formatTokens(contextWindow), percent: String(left) })
-												: formatTokens(usage.contextTokens)
-									}
-								/>
+								<Row label={t("harness.sessionContext")} value={contextSummary(t, usage, contextWindow)} hint={estimated ? t("harness.sessionContextEstimated") : undefined} />
 								<Row label={t("harness.sessionTokens")} value={formatTokens(totalTokens(usage))} />
 								<Row
 									label={t("harness.sessionTokenSplit")}

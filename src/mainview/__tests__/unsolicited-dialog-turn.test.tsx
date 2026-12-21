@@ -10,10 +10,10 @@ import { useOverlayLayer } from "../utils/useOverlayLayer";
 import AgentRequestDialogScope from "../components/AgentRequestDialogScope";
 import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { artifactInputSeen, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
-import { UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, unsolicitedDialogOnScreen, useHoldUnsolicitedDialogs, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
+import { LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, unsolicitedDialogOnScreen, useHoldUnsolicitedDialogs, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 
-function Probe({ id, enabled = true, waitForQuiet = true }: { id: string | null; enabled?: boolean; waitForQuiet?: boolean }) {
-	const turn = useUnsolicitedDialogTurn(id, enabled, false, { waitForQuiet });
+function Probe({ id, enabled = true, waitForQuiet = true, boundedWait = false }: { id: string | null; enabled?: boolean; waitForQuiet?: boolean; boundedWait?: boolean }) {
+	const turn = useUnsolicitedDialogTurn(id, enabled, false, { waitForQuiet, boundedWait });
 	return turn ? <div role="dialog">{id}</div> : null;
 }
 
@@ -494,5 +494,89 @@ describe("while a full-screen viewer is open", () => {
 		expect(agentRequestsHeldForInput()).toEqual(["launch-1", "batch-launch-2"]);
 		rerender(<Viewer open={false} />);
 		expect(agentRequestsHeldForInput()).toEqual([]);
+	});
+});
+
+/**
+ * 2026-12-20: a coordinator's `dev3 task move --status in-progress` blocked for 1m58s while the
+ * user worked in its harness conversation — composing, expanding tool calls — and never paused
+ * for 15 s, so the launch dialog stayed queued and its host held the auto-approval the whole time.
+ */
+describe("a launch request while the user keeps working in the app", () => {
+	/** Composer keystrokes and clicks on folds, one every `everyMs`, for `forMs`. */
+	function keepWorking(everyMs: number, forMs: number) {
+		for (let t = 0; t < forMs; t += everyMs) {
+			typeInTerminal();
+			advance(everyMs);
+		}
+	}
+
+	it("reproduces the stall without the bound: a user active every 5 s never gets the dialog", () => {
+		typeInTerminal();
+		render(<Probe id="secret" />);
+		keepWorking(5_000, 120_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("still opens at once on a page nobody touched", () => {
+		render(<Probe id="launch" boundedWait />);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("keeps the full quiet window for its first 15 s, then opens at the user's first short pause", () => {
+		typeInTerminal();
+		queuedAgentRequests.ids = ["launch"];
+		render(<Probe id="launch" boundedWait />);
+		// Pauses of 1.5 s: never 15 s of quiet, never the 2 s pause either.
+		keepWorking(1_500, 15_000);
+		typeInTerminal();
+		expect(screen.queryByRole("dialog")).toBeNull();
+		// Still held for the user's sake: the host must not approve it unseen.
+		expect(agentRequestsHeldForInput()).toEqual(["launch"]);
+
+		advance(LAUNCH_DIALOG_SHORT_PAUSE_MS - 100);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(100);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("opens at 45 s even if the user never pauses for 2 s", () => {
+		typeInTerminal();
+		render(<Probe id="launch" boundedWait />);
+		keepWorking(1_000, LAUNCH_DIALOG_MAX_WAIT_MS - 1_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		keepWorking(1_000, 1_000);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("stops holding the auto-approval once the bound lets the dialog through", () => {
+		typeInTerminal();
+		queuedAgentRequests.ids = ["launch", "launch-2"];
+		render(<Probe id={null} />);
+		render(<Probe id="launch" boundedWait enabled={false} />);
+		keepWorking(1_000, LAUNCH_DIALOG_MAX_WAIT_MS - 1_000);
+		expect(agentRequestsHeldForInput()).toEqual(["launch", "launch-2"]);
+		advance(1_000);
+		expect(agentRequestsHeldForInput()).toEqual([]);
+	});
+
+	it("does not shorten anything under a full-screen viewer: the dialog would draw below it", () => {
+		queuedAgentRequests.ids = ["launch"];
+		const { rerender } = render(<><Viewer /><Probe id="launch" boundedWait /></>);
+		advance(LAUNCH_DIALOG_MAX_WAIT_MS * 2);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(agentRequestsHeldForInput()).toEqual(["launch"]);
+		rerender(<><Viewer open={false} /><Probe id="launch" boundedWait /></>);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("restarts the wait for a request that comes back later", () => {
+		typeInTerminal();
+		const { rerender } = render(<Probe id="launch" boundedWait />);
+		keepWorking(1_000, 30_000);
+		rerender(<Probe id={null} boundedWait />);
+		rerender(<Probe id="launch" boundedWait />);
+		keepWorking(1_000, 20_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 });

@@ -58,7 +58,10 @@ export function AgentBatchRequestHost({ answer, onApproved }: { answer: BatchAns
 		return () => clearTimeout(timer);
 	}, [current, complete, settledId]);
 	const ready = current !== null && (complete || settledId === current.id);
-	const onScreen = useUnsolicitedDialogTurn(ready ? `batch:${current.id}` : null, true, true);
+	// An all-launch batch waits for a pause only so long, like a lone launch; one that destroys work keeps the full rule.
+	const onScreen = useUnsolicitedDialogTurn(ready ? `batch:${current.id}` : null, true, true, {
+		boundedWait: current !== null && current.rows.every((r) => r.kind === "launch"),
+	});
 
 	// Launch rows still waiting for the turn are held for an active user, like the launch queue.
 	useEffect(() => {
