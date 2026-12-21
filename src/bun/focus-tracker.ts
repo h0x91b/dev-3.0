@@ -79,7 +79,7 @@ export function shouldCreditFocus(
 
 type ClientBeat = Pick<
 	RendererBeat,
-	"clientId" | "visible" | "desktop" | "focused" | "inputIdleMs" | "artifactInputIdleMs" | "projectId" | "taskId"
+	"clientId" | "visible" | "desktop" | "focused" | "inputIdleMs" | "artifactInputIdleMs" | "typingIdleMs" | "projectId" | "taskId"
 >;
 
 /** clientId → its latest heartbeat and when it arrived (host clock). */
@@ -120,6 +120,21 @@ export function sampleClients(now: number): ClientSample[] {
 		});
 	}
 	return samples;
+}
+
+/**
+ * Milliseconds until no window or remote tab still beating has seen a key or click for `windowMs`; 0 = quiet now.
+ * A page that cannot say (older build, never touched) counts as quiet. Feeds the restart gate's typing guard.
+ */
+export function msUntilClientsQuiet(windowMs: number, now: number): number {
+	let wait = 0;
+	for (const { beat, at } of clientBeats.values()) {
+		if (now - at > CLIENT_STALE_MS) continue;
+		const idle = beat.typingIdleMs;
+		if (typeof idle !== "number" || !Number.isFinite(idle)) continue;
+		wait = Math.max(wait, windowMs - (Math.max(0, idle) + Math.max(0, now - at)));
+	}
+	return Math.max(0, wait);
 }
 
 /** Test seam: each suite starts with no clients. */

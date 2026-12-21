@@ -1,7 +1,7 @@
 import { api, isElectrobun } from "./rpc";
 import { artifactActivity, artifactIdleMs } from "./artifact-activity";
 import { session } from "./terminal-session-stats";
-import { userInput } from "./user-input-activity";
+import { msSinceTyping, userInput } from "./user-input-activity";
 import { agentRequestsHeldForInput } from "./unsolicited-dialog-turn";
 
 /**
@@ -16,6 +16,9 @@ import { agentRequestsHeldForInput } from "./unsolicited-dialog-turn";
 
 /** Keep in lockstep with HEARTBEAT_INTERVAL_MS in bun/renderer-watchdog.ts. */
 const INTERVAL_MS = 2_000;
+/** Typing that follows a beat by less than this is already covered by it: the restart's quiet window is 30 s. */
+const TYPING_BEAT_MIN_GAP_MS = 1_000;
+const TYPING_EVENTS = ["keydown", "input", "pointerdown"] as const;
 
 /**
  * The task this page shows, kept current by App.tsx. The beat carries it so the
@@ -66,6 +69,7 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 					// Input inside an artifact iframe reaches us only as a message its own script could forge,
 					// so it travels apart and the backend uses it only where host HID idle is unknown.
 					artifactInputIdleMs: Math.max(0, at - artifactActivity.lastInputAt),
+					typingIdleMs: msSinceTyping(at),
 					projectId: onScreen.projectId,
 					taskId: onScreen.taskId,
 					// The beat is the hold's lease (10 s on the host); auto-approval is a minute or more, so 2 s of lag is harmless.
@@ -78,6 +82,15 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 	}
 
 	const timer = setInterval(beat, INTERVAL_MS);
+	// A key or click beats at once (at most once a second), so a pending restart never misses the user starting to type.
+	let lastTypingBeatAt = 0;
+	function onTyping() {
+		const now = Date.now();
+		if (now - lastTypingBeatAt < TYPING_BEAT_MIN_GAP_MS) return;
+		lastTypingBeatAt = now;
+		setTimeout(beat, 0);
+	}
+	for (const type of TYPING_EVENTS) window.addEventListener(type, onTyping, { capture: true, passive: true });
 	// Say goodbye on the way out. A closed or reloaded window falls silent exactly
 	// like a frozen one, and without this line every window close would read as the
 	// freeze the backend is watching for. `pagehide` fires where `unload` does not
@@ -103,6 +116,7 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 		clearInterval(timer);
 		if (frame !== null) cancelAnimationFrame(frame);
 		document.removeEventListener("visibilitychange", onVisibilityChange);
+		for (const type of TYPING_EVENTS) window.removeEventListener(type, onTyping, { capture: true });
 		window.removeEventListener("pagehide", onPageHide);
 	};
 }

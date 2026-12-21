@@ -25,8 +25,9 @@ What it does:
   Cloudflare tunnel to the replacement. Detached helper restarts preserve tmux
   agents and the browser session. A systemd or container supervisor can terminate
   running agents, so wait for them before applying a manual update. A dev3 Agent
-  chat that is working is never cut off: the server answers at once, installs and
-  restarts by itself once every one of them is done (cancel it from the Update chip).
+  turn that is running is never cut off: the server answers at once, installs and
+  restarts by itself once every one of them is done and nobody has typed in the
+  app for 30 seconds (cancel it from the Update chip).
 
   With no server running, the files are simply replaced and nothing restarts.
 

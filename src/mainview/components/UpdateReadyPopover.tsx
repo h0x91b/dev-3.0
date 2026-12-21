@@ -80,6 +80,8 @@ interface UpdateReadyPopoverProps {
 	agentsWorking?: number;
 	/** Set while a requested restart waits for that many chats; the panel offers Cancel instead of Restart. */
 	waitingForAgents?: number | null;
+	/** The chats are done; the restart waits for 30 s without typing. */
+	waitingForTyping?: boolean;
 	onCancelRestart?: () => void;
 	onRestart: () => void;
 	onSeeAllChanges: () => void;
@@ -101,6 +103,7 @@ export default function UpdateReadyPopover({
 	keepsRemoteLink = false,
 	agentsWorking = 0,
 	waitingForAgents = null,
+	waitingForTyping = false,
 	onCancelRestart,
 	onRestart,
 	onSeeAllChanges,
@@ -134,9 +137,12 @@ export default function UpdateReadyPopover({
 				<p className="text-fg-3 text-xs">{t("update.remoteLinkSurvives")}</p>
 			)}
 			{waitingForAgents !== null ? (
-				<p className="text-fg-2 text-xs" role="status" data-testid="update-waiting-for-agents">
-					{t.plural("update.waitingBody", waitingForAgents)}
-				</p>
+				<>
+					<p className="text-fg-2 text-xs" role="status" data-testid="update-waiting-for-agents">
+						{waitingForTyping ? t("update.waitingTypingBody") : t.plural("update.waitingBody", waitingForAgents)}
+					</p>
+					<p className="text-fg-3 text-xs" data-testid="update-unsent-draft-warning">{t("update.unsentDraftWarning")}</p>
+				</>
 			) : agentsWorking > 0 && (
 				<p className="text-fg-3 text-xs" data-testid="update-agents-wait-note">
 					{t.plural("update.agentsWorkingNote", agentsWorking)}

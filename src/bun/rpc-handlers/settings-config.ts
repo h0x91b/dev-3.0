@@ -50,7 +50,8 @@ import { copyHomeDataIntoProject, copyProjectDataToHome } from "../project-stora
 import { projectTasksFile, storesInProject } from "../../shared/project-storage";
 import { withFileLock } from "../file-lock";
 import { recordStorageSwitch } from "../project-storage-live";
-import { restartGate, restartWhenIdle } from "../restart-gate";
+import { RESTART_TYPING_QUIET_MS, restartGate, restartWhenIdle } from "../restart-gate";
+import { msUntilClientsQuiet } from "../focus-tracker";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import type { RestartWaitState } from "../../shared/restart-wait";
 import { extractConfigFromParams, getPushMessage, getSystemRequirements, log, pushCliToast, resolveBinaryPath, setFocusMode } from "./shared";
@@ -749,6 +750,8 @@ function cancelPendingRestart(): { cancelled: boolean } {
 
 // Every window follows the gate: the update chip says what the restart waits for, and a failed one is shown.
 restartGate.subscribe((state) => getPushMessage()?.("restartWaitChanged", state));
+// A restart that waited, or that nobody clicked for, also waits until no window or remote tab has typed for 30 s.
+restartGate.setQuietProbe((now) => msUntilClientsQuiet(RESTART_TYPING_QUIET_MS, now));
 
 /**
  * What the update popover needs to warn before restarting: whether this is a

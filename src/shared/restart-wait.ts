@@ -13,6 +13,8 @@ export interface RestartWaitState {
 	phase: RestartPhase;
 	/** dev3 Agent conversations working right now, in every project; a background chat counts as its own. */
 	working: number;
+	/** No dev3 Agent work is left, and the restart now waits for the user to stop typing for 30 seconds. */
+	typing: boolean;
 	source: RestartSource | null;
 	/** Epoch ms the pending restart was first asked for. */
 	since: number | null;
@@ -20,4 +22,4 @@ export interface RestartWaitState {
 	failure: { message: string; at: number } | null;
 }
 
-export const IDLE_RESTART_WAIT: RestartWaitState = { phase: "idle", working: 0, source: null, since: null, failure: null };
+export const IDLE_RESTART_WAIT: RestartWaitState = { phase: "idle", working: 0, typing: false, source: null, since: null, failure: null };

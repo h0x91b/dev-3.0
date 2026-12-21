@@ -1,7 +1,8 @@
 /**
  * The one place an app restart waits for dev3 Agent work (decisions/2026/12/21/restart-waits-for-dev3-agent-work.md).
  * Work takes a lease; a restart asked for while any lease is out waits, and runs once the last one goes. The gate seals
- * in that same tick, so no turn starts between "nothing works" and the restart. There is no timeout: nothing is cut off.
+ * in that same tick, so no turn starts between "nothing works" and the restart. There is no timeout: no turn is cut off.
+ * A restart that waited also waits for the user to stop typing (`untilQuiet`), and keeps taking work while it does.
  */
 import { createLogger } from "./logger";
 import { IDLE_RESTART_WAIT, type RestartSource, type RestartWaitState } from "../shared/restart-wait";
@@ -10,6 +11,15 @@ const log = createLogger("restart-gate");
 
 /** A restart that reported success but left this process alive this long did not happen: the gate opens again. */
 export const RESTART_STUCK_MS = 3 * 60_000;
+/** The same quiet window the renderer's update countdown waits for (`UPDATE_RESTART_QUIET_MS` in GlobalHeader). */
+export const RESTART_TYPING_QUIET_MS = 30_000;
+/** Floor for re-checking the typing guard, so a probe that keeps answering "a moment" cannot spin. */
+const QUIET_RECHECK_MIN_MS = 250;
+/**
+ * Restarts nobody clicked for: they check the typing even with no work at all. A click or `dev3 update` is the user
+ * at the controls, so it runs at once; any restart that had to wait checks the typing before it runs.
+ */
+const UNATTENDED_SOURCES: ReadonlySet<RestartSource> = new Set(["update-auto", "update-silent"]);
 
 export interface Lease {
 	/** Idempotent. */
@@ -41,6 +51,13 @@ interface Pending {
 	perform: () => Promise<{ restarting: boolean; message?: string }>;
 }
 
+export interface RestartGateClock {
+	now: () => number;
+	stuckMs: number;
+	/** Milliseconds until nobody has typed for the quiet window; 0 = quiet. The host reads every window's heartbeat. */
+	untilQuiet?: (now: number) => number;
+}
+
 export class RestartGate {
 	private leases = new Map<string, number>();
 	private pending: Pending | null = null;
@@ -49,8 +66,18 @@ export class RestartGate {
 	private afterUnseal = new Map<string, () => void>();
 	private listeners = new Set<(state: RestartWaitState) => void>();
 	private stuckTimer: ReturnType<typeof setTimeout> | null = null;
+	private quietTimer: ReturnType<typeof setTimeout> | null = null;
+	private typing = false;
+	private untilQuiet: (now: number) => number;
 
-	constructor(private readonly clock: { now: () => number; stuckMs: number } = { now: Date.now, stuckMs: RESTART_STUCK_MS }) {}
+	constructor(private readonly clock: RestartGateClock = { now: Date.now, stuckMs: RESTART_STUCK_MS }) {
+		this.untilQuiet = clock.untilQuiet ?? (() => 0);
+	}
+
+	/** The host wires its heartbeat reading in here (`settings-config.ts`). */
+	setQuietProbe(probe: (now: number) => number): void {
+		this.untilQuiet = probe;
+	}
 
 	/** New work: a lease, or null while the restart runs. Same-tick with the check, so it cannot race the seal. */
 	admit(key: string): Lease | null {
@@ -78,7 +105,14 @@ export class RestartGate {
 
 	state(): RestartWaitState {
 		if (!this.pending) return { ...IDLE_RESTART_WAIT, working: this.leases.size, failure: this.failure };
-		return { phase: this.sealed ? "restarting" : "waiting", working: this.leases.size, source: this.pending.source, since: this.pending.since, failure: this.failure };
+		return {
+			phase: this.sealed ? "restarting" : "waiting",
+			working: this.leases.size,
+			typing: !this.sealed && this.typing && this.leases.size === 0,
+			source: this.pending.source,
+			since: this.pending.since,
+			failure: this.failure,
+		};
 	}
 
 	subscribe(listener: (state: RestartWaitState) => void): () => void {
@@ -93,20 +127,24 @@ export class RestartGate {
 			return { state: "joined", working: this.leases.size, phase: this.sealed ? "restarting" : "waiting" };
 		}
 		this.pending = { source: request.source, since: this.clock.now(), perform: request.perform };
-		if (this.leases.size === 0) {
+		if (this.leases.size === 0 && !(UNATTENDED_SOURCES.has(request.source) && this.untilQuiet(this.clock.now()) > 0)) {
 			log.info("Restarting now: no dev3 Agent work", { source: request.source });
 			return { state: "now", result: this.seal(false) as Promise<T> };
 		}
-		log.info("Restart waits for dev3 Agent work", { source: request.source, working: this.leases.size });
-		this.notify();
+		if (this.leases.size === 0) this.fireWhenQuiet();
+		else {
+			log.info("Restart waits for dev3 Agent work", { source: request.source, working: this.leases.size });
+			this.notify();
+		}
 		return { state: "deferred", working: this.leases.size };
 	}
 
 	/** Drops a restart that still waits. False once it runs: by then it cannot be taken back. */
 	cancel(): boolean {
 		if (!this.pending || this.sealed) return false;
-		log.info("Pending restart cancelled", { source: this.pending.source, working: this.leases.size });
+		log.info("Pending restart cancelled", { source: this.pending.source, working: this.leases.size, typing: this.typing });
 		this.pending = null;
+		this.stopQuietWait();
 		this.notify();
 		return true;
 	}
@@ -115,6 +153,7 @@ export class RestartGate {
 	resetForTests(): void {
 		if (this.stuckTimer) clearTimeout(this.stuckTimer);
 		this.stuckTimer = null;
+		this.stopQuietWait();
 		this.leases.clear();
 		this.pending = null;
 		this.sealed = false;
@@ -124,7 +163,11 @@ export class RestartGate {
 
 	private take(key: string): Lease {
 		this.leases.set(key, (this.leases.get(key) ?? 0) + 1);
-		if (this.leases.get(key) === 1 && this.pending) this.notify();
+		if (this.leases.get(key) === 1 && this.pending) {
+			// Work arriving during the typing wait is waited for again; its release looks at the typing anew.
+			this.stopQuietWait();
+			this.notify();
+		}
 		let released = false;
 		return {
 			release: () => {
@@ -137,12 +180,41 @@ export class RestartGate {
 				}
 				this.leases.delete(key);
 				if (!this.pending) return;
-				if (this.leases.size === 0 && !this.sealed) {
-					log.info("Last dev3 Agent work ended: restarting", { source: this.pending.source });
-					void this.seal(true).catch(() => {});
-				} else this.notify();
+				if (this.leases.size === 0 && !this.sealed) this.fireWhenQuiet();
+				else this.notify();
 			},
 		};
+	}
+
+	/**
+	 * The deferred restart's last step. While someone types it stays open (new turns still start, cancel still works)
+	 * and looks again later; once quiet it seals in this same tick, so no turn slips in between the check and the seal.
+	 */
+	private fireWhenQuiet(): void {
+		if (!this.pending || this.sealed || this.leases.size > 0) return;
+		const wait = this.untilQuiet(this.clock.now());
+		if (wait > 0) {
+			if (this.quietTimer) clearTimeout(this.quietTimer);
+			this.quietTimer = setTimeout(() => {
+				this.quietTimer = null;
+				this.fireWhenQuiet();
+			}, Math.max(QUIET_RECHECK_MIN_MS, wait));
+			(this.quietTimer as { unref?: () => void }).unref?.();
+			if (this.typing) return;
+			log.info("dev3 Agent work ended: the restart waits for typing to stop", { source: this.pending.source, waitMs: wait });
+			this.typing = true;
+			this.notify();
+			return;
+		}
+		this.stopQuietWait();
+		log.info("Last dev3 Agent work ended and nobody types: restarting", { source: this.pending.source });
+		void this.seal(true).catch(() => {});
+	}
+
+	private stopQuietWait(): void {
+		if (this.quietTimer) clearTimeout(this.quietTimer);
+		this.quietTimer = null;
+		this.typing = false;
 	}
 
 	/** Seals synchronously, then runs the restart. `deferred`: nobody awaits it, so a failure is reported here. */

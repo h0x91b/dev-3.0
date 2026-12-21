@@ -2265,6 +2265,8 @@ export type AppRPCSchema = {
 					inputIdleMs?: number;
 					/** Since input inside an artifact iframe, which the artifact's script could forge. */
 					artifactInputIdleMs?: number;
+					/** Since the last key or click, 0 while a key is held, null when untouched: a pending restart waits on it. */
+					typingIdleMs?: number | null;
 					/** On screen, so focus time is credited per window instead of to the last route reported. */
 					projectId?: string | null;
 					taskId?: string | null;

@@ -258,4 +258,35 @@ describe("app restart waits for dev3 Agent turns", () => {
 		running.get("t1")!.finish();
 		running.get("t2")!.finish();
 	});
+
+	it("someone typing when the last turn ends: no restart yet, a new message still runs, then one restart once quiet", async () => {
+		let typing = false;
+		const gate = new RestartGate({ now: Date.now, stuckMs: 60_000, untilQuiet: () => (typing ? 300 : 0) });
+		const conversations = host(gate);
+		await conversations.send(p1, t1, "build it");
+		await conversations.send(p2, t2, "test it");
+		const updater = fakeUpdater();
+		gate.requestRestart({ source: "update-auto", perform: updater });
+
+		running.get("t1")!.finish();
+		await ended("t1");
+		typing = true;
+		running.get("t2")!.finish();
+		await ended("t2");
+		expect(gate.state()).toMatchObject({ phase: "waiting", working: 0, typing: true });
+		expect(gate.isSealed()).toBe(false);
+
+		// The user sends what they were typing: it starts a turn, it is not queued behind the restart.
+		await conversations.send(p1, t1, "and the docs");
+		await turnRuns("t1");
+		expect(queued(p1, "t1")).toEqual([]);
+		typing = false;
+		await new Promise((resolve) => setTimeout(resolve, 700));
+		expect(updater).not.toHaveBeenCalled();
+
+		running.get("t1")!.finish();
+		await ended("t1", 2);
+		await vi.waitFor(() => expect(updater).toHaveBeenCalledOnce());
+		expect(gate.isSealed()).toBe(true);
+	});
 });

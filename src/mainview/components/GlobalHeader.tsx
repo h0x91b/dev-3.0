@@ -164,6 +164,9 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	// The host holds a restart off while dev3 Agent chats work and runs it by itself after them.
 	const restartWait = useRestartWait();
 	const waitingForAgents = restartWait.phase === "waiting" ? restartWait.working : null;
+	// The chats are done and the host now waits for 30 s without typing in any window.
+	const waitingForTyping = restartWait.phase === "waiting" && restartWait.typing;
+	const waitingLabel = waitingForTyping ? t("update.waitingTypingBody") : t.plural("update.waitingBody", waitingForAgents ?? 0);
 	const highlightHelp = !helpDiscovered && !tourRunning && !suppressHelpCallout && HELP_ATTRACTOR_SCREENS.has(route.screen);
 	const privacy = useProjectPrivacy();
 	const { file: spacesFile } = useSpaces();
@@ -254,6 +257,11 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	useEffect(() => {
 		if (updateVersion && !restarting && waitingForAgents === null) setShowToast(true);
 	}, [updateAnnouncement]);
+
+	// A restart asked for elsewhere (another window, the countdown, a reload mid-wait) owns the moment: the prompt goes.
+	useEffect(() => {
+		if (restartWait.phase !== "idle") dismissToast();
+	}, [restartWait.phase]);
 
 	// A restart that ran after its wait has nobody awaiting it: its failure is told here, once.
 	useEffect(() => {
@@ -474,11 +482,10 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 			await api.request.saveLastRoute({ route: JSON.stringify(route) });
 			const outcome = await api.request.applyUpdate({ automatic });
 			// dev3 Agent chats are working: the host restarts once they finish, the chip follows it.
+			// The chip then follows the host's state: waiting, or the restart already under way.
 			if (outcome && typeof outcome.waiting === "number") {
-				if (outcome.waiting > 0) {
-					setRestarting(false);
-					if (!automatic) toast.info(t.plural("update.waitingBody", outcome.waiting), { source: "update" });
-				}
+				setRestarting(false);
+				if (!automatic && outcome.waiting > 0) toast.info(t.plural("update.waitingBody", outcome.waiting), { source: "update" });
 				return;
 			}
 			// Installed, but this process is not being replaced (a foreground headless
@@ -1280,10 +1287,10 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 								disabled={restartRuns}
 								aria-busy={restartRuns || waitingForAgents !== null}
 								className={`header-anim flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent/15 text-accent transition-colors ${restartRuns ? "cursor-default" : waitingForAgents !== null ? "hover:bg-accent/25" : "hover:bg-accent/25 motion-safe:animate-pulse"}`}
-								aria-label={restartRuns ? busyLabel : waitingForAgents !== null ? t.plural("update.waitingBody", waitingForAgents) : t("update.readyTooltip", { version: updateVersion })}
+								aria-label={restartRuns ? busyLabel : waitingForAgents !== null ? waitingLabel : t("update.readyTooltip", { version: updateVersion })}
 							>
 								{restartRuns || waitingForAgents !== null ? <UpdateSpinner /> : <UpdateReadyIcon className="w-4 h-4" />}
-								<span className="text-micro font-semibold tabular-nums whitespace-nowrap">{restartRuns ? busyLabel : waitingForAgents !== null ? t.plural("update.waitingChip", waitingForAgents) : t("update.readyLabel")}</span>
+								<span className="text-micro font-semibold tabular-nums whitespace-nowrap">{restartRuns ? busyLabel : waitingForTyping ? t("update.waitingTypingChip") : waitingForAgents !== null ? t.plural("update.waitingChip", waitingForAgents) : t("update.readyLabel")}</span>
 							</button>
 					</Tooltip>
 						{showUpdateDropdown && (
@@ -1295,6 +1302,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 									workingTasks={restartContext?.workingTasks ?? 0}
 									agentsWorking={restartContext?.agentsWorking ?? 0}
 									waitingForAgents={waitingForAgents}
+									waitingForTyping={waitingForTyping}
 									onCancelRestart={cancelRestart}
 									keepsRemoteLink={restartContext?.headless ?? false}
 									onRestart={() => void handleRestart()}

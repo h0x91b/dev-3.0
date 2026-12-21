@@ -157,6 +157,13 @@ export function msUntilQuiet(windowMs: number, now: number, { includeAnswers }: 
 	return last === 0 ? 0 : Math.max(0, last + windowMs - now);
 }
 
+/** Since the last key or click, artifact included, as {@link msUntilQuiet} with answers counts it; 0 while a key is held, null when untouched. */
+export function msSinceTyping(now: number): number | null {
+	if (isWorkKeyHeld(now)) return 0;
+	const last = Math.max(userInput.lastDeliberateInputAt, artifactActivity.lastInputAt);
+	return last === 0 ? null : Math.max(0, now - last);
+}
+
 /**
  * `e` answered an agent-request dialog from outside its DOM (a portalled picker): take it
  * back off the work clock. Runs from React's capture phase, after the window listener above.

@@ -215,7 +215,7 @@ export const systemHandlers: Record<string, Handler> = {
 export function deferredUpdateMessage(waiting: number): string {
 	if (waiting === 0) return "A restart of this server is already under way.";
 	const what = waiting === 1 ? "1 dev3 Agent conversation is" : `${waiting} dev3 Agent conversations are`;
-	return `${what} still working, so nothing is interrupted: the update installs and the server restarts by itself once they finish. Cancel the wait from the Update chip in the app.`;
+	return `${what} still working, so the update waits instead of cutting their turns off: it installs and the server restarts by itself once they finish and nobody has typed in the app for 30 seconds. Cancel the wait from the Update chip in the app.`;
 }
 
 /** Project, worktree and trust of the checkout a `dev3 config` call targets. */

@@ -109,7 +109,7 @@ describe("startRendererHeartbeat", () => {
 		expect(open).toMatchObject({ artifactOpen: true });
 		expect(Object.keys(open).sort()).toEqual([
 			"animationFrameAgeMs", "artifactIdleMs", "artifactInputIdleMs", "artifactOpen", "clientId", "desktop", "focused", "frameErrorPanes",
-			"heldRequestIds", "hiddenSinceLastBeat", "inputIdleMs", "projectId", "sinceLastBeatMs", "taskId", "terminals", "viewport", "visible",
+			"heldRequestIds", "hiddenSinceLastBeat", "inputIdleMs", "projectId", "sinceLastBeatMs", "taskId", "terminals", "typingIdleMs", "viewport", "visible",
 		]);
 
 		artifactViewerClosed();
@@ -159,6 +159,25 @@ describe("startRendererHeartbeat", () => {
 		move(11, 10);
 		vi.advanceTimersByTime(2_000);
 		expect(lastIdle()).toBe(2_000);
+	});
+
+	it("reports the restart's typing idle and beats at once on a key, at most once a second", () => {
+		const last = () => heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0];
+		stop = startRendererHeartbeat("win-a");
+		expect(last().typingIdleMs).toBeNull();
+		vi.advanceTimersByTime(4_000);
+		const before = heartbeat.mock.calls.length;
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA" }));
+		vi.advanceTimersByTime(0);
+		expect(heartbeat).toHaveBeenCalledTimes(before + 1);
+		expect(last().typingIdleMs).toBe(0); // the key is still down
+		window.dispatchEvent(new KeyboardEvent("keyup", { key: "a", code: "KeyA" }));
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", code: "KeyB" }));
+		window.dispatchEvent(new KeyboardEvent("keyup", { key: "b", code: "KeyB" }));
+		vi.advanceTimersByTime(0);
+		expect(heartbeat).toHaveBeenCalledTimes(before + 1);
+		vi.advanceTimersByTime(2_000);
+		expect(last().typingIdleMs).toBe(2_000);
 	});
 
 	it("counts text input that never sent a keydown (dictation, autocorrect)", () => {
