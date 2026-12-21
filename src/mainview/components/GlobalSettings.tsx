@@ -24,6 +24,8 @@ import {
 import { SettingsControllerContext, useGlobalSettingsController } from "../settings-sections/controller";
 import { SettingsCategoryPage, useRegisteredSettingsSections } from "../settings-sections/SettingsCategoryPage";
 
+const ANCHOR_WAIT_MS = 5_000;
+
 function GlobalSettings({
 	section,
 	anchor,
@@ -111,13 +113,25 @@ function GlobalSettings({
 
 	useEffect(() => {
 		if (!pendingAnchor || searchQuery.trim()) return;
-		const element = document.querySelector(
-			`[data-settings-entry="${pendingAnchor}"]`,
-		) as HTMLElement | null;
-		if (!element) return;
-		element.scrollIntoView?.({ behavior: "smooth", block: "start" });
-		setPendingAnchor(null);
-		detailHeadingRef.current?.focus({ preventScroll: true });
+		const land = (): boolean => {
+			const element = document.querySelector(`[data-settings-entry="${pendingAnchor}"]`) as HTMLElement | null;
+			if (!element) return false;
+			element.scrollIntoView?.({ behavior: "smooth", block: "start" });
+			setPendingAnchor(null);
+			detailHeadingRef.current?.focus({ preventScroll: true });
+			return true;
+		};
+		if (land()) return;
+		// A row behind a beta flag renders once the settings load: wait a moment for it instead of dropping the link.
+		const observer = new MutationObserver(() => {
+			if (land()) observer.disconnect();
+		});
+		observer.observe(document.body, { childList: true, subtree: true });
+		const timer = window.setTimeout(() => observer.disconnect(), ANCHOR_WAIT_MS);
+		return () => {
+			observer.disconnect();
+			window.clearTimeout(timer);
+		};
 		// `sections`: an anchor inside a section registered after this render still lands.
 	}, [activeCategory, pendingAnchor, searchQuery, sections]);
 

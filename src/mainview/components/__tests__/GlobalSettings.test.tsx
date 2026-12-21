@@ -34,6 +34,7 @@ vi.mock("../../rpc", () => ({
 			getAgents: vi.fn(),
 			saveAgents: vi.fn(),
 			getGlobalSettings: vi.fn(),
+			listHarnessMcpServers: vi.fn().mockResolvedValue({ servers: [], baseEnv: ["PATH", "HOME"] }),
 			getLogRetentionUsage: vi.fn().mockResolvedValue({ days: [] }),
 			setLogRetention: vi.fn(),
 			getRemoteAccessStatus: vi.fn().mockResolvedValue({ running: true, port: 51473, failure: null }),
@@ -1168,6 +1169,28 @@ describe("GlobalSettings", () => {
 				</I18nProvider>,
 			);
 			await waitFor(() => expect(scrolled.map((el) => el.getAttribute("data-settings-entry"))).toContain(anchor));
+		});
+	});
+
+	describe("a deep link to a row behind the own-harness flag", () => {
+		it("lands once the settings load and the row renders", async () => {
+			const scrolled: Element[] = [];
+			const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+			Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+				configurable: true,
+				value(this: Element) {
+					scrolled.push(this);
+				},
+			});
+			try {
+				setupMocks(mockAgents, { ...mockGlobalSettings, experimentalOwnHarness: true });
+				renderGlobalSettings("extensions", "harness-mcp-servers");
+				await waitForLoad();
+				await waitFor(() => expect(scrolled.map((el) => el.getAttribute("data-settings-entry"))).toContain("harness-mcp-servers"));
+			} finally {
+				if (original) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", original);
+				else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+			}
 		});
 	});
 
