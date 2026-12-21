@@ -6,6 +6,7 @@
  * file never imports pi itself — only types, which the bundler erases.
  */
 import { TurnRetries } from "./retry";
+import { canContinue, CONTINUATION_MESSAGE, sessionStamp } from "./continuation";
 import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -489,6 +490,8 @@ export function startHarnessTurn(
 	const confirm: LiveConfirm | undefined =
 		onConfirm && liveConfirmMs > 0
 			? (calls) => {
+					// Approval waits inside message_end, before pi appends the new batch. Revoke the earlier safe point now.
+					mark("partial");
 					// A subagent's idle deadline pauses while it waits for the user, queued or asked (review 2674 N2).
 					if (request.subagent) onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true });
 					const asked = confirmQueue.run(cancel.signal, "park" as LiveConfirmAnswer, () => new Promise<LiveConfirmAnswer>((resolve) => {
@@ -637,6 +640,11 @@ export function startHarnessTurn(
 			finish("error", "The conversation changed before the reply could be retried");
 			return;
 		}
+		if (request.continuation && (request.foreignCode || !request.model || request.resumeEntryId !== request.continuation.entryId ||
+			!canContinue(sessionManager, request.continuation, request.cwd))) {
+			finish("error", "The interrupted work could not be verified");
+			return;
+		}
 		sessionFile = sessionManager.getSessionFile();
 		sessionHeaderVersion = sessionManager.getHeader()?.version;
 
@@ -722,7 +730,10 @@ export function startHarnessTurn(
 											// Shared: one card open at a time across the turn and its children.
 											confirmQueue,
 											// Wrapped: the child asks through the parent's card, labelled with who is asking.
-											onConfirm: onConfirm ? (message: HarnessConfirmMessage) => onConfirm({ ...message, subagent: source }) : undefined,
+											onConfirm: onConfirm ? (message: HarnessConfirmMessage) => {
+												if (message.type === "confirm") mark("partial");
+												onConfirm({ ...message, subagent: source });
+											} : undefined,
 										};
 										return startHarnessTurn(pi, agentDir, child, onChildEvent, childHooks);
 									},
@@ -796,7 +807,24 @@ export function startHarnessTurn(
 			return response?.(info, model);
 		};
 		let retryPending = false;
+		let pointUser: string | undefined;
+		let lastLeaf: string | undefined;
+		const checkpointBoundary = () => {
+			if (!request.worktreeIdentity || request.continuation || question || parked || cancel.signal.aborted) return;
+			pointUser ??= sessionManager.getBranch().reverse().find(e => e.type === "message" && e.message.role === "user")?.id;
+			const leaf = sessionManager.getLeafId();
+			if (!pointUser || !leaf || leaf === lastLeaf) return;
+			const file = sessionStamp(sessionFile);
+			if (!file) return;
+			lastLeaf = leaf;
+			appendLedger(request.sessionDir, {
+				type: "continuation-point", runId: request.runId, at: new Date().toISOString(),
+				point: { entryId: pointUser, leaf, file, worktree: request.worktreeIdentity },
+			});
+		};
 		unsubscribe = session.subscribe((event) => {
+			// pi stores the call before tool_execution_start and the results before turn_end.
+			if (event.type === "turn_end" && event.toolResults.length) checkpointBoundary();
 			const message = (event as { message?: { role?: string } }).message;
 			const steerId = event.type === "message_start" && message?.role === "user" ? steerIds.get(message) : undefined;
 			if (steerId) onEvent({ type: STEER_DELIVERED, steerId });
@@ -816,7 +844,9 @@ export function startHarnessTurn(
 			if (!partial && (streamed || event.type === "tool_execution_start")) {
 				partial = true;
 				mark("partial");
+				if (streamed) checkpointBoundary();
 			}
+			if (event.type === "tool_execution_start") checkpointBoundary();
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const reply = event.message;
 				providerError = reply.stopReason === "error" ? reply.errorMessage || "The model returned an error" : undefined;
@@ -853,7 +883,9 @@ export function startHarnessTurn(
 			await steering;
 		}
 		if (request.compact) await session.compact(request.compact.instructions || undefined);
-		else if (request.resumeEntryId) {
+		else if (request.continuation) {
+			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: CONTINUATION_MESSAGE, display: true }, { triggerTurn: true });
+		} else if (request.resumeEntryId) {
 			const branch = session.sessionManager.getBranch();
 			const index = branch.findIndex((entry) => entry.id === request.resumeEntryId && entry.type === "message" && entry.message.role === "user");
 			if (index < 0 || branch.slice(index + 1).some((entry) => entry.type === "compaction" || (entry.type === "message" && entry.message.role !== "system" && (entry.message.role !== "assistant" || entry.message.stopReason !== "error" || entry.message.content.length > 0)))) {

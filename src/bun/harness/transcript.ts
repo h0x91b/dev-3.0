@@ -21,6 +21,7 @@ interface SessionEntry {
 	type: string;
 	tokensBefore?: unknown;
 	customType?: string;
+	content?: unknown;
 	data?: unknown;
 	targetId?: unknown;
 	replacement?: { content?: unknown } | null;
@@ -296,8 +297,12 @@ function toMessage(entry: SessionEntry, results: Map<string, HarnessToolResult>,
 }
 
 /** What came of a parked batch (H4b-2a), from the message dev3's extension stored ahead of the next prompt. */
-function toApproval(entry: SessionEntry): HarnessTranscriptMessage | null {
-	if (entry.type !== "custom_message" || entry.customType !== APPROVAL_MESSAGE_TYPE || typeof entry.id !== "string") return null;
+function toCustomMessage(entry: SessionEntry): HarnessTranscriptMessage | null {
+	if (entry.type !== "custom_message" || typeof entry.id !== "string") return null;
+	if (entry.customType === "dev3-crash-continuation" && typeof entry.content === "string" && entry.content.trim()) {
+		return { id: entry.id, at: entry.timestamp ?? "", role: "crash-continuation", blocks: [{ kind: "text", text: entry.content }] };
+	}
+	if (entry.customType !== APPROVAL_MESSAGE_TYPE) return null;
 	const details = entry.details as Partial<ApprovalDetails> | undefined;
 	if (typeof details?.decision !== "string") return null;
 	const ran = Array.isArray(details.ran) ? details.ran : [];
@@ -452,10 +457,10 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 		} else if (head.type === "custom_message") {
 			const entry = parsed ?? parseLine(line, true);
 			if (entry?.customType === QUESTION_NOTE_TYPE) questionNote = storedQuestionNote(entry.details);
-			const approval = entry ? toApproval(entry) : null;
-			if (approval) {
-				markTopic(approval);
-				newestFirst.push(approval);
+			const message = entry ? toCustomMessage(entry) : null;
+			if (message) {
+				markTopic(message);
+				newestFirst.push(message);
 			}
 			if (newestFirst.length >= limit) return page(wanted !== null);
 		}

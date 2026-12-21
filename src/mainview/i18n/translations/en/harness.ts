@@ -331,6 +331,7 @@ const harness = {
 	"harness.loadImage": "Load image",
 	"harness.loadImageNamed": "Load image: {label}",
 	"harness.interrupted": "Reply interrupted",
+	"harness.crashContinuation": "dev3 asked the agent to continue after the interruption.",
 	"harness.closedDuringReply": "dev3 closed before the reply finished",
 	"harness.workerStopped": "The agent stopped responding",
 	"harness.connectionFailed": "The service didn’t respond",

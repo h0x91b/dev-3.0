@@ -2437,6 +2437,14 @@ describe("composer commands and skills (H8 item 6)", () => {
 		expect(input().value).toBe("/compact");
 	});
 
+	it("attributes a crash continuation to dev3 and localizes it instead of showing the model instruction", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "n", at: "t", role: "crash-continuation", blocks: [{ kind: "text", text: "Continue from the last step." }] }] }));
+		renderView();
+		expect(await screen.findByText("dev3 asked the agent to continue after the interruption.")).toBeVisible();
+		expect(screen.getByTestId("harness-row-glyph")).toHaveAttribute("data-glyph", "dev3");
+		expect(screen.queryByText("Continue from the last step.")).not.toBeInTheDocument();
+	});
+
 	it("shows a compaction turn as compacting, with no message bubble, and its result as a divider", async () => {
 		renderView();
 		await screen.findByTestId("harness-composer");

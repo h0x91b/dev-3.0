@@ -28,6 +28,8 @@ export interface HarnessTurnRequest {
 	retries?: number;
 	/** The prompt is already in this session. Continue only from this exact user entry. */
 	resumeEntryId?: string;
+	continuation?: import("./ledger").ContinuationPoint;
+	worktreeIdentity?: string;
 	retrySince?: string;
 	/** A host-owned checkpoint needs synchronous progress marks before this worker can execute tools. */
 	checkpoint?: true;

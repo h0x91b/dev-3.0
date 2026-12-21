@@ -1320,13 +1320,15 @@ export class HarnessConversations {
 		const records = readLedger(dir);
 		if (this.turns.get(task.id) !== previous || this.closing.has(task.id) || latestRun(records)?.start.runId !== expected || runLockLive(dir) || this.runState(project, task).newerVersion) return false;
 		const { messages } = await readHarnessTranscript(dir, harnessSessionId(task.id, records));
-		const target = recoveryFor(dir, records, messages);
-		if (!target || target.view.action !== "retry" || (automatic && !target.plan.automatic)) return false;
+		if (automatic && task.foreignCode) return false;
+		const bootFile = automatic && !previous ? findHarnessSessionFile(dir, harnessSessionId(task.id, records)) : null;
+		const target = recoveryFor(dir, records, messages, bootFile);
+		if (!target || (!target.plan.continuation && target.view.action !== "retry") || (automatic && !target.plan.automatic)) return false;
 		const { entryId, checkpoint } = target.plan;
 		const { input } = target;
 		if (!input && (!entryId || checkpoint)) return false;
 		const live = await this.deps.liveTask({ projectId: project.id, taskId: task.id });
-		if (!live?.worktreePath || live.id !== task.id || this.closing.has(task.id) || this.turns.get(task.id) !== previous || previous?.stoppedBy || previous?.steers.size) return false;
+		if (!live?.worktreePath || live.id !== task.id || (automatic && live.foreignCode) || this.closing.has(task.id) || this.turns.get(task.id) !== previous || previous?.stoppedBy || previous?.steers.size) return false;
 		if (latestRun(readLedger(dir))?.start.runId !== expected) return false;
 		// Transfer the in-process reservation straight to send (it claims synchronously). The disk lock arbitrates other hosts.
 		if (previous) this.turns.delete(task.id);
@@ -1569,6 +1571,12 @@ export class HarnessConversations {
 			cancel: entry.cancel.signal,
 			canRetry: async () => {
 				const current = await this.deps.liveTask(ids);
+				if (current && entry.retry?.continuation) {
+					const { choice: fresh } = await this.composer(current);
+					if (!fresh || this.approvalsOn(current) !== this.approvalsOn(task)) return false;
+					const model = fresh.model ?? (await this.turnModel(worker, fresh.accountId, null)).model;
+					if (!model || model.provider !== choice.model?.provider || model.id !== choice.model.id) return false;
+				}
 				return !!current && current.id === task.id && current.worktreePath === task.worktreePath && current.accountId === choice.accountId &&
 					current.configId === task.configId && current.harnessThinkingLevel === task.harnessThinkingLevel && !!current.foreignCode === !!task.foreignCode &&
 					!this.closing.has(task.id) && !entry.stoppedBy && this.turns.get(task.id) === entry;

@@ -39,10 +39,20 @@ export interface PromptPiece {
 export interface TurnCheckpoint {
 	inputHash: string;
 	binding: string;
+	worktree?: string;
 	origin: string;
 }
 
+export interface ContinuationPoint {
+	entryId: string;
+	leaf: string;
+	file: string;
+	worktree: string;
+}
+
 export type LedgerRecord =
+	| { type: "continuation-point"; runId: string; at: string; point: ContinuationPoint }
+	| { type: "run-pulse"; runId: string; at: string }
 	| { type: "recovery"; runId: string; at: string; state: "partial" | "completed" | "cancelled" | "shutdown" | "blocked" | "failed" | "waiting" | "attempt"; attempt?: number; due?: number }
 	| {
 			type: "run-start";
@@ -52,6 +62,7 @@ export type LedgerRecord =
 			instance: string;
 			checkpoint?: TurnCheckpoint;
 			reviewOnly?: true;
+			continuation?: true;
 			retries?: number;
 			/** Written up front: a newer pi that dies mid-turn must still block an older one (W8). */
 			piVersion?: string;
@@ -272,7 +283,15 @@ export function latestRun(records: LedgerRecord[]) {
 		const last = marks[marks.length - 1];
 		const retries = marks.reduce((used, m) => Math.max(used, m.attempt ?? 0), start.retries ?? 0);
 		const steered = following.some((r) => r.type === "steer" && r.runId === start.runId);
-		return { start, end, marked, last, retries, steered };
+		let boundary: Extract<LedgerRecord, { type: "continuation-point" }> | undefined;
+		let pulse: string | undefined;
+		for (const r of following) {
+			if (!("runId" in r) || r.runId !== start.runId) continue;
+			if (r.type === "recovery" && r.state === "partial") boundary = undefined;
+			if (r.type === "continuation-point") boundary = r;
+			if (r.type === "run-pulse") pulse = r.at;
+		}
+		return { start, end, marked, last, retries, steered, boundary, pulse };
 	}
 	return null;
 }

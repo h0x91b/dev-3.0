@@ -500,6 +500,21 @@ describe("withoutQuestionCuts (review 2576 B1)", () => {
 	});
 });
 
+it("keeps dev3's crash continuation in order without treating a matching prompt or malformed note as one", async () => {
+	const content = "The previous turn was interrupted. Continue.";
+	const note = { type: "custom_message", customType: "dev3-crash-continuation", timestamp: at(2), content };
+	const dir = session([
+		header,
+		user("u1", null, content),
+		JSON.stringify({ ...note, id: "bad", parentId: "u1", content: [] }),
+		JSON.stringify({ ...note, id: "n", parentId: "bad" }),
+		assistant("a", "n", [{ type: "text", text: "Done" }]),
+	]);
+	const messages = await readHarnessTranscript(dir, SESSION);
+	expect(messages.map((message) => message.role)).toEqual(["user", "crash-continuation", "assistant"]);
+	expect(messages[1]).toEqual({ id: "n", at: at(2), role: "crash-continuation", blocks: [{ kind: "text", text: content }] });
+});
+
 describe("compaction and skill commands in the transcript (H8 item 6)", () => {
 	const compaction = (id: string, parentId: string, tokensBefore: unknown) =>
 		JSON.stringify({ type: "compaction", id, parentId, timestamp: at(4), summary: "short", firstKeptEntryId: "u2", tokensBefore });
