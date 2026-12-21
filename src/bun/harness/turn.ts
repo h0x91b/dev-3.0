@@ -10,7 +10,7 @@ import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { join } from "node:path";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
 import { METER_CUSTOM_TYPE, meterExtension, recordMeterLimits, subscriptionProviders } from "./meter";
@@ -24,6 +24,7 @@ import { ASK_USER_EXTENSION, COMPACT_EXTENSION, type ApprovalDetails, approvalGa
 import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { withoutTerminalSkills } from "./skills";
+import { harnessContextFiles, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SubagentPool, subagentExtension } from "./subagents";
 import { branchForEdit, undoUnsentEdit } from "./edit";
@@ -255,21 +256,6 @@ export function approvalDecision(decision: HarnessTurnDecision, decide: (decisio
 			return { message: approvalMessage(await decide(decision)) };
 		});
 	};
-}
-
-/** Whether `path` is `root` or inside it. */
-export function isInsideDir(path: string, root: string): boolean {
-	const rel = relative(root, path);
-	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-}
-
-/**
- * pi loads `AGENTS.md`/`CLAUDE.md` whatever the project trust. Someone else's branch must not
- * write this agent's instructions, so a foreign-code turn drops the ones inside the worktree;
- * the account's own (its agent dir) and those above the worktree stay.
- */
-export function contextFilesFor<T extends { path: string }>(files: T[], cwd: string, foreignCode: boolean): T[] {
-	return foreignCode ? files.filter((file) => !isInsideDir(file.path, cwd)) : files;
 }
 
 /**
@@ -679,14 +665,23 @@ export function startHarnessTurn(
 			finish("error", "extensions failed to load");
 			return;
 		}
+		const home = process.env.HOME || homedir();
+		// Read every turn, a child's too, so an edit reaches the next one; it is system text, never a message, so a resume does not repeat it.
+		const userGlobal = readUserGlobalInstructions(home);
 		const resourceLoader = new pi.DefaultResourceLoader({
 			cwd: request.cwd,
 			agentDir,
 			settingsManager,
 			// Never undefined: pi would then discover an `APPEND_SYSTEM.md` in the agent dir or the project.
-			appendSystemPrompt: request.appendSystemPrompt ?? [],
-			...harnessLoaderSources(request.extensionPaths, request.skillPaths),
-			agentsFilesOverride: (base) => ({ agentsFiles: contextFilesFor(base.agentsFiles, request.cwd, request.foreignCode) }),
+			appendSystemPrompt: [...(request.appendSystemPrompt ?? []), ...(userGlobal.ok ? [renderUserGlobalInstructions(userGlobal)] : [])],
+			...harnessLoaderSources(request.extensionPaths, request.skillPaths, home),
+			agentsFilesOverride: (base) => ({
+				agentsFiles: harnessContextFiles(base.agentsFiles, {
+					cwd: request.cwd,
+					foreignCode: request.foreignCode,
+					home,
+				}),
+			}),
 			// The terminal protocol would contradict the harness body this turn carries (no panes, turns own the status).
 			skillsOverride: withoutTerminalSkills,
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).

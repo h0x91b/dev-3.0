@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { readUserGlobalInstructions } from "../harness/instruction-files";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -298,5 +299,69 @@ describe("installAgentSkills", () => {
 		const agentsMd = readFileSync(join(tempHome, ".agents/AGENTS.md"), "utf-8");
 		expect(agentsMd).not.toContain("low-battery");
 		expect(agentsMd).toContain("dev-3.0 Managed Worktree");
+	});
+	// A dotfile manager keeps ~/.agents/AGENTS.md as a link to a file elsewhere: dev3 writes through it, never over it,
+	// and the dev3 Agent reads the user's text from the target, without dev3's block.
+	describe("a symlinked ~/.agents/AGENTS.md", () => {
+		const global = () => join(tempHome, ".agents", "AGENTS.md");
+
+		it("keeps a relative link to a dotfile outside ~/.agents, appending and then replacing the block in the target", async () => {
+			const target = join(tempHome, "dotfiles", "agents-global.md");
+			mkdirSync(join(tempHome, "dotfiles"), { recursive: true });
+			writeFileSync(target, "# Mine\n\nUSER-RULE-ONE\n", "utf-8");
+			mkdirSync(join(tempHome, ".agents"), { recursive: true });
+			symlinkSync("../dotfiles/agents-global.md", global());
+
+			const { installAgentSkills } = await loadModule();
+			await installAgentSkills();
+			expect(lstatSync(global()).isSymbolicLink()).toBe(true);
+			expect(readlinkSync(global())).toBe("../dotfiles/agents-global.md");
+			expect(readFileSync(target, "utf-8")).toContain("USER-RULE-ONE");
+			expect(readFileSync(target, "utf-8").match(/<!-- dev3:start -->/g)).toHaveLength(1);
+
+			// The user edits the target; the next start replaces the block in place, still through the link.
+			writeFileSync(target, readFileSync(target, "utf-8").replace("USER-RULE-ONE", "USER-RULE-EDITED"), "utf-8");
+			await installAgentSkills();
+			expect(readlinkSync(global())).toBe("../dotfiles/agents-global.md");
+			expect(readFileSync(target, "utf-8").match(/<!-- dev3:start -->/g)).toHaveLength(1);
+
+			const read = readUserGlobalInstructions(tempHome);
+			expect(read).toMatchObject({ ok: true, realPath: realpathSync(target) });
+			if (!read.ok) return;
+			expect(read.content).toContain("USER-RULE-EDITED");
+			expect(read.content).not.toContain("USER-RULE-ONE");
+			expect(read.content).not.toContain("dev3:start");
+			expect(read.content).not.toContain("dev-3.0 Managed Worktree");
+		});
+
+		it("keeps a symlinked ~/.agents dir and an absolute link in it", async () => {
+			const target = join(tempHome, "dotfiles", "shared", "global.md");
+			mkdirSync(join(tempHome, "dotfiles", "shared"), { recursive: true });
+			mkdirSync(join(tempHome, "dotfiles", "agents"), { recursive: true });
+			writeFileSync(target, "USER-RULE-DIR\n", "utf-8");
+			symlinkSync(target, join(tempHome, "dotfiles", "agents", "AGENTS.md"));
+			symlinkSync(join(tempHome, "dotfiles", "agents"), join(tempHome, ".agents"));
+
+			const { installAgentSkills } = await loadModule();
+			await installAgentSkills();
+			expect(lstatSync(join(tempHome, ".agents")).isSymbolicLink()).toBe(true);
+			expect(readlinkSync(join(tempHome, "dotfiles", "agents", "AGENTS.md"))).toBe(target);
+			expect(readFileSync(target, "utf-8")).toContain("<!-- dev3:start -->");
+			const read = readUserGlobalInstructions(tempHome);
+			expect(read.ok && read.content.trim()).toBe("USER-RULE-DIR");
+		});
+
+		it("creates a dangling link's target, still keeping the link", async () => {
+			mkdirSync(join(tempHome, "dotfiles"), { recursive: true });
+			mkdirSync(join(tempHome, ".agents"), { recursive: true });
+			symlinkSync("../dotfiles/not-yet.md", global());
+
+			const { installAgentSkills } = await loadModule();
+			await installAgentSkills();
+			expect(readlinkSync(global())).toBe("../dotfiles/not-yet.md");
+			expect(readFileSync(join(tempHome, "dotfiles", "not-yet.md"), "utf-8")).toContain("<!-- dev3:start -->");
+			// Only dev3's block in it: nothing for the dev3 Agent.
+			expect(readUserGlobalInstructions(tempHome)).toMatchObject({ ok: false, reason: "empty" });
+		});
 	});
 });

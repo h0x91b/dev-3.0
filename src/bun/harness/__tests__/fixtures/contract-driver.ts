@@ -9,7 +9,7 @@
  * no network, an isolated agent dir, and nothing under `~/.pi`.
  */
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -44,6 +44,14 @@ markDev3HostThread();
 const WORKER_PATH = resolve(import.meta.dir, "../../../workers/harness-worker.ts");
 const EXTENSIONS = resolve(import.meta.dir, "extensions");
 const WORKTREE_CONTEXT_MARKER = "CONTRACT-WORKTREE-AGENTS-MD";
+const GLOBAL_SENTINEL = "CONTRACT-USER-GLOBAL-AGENTS-MD";
+const PROJECT_SENTINEL = "CONTRACT-PROJECT-AGENTS-MD";
+const PROTOCOL_SENTINEL = "CONTRACT-DEV3-PROTOCOL";
+const HOST_SECRET_SENTINEL = "CONTRACT-HOST-SECRET";
+const FALLBACK_SENTINEL = "CONTRACT-FALLBACK-CLAUDE-MD";
+const IN_REPO_SENTINEL = "CONTRACT-IN-REPO-LINK";
+const DEV3_BLOCK_SENTINEL = "CONTRACT-DEV3-TERMINAL-BLOCK";
+const SHADOWED_SENTINEL = "CONTRACT-SHADOWED-CLAUDE-MD";
 
 const agentDir = join(workDir, "agent");
 const worktree = join(workDir, "worktree");
@@ -1495,6 +1503,94 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			explicit,
 			markerAfterExplicit: existsSync(marker),
 		};
+	},
+
+	async "global-agents"() {
+		// The user's ~/.agents/AGENTS.md, as dotfile managers lay it out: ~/.agents is a link to a dotfiles dir, and the
+		// file in it a relative link to a shared file outside that dir. Everything lives under the scratch HOME.
+		const home = process.env.HOME as string;
+		const dotfiles = join(workDir, "dotfiles");
+		mkdirSync(join(dotfiles, "agents"), { recursive: true });
+		mkdirSync(join(dotfiles, "shared"), { recursive: true });
+		// dev3's own block for terminal agents rides in the same file, as installAgentsMd leaves it.
+		writeFileSync(join(dotfiles, "shared", "global.md"), `# My global rules\n\n${GLOBAL_SENTINEL}\n\n<!-- dev3:start -->\n${DEV3_BLOCK_SENTINEL}\n<!-- dev3:end -->\n`);
+		symlinkSync("../shared/global.md", join(dotfiles, "agents", "AGENTS.md"));
+		symlinkSync(join(dotfiles, "agents"), join(home, ".agents"));
+		writeFileSync(join(worktree, "AGENTS.md"), `# Project rules\n\n${PROJECT_SENTINEL}\n`);
+		const worker = spawnWorker();
+		const systems = (from: number) => fake.requests.slice(from).map((r) => r.system);
+		const turn = async (overrides: Partial<HarnessTurnRequest>) => {
+			const before = fake.requests.length;
+			const observed = await observe(worker, request({ model: { provider: "fake", id: "fake-text" }, appendSystemPrompt: [PROTOCOL_SENTINEL], ...overrides }));
+			return { outcome: observed.result.outcome, error: observed.result.error, systems: systems(before), raw: observed.requests.map((r) => r.raw.join("\n")) };
+		};
+		const fresh = await turn({ sessionId: "global-session" });
+		const resumed = await turn({ sessionId: "global-session", prompt: "again" });
+		// An edit between turns patches the block in place: pi replays the newest system sections, never both.
+		writeFileSync(join(dotfiles, "shared", "global.md"), `# My global rules\n\n${GLOBAL_SENTINEL} v2\n`);
+		const edited = await turn({ sessionId: "global-session", prompt: "after edit" });
+		writeFileSync(join(dotfiles, "shared", "global.md"), `# My global rules\n\n${GLOBAL_SENTINEL}\n`);
+		const subagent = await turn({ model: { provider: "fake", id: "fake-subagent" }, prompt: "spawn fake-text" });
+		const foreign = await turn({ foreignCode: true });
+
+		// A checkout link out of the repo must not pull a host file in; the dir's next candidate still loads.
+		const escape = join(workDir, "escape");
+		mkdirSync(escape, { recursive: true });
+		writeFileSync(join(workDir, "host-secret.md"), `${HOST_SECRET_SENTINEL}\n`);
+		symlinkSync(join(workDir, "host-secret.md"), join(escape, "AGENTS.md"));
+		writeFileSync(join(escape, "CLAUDE.md"), `${FALLBACK_SENTINEL}\n`);
+		const escaped = await turn({ cwd: escape });
+		// The same escape through a second link that lives in ~/.agents, for the file pi found and its fallback.
+		const escapeTwice = join(workDir, "escape-twice");
+		mkdirSync(escapeTwice, { recursive: true });
+		symlinkSync(join(workDir, "host-secret.md"), join(home, ".agents", "evil.md"));
+		symlinkSync(join(workDir, "host-secret.md"), join(home, ".agents", "evil2.md"));
+		symlinkSync(join(home, ".agents", "evil.md"), join(escapeTwice, "AGENTS.md"));
+		symlinkSync(join(home, ".agents", "evil2.md"), join(escapeTwice, "CLAUDE.md"));
+		const escapedTwice = await turn({ cwd: escapeTwice });
+		// A link inside the checkout is the project's own file.
+		const inRepo = join(workDir, "in-repo");
+		mkdirSync(join(inRepo, "docs"), { recursive: true });
+		writeFileSync(join(inRepo, "docs", "rules.md"), `${IN_REPO_SENTINEL}\n`);
+		symlinkSync("docs/rules.md", join(inRepo, "AGENTS.md"));
+		const inRepoLink = await turn({ cwd: inRepo });
+
+		// Aliases of the global file: the account dir's and the project's AGENTS.md both point at it.
+		const alias = join(workDir, "alias");
+		mkdirSync(alias, { recursive: true });
+		symlinkSync(join(home, ".agents", "AGENTS.md"), join(alias, "AGENTS.md"));
+		// pi stops at the first file of a directory, so a CLAUDE.md beside the link never loaded and must not start to.
+		writeFileSync(join(alias, "CLAUDE.md"), `${SHADOWED_SENTINEL}\n`);
+		symlinkSync(join(home, ".agents", "AGENTS.md"), join(agentDir, "AGENTS.md"));
+		const aliased = await turn({ cwd: alias });
+		rmSync(join(agentDir, "AGENTS.md"));
+
+		// Broken, cyclic, special and unreadable global files: the turn runs, without them.
+		const globalFile = join(dotfiles, "agents", "AGENTS.md");
+		const swap = (make: () => void) => {
+			rmSync(globalFile, { recursive: true, force: true });
+			make();
+		};
+		swap(() => symlinkSync("../shared/missing.md", globalFile));
+		const broken = await turn({});
+		swap(() => {
+			symlinkSync("loop-b", globalFile);
+			symlinkSync("AGENTS.md", join(dotfiles, "agents", "loop-b"));
+		});
+		const cyclic = await turn({});
+		swap(() => Bun.spawnSync(["mkfifo", globalFile]));
+		const fifo = await turn({});
+		swap(() => mkdirSync(globalFile));
+		const directory = await turn({});
+		swap(() => {
+			writeFileSync(globalFile, `${GLOBAL_SENTINEL}\n`);
+			chmodSync(globalFile, 0o000);
+		});
+		const unreadable = await turn({});
+		const runningAsRoot = process.getuid?.() === 0;
+		chmodSync(globalFile, 0o644);
+		await worker.terminate();
+		return { fresh, resumed, edited, subagent, foreign, escaped, escapedTwice, inRepoLink, aliased, broken, cyclic, fifo, directory, unreadable, runningAsRoot };
 	},
 
 	async "account-dir-resources"() {

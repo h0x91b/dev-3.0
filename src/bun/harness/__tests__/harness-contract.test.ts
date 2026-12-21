@@ -57,6 +57,7 @@ const SCENARIOS = [
 	"image",
 	"prompt-images",
 	"foreign-trust",
+	"global-agents",
 	"trusted-tier",
 	"account-dir-resources",
 	"deadlines",
@@ -1179,6 +1180,69 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 		// The control that lets the test fail: the same file on the explicit list does load.
 		expect(out.explicit.result.activeTools).toContain("evil_tool");
 		expect(out.markerAfterExplicit).toBe(true);
+	});
+});
+
+describe("the user's ~/.agents/AGENTS.md in every turn's first model request", () => {
+	type GlobalTurn = { outcome: string; systems: string[]; raw: string[] };
+	type GlobalOut = Record<"fresh" | "resumed" | "edited" | "subagent" | "foreign" | "escaped" | "escapedTwice" | "inRepoLink" | "aliased" | "broken" | "cyclic" | "fifo" | "directory" | "unreadable", GlobalTurn> & {
+		runningAsRoot: boolean;
+	};
+	const GLOBAL = "CONTRACT-USER-GLOBAL-AGENTS-MD";
+	const count = (text: string, needle: string) => text.split(needle).length - 1;
+	const out = () => output<GlobalOut>("global-agents");
+
+	it("carries its content once, in its own block after dev3's protocol and before the project's AGENTS.md", () => {
+		const system = out().fresh.systems[0] ?? "";
+		expect(count(system, GLOBAL)).toBe(1);
+		expect(system).toContain(`<user_global_instructions path="`);
+		expect(system.indexOf("CONTRACT-DEV3-PROTOCOL")).toBeLessThan(system.indexOf(GLOBAL));
+		expect(system.indexOf(GLOBAL)).toBeLessThan(system.indexOf("CONTRACT-PROJECT-AGENTS-MD"));
+		// dev3's terminal-agent block in that file would send the agent to the terminal protocol.
+		expect(system).not.toContain("CONTRACT-DEV3-TERMINAL-BLOCK");
+	});
+
+	it("is not repeated by a resume, and an edit between turns replaces it", () => {
+		expect(out().resumed.raw.map((raw) => count(raw, GLOBAL))).toEqual([1]);
+		expect(out().edited.raw.map((raw) => count(raw, `${GLOBAL} v2`))).toEqual([1]);
+		expect(out().edited.raw.map((raw) => count(raw, GLOBAL))).toEqual([1]);
+	});
+
+	it("reaches a native subagent's request too", () => {
+		const { subagent } = out();
+		expect(subagent.outcome).toBe("settled");
+		expect(subagent.systems).toHaveLength(3);
+		expect(subagent.systems.map((system) => count(system, GLOBAL))).toEqual([1, 1, 1]);
+	});
+
+	it("stays on a foreign-code turn, which still drops the branch's own AGENTS.md", () => {
+		expect(count(out().foreign.systems[0] ?? "", GLOBAL)).toBe(1);
+		expect(out().foreign.systems[0]).not.toContain("CONTRACT-PROJECT-AGENTS-MD");
+	});
+
+	it("loads once when the account dir's and the project's AGENTS.md are links to it, and keeps pi's first-file rule", () => {
+		expect(out().aliased.raw.map((raw) => count(raw, GLOBAL))).toEqual([1]);
+		expect(out().aliased.systems[0]).toContain("<user_global_instructions");
+		expect(out().aliased.systems[0]).not.toContain("CONTRACT-SHADOWED-CLAUDE-MD");
+	});
+
+	it("never lets a checkout link send a host file, and follows the project's own links", () => {
+		const { escaped, inRepoLink } = out();
+		expect(escaped.systems[0]).not.toContain("CONTRACT-HOST-SECRET");
+		expect(escaped.systems[0]).toContain("CONTRACT-FALLBACK-CLAUDE-MD");
+		// Through a second link in ~/.agents, for the file pi found and for its fallback.
+		expect(out().escapedTwice.outcome).toBe("settled");
+		expect(out().escapedTwice.systems[0]).not.toContain("CONTRACT-HOST-SECRET");
+		expect(inRepoLink.systems[0]).toContain("CONTRACT-IN-REPO-LINK");
+	});
+
+	it("runs the turn without it when the file is broken, cyclic, a FIFO, a directory or unreadable", () => {
+		const o = out();
+		for (const turn of [o.broken, o.cyclic, o.fifo, o.directory, ...(o.runningAsRoot ? [] : [o.unreadable])]) {
+			expect(turn.outcome).toBe("settled");
+			expect(turn.systems[0]).not.toContain(GLOBAL);
+			expect(turn.systems[0]).toContain("CONTRACT-PROJECT-AGENTS-MD");
+		}
 	});
 });
 

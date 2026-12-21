@@ -1,0 +1,150 @@
+/**
+ * Instruction files in a harness turn's system prompt besides dev3's protocol: the user's `~/.agents/AGENTS.md`, which
+ * pi never reads (its global file is the account dir's), and pi's project files made safe. See the decision record
+ * `decisions/2026/12/21/harness-user-global-agents-md.md`.
+ */
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+
+/** One file's worth of instructions is never this big; a larger one is skipped, not truncated. */
+export const MAX_INSTRUCTION_FILE_BYTES = 512 * 1024;
+export const USER_GLOBAL_INSTRUCTIONS_TAG = "user_global_instructions";
+/** pi's per-directory candidates, in its order (`loadContextFileFromDir`). */
+export const CONTEXT_FILE_CANDIDATES = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"] as const;
+
+export type InstructionFile = { path: string; realPath: string; content: string };
+export type InstructionRead = ({ ok: true } & InstructionFile) | { ok: false; path: string; reason: string };
+
+function errorCode(error: unknown): string {
+	return (error as NodeJS.ErrnoException)?.code ?? String(error);
+}
+
+/**
+ * A regular file's text through any chain of symlinks, relative or absolute. A missing or broken link, a cycle
+ * (ELOOP), an unreadable file, a directory, a FIFO or a device come back as a reason: opened non-blocking and checked
+ * on the open descriptor, so a file swapped for a FIFO after the check cannot hang the turn.
+ */
+export function readInstructionFile(path: string, maxBytes = MAX_INSTRUCTION_FILE_BYTES): InstructionRead {
+	let realPath: string;
+	try {
+		realPath = realpathSync(path);
+	} catch (error) {
+		return { ok: false, path, reason: errorCode(error) };
+	}
+	let fd: number;
+	try {
+		fd = openSync(realPath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+	} catch (error) {
+		return { ok: false, path, reason: errorCode(error) };
+	}
+	try {
+		const stat = fstatSync(fd);
+		if (!stat.isFile()) return { ok: false, path, reason: "not a regular file" };
+		if (stat.size > maxBytes) return { ok: false, path, reason: `larger than ${maxBytes} bytes` };
+		const buffer = Buffer.alloc(stat.size);
+		let filled = 0;
+		while (filled < stat.size) {
+			const read = readSync(fd, buffer, filled, stat.size - filled, filled);
+			if (read === 0) break;
+			filled += read;
+		}
+		return { ok: true, path, realPath, content: buffer.toString("utf8", 0, filled).replace(/^\uFEFF/, "") };
+	} catch (error) {
+		return { ok: false, path, reason: errorCode(error) };
+	} finally {
+		closeSync(fd);
+	}
+}
+
+export function userGlobalInstructionsPath(home: string): string {
+	return join(home, ".agents", "AGENTS.md");
+}
+
+/** The markers `installAgentsMd` (`src/bun/agent-skills.ts`) writes around its block for terminal agents. */
+export const DEV3_AGENTS_MD_BLOCK = /<!-- dev3:start -->[\s\S]*?<!-- dev3:end -->\n?/g;
+
+/**
+ * The user's `~/.agents/AGENTS.md`, or why there is none. dev3's own block in it sends terminal agents to the terminal
+ * skill, which contradicts the protocol a harness turn carries, so it is cut; a file with nothing else counts as none.
+ */
+export function readUserGlobalInstructions(home: string): InstructionRead {
+	const read = readInstructionFile(userGlobalInstructionsPath(home));
+	if (!read.ok) return read;
+	const content = read.content.replace(DEV3_AGENTS_MD_BLOCK, "");
+	if (!content.trim()) return { ok: false, path: read.path, reason: "empty" };
+	return { ...read, content };
+}
+
+/** Its own block, after dev3's protocol and before pi's project context, so the model can tell whose rules these are. */
+export function renderUserGlobalInstructions(file: InstructionFile): string {
+	return [
+		"The user's own global instructions, which apply in every project. The project's instructions come after them.",
+		`<${USER_GLOBAL_INSTRUCTIONS_TAG} path="${file.path}">\n${file.content.trim()}\n</${USER_GLOBAL_INSTRUCTIONS_TAG}>`,
+	].join("\n\n");
+}
+
+/** Whether `path` is `root` or inside it. */
+export function isInsideDir(path: string, root: string): boolean {
+	const rel = relative(root, path);
+	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+function realOrSelf(path: string): string {
+	try {
+		return realpathSync(path);
+	} catch {
+		return path;
+	}
+}
+
+export interface ContextFilePolicy {
+	/** The checkout: files in it come from the branch. */
+	cwd: string;
+	foreignCode: boolean;
+	home: string;
+	/** Reads a fallback candidate; a test passes its own. */
+	read?: (path: string) => InstructionRead;
+}
+
+/**
+ * pi's context files, made safe for a harness turn:
+ * - a foreign-code turn drops every file inside the checkout (someone else's branch writes no instructions);
+ * - a checkout file whose real path leaves the checkout is dropped, however many links lead there, so a branch cannot
+ *   point `AGENTS.md` at a host file; that directory's next candidate is tried under the same rule;
+ * - the user's global file only ever arrives as the turn's own block: any path resolving to it is dropped, and a checkout
+ *   link to it ends that directory's search, as the file pi stopped at;
+ * - two paths to one file load once. Files outside the checkout (the account dir's, ancestors') stay as pi found them.
+ */
+export function harnessContextFiles<T extends { path: string; content: string }>(files: T[], policy: ContextFilePolicy): T[] {
+	const { cwd, foreignCode, home } = policy;
+	const read = policy.read ?? ((path: string) => readInstructionFile(path));
+	const checkout = realOrSelf(cwd);
+	const globalFile = realOrSelf(userGlobalInstructionsPath(home));
+	const verdict = (realPath: string) => (realPath === globalFile ? "global" : isInsideDir(realPath, checkout) ? "own" : "outside");
+	const seen = new Set<string>([globalFile]);
+	const kept: T[] = [];
+	for (const file of files) {
+		const fromCheckout = isInsideDir(file.path, cwd);
+		if (fromCheckout && foreignCode) continue;
+		let chosen: T | undefined = file;
+		let realPath = realOrSelf(file.path);
+		if (fromCheckout && verdict(realPath) === "outside") {
+			chosen = undefined;
+			const dir = dirname(file.path);
+			const after = CONTEXT_FILE_CANDIDATES.indexOf(basename(file.path) as (typeof CONTEXT_FILE_CANDIDATES)[number]);
+			for (const name of CONTEXT_FILE_CANDIDATES.slice(after + 1)) {
+				const next = read(join(dir, name));
+				if (!next.ok || verdict(next.realPath) === "outside") continue;
+				if (verdict(next.realPath) === "own") {
+					chosen = { ...file, path: next.path, content: next.content };
+					realPath = next.realPath;
+				}
+				break;
+			}
+		}
+		if (!chosen || seen.has(realPath)) continue;
+		seen.add(realPath);
+		kept.push(chosen);
+	}
+	return kept;
+}
