@@ -63,10 +63,14 @@ beforeEach(async () => {
 	localStorage.removeItem("dev3-file-explorer");
 	_resetFileExplorerPrefs();
 	setFileExplorerMode("pinned");
+	stopTerminal = subscribeTerminalPaste("t1", () => {});
 });
+
+let stopTerminal = () => {};
 
 afterEach(() => {
 	shell.desktop = false;
+	stopTerminal();
 });
 
 describe("fileMenu slot", () => {
@@ -84,6 +88,12 @@ describe("fileMenu slot", () => {
 		expect(sections(await openMenu(/README\.md/))).toEqual([["Open preview"], ["Insert path in terminal", "Copy relative path", "Copy path"]]);
 		fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 		expect(sections(await openMenu(/^src/))).toEqual([["Insert path in terminal", "Copy relative path", "Copy path"]]);
+	});
+
+	it("offers no Insert while nothing takes the task's paths, such as a dev3 chat still loading", async () => {
+		stopTerminal();
+		renderExplorer();
+		expect(sections(await openMenu(/README\.md/))).toEqual([["Open preview"], ["Copy relative path", "Copy path"]]);
 	});
 
 	it("names the message, not the terminal, while a dev3 message box takes the task's paths", async () => {

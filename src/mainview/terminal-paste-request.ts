@@ -2,7 +2,7 @@
  * "Type this text into that terminal" - asked for by a surface that holds a
  * path the user wants to hand to the agent (the file explorer), and answered by
  * the terminal itself, the only component that knows which pane has focus. A
- * target with no mounted terminal simply drops the request.
+ * target nothing listens on gets no Insert row (pasteTargetKind is null).
  *
  * The target is a task id, or `project-<projectId>` for the project terminal -
  * the same session key that terminal registers under.
@@ -18,16 +18,22 @@ export function requestTerminalPaste(target: string, text: string): void {
 	window.dispatchEvent(new CustomEvent(EVENT, { detail: { target, text } }));
 }
 
-/** Targets a message box answers, counted per mounted box. */
-const messageTargets = new Map<string, number>();
+type PasteKind = "terminal" | "message";
 
-/** "message" while a dev3 message box takes the target's paths, so the menu names where they go. */
-export function pasteTargetKind(target: string): "terminal" | "message" {
-	return messageTargets.has(target) ? "message" : "terminal";
+/** Mounted listeners per target and kind: the menu offers Insert only where one answers. */
+const listeners = new Map<string, Record<PasteKind, number>>();
+
+/** Where the target's paths land right now: a dev3 message box first, else a terminal; null when nothing listens. */
+export function pasteTargetKind(target: string): PasteKind | null {
+	const count = listeners.get(target);
+	if (count?.message) return "message";
+	return count?.terminal ? "terminal" : null;
 }
 
-export function subscribeTerminalPaste(target: string, onRequest: (text: string) => void, kind: "terminal" | "message" = "terminal"): () => void {
-	if (kind === "message") messageTargets.set(target, (messageTargets.get(target) ?? 0) + 1);
+export function subscribeTerminalPaste(target: string, onRequest: (text: string) => void, kind: PasteKind = "terminal"): () => void {
+	const count = listeners.get(target) ?? { terminal: 0, message: 0 };
+	count[kind] += 1;
+	listeners.set(target, count);
 	const listener = (event: Event) => {
 		const detail = (event as CustomEvent<{ target?: string; text?: string }>).detail;
 		if (detail?.target === target && typeof detail.text === "string") onRequest(detail.text);
@@ -35,9 +41,7 @@ export function subscribeTerminalPaste(target: string, onRequest: (text: string)
 	window.addEventListener(EVENT, listener);
 	return () => {
 		window.removeEventListener(EVENT, listener);
-		if (kind !== "message") return;
-		const left = (messageTargets.get(target) ?? 1) - 1;
-		if (left > 0) messageTargets.set(target, left);
-		else messageTargets.delete(target);
+		count[kind] -= 1;
+		if (!count.terminal && !count.message && listeners.get(target) === count) listeners.delete(target);
 	};
 }

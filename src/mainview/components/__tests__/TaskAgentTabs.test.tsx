@@ -37,13 +37,16 @@ const request = vi.hoisted(() => ({
 const confirm = vi.hoisted(() => vi.fn());
 vi.mock("../../confirm", () => ({ confirm }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false, getRpcConnectionState: () => "connected" }));
-const terminal = vi.hoisted(() => ({ props: null as null | { secondary?: boolean; reopened?: boolean; onEnded?: () => void }, mounts: 0 }));
+const terminal = vi.hoisted(() => ({ props: null as null | { taskId: string; background?: boolean; secondary?: boolean; reopened?: boolean; onEnded?: () => void }, mounts: 0 }));
 vi.mock("../TaskTerminal", async () => {
 	const { useEffect } = await import("react");
+	const { subscribeTerminalPaste } = await import("../../terminal-paste-request");
 	return {
 		default: (props: NonNullable<typeof terminal.props>) => {
 			terminal.props = props;
 			useEffect(() => { terminal.mounts += 1; }, []);
+			// Like the real terminal: it takes inserted paths only while in front.
+			useEffect(() => (props.background ? undefined : subscribeTerminalPaste(props.taskId, () => {})), [props.taskId, props.background]);
 			return <div data-testid="tmux" />;
 		},
 	};

@@ -36,6 +36,8 @@ const BUILTIN_ITEMS: Omit<FileMenuItem, "order">[] = [
 		id: "builtin:insert",
 		region: "path",
 		icon: InsertGlyph,
+		// Hidden while nothing takes the path: a chat still loading, or a terminal tab behind a chat.
+		when: ({ projectId, taskId }) => pasteTargetKind(terminalPasteTarget(projectId, taskId)) !== null,
 		label: ({ t, projectId, taskId }) => t(pasteTargetKind(terminalPasteTarget(projectId, taskId)) === "message" ? "fileExplorer.insertPathMessage" : "fileExplorer.insertPath"),
 		run: ({ entry, inPrimaryRoot, projectId, taskId, handOff }) => {
 			// The terminal or agent runs in the worktree or checkout: an extra folder's path only resolves absolute.

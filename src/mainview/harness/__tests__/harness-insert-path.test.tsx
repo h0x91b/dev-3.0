@@ -86,9 +86,21 @@ describe("the file explorer's Insert path on a dev3 chat", () => {
 	it("marks its task as a message target while mounted, so the file menu says where the path goes", async () => {
 		const input = await renderView();
 		expect(pasteTargetKind("t1")).toBe("message");
-		expect(pasteTargetKind("t2")).toBe("terminal");
+		expect(pasteTargetKind("t2")).toBeNull();
 		input.unmountView();
-		expect(pasteTargetKind("t1")).toBe("terminal");
+		expect(pasteTargetKind("t1")).toBeNull();
+	});
+
+	it("leaves its task with no paste target while the conversation is still loading", async () => {
+		request.getHarnessConversation.mockReturnValue(new Promise(() => {}));
+		render(
+			<I18nProvider>
+				<HarnessConversationView projectId="p1" taskId="t1" navigate={vi.fn()} />
+			</I18nProvider>,
+		);
+		await act(async () => {});
+		expect(screen.queryByTestId("harness-composer")).toBeNull();
+		expect(pasteTargetKind("t1")).toBeNull();
 	});
 
 	it("ignores a path meant for another task, and says why one sent while the task is hibernated does not land", async () => {
