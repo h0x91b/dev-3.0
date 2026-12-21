@@ -4,7 +4,7 @@
  * one turn whose events are pushed to the renderer. Never imports pi.
  */
 import { randomUUID } from "node:crypto";
-import { checkpointBinding, clearInput, matchesInput, readInput, recoveryFor, type RetryInput, type RetryPlan } from "./recovery";
+import { checkpointBinding, clearInput, matchesInput, recoveryFor, type RetryInput, type RetryPlan } from "./recovery";
 import { mkdirSync } from "node:fs";
 import { dev3FallbackAccount, type HarnessSignIn, isSubscriptionSignIn } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
@@ -557,7 +557,12 @@ export class HarnessConversations {
 			const asked = runningRunId ? (now as TaskTurn).live : null;
 			const approval = runningRunId ? (asked && !asked.answered ? asked.approval : null) : await this.approvalView(project, task, ledger);
 			const state = this.runState(project, task);
-			const recovery = !now && !state.newerVersion && !runLockLive(dir) ? recoveryFor(dir, ledger, transcript.messages)?.view : undefined;
+			const target = !now && !state.newerVersion && !runLockLive(dir) ? recoveryFor(dir, ledger, transcript.messages) : null;
+			const recovery = target?.view;
+			if (recovery?.action === "retry" && target?.input && target.plan.checkpoint && !target.plan.entryId) {
+				const { typed, images, parts } = userMessage(target.input.text, target.input.images, target.input.pastes);
+				recovery.preview = { text: clip(typed, MAX_PUSHED_PROMPT_CHARS), at: target.plan.checkpoint.origin, images: images.length, parts: parts?.map(clipPart) };
+			}
 			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
@@ -1252,7 +1257,7 @@ export class HarnessConversations {
 		const target = recoveryFor(dir, records, messages);
 		if (!target || target.view.action !== "retry" || (automatic && !target.plan.automatic)) return false;
 		const { entryId, checkpoint } = target.plan;
-		const input = checkpoint ? readInput(dir, checkpoint) : null;
+		const { input } = target;
 		if (!input && (!entryId || checkpoint)) return false;
 		const live = await this.deps.liveTask({ projectId: project.id, taskId: task.id });
 		if (!live?.worktreePath || live.id !== task.id || this.closing.has(task.id) || this.turns.get(task.id) !== previous || previous?.stoppedBy || previous?.steers.size) return false;
@@ -1456,7 +1461,7 @@ export class HarnessConversations {
 				entry.stats?.push.now();
 			} else if (event.type === "auto_retry_start") {
 				entry.backoff = true;
-				entry.stats?.tracker.setPhase({ kind: "retrying", attempt: wireCount(event.attempt), maxAttempts: wireCount(event.maxAttempts), delayMs: wireCount(event.delayMs), dueAt: Date.now() + wireCount(event.delayMs) });
+				entry.stats?.tracker.setPhase({ kind: "retrying", attempt: wireCount(event.attempt), maxAttempts: wireCount(event.maxAttempts), delayMs: wireCount(event.delayMs) });
 				entry.stats?.push.now();
 			} else if (event.type === "auto_retry_end" || event.type === "retry_dispatched") {
 				entry.backoff = false;

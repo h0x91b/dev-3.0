@@ -10,6 +10,8 @@ const titles = {
 	worker: "harness.workerStopped",
 	provider: "harness.connectionFailed",
 	failed: "harness.failedReply",
+	auth: "harness.accountRejected",
+	rejected: "harness.requestRejected",
 } as const;
 
 interface Props {
@@ -33,19 +35,25 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 	const [busy, setBusy] = useState(false);
 	const [failure, setFailure] = useState("");
 	const { reason, runId, action, retries } = recovery;
+	const hint = () => {
+		if (failure) return failure;
+		if (action === "review") return t("harness.reviewBeforeRetry");
+		if (reason === "auth") return t("harness.retrySignIn");
+		if (reason === "rejected") return t("harness.checkRequest");
+		if (retries >= 3) return t("harness.retriesExhausted");
+		return t("harness.retryHint");
+	};
 	const retry = async () => {
 		if (sending.current || blocked) return;
 		if (!signedIn) return setFailure(t("harness.retrySignIn"));
 		sending.current = true;
 		setBusy(true);
 		setFailure("");
-		try {
-			const { retried } = await api.request.retryHarnessTurn({ projectId, taskId, runId });
+		// A lost RPC response does not tell us whether the host started the turn. Reconcile without resending.
+		const { retried } = await api.request.retryHarnessTurn({ projectId, taskId, runId }).catch(() => ({ retried: false }));
+		if (mounted.current) {
 			if (!retried) setFailure(t("harness.retryUnavailable"));
-		} catch {
-			setFailure(t("harness.retryUnavailable"));
-		} finally {
-			if (mounted.current) await refresh();
+			await refresh();
 			sending.current = false;
 			setBusy(false);
 		}
@@ -59,7 +67,7 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 				</svg>
 				<div className="space-y-0.5 text-pretty">
 					<h3 className="font-semibold">{t(titles[reason])}</h3>
-					<p>{failure || (action === "review" ? t("harness.reviewBeforeRetry") : retries >= 3 ? t("harness.retriesExhausted") : t("harness.retryHint"))}</p>
+					<p>{hint()}</p>
 				</div>
 			</div>
 			<div className="dev3-ui">

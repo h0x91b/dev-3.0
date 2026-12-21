@@ -713,8 +713,31 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const unauthorized = await turn("retry-unauthorized");
 		const exhausted = await turn("retry-exhaust", 2);
 		const stopped = await turn("retry-stop");
+		// The earlier host exited after writing a user entry with an image and before writing any answer.
+		writePng(join(workDir, "input.png"), 8);
+		const data = readFileSync(join(workDir, "input.png")).toString("base64");
+		const timestamp = new Date().toISOString();
+		const prompt = "original input with a paste\n\nkept exactly";
+		const content = [{ type: "text", text: prompt }, { type: "image", mimeType: "image/png", data }];
+		const sessionId = "interrupted";
+		writeFileSync(join(sessionDir, "fixture_interrupted.jsonl"), [
+			{ type: "session", version: 3, cwd: worktree, id: sessionId, timestamp },
+			{ type: "message", id: "user", parentId: null, timestamp, message: { role: "user", content, timestamp: Date.parse(timestamp) } },
+		].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+		const resume = () => observe(worker, request({ sessionId, prompt: "", resumeEntryId: "user", model: { provider: "fake", id: "fake-vision" } }));
+		const resumed = await resume();
+		const stale = await resume();
+		const raw = resumed.requests[0]?.raw.join("") ?? "";
+		const recovery = {
+			outcome: resumed.result.outcome,
+			requests: resumed.requests.length,
+			users: (await readHarnessTranscript(sessionDir, sessionId)).messages.filter((m) => m.role === "user").length,
+			hasImage: raw.includes(data),
+			hasText: raw.includes(JSON.stringify(prompt)),
+			staleRequests: stale.requests.length,
+		};
 		await worker.terminate();
-		return { throttled, unauthorized, exhausted, stopped };
+		return { throttled, unauthorized, exhausted, stopped, recovery };
 	},
 
 	async "one-turn"() {

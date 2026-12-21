@@ -378,7 +378,7 @@ export interface HarnessUsage {
 }
 
 /** What a running turn is busy with besides its calls: pi compacting the context, or waiting to retry a failed request. */
-export type HarnessTurnPhase = { kind: "compacting" } | { kind: "retrying"; attempt: number; maxAttempts: number; delayMs: number; dueAt?: number };
+export type HarnessTurnPhase = { kind: "compacting" } | { kind: "retrying"; attempt: number; maxAttempts: number; delayMs: number };
 
 /** A turn's own numbers: so far while it runs (`turn-stats`, `runningStats`), in total once it ended (`runStats`). */
 export interface HarnessTurnStats {
@@ -491,7 +491,9 @@ export const MAX_RUN_STARTS = 50;
 export interface HarnessRecovery {
 	runId: string;
 	action: "retry" | "review";
-	reason: "interrupted" | "worker" | "provider" | "failed" | "shutdown";
+	reason: "interrupted" | "worker" | "provider" | "failed" | "shutdown" | "auth" | "rejected";
+	/** Only before the actual user entry exists. The renderer never feeds this preview back to the worker. */
+	preview?: { text: string; at: string; parts?: HarnessUserPart[]; images: number };
 	retries: number;
 }
 

@@ -1030,13 +1030,43 @@ describe("harness conversations", () => {
 			expect(pushes.filter((e) => e.kind === "turn-ended")).toHaveLength(1);
 			expect(boardChanges.filter((e) => e.change.kind === "ended")).toHaveLength(1);
 			const { recovery } = await conversations.conversation(project, task);
-			expect(recovery).toMatchObject({ action: "retry", reason: "worker", retries: 3 });
+			expect(recovery).toMatchObject({ action: "retry", reason: "worker", retries: 3, preview: { images: 1 } });
+			expect(recovery?.preview?.text).toHaveLength(MAX_PUSHED_PROMPT_CHARS);
+			expect(JSON.stringify(recovery)).not.toContain(png);
 			const next = service().conversations;
 			expect(await next.retry(project, task, recovery!.runId)).toBe(true);
 			expect(requests[4]).toMatchObject({ prompt: requests[0].prompt, images });
 			release();
 			await tick();
 			expect((await next.conversation(project, task)).recovery).toBeUndefined();
+		});
+
+		it.each([["401 timeout", "auth"], ["400 validation failed", "rejected"], ["insufficient_quota", "rejected"]])("does not restart a permanent failure (%s)", async (error, reason) => {
+			const { conversations } = service({}, undefined, null, { deltas: [], result: { outcome: "error", error } });
+			await conversations.send(project, task, "test");
+			release();
+			await tick(30_000);
+			expect(requests).toHaveLength(1);
+			expect((await conversations.conversation(project, task)).recovery).toMatchObject({ action: "retry", reason, retries: 0 });
+		});
+
+		it("spends only the remaining retry after a provider failure and a worker loss, then settles once", async () => {
+			const { conversations } = service({}, undefined, null, {
+				deltas: [],
+				result: (request) => request.retries ? { outcome: "settled" } : lost,
+			});
+			const { runId } = await conversations.send(project, task, "test");
+			appendLedger(taskDir(), { type: "recovery", runId, at: new Date().toISOString(), state: "attempt", attempt: 2 });
+			release();
+			await tick(3999);
+			expect(requests).toHaveLength(1);
+			await tick(1);
+			expect(requests[1].retries).toBe(3);
+			release();
+			await tick(10_000);
+			expect(requests).toHaveLength(2);
+			expect(pushes.filter((e) => e.kind === "turn-ended")).toMatchObject([{ outcome: "settled" }]);
+			expect((await conversations.conversation(project, task)).recovery).toBeUndefined();
 		});
 
 		it("resumes the update once at boot, never from a read, accounting for a retry already in flight", async () => {

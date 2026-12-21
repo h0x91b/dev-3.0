@@ -88,9 +88,8 @@ export function TurnStatus({ label, stats, receivedAt }: TurnStatusProps) {
 	const elapsed = performance.now() - receivedAt;
 	const time = (stats ? workMs(stats) : 0) + elapsed;
 	const retry = stats?.phase?.kind === "retrying" ? stats.phase : null;
-	const remaining = retry && (retry.dueAt ? retry.dueAt - Date.now() : retry.delayMs - elapsed);
 	const countdown = retry && t("harness.activityRetrying", {
-		attempt: String(retry.attempt), max: String(retry.maxAttempts), seconds: String(Math.max(0, Math.ceil((remaining ?? 0) / 1000))),
+		attempt: String(retry.attempt), max: String(retry.maxAttempts), seconds: String(Math.max(0, Math.ceil((retry.delayMs - elapsed) / 1000))),
 	});
 	return (
 		<p

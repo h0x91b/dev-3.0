@@ -31,6 +31,7 @@ export class TurnStatsTracker {
 	private cost = 0;
 	private priced = false;
 	private phase: HarnessTurnPhase | undefined;
+	private retryDue = 0;
 	private session: { before: HarnessUsage; now: HarnessUsage } | null = null;
 
 	constructor(
@@ -86,6 +87,7 @@ export class TurnStatsTracker {
 
 	setPhase(phase: HarnessTurnPhase | undefined): void {
 		this.phase = phase;
+		if (phase?.kind === "retrying") this.retryDue = this.now() + phase.delayMs;
 	}
 
 	/** The numbers so far; `final` drops the phase, which only a running turn has. */
@@ -99,7 +101,7 @@ export class TurnStatsTracker {
 			failedToolCalls: this.failedToolCalls,
 			...this.spent(),
 			subagentTokens: this.subagentTokens,
-			...(this.phase && !final ? { phase: this.phase } : {}),
+			...(this.phase && !final ? { phase: this.phase.kind === "retrying" ? { ...this.phase, delayMs: Math.max(0, this.retryDue - now) } : this.phase } : {}),
 		};
 	}
 

@@ -236,6 +236,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.unauthorized).toMatchObject({ outcome: "error", requests: 1, attempts: 0 });
 		expect(out.exhausted).toMatchObject({ outcome: "error", requests: 2, attempts: 1 });
 		expect(out.stopped).toMatchObject({ outcome: "aborted", requests: 1, attempts: 1 });
+		expect(out.recovery).toEqual({ outcome: "settled", requests: 1, users: 1, hasImage: true, hasText: true, staleRequests: 0 });
 	});
 
 	it("keeps requests append-only through a retried priced failure and a compaction, and knows no context right after one (review 2662 D1, D2)", () => {

@@ -1256,6 +1256,36 @@ describe("HarnessConversationView run states", () => {
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 	});
 
+	it("displays one pending message when the worker died before the user entry reached the session", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({
+			recovery: { reason: "worker", action: "retry", runId: "lost", retries: 0, preview: { text: "kept message", at: "", images: 1 } },
+		}));
+		renderView();
+		await screen.findByText("kept message");
+		expect(screen.getAllByTestId("harness-user-message")).toHaveLength(1);
+		expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+	});
+
+	it("does not report earlier attempts as failures after successful recovery", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [
+			stored[0], { id: "failed", role: "assistant", blocks: [], at: "", error: "503" }, stored[1],
+		] }));
+		renderView();
+		await screen.findByText("Starting");
+		expect(screen.queryByText(/503/)).toBeNull();
+		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+	});
+
+	it("reconciles a successful Retry even when the turn-started push was lost", async () => {
+		request.getHarnessConversation.mockResolvedValueOnce(conversation({ messages: stored, recovery: { reason: "auth", action: "retry", runId: "old", retries: 0 } }))
+			.mockResolvedValue(conversation({ messages: stored, runningRunId: "next" }));
+		request.retryHarnessTurn.mockResolvedValueOnce({ retried: true });
+		renderView();
+		fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+		await screen.findByRole("button", { name: "Stop" });
+		expect(screen.queryByTestId("harness-interrupted")).toBeNull();
+	});
+
 	it("binds Retry to the failed run exactly once and leaves the draft alone", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, recovery: { runId: "old", reason: "worker", action: "retry", retries: 3 } }));
 		let finish!: (result: { retried: boolean }) => void;

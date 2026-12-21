@@ -5,7 +5,7 @@ import type { HarnessPromptImage, HarnessRecovery, HarnessTranscriptMessage } fr
 import { pidAlive } from "./lock";
 import { composePrompt } from "./prompt-pastes";
 import { latestRun, type LedgerRecord, pendingApproval, pendingQuestion, type TurnCheckpoint } from "./ledger";
-import { MAX_RETRIES, RECOVERY_WINDOW_MS, retryDelay, transientFailure } from "./retry";
+import { MAX_RETRIES, RECOVERY_WINDOW_MS, retryDelay, transientFailure, permanentFailure } from "./retry";
 
 export interface RetryInput {
 	text: string;
@@ -33,7 +33,7 @@ export function clearInput(dir: string): void {
 	rmSync(inputFile(dir), { force: true });
 }
 
-/** One short-lived copy for the gap before pi persists the user entry, never prompt bytes in the ledger or RPC. */
+/** Keep one exact input for the gap before pi stores the user entry. The ledger only holds its digest. */
 export function saveInput(dir: string, input: RetryInput, binding: string, origin: string): TurnCheckpoint {
 	const body = JSON.stringify(input);
 	clearInput(dir);
@@ -52,6 +52,16 @@ export function readInput(dir: string, checkpoint: TurnCheckpoint): RetryInput |
 
 export function checkpointBinding(...scope: unknown[]): string {
 	return digest(JSON.stringify(scope));
+}
+
+function failureReason(end: Extract<LedgerRecord, { type: "run-end" }> | undefined, shutdown: boolean): HarnessRecovery["reason"] {
+	if (shutdown) return "shutdown";
+	if (!end) return "interrupted";
+	if (end.stopCause || end.outcome === "interrupted") return "worker";
+	const error = end.error ?? "";
+	if (/\b(?:401|403|unauthorized|forbidden|authentication|invalid[_ ]api[_ ]?key|not signed in)\b/i.test(error)) return "auth";
+	if (permanentFailure(error)) return "rejected";
+	return transientFailure(error) ? "provider" : "failed";
 }
 
 export function recoveryFor(dir: string, records: LedgerRecord[], messages: HarnessTranscriptMessage[]) {
@@ -77,19 +87,19 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 	const ambiguous = mismatched || steered || start.inbox?.length || start.question || marked("partial") || pendingApproval(records) || pendingQuestion(records) ||
 		recent.some((m) => m !== user && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
 	const action = !ambiguous && (user || input) ? "retry" : "review";
-	const reason = marked("shutdown") ? "shutdown" : !end ? "interrupted" : end.stopCause || end.outcome === "interrupted" ? "worker" : transientFailure(end.error ?? "") ? "provider" : "failed";
+	const reason = failureReason(end, marked("shutdown"));
 	const view: HarnessRecovery = { runId, action, reason, retries };
 	const age = Date.now() - since;
-	const waiting = last?.state === "waiting" && last.due !== undefined;
-	const attempt = waiting ? retries : retries + 1;
+	const waitingUntil = last?.state === "waiting" ? last.due : undefined;
+	const attempt = waitingUntil !== undefined ? retries : retries + 1;
 	const orphan = !end && last?.state !== "failed";
 	const workerLost = end?.outcome === "interrupted" && (end.stopCause === "worker-stopped" || end.stopCause === "unresponsive-worker");
-	const due = waiting ? last.due! : Math.max(last?.due ?? 0, Date.now() + retryDelay(retries));
+	const due = waitingUntil ?? Math.max(last?.due ?? 0, Date.now() + retryDelay(retries));
 	const automatic = action === "retry" && !!input && !marked("blocked") && reason !== "shutdown" && (orphan || workerLost || reason === "provider") &&
 		Number.isSafeInteger(due) && due - Date.now() <= 2_147_483_647 && age >= 0 && age <= RECOVERY_WINDOW_MS && Number.isInteger(attempt) && attempt >= 1 && attempt <= MAX_RETRIES;
 	const plan: RetryPlan = {
 		runId, automatic, entryId: user?.id, checkpoint, attempt,
 		due,
 	};
-	return { view, plan };
+	return { view, plan, input };
 }

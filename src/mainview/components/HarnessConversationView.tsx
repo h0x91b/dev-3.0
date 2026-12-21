@@ -1181,6 +1181,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const newestEnded = [...turnEnds.values()].filter((runId) => runStats[runId]).sort((a, b) => ((runStarts.get(a) ?? "") < (runStarts.get(b) ?? "") ? 1 : -1))[0] ?? null;
 	const lastMessage = messages[messages.length - 1];
 	const recovery = idle && !newerVersion ? state.conversation.recovery : undefined;
+	const preview = recovery?.preview;
 	const empty = messages.length === 0 && !live && !recovery && !handoff && !chat?.continuationError;
 	const model = composer.choice?.model ? `${composer.choice.model.provider}/${composer.choice.model.id}` : t("harness.modelDefault");
 	// Only while idle, nothing waits for a decision, and the message is shown as its own bubble.
@@ -1208,6 +1209,9 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	let joinedUntil = -1;
 	const messageRows = messages.map((message, index) => {
 		if (folded.has(index) || index <= joinedUntil) return null;
+		// pi keeps failed attempts for accounting. A later reply or the current recovery notice supersedes them.
+		const superseded = message.role === "assistant" && message.error && (messages[index + 1]?.role === "assistant" || (index > lastPrompt && (recovery || (running && !livePrompt))));
+		if (superseded && message.role === "assistant" && message.blocks.length === 0) return null;
 		const key = messageKey(message, index);
 		if (message.role === "user") {
 			speaker("you");
@@ -1247,7 +1251,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					toolsRun={storedToolsRun && index > lastPrompt}
 					heldIds={heldIds}
 					waitingIds={waitingIds}
-					error={recovery && message === lastMessage ? undefined : message.error}
+					error={superseded ? undefined : message.error}
 					stopped={message.stopped}
 					dropped={message.dropped}
 					pendingQuestion={pendingQuestion}
@@ -1329,6 +1333,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 								</p>
 							)}
 							{streamRows}
+							{preview && <UserMessage {...timeOf(preview.at)} text={preview.text} parts={preview.parts} imageCount={preview.images} projectId={projectId} taskId={taskId} />}
 							{live && showLivePrompt && <UserMessage {...livePromptTime} text={live.prompt} parts={live.parts} sentImages={sentImagesOf(taskId, live.runId)} imageCount={live.images} projectId={projectId} taskId={taskId} />}
 							{liveRows}
 							{liveApproval?.expired && <StreamRow><ApprovalCard approval={liveApproval} onDecide={decideApproval} /></StreamRow>}
@@ -1389,7 +1394,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				newerVersion={newerVersion}
 				questionPending={pendingQuestion !== null && running === null}
 				approvalPending={pendingApproval !== null && !pendingApproval.expired}
-				lastEnd={shownEnd}
+				lastEnd={shownEnd?.notRun && (running || recovery) ? null : shownEnd}
 				hibernated={hibernated}
 				onWake={onWake}
 				onModel={setModel}

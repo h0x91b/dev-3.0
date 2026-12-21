@@ -5,12 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { harnessTaskDataDir } from "../../../shared/project-storage";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
-import { LEDGER_FILE } from "../ledger";
+import { LEDGER_FILE, readLedger } from "../ledger";
 import { LOCK_FILE, LOCK_TOUCH_MS, markDev3HostThread } from "../lock";
 
 markDev3HostThread();
 import type { HarnessTurnRequest, HarnessTurnResult } from "../protocol";
-import { runHarnessTaskTurn } from "../run-turn";
+import { recordHarnessShutdown, runHarnessTaskTurn } from "../run-turn";
 
 const settled = (request: HarnessTurnRequest): HarnessTurnResult =>
 	({ runId: request.runId, outcome: "settled", piVersion: "1.7.0" }) as HarnessTurnResult;
@@ -38,6 +38,22 @@ afterEach(() => {
 });
 
 describe("runHarnessTaskTurn", () => {
+	it("records an intentional shutdown before the worker returns and drops the reservation afterwards", async () => {
+		setOwnHarnessEnabled(true);
+		const { worker } = fakeWorker(async (request) => {
+			recordHarnessShutdown();
+			return settled(request);
+		});
+		const { dir, turn } = setup(worker);
+		const { runId } = await runHarnessTaskTurn(turn);
+		recordHarnessShutdown();
+		expect(readLedger(dir)).toMatchObject([
+			{ type: "run-start", runId },
+			{ type: "recovery", runId, state: "shutdown" },
+			{ type: "run-end", runId },
+		]);
+	});
+
 	it("refuses while the own harness is off and writes nothing", async () => {
 		const { worker } = fakeWorker(async (request) => settled(request));
 		const { dir, turn } = setup(worker);
