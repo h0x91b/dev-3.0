@@ -656,6 +656,38 @@ describe("task.move — agent-initiated launch approval", () => {
 		expect(launchTaskWithAgentChoice).not.toHaveBeenCalled();
 	});
 
+	it("a coordinator's dialog proposes dev3 while Own harness is on, but an unwatched or explicit start keeps its preset", async () => {
+		const { setOwnHarnessEnabled } = await import("../harness-visibility");
+		const { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES } = await import("../../shared/dev3-agent");
+		const { DEFAULT_COORDINATOR_CONFIG_ID } = await import("../../shared/coordinator-launch");
+		const target = makeTask({ taskType: "coordinator" });
+		setupBoard(target);
+		const pushFn = vi.fn();
+		vi.mocked(getPushMessage).mockReturnValue(pushFn);
+		vi.mocked(launchTaskWithAgentChoice).mockResolvedValue([{ ...target, status: "in-progress" as const }]);
+		vi.mocked(data.getTask).mockResolvedValue(target);
+		const req = { project: makeProject(), task: target, targetStatus: "in-progress" as const, requester: { taskId: REQUESTER_ID, seq: 3, title: "Asking task", projectId: "proj-1" } };
+		setOwnHarnessEnabled(true);
+		try {
+			const asked = requestAgentLaunchApproval(req);
+			await vi.waitFor(() => expect(pushFn).toHaveBeenCalledWith("agentLaunchRequested", expect.anything()));
+			const [, payload] = pushFn.mock.calls.find(([name]) => name === "agentLaunchRequested") as [string, Record<string, unknown>];
+			expect(payload.suggested).toEqual({ agentId: DEV3_AGENT_ID, configId: DEV3_MODE_ASK_CHANGES });
+			resolveAgentRequest(payload.requestId as string, { approved: false });
+			await asked;
+
+			await requestAgentLaunchApproval({ ...req, preApproved: true });
+			expect(launchTaskWithAgentChoice).toHaveBeenLastCalledWith(expect.objectContaining({
+				choice: expect.objectContaining({ variants: [{ agentId: "builtin-claude", configId: DEFAULT_COORDINATOR_CONFIG_ID }] }),
+			}));
+			const explicit = { agentId: "builtin-codex", configId: "codex-default" };
+			await requestAgentLaunchApproval({ ...req, suggested: explicit, preApproved: true });
+			expect(launchTaskWithAgentChoice).toHaveBeenLastCalledWith(expect.objectContaining({ choice: expect.objectContaining({ variants: [explicit] }) }));
+		} finally {
+			setOwnHarnessEnabled(false);
+		}
+	});
+
 	it("a pre-approved start needs no app window", async () => {
 		const target = makeTask();
 		setupBoard(target);

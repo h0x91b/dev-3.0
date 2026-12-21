@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { focusHarnessChat } from "../harness/chat-selection";
 import { DEV3_AGENT_ID, withoutDev3Agent } from "../../shared/dev3-agent";
+import { coordinatorDev3Mode } from "../../shared/coordinator-launch";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task } from "../../shared/types";
 import type { HandoffPreview, HandoffSourceOption, TaskHandoffOptions } from "../../shared/conversation-handoff-model";
 import { CONVERSATION_SOURCE_LABELS } from "../../shared/conversation-import-model";
@@ -32,9 +33,11 @@ interface SpawnAgentModalProps {
 	task: Task;
 	project: Project;
 	onClose: () => void;
+	/** Migrate to dev3: the same dialog, fixed to a dev3 chat that continues this conversation and then becomes primary. */
+	migrate?: boolean;
 }
 
-function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
+function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgentModalProps) {
 	const t = useT();
 	// A spawned agent owns the keyboard from here on, so the trap must not pull
 	// focus back to the "+ Agent" button — that is the extra click this removes.
@@ -54,14 +57,18 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 	const [bedrockProfile, setBedrockProfile] = useState<string | null | undefined>(task.bedrockProfile);
 	const [thinkingLevel, setThinkingLevel] = useState<HarnessThinkingLevel | null | undefined>();
 	const nativeChat = agentId === DEV3_AGENT_ID;
-	const chatBlocked = useDev3LaunchBlocked([{ agentId, accountId }]);
+	const accountBlocked = useDev3LaunchBlocked([{ agentId, accountId }]);
+	const chatBlocked = accountBlocked;
 	const [spawning, setSpawning] = useState(false);
+	// A double click lands before the disabled state renders; one migration per dialog.
+	const migratingRef = useRef(false);
 	const [error, setError] = useState<string | null>(null);
 	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
 	// Null until the scan answers, and null forever when this task has no parseable
 	// transcript — the option is then not offered rather than offered and failing.
 	const [handoffOptions, setHandoffOptions] = useState<TaskHandoffOptions | null>(null);
-	const [handoff, setHandoff] = useState(false);
+	const [handoffScanned, setHandoffScanned] = useState(false);
+	const [handoff, setHandoff] = useState(migrate);
 	// The user's next message after the retelling; only ever sent with a handoff.
 	const [instruction, setInstruction] = useState("");
 	// The agent the user picked to retell; null keeps the default below.
@@ -76,7 +83,8 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 	useEffect(() => {
 		api.request.previewTaskHandoff({ taskId: task.id, projectId: project.id })
 			.then(setHandoffOptions)
-			.catch(() => {});
+			.catch(() => {})
+			.finally(() => setHandoffScanned(true));
 	}, [task.id, project.id]);
 
 	// Default to the agent the user is looking at, else the one that wrote the newest conversation.
@@ -92,6 +100,8 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 		? sources.find((source) => source.paneId === sourcePaneId)
 		: newestSource;
 	const handoffPreview: HandoffPreview | null = selectedSource?.preview ?? handoffOptions?.newest ?? null;
+	// Migrating continues a conversation: with none to read there is nothing to migrate.
+	const nothingToMigrate = migrate && handoffScanned && !handoffPreview;
 	// Closing the main agent hands its role to the new one, or the task would have no main agent.
 	const closingMain = closeSource && selectedSource?.main === true;
 	const takesMain = asMain || closingMain;
@@ -106,6 +116,11 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 			const a = withoutDev3Agent(served);
 			setAgents(served);
 			setGlobalSettings(gs);
+			if (migrate) {
+				setAgentId(DEV3_AGENT_ID);
+				setConfigId(coordinatorDev3Mode(gs));
+				return;
+			}
 
 			// Set defaults
 			let defaultAgentId: string | null = gs.defaultAgentId ?? null;
@@ -145,9 +160,162 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 		window.addEventListener("keydown", handleKey);
 		return () => window.removeEventListener("keydown", handleKey);
 	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [spawning, globalSettings, agentId, configId, accountId, bedrockProfile, handoff, instruction, sourcePaneId, asMain, closeSource, thinkingLevel, chatBlocked]);
+	}, [spawning, globalSettings, agentId, configId, accountId, bedrockProfile, handoff, instruction, sourcePaneId, asMain, closeSource, thinkingLevel, chatBlocked, nothingToMigrate]);
 
 	const handleToggleFavorite = useToggleFavorite(setGlobalSettings);
+
+	const handoffIndent = migrate ? "" : "ml-[1.625rem] mt-2.5";
+	const renderNewChatControls = (gs: GlobalSettings) => (
+		<>
+							<AgentConfigPicker
+								idPrefix="spawn"
+								projectId={project.id}
+								agents={migrate ? availableAgents.filter((agent) => agent.id === DEV3_AGENT_ID) : availableAgents}
+								agentId={agentId}
+								configId={configId}
+								agentAvailability={agentAvailability}
+								onChange={(next) => {
+									if (next.agentId !== agentId) {
+										setThinkingLevel(undefined);
+										setAsMain(false);
+										setCloseSource(false);
+									}
+									setAgentId(next.agentId);
+									setConfigId(next.configId);
+								}}
+								thinkingLevel={thinkingLevel}
+								onThinkingLevelChange={setThinkingLevel}
+								accountId={accountId}
+								onAccountChange={setAccountId}
+								bedrockProfile={bedrockProfile}
+								onBedrockProfileChange={setBedrockProfile}
+								onAddAccount={() => leaveLaunchForAccountSettings(onClose, t("launch.accountAddLeaving"))}
+								pxpipeProxyEnabled={gs.pxpipeProxyEnabled ?? false}
+								showFavorites={!migrate}
+								showHarness={!migrate}
+								favorites={gs.favorites ?? []}
+								onToggleFavorite={handleToggleFavorite}
+							/>
+
+							{/* Hand the running conversation over. Rendered only when there is
+							    one to hand over, so it is never a control that fails on click. */}
+							{nothingToMigrate && (
+								<p role="status" className="rounded-lg border border-edge bg-raised px-3 py-2.5 text-fg-2 text-sm">{t("harness.migrateNoConversation")}</p>
+							)}
+							{handoffPreview && (
+								<div className={migrate ? "space-y-3" : "rounded-lg border border-edge bg-raised px-3 py-2.5"}>
+									{/* Migrating always hands off; its choice above already says so. */}
+									{!migrate && (
+									<label className="flex items-start gap-2.5 cursor-pointer">
+										<input
+											type="checkbox"
+											checked={handoff}
+											onChange={(e) => {
+												setHandoff(e.target.checked);
+												// An unticked handoff sends no instruction, so none may linger to reappear later.
+												if (!e.target.checked) {
+													setInstruction("");
+													setAsMain(false);
+													setCloseSource(false);
+												}
+											}}
+											className="w-4 h-4 mt-0.5 rounded accent-accent shrink-0"
+											data-testid="spawn-agent-handoff"
+										/>
+										<span>
+											<span className="text-fg text-sm font-medium block">{t("spawnAgent.handoff")}</span>
+											<span className="text-fg-3 text-xs block mt-0.5">
+												{nativeChat ? t("harness.addChatHint", { agent: CONVERSATION_SOURCE_LABELS[handoffPreview.source] }) : t.plural("spawnAgent.handoffDesc", handoffPreview.turns, {
+													agent: CONVERSATION_SOURCE_LABELS[handoffPreview.source],
+													count: handoffPreview.turns,
+												})}
+											</span>
+										</span>
+									</label>
+									)}
+									{handoff && sources.length > 1 && (takeoverSupported || migrate) && (
+										<div className={handoffIndent}>
+											<label htmlFor="spawn-agent-source" className="text-fg-2 text-xs font-medium block">
+												{t("spawnAgent.sourceLabel")}
+											</label>
+											<div className="mt-1">
+												<Select
+													id="spawn-agent-source"
+													value={sourcePaneId ?? ""}
+													options={sources.map((source) => ({
+														value: source.paneId,
+														label: t(source.main ? "spawnAgent.sourceOptionMain" : "spawnAgent.sourceOption", { agent: source.agent, pane: source.paneId }),
+													}))}
+													onChange={(value) => setSourcePaneId(value || null)}
+												/>
+											</div>
+										</div>
+									)}
+									{handoff && takeoverSupported && !nativeChat && (
+										<div className="ml-[1.625rem] mt-2.5 space-y-1.5">
+											<label className={`flex items-start gap-2.5 ${closingMain ? "cursor-default" : "cursor-pointer"}`}>
+												<input
+													type="checkbox"
+													checked={takesMain}
+													disabled={closingMain}
+													onChange={(e) => setAsMain(e.target.checked)}
+													aria-describedby={closingMain ? "spawn-agent-as-main-locked" : undefined}
+													className="w-4 h-4 mt-0.5 rounded accent-accent shrink-0 disabled:opacity-60"
+													data-testid="spawn-agent-as-main"
+												/>
+												<span>
+													<span className="text-fg text-xs font-medium block">{t("spawnAgent.asMain")}</span>
+													<span id="spawn-agent-as-main-locked" className="text-fg-3 text-xs block mt-0.5">
+														{t(closingMain ? "spawnAgent.asMainLocked" : "spawnAgent.asMainDesc")}
+													</span>
+												</span>
+											</label>
+											<label className="flex items-start gap-2.5 cursor-pointer">
+												<input
+													type="checkbox"
+													checked={closeSource}
+													onChange={(e) => setCloseSource(e.target.checked)}
+													className="w-4 h-4 mt-0.5 rounded accent-accent shrink-0"
+													data-testid="spawn-agent-close-source"
+												/>
+												<span>
+													<span className="text-fg text-xs font-medium block">
+														{selectedSource
+															? t("spawnAgent.closeSourceNamed", { agent: selectedSource.agent })
+															: t("spawnAgent.closeSource")}
+													</span>
+													<span className="text-fg-3 text-xs block mt-0.5">{t("spawnAgent.closeSourceDesc")}</span>
+												</span>
+											</label>
+										</div>
+									)}
+									{handoff && (
+										<div className={handoffIndent}>
+											<label htmlFor="spawn-agent-instruction" className="text-fg-2 text-xs font-medium block">
+												{t("spawnAgent.instructionLabel")}
+											</label>
+											<textarea
+												id="spawn-agent-instruction"
+												rows={3}
+												value={instruction}
+												onChange={(e) => setInstruction(e.target.value)}
+												placeholder={t("spawnAgent.instructionPlaceholder")}
+												aria-describedby="spawn-agent-instruction-hint"
+												className="mt-1 w-full resize-y rounded-md border border-edge bg-elevated px-2.5 py-1.5 text-sm text-fg placeholder:text-fg-muted outline-none focus:border-accent"
+												data-testid="spawn-agent-instruction"
+											/>
+											<p id="spawn-agent-instruction-hint" className="text-fg-3 text-xs mt-1">
+												{t(migrate ? "harness.migrateInstructionHint" : nativeChat ? "harness.instructionHint" : "spawnAgent.instructionHint")}
+											</p>
+										</div>
+									)}
+								</div>
+							)}
+		</>
+	);
+	const migrateExplain = handoffPreview
+		? t("harness.migrateExplain", { agent: CONVERSATION_SOURCE_LABELS[handoffPreview.source] })
+		: t("harness.migrateExplainPlain");
 
 	// A failed spawn is otherwise silent for screen readers: role="alert" announces
 	// it, and focus lands on it so the reason is reachable without hunting.
@@ -155,10 +323,37 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 		if (error) errorRef.current?.focus();
 	}, [error]);
 
+	async function handleMigrate() {
+		const nextInstruction = instruction.trim();
+		const { chatId, existing } = await api.request.addHarnessChat({
+			taskId: task.id, projectId: project.id, configId, accountId, thinkingLevel, handoff: true, migrate: true,
+			...(sourcePaneId ? { handoffFromPaneId: sourcePaneId } : {}),
+			...(nextInstruction ? { prompt: nextInstruction } : {}),
+		});
+		if (existing) toast.info(t("harness.migrateAlready"), { taskId: task.id });
+		trackEvent("migrate_to_dev3", { project_id: project.id, existing: !!existing });
+		spawnedRef.current = true;
+		focusHarnessChat(task.id, chatId, existing ? undefined : nextInstruction);
+		onClose();
+	}
+
 	async function handleSpawn() {
-		if (agentNotInstalled || chatBlocked || spawning) return;
+		if (agentNotInstalled || chatBlocked || nothingToMigrate || spawning) return;
 		setSpawning(true);
 		setError(null);
+		if (migrate) {
+			if (migratingRef.current) return;
+			migratingRef.current = true;
+			try {
+				await handleMigrate();
+			} catch (err) {
+				migratingRef.current = false;
+				setError(err instanceof Error ? err.message : String(err));
+			} finally {
+				setSpawning(false);
+			}
+			return;
+		}
 		const nextInstruction = handoff ? instruction.trim() : "";
 		const takeover = handoff && takeoverSupported
 			? {
@@ -220,7 +415,7 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 	const agentNotInstalled = !nativeChat && selectedAvailability ? !selectedAvailability.installed : false;
 	// "Not ready" (missing agent / still loading) must not look like "in flight",
 	// which keeps full colour and gets a spinner instead.
-	const notReady = agentNotInstalled || chatBlocked || !globalSettings;
+	const notReady = agentNotInstalled || chatBlocked || nothingToMigrate || !globalSettings;
 	const pressFeedback = reducedMotion
 		? "transition-colors"
 		: "transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.96]";
@@ -242,8 +437,8 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 				{/* Header */}
 				<div className="px-6 py-4 border-b border-edge">
 					<div className="flex items-center gap-1.5">
-						<h2 id="spawn-agent-title" className="text-fg text-lg font-semibold">{t("spawnAgent.title")}</h2>
-						<HelpSpot topicId="modal.spawn-agent" />
+						<h2 id="spawn-agent-title" className="text-fg text-lg font-semibold">{t(migrate ? "harness.migrate" : "spawnAgent.title")}</h2>
+						{migrate ? <HelpSpot topicId="modal.migrate-to-dev3" /> : <HelpSpot topicId="modal.spawn-agent" />}
 					</div>
 					<p className="text-fg-3 text-sm mt-1 truncate">{getTaskTitle(task)}</p>
 				</div>
@@ -256,143 +451,8 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 				{/* Content */}
 				{globalSettings ? (
 					<div className="px-6 py-4 space-y-3">
-						<AgentConfigPicker
-							idPrefix="spawn"
-							projectId={project.id}
-							agents={availableAgents}
-							agentId={agentId}
-							configId={configId}
-							agentAvailability={agentAvailability}
-							onChange={(next) => {
-								if (next.agentId !== agentId) {
-									setThinkingLevel(undefined);
-									setAsMain(false);
-									setCloseSource(false);
-								}
-								setAgentId(next.agentId);
-								setConfigId(next.configId);
-							}}
-							thinkingLevel={thinkingLevel}
-							onThinkingLevelChange={setThinkingLevel}
-							accountId={accountId}
-							onAccountChange={setAccountId}
-							bedrockProfile={bedrockProfile}
-							onBedrockProfileChange={setBedrockProfile}
-							onAddAccount={() => leaveLaunchForAccountSettings(onClose, t("launch.accountAddLeaving"))}
-							pxpipeProxyEnabled={globalSettings.pxpipeProxyEnabled ?? false}
-							showFavorites
-							favorites={globalSettings.favorites ?? []}
-							onToggleFavorite={handleToggleFavorite}
-						/>
-
-						{/* Hand the running conversation over. Rendered only when there is
-						    one to hand over, so it is never a control that fails on click. */}
-						{handoffPreview && (
-							<div className="rounded-lg border border-edge bg-raised px-3 py-2.5">
-								<label className="flex items-start gap-2.5 cursor-pointer">
-									<input
-										type="checkbox"
-										checked={handoff}
-										onChange={(e) => {
-											setHandoff(e.target.checked);
-											// An unticked handoff sends no instruction, so none may linger to reappear later.
-											if (!e.target.checked) {
-												setInstruction("");
-												setAsMain(false);
-												setCloseSource(false);
-											}
-										}}
-										className="w-4 h-4 mt-0.5 rounded accent-accent shrink-0"
-										data-testid="spawn-agent-handoff"
-									/>
-									<span>
-										<span className="text-fg text-sm font-medium block">{t("spawnAgent.handoff")}</span>
-										<span className="text-fg-3 text-xs block mt-0.5">
-											{nativeChat ? t("harness.addChatHint", { agent: CONVERSATION_SOURCE_LABELS[handoffPreview.source] }) : t.plural("spawnAgent.handoffDesc", handoffPreview.turns, {
-												agent: CONVERSATION_SOURCE_LABELS[handoffPreview.source],
-												count: handoffPreview.turns,
-											})}
-										</span>
-									</span>
-								</label>
-								{handoff && sources.length > 1 && takeoverSupported && (
-									<div className="ml-[1.625rem] mt-2.5">
-										<label htmlFor="spawn-agent-source" className="text-fg-2 text-xs font-medium block">
-											{t("spawnAgent.sourceLabel")}
-										</label>
-										<div className="mt-1">
-											<Select
-												id="spawn-agent-source"
-												value={sourcePaneId ?? ""}
-												options={sources.map((source) => ({
-													value: source.paneId,
-													label: t(source.main ? "spawnAgent.sourceOptionMain" : "spawnAgent.sourceOption", { agent: source.agent, pane: source.paneId }),
-												}))}
-												onChange={(value) => setSourcePaneId(value || null)}
-											/>
-										</div>
-									</div>
-								)}
-								{handoff && takeoverSupported && !nativeChat && (
-									<div className="ml-[1.625rem] mt-2.5 space-y-1.5">
-										<label className={`flex items-start gap-2.5 ${closingMain ? "cursor-default" : "cursor-pointer"}`}>
-											<input
-												type="checkbox"
-												checked={takesMain}
-												disabled={closingMain}
-												onChange={(e) => setAsMain(e.target.checked)}
-												aria-describedby={closingMain ? "spawn-agent-as-main-locked" : undefined}
-												className="w-4 h-4 mt-0.5 rounded accent-accent shrink-0 disabled:opacity-60"
-												data-testid="spawn-agent-as-main"
-											/>
-											<span>
-												<span className="text-fg text-xs font-medium block">{t("spawnAgent.asMain")}</span>
-												<span id="spawn-agent-as-main-locked" className="text-fg-3 text-xs block mt-0.5">
-													{t(closingMain ? "spawnAgent.asMainLocked" : "spawnAgent.asMainDesc")}
-												</span>
-											</span>
-										</label>
-										<label className="flex items-start gap-2.5 cursor-pointer">
-											<input
-												type="checkbox"
-												checked={closeSource}
-												onChange={(e) => setCloseSource(e.target.checked)}
-												className="w-4 h-4 mt-0.5 rounded accent-accent shrink-0"
-												data-testid="spawn-agent-close-source"
-											/>
-											<span>
-												<span className="text-fg text-xs font-medium block">
-													{selectedSource
-														? t("spawnAgent.closeSourceNamed", { agent: selectedSource.agent })
-														: t("spawnAgent.closeSource")}
-												</span>
-												<span className="text-fg-3 text-xs block mt-0.5">{t("spawnAgent.closeSourceDesc")}</span>
-											</span>
-										</label>
-									</div>
-								)}
-								{handoff && (
-									<div className="ml-[1.625rem] mt-2.5">
-										<label htmlFor="spawn-agent-instruction" className="text-fg-2 text-xs font-medium block">
-											{t("spawnAgent.instructionLabel")}
-										</label>
-										<textarea
-											id="spawn-agent-instruction"
-											rows={3}
-											value={instruction}
-											onChange={(e) => setInstruction(e.target.value)}
-											placeholder={t("spawnAgent.instructionPlaceholder")}
-											aria-describedby="spawn-agent-instruction-hint"
-											className="mt-1 w-full resize-y rounded-md border border-edge bg-elevated px-2.5 py-1.5 text-sm text-fg placeholder:text-fg-muted outline-none focus:border-accent"
-											data-testid="spawn-agent-instruction"
-										/>
-										<p id="spawn-agent-instruction-hint" className="text-fg-3 text-xs mt-1">
-											{t(nativeChat ? "harness.instructionHint" : "spawnAgent.instructionHint")}
-										</p>
-									</div>
-								)}
-							</div>
-						)}
+						{migrate && <p id="migrate-explain" className="text-fg-2 text-sm">{migrateExplain}</p>}
+						{renderNewChatControls(globalSettings)}
 
 						{/* Warning for uninstalled agents */}
 						{agentNotInstalled && selectedAgent && (
@@ -417,8 +477,8 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 				{/* Error */}
 				{error && (
 					<div ref={errorRef} role="alert" tabIndex={-1} className="px-6 py-2 text-danger text-sm outline-none">
-						{t("spawnAgent.failed", { error })}
-						<span className="text-fg-3 block">{t(launchFailureHintKey(error))}</span>
+						{migrate ? t("harness.migrateFailed", { error }) : t("spawnAgent.failed", { error })}
+						<span className="text-fg-3 block">{migrate ? t("harness.migrateFailedHint") : t(launchFailureHintKey(error))}</span>
 					</div>
 				)}
 
@@ -437,7 +497,7 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 						data-testid="spawn-agent-submit"
 						onClick={handleSpawn}
 						disabled={spawning || !globalSettings}
-						aria-disabled={agentNotInstalled || chatBlocked || undefined}
+						aria-disabled={agentNotInstalled || chatBlocked || nothingToMigrate || undefined}
 						aria-describedby={agentNotInstalled && selectedAgent ? NOT_INSTALLED_ID : undefined}
 						className={`text-sm font-medium px-5 py-2 rounded-xl inline-flex items-center gap-2 ${pressFeedback} ${
 							notReady
@@ -451,7 +511,11 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 								aria-hidden="true"
 							/>
 						)}
-						{spawning ? t("spawnAgent.spawning") : t("spawnAgent.spawn")}
+						{spawning
+							? t(migrate ? "harness.migrating" : "spawnAgent.spawning")
+							: migrate
+								? t("harness.migrateSubmit")
+								: t("spawnAgent.spawn")}
 					</button>
 				</div>
 			</div>

@@ -13,6 +13,11 @@ export interface HarnessChat {
 	harnessThinkingLevel?: string | null;
 	handoff?: ChatHandoff;
 	continuationError?: string;
+	/**
+	 * Migrate to dev3: become primary once the summary is ready, if the primary is still `from` (null = the terminal).
+	 * Cleared when the handoff settles and by any explicit Make primary, so a late summary never overrides a newer choice.
+	 */
+	promoteOnHandoff?: { from: string | null };
 }
 
 const separator = "_chat_";

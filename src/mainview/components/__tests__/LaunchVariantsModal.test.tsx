@@ -924,6 +924,59 @@ describe("LaunchVariantsModal — dev3", () => {
 	});
 });
 
+describe("LaunchVariantsModal — coordinator on dev3", () => {
+	const coordinator = { ...baseTask, taskType: "coordinator" as const };
+	const preset = { coordinatorAgentId: "builtin-claude", coordinatorConfigId: "claude-auto-opus" };
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockedApi.request.listHarnessAccounts.mockResolvedValue({ accounts: [{ id: "acct-work", label: "Work", signIns: [{ provider: "anthropic", type: "oauth" }], createdAt: 1 }], defaultId: "acct-work" } as never);
+	});
+
+	it("preselects dev3 in Ask before changing tools while it is offered, and the coordinator preset when it is not", () => {
+		const { unmount } = renderModal(makeProject(), { globalSettings: makeGlobalSettings({ ...preset, experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT, codexAgent], task: coordinator });
+		expect(getSelectedText(getHarnessButtons()[0])).toBe("dev3");
+		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changing tools");
+		unmount();
+		renderModal(makeProject(), { globalSettings: makeGlobalSettings(preset), task: coordinator });
+		expect(getSelectedText(getModelButtons()[0])).toBe("Opus 4.8");
+	});
+
+	it("brings back the coordinator preset when the row switches to its terminal agent, and launches the visible pick", async () => {
+		const user = userEvent.setup();
+		mockedApi.request.spawnVariants.mockResolvedValue([]);
+		renderModal(makeProject(), { globalSettings: makeGlobalSettings({ ...preset, experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT, codexAgent], task: coordinator });
+		await selectOption(user, getHarnessButtons()[0], "Claude");
+		expect(getSelectedText(getModelButtons()[0])).toBe("Opus 4.8");
+		await user.click(screen.getByRole("button", { name: "Launch" }));
+		expect(mockedApi.request.spawnVariants).toHaveBeenCalledWith(
+			expect.objectContaining({ variants: [expect.objectContaining({ agentId: "builtin-claude", configId: "claude-auto-opus" })] }),
+		);
+	});
+
+	it("restores a model-less custom preset exactly, without borrowing a model dev3 listed", async () => {
+		const user = userEvent.setup();
+		const shell: CodingAgent = { id: "qa-shell", name: "QA shell", baseCommand: "qa", configurations: [{ id: "qa-default", name: "Default" }], defaultConfigId: "qa-default" };
+		mockedApi.request.getAgentLiveModels.mockImplementation(async ({ agentId }) => agentId === DEV3_AGENT.id
+			? { status: "resolved", models: [{ selector: "fake/fake-text", provider: "fake", id: "fake-text", name: "fake-text", thinkingLevels: [] }] }
+			: { status: "unknown" });
+		mockedApi.request.spawnVariants.mockResolvedValue([]);
+		const gs = makeGlobalSettings({ coordinatorAgentId: "qa-shell", coordinatorConfigId: "qa-default", experimentalOwnHarness: true });
+		renderModal(makeProject(), { globalSettings: gs, agents: [shell, DEV3_AGENT, claudeAgent], task: coordinator });
+		await vi.waitFor(() => expect(getSelectedText(getModelButtons()[0])).toBe("fake-text"));
+		await selectOption(user, getHarnessButtons()[0], "QA shell");
+		await user.click(screen.getByRole("button", { name: "Launch" }));
+		expect(mockedApi.request.spawnVariants).toHaveBeenCalledWith(
+			expect.objectContaining({ variants: [expect.objectContaining({ agentId: "qa-shell", configId: "qa-default" })] }),
+		);
+	});
+
+	it("leaves a standard task on the global default", () => {
+		renderModal(makeProject(), { globalSettings: makeGlobalSettings({ ...preset, experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT, codexAgent] });
+		expect(getSelectedText(getHarnessButtons()[0])).toBe("Claude");
+	});
+});
+
 describe("LaunchVariantsModal — memory notice", () => {
 	const GIB = 1024 ** 3;
 

@@ -329,6 +329,7 @@ function TaskHeaderFrame({
 	// rest have no single atomic action, so their row restores instead.
 	const restoreActions = {
 		"builtin:session.spawn-agent": session.openSpawnAgent,
+		"builtin:session.migrate": session.openMigrateToDev3,
 		"builtin:session.bug-hunters": session.openBugHunters,
 		"builtin:session.hibernate": () => { void session.hibernate(); },
 		"builtin:session.send-later": session.openScheduleMessage,

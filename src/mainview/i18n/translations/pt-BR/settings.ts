@@ -170,6 +170,7 @@ const settings = {
 	"settings.defaultConfigDesc": "Configuração aplicada ao iniciar tarefas",
 	"settings.coordinatorAgent": "Agente coordenador",
 	"settings.coordinatorAgentDesc": "Agente e preset com que uma tarefa de coordenador começa. As outras tarefas mantêm o agente padrão.",
+	"settings.coordinatorAgentDev3Note": "Com o “Harness próprio” ativado, a janela de início sugere o dev3 Agent para coordenadores; este preset vale quando você o escolhe ali e nos inícios sem janela.",
 	"settings.llmProvider": "Provedor de LLM",
 	"settings.llmProviderDesc": "Backend deste agente. Um provedor de terceiros fixa os próprios ids de modelo no lugar dos aliases do dev3.",
 	"settings.providerNative": "Nativo",

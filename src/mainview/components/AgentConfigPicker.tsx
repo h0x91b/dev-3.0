@@ -78,9 +78,11 @@ export interface AgentConfigSelection {
 const FIELD_COLS_WITH_FAVORITES =
 	"[@container_(min-width:34rem)]:grid-cols-[3.75rem_minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)]";
 const FIELD_COLS = "[@container_(min-width:34rem)]:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)]";
+const FIELD_COLS_WITHOUT_HARNESS = "[@container_(min-width:34rem)]:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]";
 
 /** The picker's own field rails. */
-export function pickerFieldsGridClass(withFavorites: boolean): string {
+export function pickerFieldsGridClass(withFavorites: boolean, withHarness = true): string {
+	if (!withHarness) return `grid gap-3 grid-cols-1 ${FIELD_COLS_WITHOUT_HARNESS}`;
 	return `grid gap-3 grid-cols-1 ${withFavorites ? FIELD_COLS_WITH_FAVORITES : FIELD_COLS}`;
 }
 
@@ -171,6 +173,8 @@ interface AgentConfigPickerProps {
 	 *  surfaces (Launch/Retry, Spawn, Bug Hunters); the Settings default-agent
 	 *  pickers leave it off. */
 	showFavorites?: boolean;
+	/** Show the Harness field. Off where the surface fixes the agent (Migrate to dev3). */
+	showHarness?: boolean;
 	/** Current favorites (from GlobalSettings). Only read when `showFavorites`. */
 	favorites?: FavoriteAgentConfig[];
 	/** Toggle a favorite (add or remove) for the given pair. The parent persists
@@ -226,6 +230,7 @@ function AgentConfigPicker({
 	showLabels = true,
 	pxpipeProxyEnabled = false,
 	showFavorites = false,
+	showHarness = true,
 	favorites = [],
 	onToggleFavorite,
 	accountId,
@@ -502,7 +507,7 @@ function AgentConfigPicker({
 
 	return (
 		<div className={`[container-type:inline-size] ${className}`}>
-			<div className={pickerFieldsGridClass(showFavorites)}>
+			<div className={pickerFieldsGridClass(showFavorites, showHarness)}>
 				{/* Favorites — a compact leading column (peer to Provider/Model/Mode).
 				    The narrow star trigger opens the FavoritesMenu popover; the star
 				    fills when the current combo is saved. Always present (even with 0
@@ -547,18 +552,20 @@ function AgentConfigPicker({
 				)}
 
 				{/* Provider */}
-				<div className="min-w-0">
-					<label htmlFor={`${idPrefix}-harness`} className={labelClass}>
-						{t("launch.harness")}
-					</label>
-					<Select
-						id={`${idPrefix}-harness`}
-						value={agentId ?? ""}
-						options={installedAgentsFirst(agents, agentAvailability).map((a) => ({ value: a.id, label: a.name }))}
-						onChange={(val) => handleProviderChange(val || null)}
-						renderOption={renderAgentOption}
-					/>
-				</div>
+				{showHarness && (
+					<div className="min-w-0">
+						<label htmlFor={`${idPrefix}-harness`} className={labelClass}>
+							{t("launch.harness")}
+						</label>
+						<Select
+							id={`${idPrefix}-harness`}
+							value={agentId ?? ""}
+							options={installedAgentsFirst(agents, agentAvailability).map((a) => ({ value: a.id, label: a.name }))}
+							onChange={(val) => handleProviderChange(val || null)}
+							renderOption={renderAgentOption}
+						/>
+					</div>
+				)}
 
 				{/* Model */}
 				<div className="min-w-0">

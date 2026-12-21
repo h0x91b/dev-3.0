@@ -15,6 +15,8 @@ import BugHuntersLightbox from "../components/BugHuntersLightbox";
 /** One per mounted header: the items, the sheet rows and the restore control act on it. */
 export interface TaskSessionController {
 	openSpawnAgent: () => void;
+	/** The + Agent dialog fixed to a dev3 chat that continues this conversation and becomes primary. */
+	openMigrateToDev3: () => void;
 	openBugHunters: () => void;
 	openScheduleMessage: () => void;
 	/** Asks first: killing the session is the one part hibernation cannot undo. */
@@ -33,6 +35,7 @@ interface SessionControllerOptions {
 export function useTaskSessionController({ task, project, dispatch }: SessionControllerOptions): TaskSessionController {
 	const t = useT();
 	const [spawnModalOpen, setSpawnModalOpen] = useState(false);
+	const [migrateOpen, setMigrateOpen] = useState(false);
 	const [scheduleMsgOpen, setScheduleMsgOpen] = useState(false);
 	const [bugHuntersOpen, setBugHuntersOpen] = useState(false);
 	const [hibernating, setHibernating] = useState(false);
@@ -75,6 +78,10 @@ export function useTaskSessionController({ task, project, dispatch }: SessionCon
 				<SpawnAgentModal task={task} project={project} onClose={() => setSpawnModalOpen(false)} />,
 				document.body,
 			)}
+			{migrateOpen && createPortal(
+				<SpawnAgentModal task={task} project={project} migrate onClose={() => setMigrateOpen(false)} />,
+				document.body,
+			)}
 			{bugHuntersOpen && createPortal(
 				<BugHuntersLightbox task={task} project={project} onClose={() => setBugHuntersOpen(false)} />,
 				document.body,
@@ -88,6 +95,7 @@ export function useTaskSessionController({ task, project, dispatch }: SessionCon
 
 	return {
 		openSpawnAgent: () => setSpawnModalOpen(true),
+		openMigrateToDev3: () => setMigrateOpen(true),
 		openBugHunters: () => setBugHuntersOpen(true),
 		openScheduleMessage: () => setScheduleMsgOpen(true),
 		hibernate,

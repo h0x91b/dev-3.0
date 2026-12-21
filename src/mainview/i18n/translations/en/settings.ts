@@ -170,6 +170,7 @@ const settings = {
 	"settings.defaultConfigDesc": "Configuration applied when launching tasks",
 	"settings.coordinatorAgent": "Coordinator agent",
 	"settings.coordinatorAgentDesc": "Agent and preset a coordinator task starts on. Other tasks keep the default agent.",
+	"settings.coordinatorAgentDev3Note": "With Own harness on, the Launch dialog starts coordinators on dev3 Agent; this preset applies when you pick it there and to starts that show no dialog.",
 	"settings.llmProvider": "LLM Provider",
 	"settings.llmProviderDesc": "Backend for this agent. A third-party provider pins its own model ids in place of dev3's aliases.",
 	"settings.providerNative": "Native",

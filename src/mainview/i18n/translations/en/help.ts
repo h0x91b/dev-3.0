@@ -197,6 +197,9 @@ const help = {
 	"help.modal.spawnAgent.title": "Spawn an agent",
 	"help.modal.spawnAgent.body":
 		"All agents share this worktree. Terminal agents open in a pane. With Own harness on, choose dev3 for a separate chat tab.",
+	"help.modal.migrateToDev3.title": "Migrate to dev3 Agent",
+	"help.modal.migrateToDev3.body":
+		"A coordinator keeps its card, worktree and terminal. dev3 Agent summarizes this conversation into a chat tab, which becomes primary once the summary is ready and continues once. Stop the terminal agent yourself when you no longer need it.",
 	"help.modal.taskDetail.title": "Task details",
 	"help.modal.taskDetail.body":
 		"Edit everything about the task: title, description (the agent's prompt), labels, priority, and status. The terminal backend row overrides tmux/native for this task's next launch, and is locked while its terminal is live.",
