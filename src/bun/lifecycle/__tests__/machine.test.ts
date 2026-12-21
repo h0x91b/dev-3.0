@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TaskStatus } from "../../../shared/types";
 import type { LifecycleEvent, LifecycleState } from "../events";
-import { activitiesFor, PREPARED_PERSIST_FAILED_REASON, transition } from "../machine";
+import { activitiesFor, transition } from "../machine";
 
 function state(
 	status: TaskStatus,
@@ -399,7 +399,7 @@ describe("task lifecycle transition table", () => {
 		expect(dismisses("completed", "review-by-user", null, false), "virtual project, no branch").toBe(false);
 	});
 
-	it("a prepared task whose save fails keeps its running agent: the compensation only raises a badge", () => {
+	it("a prepared task whose save fails keeps its running agent: only that run, still preparing, gets the save retried", () => {
 		const preparing = state("in-progress", {
 			runtime: { phase: "preparing", stage: "launching-pty", runId: "run", origin: { status: "todo", customColumnId: null } },
 		});
@@ -413,17 +413,16 @@ describe("task lifecycle transition table", () => {
 			mode: "activation",
 		});
 		const persist = prepared.effects[0]!;
-		expect(persist).toMatchObject({ type: "persistColumn", retry: true, onError: "abort" });
+		expect(persist).toMatchObject({ type: "persistColumn", retry: true, expectedRunId: "run", onError: "abort" });
 		expect(persist.compensatingEvent).toMatchObject({ type: "preparedPersistFailed", runId: "run" });
 
-		const failed = transition(prepared.next, persist.compensatingEvent!);
-		expect(failed.next).toEqual(prepared.next);
-		expect(failed.effects).toEqual([expect.objectContaining({ type: "raiseAttention", reason: PREPARED_PERSIST_FAILED_REASON })]);
-		// The compensation runs against the stored card, which still says Preparing: same badge, no teardown.
+		// The actor runs the compensation against the stored card, which still says this run is preparing.
 		const stored = transition(preparing, persist.compensatingEvent!);
 		expect(stored.next).toEqual(preparing);
-		expect(stored.effects.map((effect) => effect.type)).toEqual(["raiseAttention"]);
+		expect(stored.effects).toEqual([expect.objectContaining({ type: "retryPreparedSave", runId: "run" })]);
+		// A card already running, preparing a newer run, or back in To Do: nothing, least of all a teardown.
 		const newerRun = state("in-progress", { runtime: { phase: "preparing", stage: "launching-pty", runId: "newer", origin: { status: "todo", customColumnId: null } } });
+		expect(transition(prepared.next, persist.compensatingEvent!).effects).toEqual([]);
 		expect(transition(newerRun, persist.compensatingEvent!).effects).toEqual([]);
 		expect(transition(state("todo"), persist.compensatingEvent!).effects).toEqual([]);
 	});

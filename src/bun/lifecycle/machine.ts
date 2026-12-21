@@ -96,9 +96,6 @@ function resolvedTarget(state: LifecycleState, event: Extract<LifecycleEvent, { 
 	};
 }
 
-export const PREPARED_PERSIST_FAILED_REASON =
-	"dev3 could not save that this task started. Its agent keeps running; the card may still say Preparing until dev3 restarts. Do not cancel it from the card.";
-
 function preparationFailureEffects(
 	state: LifecycleState,
 	error: string | null,
@@ -823,8 +820,7 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 						worktreePath: event.worktreePath,
 						branchName: event.branchName,
 						retry: true,
-						// An attempt that timed out may land late: never onto a card a Cancel already put back in To Do.
-						guards: { ifStatusNot: "todo" },
+						expectedRunId: event.runId,
 					}, "abort", {
 						// The agent already runs: a failed write must not become a teardown.
 						type: "preparedPersistFailed",
@@ -867,13 +863,11 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 			};
 		}
 		case "preparedPersistFailed": {
-			// The compensation sees the stored card, which still says this run is preparing.
-			const sameRun = state.runtime.phase === "running"
-				|| (state.runtime.phase === "preparing" && state.runtime.runId === event.runId);
-			if (!sameRun) return unchanged(state);
+			// The compensation sees the stored card: only this run, still preparing there, is stuck.
+			if (state.runtime.phase !== "preparing" || state.runtime.runId !== event.runId) return unchanged(state);
 			return {
 				next: state,
-				effects: [effect({ type: "raiseAttention", reason: PREPARED_PERSIST_FAILED_REASON })],
+				effects: [effect({ type: "retryPreparedSave", runId: event.runId })],
 			};
 		}
 		case "preparationCancelled": {

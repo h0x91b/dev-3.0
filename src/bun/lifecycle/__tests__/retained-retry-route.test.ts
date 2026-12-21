@@ -32,7 +32,12 @@ vi.mock("../../data", () => ({
 		board.set(id, next);
 		return { ...next };
 	}),
-	updateTaskWith: vi.fn(),
+	updateTaskWith: vi.fn(async (_p: unknown, id: string, mutator: (task: object) => Promise<{ updates: object; result: unknown }> | { updates: object; result: unknown }) => {
+		const current = { ...(board.get(id) as object) };
+		const { updates, result } = await mutator(current);
+		if (Object.keys(updates).length > 0) board.set(id, { ...current, ...updates });
+		return { task: { ...(board.get(id) as object) }, result };
+	}),
 	deleteTask: vi.fn(),
 }));
 vi.mock("../../port-pool", () => ({ releasePorts: vi.fn(), getPortAssignments: vi.fn(() => []) }));
@@ -74,6 +79,7 @@ vi.mock("../../rpc-handlers/settings-config", () => ({
 		...p, setupScript: "touch SETUP_RAN_SENTINEL", clonePaths: [".env"], sparseCheckoutEnabled: true, sparseCheckoutPaths: [...sparse.paths], devScript: "", portCount: 0, cleanupScript: "",
 	})),
 }));
+const pushMessage = vi.hoisted(() => vi.fn());
 const queueHarnessLaunchPrompt = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("../../harness-launch-prompt", () => ({ queueHarnessLaunchPrompt }));
 vi.mock("../../rpc-handlers/shared", () => ({
@@ -82,7 +88,7 @@ vi.mock("../../rpc-handlers/shared", () => ({
 	writeLaunchScript: vi.fn(async () => undefined),
 	buildTaskLifecycleEnv: vi.fn(() => ({})),
 	buildCleanupScriptEnv: vi.fn(() => ({})),
-	getPushMessage: vi.fn(() => null),
+	getPushMessage: vi.fn(() => pushMessage),
 	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 	notifyWatchedTaskEvent: vi.fn(),
 	notifyWatchedTaskStatusChange: vi.fn(),
@@ -98,6 +104,7 @@ import { _resetFetchState } from "../../git";
 import { isRecoveredLaunch, markRecoveredLaunch, RECOVERED_LAUNCH_NOTE } from "../../recovered-launch";
 import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
 import { executeLifecycleEffect, setPreparedPersistTimingForTests } from "../executor";
+import { forgetLaunchedRun, launchedRun } from "../launched-runs";
 import { transition } from "../machine";
 import { lifecycleStateFromTask } from "../state";
 import { cleanup, createTestRepo, g, type TestRepo } from "../../__tests__/git-test-helpers";
@@ -142,6 +149,7 @@ async function run(state: LifecycleState, event: LifecycleEvent): Promise<{ next
 		project: project(), sourceTask: source, task: source, stateTask: source, nextState: next, event,
 		hooks: {
 			dispatchFollowUp: vi.fn(async (_p: string, _t: string, followUp: LifecycleEvent) => {
+				followUps.push(followUp);
 				if (followUp.type !== "preparationStageChanged") outcome = followUp;
 				return boardTask();
 			}),
@@ -166,6 +174,8 @@ async function run(state: LifecycleState, event: LifecycleEvent): Promise<{ next
 }
 
 const state = () => lifecycleStateFromTask(project(), boardTask());
+/** Every event the executor handed back to the actor, a delayed resave included. */
+const followUps: LifecycleEvent[] = [];
 
 /** The interrupted first run: its agent renamed the branch, edited 27 tracked files and left an untracked one. */
 function agentWorked(wt: string): string {
@@ -249,64 +259,101 @@ describe("a single-variant start over the folder a Cancel kept", () => {
 });
 
 describe("saving a task whose agent already started", () => {
-	function preparedRun(): LifecycleEvent {
-		board.set(TASK_ID, { ...boardTask(), status: "in-progress", runtimeState: { runtime: "preparing", stage: "launching-pty", runId: "run-p" } });
-		return {
-			type: "preparationSucceeded", runId: "run-p", worktreePath: "/kept/wt", branchName: RENAMED,
-			origin: { status: "todo", customColumnId: null }, target: { status: "in-progress", customColumnId: null }, mode: "activation", columnReserved: true,
-		} as LifecycleEvent;
+	const SUCCEEDED = {
+		type: "preparationSucceeded", runId: "run-a", worktreePath: "/kept/wt", branchName: RENAMED,
+		origin: { status: "todo", customColumnId: null }, target: { status: "in-progress", customColumnId: null }, mode: "activation", columnReserved: true,
+	} as const;
+	/** Run A launched its agent: the card is stored preparing A, the executor noted the launch. */
+	async function launchedA(): Promise<void> {
+		board.set(TASK_ID, { ...boardTask(), status: "in-progress", preparing: true, runtimeState: { runtime: "preparing", stage: "launching-pty", runId: "run-a" } });
+		const { noteLaunchedRun } = await import("../launched-runs");
+		noteLaunchedRun(TASK_ID, SUCCEEDED);
 	}
-	const realWrite = () => vi.mocked(data.updateTask).getMockImplementation()!;
+	const lockedWrite = () => vi.mocked(data.updateTaskWith).getMockImplementation()!;
+	const failingWrite = () => Promise.reject(new Error("lock timeout"));
+	beforeEach(() => setPreparedPersistTimingForTests({ delays: [0, 0, 0], timeoutMs: 30, resaveDelayMs: 0 }));
+	afterEach(() => forgetLaunchedRun(TASK_ID));
 
 	it("a write that stalls past its time box is retried, and the card leaves Preparing", async () => {
-		setPreparedPersistTimingForTests({ delays: [0, 0, 0], timeoutMs: 30 });
-		const succeeded = preparedRun();
-		const write = realWrite();
-		vi.mocked(data.updateTask).mockImplementationOnce(() => new Promise(() => {})).mockImplementationOnce(write);
+		await launchedA();
+		const write = lockedWrite();
+		vi.mocked(data.updateTaskWith).mockImplementationOnce(() => new Promise(() => {})).mockImplementationOnce(write);
 
-		const result = await run(state(), succeeded);
+		const result = await run(state(), SUCCEEDED);
 
 		expect(result.failed).toBeUndefined();
-		expect(boardTask()).toMatchObject({ status: "in-progress", worktreePath: "/kept/wt", branchName: RENAMED });
+		expect(boardTask()).toMatchObject({ status: "in-progress", preparing: false, worktreePath: "/kept/wt", branchName: RENAMED });
 		expect(state().runtime.phase).toBe("running");
+		expect(launchedRun(TASK_ID, "run-a")).toBeUndefined();
 	});
 
-	it("a write that keeps failing leaves the live agent alone and badges the card", async () => {
-		setPreparedPersistTimingForTests({ delays: [0, 0, 0], timeoutMs: 30 });
-		const succeeded = preparedRun();
-		vi.mocked(data.updateTask).mockRejectedValueOnce(new Error("lock timeout")).mockImplementationOnce(() => new Promise(() => {})).mockRejectedValueOnce(new Error("lock timeout"));
+	it("while the save keeps failing the agent stays up and openable, Cancel has a run to save, and a recovered store ends Preparing without a second agent", async () => {
+		await launchedA();
+		vi.mocked(data.updateTaskWith).mockImplementationOnce(failingWrite).mockImplementationOnce(failingWrite).mockImplementationOnce(failingWrite);
 
-		const result = await run(state(), succeeded);
+		const result = await run(state(), SUCCEEDED);
 		expect(result.failed).toMatchObject({ type: "persistColumn", compensatingEvent: { type: "preparedPersistFailed" } });
-		expect(vi.mocked(data.updateTask)).toHaveBeenCalledTimes(3);
+		// After the first failed attempt the card is shown as it will be saved: running, its terminal openable.
+		expect(pushMessage).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ task: expect.objectContaining({ id: TASK_ID, preparing: false, worktreePath: "/kept/wt" }) }));
+		// What the Cancel handler checks: this run is still on record, so it saves instead of cancelling.
+		expect(launchedRun(TASK_ID, "run-a")).toBeDefined();
 
-		// The actor dispatches the compensation against the stored card, which still says Preparing.
+		// The actor dispatches the compensation against the stored card; the pause is zero here.
 		await run(state(), result.failed!.compensatingEvent!);
-		expect(pushCliAttention).toHaveBeenCalledWith(expect.objectContaining({ taskId: TASK_ID, reason: expect.stringContaining("Its agent keeps running") }));
+		expect(pushCliAttention).toHaveBeenCalledTimes(1);
+		expect(pushCliAttention).toHaveBeenCalledWith(expect.objectContaining({ taskId: TASK_ID, reason: expect.stringContaining("Cancel preparation will not stop the agent") }));
+		await vi.waitFor(() => expect(followUps).toContainEqual(SUCCEEDED));
+		expect(boardTask()).toMatchObject({ status: "in-progress", preparing: true });
+
+		// The store works again: the recorded success lands once, and nothing launches or stops.
+		await run(state(), SUCCEEDED);
+		expect(boardTask()).toMatchObject({ status: "in-progress", preparing: false, worktreePath: "/kept/wt", branchName: RENAMED });
+		expect(state().runtime.phase).toBe("running");
+		expect(launchedRun(TASK_ID, "run-a")).toBeUndefined();
+		expect(launchTaskPty).not.toHaveBeenCalled();
 		expect(pty.destroySession).not.toHaveBeenCalled();
-		expect(boardTask()).toMatchObject({ status: "in-progress" });
+		expect(pushCliAttention).toHaveBeenCalledTimes(1);
+		// A second copy of the success, say from a Cancel click meanwhile, finds nothing left to do.
+		expect(transition(state(), SUCCEEDED).effects).toEqual([]);
 	});
 
-	it("an attempt that timed out and lands after a Cancel writes nothing onto the To Do card", async () => {
-		setPreparedPersistTimingForTests({ delays: [0, 0, 0], timeoutMs: 30 });
-		const succeeded = preparedRun();
-		const write = realWrite();
+	const LATER_CARDS: Array<[string, Record<string, unknown>]> = [
+		["preparing run B", { status: "in-progress", preparing: true, worktreePath: null, branchName: null, runtimeState: { runtime: "preparing", stage: "creating-worktree", runId: "run-b" } }],
+		["running run B", { status: "in-progress", preparing: false, worktreePath: "/kept/wt", branchName: "fix/dev3-run-b", runtimeState: { runtime: "running" } }],
+	];
+
+	it.each(LATER_CARDS)("A's late save, its compensation and its resave change nothing on a card now %s", async (_label, cardB) => {
+		await launchedA();
+		const write = lockedWrite();
 		let land: () => void = () => {};
-		vi.mocked(data.updateTask)
-			.mockImplementationOnce((...args) => new Promise((resolve) => { land = () => resolve(write(...args)); }))
-			.mockRejectedValueOnce(new Error("lock timeout"))
-			.mockRejectedValueOnce(new Error("lock timeout"));
-		const result = await run(state(), succeeded);
-		await run(state(), result.failed!.compensatingEvent!);
+		let landed: Promise<unknown> = Promise.resolve();
+		vi.mocked(data.updateTaskWith)
+			.mockImplementationOnce((...args) => new Promise((resolve) => { land = () => { landed = write(...args); resolve(landed as never); }; }))
+			.mockImplementationOnce(failingWrite)
+			.mockImplementationOnce(failingWrite);
+		const result = await run(state(), SUCCEEDED);
 
-		await run(state(), { type: "preparationCancelled", runId: "run-p" });
-		expect(boardTask()).toMatchObject({ status: "todo", worktreePath: null, branchName: null });
+		// An explicit stop retires A (its teardown forgets the launch), then B starts on the same card.
+		forgetLaunchedRun(TASK_ID);
+		board.set(TASK_ID, { ...boardTask(), ...cardB });
+		const b = boardTask();
+		pushMessage.mockClear();
+		vi.mocked(pushCliAttention).mockClear();
+
 		land();
-		await vi.waitFor(() => expect(vi.mocked(data.updateTask).mock.results[0]?.type).toBe("return"));
-		await vi.mocked(data.updateTask).mock.results[0]!.value;
+		await landed;
+		followUps.length = 0;
+		await run(state(), result.failed!.compensatingEvent!);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		const resaved = transition(state(), SUCCEEDED);
 
-		expect(boardTask()).toMatchObject({ status: "todo", worktreePath: null, branchName: null });
-		expect(state().runtime.phase).not.toBe("running");
+		expect(boardTask()).toEqual(b);
+		expect(followUps).toEqual([]);
+		expect(resaved.effects).toEqual([]);
+		expect(pushCliAttention).not.toHaveBeenCalled();
+		expect(pushMessage).not.toHaveBeenCalled();
+		expect(launchedRun(TASK_ID, "run-b")).toBeUndefined(); // B's Cancel stays an ordinary cancel
+		expect(pty.destroySession).not.toHaveBeenCalled();
 	});
 });
 

@@ -6636,7 +6636,8 @@ describe("handlers.spawnVariants", () => {
 			const project = makeProject({ id: "vp1", kind: "virtual", path: "/tmp/test-dev3/ops/operations" });
 			const sourceTask = makeTask({ id: "src", projectId: "vp1", status: "todo", seq: 5 });
 			vi.mocked(data.getProject).mockResolvedValue(project);
-			mockTransformSource(sourceTask);
+			// The locked writes run against the board as it is, so the prepared save sees the run it belongs to.
+			bridgeLockedWrites();
 			mockTaskWrites(sourceTask);
 
 			await handlers.spawnVariants({
@@ -7269,13 +7270,49 @@ describe("handlers.addAttempts", () => {
 				worktreePath: "/tmp/attempt-3",
 				branchName: "dev3/a3",
 			}),
-			{ ifStatusNot: "todo" },
 		);
 	});
 });
 
 describe("handlers.cancelTaskPreparation", () => {
 	beforeEach(() => vi.clearAllMocks());
+
+	describe("when the run's agent already started and only saving that is stuck", () => {
+		const succeeded = {
+			type: "preparationSucceeded", runId: "run-a", worktreePath: "/tmp/wt-a", branchName: "fix/dev3-a",
+			origin: { status: "todo", customColumnId: null }, target: { status: "in-progress", customColumnId: null }, mode: "activation", columnReserved: true,
+		} as const;
+		const stuck = () => makeTask({
+			status: "in-progress", preparing: true, preparingStage: "launching-pty", worktreePath: null, branchName: null,
+			runtimeState: { runtime: "preparing", stage: "launching-pty", runId: "run-a" },
+		} as Partial<Task>);
+		afterEach(async () => {
+			(await import("../lifecycle/launched-runs")).forgetLaunchedRun("task-1");
+			(await import("../lifecycle/executor")).setPreparedPersistTimingForTests(null);
+		});
+
+		it("never stops the agent: a still-wedged store refuses with guidance, a recovered one ends Preparing", async () => {
+			const project = makeProject();
+			vi.mocked(data.getProject).mockResolvedValue(project);
+			mockTaskWrites(stuck());
+			(await import("../lifecycle/executor")).setPreparedPersistTimingForTests({ delays: [0, 0, 0], timeoutMs: 30, resaveDelayMs: 60_000 });
+			const { noteLaunchedRun, AGENT_ALREADY_RUNNING_CANCEL_ERROR } = await import("../lifecycle/launched-runs");
+			noteLaunchedRun("task-1", succeeded);
+			const wedged = vi.mocked(data.updateTaskWith).getMockImplementation()!;
+			vi.mocked(data.updateTaskWith).mockRejectedValue(new Error("lock timeout"));
+
+			await expect(handlers.cancelTaskPreparation({ taskId: "task-1", projectId: project.id })).rejects.toThrow(AGENT_ALREADY_RUNNING_CANCEL_ERROR);
+			expect(await data.getTask(project, "task-1")).toMatchObject({ status: "in-progress", preparing: true });
+			expect(pty.destroySession).not.toHaveBeenCalled();
+			expect(git.removeWorktree).not.toHaveBeenCalled();
+
+			vi.mocked(data.updateTaskWith).mockImplementation(wedged);
+			const saved = await handlers.cancelTaskPreparation({ taskId: "task-1", projectId: project.id });
+			expect(saved).toMatchObject({ status: "in-progress", preparing: false, worktreePath: "/tmp/wt-a", branchName: "fix/dev3-a" });
+			expect(pty.destroySession).not.toHaveBeenCalled();
+			expect(git.removeWorktree).not.toHaveBeenCalled();
+		});
+	});
 
 	it("waits for tracked preparation processes to exit before removing the worktree", async () => {
 		const project = makeProject();
@@ -16601,7 +16638,7 @@ describe("moveTaskToCustomColumn — resume logic", () => {
 			branchName: "dev3/resumed",
 			customColumnId: "col-aaa",
 			runtimeState: expect.objectContaining({ runtime: "running" }),
-		}), { ifStatusNot: "todo" });
+		}));
 		expect(result.status).toBe("in-progress");
 		expect(result.customColumnId).toBe("col-aaa");
 	});
@@ -16619,7 +16656,7 @@ describe("moveTaskToCustomColumn — resume logic", () => {
 		expect(data.updateTask).toHaveBeenCalledWith(project, "task-1", expect.objectContaining({
 			status: "in-progress",
 			customColumnId: "col-aaa",
-		}), { ifStatusNot: "todo" });
+		}));
 	});
 
 	it("throws when custom column not found", async () => {

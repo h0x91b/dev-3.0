@@ -21,6 +21,7 @@ import { emitTaskSound, takeResetBranchOutcome } from "../lifecycle/executor";
 import { getPushMessage, isActive, log, pushCliAttention } from "./shared";
 import { autoLaunchDeferral } from "../account-router";
 import { dispatchLifecycleEvent, removeLifecycleActor } from "../lifecycle/service";
+import { AGENT_ALREADY_RUNNING_CANCEL_ERROR, launchedRun } from "../lifecycle/launched-runs";
 import { assertKnownLabelIds, labelPatch } from "../board-operations/labels";
 import { isScratchPlaceholderDescription, planTitleAndDescription, updateTaskMetadata, withoutUnchanged } from "../board-operations/task-metadata";
 import { nextKeepAliveState } from "../../shared/keep-alive";
@@ -534,6 +535,14 @@ async function cancelTaskPreparation(params: { taskId: string; projectId: string
 	const runId = task.runtimeState?.runtime === "preparing" && task.runtimeState.runId
 		? task.runtimeState.runId
 		: `legacy-${task.id}`;
+	// Its agent already runs and only saving that is stuck: try the save again instead of stopping it.
+	const launched = launchedRun(task.id, runId);
+	if (launched) {
+		log.warn("cancelTaskPreparation: the agent already runs, saving it instead of cancelling", { taskId: task.id.slice(0, 8), runId });
+		const saved = await dispatchLifecycleEvent(project.id, task.id, launched.succeeded, { project, task });
+		if (saved.preparing) throw new Error(AGENT_ALREADY_RUNNING_CANCEL_ERROR);
+		return saved;
+	}
 	const updated = await dispatchLifecycleEvent(project.id, task.id, {
 		type: "preparationCancelled",
 		runId,

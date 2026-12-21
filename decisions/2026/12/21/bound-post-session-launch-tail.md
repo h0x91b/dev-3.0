@@ -14,11 +14,14 @@ Every await in that tail is bounded on its own (tmux runs at 10 s, the tasks.jso
 
 Each launch also takes a generation token (`src/bun/task-launch-generation.ts`). A newer launch of the same task takes the next one, and the executor's `destroyTaskPty` (every Cancel and teardown) retires the current one. A tail step whose token is stale is skipped, and the pane bind checks it under the task lock. So launch A, finishing late, cannot bind its pane over launch B's, set port env, add a shell or stop anything.
 
-The write that marks a prepared task running (`persistColumn` with `retry`) has a 20 s time box and is retried twice, after 1 s and 3 s. If it still fails, the compensation is `preparedPersistFailed`, which only raises a badge, not `preparationFailed`, which tore the running agent down. It also matches the stored card, which still says this run is preparing.
+The write that marks a prepared task running (`persistColumn` with `retry`) has a 20 s time box and is retried twice, after 1 s and 3 s. It goes through `updateTaskWith` and lands only while the stored card still prepares that run (`expectedRunId`), so a late attempt never writes onto a newer run, a To Do card or a running one. Once a terminal agent started, the executor records the run's success (`src/bun/lifecycle/launched-runs.ts`). While that save is stuck:
+- after the first failed attempt the card is pushed as it will be saved, so its terminal opens;
+- if all three fail, the compensation `preparedPersistFailed` (never `preparationFailed`, which tore the agent down) badges once and dispatches the recorded success again after 15, 30, then 60 s, until it lands or the run stops being current;
+- `cancelTaskPreparation` saves that success instead of cancelling, and refuses with guidance if the store still fails. Stopping the agent takes an explicit move to Cancelled, whose teardown forgets the run.
 
 ## Risks
 
-A step that finishes after the budget lands after the card already shows running; the pane id may arrive a little later than the first hook that needs it (hooks capture it too). A token is in memory only. A step already running when its token goes stale finishes; only the steps after it are skipped. If the data layer stays wedged through every retry, the card stays at Preparing with a badge until a restart, and a Cancel from the card still stops the agent. The badge says not to cancel. A timed-out save attempt may still land later: it writes the same row, and its `ifStatusNot: "todo"` guard keeps it off a card a Cancel already put back in To Do.
+A step that finishes after the budget lands after the card already shows running; the pane id may arrive a little later than the first hook that needs it (hooks capture it too). A token is in memory only. A step already running when its token goes stale finishes; only the steps after it are skipped. The pushed "running" card is ahead of the store: a later push of the stored card shows Preparing again until a save lands. The record is in memory, so after a restart boot reconciliation (`bootTransition`: preparing with a live terminal becomes running) takes over. If the resave lands only through a late attempt, the effects after the save (column agent, status notification) do not run for that start.
 
 ## Alternatives considered
 
