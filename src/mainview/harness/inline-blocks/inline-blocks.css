@@ -166,6 +166,18 @@
 	border-radius: 12px;
 	background: rgb(var(--dev3-surface-raised));
 }
+/* Tiles in one visual row share its label, value and delta lines, so a label that wraps moves every value in that row
+   down together. Only for the canonical tile: an extra child would have no line of its own. */
+@supports (grid-template-rows: subgrid) {
+	/* No row gap here or in the tile, or an empty delta line would still cost one: spacing is margins, and a tile's own restores 8px between rows. */
+	.dev3-ui.dev3-block .stats:has(> .stat) { row-gap: 0; margin-bottom: -8px; }
+	.dev3-ui.dev3-block .stats > .stat { margin-bottom: 8px; }
+	.dev3-ui.dev3-block .stat:not(:has(> :not(.stat-label, .stat-value, .stat-delta))) { grid-row: span 3; grid-template-rows: subgrid; row-gap: 0; }
+	.dev3-ui.dev3-block .stat:not(:has(> :not(.stat-label, .stat-value, .stat-delta))) > :is(.stat-value, .stat-delta) { margin-top: 2px; }
+	.dev3-ui.dev3-block .stat > .stat-label { grid-row: 1; }
+	.dev3-ui.dev3-block .stat > .stat-value { grid-row: 2; }
+	.dev3-ui.dev3-block .stat > .stat-delta { grid-row: 3; }
+}
 .dev3-ui.dev3-block .stat-label { color: rgb(var(--dev3-text-secondary)); font-size: .75rem; font-weight: 500; }
 .dev3-ui.dev3-block .stat-value { color: rgb(var(--dev3-text-primary)); font-size: 1.375rem; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 1.2; }
 .dev3-ui.dev3-block .stat-delta { color: rgb(var(--dev3-text-secondary)); font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; }

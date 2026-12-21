@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import postcss from "postcss";
 import { describe, expect, it } from "vitest";
 import { harnessSkillBodyFor, SKILL_INLINE_UI_BLOCKS_HARNESS } from "../../../shared/agent-skill-content";
 import { HARNESS_UI_BLOCK_RECIPES, HARNESS_UI_BLOCKS_SKILL_CONTENT } from "../../../shared/harness-ui-blocks-skill";
@@ -85,5 +86,32 @@ describe("groups: side-by-side sections in one reply", () => {
 		expect(groupCss).toMatch(/\.group\.pair \{\n\tgrid-template-columns: repeat\(auto-fill, minmax\(min\(100%, max\(var\(--b-col-min\), \(100% - var\(--b-col-gap\)\) \/ 2\)\), 1fr\)\);\n\tmax-inline-size: calc\(2 \* 48rem/);
 		// A count-based rule would re-flow drawn cards as a streaming group grows.
 		expect(groupCss).not.toMatch(/nth-child|nth-last-child|only-child|auto-fit|@media/);
+	});
+});
+
+describe("stats: values line up across a visual row", () => {
+	const start = blockCss.indexOf("@supports (grid-template-rows: subgrid)");
+	const rule = blockCss.slice(start, blockCss.indexOf("\n}\n", start));
+
+	it("the block stylesheet parses, so a stray brace can never drop the rules after it", () => {
+		expect(() => postcss.parse(blockCss)).not.toThrow();
+	});
+
+	it("gives every canonical tile the row's own label, value and delta lines, with no fixed height", () => {
+		expect(start).toBeGreaterThan(0);
+		expect(rule).toMatch(/\.stat:not\(:has\(> :not\(\.stat-label, \.stat-value, \.stat-delta\)\)\) \{ grid-row: span 3; grid-template-rows: subgrid; row-gap: 0; \}/);
+		// A row gap would cost a tile with no delta one empty line's worth of height.
+		expect(rule).toMatch(/\.stats:has\(> \.stat\) \{ row-gap: 0;/);
+		expect(rule).toMatch(/\.stat > \.stat-label \{ grid-row: 1; \}/);
+		expect(rule).toMatch(/\.stat > \.stat-value \{ grid-row: 2; \}/);
+		expect(rule).toMatch(/\.stat > \.stat-delta \{ grid-row: 3; \}/);
+		expect(blockCss).not.toMatch(/\.stat(-label|-value)?\s*\{[^}]*[{;\s](min-height|height|line-clamp|-webkit-line-clamp)\s*:/);
+	});
+
+	it("the stat row recipe stays a canonical tile row", () => {
+		const html = HARNESS_UI_BLOCK_RECIPES.find((recipe) => recipe.title === "Stat row")!.html;
+		for (const tile of html.match(/<div class="stat">.*?<\/div>/g)!) {
+			expect(tile.replace(/<span class="stat-(label|value|delta)( (up|down))?">[^<]*<\/span>/g, "")).toBe('<div class="stat"></div>');
+		}
 	});
 });

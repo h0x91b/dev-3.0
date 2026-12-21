@@ -11,13 +11,18 @@ Harness replies stacked every card in one column, even when the cards were indep
 - **Wide hosts** (the column spans the pane, `decisions/2026/12/21/harness-chat-spans-pane-compact-dock.md`): a lone top-level block section keeps the same 48rem measure as prose, and a block table frame works like a reply table frame (48rem at least, wider only when its columns need it). Groups, grids, stats and code keep the whole column.
 - **Teaching:** the `dev3-ui-blocks` skill has a Groups section and three recipes, the system prompt's class list names `group`, and the Balanced and Rich response styles say when to group and when not. Minimal is unchanged and stays text-first.
 
+- **Stat values share a line per visual row:** each canonical `.stat` (only label, value, delta children) spans three rows of the `.stats` grid with `grid-template-rows: subgrid`, so a wrapped label moves every value in that row down together, and rows that wrap align independently. Row gaps are zero and spacing is margins, so a row without deltas and a single-line tile keep their old height (71px measured, unchanged). Gated by `@supports (grid-template-rows: subgrid)`.
+
 ## Risks
 - With an odd count, the last row has a hole (2+1, 3+1), and a pair written without `pair` keeps an empty third on a wide pane. This is the price of never reflowing drawn cards during streaming; the skill steers agents to two or three children.
 - `:has()` drives the section-only spacing and the lone-section measure. Without `:has()`, sections keep the card spacing and lone sections span the block; nothing breaks.
 - Changing the Balanced and Rich texts re-sends the style message once per live conversation (append-only, the cache holds). The cheat-sheet change costs one uncached system-prompt prefix.
+
+- While stats stream, a later tile with a taller label moves the values already drawn in its row down by one label line. That is the alignment itself, and it happens once per row.
 
 ## Alternatives considered
 - **`auto-fit`, or quantity queries (4 children as 2×2, 2 children filling the row):** these fill better, but the column count changes as cards stream in, so drawn cards jump.
 - **Container-query breakpoints:** equivalent, but in more rules; the min/max track expresses "at most three, at least N characters" in one line.
 - **Author-chosen columns (`cols-2`):** the agent cannot know the pane width, which is exactly what the user ruled out.
 - **Rewriting `grid`:** existing history blocks use it; it stays for many small cards.
+- **Stats: `min-height` on labels or flex `margin-top: auto` on values:** a fixed label height clips long locales or wastes space on single-line rows, and pushing values to the bottom misaligns them whenever deltas differ.
