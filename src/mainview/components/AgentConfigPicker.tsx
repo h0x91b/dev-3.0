@@ -337,6 +337,11 @@ function AgentConfigPicker({
 	// Models the CLI reports for this account (omp, pi), offered as Model groups over
 	// its model-free presets; a pick is a plain configId (see agent-live-models).
 	const liveModels = useLiveModels(storedAgent, catalogAccountId);
+	// A favorite on another harness's live model needs that harness's names too, or the menu shows a raw id.
+	const otherLiveFavAgent = showFavorites && favMenuOpen
+		? agents.find((a) => a !== storedAgent && favorites.some((f) => f.agentId === a.id && parseLiveModelConfigId(f.configId)))
+		: undefined;
+	const otherLiveModels = useLiveModels(otherLiveFavAgent);
 	const selectedAgent = storedAgent
 		? withSelectedLiveConfig(liveModels ? withLiveModelConfigs(storedAgent, liveModels) : storedAgent, configId)
 		: undefined;
@@ -489,7 +494,10 @@ function AgentConfigPicker({
 	// Favorites quick-pick: ordered/resolved chips for the popover list + whether
 	// the current selection is itself starred (drives the trigger star fill).
 	// The loaded live models name this harness's favorites the way its Model field does.
-	const chipAgents = storedAgent && liveModels ? agents.map((a) => (a === storedAgent ? withLiveModelConfigs(a, liveModels) : a)) : agents;
+	const chipAgents = agents.map((a) => {
+		const models = a === storedAgent ? liveModels : a === otherLiveFavAgent ? otherLiveModels : null;
+		return models ? withLiveModelConfigs(a, models) : a;
+	});
 	const favoriteChips = showFavorites ? resolveFavoriteChips(favorites, chipAgents) : [];
 	// Only a shown Effort row is part of the combo; everywhere else a favorite carries none.
 	const currentEffort: FavoriteEffort = wantsEffort ? thinkingLevel : null;

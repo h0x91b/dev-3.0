@@ -242,6 +242,22 @@ describe("AgentConfigPicker — dev3", () => {
 			expect(screen.getByLabelText("Effort")).toHaveTextContent("Low");
 		});
 
+		it("names a dev3 favorite's model while another harness is selected (favorites)", async () => {
+			const user = userEvent.setup();
+			getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [reasoning] });
+			const live = "dev3-never-ask|model=anthropic/fable-5";
+			render(
+				<EffortHarness
+					initial={{ agentId: claude.id, configId: "c-default" }}
+					onLevel={() => {}}
+					favorites={[{ agentId: DEV3_AGENT.id, configId: live, uses: 1, lastUsedAt: 1, harnessThinkingLevel: "high" }]}
+				/>,
+			);
+			await user.click(screen.getByRole("button", { name: "Favorites" }));
+			expect(await screen.findByRole("menuitemradio", { name: "dev3 Agent · Fable 5 · Never ask · High" })).toBeInTheDocument();
+			expect(getAgentLiveModels).toHaveBeenCalledWith(expect.objectContaining({ agentId: DEV3_AGENT.id }));
+		});
+
 		it("drops the pick for a model without levels and for another agent, so the launch keeps the task's own", async () => {
 			getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [reasoning, plain] });
 			const onLevel = vi.fn();
