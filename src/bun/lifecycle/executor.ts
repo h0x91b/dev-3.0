@@ -119,6 +119,8 @@ import { headlessScriptFiles, runHeadlessScript, type HeadlessScriptFiles } from
 import { runDev3Setup } from "./dev3-setup";
 import { getMergeCompletionFingerprint } from "./merge-fingerprint";
 import { reclaimRefusalFlags } from "./reclaim-refusal";
+import { isRecoveredLaunch, markRecoveredLaunch, RECOVERED_LAUNCH_NOTE } from "../recovered-launch";
+import { invalidateTaskLaunches } from "../task-launch-generation";
 import type {
 	LifecycleColumn,
 	LifecycleEvent,
@@ -496,6 +498,42 @@ async function runCowClones(project: Project, task: Task, worktreePath: string, 
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task: updated });
 }
 
+/** Pauses before each attempt to save a prepared task; each attempt gets `PREPARED_PERSIST_TIMEOUT_MS`. */
+const PREPARED_PERSIST_DELAYS_MS = [0, 1_000, 3_000];
+const PREPARED_PERSIST_TIMEOUT_MS = 20_000;
+let preparedPersistTiming = { delays: PREPARED_PERSIST_DELAYS_MS, timeoutMs: PREPARED_PERSIST_TIMEOUT_MS };
+
+export function setPreparedPersistTimingForTests(timing: { delays: number[]; timeoutMs: number } | null): void {
+	preparedPersistTiming = timing ?? { delays: PREPARED_PERSIST_DELAYS_MS, timeoutMs: PREPARED_PERSIST_TIMEOUT_MS };
+}
+
+/**
+ * The write that turns a prepared task into a running one, after its agent already started: a stalled
+ * write must not keep the card preparing forever. An attempt past its time box may still land later,
+ * which writes the same row.
+ */
+async function persistPreparedTask(taskId: string, write: () => Promise<Task>): Promise<Task> {
+	let lastError: unknown = null;
+	for (const [attempt, delay] of preparedPersistTiming.delays.entries()) {
+		if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			return await Promise.race([
+				write(),
+				new Promise<never>((_, reject) => {
+					timer = setTimeout(() => reject(new Error(`saving the prepared task took over ${preparedPersistTiming.timeoutMs} ms`)), preparedPersistTiming.timeoutMs);
+				}),
+			]);
+		} catch (error) {
+			lastError = error;
+			log.warn("Saving the prepared task failed; retrying", { taskId: taskId.slice(0, 8), attempt: attempt + 1, error: String(error) });
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+	throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
 async function preparationStep<T>(
 	task: Task,
 	runId: string,
@@ -619,6 +657,7 @@ async function prepareTask(
 				: git.createWorktree(resolvedProject, task, launch.existingBranch ?? undefined, undefined, { terminalAlive: () => taskTerminalAlive(task) }),
 		);
 		if (worktree.variantBranchesKept) await noteFreshVariantBranch(project, task, worktree.variantBranchesKept);
+		markRecoveredLaunch(task.id, worktree.adopted === true);
 		const resolved = await preparationStep(
 			task,
 			effect.runId,
@@ -653,8 +692,14 @@ async function prepareTask(
 			"launchTaskPty",
 			async () => {
 				const extraOpts = { branchName: worktree.branchName };
+				// A taken-back folder runs no setup: it could overwrite the kept work.
 				if (effect.isReopen) {
-					await launchReopenedPty(project, resolved, task, worktree.worktreePath, launch, extraOpts);
+					await launchReopenedPty(project, worktree.adopted ? { ...resolved, setupScript: "" } : resolved, task, worktree.worktreePath, launch, extraOpts);
+					return;
+				}
+				// Nor does it get the assignment again: the agent is told to wait for the user.
+				if (worktree.adopted) {
+					await launchTaskPty(resolved, { ...task, description: RECOVERED_LAUNCH_NOTE }, worktree.worktreePath, launch.agentId, launch.configId, false, false, extraOpts);
 					return;
 				}
 				await launchTaskPty(resolved, taskWithLaunchDescription(task), worktree.worktreePath, launch.agentId, launch.configId, true, false, extraOpts);
@@ -1374,6 +1419,8 @@ export async function executeLifecycleEffect(
 			await requestGracefulAgentExit(ctx.sourceTask);
 			return {};
 		case "destroyTaskPty":
+			// Whatever a launch still has in flight must not write onto, or into, what replaces this terminal.
+			invalidateTaskLaunches(ctx.sourceTask.id);
 			// A harness turn writes into the worktree from its worker: it ends before anything below removes it.
 			if (isDev3Variant(ctx.sourceTask)) await stopHarnessTaskTurn(ctx.sourceTask.id);
 			if (ctx.sourceTask.harnessChats?.length) {
@@ -1646,9 +1693,10 @@ export async function executeLifecycleEffect(
 					...(effect.guards?.ifStatus ? { ifStatus: effect.guards.ifStatus } : {}),
 					...(effect.guards?.ifStatusNot ? { ifStatusNot: effect.guards.ifStatusNot } : {}),
 				};
-			const persisted = Object.keys(guards).length > 0
-				? await data.updateTask(ctx.project, ctx.task.id, updates, guards)
-				: await data.updateTask(ctx.project, ctx.task.id, updates);
+			const write = () => Object.keys(guards).length > 0
+				? data.updateTask(ctx.project, ctx.task.id, updates, guards)
+				: data.updateTask(ctx.project, ctx.task.id, updates);
+			const persisted = effect.retry ? await persistPreparedTask(ctx.task.id, write) : await write();
 			const accepted = persisted.status === effect.column.status
 				&& (persisted.customColumnId ?? null) === effect.column.customColumnId;
 			if (!accepted) {
@@ -1803,7 +1851,9 @@ export async function executeLifecycleEffect(
 		case "queueLaunchPrompt":
 			{
 				const fresh = await data.getTask(ctx.project, ctx.task.id);
-				if (isDev3Variant(fresh)) await (await import("../harness-launch-prompt")).queueHarnessLaunchPrompt(fresh);
+				// A taken-back folder's agent gets the recovery note, never its assignment again.
+				const prompt = isRecoveredLaunch(fresh.id) ? { ...fresh, description: RECOVERED_LAUNCH_NOTE } : fresh;
+				if (isDev3Variant(fresh)) await (await import("../harness-launch-prompt")).queueHarnessLaunchPrompt(prompt);
 			}
 			return {};
 		case "launchColumnAgent":
@@ -1816,6 +1866,9 @@ export async function executeLifecycleEffect(
 					.then((m) => m.fireArmedMessageDraft(ctx.project, ctx.task.id))
 					.catch((err) => log.warn("Armed message draft could not be fired", { taskId: ctx.task.id.slice(0, 8), error: String(err) }));
 			}
+			return {};
+		case "raiseAttention":
+			pushCliAttention({ taskId: ctx.task.id, projectId: ctx.task.projectId, reason: effect.reason });
 			return {};
 		case "raisePrAttention":
 			pushCliAttention({ taskId: ctx.task.id, projectId: ctx.task.projectId, reason: effect.reason });

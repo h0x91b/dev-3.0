@@ -7269,6 +7269,7 @@ describe("handlers.addAttempts", () => {
 				worktreePath: "/tmp/attempt-3",
 				branchName: "dev3/a3",
 			}),
+			{ ifStatusNot: "todo" },
 		);
 	});
 });
@@ -15794,6 +15795,126 @@ describe("launchTaskPty", () => {
 			const sessionWrites = vi.mocked(data.updateTask).mock.calls.filter(([, , updates]) => "sessionState" in updates && updates.sessionState?.panes[0]?.paneId);
 			expect(sessionWrites).toHaveLength(0);
 		});
+
+		/** Holds the next pane bind at the task lock until released, then runs it against the board as it is by then. */
+		function holdNextBind(): { reached: () => boolean; release: () => void } {
+			let release: () => void = () => {};
+			let reached = false;
+			vi.mocked(data.updateTaskWith).mockImplementationOnce(async (project, taskId, mutator) => {
+				reached = true;
+				await new Promise<void>((resolve) => { release = resolve; });
+				const current = await data.getTask(project, taskId);
+				const { updates, result } = await mutator(current);
+				if (Object.keys(updates).length > 0) await data.updateTask(project, taskId, updates);
+				return { task: current, result };
+			});
+			return { reached: () => reached, release: () => release() };
+		}
+		const paneBinds = () => vi.mocked(data.updateTask).mock.calls.filter(([, , updates]) => updates.sessionState?.panes[0]?.paneId);
+
+		it("a Cancel after the session started, inside the budget, stops the launch's remaining writes", async () => {
+			const project = makeProject();
+			const task = makeTask();
+			mockTaskWrites(task);
+			const portPool = await import("../port-pool");
+			const ports = vi.spyOn(portPool, "getPortAssignments").mockReturnValue([50001]);
+			const setEnvironment = vi.spyOn(tmux, "setEnvironment").mockResolvedValue(undefined);
+			const { invalidateTaskLaunches } = await import("../task-launch-generation");
+			const bind = holdNextBind();
+			try {
+				const launchA = launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default");
+				await vi.waitFor(() => expect(bind.reached()).toBe(true));
+
+				// What the Cancel does: its destroyTaskPty retires the launch, its write puts the card back in To Do.
+				invalidateTaskLaunches(task.id);
+				await data.updateTask(project, task.id, { status: "todo", worktreePath: null, branchName: null });
+				bind.release();
+
+				expect(await settleWithin(launchA, 1_500)).toBe("returned");
+				expect(paneBinds()).toHaveLength(0);
+				expect(setEnvironment).not.toHaveBeenCalled();
+				expect(pty.destroySession).not.toHaveBeenCalled();
+			} finally {
+				setEnvironment.mockRestore();
+				ports.mockRestore();
+			}
+		});
+
+		it("launch A's late steps never write onto, add a shell to, or stop launch B of the same card", async () => {
+			const project = makeProject({ kind: "virtual" } as Partial<Project>);
+			const task = makeTask();
+			mockTaskWrites(task);
+			const portPool = await import("../port-pool");
+			const ports = vi.spyOn(portPool, "getPortAssignments").mockReturnValue([50001]);
+			const setEnvironment = vi.spyOn(tmux, "setEnvironment").mockResolvedValue(undefined);
+			const splitWindow = vi.spyOn(tmux, "splitWindow").mockResolvedValue({ paneId: "%9" } as never);
+			const killSession = vi.spyOn(tmux, "killSession");
+			// Each launch opens a fresh session: the Cancel between them took A's down.
+			let sessionUp = false;
+			const hasSession = vi.spyOn(tmux, "hasSession").mockImplementation(async () => sessionUp);
+			vi.mocked(pty.createSession).mockImplementation(() => {
+				sessionUp = true;
+				vi.mocked(pty.tmuxSessionExists).mockResolvedValue(true);
+			});
+			const bind = holdNextBind();
+			try {
+				const launchA = launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default");
+				await vi.waitFor(() => expect(bind.reached()).toBe(true));
+				vi.mocked(pty.listPaneIds).mockResolvedValue(["%7"]);
+				sessionUp = false;
+				await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default");
+				const afterB = {
+					binds: paneBinds().length,
+					env: setEnvironment.mock.calls.length,
+					splits: splitWindow.mock.calls.length,
+					// The shell step starts by asking for the session: B's own step did.
+					shellSteps: hasSession.mock.calls.length,
+					createSessions: vi.mocked(pty.createSession).mock.calls.length,
+				};
+				expect(afterB.binds).toBe(1);
+				expect(afterB.shellSteps).toBeGreaterThan(2);
+				expect(paneBinds()[0]![2].sessionState!.panes[0]!.paneId).toBe("%7");
+				vi.mocked(pty.listPaneIds).mockResolvedValue(["%5"]);
+
+				bind.release();
+				expect(await settleWithin(launchA, 1_500)).toBe("returned");
+
+				expect(paneBinds()).toHaveLength(afterB.binds);
+				expect(setEnvironment).toHaveBeenCalledTimes(afterB.env);
+				expect(splitWindow).toHaveBeenCalledTimes(afterB.splits);
+				expect(hasSession).toHaveBeenCalledTimes(afterB.shellSteps);
+				expect(pty.createSession).toHaveBeenCalledTimes(afterB.createSessions);
+				expect(pty.destroySession).not.toHaveBeenCalled();
+				expect(killSession).not.toHaveBeenCalled();
+			} finally {
+				setEnvironment.mockRestore();
+				splitWindow.mockRestore();
+				killSession.mockRestore();
+				hasSession.mockRestore();
+				ports.mockRestore();
+				vi.mocked(pty.listPaneIds).mockResolvedValue(["%5"]);
+			}
+		});
+
+		it("never runs the project's setup script when a launch is told not to", async () => {
+			const project = makeProject({ setupScript: "touch SETUP_SENTINEL" });
+			const bun = globalThis as unknown as { Bun: { write: unknown } };
+			const originalWrite = bun.Bun.write;
+			const write = vi.fn(async () => 0);
+			bun.Bun.write = write;
+			const mentionsSentinel = () => [...write.mock.calls, ...vi.mocked(pty.createSession).mock.calls, ...mockSpawn.mock.calls]
+				.some((args) => JSON.stringify(args).includes("SETUP_SENTINEL"));
+			try {
+				await launchTaskPty(project, makeTask(), "/tmp/wt", "builtin-claude", "claude-default", false);
+				expect(mentionsSentinel()).toBe(false);
+
+				// Control: the same launch asked to run setup does write it, so the check above can fail.
+				await launchTaskPty(project, makeTask(), "/tmp/wt", "builtin-claude", "claude-default", true);
+				expect(mentionsSentinel()).toBe(true);
+			} finally {
+				bun.Bun.write = originalWrite;
+			}
+		});
 	});
 
 	it("injects the absolute task-local artifact starter path into the session", async () => {
@@ -16480,7 +16601,7 @@ describe("moveTaskToCustomColumn — resume logic", () => {
 			branchName: "dev3/resumed",
 			customColumnId: "col-aaa",
 			runtimeState: expect.objectContaining({ runtime: "running" }),
-		}));
+		}), { ifStatusNot: "todo" });
 		expect(result.status).toBe("in-progress");
 		expect(result.customColumnId).toBe("col-aaa");
 	});
@@ -16498,7 +16619,7 @@ describe("moveTaskToCustomColumn — resume logic", () => {
 		expect(data.updateTask).toHaveBeenCalledWith(project, "task-1", expect.objectContaining({
 			status: "in-progress",
 			customColumnId: "col-aaa",
-		}));
+		}), { ifStatusNot: "todo" });
 	});
 
 	it("throws when custom column not found", async () => {

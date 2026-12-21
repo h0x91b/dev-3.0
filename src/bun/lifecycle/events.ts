@@ -166,6 +166,12 @@ export type LifecycleEvent =
 		preserveTerminal?: boolean;
 	}
 	| {
+		/** The prepared task could not be saved, while its agent already runs: it is kept, never torn down. */
+		type: "preparedPersistFailed";
+		runId: string;
+		error: string;
+	}
+	| {
 		type: "preparationCancelled";
 		runId: string;
 	}

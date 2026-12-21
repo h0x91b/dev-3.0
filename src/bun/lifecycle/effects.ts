@@ -117,6 +117,8 @@ export type LifecycleEffect =
 		runtime?: LifecycleRuntime;
 		worktreePath?: string;
 		branchName?: string | null;
+		/** The write after a live session: retried, each attempt time-boxed (`PREPARED_PERSIST_*` in the executor). */
+		retry?: true;
 	} & EffectPolicy)
 	| ({
 		type: "persistTerminalTask";
@@ -136,6 +138,8 @@ export type LifecycleEffect =
 	| ({ type: "queueLaunchPrompt" } & EffectPolicy)
 	| ({ type: "notifyStatusChange"; from: TaskStatus; to: TaskStatus } & EffectPolicy)
 	| ({ type: "raisePrAttention"; reason: string } & EffectPolicy)
+	/** A red badge on the card, with the reason the user needs to act on. */
+	| ({ type: "raiseAttention"; reason: string } & EffectPolicy)
 	/** `batchId`: moves one bulk approval made together share one chime. */
 	| ({ type: "emitTaskSound"; status: TaskSoundStatus; batchId?: string } & EffectPolicy)
 	| ({ type: "raiseQuestionsAttention" } & EffectPolicy)

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TaskStatus } from "../../../shared/types";
 import type { LifecycleEvent, LifecycleState } from "../events";
-import { activitiesFor, transition } from "../machine";
+import { activitiesFor, PREPARED_PERSIST_FAILED_REASON, transition } from "../machine";
 
 function state(
 	status: TaskStatus,
@@ -397,6 +397,35 @@ describe("task lifecycle transition table", () => {
 		expect(dismisses("completed", "review-by-user", "fix/thing"), "reopen").toBe(true);
 		expect(dismisses("todo", "in-progress", "feat/thing"), "first start").toBe(false);
 		expect(dismisses("completed", "review-by-user", null, false), "virtual project, no branch").toBe(false);
+	});
+
+	it("a prepared task whose save fails keeps its running agent: the compensation only raises a badge", () => {
+		const preparing = state("in-progress", {
+			runtime: { phase: "preparing", stage: "launching-pty", runId: "run", origin: { status: "todo", customColumnId: null } },
+		});
+		const prepared = transition(preparing, {
+			type: "preparationSucceeded",
+			runId: "run",
+			worktreePath: "/tmp/wt",
+			branchName: "b",
+			origin: { status: "todo", customColumnId: null },
+			target: { status: "in-progress", customColumnId: null },
+			mode: "activation",
+		});
+		const persist = prepared.effects[0]!;
+		expect(persist).toMatchObject({ type: "persistColumn", retry: true, onError: "abort" });
+		expect(persist.compensatingEvent).toMatchObject({ type: "preparedPersistFailed", runId: "run" });
+
+		const failed = transition(prepared.next, persist.compensatingEvent!);
+		expect(failed.next).toEqual(prepared.next);
+		expect(failed.effects).toEqual([expect.objectContaining({ type: "raiseAttention", reason: PREPARED_PERSIST_FAILED_REASON })]);
+		// The compensation runs against the stored card, which still says Preparing: same badge, no teardown.
+		const stored = transition(preparing, persist.compensatingEvent!);
+		expect(stored.next).toEqual(preparing);
+		expect(stored.effects.map((effect) => effect.type)).toEqual(["raiseAttention"]);
+		const newerRun = state("in-progress", { runtime: { phase: "preparing", stage: "launching-pty", runId: "newer", origin: { status: "todo", customColumnId: null } } });
+		expect(transition(newerRun, persist.compensatingEvent!).effects).toEqual([]);
+		expect(transition(state("todo"), persist.compensatingEvent!).effects).toEqual([]);
 	});
 
 	it("queues the launch prompt only on a first start from To Do, never on a reopen", () => {

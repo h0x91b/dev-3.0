@@ -110,6 +110,7 @@ export const CI_ONLY_TESTS: Record<TestSuite, Record<string, CiOnlyEntry>> = {
 		"src/bun/harness/__tests__/harness-lock.test.ts": { basis: "ci", why: "4.1 s, 18 tests at 227 ms (CI)" },
 		"src/bun/lifecycle/__tests__/attached-repo-symlink-escape.test.ts": { basis: "macos-spawn", why: "2.9 s, 14 tests at 207 ms (macOS)" },
 		"src/bun/lifecycle/__tests__/failure-cleanup-preserves-work.test.ts": { basis: "macos-spawn", why: "6.7 s, 4 tests at 1683 ms (macOS)" },
+		"src/bun/lifecycle/__tests__/retained-retry-route.test.ts": { basis: "macos-spawn", why: "1.3 s, 5 tests at 264 ms (macOS)" },
 		"src/bun/linux-update/__tests__/apply.test.ts": { basis: "macos-spawn", why: "1.5 s, 11 tests at 137 ms (macOS)" },
 		"src/bun/rpc-handlers/__tests__/rebase-task-direct.test.ts": { basis: "macos-spawn", why: "5.6 s, 11 tests at 510 ms (macOS)" },
 		"src/bun/rpc-handlers/__tests__/ops-attached-repo.test.ts": { basis: "macos-spawn", why: "7.8 s, 44 tests at 177 ms (macOS)" },

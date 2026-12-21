@@ -16,12 +16,16 @@ Cancelling a preparation (or any preparation failure) keeps the task folder when
 
 Nothing is moved, reset, stashed or deleted. A refusal keeps the folder's original refusal kind and appends why it was not taken back. `live-session` is the one new kind, and it adds `preserveTerminal` to the failure, so the failure path does not stop a terminal this run did not start. On adoption the executor skips sparse checkout and `clonePaths`, because a clone removes the destination first. Variant runs (`-vN`) never adopt; they keep starting fresh.
 
+A taken-back folder never gets the assignment again or a setup run (`src/bun/recovered-launch.ts`). Its agent starts with the fixed `RECOVERED_LAUNCH_NOTE` instead of the brief: run `git status`, report what is kept, wait for the user. The note quotes neither the brief nor the branch name. `launchTaskPty` gets `runSetup=false`, and a reopen gets an empty `setupScript`, because the earlier run may have stopped mid-setup and a re-run could overwrite kept files. The note never claims setup succeeded. A dev3 Agent start queues the same note as its first prompt. A pending CLI launch handoff, which tells the agent to carry out its brief, is abandoned with a "recovered" toast and launcher message.
+
 ## Risks
 
-The agent starts a fresh conversation in a folder that already holds its earlier edits. The setup script runs again, as it does on a reopen. Ports are allocated anew, because Cancel released the old ones. Adoption relies on reflogs: one that expired or was disabled makes a renamed branch unprovable, so it refuses (fail closed). A concurrent second start is refused by the lifecycle machine, since the task is already preparing; adoption itself is read-only.
+The agent starts a fresh conversation in a folder that already holds its earlier edits, and it waits for the user. A setup that never finished stays unfinished until the user reruns it. Ports are allocated anew, because Cancel released the old ones. Adoption relies on reflogs: one that expired or was disabled makes a renamed branch unprovable, so it refuses (fail closed). A concurrent second start is refused by the lifecycle machine, since the task is already preparing; adoption itself is read-only.
 
 ## Alternatives considered
 
 - Recreate the worktree next to the kept one: two folders for one task, and the edits stay stranded.
 - Relax the dirty check for the task's own path: that is exactly the destructive reclaim the preflight exists to stop.
 - Keep `worktreePath` on the To Do card after a kept failure: the machine reads a To Do card with a worktree as the legacy "earlier run" state and refuses to start it.
+- Run setup again, as a reopen does: setup scripts are free-form and may reset, generate or install over files the kept run changed.
+- Send the original brief again: the agent would redo, or fight, work that is already half done in the folder.

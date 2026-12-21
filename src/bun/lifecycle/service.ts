@@ -67,6 +67,12 @@ export function errorEvent(effect: LifecycleEffect, error: unknown): LifecycleEv
 			error: `Task reset stopped: ${error instanceof Error ? error.message : String(error)}`,
 		};
 	}
+	if (effect.compensatingEvent.type === "preparedPersistFailed") {
+		return {
+			...effect.compensatingEvent,
+			error: error instanceof Error ? error.message : String(error),
+		};
+	}
 	if (effect.compensatingEvent.type === "teardownFailed") {
 		return {
 			...effect.compensatingEvent,

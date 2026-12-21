@@ -52,3 +52,11 @@ describe("errorEvent — the compensation a failed prepareTask dispatches", () =
 		expect(live?.type === "preparationFailed" && live.error).toContain("did not start a second agent");
 	});
 });
+
+describe("errorEvent — a prepared task whose save failed", () => {
+	it("carries the write's error into the badge-only compensation", async () => {
+		const { errorEvent } = await import("../service");
+		const effect = { type: "persistColumn", onError: "abort", compensatingEvent: { type: "preparedPersistFailed", runId: "r1", error: "x" } } as never;
+		expect(errorEvent(effect, new Error("lock timeout"))).toEqual({ type: "preparedPersistFailed", runId: "r1", error: "lock timeout" });
+	});
+});

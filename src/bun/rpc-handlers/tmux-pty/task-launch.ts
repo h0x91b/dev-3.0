@@ -46,6 +46,7 @@ import { dev3ShellPromptEnv } from "../../shell-init";
 import { findTaskAcrossProjects } from "./task-state";
 import { listNativeTaskAgents, writeNativeAgentAttribution } from "../../native-agent-attribution";
 import { prepareOpenCodeLaunch, startOpenCodePrompt, stopOpenCodeServer, writeOpenCodeLaunchScript } from "../../opencode-server";
+import { beginTaskLaunch, isCurrentTaskLaunch } from "../../task-launch-generation";
 
 const MAIN_AGENT_PANE_CAPTURE_ATTEMPTS = 10;
 
@@ -65,11 +66,18 @@ type PostSessionStep = readonly [name: string, run: () => Promise<unknown>];
  * Bookkeeping once the agent already runs: no step may fail the launch (its failure would tear the
  * live agent down) or hold it in preparation. Past the budget the rest finishes in the background.
  */
-async function runPostSessionTail(taskId: string, steps: readonly PostSessionStep[]): Promise<void> {
+async function runPostSessionTail(taskId: string, launch: number | undefined, steps: readonly PostSessionStep[]): Promise<void> {
 	const deadline = Date.now() + postSessionTailBudgetMs;
-	const settle = (step: PostSessionStep) => step[1]().catch((error) => {
-		log.warn("Post-session launch step failed (non-fatal)", { taskId: taskId.slice(0, 8), step: step[0], error: String(error) });
-	});
+	const settle = async (step: PostSessionStep) => {
+		// A Cancel or a newer launch of this card owns its session, pane and ports now.
+		if (launch !== undefined && !isCurrentTaskLaunch(taskId, launch)) {
+			log.info("Post-session launch step skipped: a newer launch or a teardown superseded it", { taskId: taskId.slice(0, 8), step: step[0] });
+			return;
+		}
+		await step[1]().catch((error) => {
+			log.warn("Post-session launch step failed (non-fatal)", { taskId: taskId.slice(0, 8), step: step[0], error: String(error) });
+		});
+	};
 	for (let index = 0; index < steps.length; index++) {
 		const work = settle(steps[index]);
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -93,8 +101,9 @@ async function runPostSessionTail(taskId: string, steps: readonly PostSessionSte
 	}
 }
 
-/** A launch's late bookkeeping must not write onto a card a Cancel or reset already took back. */
-function launchStillOwnsTask(task: Task): boolean {
+/** A launch's late bookkeeping must not write onto a card a Cancel, a reset or a newer launch took over. */
+function launchStillOwnsTask(task: Task, launch: number | undefined): boolean {
+	if (launch !== undefined && !isCurrentTaskLaunch(task.id, launch)) return false;
 	return task.status !== "todo" && task.status !== "completed" && task.status !== "cancelled";
 }
 
@@ -134,6 +143,7 @@ async function persistInitialAgentPaneId(
 	socket: string,
 	paneEntry: NonNullable<Task["sessionState"]>["panes"][number],
 	knownPaneId?: string,
+	launch?: number,
 ): Promise<string | null> {
 	for (let attempt = 0; attempt < MAIN_AGENT_PANE_CAPTURE_ATTEMPTS; attempt++) {
 		const paneIds = knownPaneId ? [knownPaneId] : await pty.listPaneIds(task.id, socket);
@@ -141,7 +151,7 @@ async function persistInitialAgentPaneId(
 			// Under the task lock: a restore registering the extras meanwhile must not be overwritten.
 			let leftLaunch = false;
 			await data.updateTaskWith(project, task.id, (current) => {
-				leftLaunch = !launchStillOwnsTask(current);
+				leftLaunch = !launchStillOwnsTask({ ...current, id: task.id }, launch);
 				return leftLaunch
 					? { updates: {}, result: null }
 					: { updates: { sessionState: { panes: [{ ...paneEntry, paneId: paneIds[0] }, ...(current.sessionState?.panes.slice(1) ?? [])] } }, result: null };
@@ -430,11 +440,11 @@ export async function applyModelVersionNotice(
  * its conversation never existed. Decided on the row under the lock, since the previous
  * run's report may have landed after this task was read.
  */
-async function clearSupersededLaunchFailure(project: Project, task: Task, ownLaunchId: string | null): Promise<void> {
+async function clearSupersededLaunchFailure(project: Project, task: Task, ownLaunchId: string | null, launch?: number): Promise<void> {
 	try {
 		// A failure recorded for this very launch (it exited at once) is its own verdict, not a superseded one.
 		await data.updateTaskWith(project, task.id, (current) => ({
-			updates: launchStillOwnsTask(current) && current.launchFailure && current.launchFailure.sessionId !== ownLaunchId ? { launchFailure: undefined } : {},
+			updates: launchStillOwnsTask({ ...current, id: task.id }, launch) && current.launchFailure && current.launchFailure.sessionId !== ownLaunchId ? { launchFailure: undefined } : {},
 			result: null,
 		}));
 	} catch (err) {
@@ -503,7 +513,7 @@ export async function launchTaskPty(...args: LaunchTaskPtyArgs): ReturnType<type
 	const priorMain = task.sessionState?.panes?.[0];
 	const priorSessionState = task.sessionState;
 	// Set once the replacement session exists: after that the new id is live and must keep its binding.
-	const progress: LaunchProgress = { sessionCreated: false, openCodeCommitted: false };
+	const progress: LaunchProgress = { sessionCreated: false, openCodeCommitted: false, ...(opts?.skipSessionPersist ? {} : { launch: beginTaskLaunch(task.id) }) };
 	try {
 		return await launchTaskPtyOnce(progress, ...args);
 	} catch (err) {
@@ -525,6 +535,8 @@ export async function launchTaskPty(...args: LaunchTaskPtyArgs): ReturnType<type
 /** An OpenCode V2 session is rolled back on failure until its prompt has been handed over. */
 interface LaunchProgress {
 	sessionCreated: boolean;
+	/** This launch's token (task-launch-generation); a reconnect takes none and supersedes nothing. */
+	launch?: number;
 	openCodeSessionId?: string;
 	openCodeCommitted: boolean;
 }
@@ -1095,7 +1107,7 @@ async function launchTaskPtyOnce(
 		if (openCodeSessionId && openCodeLaunch?.prompt && !isSetupWrapper) await startOpenCodePrompt(task.id, openCodeSessionId, openCodeLaunch.prompt);
 		progress.openCodeCommitted = true;
 		if (!skipSessionPersist && !opts?.shellNotice) {
-			await runPostSessionTail(task.id, [["clearSupersededLaunchFailure", () => clearSupersededLaunchFailure(project, task, registeredLaunchId)]]);
+			await runPostSessionTail(task.id, progress.launch, [["clearSupersededLaunchFailure", () => clearSupersededLaunchFailure(project, task, registeredLaunchId, progress.launch)]]);
 		}
 		return launchAccountId;
 	}
@@ -1119,18 +1131,18 @@ async function launchTaskPtyOnce(
 		const bindsMainPane = !skipSessionPersist && !isSetupWrapper && !!mainPaneEntry;
 		// OpenCode's binding and brief commit the launch, so they stay inside it: a failure there rolls back.
 		if (openCodeSessionId && bindsMainPane) {
-			const paneId = await persistInitialAgentPaneId(project, task, sessionSocket, mainPaneEntry!);
+			const paneId = await persistInitialAgentPaneId(project, task, sessionSocket, mainPaneEntry!, undefined, progress.launch);
 			// The brief must never run in a session no known pane owns.
 			if (!paneId) throw new Error("OpenCode session could not be bound to a tmux pane.");
 		}
 		if (openCodeSessionId && openCodeLaunch?.prompt && !isSetupWrapper) await startOpenCodePrompt(task.id, openCodeSessionId, openCodeLaunch.prompt);
 		if (!isSetupWrapper) progress.openCodeCommitted = true;
-		await runPostSessionTail(task.id, [
+		await runPostSessionTail(task.id, progress.launch, [
 			...(!openCodeSessionId && bindsMainPane
-				? [["bindMainPane", () => persistInitialAgentPaneId(project, task, sessionSocket, mainPaneEntry!)] as const]
+				? [["bindMainPane", () => persistInitialAgentPaneId(project, task, sessionSocket, mainPaneEntry!, undefined, progress.launch)] as const]
 				: []),
 			...(!skipSessionPersist && !opts?.shellNotice
-				? [["clearSupersededLaunchFailure", () => clearSupersededLaunchFailure(project, task, registeredLaunchId)] as const]
+				? [["clearSupersededLaunchFailure", () => clearSupersededLaunchFailure(project, task, registeredLaunchId, progress.launch)] as const]
 				: []),
 			["setPortEnv", () => setTmuxSessionPortEnv(task.id, sessionSocket)] as const,
 			...(project.kind === "virtual" && !sessionPreexisted
