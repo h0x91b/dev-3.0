@@ -2702,7 +2702,7 @@ describe("board-cleanup card", () => {
 		const card = container.querySelector("[data-task-id='t1']");
 
 		expect(band).toHaveAttribute("data-role", "board-cleanup");
-		expect(band.className).toContain("bg-fg/30");
+		expect(band.className).toContain("bg-role-neutral/30");
 		expect(band.className).not.toMatch(/danger|accent/);
 		expect(card?.className).not.toContain("border-dashed");
 		expect(screen.queryByTestId("task-card-board-cleanup-badge")).toBeNull();
