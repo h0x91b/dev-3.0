@@ -118,6 +118,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 	const [tools, setTools] = useState<Record<string, HarnessToolLive>>({});
 	const [liveStats, setLiveStats] = useState<HarnessLiveStats | null>(null);
 	const generation = useRef(0);
+	const historyGeneration = useRef(0);
 	const active = useRef<string | null>(null);
 	const retired = useRef(new Set<string>());
 	const newest = useRef(0);
@@ -127,12 +128,21 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		if (ids.size > MAX_RUN_STARTS) ids.delete(ids.values().next().value!);
 	};
 
-	const reload = useCallback(async () => {
-		const mine = ++generation.current;
+	const reload = useCallback(async (historyOnly = false) => {
+		const mine = historyOnly ? generation.current : ++generation.current;
+		const history = ++historyGeneration.current;
 		const previousRun = active.current;
 		try {
 			const conversation = await api.request.getHarnessConversation({ projectId, taskId });
 			if (mine !== generation.current) return;
+			if (historyOnly) {
+				if (history !== historyGeneration.current || previousRun !== active.current || conversation.runningRunId !== previousRun) return;
+				const { messages, truncated, runStarts, runStats } = conversation;
+				setState((current) => current.status === "ready"
+					? { ...current, conversation: { ...current.conversation, messages, truncated, runStarts, runStats } }
+					: current);
+				return;
+			}
 			// A retry can start while the initial read is pending. Keep the transcript
 			// from that read without replacing the new run, its stats or its deltas.
 			const superseded = active.current && active.current !== previousRun && active.current !== conversation.runningRunId;
@@ -161,7 +171,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				!runningRunId ? null : current?.runId === runningRunId && current.stats ? current : { runId: runningRunId, stats: runningStats ?? null, receivedAt: performance.now() },
 			);
 		} catch (error) {
-			if (mine === generation.current) setState({ status: "failed", error: String((error as Error)?.message ?? error) });
+			if (!historyOnly && mine === generation.current) setState({ status: "failed", error: String((error as Error)?.message ?? error) });
 		}
 	}, [projectId, taskId]);
 
@@ -182,6 +192,13 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		const onEvent = (e: Event) => {
 			const event = (e as CustomEvent<HarnessConversationEvent>).detail;
 			if (event.projectId !== projectId || event.taskId !== taskId) return;
+			if (event.kind === "turn-ended" && active.current && event.runId !== active.current) {
+				// A previous run's final tool results can arrive after its successor starts.
+				// Move open tool tabs to the stored rows without ending the new run.
+				retire(event.runId);
+				void reload(true);
+				return;
+			}
 			if (event.kind !== "queued" && event.kind !== "restarted" && retired.current.has(event.runId)) return;
 			if (event.kind === "turn-started") {
 				const at = Date.parse(event.at);
