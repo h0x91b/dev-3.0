@@ -5,6 +5,7 @@ import AdvancedExperienceSection from "../components/global-settings/AdvancedExp
 import AgentAccountsSection from "../components/global-settings/AgentAccountsSection";
 import AgentEnvDefaultsSection from "../components/global-settings/AgentEnvDefaultsSection";
 import AgentRateLimitSettingsSection from "../components/global-settings/AgentRateLimitSettingsSection";
+import Dev3AgentSettingsSection from "../components/global-settings/Dev3AgentSettingsSection";
 import AgentSettingsSection from "../components/global-settings/AgentSettingsSection";
 import AppearanceSettingsSection from "../components/global-settings/AppearanceSettingsSection";
 import BehaviorSettingsSection from "../components/global-settings/BehaviorSettingsSection";
@@ -151,9 +152,19 @@ function BuiltinAgentsSection() {
 			onCoordinatorDefaultChange={s.handleCoordinatorDefaultChange}
 			onGlobalSettingsChange={s.setGlobalSettings}
 			onLeanProtocolToggle={s.handleLeanProtocolToggle}
-			onHarnessResponseStyleChange={s.handleHarnessResponseStyleChange}
 			focusPreset={s.focusPreset}
 			onFocusPresetHandled={s.clearFocusPreset}
+		/>
+	);
+}
+
+function BuiltinDev3AgentSection() {
+	const s = useSettingsController();
+	return (
+		<Dev3AgentSettingsSection
+			t={s.t}
+			globalSettings={s.globalSettings}
+			onResponseStyleChange={s.handleHarnessResponseStyleChange}
 		/>
 	);
 }
@@ -306,6 +317,7 @@ const SECTION_COMPONENTS: Record<BuiltinSettingsSectionId, ComponentType<{ ctx: 
 	keyboard: BuiltinKeyboardSection,
 	terminal: BuiltinTerminalSection,
 	agents: BuiltinAgentsSection,
+	"dev3-agent": BuiltinDev3AgentSection,
 	"agent-rate-limit": BuiltinAgentRateLimitSection,
 	"agent-env-defaults": BuiltinAgentEnvDefaultsSection,
 	"claude-mods": BuiltinClaudeModsSection,

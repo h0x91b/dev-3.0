@@ -21,7 +21,7 @@ const PAGE_ORDER_BEFORE_THE_SLOT: Record<string, string[]> = {
 	notifications: ["notifications"],
 	keyboard: ["keyboard"],
 	terminal: ["terminal"],
-	agents: ["agents", "agent-rate-limit", "agent-env-defaults", "claude-mods"],
+	agents: ["agents", "dev3-agent", "agent-rate-limit", "agent-env-defaults", "claude-mods"],
 	accounts: ["accounts"],
 	models: ["models"],
 	extensions: ["extensions"],

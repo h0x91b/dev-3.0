@@ -196,7 +196,7 @@ const help = {
 		"Conversas do Claude Code e do Codex que rodaram na pasta deste projeto fora do dev3 viram tarefas comuns: um título, um relato da conversa como descrição e a etiqueta `imported`. O Claude dá nome às próprias conversas; uma do Codex recebe o nome do primeiro pedido. O trabalho da última semana mantém um worktree; o mais antigo vai para Concluída.",
 	"help.modal.spawnAgent.title": "Iniciar um agente",
 	"help.modal.spawnAgent.body":
-		"Os agentes compartilham a árvore de trabalho. Agentes de terminal abrem em um painel. Com o harness próprio ativado, escolha dev3 para abrir um chat em outra aba.",
+		"Os agentes compartilham a árvore de trabalho. Agentes de terminal abrem em um painel. Com o beta do dev3 Agent ligado, escolha dev3 Agent para abrir um chat em outra aba.",
 	"help.modal.migrateToDev3.title": "Migrar para o dev3 Agent",
 	"help.modal.migrateToDev3.body":
 		"O coordenador mantém o cartão, o worktree e o terminal. O dev3 Agent resume esta conversa em uma aba de chat, que vira a principal quando o resumo fica pronto e continua uma vez. Pare você mesmo o agente do terminal quando não precisar mais dele.",

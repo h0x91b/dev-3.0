@@ -112,9 +112,15 @@ describe("settings registry", () => {
  	});
 
 	// Review 2691 N1: the per-account panel has no row of its own, so its words have to find the accounts section.
-	it.each(["context", "compact", "limit"])("finds the dev3 harness context limits by “%s”", (query) => {
+	it.each(["context", "compact", "limit"])("finds the dev3 Agent context limits by “%s”", (query) => {
 		const localized = (key: keyof typeof ru) => LOCALE_DICTIONARIES.en[key];
 		const match = filterSettingsEntries(query, localized).find((entry) => entry.id === "harness-context-limits");
 		expect(match?.anchor).toBe("agent-accounts");
+	});
+
+	it.each(["en", "ru"] as const)("finds Response style by “dev3 Agent” in %s, in the dev3 Agent section of Agents", (locale) => {
+		const localized = (key: keyof typeof ru) => LOCALE_DICTIONARIES[locale][key];
+		const match = filterSettingsEntries("dev3 Agent", localized).find((entry) => entry.id === "harness-response-style");
+		expect(match).toMatchObject({ category: "agents", section: "dev3-agent", anchor: "harness-response-style", requiresFlag: "experimentalOwnHarness" });
 	});
 });

@@ -31,8 +31,6 @@ import PresetModelRoles from "./PresetModelRoles";
 import AwsProfilesEditor from "./AwsProfilesEditor";
 import { useModelCatalog } from "../../hooks/useModelCatalog";
 import SettingsEntry from "./SettingsEntry";
-import HarnessResponseStyleSetting from "./HarnessResponseStyleSetting";
-import type { HarnessResponseStyle } from "../../../shared/harness-response-style";
 import SettingsSection from "./SettingsSection";
 import SettingsToggle from "./SettingsToggle";
 import {
@@ -77,7 +75,6 @@ interface AgentSettingsSectionProps {
 	/** Fresh settings after a favorite toggle, so the stars re-render. */
 	onGlobalSettingsChange: (settings: GlobalSettings) => void;
 	onLeanProtocolToggle: (enabled: boolean) => void;
-	onHarnessResponseStyleChange: (level: HarnessResponseStyle) => void;
 	/** A preset a deep-link wants shown: selected, revealed on narrow viewports,
 	 *  and scrolled into view inside the list's own scroll box. */
 	focusPreset?: SettingsPresetTarget | null;
@@ -100,7 +97,6 @@ export default function AgentSettingsSection({
 	onCoordinatorDefaultChange,
 	onGlobalSettingsChange,
 	onLeanProtocolToggle,
-	onHarnessResponseStyleChange,
 	focusPreset,
 	onFocusPresetHandled,
 }: AgentSettingsSectionProps) {
@@ -382,12 +378,6 @@ export default function AgentSettingsSection({
 			</div>
 
 			</SettingsEntry>
-			{/* Own harness off = hidden, like the rest of dev3's own agent: the stored level stays. */}
-			{globalSettings.experimentalOwnHarness === true ? (
-				<SettingsEntry anchor="harness-response-style">
-					<HarnessResponseStyleSetting t={t} value={globalSettings.harnessResponseStyle} onChange={onHarnessResponseStyleChange} />
-				</SettingsEntry>
-			) : null}
 			<SettingsEntry anchor="coordinator-agent">
 			<div>
 				<p className="block text-fg text-sm font-semibold mb-2">

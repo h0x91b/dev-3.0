@@ -64,7 +64,7 @@ export const tooltips = {
 	"ttip.infoPanel.changesSummaryBranch": "Ahead / behind cuenta commits respecto a {branch}. El árbol de trabajo está limpio, así que se abre el diff de la rama con commits.",
 	"ttip.infoPanel.showDiff": "Los cambios con commit de este archivo en la rama, comparados con la rama base.",
 	"ttip.infoPanel.spawnAgent":
-		"Los agentes comparten el árbol de trabajo. Los agentes de terminal se abren en un panel. Con el arnés propio activado, elige dev3 para abrir un chat en otra pestaña.",
+		"Los agentes comparten el árbol de trabajo. Los agentes de terminal se abren en un panel. Con la beta de dev3 Agent activada, elige dev3 Agent para abrir un chat en otra pestaña.",
 	"ttip.infoPanel.bugHunters":
 		"Lanza varios agentes de solo lectura que peinan este worktree en paralelo buscando bugs y reportan lo que encuentran. No pueden modificar archivos.",
 	"ttip.infoPanel.worktreeConfig": "Ajustes específicos de cómo se prepara el worktree de esta tarea.",

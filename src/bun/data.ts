@@ -1638,7 +1638,7 @@ export async function moveTaskToProject(
 	);
 }
 
-const OWN_HARNESS_OFF_ERROR = "Harness tasks are off. Turn on Settings → Advanced Experience → Own harness first.";
+const OWN_HARNESS_OFF_ERROR = "dev3 Agent tasks are off. Turn on Settings → Advanced Experience → dev3 Agent (beta) first.";
 
 /** A To Do task that never had a worktree: the only kind a terminal agent may still hand to dev3's own harness. */
 function isUnstartedTask(task: Task): boolean {

@@ -47,7 +47,7 @@ export function parseDev3ConfigId(configId: string | null | undefined): { mode: 
  */
 export const DEV3_AGENT: CodingAgent = {
 	id: DEV3_AGENT_ID,
-	name: "dev3",
+	name: "dev3 Agent",
 	baseCommand: "",
 	agentFamily: "none",
 	configurations: [
@@ -68,11 +68,11 @@ export function withoutDev3Agent<T extends { id: string }>(agents: readonly T[])
 	return agents.filter((agent) => agent.id !== DEV3_AGENT_ID);
 }
 
-export const DEV3_LAUNCH_OFF_ERROR = "dev3's own harness is off. Turn it on in Settings → Advanced Experience → Own harness, or pick another agent.";
+export const DEV3_LAUNCH_OFF_ERROR = "dev3 Agent is off. Turn it on in Settings → Advanced Experience → dev3 Agent (beta), or pick another agent.";
 
 /** An extra pane or a Bug Hunter runs a terminal agent, which dev3 never is. */
 export function assertTerminalAgent(agentId: string | null | undefined): void {
-	if (agentId === DEV3_AGENT_ID) throw new Error("dev3 runs as a task of its own, never in a terminal pane. Pick another agent.");
+	if (agentId === DEV3_AGENT_ID) throw new Error("dev3 Agent runs as a task of its own, never in a terminal pane. Pick another agent.");
 }
 
 type LaunchDefaultSettings = { defaultAgentId: string; defaultConfigId: string; defaultLaunchAgentId?: string; defaultLaunchConfigId?: string };

@@ -42,9 +42,9 @@ afterEach(() => {
 describe("dev3 harness accounts RPC", () => {
 	it("refuses everything while the own harness is off, and writes nothing", async () => {
 		setOwnHarnessEnabled(false);
-		await expect(harnessAccountsHandlers.listHarnessAccounts()).rejects.toThrow("own harness is off");
-		await expect(harnessAccountsHandlers.openHarnessSignIn({ accountId: null })).rejects.toThrow("own harness is off");
-		await expect(harnessAccountsHandlers.removeHarnessAccount({ accountId: "x" })).rejects.toThrow("own harness is off");
+		await expect(harnessAccountsHandlers.listHarnessAccounts()).rejects.toThrow("dev3 Agent is off");
+		await expect(harnessAccountsHandlers.openHarnessSignIn({ accountId: null })).rejects.toThrow("dev3 Agent is off");
+		await expect(harnessAccountsHandlers.removeHarnessAccount({ accountId: "x" })).rejects.toThrow("dev3 Agent is off");
 		expect(existsSync(root)).toBe(false);
 	});
 

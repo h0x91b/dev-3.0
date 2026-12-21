@@ -196,7 +196,7 @@ const help = {
 		"Claude Code and Codex conversations that ran in this project's folder outside dev3 become ordinary tasks: a title, a retelling of the conversation as the description, and the `imported` label. Claude names its own conversations; a Codex one is named after the first request. Work from the last week keeps a worktree; older work lands in Completed.",
 	"help.modal.spawnAgent.title": "Spawn an agent",
 	"help.modal.spawnAgent.body":
-		"All agents share this worktree. Terminal agents open in a pane. With Own harness on, choose dev3 for a separate chat tab.",
+		"All agents share this worktree. Terminal agents open in a pane. With the dev3 Agent beta on, choose dev3 Agent for a separate chat tab.",
 	"help.modal.migrateToDev3.title": "Migrate to dev3 Agent",
 	"help.modal.migrateToDev3.body":
 		"A coordinator keeps its card, worktree and terminal. dev3 Agent summarizes this conversation into a chat tab, which becomes primary once the summary is ready and continues once. Stop the terminal agent yourself when you no longer need it.",

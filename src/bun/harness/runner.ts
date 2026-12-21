@@ -96,7 +96,7 @@ export function harnessRuntimePaths(): HarnessRuntimePaths | null {
 /** The live worker for `account`, spawned on first use. Throws while the harness is unavailable. */
 export function harnessAccountWorker(account: HarnessAccount): HarnessAccountWorker {
 	if (!isOwnHarnessEnabled()) {
-		throw new HarnessUnavailableError("disabled", "The own harness is off (Settings → Advanced Experience)");
+		throw new HarnessUnavailableError("disabled", "dev3 Agent is off (Settings → Advanced Experience)");
 	}
 	if (!paths) throw new HarnessUnavailableError("not-configured", "The harness runtime paths were never configured");
 	const config = accountConfig(account);
@@ -140,7 +140,7 @@ export function harnessAccountWorker(account: HarnessAccount): HarnessAccountWor
  */
 export function harnessSignInWorker(account: HarnessAccount): HarnessAccountWorker {
 	if (!isOwnHarnessEnabled()) {
-		throw new HarnessUnavailableError("disabled", "The own harness is off (Settings → Advanced Experience)");
+		throw new HarnessUnavailableError("disabled", "dev3 Agent is off (Settings → Advanced Experience)");
 	}
 	if (!paths) throw new HarnessUnavailableError("not-configured", "The harness runtime paths were never configured");
 	if (!existsSync(paths.chunkPath) || !existsSync(paths.workerPath)) {

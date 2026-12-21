@@ -44,7 +44,7 @@ export async function applyOwnHarnessSetting(enabled: boolean, push: Push): Prom
 		await pushLaunchAgents(push);
 		// Off means nothing runs: the workers go, and with them every live turn.
 		await (await import("./rpc-handlers/harness-accounts")).closeAllHarnessSignIns();
-		await stopAllHarnessWorkers("the own harness was turned off");
+		await stopAllHarnessWorkers("dev3 Agent was turned off");
 		return;
 	}
 	setOwnHarnessEnabled(true);

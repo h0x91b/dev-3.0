@@ -104,7 +104,7 @@ it("keeps tmux mounted and restores separate drafts and Session docks, independe
 	expect(screen.getByTestId("task-dock")).toHaveAttribute("data-drawer");
 	expect(screen.getByTestId("session-panel")).toBeInTheDocument();
 	await user.click(screen.getByTestId("task-dock-hide"));
-	await user.click(screen.getByRole("tab", { name: "dev3 2" }));
+	await user.click(screen.getByRole("tab", { name: "dev3 Agent 2" }));
 	expect(await composer()).toHaveValue("");
 	await user.type(await composer(), "second draft");
 	await user.click(screen.getByRole("tab", { name: "Terminal Primary" }));
@@ -113,7 +113,7 @@ it("keeps tmux mounted and restores separate drafts and Session docks, independe
 	expect(activeDockKey(task.id)).toBe(task.id);
 	expect(request.exitCopyModeAllPanes).toHaveBeenCalledTimes(1);
 	await user.keyboard("{ArrowRight}");
-	expect(screen.getByRole("tab", { name: "dev3 1", selected: true })).toHaveFocus();
+	expect(screen.getByRole("tab", { name: "dev3 Agent 1", selected: true })).toHaveFocus();
 	expect(await composer()).toHaveValue("first draft");
 	await user.keyboard("{End}");
 	expect(await composer()).toHaveValue("second draft");
@@ -128,7 +128,7 @@ it("keeps tmux mounted and restores separate drafts and Session docks, independe
 	_resetComposerMemory();
 	mount();
 	expect(await composer()).toHaveValue("");
-	await user.click(screen.getByRole("tab", { name: "dev3 1" }));
+	await user.click(screen.getByRole("tab", { name: "dev3 Agent 1" }));
 	expect(await composer()).toHaveValue("first draft");
 });
 
@@ -152,7 +152,7 @@ it("routes a running conversation's stream and stop to that chat and only promot
 	expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 	await user.click(screen.getByTestId("harness-stop"));
 	expect(request.abortHarnessTurn).toHaveBeenCalledExactlyOnceWith({ projectId: ids.projectId, taskId: first, runId: "run" });
-	await user.click(screen.getByRole("tab", { name: "dev3 2" }));
+	await user.click(screen.getByRole("tab", { name: "dev3 Agent 2" }));
 	await composer();
 	expect(screen.queryByText(/In flight/)).toBeNull();
 	expect(screen.queryByTestId("harness-stop")).toBeNull();
@@ -234,7 +234,7 @@ it("confirms the exact former primary pane and hides its actions after it exits"
 	expect(request.setPrimaryChat).not.toHaveBeenCalled();
 	request.taskPaneState.mockResolvedValue({ agentPanes: [] });
 	await act(async () => { await fetchPaneState(task.id); });
-	await screen.findByRole("tab", { name: "dev3 2 Primary" });
+	await screen.findByRole("tab", { name: "dev3 Agent 2 Primary" });
 	expect(screen.queryByRole("button", { name: "Stop agent" })).toBeNull();
 	expect(screen.queryByRole("button", { name: "Make primary" })).toBeNull();
 });

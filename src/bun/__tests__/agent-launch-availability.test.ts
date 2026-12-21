@@ -197,7 +197,7 @@ describe("assertLaunchAgentsInstalled", () => {
 		} finally {
 			setOwnHarnessEnabled(false);
 		}
-		await expect(assertLaunchAgentsInstalled(launches)).rejects.toThrow(/Own harness/);
+		await expect(assertLaunchAgentsInstalled(launches)).rejects.toThrow(/dev3 Agent/);
 	});
 });
 

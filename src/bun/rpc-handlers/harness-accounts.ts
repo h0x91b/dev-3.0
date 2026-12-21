@@ -49,7 +49,7 @@ export function closeAllHarnessSignIns(): Promise<void> {
 }
 
 function requireOn(): void {
-	if (!isOwnHarnessEnabled()) throw new Error("The own harness is off (Settings → Advanced Experience)");
+	if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off (Settings → Advanced Experience)");
 }
 
 function requireAccount(accountId: string): void {

@@ -381,7 +381,7 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		constant: "CLI_EXIT_CODE_HARNESS_TASK_HIDDEN",
 		code: CLI_EXIT_CODE_HARNESS_TASK_HIDDEN,
 		description:
-			"The command named a task run by dev3's own harness while Settings → Advanced Experience → Own harness is off, so **nothing** was sent, queued or changed: `dev3 message` (now or `--in`/`--at`), `--start-after`, `pr watch` and every other command treat such a task as hidden. Nothing is queued silently, because nobody could see the queue. Turning the setting on makes the task addressable again. Distinct from exit 1 so an agent stops instead of retrying.",
+			"The command named a task run by dev3 Agent while Settings → Advanced Experience → dev3 Agent (beta) is off, so **nothing** was sent, queued or changed: `dev3 message` (now or `--in`/`--at`), `--start-after`, `pr watch` and every other command treat such a task as hidden. Nothing is queued silently, because nobody could see the queue. Turning the setting on makes the task addressable again. Distinct from exit 1 so an agent stops instead of retrying.",
 	},
 	{
 		constant: "CLI_EXIT_CODE_ARTIFACT_TOO_LARGE",
