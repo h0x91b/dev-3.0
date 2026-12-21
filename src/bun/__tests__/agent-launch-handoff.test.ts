@@ -678,3 +678,70 @@ describe("deliverLaunchHandoff — a launch that ran no agent", () => {
 		expect(sendMessageImmediately.mock.calls.every((call) => call[4]?.subject !== HANDOFF_SUBJECT)).toBe(true);
 	});
 });
+
+// A dev3 variant (Own Harness) runs a conversation, not a pane: once it stops preparing, the note joins its inbox.
+describe("deliverLaunchHandoff — a dev3 variant", () => {
+	const launcher = { id: "parent", seq: 7, status: "in-progress" };
+	const dev3Task = (overrides: Record<string, unknown> = {}) =>
+		liveTask({ seq: 12, agentId: "builtin-dev3", sessionState: undefined, ...overrides });
+	const handoffCalls = () => sendMessageImmediately.mock.calls.filter((call) => call[4]?.subject === HANDOFF_SUBJECT);
+	const launcherCalls = () => sendMessageImmediately.mock.calls.filter((call) => call[4]?.subject === "Launch of <seq:12> failed");
+
+	beforeEach(() => {
+		resolveTaskAcrossProjects.mockResolvedValue({ project, task: launcher });
+	});
+
+	function run() {
+		let clock = 0;
+		return deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source, sleep: async (ms) => { clock += ms; }, now: () => clock });
+	}
+
+	it("sends the note once with no pane target, and tells nobody it failed", async () => {
+		getTask.mockResolvedValue(dev3Task());
+		await expect(run()).resolves.toBe(true);
+		expect(sendMessageImmediately).toHaveBeenCalledTimes(1);
+		expect(sendMessageImmediately).toHaveBeenCalledWith(
+			expect.objectContaining({ id: "child-1234" }),
+			expect.any(String),
+			null,
+			source,
+			{ hold: false, subject: HANDOFF_SUBJECT },
+		);
+		expect(launcherCalls()).toHaveLength(0);
+		expect(pushCliToast).not.toHaveBeenCalled();
+		expect(pushCliAttention).not.toHaveBeenCalled();
+	});
+
+	it("waits while the task is preparing and sends once preparation ends", async () => {
+		let polls = 0;
+		getTask.mockImplementation(async () => dev3Task({ preparing: ++polls <= 3 }));
+		await expect(run()).resolves.toBe(true);
+		expect(polls).toBe(4);
+		expect(handoffCalls()).toHaveLength(1);
+		expect(sendMessageImmediately).toHaveBeenCalledTimes(1);
+		expect(pushCliToast).not.toHaveBeenCalled();
+	});
+
+	it("never sends while the task keeps preparing, then abandons as never ready", async () => {
+		getTask.mockResolvedValue(dev3Task({ preparing: true }));
+		await expect(run()).resolves.toBe(false);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]![1]).toContain("never became ready");
+		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ level: "error" }));
+	});
+
+	it("abandons as never ready when the send keeps failing, not as no agent", async () => {
+		getTask.mockResolvedValue(dev3Task());
+		sendMessageImmediately.mockImplementation(async (_task, _body, _target, _source, opts) => {
+			if (opts.subject === HANDOFF_SUBJECT) throw new Error("inbox unavailable");
+			return { status: "delivered", spilledPath: null };
+		});
+		await expect(run()).resolves.toBe(false);
+		expect(handoffCalls().length).toBeGreaterThan(1);
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]![1]).toContain("never became ready");
+		expect(launcherCalls()[0]![1]).not.toContain("no agent is running");
+		expect(pushCliToast).toHaveBeenCalledTimes(1);
+	});
+});

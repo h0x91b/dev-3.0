@@ -1,4 +1,5 @@
 import { getAgentAdapter } from "../shared/agent-adapters";
+import { isDev3Variant } from "../shared/dev3-agent";
 import { formatTaskRefFor } from "../shared/task-refs";
 import { type AgentMessageSource, getTaskTitle, type Project, type ScheduledMessageTarget, type Task } from "../shared/types";
 import { type AgentSessionRecord, latestAgentLaunch } from "./agent-session-receipts";
@@ -88,6 +89,8 @@ export const HANDOFF_SUBJECT = "Started by a peer agent";
  * agent running (none started, or its pane parked after it died). Every abandoned note also
  * messages the launching task.
  *
+ * A dev3 variant (Own Harness) has no pane: once it stops preparing, the note joins its conversation inbox.
+ *
  * Best-effort and never throws — the child still runs if the note never lands.
  */
 export async function deliverLaunchHandoff(opts: {
@@ -116,6 +119,13 @@ export async function deliverLaunchHandoff(opts: {
 			if (task.status === "completed" || task.status === "cancelled") {
 				log.info("Handoff abandoned — task is terminal", { taskId: shortId, status: task.status });
 				return false;
+			}
+			// A dev3 variant has no terminal: its conversation inbox takes the note, after the queued description.
+			if (isDev3Variant(task)) {
+				if (!task.preparing) return await sendHandoff(project, task, opts, null);
+				if (now() >= startedAt + MAX_WAIT_MS) break;
+				await sleep(POLL_INTERVAL_MS);
+				continue;
 			}
 			const panes = task.sessionState?.panes ?? [];
 			// No pane, or a parked one (refused or notice-only launch, or its agent died), has no agent to take a note.
