@@ -26,6 +26,8 @@ interface OverlayLayer {
 	release: () => void;
 	/** Opening order, shared with nothing else: a later layer has a larger stamp. */
 	stamp: number;
+	/** A hover preview: Escape closes it first, but the focus trap never narrows Tab to it. */
+	passive: boolean;
 }
 
 const layers: OverlayLayer[] = [];
@@ -50,8 +52,8 @@ function syncListener() {
 }
 
 /** Push a panel onto the stack. Returns the unregister function. */
-export function registerOverlayLayer(el: HTMLElement, onDismiss: () => void): () => void {
-	const layer: OverlayLayer = { el, onDismiss, release: claimEscape(), stamp: ++lastStamp };
+export function registerOverlayLayer(el: HTMLElement, onDismiss: () => void, { passive = false }: { passive?: boolean } = {}): () => void {
+	const layer: OverlayLayer = { el, onDismiss, release: claimEscape(), stamp: ++lastStamp, passive };
 	layers.push(layer);
 	syncListener();
 	return () => {
@@ -65,6 +67,11 @@ export function registerOverlayLayer(el: HTMLElement, onDismiss: () => void): ()
 /** Every currently-open panel, outermost first. Read by `useFocusTrap`. */
 export function getOverlayLayerElements(): HTMLElement[] {
 	return layers.map((l) => l.el);
+}
+
+/** The panels Tab may move into, outermost first: hover previews close when focus leaves the trigger. */
+export function getTabbableOverlayLayerElements(): HTMLElement[] {
+	return layers.filter((l) => !l.passive).map((l) => l.el);
 }
 
 /** The stamp the next layer must beat to count as opened after this moment. */

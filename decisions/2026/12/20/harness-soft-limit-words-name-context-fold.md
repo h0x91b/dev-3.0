@@ -1,5 +1,7 @@
 # The soft-limit words name context_fold, under a pinned words version
 
+> Superseded on 2026-12-20 by `decisions/2026/12/20/harness-one-pass-context-cleanup.md`: new lines use words version 3, a one-pass cleanup target; the versioning mechanism below is unchanged.
+
 ## Context
 
 The meter's soft-limit words tell the agent how to free space: `free space with context_edit or compact (…)`. The topic fold adds `context_fold`, the tool that frees the most for a finished topic, and an agent that is never told about it at the moment it matters will reach for `compact` instead. But every meter line already sent sits in a cached prefix, so changing the words in place would rewrite each conversation's earlier lines once (`harness-soft-limit-words-every-line`).

@@ -5,12 +5,25 @@
  * the next turn through a notice the turn stores as it ends (review 2690 W1).
  */
 
+import { MIN_RESERVE_TOKENS } from "../../shared/harness-context-limits";
+import { tokens } from "./meter";
 import type { ExtensionFactory } from "./turn";
 
 export const COMPACT_TOOL = "compact";
 export const COMPACT_REQUESTED =
 	"Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you from the summary, unless your reply ends waiting for the user (an ask_user question, a call they must approve; a plain-text question is repeated after the resume). To free space now, use context_edit.";
 export const COMPACT_REFUSED = "compact was already called in this turn; it runs once, when you finish.";
+/**
+ * The compact tool's description, and the standing context policy every meter line over the soft limit points back to:
+ * one cleanup pass aiming at the target the meter names, not a few percent every few calls.
+ */
+export const COMPACT_DESCRIPTION =
+	"Summarise the conversation so far to free most of your context. It runs when you finish your reply, at most once per turn, and dev3 then resumes you from the summary, unless your reply ends waiting for the user (an ask_user question, a call they must approve; a plain-text question is repeated after the resume). " +
+	"Once the meter says you are over the soft limit, act before more substantial work, unless the user has said they are testing how the context fills: plan one large manual cleanup aiming at the target the meter names, not small edits every few messages. Start from context_list, then batch targeted context_edit calls and context_fold finished topics in as few calls as possible, stale bulky tool output first, keeping every active user instruction word for word, exact facts, ids and paths, the work still open and the next step. " +
+	"The target is an aim: missing it is no reason to compact. Compact only when the user asks, or as a last resort when selective cleanup cannot keep the next steps clear of pi's compaction point; then go on with the task from the summary. dev3 declines a call while the context still has that room, and says how much is left. " +
+	"Judge by the next meter line: the tokens a tool says it freed are an estimate of what it removed, not your usage. If the meter still reads high because what is left is needed, or is the fixed prompt, carry on: no further cleanup until new work has filled the context again. " +
+	"Never lose the task: compact's instructions must keep the user's goal, their constraints, what is done, and the concrete next step (file paths, line numbers).";
+
 /** The refusal once this turn's compaction already ran: nothing more is queued, so the agent must not stop for it. */
 export const COMPACT_REFUSED_RAN =
 	"compact already ran in this turn and runs once per turn. Free space with context_edit instead; pi still compacts by itself at its hard limit. Keep working.";
@@ -20,6 +33,90 @@ export const COMPACT_NOTICE_TYPE = "dev3.compact-notice";
 export const COMPACT_RESUME_TYPE = "dev3.compact-resume";
 export const COMPACT_RESUME =
 	"[dev3] The conversation was compacted at your request. Go on with the task now from the next step in the summary, and do not treat the compaction as the end of the task. If your last reply asked the user something, repeat the question in one line and stop. If nothing is left to do, say so in one line.";
+
+/**
+ * The room one next step needs below pi's compaction point before dev3 runs the model's compact: pi's own default
+ * reserve, the reply room it keeps on any large window. A policy choice, not a guarantee (decisions record
+ * `decline-premature-model-compact`).
+ */
+export const COMPACT_NEXT_STEP_TOKENS = MIN_RESERVE_TOKENS;
+
+/** Where the user can always compact: the composer command, which this tool's guard never sees. */
+const USER_COMPACT = "If the user asked for a compaction, tell them to send /compact, which always runs.";
+
+/** What the guard reads at the call: pi's context usage, its compaction settings for the model, the branch, queued cleanup. */
+export interface CompactGuardInput {
+	usage: { tokens: number | null; contextWindow: number } | undefined;
+	settings: { enabled: boolean; reserveTokens: number } | undefined;
+	branch: readonly { type: string; message?: { role?: string; stopReason?: string; usage?: Record<string, unknown> } }[];
+	/** Whether context_edit or context_fold queued drafts in this call that commit only at its end. */
+	cleanupQueued: boolean;
+}
+
+export type CompactVerdict =
+	| { kind: "run" }
+	/** Fresh usage plus a next step fits under pi's compaction point. */
+	| { kind: "room"; used: number; compactsAt: number; free: number }
+	/** Cleanup since the last reply is not measured yet: its figure predates the cleanup, or the cleanup is still queued. */
+	| { kind: "unmeasured"; compactsAt: number };
+
+const positive = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
+
+/** Whether a branch entry is a reply that reported its whole request's size, as pi counts context. */
+function measured(entry: CompactGuardInput["branch"][number]): boolean {
+	const message = entry.type === "message" ? entry.message : undefined;
+	if (message?.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted") return false;
+	const usage = message.usage ?? {};
+	return positive(usage.totalTokens) + positive(usage.input) + positive(usage.output) + positive(usage.cacheRead) + positive(usage.cacheWrite) > 0;
+}
+
+/** Whether a context edit landed after the newest measured reply, so no reply has measured the context since. */
+function editedSinceMeasured(branch: CompactGuardInput["branch"]): boolean {
+	for (let index = branch.length - 1; index >= 0; index--) {
+		if (measured(branch[index])) return false;
+		if (branch[index].type === "context_edit") return true;
+	}
+	return false;
+}
+
+/**
+ * Whether the model's compact runs. Only a clear case declines: a known window, pi's auto-compaction on, and either
+ * cleanup no reply has measured yet or fresh usage that leaves a next step under pi's own threshold. Everything else
+ * (unknown size, compaction off, a context near its limit) runs as before.
+ */
+export function compactVerdict(input: CompactGuardInput): CompactVerdict {
+	const { usage, settings } = input;
+	if (!usage || usage.tokens === null || !(usage.contextWindow > 0) || !settings?.enabled) return { kind: "run" };
+	// pi compacts once the context is above this (shouldCompact: tokens > window - reserve).
+	const compactsAt = usage.contextWindow - settings.reserveTokens;
+	if (!(compactsAt > 0)) return { kind: "run" };
+	if (input.cleanupQueued || editedSinceMeasured(input.branch)) return { kind: "unmeasured", compactsAt };
+	if (usage.tokens + COMPACT_NEXT_STEP_TOKENS > compactsAt) return { kind: "run" };
+	return { kind: "room", used: usage.tokens, compactsAt, free: compactsAt - usage.tokens };
+}
+
+/** The tool result for a declined call: room, and how to go on; nothing is queued and the agent must not stop. */
+export function compactDeclined(verdict: Exclude<CompactVerdict, { kind: "run" }>): string {
+	const point = tokens(verdict.compactsAt);
+	const step = tokens(COMPACT_NEXT_STEP_TOKENS);
+	const again = `Call compact again only when a meter line leaves less than ${step} below ${point}; pi compacts by itself past ${point}.`;
+	if (verdict.kind === "unmeasured")
+		return `compact declined, nothing is queued: your context edits since the last reply are not measured yet, so the current figure predates them. Keep working on the task, do not stop; the next meter line shows the result. ${again} ${USER_COMPACT}`;
+	return `compact declined, nothing is queued: the context holds ${tokens(verdict.used)} tokens and pi compacts past ${point}, so ${tokens(verdict.free)} are free, more than the ${step} a next step needs. Keep working on the task, do not stop, and do no further cleanup for this. ${again} ${USER_COMPACT}`;
+}
+
+/** What the guard reads from the turn: pi's compaction settings for a model, and whether cleanup is queued. */
+export interface CompactGuard {
+	settings(model: { provider: string; id: string } | undefined): { enabled: boolean; reserveTokens: number } | undefined;
+	cleanupQueued(): boolean;
+}
+
+/** The parts of pi's tool context the guard reads; absent, the request runs as before. */
+interface GuardContext {
+	model?: { provider: string; id: string };
+	getContextUsage?: () => CompactGuardInput["usage"];
+	sessionManager?: { getBranch(): unknown[] };
+}
 
 type CompactState = { kind: "idle" | "requested" | "running" | "done" | "skipped" } | { kind: "failed"; error: string } | { kind: "stopped" };
 
@@ -47,7 +144,8 @@ export interface CompactHandle {
 }
 
 /** `onCompaction` gets the compaction's end, which the turn waits for before it reports. */
-export function compactExtension(onCompaction: (done: Promise<void>) => void): CompactHandle {
+/** Without `guard`, every first request runs, as before the guard (a subagent, a test). */
+export function compactExtension(onCompaction: (done: Promise<void>) => void, guard?: CompactGuard): CompactHandle {
 	let state: CompactState = { kind: "idle" };
 	let instructions = "";
 	// A reply after pi's own compaction means the run already went on from the summary: no resume is owed.
@@ -90,18 +188,29 @@ export function compactExtension(onCompaction: (done: Promise<void>) => void): C
 			label: "Compact",
 			exposure: "model-only",
 			description:
-				"Summarise the conversation so far to free most of your context. It runs when you finish your reply, at most once per turn, and dev3 then resumes you from the summary, unless your reply ends waiting for the user (an ask_user question, a call they must approve; a plain-text question is repeated after the resume). Once the meter says you are over the soft limit, free space with context_edit or compact before a step that could reach pi's compaction point, unless the user has said they are testing how the context fills. Never lose the task: the instructions must keep the user's goal, their constraints, what is done, and the concrete next step (file paths, line numbers).",
+				COMPACT_DESCRIPTION,
 			promptSnippet: "Summarise the conversation to free context, once you finish this turn",
 			parameters: {
 				type: "object",
 				properties: { instructions: { type: "string", description: "What the summary must keep: the user's goal, constraints, what is done, and the concrete next step with file paths and line numbers" } },
 				additionalProperties: false,
 			} as never,
-			async execute(_toolCallId: string, params: { instructions?: string }) {
+			async execute(_toolCallId: string, params: { instructions?: string }, _signal?: unknown, _onUpdate?: unknown, ctx?: GuardContext) {
 				if (state.kind !== "idle") {
 					const text = state.kind === "done" || state.kind === "skipped" ? COMPACT_REFUSED_RAN : COMPACT_REFUSED;
 					return { content: [{ type: "text" as const, text }], details: { requested: false } };
 				}
+				// Decided before anything promises a stop; a declined call queues nothing and leaves the request open.
+				const verdict =
+					guard && ctx?.getContextUsage && ctx.sessionManager
+						? compactVerdict({
+								usage: ctx.getContextUsage(),
+								settings: guard.settings(ctx.model),
+								branch: ctx.sessionManager.getBranch() as CompactGuardInput["branch"],
+								cleanupQueued: guard.cleanupQueued(),
+							})
+						: { kind: "run" as const };
+				if (verdict.kind !== "run") return { content: [{ type: "text" as const, text: compactDeclined(verdict) }], details: { requested: false } };
 				state = { kind: "requested" };
 				instructions = (params.instructions ?? "").trim();
 				return { content: [{ type: "text" as const, text: COMPACT_REQUESTED }], details: { requested: true } };

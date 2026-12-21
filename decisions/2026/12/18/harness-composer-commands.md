@@ -1,5 +1,7 @@
 # Composer commands and skills in a dev3 task
 
+> Partly superseded on 2026-12-20 by `decisions/2026/12/20/harness-skill-mentions-at-caret.md`: skill suggestions now open for a `/` token at the caret anywhere in the message; commands still only at its start.
+
 ## Context
 
 H8 item 6 asked for skill autocomplete in the harness composer and working built-in commands. pi's SDK runs no slash commands of its own on `session.prompt`; it only expands `/skill:name args`, and only when the text starts with it (`AgentSession._expandSkillCommand`).

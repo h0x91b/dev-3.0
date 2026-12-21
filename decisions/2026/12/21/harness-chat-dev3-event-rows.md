@@ -1,0 +1,14 @@
+# dev3 envelopes in the harness chat render as event rows
+
+## Context
+A harness task's inbox delivers dev3's own machine text verbatim: `<dev3-pr-status>` from `dev3 pr watch`, the `<dev3-board>` snapshot that rides every delivery to a coordinator, and agent or artifact envelopes. Only an agent message with a delivery record became a card (review 2575 B1); everything else filled the user's bubble with raw protocol, and the board appended after a recorded agent message vanished behind its card.
+
+## Decision
+`src/shared/dev3-chat-envelopes.ts` (`splitDev3Envelopes`) splits a user-role text part at whole-line envelopes, outside fenced code, only when every line has its producer's shape; anything else stays text byte for byte, and joining the segments gives the input back. `UserMessage` (`HarnessConversationView.tsx`, `messageRows`) renders each segment as its own row through `harness/Dev3EventRows.tsx`: PR status and board as collapsed `dev3` event cards (board rows unmount while closed, "Show original" keeps the exact block), an artifact message as the user's words, and a text-read agent envelope as an **unverified** card: neutral tone, no coordinator hue or role pill, never the recorded traffic card. `harness/user-parts.ts` (`envelopeTrailer`) adds what follows a recorded envelope's last `</dev3-ai-message>` as a text part; the envelope escapes a body's closing tag, so only dev3's epilogue can sit there. Presentation only: what the model receives, storage and delivery are unchanged. Opened toggles survive the live turn being stored: the live prompt and the stored message share no id but carry the same block text, so `harness/event-toggle-memory.ts` remembers open state (and, for one second, focus) by task plus that exact text.
+
+## Risks
+Text cannot prove its author, so anyone able to put text in a turn (the user, a peer-written task description) can make a PR-status or board card appear. They carry no authority, their chips open the real task or PR, and the original stays one click away; agent envelopes, which do claim authority, say they are unverified. Producer wording changes degrade to an "other" line or plain text, never to a wrong card.
+
+## Alternatives considered
+Host-side provenance for dev3 events in the inbox log would prove authorship but changes storage, out of scope here. Keeping all text-read envelopes as plain text (the old B1 rule) leaves the walls of protocol the user asked to remove. Parsing envelopes inside agent cards or replies was rejected: a body is the sender's words.
+Giving a text-read agent envelope the user's gutter instead of the peer glyph was rejected: most such envelopes are genuine traffic whose records are gone, and the human glyph would mislabel them; the card instead prints the sender's role as a claim ("claims to be …") beside its Unverified pill.

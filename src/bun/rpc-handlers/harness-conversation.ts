@@ -256,6 +256,21 @@ export const harnessConversationHandlers = {
 		if (typeof params.id !== "string") throw new Error("Name the queued message");
 		return conversations.takeQueued(project, task, params.id);
 	},
+	async recallHarnessSteer(params: { projectId: string; taskId: string; id: string }) {
+		const { project, task } = await harnessTask(params);
+		if (typeof params.id !== "string") throw new Error("Name the steer to take back");
+		return conversations.recallSteer(project, task, params.id);
+	},
+	async listRecalledHarnessSteers(params: { projectId: string; taskId: string }) {
+		const { task } = await harnessTask(params);
+		return conversations.recalledWaiting(task);
+	},
+	async releaseRecalledHarnessSteer(params: { projectId: string; taskId: string; id: string }) {
+		const { task } = await harnessTask(params);
+		if (typeof params.id !== "string") throw new Error("Name the recalled steer to release");
+		conversations.releaseRecalled(task, params.id);
+		return { released: true as const };
+	},
 	async updateQueuedHarnessMessage(params: { projectId: string; taskId: string; id: string; text: string }) {
 		const { project, task } = await harnessTask(params);
 		if (typeof params.id !== "string" || typeof params.text !== "string") throw new Error("An edit names a queued message and its new text");

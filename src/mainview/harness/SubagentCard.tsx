@@ -2,6 +2,7 @@ import { memo, useContext, useEffect, useId, useState } from "react";
 import type { HarnessSubagentTranscript, HarnessSubagentUsage, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
+import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { formatTokens, formatUsd } from "./composer-commands";
 import { OpenToolsContext, ToolCard, type ToolCardProps, type ToolState } from "./HarnessBlocks";
 import { InlineToolsContext, ItemScopeContext, itemPanelId, openHarnessItem, publishHarnessItem, scopedItemId, subagentItemId, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
@@ -232,7 +233,9 @@ function SubagentBody({ view, projectId, taskId, fill = false }: { view: Subagen
 			{answer && (
 				<div className="min-w-0">
 					<h4 className="text-xs font-medium text-fg-3">{t("harnessSubagent.answer")}</h4>
-					<p className={`mt-1 ${answerBox} whitespace-pre-wrap break-words text-xs leading-relaxed text-fg-2`} data-testid="harness-subagent-answer">{answer}</p>
+					<div className={`mt-1 min-w-0 ${answerBox}`} data-testid="harness-subagent-answer">
+						<HarnessReplyMarkdown body={answer} projectId={projectId} taskId={taskId} compact="answer" />
+					</div>
 				</div>
 			)}
 		</>

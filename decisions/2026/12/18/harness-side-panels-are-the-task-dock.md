@@ -1,5 +1,7 @@
 # A dev3 conversation's side panels are the task dock
 
+Superseded in part on 2026-12-21 by `decisions/2026/12/21/harness-chat-spans-pane-compact-dock.md`: the dock now starts at 400 px instead of max(420 px, 42 %, pane − 1000 px), a saved width is fitted at render and never rewritten, and the chat keeps 560 px; Show is a rail at every width, no longer a pill over the conversation.
+
 ## Context
 
 Direction C of the harness conversation redesign ("Workbench") puts tabbed panels beside the conversation: a Session

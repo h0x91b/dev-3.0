@@ -92,7 +92,7 @@ export function ReplyCodeFrame({ code, language, children }: { code: string; lan
 	const name = codeLanguageName(language);
 	return (
 		<div className="dev3-reply-code" data-testid="harness-reply-code" data-language={name || undefined}>
-			<div className="dev3-ui dev3-reply-code-head">
+			<div className="dev3-ui dev3-reply-code-head" data-quote-skip="">
 				<span className="dev3-reply-code-lang" translate={name ? "no" : undefined}>{name || t("harness.codeNoLanguage")}</span>
 				<ReplyCodeCopy code={code} language={name} />
 			</div>

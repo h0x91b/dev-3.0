@@ -1,0 +1,1 @@
+Stabilized the harness contract test for a worker blocked while loading an extension: its healthy case now runs under the product load window, so a CI stall around the deliberate block no longer gets it convicted, while the frozen case still proves conviction at a 12 s window.

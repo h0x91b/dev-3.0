@@ -9,7 +9,7 @@ import { projectStorageKey, toPosixSeparators } from "../shared/project-storage-
 import { resolveUserHome } from "../shared/user-home";
 import { resolveDev3Home } from "../shared/dev3-home";
 import { TASKS_FILE_NAME, inProjectDataDir, parseInProjectTaskPath } from "../shared/project-storage";
-import { readProjectTaskRecordsSync } from "../shared/project-task-files";
+import { cliTasks } from "../shared/project-task-files";
 import { userInfo } from "node:os";
 import {
 	isCliEndpointHandle,
@@ -186,7 +186,7 @@ function resolveFromWorktreePath(cwd: string): CliContext | null {
 		if (!project) return null;
 
 		// Find the task by short ID prefix
-		const tasks = readProjectTaskRecordsSync<{ id: string }>(effectiveHome, project, "visible");
+		const tasks = cliTasks.identities(effectiveHome, project);
 		if (!tasks) return null;
 		const task = tasks.find((t) => t.id.startsWith(pathInfo.taskShortId));
 		if (!task) return null;
@@ -249,7 +249,7 @@ function resolveFromVirtualPath(cwd: string): CliContext | null {
 		if (!project) return null;
 
 		// Tasks live in the same data dir as a git project's.
-		const tasks = readProjectTaskRecordsSync<{ id: string }>(effectiveHome, project, "visible");
+		const tasks = cliTasks.identities(effectiveHome, project);
 		if (!tasks) return null;
 		const task = tasks.find((t) => t.id.startsWith(pathInfo.taskShortId));
 		if (!task) return null;
@@ -282,7 +282,7 @@ function resolveFromEnv(): CliContext | null {
 	if (!taskId) return null;
 	try {
 		for (const project of readAllProjectsRaw()) {
-			const tasks = readProjectTaskRecordsSync<{ id: string }>(DEV3_HOME, project, "visible");
+			const tasks = cliTasks.identities(DEV3_HOME, project);
 			if (!tasks) continue;
 			if (tasks.some((t) => t.id === taskId)) {
 				return {
@@ -524,7 +524,7 @@ function taskIdsWithSeq(seq: number): string[] {
 	const ids: string[] = [];
 	for (const project of readAllProjectsRaw()) {
 		try {
-			const tasks = readProjectTaskRecordsSync<{ id: string; seq?: number }>(DEV3_HOME, project, "visible") ?? [];
+			const tasks = cliTasks.identities(DEV3_HOME, project) ?? [];
 			for (const task of tasks) if (task.seq === seq) ids.push(task.id);
 		} catch {
 			// Unreadable data file contributes nothing.
@@ -734,7 +734,7 @@ export function expandShortId(rawId: string, context: CliContext | null): string
 	try {
 		const matches: string[] = [];
 		for (const project of readAllProjectsRaw()) {
-			const tasks = readProjectTaskRecordsSync<{ id: string }>(DEV3_HOME, project, "visible");
+			const tasks = cliTasks.identities(DEV3_HOME, project);
 			if (!tasks) continue;
 			for (const t of tasks) {
 				if (t.id === id) return t.id; // exact match wins immediately
@@ -886,7 +886,7 @@ export function readTaskDirect(projectId: string, taskId: string): Record<string
 		const project = readAllProjectsRaw().find((p) => p.id === projectId);
 		if (!project) return null;
 
-		const tasks = readProjectTaskRecordsSync<Record<string, unknown>>(DEV3_HOME, project, "visible");
+		const tasks = cliTasks.full(DEV3_HOME, project);
 		if (!tasks) return null;
 		// A seq shared by variants names no single task, so it reads as unknown.
 		const seqRef = /^seq:(\d+)$/.exec(taskId);

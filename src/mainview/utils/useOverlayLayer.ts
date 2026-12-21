@@ -68,3 +68,19 @@ export function useOverlayLayer(
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 }
+
+/**
+ * A hover preview (a `<seq:N>` card, a PR status popover) while it is open: Escape
+ * closes it before any dialog behind it answers, yet Tab never gets trapped in it.
+ */
+export function useHoverPreviewLayer(panelRef: RefObject<HTMLElement | null>, open: boolean, onDismiss: () => void): void {
+	const dismissRef = useRef(onDismiss);
+	dismissRef.current = onDismiss;
+	const insideAgentRequest = useInsideAgentRequestDialog();
+	useEffect(() => {
+		const panel = panelRef.current;
+		if (!open || !panel) return;
+		if (insideAgentRequest) panel.setAttribute(AGENT_REQUEST_DIALOG_ATTR, "");
+		return registerOverlayLayer(panel, () => dismissRef.current(), { passive: true });
+	}, [open, panelRef, insideAgentRequest]);
+}

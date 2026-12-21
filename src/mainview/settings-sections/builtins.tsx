@@ -151,6 +151,7 @@ function BuiltinAgentsSection() {
 			onCoordinatorDefaultChange={s.handleCoordinatorDefaultChange}
 			onGlobalSettingsChange={s.setGlobalSettings}
 			onLeanProtocolToggle={s.handleLeanProtocolToggle}
+			onHarnessResponseStyleChange={s.handleHarnessResponseStyleChange}
 			focusPreset={s.focusPreset}
 			onFocusPresetHandled={s.clearFocusPreset}
 		/>

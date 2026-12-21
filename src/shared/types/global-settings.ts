@@ -4,6 +4,7 @@ import type { UpdateChannel } from "../update-channel";
 import type { ShellFlavor } from "../posix-shell";
 import type { FavoriteAgentConfig } from "./coding-agents";
 import type { LogRetentionValue } from "../log-retention";
+import type { HarnessResponseStyle } from "../harness-response-style";
 
 // ---- External Apps ("Open in...") ----
 
@@ -175,6 +176,8 @@ export interface GlobalSettings {
 	 * notifications — and nothing runs for them; their data stays on disk.
 	 */
 	experimentalOwnHarness?: boolean;
+	/** How much dev3's own harness agent uses inline UI blocks; absent = Balanced. Applies from the next turn. */
+	harnessResponseStyle?: HarnessResponseStyle;
 	/** Effective hidden ids, retained for older installed versions. */
 	hiddenControls?: string[];
 	/** Personal choices survive applying and removing the Simplified Mode preset. */

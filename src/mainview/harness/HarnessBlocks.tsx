@@ -2,6 +2,7 @@ import { createContext, memo, type ReactNode, useContext, useEffect, useId, useS
 import type { HarnessToolResult } from "../../shared/harness-conversation";
 import Tooltip from "../components/Tooltip";
 import { ContextMarker } from "./ContextMarker";
+import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
 import { useLocale, useT } from "../i18n";
 import { visibleApprovalText, visibleBidi } from "../../shared/visible-text";
@@ -467,6 +468,8 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 /** The model's reasoning, collapsed to "Thought for 8s"; a redacted block only says that it was hidden. */
 interface ThinkingCardProps {
 	text: string;
+	projectId: string;
+	taskId: string;
 	redacted?: boolean;
 	shortened?: boolean;
 	streaming?: boolean;
@@ -481,7 +484,7 @@ const BRAIN = (
 	</>
 );
 
-export const ThinkingCard = memo(function ThinkingCard({ text, redacted = false, shortened = false, streaming = false, durationMs }: ThinkingCardProps) {
+export const ThinkingCard = memo(function ThinkingCard({ text, projectId, taskId, redacted = false, shortened = false, streaming = false, durationMs }: ThinkingCardProps) {
 	const t = useT();
 	const [locale] = useLocale();
 	const bodyId = useId();
@@ -510,7 +513,7 @@ export const ThinkingCard = memo(function ThinkingCard({ text, redacted = false,
 				{open && (
 					<div className="mt-1 border-l-2 border-edge pl-3">
 						{shortened && <p className="text-xs text-fg-muted">{t("harness.shortened")}</p>}
-						<p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-fg-3">{text}</p>
+						<HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={streaming} compact="thought" />
 					</div>
 				)}
 			</div>

@@ -33,6 +33,20 @@ function splitPieces(text: string, pieces: readonly { chars: number; sha256: str
 	return texts;
 }
 
+const ENVELOPE_END = "\n</dev3-ai-message>";
+
+/**
+ * What dev3 appended after an agent message's envelope, such as a coordinator's board, as its own text part: the
+ * card shows the recorded message, and this trailer would otherwise vanish from the view. The envelope escapes a
+ * body's closing tag, so the last one in the piece is dev3's own and nothing a sender wrote can follow it.
+ */
+function envelopeTrailer(piece: string): HarnessUserPart[] {
+	const end = piece.lastIndexOf(ENVELOPE_END);
+	if (end < 0) return [];
+	const trailer = piece.slice(end + ENVELOPE_END.length).trim();
+	return trailer ? [{ kind: "text", text: trailer }] : [];
+}
+
 /** The pieces of `text` when it is exactly these recorded messages, in order; null when any piece differs. */
 export function splitRecordedPrompt(text: string, records: readonly InboxLogRecord[]): HarnessUserPart[] | null {
 	const pieces = splitPieces(text, records, INBOX_SEPARATOR);
@@ -40,7 +54,7 @@ export function splitRecordedPrompt(text: string, records: readonly InboxLogReco
 	let pasted = 0;
 	return pieces.flatMap((piece, index): HarnessUserPart[] => {
 		const record = records[index];
-		if (record.origin) return [record.origin];
+		if (record.origin) return [record.origin, ...envelopeTrailer(piece)];
 		const split = record.pieces ? splitComposedPrompt(piece, record.pieces) : null;
 		if (!split) return [{ kind: "text", text: piece }];
 		// A queued message of the user's own keeps its chips; their indexes count across the whole joined turn.
