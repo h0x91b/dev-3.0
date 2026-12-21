@@ -32,6 +32,8 @@ import { HARNESS_COLUMN, HARNESS_MEASURE } from "../harness/column";
 import { MessageFolds } from "../harness/MessageFolds";
 import { ContextMarker } from "../harness/ContextMarker";
 import { TopicFoldGroup } from "../harness/TopicFold";
+import { useReplyComments } from "../harness/ReplyComments";
+import type { ReviewComment } from "../../shared/review";
 
 /** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
 const STICK_PX = 48;
@@ -43,6 +45,8 @@ interface HarnessConversationViewProps {
 	/** The task is hibernated: nothing is sent until it is woken, which `onWake` does. */
 	hibernated?: boolean;
 	onWake?: () => Promise<void>;
+	/** The task's review comments: those on reply text are written and sent from this view. */
+	review?: ReviewComment[];
 }
 
 const ROLE_LABEL_KEYS: Record<string, TranslationKey> = {
@@ -207,7 +211,7 @@ interface TextBlockProps {
 }
 
 const TextBlock = memo(function TextBlock({ text, projectId, taskId, streaming }: TextBlockProps) {
-	return <HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={streaming} />;
+	return <HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={streaming} quotable />;
 });
 
 const ASK_USER_TOOL = "ask_user";
@@ -738,7 +742,7 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 	return <TaskConversation key={props.taskId} {...props} />;
 }
 
-function TaskConversation({ projectId, taskId, navigate, hibernated = false, onWake }: HarnessConversationViewProps) {
+function TaskConversation({ projectId, taskId, navigate, hibernated = false, onWake, review }: HarnessConversationViewProps) {
 	const t = useT();
 	const { state, live, tools, ended, liveStats, reload, setModel, setThinkingLevel } = useHarnessConversation(projectId, taskId);
 	const stored = state.status === "ready" ? state.conversation.messages : null;
@@ -763,6 +767,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const dropImages = useRef<((files: File[]) => void) | null>(null);
 	const writeAnswer = useCallback(() => composerInput.current?.focus(), []);
 	const scrollRef = useRef<HTMLDivElement>(null);
+	const replyComments = useReplyComments({ projectId, taskId, review, scrollRef, composerInput });
 	// The clock's start when no turn-stats arrived for the running turn (never, in practice): when the view mounted.
 	const clockFallback = useRef(performance.now()).current;
 	const [stuck, setStuck] = useState(true);
@@ -1208,6 +1213,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 					</ToolStepChoicesContext.Provider>
 					</FixedToolsContext.Provider>
 					</OpenToolsContext.Provider>
+					{replyComments.chip}
 				</div>
 				{!stuck && !empty && (
 					<div className="dev3-ui absolute bottom-3 left-1/2 -translate-x-1/2">
@@ -1220,6 +1226,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>
+			{replyComments.dock}
 			<DecisionDock taskId={taskId} decisions={decisions} onEmpty={writeAnswer} />
 			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} queue={state.conversation.queue} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} onThinkingLevel={setThinkingLevel} navigate={navigate} editing={activeEdit} onEditLast={startEdit} onEditEnd={() => setEditing(null)} dropRef={dropImages} />
 		</section>
