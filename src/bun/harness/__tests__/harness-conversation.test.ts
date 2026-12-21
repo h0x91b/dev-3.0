@@ -213,6 +213,7 @@ describe("harness conversations", () => {
 		await expect(conversations.conversation(project, task)).rejects.toMatchObject(disabled);
 		await expect(conversations.models("acc-1")).rejects.toMatchObject(disabled);
 		await expect(conversations.setModel(project, task, null)).rejects.toMatchObject(disabled);
+		await expect(conversations.setMode(project, task, DEV3_MODE_NEVER_ASK)).rejects.toMatchObject(disabled);
 		await expect(conversations.send(project, task, "hi")).rejects.toMatchObject(disabled);
 		expect(existsSync(taskDir())).toBe(false);
 		expect(readdirSync(dev3Home)).toEqual([]);
@@ -394,9 +395,14 @@ describe("harness conversations", () => {
 			{ id: "acc-2", label: "Two", email: null, signedIn: true },
 		];
 		const saved: string[] = [];
-		const { conversations } = service({ saveConfigId: async (_ids, configId) => void saved.push(configId) }, accounts, "acc-1");
+		const { conversations } = service({ saveConfigId: async (_ids, change) => {
+			const configId = change(variant);
+			saved.push(configId);
+			return { ...variant, configId };
+		} }, accounts, "acc-1");
 		const variant = { ...task, accountId: "acc-2", configId: "dev3-ask-changes" };
 		expect(await conversations.composer(variant)).toEqual({
+			mode: "dev3-ask-changes",
 			account: { id: "acc-2", label: "Two", email: null, signedIn: true, status: "ready" },
 			choice: { accountId: "acc-2", model: { provider: "default", id: "model-of-acc-2" }, thinkingLevel: null },
 		});
@@ -404,7 +410,7 @@ describe("harness conversations", () => {
 		expect((await conversations.setModel(project, variant, picked)).choice).toEqual({ accountId: "acc-2", model: picked, thinkingLevel: null });
 		expect(saved).toEqual(["dev3-ask-changes|model=openrouter/vendor/model-x"]);
 		await conversations.send(project, { ...variant, configId: saved[0] }, "hi");
-		expect(requests[0]).toMatchObject({ model: picked, approvals: true });
+		expect(requests[0]).toMatchObject({ model: picked, approvals: new Int32Array([1]) });
 		release();
 		await settledPushes();
 		await expect(conversations.setModel(project, variant, { provider: "a/b", id: "c" })).rejects.toThrow("provider and an id");
@@ -437,7 +443,7 @@ describe("harness conversations", () => {
 		await expect(conversations.setThinkingLevel(project, old, "extreme" as never)).rejects.toThrow("Unknown effort");
 		// The mode stays in configId, untouched by the effort.
 		await conversations.send(project, { ...old, harnessThinkingLevel: "high" }, "hi");
-		expect(requests[0]).toMatchObject({ thinkingLevel: "high", approvals: true });
+		expect(requests[0]).toMatchObject({ thinkingLevel: "high", approvals: new Int32Array([1]) });
 		release();
 		await settledPushes();
 		await conversations.send(project, old, "again");
@@ -459,12 +465,12 @@ describe("harness conversations", () => {
 			thinkingLevel: null,
 		});
 		const signedOut = service({}, accounts, "acc-1").conversations;
-		expect(await signedOut.composer({ ...task, accountId: "signed-out" })).toEqual({ account: { id: "signed-out", label: "Out", email: null, signedIn: false, status: "signed-out" }, choice: null });
+		expect(await signedOut.composer({ ...task, accountId: "signed-out" })).toEqual({ mode: DEV3_MODE_NEVER_ASK, account: { id: "signed-out", label: "Out", email: null, signedIn: false, status: "signed-out" }, choice: null });
 		await expect(signedOut.send(project, { ...task, accountId: "signed-out" }, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
 		// No default: the first signed-in account, as `dev3FallbackAccount` picks at launch (review 2582 N5).
 		expect((await service({}, accounts, null).conversations.composer(launchedOnDefault)).account).toMatchObject({ id: "acc-1", status: "ready" });
-		expect(await service({}, [accounts[0]], null).conversations.composer(launchedOnDefault)).toEqual({ account: null, choice: null });
-		expect(await service({}, [], null).conversations.composer(launchedOnDefault)).toEqual({ account: null, choice: null });
+		expect(await service({}, [accounts[0]], null).conversations.composer(launchedOnDefault)).toEqual({ mode: DEV3_MODE_NEVER_ASK, account: null, choice: null });
+		expect(await service({}, [], null).conversations.composer(launchedOnDefault)).toEqual({ mode: DEV3_MODE_NEVER_ASK, account: null, choice: null });
 		expect(requests).toEqual([]);
 		expect(savedAccounts).toEqual([]);
 	});
@@ -472,10 +478,12 @@ describe("harness conversations", () => {
 	it("names a removed account by the label stored with it, and calls an id dev3 never fixed a terminal agent's", async () => {
 		const { conversations } = service({}, [{ id: "acc-1", label: "One", email: null, signedIn: true }], "acc-1");
 		expect(await conversations.composer({ ...task, accountId: "gone", accountLabel: "Old work" })).toEqual({
+			mode: DEV3_MODE_NEVER_ASK,
 			account: { id: "gone", label: "Old work", email: null, signedIn: false, status: "removed" },
 			choice: null,
 		});
 		expect(await conversations.composer({ ...task, accountId: "pi-account" })).toEqual({
+			mode: DEV3_MODE_NEVER_ASK,
 			account: { id: "pi-account", label: null, email: null, signedIn: false, status: "not-harness" },
 			choice: null,
 		});
@@ -510,7 +518,7 @@ describe("harness conversations", () => {
 		await settledPushes();
 		expect(savedAccounts).toHaveLength(1);
 		accounts.splice(0, 1);
-		expect(await conversations.composer(fixed)).toEqual({ account: { id: "acc-1", label: "One", email: null, signedIn: false, status: "removed" }, choice: null });
+		expect(await conversations.composer(fixed)).toEqual({ mode: DEV3_MODE_NEVER_ASK, account: { id: "acc-1", label: "One", email: null, signedIn: false, status: "removed" }, choice: null });
 		await expect(conversations.send(project, fixed, "third")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
 		expect(requests).toHaveLength(2);
 	});
@@ -525,17 +533,45 @@ describe("harness conversations", () => {
 		for (const [configId, expected] of [
 			["dev3-ask-changes", true],
 			["dev3-ask-changes|model=fake/fake-text", true],
+			["dev3-never-ask|model=invalid", true],
 			["dev3-never-ask|model=fake/fake-text", false],
 			[null, false],
 		] as const) {
 			requests = [];
 			const { conversations } = service();
 			await conversations.send(project, { ...task, configId }, "go");
-			expect(requests[0].approvals === true, String(configId)).toBe(expected);
+			expect(Atomics.load(requests[0].approvals as Int32Array, 0) === 1, String(configId)).toBe(expected);
 			release();
 			await settledPushes();
 			pushes = [];
 		}
+	});
+
+	it("keeps the active gate when storing a mode fails", async () => {
+		const { conversations } = service({ saveConfigId: async () => { throw new Error("board unwritable"); } });
+		const variant = { ...task, configId: "dev3-ask-changes" };
+		await conversations.send(project, variant, "hi");
+		await expect(conversations.setMode(project, variant, DEV3_MODE_NEVER_ASK)).rejects.toThrow("board unwritable");
+		expect(requests[0].approvals).toEqual(new Int32Array([1]));
+		expect(pushes.some((event) => event.kind === "mode-changed")).toBe(false);
+		release();
+		await settledPushes();
+	});
+
+	it("forces approval for a foreign-code turn even with a stored bypass mode", async () => {
+		const { conversations } = service();
+		await conversations.send(project, { ...task, configId: DEV3_MODE_NEVER_ASK, foreignCode: true }, "hi");
+		expect(requests[0].approvals).toEqual(new Int32Array([1]));
+		release();
+		await settledPushes();
+	});
+
+	it("reads the current mode under the run lock even for a stale send", async () => {
+		const { conversations } = service({ reloadTask: async () => ({ ...task, configId: "dev3-ask-changes" }) });
+		await conversations.send(project, { ...task, configId: DEV3_MODE_NEVER_ASK }, "hi");
+		expect(requests[0].approvals).toEqual(new Int32Array([1]));
+		release();
+		await settledPushes();
 	});
 
 	it("lists the account's models from its worker", async () => {
@@ -2116,7 +2152,7 @@ describe("harness conversations", () => {
 					const { conversations, answerConfirm } = service({ liveConfirmMs: 60_000 }, undefined, null, { confirm: asked() });
 					await conversations.send(project, task, "clean up");
 					await vi.waitFor(() => expect(approvalPushes()).toHaveLength(1));
-					expect(requests[0]).toMatchObject({ approvals: true, liveConfirmMs: 60_000 });
+					expect(requests[0]).toMatchObject({ approvals: new Int32Array([1]), liveConfirmMs: 60_000 });
 					const approval = (await conversations.conversation(project, task)).approval;
 					expect(approval).toMatchObject({ calls: shown, expired: null, reviewable: true, live: { until: expect.any(String) } });
 					expect(Date.parse(approval?.live?.until ?? "") - Date.parse(approval?.parkedAt ?? "")).toBe(60_000);
@@ -2136,6 +2172,26 @@ describe("harness conversations", () => {
 					release();
 					await ended(1);
 					expect(requests).toHaveLength(1);
+				});
+
+				it("changes the active gate in either direction without answering or dismissing the live card", async () => {
+					let current = task;
+					const { conversations, answerConfirm } = service({
+						saveConfigId: async (_ids, change) => current = { ...current, configId: change(current) },
+					}, undefined, null, { confirm: asked() });
+					await conversations.send(project, task, "clean up");
+					await vi.waitFor(() => expect(approvalPushes()).toHaveLength(1));
+					const gate = requests[0].approvals as Int32Array;
+					for (const mode of ["dev3-never-ask", "dev3-ask-changes"] as const) {
+						expect((await conversations.setMode(project, current, mode)).mode).toBe(mode);
+						expect(Atomics.load(gate, 0)).toBe(Number(mode === "dev3-ask-changes"));
+						expect(pushes).toContainEqual({ projectId: project.id, taskId: task.id, runId: requests[0].runId, kind: "mode-changed", mode });
+						expect((await conversations.conversation(project, current)).approval).toEqual(approvalPushes()[0]);
+					}
+					expect(answerConfirm).not.toHaveBeenCalled();
+					expect(approvalPushes()).toHaveLength(1);
+					release();
+					await ended(1);
 				});
 
 				it("labels a subagent's confirm with its id and label, shown as visible text (H9)", async () => {
@@ -2215,8 +2271,8 @@ describe("harness conversations", () => {
 				it("never asks live in a never-ask variant", async () => {
 					const { conversations } = service();
 					await conversations.send(project, neverAsk, "clean up");
-					expect(requests[0].approvals).toBeUndefined();
-					expect(requests[0].liveConfirmMs).toBeUndefined();
+					expect(requests[0].approvals).toEqual(new Int32Array([0]));
+					expect(requests[0].liveConfirmMs).toBeGreaterThan(0);
 					release();
 					await ended(1);
 				});
@@ -2224,7 +2280,7 @@ describe("harness conversations", () => {
 
 			it("parks a batch: the card shows it in full, the queue waits, and only Run on that batch runs it", async () => {
 				const { conversations, binding } = await parked();
-				expect(requests[0].approvals).toBe(true);
+				expect(requests[0].approvals).toEqual(new Int32Array([1]));
 				expect(requests[0].decision).toBeUndefined();
 				expect(boardChanges[boardChanges.length - 1].change).toMatchObject({ kind: "ended", outcome: "settled", approval: "bash: rm -rf build (+1 more)" });
 				expect(readLedger(taskDir()).find((record) => record.type === "run-end")).toMatchObject({ parked: { calls, head: "abc", worktree: task.worktreePath } });
@@ -2342,7 +2398,7 @@ describe("harness conversations", () => {
 				await ended(2);
 			});
 
-			it("expires a batch once a day passed, the worktree's commit moved or approvals went off: it never runs then", async () => {
+			it("expires only on age or a changed worktree, keeping pending decisions across mode changes", async () => {
 				const { conversations, binding } = await parked();
 				head = "moved";
 				expect((await conversations.conversation(project, task)).approval?.expired).toBe("head");
@@ -2361,7 +2417,7 @@ describe("harness conversations", () => {
 				clock -= APPROVAL_TTL_MS + 1;
 				expect((await other.conversation(project, task)).approval?.expired).toBeNull();
 				expect((await other.conversation(project, { ...task, worktreePath: "/wt/elsewhere" })).approval?.expired).toBe("head");
-				expect((await other.conversation(project, neverAsk)).approval?.expired).toBe("off");
+				expect((await other.conversation(project, neverAsk)).approval?.expired).toBeNull();
 			});
 
 			it("lets the queue go once the batch expired, telling the agent so (review 2577 N5)", async () => {
@@ -2369,6 +2425,9 @@ describe("harness conversations", () => {
 				conversations.enqueue(project, task, "from a peer");
 				await conversations.drain(project, task);
 				expect(requests).toHaveLength(1);
+				await conversations.drain(project, neverAsk);
+				expect(requests).toHaveLength(1);
+				clock += APPROVAL_TTL_MS + 1;
 				await conversations.drain(project, neverAsk);
 				await vi.waitFor(() => expect(requests).toHaveLength(2));
 				expect(requests[1].prompt).toContain("from a peer");
@@ -2380,7 +2439,7 @@ describe("harness conversations", () => {
 			it("asks nothing in the never-ask mode", async () => {
 				const { conversations } = service();
 				await conversations.send(project, neverAsk, "hi");
-				expect(requests[0].approvals).toBeUndefined();
+				expect(requests[0].approvals).toEqual(new Int32Array([0]));
 				release();
 				await ended(1);
 			});

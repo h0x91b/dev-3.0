@@ -6,7 +6,7 @@ import { useT } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { toast } from "../toast";
 import AgentAccountIndicator, { agentAccountKindFor, dev3LaunchAccount, useHarnessAccounts, useHarnessSignIn } from "./AgentAccountIndicator";
-import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, applyLaunchRestrictions, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { HARNESS_THINKING_LEVELS, isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { effortLabelKey } from "../harness/effort-labels";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
@@ -141,6 +141,7 @@ function unavailableModelToast(reason: UnavailableModelReason, t: ReturnType<typ
 }
 
 interface AgentConfigPickerProps {
+	foreignCode?: boolean;
 	agents: CodingAgent[];
 	agentId: string | null;
 	configId: string | null;
@@ -220,6 +221,7 @@ interface AgentConfigPickerProps {
  * See docs/ux/feature-plans/agent-picker-provider-model-mode.md.
  */
 function AgentConfigPicker({
+	foreignCode,
 	agents,
 	agentId,
 	configId,
@@ -457,7 +459,7 @@ function AgentConfigPicker({
 		// Auto is not tied to one registry, so it survives a switch between harnesses it can balance.
 		const autoTravels = isAutoAccountId(accountId) && nextKind !== "dev3" && isRoutableAccountKind(nextKind);
 		if (onAccountChange && accountId !== undefined && prevKind !== nextKind && !autoTravels) onAccountChange(undefined);
-		onChange({ agentId: nextAgentId, configId: nextConfigId });
+		onChange(applyLaunchRestrictions({ agentId: nextAgentId, configId: nextConfigId }, foreignCode));
 	}
 
 	function handleProviderChange(nextAgentId: string | null) {
@@ -655,10 +657,17 @@ function AgentConfigPicker({
 					<Select
 						id={`${idPrefix}-mode`}
 						value={configId ?? ""}
-						options={modeConfigs.map((c) => ({
-							value: c.id,
-							label: getModeLeafLabel(c),
-						}))}
+						options={modeConfigs.map((c) => {
+							const mode = isDev3 ? parseDev3ConfigId(c.id)?.mode : null;
+							return {
+								value: c.id,
+								label: mode === DEV3_MODE_NEVER_ASK ? t("harness.permissionsBypass")
+									: mode === DEV3_MODE_ASK_CHANGES ? t("harness.permissionsAsk") : getModeLeafLabel(c),
+								disabled: foreignCode && mode === DEV3_MODE_NEVER_ASK,
+							};
+						})}
+						triggerClassName={isDev3 ? "!gap-1 !px-1.5 !text-xs min-h-[34px] [&_.dev3-overflow-scroll-track]:!w-auto [&_.dev3-overflow-scroll-track]:whitespace-normal" : undefined}
+						onOptionDisabledClick={isDev3 && foreignCode ? () => toast.info(t("harness.permissionsLocked")) : undefined}
 						onChange={handleModeChange}
 						// A custom modeLabel ("Auto Code Mode · X-High") outgrows the narrowest
 						// column; clipped, sibling presets become indistinguishable (#2396).

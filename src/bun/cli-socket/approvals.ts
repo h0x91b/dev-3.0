@@ -395,7 +395,7 @@ export async function requestAgentLaunchApproval(opts: {
 	// Read before any await. A dialog already open for this task is joined: launching beside it would ignore its answer.
 	const skipDialog = opts.preApproved === true && getAgentRequestState("launch", task.id).state !== "pending";
 	// A coordinator's own preset is what a start nobody watches launches; the dialog preselects dev3 while it is offered.
-	const coordinatorPreset = !opts.suggested && isCoordinatorTask(task) ? await coordinatorPresets() : null;
+	const coordinatorPreset = !opts.suggested && isCoordinatorTask(task) ? await coordinatorPresets(task) : null;
 	const suggested = opts.suggested ?? coordinatorPreset?.unattended ?? null;
 	if (isExternalSenderRequester(requester) && opts.launcherNote) {
 		throw new Error("--handoff-file does not apply with --as-sender: a sender's launch gets no handoff note.");
@@ -415,11 +415,11 @@ export async function requestAgentLaunchApproval(opts: {
 	return performApprovedLaunch(opts, choice, defaultPriority);
 }
 
-async function coordinatorPresets(): Promise<{ unattended: LaunchVariant | null; dialog: LaunchVariant | null }> {
+async function coordinatorPresets(task: Task): Promise<{ unattended: LaunchVariant | null; dialog: LaunchVariant | null }> {
 	const [agents, settings] = await Promise.all([getAllAgents(), loadSettings()]);
 	return {
 		unattended: coordinatorLaunchDefault(agents, settings),
-		dialog: coordinatorDialogDefault(agents, settings, isOwnHarnessEnabled()),
+		dialog: coordinatorDialogDefault(agents, settings, isOwnHarnessEnabled(), task),
 	};
 }
 
@@ -473,6 +473,7 @@ async function askLaunchApproval(opts: {
 		taskTitle: getTaskTitle(task),
 		targetStatus,
 		scratch: task.scratch === true,
+		...(task.foreignCode ? { foreignCode: true } : {}),
 		...(isExternalSenderRequester(requester)
 			? { requesterSeq: 0, requesterTitle: requester.label, requesterSender: requester }
 			: { requesterSeq: requester.seq, requesterTitle: requester.title, requesterTaskId: requester.taskId, requesterProjectId: askerProjectId }),

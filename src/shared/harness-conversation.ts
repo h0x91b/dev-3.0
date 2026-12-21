@@ -325,8 +325,8 @@ export interface HarnessApproval {
 	calls: HarnessApprovalCall[];
 	/** When the host parked it: with the calls' hashes, what a decision is bound to (review 2577 W4). */
 	parkedAt: string;
-	/** Why it can no longer run: the worktree's HEAD moved, it waited past its age, or the task no longer asks first. Null while it can. */
-	expired: "head" | "age" | "off" | null;
+	/** Why it can no longer run: the worktree's HEAD moved, or it waited past its age. Null while it can. */
+	expired: "head" | "age" | null;
 	/** False when a call could not be shown in full: Run is not offered, the user can still decline or write. */
 	reviewable: boolean;
 	/** Asked inside the running turn (H4b-2b): answered there, or parked once `until` passes unanswered. */
@@ -439,6 +439,9 @@ export interface HarnessComposerChoice {
 export type HarnessAccountStatus = "ready" | "signed-out" | "removed" | "not-harness";
 
 export interface HarnessComposerState {
+	/** Effective tool policy, including restrictions. */
+	mode?: import("./dev3-agent").Dev3Mode;
+	modeLocked?: boolean;
 	/**
 	 * The variant's account: fixed at launch or by its first turn, the registry default until then; null when there is
 	 * none. `label` is the stored one once removed. `not-harness`: an id dev3 never fixed (a pre-#2578 pi account).
@@ -622,6 +625,7 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "steer-delivered"; steerId: string; prompt: string; at: string; parts?: HarnessUserPart[]; images?: number }
 		/** The user restarted the task: what the view shows belongs to the old conversation. */
 		| { kind: "restarted" }
+		| { kind: "mode-changed"; mode: import("./dev3-agent").Dev3Mode }
 		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
 		| { kind: "approval"; approval: HarnessApproval | null }
 		/**

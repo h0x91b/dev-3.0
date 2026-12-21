@@ -2032,7 +2032,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			turnStatus: async () => {},
 			reconcile: async () => {},
 			liveTask: async () => null,
-			saveConfigId: async (_ids, configId) => void (task.configId = configId),
+			saveConfigId: async (_ids, change) => Object.assign(task, { configId: change(task) }),
 		});
 		const project = { id: "p-conversation", path: join(workDir, "conversation-project") };
 		const task: { id: string; worktreePath: string; accountId: string; configId: string | null } = { id: "t-conversation", worktreePath: worktree, accountId: "contract", configId: null };
@@ -3095,17 +3095,20 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const live = async (
 			sessionId: string,
 			answers: (boolean | null)[],
-			extra: { liveConfirmMs?: number; idleMs?: number; abort?: boolean; badHash?: boolean; extensionPaths?: string[] } = {},
+			extra: { switchMode?: boolean; liveConfirmMs?: number; idleMs?: number; abort?: boolean; badHash?: boolean; extensionPaths?: string[] } = {},
 		) => {
-			const req = request({ sessionId, model, approvals: true, liveConfirmMs: extra.liveConfirmMs ?? 30_000, ...(extra.extensionPaths ? { extensionPaths: extra.extensionPaths } : {}) });
+			const gate = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+			const req = request({ sessionId, model, approvals: extra.switchMode ? gate : true, liveConfirmMs: extra.liveConfirmMs ?? 30_000, ...(extra.extensionPaths ? { extensionPaths: extra.extensionPaths } : {}) });
 			const seen: Seen = { asked: [], closed: [] };
 			let late: (() => void) | null = null;
-			const observed = await observe(worker, req, undefined, extra.idleMs ? { idleMs: extra.idleMs } : undefined, (message) => {
+			// Switch from bypass to Ask after dispatch, then back while the first batch is still waiting.
+			const observed = await observe(worker, req, async () => { if (extra.switchMode) Atomics.store(gate, 0, 1); }, extra.idleMs ? { idleMs: extra.idleMs } : undefined, (message) => {
 				if (message.type === "confirm-closed") {
 					seen.closed.push(message.outcome);
 					return;
 				}
 				seen.asked.push(message.calls.map((call) => `${call.name}${call.gated ? "*" : ""}`));
+				if (extra.switchMode) Atomics.store(gate, 0, 0);
 				const answer = answers[seen.asked.length - 1] ?? null;
 				const argsHashes = message.calls.map((call) => call.argsHash);
 				if (extra.abort) worker.abort(req.runId);
@@ -3138,6 +3141,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const out = {
 			// Run the first batch, decline the second the model makes after it.
 			run: await live("live-run", [true, false]),
+			switched: await live("live-switch", [false], { switchMode: true }),
 			deny: await live("live-deny", [false, false]),
 			// No answer within the window, a wrong hash first: it parks, and the idle deadline does not fire meanwhile.
 			// The idle timer is armed at turn start, so its window also covers session start on a loaded CI runner.

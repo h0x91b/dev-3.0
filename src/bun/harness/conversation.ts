@@ -40,7 +40,7 @@ import type {
 } from "../../shared/harness-conversation";
 import { composedPromptLength, editableMessageId, HARNESS_PROMPT_IMAGE_TYPES, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, QUEUE_ROW_CHARS, overContextWindow, windowMessageChars, windowMessageTokens } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
-import { DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";
+import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
@@ -125,6 +125,8 @@ function approvalDetail(call: StoredToolCall): string | null {
 }
 
 interface TaskTurn {
+	approvals: Int32Array;
+	foreignCode: boolean;
 	cancel: AbortController;
 	input?: RetryInput;
 	retry?: RetryPlan;
@@ -439,10 +441,12 @@ export interface ConversationDeps {
 	reconcile: (ids: TaskIds) => Promise<void>;
 	/** The task as it is now when it takes queued messages; null when it does not (To Do, finished, hibernated, torn down). */
 	liveTask: (ids: TaskIds) => Promise<ConversationTask | null>;
+	/** Refresh the chat's policy after taking its run lock, including when the send started from a stale snapshot. */
+	reloadTask?: (ids: TaskIds) => Promise<ConversationTask>;
 	/** A queued file that could not be sent was dropped (never its text). */
 	dropped?: (ids: TaskIds, drop: InboxDrop) => void;
-	/** Stores the variant's new `configId` (a model picked in the composer). */
-	saveConfigId?: (ids: TaskIds, configId: string) => Promise<void>;
+	/** Merge the requested field with the other half of configId under the task store lock. */
+	saveConfigId?: (ids: TaskIds, change: (current: ConversationTask) => string) => Promise<ConversationTask>;
 	/** Stores the variant's effort (null: back to the account's default). */
 	saveThinkingLevel?: (ids: TaskIds, level: HarnessThinkingLevel | null) => Promise<void>;
 	/** Fixes the variant's account for its life, with the label that names it once removed. */
@@ -552,18 +556,20 @@ export class HarnessConversations {
 	 */
 	async composer(task: ConversationTask): Promise<HarnessComposerState> {
 		const { accounts, activeId } = await this.deps.harnessAccounts();
+		const locked = task.foreignCode || this.turns.get(task.id)?.foreignCode;
+		const permissions: Pick<HarnessComposerState, "mode" | "modeLocked"> = { mode: locked ? DEV3_MODE_ASK_CHANGES : this.mode(task), ...(locked ? { modeLocked: true } : {}) };
 		// Not fixed yet: the account a dev3 launch would pick, so launch, composer and first turn agree (review 2582 N5).
 		const accountId = task.accountId ?? dev3FallbackAccount(accounts, activeId, (account) => account.signedIn)?.id ?? null;
-		if (!accountId) return { account: null, choice: null };
+		if (!accountId) return { ...permissions, account: null, choice: null };
 		const found = accounts.find((account) => account.id === accountId);
 		const label = found?.label ?? task.accountLabel ?? null;
 		// dev3 stamps a label with every account it fixes; an id it never fixed came from a pre-#2578 composer.json.
 		const status = found ? (found.signedIn ? "ready" : "signed-out") : task.accountLabel ? "removed" : "not-harness";
 		const account = { id: accountId, label, email: found?.email ?? null, signedIn: found?.signedIn === true, status, signIns: found?.signIns } as const;
-		if (status !== "ready") return { account, choice: null };
+		if (status !== "ready") return { ...permissions, account, choice: null };
 		const model = parseDev3ConfigId(task.configId)?.model ?? this.deps.defaultModel(accountId);
 		const thinkingLevel = isHarnessThinkingLevel(task.harnessThinkingLevel) ? task.harnessThinkingLevel : null;
-		return { account, choice: { accountId, model, thinkingLevel } };
+		return { ...permissions, account, choice: { accountId, model, thinkingLevel } };
 	}
 
 	/** The first turn fixes an unfixed variant on the account it runs on: a later default change never moves it. */
@@ -573,9 +579,14 @@ export class HarnessConversations {
 		await this.deps.saveAccount({ projectId: project.id, taskId: task.id }, { accountId: account.id, accountLabel: account.label });
 	}
 
-	/** Approvals follow the variant's mode; a variant without one never asks, the default mode. */
+	private mode(task: ConversationTask): Dev3Mode {
+		if (task.foreignCode) return DEV3_MODE_ASK_CHANGES;
+		if (!task.configId) return DEV3_MODE_NEVER_ASK;
+		return parseDev3ConfigId(task.configId)?.mode ?? DEV3_MODE_ASK_CHANGES;
+	}
+
 	private approvalsOn(task: ConversationTask): boolean {
-		return parseDev3ConfigId(task.configId)?.mode === DEV3_MODE_ASK_CHANGES;
+		return this.mode(task) === DEV3_MODE_ASK_CHANGES;
 	}
 
 	async conversation(project: StorageProject & { id: string }, task: ConversationTask): Promise<HarnessConversation> {
@@ -679,10 +690,25 @@ export class HarnessConversations {
 			throw new Error("A model needs a provider and an id, or null for the account's default");
 		}
 		if (!this.deps.saveConfigId) throw new Error("This dev3 cannot store a harness task's model");
-		const mode = parseDev3ConfigId(task.configId)?.mode ?? DEV3_MODE_NEVER_ASK;
-		const configId = dev3ConfigId(mode, model);
-		await this.deps.saveConfigId({ projectId: project.id, taskId: task.id }, configId);
-		return this.composer({ ...task, configId });
+		const saved = await this.deps.saveConfigId({ projectId: project.id, taskId: task.id }, (current) => dev3ConfigId(this.mode(current), model));
+		return this.composer(saved);
+	}
+
+	async setMode(project: StorageProject & { id: string }, task: ConversationTask, mode: Dev3Mode): Promise<HarnessComposerState> {
+		this.assertEnabled();
+		if (mode !== DEV3_MODE_ASK_CHANGES && mode !== DEV3_MODE_NEVER_ASK) throw new Error("Unknown permission mode");
+		if (!this.deps.saveConfigId) throw new Error("This dev3 cannot store a harness task's permissions");
+		const saved = await this.deps.saveConfigId({ projectId: project.id, taskId: task.id }, (current) => {
+			if ((current.foreignCode || this.turns.get(task.id)?.foreignCode) && mode === DEV3_MODE_NEVER_ASK) throw new Error("Foreign code requires approval");
+			if (!this.turns.has(task.id) && runLockLive(this.dir(project, task.id))) throw new Error("Change permissions in the dev3 running this turn");
+			const config = parseDev3ConfigId(current.configId);
+			if (!config && current.configId) throw new Error("Unknown chat configuration");
+			return dev3ConfigId(mode, config?.model ?? null);
+		});
+		const entry = this.turns.get(task.id);
+		if (entry) Atomics.store(entry.approvals, 0, Number(this.approvalsOn(saved)));
+		this.deps.push({ projectId: project.id, taskId: task.id, runId: entry?.runId ?? "", kind: "mode-changed", mode: this.mode(saved) });
+		return this.composer(saved);
 	}
 
 	/** The effort for the variant's next turns, like the model: pi clamps it to what the model offers. */
@@ -1398,9 +1424,8 @@ export class HarnessConversations {
 		return { calls, parkedAt: parked.parkedAt, expired: await this.approvalExpiry(parked, task), reviewable: calls.length > 0 && calls.every((call) => call.detail !== null) };
 	}
 
-	/** Why a parked batch can no longer run: approvals are off, a day passed, or the worktree or its commit is not the one it parked on. */
+	/** Why a parked batch can no longer run: a day passed, or the worktree or its commit is not the one it parked on. */
 	private async approvalExpiry(parked: HarnessParked & { parkedAt: string }, task: ConversationTask): Promise<HarnessApproval["expired"]> {
-		if (!this.approvalsOn(task)) return "off";
 		const age = (this.deps.now?.() ?? Date.now()) - Date.parse(parked.parkedAt);
 		if (!(age >= 0 && age <= APPROVAL_TTL_MS)) return "age";
 		if (!parked.head || !task.worktreePath || task.worktreePath !== parked.worktree || !this.deps.headSha) return "head";
@@ -1503,7 +1528,9 @@ export class HarnessConversations {
 		if (!lease) throw new RestartSealedError();
 		// Claimed before the first await: a second send while this one starts is refused, never raced.
 		let settle: () => void = () => {};
-		const entry: TaskTurn = { lease, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), steers: new Map() };
+		const approvals = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+		Atomics.store(approvals, 0, -1);
+		const entry: TaskTurn = { lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), steers: new Map() };
 		entry.retry = options.retry;
 		entry.planned = options.planned;
 		if (!approval && !compact && !edit && !options.answers && !options.retry && !options.planned) entry.input = { text: typed, images, pastes };
@@ -1527,7 +1554,13 @@ export class HarnessConversations {
 			if (contextWindow !== null && overContextWindow(prompt.length, contextWindow)) {
 				throw new HarnessWindowRefusalError(messageTokens(prompt.length), contextWindow, name ?? "this model");
 			}
-			const decide = (records: LedgerRecord[]) => this.turnDecision(task, records, inboxIds !== undefined, approval);
+			const decide = async (records: LedgerRecord[]) => {
+				const fresh = await this.deps.reloadTask?.({ projectId: project.id, taskId: task.id }) ?? task;
+				if (!!fresh.foreignCode !== entry.foreignCode) throw new Error("The task's code ownership changed. Send again.");
+				// A save racing the read may already have published the user's newer choice.
+				Atomics.compareExchange(approvals, 0, -1, Number(this.approvalsOn(fresh)));
+				return this.turnDecision(task, records, inboxIds !== undefined, approval);
+			};
 			const question = (records: LedgerRecord[]) => turnQuestion(records, options);
 			return await this.start(project, task, prompt, { ...choice, model }, entry, release, inboxIds, parts, decide, question);
 		} catch (error) {
@@ -1753,7 +1786,7 @@ export class HarnessConversations {
 			model: choice.model ?? undefined,
 			...(choice.thinkingLevel ? { thinkingLevel: choice.thinkingLevel } : {}),
 			contextLimits: this.deps.contextLimits?.(choice.accountId) ?? undefined,
-			approvals: this.approvalsOn(task),
+			approvals: entry.approvals,
 			liveConfirmMs: this.deps.liveConfirmMs ?? HARNESS_LIVE_CONFIRM_MS,
 			onConfirm: (message) => this.onConfirm(ids, entry, message),
 			decide,

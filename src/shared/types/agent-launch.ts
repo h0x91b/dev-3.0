@@ -204,6 +204,7 @@ export interface AgentCancellationRequest {
  * prompt by design.
  */
 export interface AgentLaunchRequest {
+	foreignCode?: boolean;
 	/** CLI +Agent request: one pane, not a task/variant launch. */
 	spawn?: {
 		choice: LaunchVariant;

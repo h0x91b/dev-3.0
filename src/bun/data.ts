@@ -6,7 +6,7 @@ import { qualifyPathsFor } from "../shared/path-refs";
 import { writerOnly } from "./path-ref-resolve";
 import { liveProjectDataDir, liveStorage } from "./project-storage-live";
 import type { Project, ProjectFocus, Task, TaskHistoryChange, TaskHistoryEntry, TaskMovement, TaskOrigin, TaskPriority, TaskStatus, TaskType, TipState } from "../shared/types";
-import { appendTaskMovement, DEFAULT_PRIORITY, DEFAULT_REVIEW_AGENT_ID, DEFAULT_REVIEW_CONFIG_ID, getTaskOverview, getTaskTitle, isStatusGuardBlocked, remapColumnAgents, titleFromDescription } from "../shared/types";
+import { appendTaskMovement, DEFAULT_PRIORITY, DEFAULT_REVIEW_AGENT_ID, DEFAULT_REVIEW_CONFIG_ID, getTaskOverview, getTaskTitle, isCoordinatorTask, isStatusGuardBlocked, remapColumnAgents, titleFromDescription } from "../shared/types";
 import {
 	decodeTerminalBackend,
 	isTerminalBackendIdentity,
@@ -27,6 +27,7 @@ import { projectSlug } from "./git";
 import { isHiddenHarnessTask, isOwnHarnessEnabled, rememberHarnessTaskIds } from "./harness-visibility";
 import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, type Dev3Mode, isDev3Variant, parseDev3ConfigId } from "../shared/dev3-agent";
 import { listHarnessAccounts } from "./harness/accounts";
+import { coordinatorDev3Config } from "../shared/coordinator-launch";
 import { legacyHarnessApprovalsOn } from "./harness-approvals-setting";
 
 const log = createLogger("data");
@@ -1232,7 +1233,9 @@ export async function addTask(
 			groupId: extras?.groupId ?? null,
 			variantIndex,
 			agentId: extras?.agentId ?? null,
-			configId: extras?.configId ?? null,
+			configId: extras && isDev3Variant(extras) && isCoordinatorTask(extras)
+				? coordinatorDev3Config(extras.configId, extras.foreignCode)
+				: extras?.configId ?? null,
 			...(extras?.accountId !== undefined ? { accountId: extras.accountId } : {}),
 			...(extras?.bedrockProfile !== undefined ? { bedrockProfile: extras.bedrockProfile } : {}),
 			...(extras?.harnessThinkingLevel != null ? { harnessThinkingLevel: extras.harnessThinkingLevel } : {}),

@@ -2153,7 +2153,7 @@ describe("ask_user (H4b-1)", () => {
 	});
 
 	type LiveOut = { asked: string[][]; closed: string[]; outcome: string; stopCause: string | null; parked: string[] | null; ran: number; ghost: boolean; requests: number; lastText: string; declined: number };
-	const liveOut = () => output<Record<"run" | "deny" | "unanswered" | "stopped" | "rewritten", LiveOut>>("live-approvals");
+	const liveOut = () => output<Record<"run" | "switched" | "deny" | "unanswered" | "stopped" | "rewritten", LiveOut>>("live-approvals");
 
 	it("blocks an approved call an extension rewrote before it ran, live and parked (review 2590 W1)", () => {
 		expect(liveOut().rewritten).toMatchObject({ asked: [["bash*", "read"], ["bash*"]], closed: ["run", "deny"], outcome: "settled", ran: 0, changed: 1, rewritten: false, lastText: "done" });
@@ -2162,6 +2162,10 @@ describe("ask_user (H4b-1)", () => {
 
 	it("runs a batch the user approves inside the turn, and asks again for the next one (H4b-2b)", () => {
 		expect(liveOut().run).toEqual({ asked: [["bash*", "read"], ["bash*"]], closed: ["run", "deny"], outcome: "settled", stopCause: null, parked: null, ran: 1, ghost: false, requests: 3, lastText: "done", declined: 1 });
+	});
+
+	it("changes both ways mid-turn without releasing the pending call, then runs the next batch under bypass", () => {
+		expect(liveOut().switched).toMatchObject({ asked: [["bash*", "read"]], closed: ["deny"], outcome: "settled", ran: 0, ghost: true, requests: 3, declined: 2 });
 	});
 
 	it("runs nothing the user declines inside the turn, and the agent goes on", () => {

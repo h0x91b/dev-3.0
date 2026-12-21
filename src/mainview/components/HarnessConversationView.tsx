@@ -915,7 +915,7 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 
 function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, review, handoffSource = null }: HarnessConversationViewProps) {
 	const t = useT();
-	const { state, live, tools, ended, liveStats, reload, setModel, setThinkingLevel } = useHarnessConversation(projectId, taskId);
+	const { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel } = useHarnessConversation(projectId, taskId);
 	const stored = state.status === "ready" ? state.conversation.messages : null;
 	useLastSeenMarker(taskId, stored ? (stored[stored.length - 1]?.id ?? null) : undefined);
 	const decideApproval = useCallback(
@@ -1547,6 +1547,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				lastEnd={shownEnd?.notRun && (running || recovery) ? null : shownEnd}
 				hibernated={hibernated}
 				onWake={onWake}
+				onMode={setMode}
 				onModel={setModel}
 				onThinkingLevel={setThinkingLevel}
 				navigate={navigate}

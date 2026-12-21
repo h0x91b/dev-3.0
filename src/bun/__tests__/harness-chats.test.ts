@@ -71,6 +71,41 @@ describe("a tmux task's native conversations", () => {
 		expect(await data.loadTasks(project)).toHaveLength(1);
 	});
 
+	it("saves the mode on just the addressed chat and merges a concurrent model edit", async () => {
+		const first = await add();
+		const second = await add();
+		const ids = request(first.chatId);
+		const model = { provider: "fake", id: "family/model" };
+		await harnessConversationHandlers.setHarnessThinkingLevel({ ...ids, level: "high" });
+		await Promise.all([
+			harnessConversationHandlers.setHarnessMode({ ...ids, mode: "dev3-never-ask" }),
+			harnessConversationHandlers.setHarnessModel({ ...ids, model }),
+		]);
+		const row = await stored();
+		expect(row.harnessChats?.find((chat) => chat.id === first.chatId)).toMatchObject({
+			configId: "dev3-never-ask|model=fake/family/model", harnessThinkingLevel: "high", accountId: "qa",
+		});
+		expect(row.harnessChats?.find((chat) => chat.id === second.chatId)?.configId).toBe(DEV3_MODE_ASK_CHANGES);
+		expect(row.configId).toBe(task.configId);
+		await expect(harnessConversationHandlers.setHarnessMode({ ...ids, mode: DEV3_MODE_ASK_CHANGES })).resolves.toMatchObject({
+			mode: DEV3_MODE_ASK_CHANGES, choice: { model, thinkingLevel: "high" },
+		});
+	});
+
+	it("refuses terminal, invalid and foreign-code bypass writes and reports effective restrictions", async () => {
+		const ids = { projectId: project.id, taskId: task.id };
+		const mode = "dev3-never-ask";
+		await expect(harnessConversationHandlers.setHarnessMode({ ...ids, mode })).rejects.toThrow(/Only a harness/);
+		task = await data.addTask(project, "Native conversation", "in-progress", { agentId: "builtin-dev3", configId: "dev3-ask-changes|model=fake/one" });
+		ids.taskId = task.id;
+		await expect(harnessConversationHandlers.setHarnessMode({ ...ids, mode: "invalid" as never })).rejects.toThrow(/Unknown permission/);
+		await harnessConversationHandlers.setHarnessMode({ ...ids, mode });
+		expect((await stored()).configId).toBe("dev3-never-ask|model=fake/one");
+		await data.updateTask(project, task.id, { foreignCode: true });
+		await expect(harnessConversationHandlers.setHarnessMode({ ...ids, mode })).rejects.toThrow(/Foreign code/);
+		expect((await harnessConversationHandlers.getHarnessConversation(ids)).composer).toMatchObject({ mode: DEV3_MODE_ASK_CHANGES, modeLocked: true });
+	});
+
 	it("continues once per explicit change even with concurrent requests, keeping addressed inboxes separate", async () => {
 		const first = await add();
 		const second = await add();
@@ -152,6 +187,23 @@ describe("a tmux task's native conversations", () => {
 });
 
 describe("Migrate to dev3", () => {
+	it.each([
+		[null, false, "dev3-never-ask"],
+		["dev3-ask-changes|model=mock/x", false, "dev3-ask-changes|model=mock/x"],
+		["dev3-never-ask|model=mock/x", true, "dev3-ask-changes|model=mock/x"],
+	] as const)("resolves coordinator migration %s (foreign %s) under the task lock", async (configId, foreignCode, expected) => {
+		const params = { projectId: project.id, taskId: task.id, handoff: true, migrate: true, configId: null };
+		await expect(harnessChatHandlers.addHarnessChat(params)).rejects.toThrow(/mode/);
+		await data.updateTask(project, task.id, { taskType: "coordinator", foreignCode });
+		await expect(harnessChatHandlers.addHarnessChat({ ...params, migrate: false })).rejects.toThrow(/mode/);
+		await expect(harnessChatHandlers.addHarnessChat({ ...params, configId: "invalid" })).rejects.toThrow(/mode/);
+		const finish = deferHandoff();
+		const { chatId } = await harnessChatHandlers.addHarnessChat({ ...params, configId });
+		expect(await stored()).toMatchObject({ taskType: "coordinator", configId: "original", harnessChats: [{ id: chatId, configId: expected }] });
+		finish({ state: "failed", error: "source" });
+		await vi.waitFor(async () => expect((await stored()).harnessChats?.[0].promoteOnHandoff).toBeUndefined());
+	});
+
 	it("makes the chat primary only once its summary is ready, continues once, and keeps the terminal", async () => {
 		const finish = deferHandoff();
 		const [first, again] = await Promise.all([migrate(), migrate()]);

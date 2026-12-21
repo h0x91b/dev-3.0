@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { DEFAULT_AGENTS } from "../../shared/types";
-import { coordinatorDialogDefault, coordinatorLaunchDefault, DEFAULT_COORDINATOR_CONFIG_ID } from "../../shared/coordinator-launch";
+import { coordinatorDialogDefault, coordinatorLaunchDefault, migrationDev3Mode, DEFAULT_COORDINATOR_CONFIG_ID } from "../../shared/coordinator-launch";
 import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../shared/dev3-agent";
 
 describe("coordinatorLaunchDefault", () => {
@@ -30,9 +30,14 @@ describe("coordinatorDialogDefault", () => {
 		expect(coordinatorDialogDefault(DEFAULT_AGENTS, terminal, false)).toEqual({ agentId: "builtin-codex", configId: "codex-default" });
 	});
 
-	it("proposes dev3 in Ask before changing tools unless the user's own default is dev3", () => {
-		expect(coordinatorDialogDefault(DEFAULT_AGENTS, terminal, true)).toEqual({ agentId: DEV3_AGENT_ID, configId: DEV3_MODE_ASK_CHANGES });
-		const ownDev3 = { ...terminal, defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: DEV3_MODE_NEVER_ASK };
-		expect(coordinatorDialogDefault(DEFAULT_AGENTS, ownDev3, true)).toEqual({ agentId: DEV3_AGENT_ID, configId: DEV3_MODE_NEVER_ASK });
+	it("preselects bypass for coordinators while keeping the default model", () => {
+		expect(coordinatorDialogDefault(DEFAULT_AGENTS, terminal, true)).toEqual({ agentId: DEV3_AGENT_ID, configId: DEV3_MODE_NEVER_ASK });
+		const own = { ...terminal, defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: "dev3-ask-changes|model=mock/model/1" };
+		expect(coordinatorDialogDefault(DEFAULT_AGENTS, own, true)?.configId).toBe("dev3-never-ask|model=mock/model/1");
+		expect(coordinatorDialogDefault(DEFAULT_AGENTS, own, true, { foreignCode: true })?.configId).toBe(own.defaultLaunchConfigId);
+		expect(coordinatorDialogDefault(DEFAULT_AGENTS, own, true, { agentId: DEV3_AGENT_ID, configId: DEV3_MODE_ASK_CHANGES })?.configId).toBe(DEV3_MODE_ASK_CHANGES);
+		expect(migrationDev3Mode(own, false)).toBe(own.defaultLaunchConfigId);
+		expect(migrationDev3Mode(terminal, false)).toBe(DEV3_MODE_ASK_CHANGES);
+		expect(migrationDev3Mode({ ...own, defaultLaunchConfigId: DEV3_MODE_NEVER_ASK }, false, true)).toBe(DEV3_MODE_ASK_CHANGES);
 	});
 });

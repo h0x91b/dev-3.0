@@ -991,6 +991,10 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; model: HarnessModelRef | null };
 				response: HarnessComposerState;
 			};
+			setHarnessMode: {
+				params: { taskId: string; projectId: string; mode: import("../dev3-agent").Dev3Mode };
+				response: HarnessComposerState;
+			};
 			/** The effort for the variant's next turns (null: the account's default); stored in `Task.harnessThinkingLevel`. */
 			setHarnessThinkingLevel: {
 				params: { taskId: string; projectId: string; level: HarnessThinkingLevel | null };

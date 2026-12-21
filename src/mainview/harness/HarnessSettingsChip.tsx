@@ -1,3 +1,5 @@
+import type { Dev3Mode } from "../../shared/dev3-agent";
+import { HarnessPermissions } from "./HarnessPermissions";
 import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { HarnessComposerChoice, HarnessModelOption, HarnessModelRef, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { HarnessSignInKind } from "../../shared/harness-accounts";
@@ -40,6 +42,9 @@ function modelInfo(models: HarnessModelOption[] | null, model: HarnessModelRef |
 }
 
 interface HarnessSettingsChipProps {
+	mode?: Dev3Mode;
+	modeLocked?: boolean;
+	onMode: (mode: Dev3Mode) => Promise<void>;
 	account: { label: string | null; email: string | null; signIns?: HarnessSignInKind[] } | null;
 	choice: HarnessComposerChoice;
 	models: HarnessModelOption[] | null;
@@ -57,9 +62,9 @@ interface HarnessSettingsChipProps {
 
 /**
  * The composer's settings control (H8 item 5): the chip names the model and its effort; its popover holds the model,
- * the effort, the task's account (read-only: it is fixed at launch) and the chat's text size. The usage has its own meter.
+ * the effort, the task's account (read-only: it is fixed at launch) and the permissions and text size. The usage has its own meter.
  */
-function HarnessSettingsChip({ account, choice, models, modelsFailed, running, disabled, onOpen, onModel, onThinkingLevel, open, triggerClassName = "" }: HarnessSettingsChipProps) {
+function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, models, modelsFailed, running, disabled, onOpen, onModel, onThinkingLevel, open, triggerClassName = "" }: HarnessSettingsChipProps) {
 	const t = useT();
 	const [view, setView] = useState<"main" | "model">("main");
 	/** What the next open shows, set by a command; a plain click opens the main view. */
@@ -94,7 +99,7 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, running, d
 		}
 	}, [open?.n]);
 	// The kit caps the panel at the height it measured when placing it: anything that grows the content places it again.
-	useEffect(() => overlayKit().scheduleReposition(), [view, models, choice, running]);
+	useEffect(() => overlayKit().scheduleReposition(), [view, models, choice, running, mode, modeLocked]);
 
 	const picked = modelInfo(models, choice.model);
 	// The model the next turn runs: the pick, else the launch default, which `listHarnessModels` puts first.
@@ -295,6 +300,10 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, running, d
 							</>
 						)}
 						{running && <p className="border-t border-edge px-2.5 pb-1 pt-2 text-xs text-fg-2 text-pretty">{t("harness.settingsNextMessage")}</p>}
+						{mode && <>
+							<hr />
+							<HarnessPermissions mode={mode} locked={modeLocked} onMode={onMode} />
+						</>}
 						{/* How this device shows every dev3 chat, not a setting of the task: last, and it applies at once. */}
 						<hr />
 						<ChatTextSizeControl />

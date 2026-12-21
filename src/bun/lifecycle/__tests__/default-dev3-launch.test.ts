@@ -24,6 +24,22 @@ describe("a start on the Settings default when it is dev3", () => {
 		expect(adoptDefaultDev3Launch(todo, start).task.configId).toBe("dev3-never-ask");
 	});
 
+	it("defaults only starting coordinators to bypass, retaining explicit choices and foreign restrictions", () => {
+		setOwnHarnessEnabled(true);
+		settings.value = { defaultAgentId: "builtin-claude", defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: "dev3-ask-changes|model=mock/x" };
+		const coordinator: Task = { ...todo, taskType: "coordinator" };
+		expect(adoptDefaultDev3Launch(coordinator, start).task.configId).toBe("dev3-never-ask|model=mock/x");
+		const picked = (configId: string | null): LifecycleEvent => ({
+			type: "moveRequested", target: { status: "in-progress", customColumnId: null },
+			taskPatch: { agentId: "builtin-dev3", configId },
+		});
+		expect(adoptDefaultDev3Launch(coordinator, picked(null)).event).toMatchObject({ taskPatch: { configId: "dev3-never-ask" } });
+		expect(adoptDefaultDev3Launch(coordinator, picked("dev3-ask-changes")).task.configId).toBe("dev3-ask-changes");
+		expect(adoptDefaultDev3Launch({ ...coordinator, foreignCode: true }, picked("dev3-never-ask|model=mock/x")).task.configId).toBe("dev3-ask-changes|model=mock/x");
+		const existing = { ...coordinator, agentId: "builtin-dev3", configId: "dev3-ask-changes", worktreePath: "/existing" };
+		expect(adoptDefaultDev3Launch(existing, start)).toEqual({ task: existing, event: start });
+	});
+
 	it("leaves everything else alone: another default, a picked agent, a started task, a non-active target, an automation, the switch off", () => {
 		setOwnHarnessEnabled(true);
 		settings.value = { defaultAgentId: "builtin-claude", defaultLaunchAgentId: "builtin-dev3" };

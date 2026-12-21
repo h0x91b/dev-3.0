@@ -110,7 +110,7 @@ export interface HarnessTaskTurn {
 	/** The steers handed to this run that pi never took, asked once it ended: its `run-end` queues them again. */
 	undeliveredSteers?: () => readonly string[];
 	/** Park a batch with a call that can change things for the user's approval (H4b-2a). */
-	approvals?: boolean;
+	approvals?: HarnessTurnRequest["approvals"];
 	/** How long such a batch first waits for the user inside the turn (H4b-2b); 0 or absent parks at once. */
 	liveConfirmMs?: number;
 	/** The turn's live confirm opening and closing; answers go back through `worker.answerConfirm`. */
@@ -288,7 +288,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				skillPaths: [harnessSkillsDir(turn.dev3Home)],
 				...(turn.trustedExtensions?.length ? { trustedExtensions: turn.trustedExtensions } : {}),
 				...(turn.mcp?.servers.length ? { mcpServers: turn.mcp.servers, mcpSecrets: turn.mcp.secrets } : {}),
-				...(turn.approvals ? { approvals: true, ...(turn.liveConfirmMs ? { liveConfirmMs: turn.liveConfirmMs } : {}) } : {}),
+				...(turn.approvals ? { approvals: turn.approvals, ...(turn.liveConfirmMs ? { liveConfirmMs: turn.liveConfirmMs } : {}) } : {}),
 				...(decision ? { decision } : {}),
 				appendSystemPrompt: turn.appendSystemPrompt,
 				...(turn.handoffSummary ? { handoffSummary: turn.handoffSummary } : {}),

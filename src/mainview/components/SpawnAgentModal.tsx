@@ -4,12 +4,12 @@ import { focusHarnessChat } from "../harness/chat-selection";
 import { requestComposerEntry } from "../harness/composer-entry-focus";
 import { harnessConversationKey } from "../../shared/harness-chats";
 import { DEV3_AGENT_ID, isDev3Variant, withoutDev3Agent } from "../../shared/dev3-agent";
-import { coordinatorDev3Mode } from "../../shared/coordinator-launch";
+import { migrationDev3Mode } from "../../shared/coordinator-launch";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task } from "../../shared/types";
 import type { HandoffPreview, HandoffSourceOption, TaskHandoffOptions } from "../../shared/conversation-handoff-model";
 import { CONVERSATION_SOURCE_LABELS } from "../../shared/conversation-import-model";
 import { agentPromptMayHaveLanded } from "../../shared/agent-prompt-delivery";
-import { getTaskTitle } from "../../shared/types";
+import { getTaskTitle, isCoordinatorTask } from "../../shared/types";
 import { toast } from "../toast";
 import { launchFailureHintKey } from "../../shared/launch-failure";
 import { api } from "../rpc";
@@ -126,7 +126,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 			setGlobalSettings(gs);
 			if (migrate) {
 				setAgentId(DEV3_AGENT_ID);
-				setConfigId(coordinatorDev3Mode(gs));
+				setConfigId(migrationDev3Mode(gs, isCoordinatorTask(task), task.foreignCode));
 				return;
 			}
 
@@ -181,6 +181,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 								agents={migrate ? availableAgents.filter((agent) => agent.id === DEV3_AGENT_ID) : availableAgents}
 								agentId={agentId}
 								configId={configId}
+								foreignCode={task.foreignCode}
 								agentAvailability={agentAvailability}
 								onChange={(next) => {
 									if (next.agentId !== agentId) {

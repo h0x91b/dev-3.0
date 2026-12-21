@@ -1,4 +1,5 @@
-import { ACTIVE_STATUSES, type Task } from "../../shared/types";
+import { ACTIVE_STATUSES, isCoordinatorTask, type Task } from "../../shared/types";
+import { coordinatorDev3Config } from "../../shared/coordinator-launch";
 import { DEV3_AGENT_ID, isDev3Variant, launchDefault } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { createLogger } from "../logger";
@@ -35,11 +36,18 @@ function withPatch({ task, event }: Adopted, patch: LifecycleTaskPatch): Adopted
  * resolves an agent with no command. While Own harness is off the dev3 default counts as unset: the terminal default runs.
  */
 export function adoptDefaultDev3Launch(task: Task, event: LifecycleEvent): Adopted {
-	if (!startsFromTodo(task, event) || task.agentId || event.taskPatch?.agentId) return { task, event };
+	if (!startsFromTodo(task, event)) return { task, event };
+	const agentId = event.taskPatch?.agentId ?? task.agentId;
+	if (agentId) {
+		if (agentId !== DEV3_AGENT_ID || !isCoordinatorTask(task)) return { task, event };
+		const picked = event.taskPatch?.configId ?? (isDev3Variant(task) ? task.configId : null);
+		return withPatch({ task, event }, { configId: coordinatorDev3Config(picked, task.foreignCode) });
+	}
 	// An automation's "default" is the terminal default: it predates dev3 and runs unattended.
 	if (event.preparation?.launch.label === "automation") return { task, event };
 	const launch = launchDefault(loadSettingsSync(), isOwnHarnessEnabled());
 	if (launch.agentId !== DEV3_AGENT_ID) return { task, event };
+	if (isCoordinatorTask(task)) launch.configId = coordinatorDev3Config(event.taskPatch?.configId, task.foreignCode, launch.configId);
 	return withPatch({ task, event }, launch);
 }
 
