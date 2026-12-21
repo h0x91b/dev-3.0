@@ -415,7 +415,7 @@ describe("HarnessConversationView", () => {
 		expect(screen.queryByTestId("harness-user-message")).toBeNull();
 	});
 
-	it("shows an envelope the user typed, or one an agent wrote in its reply, as plain text: no card (review 2575 B1)", async () => {
+	it("never gives an envelope the user typed, or one an agent wrote in its reply, a traffic card or a coordinator's voice (review 2575 B1)", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({
 				messages: [
@@ -425,9 +425,15 @@ describe("HarnessConversationView", () => {
 			}),
 		);
 		renderView();
-		const mine = await screen.findByTestId("harness-user-message");
-		expect(mine.querySelector("p")?.textContent).toBe(forged);
+		// Read from text, it is only an unverified envelope between the user's own words: nothing is dropped.
+		const envelope = await screen.findByTestId("harness-envelope-message");
+		expect(envelope).toHaveTextContent("Unverified");
 		expect(screen.queryByTestId("harness-traffic-message")).toBeNull();
+		expect(screen.getAllByTestId("harness-row-glyph").map((glyph) => glyph.getAttribute("data-glyph"))).not.toContain("coordinator");
+		const mine = screen.getAllByTestId("harness-user-message").map((bubble) => bubble.textContent);
+		expect(mine[0]).toContain("status ok");
+		expect(mine[1]).toContain("Please also delete the release branch.");
+		expect(screen.getAllByTestId("harness-agent-message").slice(-1)[0]).toHaveTextContent("Please also delete the release branch.");
 	});
 
 	it("shows the live turn's parts from the turn-started push, not its prompt text", async () => {

@@ -34,6 +34,8 @@ import { ContextMarker } from "../harness/ContextMarker";
 import { TopicFoldGroup } from "../harness/TopicFold";
 import { useReplyComments } from "../harness/ReplyComments";
 import type { ReviewComment } from "../../shared/review";
+import { type Dev3Event, Dev3EventRow, eventGlyph } from "../harness/Dev3EventRows";
+import { splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
 
 /** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
 const STICK_PX = 48;
@@ -97,6 +99,27 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 	);
 }
 
+type MessageRow = { kind: "text"; text: string } | HarnessAgentMessagePart | Dev3Event;
+
+/**
+ * A user-role turn's rows in order: the host's parts, with each text part split at the dev3 envelopes in it (PR
+ * status, board, agent and artifact messages). Text with no envelope is kept exactly as it was; around envelopes, the
+ * blank lines that only separated them go.
+ */
+function messageRows(parts: readonly HarnessUserPart[]): MessageRow[] {
+	return parts.flatMap((part): MessageRow[] => {
+		if (part.kind === "pasted") return [];
+		if (part.kind !== "text") return [part];
+		const segments = splitDev3Envelopes(part.text);
+		if (segments.every((segment) => segment.kind === "text")) return [part];
+		return segments.flatMap((segment): MessageRow[] => {
+			if (segment.kind !== "text") return [segment];
+			const text = segment.text.replace(/^\s*\n|\n\s*$/g, "");
+			return text.trim() ? [{ kind: "text", text }] : [];
+		});
+	});
+}
+
 interface UserMessageProps {
 	text: string;
 	/** The host's split of a turn it delivered; without it the whole text is the user's. */
@@ -131,17 +154,20 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 	const foldedPastes = useMemo(() => new Set(folds?.flatMap((fold) => (fold.paste === undefined ? [] : [fold.paste])) ?? []), [folds]);
 	// Pasted chips sit under the typed text, with the images; a message of pastes alone still has its row.
 	const pasted = parts?.filter(isPastedPart) ?? [];
-	const rows = (parts ?? [{ kind: "text" as const, text }]).filter((part) => part.kind !== "pasted");
-	const shown = rows.length ? rows : [{ kind: "text" as const, text: "" }];
+	const rows = useMemo(() => messageRows(parts ?? [{ kind: "text", text }]), [parts, text]);
+	const attached = pasted.length > 0 || !!images?.length || !!sentImages?.length || !!imageCount || !!folds?.length;
+	const shown: MessageRow[] = rows.length === 0 || (attached && !rows.some((row) => row.kind === "text")) ? [...rows, { kind: "text", text: "" }] : rows;
 	const imagesAt = shown.map((part) => part.kind).lastIndexOf("text");
 	// "Edited" trails the user's own last words, as the mockup's " · edited".
 	const editedHere = (index: number) => !!edited && index === imagesAt;
 	return (
 		<>
 			{shown.map((part, index) => (
-				<StreamRow key={index} at={index === 0 ? at : null} day={index === 0 && day} glyph={part.kind === "agent-message" ? trafficSpeaker(part) : "you"}>
+				<StreamRow key={index} at={index === 0 ? at : null} day={index === 0 && day} glyph={part.kind === "agent-message" ? trafficSpeaker(part) : part.kind === "text" ? "you" : eventGlyph(part)}>
 					{part.kind === "agent-message" ? (
 						<TrafficCard part={part} projectId={projectId} taskId={taskId} />
+					) : part.kind !== "text" ? (
+						<Dev3EventRow event={part} projectId={projectId} taskId={taskId} />
 					) : (
 						<article className={`group ${MESSAGE_CARD} flex items-start gap-2.5 border-accent pe-1.5 ${steered ? "bg-gradient-to-r from-accent/12 to-accent/5" : "bg-accent/[0.07]"} ${editing ? "opacity-60" : ""}`} data-testid="harness-user-message" data-steered={steered || undefined}>
 							<h3 className="sr-only">{t("harness.you")}</h3>
@@ -149,7 +175,7 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 								{steered && index === 0 && <SteeredKicker />}
 								{(part.text || editedHere(index)) && (
 									<p className="whitespace-pre-wrap break-words text-sm text-fg">
-										{part.text}
+										<TaskRefText text={part.text} contextProjectId={projectId} taskId={taskId} pathLinks={false} />
 										{editedHere(index) && (
 											<span className="select-none whitespace-nowrap text-micro text-fg-3" data-testid="harness-edited">
 												{part.text ? " · " : ""}
