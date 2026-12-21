@@ -615,7 +615,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 						autoFocus
 						onClick={() => onRespond(false)}
 						disabled={launching}
-						className={`text-fg-3 hover:text-fg text-sm px-3 py-1.5 disabled:opacity-50 ${pressFeedback}`}
+						className={`px-4 py-2 text-sm whitespace-nowrap rounded-lg text-fg-2 hover:text-fg hover:bg-overlay-hover disabled:opacity-50 ${pressFeedback}`}
 					>
 						{t("agentLaunch.decline")}
 					</button>
@@ -628,7 +628,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 						disabled={launching || waitsForSettings || dev3Blocked}
 						aria-disabled={agentNotInstalled || undefined}
 						aria-describedby={agentNotInstalled && selectedAgent ? NOT_INSTALLED_ID : undefined}
-						className={`text-sm font-medium px-5 py-2 rounded-xl inline-flex items-center gap-2 ${pressFeedback} ${
+						className={`px-4 py-2 text-sm whitespace-nowrap rounded-lg inline-flex items-center gap-2 ${pressFeedback} ${
 							notReady
 								? "bg-elevated text-fg-muted border border-edge cursor-not-allowed"
 								: "bg-accent-fill hover:bg-accent-fill-hover text-white"
