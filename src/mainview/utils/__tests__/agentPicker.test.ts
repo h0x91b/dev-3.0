@@ -483,6 +483,17 @@ describe("resolveFavoriteChips", () => {
 		// Higher uses (the -xhigh entry) wins; its storedConfigId is the live id.
 		expect(chips[0].storedConfigId).toBe("claude-bypass-sonnet5-xhigh");
 	});
+
+	it("shows a favorite whose configId carries a live model, and keeps each saved effort as its own row", () => {
+		const dev3: CodingAgent = { id: "builtin-dev3", name: "dev3", baseCommand: "", configurations: [{ id: "dev3-never-ask", name: "Never ask" }] };
+		const live = "dev3-never-ask|model=anthropic/claude-opus-5-6";
+		const chips = resolveFavoriteChips(
+			[fav("builtin-dev3", live, 2, 0), { ...fav("builtin-dev3", live, 1, 0), harnessThinkingLevel: "high" }],
+			[dev3],
+		);
+		expect(chips.map((c) => [c.configId, c.harnessThinkingLevel])).toEqual([[live, undefined], [live, "high"]]);
+		expect(chips[0].label).toBe("dev3 · claude-opus-5-6 · Never ask");
+	});
 });
 
 describe("installedAgentsFirst", () => {

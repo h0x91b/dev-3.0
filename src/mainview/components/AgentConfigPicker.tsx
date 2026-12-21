@@ -1,7 +1,7 @@
 import { isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../../shared/agent-accounts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentCheckResult, AgentConfiguration, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
-import { isFavorite } from "../../shared/favorites";
+import { isFavorite, type FavoriteEffort } from "../../shared/favorites";
 import { useT } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { toast } from "../toast";
@@ -170,9 +170,9 @@ interface AgentConfigPickerProps {
 	showHarness?: boolean;
 	/** Current favorites (from GlobalSettings). Only read when `showFavorites`. */
 	favorites?: FavoriteAgentConfig[];
-	/** Toggle a favorite (add or remove) for the given pair. The parent persists
-	 *  via the `toggleFavoriteAgent` RPC and syncs its in-memory settings. */
-	onToggleFavorite?: (agentId: string, configId: string) => void;
+	/** Toggle a favorite (add or remove) for the given combo; `effort` is dev3's Effort row. The parent
+	 *  persists via the `toggleFavoriteAgent` RPC and syncs its in-memory settings. */
+	onToggleFavorite?: (agentId: string, configId: string, effort?: FavoriteEffort) => void;
 	/** Per-launch managed account selection for the account pill under Provider:
 	 *  `undefined` → the registry default; `null` → system login; string → account.
 	 *  Only meaningful together with `onAccountChange` (spawn surfaces). */
@@ -488,8 +488,12 @@ function AgentConfigPicker({
 
 	// Favorites quick-pick: ordered/resolved chips for the popover list + whether
 	// the current selection is itself starred (drives the trigger star fill).
-	const favoriteChips = showFavorites ? resolveFavoriteChips(favorites, agents) : [];
-	const currentIsFavorite = !!(agentId && configId && isFavorite(favorites, agentId, configId));
+	// The loaded live models name this harness's favorites the way its Model field does.
+	const chipAgents = storedAgent && liveModels ? agents.map((a) => (a === storedAgent ? withLiveModelConfigs(a, liveModels) : a)) : agents;
+	const favoriteChips = showFavorites ? resolveFavoriteChips(favorites, chipAgents) : [];
+	// Only a shown Effort row is part of the combo; everywhere else a favorite carries none.
+	const currentEffort: FavoriteEffort = wantsEffort ? thinkingLevel : null;
+	const currentIsFavorite = !!(agentId && configId && isFavorite(favorites, agentId, configId, currentEffort));
 
 	// Labels stay in the DOM even when the parent renders them once above a list
 	// of pickers: they are the controls' accessible names (Select renders a
@@ -748,19 +752,21 @@ function AgentConfigPicker({
 					chips={favoriteChips}
 					activeAgentId={agentId}
 					activeConfigId={configId}
+					activeEffort={currentEffort ?? null}
 					currentIsFavorite={currentIsFavorite}
 					canSaveCurrent={!!(agentId && configId)}
 					onToggleCurrent={() => {
-						if (agentId && configId) onToggleFavorite?.(agentId, configId);
+						if (agentId && configId) onToggleFavorite?.(agentId, configId, currentEffort);
 					}}
 					anchorEl={favCaretRef.current}
 					triggerRef={favCaretRef}
-					onApply={(a, c) => {
+					onApply={(chip) => {
 						modelPickedByHand.current = false;
-						emitSelection(a, c);
+						emitSelection(chip.agentId, chip.configId);
+						if (chip.agentId === DEV3_AGENT_ID) onThinkingLevelChange?.(chip.harnessThinkingLevel ?? null);
 						setFavMenuOpen(false);
 					}}
-					onRemove={(a, c) => onToggleFavorite?.(a, c)}
+					onRemove={(chip) => onToggleFavorite?.(chip.agentId, chip.storedConfigId, chip.harnessThinkingLevel)}
 					onClose={() => setFavMenuOpen(false)}
 				/>
 			)}

@@ -1,8 +1,9 @@
+import { isHarnessThinkingLevel, type HarnessThinkingLevel } from "./harness-conversation";
 import type { FavoriteAgentConfig } from "./types";
 
 /**
  * Pure operations on the user's favorite agent configurations (thin
- * `(agentId, configId)` pointers stored in `GlobalSettings.favorites`).
+ * `(agentId, configId[, effort])` pointers stored in `GlobalSettings.favorites`).
  *
  * These helpers are shared between the bun main process (toggle RPC + usage
  * increment) and the renderer (chip ordering). They never read the clock — the
@@ -13,17 +14,21 @@ import type { FavoriteAgentConfig } from "./types";
 /** Hard cap on stored favorites. Adding past this evicts (see toggleFavorite). */
 export const MAX_FAVORITES = 10;
 
-function samePair(f: FavoriteAgentConfig, agentId: string, configId: string): boolean {
-	return f.agentId === agentId && f.configId === configId;
+/** A dev3 effort as a favorite keys it: `null`/`undefined` (Default, or not dev3) both mean none. */
+export type FavoriteEffort = HarnessThinkingLevel | null | undefined;
+
+function samePair(f: FavoriteAgentConfig, agentId: string, configId: string, effort: FavoriteEffort): boolean {
+	return f.agentId === agentId && f.configId === configId && (f.harnessThinkingLevel ?? null) === (effort ?? null);
 }
 
-/** True when `(agentId, configId)` is already a favorite. */
+/** True when `(agentId, configId, effort)` is already a favorite. */
 export function isFavorite(
 	favorites: FavoriteAgentConfig[],
 	agentId: string,
 	configId: string,
+	effort?: FavoriteEffort,
 ): boolean {
-	return favorites.some((f) => samePair(f, agentId, configId));
+	return favorites.some((f) => samePair(f, agentId, configId, effort));
 }
 
 /**
@@ -39,11 +44,12 @@ export function toggleFavorite(
 	agentId: string,
 	configId: string,
 	now: number,
+	effort?: FavoriteEffort,
 ): FavoriteAgentConfig[] {
-	if (isFavorite(favorites, agentId, configId)) {
-		return favorites.filter((f) => !samePair(f, agentId, configId));
+	if (isFavorite(favorites, agentId, configId, effort)) {
+		return favorites.filter((f) => !samePair(f, agentId, configId, effort));
 	}
-	const entry: FavoriteAgentConfig = { agentId, configId, uses: 0, lastUsedAt: now };
+	const entry: FavoriteAgentConfig = { agentId, configId, uses: 0, lastUsedAt: now, ...(effort ? { harnessThinkingLevel: effort } : {}) };
 	if (favorites.length < MAX_FAVORITES) return [...favorites, entry];
 
 	// Full: evict the weakest existing entry (min uses, tie min lastUsedAt).
@@ -66,10 +72,11 @@ export function recordFavoriteUsage(
 	agentId: string,
 	configId: string,
 	now: number,
+	effort?: FavoriteEffort,
 ): FavoriteAgentConfig[] {
-	if (!isFavorite(favorites, agentId, configId)) return favorites;
+	if (!isFavorite(favorites, agentId, configId, effort)) return favorites;
 	return favorites.map((f) =>
-		samePair(f, agentId, configId) ? { ...f, uses: f.uses + 1, lastUsedAt: now } : f,
+		samePair(f, agentId, configId, effort) ? { ...f, uses: f.uses + 1, lastUsedAt: now } : f,
 	);
 }
 
@@ -96,6 +103,7 @@ export function sanitizeFavorites(raw: unknown): FavoriteAgentConfig[] | undefin
 			configId: r.configId,
 			uses: typeof r.uses === "number" && r.uses >= 0 ? r.uses : 0,
 			lastUsedAt: typeof r.lastUsedAt === "number" && r.lastUsedAt >= 0 ? r.lastUsedAt : 0,
+			...(isHarnessThinkingLevel(r.harnessThinkingLevel) ? { harnessThinkingLevel: r.harnessThinkingLevel } : {}),
 		});
 		if (out.length >= MAX_FAVORITES) break;
 	}

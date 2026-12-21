@@ -1,5 +1,7 @@
 # 125 — Favorite agent configurations: thin pointers with LFU-then-LRU eviction
 
+> Amended on 2026-12-21 by `decisions/2026/12/21/favorites-carry-dev3-effort.md`: a favorite may also carry dev3's effort (`harnessThinkingLevel`), part of its identity.
+
 ## Context
 
 Launching an agent means walking the three-level Provider → Model → Mode picker

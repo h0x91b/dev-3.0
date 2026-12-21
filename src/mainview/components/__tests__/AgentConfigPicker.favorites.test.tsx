@@ -214,7 +214,7 @@ describe("AgentConfigPicker — favorites", () => {
 		await user.click(trigger()!);
 		expect(saveRow()?.textContent).toContain("Save as favorite");
 		await user.click(saveRow()!);
-		expect(onToggleFavorite).toHaveBeenCalledWith("builtin-claude", "fable-auto-medium");
+		expect(onToggleFavorite).toHaveBeenCalledWith("builtin-claude", "fable-auto-medium", null);
 		// Saving must not dismiss the menu — the user sees the new entry appear.
 		expect(menu()).not.toBeNull();
 	});
@@ -232,7 +232,7 @@ describe("AgentConfigPicker — favorites", () => {
 		await user.click(trigger()!);
 		expect(saveRow()?.textContent).toContain("Remove favorite");
 		await user.click(saveRow()!);
-		expect(onToggleFavorite).toHaveBeenCalledWith("builtin-claude", "opus-bypass-xhigh");
+		expect(onToggleFavorite).toHaveBeenCalledWith("builtin-claude", "opus-bypass-xhigh", null);
 	});
 
 	it("disables the Save row when there is no current selection", async () => {
@@ -276,7 +276,7 @@ describe("AgentConfigPicker — favorites", () => {
 		await user.click(trigger()!);
 		const remove = within(menu()!).getByRole("button", { name: "Remove favorite" });
 		await user.click(remove);
-		expect(onToggleFavorite).toHaveBeenCalledWith("builtin-codex", "codex-default");
+		expect(onToggleFavorite).toHaveBeenCalledWith("builtin-codex", "codex-default", undefined);
 	});
 
 	it("applying a cross-harness favorite clears the previous harness's account (Claude ↔ Codex)", async () => {

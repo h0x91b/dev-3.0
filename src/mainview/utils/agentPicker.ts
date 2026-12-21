@@ -4,7 +4,8 @@ import { orderFavorites } from "../../shared/favorites";
 import { modelRolesForAgent, type CatalogProviderKind } from "../../shared/model-catalog";
 import { unconnectedRecommendations, type RecommendedModel } from "../../shared/recommended-models";
 import { AGENT_CHOSEN_MODEL_SLUGS, modelReleaseDate } from "../../shared/model-release-dates";
-import { isLiveModelConfig, parseLiveModelConfigId } from "../../shared/agent-live-models";
+import { findAgentConfig, isLiveModelConfig, parseLiveModelConfigId } from "../../shared/agent-live-models";
+import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { translate } from "../i18n";
 
 /**
@@ -408,6 +409,8 @@ export interface FavoriteChip {
 	storedConfigId: string;
 	/** "Provider · Model · Mode" label. */
 	label: string;
+	/** dev3's own harness: the effort saved with the combo (the menu names it). */
+	harnessThinkingLevel?: HarnessThinkingLevel;
 }
 
 /**
@@ -430,9 +433,9 @@ export function resolveFavoriteChips(
 		const agent = agents.find((a) => a.id === fav.agentId);
 		if (!agent) continue;
 		const resolvedConfigId = DEPRECATED_DEFAULT_CONFIG_REMAP[fav.configId] ?? fav.configId;
-		const config = agent.configurations.find((c) => c.id === resolvedConfigId);
+		const config = findAgentConfig(agent, resolvedConfigId);
 		if (!config) continue;
-		const key = `${agent.id} ${resolvedConfigId}`;
+		const key = `${agent.id} ${resolvedConfigId} ${fav.harnessThinkingLevel ?? ""}`;
 		if (seen.has(key)) continue;
 		seen.add(key);
 		chips.push({
@@ -440,6 +443,7 @@ export function resolveFavoriteChips(
 			configId: resolvedConfigId,
 			storedConfigId: fav.configId,
 			label: `${agent.name} · ${getModelGroupLabel(config)} · ${getModeLeafLabel(config)}`,
+			...(fav.harnessThinkingLevel ? { harnessThinkingLevel: fav.harnessThinkingLevel } : {}),
 		});
 	}
 	return chips;

@@ -31,7 +31,7 @@ import type { HarnessThinkingLevel } from "../../../shared/harness-conversation"
 import { I18nProvider } from "../../i18n";
 import { setStreamerMode } from "../../streamer-mode";
 import { DEV3_AGENT } from "../../../shared/dev3-agent";
-import type { CodingAgent } from "../../../shared/types";
+import type { CodingAgent, FavoriteAgentConfig } from "../../../shared/types";
 
 const claude: CodingAgent = { id: "builtin-claude", name: "Claude", baseCommand: "claude", configurations: [{ id: "c-default", name: "Default" }], defaultConfigId: "c-default" };
 const gemini: CodingAgent = { id: "builtin-gemini", name: "Gemini", baseCommand: "gemini", configurations: [{ id: "g-default", name: "Default" }], defaultConfigId: "g-default" };
@@ -172,7 +172,7 @@ describe("AgentConfigPicker — dev3", () => {
 		const reasoning = { selector: "anthropic/fable-5", provider: "anthropic", id: "fable-5", name: "Fable 5", thinkingLevels: ["off", "low", "high"] };
 		const plain = { selector: "openai-codex/gpt-6", provider: "openai-codex", id: "gpt-6", name: "GPT 6" };
 
-		function EffortHarness({ initial, level: start, onLevel, next, taskLevel }: { initial: AgentConfigSelection; level?: HarnessThinkingLevel | null; onLevel: (level: string | null | undefined) => void; next?: AgentConfigSelection[]; taskLevel?: HarnessThinkingLevel | null }) {
+		function EffortHarness({ initial, level: start, onLevel, next, taskLevel, favorites, onToggleFavorite }: { initial: AgentConfigSelection; level?: HarnessThinkingLevel | null; onLevel: (level: string | null | undefined) => void; next?: AgentConfigSelection[]; taskLevel?: HarnessThinkingLevel | null; favorites?: FavoriteAgentConfig[]; onToggleFavorite?: (agentId: string, configId: string, effort?: HarnessThinkingLevel | null) => void }) {
 			const [sel, setSel] = useState(initial);
 			const [level, setLevel] = useState<HarnessThinkingLevel | null | undefined>(start);
 			return (
@@ -194,6 +194,9 @@ describe("AgentConfigPicker — dev3", () => {
 							setLevel(picked);
 							onLevel(picked);
 						}}
+						showFavorites={!!favorites}
+						favorites={favorites}
+						onToggleFavorite={onToggleFavorite}
 					/>
 				</I18nProvider>
 			);
@@ -211,6 +214,32 @@ describe("AgentConfigPicker — dev3", () => {
 			await user.click(screen.getByRole("option", { name: "High" }));
 			expect(onLevel).toHaveBeenLastCalledWith("high");
 			expect(screen.getByLabelText("Effort")).toHaveTextContent("High");
+		});
+
+		it("saves a favorite with its effort and applies the saved effort back (favorites)", async () => {
+			const user = userEvent.setup();
+			getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [reasoning, plain] });
+			const onLevel = vi.fn();
+			const onToggleFavorite = vi.fn();
+			const live = "dev3-never-ask|model=anthropic/fable-5";
+			render(
+				<EffortHarness
+					initial={{ agentId: DEV3_AGENT.id, configId: live }}
+					level="high"
+					onLevel={onLevel}
+					favorites={[{ agentId: DEV3_AGENT.id, configId: live, uses: 1, lastUsedAt: 1, harnessThinkingLevel: "low" }]}
+					onToggleFavorite={onToggleFavorite}
+				/>,
+			);
+			expect(await screen.findByLabelText("Effort")).toHaveTextContent("High");
+			await user.click(screen.getByRole("button", { name: "Favorites" }));
+			await user.click(await screen.findByRole("menuitem", { name: /Save as favorite/ }));
+			expect(onToggleFavorite).toHaveBeenCalledWith(DEV3_AGENT.id, live, "high");
+			const saved = screen.getByRole("menuitemradio", { name: /Fable 5 · Never ask · Low/ });
+			expect(saved).toHaveAttribute("aria-checked", "false");
+			await user.click(saved);
+			expect(onLevel).toHaveBeenLastCalledWith("low");
+			expect(screen.getByLabelText("Effort")).toHaveTextContent("Low");
 		});
 
 		it("drops the pick for a model without levels and for another agent, so the launch keeps the task's own", async () => {

@@ -129,3 +129,30 @@ describe("sanitizeFavorites", () => {
 		expect(sanitizeFavorites(raw)).toHaveLength(MAX_FAVORITES);
 	});
 });
+
+describe("dev3 effort as part of a favorite", () => {
+	const live = "dev3-never-ask|model=anthropic/claude-opus-5-6";
+	it("keys a favorite on its effort: the same model at another effort is a separate favorite", () => {
+		let favs = toggleFavorite([], "builtin-dev3", live, 1, "high");
+		favs = toggleFavorite(favs, "builtin-dev3", live, 2, null);
+		expect(favs).toEqual([{ ...fav("builtin-dev3", live, 0, 1), harnessThinkingLevel: "high" }, fav("builtin-dev3", live, 0, 2)]);
+		expect(isFavorite(favs, "builtin-dev3", live, "high")).toBe(true);
+		expect(isFavorite(favs, "builtin-dev3", live, "low")).toBe(false);
+		expect(toggleFavorite(favs, "builtin-dev3", live, 3, "high")).toEqual([fav("builtin-dev3", live, 0, 2)]);
+	});
+
+	it("counts a launch only toward the favorite saved with that effort", () => {
+		const favs = [{ ...fav("builtin-dev3", live, 0, 0), harnessThinkingLevel: "high" as const }, fav("builtin-dev3", live, 0, 0)];
+		const next = recordFavoriteUsage(favs, "builtin-dev3", live, 9, "high");
+		expect(next.map((f) => f.uses)).toEqual([1, 0]);
+		expect(recordFavoriteUsage(favs, "builtin-dev3", live, 9, undefined).map((f) => f.uses)).toEqual([0, 1]);
+	});
+
+	it("keeps a known effort from disk and drops an unknown one", () => {
+		const raw = [
+			{ agentId: "builtin-dev3", configId: live, uses: 1, lastUsedAt: 1, harnessThinkingLevel: "xhigh" },
+			{ agentId: "builtin-dev3", configId: "dev3-never-ask", uses: 1, lastUsedAt: 1, harnessThinkingLevel: "turbo" },
+		];
+		expect(sanitizeFavorites(raw)?.map((f) => f.harnessThinkingLevel)).toEqual(["xhigh", undefined]);
+	});
+});

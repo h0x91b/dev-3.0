@@ -1,0 +1,18 @@
+# Favorites carry dev3's effort as part of their identity
+
+## Context
+
+`decisions/2026/07/11/agent-favorites.md` made a favorite a thin `(agentId, configId)` pointer. That holds for terminal agents, whose presets bake effort in ("Auto (Fable 5, Medium)"). dev3 Agent picks effort in a separate Effort row (`LaunchVariant.harnessThinkingLevel`), so a favorite could not remember it. Its model lives inside the configId (`<mode>|model=<provider>/<id>`), which `resolveFavoriteChips` matched only against static presets, so such favorites were saved but never listed.
+
+## Decision
+
+`FavoriteAgentConfig` gains an optional `harnessThinkingLevel`, and it is part of the identity: the same model at two efforts is two favorites (`samePair` in `src/shared/favorites.ts`). Absent means Default; the picker only passes an effort while its Effort row is shown. `resolveFavoriteChips` resolves through `findAgentConfig`, so model-carrying ids list. Applying a dev3 favorite sets the Effort row; usage counts per launch effort, including `addHarnessChat`. The dev3 sign-in account is deliberately not saved: it changes more often than model and effort and would make favorites go stale.
+
+## Risks
+
+An older app version on the same machine sanitizes favorites with its own field list and drops `harnessThinkingLevel` when it re-saves settings; the favorite survives as a Default-effort one. Each effort takes one of the 10 slots.
+
+## Alternatives considered
+
+- A separate favorites group at the top of the Model dropdown: rejected, a second surface for the same list, and a dropdown belongs to one harness while a favorite can switch harness.
+- Effort as a non-identity override (one favorite per model, last effort wins): rejected, users rotate one model at two efforts.
