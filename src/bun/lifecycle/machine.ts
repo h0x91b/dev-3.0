@@ -746,18 +746,21 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 			};
 		}
 		case "deleteRequested": {
+			const tearsDown = ACTIVE_STATUSES.has(state.column.status) || state.facts.hasWorktree;
 			const effects: LifecycleEffect[] = [
 				effect({ type: "clearTaskRuntime" }),
 				...(state.runtime.phase === "preparing"
 					? [effect({ type: "cancelPreparationProcesses" })]
 					: []),
 				effect({ type: "releasePorts" }),
+				// Teardown takes seconds: show "Shutting down" now, as cancel does, so the delete never looks ignored.
+				...(tearsDown ? [effect({ type: "push", message: "taskUpdated", view: "shuttingDown" })] : []),
 				effect({ type: "gracefulAgentExit" }),
 				// A failed terminal teardown aborts before cleanup, workspace removal,
 				// and the record delete — the task stays deletable once the tree is gone.
 				effect({ type: "destroyTaskPty" }, "abort"),
 			];
-			if (ACTIVE_STATUSES.has(state.column.status) || state.facts.hasWorktree) {
+			if (tearsDown) {
 				effects.push(
 					effect({ type: "killDevServer" }),
 					effect({

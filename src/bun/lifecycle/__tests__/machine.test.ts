@@ -579,6 +579,8 @@ describe("task lifecycle transition table", () => {
 			expect(effects.find((e) => e.type === "removeTaskWorkspace")).toMatchObject({ allowDerivedPath: true });
 			const plain = transition(state("todo", { facts: { hasWorktree: false, usesWorktrees: false, hasPrIdentity: false, peerReviewEnabled: true } }), { type: "deleteRequested" });
 			expect(plain.effects.some((e) => e.type === "removeTaskWorkspace")).toBe(false);
+			// Nothing slow to wait for, so no "Shutting down" flash before the card disappears.
+			expect(plain.effects).not.toContainEqual(expect.objectContaining({ view: "shuttingDown" }));
 		}
 	});
 
@@ -763,6 +765,7 @@ describe("task lifecycle transition table", () => {
 			"clearTaskRuntime",
 			"cancelPreparationProcesses",
 			"releasePorts",
+			"push",
 			"gracefulAgentExit",
 			"destroyTaskPty",
 			"killDevServer",
@@ -772,6 +775,8 @@ describe("task lifecycle transition table", () => {
 			"deleteTaskRecord",
 			"push",
 		]);
+		// The slow teardown shows as "Shutting down" at once, as on cancel, so the delete never looks ignored.
+		expect(result.effects[3]).toMatchObject({ message: "taskUpdated", view: "shuttingDown" });
 		expect(result.effects.find((effect) => effect.type === "runCleanupScript")).toMatchObject({
 			allowDerivedPath: true,
 		});
