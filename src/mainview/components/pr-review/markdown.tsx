@@ -447,7 +447,7 @@ export function HarnessReplyMarkdown({
 		<TaskRefScopeContext.Provider value={scope}>
 			<ReplyImagesContext.Provider value={images}>
 				<div
-					className={`dev3-pr-md dev3-task-desc-md dev3-reply-md min-w-0 leading-relaxed ${compact ? `dev3-reply-compact text-xs ${COMPACT_TONE[compact]}` : "text-sm text-fg"}`}
+					className={`dev3-pr-md dev3-task-desc-md dev3-reply-md min-w-0 leading-relaxed ${compact ? `dev3-reply-compact text-xs ${COMPACT_TONE[compact]}` : "font-mono text-chat text-fg"}`}
 					data-testid="harness-reply-markdown"
 					{...(quotable && { [REPLY_QUOTE_ATTR]: "", [REPLY_STREAMING_ATTR]: streaming ? "true" : "false" })}
 				>

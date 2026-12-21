@@ -713,6 +713,9 @@ const common = {
 	"command.goBack": "Назад",
 	"command.goForward": "Вперёд",
 	"command.themeLight": "Тема: светлая",
+	"command.conversationTextLarger": "Текст разговора: крупнее",
+	"command.conversationTextSmaller": "Текст разговора: мельче",
+	"command.conversationTextReset": "Текст разговора: сбросить до 100%",
 	"command.themeDark": "Тема: тёмная",
 	"command.themeAuto": "Тема: системная",
 	// Identical across locales on purpose — see the en/common.ts note: the target

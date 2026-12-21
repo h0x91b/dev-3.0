@@ -658,6 +658,9 @@ const common = {
 	"command.goBack": "Atrás",
 	"command.goForward": "Adelante",
 	"command.themeLight": "Tema: claro",
+	"command.conversationTextLarger": "Texto de la conversación: más grande",
+	"command.conversationTextSmaller": "Texto de la conversación: más pequeño",
+	"command.conversationTextReset": "Texto de la conversación: restablecer al 100%",
 	"command.themeDark": "Tema: oscuro",
 	"command.themeAuto": "Tema: sistema",
 	// Idénticas en todos los idiomas a propósito — ver la nota en en/common.ts: el

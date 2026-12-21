@@ -39,6 +39,8 @@ import { useReplyComments } from "../harness/ReplyComments";
 import type { ReviewComment } from "../../shared/review";
 import { type Dev3Event, Dev3EventRow, eventGlyph } from "../harness/Dev3EventRows";
 import { splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
+import { chatTextScaleStyle, useChatTextScale } from "../harness/chat-text-size";
+import { captureReadingAnchor, type ReadingAnchor, restoreReadingAnchor } from "../harness/reading-anchor";
 
 /** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
 const STICK_PX = 48;
@@ -96,7 +98,7 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 				{role && <span className={`shrink-0 rounded-full px-1.5 py-px text-dense font-semibold uppercase tracking-wide ${tone.pill}`}>{roleKey ? t(roleKey) : role}</span>}
 			</h3>
 			{part.subject && <p className="mt-1 text-sm font-medium text-fg text-pretty">{part.subject}</p>}
-			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg-2">
+			<p className="mt-1 whitespace-pre-wrap break-words font-mono text-chat text-fg-2">
 				<TaskRefText text={part.body} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} />
 			</p>
 		</article>
@@ -178,7 +180,7 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 							<div className="min-w-0 flex-1">
 								{steered && index === 0 && <SteeredKicker />}
 								{(part.text || editedHere(index)) && (
-									<p className="whitespace-pre-wrap break-words text-sm text-fg">
+									<p className="whitespace-pre-wrap break-words font-mono text-chat text-fg">
 										<TaskRefText text={part.text} contextProjectId={projectId} taskId={taskId} pathLinks={false} />
 										{editedHere(index) && (
 											<span className="select-none whitespace-nowrap text-micro text-fg-3" data-testid="harness-edited">
@@ -697,7 +699,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 			<article className="group/turn flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
 				<h3 className="sr-only">{t("harness.agent")}</h3>
 				{shown}
-				{error && <p className="text-xs text-danger">{t("harness.replyFailed", { error })}</p>}
+				{error && <p className={`${HARNESS_MEASURE} text-sm-plus text-danger`}>{t("harness.replyFailed", { error })}</p>}
 				{/* With figures, the footer says it was stopped and after how long: one line, not two. */}
 				{stopped && !turnStats && <p className="text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
 				{dropped && <ContextMarker label={t("harness.droppedFromContext")} testId="harness-dropped" />}
@@ -1055,9 +1057,11 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	};
 
 	const observer = useRef<ResizeObserver | null>(null);
+	const contentRef = useRef<HTMLDivElement | null>(null);
 	const followContent = useCallback((content: HTMLDivElement | null) => {
 		observer.current?.disconnect();
 		observer.current = null;
+		contentRef.current = content;
 		if (!content) return;
 		observer.current = new ResizeObserver(() => {
 			const el = scrollRef.current;
@@ -1065,6 +1069,22 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		});
 		observer.current.observe(content);
 	}, []);
+
+	// A new text size reflows every row: a reader up in the history keeps their line (the bottom follows itself).
+	// Measured while rendering, the one moment the DOM still shows the old size.
+	const textScale = useChatTextScale();
+	const shownScale = useRef(textScale);
+	const readingAnchor = useRef<ReadingAnchor | null>(null);
+	if (textScale !== shownScale.current && !readingAnchor.current && !stuckRef.current && scrollRef.current && contentRef.current) {
+		readingAnchor.current = captureReadingAnchor(scrollRef.current, contentRef.current);
+	}
+	useLayoutEffect(() => {
+		if (textScale === shownScale.current) return;
+		shownScale.current = textScale;
+		const anchor = readingAnchor.current;
+		readingAnchor.current = null;
+		if (anchor && scrollRef.current) restoreReadingAnchor(scrollRef.current, anchor);
+	}, [textScale]);
 
 	const jumpToLatest = () => {
 		const el = scrollRef.current;
@@ -1291,7 +1311,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 						</div>
 					) : (
 						// The stream rows' container (StreamRow). Its size containment also makes it the containing block of fixed descendants: portal a popover.
-						<div ref={followContent} className={`${HARNESS_COLUMN} flex flex-col gap-5 py-5 [container-type:inline-size]`}>
+						<div ref={followContent} className={`${HARNESS_COLUMN} flex flex-col gap-5 py-5 [container-type:inline-size]`} style={chatTextScaleStyle(textScale)} data-testid="harness-stream">
 							{handoff && (
 								<ConversationHandoff handoff={handoff} onToggle={(open) => {
 									const el = scrollRef.current;

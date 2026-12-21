@@ -3,6 +3,7 @@ import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { createContext, memo, type ReactNode, useContext, useEffect, useId, useState } from "react";
 import type { HarnessToolResult } from "../../shared/harness-conversation";
 import Tooltip from "../components/Tooltip";
+import { HARNESS_MEASURE, HARNESS_NO_FIT } from "./column";
 import { ContextMarker } from "./ContextMarker";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
@@ -210,7 +211,8 @@ export function ToolHeadline({ name, args, result, state, wrap = false }: Pick<T
 		<>
 			<StatusGlyph state={state} />
 			<span className="shrink-0 rounded-md bg-edge/30 px-1.5 py-px font-mono text-micro font-semibold leading-4 text-fg-2">{visibleApprovalText(name)}</span>
-			<span className={`min-w-0 flex-1 font-mono text-xs text-fg ${wrap ? "break-all font-semibold" : "truncate"}`}>
+			{/* `wrap` is the dock tab's heading, which keeps the inspector's 12 px; a row in the stream reads at 13 px. */}
+			<span className={`min-w-0 flex-1 font-mono text-fg ${wrap ? "break-all text-xs font-semibold" : "truncate text-sm-plus"}`}>
 				{word && <span className="sr-only">{word}: </span>}
 				{toolSummary(name, args)}
 			</span>
@@ -412,7 +414,7 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 				>
 					<StatusGlyph state={state} />
 					<span className="rounded-md bg-edge/30 px-1.5 py-px font-mono text-micro font-semibold leading-4 text-fg-2">{visibleApprovalText(name)}</span>
-					<span className="min-w-0 truncate font-mono text-xs text-fg">
+					<span className="min-w-0 truncate font-mono text-sm-plus text-fg">
 						{word && <span className="sr-only">{word}: </span>}
 						{toolSummary(name, args)}
 					</span>
@@ -434,8 +436,8 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 						chevron
 					)}
 				</button>
-				{failureLine && <p className="truncate pb-1 pl-[2.125rem] pr-2 font-mono text-xs text-danger" data-testid="harness-tool-failure">{visibleBidi(failureLine)}</p>}
-				{latestLine && <p className="truncate pb-1 pl-[2.125rem] pr-2 font-mono text-xs text-fg-3" data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
+				{failureLine && <p className={`${HARNESS_NO_FIT} truncate pb-1 pl-[2.125rem] pr-2 font-mono text-sm-plus text-danger`} data-testid="harness-tool-failure">{visibleBidi(failureLine)}</p>}
+				{latestLine && <p className={`${HARNESS_NO_FIT} truncate pb-1 pl-[2.125rem] pr-2 font-mono text-sm-plus text-fg-3`} data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
 				{body}
 			</div>
 		);
@@ -462,8 +464,8 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 				{/* The chevron promises an inline body; a row that opens a tab has none. */}
 				{!asTab && chevron}
 			</button>
-			{failureLine && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-danger" data-testid="harness-tool-failure">{visibleBidi(failureLine)}</p>}
-			{latestLine && <p className="truncate px-2.5 pb-1.5 font-mono text-xs text-fg-3" data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
+			{failureLine && <p className={`${HARNESS_NO_FIT} truncate px-2.5 pb-1.5 font-mono text-sm-plus text-danger`} data-testid="harness-tool-failure">{visibleBidi(failureLine)}</p>}
+			{latestLine && <p className={`${HARNESS_NO_FIT} truncate px-2.5 pb-1.5 font-mono text-sm-plus text-fg-3`} data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
 			{body}
 		</div>
 	);
@@ -486,7 +488,7 @@ export const ThinkingCard = memo(function ThinkingCard({ text, projectId, taskId
 	const [locale] = useLocale();
 	const bodyId = useId();
 	const [open, setOpen] = useState(false);
-	if (redacted) return <p className="text-xs text-fg-muted" data-testid="harness-thinking-hidden">{t("harness.thinkingHidden")}</p>;
+	if (redacted) return <p className="text-sm-plus text-fg-muted" data-testid="harness-thinking-hidden">{t("harness.thinkingHidden")}</p>;
 	const label = streaming ? t("harness.thinking") : durationMs !== undefined ? t("harness.thoughtFor", { duration: formatDuration(durationMs, locale, { whole: true }) }) : t("harness.thought");
 	return (
 		<div className="min-w-0" data-testid="harness-thinking">
@@ -495,7 +497,7 @@ export const ThinkingCard = memo(function ThinkingCard({ text, projectId, taskId
 				aria-expanded={open}
 				aria-controls={bodyId}
 				onClick={() => setOpen((value) => !value)}
-				className="group/think -mx-1 flex min-h-7 items-center gap-1.5 rounded-md px-1 text-xs italic text-fg-3 transition-colors hover:text-fg-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
+				className={`group/think -mx-1 flex min-h-7 ${HARNESS_MEASURE} items-center gap-1.5 rounded-md px-1 text-sm-plus italic text-fg-3 transition-colors hover:text-fg-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]`}
 			>
 				<HarnessIcon name="sparkles" className={`size-3.5 shrink-0 ${streaming ? "motion-safe:animate-pulse" : ""}`} />
 				{label}

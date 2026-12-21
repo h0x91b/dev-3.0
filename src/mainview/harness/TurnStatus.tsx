@@ -2,6 +2,7 @@ import { HarnessIcon } from "./HarnessIcon";
 import { useEffect, useState } from "react";
 import type { HarnessTurnStats } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
+import { HARNESS_FIT } from "./column";
 import { formatTokens, formatUsd } from "./composer-commands";
 import { cachedPercent, formatClock, turnTokens, workMs } from "./turn-figures";
 
@@ -87,7 +88,7 @@ export function TurnStatus({ label, stats, receivedAt }: TurnStatusProps) {
 	const time = (stats ? workMs(stats) : 0) + performance.now() - receivedAt;
 	return (
 		<p
-			className="flex min-w-0 items-center gap-3 rounded-[10px] bg-accent/[0.08] px-3 py-2 text-sm-plus tabular-nums"
+			className={`flex ${HARNESS_FIT} items-center gap-3 rounded-[10px] bg-accent/[0.08] px-3 py-2 text-sm-plus tabular-nums`}
 			data-testid="harness-working"
 			title={stats ? turnDetail(t, stats) : undefined}
 		>

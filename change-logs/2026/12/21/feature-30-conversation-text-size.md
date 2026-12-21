@@ -1,0 +1,3 @@
+Short: Choose the dev3 conversation's text size
+
+A dev3 conversation now reads in your terminal's monospace font at a slightly larger 15 px, with 13 px tool rows, and folded tool calls, thoughts and errors line up with the replies instead of stretching across a wide pane. Its text size is yours to set from the composer's settings chip with the same A− / 100% / A+ steps (80–150%) as dev3 artifacts, or from the command palette; it scales the replies, your messages, code, tables, tool output, dev3 blocks and the message box together, applies at once to every dev3 conversation on this device, and leaves app zoom, the terminal and artifacts untouched.
