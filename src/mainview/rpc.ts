@@ -700,8 +700,8 @@ function initBrowserApi(): ApiShape {
 		// attaches to the same-origin upgrade request automatically.
 		async getPtyUrl(params: { taskId: string; resume?: boolean }) {
 			const result = await rpcRequest("getPtyUrl", params);
-			// If the server signals a recoverable session, pass it through
-			if (result && typeof result === "object" && "recoverable" in result) {
+			// A recovery offer or an ended session passes through; only a URL is rebuilt for this transport.
+			if (result && typeof result === "object" && ("recoverable" in result || "ended" in result)) {
 				return result;
 			}
 			// Otherwise build our own WS URL for the browser transport

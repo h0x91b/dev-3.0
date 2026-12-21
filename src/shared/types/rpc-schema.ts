@@ -1262,7 +1262,9 @@ export type AppRPCSchema = {
 				// a hibernated task is never auto-restored just by opening it.
 				response:
 					| { url: string }
-					| { recoverable: true; sessionState: TaskSessionState; hibernated?: true };
+					| { recoverable: true; sessionState: TaskSessionState; hibernated?: true }
+					// A chat is primary and the terminal session is gone: nothing was restored or launched.
+					| { ended: true };
 			};
 			getPanePtyUrl: {
 				params: { taskId: string; paneId: string };

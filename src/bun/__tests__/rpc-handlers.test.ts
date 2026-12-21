@@ -8875,6 +8875,46 @@ describe("handlers.getPtyUrl", () => {
 		expect(result).toEqual({ recoverable: true, sessionState });
 	});
 
+	describe("once a dev3 chat is primary", () => {
+		const chat = { id: "c1", configId: "dev3-never-ask", accountId: "a", accountLabel: "A" };
+		const arrange = (overrides: Partial<Task>, tmuxAlive = false) => {
+			const project = makeProject();
+			vi.mocked(pty.hasSession).mockReturnValue(false);
+			vi.mocked(pty.tmuxSessionExists).mockResolvedValue(tmuxAlive);
+			vi.mocked(pty.getPtyPort).mockReturnValue(9999);
+			vi.mocked(data.loadProjects).mockResolvedValue([project]);
+			vi.mocked(data.getTask).mockResolvedValue(makeTask({ status: "in-progress", worktreePath: "/tmp/wt", harnessChats: [chat], primaryChatId: "c1", ...overrides }));
+		};
+		beforeEach(() => setOwnHarnessEnabled(true));
+		afterEach(() => setOwnHarnessEnabled(false));
+
+		it.each([
+			["with stored panes", { panes: [{ agentCmd: "claude", sessionId: "sid-1", agentId: "builtin-claude", configId: "c" }] }],
+			["without stored panes", undefined],
+		])("answers ended for a gone terminal %s, restoring and launching nothing", async (_label, sessionState) => {
+			arrange({ sessionState });
+			expect(await handlers.getPtyUrl({ taskId: "task-1" })).toEqual({ ended: true });
+			expect(pty.createSession).not.toHaveBeenCalled();
+		});
+
+		it("still attaches to a live tmux session", async () => {
+			arrange({}, true);
+			expect(await handlers.getPtyUrl({ taskId: "task-1" })).toEqual({ url: expect.stringContaining("session=task-1") });
+		});
+
+		it("restores as before when the harness is off, so the terminal is primary again", async () => {
+			arrange({});
+			setOwnHarnessEnabled(false);
+			expect(await handlers.getPtyUrl({ taskId: "task-1" })).toEqual({ url: expect.stringContaining("session=task-1") });
+			expect(pty.createSession).toHaveBeenCalled();
+		});
+
+		it("lets an explicit resume through", async () => {
+			arrange({});
+			expect(await handlers.getPtyUrl({ taskId: "task-1", resume: true })).toEqual({ url: expect.stringContaining("session=task-1") });
+		});
+	});
+
 	it.each([
 		["reconnecting to a live tmux session", true, expect.stringContaining("/gone")],
 		["launching a fresh session", false, expect.any(String)],

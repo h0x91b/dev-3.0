@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import type { Dispatch, DragEvent, MutableRefObject } from "react";
 import { ACTIVE_STATUSES, type CodingAgent, type Project, type Task } from "../../shared/types";
 import { harnessConversationKey } from "../../shared/harness-chats";
-import { useWorkspaceChats } from "../harness/chat-selection";
+import { markTaskTerminalEnded, useWorkspaceChats } from "../harness/chat-selection";
 import { useAgents } from "../hooks/useAgents";
 import { TaskAgentTabs, agentTabId } from "./TaskAgentTabs";
 import { isDev3Variant } from "../../shared/dev3-agent";
@@ -106,9 +106,12 @@ function TaskWorkspacePane({
 	// remount because that would mutate user-owned tmux state.
 	// A dev3 task has no terminal: its agent runs inside dev3.
 	const standalone = isDev3Variant(task);
-	const { chats, chat } = useWorkspaceChats(task);
+	const { chats, chat, primary: chatPrimary, terminal, reopened } = useWorkspaceChats(task);
 	const tabbed = !!chats?.length && !!task && !task.hibernated && !task.preparing && !task.shuttingDown && ACTIVE_STATUSES.includes(task.status);
 	const selected = tabbed ? chat : undefined;
+	// Once a chat took over, the terminal is optional: its end never offers to close the task or revives its agent.
+	const secondary = tabbed ? chatPrimary : undefined;
+	const terminalMounted = !secondary || terminal !== "ended";
 	const conversationKey = harnessConversationKey(taskId, selected?.id);
 	const harness = standalone || !!selected;
 	const agents = useAgents(selected?.handoff !== undefined);
@@ -148,7 +151,9 @@ function TaskWorkspacePane({
 
 	return (
 		<div ref={workspaceRef} className="relative flex h-full w-full flex-col overflow-hidden" data-task-workspace={taskId} data-help-id={immersive ? undefined : "terminal.task"} data-tour-anchor={immersive ? undefined : "task.terminal"}>
-			{tabbed && !inlineDiffRequest && <TaskAgentTabs key={task.id} task={task} chats={chats} selected={selected} dispatch={dispatch} />}
+			{tabbed && !inlineDiffRequest && (
+				<TaskAgentTabs key={task.id} task={task} chats={chats} selected={selected} primary={secondary} terminal={secondary ? terminal : "shown"} dispatch={dispatch} />
+			)}
 			<div
 				className={inlineDiffRequest ? "hidden" : "relative flex min-h-0 min-w-0 flex-1"}
 				// A dev3 task has no worktree upload: a file that misses the conversation and lands on the dock must not
@@ -187,7 +192,7 @@ function TaskWorkspacePane({
 						)}
 					</div>
 				)}
-				{!standalone && (
+				{!standalone && terminalMounted && (
 					<div {...panel()} inert={!!selected} className={selected ? "hidden" : "flex min-w-0 min-h-0 flex-1 flex-col"}>
 						<TerminalCompanion
 							projectId={projectId}
@@ -208,6 +213,9 @@ function TaskWorkspacePane({
 								dispatch={dispatch}
 								hideInfoPanel
 								background={!!selected}
+								secondary={!!secondary}
+								reopened={reopened}
+								onEnded={secondary ? () => markTaskTerminalEnded(taskId, secondary.id) : undefined}
 							/>
 						</TerminalCompanion>
 						{yazi.dialog}

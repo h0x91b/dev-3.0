@@ -1044,6 +1044,14 @@ describe("isTaskAgentExited / isTaskAgentless — a terminal that outlived its a
 		expect(isTaskDisconnected(exited())).toBe(false);
 	});
 
+	it("never counts a task whose dev3 chat is primary as agentless, whatever its terminal did", () => {
+		expect(isTaskAgentless(exited({ primaryChatId: "c1" }))).toBe(false);
+		const gone = exited({ agentExitedAt: undefined, runtimeState: { runtime: "idle", updatedAt: 1 } });
+		expect(isTaskAgentless(gone)).toBe(true);
+		expect(isTaskAgentless({ ...gone, primaryChatId: "c1" })).toBe(false);
+		expect(isTaskWorking({ ...gone, primaryChatId: "c1" })).toBe(true);
+	});
+
 	it("leaves a task with a live agent (no mark) alone", () => {
 		expect(isTaskAgentExited(exited({ agentExitedAt: undefined }))).toBe(false);
 		expect(isTaskAgentless(exited({ agentExitedAt: undefined }))).toBe(false);

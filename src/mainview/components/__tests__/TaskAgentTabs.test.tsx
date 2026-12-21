@@ -4,7 +4,7 @@ import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
 import { harnessConversationKey } from "../../../shared/harness-chats";
 import type { HarnessConversation } from "../../../shared/harness-conversation";
 import type { Task } from "../../../shared/types";
-import { focusHarnessChat } from "../../harness/chat-selection";
+import { _resetHarnessChatSelectionForTests, focusHarnessChat } from "../../harness/chat-selection";
 import { _resetComposerMemory } from "../../harness/HarnessComposer";
 import { HARNESS_EVENT } from "../../harness/useHarnessConversation";
 import { fetchPaneState } from "../../pane-state-bus";
@@ -35,7 +35,17 @@ const request = vi.hoisted(() => ({
 const confirm = vi.hoisted(() => vi.fn());
 vi.mock("../../confirm", () => ({ confirm }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false, getRpcConnectionState: () => "connected" }));
-vi.mock("../TaskTerminal", () => ({ default: () => <div data-testid="tmux" /> }));
+const terminal = vi.hoisted(() => ({ props: null as null | { secondary?: boolean; reopened?: boolean; onEnded?: () => void }, mounts: 0 }));
+vi.mock("../TaskTerminal", async () => {
+	const { useEffect } = await import("react");
+	return {
+		default: (props: NonNullable<typeof terminal.props>) => {
+			terminal.props = props;
+			useEffect(() => { terminal.mounts += 1; }, []);
+			return <div data-testid="tmux" />;
+		},
+	};
+});
 installImmediateIntersectionObserver();
 
 const ids = { projectId: "project", taskId: "example" };
@@ -82,6 +92,9 @@ beforeEach(async () => {
 	vi.clearAllMocks();
 	sessionStorage.clear();
 	_resetComposerMemory();
+	_resetHarnessChatSelectionForTests();
+	terminal.props = null;
+	terminal.mounts = 0;
 	focusHarnessChat(task.id, null);
 	await installTaskPanelBuiltins();
 	request.getAgents.mockResolvedValue([{ id: DEV3_AGENT_ID }]);
@@ -305,3 +318,76 @@ it("ignores a removed chat and falls back to the original terminal when the harn
 	expect(request.getHarnessConversation).not.toHaveBeenCalled();
 	expect(screen.getByTestId("tmux").closest("[inert]")).toBeNull();
 });
+
+const tabNames = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
+
+describe("a chat that took over from the terminal", () => {
+	const migrated = { ...task, primaryChatId: "second" };
+
+	it("leads with the primary chat and opens it when this window made no choice", async () => {
+		_resetHarnessChatSelectionForTests();
+		sessionStorage.clear();
+		mount(migrated);
+		await screen.findByRole("tab", { name: "dev3 Agent 2 Primary", selected: true });
+		expect(tabNames()).toEqual(["dev3 Agent 2Primary", "dev3 Agent 1", "Terminal"]);
+		expect(await composer()).toBeInTheDocument();
+		expect(terminal.props).toMatchObject({ secondary: true, reopened: false });
+	});
+
+	it("keeps the terminal first and selected while it is still primary", async () => {
+		_resetHarnessChatSelectionForTests();
+		sessionStorage.clear();
+		mount();
+		await screen.findByRole("tab", { name: "Terminal Primary", selected: true });
+		expect(tabNames()).toEqual(["TerminalPrimary", "dev3 Agent 1", "dev3 Agent 2"]);
+		expect(terminal.props).toMatchObject({ secondary: false });
+		expect(screen.queryByRole("button", { name: "Hide terminal" })).toBeNull();
+	});
+
+	it("drops an ended terminal for the primary chat without lifecycle offers, and reopens it only on request", async () => {
+		const user = userEvent.setup();
+		mount(migrated);
+		await screen.findByRole("tab", { name: "Terminal", selected: true });
+		act(() => terminal.props?.onEnded?.());
+		await screen.findByRole("tab", { name: "dev3 Agent 2 Primary", selected: true });
+		expect(screen.queryByRole("tab", { name: "Terminal" })).toBeNull();
+		expect(screen.queryByTestId("tmux")).toBeNull();
+		expect(screen.queryByText(/Complete|Cancel Task|Resume/)).toBeNull();
+		expect(request.setPrimaryChat).not.toHaveBeenCalled();
+		expect(request.stopFormerPrimary).not.toHaveBeenCalled();
+		expect(await composer()).toBeEnabled();
+		await user.click(screen.getByRole("button", { name: "Show terminal" }));
+		await screen.findByRole("tab", { name: "Terminal", selected: true });
+		expect(terminal.props).toMatchObject({ secondary: true, reopened: true });
+		expect(terminal.mounts).toBe(2);
+	});
+
+	it("hides a running terminal without stopping anything and brings it back", async () => {
+		const user = userEvent.setup();
+		mount(migrated);
+		await screen.findByRole("tab", { name: "Terminal", selected: true });
+		const mounted = screen.getByTestId("tmux");
+		await user.click(screen.getByRole("button", { name: "Hide terminal" }));
+		await screen.findByRole("tab", { name: "dev3 Agent 2 Primary", selected: true });
+		expect(screen.queryByRole("tab", { name: "Terminal" })).toBeNull();
+		expect(screen.getByTestId("tmux")).toBe(mounted);
+		expect(request.stopFormerPrimary).not.toHaveBeenCalled();
+		expect(request.abortHarnessTurn).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Show terminal" }));
+		await screen.findByRole("tab", { name: "Terminal", selected: true });
+		expect(screen.getByTestId("tmux")).toBe(mounted);
+	});
+
+	it("keeps a chat the user is reading when the terminal ends behind it", async () => {
+		focusHarnessChat(task.id, "first");
+		mount(migrated);
+		await typeUnsentDraft();
+		act(() => terminal.props?.onEnded?.());
+		expect(screen.getByRole("tab", { name: "dev3 Agent 1", selected: true })).toBeInTheDocument();
+		expect(await composer()).toHaveValue("unsent");
+	});
+});
+
+async function typeUnsentDraft() {
+	await userEvent.setup().type(await composer(), "unsent");
+}
