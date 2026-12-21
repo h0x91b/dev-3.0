@@ -150,12 +150,6 @@ function watchTarget(watch: PrWatch): number | "branch" {
 	return watch.pinned ? watch.prNumber : "branch";
 }
 
-/** The whole identity of the subscribing agent: a pane can host one agent after another. */
-export function prWatchSubscriberKey(watch: PrWatch): string {
-	const author = watch.author;
-	return author ? JSON.stringify([author.paneId, author.sessionId, author.paneToken, author.agentProcess]) : "";
-}
-
 /**
  * Add `next`, replacing the watch of the same stored kind on the same PR made from the same pane.
  * Keyed by pane, not process: an agent resumed in its pane replaces its own old watch; other panes' watches stay.

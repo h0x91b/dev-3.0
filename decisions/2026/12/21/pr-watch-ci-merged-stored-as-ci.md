@@ -6,7 +6,7 @@ An agent often waits for "CI finished or merged, whichever comes first". A `ci` 
 
 ## Decision
 
-`ci,merged` is stored as `until: "ci"` plus `alsoMerged: true` (`src/shared/pr-watch.ts`, `prWatchLabel`). An older version reads it as a plain `ci` watch, which behaves the same. Upsert (`upsertPrWatch` in `src/bun/pr-watch.ts`) replaces by stored kind, target and the subscribing pane (`author.paneId`), so `ci` and `ci,merged` from one pane replace each other, an agent resumed in its pane replaces its own old watch, and a next-step hint run in another pane cannot steal that pane's watch. Unidentified subscribers (no author, e.g. on Windows) share one slot, as before. The full identity (`prWatchSubscriberKey`) only groups deliveries.
+`ci,merged` is stored as `until: "ci"` plus `alsoMerged: true` (`src/shared/pr-watch.ts`, `prWatchLabel`). An older version reads it as a plain `ci` watch, which behaves the same. Upsert (`upsertPrWatch` in `src/bun/pr-watch.ts`) replaces by stored kind, target and the subscribing pane (`author.paneId`), so `ci` and `ci,merged` from one pane replace each other, an agent resumed in its pane replaces its own old watch, and a next-step hint run in another pane cannot steal that pane's watch. Unidentified subscribers (no author, e.g. on Windows) share one slot, as before. The full agent identity (`subscriberKey` in `src/bun/pr-watch-runner.ts`) only groups deliveries.
 
 ## Risks
 
