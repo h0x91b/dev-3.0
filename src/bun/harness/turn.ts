@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
 import { METER_CUSTOM_TYPE, meterExtension, recordMeterLimits, subscriptionProviders } from "./meter";
-import { QUESTION_NOTE_EXTENSION, questionNoteExtension } from "./question-note";
+import { QUESTION_NOTE_EXTENSION, questionNoteExtension, WITHDRAW_QUESTION_TOOL } from "./question-note";
 import { handoffContext } from "./handoff-context";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
@@ -211,6 +211,9 @@ export function askUserWaitingReason(waiting: string): string {
 	const quoted = waiting.length > 300 ? `${waiting.slice(0, 299)}…` : waiting;
 	return `Not asked: your earlier question "${quoted}" still waits for the user's answer on its card, and only one question can wait at a time. Go on without asking; ask again after they answer if you still need to.`;
 }
+const MAX_WITHDRAW_REASON_CHARS = 200;
+export const WITHDRAW_QUESTION_DONE = "Withdrawn: the question is closed and the user sees your reason. No answer is coming; go on without one.";
+const WITHDRAW_QUESTION_AGAIN = "Already withdrawn in this turn.";
 export const ASK_USER_BATCH_REASON =
 	"Not run: this message asks the user a question, and nothing else runs until they answer. Call it again after the answer if it is still needed.";
 
@@ -221,10 +224,12 @@ export const ASK_USER_BATCH_REASON =
  * the batch does not end the run, so once a question was asked the next model turn is cut at its start: the
  * question stays, and nothing acts before the answer (review 2576 B1).
  */
-export function askUserExtension(onAsk: (question: HarnessQuestion) => void, waiting?: string): ExtensionFactory {
+export function askUserExtension(onAsk: (question: HarnessQuestion) => void, waitingQuestion?: Pick<HarnessQuestion, "toolCallId" | "question">, onWithdraw?: (withdrawn: { toolCallId: string; reason: string }) => void): ExtensionFactory {
 	return (pi) => {
 		let asking: string | null = null;
 		let asked = false;
+		// The question this run was sent beside; once withdrawn, the agent may ask anew.
+		let waiting = waitingQuestion?.question;
 		pi.on("turn_start", (_event, ctx) => {
 			if (asked) ctx.abort();
 		});
@@ -272,6 +277,31 @@ export function askUserExtension(onAsk: (question: HarnessQuestion) => void, wai
 				asked = true;
 				onAsk(question);
 				return { content: [{ type: "text" as const, text: ASK_USER_SHOWN }], details: question, terminate: true };
+			},
+		});
+		// Only a run beside a waiting question can withdraw it, and only that one question of this chat.
+		if (!waitingQuestion) return;
+		pi.registerTool({
+			name: WITHDRAW_QUESTION_TOOL,
+			label: "Withdraw your question",
+			exposure: "model-only",
+			description:
+				"Withdraw your own question that still waits for the user, when it no longer needs an answer: resolved by this conversation, or obsolete. The user sees it closed with your reason. It is not an answer and grants nothing.",
+			promptSnippet: "Withdraw your waiting question when it is no longer needed",
+			promptGuidelines: ["Use withdraw_question only when your waiting question became unnecessary; never to answer it yourself or to assume the user's consent."],
+			parameters: {
+				type: "object",
+				properties: { reason: { type: "string", minLength: 1, maxLength: MAX_WITHDRAW_REASON_CHARS, description: "Why the question is no longer needed, in one short sentence the user reads" } },
+				required: ["reason"],
+				additionalProperties: false,
+			} as never,
+			async execute(_toolCallId: string, params: { reason: string }) {
+				const reason = (params.reason ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_WITHDRAW_REASON_CHARS);
+				if (!reason) throw new Error("withdraw_question needs a short reason the user can read: it was empty");
+				if (waiting === undefined) return { content: [{ type: "text" as const, text: WITHDRAW_QUESTION_AGAIN }], details: undefined };
+				waiting = undefined;
+				onWithdraw?.({ toolCallId: waitingQuestion.toolCallId, reason });
+				return { content: [{ type: "text" as const, text: WITHDRAW_QUESTION_DONE }], details: { toolCallId: waitingQuestion.toolCallId, reason } };
 			},
 		});
 	};
@@ -416,6 +446,7 @@ export function startHarnessTurn(
 	/** An edit's marker: while it is still the session's leaf, the edited message never reached pi. */
 	let edit: { markerId: string; previousLeaf: string } | null = null;
 	let question: HarnessQuestion | null = null;
+	let withdrawn: { toolCallId: string; reason: string } | null = null;
 	// A compaction the model asked for, running after its run settled: the turn reports once it ends.
 	let compaction: Promise<void> | null = null;
 	// The guard reads pi's settings once the session has them; until then every request runs, as before.
@@ -502,6 +533,7 @@ export function startHarnessTurn(
 			durationMs: Math.round(performance.now() - startedAt),
 			promptSent: promptSent && !(undone && outcome !== "settled"),
 			...(question ? { question } : {}),
+			...(withdrawn ? { withdrawn } : {}),
 			...(parked ? { parked } : {}),
 			...(usage ? { usage } : {}),
 		};
@@ -759,10 +791,14 @@ export function startHarnessTurn(
 					: [
 							{
 								name: ASK_USER_EXTENSION,
-								factory: askUserExtension((asked) => {
-									question = asked;
-									holdAgentSteers();
-								}, request.questionNote?.kind === "aside" ? request.questionNote.question : undefined),
+								factory: askUserExtension(
+									(asked) => {
+										question = asked;
+										holdAgentSteers();
+									},
+									request.questionNote?.kind === "aside" ? request.questionNote : undefined,
+									(closed) => (withdrawn = closed),
+								),
 							},
 						]),
 				...(children

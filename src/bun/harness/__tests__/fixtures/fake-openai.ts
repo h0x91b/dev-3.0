@@ -94,7 +94,8 @@ export interface FakeOpenAIOptions {
 	markdownChunkMs?: number;
 	/** Override fake-bash per request. Await a barrier to hold a call; null finishes the turn. */
 	streamBarrier?: Promise<void>;
-	bashReply?: (requestNumber: number) => Promise<string | string[] | null>;
+	/** Bash commands to run, other tool calls (`{ calls }`, e.g. an `ask_user`), or null to finish with text. */
+	bashReply?: (requestNumber: number) => Promise<string | string[] | { calls: { name: string; args: unknown }[] } | null>;
 }
 
 export const FAKE_MODELS = [
@@ -178,6 +179,8 @@ export const FAKE_ASK_QUESTION = { question: "Which database should I set up?", 
 export const FAKE_ASK_BLOCKED_COMMAND = "echo ran-before-the-answer";
 /** What `fake-ask` tries to ask in a run beside its waiting question when that run's message says "ask again". */
 export const FAKE_ASK_SECOND_QUESTION = { question: "Which port should it listen on?", options: ["3000", "8080"] };
+/** What `fake-ask` gives as its reason when a message beside its question says "withdraw". */
+export const FAKE_WITHDRAW_REASON = "You settled on SQLite in the brief";
 /** What a run that went on past its question would do: write this file into the worktree. */
 export const FAKE_ASK_GHOST_FILE = "ghost-proof.txt";
 /** What `fake-park` asks to run (H4b-2a): every run appends a line, so a count is a proof of how often it ran. */
@@ -227,9 +230,11 @@ function isMeter(message: ChatMessage): boolean {
 }
 
 /** dev3's note beside a prompt sent while a question waits (`question-note.ts`): read the way a model would. */
-function questionNote(message: ChatMessage | undefined): "aside" | "answer" | null {
+function questionNote(message: ChatMessage | undefined): "aside" | "answer" | "dismissed" | null {
 	if (message?.role !== "user") return null;
 	const said = messageText(message);
+	if (said.startsWith("[dev3] The user dismissed your question ")) return "dismissed";
+	if (said.startsWith("[dev3] The message above is from another agent, ")) return "aside";
 	if (!said.startsWith("[dev3] The user's message above ")) return null;
 	return said.includes("is not their answer") ? "aside" : "answer";
 }
@@ -382,7 +387,9 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			let parts: Uint8Array[];
 			if (body.model === "fake-bash" && options.bashReply) {
 				const command = await options.bashReply(requests.length);
-				parts = command === null ? text("finished without replay") : toolCalls([command].flat().map(cmd => ({ name: "bash", args: { command: cmd } })));
+				parts = command === null ? text("finished without replay")
+					: typeof command === "object" && !Array.isArray(command) ? toolCalls(command.calls)
+					: toolCalls([command].flat().map(cmd => ({ name: "bash", args: { command: cmd } })));
 			} else if (body.model === "fake-flaky") {
 				const calls = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
 				parts =
@@ -616,9 +623,14 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				// A run beside the waiting question: "ask again" tries a second question, and the reply says what dev3 told it.
 				const { said, images, steers, toolText, rounds } = besideAsk;
 				parts =
-					said.includes("ask again") && rounds === 0
+					said.includes("withdraw") && rounds === 0
+						? toolCalls([{ name: "withdraw_question", args: { reason: FAKE_WITHDRAW_REASON } }])
+						: said.includes("ask again") && rounds === 0
 						? toolCalls([{ name: "ask_user", args: FAKE_ASK_SECOND_QUESTION }])
 						: text([`Not the answer: ${said}`, images ? `with ${images} image(s)` : "", ...steers.map((steer) => `steer: ${steer}`), toolText ? `told: ${toolText}` : ""].filter(Boolean).join(" · "));
+			} else if (body.model === "fake-ask" && questionNote(messages[promptIndex + 1]) === "dismissed") {
+				// The user dismissed the question: what the model says shows it heard no answer, only the next message.
+				parts = text(`No answer is coming; on to: ${messageText(messages[promptIndex])}`);
 			} else if (body.model === "fake-ask") {
 				// Asks once; the prompt after an answered question is the answer, which it echoes.
 				const answered = messages

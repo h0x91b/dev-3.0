@@ -45,10 +45,11 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessTurnDecision, type HarnessTurnOutcome, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
-import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, questionCarried, readLedger, newestLedgerPiVersion, runMcpProblems, runStarts, runStats, lastRunInterrupted, unsentRun } from "./ledger";
+import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, questionCarried, readLedger, untoldDismissal, closedQuestions, newestLedgerPiVersion, runMcpProblems, runStarts, runStats, lastRunInterrupted, unsentRun } from "./ledger";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { acquireRunLock, runLockLive } from "./lock";
+import { clearQueuedAnswer, hasQueuedAnswer, type QueuedAnswer, readQueuedAnswer, writeQueuedAnswer } from "./queued-answer";
 import { createLogger } from "../logger";
 import { enqueueInbox, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
 import { batchParts, pastedTextOf, splitComposedPrompt, withUserParts } from "./user-parts";
@@ -150,8 +151,6 @@ interface TaskTurn {
 	settled: Promise<void>;
 	/** The user's `/compact`: this turn compacts the session instead of prompting. */
 	compact?: { instructions?: string };
-	/** Sent beside a waiting question: other agents' messages wait for its answer instead of steering it. */
-	beside?: true;
 	/** The user's edit: this turn replaces their newest message, entry `entryId`. */
 	edit?: { entryId: string };
 	/** Images the user attached to this turn's prompt, checked. */
@@ -170,6 +169,8 @@ interface TaskTurn {
 	steers: Map<string, TurnSteer>;
 	/** Set as the run's `run-end` is being written: a steer from then on is queued, never recorded against this run. */
 	closed?: true;
+	/** The question this turn answers: until its run starts, the ledger still shows that question waiting. */
+	answers?: string;
 	/** The model's context window, for the steer's refusal past it; null when unknown. */
 	window?: { contextWindow: number; name: string } | null;
 	/** Holds an app restart off from the send until the turn's end and the queued turn after it are through. */
@@ -257,6 +258,8 @@ interface SendOptions {
 	answers?: string;
 	/** The turn leaves the waiting question behind: an edit above the message that asked it. */
 	dropsQuestion?: boolean;
+	/** Other agents' messages sent while a question waits: the note beside them says they are not the user's answer. */
+	fromAgent?: true;
 }
 
 /** An edit branches above the message that asked the waiting question: the question goes with that branch. */
@@ -278,15 +281,21 @@ export class HarnessQuestionStaleError extends Error {
  * What a turn does to the waiting `ask_user` question, from the ledger under the turn's lock: an answer must name the
  * question that waits, and anything else is sent beside it, which keeps it waiting and tells the model so.
  */
-export function turnQuestion(records: LedgerRecord[], options: Pick<SendOptions, "answers" | "dropsQuestion" | "compact">): { carried?: HarnessQuestion; note?: HarnessQuestionNote } {
+export function turnQuestion(records: LedgerRecord[], options: Pick<SendOptions, "answers" | "dropsQuestion" | "compact" | "fromAgent">): { carried?: HarnessQuestion; note?: HarnessQuestionNote } {
 	const waiting = pendingQuestion(records);
 	if (options.answers !== undefined) {
 		if (waiting?.toolCallId !== options.answers) throw new HarnessQuestionStaleError();
 		// Straight after the question its answer goes as it always did; past other messages it says what it answers.
 		return questionCarried(records) ? { note: { kind: "answer", toolCallId: waiting.toolCallId, question: waiting.question } } : {};
 	}
-	if (!waiting || options.dropsQuestion || options.compact) return {};
-	return { carried: waiting, note: { kind: "aside", toolCallId: waiting.toolCallId, question: waiting.question } };
+	if (options.compact) return {};
+	if (!waiting) {
+		// A question the user dismissed reaches the model with the next turn it hears from them, never as an answer.
+		const dismissed = untoldDismissal(records);
+		return dismissed ? { note: { kind: "dismissed", ...dismissed } } : {};
+	}
+	if (options.dropsQuestion) return {};
+	return { carried: waiting, note: { kind: "aside", toolCallId: waiting.toolCallId, question: waiting.question, ...(options.fromAgent ? { from: "agent" as const } : {}) } };
 }
 
 /** Joins a subagent's id and its tool call's into one progress key; a turn's own tool call ids never hold it. */
@@ -515,6 +524,7 @@ export class HarnessConversations {
 	private claimed = new Map<string, Set<string>>();
 	/** The latest queue push per task, so a view that awaited an approval's expiry never lands over a newer one. */
 	private queueSeq = new Map<string, number>();
+	/** The user's answer given while a turn ran here, per conversation: it goes first when that turn ends, to that question only. */
 	/** Recalls in flight, by task and steer: a second click joins the first instead of racing it. */
 	private recalls = new Map<string, Promise<HarnessSteerRecall>>();
 	/** Recalled steers no view has said it holds yet, by task: a lost answer or a reload never loses the text. */
@@ -620,7 +630,7 @@ export class HarnessConversations {
 				const { typed, images, parts } = userMessage(target.input.text, target.input.images, target.input.pastes);
 				recovery.preview = { text: clipPrompt(typed), at: target.plan.checkpoint.origin, images: images.length, parts: parts?.map(clipPart) };
 			}
-			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			return { messages, question: pendingQuestion(ledger), closedQuestions: closedQuestions(ledger), ...this.queuedAnswerView(dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 
@@ -732,6 +742,12 @@ export class HarnessConversations {
 		const claimed = this.claimed.get(task.id);
 		const waiting = this.waiting(project, task).filter((message) => !claimed?.has(message.id));
 		return inQueueOrder(waiting, readQueueSettings(this.dir(project, task.id)).order);
+	}
+
+	/** The waiting messages dev3 recorded another agent as the sender of, in queue order. */
+	private fromAgents(project: StorageProject & { id: string }, task: ConversationTask): InboxMessage[] {
+		const log = readInboxLog(this.dir(project, task.id));
+		return this.ordered(project, task).filter((message) => message.from !== "user" && !!log.get(message.id)?.origin);
 	}
 
 	/**
@@ -882,7 +898,7 @@ export class HarnessConversations {
 	 */
 	private steerAgentMessages(project: StorageProject & { id: string }, task: ConversationTask): boolean {
 		const entry = this.turns.get(task.id);
-		if (!entry || entry.beside || !this.takesSteers(entry)) return false;
+		if (!entry || !this.takesSteers(entry)) return false;
 		const log = readInboxLog(this.dir(project, task.id));
 		let pending = 0;
 		for (const steer of entry.steers.values()) if (steer.agent && !steer.delivered && !steer.recalled) pending += steer.typed.length;
@@ -1087,7 +1103,7 @@ export class HarnessConversations {
 	 * lock; otherwise its holder will. `respectHold` leaves a queue whose last turn was stopped or never
 	 * reached pi; `quiet` does too, and keeps a failure off the card (a retry nobody asked for).
 	 */
-	async drain(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean; respectHold?: boolean; only?: string } = {}): Promise<void> {
+	async drain(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean; respectHold?: boolean; only?: string; answerOnly?: true } = {}): Promise<void> {
 		// Taken before the first await: a turn's end hands its queue on without a moment where nothing works.
 		const lease = this.gate.admit(this.workKey(project.id, task.id));
 		if (!lease) {
@@ -1101,7 +1117,7 @@ export class HarnessConversations {
 		}
 	}
 
-	private async drainHeld(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean; respectHold?: boolean; only?: string }): Promise<void> {
+	private async drainHeld(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean; respectHold?: boolean; only?: string; answerOnly?: true }): Promise<void> {
 		const ids = { projectId: project.id, taskId: task.id };
 		// Lowered by a refusal past the model's window, so the next batch splits; bounded rounds, as a model may change between them.
 		let fits = MAX_MESSAGE_CHARS;
@@ -1110,11 +1126,16 @@ export class HarnessConversations {
 		for (let attempt = 1; attempt <= 3 && round < DRAIN_ROUNDS; round++) {
 			if (!isOwnHarnessEnabled() || this.turns.has(task.id)) return;
 			const ledger = readLedger(this.dir(project, task.id));
-			// The agent waits for the user's answer or approval: what others sent goes out after it, never instead of it.
-			// An expired batch no longer waits: the queue goes out, and its turn tells the agent (review 2577 N5).
-			if (latestRun(ledger)?.planned || pendingQuestion(ledger)) return;
+			// A run planned to resume after a restart goes first. A parked batch waits for the user's decision: nothing goes
+			// before it. An expired one no longer waits: the queue goes out, and its turn tells the agent (review 2577 N5).
+			if (latestRun(ledger)?.planned) return;
 			const parked = pendingApproval(ledger);
 			if (parked && !(await this.approvalExpiry(parked, task))) return;
+			// The user's answer given during the turn that just ended goes before any message queued behind it.
+			if ((hasQueuedAnswer(this.dir(project, task.id)) && (await this.sendQueuedAnswer(project, task, ledger))) || options.answerOnly) return;
+			// While a question waits only other agents' messages go, beside it; the user's own queue and traffic with no
+			// recorded sender (a Task Watch wake, a hand-off) wait for the answer.
+			const asked = pendingQuestion(ledger) !== null;
 			// Reopening the view, or restarting dev3, after a Stop must not start the queue the user stopped.
 			if ((options.quiet || options.respectHold) && lastRunHeld(ledger, this.dir(project, task.id))) return;
 			// A task deleted meanwhile, or a board that cannot be read: nothing to send to.
@@ -1122,7 +1143,7 @@ export class HarnessConversations {
 			if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id)) return;
 			// A newer dev3 continued this conversation: every turn would be refused, so nothing is taken.
 			if (this.runState(project, live).newerVersion) return;
-			const ordered = this.ordered(project, live);
+			const ordered = asked ? this.fromAgents(project, live) : this.ordered(project, live);
 			const waiting = options.only ? ordered.filter((message) => message.id === options.only) : ordered;
 			const [head] = waiting;
 			if (head && overWindow && head.text.trim().length > fits) {
@@ -1145,7 +1166,7 @@ export class HarnessConversations {
 				} else {
 					const parts = batchParts(batch, readInboxLog(this.dir(project, live.id)));
 					const images = batch.flatMap((message) => message.images ?? []);
-					await this.send(project, live, inboxPrompt(batch), { inboxIds, parts, ...(images.length ? { images } : {}) });
+					await this.send(project, live, inboxPrompt(batch), { inboxIds, parts, ...(images.length ? { images } : {}), ...(asked ? { fromAgent: true as const } : {}) });
 				}
 				this.pushQueued(project, live);
 				return;
@@ -1316,21 +1337,119 @@ export class HarnessConversations {
 	 * W2), or the user's own words. The turn claims the question under its lock, so a stale window or a second click
 	 * never sends a second answer, and an answer never lands on a newer question.
 	 */
-	async answer(project: StorageProject & { id: string }, task: ConversationTask, toolCallId: string, choice: { option: number } | { text: string }): Promise<{ answered: boolean }> {
+	async answer(project: StorageProject & { id: string }, task: ConversationTask, toolCallId: string, choice: { option: number } | { text: string }): Promise<{ answered: boolean; queued?: true }> {
 		this.assertEnabled();
 		const question = pendingQuestion(readLedger(this.dir(project, task.id)));
 		if (question?.toolCallId !== toolCallId) return { answered: false };
 		const text = "option" in choice ? question.options[choice.option] : typeof choice.text === "string" ? choice.text.trim() : "";
 		if (text === undefined) throw new Error(`The question has no option ${"option" in choice ? choice.option : ""}`);
 		if (!text) throw new Error("An empty answer is not sent");
+		// One answer per question: a second click while the first waits for a turn's end changes nothing.
+		const dir = this.dir(project, task.id);
+		if (hasQueuedAnswer(dir)) return { answered: false };
+		// A turn runs here beside the question (another agent's message, the user's own): the answer goes as it ends.
+		// One that answers it already (another window, a second click) leaves nothing to answer.
+		const running = this.turns.get(task.id);
+		if (running) return running.answers === toolCallId ? { answered: false } : this.queueAnswer(project, task, toolCallId, text);
 		try {
 			await this.send(project, task, text, { answers: toolCallId });
 			return { answered: true };
 		} catch (error) {
-			// A turn runs (beside the question, or in another dev3), or the question was answered or replaced meanwhile.
-			if (error instanceof HarnessTaskBusyError || error instanceof HarnessQuestionStaleError) return { answered: false };
+			// Lost the race to a turn that just started here: the answer still goes first, when that turn ends.
+			const now = this.turns.get(task.id);
+			if (error instanceof HarnessTaskBusyError && now && now.answers !== toolCallId && !hasQueuedAnswer(dir)) return this.queueAnswer(project, task, toolCallId, text);
+			// A restart is about to run: the answer is kept on disk and goes after it, or when the restart fails.
+			if (error instanceof RestartSealedError && !hasQueuedAnswer(dir)) {
+				const queued = this.queueAnswer(project, task, toolCallId, text);
+				this.drainAfterRestart(project, task);
+				return queued;
+			}
+			// Another dev3 runs a turn, or the question was answered or replaced meanwhile.
+			if (error instanceof HarnessTaskBusyError || error instanceof HarnessQuestionStaleError || error instanceof RestartSealedError) return { answered: false };
 			throw error;
 		}
+	}
+
+	private queuedAnswerView(dir: string, ledger: LedgerRecord[]): { queuedAnswer?: QueuedAnswer } {
+		const queued = readQueuedAnswer(dir);
+		return queued && pendingQuestion(ledger)?.toolCallId === queued.toolCallId ? { queuedAnswer: queued } : {};
+	}
+
+	private queueAnswer(project: StorageProject & { id: string }, task: ConversationTask, toolCallId: string, text: string): { answered: true; queued: true } {
+		writeQueuedAnswer(this.dir(project, task.id), { toolCallId, text });
+		this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "answer-queued", toolCallId, answer: text });
+		return { answered: true, queued: true };
+	}
+
+	/**
+	 * Sends the answer the user gave while a turn ran here, ahead of anything queued, and only to the question it named,
+	 * which must still wait. True when the drain stops here: the answer went, or a turn still holds it back.
+	 * The file goes just before the send, under the drain's lease, so a planned restart never falls between the two.
+	 */
+	private async sendQueuedAnswer(project: StorageProject & { id: string }, task: ConversationTask, ledger: LedgerRecord[]): Promise<boolean> {
+		const dir = this.dir(project, task.id);
+		const queued = readQueuedAnswer(dir);
+		if (!queued) {
+			clearQueuedAnswer(dir);
+			return false;
+		}
+		const ids = { projectId: project.id, taskId: task.id };
+		const drop = (error?: string) => {
+			clearQueuedAnswer(dir);
+			this.deps.push({ ...ids, runId: "", kind: "answer-dropped", toolCallId: queued.toolCallId, answer: queued.text, ...(error ? { error } : {}) });
+		};
+		// Withdrawn, dismissed or replaced meanwhile: never carried over to another question.
+		if (pendingQuestion(ledger)?.toolCallId !== queued.toolCallId) {
+			drop();
+			return false;
+		}
+		const live = await this.deps.liveTask(ids).catch(() => null);
+		// A turn here, or another dev3's on this chat: the answer stays on disk for whichever host ends that turn.
+		if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id) || runLockLive(dir)) return true;
+		clearQueuedAnswer(dir);
+		try {
+			await this.send(project, live, queued.text, { answers: queued.toolCallId });
+		} catch (error) {
+			if (error instanceof HarnessTaskBusyError || error instanceof RestartSealedError) {
+				if (!hasQueuedAnswer(dir)) writeQueuedAnswer(dir, queued);
+				if (error instanceof RestartSealedError) this.drainAfterRestart(project, task);
+			} else {
+				// Answered or replaced meanwhile, or the send failed: the card says it never went, and takes an answer again.
+				drop(error instanceof HarnessQuestionStaleError ? undefined : String((error as Error)?.message ?? error));
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * The user closes the waiting `ask_user` question without answering it. Only that question, only while no turn runs:
+	 * under the run lock, so an answer and a dismissal never both land. Nothing is sent now; the agent hears of it with
+	 * the next message it gets, and what queued behind the question goes out.
+	 */
+	async dismissQuestion(project: StorageProject & { id: string }, task: ConversationTask, toolCallId: string): Promise<{ dismissed: boolean }> {
+		this.assertEnabled();
+		if (this.turns.has(task.id)) return { dismissed: false };
+		const dir = this.dir(project, task.id);
+		const acquired = acquireRunLock(dir, randomUUID());
+		if (!acquired.ok) return { dismissed: false };
+		let approval: string | undefined;
+		let closed = "";
+		try {
+			const ledger = readLedger(dir);
+			const question = pendingQuestion(ledger);
+			if (question?.toolCallId !== toolCallId) return { dismissed: false };
+			closed = question.question;
+			appendLedger(dir, { type: "question-dismissed", at: new Date().toISOString(), toolCallId, question: question.question });
+			approval = approvalSummary(pendingApproval(ledger)?.calls);
+		} finally {
+			acquired.lock.release();
+		}
+		const ids = { projectId: project.id, taskId: task.id };
+		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "question-closed", question: closed, ...(approval ? { approval } : {}) }));
+		this.deps.push({ ...ids, runId: "", kind: "question-closed", toolCallId });
+		this.pushQueued(project, task);
+		void this.drain(project, task, { respectHold: true });
+		return { dismissed: true };
 	}
 
 	/**
@@ -1534,6 +1653,7 @@ export class HarnessConversations {
 		const entry: TaskTurn = { lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), steers: new Map() };
 		entry.retry = options.retry;
 		entry.planned = options.planned;
+		if (options.answers) entry.answers = options.answers;
 		if (!approval && !compact && !edit && !options.answers && !options.retry && !options.planned) entry.input = { text: typed, images, pastes };
 		this.turns.set(task.id, entry);
 		const release = () => {
@@ -1816,7 +1936,6 @@ export class HarnessConversations {
 					}
 				}
 				carriedQuestion = carried;
-				if (carried) entry.beside = true;
 				const tracker = new TurnStatsTracker(() => this.deps.now?.() ?? Date.now(), this.subscription(task));
 				const push = new TrailingThrottle(() => this.deps.push({ ...ids, runId, kind: "turn-stats", stats: tracker.snapshot(), usage: usage.latest }), TURN_STATS_PUSH_MS, () => this.deps.now?.() ?? Date.now());
 				const usage = new LiveUsage(
@@ -1872,7 +1991,9 @@ export class HarnessConversations {
 					}
 					// Fail closed: an agent extension that did not load ran no turn; the view names it and offers Disable.
 					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
-					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failed, stopCause: result.stopCause, question: (result.question ?? carriedQuestion)?.question, ...(!result.question && carriedQuestion ? { carried: true } : {}), approval: approvalSummary(result.parked) }, release, result.promptSent === false);
+					// The agent withdrew the question it was sent beside: nothing waits on the user for it any more.
+					const stillCarried = result.withdrawn?.toolCallId === carriedQuestion?.toolCallId ? undefined : carriedQuestion;
+					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failed, stopCause: result.stopCause, question: (result.question ?? stillCarried)?.question, ...(!result.question && stillCarried ? { carried: true } : {}), ...(carriedQuestion && !stillCarried ? { withdrawn: carriedQuestion.question } : {}), approval: approvalSummary(result.parked) }, release, result.promptSent === false);
 					// Undelivered steers wait in the queue again; a held or waiting queue shows as such.
 					if (entry.steers.size) this.pushQueued(project, task);
 					return drainNext;
@@ -1883,7 +2004,8 @@ export class HarnessConversations {
 					return false;
 				},
 			)
-			.then((drainNext) => (drainNext ? this.drain(project, task) : undefined))
+			// A stopped or failed turn sends nothing queued, except the answer the user gave while it ran.
+			.then((drainNext) => (drainNext ? this.drain(project, task) : hasQueuedAnswer(this.dir(project, task.id)) ? this.drain(project, task, { answerOnly: true }) : undefined))
 			.catch((error) => log.warn("A harness turn's queued follow-up failed", { taskId: task.id.slice(0, 8), error: String(error) }))
 			.finally(() => entry.lease.release());
 		// Busy, off or a failed ledger write rejects before the turn starts: the caller hears it.
@@ -1952,7 +2074,7 @@ export class HarnessConversations {
 		entry: TaskTurn,
 		stream: DeltaStream,
 		progress: ToolProgress,
-		end: { outcome: HarnessTurnOutcome; error?: string; failed?: FailedAgentExtension | null; stopCause?: HarnessStopCause; question?: string; carried?: boolean; approval?: string },
+		end: { outcome: HarnessTurnOutcome; error?: string; failed?: FailedAgentExtension | null; stopCause?: HarnessStopCause; question?: string; carried?: boolean; withdrawn?: string; approval?: string },
 		release: () => void,
 		notRun = false,
 	): void {

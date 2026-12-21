@@ -128,8 +128,8 @@ describe("message — immediate (bare form)", () => {
 		await handleMessage(args(["ping"]), SOCKET, CTX);
 		expect(stdoutOutput).toContain("its harness agent answers it in its next turn");
 		expect(stdoutOutput).toContain("while it works, the message steers the running turn at its next step");
-		// A pending question holds it until the user answers (review 2576 N4).
-		expect(stdoutOutput).toContain("it goes out after that answer: only the user answers it");
+		// A pending question no longer holds it, and it never answers that question (review 2576 N4).
+		expect(stdoutOutput).toContain("it still gets the message, which never answers that question: only the user does");
 		expect(stdoutOutput).toContain("Do not send it again.");
 		expect(stdoutOutput).not.toContain("quiet on that pane");
 

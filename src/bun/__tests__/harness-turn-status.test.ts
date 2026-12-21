@@ -8,7 +8,7 @@ import type { Task, TaskStatus } from "../../shared/types";
 vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
 vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
 vi.mock("../rpc-handlers", () => ({ moveTask: vi.fn() }));
-vi.mock("../turn-attention", () => ({ raiseTurnAttention: vi.fn() }));
+vi.mock("../turn-attention", () => ({ raiseTurnAttention: vi.fn(), withdrawTurnAttention: vi.fn() }));
 vi.mock("../task-activity", () => ({ recordTaskActivity: vi.fn() }));
 vi.mock("../rpc-handlers/harness-conversation", () => ({ drainHarnessInbox: vi.fn(async () => undefined) }));
 
@@ -19,7 +19,7 @@ import { applyHarnessTurnChange, reconcileHarnessTask, recoverHarnessTask } from
 import { drainHarnessInbox } from "../rpc-handlers/harness-conversation";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { moveTask } from "../rpc-handlers";
-import { raiseTurnAttention } from "../turn-attention";
+import { raiseTurnAttention, withdrawTurnAttention } from "../turn-attention";
 
 const project = { id: "p1", path: "/projects/app", name: "app" };
 const ids = { projectId: "p1", taskId: "t1" };
@@ -60,6 +60,30 @@ describe("applyHarnessTurnChange", () => {
 		expect(task.status).toBe("review-by-user");
 		expect(moveTask).toHaveBeenCalledTimes(2);
 		expect(moveTask).toHaveBeenLastCalledWith(expect.objectContaining({ taskId: "t1" }));
+	});
+
+	it("takes back only the closed question's badge, whatever the card does, and no other turn's", async () => {
+		await applyHarnessTurnChange(ids, { kind: "question-closed", question: "Which  database?" });
+		expect(withdrawTurnAttention).toHaveBeenCalledWith(expect.objectContaining({ id: "t1" }), "The agent asks: Which database?");
+		expect(task.status).toBe("review-by-user");
+		// A parked batch still waits: the card stays, the question's badge still goes.
+		withStatus("user-questions");
+		vi.mocked(withdrawTurnAttention).mockClear();
+		await applyHarnessTurnChange(ids, { kind: "question-closed", question: "Which port?", approval: "bash: ls" });
+		expect(withdrawTurnAttention).toHaveBeenCalledWith(expect.anything(), "The agent asks: Which port?");
+		expect(task.status).toBe("user-questions");
+		// Withdrawn by the agent in the turn sent beside it.
+		withStatus("in-progress");
+		vi.mocked(withdrawTurnAttention).mockClear();
+		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled", withdrawn: "Which database?" });
+		expect(withdrawTurnAttention).toHaveBeenCalledWith(expect.anything(), "The agent asks: Which database?");
+		expect(raiseTurnAttention).not.toHaveBeenCalled();
+		// Nothing closed: nothing is taken back.
+		vi.mocked(withdrawTurnAttention).mockClear();
+		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled", question: "New?" });
+		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled", question: "Which database?", carried: true });
+		await applyHarnessTurnChange(ids, { kind: "question-closed" });
+		expect(withdrawTurnAttention).not.toHaveBeenCalled();
 	});
 
 	it("moves the card to Agent is Working on start, guarded by the status it read, with no questions badge", async () => {
