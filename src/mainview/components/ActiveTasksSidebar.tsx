@@ -15,7 +15,7 @@ import { api } from "../rpc";
 import type { AppAction, Route } from "../state";
 import { useT } from "../i18n";
 import { getStatusLabel } from "../utils/statusLabel";
-import { isFacetTokenActive, matchesTaskQuery, toggleFacetToken } from "../utils/taskSearch";
+import { isFacetTokenActive, matchesTaskQuery, pruneStaleFacetTokens, toggleFacetToken } from "../utils/taskSearch";
 import { buildFilterGroups, taskQueryContext, isAttentionTask, isTaskNotRunning, type FacetResolver, type FilterFunnelOption } from "../utils/taskFacets";
 import { buildFacetResolver } from "../utils/facetResolver";
 import { useTaskLineage } from "../hooks/useTaskLineage";
@@ -198,14 +198,20 @@ function ActiveTasksSidebar({
 	const preview = useTerminalPreview({ canOpen: (taskId) => tasks.find((task) => task.id === taskId)?.shuttingDown !== true });
 	// Feature-discovery tips in the task view (terminal context leads the rotation).
 	const { tip: currentTip, tipState, applyTipState } = useTipRotation("terminal");
-	// One filter for the whole sidebar, like its scope: it follows the user across tasks and projects.
-	const [searchQuery, setSearchQuery] = useRememberedFilter("active-tasks");
+	const { spaces, loading: spacesLoading } = useSpaces();
+	// A restored filter loses the labels and spaces deleted since, once both lists have loaded.
+	const reconcileRestored = useMemo(() => {
+		if (spacesLoading || !allProjects?.length) return null;
+		const labels = allProjects.flatMap((p) => (p.labels ?? []).map((l) => l.name));
+		return (q: string) => pruneStaleFacetTokens(q, { labels, spaces: spaces.map((s) => s.name) });
+	}, [spacesLoading, allProjects, spaces]);
+	// One filter for the whole sidebar, like its scope: it follows the user across tasks, projects and restarts.
+	const [searchQuery, setSearchQuery] = useRememberedFilter("active-tasks", reconcileRestored);
 	const [scope, setScopeState] = useState<SidebarScope | null>(readScope);
 	const [showHidden, setShowHiddenState] = useState(readShowHidden);
 	const [globalTasks, setGlobalTasks] = useState<Task[]>([]);
 	const [globalLoading, setGlobalLoading] = useState(false);
 	const searchRef = useRef<HTMLInputElement>(null);
-	const { spaces, loading: spacesLoading } = useSpaces();
 
 	// null = the current project is in no space → the button disables and a
 	// stored "space" scope falls back to project below. With a space on the route

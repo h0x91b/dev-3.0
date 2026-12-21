@@ -145,6 +145,19 @@ export function AddAgentIcon({ className }: TaskIconProps) {
 	);
 }
 
+// Migrate to dev3: a terminal prompt hands over to a chat bubble.
+export function MigrateToDev3Icon({ className }: TaskIconProps) {
+	return (
+		<svg {...svgBase(className)}>
+			<rect x="2.5" y="3.5" width="11" height="8" rx="2" />
+			<path d="m5.5 6.3 1.8 1.5-1.8 1.5" />
+			<path d="M5 14.5c0 2.2 1.6 3.5 4 3.5h1.5" />
+			<path d="m9 16.4 1.6 1.6L9 19.6" />
+			<path d="M13.5 13.5h7a1.5 1.5 0 0 1 1.5 1.5v3.5a1.5 1.5 0 0 1-1.5 1.5h-3.2l-2.3 1.8V20h-1.5a1.5 1.5 0 0 1-1.5-1.5V15a1.5 1.5 0 0 1 1.5-1.5z" />
+		</svg>
+	);
+}
+
 // 05 — Open in…: the arrow launches out of the box; the box recoils.
 export function OpenInIcon({ className }: TaskIconProps) {
 	return (
@@ -294,6 +307,27 @@ export function PanelLeftIcon({ className, open }: TaskIconProps & { open?: bool
 			<path d="M9.5 4.5v15" />
 			<rect
 				x="5.1"
+				y="6.6"
+				width="2.4"
+				height="10.8"
+				rx="0.7"
+				fill="currentColor"
+				stroke="none"
+				opacity={open ? 1 : 0}
+				className={open ? "th-panel-hide" : "th-panel-show"}
+			/>
+		</svg>
+	);
+}
+
+// 13b — The same toggle mirrored, for the task dock on the right: its pane is filled while the dock shows.
+export function PanelRightIcon({ className, open }: TaskIconProps & { open?: boolean }) {
+	return (
+		<svg {...svgBase(className)}>
+			<rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+			<path d="M14.5 4.5v15" />
+			<rect
+				x="16.5"
 				y="6.6"
 				width="2.4"
 				height="10.8"

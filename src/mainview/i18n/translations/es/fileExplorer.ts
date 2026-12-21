@@ -13,6 +13,7 @@ const fileExplorer = {
 	"fileExplorer.openInYazi": "Abrir en yazi",
 	"fileExplorer.loading": "Cargando…",
 	"fileExplorer.empty": "Carpeta vacía",
+	"fileExplorer.symlink": "Enlace simbólico",
 	"fileExplorer.truncated": "Demasiados elementos. Se muestran los primeros {limit}.",
 	"fileExplorer.noRoot": "Aquí no hay ninguna carpeta que mostrar.",
 	"fileExplorer.notFound": "Esta carpeta ya no existe.",

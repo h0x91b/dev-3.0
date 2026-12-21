@@ -16,8 +16,9 @@ html {
 	background-color: rgb(var(--accent) / 0.35);
 	color: rgb(var(--text-primary));
 }
+/* The dev3 chat's text size may raise the composer above the floor, never below it. */
 .browser-mode textarea, .browser-mode input[type="text"], .browser-mode input:not([type]) {
-	font-size: 16px !important;
+	font-size: max(16px, calc(16px * var(--dev3-text-scale, 1))) !important;
 }
 
 /* ---- Bundled terminal fonts ----
@@ -178,11 +179,13 @@ html {
 	   (invisible); this is ΔL 0.06, between elevated-hover and a fg/10 tint. */
 	--surface-overlay-hover: 41 48 64;
 
-	/* ---- Text (oklch hue 262; APCA Lc ~99 / 78 / 61 / 41 on a card) ---- */
-	--text-primary: 239 244 252;
-	--text-secondary: 200 211 231;
-	--text-tertiary: 170 182 204;
-	--text-muted: 132 145 169;
+	/* ---- Text: a slightly warm off-white ladder, not the icy blue-white
+	   (oklch hue ~85). 13.4 / 10.6 / 8.3 / 6.3:1 on base; steps by WCAG,
+	   since a softened ladder cannot keep secondary at APCA Lc 75. ---- */
+	--text-primary: 215 212 206;
+	--text-secondary: 193 189 183;
+	--text-tertiary: 172 167 159;
+	--text-muted: 149 144 135;
 
 	/* ---- Borders (lifted so border-default clears |Lc| ≥ 15 on raised/base) ---- */
 	--border-default: 75 84 108;
@@ -224,6 +227,9 @@ html {
 	--role-user: 69 150 254;
 	--role-coordinator: 45 212 191;
 	--role-agent: 251 146 60;
+	/* Neutral role band (board cleanup) keeps the original bright ink: a /30 band of the
+	   softened text cannot clear Lc 15 against the sidebar row. */
+	--role-neutral: 239 244 252;
 	/* Merged pull request: GitHub's merged purple. Its own role, not --agent —
 	   one hue, one meaning. ≥ 5.3:1 on a pr-merged/10 chip over overlay. */
 	--pr-merged: 188 140 255;
@@ -389,6 +395,7 @@ html {
 	--role-user: 7 88 190;
 	--role-coordinator: 13 105 98;
 	--role-agent: 166 54 9;
+	--role-neutral: var(--text-primary);
 	/* Merged pull request — deepened for light paper, ≥ 5.2:1 on its /10 chip. */
 	--pr-merged: 111 66 193;
 	/* Code syntax — deepened so every role clears 4.5:1 on the light code frame (comments 5.1:1). */

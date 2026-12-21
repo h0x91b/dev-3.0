@@ -7,6 +7,7 @@
  * `native` touches tmux nowhere and never silently degrades to it.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { presetPromptForTaskType, withPresetPrompt } from "../../shared/types";
 import type { Project, Task } from "../../shared/types";
 
 // ---- Mocks ----
@@ -1460,6 +1461,13 @@ describe("a new launch supersedes the previous run's failure", () => {
 
 describe("a fresh launch after a first launch that never created a conversation", () => {
 	const promptOf = () => vi.mocked(agents.resolveCommandForProject).mock.calls.slice(-1)[0]?.[2];
+
+	it("sends the full coordinator brief on initial terminal launch", async () => {
+		const project = makeProject();
+		const description = withPresetPrompt("Manage delivery", presetPromptForTaskType("coordinator", project, null));
+		await launchTaskPty(project, makeTask({ description, taskType: "coordinator" }), WORKTREE);
+		expect(promptOf()).toBe(description);
+	});
 
 	it("sends the original task description as the prompt", async () => {
 		await launchTaskPty(makeProject(), makeTask({ description: "Fix the login bug" }), WORKTREE, null, null, false, true, { freshSessionId: "fresh-1", freshWithTaskPrompt: true });

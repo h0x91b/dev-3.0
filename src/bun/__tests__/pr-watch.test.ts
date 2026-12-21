@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PRCheckInfo } from "../../shared/types";
-import type { PrWatch } from "../../shared/pr-watch";
+import { parsePrWatchUntil, prWatchLabel, type PrWatch } from "../../shared/pr-watch";
 import { applyPrWatchOutcome, evaluatePrWatches, PINNED_PR_WATCH_GIT, upsertPrWatch, type PrWatchGit, type PrWatchSample } from "../pr-watch";
 
 const OLD = "1111111111111111111111111111111111111111";
@@ -296,7 +296,7 @@ describe("what happens to the watch's head as the agent pushes", () => {
 		const merged = await evaluatePrWatches([watch("ci")], sample({ state: "MERGED" }), git);
 		expect(notices(merged)).toEqual([{ kind: "merged" }]);
 		const replaced = await evaluatePrWatches([watch("ci", { prNumber: 5 })], sample(), git);
-		expect(replaced.fired[0].notice).toEqual({ kind: "replaced", oldNumber: 5 });
+		expect(replaced.fired[0].notice).toEqual({ kind: "replaced", oldNumber: 5, until: "ci" });
 	});
 
 	it("skips the older head a stale second remote still shows, once the newest tip is the authoritative one", async () => {
@@ -312,7 +312,7 @@ describe("what happens to the watch's head as the agent pushes", () => {
 describe("a watch whose PR is no longer the branch's open PR", () => {
 	it("ends with a notice when an open sample carries another number", async () => {
 		const out = await evaluatePrWatches([watch("ci", { prNumber: 5 }), watch("merged")], sample(), fakeGit());
-		expect(out.fired[0]).toEqual({ watch: watch("ci", { prNumber: 5 }), notice: { kind: "replaced", oldNumber: 5 } });
+		expect(out.fired[0]).toEqual({ watch: watch("ci", { prNumber: 5 }), notice: { kind: "replaced", oldNumber: 5, until: "ci" } });
 		expect(out.removeIds).toEqual(["w-ci"]);
 		// ...but is left alone by a merged or closed sample of another PR.
 		expect(await evaluatePrWatches([watch("ci", { prNumber: 5 })], sample({ state: "MERGED" }), fakeGit())).toEqual(EMPTY);
@@ -336,6 +336,81 @@ describe("watch list helpers", () => {
 		expect(all.map((w) => w.id)).toEqual(["w-ci", "a", "b"]);
 		const replaced = upsertPrWatch(all, watch("ci", { id: "a2", prNumber: 2111, pinned: true }));
 		expect(replaced.map((w) => w.id)).toEqual(["w-ci", "b", "a2"]);
+	});
+});
+
+describe("subscribers of one PR", () => {
+	const author = (paneId: string): PrWatch["author"] => ({ paneId, sessionId: null, paneToken: "tok", agentProcess: "1@x" });
+
+	it("keeps the watches of two agents side by side, and replaces only the same agent's", () => {
+		const owner = watch("merged", { id: "owner", author: author("%1") });
+		const reviewer = watch("merged", { id: "reviewer", author: author("%2") });
+		expect(upsertPrWatch([owner], reviewer).map((w) => w.id)).toEqual(["owner", "reviewer"]);
+		const again = watch("merged", { id: "owner-2", author: author("%1") });
+		expect(upsertPrWatch([owner, reviewer], again).map((w) => w.id)).toEqual(["reviewer", "owner-2"]);
+	});
+
+	it("replaces the old watch of an agent resumed in the same pane", () => {
+		const before = watch("ci", { id: "before", author: { ...author("%1")!, agentProcess: "1@x" } });
+		const resumed = watch("ci", { id: "resumed", author: { ...author("%1")!, agentProcess: "2@y", sessionId: "s2" } });
+		expect(upsertPrWatch([before], resumed).map((w) => w.id)).toEqual(["resumed"]);
+	});
+
+	it("lets one agent's ci and ci,merged replace each other", () => {
+		const plain = watch("ci", { id: "plain", author: author("%1") });
+		const both = watch("ci", { id: "both", alsoMerged: true, author: author("%1") });
+		expect(upsertPrWatch([plain], both).map((w) => w.id)).toEqual(["both"]);
+		expect(upsertPrWatch([both], plain).map((w) => w.id)).toEqual(["plain"]);
+	});
+
+	it("tells a replaced ci,merged watch to be re-requested as ci,merged", async () => {
+		const out = await evaluatePrWatches([watch("ci", { prNumber: 5, alsoMerged: true })], sample(), fakeGit());
+		expect(out.fired[0].notice).toEqual({ kind: "replaced", oldNumber: 5, until: "ci,merged" });
+	});
+});
+
+describe("a combined ci,merged watch", () => {
+	const both = (overrides: Partial<PrWatch> = {}) => watch("ci", { alsoMerged: true, ...overrides });
+
+	it("fires once on green, on red, on merge and on a confirmed close, and is removed each time", async () => {
+		const passed = await evaluatePrWatches([both()], sample(), fakeGit());
+		expect(notices(passed)).toEqual([{ kind: "ci-passed", sha: HEAD, totalChecks: 2 }]);
+		expect(passed.removeIds).toEqual(["w-ci"]);
+		const failed = await evaluatePrWatches([both()], sample({ checks: red }), fakeGit());
+		expect(notices(failed)).toEqual([{ kind: "ci-failed", sha: HEAD, failedCount: 1, totalChecks: 2 }]);
+		expect(failed.removeIds).toEqual(["w-ci"]);
+		const merged = await evaluatePrWatches([both()], sample({ state: "MERGED", checks: [] }), fakeGit());
+		expect(notices(merged)).toEqual([{ kind: "merged" }]);
+		expect(merged.removeIds).toEqual(["w-ci"]);
+		const closed = await evaluatePrWatches([both({ closedSeenAt: 0 })], sample({ state: "CLOSED" }), fakeGit(), NOW);
+		expect(notices(closed)).toEqual([{ kind: "closed" }]);
+		expect(closed.removeIds).toEqual(["w-ci"]);
+		// No merge watch is left behind.
+		for (const out of [passed, failed, merged, closed]) expect(applyPrWatchOutcome([both()], out)).toEqual([]);
+	});
+
+	it("is labelled ci,merged, and replaces a plain ci watch on the same PR but not a merged one", () => {
+		expect(prWatchLabel(both())).toBe("ci,merged");
+		expect(prWatchLabel(watch("ci"))).toBe("ci");
+		expect(prWatchLabel(watch("merged"))).toBe("merged");
+		const replaced = upsertPrWatch([watch("ci"), watch("merged")], both({ id: "w-both" }));
+		expect(replaced.map((w) => w.id)).toEqual(["w-merged", "w-both"]);
+		expect(upsertPrWatch([both()], watch("ci", { id: "w-plain" })).map((w) => w.id)).toEqual(["w-plain"]);
+	});
+});
+
+describe("parsePrWatchUntil", () => {
+	it("reads one kind or both, in either order, ignoring spaces and repeats", () => {
+		expect(parsePrWatchUntil("ci")).toBe("ci");
+		expect(parsePrWatchUntil("merged")).toBe("merged");
+		expect(parsePrWatchUntil("ci,merged")).toBe("ci,merged");
+		expect(parsePrWatchUntil("merged,ci")).toBe("ci,merged");
+		expect(parsePrWatchUntil(" ci , merged ")).toBe("ci,merged");
+		expect(parsePrWatchUntil("ci,ci")).toBe("ci");
+	});
+
+	it("rejects empty items and unknown kinds", () => {
+		for (const raw of ["", "ci,", ",ci", "ci,foo", "foo", "ci,,merged"]) expect(parsePrWatchUntil(raw), raw).toBeNull();
 	});
 });
 

@@ -4,7 +4,7 @@ import TaskImageViewer from "../TaskImageViewer";
 import { I18nProvider } from "../../i18n";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import type { SharedImage } from "../../../shared/types";
-import type { ReviewComment } from "../../../shared/review";
+import type { ReviewComment, ReviewMarker } from "../../../shared/review";
 import { FIRST_FRAME_TIME } from "../../utils/video-first-frame";
 
 vi.mock("../../rpc", () => ({
@@ -526,6 +526,82 @@ describe("TaskImageViewer comment mode", () => {
 			// 60 × 120 px of travel, Shift held: a 120 px circle.
 			{ n: 2, kind: "ellipse", x: 0.25, y: 0.7, w: 0.3, h: 0.4 },
 		]);
+	});
+
+	it("draws a free-hand outline with D at the chosen width, undoes the last marker, and stores the stroke", async () => {
+		(mockedApi.request.uploadImageBase64 as ReturnType<typeof vi.fn>).mockResolvedValue({ path: "/up/one-markers.png" });
+		const user = userEvent.setup();
+		renderCommentable({ id: "t1" });
+		await screen.findByTestId("viewer-main-image");
+		stubLayout();
+		// The width picker belongs to the free-hand tool only.
+		expect(screen.queryByTestId("stroke-widths")).toBeNull();
+		expect(screen.queryByTestId("marker-undo")).toBeNull();
+		fireEvent.keyDown(window, { key: "d", code: "KeyD" });
+		expect(screen.getByTestId("marker-tool-freehand")).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByTestId("annotate-hint")).toHaveTextContent("Draw around it by hand");
+		expect(screen.getByTestId("stroke-width-medium")).toHaveAttribute("aria-checked", "true");
+		expect(markerLayer().style.touchAction).toBe("none");
+		// ] picks a thicker line and is remembered.
+		fireEvent.keyDown(window, { key: "]", code: "BracketRight" });
+		expect(screen.getByTestId("stroke-width-thick")).toHaveAttribute("aria-checked", "true");
+		expect(localStorage.getItem("dev3-media-stroke-width")).toBe("thick");
+		const layer = markerLayer();
+		fireEvent.pointerDown(layer, { button: 0, clientX: 100, clientY: 60, pointerId: 1, pointerType: "pen" });
+		for (const [x, y] of [[140, 40], [200, 40], [240, 80], [200, 120], [120, 120], [100, 70]]) fireEvent.pointerMove(layer, { clientX: x, clientY: y, pointerId: 1, pointerType: "pen" });
+		// A second finger landing mid-stroke does not bend it.
+		fireEvent.pointerMove(layer, { clientX: 390, clientY: 290, pointerId: 2, pointerType: "touch" });
+		expect(screen.getByTestId("freehand-live")).toBeInTheDocument();
+		expect(screen.getByTestId("freehand-live").querySelectorAll("path")[1]).toHaveAttribute("stroke", "#facc15");
+		fireEvent.pointerUp(layer, { clientX: 100, clientY: 70, pointerId: 1, pointerType: "pen" });
+		expect(screen.queryByTestId("freehand-live")).toBeNull();
+		expect(screen.getAllByTestId("review-marker").map((el) => el.dataset.kind)).toEqual(["freehand"]);
+		expect(screen.getByRole("button", { name: "Outline 1" })).toBeInTheDocument();
+		// Its number sits inside the loop (x 100–240, y 40–120), not on the stroke's start at (100, 60).
+		const badge = screen.getByTestId("review-marker-badge");
+		expect(parseFloat(badge.style.left)).toBeGreaterThan(150);
+		expect(parseFloat(badge.style.left)).toBeLessThan(190);
+		expect(parseFloat(badge.style.top)).toBeGreaterThan(65);
+		expect(parseFloat(badge.style.top)).toBeLessThan(95);
+		// A second stroke is drawn, live and kept, in the next colour; undo (button or Ctrl+Z) takes back the newest one.
+		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 300, clientY: 200, pointerId: 1 });
+		fireEvent.pointerMove(markerLayer(), { clientX: 360, clientY: 260, pointerId: 1 });
+		expect(screen.getByTestId("freehand-live").querySelectorAll("path")[1]).toHaveAttribute("stroke", "#1cd5ed");
+		fireEvent.pointerUp(markerLayer(), { clientX: 360, clientY: 260, pointerId: 1 });
+		expect(markerNumbers()).toEqual([1, 2]);
+		const shapeColors = () => Array.from(document.querySelectorAll<SVGGElement>('[data-marker-shape="freehand"]')).map((g) => g.dataset.color);
+		expect(shapeColors()).toEqual(["yellow", "cyan"]);
+		fireEvent.keyDown(window, { key: "z", code: "KeyZ", ctrlKey: true });
+		expect(markerNumbers()).toEqual([1]);
+		expect(shapeColors()).toEqual(["yellow"]);
+		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "#1 is clipped");
+		await user.click(screen.getByRole("button", { name: "Add comment" }));
+		await waitFor(() => expect(reviewApi().addReviewComment).toHaveBeenCalled());
+		const { comment } = reviewApi().addReviewComment.mock.calls[0][0] as { comment: ReviewComment };
+		const [stroke] = (comment.anchor as { points: ReviewMarker[] }).points;
+		expect(stroke).toMatchObject({ n: 1, kind: "freehand", x: 0.425, y: 0.2667, w: 0.35, h: 0.2667, sw: 0.008, color: "yellow" });
+		expect(stroke.path?.slice(0, 2)).toEqual([0.25, 0.2]);
+		expect((comment.anchor as { x: number; w: number }).x).toBeCloseTo(0.23, 4);
+	});
+
+	it("offers undo in the strip while the draft has markers", async () => {
+		renderCommentable({ id: "t1" });
+		await screen.findByTestId("viewer-main-image");
+		stubLayout();
+		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });
+		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 200, clientY: 60 });
+		expect(markerNumbers()).toEqual([1, 2]);
+		fireEvent.click(screen.getByTestId("marker-undo"));
+		expect(markerNumbers()).toEqual([1]);
+		fireEvent.click(screen.getByTestId("marker-undo"));
+		expect(markerNumbers()).toEqual([]);
+		expect(screen.queryByTestId("marker-undo")).toBeNull();
+		// Picking a width from the strip also picks the free-hand tool.
+		fireEvent.keyDown(window, { key: "d", code: "KeyD" });
+		fireEvent.click(screen.getByTestId("stroke-width-thin"));
+		expect(screen.getByTestId("stroke-width-thin")).toHaveAttribute("aria-checked", "true");
+		fireEvent.keyDown(window, { key: "[", code: "BracketLeft" });
+		expect(screen.getByTestId("stroke-width-thin")).toHaveAttribute("aria-checked", "true");
 	});
 
 	it("places a point, a box and an arrow numbered 1-3 and stores them with their bounding region", async () => {

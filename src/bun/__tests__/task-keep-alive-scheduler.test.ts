@@ -1,3 +1,4 @@
+import { setOwnHarnessEnabled } from "../harness-visibility";
 /**
  * The watchdog's per-task decision: notice a dead agent and relaunch+resume it,
  * back off and wait out a rate limit, and give up + escalate after the cap. The
@@ -220,4 +221,12 @@ describe("a task whose last agent pane closed", () => {
 		await runOneTick();
 		expect(resumeTaskSession).not.toHaveBeenCalled();
 	});
+});
+
+it("leaves the former agent stopped when a dev3 chat is primary", async ({ onTestFinished }) => {
+	setOwnHarnessEnabled(true);
+	onTestFinished(() => setOwnHarnessEnabled(false));
+	await evaluateTask(project, makeTask({ enabled: true, status: "watching", attempts: 0 }, { primaryChatId: "chat" }), NOW);
+	expect(taskMainAgentLiveness).not.toHaveBeenCalled();
+	expect(resumeTaskSession).not.toHaveBeenCalled();
 });

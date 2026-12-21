@@ -212,10 +212,33 @@ describe("CreateTaskModal", () => {
 		renderModal({ projects: [mockProject, otherProject] });
 
 		const projectSelector = screen.getByLabelText("Project");
-		expect(projectSelector).toHaveTextContent("Test Project");
+		expect(projectSelector).toHaveValue("Test Project");
 
 		await userEvent.click(projectSelector);
 		expect(screen.getByRole("option", { name: "Other Project" })).toBeInTheDocument();
+	});
+
+	it("filters the project list as the user types in the project field itself", async () => {
+		renderModal({ projects: [mockProject, otherProject] });
+
+		const projectField = screen.getByLabelText("Project");
+		await userEvent.clear(projectField);
+		await userEvent.keyboard("other");
+
+		expect(projectField).toHaveValue("other");
+		expect(screen.getByRole("option", { name: "Other Project" })).toBeInTheDocument();
+		expect(screen.queryByRole("option", { name: "Test Project" })).not.toBeInTheDocument();
+	});
+
+	it("matches the typed text against project names only, never project ids", async () => {
+		renderModal({ projects: [mockProject, otherProject] });
+
+		const projectField = screen.getByLabelText("Project");
+		await userEvent.clear(projectField);
+		await userEvent.keyboard(otherProject.id);
+
+		expect(screen.queryByRole("option", { name: "Other Project" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("option", { name: "Test Project" })).not.toBeInTheDocument();
 	});
 
 	it("creates the task in the selected project and passes it to Save & Start", async () => {

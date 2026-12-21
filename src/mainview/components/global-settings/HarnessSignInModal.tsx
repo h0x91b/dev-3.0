@@ -9,6 +9,7 @@ import {
 	harnessSignInDetail,
 	harnessSignInLabel,
 } from "../../../shared/harness-accounts";
+import { HarnessIcon } from "../../harness/HarnessIcon";
 import type { TFunction, TranslationKey } from "../../i18n";
 import { api } from "../../rpc";
 import { toast } from "../../toast";
@@ -279,9 +280,7 @@ export default function HarnessSignInModal({
 						className="ghost p-1.5 -mr-1.5 shrink-0 text-fg-muted"
 						data-testid="harness-sign-in-close"
 					>
-						<svg aria-hidden className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round">
-							<path d="M6 18 18 6M6 6l12 12" />
-						</svg>
+						<HarnessIcon name="circle-x" className="size-5" />
 					</button>
 				</div>
 

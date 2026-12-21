@@ -460,6 +460,7 @@ describe("command methods build the documented argv", () => {
 		// -D/-U and no -d: exactly what tmux's own `}` / `{` run, so focus follows the pane.
 		["swapPaneStep next", (c) => c.swapPaneStep("dev3-a", "next"), ["swap-pane", "-D", "-t", "dev3-a"]],
 		["swapPaneStep prev", (c) => c.swapPaneStep("dev3-a", "prev"), ["swap-pane", "-U", "-t", "dev3-a"]],
+		["swapPanes", (c) => c.swapPanes("%3", "%0"), ["swap-pane", "-d", "-s", "%3", "-t", "%0"]],
 		["killPane", (c) => c.killPane("%4"), ["kill-pane", "-t", "%4"]],
 		["killWindow", (c) => c.killWindow("@3"), ["kill-window", "-t", "@3"]],
 		["sendKeys", (c) => c.sendKeys("%4", ["Left", "Left"]), ["send-keys", "-t", "%4", "Left", "Left"]],

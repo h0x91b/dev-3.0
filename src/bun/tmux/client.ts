@@ -627,6 +627,14 @@ export class TmuxClient {
 		return this.runCommand(opts?.socket, ["swap-pane", flag, "-t", target], opts);
 	}
 
+	/**
+	 * `swap-pane -d -s <source> -t <target>` — trade the two panes' places. Even with `-d`, focus on
+	 * `target` lands on `source` (tmux 3.6a), so a caller that cares re-selects the pane afterwards.
+	 */
+	swapPanes(source: string, target: string, opts?: CommandOpts): Promise<void> {
+		return this.runCommand(opts?.socket, ["swap-pane", "-d", "-s", source, "-t", target], opts);
+	}
+
 	/** `select-pane -L/-R/-U/-D -t` — move focus by direction. */
 	selectPaneDirection(target: string, direction: "left" | "right" | "up" | "down", opts?: CommandOpts): Promise<void> {
 		const flag = { left: "-L", right: "-R", up: "-U", down: "-D" }[direction];

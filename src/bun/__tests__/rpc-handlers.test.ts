@@ -3,6 +3,7 @@ import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { planMainHalfLayout } from "../../shared/main-half-layout";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { mkdir, rm } from "node:fs/promises";
+import { presetPromptForTaskType, withPresetPrompt } from "../../shared/types";
 import type { GlobalSettings, Project, Task, TaskDiffResponse } from "../../shared/types";
 import { LOCAL_MERGE_SHARED_FOLDER_ERROR, MAX_TASK_NOTES_KEPT, OWN_WORKTREE_NOT_A_REPO_ERROR, buildTaskDialogSubject, getPreparingStageProgress, resolveTaskCompareBaseBranch } from "../../shared/types";
 import { ENV_UNSET } from "../../shared/agent-accounts";
@@ -400,6 +401,7 @@ vi.mock("../repo-config", () => {
 		hasRepoConfig: vi.fn(() => false),
 		hasLocalConfig: vi.fn(() => false),
 		resolveProjectEnv: vi.fn(async (project: any) => project.env ?? {}),
+		noticeRefusedProjectClaudeFolder: vi.fn(async () => {}),
 	};
 });
 
@@ -614,7 +616,8 @@ const { AuxPaneUnavailableError } = await import("../task-aux-panes");
 const { placePaneSession } = await import("../pane-session-capture");
 const { ensureAgentTrust } = await import("../rpc-handlers/tmux-pty/task-launch");
 const { dev3TaskTempPath } = await import("../temp-paths");
-const { _resetLifecycleActorsForTest } = await import("../lifecycle/service");
+const lifecycleService = await import("../lifecycle/service");
+const { _resetLifecycleActorsForTest } = lifecycleService;
 
 /**
  * Board operations write through `updateTaskWith`/`updateProjectWith`. Run their
@@ -3591,7 +3594,8 @@ describe("handlers.moveTask", () => {
 
 	it("starts a dev3 variant with a folder and no PTY, then queues its description as the first message", async () => {
 		const project = makeProject();
-		const task = makeTask({ status: "todo", worktreePath: null, agentId: "builtin-dev3", configId: "dev3-never-ask" });
+		const description = withPresetPrompt("Manage delivery", presetPromptForTaskType("coordinator", project, null));
+		const task = makeTask({ taskType: "coordinator", description, status: "todo", worktreePath: null, agentId: "builtin-dev3", configId: "dev3-never-ask" });
 
 		vi.mocked(data.getProject).mockResolvedValue(project);
 		vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
@@ -3601,7 +3605,7 @@ describe("handlers.moveTask", () => {
 		expect(result.status).toBe("in-progress");
 		// The description goes out once the folder exists, ahead of anything queued meanwhile (decision B).
 		await vi.waitFor(() => expect(enqueueHarnessPrompt).toHaveBeenCalledWith(
-			expect.objectContaining({ id: "task-1", worktreePath: "/tmp/wt" }), task.description, { first: true },
+			expect.objectContaining({ id: "task-1", worktreePath: "/tmp/wt" }), description, { first: true },
 		));
 		expect(git.createWorktree).toHaveBeenCalled();
 		expect(pty.createSession).not.toHaveBeenCalled();
@@ -8709,6 +8713,41 @@ describe("handlers.getPtyUrl", () => {
 		expect(pty.createSession).not.toHaveBeenCalled();
 	});
 
+	describe("on a native task whose process outlived the app", () => {
+		const arrangeNative = () => {
+			const project = makeProject();
+			const task = makeTask({ status: "in-progress", worktreePath: "/tmp/wt", terminalBackend: "native" });
+			vi.mocked(pty.hasSession).mockReturnValue(false);
+			vi.mocked(pty.getPtyPort).mockReturnValue(9999);
+			vi.mocked(data.loadProjects).mockResolvedValue([project]);
+			vi.mocked(data.getTask).mockResolvedValue(task);
+			mockNativePanes.nativeTaskPanesAlive.mockResolvedValueOnce(true);
+			dispatch = vi.spyOn(lifecycleService, "dispatchLifecycleEvent");
+			return dispatch;
+		};
+		let dispatch: ReturnType<typeof vi.spyOn> | undefined;
+
+		afterEach(() => {
+			dispatch?.mockRestore();
+			dispatch = undefined;
+		});
+
+		it("marks the terminal attached once the first pane is rebound", async () => {
+			const spy = arrangeNative();
+			vi.mocked(pty.reattachNativeTaskSession).mockResolvedValueOnce(true);
+			await handlers.getPtyUrl({ taskId: "task-1" });
+			expect(spy).toHaveBeenCalledWith(expect.anything(), expect.anything(), { type: "terminalAttached" }, expect.anything());
+		});
+
+		it("does not mark it attached when the first pane is gone while others live", async () => {
+			const spy = arrangeNative();
+			vi.mocked(pty.reattachNativeTaskSession).mockResolvedValueOnce(false);
+			await handlers.getPtyUrl({ taskId: "task-1" });
+			expect(pty.reattachNativeTaskSession).toHaveBeenCalled();
+			expect(spy).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), { type: "terminalAttached" }, expect.anything());
+		});
+	});
+
 	it("destroys stale session when tmux is gone and offers recovery", async () => {
 		const project = makeProject();
 		const sessionState = { panes: [{ agentCmd: "claude", sessionId: "sid-1", agentId: "a", configId: "c" }] };
@@ -9675,7 +9714,6 @@ describe("handlers.getAppVersion", () => {
 			channel: "beta",
 			buildChannel: "dev",
 			leanProtocolForcedByEnv: process.env.DEV3_LEAN_PROTOCOL === "1",
-			projectClaudeFolderSupported: process.platform === "darwin",
 		});
 	});
 });
@@ -12142,7 +12180,7 @@ describe("addVirtualShellPane — the shell pane goes through the main-half layo
 		vi.mocked(data.getProject).mockResolvedValue(project);
 		const original = mockSpawn.getMockImplementation();
 		let split = false;
-		const row = (paneId: string, index: number, layout: string, stored = "") => ["@1", "1", index, paneId, 0, stored, layout].join("\t");
+		const row = (paneId: string, index: number, layout: string, stored = "") => ["@1", "1", index, paneId, index === 0 ? 1 : 0, 0, stored, "", layout].join("\t");
 		const single = "0000,220x50,0,0,1";
 		const pair = "0000,220x50,0,0{132x50,0,0,1,87x50,133,0,2}";
 		mockSpawn.mockImplementation((args: string[]) => {
@@ -12247,7 +12285,7 @@ describe("handlers.spawnAgentInTask", () => {
 		const reply = (stdout: string, exitCode = 0) => ({ stderr: new Response(""), stdout: new TextEncoder().encode(stdout), exited: Promise.resolve(exitCode) });
 		const paneEntry = (paneId: string) => ({ paneId, agentCmd: "claude", sessionId: null, agentId: "builtin-claude", configId: "claude-default" });
 		/** One `list-panes` line: window, active, pane index, pane id, zoomed, stored layout, current layout. */
-		const rowText = (paneId: string, index: number, layout: string, stored = "") => ["@1", "1", index, paneId, 0, stored, layout].join("\t");
+		const rowText = (paneId: string, index: number, layout: string, stored = "") => ["@1", "1", index, paneId, index === 0 ? 1 : 0, 0, stored, "", layout].join("\t");
 		const window200 = (...cells: string[]) => `0000,200x50,0,0${cells.length > 1 ? `{${cells.join(",")}}` : cells[0]}`;
 		const mainHalf = (...ids: string[]) => planMainHalfLayout({ width: 200, height: 50, paneIds: ids })!.layout;
 
@@ -12430,6 +12468,20 @@ describe("handlers.spawnAgentInTask", () => {
 		it("leaves an unset account id unset for any agent", async () => {
 			await ensureAgentTrust(...TRUST_ARGS, "agy", undefined, false, "agy");
 			expect(agents.ensureClaudeTrust).toHaveBeenCalledWith("/tmp/wt", "/tmp/proj", undefined, undefined);
+		});
+		it("names the launching task to the Claude folder checks of a Claude launch", async () => {
+			vi.mocked(agents.isClaudeCommand).mockImplementation(((cmd: string) => cmd === "claude") as never);
+			try {
+				const project = makeProject({ id: "proj-1", name: "Shop" });
+				const env = { FOO: "1" };
+				const task = makeTask({ id: "task-1", seq: 7, title: "Fix login", projectId: "proj-1" });
+				await ensureAgentTrust(...TRUST_ARGS, "claude", undefined, false, "claude", env, { project, task });
+				const target = { taskId: "task-1", taskSeq: 7, taskTitle: "Fix login", projectId: "proj-1", projectName: "Shop" };
+				expect(agents.ensureClaudeConfigDir).toHaveBeenCalledWith(env, "/tmp/wt", process.platform, target);
+				expect(repoConfig.noticeRefusedProjectClaudeFolder).toHaveBeenCalledWith(project, env, target);
+			} finally {
+				vi.mocked(agents.isClaudeCommand).mockImplementation((() => false) as never);
+			}
 		});
 	});
 
@@ -12792,7 +12844,7 @@ describe("handlers.spawnBugHuntersInTask", () => {
 		(data.getTask as any).mockResolvedValue(task);
 		(agents.resolveCommandForAgent as any).mockResolvedValue({ command: "claude", extraEnv: {} });
 		const layout = planMainHalfLayout({ width: 200, height: 50, paneIds: ["%1", "%2", "%3"] })!.layout;
-		const rows = ["%1", "%2", "%3"].map((paneId, index) => ["@1", "1", index, paneId, 0, layout, layout].join("\t"));
+		const rows = ["%1", "%2", "%3"].map((paneId, index) => ["@1", "1", index, paneId, index === 0 ? 1 : 0, 0, layout, "", layout].join("\t"));
 		const server = makeSplitMock(["%10"], { mainWindowRows: rows });
 
 		await runLaunch(
@@ -14653,7 +14705,7 @@ describe("Codex conversation survives pane-exit reconciliation into a wake", () 
 		const original = mockSpawn.getMockImplementation();
 		mockSpawn.mockImplementation((args: string[]) => ({
 			stderr: new Response(""),
-			stdout: new TextEncoder().encode(args.includes("list-panes") ? ["@1\t1\t0\t%1\t0\t" + stored + "\t" + current, "@1\t1\t1\t%3\t0\t" + stored + "\t" + current].join("\n") : ""),
+			stdout: new TextEncoder().encode(args.includes("list-panes") ? ["@1\t1\t0\t%1\t1\t0\t" + stored + "\t\t" + current, "@1\t1\t1\t%3\t0\t0\t" + stored + "\t\t" + current].join("\n") : ""),
 			exited: Promise.resolve(0),
 		}));
 

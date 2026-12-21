@@ -1,5 +1,7 @@
 /**
- * Long agent messages become a file plus a pointer.
+ * Long agent messages to a TERMINAL become a file plus a pointer. A dev3 conversation
+ * takes the whole text through its inbox and never comes here at delivery
+ * (`sizeForRecipient` in scheduled-message-scheduler.ts).
  *
  * A pane is pasted into, not written to, and the program reading it takes about one
  * KiB per read; a delivery longer than that arrives in pieces, and Claude Code
@@ -79,10 +81,10 @@ function typedBytes(task: Task, text: string, envelope: AgentMessageEnvelope | n
 
 /**
  * Hand `text` over as-is when what would be typed fits one pty read, or write it to a
- * file and return a pointer to it. The single seam for every message path (immediate
- * `dev3 message`, a queued "Send later", and the diff viewer's send-to-agent), so the
- * three cannot drift. A write failure throws: silently typing a body that can lose its
- * head would be worse.
+ * file and return a pointer to it. The single seam for every message path to a terminal
+ * (immediate `dev3 message`, a queued "Send later", and the diff viewer's send-to-agent),
+ * so the three cannot drift; a queued message is also stored through it at rest. A write
+ * failure throws: silently typing a body that can lose its head would be worse.
  */
 export async function spillOversizedAgentMessage(
 	task: Task,

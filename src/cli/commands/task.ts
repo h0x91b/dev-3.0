@@ -438,6 +438,7 @@ async function createTask(args: ParsedArgs, socketPath: string, context: CliCont
 	const params: Record<string, unknown> = { projectId, title };
 	// Inside a task's context that task is the parent, whoever typed the command.
 	if (context?.taskId) params.sourceTaskId = context.taskId;
+	if (startAfter.startAfter !== undefined) Object.assign(params, senderAgentParams(context));
 	if (description) params.description = description;
 	if (taskType) params.taskType = taskType;
 	if (prFlag) params.pr = prFlag;
@@ -517,7 +518,7 @@ async function updateTask(args: ParsedArgs, socketPath: string, context: CliCont
 	if (rawBranch !== undefined) params.branch = rawBranch.trim();
 	if (noBranch) params.noBranch = true;
 	// Armed from inside a task, the launch later asks the user the way that agent's own move would.
-	if (startAfter.startAfter !== undefined && context?.taskId) params.sourceTaskId = context.taskId;
+	if (startAfter.startAfter !== undefined && context?.taskId) Object.assign(params, { sourceTaskId: context.taskId }, senderAgentParams(context));
 	// Text written from a task on another board gets that board's refs qualified.
 	if ((args.flags.title !== undefined || args.flags.description !== undefined) && context?.taskId) params.sourceTaskId = context.taskId;
 	const projectId = resolveProjectId(args.flags.project, context);

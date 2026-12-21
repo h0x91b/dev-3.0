@@ -13,7 +13,7 @@ import { senderAgentParams } from "../sender-agent";
 
 const USAGE = `Usage: dev3 pr create --title "..." [--description "..."] [--base <branch>] [--draft] [--assignee <login>] [--auto-merge[=squash|merge|rebase]]
        dev3 pr auto-merge [<number|url>] [--strategy squash|merge|rebase] [--off]
-       dev3 pr watch [--until ci|merged] [--pr <N>] [--task <id>] [--project <id>] [--off|--list]`;
+       dev3 pr watch [--until ci|merged|ci,merged] [--pr <N>] [--task <id>] [--project <id>] [--off|--list]`;
 
 /** Merge strategies `gh pr merge` accepts; `--auto-merge` with no value means squash. */
 const MERGE_METHODS = ["squash", "merge", "rebase"] as const;
@@ -222,7 +222,7 @@ async function announceMergeWatch(context: CliContext, deps: PrDeps): Promise<vo
 	} else if (await deps.watchUntilMerged(context)) {
 		process.stdout.write("Watching     until merged — dev3 will message you then. Waiting on CI too? `dev3 pr watch`.\n");
 	} else {
-		process.stdout.write("Waiting on CI or merge? `dev3 pr watch [--until merged]` — dev3 messages you; do not poll gh.\n");
+		process.stdout.write("Waiting on CI or merge? `dev3 pr watch --until ci,merged` — dev3 messages you; do not poll gh.\n");
 	}
 }
 

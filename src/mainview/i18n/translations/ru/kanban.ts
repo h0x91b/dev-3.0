@@ -33,6 +33,8 @@ const kanban = {
 	"kanban.columnAgentNoTerminal": "Не запустить агента колонки «{columnName}»: терминал этой задачи не работает. Откройте задачу, чтобы его запустить, и повторите.",
 	"kanban.columnAgentNoTerminalMoved": "Не запустить агента колонки «{columnName}»: терминал этой задачи не работает, поэтому задача перемещена в «{status}». Откройте задачу, запустите терминал и верните её обратно.",
 	"kanban.launchAccountRemoved": "Аккаунт, который использовала эта задача, удалён — запуск на аккаунте по умолчанию.",
+	"kanban.claudeFolderLoginExposed": "Собственная папка Claude этого проекта не используется: git отслеживал бы файл входа (.claude/.credentials.json), поэтому агенты работают на ~/.claude. Уберите файл из отслеживания и удалите строку .gitignore, которая возвращает его в git.",
+	"kanban.claudeFolderGitError": "Собственная папка Claude этого проекта не используется: git не смог проверить, игнорирует ли он файл входа, поэтому агенты работают на ~/.claude. Выполните git status в проекте, чтобы увидеть причину (в WSL обычно не хватает записи safe.directory).",
 	"kanban.cleanupFailed": "Cleanup-скрипт упал (код {code}). Могли остаться следы — см. заметки задачи.",
 	"kanban.cleanupFailedDeleted": "Cleanup-скрипт упал (код {code}). Могли остаться следы.",
 	"kanban.cleanupTimedOut": "Cleanup-скрипт не уложился в {minutes} мин и был остановлен. Могли остаться следы — см. заметки задачи.",
@@ -64,6 +66,8 @@ const kanban = {
 	// CreateTaskModal
 	"createTask.title": "Новая задача",
 	"createTask.projectLabel": "Проект",
+	"createTask.projectSearch": "Поиск проектов…",
+	"createTask.projectNoMatch": "Нет подходящих проектов",
 	"createTask.descriptionLabel": "Описание",
 	"createTask.descriptionPlaceholder": "Опишите, что нужно сделать...",
 	"createTask.generatedTitle": "Заголовок:",

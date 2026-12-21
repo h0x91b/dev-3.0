@@ -1,3 +1,5 @@
+import { mainPaneEntry } from "../shared/main-pane-entry";
+import { primaryChat } from "./harness-sender";
 import type { Project, Task } from "../shared/types";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { MAIN_AGENT_EXIT_MESSAGE, type CliAgentExitOutcome, type ExtraAgentExitWait } from "../shared/agent-exit";
@@ -52,6 +54,9 @@ async function performExit(opts: AgentExitOptions): Promise<CliAgentExitOutcome>
 	const { paneId } = pane;
 
 	const role = (await agentPaneRoles(task)).get(paneId);
+	if (primaryChat(task) && mainPaneEntry(task.sessionState?.panes ?? [])?.paneId === paneId) {
+		return notExtra("Closing this pane can end the terminal session. Use Stop agent in the terminal tab to leave the session running.");
+	}
 	if (role === "main") return refused("main-agent", MAIN_AGENT_EXIT_MESSAGE);
 	if (role === "review") return notExtra(`Pane ${paneId} is the AI Review agent.`);
 	if (role !== "agent") return notExtra(`Pane ${paneId} is not an agent pane.`);

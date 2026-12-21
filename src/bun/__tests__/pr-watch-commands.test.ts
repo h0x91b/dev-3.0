@@ -1,3 +1,5 @@
+import { setOwnHarnessEnabled } from "../harness-visibility";
+import { harnessSenderEnv } from "../harness-sender";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../shared/types";
 import { PR_WATCH_NO_PR_PREFIX, PR_WATCH_PR_FINISHED_PREFIX, type PrWatch } from "../../shared/pr-watch";
@@ -49,6 +51,19 @@ beforeEach(() => {
 });
 
 describe("pr.watch.add", () => {
+	it("records the subscribing chat independently of the primary pane without persisting proof", async ({ onTestFinished }) => {
+		setOwnHarnessEnabled(true);
+		onTestFinished(() => setOwnHarnessEnabled(false));
+		const id = crypto.randomUUID();
+		task.harnessChats = [{ id, configId: "c", accountId: "a", accountLabel: "A" }];
+		const sourceChatProof = harnessSenderEnv(task.id, id).DEV3_CHAT_PROOF;
+		await add({ sourceTaskId: task.id, sourceChatId: id, sourceChatProof });
+		expect(captureSenderAgent).not.toHaveBeenCalled();
+		const watch = vi.mocked(addPrWatch).mock.calls[0][2];
+		expect(watch.chatId).toEqual(id);
+		expect(JSON.stringify(watch)).not.toContain(sourceChatProof);
+	});
+
 	it("looks up the open PR of the branch, records its identity and stores the watch at the local HEAD and remote tip", async () => {
 		vi.mocked(git.getRemoteBranchTips).mockResolvedValue({ tips: ["9".repeat(40)], ambiguous: false });
 		const res = await add();
@@ -59,6 +74,32 @@ describe("pr.watch.add", () => {
 		expect(res).toMatchObject({ prNumber: 7, until: "ci" });
 		// The poll schedule is reset so the next tick checks the PR.
 		expect(runtime.prNextDue).toBeUndefined();
+	});
+
+	it("stores `ci,merged` as a ci watch flagged alsoMerged and answers with the request label", async () => {
+		const res = await add({ until: "ci,merged" });
+
+		const stored = vi.mocked(addPrWatch).mock.calls[0][2];
+		expect(stored).toMatchObject({ until: "ci", alsoMerged: true, prNumber: 7 });
+		expect(res).toMatchObject({ until: "ci,merged" });
+	});
+
+	it("stores plain ci and merged without the flag", async () => {
+		await add({ until: "ci" });
+		await add({ until: "merged" });
+		expect(vi.mocked(addPrWatch).mock.calls[0][2]).not.toHaveProperty("alsoMerged");
+		expect(vi.mocked(addPrWatch).mock.calls[1][2]).toMatchObject({ until: "merged" });
+		expect(vi.mocked(addPrWatch).mock.calls[1][2]).not.toHaveProperty("alsoMerged");
+	});
+
+	it("rejects an unknown until before any other work", async () => {
+		for (const until of ["review", "merged,ci", undefined]) {
+			await expect(add({ until }), String(until)).rejects.toThrow("--until takes ci, merged or ci,merged.");
+		}
+		expect(data.getProject).not.toHaveBeenCalled();
+		expect(github.findOpenPullRequest).not.toHaveBeenCalled();
+		expect(github.readTaskPullRequest).not.toHaveBeenCalled();
+		expect(addPrWatch).not.toHaveBeenCalled();
 	});
 
 	it("rejects every Operations task, worktree mode included, instead of storing a watch that never fires", async () => {
@@ -205,7 +246,7 @@ describe("pr.watch.add", () => {
 	});
 
 	it("rejects an unknown kind and a task with no worktree", async () => {
-		await expect(add({ until: "review" })).rejects.toThrow("--until takes ci or merged");
+		await expect(add({ until: "review" })).rejects.toThrow("--until takes ci, merged or ci,merged");
 		task = { ...task, worktreePath: null } as Task;
 		await expect(add()).rejects.toThrow("live worktree");
 	});
@@ -223,11 +264,13 @@ describe("pr.watch.off and pr.watch.list", () => {
 		task = { ...task, prWatches: [
 			{ id: "w", until: "merged", prNumber: 7, headSha: HEAD, createdAt: "2026-10-22T10:00:00.000Z" },
 			{ id: "w2", until: "ci", prNumber: 2111, headSha: HEAD, createdAt: "2026-10-31T10:00:00.000Z", pinned: true },
+			{ id: "w3", until: "ci", alsoMerged: true, prNumber: 7, headSha: HEAD, createdAt: "2026-11-01T10:00:00.000Z" },
 		] } as Task;
 		const res = (await prWatchHandlers["pr.watch.list"]({ taskId: "t1", projectId: "p1" })) as { watches: unknown[] };
 		expect(res.watches).toEqual([
 			{ until: "merged", prNumber: 7, headSha: "aaaaaaa", createdAt: "2026-10-22T10:00:00.000Z" },
 			{ until: "ci", prNumber: 2111, headSha: "aaaaaaa", createdAt: "2026-10-31T10:00:00.000Z", pinned: true },
+			{ until: "ci,merged", prNumber: 7, headSha: "aaaaaaa", createdAt: "2026-11-01T10:00:00.000Z" },
 		]);
 	});
 });

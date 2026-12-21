@@ -25,6 +25,7 @@ import {
 	toggleTaskWatch,
 } from "../app-actions";
 import { toggleTaskDockHiddenFor } from "../task-panels/dock-store";
+import { resetChatTextScale, stepChatTextScale } from "../harness/chat-text-size";
 import { routeTaskId } from "../state";
 // Defines the slot before the plugin injects it.
 import "./registry";
@@ -133,6 +134,10 @@ const BUILTIN_COMMANDS: readonly BuiltinCommandDef[] = [
 	},
 	{ name: "view-toggle-file-explorer", shortcutId: "toggle-file-explorer", labelKey: "command.toggleFileExplorer", category: "app", scope: "project", run: toggleFileExplorerForRoute },
 	{ name: "view-toggle-side-panels", shortcutId: "toggle-side-panels", labelKey: "command.toggleSidePanels", category: "app", scope: "task", run: (ctx) => toggleTaskDockHiddenFor(routeTaskId(ctx.state.route)) },
+	// The dev3 conversation's text size, also reachable where its settings chip is not (no account, hibernated).
+	{ name: "conversation-text-larger", labelKey: "command.conversationTextLarger", category: "app", scope: "task", when: (ctx) => !!ctx.harnessTask, run: () => stepChatTextScale(1) },
+	{ name: "conversation-text-smaller", labelKey: "command.conversationTextSmaller", category: "app", scope: "task", when: (ctx) => !!ctx.harnessTask, run: () => stepChatTextScale(-1) },
+	{ name: "conversation-text-reset", labelKey: "command.conversationTextReset", category: "app", scope: "task", when: (ctx) => !!ctx.harnessTask, run: resetChatTextScale },
 ];
 
 export const BUILTIN_COMMANDS_PLUGIN: BuiltinPlugin = {

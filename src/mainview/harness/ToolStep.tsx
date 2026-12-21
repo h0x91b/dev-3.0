@@ -1,5 +1,7 @@
+import { HarnessIcon } from "./HarnessIcon";
 import { createContext, type ReactNode, useContext, useId, useState } from "react";
 import { useLocale, useT } from "../i18n";
+import { HARNESS_FIT } from "./column";
 import { InToolStepContext, OpenToolsContext, type ToolState } from "./HarnessBlocks";
 import { ItemScopeContext, itemPanelId, scopedItemId, useFrontItem } from "./item-tabs";
 import { formatDuration } from "./tool-outcome";
@@ -20,6 +22,31 @@ const DOT_CLASS: Record<ToolState, string> = {
 /** Failed calls a later call of their turn redid and that worked (`fixedCalls`), held by the view: "1 failed, then fixed". */
 export const FixedToolsContext = createContext<ReadonlySet<string>>(new Set());
 
+/** A reader's own open or closed choice for a tool step; the newest choice among a step's calls wins. */
+export interface ToolStepChoice {
+	open: boolean;
+	order: number;
+}
+
+/**
+ * The reader's choices by scoped call id, held by the view: a step remounts when its live message is stored or joins
+ * the step before it, and the choice must outlive that, as `OpenTools` does for a row.
+ */
+export interface ToolStepChoices {
+	choices: ReadonlyMap<string, ToolStepChoice>;
+	choose: (itemIds: readonly string[], open: boolean) => void;
+}
+export const ToolStepChoicesContext = createContext<ToolStepChoices | null>(null);
+
+export function chosenOpen(choices: ReadonlyMap<string, ToolStepChoice>, itemIds: readonly string[]): boolean | null {
+	let newest: ToolStepChoice | undefined;
+	for (const id of itemIds) {
+		const choice = choices.get(id);
+		if (choice && (!newest || choice.order > newest.order)) newest = choice;
+	}
+	return newest?.open ?? null;
+}
+
 export interface ToolGroupCall {
 	id: string;
 	state: ToolState;
@@ -35,12 +62,13 @@ export interface ToolGroupCall {
 
 /**
  * Consecutive tool calls of one step (direction C), in one frame of flat rows. From two calls up a header sums
- * the step up, "4 tool calls · 1 failed, then fixed · 6.2s", and folds it: open while its turn runs, while a call
- * needs a look (failed and not redone, running, cut short, held back), is open inline or is the dock tab in front;
- * a settled step folds. A lone call gets the frame without the header, through this same element: when a second
- * call joins, the first row keeps its parent and its focus. Folded rows stay mounted, so an open dock tab keeps following.
+ * the step up, "4 tool calls · 1 failed, then fixed · 6.2s", and folds it: open while a call needs a look (running,
+ * waiting, failed and not redone, cut short, held back), is open inline, holds the focus or is the dock tab in
+ * front. A step whose calls all worked folds the moment the last one ends, even while its turn goes on; a new call
+ * reopens it. A lone call gets the frame without the header, through this same element: when a second call joins,
+ * the first row keeps its parent and its focus. Folded rows stay mounted, so an open dock tab keeps following.
  */
-export function ToolStep({ calls, active, taskId }: { calls: readonly ToolGroupCall[]; active: boolean; taskId: string }) {
+export function ToolStep({ calls, taskId }: { calls: readonly ToolGroupCall[]; taskId: string }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const bodyId = useId();
@@ -48,7 +76,10 @@ export function ToolStep({ calls, active, taskId }: { calls: readonly ToolGroupC
 	const shared = useContext(OpenToolsContext);
 	const fixedIds = useContext(FixedToolsContext);
 	const front = useFrontItem(taskId);
-	const [chosen, setChosen] = useState<boolean | null>(null);
+	const held = useContext(ToolStepChoicesContext);
+	const [ownChoice, setOwnChoice] = useState<boolean | null>(null);
+	// Folding hides the rows: a step never folds by itself from under the keyboard's focus.
+	const [focusInside, setFocusInside] = useState(false);
 	const grouped = calls.length > 1;
 	const failed = calls.filter((call) => call.state === "failed");
 	const fixed = failed.filter((call) => fixedIds.has(call.id)).length;
@@ -59,7 +90,10 @@ export function ToolStep({ calls, active, taskId }: { calls: readonly ToolGroupC
 	const itemOf = (call: ToolGroupCall) => scopedItemId(call.scope === undefined ? scope : call.scope, call.id);
 	const openInline = shared !== null && calls.some((call) => shared.open.has(itemOf(call)));
 	const inFront = front !== null && calls.some((call) => itemPanelId(taskId, itemOf(call)) === front);
-	const open = !grouped || (chosen ?? (active || needsLook || openInline || inFront));
+	const itemIds = calls.map(itemOf);
+	const chosen = held ? chosenOpen(held.choices, itemIds) : ownChoice;
+	const open = !grouped || (chosen ?? (needsLook || openInline || inFront || focusInside));
+	const choose = (next: boolean) => (held ? held.choose(itemIds, next) : setOwnChoice(next));
 	// pi runs one message's calls in parallel and its messages one after another: each batch took its longest call.
 	const longest = new Map<number, number>();
 	for (const call of calls) if (call.durationMs !== undefined) longest.set(call.batch ?? 0, Math.max(longest.get(call.batch ?? 0) ?? 0, call.durationMs));
@@ -80,7 +114,7 @@ export function ToolStep({ calls, active, taskId }: { calls: readonly ToolGroupC
 	].join(" · ");
 	return (
 		<div
-			className="min-w-0 rounded-[0.625rem] bg-raised/60 shadow-[0_0_0_1px_rgb(var(--border-default)/0.5)]"
+			className={`harness-tools ${HARNESS_FIT} rounded-[0.625rem] bg-raised/60 shadow-[0_0_0_1px_rgb(var(--border-default)/0.5)]`}
 			data-testid={grouped ? "harness-tool-group" : "harness-tool-step"}
 			data-open={(grouped && open) || undefined}
 		>
@@ -88,7 +122,7 @@ export function ToolStep({ calls, active, taskId }: { calls: readonly ToolGroupC
 				type="button"
 				aria-expanded={open}
 				aria-controls={bodyId}
-				onClick={() => setChosen(!open)}
+				onClick={() => choose(!open)}
 				className={`flex min-h-8 w-full min-w-0 items-center gap-2.5 rounded-[0.625rem] px-3 py-1.5 text-left text-sm-plus transition-colors hover:bg-raised-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${TOUCH_TARGET}`}
 				data-testid="harness-tool-group-toggle"
 			>
@@ -98,9 +132,7 @@ export function ToolStep({ calls, active, taskId }: { calls: readonly ToolGroupC
 					))}
 				</span>
 				<span className="min-w-0 truncate font-semibold tabular-nums text-fg">{summary}</span>
-				<svg viewBox="0 0 16 16" aria-hidden="true" className={`ml-auto size-3.5 shrink-0 text-fg-3 transition-transform duration-150 ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-					<path d="M6 4l4 4-4 4" />
-				</svg>
+				<HarnessIcon name="list-collapse" className={`ml-auto size-3.5 shrink-0 text-fg-3 ${open ? "[&>path:nth-child(-n+2)]:rotate-90" : ""}`} />
 			</button>}
 			{/* No display class while hidden: Tailwind's `flex` would override the attribute. */}
 			<div
@@ -108,6 +140,10 @@ export function ToolStep({ calls, active, taskId }: { calls: readonly ToolGroupC
 				hidden={!open}
 				className={open ? `flex flex-col divide-y divide-edge/30 px-1 ${grouped ? "border-t border-edge/30 pb-1" : "py-0.5"}` : undefined}
 				data-testid={grouped ? "harness-tool-group-body" : undefined}
+				onFocus={() => setFocusInside(true)}
+				onBlur={(event) => {
+					if (!event.currentTarget.contains(event.relatedTarget)) setFocusInside(false);
+				}}
 			>
 				<InToolStepContext.Provider value={true}>{calls.map((call) => call.node)}</InToolStepContext.Provider>
 			</div>

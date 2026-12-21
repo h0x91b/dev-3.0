@@ -174,17 +174,17 @@
 .dev3-pr-md h6 {
 	margin: 0.5rem 0 0.25rem;
 	font-weight: 600;
-	font-size: 0.9375rem;
+	font-size: calc(0.9375rem * var(--dev3-text-scale, 1));
 	color: rgb(var(--text-primary));
 }
 /* Task descriptions are briefs, not replies: their headings structure the page,
    so the top two levels step up, and a heading gets more air above than below.
    Streamdown's `space-y-4` owns block margins, so the extra air is padding. */
 .dev3-task-desc-md h1 {
-	font-size: 1.0625rem;
+	font-size: calc(1.0625rem * var(--dev3-text-scale, 1));
 }
 .dev3-task-desc-md h2 {
-	font-size: 1rem;
+	font-size: calc(1rem * var(--dev3-text-scale, 1));
 }
 .dev3-task-desc-md :is(h1, h2, h3):not(:first-child) {
 	padding-top: 0.25rem;
@@ -214,7 +214,7 @@
 	height: auto;
 	padding-left: 0.125rem;
 	font-family: var(--dev3-mono-stack);
-	font-size: 0.6875rem;
+	font-size: calc(0.6875rem * var(--dev3-text-scale, 1));
 	letter-spacing: 0.06em;
 	color: rgb(var(--text-muted));
 }
@@ -229,6 +229,23 @@
 	background: rgb(var(--border-default) / 0.28);
 	font-size: 0.88em;
 }
+/* A reply's prose is 15 px (`text-chat`), so its headings sit one rung above that, not on the 15 px brief scale. */
+.dev3-reply-md:not(.dev3-reply-compact) h1 {
+	font-size: calc(1.125rem * var(--dev3-text-scale, 1));
+}
+.dev3-reply-md:not(.dev3-reply-compact) h2 {
+	font-size: calc(1.0625rem * var(--dev3-text-scale, 1));
+}
+.dev3-reply-md:not(.dev3-reply-compact) :is(h3, h4, h5, h6) {
+	font-size: calc(1rem * var(--dev3-text-scale, 1));
+}
+.dev3-reply-md:not(.dev3-reply-compact) .dev3-reply-code pre {
+	font-size: calc(0.8125rem * var(--dev3-text-scale, 1));
+}
+/* A reply nested in a card keeps the card's small type: a heading only steps up by weight. */
+.dev3-reply-compact :is(h1, h2, h3, h4, h5, h6) {
+	font-size: 1.0833em;
+}
 /* Markers hang outside the text, so a wrapped item lines up under its first word. */
 .dev3-reply-md :is(ul, ol) {
 	padding-inline-start: 1.25rem;
@@ -239,6 +256,18 @@
 }
 .dev3-reply-md li + li {
 	margin-top: 0.1875rem;
+}
+/* The column spans a wide pane (harness/column.ts): prose keeps a readable measure, a frame starts at that
+   measure and grows to the column only when its code or columns need it, then scrolls inside.
+   While a reply streams, Streamdown wraps each block in a bare div, one level deeper. */
+.dev3-reply-md > * > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6),
+.dev3-reply-md > * > div:not([class]) > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
+	max-width: 48rem;
+}
+.dev3-reply-md :is(.dev3-reply-code, .dev3-reply-table) {
+	width: fit-content;
+	min-width: min(100%, 48rem);
+	max-width: 100%;
 }
 /* Blocks of the reply itself are spaced by the reply; the margin only separates a frame nested in a list or quote. */
 .dev3-reply-md :is(.dev3-reply-code, .dev3-reply-table) {
@@ -265,8 +294,8 @@
 	padding-inline: 0.75rem 0.375rem;
 	border-bottom: 1px solid rgb(var(--border-default) / 0.4);
 	color: rgb(var(--text-tertiary));
-	font-size: 0.71875rem;
-	line-height: 1rem;
+	font-size: calc(0.71875rem * var(--dev3-text-scale, 1));
+	line-height: calc(1rem * var(--dev3-text-scale, 1));
 }
 .dev3-reply-md .dev3-reply-code-lang {
 	flex: 1;
@@ -290,8 +319,8 @@
 	padding: 0.1875rem 0.5rem;
 	border-radius: 0.375rem;
 	color: rgb(var(--text-secondary));
-	font-size: 0.71875rem;
-	line-height: 1rem;
+	font-size: calc(0.71875rem * var(--dev3-text-scale, 1));
+	line-height: calc(1rem * var(--dev3-text-scale, 1));
 	transition-property: border-color, color, transform;
 	transition-duration: 0.16s;
 	transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
@@ -332,11 +361,6 @@
 .dev3-reply-md .dev3-reply-code-icon > svg {
 	width: 0.8125rem;
 	height: 0.8125rem;
-	fill: none;
-	stroke: currentColor;
-	stroke-width: 1.5;
-	stroke-linecap: round;
-	stroke-linejoin: round;
 	transition: opacity 0.2s, transform 0.2s, filter 0.2s;
 	transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
@@ -376,7 +400,7 @@
 	border-radius: 0;
 	background: transparent;
 	color: rgb(var(--text-primary));
-	font-size: 0.78125rem;
+	font-size: calc(0.78125rem * var(--dev3-text-scale, 1));
 	line-height: 1.6;
 }
 .dev3-reply-md .dev3-reply-code pre code {
@@ -415,7 +439,7 @@
 	width: 100%;
 	max-width: none;
 	overflow-wrap: normal;
-	font-size: 0.8125rem;
+	font-size: calc(0.8125rem * var(--dev3-text-scale, 1));
 	line-height: 1.45;
 	font-variant-numeric: tabular-nums;
 }
@@ -428,7 +452,7 @@
 .dev3-reply-md .dev3-reply-table th {
 	background: rgb(var(--surface-elevated));
 	color: rgb(var(--text-secondary));
-	font-size: 0.71875rem;
+	font-size: calc(0.71875rem * var(--dev3-text-scale, 1));
 	font-weight: 600;
 	white-space: nowrap;
 }
@@ -468,7 +492,7 @@
 }
 .dev3-pr-md code {
 	font-family: 'JetBrainsMono Nerd Font Mono', monospace;
-	font-size: 0.8125rem;
+	font-size: calc(0.8125rem * var(--dev3-text-scale, 1));
 	background: rgb(var(--surface-base));
 	border: 1px solid rgb(var(--border-default));
 	border-radius: 0.25rem;
@@ -549,7 +573,7 @@
 	padding: 0.75rem 1rem;
 	border: 1px dashed rgb(var(--border-default));
 	color: rgb(var(--text-tertiary));
-	font-size: 0.75rem;
+	font-size: calc(0.75rem * var(--dev3-text-scale, 1));
 	font-style: italic;
 }
 .dev3-pr-md hr {

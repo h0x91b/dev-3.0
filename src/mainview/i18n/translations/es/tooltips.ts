@@ -64,7 +64,7 @@ export const tooltips = {
 	"ttip.infoPanel.changesSummaryBranch": "Ahead / behind cuenta commits respecto a {branch}. El árbol de trabajo está limpio, así que se abre el diff de la rama con commits.",
 	"ttip.infoPanel.showDiff": "Los cambios con commit de este archivo en la rama, comparados con la rama base.",
 	"ttip.infoPanel.spawnAgent":
-		"Añade otro panel de agente a la ventana tmux de esta tarea. Ambos agentes comparten el mismo worktree — útil para un ayudante o un revisor.",
+		"Los agentes comparten el árbol de trabajo. Los agentes de terminal se abren en un panel. Con el arnés propio activado, elige dev3 para abrir un chat en otra pestaña.",
 	"ttip.infoPanel.bugHunters":
 		"Lanza varios agentes de solo lectura que peinan este worktree en paralelo buscando bugs y reportan lo que encuentran. No pueden modificar archivos.",
 	"ttip.infoPanel.worktreeConfig": "Ajustes específicos de cómo se prepara el worktree de esta tarea.",
@@ -88,7 +88,7 @@ export const tooltips = {
 	"ttip.tmux.splitH":
 		"tmux: divide el panel actual en dos, lado a lado. Ejecuta un shell, un tail de logs o una segunda herramienta junto al agente.",
 	"ttip.tmux.splitV": "tmux: divide el panel actual en dos, apilados — el nuevo se abre debajo del activo.",
-	"ttip.tmux.nextLayout": "tmux: recorre los diseños de paneles predefinidos (columnas, filas, mosaico…) de esta ventana.",
+	"ttip.tmux.nextLayout": "El agente principal se queda en la mitad izquierda y los demás paneles de la derecha van alternando su disposición: filas, columnas, cuadrícula.",
 	"ttip.tmux.zoom":
 		"tmux: maximiza temporalmente el panel activo a toda la ventana. Pulsa otra vez para restaurar el diseño — no se cierra nada.",
 	"ttip.tmux.closePane":

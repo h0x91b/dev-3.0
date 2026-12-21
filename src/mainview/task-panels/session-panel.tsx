@@ -1,8 +1,10 @@
+import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranch } from "../../shared/types";
 import type { HarnessComposerChoice, HarnessConversation, HarnessUsage } from "../../shared/harness-conversation";
 import { useLocale, useT } from "../i18n";
 import type { TaskInlineDiffRequest } from "../components/task-inline-diff";
+import { HarnessIcon } from "../harness/HarnessIcon";
 import { useVisit } from "../harness/last-seen";
 import { formatAway, sinceYouLeft } from "../harness/since-you-left";
 import { runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
@@ -13,7 +15,7 @@ import type { TaskPanelProps } from "./registry";
 import { APPROVAL_DECISION, focusDecisionCard, questionDecision, showDecision } from "../harness/DecisionDock";
 import { pendingDecisions, waitingApproval } from "../harness/decision-count";
 import { refreshHarnessUsage, useHarnessUsage } from "../harness/usage-live";
-import { contextPercent } from "../harness/ComposerUsageMeter";
+import { contextPercent, contextSummary, liveContext } from "../harness/ComposerUsageMeter";
 import { formatTokens, formatUsd } from "../harness/composer-commands";
 import { useHarnessModels } from "../harness/model-lists";
 
@@ -29,7 +31,7 @@ type Decision = { kind: "approval" } | { kind: "question"; toolCallId: string };
 
 /** The pending decision's card in this task's conversation, so a row can bring it into view. */
 function decisionCard(taskId: string, decision: Decision): HTMLElement | null {
-	const pane = document.querySelector(`[data-task-workspace="${CSS.escape(taskId)}"]`);
+	const pane = document.querySelector(`[data-task-workspace="${CSS.escape(harnessOwnerTaskId(taskId))}"]`);
 	const selector = decision.kind === "approval"
 		? `[data-testid="harness-approval"]`
 		: `[data-testid="harness-question"][data-tool-call-id="${CSS.escape(decision.toolCallId)}"]`;
@@ -49,14 +51,14 @@ export function revealDecision(taskId: string, decision: Decision): void {
  * A dev3 task's Session tab: what needs the user, whether the agent is busy, and what the
  * branch changed. Read-only. It loads only while it is the tab on screen.
  */
-export function SessionPanel({ task, project, presentation, openDiff }: TaskPanelProps) {
+export function SessionPanel({ taskId, task, project, presentation, openDiff }: TaskPanelProps) {
 	if (presentation !== "docked" || !task) return null;
-	return <SessionBody task={task} project={project} openDiff={openDiff} />;
+	return <SessionBody taskId={taskId} task={task} project={project} openDiff={openDiff} />;
 }
 
-function SessionBody({ task, project, openDiff }: { task: Task; project: Project | undefined; openDiff?: (request: TaskInlineDiffRequest) => void }) {
+function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task: Task; project: Project | undefined; openDiff?: (request: TaskInlineDiffRequest) => void }) {
 	const t = useT();
-	const { state, live, reload } = useHarnessConversation(task.projectId, task.id);
+	const { state, live, reload } = useHarnessConversation(task.projectId, taskId);
 	const conversation = state.status === "ready" ? state.conversation : null;
 	const running = !!conversation && runningRunIdOf(conversation, live) !== null;
 	const hasGit = !!project && taskHasGitBar(project, task);
@@ -64,20 +66,20 @@ function SessionBody({ task, project, openDiff }: { task: Task; project: Project
 	const openFile = openDiff && project ? (path: string) => openDiff(fileDiffRequest(task, project, path)) : undefined;
 	// A pending decision is the one thing to act on, so the summary never pushes it down.
 	const waitsOnUser = !!conversation && (!!waitingApproval(conversation) || !!conversation.question);
-	const since = conversation && <SinceSection taskId={task.id} conversation={conversation} files={files} />;
+	const since = conversation && <SinceSection taskId={taskId} conversation={conversation} files={files} />;
 
 	return (
-		<div className="h-full min-h-0 overflow-y-auto p-4" data-testid="session-panel">
+		<div className="harness-session h-full min-h-0 overflow-y-auto p-4" data-testid="session-panel">
 			<div className="flex flex-col gap-3">
 				{!waitsOnUser && since}
 				{state.status === "failed" ? (
 					<FailedLine message={t("sessionPanel.loadFailed")} onRetry={() => void reload()} />
 				) : (
-					<WaitingSection taskId={task.id} conversation={conversation} running={running} />
+					<WaitingSection taskId={taskId} conversation={conversation} running={running} />
 				)}
 				{waitsOnUser && since}
 				{hasGit && <FilesSection files={files} onOpen={openFile} />}
-				{conversation && <UsageSection projectId={task.projectId} taskId={task.id} choice={conversation.composer.choice} />}
+				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} />}
 			</div>
 		</div>
 	);
@@ -103,20 +105,15 @@ function Section({ title, meta, testId, children }: { title: string; meta?: stri
 }
 
 const ICONS = {
-	reply: <path d="M2.5 3.5h11v7.5H8l-3 2.5V11H2.5z" />,
-	file: <><path d="M4 1.8h5l3 3v9.4H4z" /><path d="M9 1.8v3h3" /></>,
-	fork: <><circle cx="4" cy="3.5" r="1.5" /><circle cx="12" cy="3.5" r="1.5" /><circle cx="8" cy="12.5" r="1.5" /><path d="M4 5v1c0 2 4 2.2 4 5M12 5v1c0 2-4 2.2-4 5" /></>,
-	shield: <><path d="M8 1.8l5 2v4c0 3.2-2.2 5.4-5 6.4-2.8-1-5-3.2-5-6.4v-4z" /><path d="M8 5.5v3M8 10.5v.01" /></>,
-	question: <><circle cx="8" cy="8" r="6.2" /><path d="M6.3 6.2a1.8 1.8 0 1 1 2.5 1.7c-.5.2-.8.6-.8 1.1v.4M8 11.4v.01" /></>,
+	reply: "message-square-text",
+	file: "file-pen-line",
+	fork: "bot",
+	shield: "shield-question",
+	question: "askBubble",
 } as const;
 
-/** A row's leading glyph, 14 px on the text's first line. */
 function RowIcon({ name }: { name: keyof typeof ICONS }) {
-	return (
-		<svg aria-hidden="true" viewBox="0 0 16 16" className="mt-[3px] h-3.5 w-3.5 flex-shrink-0 self-start text-fg-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-			{ICONS[name]}
-		</svg>
-	);
+	return <HarnessIcon name={ICONS[name]} className="mt-[3px] size-3.5 shrink-0 self-start text-fg-3" />;
 }
 
 /** One line of a card: an optional glyph, then its content. */
@@ -251,7 +248,7 @@ function WaitingSection({ taskId, conversation, running }: { taskId: string; con
 			)}
 			{running && pending === 0 && (
 				<p className="flex items-center gap-2 py-[3px]" data-testid="session-running">
-					<span aria-hidden="true" className="mx-[3px] h-2 w-2 flex-shrink-0 rounded-full bg-accent motion-safe:animate-pulse" />
+					<HarnessIcon name="beadTriangle" className="mx-[3px] size-2 shrink-0 text-accent motion-safe:animate-pulse" />
 					{t("sessionPanel.running")}
 				</p>
 			)}
@@ -365,11 +362,14 @@ function useContextWindow(choice: HarnessComposerChoice | null): number | undefi
 
 const totalTokens = (usage: HarnessUsage) => usage.tokens.input + usage.tokens.output + usage.tokens.cacheRead + usage.tokens.cacheWrite;
 
-function UsageRow({ label, value }: { label: string; value: string }) {
+function UsageRow({ label, value, hint }: { label: string; value: string; hint?: string }) {
 	return (
 		<div className="flex items-baseline justify-between gap-3 py-[3px]">
 			<dt className="flex-shrink-0 text-fg-2">{label}</dt>
-			<dd className="min-w-0 truncate text-end tabular-nums text-fg" title={value}>{value}</dd>
+			<dd className="min-w-0 text-end tabular-nums text-fg">
+				<span className="block truncate" title={value}>{value}</span>
+				{hint && <span className="mt-0.5 block text-xs text-fg-muted text-pretty">{hint}</span>}
+			</dd>
 		</div>
 	);
 }
@@ -392,14 +392,8 @@ function UsageSection({ projectId, taskId, choice }: { projectId: string; taskId
 	}
 	if (usage.replies === 0) return null;
 	const percent = contextPercent(usage, contextWindow);
-	const left = percent === null ? null : 100 - percent;
 	const cost = usage.costUsd != null ? `$${formatUsd(usage.costUsd)}` : null;
-	const context =
-		usage.contextTokens === null
-			? t("harness.sessionContextUnknown")
-			: contextWindow && left !== null
-				? t("harness.sessionContextOf", { used: formatTokens(usage.contextTokens), window: formatTokens(contextWindow), percent: String(left) })
-				: formatTokens(usage.contextTokens);
+	const context = contextSummary(t, usage, contextWindow);
 	return (
 		<Section title={t("sessionPanel.usage")} testId="session-usage">
 			{percent !== null && (
@@ -417,7 +411,7 @@ function UsageSection({ projectId, taskId, choice }: { projectId: string; taskId
 				</div>
 			)}
 			<dl className="flex flex-col">
-				<UsageRow label={t("harness.sessionContext")} value={context} />
+				<UsageRow label={t("harness.sessionContext")} value={context} hint={liveContext(usage)?.estimated ? t("harness.sessionContextEstimated") : undefined} />
 				<UsageRow label={t("sessionPanel.usageTokens")} value={formatTokens(totalTokens(usage))} />
 				{/* A subscription with no priced call costs nothing to show: the row goes, as the composer's meter drops it. */}
 				{cost !== null && <UsageRow label={t("sessionPanel.usageCost")} value={usage.subscription ? t("harness.sessionCostPartial", { cost }) : cost} />}

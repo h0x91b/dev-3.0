@@ -1,6 +1,9 @@
+import { useChatSelected } from "../task-panels/dock-store";
 import type { ComponentType } from "react";
-import { ACTIVE_STATUSES, taskUsesWorktree } from "../../shared/types";
-import { isDev3Variant } from "../../shared/dev3-agent";
+import { ACTIVE_STATUSES, isCoordinatorTask, taskUsesWorktree } from "../../shared/types";
+import { DEV3_AGENT_ID, isDev3Variant } from "../../shared/dev3-agent";
+import { useAgents } from "../hooks/useAgents";
+import { focusHarnessChat } from "../harness/chat-selection";
 import { useT } from "../i18n";
 import { useIsSimplifyViewApplied } from "../hooks/useIsControlHidden";
 import type { TranslationKey } from "../i18n";
@@ -8,7 +11,7 @@ import Tooltip from "../components/Tooltip";
 import ScheduledMessagesChip from "../components/ScheduledMessagesChip";
 import HeldMessagesChip from "../components/HeldMessagesChip";
 import TaskPaneControls from "../components/task-info-panel/TaskPaneControls";
-import { AddAgentIcon, FindBugsIcon, HibernateIcon, SendLaterIcon } from "../components/TaskIcons";
+import { AddAgentIcon, FindBugsIcon, HibernateIcon, MigrateToDev3Icon, SendLaterIcon } from "../components/TaskIcons";
 import type { SlotItemProps } from "../plugins/SlotItems";
 import type { TaskHeaderItem, TaskHeaderScope } from "./registry";
 import { useTaskHeaderInternals, useTaskHeaderScope, useTaskHeaderSurface } from "./scope";
@@ -35,6 +38,12 @@ function canHuntBugs(scope: TaskHeaderScope): boolean {
 function canHibernate(scope: TaskHeaderScope): boolean {
 	const { task } = scope;
 	return hasLiveSession(scope) && !task.hibernated && !task.preparing && !task.shuttingDown;
+}
+
+/** A coordinator whose terminal agent is still primary can move to a dev3 chat in place (tmux only: chats live beside its panes). */
+function canMigrateToDev3(scope: TaskHeaderScope): boolean {
+	const { task } = scope;
+	return canHibernate(scope) && isCoordinatorTask(task) && task.terminalBackend !== "native" && !task.primaryChatId;
 }
 
 /** The desktop session bar; the narrow summary bar carries no session controls. */
@@ -110,6 +119,57 @@ function SpawnAgentItem() {
 			<button onClick={session.openSpawnAgent} className={BAR_BUTTON_CLASS} aria-label={t("tmux.spawnExtraAgentDesc")}>
 				<AddAgentIcon className={BAR_ICON_CLASS} />
 				{!layout.compact && <span className={BAR_LABEL_CLASS}>{t("tmux.spawnExtraAgent")}</span>}
+			</button>
+		</Tooltip>
+	);
+}
+
+/**
+ * Accent-outlined and labelled even when the bar is compact: the one way into dev3 for a running coordinator has to be
+ * found without opening anything. Shown only while Own harness offers dev3; a summary in flight reads as progress.
+ */
+function MigrateToDev3Item() {
+	const t = useT();
+	const { task } = useTaskHeaderScope();
+	const { layout, session, closeSheet } = useTaskHeaderInternals();
+	const onBar = useOnDesktopBar();
+	const onSheet = useOnSheet();
+	const offered = useAgents(onBar || onSheet).some((agent) => agent.id === DEV3_AGENT_ID);
+	if (!offered || (!onBar && !onSheet)) return null;
+	const migrating = task.harnessChats?.find((chat) => chat.promoteOnHandoff && chat.handoff?.state === "preparing");
+	const label = t(migrating ? "harness.migrating" : "harness.migrate");
+	// A second click while it summarizes shows that chat instead of starting another.
+	const open = migrating ? () => focusHarnessChat(task.id, migrating.id) : session.openMigrateToDev3;
+	if (onSheet) {
+		return (
+			<button
+				type="button"
+				data-testid="task-actions-migrate-dev3"
+				onClick={() => {
+					closeSheet();
+					open();
+				}}
+				className={SHEET_ROW_CLASS}
+			>
+				<MigrateToDev3Icon className="h-5 w-5 shrink-0 text-accent-emphasis" />
+				<span className="flex-1 text-sm font-medium">{label}</span>
+				{!migrating && <ChevronRightIcon />}
+			</button>
+		);
+	}
+	return (
+		<Tooltip content={label} detail={t(migrating ? "harness.migratingHint" : "harness.migrateHint")}>
+			<button
+				type="button"
+				data-testid="task-migrate-dev3"
+				onClick={open}
+				aria-label={label}
+				className={`task-anim flex items-center gap-1 px-2 py-1 rounded-lg border transition-[color,background-color,transform] duration-150 motion-safe:active:scale-[0.96] text-accent-emphasis border-accent/40 hover:bg-accent/10`}
+			>
+				{migrating
+					? <span className="w-[1.05rem] h-[1.05rem] rounded-full border-2 border-accent/30 border-t-accent motion-safe:animate-spin" aria-hidden="true" />
+					: <MigrateToDev3Icon className={BAR_ICON_CLASS} />}
+				{!layout.tight && <span className={BAR_LABEL_CLASS}>{label}</span>}
 			</button>
 		</Tooltip>
 	);
@@ -193,7 +253,8 @@ function ScheduledMessagesItem() {
 function PaneControlsItem() {
 	const { task } = useTaskHeaderScope();
 	const { layout } = useTaskHeaderInternals();
-	if (!useOnDesktopBar()) return null;
+	const chatSelected = useChatSelected(task.id);
+	if (!useOnDesktopBar() || chatSelected) return null;
 	return (
 		<>
 			<div className="w-px h-6 self-center bg-edge flex-shrink-0 mx-1" aria-hidden="true" />
@@ -210,6 +271,7 @@ function item(id: string, component: ComponentType<SlotItemProps>, when?: TaskHe
 
 /** The session bar, left to right; the narrow sheet's session section reads the same order. */
 export const SESSION_ITEMS: readonly TaskHeaderItem[] = [
+	item("migrate", MigrateToDev3Item, canMigrateToDev3),
 	item("bug-hunters", BugHuntersItem, canHuntBugs),
 	item("spawn-agent", SpawnAgentItem, hasLiveSession),
 	item("send-later", SendLaterItem, hasLiveSession, true),

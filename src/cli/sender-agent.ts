@@ -6,8 +6,13 @@ import { selfPaneId } from "./pane-env";
  * command: replies and self-reminders go back to that agent, not a sibling. Only
  * from inside a worktree; the app decides whether an agent can be proven.
  */
-export function senderAgentParams(context: CliContext | null): { sourcePaneId?: string; sourcePid?: number; sourceTmux?: string; sourceEnvTaskId?: string } {
+export function senderAgentParams(context: CliContext | null): { sourceChatId?: string; sourceChatProof?: string; sourcePaneId?: string; sourcePid?: number; sourceTmux?: string; sourceEnvTaskId?: string } {
 	if (!context?.taskId) return {};
+	const sourceChatId = process.env.DEV3_CHAT_ID;
+	const sourceChatProof = process.env.DEV3_CHAT_PROOF;
+	if (sourceChatId && sourceChatProof && process.env.DEV3_TASK_ID === context.taskId) {
+		return { sourceChatId, sourceChatProof };
+	}
 	const paneId = selfPaneId();
 	if (!paneId) return {};
 	// Evidence for an agent started through a wrapper, which hides it from this process's ancestry.

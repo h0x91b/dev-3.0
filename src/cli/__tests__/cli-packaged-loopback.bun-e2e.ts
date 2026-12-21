@@ -33,6 +33,7 @@ import {
 import { CLI_EXIT_CODE_APP_NOT_RUNNING } from "../../shared/cli-exit-codes";
 import type { CliRequest, CliResponse } from "../../shared/types";
 import { removeTempTree } from "../../bun/__tests__/helpers/remove-temp-tree";
+import { cliCompileArgs } from "../../../scripts/build-cli";
 
 let failures = 0;
 function check(condition: boolean, message: string): void {
@@ -138,7 +139,7 @@ async function buildCli(root: string): Promise<string> {
 	}
 
 	const outfile = join(root, "dev3");
-	const proc = Bun.spawn(["bun", "build", "src/cli/main.ts", "--compile", "--outfile", outfile], {
+	const proc = Bun.spawn(["bun", ...cliCompileArgs(outfile)], {
 		stdout: "pipe",
 		stderr: "pipe",
 	});

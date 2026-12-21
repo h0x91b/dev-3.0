@@ -12,6 +12,7 @@ import { base64ImageFacts } from "./image-size";
 import { type BlockFoldRecord, FOLD_ENTRY_TYPE, isBlockFoldRecord, isTopicFoldRecord, type TopicFoldRecord } from "./context-fold";
 import { EDIT_ENTRY_TYPE } from "./edit";
 import { LIMITS_ENTRY_TYPE } from "./meter";
+import { QUESTION_NOTE_TYPE, storedQuestionNote } from "./question-note";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
 import { readThinkingTimes, type ThinkingTimes } from "./thinking-times";
 import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "./tool-view";
@@ -367,6 +368,8 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 	const blockFolds = new Map<string, BlockFoldRecord[]>();
 	// Its topic folds by carrier, and which topic each folded entry went into: the newest fold wins.
 	const topics = new Map<string, TopicFoldRecord>();
+	// dev3's note on what the user message before it is to the waiting question: written after it, so met first.
+	let questionNote: { kind: "aside" | "answer"; toolCallId: string } | null = null;
 	const topicOf = new Map<string, string>();
 	const markTopic = (message: HarnessTranscriptMessage) => {
 		const topic = topicOf.get(message.id);
@@ -426,6 +429,10 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 			if (message) markTopic(message);
 			if (entry?.message?.role === "assistant") contextEdits.passReply();
 			if (message) newestFirst.push(message);
+			if (entry?.message?.role === "user" || entry?.message?.role === "assistant") {
+				if (message?.role === "user" && questionNote) message.question = questionNote;
+				questionNote = null;
+			}
 			if (message?.role === "user") {
 				const folds = blockFolds.get(head.id);
 				if (folds) message.folds = foldsOf(folds, entry?.message?.content);
@@ -444,6 +451,7 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 			if (newestFirst.length >= limit) return page(wanted !== null);
 		} else if (head.type === "custom_message") {
 			const entry = parsed ?? parseLine(line, true);
+			if (entry?.customType === QUESTION_NOTE_TYPE) questionNote = storedQuestionNote(entry.details);
 			const approval = entry ? toApproval(entry) : null;
 			if (approval) {
 				markTopic(approval);
@@ -469,6 +477,8 @@ export interface SessionUsage {
 	replies: number;
 	/** What the agent's context edits took out, by the same rough count its tools report. */
 	freedTokens: number;
+	/** The part of `contextTokens` the agent's edits committed after that reply took out, by the same rough count; 0 without a context. */
+	contextFreed: number;
 }
 
 type UsageRecord = { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; totalTokens?: unknown; cost?: unknown };
@@ -497,7 +507,7 @@ const SPENDING_ENTRIES = new Set(["compaction", "branch_summary", "usage"]);
  * The context is the newest answered reply's request, unknown when a compaction is newer than it.
  */
 export async function readHarnessUsage(dir: string, sessionId: string): Promise<SessionUsage> {
-	const usage: SessionUsage = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, apiCost: 0, subagentOnSubscription: false, replies: 0, freedTokens: 0 };
+	const usage: SessionUsage = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, apiCost: 0, subagentOnSubscription: false, replies: 0, freedTokens: 0, contextFreed: 0 };
 	const file = findHarnessSessionFile(dir, sessionId);
 	if (!file) return usage;
 	let wanted: string | null | undefined;
@@ -506,19 +516,26 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 	let calledCost = 0;
 	// Context edits by target, newest first, as the transcript reads them: the target comes later in this walk.
 	const contextEdits = new ContextEdits<unknown>();
+	const sinceContext = new FreedSinceContext();
 	for await (const line of linesFromEnd(file)) {
 		const { head } = headOf(line);
 		if (!head || head.type === "session") continue;
 		if (wanted !== undefined && head.id !== wanted) continue;
 		wanted = head.parentId;
 		if (head.type === "compaction" && !contextFound) compactedSince = true;
+		let entryTokens: number | null = null;
 		if (head.type === "context_edit") {
 			const entry = parseLine(line, true);
-			if (typeof entry?.targetId === "string") contextEdits.edit(entry.targetId, entry.replacement ? entry.replacement.content : null);
+			if (typeof entry?.targetId === "string") {
+				const replacement = entry.replacement ? entry.replacement.content : null;
+				contextEdits.edit(entry.targetId, replacement);
+				sinceContext.edit(entry.targetId, replacement === null ? 0 : tokensOf(replacement), !contextFound && !compactedSince);
+			}
 		} else {
 			const edit = contextEdits.agentEdit(head.id);
 			// Image bytes are cut: the count sizes an image by its block, and a folded user message may carry megabytes of them.
-			if (edit) usage.freedTokens += Math.max(0, tokensOf(parseLine(line, true)?.message?.content) - (edit.replacement === null ? 0 : tokensOf(edit.replacement)));
+			if (edit || sinceContext.targets(head.id)) entryTokens = tokensOf(parseLine(line, true)?.message?.content);
+			if (edit) usage.freedTokens += Math.max(0, (entryTokens ?? 0) - (edit.replacement === null ? 0 : tokensOf(edit.replacement)));
 			if (head.type === "message" && head.role === "assistant") contextEdits.passReply();
 		}
 		if (SPENDING_ENTRIES.has(head.type) && line.whole().includes('"usage"')) {
@@ -561,9 +578,48 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 				usage.replies++;
 			}
 		}
+		// After the reply branch: the measured reply is itself part of the context it measured.
+		if (entryTokens !== null) sinceContext.reach(head.id, entryTokens, contextFound);
 		if (wanted === null) break;
 	}
+	usage.contextFreed = usage.contextTokens === null ? 0 : sinceContext.freed;
 	return usage;
+}
+
+/**
+ * What the agent's edits committed after the measured reply took out of that reply's context, read backwards: each
+ * target's size then (its earlier edit, else its original) less its size after the newest edit. A target newer than
+ * the measured reply was never counted in it, so it frees nothing here; neither does pi's omission of a failed attempt,
+ * which always targets an entry newer than the last answered reply.
+ */
+class FreedSinceContext {
+	private readonly after = new Map<string, number>();
+	freed = 0;
+
+	/** `fresh`: committed after the measured reply. An older edit of a fresh target is the size the reply saw. */
+	edit(targetId: string, tokens: number, fresh: boolean): void {
+		const after = this.after.get(targetId);
+		if (fresh) {
+			if (after === undefined) this.after.set(targetId, tokens);
+		} else if (after !== undefined) this.settle(targetId, tokens, after);
+	}
+
+	targets(id: string): boolean {
+		return this.after.has(id);
+	}
+
+	/** The target's own entry; `measured`: it is the measured reply or older. */
+	reach(id: string, tokens: number, measured: boolean): void {
+		const after = this.after.get(id);
+		if (after === undefined) return;
+		if (measured) this.settle(id, tokens, after);
+		else this.after.delete(id);
+	}
+
+	private settle(id: string, before: number, after: number): void {
+		this.freed += Math.max(0, before - after);
+		this.after.delete(id);
+	}
 }
 
 /**

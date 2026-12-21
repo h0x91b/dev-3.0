@@ -34,7 +34,7 @@ import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState
 import type { TaskPriority } from "./task-priority";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
-import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessUsage } from "../harness-conversation";
+import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessUsage } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -68,11 +68,14 @@ import type { RemoteAccessStatus, RemoteNetInterface } from "./remote";
 import type { AgentCheckResult, AgentSkillInfo, HarnessReadinessReport, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, RuntimeVersions, TmuxRestartImpact, TmuxServerNotice } from "./environment";
 import type { ExplorerListing, FolderListing, ProjectFolder } from "./file-explorer";
 import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
+import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../claude-folder-notice";
 
 
 /** Renderer translation keys a host-raised toast may carry; the English `message` stays its fallback. */
 export type CliToastMessageKey =
 	| "kanban.launchAccountRemoved"
+	| "kanban.claudeFolderLoginExposed"
+	| "kanban.claudeFolderGitError"
 	| "kanban.launchAwsProfileMissing"
 	| "kanban.awsProfilesChangedFromCli"
 	| "kanban.handoffHeldBehindPrompt"
@@ -342,11 +345,11 @@ export type AppRPCSchema = {
 				params: { path: string; name?: string; autoConfigure?: boolean; gitWorkflow?: boolean; boardCopy?: boolean };
 				/** `gitInit` is set when the folder could be made a repo in place (needs the user's confirmation).
 				 *  `notGitRepo` marks the refusal that `gitWorkflow: false` would lift. */
-				response: { ok: true; project: Project; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true } | { ok: false; error: string; gitInit?: GitInitOffer; notGitRepo?: true };
+				response: { ok: true; project: Project; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | { ok: false; error: string; gitInit?: GitInitOffer; notGitRepo?: true };
 			};
 			cloneAndAddProject: {
 				params: { url: string; baseDir: string; repoName?: string; progressId?: string; autoConfigure?: boolean; boardCopy?: boolean };
-				response: { ok: true; project: Project; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true } | { ok: false; error: string };
+				response: { ok: true; project: Project; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | { ok: false; error: string };
 			};
 			createDirectory: {
 				params: { parentPath: string; name: string };
@@ -355,7 +358,7 @@ export type AppRPCSchema = {
 			initAndAddProject: {
 				/** `initNonEmpty`: the user confirmed initializing a folder that already has files. */
 				params: { path: string; name?: string; initNonEmpty?: boolean; autoConfigure?: boolean; boardCopy?: boolean };
-				response: { ok: true; project: Project; gitInit?: GitInitOffer; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true } | { ok: false; error: string; gitInit?: GitInitOffer };
+				response: { ok: true; project: Project; gitInit?: GitInitOffer; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | { ok: false; error: string; gitInit?: GitInitOffer };
 			};
 			/**
 			 * Restore an EMPTY board from the copy in its project folder (`.dev3/board/`).
@@ -674,6 +677,11 @@ export type AppRPCSchema = {
 				params: void;
 				response: PinnedClaudeLogin[];
 			};
+			/** Active tasks whose Claude folder the per-project folder switch, set to `enabled`, would change. */
+			claudeFolderSwitchImpact: {
+				params: { enabled: boolean };
+				response: ClaudeFolderSwitchImpact;
+			};
 			importAgentAccount: {
 				params: { kind: AgentAccountKind };
 				response: AgentAccount;
@@ -985,6 +993,21 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; id: string };
 				response: HarnessQueuedMessage;
 			};
+			/** Takes the user's pending steer back for editing, only while the agent can never see it; idempotent per steer. */
+			recallHarnessSteer: {
+				params: { taskId: string; projectId: string; id: string };
+				response: HarnessSteerRecall;
+			};
+			/** Recalled steers no view has released yet: a view that lost a recall's answer takes them back from here. */
+			listRecalledHarnessSteers: {
+				params: { taskId: string; projectId: string };
+				response: { id: string; message: HarnessQueuedMessage }[];
+			};
+			/** The view holds that recalled steer in its box now: the host stops handing it back. */
+			releaseRecalledHarnessSteer: {
+				params: { taskId: string; projectId: string; id: string };
+				response: { released: true };
+			};
 			/** Rewrites the typed text of the user's own queued message; its pastes and images stay. */
 			updateQueuedHarnessMessage: {
 				params: { taskId: string; projectId: string; id: string; text: string };
@@ -1006,11 +1029,12 @@ export type AppRPCSchema = {
 				response: { ok: true };
 			};
 			/**
-			 * Answers the `ask_user` question `toolCallId` with its option `option`, taken from the host's record. False
-			 * when that question no longer waits (answered, or a turn runs): never a second answer.
+			 * Answers the `ask_user` question `toolCallId` from its card: its option `option`, taken from the host's record,
+			 * or the user's own `text`. False when that question no longer waits (answered, replaced, or a turn runs): never
+			 * a second answer.
 			 */
 			answerHarnessQuestion: {
-				params: { taskId: string; projectId: string; toolCallId: string; option: number };
+				params: { taskId: string; projectId: string; toolCallId: string; option?: number; text?: string };
 				response: { answered: boolean };
 			};
 			/** Runs or declines the batch the agent parked (H4b-2a), named by when it parked and its hashes; false when it no longer waits. */
@@ -1059,9 +1083,13 @@ export type AppRPCSchema = {
 				params: Record<string, never>;
 				response: AgentSkillInfo[];
 			};
-			/** False when no turn of this task runs in this dev3. */
+			retryHarnessTurn: {
+				params: { taskId: string; projectId: string; runId: string };
+				response: { retried: boolean };
+			};
+			/** False when no matching turn of this task runs in this dev3. */
 			abortHarnessTurn: {
-				params: { taskId: string; projectId: string };
+				params: { taskId: string; projectId: string; runId?: string };
 				response: { aborted: boolean };
 			};
 			moveTask: {
@@ -1428,7 +1456,7 @@ export type AppRPCSchema = {
 			};
 			getAppVersion: {
 				params: void;
-				response: { version: string; channel: string; buildChannel: string; leanProtocolForcedByEnv: boolean; projectClaudeFolderSupported: boolean };
+				response: { version: string; channel: string; buildChannel: string; leanProtocolForcedByEnv: boolean };
 			};
 			/** Bun, Electrobun and tmux versions this server runs, for the About dialog. */
 			getRuntimeVersions: {
@@ -1769,9 +1797,9 @@ export type AppRPCSchema = {
 			/**
 			 * Type `text` + Enter into the task's live agent pane right now, without
 			 * queueing (the diff viewer's per-thread "send to agent"). Throws when the
-			 * task has no live agent session. Payloads over
-			 * {@link AGENT_MESSAGE_SPILL_THRESHOLD_BYTES} are written to a file and the
-			 * agent gets that path — `spilledPath` then names the file for the toast.
+			 * task has no live agent session. A terminal agent gets a payload over
+			 * {@link AGENT_MESSAGE_SPILL_THRESHOLD_BYTES} as a file path — `spilledPath` then
+			 * names the file for the toast; a dev3 conversation always gets the text itself.
 			 */
 			sendAgentMessageNow: {
 				params: { taskId: string; projectId: string; text: string };
@@ -1933,6 +1961,18 @@ export type AppRPCSchema = {
 			copyTerminalSelection: {
 				params: { taskId: string; text: string; mouseTracking: boolean };
 				response: { ok: boolean; tool: string | null };
+			};
+			addHarnessChat: {
+				params: { taskId: string; projectId: string; configId: string | null; accountId?: string | null; thinkingLevel?: HarnessThinkingLevel | null; handoff: boolean; handoffFromPaneId?: string; prompt?: string; migrate?: boolean };
+				response: { chatId: string; existing?: boolean };
+			};
+			setPrimaryChat: {
+				params: { taskId: string; projectId: string; chatId: string | null };
+				response: Task;
+			};
+			stopFormerPrimary: {
+				params: { taskId: string; projectId: string; paneId: string };
+				response: void;
 			};
 			spawnAgentInTask: {
 				params: {

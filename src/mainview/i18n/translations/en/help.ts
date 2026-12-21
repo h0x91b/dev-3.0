@@ -196,7 +196,10 @@ const help = {
 		"Claude Code and Codex conversations that ran in this project's folder outside dev3 become ordinary tasks: a title, a retelling of the conversation as the description, and the `imported` label. Claude names its own conversations; a Codex one is named after the first request. Work from the last week keeps a worktree; older work lands in Completed.",
 	"help.modal.spawnAgent.title": "Spawn an agent",
 	"help.modal.spawnAgent.body":
-		"Drop a second agent into this task's existing session — same worktree, same terminal. Useful to hand off to a different model or run a helper alongside the main agent.",
+		"All agents share this worktree. Terminal agents open in a pane. With Own harness on, choose dev3 for a separate chat tab.",
+	"help.modal.migrateToDev3.title": "Migrate to dev3 Agent",
+	"help.modal.migrateToDev3.body":
+		"A coordinator keeps its card, worktree and terminal. dev3 Agent summarizes this conversation into a chat tab, which becomes primary once the summary is ready and continues once. Stop the terminal agent yourself when you no longer need it.",
 	"help.modal.taskDetail.title": "Task details",
 	"help.modal.taskDetail.body":
 		"Edit everything about the task: title, description (the agent's prompt), labels, priority, and status. The terminal backend row overrides tmux/native for this task's next launch, and is locked while its terminal is live.",
@@ -213,7 +216,7 @@ const help = {
 	// ── Viewers & workspace ──
 	"help.viewer.images.title": "Shared images",
 	"help.viewer.images.body":
-		"Screenshots and renders an agent surfaced with `dev3 show-image`, newest first. Step through the history, download an image (also on right-click), copy its path, or reveal the original file on disk. Video and audio shared with `dev3 show-media` play in place: nothing starts on its own. A video gets its own transport: frame step (, and .), speed from 0.25× to 2× (< and >), and Comment (C), which pins a note to the paused moment; markers on the timeline jump back to it, and Send hands all of them to the agent with their timestamps. The Annotate strip above the picture is on by default (M switches it): on an image or a paused frame, place numbered markers — a point (P), a box (B), an ellipse (E) or an arrow (A), Shift for a square or a circle — and refer to them as #1, #2 in the comment; the agent gets a copy of the picture with them drawn. A pair shared with `--vs` is one split A|B thumbnail that opens compared; V compares any two versions, and the A and B pickers above the stage are how a side changes.",
+		"Screenshots and renders an agent surfaced with `dev3 show-image`, newest first. Step through the history, download an image (also on right-click), copy its path, or reveal the original file on disk. Video and audio shared with `dev3 show-media` play in place: nothing starts on its own. A video gets its own transport: frame step (, and .), speed from 0.25× to 2× (< and >), and Comment (C), which pins a note to the paused moment; markers on the timeline jump back to it, and Send hands all of them to the agent with their timestamps. The Annotate strip above the picture is on by default (M switches it): on an image or a paused frame, place numbered markers — a point (P), a box (B), an ellipse (E), an arrow (A) or a free-hand outline (D, [ and ] for the line width), Shift for a square or a circle; ⌘Z (Ctrl+Z) takes back the last one — and refer to them as #1, #2 in the comment; the agent gets a copy of the picture with them drawn. A pair shared with `--vs` is one split A|B thumbnail that opens compared; V compares any two versions, and the A and B pickers above the stage are how a side changes.",
 	"help.viewer.artifact.title": "Artifact",
 	"help.viewer.artifact.body":
 		"An interactive HTML report an agent built with `dev3 show-artifact`, sandboxed and opened as a popup over the task — the same way images open. Go fullscreen, step through past artifacts, or download it as HTML (or a ZIP when it bundles images). Escape closes it.",

@@ -8,6 +8,7 @@ import {
 	countActiveFacetTokens,
 	facetToken,
 	statusFilterValues,
+	pruneStaleFacetTokens,
 } from "../taskSearch";
 
 function makeTask(overrides: Partial<Task> = {}): Task {
@@ -562,5 +563,25 @@ describe("statusFilterValues", () => {
 
 	it("returns an empty list when the query has no status tokens", () => {
 		expect(statusFilterValues("priority:P1 label:bug free text")).toEqual([]);
+	});
+});
+
+describe("pruneStaleFacetTokens", () => {
+	it("drops a known facet whose value it rejects, keeps free text and unknown keys", () => {
+		expect(pruneStaleFacetTokens("is:retired has:port fix:typo login pr:draft")).toBe("has:port fix:typo login");
+	});
+
+	it("drops label and space tokens that name nothing known, by substring like the matcher", () => {
+		const known = { labels: ["Bug Fix", "Docs"], spaces: ["Work"] };
+		expect(pruneStaleFacetTokens('label:"bug" label:"Gone Label" space:work space:Old priority:P0', known))
+			.toBe('label:"bug" space:work priority:P0');
+	});
+
+	it("checks only the lists it is given", () => {
+		expect(pruneStaleFacetTokens("label:Anything space:Anywhere", { spaces: [] })).toBe("label:Anything");
+	});
+
+	it("keeps quoted values with escapes intact", () => {
+		expect(pruneStaleFacetTokens('label:"He said \\"hi\\""', { labels: ['He said "hi"'] })).toBe('label:"He said \\"hi\\""');
 	});
 });

@@ -11,8 +11,10 @@
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { claudeTranscriptDir } from "../../../../shared/conversation-search-core";
+import type { Project, Task } from "../../../../shared/types";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { appendLedger, readLedger } from "../../ledger";
@@ -24,13 +26,14 @@ import { argsHash } from "../../approvals";
 import { findHarnessSessionFile, readHarnessTranscript, readHarnessUsage } from "../../transcript";
 import { readSessionHeaderVersion } from "../../versions";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
+import { DEV3_HOME } from "../../../paths";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import type { HarnessTurnChange } from "../../board";
 import { HarnessConversations } from "../../conversation";
 import { HarnessSignIns } from "../../sign-in";
 import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
-import { FAKE_ASK_GHOST_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { FAKE_ASK_GHOST_FILE, FAKE_BIG_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { composePrompt } from "../../prompt-pastes";
 import { FOLD_ENTRY_TYPE } from "../../context-fold";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
@@ -286,6 +289,48 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			subagents: { outcome: delegated.result.outcome, childEfforts, toolResults: delegated.toolResults, started, childFiles },
 		};
 	},
+	async "luna-compact"() {
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.local = {
+			baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "local",
+			models: [
+				{ id: "fake-compact", contextWindow: 20_000 },
+				{ id: "fake-resume", contextWindow: 20_000 },
+				{ id: "fake-read-big", contextWindow: 100 },
+				...["gpt-6-luna", "gpt-6.10-luna", "gpt-6.2-luna"].map((id) => ({ id, contextWindow: 272_000, maxTokens: 128_000 })),
+			],
+		};
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const worker = spawnWorker();
+		const model = { provider: "local", id: "fake-compact" };
+		const checkpoints = (sessionId: string) => readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8").trim().split("\n")
+			.map((line) => JSON.parse(line)).filter((entry) => entry.type === "compaction");
+		const run = async (sessionId: string, options: Partial<HarnessTurnRequest> = {}, stop = false) => {
+			const start = fake.requests.length;
+			const turn = await observe(worker, request({ sessionId, model, ...options }), stop ? async (runId) => {
+				await waitFor(() => fake.requests.slice(start).some((r) => !r.tools.length), "the summary request");
+				worker.abort(runId, 10_000);
+			} : undefined);
+			return {
+				outcome: turn.result.outcome,
+				calls: fake.requests.slice(start).map((r) => [r.model, r.tools.length ? "work" : "summary"]),
+				saved: checkpoints(sessionId).map((entry) => [entry.fromHook, entry.usage?.totalTokens, entry.details?.dev3Luna]),
+			};
+		};
+		const own = await run("own");
+		const manual = await run("own", { compact: { instructions: "manual focus" } });
+		writeFileSync(join(worktree, "chunks.txt"), "first\nsecond\nthird\nfourth");
+		await run("failure", { model: { provider: "local", id: "fake-resume" } });
+		const fallback = await run("failure", { compact: { instructions: "fail luna" } });
+		const files = checkpoints("failure").map((entry) => entry.details.readFiles);
+		const abort = await run("stop", { prompt: "please compact slowly" }, true);
+		writeFileSync(join(worktree, FAKE_BIG_FILE), "a".repeat(4_000));
+		const auto = await run("auto", { model: { provider: "local", id: "fake-read-big" } });
+		await worker.terminate();
+		return { own, manual, fallback, abort, auto, files };
+	},
+
 	/** H8 items 1 and 2: only the account's own providers, and the ChatGPT list from the backend it signs in to. */
 	async "account-models"() {
 		const origin = new URL(fake.baseUrl).origin;
@@ -504,6 +549,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-bash", "fake-text", "fake-read-big"].map((id) => ({ id, contextWindow: 100 })) };
 		// GPT Astra as a 1.05M-window provider lists it, and as openai lists it at 272k.
 		models.providers.big = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "gpt-astra", contextWindow: 1_050_000 }, { id: "gpt-astra-mini", contextWindow: 272_000 }] };
+		// pi compacts past 15k of a 20k window: a 25-token reading is far under it, yet leaves no 16k next step, so the compact tool runs.
+		const OWN_COMPACT_MODELS = ["fake-compact", "fake-resume", "fake-compact-ask", "fake-compact-park"];
+		models.providers.tight = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: OWN_COMPACT_MODELS.map((id) => ({ id, contextWindow: 20_000 })) };
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
 		// pi keeps 20k recent tokens by default, which would leave nothing this small to compact.
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
@@ -546,24 +594,28 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const undersized = [await turn("roomy", "one", small("fake-text")), await turn("roomy", "two", small("fake-text"))];
 		// The model's own compact: queued once, refused the second time, run once the turn settles.
 		const before = fake.requests.length;
-		const compacted = await turn("own", "please compact", { provider: "fake", id: "fake-compact" });
+		const compacted = await turn("own", "please compact", { provider: "tight", id: "fake-compact" });
 		// Read as the turn reports: it waits for the compaction it started.
 		const summaries = entries("own").filter((entry) => entry.type === "compaction").map((entry) => entry.summary ?? "");
 		const summaryAsks = fake.requests.slice(before).filter((r) => r.model === "fake-compact" && r.tools.length === 0);
 		// Review 2690 N4: a stop while that compaction runs; the next turn is told it did not happen (W1).
 		const stopFrom = fake.requests.length;
-		const stoppedCompact = await turn("own-stop", "please compact slowly", { provider: "fake", id: "fake-compact" }, undefined, async (runId) => {
+		const stoppedCompact = await turn("own-stop", "please compact slowly", { provider: "tight", id: "fake-compact" }, undefined, async (runId) => {
 			await waitFor(() => fake.requests.slice(stopFrom).some((r) => r.model === "fake-compact" && r.tools.length === 0), "the slow summary request");
 			worker.abort(runId, 10_000);
 		});
 		const notices = entries("own-stop").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice");
 		// The user's check: a chunked file read interrupted by the agent's own compact resumes from the saved line, unasked.
 		writeFileSync(join(worktree, "chunks.txt"), ["line one", "line two", "line three", "line four", "line five"].join("\n"));
-		const resumed = await turn("resume", "read chunks.txt two lines at a time", { provider: "fake", id: "fake-resume" });
+		const resumed = await turn("resume", "read chunks.txt two lines at a time", { provider: "tight", id: "fake-resume" });
 		// Review 2709 W1: compact, then a question. The turn ends waiting for the answer, with no resume after it.
-		const compactAsk = await turn("compact-ask", "compact, then ask me", { provider: "fake", id: "fake-compact-ask" });
+		const compactAsk = await turn("compact-ask", "compact, then ask me", { provider: "tight", id: "fake-compact-ask" });
 		// Review 2709 D1: compact, then a gated call the user must approve. The turn ends parked, with no resume after it.
-		const compactPark = await observe(worker, request({ sessionId: "compact-park", prompt: "compact, then run it", model: { provider: "fake", id: "fake-compact-park" }, approvals: true }));
+		const compactPark = await observe(worker, request({ sessionId: "compact-park", prompt: "compact, then run it", model: { provider: "tight", id: "fake-compact-park" }, approvals: true }));
+		// The same model on a 128k window: 25 tokens leave ample room, so both of its compact calls are declined.
+		const roomyFrom = fake.requests.length;
+		const ownRoomy = await turn("own-roomy", "please compact", { provider: "fake", id: "fake-compact" });
+		const roomySummaryAsks = fake.requests.slice(roomyFrom).filter((r) => r.model === "fake-compact" && r.tools.length === 0).length;
 		// pi's own compaction past the hard limit between a tool call and its reply: the run goes on by itself. Compacting at
 		// 50 %, the 25-token replies stay under it; the big read's result alone passes it.
 		writeFileSync(join(worktree, "big.txt"), "big file line\n".repeat(40));
@@ -600,6 +652,15 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				summaries,
 				askedWith: summaryAsks.map((r) => r.lastText.includes("Additional focus: keep the open task list")),
 			},
+			ownRoomy: {
+				outcome: ownRoomy.result.outcome,
+				lastText: ownRoomy.result.lastText,
+				toolResults: ownRoomy.toolResults,
+				summaryAsks: roomySummaryAsks,
+				compactions: entries("own-roomy").filter((entry) => entry.type === "compaction").length,
+				resumes: entries("own-roomy").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
+				notices: entries("own-roomy").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice").length,
+			},
 			resume: {
 				outcome: resumed.result.outcome,
 				lastText: resumed.result.lastText,
@@ -634,11 +695,127 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	async "retry-policy"() {
+		const worker = spawnWorker();
+		const turn = async (prompt: string, retries = 0) => {
+			const observed = await observe(worker, request({ prompt, retries, checkpoint: true, model: { provider: "fake", id: "fake-text" } }),
+				prompt === "retry-stop" ? async (runId, events) => {
+					await waitFor(() => !!events.auto_retry_start, "backoff");
+					worker.abort(runId);
+				} : undefined);
+			const calls = fake.requests.filter((req) => req.lastText === prompt);
+			return {
+				outcome: observed.result.outcome, requests: calls.length, attempts: observed.events.auto_retry_start ?? 0,
+				delay: calls.length >= 2 ? Math.round(calls[1].receivedAt - calls[0].receivedAt) : null,
+			};
+		};
+		const throttled = await turn("retry-throttled");
+		const unauthorized = await turn("retry-unauthorized");
+		const exhausted = await turn("retry-exhaust", 2);
+		const stopped = await turn("retry-stop");
+		// The earlier host exited after writing a user entry with an image and before writing any answer.
+		writePng(join(workDir, "input.png"), 8);
+		const data = readFileSync(join(workDir, "input.png")).toString("base64");
+		const timestamp = new Date().toISOString();
+		const prompt = "original input with a paste\n\nkept exactly";
+		const content = [{ type: "text", text: prompt }, { type: "image", mimeType: "image/png", data }];
+		const sessionId = "interrupted";
+		writeFileSync(join(sessionDir, "fixture_interrupted.jsonl"), [
+			{ type: "session", version: 3, cwd: worktree, id: sessionId, timestamp },
+			{ type: "message", id: "user", parentId: null, timestamp, message: { role: "user", content, timestamp: Date.parse(timestamp) } },
+		].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+		const resume = () => observe(worker, request({ sessionId, prompt: "", resumeEntryId: "user", model: { provider: "fake", id: "fake-vision" } }));
+		const resumed = await resume();
+		const stale = await resume();
+		const raw = resumed.requests[0]?.raw.join("") ?? "";
+		const recovery = {
+			outcome: resumed.result.outcome,
+			requests: resumed.requests.length,
+			users: (await readHarnessTranscript(sessionDir, sessionId)).messages.filter((m) => m.role === "user").length,
+			hasImage: raw.includes(data),
+			hasText: raw.includes(JSON.stringify(prompt)),
+			staleRequests: stale.requests.length,
+		};
+		await worker.terminate();
+		return { throttled, unauthorized, exhausted, stopped, recovery };
+	},
+
 	async "one-turn"() {
 		const worker = spawnWorker();
 		const turn = await observe(worker, request());
 		await worker.terminate();
 		return turn;
+	},
+
+	async "handoff-summary"() {
+		const { prepareHarnessHandoff } = await import("../../../harness-handoff");
+		const { configureHarnessRuntime, harnessAccountWorker, stopAllHarnessWorkers } = await import("../../runner");
+		const { createHarnessAccountDir, defaultHarnessAccountsRoot, registerHarnessAccount, harnessAccount } = await import("../../accounts");
+		const root = defaultHarnessAccountsRoot();
+		if (!resolve(root).startsWith(resolve(workDir) + sep)) throw new Error("A handoff fixture needs isolated accounts");
+		const id = createHarnessAccountDir(root);
+		const dir = harnessAccountDir(root, id);
+		writeFileSync(join(dir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(dir, "settings.json"), JSON.stringify({ defaultProvider: "fake", defaultModel: "fake-text" }));
+		writeFileSync(join(dir, "auth.json"), JSON.stringify({ fake: { type: "api_key", key: "fake" } }));
+		registerHarnessAccount(id, "Local", root);
+		// Load the same worker and chunk as the other scenarios through the host's own runtime.
+		for (const [file, source] of [["workers/harness-worker.js", WORKER_PATH], ["harness/pi-sdk.js", chunkPath]]) {
+			const path = join(workDir, file);
+			mkdirSync(dirname(path), { recursive: true });
+			writeFileSync(path, `export * from ${JSON.stringify(pathToFileURL(source).href)};\n`);
+		}
+		const source = claudeTranscriptDir(join(workDir, "home", ".claude"), worktree);
+		mkdirSync(source, { recursive: true });
+		const sessionId = "44444444-4444-4444-8444-444444444444";
+		const write = (sessionId: string, text: string, extra = "") => writeFileSync(join(source, sessionId + ".jsonl"),
+			JSON.stringify({ type: "user", uuid: "u", sessionId, cwd: worktree, message: { role: "user", content: [{ type: "text", text }] } }) + "\n" + extra);
+		write(sessionId, "the selected pane");
+		write("55555555-5555-4555-8555-555555555555", "a different task");
+		const project = { id: "p", path: worktree } as Project;
+		const task = { id: "t", worktreePath: worktree, sessionState: { panes: [{ paneId: "%1", sessionId }] } } as Task;
+		const chat = { id: "chat", configId: "dev3-never-ask", accountId: id, accountLabel: "Local" };
+		setOwnHarnessEnabled(false);
+		const disabled = await prepareHarnessHandoff(project, task, chat);
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(workDir);
+		try {
+			const complete = await prepareHarnessHandoff(project, task, chat, "%1");
+			const badPane = await prepareHarnessHandoff(project, task, chat, "%2");
+			const emptyPane = await prepareHarnessHandoff(project, task, chat, "");
+			const badModel = await prepareHarnessHandoff(project, task, { ...chat, configId: "dev3-never-ask|model=fake/missing" });
+			const toolAttempt = await prepareHarnessHandoff(project, task, { ...chat, configId: "dev3-never-ask|model=fake/fake-bash" });
+			write(sessionId, "newer record", "{");
+			const partial = await prepareHarnessHandoff(project, task, chat);
+			const cancel = new AbortController();
+			const running = prepareHarnessHandoff(project, task, { ...chat, configId: "dev3-never-ask|model=fake/fake-slow" }, undefined, cancel.signal);
+			await waitFor(() => fake.requests.some((r) => r.model === "fake-slow"), "the handoff to reach the model");
+			cancel.abort();
+			const cancelled = await running;
+			const missing = await prepareHarnessHandoff(project, { ...task, sessionState: undefined }, chat);
+			const removed = await prepareHarnessHandoff(project, task, { ...chat, accountId: "removed" });
+			const summaries = fake.requests.slice();
+			const wroteSession = existsSync(harnessTaskDataDir(DEV3_HOME, project, task.id));
+			if (complete.state === "failed") throw new Error(complete.error);
+			const worker = harnessAccountWorker(await harnessAccount(id));
+			for (const prompt of ["continue", "second turn"]) {
+				const follow = request({ sessionId: "follow", prompt, model: { provider: "fake", id: "fake-text" }, handoffSummary: complete.summary });
+				await worker.runTurn(follow);
+			}
+			const transcript = await readHarnessTranscript(sessionDir, "follow");
+			return {
+				complete, disabled, badPane, emptyPane, badModel, toolAttempt, partial, cancelled, missing, removed, wroteSession,
+				tools: summaries.map((r) => r.tools),
+				prompts: summaries.map((r) => r.lastText),
+				followUps: fake.requests.slice(summaries.length).map((r) => ({
+					summaries: r.raw.join("\n").split(complete.summary).length - 1,
+					replayedSource: r.raw.some((entry) => entry.includes("the selected pane")),
+				})),
+				visible: transcript.messages.map((m) => m.role === "user" ? m.text : m.role),
+			};
+		} finally {
+			await stopAllHarnessWorkers("done");
+		}
 	},
 
 	/**
@@ -668,12 +845,74 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const calls = (observed: TurnObservation) => ({ outcome: observed.result.outcome, requests: observed.requests.filter((r) => r.meters.length > 0).map((r) => ({ raw: r.raw, meter: r.meters[r.meters.length - 1] })) });
 		const branch = readdirSync(sessionDir).filter((name) => name.endsWith("_edges.jsonl")).map((name) => readFileSync(join(sessionDir, name), "utf8")).join("\n");
 		return {
-			retried: calls(retried),
+			retried: {
+				...calls(retried),
+				providerCalls: retried.requests.length,
+				toolStarts: retried.events.tool_execution_start,
+				toolEnds: retried.events.tool_execution_end,
+				retries: retried.events.auto_retry_start,
+			},
 			recovery,
 			compacted: calls(compacted),
 			after: calls(after),
 			contextEdits: branch.split("\n").filter((line) => line.includes('"type":"context_edit"')).length,
 			compactions: branch.split("\n").filter((line) => line.includes('"type":"compaction"')).length,
+		};
+	},
+
+	/**
+	 * The user's response style reaches the model as a conversation message: once for a conversation, again only when
+	 * the level changes or a compaction summarised it away. Every call still extends the one before.
+	 */
+	async "response-style"() {
+		const worker = spawnWorker();
+		const turn = (prompt: string, responseStyle: HarnessTurnRequest["responseStyle"]) =>
+			observe(worker, request({ sessionId: "style", prompt, model: { provider: "fake", id: "fake-text" }, ...(responseStyle ? { responseStyle } : {}) }));
+		const first = await turn("one", "balanced");
+		const same = await turn("two", "balanced");
+		const changed = await turn("three", "rich");
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { reserveTokens: 127_990, keepRecentTokens: 1 } }));
+		const compacted = await turn("four", "rich");
+		// pi compacts by itself between a tool result and the next reply, inside one run: the 100-token window's
+		// hard limit is 50 %, and the big read's result alone passes it. Nothing starts a run there.
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-text", "fake-read-big"].map((id) => ({ id, contextWindow: 100 })) };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		writeFileSync(join(worktree, FAKE_BIG_FILE), "big file line\n".repeat(40));
+		const midLimits = { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.4, hard: 0.5 }, "small/fake-read-big": { soft: 0.4, hard: 0.5 } } };
+		const small = (prompt: string, id: string) =>
+			observe(worker, request({ sessionId: "style-mid", prompt, model: { provider: "small", id }, contextLimits: midLimits, responseStyle: "minimal" }));
+		await small("one", "fake-text");
+		const midRun = await small("two", "fake-read-big");
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		await worker.terminate();
+		const view = (observed: TurnObservation) => observed.requests.filter((r) => r.meters.length > 0).map((r) => r.raw);
+		const midEntries = readFileSync(findHarnessSessionFile(sessionDir, "style-mid") as string, "utf8")
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => JSON.parse(line) as { type: string; customType?: string; message?: { role?: string } });
+		return {
+			midRun: {
+				outcome: midRun.result.outcome,
+				lastText: midRun.result.lastText,
+				replies: midRun.requests.filter((r) => r.meters.length > 0).length,
+				lastCall: view(midRun)[view(midRun).length - 1] ?? [],
+				order: midEntries.flatMap((entry) =>
+					entry.type === "compaction" ? ["compaction"] : entry.type === "custom_message" ? [entry.customType ?? "?"] : entry.type === "message" ? [entry.message?.role ?? "?"] : [],
+				),
+			},
+			first: view(first),
+			same: view(same),
+			changed: view(changed),
+			compacted: view(compacted),
+			stored: readFileSync(findHarnessSessionFile(sessionDir, "style") as string, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; customType?: string; details?: { level?: string } })
+				.flatMap((entry) => (entry.type === "custom_message" && entry.customType === "dev3.response-style" ? [entry.details?.level ?? "?"] : [])),
+			users: (await readHarnessTranscript(sessionDir, "style")).messages.filter((m) => m.role === "user").map((m) => (m.role === "user" ? m.text : "")),
 		};
 	},
 
@@ -780,6 +1019,100 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			userIds: entries.filter((entry) => entry.type === "message" && entry.message?.role === "user").map((entry) => entry.id),
 			transcript: transcript.map((message) => ({ id: message.id, role: message.role, topic: message.topic, ...(message.role === "user" ? { text: message.text, topicFold: message.topicFold } : {}), ...(message.role === "assistant" ? { dropped: message.dropped } : {}) })),
 		};
+	},
+
+	/** Seq 3046: folds after the model's own compact was stopped, against folds with no compact and after one that ran. */
+	async "abort-compact-fold"() {
+		const baseRequest = request;
+		const agentMessage = (n: number) =>
+			`<dev3-ai-message>\n<from-task><seq:${n}></from-task>\n<message>\nafold-work ${n}\n</message>\n</dev3-ai-message>\n<dev3-board at="now" project="contract">\n${"- [seq:1] a task on the board\n".repeat(200)}</dev3-board>`;
+		// pi keeps 20k recent tokens by default, which would leave this short history nothing to compact.
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const worker = spawnWorker();
+		const model = { provider: "fake", id: "fake-afold" };
+		const entries = (sessionId: string) =>
+			readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; id: string; parentId?: string | null; customType?: string; data?: unknown; targetId?: string; replacement?: unknown; message?: { role?: string } });
+		const variant = async (sessionId: string, stop: "none" | "inflight" | "before" | "complete", history: string[] = [], foldPrompt = "afold-fold", notesChange = false, work = ["afold-work 1", "afold-work 2"]) => {
+			const turns: TurnObservation[] = [];
+			// A note added between turns changes dev3's system text, as a task note does on a real board.
+			let notes = 0;
+			const request = (overrides: Partial<HarnessTurnRequest>) => baseRequest({ ...overrides, ...(notesChange ? { appendSystemPrompt: [`[notes] ${++notes}`] } : {}) });
+			for (const prompt of history) await observe(worker, request({ sessionId, prompt, model }));
+			const at = (name: string) => ({ name, t: Math.round(performance.now()) });
+			const timeline: { name: string; t: number }[] = [];
+			for (const prompt of work) turns.push(await observe(worker, request({ sessionId, prompt, model })));
+			const compactFrom = fake.requests.length;
+			if (stop !== "none") {
+				const from = fake.requests.length;
+				timeline.push(at("compact turn start"));
+				turns.push(
+					await observe(worker, request({ sessionId, prompt: stop === "complete" ? "afold-compact" : stop === "before" ? "afold-compact hold" : "afold-compact slowly", model }), async (runId) => {
+						if (stop === "complete") return;
+						if (stop === "before") {
+							// The held reply after the compact call: the run has not settled, so nothing is compacting yet.
+							await waitFor(() => fake.requests.slice(from).filter((r) => r.model === "fake-afold" && r.tools.length > 0).length === 2, "the reply after the compact call");
+						} else {
+							await waitFor(() => fake.requests.slice(from).some((r) => r.model === "fake-afold" && r.tools.length === 0), "the slow summary request");
+						}
+						timeline.push(at("abort sent"));
+						await worker.abort(runId, 10_000);
+						timeline.push(at("abort returned"));
+					}),
+				);
+				timeline.push(at("compact turn result"));
+			}
+			const foldFrom = fake.requests.length;
+			timeline.push(at("fold turn start"));
+			const fold = await observe(worker, request({ sessionId, prompt: foldPrompt, model }));
+			timeline.push(at("fold turn result"));
+			const next = await observe(worker, request({ sessionId, prompt: "afold-after", model }));
+			const all = entries(sessionId);
+			const users = all.filter((entry) => entry.type === "message" && entry.message?.role === "user").map((entry) => entry.id);
+			const t0 = timeline[0]?.t ?? 0;
+			return {
+				outcomes: [...turns, fold, next].map((turn) => turn.result.outcome),
+				compactTurn: stop !== "none" ? { toolResults: turns[work.length].toolResults, events: turns[work.length].events, hostElapsedMs: turns[work.length].hostElapsedMs, error: turns[work.length].result.error } : null,
+				foldToolResults: fold.toolResults,
+				foldRaw: fake.requests.slice(foldFrom, foldFrom + fold.requests.length).map((r) => r.raw),
+				nextRaw: next.requests.map((r) => r.raw),
+				userIds: users,
+				folds: all.filter((entry) => entry.type === "custom" && entry.customType === FOLD_ENTRY_TYPE).map((entry) => entry.data),
+				edits: all.filter((entry) => entry.type === "context_edit").map((entry) => ({ targetId: entry.targetId, dropped: entry.replacement === null })),
+				compactions: all.filter((entry) => entry.type === "compaction").length,
+				notices: all.filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice").length,
+				resumes: all.filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
+				systemMessages: all.filter((entry) => entry.type === "message" && entry.message?.role === "system").length,
+				summaryRequests: fake.requests.slice(compactFrom, foldFrom).filter((r) => r.model === "fake-afold" && r.tools.length === 0).length,
+				entryCount: entries(sessionId).length,
+				types: all.map((entry) => `${entry.type}${entry.customType ? `:${entry.customType}` : ""}${entry.message?.role ? `:${entry.message.role}` : ""}#${entry.id}<-${entry.parentId ?? "root"}`),
+				timeline: timeline.map((mark) => ({ name: mark.name, ms: mark.t - t0 })),
+			};
+		};
+		const out = {
+			none: await variant("afold-none", "none"),
+			inflight: await variant("afold-inflight", "inflight"),
+			before: await variant("afold-before", "before"),
+			complete: await variant("afold-complete", "complete"),
+			// The user's session: an earlier compaction that ran, more work, then the stopped one.
+			prior: await variant("afold-prior", "inflight", ["afold-work 0", "afold-compact"]),
+			priorNone: await variant("afold-prior-none", "none", ["afold-work 0", "afold-compact"]),
+			// The stopped turn itself, with its notice, folded.
+			stoppedTurn: await variant("afold-stopped-turn", "inflight", [], "afold-fold 1 2"),
+			// No compact at all: the system text changes between turns, so pi records a system message inside each.
+			notes: await variant("afold-notes", "none", [], "afold-fold", true),
+			// The coordinator's turns: peer agent messages with board snapshots, folded as one span with nothing kept.
+			agentMessages: await variant("afold-agents", "none", [], "afold-span", false, [1, 2, 3].map(agentMessage)),
+			agentMessagesNotes: await variant("afold-agents-notes", "none", [], "afold-span", true, [1, 2, 3].map(agentMessage)),
+		};
+		// A late answer to the stopped summary request must not land: wait out the fake's hold, then count again.
+		await Bun.sleep(FAKE_SLOW_MS + 500);
+		const late = { compactions: entries("afold-inflight").filter((entry) => entry.type === "compaction").length, entries: entries("afold-inflight").length };
+		await worker.terminate();
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		return { ...out, late: { ...late, entriesBefore: out.inflight.entryCount } };
 	},
 
 	/** Review 2662 N-d: the same priced model shows no cost on a subscription sign-in, and shows it on an API key. */
@@ -1296,9 +1629,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 
 	async "slow-load"() {
 		// 2 s checks convict after two silent ones, as in `heartbeat`: 1 s checks convicted a starved CI worker
-		// outside any load. The load window allows six. The healthy load blocks until the host has counted three:
-		// past the limit outside a load, however slowly the box reached the spin, and still inside the window.
-		const policy = { heartbeatCheckMs: 2_000, loadWindowMs: 12_000 };
+		// outside any load. The healthy load blocks until the host has counted three, one past that limit. It runs
+		// under the product's load window: a 12 s one left ~6 s for CI stalls around the block, and CI ran out.
+		const policy = { heartbeatCheckMs: 2_000 };
 		const release = join(workDir, "release-load");
 		const slow = spawnWorker({ CONTRACT_LOAD_RELEASE: release }, policy);
 		let silentChecksSurvived = -1;
@@ -1310,7 +1643,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		});
 		const healthyAlive = slow.isAlive;
 		await slow.terminate();
-		const stuck = spawnWorker({}, policy);
+		// The negative control: a 12 s window, so the frozen load is convicted quickly once it passes.
+		const stuck = spawnWorker({}, { ...policy, loadWindowMs: 12_000 });
 		const t0 = performance.now();
 		const frozen = await observe(stuck, request({ extensionPaths: [join(extDir, "slow-load.ts")] }));
 		return { healthy, healthyAlive, silentChecksSurvived, frozen, frozenAfterMs: Math.round(performance.now() - t0), frozenAlive: stuck.isAlive };
@@ -1554,6 +1888,112 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { between: betweenOut, early: earlyOut, final: finalOut, stopped: { ...stoppedOut, flushedStored }, queued: queuedOut, single: { stored: singleStored } };
 	},
 
+	async "recall-steer"() {
+		// The user takes a pending steer back (the tray's ×) against a real pi in the worker: what the model receives is the proof.
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const tasks = new Map<string, { id: string; worktreePath: string; accountId: string }>();
+		const home = join(workDir, "recall-home");
+		const conversations = new HarnessConversations({
+			saveAccount: async () => {},
+			dev3Home: home,
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-steer" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async (ids) => tasks.get(ids.taskId) ?? null,
+		});
+		const project = { id: "p-recall", path: join(workDir, "recall-project") };
+		const taskFor = (id: string) => {
+			const task = { id, worktreePath: worktree, accountId: "contract" };
+			tasks.set(id, task);
+			return task;
+		};
+		const ended = (runId: string) => pushes.some((p) => p.runId === runId && p.kind === "turn-ended");
+		const runsOf = (taskId: string) => [...new Set(pushes.filter((p) => p.taskId === taskId && p.kind === "turn-started").map((p) => p.runId))];
+		const delivered = (taskId: string) => pushes.filter((p) => p.taskId === taskId && p.kind === "steer-delivered").map((p) => (p.kind === "steer-delivered" ? p.prompt : ""));
+		// Every message of every request the model got, as sent: a recalled steer must be in none of them.
+		const reached = (from: number, words: string) => fake.requests.slice(from).some((r) => r.raw.some((message) => message.includes(words)));
+		const storedUser = async (task: { id: string; worktreePath: string; accountId: string }) =>
+			(await conversations.conversation(project, task)).messages.filter((m) => m.role === "user").map((m) => (m.role === "user" ? m.text : ""));
+		const undelivered = (taskId: string, runId: string) =>
+			(readLedger(harnessTaskDataDir(home, project, taskId)).find((r) => r.type === "run-end" && r.runId === runId) as { steersUndelivered?: string[] } | undefined)?.steersUndelivered ?? [];
+		const settle = async (taskId: string) => {
+			await Bun.sleep(400);
+			return runsOf(taskId).length;
+		};
+
+		// Taken back while the bash call runs: pi had it queued for the next step, and the next request goes without it.
+		const between = taskFor("t-recall-between");
+		let from = fake.requests.length;
+		const run = await conversations.send(project, between, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === run.runId && p.kind === "tool-started"), "the bash call");
+		const typed = "steer: recalled words\n  second line";
+		const steered = await conversations.steer(project, between, typed);
+		const id = (steered as { id: string }).id;
+		const recall = await conversations.recallSteer(project, between, id);
+		const queueAfterRecall = (await conversations.conversation(project, between)).queue.items.length;
+		await waitFor(() => ended(run.runId), "the recalled turn's end");
+		const betweenOut = {
+			steered: steered.mode,
+			recall,
+			queueAfterRecall,
+			reached: reached(from, "recalled words"),
+			requests: fake.requests.slice(from).filter((r) => r.model === "fake-steer").length,
+			delivered: delivered(between.id),
+			undelivered: undelivered(between.id, run.runId).includes(id),
+			runs: await settle(between.id),
+			stored: await storedUser(between),
+		};
+
+		// Two steers and a peer's message: only the recalled one stays away, the other steer still lands in this run.
+		const adjacent = taskFor("t-recall-adjacent");
+		from = fake.requests.length;
+		const adjacentRun = await conversations.send(project, adjacent, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === adjacentRun.runId && p.kind === "tool-started"), "the adjacent bash call");
+		conversations.enqueue(project, adjacent, "after: from a peer");
+		await conversations.steer(project, adjacent, "steer: keep this one");
+		const away = (await conversations.steer(project, adjacent, "steer: take this back")) as { id: string };
+		const adjacentRecall = await conversations.recallSteer(project, adjacent, away.id);
+		await waitFor(() => runsOf(adjacent.id).length === 2 && ended(runsOf(adjacent.id)[1]), "the peer message's turn");
+		const adjacentOut = {
+			recall: adjacentRecall.status,
+			delivered: delivered(adjacent.id),
+			keptReached: reached(from, "keep this one"),
+			awayReached: reached(from, "take this back"),
+			peerReached: reached(from, "from a peer"),
+			stored: await storedUser(adjacent),
+		};
+
+		// Too late: pi took it at the step boundary, so the recall says delivered and hands nothing back.
+		const late = taskFor("t-recall-late");
+		from = fake.requests.length;
+		const lateRun = await conversations.send(project, late, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === lateRun.runId && p.kind === "tool-started"), "the late bash call");
+		const lateSteer = (await conversations.steer(project, late, "steer: already read")) as { id: string };
+		await waitFor(() => delivered(late.id).length === 1, "the late steer's delivery");
+		const lateRecall = await conversations.recallSteer(project, late, lateSteer.id);
+		await waitFor(() => ended(lateRun.runId), "the late turn's end");
+		const lateOut = { recall: lateRecall, reached: reached(from, "already read"), delivered: delivered(late.id), runs: await settle(late.id) };
+
+		// Sent while the session still loads: buffered in the worker, taken back before pi ever saw it.
+		const early = taskFor("t-recall-early");
+		from = fake.requests.length;
+		const earlyRun = await conversations.send(project, early, "work on it");
+		const earlySteer = (await conversations.steer(project, early, "steer: never loaded")) as { id: string };
+		const earlyRecall = await conversations.recallSteer(project, early, earlySteer.id);
+		await waitFor(() => ended(earlyRun.runId), "the early turn's end");
+		const earlyOut = { recall: earlyRecall.status, reached: reached(from, "never loaded"), runs: await settle(early.id), delivered: delivered(early.id) };
+
+		await worker.terminate();
+		return { between: betweenOut, adjacent: adjacentOut, late: lateOut, early: earlyOut };
+	},
+
 	async "conversation-tools"() {
 		// H3a end to end: a real pi turn that thinks, runs bash, then answers; its pushes and its stored blocks.
 		setOwnHarnessEnabled(true);
@@ -1655,12 +2095,46 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const startsWhileAsked = pushes.filter((p) => p.kind === "turn-started").length;
 		const queuedWhileAsked = (await conversations.conversation(project, task)).queued;
 
-		const answer = await conversations.send(project, task, "Postgres");
-		await ended(answer.runId);
-		await waitFor(() => pushes.filter((p) => p.kind === "turn-ended").length === 3, "the queued message's turn");
+		// What a request carried, as role and text, dev3's meters left out.
+		const said = (raw: string[] | undefined) =>
+			(raw ?? [])
+				.map((line) => JSON.parse(line) as { role: string; content: unknown })
+				.map((m) => ({ role: m.role, text: typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((c: { text?: string }) => c.text ?? "").join("") : "" }))
+				.filter((m) => !m.text.startsWith("[dev3 meter]"));
+		// Typed in the composer while the question waits: each goes now, beside it, an option's own words included.
+		const besideRun = async (text: string) => {
+			const from = fake.requests.length;
+			const { runId } = await conversations.send(project, task, text);
+			const running = await conversations.conversation(project, task);
+			await ended(runId);
+			const view = await conversations.conversation(project, task);
+			const ran = view.messages.filter((m) => m.role === "assistant").slice(-2);
+			const blocks = ran.flatMap((m) => (m.role === "assistant" ? m.blocks : []));
+			return {
+				questionWhileRunning: running.question,
+				questionAfter: view.question,
+				sent: said(fake.requests[from]?.raw).slice(-3),
+				requests: fake.requests.length - from,
+				asked: blocks.filter((b) => b.kind === "tool" && b.name === "ask_user").map((b) => (b.kind === "tool" ? { args: b.args, result: b.result } : null)),
+				reply: blocks.filter((b) => b.kind === "text").map((b) => (b.kind === "text" ? b.text : "")).join(""),
+				board: changes.filter((c) => c.kind === "ended").slice(-1)[0],
+			};
+		};
+		const beside = [await besideRun("unrelated: which branch are you on?"), await besideRun("Postgres"), await besideRun("ask again: and the port?")];
+		const queuedBeside = (await conversations.conversation(project, task)).queued;
+
+		const toolCallId = waiting.question?.toolCallId ?? "";
+		const answerFrom = fake.requests.length;
+		const answered = await conversations.answer(project, task, toolCallId, { option: 1 });
+		await waitFor(() => pushes.filter((p) => p.kind === "turn-ended").length === 6, "the answer's and the queued message's turns");
+		const answerSent = said(fake.requests[answerFrom]?.raw).slice(-2);
 		const after = await conversations.conversation(project, task);
 		await worker.terminate();
 		return {
+			beside,
+			queuedBeside,
+			answered,
+			answerSent,
 			askRequests,
 			ended: pushes.find((p) => p.runId === asked.runId && p.kind === "turn-ended"),
 			question: waiting.question,
@@ -1669,7 +2143,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			changes,
 			startsWhileAsked,
 			queuedWhileAsked,
-			after: { question: after.question, queued: after.queued, messages: after.messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text } : m.role === "compaction" ? { role: m.role } : { role: m.role, blocks: m.blocks })) },
+			after: { question: after.question, queued: after.queued, messages: after.messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text, ...(m.question ? { question: m.question } : {}) } : m.role === "compaction" ? { role: m.role } : { role: m.role, blocks: m.blocks })) },
 		};
 	},
 

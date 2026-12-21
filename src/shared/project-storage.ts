@@ -1,3 +1,4 @@
+import { harnessOwnerTaskId, harnessChatId } from "./harness-chats";
 import { projectStorageKey, toPosixSeparators } from "./project-storage-key";
 
 /**
@@ -70,7 +71,9 @@ export const HARNESS_TASKS_FILE_NAME = "harness-tasks.json";
  * moves with the storage switch's tree copy; nothing existing is renamed.
  */
 export function harnessTaskDataDir(dev3Home: string, project: StorageProject, taskId: string): string {
-	return `${harnessDataRoot(dev3Home, project)}/${taskId}`;
+	const root = `${harnessDataRoot(dev3Home, project)}/${harnessOwnerTaskId(taskId)}`;
+	const chatId = harnessChatId(taskId);
+	return chatId ? `${root}/chats/${chatId}` : root;
 }
 
 /** The folder holding every dev3 task's conversation folder in a project, named by full task id. */

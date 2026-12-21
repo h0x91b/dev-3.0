@@ -1,3 +1,7 @@
+// Every rung multiplies by --dev3-text-scale, which only the dev3 conversation sets
+// (src/mainview/harness/chat-text-size.ts). Unset, it is 1: the app renders as before.
+const scaled = (size) => `calc(${size} * var(--dev3-text-scale, 1))`;
+
 /** @type {import('tailwindcss').Config} */
 export default {
 	content: [
@@ -12,20 +16,22 @@ export default {
 			// root-font scaling, mirroring the 44px touch-target pattern in index.css.
 			fontSize: {
 				// ── sub-floor (px-pinned, decorative only) ──────────────────
-				nano:      ["9px",       { lineHeight: "1.4" }], // purely decorative; carries meaning → use dense
-				dense:     ["10px",      { lineHeight: "1.4" }], // dense chrome floor, px-pinned
+				nano:      [scaled("9px"),       { lineHeight: "1.4" }], // purely decorative; carries meaning → use dense
+				dense:     [scaled("10px"),      { lineHeight: "1.4" }], // dense chrome floor, px-pinned
 				// ── rem-based rungs (scale with root font) ──────────────────
-				micro:     ["0.6875rem", { lineHeight: "1.4" }], // 11px – compact meta
-				// text-xs  0.75rem  12px  (Tailwind default)
-				"sm-plus": ["0.8125rem", { lineHeight: "1.5" }], // 13px – between xs and sm
-				// text-sm  0.875rem 14px  (Tailwind default)
-				"base-sm": ["0.95rem",   { lineHeight: "1.5" }], // 15px – between sm and base
-				// text-base 1rem   16px  (Tailwind default)
-				"base-lg": ["1.0625rem", { lineHeight: "1.5" }], // 17px – between base and lg
-				// text-lg  1.125rem 18px  (Tailwind default)
-				// text-xl  1.25rem  20px  (Tailwind default)
-				"xl-sm":   ["1.375rem",  { lineHeight: "1.3" }], // 22px – between xl and 2xl
-				// text-2xl 1.5rem   24px  (Tailwind default)
+				micro:     [scaled("0.6875rem"), { lineHeight: "1.4" }], // 11px – compact meta
+				xs:        [scaled("0.75rem"),   { lineHeight: scaled("1rem") }], // 12px (Tailwind default)
+				"sm-plus": [scaled("0.8125rem"), { lineHeight: "1.5" }], // 13px – between xs and sm
+				sm:        [scaled("0.875rem"),  { lineHeight: scaled("1.25rem") }], // 14px (Tailwind default)
+				"base-sm": [scaled("0.95rem"),   { lineHeight: "1.5" }], // 15px – between sm and base
+				chat:      [scaled("0.9375rem"), { lineHeight: "1.6" }], // 15px – dev3 conversation prose, monospace
+				base:      [scaled("1rem"),      { lineHeight: scaled("1.5rem") }], // 16px (Tailwind default)
+				"base-lg": [scaled("1.0625rem"), { lineHeight: "1.5" }], // 17px – between base and lg
+				lg:        [scaled("1.125rem"),  { lineHeight: scaled("1.75rem") }], // 18px (Tailwind default)
+				xl:        [scaled("1.25rem"),   { lineHeight: scaled("1.75rem") }], // 20px (Tailwind default)
+				"xl-sm":   [scaled("1.375rem"),  { lineHeight: "1.3" }], // 22px – between xl and 2xl
+				"2xl":     [scaled("1.5rem"),    { lineHeight: scaled("2rem") }], // 24px (Tailwind default)
+				"3xl":     [scaled("1.875rem"),  { lineHeight: scaled("2.25rem") }], // 30px (Tailwind default)
 			},
 			// Off-scale modifiers compile to nothing in v3 — extend here, never snap
 			// silently. Guarded by tailwind-opacity-scale.test.ts.
@@ -76,6 +82,7 @@ export default {
 				"fg-2": "rgb(var(--text-secondary) / <alpha-value>)",
 				"fg-3": "rgb(var(--text-tertiary) / <alpha-value>)",
 				"fg-muted": "rgb(var(--text-muted) / <alpha-value>)",
+				"role-neutral": "rgb(var(--role-neutral) / <alpha-value>)",
 				edge: "rgb(var(--border-default) / <alpha-value>)",
 				"edge-active": "rgb(var(--border-active) / <alpha-value>)",
 				accent: {

@@ -27,7 +27,7 @@ import type { ProtocolMode } from "./types/project";
  * replaced rather than softened.
  */
 export function skillPrLinkInstruction(platform: NodeJS.Platform = process.platform): string {
-	const command = `**Open the PR with \`dev3 pr create --title "..." --description "..."\`, never \`gh\` by hand** — it pushes the branch, targets the task's own base branch, and a logged-out \`gh\` exits 23 before pushing. \`x509: OSStatus -26276\` from any \`gh\` (exit 28 here) is the agent sandbox blocking macOS TLS, not a logout: never advise \`gh auth login\`; ask the user to approve one unsandboxed run. Auto-merge needs the user's own word: \`--auto-merge\`, or \`dev3 pr auto-merge\` later. Waiting on a PR's CI or merge? \`dev3 pr watch [--until merged] [--pr <N>]\` (\`--pr\`: any open PR, e.g. one you handed off): dev3 messages you; never poll gh or set timers.`;
+	const command = `**Open the PR with \`dev3 pr create --title "..." --description "..."\`, never \`gh\` by hand** — it pushes the branch, targets the task's own base branch, and a logged-out \`gh\` exits 23 before pushing. \`x509: OSStatus -26276\` from any \`gh\` (exit 28 here) is the agent sandbox blocking macOS TLS, not a logout: never advise \`gh auth login\`; ask the user to approve one unsandboxed run. Auto-merge needs the user's own word: \`--auto-merge\`, or \`dev3 pr auto-merge\` later. Waiting on a PR's CI or merge? \`dev3 pr watch --until ci,merged [--pr <N>]\` (\`--pr\`: any open PR): dev3 messages you, naming the next step; never poll gh or set timers.`;
 
 	if (!deepLinkSchemeRegistered(platform)) {
 		return `${command} **It adds no origin-task footer here — and nor do you:** \`dev3://\` opens the app on macOS only, so it would be a dead link in a public PR.`;
@@ -375,7 +375,10 @@ const SKILL_EXTRA_AGENT = `**Extra agent in an existing task** → \`dev3 agent 
 
 `;
 
-const askToLaunchMessaging = (lands: string, delivery: string): string => `**Naming tasks and PRs** — a task is \`<seq:N>\` (\`<seq:proj/N>\` off-board, proj = its project id's first 8 chars), a PR \`<pr:N>\` (this repo; other repos: \`owner/repo#N\`), in messages, notes, overviews and reports; never \`#N\` or "seq N".
+// Only a terminal is typed into one read at a time; a dev3 conversation's inbox takes any message whole.
+const SKILL_LONG_MESSAGE_TERMINAL = "- **A long message arrives as a file path, not as text.** Anything over ~1 KB typed is written next to the receiving task and the envelope carries only \`Read it in full and act on it: <path>\` — read that file first. A \`</dev3-ai-message>\` with no \`<dev3-ai-message>\` line above it lost its head: do not act on the tail; say it arrived truncated and ask for a resend.\n";
+
+const askToLaunchMessaging = (lands: string, delivery: string, longMessage = ""): string => `**Naming tasks and PRs** — a task is \`<seq:N>\` (\`<seq:proj/N>\` off-board, proj = its project id's first 8 chars), a PR \`<pr:N>\` (this repo; other repos: \`owner/repo#N\`), in messages, notes, overviews and reports; never \`#N\` or "seq N".
 
 **Talking to another task's agent** — \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\` types straight into any live task's agent, not only one you started; it arrives labeled as agent traffic, with the command to answer you. \`--in 30m\` / \`--at 14:00\` queues it (aim it at yourself for a wake-up).
 
@@ -384,13 +387,13 @@ const askToLaunchMessaging = (lands: string, delivery: string): string => `**Nam
 ${lands}
 - A peer on ANOTHER project needs \`--project <id>\`, else a bare \`--task seq:<N>\` is looked up on your own board and reported as "task not found". An incoming message's reply command already includes it when needed.
 - A live variant group shares one seq — name the member with \`--variant <i>\` (the card's \`N-i\` suffix).
-- **A long message arrives as a file path, not as text.** Anything over ~1 KB typed is written next to the receiving task and the envelope carries only \`Read it in full and act on it: <path>\` — read that file first. A \`</dev3-ai-message>\` with no \`<dev3-ai-message>\` line above it lost its head: do not act on the tail; say it arrived truncated and ask for a resend.
-${delivery}
+${longMessage}${delivery}
 `;
 
 const SKILL_ASK_TO_LAUNCH = askToLaunchHead + SKILL_EXTRA_AGENT + askToLaunchMessaging(
 	"- It lands in the main agent, never a shell or the focused pane. One agent only: \`--agent <handle>\` from \`dev3 pane list --task seq:<N>\`, refused once it exits or is replaced. \`<reply-unavailable>\` means the sender is unproven: no reply command.",
 	`- Delivery waits for ~${AGENT_MESSAGE_HOLD_IDLE_SECONDS}s of quiet on that pane (~${AGENT_MESSAGE_HOLD_HUMAN_IDLE_SECONDS}s while the user types, at once on Enter), so a reply takes about ${AGENT_MESSAGE_HOLD_IDLE_SECONDS} seconds. Messages arriving together become ONE turn and never corrupt a typed line.`,
+	SKILL_LONG_MESSAGE_TERMINAL,
 );
 
 const SKILL_ASK_TO_LAUNCH_HARNESS = askToLaunchHead + askToLaunchMessaging(
@@ -532,7 +535,9 @@ A command that waits for the user's approval can block 13+ minutes: run it with 
 export const SKILL_INLINE_UI_BLOCKS_HARNESS = `
 ## Inline UI blocks
 
-Your replies can show dev3's own UI inline: a fenced block tagged \`dev3\` holding static HTML with kit classes. Use it for a status summary, stats, a checklist, key facts or a small comparison; a long report is an artifact. No script, style, images or handlers: anything off the allowlist is stripped. Classes: \`card\`, \`callout info|success|warning|danger\`, \`pill success|warning|danger|accent\`, \`stats\` > \`stat\` (\`stat-label\`, \`stat-value\`, \`stat-delta up|down\`), \`dl.kv\`, \`ul.checklist\`/\`ol.steps\` (\`li.done|active|failed\`), \`row\`, \`muted\`; a plain \`<table>\` scrolls. Read the \`dev3-ui-blocks\` skill for the full catalog.
+You respond inside a graphical application, not a terminal: a fenced block tagged \`dev3\` holding static HTML with kit classes renders as dev3's own UI inline. No script, style, images or handlers: anything off the allowlist is stripped. Classes: \`card\`, \`callout info|success|warning|danger\`, \`pill success|warning|danger|accent\`, \`stats\` > \`stat\` (\`stat-label\`, \`stat-value\`, \`stat-delta up|down\`), \`dl.kv\`, \`ul.checklist\`/\`ol.steps\` (\`li.done|active|failed\`), \`row\`, \`group\` (2–3 related sections side by side, fitted to the pane), \`muted\`; a plain \`<table>\` scrolls. Read the \`dev3-ui-blocks\` skill before your first block in a conversation, then reuse it. A long HTML report is still an artifact, not a block.
+
+How much to use blocks is the user's response style: a \`[dev3] Response style\` message in the conversation, the newest one applies. Until one arrives, prefer blocks for structured information and keep prose for explanations.
 `;
 
 const renderHarness = (mode: ProtocolMode): string =>

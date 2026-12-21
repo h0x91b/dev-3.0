@@ -2,16 +2,18 @@ import {
 	PR_WATCH_MAX_PINNED_PRS,
 	PR_WATCH_NO_PR_PREFIX,
 	PR_WATCH_PR_FINISHED_PREFIX,
-	PR_WATCH_UNTIL,
+	PR_WATCH_REQUESTS,
 	pinnedPrNumbers,
+	prWatchLabel,
 	type PrWatch,
-	type PrWatchUntil,
+	type PrWatchRequest,
 } from "../../shared/pr-watch";
 import { formatPrRef } from "../../shared/task-refs";
 import type { Project, Task } from "../../shared/types";
 import * as git from "../git";
 import * as github from "../github";
 import { addPrWatch, clearPrWatches } from "../pr-watch-runner";
+import { sendingChatId } from "../harness-sender";
 import { captureSenderAgent } from "../scheduled-message-author";
 import { senderEvidenceOf } from "../sender-evidence";
 import type { Handler } from "./shared";
@@ -69,7 +71,7 @@ async function resolveNamedPr(project: Project, task: Task, worktree: string, pr
 
 function watchListing(watch: PrWatch) {
 	return {
-		until: watch.until, prNumber: watch.prNumber, headSha: watch.headSha.slice(0, 7), createdAt: watch.createdAt,
+		until: prWatchLabel(watch), prNumber: watch.prNumber, headSha: watch.headSha.slice(0, 7), createdAt: watch.createdAt,
 		...(watch.pinned ? { pinned: true } : {}),
 	};
 }
@@ -80,10 +82,10 @@ async function branchTips(worktree: string): Promise<string[]> {
 }
 
 export const prWatchHandlers: Record<string, Handler> = {
-	// `dev3 pr watch [--until ci|merged] [--pr N]`: store the subscription and return at once.
+	// `dev3 pr watch [--until ci|merged|ci,merged] [--pr N]`: store the subscription and return at once.
 	"pr.watch.add": async (params) => {
-		const until = params.until as PrWatchUntil;
-		if (!PR_WATCH_UNTIL.includes(until)) throw new Error(`--until takes ${PR_WATCH_UNTIL.join(" or ")}.`);
+		const until = params.until as PrWatchRequest;
+		if (!PR_WATCH_REQUESTS.includes(until)) throw new Error("--until takes ci, merged or ci,merged.");
 		const { project, task } = await resolveTaskFromParams(params);
 		const worktree = task.worktreePath;
 		if (!worktree || task.status === "completed" || task.status === "cancelled") {
@@ -115,7 +117,8 @@ export const prWatchHandlers: Record<string, Handler> = {
 		// A pinned PR is never the task's own, so it never becomes its identity.
 		if (!pr.pinned && pr.url) await persistTaskPrIdentity(project, task, pr.number, pr.url);
 		// Only the agent that ran the command hears back, and only for its own task.
-		const identity = params.sourceTaskId === task.id
+		const chatId = params.sourceTaskId === task.id ? sendingChatId(task, params) : undefined;
+		const identity = !chatId && params.sourceTaskId === task.id
 			? await captureSenderAgent(
 				task,
 				typeof params.sourcePaneId === "string" ? params.sourcePaneId : null,
@@ -126,18 +129,21 @@ export const prWatchHandlers: Record<string, Handler> = {
 		const author = identity?.ok ? identity.author : null;
 		const watch: PrWatch = {
 			id: crypto.randomUUID(),
-			until,
+			// `ci,merged` is stored as a ci watch: it already ends on merge or close; the flag only keeps the label.
+			until: until === "merged" ? "merged" : "ci",
+			...(until === "ci,merged" ? { alsoMerged: true as const } : {}),
 			prNumber: pr.number,
 			headSha,
 			createdAt: new Date().toISOString(),
 			...(pr.pinned ? { pinned: true } : { tipsAtSubscribe: await branchTips(worktree) }),
 			...(author ? { author } : {}),
+			...(chatId ? { chatId } : {}),
 		};
 		await addPrWatch(project, task.id, watch);
 		delete lifecycleActorRuntime(task.id).prNextDue;
 		// Windows has no identity to prove, so saying so on every call would be noise.
 		const failed = identity?.ok === false ? identity : null;
-		const unidentified = author || failed?.reason === "unsupported"
+		const unidentified = chatId || author || failed?.reason === "unsupported"
 			? null
 			: failed?.detail ?? "dev3 was not run by an agent of this task";
 		return {

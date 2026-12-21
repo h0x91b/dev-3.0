@@ -1,3 +1,4 @@
+import { useChatSelected } from "../task-panels/dock-store";
 import { useState, useRef, useCallback, useEffect, type Dispatch, type MouseEvent as ReactMouseEvent } from "react";
 import { TaskRefText } from "./TaskRefText";
 import { toast } from "../toast";
@@ -139,7 +140,8 @@ function TaskHeaderFrame({
 	const tight = panelWidth > 0 && panelWidth < TIGHT_PANEL_WIDTH;
 	const dragging = useRef(false);
 	// A harness task has no terminal: no tmux shortcuts, nothing to show full screen.
-	const hasTerminal = !isDev3Variant(task);
+	const chatSelected = useChatSelected(task.id);
+	const hasTerminal = !chatSelected && !isDev3Variant(task);
 	const terminalFullscreenActive = onToggleTerminalFullscreen
 		? Boolean(isTerminalFullscreen)
 		: Boolean(isFullPage);
@@ -327,6 +329,7 @@ function TaskHeaderFrame({
 	// rest have no single atomic action, so their row restores instead.
 	const restoreActions = {
 		"builtin:session.spawn-agent": session.openSpawnAgent,
+		"builtin:session.migrate": session.openMigrateToDev3,
 		"builtin:session.bug-hunters": session.openBugHunters,
 		"builtin:session.hibernate": () => { void session.hibernate(); },
 		"builtin:session.send-later": session.openScheduleMessage,

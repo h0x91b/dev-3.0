@@ -6,7 +6,9 @@
 	max-width: 100%;
 	margin: 14px 0;
 	color: rgb(var(--dev3-text-primary));
-	font-size: .875rem;
+	/* The reply around it is monospace prose; a block is kit UI and keeps the app's sans face. */
+	font-family: theme("fontFamily.sans");
+	font-size: calc(.875rem * var(--dev3-text-scale, 1));
 	line-height: 1.5;
 	overflow-wrap: anywhere;
 	position: relative;
@@ -40,20 +42,20 @@
 
 /* Text */
 .dev3-ui.dev3-block :is(h2, h3, h4, .title) { color: rgb(var(--dev3-text-primary)); font-weight: 650; line-height: 1.3; letter-spacing: -.005em; text-wrap: balance; }
-.dev3-ui.dev3-block :is(h2, .title) { font-size: .9375rem; }
-.dev3-ui.dev3-block :is(h3, h4) { font-size: .875rem; }
+.dev3-ui.dev3-block :is(h2, .title) { font-size: calc(.9375rem * var(--dev3-text-scale, 1)); }
+.dev3-ui.dev3-block :is(h3, h4) { font-size: calc(.875rem * var(--dev3-text-scale, 1)); }
 .dev3-ui.dev3-block .muted { color: rgb(var(--dev3-text-secondary)); }
-.dev3-ui.dev3-block small, .dev3-ui.dev3-block .small { font-size: .75rem; }
+.dev3-ui.dev3-block small, .dev3-ui.dev3-block .small { font-size: calc(.75rem * var(--dev3-text-scale, 1)); }
 .dev3-ui.dev3-block .eyebrow {
 	color: rgb(var(--dev3-text-secondary));
-	font-size: .6875rem;
+	font-size: calc(.6875rem * var(--dev3-text-scale, 1));
 	font-weight: 600;
 	letter-spacing: .06em;
 	line-height: 1.3;
 	text-transform: uppercase;
 }
 .dev3-ui.dev3-block .num, .dev3-ui.dev3-block table { font-variant-numeric: tabular-nums; }
-.dev3-ui.dev3-block :is(code, kbd, .mono) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8125rem; }
+.dev3-ui.dev3-block :is(code, kbd, .mono) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: calc(.8125rem * var(--dev3-text-scale, 1)); }
 .dev3-ui.dev3-block code {
 	padding: 1px 5px;
 	border-radius: 6px;
@@ -66,7 +68,7 @@
 	border-radius: 6px;
 	background: rgb(var(--dev3-surface-elevated));
 	box-shadow: inset 0 -1px 0 rgb(var(--dev3-border));
-	font-size: .75rem;
+	font-size: calc(.75rem * var(--dev3-text-scale, 1));
 }
 .dev3-ui.dev3-block pre {
 	overflow-x: auto;
@@ -89,7 +91,7 @@
 	display: inline-block;
 	margin-inline-start: 4px;
 	color: rgb(var(--dev3-text-secondary));
-	font-size: .75rem;
+	font-size: calc(.75rem * var(--dev3-text-scale, 1));
 	white-space: nowrap;
 }
 .dev3-ui.dev3-block hr { height: 0; margin: 12px 0; border: 0; border-top: 1px solid rgb(var(--dev3-border) / .7); }
@@ -106,12 +108,41 @@
 .dev3-ui.dev3-block .stack { display: grid; gap: 10px; }
 .dev3-ui.dev3-block .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 10px; }
 
+/* Group: related sibling sections side by side, at most three across, sized from the block's own width (the chat
+   pane, not the window). A card column stays above ~28 characters (16em, so it follows the text size) and never
+   passes the reply's 48rem prose measure. auto-fill keeps empty tracks, so a card streaming in never resizes the ones
+   already drawn. See decisions/2026/12/21/harness-reply-groups.md. */
+.dev3-ui.dev3-block .group {
+	--b-col-min: 16em;
+	--b-col-gap: 12px;
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, max(var(--b-col-min), (100% - 2 * var(--b-col-gap)) / 3)), 1fr));
+	gap: 12px var(--b-col-gap);
+	max-inline-size: calc(3 * 48rem + 2 * var(--b-col-gap));
+}
+/* A pair (`group pair`, named up front so the stream never re-flows it) splits the row in halves, each at most 48rem. */
+.dev3-ui.dev3-block .group.pair {
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, max(var(--b-col-min), (100% - var(--b-col-gap)) / 2)), 1fr));
+	max-inline-size: calc(2 * 48rem + var(--b-col-gap));
+}
+/* Plain sections have no panel padding to lose, and no panel to part them: space does it, over twice the inner gap. */
+.dev3-ui.dev3-block .group:not(:has(> :is(.card, .callout))) { --b-col-min: 14.5em; --b-col-gap: 28px; row-gap: 20px; align-items: start; }
+/* While a group streams, a card still arriving keeps its own height instead of an empty frame as tall as the row. */
+.dev3-ui.dev3-block[data-streaming] .group { align-items: start; }
+.dev3-ui.dev3-block .group > * { min-width: 0; margin: 0; }
+.dev3-ui.dev3-block .group > section > * + * { margin-top: 8px; }
+/* What needs the width (a table, code, an explicit `wide`) takes the group's whole row. */
+.dev3-ui.dev3-block .group > :is(.wide, .dev3-block-table, pre) { grid-column: 1 / -1; }
+/* On a pane wider than prose, a lone section keeps the reply's 48rem measure; what lays out across (a group, grid,
+   stats, code, or anything holding one) keeps the block's width. */
+.dev3-ui.dev3-block > :not(.group, .grid, .stats, .wide, .dev3-block-table, pre):not(:has(.group, .grid, .stats, .dev3-block-table, pre)) { max-inline-size: 48rem; }
+
 /* Card: the kit card, a step quieter for a chat column. */
 .dev3-ui.dev3-block .card { padding: 14px 16px; border-radius: 14px; box-shadow: 0 8px 24px rgb(var(--dev3-shadow) / .07); }
 
 /* Pills and status: the kit's, plus a neutral pill and status tones. */
 .dev3-ui.dev3-block .pill:not(.success, .warning, .accent, .danger, .tone) { background: rgb(var(--dev3-text-primary) / .07); color: rgb(var(--dev3-text-secondary)); }
-.dev3-ui.dev3-block .status { padding: 5px 10px; font-size: .75rem; }
+.dev3-ui.dev3-block .status { padding: 5px 10px; font-size: calc(.75rem * var(--dev3-text-scale, 1)); }
 .dev3-ui.dev3-block .status .dot { background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 16%, transparent); }
 .dev3-ui.dev3-block :is(.status, .dot).warning { --b-tone: var(--dev3-warning); }
 .dev3-ui.dev3-block :is(.status, .dot).danger { --b-tone: var(--dev3-danger); }
@@ -137,9 +168,21 @@
 	border-radius: 12px;
 	background: rgb(var(--dev3-surface-raised));
 }
-.dev3-ui.dev3-block .stat-label { color: rgb(var(--dev3-text-secondary)); font-size: .75rem; font-weight: 500; }
-.dev3-ui.dev3-block .stat-value { color: rgb(var(--dev3-text-primary)); font-size: 1.375rem; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 1.2; }
-.dev3-ui.dev3-block .stat-delta { color: rgb(var(--dev3-text-secondary)); font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Tiles in one visual row share its label, value and delta lines, so a label that wraps moves every value in that row
+   down together. Only for the canonical tile: an extra child would have no line of its own. */
+@supports (grid-template-rows: subgrid) {
+	/* No row gap here or in the tile, or an empty delta line would still cost one: spacing is margins, and a tile's own restores 8px between rows. */
+	.dev3-ui.dev3-block .stats:has(> .stat) { row-gap: 0; margin-bottom: -8px; }
+	.dev3-ui.dev3-block .stats > .stat { margin-bottom: 8px; }
+	.dev3-ui.dev3-block .stat:not(:has(> :not(.stat-label, .stat-value, .stat-delta))) { grid-row: span 3; grid-template-rows: subgrid; row-gap: 0; }
+	.dev3-ui.dev3-block .stat:not(:has(> :not(.stat-label, .stat-value, .stat-delta))) > :is(.stat-value, .stat-delta) { margin-top: 2px; }
+	.dev3-ui.dev3-block .stat > .stat-label { grid-row: 1; }
+	.dev3-ui.dev3-block .stat > .stat-value { grid-row: 2; }
+	.dev3-ui.dev3-block .stat > .stat-delta { grid-row: 3; }
+}
+.dev3-ui.dev3-block .stat-label { color: rgb(var(--dev3-text-secondary)); font-size: calc(.75rem * var(--dev3-text-scale, 1)); font-weight: 500; }
+.dev3-ui.dev3-block .stat-value { color: rgb(var(--dev3-text-primary)); font-size: calc(1.375rem * var(--dev3-text-scale, 1)); font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 1.2; }
+.dev3-ui.dev3-block .stat-delta { color: rgb(var(--dev3-text-secondary)); font-size: calc(.75rem * var(--dev3-text-scale, 1)); font-weight: 600; font-variant-numeric: tabular-nums; }
 .dev3-ui.dev3-block :is(.stat-delta, .text).up, .dev3-ui.dev3-block .text.success { color: rgb(var(--dev3-success)); }
 .dev3-ui.dev3-block :is(.stat-delta, .text).down, .dev3-ui.dev3-block .text.danger { color: rgb(var(--dev3-danger)); }
 .dev3-ui.dev3-block .text.warning { color: rgb(var(--dev3-warning)); }
@@ -165,7 +208,7 @@
 .dev3-ui.dev3-block dl.kv { display: grid; grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); column-gap: 20px; }
 .dev3-ui.dev3-block dl.kv > :is(dt, dd) { margin: 0; padding: 7px 0; border-top: 1px solid rgb(var(--dev3-border) / .55); }
 .dev3-ui.dev3-block dl.kv > dt:first-of-type, .dev3-ui.dev3-block dl.kv > dt:first-of-type + dd { padding-top: 0; border-top: 0; }
-.dev3-ui.dev3-block dl.kv > dt { color: rgb(var(--dev3-text-secondary)); font-size: .8125rem; }
+.dev3-ui.dev3-block dl.kv > dt { color: rgb(var(--dev3-text-secondary)); font-size: calc(.8125rem * var(--dev3-text-scale, 1)); }
 .dev3-ui.dev3-block dl.kv > dd { min-width: 0; }
 @container dev3-block (max-width: 26rem) {
 	.dev3-ui.dev3-block dl.kv { grid-template-columns: minmax(0, 1fr); }
@@ -175,7 +218,19 @@
 /* Checklist and steps share one 18px marker. */
 .dev3-ui.dev3-block :is(ul.checklist, ol.steps) { display: grid; gap: 7px; padding: 0; list-style: none; }
 .dev3-ui.dev3-block :is(.checklist, .steps) > li { position: relative; min-height: 20px; padding-inline-start: 28px; }
-.dev3-ui.dev3-block :is(.checklist, .steps) > li::before {
+.dev3-ui.dev3-block .dev3-list-mark {
+	position: absolute;
+	inset-block-start: 1px;
+	inset-inline-start: 0;
+	width: 18px;
+	height: 18px;
+	color: rgb(var(--dev3-text-secondary));
+}
+.dev3-ui.dev3-block li.active > .dev3-list-mark { color: rgb(var(--dev3-accent-ink, var(--dev3-accent))); }
+.dev3-ui.dev3-block li.done > .dev3-list-mark { color: rgb(var(--dev3-success)); }
+.dev3-ui.dev3-block li.failed > .dev3-list-mark { color: rgb(var(--dev3-danger)); }
+.dev3-ui.dev3-block .steps > li:not(.done, .failed)::before,
+.dev3-ui.dev3-block :is(.checklist, .steps) > li.skipped::before {
 	position: absolute;
 	top: 1px;
 	inset-inline-start: 0;
@@ -189,14 +244,14 @@
 	background: rgb(var(--dev3-surface-raised));
 	color: rgb(var(--dev3-text-secondary));
 	content: "";
-	font-size: .6875rem;
+	font-size: calc(.6875rem * var(--dev3-text-scale, 1));
 	font-weight: 700;
 	line-height: 1;
 }
 .dev3-ui.dev3-block .steps { counter-reset: dev3-step; gap: 0; }
 .dev3-ui.dev3-block .steps > li { padding-bottom: 12px; counter-increment: dev3-step; }
 .dev3-ui.dev3-block .steps > li:last-child { padding-bottom: 0; }
-.dev3-ui.dev3-block .steps > li::before { content: counter(dev3-step); font-variant-numeric: tabular-nums; }
+.dev3-ui.dev3-block .steps > li:not(.done, .failed, .skipped)::before { content: counter(dev3-step); font-variant-numeric: tabular-nums; }
 .dev3-ui.dev3-block .steps > li:not(:last-child)::after {
 	position: absolute;
 	top: 23px;
@@ -206,10 +261,7 @@
 	background: rgb(var(--dev3-border) / .8);
 	content: "";
 }
-.dev3-ui.dev3-block :is(.checklist, .steps) > li.done::before { border-color: transparent; background: rgb(var(--dev3-success)); color: rgb(var(--dev3-surface-base)); content: "✓"; }
-.dev3-ui.dev3-block :is(.checklist, .steps) > li.failed::before { border-color: transparent; background: rgb(var(--dev3-danger)); color: rgb(var(--dev3-surface-base)); content: "✕"; font-size: .625rem; }
-.dev3-ui.dev3-block :is(.checklist, .steps) > li.active::before { border-color: rgb(var(--dev3-accent)); box-shadow: 0 0 0 3px rgb(var(--dev3-accent) / .16); color: rgb(var(--dev3-accent-ink, var(--dev3-accent))); }
-.dev3-ui.dev3-block .checklist > li.active::before { background: radial-gradient(circle, rgb(var(--dev3-accent)) 0 3px, rgb(var(--dev3-surface-raised)) 3.5px); }
+.dev3-ui.dev3-block .steps > li.active::before { border-color: rgb(var(--dev3-accent)); box-shadow: 0 0 0 3px rgb(var(--dev3-accent) / .16); color: rgb(var(--dev3-accent-ink, var(--dev3-accent))); }
 .dev3-ui.dev3-block :is(.checklist, .steps) > li.skipped { color: rgb(var(--dev3-text-muted)); }
 .dev3-ui.dev3-block :is(.checklist, .steps) > li.skipped::before { border-style: dashed; content: ""; }
 .dev3-ui.dev3-block .steps > li.done:not(:last-child)::after { background: rgb(var(--dev3-success) / .5); }
@@ -217,6 +269,9 @@
 /* Tables scroll inside their own frame; the renderer adds the frame. */
 /* Edge shades show there is more to scroll: the `local` covers ride with the content and hide the `scroll` shades at either end. */
 .dev3-ui.dev3-block .dev3-block-table {
+	/* Like a reply table frame: the prose measure at least, wider only when its columns need it. */
+	width: fit-content;
+	min-width: min(100%, 48rem);
 	max-width: 100%;
 	overflow-x: auto;
 	border-radius: 12px;
@@ -229,13 +284,13 @@
 	box-shadow: inset 0 0 0 1px rgb(var(--dev3-border) / .8);
 	overscroll-behavior-x: contain;
 }
-.dev3-ui.dev3-block table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: .8125rem; overflow-wrap: normal; }
-.dev3-ui.dev3-block caption { padding: 10px 14px 0; caption-side: top; color: rgb(var(--dev3-text-secondary)); font-size: .75rem; text-align: start; }
+.dev3-ui.dev3-block table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: calc(.8125rem * var(--dev3-text-scale, 1)); overflow-wrap: normal; }
+.dev3-ui.dev3-block caption { padding: 10px 14px 0; caption-side: top; color: rgb(var(--dev3-text-secondary)); font-size: calc(.75rem * var(--dev3-text-scale, 1)); text-align: start; }
 .dev3-ui.dev3-block :is(th, td) { max-width: 22rem; padding: 8px 14px; text-align: start; vertical-align: top; }
-.dev3-ui.dev3-block th { color: rgb(var(--dev3-text-secondary)); font-size: .75rem; font-weight: 600; white-space: nowrap; }
+.dev3-ui.dev3-block th { color: rgb(var(--dev3-text-secondary)); font-size: calc(.75rem * var(--dev3-text-scale, 1)); font-weight: 600; white-space: nowrap; }
 .dev3-ui.dev3-block thead th { border-bottom: 1px solid rgb(var(--dev3-border) / .8); }
 .dev3-ui.dev3-block tbody tr + tr > :is(td, th), .dev3-ui.dev3-block tfoot tr > :is(td, th) { border-top: 1px solid rgb(var(--dev3-border) / .45); }
-.dev3-ui.dev3-block tbody th { color: rgb(var(--dev3-text-primary)); font-size: .8125rem; font-weight: 600; }
+.dev3-ui.dev3-block tbody th { color: rgb(var(--dev3-text-primary)); font-size: calc(.8125rem * var(--dev3-text-scale, 1)); font-weight: 600; }
 .dev3-ui.dev3-block :is(th, td).num { text-align: end; white-space: nowrap; }
 /* A cell's code and numbers keep their width; a table too wide for the column scrolls in its frame. */
 .dev3-ui.dev3-block :is(th, td) code { overflow-wrap: normal; white-space: nowrap; }
@@ -267,7 +322,7 @@
 .dev3-ui.dev3-block .spread + progress { margin-top: 6px; }
 
 /* Disclosure */
-.dev3-ui.dev3-block summary { width: fit-content; color: rgb(var(--dev3-text-secondary)); cursor: pointer; font-size: .8125rem; font-weight: 600; }
+.dev3-ui.dev3-block summary { width: fit-content; color: rgb(var(--dev3-text-secondary)); cursor: pointer; font-size: calc(.8125rem * var(--dev3-text-scale, 1)); font-weight: 600; }
 .dev3-ui.dev3-block summary:hover { color: rgb(var(--dev3-text-primary)); }
 .dev3-ui.dev3-block summary::marker { color: rgb(var(--dev3-text-muted)); }
 
@@ -283,11 +338,14 @@
 	background: linear-gradient(90deg, rgb(var(--dev3-surface-raised)) 0%, rgb(var(--dev3-surface-elevated)) 50%, rgb(var(--dev3-surface-raised)) 100%) 0 0 / 200% 100%;
 	box-shadow: inset 0 0 0 1px rgb(var(--dev3-border) / .6);
 	color: rgb(var(--dev3-text-muted));
-	font-size: .75rem;
+	font-size: calc(.75rem * var(--dev3-text-scale, 1));
 	animation: dev3-block-shimmer 1.6s linear infinite;
 }
 @keyframes dev3-block-shimmer { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .dev3-ui.dev3-block-pending { animation: none; } }
+/* The size estimate grows with every chunk: tabular digits keep its width steady, the dot sits outside the copy. */
+.dev3-ui .dev3-block-pending-count { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dev3-ui .dev3-block-pending-count::before { content: "·"; margin-inline-end: 8px; }
 
 /* A task or PR ref is a <button> chip: the kit's button lift and focus offset would move it inside a line of text. */
 .dev3-ui.dev3-block button[data-task-ref],

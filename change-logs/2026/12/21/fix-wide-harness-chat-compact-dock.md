@@ -1,0 +1,3 @@
+Short: Wide chat, compact side panels
+
+A dev3 conversation now uses the width of its pane on large monitors instead of an 832 px strip: prose and message cards keep a readable measure while code, tables and tool steps grow to the column, and the side panels open at 400 px on every screen instead of taking over half of a 2560 px window. A width you drag is still restored, fitted to a smaller window without being overwritten, and the chat always keeps at least 560 px; the panels' Hide and Show buttons now use the same toggle icon as the Active Tasks sidebar, and Show sits on a thin rail beside the chat instead of floating over its Copy buttons and tool rows.

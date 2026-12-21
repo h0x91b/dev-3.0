@@ -3,7 +3,7 @@ import { SlotErrorBoundary } from "../plugins/SlotHost";
 import type { LiveArtifact, SharedArtifact, TaskStatus } from "../../shared/types";
 import TaskArtifactViewer from "../components/TaskArtifactViewer";
 import { requestTaskTerminalFocus } from "../terminal-focus-request";
-import { closeTaskPanel, getTaskDockSeat, openTaskPanel } from "./dock-store";
+import { activeDockKey, closeTaskPanel, getTaskDockSeat, openTaskPanel } from "./dock-store";
 import type { TaskPanelProps } from "./registry";
 import { PanelCrashed } from "./TaskPanelInstances";
 
@@ -25,6 +25,7 @@ export interface ArtifactViewerState {
 }
 
 let viewer: ArtifactViewerState | null = null;
+let viewerDock: string | null = null;
 /** Bumped on every show, so a crashed viewer gets a fresh try the next time it is shown. */
 let shown = 0;
 let popupPreference = false;
@@ -44,11 +45,12 @@ function notify(): void {
  * or paneless, it floats instead of taking a tab.
  */
 function setViewer(next: ArtifactViewerState | null, reveal = false): void {
-	const previous = viewer;
+	const previous = viewerDock;
+	viewerDock = next && activeDockKey(next.taskId);
 	viewer = next;
 	if (next) shown++;
-	if (previous && previous.taskId !== next?.taskId) closeTaskPanel(previous.taskId, ARTIFACT_PANEL_ID);
-	if (next) openTaskPanel(next.taskId, ARTIFACT_PANEL_ID, { floating: floats(next), reveal });
+	if (previous && previous !== viewerDock) closeTaskPanel(previous, ARTIFACT_PANEL_ID);
+	if (next && viewerDock) openTaskPanel(viewerDock, ARTIFACT_PANEL_ID, { floating: floats(next), reveal });
 	notify();
 }
 
@@ -63,8 +65,9 @@ export function closeArtifactViewer(): void {
 	setViewer(null);
 	const focusBadge = () => document.querySelector<HTMLButtonElement>("[data-testid='shared-artifacts-badge']")?.focus();
 	requestAnimationFrame(() => {
-		if (taskId && getTaskDockSeat(taskId) !== undefined) requestTaskTerminalFocus(taskId, { currentPane: true });
-		else focusBadge();
+		if (!taskId || getTaskDockSeat(activeDockKey(taskId)) === undefined) return focusBadge();
+		if (activeDockKey(taskId) === taskId) requestTaskTerminalFocus(taskId, { currentPane: true });
+		else document.querySelector<HTMLElement>(`[data-task-workspace="${CSS.escape(taskId)}"] [data-testid="harness-composer-input"]`)?.focus();
 	});
 }
 
@@ -75,14 +78,14 @@ export function getArtifactViewer(): ArtifactViewerState | null {
 /** Open for this task and visible somewhere, not waiting offscreen for its task to come back. */
 export function isArtifactViewerShowing(taskId: string): boolean {
 	if (viewer?.taskId !== taskId) return false;
-	return floats(viewer) || getTaskDockSeat(taskId) !== undefined;
+	return floats(viewer) || (!!viewerDock && getTaskDockSeat(viewerDock) !== undefined);
 }
 
 /** `openArtifactsInPopup`, mirrored from Global Settings. Flipping it re-hosts the open viewer. */
 export function setArtifactPopupPreference(enabled: boolean): void {
 	if (popupPreference === enabled) return;
 	popupPreference = enabled;
-	if (viewer) openTaskPanel(viewer.taskId, ARTIFACT_PANEL_ID, { floating: floats(viewer) });
+	if (viewer && viewerDock) openTaskPanel(viewerDock, ARTIFACT_PANEL_ID, { floating: floats(viewer) });
 	notify();
 }
 
@@ -95,6 +98,7 @@ function subscribe(listener: () => void): () => void {
 
 export function resetArtifactViewerForTests(): void {
 	viewer = null;
+	viewerDock = null;
 	shown = 0;
 	popupPreference = false;
 	notify();
@@ -108,7 +112,7 @@ export function resetArtifactViewerForTests(): void {
 export function ArtifactPanel({ taskId, task, presentation }: TaskPanelProps) {
 	const state = useSyncExternalStore(subscribe, getArtifactViewer);
 	const [dock, setDock] = useState<HTMLDivElement | null>(null);
-	if (!state || state.taskId !== taskId) return null;
+	if (!state || viewerDock !== taskId) return null;
 	const inDock = presentation === "docked" || presentation === "inactive";
 	const hidden = presentation === "inactive" || presentation === "offscreen";
 	return (

@@ -60,7 +60,7 @@ export interface TaskPanelDef extends SlotItem {
 	pinned?: boolean;
 	/** A built-in tab that still folds into More when the strip is full, like an extension's (a conversation item). */
 	foldable?: boolean;
-	/** Also summed on the Show pill while the dock is hidden, so a hidden count is never lost. */
+	/** Also summed on the Show rail while the dock is hidden, so a hidden count is never lost. */
 	badge?: TaskPanelBadge;
 }
 

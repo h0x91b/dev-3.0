@@ -1,0 +1,42 @@
+/** The full summary stays with this conversation's ledger, outside the board record. */
+export interface ChatHandoff {
+	state: "preparing" | "ready" | "partial" | "failed";
+	error?: string;
+	ownerPid?: number;
+}
+
+export interface HarnessChat {
+	id: string;
+	configId: string;
+	accountId: string;
+	accountLabel: string;
+	harnessThinkingLevel?: string | null;
+	handoff?: ChatHandoff;
+	continuationError?: string;
+	/**
+	 * Migrate to dev3: become primary once the summary is ready, if the primary is still `from` (null = the terminal).
+	 * Cleared when the handoff settles and by any explicit Make primary, so a late summary never overrides a newer choice.
+	 */
+	promoteOnHandoff?: { from: string | null };
+}
+
+const separator = "_chat_";
+
+/** Only harness RPCs, streams and session files use this key. The board and worktree keep their original id. */
+export function harnessConversationKey(taskId: string, chatId?: string | null): string {
+	if (chatId == null) return taskId;
+	if (!/^[a-zA-Z0-9-]+$/.test(chatId) || taskId.includes(separator)) throw new Error("Invalid conversation id");
+	return taskId + separator + chatId;
+}
+
+export function harnessOwnerTaskId(key: string): string {
+	return key.split(separator, 1)[0];
+}
+
+export function harnessChatId(key: string): string | undefined {
+	const at = key.indexOf(separator);
+	if (at === -1) return undefined;
+	const id = key.slice(at + separator.length);
+	if (harnessConversationKey(key.slice(0, at), id) !== key) throw new Error("Invalid conversation id");
+	return id;
+}

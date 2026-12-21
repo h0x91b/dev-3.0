@@ -529,7 +529,7 @@ async function doApplyUpdate(): Promise<void> {
 	// The updater restarts the app via Utils.quit(). Mark the quit as confirmed
 	// so the `before-quit` gate lets it through instead of popping the quit
 	// confirmation dialog (this is a relaunch, not a user-initiated quit).
-	markQuitConfirmed();
+	markQuitConfirmed("update");
 
 	// Windows runs our own swap script instead of Electrobun's: its handover
 	// waited on process IMAGE NAMES (launcher.exe / bun.exe), so a single stale

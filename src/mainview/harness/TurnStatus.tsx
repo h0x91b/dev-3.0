@@ -1,6 +1,8 @@
+import { HarnessIcon } from "./HarnessIcon";
 import { useEffect, useState } from "react";
 import type { HarnessTurnStats } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
+import { HARNESS_FIT } from "./column";
 import { formatTokens, formatUsd } from "./composer-commands";
 import { cachedPercent, formatClock, turnTokens, workMs } from "./turn-figures";
 
@@ -76,19 +78,6 @@ interface TurnStatusProps {
 	receivedAt: number;
 }
 
-const BAR_DELAYS = ["", "[animation-delay:150ms]", "[animation-delay:300ms]"];
-
-/** Mockup C's three pulsing bars; still for anyone who asked for less motion. */
-function WorkingBars() {
-	return (
-		<span aria-hidden="true" className="inline-flex h-[14px] shrink-0 items-center gap-[3px]" data-testid="harness-working-bars">
-			{BAR_DELAYS.map((delay) => (
-				<i key={delay} className={`h-full w-[3px] rounded-[2px] bg-accent motion-safe:animate-pulse [animation-duration:1s] ${delay}`} />
-			))}
-		</span>
-	);
-}
-
 /**
  * The running turn's one status line (mockup C): what it does now, its working time and its figures so far.
  * It stays for the whole turn, reply text included; once the turn ends its numbers live on in the turn footer.
@@ -96,17 +85,22 @@ function WorkingBars() {
 export function TurnStatus({ label, stats, receivedAt }: TurnStatusProps) {
 	const t = useT();
 	useSecondTick();
-	const time = (stats ? workMs(stats) : 0) + performance.now() - receivedAt;
+	const elapsed = performance.now() - receivedAt;
+	const time = (stats ? workMs(stats) : 0) + elapsed;
+	const retry = stats?.phase?.kind === "retrying" ? stats.phase : null;
+	const countdown = retry && t("harness.activityRetrying", {
+		attempt: String(retry.attempt), max: String(retry.maxAttempts), seconds: String(Math.max(0, Math.ceil((retry.delayMs - elapsed) / 1000))),
+	});
 	return (
 		<p
-			className="flex min-w-0 items-center gap-3 rounded-[10px] bg-accent/[0.08] px-3 py-2 text-sm-plus tabular-nums"
+			className={`flex ${HARNESS_FIT} items-center gap-3 rounded-[10px] bg-accent/[0.08] px-3 py-2 text-sm-plus tabular-nums`}
 			data-testid="harness-working"
 			title={stats ? turnDetail(t, stats) : undefined}
 		>
-			<WorkingBars />
+			<HarnessIcon name="timer" className="size-3.5 shrink-0 text-accent motion-safe:animate-pulse" />
 			{/* Only the label is announced: a screen reader hears the phase change, never the seconds. */}
-			<span role="status" className="min-w-0 truncate font-semibold text-fg" data-testid="harness-working-label">
-				{label}
+			<span role="status" className="min-w-0 font-semibold text-fg" data-testid="harness-working-label">
+				{countdown ? <><span aria-hidden="true">{countdown}</span><span className="sr-only">{label}</span></> : label}
 			</span>
 			<span aria-hidden="true" className="shrink-0 whitespace-nowrap text-fg-2" data-testid="harness-working-figures">
 				{formatClock(time)}

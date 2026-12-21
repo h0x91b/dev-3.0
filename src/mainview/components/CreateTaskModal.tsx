@@ -75,8 +75,8 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 	const privacy = useProjectPrivacy();
 	const trapRef = useFocusTrap<HTMLDivElement>();
 	const availableProjects = useMemo(() => {
-		// A native <select> option cannot carry the blur class, so a locked project
-		// is dropped from the list instead of masked — it cannot be opened anyway.
+		// A locked project is dropped from the list instead of masked: it cannot be
+		// opened anyway, and a masked row would still match a typed search.
 		const visibleProjects = (projects ?? []).filter((candidate) => !candidate.deleted && !privacy.isLocked(candidate));
 		if (!visibleProjects.some((candidate) => candidate.id === initialProject.id)) {
 			visibleProjects.push(initialProject);
@@ -734,6 +734,10 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 								label: projectDisplayName(candidate, t("ops.boardName")),
 							}))}
 							onChange={handleProjectChange}
+							inlineSearch
+							matchOn="label"
+							searchPlaceholder={t("createTask.projectSearch")}
+							emptyLabel={t("createTask.projectNoMatch")}
 						/>
 					)}
 				</div>

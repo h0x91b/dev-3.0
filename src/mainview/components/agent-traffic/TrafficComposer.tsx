@@ -8,9 +8,9 @@ import { heldBehindPrompt } from "../../../shared/agent-prompt-delivery";
 /**
  * How much the inspector's composer accepts. It is deliberately a short-message
  * box: anything longer belongs in the task's own terminal, and past
- * {@link AGENT_MESSAGE_SPILL_THRESHOLD_BYTES} the host stops typing the text and
- * hands the agent a file path instead — a shape this surface should not produce
- * on purpose.
+ * {@link AGENT_MESSAGE_SPILL_THRESHOLD_BYTES} the host stops typing the text into a
+ * terminal agent and hands it a file path instead — a shape this surface should not
+ * produce on purpose.
  */
 export const TRAFFIC_COMPOSER_MAX_CHARS = 1000;
 

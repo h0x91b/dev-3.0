@@ -43,7 +43,9 @@ export interface ScheduledMessage {
 	/**
 	 * The file the real body was written to when it was too large to type, leaving
 	 * {@link text} a pointer to it. Carried so the message log can say a row holds a
-	 * pointer rather than a body, instead of guessing from the wording.
+	 * pointer rather than a body, instead of guessing from the wording. A queued
+	 * message keeps a long body here at rest; delivered to a dev3 conversation, the body
+	 * is read back and handed over whole, and the file removed.
 	 */
 	spilledPath?: string;
 	/**
@@ -86,6 +88,8 @@ export interface ScheduledMessageAuthor {
  * `wrapAgentMessage` so the receiver knows who wrote it and how to reply.
  */
 export interface AgentMessageSource {
+	/** Originating native conversation when a terminal task has more than one agent. */
+	chatId?: string;
 	/** Sender task id (used to skip wrapping when a task messages itself). */
 	taskId: string;
 	/** Sender's stable `seq` — the reply address (`--task seq:<N>`) unless it is a variant. */
@@ -150,15 +154,17 @@ export const MAX_SCHEDULED_MESSAGES_PER_TASK = 20;
 
 /**
  * Max length (chars) of a single message's text; longer is rejected outright.
- * Well above what a terminal can be typed into — anything past
- * {@link AGENT_MESSAGE_SPILL_THRESHOLD_BYTES} is handed over as a file instead.
+ * Well above what a terminal can be typed into — a terminal agent gets anything past
+ * {@link AGENT_MESSAGE_SPILL_THRESHOLD_BYTES} as a file instead; a dev3 conversation
+ * takes it whole.
  */
 export const MAX_SCHEDULED_MESSAGE_LENGTH = 80_000;
 
 /**
  * UTF-8 bytes of TYPED text — the whole envelope, header included, not the body —
  * that still go into a pane as text. Past this the body is written to a file and the
- * agent is typed a short pointer to it inside the same envelope.
+ * agent is typed a short pointer to it inside the same envelope. Terminals only: a
+ * dev3 conversation's inbox takes the whole text, so it is never sized by this.
  *
  * 1 000 because the receiving CLI reads its pty about 1 KiB at a time (the cut lands
  * at byte 1 022 every time it was measured): a delivery longer than one read arrives

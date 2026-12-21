@@ -543,6 +543,19 @@ export default function FileExplorer({
 						{isDir ? <FolderGlyph open={isOpen} /> : <FileGlyph />}
 					</span>
 					<span className="whitespace-nowrap">{entry.name}</span>
+					{entry.linkTarget !== undefined && (
+						// The target may be an absolute home path: an app tooltip can be streamer-masked, a native title cannot.
+						<Tooltip
+							content={t("fileExplorer.symlink")}
+							detail={<span className="font-mono break-all streamer-private" data-testid="explorer-symlink-target">{entry.linkTarget}</span>}
+							wide
+						>
+							<span className="flex-shrink-0 text-fg-muted" data-testid="explorer-symlink-mark" title="">
+								<SymlinkGlyph />
+								<span className="sr-only">{t("fileExplorer.symlink")}</span>
+							</span>
+						</Tooltip>
+					)}
 				</div>
 				{isOpen && dirState && dirState.status !== "ready" && !(dirState.status === "loading" && dirState.entries) &&
 					nestedNote(depth + 1, dirState.status === "error" ? dirState.message : t("fileExplorer.loading"))}
@@ -987,6 +1000,15 @@ function FileGlyph() {
 		<svg {...glyph}>
 			<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
 			<polyline points="14 3 14 8 19 8" />
+		</svg>
+	);
+}
+
+function SymlinkGlyph() {
+	return (
+		<svg {...glyph} width={11} height={11} aria-hidden="true">
+			<path d="M5 5v6a4 4 0 0 0 4 4h10" />
+			<polyline points="15 11 19 15 15 19" />
 		</svg>
 	);
 }

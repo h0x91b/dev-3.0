@@ -9,6 +9,7 @@ import {
 	consumeQuitDialogPending,
 	installSignalQuitConfirmation,
 	isQuitConfirmed,
+	isUpdateRelaunch,
 	markQuitConfirmed,
 	markQuitDialogPending,
 	quitDialogAckTimeoutMs,
@@ -16,6 +17,15 @@ import {
 
 describe("quit-manager", () => {
 	beforeEach(() => __resetQuitConfirmedForTests());
+
+	it("distinguishes update relaunch from an intentional quit", () => {
+		markQuitConfirmed("update");
+		expect(isUpdateRelaunch()).toBe(true);
+		__resetQuitConfirmedForTests();
+		expect(isUpdateRelaunch()).toBe(false);
+		markQuitConfirmed();
+		expect(isUpdateRelaunch()).toBe(false);
+	});
 
 	it("starts unconfirmed, confirms idempotently, and resets for tests", () => {
 		expect(isQuitConfirmed()).toBe(false);

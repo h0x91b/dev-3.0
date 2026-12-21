@@ -38,6 +38,8 @@ const PARENT: HarnessTurnRequest = {
 	skillPaths: ["/dev3/harness-skills"],
 	trustedExtensions: [{ id: "ext", name: "Ext", entry: "/x/agent.ts", hash: "h" } as never],
 	appendSystemPrompt: ["the dev3 task protocol"],
+	responseStyle: "rich",
+	questionNote: { kind: "aside", toolCallId: "call-ask", question: "Which?" },
 	defaultTools: ["+codemode"],
 	contextLimits: { soft: 0.5, hard: 0.8 },
 	newestLedgerPiVersion: "1.7.0",
@@ -62,6 +64,7 @@ class FakeChild {
 		this.handle = {
 			done,
 			steer: () => false,
+			cancelSteer: () => "cancelled",
 			abort: async (graceMs) => {
 				this.aborts.push(graceMs);
 				this.finish({ outcome: "aborted" });
@@ -128,6 +131,11 @@ describe("subagentRequest", () => {
 		sessionDir: "own",
 		sessionId: "own",
 		prompt: "own",
+		summarizeHandoff: "excluded",
+		retries: "excluded",
+		resumeEntryId: "excluded",
+		retrySince: "excluded",
+		checkpoint: "excluded",
 		// The user's images go with the parent's prompt; a child gets its task in words.
 		images: "excluded",
 		// A child runs its task; a compaction is the parent's own turn (H8 item 6).
@@ -144,6 +152,11 @@ describe("subagentRequest", () => {
 		skillPaths: "excluded",
 		trustedExtensions: "copied",
 		appendSystemPrompt: "own",
+		// The style shapes what the user sees; a child answers its parent.
+		responseStyle: "excluded",
+		// The note is about the parent's own prompt and the user's question; a child has neither.
+		questionNote: "excluded",
+		handoffSummary: "excluded",
 		defaultTools: "copied",
 		contextLimits: "copied",
 		newestLedgerPiVersion: "excluded",
@@ -338,6 +351,7 @@ describe("SubagentPool.answerConfirm", () => {
 		const child = (name: string, takes: boolean): HarnessTurnHandle => ({
 			done: new Promise(() => {}),
 			steer: () => false,
+			cancelSteer: () => "cancelled",
 			abort: async () => "aborted",
 			answerConfirm: (answer) => (takes ? (taken.push(`${name}:${answer.confirmId}`), true) : false),
 		});

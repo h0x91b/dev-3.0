@@ -252,6 +252,15 @@ describe("dev3 pr create — merge watch", () => {
 		expect(watchUntilMerged).not.toHaveBeenCalled();
 	});
 
+	it("hints at the combined watch when none could be armed", async () => {
+		const watchUntilMerged = vi.fn(async () => false);
+
+		await handlePr("create", args({ title: "T" }), ctx(), deps({}, { watchUntilMerged }).deps);
+
+		expect(stdoutOutput).toContain("Waiting on CI or merge?");
+		expect(stdoutOutput).toContain("dev3 pr watch --until ci,merged");
+	});
+
 	it("arms the watch before auto-merge, so a refused auto-merge still leaves the PR watched", async () => {
 		const watchUntilMerged = vi.fn(async () => true);
 		const { deps: d } = deps({ "gh pr merge": fail("auto-merge is not allowed") }, { watchUntilMerged });

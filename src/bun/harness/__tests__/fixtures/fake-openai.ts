@@ -91,6 +91,7 @@ export const FAKE_MODELS = [
 	"fake-compact-ask",
 	"fake-compact-park",
 	"fake-steer",
+	"fake-afold",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -133,6 +134,8 @@ export const FAKE_THINK_COMMAND = "echo think-line-1; echo think-line-2";
 /** `fake-ask`: the question it asks with `ask_user`, alongside a `bash` call the batch rule must block. */
 export const FAKE_ASK_QUESTION = { question: "Which database should I set up?", options: ["Postgres", "SQLite"] };
 export const FAKE_ASK_BLOCKED_COMMAND = "echo ran-before-the-answer";
+/** What `fake-ask` tries to ask in a run beside its waiting question when that run's message says "ask again". */
+export const FAKE_ASK_SECOND_QUESTION = { question: "Which port should it listen on?", options: ["3000", "8080"] };
 /** What a run that went on past its question would do: write this file into the worktree. */
 export const FAKE_ASK_GHOST_FILE = "ghost-proof.txt";
 /** What `fake-park` asks to run (H4b-2a): every run appends a line, so a count is a proof of how often it ran. */
@@ -154,6 +157,12 @@ export const FAKE_FOLD_SUMMARY = "build log: 3,400 GET lines, all 200; nothing f
 /** `fake-topic`: the summary it folds turns 1-2 into, and the command each `topic-work <n>` turn runs. */
 export const FAKE_TOPIC_SUMMARY = { done: "added the retry to the uploader and its test", decided: "three attempts, no backoff", open: "the docs still say one attempt" };
 export const fakeTopicCommand = (n: string) => `for i in $(seq 1 400); do echo topic-${n}-output-line-$i; done`;
+/** `fake-afold`: what each of its two folds says, and the summary its compact writes. */
+export const FAKE_AFOLD_TOPICS = [
+	{ done: "first topic: wrote the parser", decided: "keep tabs", open: "nothing" },
+	{ done: "second topic: wrote the printer", decided: "no colours", open: "a flag for width" },
+];
+export const FAKE_AFOLD_SUMMARY = "Summary: two topics of work so far.";
 /** `fake-compact`: what it asks the summary to keep, and the summary it writes when pi asks for one. */
 export const FAKE_COMPACT_INSTRUCTIONS = "keep the open task list";
 export const FAKE_COMPACT_SUMMARY = "Summary: the user asked twice; nothing is open.";
@@ -171,6 +180,41 @@ type ChatMessage = { role: string; content: unknown };
 
 function isMeter(message: ChatMessage): boolean {
 	return message.role === "user" && messageText(message).startsWith("[dev3 meter]");
+}
+
+/** dev3's note beside a prompt sent while a question waits (`question-note.ts`): read the way a model would. */
+function questionNote(message: ChatMessage | undefined): "aside" | "answer" | null {
+	if (message?.role !== "user") return null;
+	const said = messageText(message);
+	if (!said.startsWith("[dev3] The user's message above ")) return null;
+	return said.includes("is not their answer") ? "aside" : "answer";
+}
+
+/**
+ * The run `fake-ask` is in when dev3's newest question note is an aside: the user's message before it (images
+ * counted), what the user steered in since, the newest tool result, and how many replies the run has given.
+ */
+function besideQuestionRun(messages: ChatMessage[]): { said: string; images: number; steers: string[]; toolText: string; rounds: number } | null {
+	let note = -1;
+	messages.forEach((m, i) => {
+		if (questionNote(m) !== null) note = i;
+	});
+	if (note < 1 || questionNote(messages[note]) !== "aside") return null;
+	const typed = messages[note - 1];
+	const after = messages.slice(note + 1);
+	const tools = after.filter((m) => m.role === "tool");
+	return {
+		said: messageText(typed),
+		images: Array.isArray(typed.content) ? (typed.content as { type: string }[]).filter((c) => c.type === "image_url").length : 0,
+		steers: after.filter((m) => m.role === "user" && !isMeter(m) && !isResponseStyle(m) && messageText(m).trim() !== "").map(messageText),
+		toolText: tools.length ? messageText(tools[tools.length - 1]) : "",
+		rounds: after.filter((m) => m.role === "assistant").length,
+	};
+}
+
+/** dev3's response style, a standing note beside the user's prompt: never the prompt the scripts answer. */
+function isResponseStyle(message: ChatMessage): boolean {
+	return message.role === "user" && messageText(message).startsWith("[dev3] Response style:");
 }
 
 function messageText(message: ChatMessage | undefined): string {
@@ -213,7 +257,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			// dev3's meters ride on every call as user messages: logged, then set aside so the scripts below see the
 			// conversation as a model would read it.
 			const meters = (body.messages ?? []).filter(isMeter).map(messageText);
-			const messages = (body.messages ?? []).filter((m) => !isMeter(m));
+			const messages = (body.messages ?? []).filter((m) => !isMeter(m) && !isResponseStyle(m));
 			const last = messages[messages.length - 1];
 			requests.push({
 				receivedAt: performance.now(),
@@ -231,8 +275,21 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 					.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
 					.join("\n"),
 			});
+			if (body.model === "fake-text") {
+				const prompt = messageText(last);
+				const attempts = requests.filter((r) => r.lastText === prompt).length;
+				if (prompt === "retry-throttled" && attempts === 1) {
+					return Response.json({ error: { message: "rate limited" } }, { status: 429, headers: { "Retry-After": "2" } });
+				}
+				if (prompt === "retry-unauthorized") return Response.json({ error: { message: "network timeout" } }, { status: 401 });
+				if (prompt === "retry-exhaust" || prompt === "retry-stop") return Response.json({ error: { message: "overloaded" } }, { status: 503 });
+			}
 			const base = { id: "fake", object: "chat.completion.chunk", created: 0, model: body.model };
 			const sse = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
+			// `fake-afold` asks to compact with 100k of its 128k window filled, as an agent near the limit does: dev3's compact
+			// guard lets that request run, while pi itself compacts only past 108.8k.
+			const nearFull = body.model === "fake-afold" && (body.tools ?? []).length > 0 && messageText([...messages].reverse().find((m) => m.role === "user")).startsWith("afold-compact");
+			const usage = (prompt: number) => (nearFull ? { prompt_tokens: 100_000, completion_tokens: 5, total_tokens: 100_005 } : { prompt_tokens: prompt, completion_tokens: 5, total_tokens: prompt + 5 });
 			const toolCalls = (calls: { name: string; args: unknown }[], finish = "tool_calls") => [
 				sse({
 					...base,
@@ -252,21 +309,23 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 						},
 					],
 				}),
-				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
+				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: usage(10) }),
 			];
 			const text = (...chunks: string[]) => [
 				...chunks.map((content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] })),
-				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 } }),
+				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: usage(20) }),
 			];
 			// A read tool's image arrives as a user message after the tool result: still "after a tool".
 			const isPrompt = (m: ChatMessage) =>
 				m.role === "user" &&
+				questionNote(m) === null &&
 				(typeof m.content === "string" || !(m.content as { type: string }[]).some((c) => c.type === "image_url"));
 			let promptIndex = -1;
 			messages.forEach((m, i) => {
 				if (isPrompt(m)) promptIndex = i;
 			});
 			const afterTool = messages.slice(promptIndex + 1).some((m) => m.role === "tool");
+			const besideAsk = body.model === "fake-ask" ? besideQuestionRun(messages) : null;
 
 			// Thinking first, as reasoning-capable endpoints stream it, then the answer's own parts.
 			const reasoning = (...chunks: string[]) =>
@@ -359,6 +418,57 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 								: tools.length === 2
 									? toolCalls([{ name: "context_read", args: { id: `${from}/topic` } }])
 									: text("topic folded");
+			} else if (body.model === "fake-afold") {
+				// Abort-then-fold (seq 3046): `afold-work <n>` runs one bash call; `afold-compact[ slowly]` asks to compact;
+				// `afold-fold` lists, folds its first two finished turns in two separate calls, lists again and reads both back.
+				const prompt = messageText(messages[promptIndex]);
+				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
+				// A peer agent's message carries the command inside its envelope, beside a board snapshot.
+				const work = prompt.match(/(?:^|\n)afold-work (\S+)/)?.[1];
+				const turns = tools[0] ? [...messageText(tools[0]).matchAll(/^\[([^\]]+)\] turn · /gm)].map((match) => match[1]) : [];
+				// `afold-fold <a> <b>` folds the a-th and b-th finished turns it lists (default 0 and 1).
+				const picks = (prompt.match(/^afold-fold (\d+) (\d+)/) ?? ["", "0", "1"]).slice(1).map(Number);
+				const [first = "missing", second = "missing"] = picks.map((pick) => turns[pick]);
+				parts =
+					(body.tools ?? []).length === 0
+						? text(FAKE_AFOLD_SUMMARY)
+						: prompt.startsWith(RESUMED_PROMPT)
+							? text("nothing is left to do")
+							: work
+								? tools.length === 0
+									? toolCalls([{ name: "bash", args: { command: fakeTopicCommand(`afold-${work}`) } }])
+									: text(`work ${work} done`)
+								: prompt.startsWith("afold-compact")
+									? tools.length === 0
+										? toolCalls([{ name: "compact", args: { instructions: prompt.includes("slowly") ? FAKE_COMPACT_SLOW_INSTRUCTIONS : FAKE_COMPACT_INSTRUCTIONS } }])
+										: text("compact requested")
+									: prompt.startsWith("afold-span")
+										? // One fold over the first three finished turns, keeping nothing, then a read of it.
+											tools.length === 0
+											? toolCalls([{ name: "context_list", args: {} }])
+											: tools.length === 1
+												? toolCalls([{ name: "context_fold", args: { from: turns[0] ?? "missing", to: turns[2] ?? "missing", ...FAKE_AFOLD_TOPICS[0] } }])
+												: tools.length === 2
+													? toolCalls([{ name: "context_read", args: { id: `${turns[0] ?? "missing"}/topic` } }])
+													: text("folded the span")
+									: !prompt.startsWith("afold-fold")
+										? text("carrying on")
+										: tools.length === 0
+											? toolCalls([{ name: "context_list", args: {} }])
+											: tools.length === 1
+												? toolCalls([{ name: "context_fold", args: { from: first, to: first, ...FAKE_AFOLD_TOPICS[0], keep: [first] } }])
+												: tools.length === 2
+													? toolCalls([{ name: "context_fold", args: { from: second, to: second, ...FAKE_AFOLD_TOPICS[1], keep: [second] } }])
+													: tools.length === 3
+														? toolCalls([{ name: "context_list", args: {} }])
+														: tools.length === 4
+															? toolCalls([{ name: "context_read", args: { id: `${first}/topic` } }])
+															: tools.length === 5
+																? toolCalls([{ name: "context_read", args: { id: `${second}/topic` } }])
+																: text("folded both");
+			} else if (body.model === "gpt-6.10-luna") {
+				if (messageText(last).includes("Additional focus: fail luna")) return new Response("Model unavailable", { status: 404 });
+				parts = text(FAKE_COMPACT_SUMMARY);
 			} else if (body.model === "fake-compact") {
 				// H10b: calls `compact` twice (the second is refused), then answers; a summary request has no tools.
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
@@ -445,6 +555,13 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 						: rounds === 1
 							? toolCalls([{ name: "bash", args: { command: `echo acted-before-the-answer > ${FAKE_ASK_GHOST_FILE}` } }])
 							: text("done");
+			} else if (body.model === "fake-ask" && besideAsk) {
+				// A run beside the waiting question: "ask again" tries a second question, and the reply says what dev3 told it.
+				const { said, images, steers, toolText, rounds } = besideAsk;
+				parts =
+					said.includes("ask again") && rounds === 0
+						? toolCalls([{ name: "ask_user", args: FAKE_ASK_SECOND_QUESTION }])
+						: text([`Not the answer: ${said}`, images ? `with ${images} image(s)` : "", ...steers.map((steer) => `steer: ${steer}`), toolText ? `told: ${toolText}` : ""].filter(Boolean).join(" · "));
 			} else if (body.model === "fake-ask") {
 				// Asks once; the prompt after an answered question is the answer, which it echoes.
 				const answered = messages
@@ -500,9 +617,12 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			} else {
 				parts = toolCalls([{ name: "bash", args: { command: "echo hello-from-tool task=$DEV3_TASK_ID" } }]);
 			}
-			const slowSummary = body.model === "fake-compact" && (body.tools ?? []).length === 0 && messages.some((m) => messageText(m).includes(`Additional focus: ${FAKE_COMPACT_SLOW_INSTRUCTIONS}`));
+			const slowSummary = (body.model === "gpt-6.10-luna" || body.model === "fake-compact" || body.model === "fake-afold") && (body.tools ?? []).length === 0 && messages.some((m) => messageText(m).includes(`Additional focus: ${FAKE_COMPACT_SLOW_INSTRUCTIONS}`));
 			const steerFinal = body.model === "fake-steer" && !afterTool && messageText(messages[promptIndex]).includes("final") && !messageText(messages[promptIndex]).startsWith("steer:");
-			const delay = body.model === "fake-slow" || slowSummary ? (options.slowMs ?? FAKE_SLOW_MS) : steerFinal ? FAKE_STEER_FINAL_MS : 0;
+			// `afold-compact hold`: the reply after the compact call waits, so a stop lands before the compaction starts.
+			const heldReply = body.model === "fake-afold" && (body.tools ?? []).length > 0 && afterTool && messageText(messages[promptIndex]).startsWith("afold-compact hold");
+			const slowAside = besideAsk?.said.includes("slowly") === true;
+			const delay = body.model === "fake-slow" || slowSummary || heldReply || slowAside ? (options.slowMs ?? FAKE_SLOW_MS) : steerFinal ? FAKE_STEER_FINAL_MS : 0;
 			const gap = body.model === "fake-markdown" ? (options.markdownChunkMs ?? 0) : 0;
 			const stream = new ReadableStream({
 				async start(controller) {

@@ -101,7 +101,7 @@ describe("taskHeader slot", () => {
 
 	it("gives the Session bar its own items, in bar order", () => {
 		expect(getTaskHeaderRegistry().listRegion("session").map((entry) => entry.def.id)).toEqual([
-			"builtin:session.bug-hunters", "builtin:session.spawn-agent", "builtin:session.send-later",
+			"builtin:session.migrate", "builtin:session.bug-hunters", "builtin:session.spawn-agent", "builtin:session.send-later",
 			"builtin:session.hibernate", "builtin:session.scheduled-messages", "builtin:session.pane-controls",
 		]);
 	});

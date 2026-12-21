@@ -66,7 +66,7 @@ export const tooltips = {
 	"ttip.infoPanel.changesSummaryBranch": "Ahead / behind counts commits against {branch}. The working tree is clean, so this opens the committed branch diff.",
 	"ttip.infoPanel.showDiff": "This file's committed changes on the branch, compared against the base branch.",
 	"ttip.infoPanel.spawnAgent":
-		"Adds one more agent pane to this task's tmux window. Both agents share the same worktree — handy for a helper or a reviewer.",
+		"All agents share this worktree. Terminal agents open in a pane. With Own harness on, choose dev3 for a separate chat tab.",
 	"ttip.infoPanel.bugHunters":
 		"Launches several read-only agents that comb this worktree for bugs in parallel and report what they find. They cannot modify files.",
 	"ttip.infoPanel.worktreeConfig": "Per-task overrides for how this worktree is set up.",
@@ -90,7 +90,7 @@ export const tooltips = {
 	"ttip.tmux.splitH":
 		"tmux: splits the current pane in two, side by side. Run a shell, a log tail or a second tool next to the agent.",
 	"ttip.tmux.splitV": "tmux: splits the current pane in two, stacked — the new pane opens below the active one.",
-	"ttip.tmux.nextLayout": "tmux: cycles through the preset pane layouts (even columns, rows, tiled…) for this window.",
+	"ttip.tmux.nextLayout": "Keeps the main agent on the left half and cycles how the other panes are arranged on the right: rows, columns, grid.",
 	"ttip.tmux.zoom":
 		"tmux: temporarily maximizes the active pane to the whole window. Press again to restore the layout — nothing is closed.",
 	"ttip.tmux.closePane":

@@ -1,7 +1,7 @@
-import type { PrStatusNotice, PrWatchUntil } from "./pr-watch";
+import type { PrStatusNotice, PrWatchRequest } from "./pr-watch";
 import { parseGitHubPullRequestUrl } from "./pr-status";
 import { ID_PREFIX_MIN_LENGTH, type AgentMessageSource } from "./types";
-import { encodeAgentHandle } from "./agent-handle";
+import { chatAgentHandle, encodeAgentHandle } from "./agent-handle";
 import { formatPrRef, formatTaskRefFor, qualifyRefsFor } from "./task-refs";
 
 /**
@@ -70,7 +70,7 @@ export function wrapAgentMessage(
 	// were required.
 	if (shownSubject) lines.push(`<subject>${escapeXmlText(shownSubject)}</subject>`);
 	lines.push(
-		source.agent
+		source.chatId || source.agent
 			? `<reply-with>${agentReplyCommand({
 				target: {
 					id: source.taskId,
@@ -81,7 +81,7 @@ export function wrapAgentMessage(
 				},
 				fromProjectId: receiverProjectId,
 				quoted: "your reply",
-				agentHandle: senderAlone ? undefined : encodeAgentHandle(source.agent),
+				agentHandle: source.chatId ? chatAgentHandle(source.chatId) : source.agent && !senderAlone ? encodeAgentHandle(source.agent) : undefined,
 			})}</reply-with>`
 			: `<reply-unavailable>${escapeXmlText(source.agentUnavailable || REPLY_UNAVAILABLE_UNRECORDED)}</reply-unavailable>`,
 		"<message>",
@@ -193,7 +193,7 @@ function prNoticeSentence(prNumber: number, notice: PrStatusNotice, completion: 
 		case "merged":
 			return PR_MERGED_SENTENCE[completion](prNumber);
 		case "replaced":
-			return `${formatPrRef(notice.oldNumber)} is no longer this branch's open PR; watch ended. Run \`dev3 pr watch\` again if you still need it.`;
+			return `${formatPrRef(notice.oldNumber)} is no longer this branch's open PR; watch ended.`;
 		case "closed":
 			return `${formatPrRef(prNumber)} closed without merge.`;
 		case "ci-passed":
@@ -225,6 +225,29 @@ export function prStatusSubject(prNumber: number, notices: readonly PrStatusNoti
 	return `${formatPrRef(prNumber)}: ${first ? PR_NOTICE_SUBJECT[first.kind] : "status"}`;
 }
 
+/** Which watch to start next, so the agent neither polls CI by hand nor re-watches a finished PR. */
+function prNextStepSentence(notices: readonly PrStatusNotice[], remaining: readonly PrWatchRequest[], flag: string): string | null {
+	const has = (kind: PrStatusNotice["kind"]) => notices.some((notice) => notice.kind === kind);
+	// Every kind of watch ends on merge or close, so any watch left covers the merge.
+	const coversMerge = remaining.length > 0;
+	if (has("merged") || has("closed")) return "The PR is finished: do not watch it again.";
+	if (has("ci-failed")) {
+		// A CI watch added after this run finished can still be waiting for its own confirmation.
+		if (remaining.includes("ci") || remaining.includes("ci,merged")) return null;
+		return `After you push a fix or rerun CI, run \`dev3 pr watch --until ${coversMerge ? "ci" : "ci,merged"}${flag}\`; not before, this run's result will not change.`;
+	}
+	if (has("ci-passed") && !coversMerge) {
+		return `Still waiting for the merge? Run \`dev3 pr watch --until merged${flag}\`. Do not watch CI again until a new push.`;
+	}
+	if (!coversMerge && notices.length > 0 && notices.every((notice) => notice.kind === "replaced")) {
+		const labels = new Set(notices.flatMap((notice) => (notice.kind === "replaced" ? [notice.until] : [])));
+		// Different labels collapse into one watch that covers both.
+		const until = labels.size === 1 ? [...labels][0] : "ci,merged";
+		return `Run \`dev3 pr watch --until ${until}\` again if you still need it.`;
+	}
+	return null;
+}
+
 /**
  * The message dev3 itself types into an agent's pane when a `dev3 pr watch`
  * subscription fires. Not a task talking, so no `<reply-with>`.
@@ -239,13 +262,17 @@ export function wrapPrStatusMessage(input: {
 	url: string;
 	notices: readonly PrStatusNotice[];
 	/** Kinds of watch that remain on the task after this message. */
-	remaining: readonly PrWatchUntil[];
+	remaining: readonly PrWatchRequest[];
 	/** What the merge path does next: leave completion to the agent, offer it itself, only post a notice, or wait for local work to land. */
 	completion: PrMergedCompletion;
 }): string {
 	const sentences = [...new Set(input.notices.map((notice) => prNoticeSentence(input.prNumber, notice, input.completion)))];
 	const lines = ["<dev3-pr-status>", ...sentences];
 	if (isPlainPullRequestUrl(input.url, input.prNumber)) lines.push(input.url);
+	// A pinned watch's next command must name its PR.
+	const flag = input.completion === "pinned" ? ` --pr ${input.prNumber}` : "";
+	const nextStep = prNextStepSentence(input.notices, input.remaining, flag);
+	if (nextStep) lines.push(nextStep);
 	lines.push(
 		`${input.remaining.length > 0 ? `Watch until ${input.remaining.join(" and ")} stays active.` : "No watch is left."} Act per your task rules.`,
 		"</dev3-pr-status>",

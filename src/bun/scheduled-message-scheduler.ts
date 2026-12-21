@@ -20,12 +20,12 @@ import { agentPromptLedger } from "./agent-prompt-ledger";
 import { coordinatorBoardEpilogue } from "./coordinator-board";
 import { agentMessageView, type ExternalSenderStamp, wrapAgentMessage, wrapExternalSenderMessage } from "../shared/agent-message-envelope";
 import type { HarnessAgentMessagePart } from "../shared/harness-conversation";
-import { isDev3Variant } from "../shared/dev3-agent";
+import { primaryChat, routesToHarness, speaksForTask, targetChatId } from "./harness-sender";
 import type { ExternalSender } from "../shared/external-senders";
-import { spillOversizedAgentMessage } from "./agent-message-spill";
+import { type AgentMessageEnvelope, spillOversizedAgentMessage } from "./agent-message-spill";
 import { appendAgentMessageLog, appendAgentMessageLogReceipt } from "./agent-message-log";
 import { AGENT_MESSAGE_HOOK_MAX_CHARS } from "./agent-message-hold";
-import { readFile } from "node:fs/promises";
+import { readFile, unlink } from "node:fs/promises";
 import { resolveScheduledMessageAuthorPane } from "./scheduled-message-author";
 import { type AgentPaneRole, agentPaneRoles, isSoleMainAgent } from "./agent-message-target";
 // Import push via the barrel (not ./rpc-handlers/shared) so tests that mock
@@ -98,20 +98,22 @@ async function recipientRole(task: Task, paneId: string | undefined): Promise<Ag
  * receiver reads it; an agent added after that still leaves the reply on the main
  * agent, which is the sender.
  */
-async function senderIsAlone(source: AgentMessageSource): Promise<boolean> {
-	if (!source.agent) return false;
+async function currentSender(source: AgentMessageSource): Promise<{ source: AgentMessageSource; alone: boolean }> {
+	if (!source.agent && source.role !== "coordinator") return { source, alone: false };
+	const coordinator = source.role === "coordinator";
 	try {
 		const { resolveTaskAcrossProjects } = await import("./cli-socket/task-resolution");
 		const sender = (await resolveTaskAcrossProjects(source.taskId))?.task;
-		return sender ? await isSoleMainAgent(sender, source.agent) : false;
+		// A scheduled message can outlive the sender's authority. Never upgrade a peer's old message.
+		if (coordinator && (!sender || !speaksForTask(sender, source))) return { source: { ...source, role: undefined }, alone: false };
+		return { source, alone: sender && source.agent ? await isSoleMainAgent(sender, source.agent) : false };
 	} catch {
-		return false;
+		return { source: coordinator ? { ...source, role: undefined } : source, alone: false };
 	}
 }
 
 /** Another agent's message as the harness view shows it, from this record and never from the wrapped text. */
 function harnessMessagePart(task: Task, message: ScheduledMessage, sender: ExternalSenderStamp | undefined): HarnessAgentMessagePart | undefined {
-	if (!isDev3Variant(task)) return undefined;
 	if (sender) {
 		return { kind: "agent-message", from: { kind: "external", id: sender.id, label: sender.label }, ...(message.subject ? { subject: message.subject } : {}), body: message.text };
 	}
@@ -121,21 +123,60 @@ function harnessMessagePart(task: Task, message: ScheduledMessage, sender: Exter
 	return { kind: "agent-message", from: { kind: "task", ref, ...(title ? { title } : {}), ...(role ? { role } : {}) }, ...(subject ? { subject } : {}), body };
 }
 
+/** A delivery verdict and the message as it was actually handed over: the whole body, or a spill pointer. */
+interface TargetDelivery {
+	delivery: MessageDelivery;
+	sent: ScheduledMessage;
+}
+
+/**
+ * Size `message` for the recipient it resolved to. A dev3 conversation takes the whole body through its
+ * inbox, so a body a queued message keeps at rest is read back and handed over as text; a terminal can
+ * only be typed one read at a time, so it gets the spill pointer. `stored` names a body file that the
+ * conversation's inbox makes redundant once it took the text. Null: the stored body is unreadable.
+ */
+async function sizeForRecipient(
+	task: Task,
+	message: ScheduledMessage,
+	harness: boolean,
+	envelope: AgentMessageEnvelope | null,
+): Promise<{ message: ScheduledMessage; stored: string | null } | null> {
+	if (!harness) {
+		if (message.spilledPath) return { message, stored: null };
+		const { text, spilledPath } = await spillOversizedAgentMessage(task, message.text, envelope);
+		return { message: { ...message, text, ...(spilledPath ? { spilledPath } : {}) }, stored: null };
+	}
+	if (!message.spilledPath) return { message, stored: null };
+	try {
+		const body = await readFile(message.spilledPath, "utf8");
+		const { spilledPath: _stored, ...inline } = message;
+		return { message: { ...inline, text: body }, stored: message.spilledPath };
+	} catch (err) {
+		log.warn("A queued message's stored body could not be read", { taskId: task.id.slice(0, 8), error: String(err) });
+		return null;
+	}
+}
+
+/** The conversation's inbox holds the body now; nothing points at its file any more. */
+async function discardStoredBody(task: Task, path: string): Promise<void> {
+	try {
+		await unlink(path);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") log.warn("Could not remove a delivered message's stored body", { taskId: task.id.slice(0, 8), error: String(err) });
+	}
+}
+
 async function deliverToTarget(
 	task: Task,
 	message: ScheduledMessage,
 	hold: boolean,
 	sender?: ExternalSenderStamp,
-): Promise<MessageDelivery> {
+): Promise<TargetDelivery> {
 	// Agent-to-agent traffic is wrapped at delivery time, so the queue (and the
-	// card chip that previews it) keeps the plain text the sender wrote. The spill
-	// measured it at queue time with `--agent`, the longest it gets, so it fits one pty read.
-	const alone = !sender && message.source ? await senderIsAlone(message.source) : false;
-	const text = sender
-		? wrapExternalSenderMessage(message.text, sender, message.subject)
-		: message.source
-			? wrapAgentMessage(message.text, message.source, task.projectId, message.subject, alone)
-			: message.text;
+	// card chip that previews it) keeps the plain text the sender wrote.
+	const current = !sender && message.source ? await currentSender(message.source) : undefined;
+	if (current) message = { ...message, source: current.source };
+	const alone = current?.alone ?? false;
 	// A coordinator's picture of the board goes stale between the messages it
 	// receives: things moved while it was not being spoken to. So every message
 	// reaching one ends on a fresh board snapshot — once per burst, built when the
@@ -146,25 +187,45 @@ async function deliverToTarget(
 	let target = message.target;
 	if (message.author) {
 		const resolved = await resolveScheduledMessageAuthorPane(task, message.author);
-		if (!resolved.ok) return { status: "not-delivered", reason: "pane-absent", detail: resolved.detail };
+		if (!resolved.ok) return { delivery: { status: "not-delivered", reason: "pane-absent", detail: resolved.detail }, sent: message };
 		target = { kind: "pane", paneId: resolved.paneId };
 	}
+	// Sized only now that the recipient is known: the primary may have moved between a
+	// conversation and a terminal since the message was queued. The spill measures the
+	// envelope with `--agent`, the longest it gets, so a pointer fits one pty read.
+	const harness = routesToHarness(task, target);
+	const envelope: AgentMessageEnvelope | null = sender
+		? { sender, subject: message.subject }
+		: message.source ? { source: message.source, subject: message.subject } : null;
+	const sized = await sizeForRecipient(task, message, harness, envelope);
+	if (!sized) return { delivery: { status: "not-delivered", reason: "backend-failure", detail: "the queued message's stored body could not be read" }, sent: message };
+	const atRest = message;
+	message = sized.message;
+	const text = sender
+		? wrapExternalSenderMessage(message.text, sender, message.subject)
+		: message.source
+			? wrapAgentMessage(message.text, message.source, task.projectId, message.subject, alone)
+			: message.text;
 	// Held message: nothing is typed until the pane goes quiet. Bursts (one agent
 	// writing three in a row, or several peers reporting at once) then become one
 	// agent turn, and no text lands in the middle of the user's own line. See
-	// agent-message-hold.ts.
-	const hook = hold && !sender && message.source
+	// agent-message-hold.ts. A conversation has no pane hook to drain into.
+	const hook = hold && !harness && !sender && message.source
 		? {
 			text: await hookText(task, message, message.source, alone, text),
 			notice: hookNotice(message.source, message.subject),
 			delivered: () => recordHookDelivery(task, message),
 		}
 		: undefined;
-	const harnessOrigin = harnessMessagePart(task, message, sender);
-	const delivery = await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin });
+	const harnessOrigin = harness ? harnessMessagePart(task, message, sender) : undefined;
+	const delivery = await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness });
+	// Refused, the stored body is still the only whole copy: the log row keeps pointing at it.
+	const refused = delivery.status === "not-delivered";
+	if (sized.stored && !refused) await discardStoredBody(task, sized.stored);
 	if (message.source) announceAgentMessage(task, message, delivery);
-	const agentRole = await recipientRole(task, delivery.paneId);
-	return agentRole ? { ...delivery, agentRole } : delivery;
+	const chatId = targetChatId(task, target);
+	const agentRole = chatId ? (primaryChat(task) === chatId ? "main" : "agent") : await recipientRole(task, delivery.paneId);
+	return { delivery: agentRole ? { ...delivery, agentRole } : delivery, sent: sized.stored && refused ? atRest : message };
 }
 
 /**
@@ -341,17 +402,18 @@ export async function fireScheduledMessage(
 	opts: { late: boolean; hold?: boolean },
 ): Promise<{ delivery: AgentPromptDelivery; task: Task }> {
 	let delivery: MessageDelivery = { status: "not-delivered", reason: "pane-absent", detail: "the task is finished" };
+	let sent = message;
 	if (!isTerminal(task.status)) {
 		try {
 			// A fire on the clock is message traffic and waits for a quiet pane. The chip's
 			// "Send now" is a click, and a click has to do something visible: it opts out.
-			delivery = await deliverToTarget(task, message, opts.hold !== false);
+			({ delivery, sent } = await deliverToTarget(task, message, opts.hold !== false));
 		} catch (err) {
 			delivery = { status: "not-delivered", reason: "backend-failure", detail: String(err) };
 			log.warn("Scheduled message delivery threw", { taskId: task.id.slice(0, 8), error: String(err) });
 		}
 	}
-	await recordMessageAttempt(task, message, delivery);
+	await recordMessageAttempt(task, sent, delivery);
 	const updated = await removeFromQueue(project, task, message.id);
 	// Older versions can leave queues on finished tasks. Ending the recipient's
 	// run cancels its reminders; this is cleanup, not a delivery failure.
@@ -359,7 +421,7 @@ export async function fireScheduledMessage(
 		log.info("Scheduled message discarded for finished task", { taskId: task.id.slice(0, 8), messageId: message.id, status: task.status });
 		return { delivery, task: updated };
 	}
-	const preview = messagePreview(message.text);
+	const preview = messagePreview(sent.text);
 	if (delivery.status === "not-delivered") {
 		const who = !message.author ? "no live agent" : message.source ? "the addressed agent is gone" : "the agent that scheduled it is gone";
 		notifyOutcome(project, task, {
@@ -431,8 +493,9 @@ export async function scheduleMessage(
 	if (isTerminal(task.status)) {
 		throw new Error("Cannot schedule a message for a completed or cancelled task");
 	}
-	// Spilled at queue time, not at delivery: the queue lives in tasks.json, and 20
-	// pending messages of the full allowed length would put megabytes in there.
+	// Stored at queue time: the queue lives in tasks.json, and 20 pending messages of
+	// the full allowed length would put megabytes in there. A terminal recipient gets
+	// the pointer; a dev3 conversation gets the body read back (`sizeForRecipient`).
 	const { text, spilledPath } = await spillOversizedAgentMessage(
 		task,
 		validated,
@@ -597,31 +660,26 @@ export async function sendMessageImmediately(
 	const id = crypto.randomUUID();
 	const external = opts.externalSender ?? null;
 	const stamp = external ? { id: external.id, label: external.label, messageId: id } : undefined;
-	const { text: payload, spilledPath } = await spillOversizedAgentMessage(
-		task,
-		trimmed,
-		stamp ? { sender: stamp, subject: opts.subject } : source ? { source, subject: opts.subject } : null,
-	);
 	const origin: AgentMessageOrigin | undefined = external ? "external-sender" : opts.origin;
+	// The whole body: `deliverToTarget` spills it only for a terminal recipient.
 	const message: ScheduledMessage = {
 		id,
-		text: payload,
+		text: trimmed,
 		...(opts.subject ? { subject: opts.subject } : {}),
 		at: "",
 		target: normalizeTarget(target),
 		...(source && !external ? { source } : {}),
 		...(origin ? { origin } : {}),
-		...(spilledPath ? { spilledPath } : {}),
 		...(opts.author ? { author: opts.author } : {}),
 	};
-	const delivery = await deliverToTarget(task, message, opts.hold !== false, stamp);
-	await recordMessageAttempt(task, message, delivery, external ?? undefined);
+	const { delivery, sent } = await deliverToTarget(task, message, opts.hold !== false, stamp);
+	await recordMessageAttempt(task, sent, delivery, external ?? undefined);
 	if (delivery.status === "not-delivered") {
 		// A bound message says which agent is gone; a bare refusal keeps the old wording.
 		const why = message.author || delivery.reason === "pane-absent" ? delivery.detail : undefined;
 		throw new Error(`Could not deliver the message — ${why ?? "the task has no live agent session."}`);
 	}
-	return { ...delivery, spilledPath, messageId: id };
+	return { ...delivery, spilledPath: sent.spilledPath ?? null, messageId: id };
 }
 
 /**

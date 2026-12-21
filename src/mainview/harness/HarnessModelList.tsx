@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
 import { overlayKit } from "../ui-kit/usePopover";
+import { HarnessIcon } from "./HarnessIcon";
 
 const modelValue = (model: HarnessModelRef) => `${model.provider}/${model.id}`;
 
@@ -98,7 +99,7 @@ function HarnessModelList({ model, models, failed, onChange, onCancel }: Harness
 			) : (
 				<span className="truncate">{row.label}</span>
 			)}
-			{row.value === current && <span aria-hidden className="ms-auto">✓</span>}
+			{row.value === current && <HarnessIcon name="check-check" className="ms-auto size-3 shrink-0" />}
 		</button>
 	);
 

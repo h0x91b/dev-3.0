@@ -203,7 +203,7 @@ export async function spawnAgentInTask(params: {
 		...buildAgentEnv(extraEnv, task.id),
 		...ensureArtifactTemplateEnv(project, task, task.worktreePath),
 	};
-	await ensureAgentTrust(task.worktreePath, rootProject.path, resolvedBaseCmd, launchAccountId, task.foreignCode, resolvedAgentFamily, env);
+	await ensureAgentTrust(task.worktreePath, rootProject.path, resolvedBaseCmd, launchAccountId, task.foreignCode, resolvedAgentFamily, env, { project: rootProject, task });
 	tmuxCmd = await applyAgentHooksToCommand(task.worktreePath, resolvedBaseCmd, tmuxCmd, {
 		stopTarget: getPrimaryStopTarget(project.autoReviewEnabled, task.taskType),
 		family: resolvedAgentFamily,
@@ -319,6 +319,7 @@ export async function spawnAgentInTask(params: {
 		const updated = await data.updateTask(project, task.id, {
 			agentId: launchedAgentId,
 			configId: launchedConfigId,
+			...(promoted && task.primaryChatId ? { primaryChatId: null } : {}),
 			...(handle.backend === "tmux" ? { sessionState: { panes: promoted ?? appended } } : {}),
 		});
 		if (asMain && !tookMain) log.warn("The new agent could not take over as main: its pane has no id", { taskId: params.taskId.slice(0, 8) });

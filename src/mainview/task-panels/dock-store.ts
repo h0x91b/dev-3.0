@@ -1,3 +1,4 @@
+import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useSyncExternalStore } from "react";
 
 /**
@@ -114,7 +115,7 @@ export function getTaskDocks(): ReadonlyMap<string, TaskDockState> {
  * Opens a panel's tab for a task. `activate` brings it to the front; otherwise it
  * goes in front only when the user last picked it here, or nothing else is open.
  * `reveal`: the user asked for it. Only that opens a drawer over the chat; anything
- * else (an agent's artifact) marks the drawer's Show pill instead.
+ * else (an agent's artifact) marks the drawer's Show rail instead.
  */
 export function openTaskPanel(taskId: string, panelId: string, { activate = true, floating = false, reveal = false }: { activate?: boolean; floating?: boolean; reveal?: boolean } = {}): void {
 	// Bringing a panel to the front is asking to see it: a hidden dock shows again.
@@ -280,8 +281,19 @@ export function setTaskDockShown(taskId: string, shown: boolean, options: { move
 	else setTaskDockHidden(!shown, options);
 }
 
+/** Chat panels follow their conversation. Task-level controls target the dock currently on screen. */
+export function activeDockKey(taskId: string): string {
+	for (const key of seats.keys()) if (harnessOwnerTaskId(key) === taskId) return key;
+	return taskId;
+}
+
+export function useChatSelected(taskId: string): boolean {
+	return useSyncExternalStore(subscribeTaskDocks, () => activeDockKey(taskId) !== taskId);
+}
+
 /** ⌘\ and its palette command: a no-op unless the task shows a dock, so the choice never flips unseen. */
-export function toggleTaskDockHiddenFor(taskId: string | null): void {
+export function toggleTaskDockHiddenFor(owner: string | null): void {
+	const taskId = owner && activeDockKey(owner);
 	if (!taskId || !taskCanDock(taskId) || dockedPanelIds(getTaskDock(taskId)).length === 0) return;
 	setTaskDockShown(taskId, isTaskDockAway(taskId));
 }

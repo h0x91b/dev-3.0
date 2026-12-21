@@ -22,19 +22,45 @@ export interface ComposerSuggestion {
 }
 
 const MAX_SUGGESTIONS = 8;
-/** pi expands `/skill:name` only at the very start of a message, so suggestions open only there. */
-const TOKEN = /^\/([\w:-]*)$/;
 const SKILL_PREFIX = "skill:";
+/** A `/` that starts the message or follows whitespace, then the name typed up to the caret. */
+const TOKEN_BEFORE_CARET = /(?:^|\s)\/([\w:-]*)$/;
 
-/** The `/…` being typed at the start of the message, up to the caret; null anywhere else. */
-export function suggestionQuery(text: string, caret: number): string | null {
-	return TOKEN.exec(text.slice(0, caret))?.[1] ?? null;
+/** The `/…` token at the caret: where it starts, where its name ends, and what has been typed of it. */
+export interface SuggestionToken {
+	start: number;
+	end: number;
+	query: string;
 }
 
-/** Commands first, then the skills a turn loads; `skill:` narrows to skills. */
-export function composerSuggestions(query: string, skills: readonly AgentSkillInfo[]): ComposerSuggestion[] {
+/** The token under the caret, anywhere in the message; null inside a URL or a path such as `/usr/bin`. */
+export function suggestionToken(text: string, caret: number): SuggestionToken | null {
+	const before = TOKEN_BEFORE_CARET.exec(text.slice(0, caret));
+	if (!before) return null;
+	const wordAfter = /^\S*/.exec(text.slice(caret))![0];
+	if (wordAfter.includes("/")) return null;
+	const nameAfter = /^[\w:-]*/.exec(wordAfter)![0];
+	return { start: caret - before[1].length - 1, end: caret + nameAfter.length, query: before[1] };
+}
+
+/**
+ * Replaces only the token. A space already after it is reused instead of doubled; either way the caret lands past
+ * that space, where the list stays closed and typing goes on.
+ */
+export function completeSuggestion(text: string, token: SuggestionToken, insert: string): { text: string; caret: number } {
+	const rest = text.slice(token.end);
+	const reuse = insert.endsWith(" ") && /^[ \t]/.test(rest);
+	const placed = reuse ? insert.slice(0, -1) : insert;
+	return { text: text.slice(0, token.start) + placed + rest, caret: token.start + placed.length + (reuse ? 1 : 0) };
+}
+
+/**
+ * Commands first, then the skills a turn loads; `skill:` narrows to skills. Commands run only as a whole message,
+ * so a token inside one offers skills alone: pi expands that `/skill:` only at the start, elsewhere the model reads it.
+ */
+export function composerSuggestions(query: string, skills: readonly AgentSkillInfo[], { commands: withCommands = true } = {}): ComposerSuggestion[] {
 	const skillQuery = query.toLowerCase().startsWith(SKILL_PREFIX) ? query.slice(SKILL_PREFIX.length) : query;
-	const commands = query.includes(":")
+	const commands = !withCommands || query.includes(":")
 		? []
 		: filterSkills(COMPOSER_COMMANDS, query).map((command) => ({
 				key: `command:${command.name}`,

@@ -6,8 +6,7 @@ import { HARNESS_TASK_HIDDEN_PREFIX, ID_PREFIX_MIN_LENGTH, getTaskTitle, isCoord
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import * as data from "../data";
 import { loadEffectiveTaskHistory } from "../task-blobs";
-import { captureSenderAgent } from "../scheduled-message-author";
-import { senderEvidenceOf } from "../sender-evidence";
+import { senderIdentity, speaksForTask } from "../harness-sender";
 import { requireExternalSender } from "../external-senders";
 import type { ExternalSenderRequester } from "../../shared/external-senders";
 import { log } from "./shared";
@@ -434,11 +433,12 @@ export function messageVariantIndex(params: Record<string, unknown>): number | u
 /**
  * Turn the CLI's `sourceTaskId` (set when `dev3 message` ran inside a worktree)
  * into the envelope metadata. Returns null for human-sent messages, an unknown
- * sender, or a task messaging itself — those stay verbatim.
+ * sender or a self-reminder. A message to another agent of a mixed task still needs a reply address.
  */
 export async function resolveAgentMessageSource(
 	params: Record<string, unknown>,
 	targetTaskId: string,
+	message?: "immediate" | "scheduled",
 ): Promise<AgentMessageSource | null> {
 	const sourceTaskId = typeof params.sourceTaskId === "string" ? params.sourceTaskId.trim() : "";
 	if (!sourceTaskId) return null;
@@ -448,7 +448,13 @@ export async function resolveAgentMessageSource(
 	} catch {
 		return null; // ambiguous/broken sender ref — deliver the raw text instead
 	}
-	if (!found || found.task.id === targetTaskId) return null;
+	if (!found) return null;
+	const self = found.task.id === targetTaskId;
+	const mixed = !!found.task.harnessChats?.length && isOwnHarnessEnabled();
+	if (self && (!mixed || !message || (message === "scheduled" && params.agentHandle == null))) return null;
+	const identity: Pick<AgentMessageSource, "agent" | "chatId" | "agentUnavailable"> = mixed ? await senderIdentity(found.task, params) : {};
+	const primary = speaksForTask(found.task, identity);
+	if (self && params.agentHandle == null && (primary || (!identity.agent && !identity.chatId))) return null;
 	// Whether `seq:<N>` still resolves on the SENDER's board decides the reply
 	// address, and only the board can answer that (see agentReplyRef).
 	const seqShared = await isSeqSharedOnBoard(found.project, found.task);
@@ -459,7 +465,8 @@ export async function resolveAgentMessageSource(
 		seqShared,
 		title: getTaskTitle(found.task),
 		projectId: found.task.projectId,
-		...(isCoordinatorTask(found.task) ? { role: "coordinator" as const } : {}),
+		...identity,
+		...(isCoordinatorTask(found.task) && primary ? { role: "coordinator" as const } : {}),
 	};
 }
 
@@ -469,20 +476,16 @@ export async function resolveAgentMessageSource(
  * says why instead, and the envelope then offers no reply command at all.
  */
 export async function withSenderAgent(source: AgentMessageSource, params: Record<string, unknown>): Promise<AgentMessageSource> {
+	if (source.agent || source.chatId || source.agentUnavailable) return source;
 	let sender: Task | null = null;
 	try {
 		sender = (await resolveTaskAcrossProjects(source.taskId))?.task ?? null;
 	} catch {
 		sender = null;
 	}
-	if (!sender) return { ...source, agentUnavailable: "the sending task could not be read" };
-	const identity = await captureSenderAgent(
-		sender,
-		typeof params.sourcePaneId === "string" ? params.sourcePaneId : null,
-		typeof params.sourcePid === "number" ? params.sourcePid : null,
-		senderEvidenceOf(params),
-	);
-	return identity.ok ? { ...source, agent: identity.author } : { ...source, agentUnavailable: identity.detail };
+	if (!sender) return { ...source, role: undefined, agentUnavailable: "the sending task could not be read" };
+	const identity = await senderIdentity(sender, params);
+	return { ...source, ...identity, ...(source.role && !speaksForTask(sender, identity) ? { role: undefined } : {}) };
 }
 
 /** {@link seqIsShared} against a project's live task list; pessimistic if it cannot be read. */

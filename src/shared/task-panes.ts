@@ -108,8 +108,8 @@ export interface TaskPaneState {
 	 */
 	agentPaneId?: string | null;
 	/**
-	 * tmux only: the live agent panes that may hold the main role, so the user can pick
-	 * one. Absent while fewer than two exist — with one there is nothing to choose.
+	 * Live tmux agents that can become main. A task with a primary chat also reports
+	 * a singleton or an empty list so the terminal tab can hide actions after exit.
 	 */
 	agentPanes?: TaskAgentPane[];
 	/** Native only: the serialized shared SplitTree that produced `panes`. */

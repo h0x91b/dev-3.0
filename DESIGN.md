@@ -50,15 +50,18 @@ hold the system together:
 ### Text
 
 `Lc` is the APCA contrast against a kanban card — the worst-case reading surface.
-`Lc 75` is the floor for body text, `Lc 60` for everything else; muted is for
-decoration and disabled state only, never for text that has to be read.
+In light, `Lc 75` is the floor for body text and `Lc 60` for everything else. Dark
+uses a softened, slightly warm off-white ladder to avoid glare on the navy surface,
+so it steps by WCAG instead: primary keeps `Lc 75` on the card, and primary and
+secondary clear 7:1, tertiary 4.5:1, on every dark surface. Muted is for decoration
+and disabled state only, never for text that has to be read.
 
-| Role | CSS Variable | Dark | Light | Lc dark / light |
-|------|-------------|------|-------|-----------------|
-| Primary | `--text-primary` | `rgb(239, 244, 252)` | `rgb(17, 26, 47)` | 99 / 93 |
-| Secondary | `--text-secondary` | `rgb(200, 211, 231)` | `rgb(68, 81, 103)` | 78 / 76 |
-| Tertiary | `--text-tertiary` | `rgb(170, 182, 204)` | `rgb(99, 113, 136)` | 61 / 63 |
-| Muted | `--text-muted` | `rgb(132, 145, 169)` | `rgb(134, 148, 173)` | 41 / 46 — decoration and disabled state only; does not clear the text floors |
+| Role | CSS Variable | Dark | Light | Lc dark / light | WCAG dark on base |
+|------|-------------|------|-------|-----------------|-------------------|
+| Primary | `--text-primary` | `rgb(215, 212, 206)` | `rgb(17, 26, 47)` | 79 / 93 | 13.4:1 |
+| Secondary | `--text-secondary` | `rgb(193, 189, 183)` | `rgb(68, 81, 103)` | 66 / 76 | 10.6:1 |
+| Tertiary | `--text-tertiary` | `rgb(172, 167, 159)` | `rgb(99, 113, 136)` | 55 / 63 | 8.3:1 |
+| Muted | `--text-muted` | `rgb(149, 144, 135)` | `rgb(134, 148, 173)` | 43 / 46 — decoration and disabled state only; does not clear the text floors | 6.3:1 |
 
 ### Borders
 
@@ -299,7 +302,7 @@ Four-level surface hierarchy: glass blur plus a **soft layered transparent shado
 **Do:**
 - Use CSS variables for all colors — never hardcode hex in components
 - Use the `rgb(var(--name) / alpha)` pattern for transparency
-- Apply glass morphism only to kanban columns and cards — not to every surface
+- Reserve frosted glass for kanban columns and cards. The dark Agent conversation uses the unblurred exception in §9.
 - Keep status colors semantic — each status has one assigned color, never reuse
 - Use `transition-colors` on all interactive elements
 
@@ -337,6 +340,10 @@ Note: This is primarily a desktop app (Electrobun). Mobile layout is secondary b
 ## 9. Kanban Glass Morphism
 
 This is the signature visual element of dev-3.0. Every kanban column and card uses frosted glass with dynamic color glow.
+
+### Dark Agent conversation exception
+
+The built-in Agent chat uses the board’s 115° gradient behind prose and the composer. Inline stats, cards, tools and the composer use translucent fills without per-row blur. Session keeps a tinted surface over the solid dock. Code and tables have denser fills, and charts keep their own opaque backgrounds. With reduced transparency, use the ordinary chat surfaces. Keep these rules in `src/mainview/harness/conversation.css` so the shared UI kit, artifacts, terminal and other themes retain their existing surfaces.
 
 ### Glass Variables
 
@@ -423,7 +430,7 @@ box-shadow: 0 4px 20px -4px rgb(var(--col-rgb) / 0.31),
 **When generating UI for this project:**
 1. Always use Tailwind utility classes with CSS variable references (`bg-raised`, `text-fg`, `border-edge`)
 2. Never hardcode colors — always use semantic tokens
-3. Glass morphism is for kanban board only — other UI uses solid surfaces
+3. Keep glass on the kanban board and the dark built-in Agent conversation (§9). Other surfaces stay solid.
 4. Both themes must work — test dark and light
 5. Transitions: `transition-colors` on all interactive elements
 6. Border-radius: `rounded-xl` for cards, `rounded-2xl` for containers, `rounded-lg` for buttons/inputs

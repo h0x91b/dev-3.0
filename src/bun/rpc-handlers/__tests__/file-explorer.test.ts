@@ -57,6 +57,9 @@ beforeAll(() => {
 	writeFileSync(join(worktree, "file2.ts"), "");
 	writeFileSync(join(worktree, "src", "index.ts"), "export {};\n");
 	symlinkSync(join(worktree, "missing-target"), join(worktree, "broken-link"));
+	symlinkSync("src", join(worktree, "src-link"));
+	symlinkSync("README.md", join(worktree, "readme-link"));
+	symlinkSync(join(worktree, "src"), join(worktree, "src-abs-link"));
 	mkdirSync(projectDir, { recursive: true });
 	writeFileSync(join(projectDir, "main.txt"), "main\n");
 	mkdirSync(join(extraDir, "lib"), { recursive: true });
@@ -78,8 +81,8 @@ describe("listExplorerDirectory", () => {
 		expect(listing.root).toBe(worktree);
 		expect(listing.error).toBeUndefined();
 		expect(listing.entries.map((e) => e.name)).toEqual([
-			"..cfg", "node_modules", "src", "Zeta",
-			".env.example", "a.log", "file2.ts", "file10.ts", "README.md",
+			"..cfg", "node_modules", "src", "src-abs-link", "src-link", "Zeta",
+			".env.example", "a.log", "file2.ts", "file10.ts", "readme-link", "README.md",
 		]);
 		const src = listing.entries.find((e) => e.name === "src");
 		expect(src).toMatchObject({ kind: "directory", relPath: "src", path: join(worktree, "src") });
@@ -88,6 +91,15 @@ describe("listExplorerDirectory", () => {
 			expect(listing.error).toBeUndefined();
 			expect(listing.relPath).toBe("..cfg");
 		}
+	});
+
+	it("marks symlinks with their stored target and keeps the target's kind", async () => {
+		const listing = await list({ projectId: "proj-1", taskId: "task-1" });
+		const byName = (name: string) => listing.entries.find((e) => e.name === name);
+		expect(byName("src-link")).toMatchObject({ kind: "directory", linkTarget: "src" });
+		expect(byName("readme-link")).toMatchObject({ kind: "file", linkTarget: "README.md" });
+		expect(byName("src-abs-link")).toMatchObject({ kind: "directory", linkTarget: join(worktree, "src") });
+		expect(byName("src")?.linkTarget).toBeUndefined();
 	});
 
 	it("marks direct children that git reports as ignored, not deeper ones", async () => {

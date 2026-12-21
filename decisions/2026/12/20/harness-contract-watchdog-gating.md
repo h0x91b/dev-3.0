@@ -1,5 +1,7 @@
 # Gate the harness watchdog contract tests on the host's own counters
 
+> Superseded in part on 2026-12-21 by `decisions/2026/12/21/slow-load-healthy-run-on-product-window.md`: the healthy `slow-load` case now runs under the product's load window; the 3-check release gate and the 12 s frozen control stay.
+
 ## Context
 Two H2a lifecycle tests in `harness-contract.test.ts` failed on CI shard 1 several times on 2026-12-20, on PRs that touched no backend code. The product timeouts are not the cause: `DEFAULT_WORKER_POLICY` allows 120 s of silence while loading code and `DEFAULT_TURN_DEADLINES` allows 10 min idle and 4 h wall. Only the tests compress them to a few seconds, and every scenario runs as its own bun process at the same moment (53 of them by now), so a 4-vCPU runner starves them for seconds.
 

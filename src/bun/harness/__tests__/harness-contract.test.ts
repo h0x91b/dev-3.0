@@ -16,8 +16,8 @@ import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
-import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
-import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN } from "../turn";
+import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_ASK_SECOND_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
+import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN, askUserWaitingReason } from "../turn";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
 const plain = (message: HarnessTranscriptMessage) =>
@@ -37,6 +37,7 @@ interface Turn {
 
 const SCENARIOS = [
 	"one-turn",
+	"handoff-summary",
 	"resume",
 	"handled-prompt",
 	"extension-tool",
@@ -80,15 +81,20 @@ const SCENARIOS = [
 	"account-models",
 	"shell-credentials",
 	"meter-edges",
+	"retry-policy",
+	"response-style",
 	"meter-subscription",
 	"context-edit",
 	"context-fold-block",
 	"context-fold-topic",
+	"abort-compact-fold",
 	"composer-commands",
 	"thinking-level",
 	"edit-message",
 	"context-limits",
+	"luna-compact",
 	"steer",
+	"recall-steer",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -152,6 +158,34 @@ describe("the built chunk", () => {
 });
 
 describe("§1: one turn, resume, handled input, park, cancel", () => {
+	it("summarizes only the selected terminal session without exposing tools or replaying it in a chat", () => {
+		const result = output<{ tools: string[][]; prompts: string[] }>("handoff-summary");
+		expect(result).toMatchObject({
+			complete: { state: "ready", summary: "done after 2 messages" },
+			partial: { state: "partial", summary: "done after 2 messages" },
+			wroteSession: false,
+			followUps: [{ summaries: 1, replayedSource: false }, { summaries: 1, replayedSource: false }],
+			visible: ["continue", "assistant", "second turn", "assistant"],
+		});
+		expect(result.prompts[0]).toContain("the selected pane");
+		expect(result.prompts.join(" ")).not.toContain("a different task");
+		expect(result.prompts.join(" ")).not.toMatch(/Nothing is\s+still running/);
+		expect(result.tools).toEqual([[], [], [], []]);
+	});
+
+	it("reports lost or invalid handoffs without passing error text or old prompts to the new agent", () => {
+		expect(output("handoff-summary")).toMatchObject({
+			disabled: { state: "failed", error: "cancelled" },
+			badPane: { state: "failed", error: "source" },
+			emptyPane: { state: "failed", error: "source" },
+			missing: { state: "failed", error: "source" },
+			badModel: { state: "failed", error: "model" },
+			toolAttempt: { state: "failed", error: "summary" },
+			cancelled: { state: "failed", error: "cancelled" },
+			removed: { state: "failed", error: "account" },
+		});
+	});
+
 	it("runs a turn to settle, with the task env reaching bash through the spawn hook", () => {
 		const turn = output<Turn>("one-turn");
 		expect(turn.result.outcome).toBe("settled");
@@ -195,6 +229,16 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(extendsPrevious(calls).every(Boolean)).toBe(true);
 	});
 
+	it("runs only the remaining retries against HTTP errors and lets Stop interrupt the wait", () => {
+		const out = output<Record<string, { outcome: string; requests: number; attempts: number; delay: number }>>("retry-policy");
+		expect(out.throttled).toMatchObject({ outcome: "settled", requests: 2, attempts: 1 });
+		expect(out.throttled.delay).toBeGreaterThanOrEqual(1950);
+		expect(out.unauthorized).toMatchObject({ outcome: "error", requests: 1, attempts: 0 });
+		expect(out.exhausted).toMatchObject({ outcome: "error", requests: 2, attempts: 1 });
+		expect(out.stopped).toMatchObject({ outcome: "aborted", requests: 1, attempts: 1 });
+		expect(out.recovery).toEqual({ outcome: "settled", requests: 1, users: 1, hasImage: true, hasText: true, staleRequests: 0 });
+	});
+
 	it("keeps requests append-only through a retried priced failure and a compaction, and knows no context right after one (review 2662 D1, D2)", () => {
 		type Calls = { outcome: string; requests: { raw: string[]; meter: string }[] };
 		const out = output<{ retried: Calls; recovery: { dropped: number; failed: number; freedTokens: number }; compacted: Calls; after: Calls; contextEdits: number; compactions: number }>("meter-edges");
@@ -203,7 +247,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.compactions).toBe(2);
 		// Up to its fresh meter, every call starts with the whole call before it.
 		const extend = (calls: { raw: string[] }[]) => calls.slice(1).map((call, index) => calls[index].raw.slice(0, -1).every((message, at) => call.raw[at] === message));
-		expect(out.retried.outcome).toBe("settled");
+		expect(out.retried).toMatchObject({ outcome: "settled", providerCalls: 3, toolStarts: 1, toolEnds: 1, retries: 1 });
 		expect(extend(out.retried.requests)).toEqual([true, true]);
 		// The failed attempt cost $0.015 at the fake's price: the retry counts it, the call that made it does not yet.
 		expect(out.retried.requests.map((r) => r.meter)).toEqual([
@@ -218,6 +262,47 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			"[dev3 meter] message 4 · call 1 · context unknown of 128k tokens · cost so far $0.055",
 			"[dev3 meter] message 4 · call 2 · context 15 of 128k tokens (0%) · cost so far $0.055",
 		]);
+	});
+
+	it("sends the response style as one appended message: per conversation, on a change, and after a compaction", () => {
+		const out = output<{
+			first: string[][];
+			same: string[][];
+			changed: string[][];
+			compacted: string[][];
+			stored: string[];
+			users: string[];
+			midRun: { outcome: string; lastText: string; replies: number; lastCall: string[]; order: string[] };
+		}>("response-style");
+		const styleMessages = (raw: string[]) => raw.filter((text) => text.includes("[dev3] Response style:"));
+		const callOf = (calls: string[][]) => calls[calls.length - 1];
+		// Turn one: the prompt, then the style, then the meter.
+		expect(styleMessages(callOf(out.first))).toHaveLength(1);
+		expect(styleMessages(callOf(out.first))[0]).toContain("Response style: Balanced");
+		// Turn two, same level: nothing new, and the call extends turn one's up to its meter.
+		const extends_ = (before: string[], after: string[]) => before.slice(0, -1).every((message, at) => after[at] === message);
+		expect(styleMessages(callOf(out.same))).toHaveLength(1);
+		expect(extends_(callOf(out.first), callOf(out.same))).toBe(true);
+		// Turn three, Rich: one more message, appended; everything before it byte-identical.
+		expect(styleMessages(callOf(out.changed)).map((text) => text.includes("Response style: Rich"))).toEqual([false, true]);
+		expect(extends_(callOf(out.same), callOf(out.changed))).toBe(true);
+		// Turn four compacts first: the style is sent again, since the summary replaced the message.
+		expect(styleMessages(callOf(out.compacted)).some((text) => text.includes("Response style: Rich"))).toBe(true);
+		expect(out.stored).toEqual(["balanced", "rich", "rich"]);
+		// Never shown as something the user typed.
+		expect(out.users).toEqual(["one", "two", "three", "four"]);
+		// It says it is a preference, not a request to answer.
+		expect(styleMessages(callOf(out.first))[0]).toContain("not a request");
+	});
+
+	it("steers the response style back after pi's own compaction inside a run, before the next reply and with no extra call", () => {
+		const { midRun } = output<{ midRun: { outcome: string; lastText: string; replies: number; lastCall: string[]; order: string[] } }>("response-style");
+		expect(midRun.outcome).toBe("settled");
+		expect(midRun.lastText).toMatch(/^done after/);
+		// The read, then the reply after its result: the steer rides on that reply, it asks for none of its own.
+		expect(midRun.replies).toBe(2);
+		expect(midRun.order.slice(-4)).toEqual(["toolResult", "compaction", "dev3.response-style", "assistant"]);
+		expect(midRun.lastCall.filter((text) => text.includes("[dev3] Response style: Minimal"))).toHaveLength(1);
 	});
 
 	describe("H10a: the model edits its own context", () => {
@@ -245,7 +330,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		it("changes nothing before the edit's commit, then exactly the replaced tool result, in place", () => {
 			const { replaced } = output<Out>("context-edit");
 			expect(replaced.outcome).toBe("settled");
-			expect(replaced.toolResults[1]).toBe("context_edit: Queued 1 edit (~3 tokens freed). They take effect from your next call.");
+			expect(replaced.toolResults[1]).toBe("context_edit: Queued 1 edit (~3 tokens freed). They take effect from your next call, whose meter shows your usage.");
 			const [, listed, edited] = replaced.raw;
 			expect(extend(replaced.raw.slice(0, 2))).toEqual([true]);
 			const before = listed.slice(0, -1);
@@ -390,7 +475,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 				expect(out.outcomes).toEqual(["settled", "settled", "settled", "settled"]);
 				const [from, second] = out.userIds;
 				expect(out.toolResults[0]).toContain(`Finished turns, for context_fold`);
-				expect(out.toolResults[0]).toMatch(new RegExp(`\\[${from}\\] turn · 4 entries · ~\\d+ tokens · topic-work 1\\n\\[${second}\\] turn · 4 entries`));
+				expect(out.toolResults[0]).toMatch(new RegExp(`\\[${from}\\] turn · 4 entries · ~\\d+ tokens · topic-work 1 → work 1 done\\n\\[${second}\\] turn · 4 entries`));
 				expect(out.toolResults[1]).toMatch(/^context_fold: Queued the fold of 8 messages \(~\d+ tokens freed\)/);
 				expect(out.toolResults[2]).toContain(`The 8 messages of the folded topic, in order:\n[${from}] user · ~`);
 			});
@@ -431,6 +516,83 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			});
 		});
 
+		describe("folds after a stopped compact, and across a change of dev3's system text (seq 3046)", () => {
+			type Variant = {
+				outcomes: string[];
+				foldToolResults: string[];
+				foldRaw: string[][];
+				nextRaw: string[][];
+				userIds: string[];
+				folds: { kind: string; from: string; entries: string[]; keep: string[] }[];
+				edits: { targetId: string; dropped: boolean }[];
+				compactions: number;
+				notices: number;
+				resumes: number;
+				systemMessages: number;
+				summaryRequests: number;
+			};
+			type Out = Record<"none" | "inflight" | "before" | "complete" | "prior" | "notes" | "agentMessages" | "agentMessagesNotes", Variant> & {
+				late: { compactions: number; entries: number; entriesBefore: number };
+			};
+			const FOLDED_OUTPUT = /topic-afold-[12]-output-line/;
+			/** What a turn's first call after both folds sends: the two summaries with their kept words, none of the folded output. */
+			const expectBothFolded = (variant: Variant) => {
+				const turnId = (n: number) => variant.foldToolResults[0].match(new RegExp(`^\\[([^\\]]+)\\] turn · .* · afold-work ${n} → work ${n} done$`, "m"))?.[1];
+				const [first, second] = [turnId(1), turnId(2)];
+				expect(first && second).toBeTruthy();
+				for (const call of [variant.foldRaw[3], variant.nextRaw[0]]) {
+					// Before the fold turn's prompt: its own listing still previews the output it folded.
+					const sent = call.slice(0, call.findIndex((message) => message.includes('"afold-fold'))).join("\n");
+					expect(sent).toContain("Done: first topic: wrote the parser");
+					expect(sent).toContain(`[User message ${first}:]\\nafold-work 1`);
+					expect(sent).toContain("Done: second topic: wrote the printer");
+					expect(sent).toContain(`[User message ${second}:]\\nafold-work 2`);
+					expect(FOLDED_OUTPUT.test(sent)).toBe(false);
+				}
+				expect(variant.folds.map((fold) => fold.keep)).toEqual([[first], [second]]);
+				expect(variant.foldToolResults[4]).toContain("The 4 messages of the folded topic, in order:");
+				expect(variant.foldToolResults[5]).toContain("The 4 messages of the folded topic, in order:");
+			};
+
+			it("folds in the same session after a compact stopped in flight, or before it started, with no resume and no second summary", () => {
+				const out = output<Out>("abort-compact-fold");
+				for (const name of ["inflight", "before", "prior"] as const) {
+					const variant = out[name];
+					expect(variant.outcomes.slice(-3)).toEqual(["aborted", "settled", "settled"]);
+					expect(variant.notices).toBe(1);
+					expect(variant.resumes).toBe(name === "prior" ? 1 : 0);
+					expect(variant.compactions).toBe(name === "prior" ? 1 : 0);
+					expect(variant.summaryRequests).toBe(name === "before" ? 0 : 1);
+					expectBothFolded(variant);
+				}
+				expectBothFolded(out.none);
+				// The stopped summary's answer, had it come late, changed nothing in the session.
+				expect(out.late).toEqual({ compactions: 0, entries: out.late.entriesBefore, entriesBefore: out.late.entriesBefore });
+			});
+
+			it("offers nothing from before a compaction that ran: that loss is the compaction's, not a fold's", () => {
+				const { complete } = output<Out>("abort-compact-fold");
+				expect(complete.compactions).toBe(1);
+				expect(complete.foldToolResults[0]).not.toContain("Finished turns, for context_fold");
+				expect(complete.folds).toEqual([]);
+			});
+
+			it("applies folds whose turns hold the system message pi records when the task's notes change, instead of queueing and dropping them", () => {
+				const { notes, agentMessages, agentMessagesNotes } = output<Out>("abort-compact-fold");
+				expect(notes.systemMessages).toBeGreaterThan(2);
+				expectBothFolded(notes);
+				// The coordinator's case: three peer messages with board snapshots, folded as one span with nothing kept.
+				for (const variant of [agentMessages, agentMessagesNotes]) {
+					expect(variant.folds).toHaveLength(1);
+					expect(variant.folds[0].entries).toHaveLength(12);
+					expect(variant.foldToolResults[2]).toContain("The 12 messages of the folded topic, in order:");
+					const call = variant.nextRaw[0];
+					expect(/topic-afold-[123]-output-line/.test(call.slice(0, call.findIndex((message) => message.includes('"afold-span'))).join("\n"))).toBe(false);
+				}
+				expect(agentMessagesNotes.edits.map((edit) => edit.targetId)).toEqual(agentMessagesNotes.folds[0].entries);
+			});
+		});
+
 		it("stores the edits append-only and keeps the raw history for the user", () => {
 			const out = output<Out>("context-edit");
 			expect(out.contextEdits.map((edit) => edit.replacement)).toEqual([
@@ -447,6 +609,39 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		});
 	});
 
+	describe("Luna summaries", () => {
+		type Run = { outcome: string; calls: string[][]; saved: unknown[][] };
+		const runs = () => output<Record<"own" | "manual" | "fallback" | "abort" | "auto", Run>>("luna-compact");
+		const luna = ["gpt-6.10-luna", "summary"];
+		const work = ["fake-compact", "work"];
+
+		it("routes only the summary and resumes on the original model", () => {
+			expect(runs().own).toEqual({ outcome: "settled", calls: [work, work, work, luna, work], saved: [[true, 25, luna[0]]] });
+		});
+
+		it("uses Luna for both parts of a manual split and saves combined usage once", () => {
+			expect(runs().manual).toEqual({ outcome: "settled", calls: [luna, luna], saved: [[true, 25, luna[0]], [true, 50, luna[0]]] });
+		});
+
+		it("falls back through pi after one rejected request, preserving the previous checkpoint", () => {
+			const regular = ["fake-compact", "summary"];
+			expect(runs().fallback).toEqual({ outcome: "settled", calls: [luna, regular, regular], saved: [[true, 25, luna[0]], [false, 50, null]] });
+		});
+
+		it("carries the file list from a Luna checkpoint through a later default compaction", () => {
+			expect(output<{ files: string[][] }>("luna-compact").files).toEqual([["chunks.txt"], ["chunks.txt"]]);
+		});
+
+		it("never falls back or appends a checkpoint after cancellation", () => {
+			expect(runs().abort).toEqual({ outcome: "aborted", calls: [work, work, work, luna], saved: [] });
+		});
+
+		it("uses Luna at the automatic threshold, leaving the tool loop on its own model", () => {
+			const read = ["fake-read-big", "work"];
+			expect(runs().auto).toEqual({ outcome: "settled", calls: [read, luna, read], saved: [[true, 25, luna[0]]] });
+		});
+	});
+
 	describe("H10b: soft and hard context limits, and the model's own compact", () => {
 		type Out = {
 			softMeters: string[][][];
@@ -458,13 +653,14 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			hard: { outcomes: string[]; compactions: number };
 			roomy: { outcomes: string[]; compactions: number };
 			own: { outcome: string; lastText: string; resumes: number; toolResults: string[]; summaries: string[]; askedWith: boolean[] };
+			ownRoomy: { outcome: string; lastText: string; toolResults: string[]; summaryAsks: number; compactions: number; resumes: number; notices: number };
 			ownStop: { outcome: string; compactions: number; notices: string[]; toldNext: boolean };
 			resume: { outcome: string; lastText: string; toolResults: string[]; compactions: number; resumes: number; users: number };
 			compactAsk: { asked: string | null; compactions: number; resumes: number; stopped: boolean };
 			compactPark: { parked: string[] | null; compactions: number; resumes: number; stopped: boolean };
 			midRun: { outcome: string; lastText: string; order: string[] };
 		};
-		const WORDS = " · over the 20% soft limit, pi compacts at 75%: before a step that could reach 75%, free space with context_edit or context_fold, or compact (keep goal, constraints, progress, next step)";
+		const WORDS = " · over the 20% soft limit, pi compacts at 75%: before more work, one batched context_edit/context_fold of stale bulky output and finished topics toward 9% (9); compact only as last resort";
 		const percentOf = (line: string) => Number(line.match(/\((\d+)%\)/)?.[1] ?? Number.NaN);
 
 		it("names the soft limit on every line at or above it, the first call after each user message included, and on no other", () => {
@@ -479,7 +675,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 
 		it("repeats the words on every call of a turn that stays above the limit, and keeps each earlier line as sent", () => {
 			const { repeatMeters } = output<Out>("context-limits");
-			const words = WORDS.replace("over the 20%", "over the 10%");
+			const words = WORDS.replace("over the 20%", "over the 10%").replace("toward 9% (9)", "toward 4% (4)");
 			const calls = repeatMeters.flat();
 			calls.slice(1).forEach((meters, index) => expect(meters.slice(0, calls[index].length)).toEqual(calls[index]));
 			const last = calls[calls.length - 1] as string[];
@@ -509,12 +705,12 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect((calls[calls.length - 1] as string[]).filter((line) => line.endsWith(WORDS)).length).toBeGreaterThan(0);
 			// One entry per change, the first with what came before it; unchanged limits add none.
 			expect(changed.records).toEqual([
-				{ soft: 0.2, compactsAt: 0.75, repeat: true, words: 2, before: { soft: 0.2, compactsAt: 0.75 } },
-				{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 2 },
+				{ soft: 0.2, compactsAt: 0.75, repeat: true, words: 3, before: { soft: 0.2, compactsAt: 0.75 } },
+				{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 3 },
 			]);
 			expect(changed.softRecords).toBe(1);
 			// Under the defaults the lines before the first entry keep the old 60 % default they were written with.
-			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 2, before: { soft: 0.6, compactsAt: 0.75 } }]);
+			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 3, before: { soft: 0.6, compactsAt: 0.75 } }]);
 			expect(changed.users).toEqual(["one", "two", "three"]);
 		});
 
@@ -530,7 +726,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
 			expect(wide.before).toEqual({ soft: 0.6, compactsAt: 0.85 });
 			// 272k: no family default (review 2697 N2), so 70/85, or the account's values.
-			expect(only(astra.mini)).toEqual({ soft: 0.7, compactsAt: 0.85, repeat: true, words: 2, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(only(astra.mini)).toEqual({ soft: 0.7, compactsAt: 0.85, repeat: true, words: 3, before: { soft: 0.6, compactsAt: 0.85 } });
 			expect(only(astra.miniAccount)).toMatchObject({ soft: 0.5, compactsAt: 0.6 });
 			expect(only(astra.account).soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(only(astra.override)).toMatchObject({ soft: 0.3, compactsAt: 0.4 });
@@ -539,10 +735,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		it("records each window's limits as one conversation moves between 272k and 1.05M, and resends each model the lines it saw unchanged", () => {
 			const { astra, astraSwitchMeters } = output<Out>("context-limits");
 			const [mini, wide, ...back] = astra.switch as { soft: number; compactsAt: number; before?: unknown }[];
-			expect(mini).toEqual({ soft: 0.7, compactsAt: 0.85, repeat: true, words: 2, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(mini).toEqual({ soft: 0.7, compactsAt: 0.85, repeat: true, words: 3, before: { soft: 0.6, compactsAt: 0.85 } });
 			expect(wide.soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
-			expect(back).toEqual([{ soft: 0.7, compactsAt: 0.85, repeat: true, words: 2 }, wide]);
+			expect(back).toEqual([{ soft: 0.7, compactsAt: 0.85, repeat: true, words: 3 }, wide]);
 			// Lines render against the window in use, so each model's own requests extend each other; its cache is its own.
 			for (const turns of [[0, 2], [1, 3]]) {
 				const calls = turns.flatMap((index) => astraSwitchMeters[index]);
@@ -572,6 +768,17 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(own.summaries[0]).toContain("Summary: the user asked twice");
 			expect(own.askedWith.length).toBeGreaterThan(0);
 			expect(own.askedWith).not.toContain(false);
+		});
+
+		it("declines the model's compact while the context has ample room: no summary, no stop, no resume, the work goes on", () => {
+			const { ownRoomy } = output<Out>("context-limits");
+			expect(ownRoomy).toMatchObject({ outcome: "settled", lastText: "done", summaryAsks: 0, compactions: 0, resumes: 0, notices: 0 });
+			// Both calls are declined before anything promises a stop, and each says how much room is left.
+			expect(ownRoomy.toolResults).toHaveLength(2);
+			for (const line of ownRoomy.toolResults) {
+				expect(line).toMatch(/^compact: compact declined, nothing is queued: the context holds \d+ tokens and pi compacts past 109k/);
+				expect(line).toContain("send /compact, which always runs");
+			}
 		});
 
 		it("resumes the agent in the same turn after its own compact: a chunked read goes on from the line the summary saved", () => {
@@ -1611,7 +1818,19 @@ describe("ask_user (H4b-1)", () => {
 		changes: unknown[];
 		startsWhileAsked: number;
 		queuedWhileAsked: number;
-		after: { question: HarnessConversation["question"]; queued: number; messages: ({ role: "user"; text: string } | { role: "assistant"; blocks: unknown[] })[] };
+		beside: {
+			questionWhileRunning: HarnessConversation["question"];
+			questionAfter: HarnessConversation["question"];
+			sent: { role: string; text: string }[];
+			requests: number;
+			asked: { args: unknown; result?: { text: string; isError: boolean } }[];
+			reply: string;
+			board: unknown;
+		}[];
+		queuedBeside: number;
+		answered: { answered: boolean };
+		answerSent: { role: string; text: string }[];
+		after: { question: HarnessConversation["question"]; queued: number; messages: ({ role: "user"; text: string; question?: { kind: string; toolCallId: string } } | { role: "assistant"; blocks: unknown[] })[] };
 	};
 
 	it("ends the turn on the question in one model request, and blocks the call batched with it", () => {
@@ -1738,10 +1957,53 @@ describe("ask_user (H4b-1)", () => {
 		const out = output<AskOut>("ask-user");
 		expect(out.startsWhileAsked).toBe(1);
 		expect(out.queuedWhileAsked).toBe(1);
+		// The user's own messages beside the question went; the peer's still waited for the answer.
+		expect(out.queuedBeside).toBe(1);
+		expect(out.answered).toEqual({ answered: true });
 		expect(out.after.question).toBeNull();
 		expect(out.after.queued).toBe(0);
-		expect(out.after.messages.filter((m) => m.role === "user").map((m) => (m as { text: string }).text)).toEqual(["set up a database", "Postgres", "a peer's message"]);
-		expect(out.after.messages[3]).toMatchObject({ role: "assistant", blocks: [{ kind: "text", text: "You answered: Postgres" }] });
+		expect(out.after.messages.filter((m) => m.role === "user").map((m) => (m as { text: string }).text)).toEqual(["set up a database", "unrelated: which branch are you on?", "Postgres", "ask again: and the port?", "SQLite", "a peer's message"]);
+	});
+
+	it("sends the user's message beside the waiting question to the model now, marked as not the answer, and keeps the question", () => {
+		const out = output<AskOut>("ask-user");
+		const toolCallId = out.question?.toolCallId;
+		for (const [index, typed] of ["unrelated: which branch are you on?", "Postgres"].entries()) {
+			const turn = out.beside[index];
+			expect(turn.requests).toBe(1);
+			// What the model received last: the user's words as typed, then dev3's note naming the question.
+			expect(turn.sent[1]).toEqual({ role: "user", text: typed });
+			expect(turn.sent[2]).toEqual({ role: "user", text: expect.stringContaining('is not their answer to your question "Which database should I set up?". That question stays open') });
+			expect(turn.questionWhileRunning).toEqual(out.question);
+			expect(turn.questionAfter).toEqual(out.question);
+		}
+		const replies = out.after.messages.filter((m) => m.role === "assistant").map((m) => (m as { blocks: { kind: string; text?: string }[] }).blocks.find((block) => block.kind === "text")?.text);
+		expect(replies.slice(1)).toEqual(["Not the answer: unrelated: which branch are you on?", "Not the answer: Postgres", undefined, expect.stringContaining("Not the answer: ask again"), "You answered: SQLite", expect.any(String)]);
+		// The card stays in Has Questions on the same question, with no second alert for it.
+		expect(out.beside.map((turn) => turn.board)).toEqual(Array(3).fill({ kind: "ended", outcome: "settled", question: FAKE_ASK_QUESTION.question, carried: true }));
+		// The card's answer, past other messages, goes marked as the answer to that question.
+		expect(out.answerSent).toEqual([{ role: "user", text: "SQLite" }, { role: "user", text: '[dev3] The user\'s message above is their answer to your question "Which database should I set up?".' }]);
+		// The transcript reads the notes back, so the view tells a message beside the question from its answer.
+		expect(out.after.messages.filter((m) => m.role === "user").map((m) => (m as { question?: unknown }).question)).toEqual([
+			undefined,
+			{ kind: "aside", toolCallId },
+			{ kind: "aside", toolCallId },
+			{ kind: "aside", toolCallId },
+			{ kind: "answer", toolCallId },
+			undefined,
+		]);
+	});
+
+	it("refuses a second question while the first waits: the model is told so, goes on, and the first question stays", () => {
+		const out = output<AskOut>("ask-user");
+		const turn = out.beside[2];
+		const refusal = askUserWaitingReason(FAKE_ASK_QUESTION.question);
+		expect(turn.asked).toEqual([{ args: FAKE_ASK_SECOND_QUESTION, result: expect.objectContaining({ isError: true, text: refusal }) }]);
+		// One request asked, the next one heard the refusal and replied: the run did not end on the second question.
+		expect(turn.requests).toBe(2);
+		expect(turn.reply).toBe(`Not the answer: ask again: and the port? · told: ${refusal}`);
+		expect(turn.questionWhileRunning).toEqual(out.question);
+		expect(turn.questionAfter).toEqual(out.question);
 	});
 });
 
@@ -1927,5 +2189,56 @@ describe("dev3 harness sign-in (H4d)", () => {
 		expect(result.homeEntries).toEqual([]);
 		expect(result.agentDirEntries).toEqual(["auth.json", "models.json"]);
 		expect(result.rootEntries).not.toContain("pi-accounts.json");
+	});
+});
+
+describe("taking a pending steer back against a real pi", () => {
+	interface RecallOut {
+		between: { steered: string; recall: { status: string; message?: { text: string; pastes: string[] } }; queueAfterRecall: number; reached: boolean; requests: number; delivered: string[]; undelivered: boolean; runs: number; stored: string[] };
+		adjacent: { recall: string; delivered: string[]; keptReached: boolean; awayReached: boolean; peerReached: boolean; stored: string[] };
+		late: { recall: { status: string }; reached: boolean; delivered: string[]; runs: number };
+		early: { recall: string; reached: boolean; runs: number; delivered: string[] };
+	}
+	const out = () => output<RecallOut>("recall-steer");
+
+	it("hands the steer back whole and the model never receives it, in this run or a later one", () => {
+		const { between } = out();
+		expect(between.steered).toBe("steered");
+		expect(between.recall).toEqual({ status: "recalled", message: { text: "steer: recalled words\n  second line", pastes: [], images: [] } });
+		expect(between.queueAfterRecall).toBe(0);
+		// The run went on to its next request after the bash call: the steer would have ridden on it.
+		expect(between.requests).toBeGreaterThanOrEqual(2);
+		expect(between.reached).toBe(false);
+		expect(between.delivered).toEqual([]);
+		expect(between.undelivered).toBe(true);
+		expect(between.runs).toBe(1);
+		expect(between.stored).toEqual(["work on it"]);
+	});
+
+	it("keeps the other steer and the peer's message going, only the recalled one stays away", () => {
+		const { adjacent } = out();
+		expect(adjacent.recall).toBe("recalled");
+		expect(adjacent.delivered).toEqual(["steer: keep this one"]);
+		expect(adjacent.keptReached).toBe(true);
+		expect(adjacent.peerReached).toBe(true);
+		expect(adjacent.awayReached).toBe(false);
+		expect(adjacent.stored).not.toContain("steer: take this back");
+	});
+
+	it("says delivered once pi took the steer, and the agent got it exactly once", () => {
+		// Asked once the steer landed: the run may already have ended, and the answer is the same.
+		const { late } = out();
+		expect(late.recall).toEqual({ status: "delivered" });
+		expect(late.reached).toBe(true);
+		expect(late.delivered).toEqual(["steer: already read"]);
+		expect(late.runs).toBe(1);
+	});
+
+	it("takes back a steer buffered while the session loads before pi ever sees it", () => {
+		const { early } = out();
+		expect(early.recall).toBe("recalled");
+		expect(early.reached).toBe(false);
+		expect(early.delivered).toEqual([]);
+		expect(early.runs).toBe(1);
 	});
 });

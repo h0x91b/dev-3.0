@@ -1,3 +1,4 @@
+import type { ChatHandoff } from "./harness-chats";
 import type { HarnessSignInKind } from "./harness-accounts";
 
 /**
@@ -250,6 +251,8 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				edited?: true;
 				/** The user steered the running turn with it: pi took it in at a step boundary, mid-run. */
 				steered?: true;
+				/** What dev3 told the agent it is to the waiting `ask_user` question: sent beside it, or its answer. */
+				question?: { kind: "aside" | "answer"; toolCallId: string };
 		  }
 		| {
 				role: "assistant";
@@ -367,6 +370,11 @@ export interface HarnessUsage {
 	replies: number;
 	/** Roughly what the agent's own context edits took out of its context (H10a), over the whole active branch. */
 	freedTokens: number;
+	/**
+	 * Roughly what the edits committed since the newest reply took out of `contextTokens`: the context now is about
+	 * their difference, an estimate until the next reply measures it again. 0 when there are none, or no context.
+	 */
+	contextFreed: number;
 }
 
 /** What a running turn is busy with besides its calls: pi compacting the context, or waiting to retry a failed request. */
@@ -471,10 +479,27 @@ export interface HarnessQueuedMessage {
 	images: HarnessPromptImage[];
 }
 
+/**
+ * The user took a pending steer back. `recalled`: it can never reach the agent, and here it is whole; `delivered`: the
+ * agent already read it; `gone`: it no longer waits (sent in a later turn, or removed).
+ */
+export type HarnessSteerRecall = { status: "recalled"; message: HarnessQueuedMessage } | { status: "delivered" } | { status: "gone" };
+
 /** How many of the newest run starts the host sends and the view keeps: an older run settled long ago. */
 export const MAX_RUN_STARTS = 50;
 
+export interface HarnessRecovery {
+	runId: string;
+	action: "retry" | "review";
+	reason: "interrupted" | "worker" | "provider" | "failed" | "shutdown" | "auth" | "rejected";
+	/** Only before the actual user entry exists. The renderer never feeds this preview back to the worker. */
+	preview?: { text: string; at: string; parts?: HarnessUserPart[]; images: number };
+	retries: number;
+}
+
 export interface HarnessConversation {
+	handoff?: ChatHandoff & { summary?: string };
+	recovery?: HarnessRecovery;
 	/** The newest messages only, oldest first. */
 	messages: HarnessTranscriptMessage[];
 	/** Older messages exist that `messages` leaves out. */
@@ -548,7 +573,8 @@ export interface HarnessSubagentTranscript {
 
 export type HarnessConversationEvent = HarnessConversationEventBase &
 	(
-		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; images?: number; compact?: true; replaces?: string }
+		/** `question`: the `ask_user` question the turn was sent beside, still waiting while it runs. */
+		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; images?: number; compact?: true; replaces?: string; question?: HarnessQuestion }
 		| { kind: "assistant-delta"; delta: string }
 		| { kind: "thinking-delta"; delta: string }
 		/** The thinking just streamed ended: its time goes on the last thinking block, added up when two stream as one. */

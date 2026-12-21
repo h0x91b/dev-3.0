@@ -1,7 +1,10 @@
+import { HarnessIcon } from "./HarnessIcon";
 import { memo, useContext, useEffect, useId, useState } from "react";
 import type { HarnessSubagentTranscript, HarnessSubagentUsage, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
+import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
+import { HARNESS_FIT } from "./column";
 import { formatTokens, formatUsd } from "./composer-commands";
 import { OpenToolsContext, ToolCard, type ToolCardProps, type ToolState } from "./HarnessBlocks";
 import { InlineToolsContext, ItemScopeContext, itemPanelId, openHarnessItem, publishHarnessItem, scopedItemId, subagentItemId, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
@@ -11,15 +14,13 @@ type Verdict = "running" | "done" | "stopped" | "failed" | "no-result";
 
 const VERDICT_TONE: Record<Verdict, string> = { running: "text-accent", done: "text-agent", stopped: "text-warning-strong", failed: "text-danger", "no-result": "text-fg-muted" };
 
-const VERDICT_PATH: Record<Exclude<Verdict, "running">, string> = { done: "M3.5 8.5l3 3 6-7", failed: "M4.5 4.5l7 7M11.5 4.5l-7 7", stopped: "M5 5h6v6H5z", "no-result": "M4.5 8h7" };
+const VERDICT_ICON = { done: "check-check", failed: "triangle-alert", stopped: "circle-stop", "no-result": "circle-minus" } as const;
 
 /** How a child ended, as a small mark beside its word: the card's colour stays the subagent's own. */
 function VerdictMark({ verdict }: { verdict: Verdict }) {
 	if (verdict === "running") return <span aria-hidden="true" className="size-3 shrink-0 rounded-full border-2 border-accent/25 border-t-accent motion-safe:animate-spin" />;
 	return (
-		<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3.5 shrink-0 ${VERDICT_TONE[verdict]}`} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-			<path d={VERDICT_PATH[verdict]} />
-		</svg>
+		<HarnessIcon name={VERDICT_ICON[verdict]} className={`size-3.5 shrink-0 ${VERDICT_TONE[verdict]}`} />
 	);
 }
 
@@ -163,12 +164,7 @@ function SubagentHeadline({ view, trailing }: { view: SubagentView; trailing?: R
 		<>
 			{/* One line, as the mockup: the label keeps its length up to 60% of the row, then the facts truncate first. */}
 			<span className="flex min-w-0 max-w-[60%] flex-none items-center gap-2 max-sm:max-w-[45%]">
-				<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5 shrink-0 text-agent" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-					<circle cx="4.5" cy="3.5" r="1.5" />
-					<circle cx="11.5" cy="3.5" r="1.5" />
-					<circle cx="8" cy="12.5" r="1.5" />
-					<path d="M4.5 5v1.5A1.5 1.5 0 0 0 6 8h4a1.5 1.5 0 0 0 1.5-1.5V5M8 8v3" />
-				</svg>
+				<HarnessIcon name="bot" className="size-3.5 shrink-0 text-agent" />
 				<span className="shrink-0 rounded-full bg-agent/15 px-2 py-px text-micro font-semibold text-agent">{t("harnessSubagent.kind")}</span>
 				<span className="min-w-0 flex-1 truncate text-sm font-semibold text-fg" data-testid="harness-subagent-label">{label}</span>
 			</span>
@@ -232,7 +228,9 @@ function SubagentBody({ view, projectId, taskId, fill = false }: { view: Subagen
 			{answer && (
 				<div className="min-w-0">
 					<h4 className="text-xs font-medium text-fg-3">{t("harnessSubagent.answer")}</h4>
-					<p className={`mt-1 ${answerBox} whitespace-pre-wrap break-words text-xs leading-relaxed text-fg-2`} data-testid="harness-subagent-answer">{answer}</p>
+					<div className={`mt-1 min-w-0 ${answerBox}`} data-testid="harness-subagent-answer">
+						<HarnessReplyMarkdown body={answer} projectId={projectId} taskId={taskId} compact="answer" />
+					</div>
 				</div>
 			)}
 		</>
@@ -298,7 +296,7 @@ export const SubagentCard = memo(function SubagentCard(props: ToolCardProps) {
 	);
 	return (
 		<section
-			className={`min-w-0 rounded-xl text-sm ${selected ? "bg-accent/10 shadow-[0_0_0_1px_rgb(var(--accent)/0.5)]" : "bg-agent/5 shadow-[0_0_0_1px_rgb(var(--agent)/0.35)]"}`}
+			className={`${HARNESS_FIT} rounded-xl text-sm ${selected ? "bg-accent/10 shadow-[0_0_0_1px_rgb(var(--accent)/0.5)]" : "bg-agent/5 shadow-[0_0_0_1px_rgb(var(--agent)/0.35)]"}`}
 			data-testid="harness-subagent"
 			data-subagent-id={subagentId}
 			data-subagent-card={cardKey}

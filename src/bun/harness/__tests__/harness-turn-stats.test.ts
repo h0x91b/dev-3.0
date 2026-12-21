@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HarnessUsage } from "../../../shared/harness-conversation";
 import { LiveUsage, TrailingThrottle, TurnStatsTracker } from "../turn-stats";
 
-const usage = (replies: number): HarnessUsage => ({ tokens: { input: replies, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: replies, model: null, costUsd: null, subscription: false, replies, freedTokens: 0 });
+const usage = (replies: number): HarnessUsage => ({ tokens: { input: replies, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: replies, model: null, costUsd: null, subscription: false, replies, freedTokens: 0, contextFreed: 0 });
 
 describe("LiveUsage", () => {
 	it("never overlaps reads: calls that end during one get exactly one more read after it", async () => {
@@ -95,6 +95,18 @@ describe("TurnStatsTracker", () => {
 		// An edit or a new session: the total shrank, so the difference means nothing.
 		tracker.sessionRead(read(100, 1), read(40, 0.4));
 		expect(tracker.snapshot()).toMatchObject({ tokens: { input: 3, output: 1 }, costUsd: 0.01 });
+	});
+
+	it("reports only the remaining backoff when a window reloads on a different clock", () => {
+		let now = 42_000;
+		const tracker = new TurnStatsTracker(() => now, () => false);
+		tracker.setPhase({ kind: "retrying", attempt: 3, maxAttempts: 3, delayMs: 4000 });
+		now += 2500;
+		expect(tracker.snapshot().phase).toMatchObject({ attempt: 3, delayMs: 1500 });
+		now += 2000;
+		expect(tracker.snapshot().phase).toMatchObject({ delayMs: 0 });
+		tracker.setPhase(undefined);
+		expect(tracker.snapshot().phase).toBeUndefined();
 	});
 
 	it("reports a wait still open, and drops the phase from the final numbers", () => {

@@ -1,3 +1,5 @@
+Partly superseded on 2026-12-21 by `decisions/2026/12/21/persist-board-and-sidebar-filter-query.md`: the query is no longer in memory only; it persists in localStorage beside the Active | All choice.
+
 # Board Active | All switch replaces status-token persistence
 
 ## Context

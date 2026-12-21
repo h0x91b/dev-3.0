@@ -4,6 +4,7 @@ import { type AgentMessageSource, getTaskTitle, type Project, type ScheduledMess
 import { type AgentSessionRecord, latestAgentLaunch } from "./agent-session-receipts";
 import * as data from "./data";
 import { taskDir } from "./git";
+import { routesToHarness } from "./harness-sender";
 import { createLogger } from "./logger";
 import { sendMessageImmediately } from "./scheduled-message-scheduler";
 // Push via the barrel, not ./rpc-handlers/shared — see the note in
@@ -36,20 +37,23 @@ export function handoffReportsDir(project: Parameters<typeof taskDir>[0], task: 
  * File-based reporting is the DEFAULT, not a coordinator's private convention:
  * a report is long, and a long body typed into a pane can lose its head
  * (issue #1608), while a path is a handful of bytes that always arrives whole.
- * Before this, every coordinator sent the same instruction by hand after every
- * single launch.
+ * A launcher in a dev3 conversation takes any message whole, so it gets the other
+ * reason the file is worth it: the report outlives the session. Before this, every
+ * coordinator sent the same instruction by hand after every single launch.
  *
  * `launcherNote` is the launcher's own standing text (`--handoff-file`), appended
  * verbatim — it never replaces the default above it.
  */
-export function buildHandoffMessage(reportsDir: string, launcherNote?: string | null): string {
+export function buildHandoffMessage(reportsDir: string, launcherNote?: string | null, launcherReadsWhole = false): string {
+	const why = launcherReadsWhole
+		? "the file outlives this session and can be read again."
+		: "a short message always arrives whole, a long one can lose its head.";
 	const parts = [
 		"You were started by the agent working on the task above, not by a human. " +
 		"Your task description is the brief; you own how to carry it out.",
 		`Report progress and your final result as a FILE under ${reportsDir}/ , then message back ` +
-		"only its absolute path plus one line saying what it is — a short message always arrives whole, " +
-		"a long one can lose its head. Questions and one-line status still go straight in a message, " +
-		"with the envelope's reply command when it carries one.",
+		`only its absolute path plus one line saying what it is — ${why} Questions and one-line status ` +
+		"still go straight in a message, with the envelope's reply command when it carries one.",
 	];
 	const note = launcherNote?.trim();
 	if (note) parts.push(`Standing instructions from your launcher:\n${note}`);
@@ -203,6 +207,23 @@ function waitsForSessionCapture(pane: { agentCmd?: string; agentFamily?: Paramet
 	return !!pane.agentCmd && getAgentAdapter(pane.agentCmd, pane.agentFamily ?? undefined).readyEvidence === "session-capture";
 }
 
+/**
+ * Whether the child's replies land in a dev3 conversation: the launching chat itself, or
+ * the task's primary when no agent of it was proven. A terminal agent, or an unreadable
+ * board, keeps the terminal wording.
+ */
+async function launcherReadsWhole(source: AgentMessageSource): Promise<boolean> {
+	if (source.chatId) return true;
+	if (source.agent) return false;
+	try {
+		const { resolveTaskAcrossProjects } = await import("./cli-socket/task-resolution");
+		const launcher = (await resolveTaskAcrossProjects(source.taskId))?.task;
+		return !!launcher && routesToHarness(launcher, { kind: "agent" });
+	} catch {
+		return false;
+	}
+}
+
 async function sendHandoff(
 	project: Project,
 	task: Task,
@@ -212,7 +233,7 @@ async function sendHandoff(
 	// Not held: this is the first thing a just-booted agent hears, into a pane
 	// nobody has typed into yet. Waiting for it to "go quiet" would leave the
 	// child sitting idle for the whole window with the launcher watching.
-	const body = buildHandoffMessage(handoffReportsDir(project, task), opts.launcherNote);
+	const body = buildHandoffMessage(handoffReportsDir(project, task), opts.launcherNote, await launcherReadsWhole(opts.source));
 	await sendMessageImmediately(task, body, target, opts.source, {
 		hold: false,
 		subject: HANDOFF_SUBJECT,

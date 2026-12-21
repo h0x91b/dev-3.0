@@ -16,6 +16,7 @@ import {
 } from "../shared/terminal-backend-identity";
 import { createLogger } from "./logger";
 import { DEV3_HOME, OPS_DIR } from "./paths";
+import { serializeTaskIndex, taskIndexPath } from "../shared/task-context-index";
 import { atomicWriteFile } from "./atomic-write";
 import { detectClonePaths } from "./cow-clone";
 import { withFileLock } from "./file-lock";
@@ -1021,6 +1022,13 @@ async function rawSaveTasks(
 	// reads the file exactly as before.
 	await atomicWriteFile(file, JSON.stringify(split.tasks));
 	tasksCache.delete(file);
+	// Publish under the same board lock. A crash or older writer leaves a stale
+	// index that readers reject by file identity.
+	try {
+		await atomicWriteFile(taskIndexPath(file), serializeTaskIndex(file, split.tasks));
+	} catch (err) {
+		log.warn("Could not refresh CLI task index", { projectId: project.id, err });
+	}
 	rememberHarnessTaskIds(project.id, tasks.filter(isDev3Variant).map((task) => task.id));
 	log.info(`Saved ${tasks.length} task(s)`, { projectId: project.id });
 	notifyBoardChanged(project.id);
@@ -1464,7 +1472,7 @@ export async function deleteTask(
 		const filtered = tasks.filter((t) => t.id !== taskId);
 		await rawSaveTasks(project, filtered);
 		// After the record: a crash in between leaves an orphan folder, never a task without its conversation.
-		if (tasks.some((t) => t.id === taskId && isDev3Variant(t))) await removeDev3TaskFolder(project, taskId);
+		if (tasks.some((t) => t.id === taskId && (isDev3Variant(t) || t.harnessChats?.length))) await removeDev3TaskFolder(project, taskId);
 	});
 }
 
@@ -1604,7 +1612,7 @@ export async function moveTaskToProject(
 			targetTasks.push(moved);
 
 			// The conversation goes first: a crash after it leaves a copy behind, never a task without its conversation.
-			const dev3Folder = isDev3Variant(source) && existsSync(dev3TaskFolder(sourceProject, taskId));
+			const dev3Folder = (isDev3Variant(source) || source.harnessChats?.length) && existsSync(dev3TaskFolder(sourceProject, taskId));
 			if (dev3Folder) await cp(dev3TaskFolder(sourceProject, taskId), dev3TaskFolder(targetProject, taskId), { recursive: true, force: false });
 			await rawSaveTasks(targetProject, targetTasks);
 

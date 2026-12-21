@@ -1,3 +1,4 @@
+import type { HarnessChat } from "../harness-chats";
 import type { TaskOrigin } from "./task-origin";
 import type { TerminalBackendIdentity } from "../terminal-backend-identity";
 import type { AccountPickReason } from "../account-routing";
@@ -72,6 +73,10 @@ export interface CloneFailure {
 }
 
 export interface Task {
+	/** Additional conversations share this task's worktree. The terminal registry stays intact for resume. */
+	harnessChats?: HarnessChat[];
+	/** Absent or null leaves the terminal main in charge. Selecting a view never writes this. */
+	primaryChatId?: string | null;
 	id: string;
 	seq: number;
 	projectId: string;

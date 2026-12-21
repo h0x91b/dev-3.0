@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import { clipToolArgs, fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "../turn";
+import { QUESTION_NOTE_TYPE } from "../question-note";
 import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON } from "../approvals";
 import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, readUserMessageImage, readUserMessageText, subagentFileIn, withoutQuestionCuts } from "../transcript";
 import { SUBAGENT_DIR } from "../protocol";
@@ -475,6 +476,28 @@ describe("withoutQuestionCuts (review 2576 B1)", () => {
 		]);
 		expect((await readHarnessTranscript(dir, SESSION)).map((message) => message.id)).toEqual(["u1", "a1"]);
 	});
+
+	it("marks a message sent beside a waiting question, and its later answer, from dev3's notes after them", async () => {
+		const note = (id: string, parentId: string, kind: string, n: number, customType = QUESTION_NOTE_TYPE) =>
+			JSON.stringify({ type: "custom_message", customType, content: "[dev3] …", display: false, details: { kind, toolCallId: "q" }, id, parentId, timestamp: at(n) });
+		const dir = session([
+			header,
+			user("u1", null, "set it up"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "q", name: "ask_user", arguments: { question: "Which?", options: ["a", "b"] } }], { stopReason: "toolUse" }),
+			JSON.stringify({ type: "message", id: "r", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "q", content: [{ type: "text", text: "shown" }] } }),
+			user("u2", "r", "a", 4),
+			note("n2", "u2", "aside", 4),
+			assistant("a2", "n2", [{ type: "text", text: "noted" }], {}, 5),
+			user("u3", "a2", "b", 6),
+			note("n3", "u3", "answer", 6),
+			assistant("a3", "n3", [{ type: "text", text: "b it is" }], {}, 7),
+			user("u4", "a3", "thanks", 8),
+			note("n4", "u4", "aside", 8, "someone.else"),
+		]);
+		const messages = await readHarnessTranscript(dir, SESSION);
+		expect(messages.map((message) => message.id)).toEqual(["u1", "a1", "u2", "a2", "u3", "a3", "u4"]);
+		expect(messages.map((message) => (message.role === "user" ? (message.question ?? null) : "-"))).toEqual([null, "-", { kind: "aside", toolCallId: "q" }, "-", { kind: "answer", toolCallId: "q" }, "-", null]);
+	});
 });
 
 describe("compaction and skill commands in the transcript (H8 item 6)", () => {
@@ -520,6 +543,7 @@ describe("readHarnessUsage (/usage)", () => {
 			subagentOnSubscription: false,
 			replies: 2,
 			freedTokens: 0,
+			contextFreed: 0,
 		});
 	});
 
@@ -531,7 +555,7 @@ describe("readHarnessUsage (/usage)", () => {
 	});
 
 	it("is empty with no session file", async () => {
-		expect(await readHarnessUsage(mkdtempSync(join(tmpdir(), "harness-usage-")), SESSION)).toEqual({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, apiCost: 0, subagentOnSubscription: false, replies: 0, freedTokens: 0 });
+		expect(await readHarnessUsage(mkdtempSync(join(tmpdir(), "harness-usage-")), SESSION)).toEqual({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, apiCost: 0, subagentOnSubscription: false, replies: 0, freedTokens: 0, contextFreed: 0 });
 	});
 
 	it("counts what a compaction and a branch summary spent on the reply before them, and a `usage` entry on its own provider (review 2669 S1, review 2671 nit 2)", async () => {
@@ -998,5 +1022,80 @@ describe("tool and thinking times (parity slice 6)", () => {
 			["c2", 20, 0],
 			["c3", 1_500, 127],
 		]);
+	});
+});
+
+describe("the context the agent's edits freed since the newest reply (live meter)", () => {
+	const measured = (total: number) => ({ usage: { input: total, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: total, cost: { total: 0 } } });
+	const withheld = { usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { total: 0 } } };
+	const result = (id: string, parentId: string, toolCallId: string, text: string) =>
+		JSON.stringify({ type: "message", id, parentId, timestamp: at(3), message: { role: "toolResult", toolCallId, toolName: "read", content: [{ type: "text", text }] } });
+	const edit = (id: string, parentId: string, targetId: string, replacement: string | null) =>
+		JSON.stringify({ type: "context_edit", id, parentId, timestamp: at(4), targetId, replacement: replacement === null ? null : { content: [{ type: "text", text: replacement }] } });
+	const call = (id: string, name = "read") => ({ type: "toolCall", id, name, arguments: {} });
+	// 100 tokens each by the tools' count (400 chars), a 10-token reply text.
+	const big = "x".repeat(400);
+	const before = [
+		header,
+		user("u1", null, "Go"),
+		assistant("a1", "u1", [call("c1")], measured(1_000)),
+		result("r1", "a1", "c1", big),
+		assistant("a2", "r1", [{ type: "text", text: "y".repeat(40) }, call("c2")], measured(1_200)),
+		result("r2", "a2", "c2", big),
+		assistant("a3", "r2", [call("c3", "context_edit")], measured(5_000)),
+		result("x3", "a3", "c3", "Queued 3 edits"),
+	];
+	// The batch a3 asked for, committed at its step's end: r1 shortened (frees 98), a2 dropped with r2 (10 + 2 + 100).
+	const batch = [edit("e1", "x3", "r1", "short"), edit("e2", "e1", "a2", null), edit("e3", "e2", "r2", null)];
+	const read = async (lines: string[]) => {
+		const usage = await readHarnessUsage(session(lines), SESSION);
+		return { contextTokens: usage.contextTokens, contextFreed: usage.contextFreed };
+	};
+
+	it("is nothing before an edit is committed: a queued or refused edit writes no entry", async () => {
+		expect(await read(before)).toEqual({ contextTokens: 5_000, contextFreed: 0 });
+	});
+
+	it("counts a committed batch against the reply that measured the context", async () => {
+		const { contextTokens, contextFreed } = await read([...before, ...batch]);
+		expect(contextTokens).toBe(5_000);
+		// a2's text and call: 40 + "read{}".length = 46 chars, 12 tokens.
+		expect(contextFreed).toBe(98 + 12 + 100);
+	});
+
+	it("adds a later edit while the next usage is withheld, each entry once, from its size at the measure", async () => {
+		const lines = [
+			...before,
+			...batch,
+			// A reply that reported no usage (and so measured nothing), a refused edit that committed nothing, another reply.
+			assistant("a4", "e3", [call("c4", "context_edit")], withheld),
+			result("x4", "a4", "c4", "Nothing was edited"),
+			assistant("a5", "x4", [call("c5", "context_edit")], withheld),
+			result("x5", "a5", "c5", "Queued 2 edits"),
+			// r1 dropped after its shortening: 100 freed in all, not 98 + 2. x4 is newer than the measure: never counted in it.
+			edit("e4", "x5", "a1", null),
+			edit("e5", "e4", "r1", null),
+			edit("e6", "e5", "x4", "x"),
+		];
+		// a1's call ("read{}") is 2 tokens.
+		expect(await read(lines)).toEqual({ contextTokens: 5_000, contextFreed: 100 + 12 + 100 + 2 });
+	});
+
+	it("drops the estimate once a reply measures the context again, so nothing is taken off twice", async () => {
+		const lines = [...before, ...batch, assistant("a4", "e3", [{ type: "text", text: "done" }], measured(4_790))];
+		expect(await read(lines)).toEqual({ contextTokens: 4_790, contextFreed: 0 });
+	});
+
+	it("frees nothing when no context is known, and leaves pi's omission of a failed attempt out", async () => {
+		const compacted = [...before, ...batch, JSON.stringify({ type: "compaction", id: "k", parentId: "e3", timestamp: at(5), summary: "s", firstKeptEntryId: "u1", tokensBefore: 5_000 })];
+		expect(await read(compacted)).toEqual({ contextTokens: null, contextFreed: 0 });
+		const omitted = [
+			...before,
+			assistant("f1", "x3", [call("cf")], { stopReason: "error", errorMessage: "overloaded", ...withheld }),
+			result("rf", "f1", "cf", big),
+			edit("o1", "rf", "f1", null),
+			edit("o2", "o1", "rf", null),
+		];
+		expect(await read(omitted)).toEqual({ contextTokens: 5_000, contextFreed: 0 });
 	});
 });

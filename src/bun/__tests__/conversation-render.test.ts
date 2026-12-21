@@ -286,7 +286,8 @@ describe("renderImportedDescription", () => {
 	describe("renderHandoffFile", () => {
 		it("frames the file as a takeover and stamps the parser that wrote it", () => {
 			const parsed = parseClaudeTranscript(conversationWith(3), "/t.jsonl");
-			const text = renderHandoffFile(parsed);
+			const { text, partial } = renderHandoffFile(parsed);
+			expect(partial).toBe(false);
 			expect(text).toContain("You are taking over work that ran in Claude Code");
 			expect(text).toContain("Retold from a claude transcript by dev3 (parser");
 			expect(text).toContain("Fidelity:");
@@ -295,7 +296,8 @@ describe("renderImportedDescription", () => {
 
 		it("fits a huge conversation under the file budget and says what it dropped", () => {
 			const parsed = parseClaudeTranscript(conversationWith(400, 2_000), "/t.jsonl");
-			const text = renderHandoffFile(parsed);
+			const { text, partial } = renderHandoffFile(parsed);
+			expect(partial).toBe(true);
 			expect(text.length).toBeLessThanOrEqual(HANDOFF_FILE_LIMIT);
 			expect(text).toMatch(/The first \d+ of \d+ turns are omitted/);
 			expect(text).toContain("FIRST");
@@ -320,7 +322,9 @@ describe("renderImportedDescription", () => {
 			const parsed = parseClaudeTranscript(jsonl(...records), "/t.jsonl");
 			// 700 characters of output: over a description's 400-char cap, under the file's 800.
 			expect(renderImportedDescription(parsed)).toContain("more characters cut]");
-			expect(renderHandoffFile(parsed)).toContain("z".repeat(700));
+			expect(renderHandoffFile(parsed).text).toContain("z".repeat(700));
+			const longer = parseClaudeTranscript(jsonl(...records).replace("z".repeat(700), "z".repeat(801)), "/t.jsonl");
+			expect(renderHandoffFile(longer).partial).toBe(true);
 		});
 	});
 });

@@ -70,6 +70,22 @@ describe("runs.jsonl ledger", () => {
 		expect(pendingQuestion([])).toBeNull();
 	});
 
+	it("keeps a question open through a turn sent beside it: running, ended, stopped, died or parked", () => {
+		const question = { toolCallId: "call-1", question: "Which one?", options: ["A", "B"] };
+		const asked = [start("a"), { ...end("a", "1.7.0"), question }];
+		const beside = { ...start("b"), question };
+		expect(pendingQuestion([...asked, beside])).toEqual(question);
+		expect(pendingQuestion([...asked, beside, end("b", "1.7.0")])).toEqual(question);
+		expect(pendingQuestion([...asked, beside, { ...end("b", "1.7.0"), stoppedBy: "user" as const }])).toEqual(question);
+		expect(pendingQuestion([...asked, beside, { ...end("b", "1.7.0"), parked: { calls: [], head: null, worktree: "/wt" } }])).toEqual(question);
+		// Carried again by the next turn beside it, and gone once a turn starts without it (the answer's).
+		expect(pendingQuestion([...asked, beside, end("b", "1.7.0"), { ...start("c"), question }, end("c", "1.7.0")])).toEqual(question);
+		expect(pendingQuestion([...asked, beside, end("b", "1.7.0"), start("c")])).toBeNull();
+		// The agent's own new question in that turn replaces it.
+		const newer = { toolCallId: "call-2", question: "And now?", options: [] };
+		expect(pendingQuestion([...asked, beside, { ...end("b", "1.7.0"), question: newer }])).toEqual(newer);
+	});
+
 	it("keeps a parked batch waiting until a turn that reached pi starts after it (H4b-2a)", () => {
 		const parked = { calls: [{ toolCallId: "c0", name: "bash", argsHash: "h", gated: true, summary: "bash: ls" }], head: "abc", worktree: "/wt" };
 		const waiting = [start("a"), { ...end("a", "1.7.0"), at: "2026-12-12T01:00:00.000Z", parked }];

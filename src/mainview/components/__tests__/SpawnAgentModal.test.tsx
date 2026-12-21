@@ -7,7 +7,7 @@ import { subscribeTaskTerminalFocus } from "../../terminal-focus-request";
 import type { CodingAgent, GlobalSettings, Project, Task } from "../../../shared/types";
 import type { TaskPaneState } from "../../../shared/task-panes";
 import { PANE_STATE_EVENT } from "../../pane-state-bus";
-import { DEV3_AGENT } from "../../../shared/dev3-agent";
+import { DEV3_AGENT, DEV3_MODE_ASK_CHANGES } from "../../../shared/dev3-agent";
 
 const claudeAgent: CodingAgent = {
 	id: "builtin-claude",
@@ -73,6 +73,12 @@ vi.mock("../../rpc", () => ({
 				taskSortOrder: "oldest-first",
 				updateChannel: "stable",
 			}),
+			addHarnessChat: vi.fn().mockResolvedValue({ chatId: "qa-chat" }),
+			setPrimaryChat: vi.fn().mockResolvedValue({}),
+			listHarnessAccounts: vi.fn().mockResolvedValue({
+				defaultId: "sample", accounts: [{ id: "sample", label: "Fixture", createdAt: 1, signIns: [{ type: "api_key", provider: "fake" }] }],
+			}),
+			getAgentLiveModels: vi.fn().mockResolvedValue({ status: "unknown" }),
 			spawnAgentInTask: vi.fn().mockResolvedValue({ handoff: null, main: false, closingSource: null }),
 			previewTaskHandoff: vi.fn().mockResolvedValue(null),
 			getProjectClaudeLogin: vi.fn().mockResolvedValue({ configDir: null, identity: null }),
@@ -192,6 +198,25 @@ describe("SpawnAgentModal", () => {
 	describe("handing the conversation to the new agent", () => {
 		const newest = { source: "claude" as const, sessionId: "s1", turns: 12, toolCalls: 40, fidelity: "full" as const };
 		const preview = { newest, sources: [] };
+
+		it("opens a native chat with a summary without splitting or promoting the source", async () => {
+			const user = userEvent.setup();
+			mockedApi.request.getAgents.mockResolvedValue([claudeAgent, DEV3_AGENT]);
+			mockedApi.request.previewTaskHandoff.mockResolvedValue(preview);
+			const close = vi.fn();
+			renderModal(close);
+			await user.click(await screen.findByRole("combobox", { name: "Harness" }));
+			await user.click(await screen.findByText("dev3"));
+			await user.click(await screen.findByTestId("spawn-agent-handoff"));
+			expect(screen.getByText(/summarizes the Claude Code conversation/)).toBeInTheDocument();
+			expect(screen.queryByTestId("spawn-agent-close-source")).toBeNull();
+			await user.click(screen.getByTestId("spawn-agent-submit"));
+			await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+			expect(mockedApi.request.addHarnessChat).toHaveBeenCalledWith(expect.objectContaining({
+				taskId: "t1", projectId: "p1", handoff: true, configId: DEV3_AGENT.defaultConfigId,
+			}));
+			expect(mockedApi.request.spawnAgentInTask).not.toHaveBeenCalled();
+		});
 
 		it("offers nothing when this task has no conversation to retell", async () => {
 			mockedApi.request.previewTaskHandoff.mockResolvedValue(null);
@@ -695,3 +720,90 @@ describe("SpawnAgentModal", () => {
 		});
 	});
 });
+
+describe("SpawnAgentModal — Migrate to dev3", () => {
+	const preview = { newest: { source: "claude" as const, sessionId: "s1", turns: 12, toolCalls: 40, fidelity: "full" as const }, sources: [] };
+	const coordinator = { ...baseTask, taskType: "coordinator" } as Task;
+	const renderMigrate = (task: Task = coordinator, onClose = vi.fn()) => render(
+		<I18nProvider>
+			<SpawnAgentModal task={task} project={baseProject} onClose={onClose} migrate />
+		</I18nProvider>,
+	);
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockedApi.request.getAgents.mockResolvedValue([claudeAgent, DEV3_AGENT, codexAgent]);
+		mockedApi.request.getGlobalSettings.mockResolvedValue(globalSettings);
+		mockedApi.request.previewTaskHandoff.mockResolvedValue(preview);
+		mockedApi.request.addHarnessChat.mockResolvedValue({ chatId: "qa-chat" });
+	});
+
+	it("has no harness choice, proposes Ask before changing tools, and migrates with one click into a marked handoff", async () => {
+		const user = userEvent.setup();
+		const close = vi.fn();
+		renderMigrate(coordinator, close);
+		expect(await screen.findByRole("heading", { name: "Migrate to dev3 Agent" })).toBeInTheDocument();
+		expect(await screen.findByRole("combobox", { name: "Model" })).toBeInTheDocument();
+		expect(screen.getByRole("combobox", { name: "Mode" })).toBeInTheDocument();
+		expect(screen.queryByRole("combobox", { name: "Harness" })).toBeNull();
+		const submit = await screen.findByRole("button", { name: "Migrate to dev3 Agent" });
+		await vi.waitFor(() => expect(submit).toBeEnabled());
+		await user.dblClick(submit);
+		await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+		expect(mockedApi.request.addHarnessChat).toHaveBeenCalledOnce();
+		expect(mockedApi.request.addHarnessChat).toHaveBeenCalledWith(expect.objectContaining({
+			taskId: "t1", handoff: true, migrate: true, configId: DEV3_MODE_ASK_CHANGES,
+		}));
+		expect(mockedApi.request.spawnAgentInTask).not.toHaveBeenCalled();
+	});
+
+	it("always migrates into a new chat, even when the task already has dev3 chats", async () => {
+		const user = userEvent.setup();
+		const task = { ...coordinator, harnessChats: [
+			{ id: "c1", configId: DEV3_MODE_ASK_CHANGES, handoff: { state: "ready" } },
+			{ id: "c2", configId: DEV3_MODE_ASK_CHANGES, handoff: { state: "preparing" } },
+		] } as Task;
+		renderMigrate(task);
+		expect(await screen.findByText(/new chat with a summary of the Claude Code conversation/)).toBeInTheDocument();
+		expect(screen.getByText(/terminal agent keeps running until you stop it/)).toBeInTheDocument();
+		expect(screen.queryAllByRole("radio")).toHaveLength(0);
+		const submit = screen.getByRole("button", { name: "Migrate to dev3 Agent" });
+		await vi.waitFor(() => expect(submit).toBeEnabled());
+		await user.click(submit);
+		await vi.waitFor(() => expect(mockedApi.request.addHarnessChat).toHaveBeenCalledWith(expect.objectContaining({ handoff: true, migrate: true })));
+		expect(mockedApi.request.setPrimaryChat).not.toHaveBeenCalled();
+	});
+
+	it("says there is nothing to migrate when no conversation can be read, and starts nothing", async () => {
+		const user = userEvent.setup();
+		mockedApi.request.previewTaskHandoff.mockResolvedValue(null);
+		renderMigrate();
+		expect(await screen.findByText(/nothing to migrate/)).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Migrate to dev3 Agent" }));
+		expect(mockedApi.request.addHarnessChat).not.toHaveBeenCalled();
+	});
+
+	it("keeps the dialog open with the reason when the migration is refused", async () => {
+		const user = userEvent.setup();
+		const close = vi.fn();
+		mockedApi.request.addHarnessChat.mockRejectedValue(new Error("A dev3 chat is already primary."));
+		renderMigrate(coordinator, close);
+		const submit = await screen.findByRole("button", { name: "Migrate to dev3 Agent" });
+		await vi.waitFor(() => expect(submit).toBeEnabled());
+		await user.click(submit);
+		expect(await screen.findByRole("alert")).toHaveTextContent("Unable to migrate to dev3 Agent: A dev3 chat is already primary.Nothing changed.");
+		expect(screen.queryByText(/agent is installed/)).toBeNull();
+		expect(close).not.toHaveBeenCalled();
+	});
+
+	it("blocks a new chat without a signed-in dev3 account", async () => {
+		const user = userEvent.setup();
+		mockedApi.request.listHarnessAccounts.mockResolvedValue({ defaultId: null, accounts: [] });
+		renderMigrate();
+		const submit = await screen.findByRole("button", { name: "Migrate to dev3 Agent" });
+		await vi.waitFor(() => expect(submit).toHaveAttribute("aria-disabled", "true"));
+		await user.click(submit);
+		expect(mockedApi.request.addHarnessChat).not.toHaveBeenCalled();
+	});
+});
+
