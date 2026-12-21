@@ -6,6 +6,8 @@ Partly superseded on 2026-11-04 by `decisions/2026/11/04/pr-watch-confirms-close
 
 Partly superseded on 2026-10-27 by `decisions/2026/10/27/hold-merge-offer-for-pr-watch.md`: the merge-completion offer now waits for the watching agent, and the merged sentence follows that.
 
+Partly superseded on 2026-12-21 by `decisions/2026/12/21/pr-watch-ci-merged-stored-as-ci.md`: `--until` also takes `ci,merged`, and a repeated subscription replaces only the same agent's watch of that kind, never another agent's.
+
 Partly superseded on 2026-10-31 by `decisions/2026/10/31/pr-watch-follows-any-pr.md`: `--pr N` now follows any open PR of the repository (review targets and fork heads included) as a pinned watch; the "own branch only" and "a review task is not supported" statements below hold only for watches without `--pr`.
 
 ## Context

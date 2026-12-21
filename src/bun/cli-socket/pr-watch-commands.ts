@@ -2,10 +2,11 @@ import {
 	PR_WATCH_MAX_PINNED_PRS,
 	PR_WATCH_NO_PR_PREFIX,
 	PR_WATCH_PR_FINISHED_PREFIX,
-	PR_WATCH_UNTIL,
+	PR_WATCH_REQUESTS,
 	pinnedPrNumbers,
+	prWatchLabel,
 	type PrWatch,
-	type PrWatchUntil,
+	type PrWatchRequest,
 } from "../../shared/pr-watch";
 import { formatPrRef } from "../../shared/task-refs";
 import type { Project, Task } from "../../shared/types";
@@ -70,7 +71,7 @@ async function resolveNamedPr(project: Project, task: Task, worktree: string, pr
 
 function watchListing(watch: PrWatch) {
 	return {
-		until: watch.until, prNumber: watch.prNumber, headSha: watch.headSha.slice(0, 7), createdAt: watch.createdAt,
+		until: prWatchLabel(watch), prNumber: watch.prNumber, headSha: watch.headSha.slice(0, 7), createdAt: watch.createdAt,
 		...(watch.pinned ? { pinned: true } : {}),
 	};
 }
@@ -81,10 +82,10 @@ async function branchTips(worktree: string): Promise<string[]> {
 }
 
 export const prWatchHandlers: Record<string, Handler> = {
-	// `dev3 pr watch [--until ci|merged] [--pr N]`: store the subscription and return at once.
+	// `dev3 pr watch [--until ci|merged|ci,merged] [--pr N]`: store the subscription and return at once.
 	"pr.watch.add": async (params) => {
-		const until = params.until as PrWatchUntil;
-		if (!PR_WATCH_UNTIL.includes(until)) throw new Error(`--until takes ${PR_WATCH_UNTIL.join(" or ")}.`);
+		const until = params.until as PrWatchRequest;
+		if (!PR_WATCH_REQUESTS.includes(until)) throw new Error("--until takes ci, merged or ci,merged.");
 		const { project, task } = await resolveTaskFromParams(params);
 		const worktree = task.worktreePath;
 		if (!worktree || task.status === "completed" || task.status === "cancelled") {
@@ -128,7 +129,9 @@ export const prWatchHandlers: Record<string, Handler> = {
 		const author = identity?.ok ? identity.author : null;
 		const watch: PrWatch = {
 			id: crypto.randomUUID(),
-			until,
+			// `ci,merged` is stored as a ci watch: it already ends on merge or close; the flag only keeps the label.
+			until: until === "merged" ? "merged" : "ci",
+			...(until === "ci,merged" ? { alsoMerged: true as const } : {}),
 			prNumber: pr.number,
 			headSha,
 			createdAt: new Date().toISOString(),

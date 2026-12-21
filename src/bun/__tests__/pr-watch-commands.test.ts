@@ -76,6 +76,32 @@ describe("pr.watch.add", () => {
 		expect(runtime.prNextDue).toBeUndefined();
 	});
 
+	it("stores `ci,merged` as a ci watch flagged alsoMerged and answers with the request label", async () => {
+		const res = await add({ until: "ci,merged" });
+
+		const stored = vi.mocked(addPrWatch).mock.calls[0][2];
+		expect(stored).toMatchObject({ until: "ci", alsoMerged: true, prNumber: 7 });
+		expect(res).toMatchObject({ until: "ci,merged" });
+	});
+
+	it("stores plain ci and merged without the flag", async () => {
+		await add({ until: "ci" });
+		await add({ until: "merged" });
+		expect(vi.mocked(addPrWatch).mock.calls[0][2]).not.toHaveProperty("alsoMerged");
+		expect(vi.mocked(addPrWatch).mock.calls[1][2]).toMatchObject({ until: "merged" });
+		expect(vi.mocked(addPrWatch).mock.calls[1][2]).not.toHaveProperty("alsoMerged");
+	});
+
+	it("rejects an unknown until before any other work", async () => {
+		for (const until of ["review", "merged,ci", undefined]) {
+			await expect(add({ until }), String(until)).rejects.toThrow("--until takes ci, merged or ci,merged.");
+		}
+		expect(data.getProject).not.toHaveBeenCalled();
+		expect(github.findOpenPullRequest).not.toHaveBeenCalled();
+		expect(github.readTaskPullRequest).not.toHaveBeenCalled();
+		expect(addPrWatch).not.toHaveBeenCalled();
+	});
+
 	it("rejects every Operations task, worktree mode included, instead of storing a watch that never fires", async () => {
 		vi.mocked(data.getProject).mockResolvedValue({ id: "p1", kind: "virtual" } as Project);
 		task = { ...task, attachedRepo: "/repo", opsWorktree: true } as Task;
@@ -220,7 +246,7 @@ describe("pr.watch.add", () => {
 	});
 
 	it("rejects an unknown kind and a task with no worktree", async () => {
-		await expect(add({ until: "review" })).rejects.toThrow("--until takes ci or merged");
+		await expect(add({ until: "review" })).rejects.toThrow("--until takes ci, merged or ci,merged");
 		task = { ...task, worktreePath: null } as Task;
 		await expect(add()).rejects.toThrow("live worktree");
 	});
@@ -238,11 +264,13 @@ describe("pr.watch.off and pr.watch.list", () => {
 		task = { ...task, prWatches: [
 			{ id: "w", until: "merged", prNumber: 7, headSha: HEAD, createdAt: "2026-10-22T10:00:00.000Z" },
 			{ id: "w2", until: "ci", prNumber: 2111, headSha: HEAD, createdAt: "2026-10-31T10:00:00.000Z", pinned: true },
+			{ id: "w3", until: "ci", alsoMerged: true, prNumber: 7, headSha: HEAD, createdAt: "2026-11-01T10:00:00.000Z" },
 		] } as Task;
 		const res = (await prWatchHandlers["pr.watch.list"]({ taskId: "t1", projectId: "p1" })) as { watches: unknown[] };
 		expect(res.watches).toEqual([
 			{ until: "merged", prNumber: 7, headSha: "aaaaaaa", createdAt: "2026-10-22T10:00:00.000Z" },
 			{ until: "ci", prNumber: 2111, headSha: "aaaaaaa", createdAt: "2026-10-31T10:00:00.000Z", pinned: true },
+			{ until: "ci,merged", prNumber: 7, headSha: "aaaaaaa", createdAt: "2026-11-01T10:00:00.000Z" },
 		]);
 	});
 });

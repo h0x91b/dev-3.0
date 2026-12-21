@@ -199,6 +199,31 @@ describe("runPrWatches", () => {
 		expect(lastStoredWatches()).toEqual([watch("merged", { failedNotifiedHead: HEAD })]);
 	});
 
+	it("ends an active ci,merged watch on a green CI and asks for the merge watch", async () => {
+		vi.mocked(liveAgentPaneIds).mockResolvedValue(["pane-2"]);
+		current = task({ prWatches: [watch("ci", { alsoMerged: true })] });
+		await runPrWatches(project, "t1", greenSample, URL, Date.now(), true);
+
+		expect(sendMessageImmediately).toHaveBeenCalledTimes(1);
+		const text = vi.mocked(sendMessageImmediately).mock.calls[0][1] as string;
+		expect(text).toContain("<pr:7>: CI finished");
+		expect(text).toContain("No watch is left.");
+		expect(text).toContain("`dev3 pr watch --until merged`");
+		expect(lastStoredWatches()).toBeNull();
+	});
+
+	it("tells once and removes both of a subscriber's ci,merged and merged watches on a merge", async () => {
+		vi.mocked(liveAgentPaneIds).mockResolvedValue(["pane-2"]);
+		current = task({ prWatches: [watch("ci", { alsoMerged: true }), watch("merged")] });
+		await runPrWatches(project, "t1", { ...greenSample, state: "MERGED" }, URL, Date.now(), true);
+
+		expect(sendMessageImmediately).toHaveBeenCalledTimes(1);
+		const text = vi.mocked(sendMessageImmediately).mock.calls[0][1] as string;
+		expect(text).toContain("<pr:7> merged.");
+		expect(text).toContain("No watch is left.");
+		expect(lastStoredWatches()).toBeNull();
+	});
+
 	it("skips a late sample of a head the branch's own remote ref has since moved past, whatever the upstream is", async () => {
 		const pushed = "3".repeat(40);
 		vi.mocked(git.getRemoteBranchTips).mockResolvedValue({ tips: [pushed], ambiguous: false });
@@ -489,6 +514,17 @@ describe("runPrWatches", () => {
 
 			expect(vi.mocked(sendMessageImmediately).mock.calls[1][1]).toContain("Watch until ci stays active");
 		});
+
+		it("names a watch made with --until ci,merged by its request label", async () => {
+			vi.mocked(sendMessageImmediately).mockImplementationOnce(async () => {
+				current = { ...current, prWatches: [watch("merged", { author: b }), watch("ci", { id: "w-new", alsoMerged: true, author: b })] } as Task;
+				return { status: "held", spilledPath: null, messageId: "m" };
+			});
+
+			await runPrWatches(project, "t1", merged, URL, Date.now(), true);
+
+			expect(vi.mocked(sendMessageImmediately).mock.calls[1][1]).toContain("Watch until ci,merged stays active");
+		});
 	});
 
 });
@@ -555,6 +591,22 @@ describe("a PR followed with --pr", () => {
 		current = task({ prWatches: [pinned("ci"), watch("merged")] });
 		await runPrWatches(project, "t1", forkSample(), FORK_URL, Date.now(), false, 2111);
 		expect(vi.mocked(sendMessageImmediately).mock.calls[0][1]).toContain("No watch is left.");
+	});
+
+	it("names the followed PR in the next-step command", async () => {
+		current = task({ prWatches: [pinned("ci")] });
+		await runPrWatches(project, "t1", forkSample(), FORK_URL, Date.now(), false, 2111);
+		expect(vi.mocked(sendMessageImmediately).mock.calls[0][1]).toContain("`dev3 pr watch --until merged --pr 2111`");
+	});
+
+	it("counts a subscriber's watch of the same PR number from the other scope as remaining", async () => {
+		current = task({ prWatches: [watch("ci"), pinned("merged", { prNumber: 7, headSha: HEAD })] });
+		await runPrWatches(project, "t1", greenSample, URL, Date.now(), true);
+		const text = vi.mocked(sendMessageImmediately).mock.calls[0][1] as string;
+		expect(text).toContain("<pr:7>: CI finished");
+		expect(text).toContain("Watch until merged stays active.");
+		expect(text).not.toContain("dev3 pr watch --until");
+		expect(lastStoredWatches()).toEqual([pinned("merged", { prNumber: 7, headSha: HEAD })]);
 	});
 
 	it("clears only the watches of one PR with --off --pr", async () => {

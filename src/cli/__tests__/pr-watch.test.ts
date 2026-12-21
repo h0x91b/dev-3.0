@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ParsedArgs } from "../args";
+import { parseArgs, type ParsedArgs } from "../args";
 import type { CliContext } from "../context";
 import { CLI_EXIT_CODE_PR_WATCH_NO_PR, CLI_EXIT_CODE_PR_WATCH_PR_FINISHED } from "../../shared/cli-exit-codes";
 import { PR_WATCH_NO_PR_PREFIX, PR_WATCH_PR_FINISHED_PREFIX } from "../../shared/pr-watch";
@@ -89,6 +89,21 @@ describe("dev3 pr watch", () => {
 		expect(stdout).toContain("until it is merged or closed");
 	});
 
+	it("sends --until merged,ci as the combined ci,merged request", async () => {
+		send.mockResolvedValue({ id: "1", ok: true, data: { prNumber: 9 } });
+
+		await run({ until: "merged,ci" });
+
+		expect(send.mock.calls[0][2]).toMatchObject({ until: "ci,merged" });
+		expect(stdout).toContain("until CI finishes or it is merged or closed");
+	});
+
+	it("refuses --until ci,foo with a usage error before contacting the app", async () => {
+		expect(await run({ until: "ci,foo" })).toBe(3);
+		expect(stderr).toContain("--until takes ci, merged or ci,merged (either order), got \"ci,foo\"");
+		expect(send).not.toHaveBeenCalled();
+	});
+
 	it("sends this agent's pane, pid and wrapper evidence so the message comes back to it", async () => {
 		vi.stubEnv("TMUX_PANE", "%4");
 		vi.stubEnv("TMUX", "/private/tmp/tmux-501/dev3,4242,0");
@@ -175,6 +190,22 @@ describe("dev3 pr watch", () => {
 		expect(await run({}, null)).toBe(3);
 		expect(stderr).toContain("No task in context");
 		expect(send).not.toHaveBeenCalled();
+	});
+
+	it("refuses a repeated --until without calling the app", async () => {
+		await expect(handlePrWatch(parseArgs(["--until", "ci", "--until", "merged"]), "/tmp/x.sock", ctx)).rejects.toThrow("EXIT_3");
+		expect(stderr).toContain("--until takes one value; list both as --until ci,merged.");
+		expect(send).not.toHaveBeenCalled();
+	});
+
+	it("lists a ci,merged watch under its combined label", async () => {
+		send.mockResolvedValue({
+			id: "1",
+			ok: true,
+			data: { watches: [{ until: "ci,merged", prNumber: 7, headSha: "abc1234", createdAt: "2026-12-21T10:00:00.000Z" }] },
+		});
+		await run({ list: "true" });
+		expect(stdout).toBe("<pr:7>  until ci,merged  head abc1234  since 2026-12-21T10:00:00.000Z\n");
 	});
 
 	it("says a PR in another repository cannot be watched when --pr gets a URL or owner/repo#N", async () => {

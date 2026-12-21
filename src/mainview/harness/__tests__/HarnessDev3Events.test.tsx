@@ -165,8 +165,16 @@ describe("dev3 events in a user-role turn", () => {
 		expect(pr).toHaveTextContent("To the agent:");
 		expect(pr).toHaveTextContent("dev3 leaves completing this task to you");
 		expect(within(pr).getByTestId("harness-event-pr-url")).toHaveAttribute("href", URL);
+		expect(within(pr).getByTestId("harness-event-pr-next-step")).toHaveTextContent("To the agent: The PR is finished: do not watch it again.");
 		await user.click(within(pr).getByTestId("harness-event-original-toggle"));
 		expect(within(pr).getByTestId("harness-event-original").textContent).toBe(prStatus);
+	});
+
+	it("names a ci,merged watch as CI and the merge", async () => {
+		const text = wrapPrStatusMessage({ prNumber: 2764, url: URL, notices: [{ kind: "ci-passed", sha: "abcdef1234", totalChecks: 3 }], remaining: ["ci,merged"], completion: "agent-decides" });
+		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text, at: "" }]));
+		renderView();
+		expect(await screen.findByTestId("harness-event-pr-status")).toHaveTextContent("still watching CI and the merge");
 	});
 
 	it("renders the same rows live and stored (parity)", async () => {

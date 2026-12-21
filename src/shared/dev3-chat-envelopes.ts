@@ -33,6 +33,8 @@ export interface PrStatusEvent {
 	ref: string | null;
 	notices: PrNoticeView[];
 	url: string | null;
+	/** dev3's hint on which watch to start next (`prNextStepSentence`); null when the block has none. */
+	nextStep: string | null;
 	/** The watches left after this event; null when the block has no watch line. */
 	watch: { remaining: string[] } | null;
 }
@@ -95,6 +97,10 @@ const PR_SENTENCES: Array<[RegExp, (m: RegExpExecArray) => PrNoticeView]> = [
 	[new RegExp(String.raw`^(${PR_TOKEN}) is no longer this branch's open PR; watch ended\.\s*(.*)$`), (m) => ({ kind: "replaced", ref: m[1], guidance: m[2] })],
 ];
 
+const WATCH_COMMAND = "`dev3 pr watch [^`]*`";
+const NEXT_STEP_LINE = new RegExp(
+	String.raw`^(?:The PR is finished: do not watch it again\.|After you push a fix or rerun CI, run ${WATCH_COMMAND}; .+|Still waiting for the merge\? Run ${WATCH_COMMAND}\. .+|Run ${WATCH_COMMAND} again if you still need it\.)$`,
+);
 const WATCH_LINE = /^(?:Watch until (.+) stays active\.|No watch is left\.) Act per your task rules\.$/;
 const PULL_URL = /^https:\/\/[\w.-]+\/[\w.-]+\/[\w.-]+\/pull\/\d{1,9}$/;
 
@@ -106,6 +112,8 @@ function prStatus(inner: string[], raw: string): PrStatusEvent | null {
 		lines.pop();
 		watch = { remaining: watchMatch[1] ? watchMatch[1].split(" and ").map((each) => each.trim()).filter(Boolean) : [] };
 	}
+	let nextStep: string | null = null;
+	if (lines.length && NEXT_STEP_LINE.test(lines[lines.length - 1])) nextStep = lines.pop() as string;
 	let url: string | null = null;
 	if (lines.length && PULL_URL.test(lines[lines.length - 1])) url = lines.pop() as string;
 	const notices = lines.map((line): PrNoticeView => {
@@ -118,7 +126,7 @@ function prStatus(inner: string[], raw: string): PrStatusEvent | null {
 	if (!watch && !notices.some((notice) => notice.kind !== "other")) return null;
 	if (notices.some((notice) => notice.kind === "other" && !notice.text.trim())) return null;
 	const first = notices.find((notice): notice is Exclude<PrNoticeView, { kind: "other" }> => notice.kind !== "other");
-	return { kind: "pr-status", raw, ref: first?.ref ?? null, notices, url, watch };
+	return { kind: "pr-status", raw, ref: first?.ref ?? null, notices, url, nextStep, watch };
 }
 
 const BOARD_OPEN = /^<dev3-board((?:\s+[a-z][\w-]*="[^"]*")*)\s*>$/;

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AGENT_MESSAGE_BURST_SEPARATOR, type PrMergedCompletion, wrapAgentMessage, wrapArtifactMessage, wrapExternalSenderMessage, wrapHeldBatchPointer, wrapPrStatusMessage } from "../../shared/agent-message-envelope";
 import { type BoardRow, type BoardSnapshot, renderCoordinatorBoard } from "../../shared/coordinator-board";
 import { type BoardEvent, type Dev3Segment, type EnvelopeMessageEvent, type PrStatusEvent, splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
-import type { PrStatusNotice } from "../../shared/pr-watch";
+import type { PrStatusNotice, PrWatchRequest } from "../../shared/pr-watch";
 
 const NOW = new Date("2026-12-21T10:42:00.000Z");
 const URL = "https://github.com/acme/app/pull/2764";
@@ -39,7 +39,7 @@ function snapshot(overrides: Partial<BoardSnapshot> = {}): BoardSnapshot {
 	return { at: NOW.toISOString(), projectName: "dev-3.0", live: [row()], finished: [], omitted: 0, ...overrides };
 }
 
-const pr = (notices: PrStatusNotice[], options: { completion?: PrMergedCompletion; remaining?: ("ci" | "merged")[]; url?: string; prNumber?: number } = {}) =>
+const pr = (notices: PrStatusNotice[], options: { completion?: PrMergedCompletion; remaining?: PrWatchRequest[]; url?: string; prNumber?: number } = {}) =>
 	wrapPrStatusMessage({ prNumber: options.prNumber ?? 2764, url: options.url ?? URL, notices, remaining: options.remaining ?? [], completion: options.completion ?? "agent-decides" });
 
 describe("dev3 PR status blocks, as pr-watch writes them", () => {
@@ -63,8 +63,30 @@ describe("dev3 PR status blocks, as pr-watch writes them", () => {
 		expect(failed.watch).toEqual({ remaining: ["ci", "merged"] });
 		const [closed] = split(pr([{ kind: "closed" }])) as [PrStatusEvent];
 		expect(closed.notices).toEqual([{ kind: "closed", ref: "<pr:2764>" }]);
-		const [replaced] = split(pr([{ kind: "replaced", oldNumber: 2700, newNumber: 2764 } as PrStatusNotice])) as [PrStatusEvent];
+		const [replaced] = split(pr([{ kind: "replaced", oldNumber: 2700, until: "ci" }])) as [PrStatusEvent];
 		expect(replaced).toMatchObject({ ref: "<pr:2700>", notices: [{ kind: "replaced", ref: "<pr:2700>" }] });
+	});
+
+	it("reads every next-step hint the producer writes apart from the notices, and keeps the URL", () => {
+		const cases: Array<[PrStatusNotice[], PrWatchRequest[], PrMergedCompletion, string]> = [
+			[[{ kind: "merged" }], [], "agent-decides", "The PR is finished: do not watch it again."],
+			[[{ kind: "ci-failed", sha: "1a2b3c4d", failedCount: 1, totalChecks: 3 }], [], "agent-decides", "After you push a fix or rerun CI, run `dev3 pr watch --until ci,merged`;"],
+			[[{ kind: "ci-passed", sha: "abcdef1234", totalChecks: 3 }], [], "pinned", "Still waiting for the merge? Run `dev3 pr watch --until merged --pr 2764`."],
+			[[{ kind: "replaced", oldNumber: 2700, until: "ci,merged" }], [], "agent-decides", "Run `dev3 pr watch --until ci,merged` again if you still need it."],
+		];
+		for (const [notices, remaining, completion, hint] of cases) {
+			const [event] = split(pr(notices, { remaining, completion })) as [PrStatusEvent];
+			expect(event.nextStep).toContain(hint);
+			expect(event.url).toBe(URL);
+			expect(event.notices.map((notice) => notice.kind)).toEqual(notices.map((notice) => notice.kind));
+		}
+		const [quiet] = split(pr([{ kind: "ci-passed", sha: "abcdef1234", totalChecks: 3 }], { remaining: ["merged"] })) as [PrStatusEvent];
+		expect(quiet.nextStep).toBeNull();
+	});
+
+	it("keeps a ci,merged watch's label in the watches left", () => {
+		const [event] = split(pr([{ kind: "ci-passed", sha: "abcdef1234", totalChecks: 3 }], { remaining: ["ci,merged"] })) as [PrStatusEvent];
+		expect(event.watch).toEqual({ remaining: ["ci,merged"] });
 	});
 
 	it("leaves out a URL the producer would not print, and keeps a sentence it does not know as a line", () => {
