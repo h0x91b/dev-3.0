@@ -44,6 +44,23 @@ interface LiveCall {
 export class ToolCallAborts {
 	/** Providers may repeat an id within a turn: a list per id, and an abort only when exactly one runs. */
 	private readonly live = new Map<string, LiveCall[]>();
+	/** Calls pi announced (`tool_execution_start`) whose `execute` has not run yet, and those of them already aborted. */
+	private readonly announced = new Map<string, number>();
+	private readonly abortedEarly = new Set<string>();
+	/** Calls whose `execute` ran and whose `tool_execution_end` is still to come. */
+	private readonly executed = new Map<string, number>();
+
+	/** pi announced a call: an Abort from here on reaches it, even before its `execute` runs. */
+	started(toolCallId: string, toolName: string): void {
+		if (ABORTABLE_TOOLS.has(toolName)) bump(this.announced, toolCallId, 1);
+	}
+
+	/** pi ended a call, run or not (an approval refusal, a turn stopped before it ran): forget what waited for it. */
+	ended(toolCallId: string): void {
+		if (this.executed.has(toolCallId)) return bump(this.executed, toolCallId, -1);
+		bump(this.announced, toolCallId, -1);
+		if (!this.announced.has(toolCallId)) this.abortedEarly.delete(toolCallId);
+	}
 
 	/** `tool` with an `execute` whose signal the user can abort on its own; any other tool is returned as it is. */
 	wrap<T extends { name: string; execute: Execute }>(tool: T): T {
@@ -55,6 +72,12 @@ export class ToolCallAborts {
 
 	/** Runs one call under its own signal; a user abort settles it once, as {@link userAbortedResult}. */
 	async run(toolCallId: string, turn: AbortSignal | undefined, execute: (signal: AbortSignal) => Promise<ToolResultLike>): Promise<ToolResultLike> {
+		if (this.announced.has(toolCallId)) {
+			bump(this.announced, toolCallId, -1);
+			bump(this.executed, toolCallId, 1);
+		}
+		// Aborted between pi's announcement and this call: the work never starts.
+		if (this.abortedEarly.delete(toolCallId)) return userAbortedResult("");
 		const controller = new AbortController();
 		const signal = turn ? AbortSignal.any([turn, controller.signal]) : controller.signal;
 		const call: LiveCall = { controller };
@@ -80,9 +103,14 @@ export class ToolCallAborts {
 	/** Aborts the one running call with this id. A second click on the same call answers `aborting` again and does nothing more. */
 	abort(toolCallId: string): HarnessToolAbortOutcome {
 		if (!toolCallId) return "unknown";
-		const calls = this.live.get(toolCallId);
-		if (!calls?.length) return "not-running";
-		if (calls.length > 1) return "ambiguous";
+		const calls = this.live.get(toolCallId) ?? [];
+		const waiting = this.announced.get(toolCallId) ?? 0;
+		if (calls.length + waiting > 1) return "ambiguous";
+		if (waiting) {
+			this.abortedEarly.add(toolCallId);
+			return "aborting";
+		}
+		if (!calls.length) return "not-running";
 		const { controller } = calls[0];
 		if (!controller.signal.aborted) controller.abort(USER_ABORT_REASON);
 		return "aborting";
@@ -91,4 +119,10 @@ export class ToolCallAborts {
 	has(toolCallId: string): boolean {
 		return (this.live.get(toolCallId)?.length ?? 0) > 0;
 	}
+}
+
+function bump(counts: Map<string, number>, key: string, by: number): void {
+	const next = (counts.get(key) ?? 0) + by;
+	if (next > 0) counts.set(key, next);
+	else counts.delete(key);
 }

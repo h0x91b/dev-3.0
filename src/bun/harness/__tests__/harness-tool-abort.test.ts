@@ -85,6 +85,50 @@ describe("ToolCallAborts", () => {
 		expect(result.details).toEqual({ subagentId: "run-1:sub:1", [USER_ABORTED_DETAIL]: true });
 	});
 
+	it("reaches a call aborted in the first instant, after pi announced it and before its execute ran: the work never starts", async () => {
+		const aborts = new ToolCallAborts();
+		aborts.started("early", "bash");
+		expect(aborts.abort("early")).toBe("aborting");
+		let ran = false;
+		const result = await aborts.run("early", new AbortController().signal, async () => {
+			ran = true;
+			return { content: [{ type: "text", text: "should not run" }] };
+		});
+		expect(ran).toBe(false);
+		expect(result.isError).toBe(true);
+		expect(result.details).toEqual({ [USER_ABORTED_DETAIL]: true });
+		aborts.ended("early");
+		expect(aborts.abort("early")).toBe("not-running");
+	});
+
+	it("forgets an announced call that ended without running, and never holds an abort for an id pi never announced", async () => {
+		const aborts = new ToolCallAborts();
+		expect(aborts.abort("never")).toBe("not-running");
+		aborts.started("refused", "bash");
+		aborts.started("read", "read");
+		expect(aborts.abort("read")).toBe("not-running");
+		expect(aborts.abort("refused")).toBe("aborting");
+		aborts.ended("refused");
+		expect(aborts.abort("refused")).toBe("not-running");
+		// The same id later runs for real (a provider reusing it): the old abort is not waiting for it.
+		const seen: AbortSignal[] = [];
+		const running = aborts.run("refused", undefined, longCall(seen));
+		expect(seen[0]?.aborted).toBe(false);
+		expect(aborts.abort("refused")).toBe("aborting");
+		expect((await running).details).toEqual({ [USER_ABORTED_DETAIL]: true });
+	});
+
+	it("follows a call from its announcement through its run to its end", async () => {
+		const aborts = new ToolCallAborts();
+		aborts.started("b1", "bash");
+		const seen: AbortSignal[] = [];
+		const running = aborts.run("b1", new AbortController().signal, longCall(seen));
+		expect(aborts.abort("b1")).toBe("aborting");
+		await running;
+		aborts.ended("b1");
+		expect(aborts.abort("b1")).toBe("not-running");
+	});
+
 	it("refuses an id two running calls share, and an empty one", async () => {
 		const aborts = new ToolCallAborts();
 		const seen: AbortSignal[] = [];

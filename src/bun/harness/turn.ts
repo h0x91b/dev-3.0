@@ -939,6 +939,9 @@ export function startHarnessTurn(
 			});
 		};
 		unsubscribe = session.subscribe((event) => {
+			// pi announces a call before it runs its execute: an Abort in between must still reach it.
+			if (event.type === "tool_execution_start") aborts.started(event.toolCallId, event.toolName);
+			else if (event.type === "tool_execution_end") aborts.ended(event.toolCallId);
 			// pi stores the call before tool_execution_start and the results before turn_end.
 			if (event.type === "turn_end" && event.toolResults.length) checkpointBoundary();
 			const message = (event as { message?: { role?: string } }).message;
