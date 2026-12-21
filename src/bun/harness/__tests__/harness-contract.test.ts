@@ -81,6 +81,7 @@ const SCENARIOS = [
 	"account-models",
 	"shell-credentials",
 	"meter-edges",
+	"retry-policy",
 	"response-style",
 	"meter-subscription",
 	"context-edit",
@@ -228,6 +229,16 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(extendsPrevious(calls).every(Boolean)).toBe(true);
 	});
 
+	it("runs only the remaining retries against HTTP errors and lets Stop interrupt the wait", () => {
+		const out = output<Record<string, { outcome: string; requests: number; attempts: number; delay: number }>>("retry-policy");
+		expect(out.throttled).toMatchObject({ outcome: "settled", requests: 2, attempts: 1 });
+		expect(out.throttled.delay).toBeGreaterThanOrEqual(1950);
+		expect(out.unauthorized).toMatchObject({ outcome: "error", requests: 1, attempts: 0 });
+		expect(out.exhausted).toMatchObject({ outcome: "error", requests: 2, attempts: 1 });
+		expect(out.stopped).toMatchObject({ outcome: "aborted", requests: 1, attempts: 1 });
+		expect(out.recovery).toEqual({ outcome: "settled", requests: 1, users: 1, hasImage: true, hasText: true, staleRequests: 0 });
+	});
+
 	it("keeps requests append-only through a retried priced failure and a compaction, and knows no context right after one (review 2662 D1, D2)", () => {
 		type Calls = { outcome: string; requests: { raw: string[]; meter: string }[] };
 		const out = output<{ retried: Calls; recovery: { dropped: number; failed: number; freedTokens: number }; compacted: Calls; after: Calls; contextEdits: number; compactions: number }>("meter-edges");
@@ -236,7 +247,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.compactions).toBe(2);
 		// Up to its fresh meter, every call starts with the whole call before it.
 		const extend = (calls: { raw: string[] }[]) => calls.slice(1).map((call, index) => calls[index].raw.slice(0, -1).every((message, at) => call.raw[at] === message));
-		expect(out.retried.outcome).toBe("settled");
+		expect(out.retried).toMatchObject({ outcome: "settled", providerCalls: 3, toolStarts: 1, toolEnds: 1, retries: 1 });
 		expect(extend(out.retried.requests)).toEqual([true, true]);
 		// The failed attempt cost $0.015 at the fake's price: the retry counts it, the call that made it does not yet.
 		expect(out.retried.requests.map((r) => r.meter)).toEqual([

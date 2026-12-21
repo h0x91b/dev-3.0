@@ -1083,9 +1083,13 @@ export type AppRPCSchema = {
 				params: Record<string, never>;
 				response: AgentSkillInfo[];
 			};
-			/** False when no turn of this task runs in this dev3. */
+			retryHarnessTurn: {
+				params: { taskId: string; projectId: string; runId: string };
+				response: { retried: boolean };
+			};
+			/** False when no matching turn of this task runs in this dev3. */
 			abortHarnessTurn: {
-				params: { taskId: string; projectId: string };
+				params: { taskId: string; projectId: string; runId?: string };
 				response: { aborted: boolean };
 			};
 			moveTask: {

@@ -5,6 +5,8 @@
  * task-specific outlives the turn (design D1, "A turn"). The pi module is passed in, so this
  * file never imports pi itself — only types, which the bundler erases.
  */
+import { TurnRetries } from "./retry";
+import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
@@ -416,6 +418,12 @@ export function startHarnessTurn(
 	/** Steers sent while the session loads: pi takes them with the prompt, at the loop's first poll. */
 	const early: HarnessSteer[] = [];
 	const cancel = new AbortController();
+	const retries = new TurnRetries(request.retries);
+	let partial = false;
+	let providerError: string | undefined;
+	const mark = (state: "partial" | "completed" | "failed" | "blocked" | "waiting" | "attempt", attempt?: number, due?: number) => {
+		if (request.checkpoint) appendLedger(request.sessionDir, { type: "recovery", runId: request.runId, at: new Date().toISOString(), state, attempt, due });
+	};
 	// A subagent's turn starts none of its own (depth 1).
 	const children = request.subagent ? null : new SubagentPool();
 	let subscriptions: ReadonlySet<string> = new Set();
@@ -633,6 +641,13 @@ export function startHarnessTurn(
 		const sessionManager = existing
 			? pi.SessionManager.open(existing, request.sessionDir)
 			: pi.SessionManager.create(request.cwd, request.sessionDir, { id: request.sessionId, ...(request.subagent?.parentSession ? { parentSession: request.subagent.parentSession } : {}) });
+		if (request.retrySince && !request.resumeEntryId && sessionManager.getBranch().some((entry) =>
+			(entry.type === "message" || entry.type === "compaction") && Date.parse(entry.timestamp) >= Date.parse(request.retrySince!)
+		)) {
+			mark("partial");
+			finish("error", "The conversation changed before the reply could be retried");
+			return;
+		}
 		sessionFile = sessionManager.getSessionFile();
 		sessionHeaderVersion = sessionManager.getHeader()?.version;
 
@@ -647,10 +662,13 @@ export function startHarnessTurn(
 		compactionSettings = (model) => settingsManager.getCompactionSettings(model);
 		pinSettingsOverrides(settingsManager, {
 			...PI_PRIVACY_SETTINGS,
+			// The session can omit a failed response without replaying earlier tools. No nested transport retries.
+			retry: { provider: { maxRetries: 0 } },
 			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
 			// The hard limit: pi's auto-compaction fires past `hard` of each model's window, whichever model the turn uses.
 			compaction: { modelOverrides: hardLimitOverrides(modelRuntime.getModels(), limitsFor, ownCompaction) },
 		});
+		settingsManager.getRetrySettings = retries.settings;
 		// The trusted tier: verified here again, and never on someone else's code (review 2593 W2b, W3).
 		const trustedTier = verifyTrustedExtensions(request.trustedExtensions ?? [], request.foreignCode);
 		if (trustedTier.errors.length > 0) {
@@ -761,12 +779,41 @@ export function startHarnessTurn(
 		}
 		session = created.session;
 		tagSteers(session);
+		const response = session.agent.onResponse;
+		session.agent.onResponse = (info, model) => {
+			retries.response(info);
+			return response?.(info, model);
+		};
+		let retryPending = false;
 		unsubscribe = session.subscribe((event) => {
 			const message = (event as { message?: { role?: string } }).message;
 			const steerId = event.type === "message_start" && message?.role === "user" ? steerIds.get(message) : undefined;
 			if (steerId) onEvent({ type: STEER_DELIVERED, steerId });
 			const projected = projectSessionEvent(event as unknown as { type: string } & Record<string, unknown>);
-			if (projected) onEvent(projected);
+			if (!projected) return;
+			retries.event(projected);
+			if (event.type === "turn_start" && retryPending) {
+				mark("attempt");
+				retryPending = false;
+				onEvent({ type: "retry_dispatched" });
+			}
+			if (event.type === "auto_retry_start") {
+				mark("waiting", Number(projected.attempt), Date.now() + event.delayMs);
+				retryPending = true;
+			}
+			const streamed = event.type === "message_update" && "delta" in event.assistantMessageEvent && !!event.assistantMessageEvent.delta;
+			if (!partial && (streamed || event.type === "tool_execution_start")) {
+				partial = true;
+				mark("partial");
+			}
+			if (event.type === "message_end" && event.message.role === "assistant") {
+				const reply = event.message;
+				providerError = reply.stopReason === "error" ? reply.errorMessage || "The model returned an error" : undefined;
+				if (providerError) mark(retries.blocked ? "blocked" : "failed", undefined, retries.retryAt);
+				else if ((reply.stopReason === "stop" || reply.stopReason === "length") && !reply.content.some((block) => block.type === "toolCall")) mark("completed");
+				else if (!partial) mark("partial");
+			}
+			onEvent(projected);
 		});
 		// Headless until H4b brings host UI: extensions see no UI, so confirm/select get pi's defaults.
 		await session.bindExtensions({});
@@ -795,12 +842,22 @@ export function startHarnessTurn(
 			await steering;
 		}
 		if (request.compact) await session.compact(request.compact.instructions || undefined);
-		else await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
+		else if (request.resumeEntryId) {
+			const branch = session.sessionManager.getBranch();
+			const index = branch.findIndex((entry) => entry.id === request.resumeEntryId && entry.type === "message" && entry.message.role === "user");
+			if (index < 0 || branch.slice(index + 1).some((entry) => entry.type === "compaction" || (entry.type === "message" && entry.message.role !== "system" && (entry.message.role !== "assistant" || entry.message.stopReason !== "error" || entry.message.content.length > 0)))) {
+				mark("partial");
+				finish("error", "The conversation changed before the reply could be retried");
+				return;
+			}
+			await session.sendCustomMessage({ customType: "dev3-retry", content: "Continue answering the last user message.", display: false }, { triggerTurn: true });
+		} else await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
 		if (compaction) await compaction;
 		// The agent compacted to go on working: it resumes from the summary in this turn, never waiting for a user message.
 		// A turn that ended waiting for the user (a question, a parked batch) stays ended: the answer is theirs (review 2709 W1).
 		if (!aborted && !finished && !question && !parked && compact?.takeResume()) await session.sendCustomMessage({ customType: COMPACT_RESUME_TYPE, content: COMPACT_RESUME, display: false }, { triggerTurn: true });
-		finish(aborted ? "aborted" : "settled");
+		if (!aborted && !question && !parked && providerError) finish("error", providerError);
+		else finish(aborted ? "aborted" : "settled");
 	};
 
 	function queueSteer(live: AgentSession, steer: HarnessSteer): void {

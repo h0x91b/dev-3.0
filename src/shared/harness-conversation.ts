@@ -488,8 +488,18 @@ export type HarnessSteerRecall = { status: "recalled"; message: HarnessQueuedMes
 /** How many of the newest run starts the host sends and the view keeps: an older run settled long ago. */
 export const MAX_RUN_STARTS = 50;
 
+export interface HarnessRecovery {
+	runId: string;
+	action: "retry" | "review";
+	reason: "interrupted" | "worker" | "provider" | "failed" | "shutdown" | "auth" | "rejected";
+	/** Only before the actual user entry exists. The renderer never feeds this preview back to the worker. */
+	preview?: { text: string; at: string; parts?: HarnessUserPart[]; images: number };
+	retries: number;
+}
+
 export interface HarnessConversation {
 	handoff?: ChatHandoff & { summary?: string };
+	recovery?: HarnessRecovery;
 	/** The newest messages only, oldest first. */
 	messages: HarnessTranscriptMessage[];
 	/** Older messages exist that `messages` leaves out. */

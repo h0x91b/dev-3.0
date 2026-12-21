@@ -132,6 +132,10 @@ describe("subagentRequest", () => {
 		sessionId: "own",
 		prompt: "own",
 		summarizeHandoff: "excluded",
+		retries: "excluded",
+		resumeEntryId: "excluded",
+		retrySince: "excluded",
+		checkpoint: "excluded",
 		// The user's images go with the parent's prompt; a child gets its task in words.
 		images: "excluded",
 		// A child runs its task; a compaction is the parent's own turn (H8 item 6).

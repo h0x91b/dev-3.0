@@ -170,7 +170,7 @@ describe("recoverHarnessTask", () => {
 		vi.mocked(drainHarnessInbox).mockImplementationOnce(async () => void order.push("drain"));
 		await recoverHarnessTask(ids, dev3Home);
 		await vi.waitFor(() => expect(order).toEqual(["reconcile", "drain"]));
-		expect(drainHarnessInbox).toHaveBeenCalledWith(ids);
+		expect(drainHarnessInbox).toHaveBeenCalledWith(ids, true);
 	});
 
 	it("does not hold boot on the send (review 2574 N5), and swallows one that fails", async () => {

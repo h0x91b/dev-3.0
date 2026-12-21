@@ -695,6 +695,51 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	async "retry-policy"() {
+		const worker = spawnWorker();
+		const turn = async (prompt: string, retries = 0) => {
+			const observed = await observe(worker, request({ prompt, retries, checkpoint: true, model: { provider: "fake", id: "fake-text" } }),
+				prompt === "retry-stop" ? async (runId, events) => {
+					await waitFor(() => !!events.auto_retry_start, "backoff");
+					worker.abort(runId);
+				} : undefined);
+			const calls = fake.requests.filter((req) => req.lastText === prompt);
+			return {
+				outcome: observed.result.outcome, requests: calls.length, attempts: observed.events.auto_retry_start ?? 0,
+				delay: calls.length >= 2 ? Math.round(calls[1].receivedAt - calls[0].receivedAt) : null,
+			};
+		};
+		const throttled = await turn("retry-throttled");
+		const unauthorized = await turn("retry-unauthorized");
+		const exhausted = await turn("retry-exhaust", 2);
+		const stopped = await turn("retry-stop");
+		// The earlier host exited after writing a user entry with an image and before writing any answer.
+		writePng(join(workDir, "input.png"), 8);
+		const data = readFileSync(join(workDir, "input.png")).toString("base64");
+		const timestamp = new Date().toISOString();
+		const prompt = "original input with a paste\n\nkept exactly";
+		const content = [{ type: "text", text: prompt }, { type: "image", mimeType: "image/png", data }];
+		const sessionId = "interrupted";
+		writeFileSync(join(sessionDir, "fixture_interrupted.jsonl"), [
+			{ type: "session", version: 3, cwd: worktree, id: sessionId, timestamp },
+			{ type: "message", id: "user", parentId: null, timestamp, message: { role: "user", content, timestamp: Date.parse(timestamp) } },
+		].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+		const resume = () => observe(worker, request({ sessionId, prompt: "", resumeEntryId: "user", model: { provider: "fake", id: "fake-vision" } }));
+		const resumed = await resume();
+		const stale = await resume();
+		const raw = resumed.requests[0]?.raw.join("") ?? "";
+		const recovery = {
+			outcome: resumed.result.outcome,
+			requests: resumed.requests.length,
+			users: (await readHarnessTranscript(sessionDir, sessionId)).messages.filter((m) => m.role === "user").length,
+			hasImage: raw.includes(data),
+			hasText: raw.includes(JSON.stringify(prompt)),
+			staleRequests: stale.requests.length,
+		};
+		await worker.terminate();
+		return { throttled, unauthorized, exhausted, stopped, recovery };
+	},
+
 	async "one-turn"() {
 		const worker = spawnWorker();
 		const turn = await observe(worker, request());
@@ -800,7 +845,13 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const calls = (observed: TurnObservation) => ({ outcome: observed.result.outcome, requests: observed.requests.filter((r) => r.meters.length > 0).map((r) => ({ raw: r.raw, meter: r.meters[r.meters.length - 1] })) });
 		const branch = readdirSync(sessionDir).filter((name) => name.endsWith("_edges.jsonl")).map((name) => readFileSync(join(sessionDir, name), "utf8")).join("\n");
 		return {
-			retried: calls(retried),
+			retried: {
+				...calls(retried),
+				providerCalls: retried.requests.length,
+				toolStarts: retried.events.tool_execution_start,
+				toolEnds: retried.events.tool_execution_end,
+				retries: retried.events.auto_retry_start,
+			},
 			recovery,
 			compacted: calls(compacted),
 			after: calls(after),

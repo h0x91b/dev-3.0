@@ -27,6 +27,7 @@ const request = vi.hoisted(() => ({
 	listRecalledHarnessSteers: vi.fn().mockResolvedValue([]),
 	getHarnessUsage: vi.fn(() => new Promise(() => {})),
 	sendHarnessMessage: vi.fn().mockResolvedValue({ runId: "run" }),
+	retryHarnessTurn: vi.fn(),
 	abortHarnessTurn: vi.fn().mockResolvedValue({ aborted: true }),
 	setPrimaryChat: vi.fn(),
 	stopFormerPrimary: vi.fn(),
@@ -150,11 +151,36 @@ it("routes a running conversation's stream and stop to that chat and only promot
 	expect(request.abortHarnessTurn).not.toHaveBeenCalled();
 	expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 	await user.click(screen.getByTestId("harness-stop"));
-	expect(request.abortHarnessTurn).toHaveBeenCalledWith({ projectId: ids.projectId, taskId: first });
+	expect(request.abortHarnessTurn).toHaveBeenCalledExactlyOnceWith({ projectId: ids.projectId, taskId: first, runId: "run" });
 	await user.click(screen.getByRole("tab", { name: "dev3 2" }));
 	await composer();
 	expect(screen.queryByText(/In flight/)).toBeNull();
 	expect(screen.queryByTestId("harness-stop")).toBeNull();
+});
+
+it("retries the displayed chat while another chat is primary, keeping both drafts across a switch", async () => {
+	const user = userEvent.setup();
+	focusHarnessChat(task.id, "first");
+	request.getHarnessConversation.mockImplementation(async ({ taskId }) => conversation(taskId === first
+		? { recovery: { reason: "interrupted", runId: "lost", action: "retry", retries: 0 } }
+		: {}));
+	let finish!: () => void;
+	request.retryHarnessTurn.mockReturnValue(new Promise((resolve) => { finish = () => resolve({ retried: true }); }));
+	mount({ ...task, primaryChatId: "second" });
+	await user.type(await composer(), "first draft");
+	await user.click(screen.getByRole("button", { name: "Retry" }));
+	expect(request.retryHarnessTurn).toHaveBeenCalledExactlyOnceWith({ projectId: ids.projectId, taskId: first, runId: "lost" });
+	act(() => focusHarnessChat(task.id, "second"));
+	await user.type(await composer(), "second draft");
+	push(first, { kind: "turn-started", runId: "retry", prompt: "wrong chat", at: "" });
+	await act(async () => finish());
+	expect(await composer()).toHaveValue("second draft");
+	expect(screen.queryByText("wrong chat")).toBeNull();
+	expect(screen.queryByTestId("harness-stop")).toBeNull();
+	expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	expect(request.setPrimaryChat).not.toHaveBeenCalled();
+	act(() => focusHarnessChat(task.id, "first"));
+	expect(await composer()).toHaveValue("first draft");
 });
 
 it("leaves a preparing draft editable, presents one collapsed partial handoff, and allows manual recovery", async () => {
