@@ -1,3 +1,5 @@
+Extended on 2026-12-18 by `decisions/2026/12/18/held-key-counts-as-activity.md`: the 5-minute auto-restart now waits for 30 s without user input (typing, clicking or a held key) before it restarts.
+
 # Which meaning of "remote is active" gates the update countdown
 
 ## Context

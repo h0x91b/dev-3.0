@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { artifactActivity } from "./artifact-activity";
-import { userInput } from "./user-input-activity";
+import { msUntilQuiet } from "./user-input-activity";
 import { LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS } from "../shared/agent-approval";
 
 export { LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS };
@@ -10,7 +9,7 @@ export { LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DI
  * or cancel a task, or for a secret — take focus, so one that
  * opens while the user types steals the next keystrokes. They wait here for a turn:
  * at most one is on screen per page, and a new one opens only after the user has
- * neither typed nor clicked for {@link UNSOLICITED_DIALOG_IDLE_MS}. Answering an
+ * neither typed, clicked nor held a key for {@link UNSOLICITED_DIALOG_IDLE_MS}. Answering an
  * agent's dialog is not typing elsewhere, so a run of requests shows back to back. See
  * `decisions/2026/12/14/hold-unsolicited-dialogs-until-idle.md` and
  * `decisions/2026/12/16/answering-agent-requests-is-not-activity.md`.
@@ -50,18 +49,9 @@ export function resetUnsolicitedDialogTurn(ms: number = UNSOLICITED_DIALOG_IDLE_
 	idleMs = ms;
 }
 
-/**
- * Milliseconds until the user has been quiet long enough; 0 = now. Input inside an artifact
- * frame counts too; with `includeAnswers`, so do keys and clicks answering an agent's dialog.
- */
+/** Milliseconds until the user has been quiet long enough; 0 = now. See {@link msUntilQuiet}. */
 export function msUntilUserIdle(now: number = clock(), { includeAnswers = false }: { includeAnswers?: boolean } = {}): number {
-	return msUntilQuiet(idleMs, now, includeAnswers);
-}
-
-function msUntilQuiet(quietMs: number, now: number, includeAnswers = false): number {
-	const own = includeAnswers ? userInput.lastDeliberateInputAt : userInput.lastWorkInputAt;
-	const last = Math.max(own, artifactActivity.lastInputAt);
-	return last === 0 ? 0 : Math.max(0, last + quietMs - now);
+	return msUntilQuiet(idleMs, now, { includeAnswers });
 }
 
 /**
@@ -75,7 +65,7 @@ export function msUntilTurn(since: number, bounded: boolean, now: number = clock
 	const waited = now - since;
 	if (waited >= LAUNCH_DIALOG_MAX_WAIT_MS) return 0;
 	const shortStep = waited >= idleMs;
-	const untilQuiet = msUntilQuiet(shortStep ? Math.min(idleMs, LAUNCH_DIALOG_SHORT_PAUSE_MS) : idleMs, now);
+	const untilQuiet = msUntilQuiet(shortStep ? Math.min(idleMs, LAUNCH_DIALOG_SHORT_PAUSE_MS) : idleMs, now, { includeAnswers: false });
 	if (untilQuiet === 0) return 0;
 	return Math.min(untilQuiet, Math.max(1, (shortStep ? LAUNCH_DIALOG_MAX_WAIT_MS : idleMs) - waited));
 }
