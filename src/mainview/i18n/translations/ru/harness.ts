@@ -485,7 +485,7 @@ const harness = {
 	"harnessAccounts.limitsIntro": "Процент окна контекста модели. Изменения действуют со следующего сообщения каждой задачи.",
 	"harnessAccounts.warnAt": "Предупредить агента при",
 	"harnessAccounts.compactAt": "Сжимать при",
-	"harnessAccounts.limitsHint": "Предупреждение: 10–90%. Сжатие: минимум на 5 пунктов выше предупреждения, до 95%.",
+	"harnessAccounts.limitsHint": "Предупреждение: 10–90%. Сжатие: минимум на 5 пунктов выше предупреждения, до 95%. После предупреждения агент чистит контекст примерно до половины этого порога.",
 	"harnessAccounts.clampedHigh": "Установлено {value}%, это максимум.",
 	"harnessAccounts.clampedLow": "Установлено {value}%, это минимум.",
 	"harnessAccounts.compactMoved": "Сжатие сдвинуто на {value}%, чтобы быть на 5 пунктов выше предупреждения.",

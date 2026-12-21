@@ -1,5 +1,7 @@
 # One decisive context cleanup, aiming at 3/7 of the soft limit
 
+Superseded in part on 2026-12-21 by `decisions/2026/12/21/harness-context-80-40-95.md`: words version 4 aims at half the soft limit (40 % for the new 80 % default); version 3 lines keep the 3/7 below.
+
 ## Context
 
 Past the soft limit the harness agent freed a few percent with small `context_edit` calls every few messages: each pass re-sends part of the prompt, spends a turn, and leaves the context hovering at the limit, so the next line asks again. The words said "free space … or compact" with no amount and no order of preference, and the agent read a tool's `~N tokens freed` as if it were its usage.

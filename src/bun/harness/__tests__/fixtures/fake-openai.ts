@@ -27,6 +27,43 @@ export interface FakeRequestLog {
 	reasoningEffort?: string;
 	/** When the request landed, on this thread's `performance.now()`: a held answer's wait starts here. */
 	receivedAt: number;
+	/** A `boundary-<N>k` model's own count of the request and what pi let it answer with. */
+	boundary?: BoundaryCount;
+}
+
+/**
+ * `boundary-<N>k` models are a strict provider with an N-thousand-token window, as OpenAI's own API is: the input is
+ * counted as pi estimates it (characters / 3.5) plus any `overcount:<n>` marker (what the provider counts above pi's
+ * estimate), and a request whose input plus `max_tokens` passes the window is refused as a context overflow. A
+ * prompt's `reply:<n>` asks for an n-token answer, cut at `max_tokens` with `length`; `jump:<k>` makes k parallel bash
+ * calls of about 13k tokens of real output each. A summary request (no tools) answers with a short summary.
+ */
+export interface BoundaryCount {
+	window: number;
+	input: number;
+	maxTokens: number | null;
+	summary: boolean;
+	refused: boolean;
+	completion: number;
+	finish: string | null;
+}
+
+const BOUNDARY_MODEL = /^boundary-(\d+)k$/;
+/** A Luna on the strict provider, with OpenAI's 272k window: dev3 sends it compaction summaries that fit. */
+export const BOUNDARY_LUNA = "gpt-6.20-luna";
+/** One `jump` call's output: 450 lines of 101 characters, under the bash tool's 50 KB / 2,000-line cut, about 13k tokens. */
+export const BOUNDARY_JUMP_COMMAND = "for i in $(seq 1 450); do printf '%0100d\\n' 0; done";
+export const BOUNDARY_SUMMARY = "Summary: a boundary run; the padded history is summarized.";
+
+function markerSum(texts: readonly string[], name: string): number {
+	let sum = 0;
+	for (const text of texts) for (const match of text.matchAll(new RegExp(`\\b${name}:(\\d+)`, "g"))) sum += Number(match[1]);
+	return sum;
+}
+
+function boundaryText(message: ChatMessage & { tool_calls?: { function?: { name?: string; arguments?: string } }[] }): string {
+	const calls = (message.tool_calls ?? []).map((call) => `${call.function?.name ?? ""}${call.function?.arguments ?? ""}`).join("");
+	return messageText(message) + calls;
 }
 
 export interface FakeOpenAI {
@@ -257,6 +294,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				messages?: ChatMessage[];
 				tools?: { function?: { name?: string } }[];
 				reasoning_effort?: string;
+				max_tokens?: number;
+				max_completion_tokens?: number;
 			};
 			// dev3's meters ride on every call as user messages: logged, then set aside so the scripts below see the
 			// conversation as a model would read it.
@@ -279,6 +318,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 					.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
 					.join("\n"),
 			});
+			const boundaryWindow = body.model === BOUNDARY_LUNA ? 272 : Number(BOUNDARY_MODEL.exec(body.model)?.[1] ?? 0);
+			if (boundaryWindow) return boundaryResponse(body, boundaryWindow * 1_000, requests[requests.length - 1], encoder);
 			if (body.model === "fake-text") {
 				const prompt = messageText(last);
 				const attempts = requests.filter((r) => r.lastText === prompt).length;
@@ -291,7 +332,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const base = { id: "fake", object: "chat.completion.chunk", created: 0, model: body.model };
 			const sse = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
 			// `fake-afold` asks to compact with 100k of its 128k window filled, as an agent near the limit does: dev3's compact
-			// guard lets that request run, while pi itself compacts only past 108.8k.
+			// guard lets that request run, while pi itself compacts only past 111.6k.
 			const nearFull = body.model === "fake-afold" && (body.tools ?? []).length > 0 && messageText([...messages].reverse().find((m) => m.role === "user")).startsWith("afold-compact");
 			const usage = (prompt: number) => (nearFull ? { prompt_tokens: 100_000, completion_tokens: 5, total_tokens: 100_005 } : { prompt_tokens: prompt, completion_tokens: 5, total_tokens: prompt + 5 });
 			const toolCalls = (calls: { name: string; args: unknown }[], finish = "tool_calls") => [
@@ -659,4 +700,60 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 		requests,
 		stop: () => server.stop(true),
 	};
+}
+
+/** The strict `boundary-<N>k` provider ({@link BoundaryCount}). */
+function boundaryResponse(
+	body: { model: string; messages?: ChatMessage[]; tools?: unknown[]; max_tokens?: number; max_completion_tokens?: number },
+	window: number,
+	log: FakeRequestLog,
+	encoder: TextEncoder,
+): Response {
+	const all = (body.messages ?? []) as (ChatMessage & { tool_calls?: { function?: { name?: string; arguments?: string } }[] })[];
+	const texts = all.map(boundaryText);
+	const chars = texts.reduce((sum, text) => sum + text.length, 0);
+	const input = Math.ceil(chars / 3.5) + markerSum(texts, "overcount");
+	const maxTokens = body.max_completion_tokens ?? body.max_tokens ?? null;
+	const summary = (body.tools ?? []).length === 0;
+	const conversation = all.filter((m) => m.role !== "system" && m.role !== "developer" && !isMeter(m) && !isResponseStyle(m));
+	let promptIndex = -1;
+	conversation.forEach((m, i) => {
+		if (m.role === "user") promptIndex = i;
+	});
+	const prompt = messageText(conversation[promptIndex]);
+	const afterTool = conversation.slice(promptIndex + 1).some((m) => m.role === "tool");
+	const count: BoundaryCount = { window, input, maxTokens, summary, refused: false, completion: 0, finish: null };
+	log.boundary = count;
+	if (input + (maxTokens ?? 0) > window) {
+		count.refused = true;
+		const asked = maxTokens === null ? `your messages resulted in ${input} tokens` : `you requested ${input + maxTokens} tokens (${input} in the messages, ${maxTokens} in the completion)`;
+		const message = `This model's maximum context length is ${window} tokens. However, ${asked}. Please reduce the length of the messages or completion.`;
+		return Response.json({ error: { message, type: "invalid_request_error", param: "messages", code: "context_length_exceeded" } }, { status: 400 });
+	}
+	const base = { id: "fake", object: "chat.completion.chunk", created: 0, model: body.model };
+	const sse = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
+	const finish = (reason: string, completion: number) => {
+		count.completion = completion;
+		count.finish = reason;
+		return sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: reason }], usage: { prompt_tokens: input, completion_tokens: completion, total_tokens: input + completion } });
+	};
+	const jumps = Number(prompt.match(/\bjump:(\d+)/)?.[1] ?? 0);
+	let parts: Uint8Array[];
+	if (!summary && jumps > 0 && !afterTool) {
+		const calls = Array.from({ length: jumps }, (_, index) => ({ index, id: `call_jump_${conversation.length}_${index}`, type: "function", function: { name: "bash", arguments: JSON.stringify({ command: BOUNDARY_JUMP_COMMAND }) } }));
+		parts = [sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", tool_calls: calls }, finish_reason: null }] }), finish("tool_calls", 10)];
+	} else {
+		const wanted = summary ? 50 : Number(prompt.match(/\breply:(\d+)/)?.[1] ?? 5);
+		const completion = maxTokens === null ? wanted : Math.min(wanted, maxTokens);
+		const reply = summary ? BOUNDARY_SUMMARY : `answered ${completion} tokens`;
+		parts = [sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: reply }, finish_reason: null }] }), finish(completion < wanted ? "length" : "stop", completion)];
+	}
+	const stream = new ReadableStream({
+		start(controller) {
+			for (const part of parts) controller.enqueue(part);
+			controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+			controller.close();
+		},
+	});
+	return new Response(stream, { headers: { "content-type": "text/event-stream" } });
 }

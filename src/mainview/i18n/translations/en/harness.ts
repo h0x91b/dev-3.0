@@ -429,7 +429,7 @@ const harness = {
 	"harnessAccounts.limitsIntro": "Percent of the model's context window. Changes apply from each task's next message.",
 	"harnessAccounts.warnAt": "Warn the agent at",
 	"harnessAccounts.compactAt": "Compact at",
-	"harnessAccounts.limitsHint": "Warn: 10–90%. Compact: at least 5 points above Warn, up to 95%.",
+	"harnessAccounts.limitsHint": "Warn: 10–90%. Compact: at least 5 points above Warn, up to 95%. A warned agent cleans up toward half of Warn.",
 	"harnessAccounts.clampedHigh": "Set to {value}%, the highest allowed.",
 	"harnessAccounts.clampedLow": "Set to {value}%, the lowest allowed.",
 	"harnessAccounts.compactMoved": "Compact at moved to {value}% to stay 5 points above Warn.",

@@ -435,7 +435,7 @@ const harness = {
 	"harnessAccounts.limitsIntro": "Porcentagem da janela de contexto do modelo. As mudanças valem a partir da próxima mensagem de cada tarefa.",
 	"harnessAccounts.warnAt": "Avisar o agente em",
 	"harnessAccounts.compactAt": "Compactar em",
-	"harnessAccounts.limitsHint": "Aviso: 10–90%. Compactar: pelo menos 5 pontos acima do aviso, até 95%.",
+	"harnessAccounts.limitsHint": "Aviso: 10–90%. Compactar: pelo menos 5 pontos acima do aviso, até 95%. Após o aviso, o agente limpa até cerca de metade do aviso.",
 	"harnessAccounts.clampedHigh": "Definido em {value}%, o máximo permitido.",
 	"harnessAccounts.clampedLow": "Definido em {value}%, o mínimo permitido.",
 	"harnessAccounts.compactMoved": "Compactar em foi para {value}% para ficar 5 pontos acima do aviso.",

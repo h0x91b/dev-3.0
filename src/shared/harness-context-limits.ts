@@ -7,7 +7,8 @@ export interface HarnessContextLimits {
 	hard: number;
 }
 
-export const DEFAULT_CONTEXT_LIMITS: HarnessContextLimits = { soft: 0.7, hard: 0.85 };
+/** Warn at 80 %, compact at 95 %: on a window under ~328k pi's reserve floor moves the compaction point lower ({@link effectiveHard}). */
+export const DEFAULT_CONTEXT_LIMITS: HarnessContextLimits = { soft: 0.8, hard: 0.95 };
 
 /** The defaults before sessions recorded their limits: what a session's meter lines without a record were written with. */
 export const PRE_RECORD_CONTEXT_LIMITS: HarnessContextLimits = { soft: 0.6, hard: 0.85 };
@@ -132,10 +133,14 @@ export function reserveTokensFor(contextWindow: number, hard: number): number {
 	return Math.max(1, floor, contextWindow - Math.floor(contextWindow * hard));
 }
 
-/** Where pi really compacts on a window: the hard limit, or earlier where the reserve floor keeps room for the reply (review 2690 N-b). */
+/**
+ * Where pi really compacts on a window: the hard limit, or earlier where the reserve floor keeps room for the reply
+ * (review 2690 N-b). Whole-token rounding alone (95 % of 1,047,576) is not earlier.
+ */
 export function effectiveHard(contextWindow: number, hard: number): number {
 	if (!(contextWindow > 0)) return hard;
-	return Math.min(hard, 1 - reserveTokensFor(contextWindow, hard) / contextWindow);
+	const reserve = reserveTokensFor(contextWindow, hard);
+	return reserve > contextWindow - Math.floor(contextWindow * hard) ? 1 - reserve / contextWindow : hard;
 }
 
 /** The limits as they act on one window: pi's real compaction point, and the soft limit kept at least 5 points below it. */
