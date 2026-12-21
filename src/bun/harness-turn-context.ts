@@ -5,7 +5,8 @@
  */
 import { harnessChatId, harnessOwnerTaskId } from "../shared/harness-chats";
 import { chatHandoff } from "./harness-chat-store";
-import { harnessSenderEnv } from "./harness-sender";
+import { harnessSenderEnv, speaksForTask } from "./harness-sender";
+import { harnessTaskWatchHost, type TaskWatchBackend } from "./harness-task-watch";
 import { harnessSkillBodyFor } from "../shared/agent-skill-content";
 import { harnessResponseStyle } from "../shared/harness-response-style";
 import { renderRecentNotesContext } from "../shared/recent-notes-context";
@@ -18,6 +19,16 @@ import { loadSettings } from "./settings";
 
 const log = createLogger("harness-turn-context");
 
+/**
+ * The Task Watch backend the tool and digest answer from: the snapshot and memory services behind `dev3 task watch`.
+ * Null until those services are part of this build, and then there is no tool and no digest.
+ */
+let taskWatchBackend: TaskWatchBackend | null = null;
+
+export function setHarnessTaskWatchBackend(backend: TaskWatchBackend | null): void {
+	taskWatchBackend = backend;
+}
+
 export async function harnessTurnContext(ids: { projectId: string; taskId: string }): Promise<HarnessTurnContext> {
 	const project = await data.getProject(ids.projectId);
 	const task = await data.getTask(project, harnessOwnerTaskId(ids.taskId));
@@ -29,7 +40,15 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 	const handoff = chatId ? chatHandoff(project, task, ids.taskId) : undefined;
 	const notes = renderRecentNotesContext(task.notes ?? []);
 	const settings = await loadSettings();
+	const taskWatch = await harnessTaskWatchHost({
+		task,
+		speaksForTask: speaksForTask(task, { chatId }),
+		backend: taskWatchBackend,
+		liveTask: () => data.getTask(project, task.id),
+		liveSpeaksForTask: (live) => speaksForTask(live, { chatId }),
+	});
 	return {
+		...(taskWatch ? { taskWatch } : {}),
 		responseStyle: harnessResponseStyle(settings.harnessResponseStyle),
 		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId) },
 		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),

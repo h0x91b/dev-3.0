@@ -29,6 +29,7 @@ import type {
 	HostToWorker,
 	WorkerToHost,
 } from "./protocol";
+import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply } from "./task-watch-tool";
 
 export interface HarnessWorkerPolicy {
 	/** A worker with no live turn is stopped after this long; memory returns to the floor. */
@@ -129,6 +130,7 @@ export function harnessToolEnv(baseEnv: NodeJS.ProcessEnv): Record<string, strin
 interface LiveTurn {
 	onEvent?: (event: HarnessEvent) => void;
 	onConfirm?: (message: HarnessConfirmMessage) => void;
+	onTaskWatch?: (call: HarnessTaskWatchHostCall) => Promise<HarnessTaskWatchReply>;
 	resolve: (result: HarnessTurnResult) => void;
 	stopCause?: HarnessStopCause;
 	clearDeadlines: () => void;
@@ -210,6 +212,7 @@ export class HarnessAccountWorker {
 			this.beatsSinceCheck += 1;
 			if (message.type === "event") this.onWorkerEvent(message.runId, message.event);
 			else if (message.type === "confirm" || message.type === "confirm-closed") this.live.get(message.runId)?.onConfirm?.(message);
+			else if (message.type === "task-watch") this.answerTaskWatch(message.runId, message.callId, message.call);
 			else if (message.type === "result") this.settle(message.runId, message.result);
 			else if (message.type === "stats") for (const waiter of this.statsWaiters.splice(0)) waiter(message.stats);
 			else if (message.type === "models") this.settleModels(message.requestId, message.models, message.error);
@@ -260,6 +263,7 @@ export class HarnessAccountWorker {
 		onEvent?: (event: HarnessEvent) => void,
 		deadlines: Partial<HarnessTurnDeadlines> = {},
 		onConfirm?: (message: HarnessConfirmMessage) => void,
+		onTaskWatch?: (call: HarnessTaskWatchHostCall) => Promise<HarnessTaskWatchReply>,
 	): Promise<HarnessTurnResult> {
 		// Never handed to the worker: the prompt provably did not reach pi.
 		if (this.exited || this.stopping) {
@@ -271,10 +275,21 @@ export class HarnessAccountWorker {
 		this.turnsStarted += 1;
 		const limits = { ...DEFAULT_TURN_DEADLINES, ...deadlines };
 		return new Promise((resolve) => {
-			const turn: LiveTurn = { onEvent, onConfirm, resolve, clearDeadlines: () => {} };
+			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, resolve, clearDeadlines: () => {} };
 			this.live.set(request.runId, turn);
 			this.armDeadlines(request.runId, turn, limits);
 			this.send({ op: "turn", request });
+		});
+	}
+
+	/** Answers a turn's `task_watch` call through the handler its caller gave; a turn without one is refused, never hung. */
+	private answerTaskWatch(runId: string, callId: string, call: HarnessTaskWatchHostCall): void {
+		const handler = this.live.get(runId)?.onTaskWatch;
+		const reply = handler
+			? handler(call).catch((error: unknown): HarnessTaskWatchReply => ({ ok: false, error: String((error as Error)?.message ?? error) }))
+			: Promise.resolve<HarnessTaskWatchReply>({ ok: false, error: "task_watch is not available in this conversation" });
+		void reply.then((answer) => {
+			if (!this.exited) this.send({ op: "task-watch-reply", callId, reply: answer });
 		});
 	}
 

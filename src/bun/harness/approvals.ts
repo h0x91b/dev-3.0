@@ -15,6 +15,7 @@ export const TOOL_SEARCH_EXTENSION = "tool-search";
 export const SUBAGENT_EXTENSION = "dev3-subagent";
 export const CONTEXT_EXTENSION = "dev3-context";
 export const COMPACT_EXTENSION = "dev3-compact";
+export const TASK_WATCH_EXTENSION = "dev3-task-watch";
 
 /**
  * The tools that never wait for an approval, by identity: pi's own read-only built-ins, dev3's question and pi's
@@ -37,6 +38,8 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["context_fold", `<inline:${CONTEXT_EXTENSION}>`],
 	// Summarises what the model is sent, never a file; it runs once the turn settles.
 	["compact", `<inline:${COMPACT_EXTENSION}>`],
+	// Changes only the coordinator's own watch memo (acks, snoozes, next checks): never a task, a file or the board.
+	["task_watch", `<inline:${TASK_WATCH_EXTENSION}>`],
 ]);
 
 const ASK_USER_TOOL_NAME = "ask_user";

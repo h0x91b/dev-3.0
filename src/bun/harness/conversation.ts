@@ -67,6 +67,7 @@ import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { clipBoardsWhole } from "../../shared/clip-boards-whole";
 import { boardRecipientKey, forgetBoardBaseline } from "../coordinator-board-baselines";
+import type { HarnessTaskWatchHost } from "./task-watch-tool";
 
 /** Pushes carry at most this much of a prompt or an error; the transcript has the whole text. */
 export const MAX_PUSHED_PROMPT_CHARS = 8_000;
@@ -454,6 +455,8 @@ export interface HarnessTurnContext {
 	appendSystemPrompt?: string[];
 	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;
+	/** Only a coordinator's primary conversation: the `task_watch` tool and its attention digest. */
+	taskWatch?: HarnessTaskWatchHost;
 }
 
 type TaskIds = { projectId: string; taskId: string };

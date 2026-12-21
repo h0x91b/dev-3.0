@@ -132,6 +132,7 @@ export const FAKE_MODELS = [
 	"fake-steer",
 	"fake-afold",
 	"fake-mcp",
+	"fake-watch",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -365,6 +366,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const isPrompt = (m: ChatMessage) =>
 				m.role === "user" &&
 				questionNote(m) === null &&
+				!messageText(m).startsWith("[dev3 task watch]") &&
 				(typeof m.content === "string" || !(m.content as { type: string }[]).some((c) => c.type === "image_url"));
 			let promptIndex = -1;
 			messages.forEach((m, i) => {
@@ -467,6 +469,11 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 								: tools.length === 2
 									? toolCalls([{ name: "context_read", args: { id: `${from}/topic` } }])
 									: text("topic folded");
+			} else if (body.model === "fake-watch") {
+				// Native Task Watch: the prompt `watch <json>` calls task_watch with those arguments once, then echoes its result.
+				const args = messageText(messages[promptIndex]).match(/^watch (\{.*\})$/s)?.[1];
+				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
+				parts = !args ? text("watching") : tools.length === 0 ? toolCalls([{ name: "task_watch", args: JSON.parse(args) }]) : text(`watch got: ${messageText(tools[0])}`);
 			} else if (body.model === "fake-afold") {
 				// Abort-then-fold (seq 3046): `afold-work <n>` runs one bash call; `afold-compact[ slowly]` asks to compact;
 				// `afold-fold` lists, folds its first two finished turns in two separate calls, lists again and reads both back.

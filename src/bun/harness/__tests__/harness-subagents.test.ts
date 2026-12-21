@@ -46,6 +46,7 @@ const PARENT: HarnessTurnRequest = {
 	approvals: true,
 	liveConfirmMs: 120_000,
 	decision: { decision: "run", calls: [] },
+	taskWatch: { digest: true },
 };
 
 /** A child turn the test settles by hand; a stop settles it as aborted, like a real turn. */
@@ -168,6 +169,8 @@ describe("subagentRequest", () => {
 		approvals: "copied",
 		liveConfirmMs: "copied",
 		decision: "excluded",
+		// Watching delegated tasks is the coordinator's own job: a child gets neither the tool nor the digest.
+		taskWatch: "excluded",
 		subagent: "own",
 	};
 

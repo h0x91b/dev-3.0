@@ -23,10 +23,12 @@ import {
 import { probeMcpServer } from "../harness/mcp-turn";
 import { runSignIn, type SignInHandle, type SignInRuntime, signInProviders } from "../harness/sign-in-runner";
 import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harness/turn";
+import { TaskWatchCalls } from "../harness/task-watch-tool";
 import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
 
 const config = workerData as HarnessWorkerData;
 const live = new Map<string, HarnessTurnHandle>();
+const taskWatchCalls = new TaskWatchCalls((message) => post(message));
 /** Turns waiting for pi to load. An abort that arrives meanwhile is kept, not dropped. */
 const loading = new Set<string>();
 const abortedWhileLoading = new Set<string>();
@@ -220,6 +222,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		live.get(request.runId)?.answerConfirm(request);
 		return;
 	}
+	if (request.op === "task-watch-reply") {
+		taskWatchCalls.reply(request.callId, request.reply);
+		return;
+	}
 	if (request.op === "stats") {
 		post({ type: "stats", stats: await collectStats() });
 		return;
@@ -277,12 +283,14 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			},
 			whileLoadingCode,
 			onConfirm: (message) => post({ ...message, runId }),
+			...(request.request.taskWatch ? { callTaskWatch: (call: Parameters<TaskWatchCalls["call"]>[1]) => taskWatchCalls.call(runId, call) } : {}),
 			prepareRuntime: (runtime) => applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError }),
 		},
 	);
 	live.set(runId, handle);
 	const result = await handle.done;
 	live.delete(runId);
+	taskWatchCalls.endRun(runId);
 	turnsServed += 1;
 	post({ type: "result", runId, result });
 });
