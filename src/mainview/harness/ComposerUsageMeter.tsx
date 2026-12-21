@@ -43,9 +43,12 @@ export function contextSummary(t: TFunction, usage: HarnessUsage, contextWindow:
 const NARROW_SR = "sr-only whitespace-nowrap [@container(min-width:16rem)]:not-sr-only";
 const WIDE_ONLY = "hidden [@container(min-width:16rem)]:inline";
 
+/** Session totals can pass a billion tokens: the panel reads "11.8B" there instead of "11762.4M". */
+const usageTokens = (count: number) => (count >= 999_950_000 ? `${(count / 1_000_000_000).toFixed(1)}B` : formatTokens(count));
+
 const totalTokens = (usage: HarnessUsage) => usage.tokens.input + usage.tokens.output + usage.tokens.cacheRead + usage.tokens.cacheWrite;
 
-/** A dashed outline distinguishes an unknown amount from an empty window. */
+/** What is left of the window, as the panel's gauge shows it; a dashed outline is an amount not known yet. */
 function ContextPie({ percent }: { percent: number | null }) {
 	if (percent === null) {
 		return (
@@ -55,6 +58,7 @@ function ContextPie({ percent }: { percent: number | null }) {
 		);
 	}
 	// A stroke as wide as the diameter fills a sector from the centre. pathLength lets the dash animate in percent.
+	const left = 100 - percent;
 	const tone = percent >= CONTEXT_DANGER_PERCENT ? "stroke-danger" : "stroke-accent";
 	return (
 		<svg viewBox="0 0 16 16" aria-hidden="true" className="size-4 shrink-0 -rotate-90" fill="none">
@@ -65,8 +69,9 @@ function ContextPie({ percent }: { percent: number | null }) {
 				r="3.35"
 				strokeWidth="6.7"
 				pathLength="100"
-				strokeDasharray={`${percent} 100`}
+				strokeDasharray={`${left} 100`}
 				className={`motion-safe:transition-[stroke-dasharray] duration-300 ${tone}`}
+				data-left={left}
 			/>
 		</svg>
 	);
@@ -94,14 +99,80 @@ function Separator() {
 	);
 }
 
-function Row({ label, value, hint }: { label: string; value: string; hint?: string }) {
+/**
+ * The panel's hero: what is LEFT of the window as a gauge that shrinks while the context fills. A dashed ring is
+ * a window or an amount not known yet, never an empty one; the words beside it carry every figure.
+ */
+function ContextGauge({ t, left, estimated, danger }: { t: TFunction; left: number | null; estimated: boolean; danger: boolean }) {
+	const tone = danger ? "stroke-danger" : "stroke-accent";
 	return (
-		<div className="flex items-baseline justify-between gap-2.5 px-2.5 py-[5px]">
-			<dt className="shrink-0 text-fg-2">{label}</dt>
-			<dd className="text-end tabular-nums text-fg">
-				{value}
-				{hint && <span className="mt-0.5 block text-xs text-fg-muted text-pretty">{hint}</span>}
-			</dd>
+		<div className="relative grid size-[5rem] shrink-0 place-items-center">
+			<svg viewBox="0 0 80 80" aria-hidden="true" className="absolute inset-0 size-full -rotate-90" fill="none" data-gauge={left === null ? "unknown" : "known"}>
+				{left === null ? (
+					<circle cx="40" cy="40" r="35" strokeWidth="5" strokeDasharray="3 5.6" className="stroke-fg-muted/60" />
+				) : (
+					<>
+						<circle cx="40" cy="40" r="35" strokeWidth="5" className="stroke-edge/50" />
+						{left > 0 && (
+							<circle cx="40" cy="40" r="35" strokeWidth="5" strokeLinecap="round" pathLength="100" strokeDasharray={`${left} 100`} className={`usage-gauge-arc ${tone}`} />
+						)}
+					</>
+				)}
+			</svg>
+			<span className="flex flex-col items-center leading-none">
+				{left === null ? (
+					<span aria-hidden="true" className="text-xl text-fg-muted">–</span>
+				) : (
+					<span className={`text-xl font-semibold tabular-nums tracking-tight ${danger ? "text-danger" : "text-fg"}`}>
+						{/* A smaller "~" keeps an estimate inside the ring at three digits. */}
+						{estimated && <span className="text-sm-plus font-normal">~</span>}
+						{left}%
+					</span>
+				)}
+				{left !== null && <span className="mt-1 text-micro text-fg-3">{t("harness.usageLeft")}</span>}
+			</span>
+		</div>
+	);
+}
+
+/** The three kinds of tokens, one band: cache is grey because it is the cheap, re-read bulk. */
+const SPLIT_TONES = { input: "bg-accent", output: "bg-agent", cache: "bg-fg-muted/55" } as const;
+
+function TokenSplit({ t, usage }: { t: TFunction; usage: HarnessUsage }) {
+	const parts = [
+		{ key: "input", label: t("harness.usageInput"), value: usage.tokens.input },
+		{ key: "output", label: t("harness.usageOutput"), value: usage.tokens.output },
+		{ key: "cache", label: t("harness.usageCache"), value: usage.tokens.cacheRead + usage.tokens.cacheWrite },
+	] as const;
+	const total = parts.reduce((sum, part) => sum + part.value, 0);
+	return (
+		<>
+			{total > 0 && (
+				<div className="mt-2.5 flex h-1.5 gap-0.5 overflow-hidden rounded-full" aria-hidden="true">
+					{/* A share too thin to see still gets a sliver: a value in the legend should never be missing from the band. */}
+					{parts.map((part) => part.value > 0 && <span key={part.key} className={`min-w-1 rounded-full ${SPLIT_TONES[part.key]}`} style={{ flexGrow: part.value / total }} />)}
+				</div>
+			)}
+			<dl className="mt-2.5 grid grid-cols-3 gap-x-2">
+				{parts.map((part) => (
+					<div key={part.key} className="min-w-0">
+						<dt className="flex items-center gap-1.5 truncate text-micro text-fg-3">
+							<span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${SPLIT_TONES[part.key]}`} />
+							{part.label}
+						</dt>
+						<dd className="mt-0.5 text-sm-plus font-medium tabular-nums text-fg">{usageTokens(part.value)}</dd>
+					</div>
+				))}
+			</dl>
+		</>
+	);
+}
+
+function FootRow({ label, value }: { label: string; value: string }) {
+	return (
+		<div className="flex items-baseline justify-between gap-3">
+			<dt className="min-w-0 text-fg-2 text-pretty">{label}</dt>
+			<dd className="max-w-[65%] shrink-0 text-end tabular-nums text-fg text-pretty">{value}</dd>
 		</div>
 	);
 }
@@ -186,37 +257,55 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 				role="dialog"
 				tabIndex={-1}
 				aria-label={t("harness.meterTitle")}
-				className="popover w-[20rem] max-w-[calc(100vw-1.5rem)] outline-none"
+				className={`popover usage-popover w-[20rem] max-w-[calc(100vw-1.5rem)] !p-0 outline-none ${danger ? "usage-popover-danger" : ""}`}
 				data-testid="harness-usage"
 			>
-				<div className="popover-title">{t("harness.meterTitle")}</div>
-				<div className="flex flex-col pb-1 text-sm-plus">
-					{usage === null ? (
-						<p className={`px-2.5 py-[5px] ${usageError ? "text-danger" : "text-fg-2"}`}>{usageError ? t("harness.usageFailed", { error: usageError }) : t("harness.usageLoading")}</p>
-					) : usage.replies === 0 ? (
-						<p className="px-2.5 py-[5px] text-fg-2">{t("harness.usageNone")}</p>
-					) : (
-						<>
-							{percent !== null && (
-								<div className="mx-2.5 mb-2 mt-1 h-1.5 overflow-hidden rounded-full bg-edge/45" aria-hidden>
-									<div className={`h-full rounded-full ${percent >= CONTEXT_DANGER_PERCENT ? "bg-danger" : "bg-accent"}`} style={{ width: `${percent}%` }} />
-								</div>
-							)}
-							<dl className="flex flex-col">
-								<Row label={t("harness.sessionContext")} value={contextSummary(t, usage, contextWindow)} hint={estimated ? t("harness.sessionContextEstimated") : undefined} />
-								<Row label={t("harness.sessionTokens")} value={formatTokens(totalTokens(usage))} />
-								<Row
-									label={t("harness.sessionTokenSplit")}
-									value={`${formatTokens(usage.tokens.input)} / ${formatTokens(usage.tokens.output)} / ${formatTokens(usage.tokens.cacheRead + usage.tokens.cacheWrite)}`}
-								/>
-								{usage.freedTokens > 0 && <Row label={t("harness.sessionFreed")} value={`~${formatTokens(usage.freedTokens)}`} />}
+				<div className="popover-title !px-4 !pb-1 !pt-3">{t("harness.meterTitle")}</div>
+				{usage === null || usage.replies === 0 ? (
+					<p className={`px-4 pb-3.5 pt-1 text-sm-plus ${usage === null && usageError ? "text-danger" : "text-fg-2"}`}>
+						{usage !== null ? t("harness.usageNone") : usageError ? t("harness.usageFailed", { error: usageError }) : t("harness.usageLoading")}
+					</p>
+				) : (
+					<>
+						<section className="flex items-center gap-4 px-4 pb-3.5 pt-2" aria-label={t("harness.sessionContext")} data-testid="harness-usage-context">
+							<ContextGauge t={t} left={left} estimated={estimated} danger={danger} />
+							<div className="min-w-0 flex-1">
+								<p className="text-micro text-fg-3">{t("harness.usageContextNow")}</p>
+								{context ? (
+									<>
+										<p className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 tabular-nums">
+											<span className="text-xl-sm font-semibold tracking-tight text-fg">{approx(estimated, formatTokens(context.tokens))}</span>
+											{contextWindow ? <span className="text-sm-plus text-fg-3">{t("harness.usageOfWindow", { window: formatTokens(contextWindow) })}</span> : null}
+										</p>
+										{contextWindow ? (
+											<p className="mt-0.5 text-xs tabular-nums text-fg-2">
+												{t("harness.usageFree", { free: approx(estimated, formatTokens(Math.max(0, contextWindow - context.tokens))) })}
+											</p>
+										) : null}
+									</>
+								) : (
+									<p className="mt-0.5 text-sm-plus text-fg-2 text-pretty">{t("harness.sessionContextUnknown")}</p>
+								)}
+								{estimated && <p className="mt-1 text-xs text-fg-3 text-pretty">{t("harness.sessionContextEstimated")}</p>}
+							</div>
+						</section>
+						<section className="usage-popover-section px-4 pb-3.5 pt-3" aria-label={t("harness.sessionTokens")} data-testid="harness-usage-tokens">
+							<div className="flex items-baseline justify-between gap-3">
+								<h3 className="text-xs font-normal text-fg-2">{t("harness.sessionTokens")}</h3>
+								<span className="text-base font-semibold tabular-nums tracking-tight text-fg">{usageTokens(totalTokens(usage))}</span>
+							</div>
+							<TokenSplit t={t} usage={usage} />
+						</section>
+						{(usage.freedTokens > 0 || cost !== null || usage.subscription) && (
+							<dl className="usage-popover-foot flex flex-col gap-1.5 px-4 py-2.5 text-xs" data-testid="harness-usage-estimates">
+								{usage.freedTokens > 0 && <FootRow label={t("harness.sessionFreed")} value={`~${usageTokens(usage.freedTokens)}`} />}
 								{(cost !== null || usage.subscription) && (
-									<Row label={t("harness.sessionCost")} value={cost === null ? t("harness.sessionCostSubscription") : usage.subscription ? t("harness.sessionCostPartial", { cost }) : cost} />
+									<FootRow label={t("harness.sessionCost")} value={cost === null ? t("harness.sessionCostSubscription") : usage.subscription ? t("harness.sessionCostPartial", { cost }) : cost} />
 								)}
 							</dl>
-						</>
-					)}
-				</div>
+						)}
+					</>
+				)}
 			</div>
 		</>
 	);

@@ -2409,7 +2409,8 @@ describe("composer commands and skills (H8 item 6)", () => {
 		// Beside "context left" the number is the context's fill (50k), not the session's 53k with cache reads.
 		await waitFor(() => expect(meter).toHaveAccessibleName(/^Usage: 50k tok\s*,\s*75% context left\s*,\s*\$0\.43$/));
 		const sector = meter.querySelector('circle[pathLength="100"]');
-		expect(sector).toHaveAttribute("stroke-dasharray", "25 100");
+		// The pie shows what is left, as its words and the panel's gauge do.
+		expect(sector).toHaveAttribute("stroke-dasharray", "75 100");
 		expect(sector).toHaveAttribute("stroke-width", "6.7");
 		// The chip names the model only: the context lives in the meter.
 		expect(screen.getByTestId("harness-settings-chip")).not.toHaveTextContent("%");
@@ -2418,16 +2419,22 @@ describe("composer commands and skills (H8 item 6)", () => {
 		await waitFor(() => expect(meter).toHaveAttribute("aria-expanded", "true"));
 		const usage = screen.getByTestId("harness-usage");
 		await waitFor(() => expect(usage).toHaveFocus());
-		expect(usage).toHaveTextContent("Context50k of 200k · 75% left");
-		expect(usage).toHaveTextContent("Tokens this session53k");
-		expect(usage).toHaveTextContent("Input / output / cache12k / 800 / 40k");
-		expect(usage).toHaveTextContent("Cost (estimated)$0.43");
+		// The live window and the session's cumulative tokens are separate groups.
+		const context = within(usage).getByTestId("harness-usage-context");
+		expect(context).toHaveTextContent("75%left");
+		expect(context).toHaveTextContent("In context now50kof 200k150k free");
+		expect(usage.querySelector(".usage-gauge-arc")).toHaveAttribute("stroke-dasharray", "75 100");
+		const tokens = within(usage).getByTestId("harness-usage-tokens");
+		expect(tokens).toHaveTextContent("Tokens this session53k");
+		expect(tokens).toHaveTextContent("Input12kOutput800Cache40k");
+		expect(within(usage).getByTestId("harness-usage-estimates")).toHaveTextContent("Cost (estimated)$0.43");
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 		// Each turn's end reads it again.
 		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 13_000, output: 900, cacheRead: 41_000, cacheWrite: 0 }, contextTokens: 60_000, model: { provider: "fake", id: "fake-markdown" }, costUsd: 0.5, subscription: false, replies: 4, freedTokens: 0, contextFreed: 0 });
 		push({ kind: "turn-ended", runId: "run-9", outcome: "settled" });
-		await waitFor(() => expect(usage).toHaveTextContent("60k of 200k · 70% left"));
-		expect(sector).toHaveAttribute("stroke-dasharray", "30 100");
+		await waitFor(() => expect(usage).toHaveTextContent("60kof 200k140k free"));
+		expect(usage).toHaveTextContent("70%left");
+		expect(sector).toHaveAttribute("stroke-dasharray", "70 100");
 		expect(meter).toHaveAccessibleName(/^Usage: 60k tok\s*,\s*70% context left\s*,\s*\$0\.50$/);
 	});
 
@@ -2478,7 +2485,8 @@ describe("composer commands and skills (H8 item 6)", () => {
 		expect(meter).toHaveTextContent("~63% context left");
 		fireEvent.click(meter);
 		const panel = screen.getByTestId("harness-usage");
-		expect(panel).toHaveTextContent("~37k of 100k · ~63% left");
+		expect(panel).toHaveTextContent("~63%left");
+		expect(panel).toHaveTextContent("~37kof 100k~63k free");
 		expect(panel).toHaveTextContent("Estimated until the agent's next reply");
 		// The next reply measures it: no estimate left, nothing taken off twice.
 		push({ kind: "turn-stats", runId: "run-9", stats: { ...stats, modelCalls: 3 }, usage: { ...NO_USAGE, contextTokens: 39_000, replies: 6 } });
@@ -2531,6 +2539,36 @@ describe("composer commands and skills (H8 item 6)", () => {
 		expect(meter.querySelector("circle.stroke-danger")).not.toBeNull();
 	});
 
+	it("reads a nearly full window in red in the panel and huge session totals in billions", async () => {
+		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 272_000 }]);
+		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, tokens: { input: 1_840_000_000, output: 12_400_000, cacheRead: 9_600_000_000, cacheWrite: 310_000_000 }, contextTokens: 262_000, replies: 900, freedTokens: 48_200_000 });
+		renderView();
+		await screen.findByTestId("harness-usage-meter");
+		type("/usage");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		const panel = screen.getByTestId("harness-usage");
+		await waitFor(() => expect(panel).toHaveTextContent("4%left"));
+		expect(panel).toHaveClass("usage-popover-danger");
+		expect(panel.querySelector(".usage-gauge-arc.stroke-danger")).toHaveAttribute("stroke-dasharray", "4 100");
+		expect(panel).toHaveTextContent("Tokens this session11.8B");
+		expect(panel).toHaveTextContent("Input1.8BOutput12.4MCache9.9B");
+		expect(panel).toHaveTextContent("Freed by the agent's edits~48.2M");
+	});
+
+	it("gives a share too small to see a sliver of the band, and none to an empty one", async () => {
+		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000 }]);
+		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, tokens: { input: 19_500_000, output: 459, cacheRead: 0, cacheWrite: 0 }, contextTokens: 9_000, replies: 2 });
+		renderView();
+		await screen.findByTestId("harness-usage-meter");
+		type("/usage");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		const tokens = await screen.findByTestId("harness-usage-tokens");
+		const band = [...tokens.querySelectorAll("[style]")] as HTMLElement[];
+		expect(band).toHaveLength(2);
+		expect(band[1]).toHaveClass("min-w-1");
+		expect(Number(band[1].style.flexGrow)).toBeGreaterThan(0);
+	});
+
 	it("says how much the agent's own edits freed, only once they freed something (H10c)", async () => {
 		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, tokens: { input: 1_000, output: 10, cacheRead: 0, cacheWrite: 0 }, contextTokens: 900, replies: 2, freedTokens: 12_300 });
 		renderView();
@@ -2556,7 +2594,9 @@ describe("composer commands and skills (H8 item 6)", () => {
 		fireEvent.keyDown(input(), { key: "Enter" });
 		const notice = screen.getByTestId("harness-usage");
 		await waitFor(() => expect(notice).toHaveTextContent("Cost (estimated)Included in your subscription"));
-		expect(notice).toHaveTextContent("ContextKnown after the next reply");
+		expect(notice).toHaveTextContent("In context nowKnown after the next reply");
+		expect(notice.querySelector('[data-gauge="unknown"]')).not.toBeNull();
+		expect(notice).not.toHaveTextContent("%");
 	});
 
 	it("switches the model /model names, opens the menu for a bare /model, and says when nothing matches", async () => {
