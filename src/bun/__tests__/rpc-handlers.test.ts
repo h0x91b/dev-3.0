@@ -15722,6 +15722,73 @@ describe("launchTaskPty", () => {
 		expect(pty.createSession).not.toHaveBeenCalled();
 	});
 
+	describe("once the terminal session exists", () => {
+		const settleWithin = <T>(work: Promise<T>, ms: number) => Promise.race([
+			work.then(() => "returned" as const, (error: unknown) => ({ rejected: String(error) })),
+			new Promise<"still preparing">((resolve) => setTimeout(() => resolve("still preparing"), ms)),
+		]);
+		afterEach(async () => {
+			(await import("../rpc-handlers/tmux-pty/task-launch")).setPostSessionTailBudgetForTests(null);
+		});
+
+		it("returns even when a post-session task write never settles", async () => {
+			(await import("../rpc-handlers/tmux-pty/task-launch")).setPostSessionTailBudgetForTests(50);
+			vi.mocked(data.updateTaskWith).mockImplementation(() => new Promise(() => {}));
+
+			const outcome = await settleWithin(launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default"), 1_500);
+
+			expect(pty.createSession).toHaveBeenCalledTimes(1);
+			expect(outcome).toBe("returned");
+		});
+
+		it("a post-session tmux timeout never fails a launch whose agent is already running", async () => {
+			const portPool = await import("../port-pool");
+			const ports = vi.spyOn(portPool, "getPortAssignments").mockReturnValue([50001]);
+			const { TmuxTimeoutError } = await import("../tmux");
+			const setEnvironment = vi.spyOn(tmux, "setEnvironment").mockRejectedValue(new TmuxTimeoutError(["set-environment"], 10_000));
+			try {
+				const outcome = await settleWithin(launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default"), 1_500);
+
+				expect(setEnvironment).toHaveBeenCalled();
+				expect(outcome).toBe("returned");
+			} finally {
+				setEnvironment.mockRestore();
+				ports.mockRestore();
+			}
+		});
+
+		it("finishes a step that ran past the budget in the background, then the steps after it", async () => {
+			(await import("../rpc-handlers/tmux-pty/task-launch")).setPostSessionTailBudgetForTests(20);
+			let releaseBind: () => void = () => {};
+			vi.mocked(data.updateTaskWith).mockImplementationOnce(() => new Promise((resolve) => {
+				releaseBind = () => resolve({ task: makeTask(), result: true } as never);
+			}));
+			const portPool = await import("../port-pool");
+			const ports = vi.spyOn(portPool, "getPortAssignments").mockReturnValue([50001]);
+			const setEnvironment = vi.spyOn(tmux, "setEnvironment").mockResolvedValue(undefined);
+			try {
+				expect(await settleWithin(launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default"), 1_500)).toBe("returned");
+				expect(setEnvironment).not.toHaveBeenCalled();
+
+				releaseBind();
+				await vi.waitFor(() => expect(setEnvironment).toHaveBeenCalledWith("dev3-task-1", "DEV3_PORT0", "50001", expect.anything()));
+			} finally {
+				setEnvironment.mockRestore();
+				ports.mockRestore();
+			}
+		});
+
+		it("a bind that lands after the card went back to To Do writes nothing onto it", async () => {
+			const cancelled = makeTask({ status: "todo" });
+			vi.mocked(data.getTask).mockResolvedValueOnce(cancelled).mockResolvedValueOnce(cancelled);
+
+			await launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default");
+
+			const sessionWrites = vi.mocked(data.updateTask).mock.calls.filter(([, , updates]) => "sessionState" in updates && updates.sessionState?.panes[0]?.paneId);
+			expect(sessionWrites).toHaveLength(0);
+		});
+	});
+
 	it("injects the absolute task-local artifact starter path into the session", async () => {
 		const project = makeProject();
 		const task = makeTask();
