@@ -4,6 +4,7 @@
  * the start: the agent gets a note it reads with its context, and the user gets the badge. Its output stays in
  * `<taskDir>/logs/setup.log`, which the preparing view tails while it runs.
  */
+import { DEV3_SETUP_TIMEOUT_MS } from "../../shared/dev3-agent";
 import type { Project, Task } from "../../shared/types";
 import { taskDir } from "../git";
 import { dev3TaskEnv } from "../harness-task-env";
@@ -12,7 +13,6 @@ import { log, pushCliAttention } from "../rpc-handlers/shared";
 import { readCleanupLogTail, type CleanupOutcome } from "./cleanup-script-run";
 import { headlessScriptFiles, runHeadlessScript } from "./headless-script-run";
 
-export const DEV3_SETUP_TIMEOUT_MS = 30 * 60_000;
 
 export const DEV3_SETUP_FAILED_ATTENTION = "The setup script failed; the agent started anyway. See the task's notes.";
 

@@ -1,11 +1,11 @@
 import { getAgentAdapter } from "../shared/agent-adapters";
-import { isDev3Variant } from "../shared/dev3-agent";
+import { DEV3_SETUP_TIMEOUT_MS, isDev3Variant } from "../shared/dev3-agent";
 import { formatTaskRefFor } from "../shared/task-refs";
 import { ACTIVE_STATUSES, type AgentMessageSource, getTaskTitle, type Project, type ScheduledMessageTarget, type Task } from "../shared/types";
 import { type AgentSessionRecord, latestAgentLaunch } from "./agent-session-receipts";
 import * as data from "./data";
 import { taskDir } from "./git";
-import { armLaunchPrompt, releaseLaunchPrompt, takeLaunchPrompt } from "./harness-launch-prompt";
+import { takeLaunchPrompt } from "./harness-launch-prompt";
 import { routesToHarness } from "./harness-sender";
 import { createLogger } from "./logger";
 import { sendMessageImmediately } from "./scheduled-message-scheduler";
@@ -95,26 +95,17 @@ export const HANDOFF_SUBJECT = "Started by a peer agent";
  *
  * Best-effort and never throws — the child still runs if the note never lands.
  */
-export async function deliverLaunchHandoff(opts: HandoffOptions): Promise<boolean> {
-	const armed: { runId: string | null } = { runId: null };
-	try {
-		return await pollForHandoff(opts, armed);
-	} finally {
-		if (armed.runId) releaseLaunchPrompt(armed.runId);
-	}
-}
-
-interface HandoffOptions {
+export async function deliverLaunchHandoff(opts: {
 	projectId: string;
 	childTaskId: string;
 	source: AgentMessageSource;
 	/** The launcher's standing text, read from its `--handoff-file`. */
 	launcherNote?: string | null;
+	/** The preparation run the launch started: a dev3 variant's note waits for that run's description. */
+	launchRunId?: string | null;
 	sleep?: (ms: number) => Promise<void>;
 	now?: () => number;
-}
-
-async function pollForHandoff(opts: HandoffOptions, armed: { runId: string | null }): Promise<boolean> {
+}): Promise<boolean> {
 	const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 	const now = opts.now ?? (() => Date.now());
 	const startedAt = now();
@@ -123,9 +114,12 @@ async function pollForHandoff(opts: HandoffOptions, armed: { runId: string | nul
 	let failingSince: number | null = null;
 	let boundLaunchId: string | null = null;
 	let boundPaneId: string | null = null;
-	let ceilingFrom = startedAt;
+	let deadline = startedAt + STARTUP_CEILING_MS;
+	// No run id (an older caller): the note does not wait for a description.
+	let briefSettled = !opts.launchRunId;
+	let preparedAt: number | null = null;
 
-	while (now() < ceilingFrom + STARTUP_CEILING_MS) {
+	while (now() < deadline) {
 		try {
 			const project = await data.getProject(opts.projectId);
 			const task = await data.getTask(project, opts.childTaskId);
@@ -135,28 +129,28 @@ async function pollForHandoff(opts: HandoffOptions, armed: { runId: string | nul
 				return false;
 			}
 			const panes = task.sessionState?.panes ?? [];
+			// Its preparation runs the setup script, so the deadline allows for that script's own timeout.
+			if (isDev3Variant(task)) deadline = startedAt + DEV3_SETUP_TIMEOUT_MS + MAX_WAIT_MS;
 			if (task.preparing) {
-				if (isDev3Variant(task)) {
-					// Its preparation runs the setup script, so the ceiling counts from the preparation's end.
-					ceilingFrom = now();
-					const runId = task.runtimeState?.runId;
-					// Bound to the first run seen: a different one is a cancel and retry, and the note is meant for the gone run.
-					if (runId && armed.runId && runId !== armed.runId) return await abandon(project, task, opts, { kind: "restarted" });
-					if (runId && !armed.runId) {
-						armLaunchPrompt(runId);
-						armed.runId = runId;
-					}
-				} else if (now() >= startedAt + MAX_WAIT_MS) break;
+				const runId = task.runtimeState?.runId;
+				// A different run than the one launched is a cancel and retry: the note was meant for the gone run.
+				if (isDev3Variant(task) && opts.launchRunId && runId && runId !== opts.launchRunId) {
+					return await abandon(project, task, opts, { kind: "restarted" });
+				}
+				if (!isDev3Variant(task) && now() >= startedAt + MAX_WAIT_MS) break;
 			} else if (isDev3Variant(task)) {
 				// Failed or cancelled preparation puts it back in To Do: no agent will run.
 				if (!ACTIVE_STATUSES.includes(task.status)) return await abandon(project, task, opts, { kind: "no-agent" });
-				// A dev3 variant has no pane: its note follows its description, which the start queues first.
-				const outcome = armed.runId ? takeLaunchPrompt(armed.runId) : "skipped";
-				if (outcome === "failed") return await abandon(project, task, opts, { kind: "no-brief" });
-				if (outcome !== null) {
-					armed.runId = null;
-					return await sendHandoff(project, task, opts, null);
+				// A dev3 variant has no pane: its note follows its description, which the start queues right after preparing.
+				if (!briefSettled) {
+					const outcome = takeLaunchPrompt(opts.launchRunId!);
+					if (outcome === "failed") return await abandon(project, task, opts, { kind: "no-brief" });
+					briefSettled = outcome !== null;
 				}
+				if (briefSettled) return await sendHandoff(project, task, opts, null);
+				// That step runs right after the persist: a gap of minutes means it never ran.
+				preparedAt ??= now();
+				if (now() >= preparedAt + MAX_WAIT_MS) break;
 			} else if (panes.length === 0 || panes[0]!.parked) {
 				// No pane, or a parked one (refused or notice-only launch, or its agent died), has no agent to take a note.
 				return await abandon(project, task, opts, { kind: "no-agent" });
@@ -292,7 +286,7 @@ const TOAST_TEXT: Record<AbandonReason["kind"], string> = {
 	restarted: "This task was launched by an agent, but its agent was restarted before the handoff note could be delivered.",
 	"never-ready": "This task was launched by an agent, but the handoff note could not be delivered.",
 	"no-agent": "This task was launched by an agent, but no agent is running in it, so the handoff note could not be delivered.",
-	"no-brief": "This task was launched by an agent, but its description could not be sent, so the handoff note was held back.",
+	"no-brief": "This task was launched by an agent, but its description could not be sent, so the handoff note was not delivered.",
 };
 
 async function abandon(project: Project, task: Task, opts: { source: AgentMessageSource }, reason: AbandonReason): Promise<false> {
@@ -309,7 +303,7 @@ function launcherText(ref: string, reason: AbandonReason): string {
 			return `Task ${ref} was launched by you, but its agent exited${code} before it took the handoff note, so nothing was typed. The reason is in that task's terminal.`;
 		}
 		case "restarted":
-			return `Task ${ref} was launched by you, but its agent was restarted before it took the handoff note, so the note was not typed. Check that task's terminal.`;
+			return `Task ${ref} was launched by you, but its agent was restarted before it took the handoff note, so the note was not delivered. Check that task's terminal or conversation.`;
 		case "never-ready":
 			return `Task ${ref} was launched by you, but its agent never became ready for the handoff note, so it was not delivered. Check that task's terminal or conversation.`;
 		case "no-agent":

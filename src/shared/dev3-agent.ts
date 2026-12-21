@@ -12,6 +12,9 @@ export function isDev3Variant(task: { agentId?: string | null } | null | undefin
 	return task?.agentId === DEV3_AGENT_ID;
 }
 
+/** How long a dev3 variant's setup script may run during preparation before it is stopped. */
+export const DEV3_SETUP_TIMEOUT_MS = 30 * 60_000;
+
 /** The Launch dialog's Mode for a dev3 variant: its approval policy. */
 export const DEV3_MODE_NEVER_ASK = "dev3-never-ask";
 /** Ask before tool calls that change things (H4b-2a's parked calls). */

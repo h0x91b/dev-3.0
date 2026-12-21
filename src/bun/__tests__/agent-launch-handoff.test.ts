@@ -47,7 +47,7 @@ vi.mock("../git", () => ({
 import { wrapAgentMessage } from "../../shared/agent-message-envelope";
 import { AGENT_MESSAGE_SPILL_THRESHOLD_BYTES, type Task } from "../../shared/types";
 import { buildHandoffMessage, deliverLaunchHandoff, HANDOFF_SUBJECT } from "../agent-launch-handoff";
-import { queueHarnessLaunchPrompt, takeLaunchPrompt } from "../harness-launch-prompt";
+import { queueHarnessLaunchPrompt } from "../harness-launch-prompt";
 import { noteAgentExited, noteAgentLaunched, noteAgentSessionStarted, resetAgentSessionRecordsForTests } from "../agent-session-receipts";
 
 const project = { id: "p1", path: "/tmp/proj" };
@@ -696,40 +696,47 @@ describe("deliverLaunchHandoff — a launch that ran no agent", () => {
 describe("deliverLaunchHandoff — a dev3 variant", () => {
 	const launcher = { id: "parent", seq: 7, status: "in-progress" };
 	const RUN = "run-1";
+	const MAX_WAIT_MS = 120_000;
 	const dev3Task = (overrides: Record<string, unknown> = {}) =>
 		liveTask({ seq: 12, agentId: "builtin-dev3", description: "Do it", sessionState: undefined, ...overrides });
+	const preparingRun = (runId: string) => dev3Task({ preparing: true, runtimeState: { runtime: "preparing", runId } });
+	const prepared = () => dev3Task({ runtimeState: { runtime: "running" } });
 	const handoffCalls = () => sendMessageImmediately.mock.calls.filter((call) => call[4]?.subject === HANDOFF_SUBJECT);
 	const launcherCalls = () => sendMessageImmediately.mock.calls.filter((call) => call[4]?.subject === "Launch of <seq:12> failed");
+	const settle = (runId = RUN, withDescription = true) => queueHarnessLaunchPrompt(dev3Task() as unknown as Task, { runId, withDescription });
 
 	beforeEach(() => {
 		resolveTaskAcrossProjects.mockResolvedValue({ project, task: launcher });
 	});
 
-	function run() {
+	function run(extra: { launchRunId?: string | null } = {}) {
 		let clock = 0;
-		return deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source, sleep: async (ms) => { clock += ms; }, now: () => clock });
+		return deliverLaunchHandoff({
+			projectId: "p1",
+			childTaskId: "child-1234",
+			source,
+			launchRunId: RUN,
+			...extra,
+			sleep: async (ms) => { clock += ms; },
+			now: () => clock,
+		});
 	}
 
-	/** Polls 1..preparingPolls see the run preparing; the start settles its description right before poll `settleAtPoll`. */
-	function boot(opts: { preparingPolls: number; settleAtPoll?: number; withDescription?: boolean; runId?: string }) {
-		const runId = opts.runId ?? RUN;
+	/** `phase(poll)` is what poll N (1-based) reads; `before[N]` runs just before it. Returns what each poll saw. */
+	function script(phase: (poll: number) => unknown, before: Record<number, () => Promise<void>> = {}) {
 		const handoffsSeenAtPoll: number[] = [];
 		let polls = 0;
 		getTask.mockImplementation(async () => {
 			polls += 1;
 			handoffsSeenAtPoll.push(handoffCalls().length);
-			if (polls === opts.settleAtPoll) {
-				await queueHarnessLaunchPrompt(dev3Task() as unknown as Task, { runId, withDescription: opts.withDescription ?? true });
-			}
-			return polls <= opts.preparingPolls
-				? dev3Task({ preparing: true, runtimeState: { runtime: "preparing", runId } })
-				: dev3Task({ runtimeState: { runtime: "running" } });
+			await before[polls]?.();
+			return phase(polls);
 		});
 		return { polls: () => polls, handoffsSeenAtPoll };
 	}
 
-	it("sends the note once, with no pane target, after the queued description", async () => {
-		const seen = boot({ preparingPolls: 2, settleAtPoll: 3 });
+	it("sends once, with no pane target, after the description recorded while the task was preparing", async () => {
+		const seen = script((poll) => (poll <= 2 ? preparingRun(RUN) : prepared()), { 3: () => settle() });
 		await expect(run()).resolves.toBe(true);
 		expect(seen.polls()).toBe(3);
 		expect(enqueueHarnessPrompt).toHaveBeenCalledTimes(1);
@@ -746,32 +753,41 @@ describe("deliverLaunchHandoff — a dev3 variant", () => {
 		expect(pushCliAttention).not.toHaveBeenCalled();
 	});
 
-	it("holds the note while the description is still pending, then sends once it is queued", async () => {
-		const seen = boot({ preparingPolls: 2, settleAtPoll: 9 });
-		await expect(run()).resolves.toBe(true);
-		expect(seen.polls()).toBe(9);
-		expect(seen.handoffsSeenAtPoll.every((n) => n === 0)).toBe(true);
-		expect(handoffCalls()).toHaveLength(1);
-	});
-
-	it("sends when the start has no description to queue, as on a reopen from Completed", async () => {
-		const seen = boot({ preparingPolls: 2, settleAtPoll: 3, withDescription: false });
-		await expect(run()).resolves.toBe(true);
-		expect(seen.polls()).toBe(3);
-		expect(enqueueHarnessPrompt).not.toHaveBeenCalled();
-		expect(handoffCalls()).toHaveLength(1);
-	});
-
-	it("sends at once when the handoff never saw the task preparing", async () => {
-		const seen = boot({ preparingPolls: 0 });
+	it("sends after a fast launch whose description was recorded before the first poll", async () => {
+		await settle();
+		const seen = script(() => prepared());
 		await expect(run()).resolves.toBe(true);
 		expect(seen.polls()).toBe(1);
 		expect(handoffCalls()).toHaveLength(1);
 	});
 
+	it("holds the note while the description is pending, even if the task was never seen preparing", async () => {
+		const seen = script(() => prepared(), { 6: () => settle() });
+		await expect(run()).resolves.toBe(true);
+		expect(seen.polls()).toBe(6);
+		expect(seen.handoffsSeenAtPoll.every((n) => n === 0)).toBe(true);
+		expect(handoffCalls()).toHaveLength(1);
+	});
+
+	it("sends when the start has no description to queue, as on a reopen from Completed", async () => {
+		await settle(RUN, false);
+		script(() => prepared());
+		await expect(run()).resolves.toBe(true);
+		expect(enqueueHarnessPrompt).not.toHaveBeenCalled();
+		expect(handoffCalls()).toHaveLength(1);
+	});
+
+	it("sends when not preparing if the caller gave no run id", async () => {
+		const seen = script((poll) => (poll <= 2 ? preparingRun(RUN) : prepared()));
+		await expect(run({ launchRunId: null })).resolves.toBe(true);
+		expect(seen.polls()).toBe(3);
+		expect(handoffCalls()).toHaveLength(1);
+	});
+
 	it("holds the note back and tells the launcher when the description could not be queued", async () => {
 		enqueueHarnessPrompt.mockRejectedValue(new Error("too long"));
-		boot({ preparingPolls: 2, settleAtPoll: 3 });
+		await settle();
+		script(() => prepared());
 		await expect(run()).resolves.toBe(false);
 		expect(handoffCalls()).toHaveLength(0);
 		await vi.waitFor(() => expect(applyHarnessTurnChange).toHaveBeenCalledTimes(1));
@@ -780,41 +796,61 @@ describe("deliverLaunchHandoff — a dev3 variant", () => {
 		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ level: "error", message: expect.stringContaining("description could not be sent") }));
 	});
 
-	it("abandons as restarted when a retry puts the task into a new preparation run, and releases the first run", async () => {
-		let polls = 0;
-		getTask.mockImplementation(async () => {
-			polls += 1;
-			return dev3Task({ preparing: true, runtimeState: { runtime: "preparing", runId: polls === 1 ? "r1" : "r2" } });
-		});
-		await expect(run()).resolves.toBe(false);
-		expect(polls).toBe(2);
-		expect(handoffCalls()).toHaveLength(0);
-		expect(launcherCalls()).toHaveLength(1);
-		expect(launcherCalls()[0]![1]).toContain("was restarted");
-		await queueHarnessLaunchPrompt(dev3Task() as unknown as Task, { runId: "r1", withDescription: true });
-		expect(takeLaunchPrompt("r1"), "released, so a late settle stores nothing").toBeNull();
-	});
-
-	it("counts the ceiling from the end of a long preparation", async () => {
-		const seen = boot({ preparingPolls: 2_400, settleAtPoll: 2_401 });
+	it("waits through a preparation longer than the ordinary ceiling, as a setup script may run that long", async () => {
+		const seen = script((poll) => (poll <= 31 * 60 ? preparingRun(RUN) : prepared()), { [31 * 60 + 1]: () => settle() });
 		await expect(run()).resolves.toBe(true);
-		expect(seen.polls()).toBe(2_401);
+		expect(seen.polls()).toBe(31 * 60 + 1);
 		expect(handoffCalls()).toHaveLength(1);
 		expect(pushCliToast).not.toHaveBeenCalled();
 		expect(pushCliAttention).not.toHaveBeenCalled();
 	});
 
-	it("abandons as never ready when the description never settles after preparation", async () => {
-		const seen = boot({ preparingPolls: 2 });
+	it("gives up on a preparation stuck past the setup timeout plus the boot window, and not before", async () => {
+		const seen = script(() => preparingRun(RUN));
 		await expect(run()).resolves.toBe(false);
-		expect(seen.polls()).toBeGreaterThan(1_700);
+		// Poll N reads at (N - 1) s: the last poll in the loop is the one at 32 min - 1 s.
+		expect(seen.polls()).toBeGreaterThanOrEqual(32 * 60);
+		expect(seen.polls()).toBeLessThanOrEqual(32 * 60 + 1);
 		expect(handoffCalls()).toHaveLength(0);
 		expect(launcherCalls()[0]![1]).toContain("was not delivered");
 		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ level: "error" }));
 	});
 
+	it("abandons as never ready when no description outcome shows up within the boot window after preparing", async () => {
+		const seen = script(() => prepared());
+		await expect(run()).resolves.toBe(false);
+		expect(seen.polls()).toBeGreaterThanOrEqual(MAX_WAIT_MS / 1_000);
+		expect(seen.polls()).toBeLessThanOrEqual(MAX_WAIT_MS / 1_000 + 2);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()[0]![1]).toContain("was not delivered");
+	});
+
+	it("abandons as restarted when a retry puts the task into a different preparation run", async () => {
+		const seen = script((poll) => preparingRun(poll === 1 ? RUN : "run-2"));
+		await expect(run()).resolves.toBe(false);
+		expect(seen.polls()).toBe(2);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]![1]).toContain("was restarted");
+	});
+
+	it("keeps the run binding after the outcome was taken: a retried send still abandons as restarted", async () => {
+		await settle();
+		sendMessageImmediately.mockImplementation(async (_task, _body, _target, _source, opts) => {
+			if (opts.subject !== HANDOFF_SUBJECT) return { status: "delivered", spilledPath: null };
+			throw new Error("inbox unavailable");
+		});
+		const seen = script((poll) => (poll === 1 ? prepared() : preparingRun("run-2")));
+		await expect(run()).resolves.toBe(false);
+		expect(seen.polls()).toBe(2);
+		expect(handoffCalls()).toHaveLength(1);
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]![1]).toContain("was restarted");
+	});
+
 	it("abandons as never ready when the send keeps failing, not as no agent", async () => {
-		boot({ preparingPolls: 0 });
+		await settle();
+		script(() => prepared());
 		sendMessageImmediately.mockImplementation(async (_task, _body, _target, _source, opts) => {
 			if (opts.subject === HANDOFF_SUBJECT) throw new Error("inbox unavailable");
 			return { status: "delivered", spilledPath: null };
@@ -843,8 +879,9 @@ describe("deliverLaunchHandoff — a dev3 variant", () => {
 		expect(launcherCalls()).toHaveLength(1);
 		expect(launcherCalls()[0]![1]).toContain("no agent is running");
 
-		boot({ preparingPolls: 1, settleAtPoll: 2, runId: "run-2" });
-		await expect(run()).resolves.toBe(true);
+		await settle("run-2");
+		script(() => prepared());
+		await expect(run({ launchRunId: "run-2" })).resolves.toBe(true);
 		expect(handoffCalls()).toHaveLength(1);
 	});
 });

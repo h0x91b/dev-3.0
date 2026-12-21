@@ -219,7 +219,12 @@ describe("task.move — agent-initiated launch approval", () => {
 		vi.mocked(data.loadTasks).mockResolvedValue([target, { ...requester, projectId: "proj-asker" }]);
 		const pushFn = vi.fn();
 		vi.mocked(getPushMessage).mockReturnValue(pushFn);
-		const launched = { ...target, status: "in-progress" as const };
+		const launched = {
+			...target,
+			status: "in-progress" as const,
+			preparing: true,
+			runtimeState: { runtime: "preparing" as const, runId: "run-42", updatedAt: 1 },
+		};
 		vi.mocked(launchTaskWithAgentChoice).mockResolvedValue([launched]);
 
 		const respPromise = handleRequest(moveRequest({
@@ -267,6 +272,8 @@ describe("task.move — agent-initiated launch approval", () => {
 			source: expect.objectContaining({ seq: 3 }),
 			// No --handoff-file: the child still gets dev3's own default note.
 			launcherNote: null,
+			// The run the launch started: a dev3 variant's note waits for that run's description.
+			launchRunId: "run-42",
 		}));
 	});
 

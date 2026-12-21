@@ -6,23 +6,21 @@ const log = createLogger("harness-launch-prompt");
 
 export type LaunchPromptOutcome = "queued" | "skipped" | "failed";
 
-/** Outcome per preparation run, stored only for a run someone armed; null while it is pending. */
-const awaited = new Map<string, LaunchPromptOutcome | null>();
+const MAX_OUTCOMES = 500;
+/** Outcome per preparation run, oldest evicted first. */
+const outcomes = new Map<string, LaunchPromptOutcome>();
 
-/** The launch handoff arms a run before its description settles, so its note can go after the description. */
-export function armLaunchPrompt(runId: string): void {
-	if (!awaited.has(runId)) awaited.set(runId, null);
-}
-
-/** The settled outcome of an armed run, removed on read; null while it is still pending. */
+/** The outcome the start recorded for a preparation run, removed on read; null while it has not settled. */
 export function takeLaunchPrompt(runId: string): LaunchPromptOutcome | null {
-	const outcome = awaited.get(runId) ?? null;
-	if (outcome !== null) awaited.delete(runId);
+	const outcome = outcomes.get(runId) ?? null;
+	outcomes.delete(runId);
 	return outcome;
 }
 
-export function releaseLaunchPrompt(runId: string): void {
-	awaited.delete(runId);
+function recordLaunchPrompt(runId: string, outcome: LaunchPromptOutcome): void {
+	outcomes.delete(runId);
+	outcomes.set(runId, outcome);
+	while (outcomes.size > MAX_OUTCOMES) outcomes.delete(outcomes.keys().next().value!);
 }
 
 /**
@@ -32,7 +30,7 @@ export function releaseLaunchPrompt(runId: string): void {
  */
 export async function queueHarnessLaunchPrompt(task: Task, run: { runId: string; withDescription: boolean }): Promise<void> {
 	const outcome = await sendLaunchPrompt(task, run.withDescription);
-	if (awaited.has(run.runId)) awaited.set(run.runId, outcome);
+	recordLaunchPrompt(run.runId, outcome);
 }
 
 async function sendLaunchPrompt(task: Task, withDescription: boolean): Promise<LaunchPromptOutcome> {

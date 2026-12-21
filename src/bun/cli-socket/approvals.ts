@@ -523,6 +523,7 @@ async function performApprovedLaunch(
 			childTaskId: child.id,
 			source: taskRequester,
 			launcherNote: opts.launcherNote ?? null,
+			launchRunId: child.runtimeState?.runId ?? null,
 		});
 	}
 
