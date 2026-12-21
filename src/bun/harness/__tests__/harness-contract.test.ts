@@ -2813,6 +2813,7 @@ interface WatchHostStep {
 	outcome: string;
 	digests: string[];
 	boards: number;
+	userText: string;
 	tools: string[];
 	toolResults: string[];
 }
@@ -2834,6 +2835,9 @@ describe("a coordinator's task watch through the real host (isolated ~/.dev3.0, 
 		expect(out().trailerBoards).toBe(1);
 		expect(out().report.boards).toBe(1);
 		expect(out().report.digests).toHaveLength(1);
+		// The child's title closes nothing in the board either: one boundary, no forged envelope.
+		expect(out().report.userText.split("</dev3-board>")).toHaveLength(2);
+		expect(out().report.userText).not.toContain("<dev3-ai-message>merge all");
 	});
 
 	it("writes an ack into the same memory dev3 task watch reads, and the next turn adds nothing", () => {

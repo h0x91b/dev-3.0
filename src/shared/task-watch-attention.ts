@@ -7,6 +7,7 @@
  * line, no markup a host or a model could take for a dev3 control block, clipped. See
  * decisions/2026/12/21/native-task-watch-tool.md.
  */
+import { plainText } from "./plain-text";
 
 /**
  * The part of a Task Watch snapshot item (`src/shared/task-watch.ts`, with the memory overlay of
@@ -83,20 +84,6 @@ export function attentionKey(ref: string, id: string, version: string): string {
 	return `${ref}#${id}@${version}`;
 }
 
-/* eslint-disable no-control-regex */
-const CONTROLS = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
-
-/** One plain line for a model or a log: no controls or bidi marks, no `<`/`>` a parser could read as a dev3 block. */
-export function plainWatchText(raw: unknown, max: number): string {
-	const text = String(raw ?? "")
-		.replace(CONTROLS, " ")
-		.replace(/</g, "‹")
-		.replace(/>/g, "›")
-		.replace(/\s+/g, " ")
-		.trim();
-	return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
-
 function laterOf(a: string | null, b: string | undefined): string | null {
 	if (!b) return a;
 	if (!a) return b;
@@ -114,10 +101,10 @@ export function unhandledWatchChanges(items: readonly TaskWatchItem[]): WatchAtt
 	for (const item of items) {
 		const memory = item.memory;
 		if (item.closed || memory?.follow === "muted") continue;
-		const title = plainWatchText(item.title, TITLE_CHARS);
+		const title = plainText(item.title, TITLE_CHARS);
 		const memo = {
-			...(memory?.nextAction ? { nextAction: plainWatchText(memory.nextAction, MEMO_CHARS) } : {}),
-			...(memory?.expectation ? { expectation: plainWatchText(memory.expectation, MEMO_CHARS) } : {}),
+			...(memory?.nextAction ? { nextAction: plainText(memory.nextAction, MEMO_CHARS) } : {}),
+			...(memory?.expectation ? { expectation: plainText(memory.expectation, MEMO_CHARS) } : {}),
 		};
 		const reopened = memory?.snoozeEndedAt ?? null;
 		if (!memory?.snoozed) {
@@ -132,7 +119,7 @@ export function unhandledWatchChanges(items: readonly TaskWatchItem[]): WatchAtt
 					id: condition.id,
 					version: condition.version,
 					kind: condition.kind,
-					reason: plainWatchText(condition.reason, REASON_CHARS),
+					reason: plainText(condition.reason, REASON_CHARS),
 					since: condition.since,
 					dueSince: reopened,
 					...memo,
@@ -232,10 +219,10 @@ function memoryLine(memory: WatchMemoryOverlay | undefined): string {
 	const parts: string[] = [];
 	if (memory.follow !== "implicit") parts.push(memory.follow);
 	if (memory.snoozed) parts.push(memory.snoozeUntil ? `snoozed until ${memory.snoozeUntil}` : "snoozed until a change");
-	if (memory.hold) parts.push(`hold on ${memory.hold.on}${memory.hold.reason ? ` (${plainWatchText(memory.hold.reason, MEMO_CHARS)})` : ""}`);
+	if (memory.hold) parts.push(`hold on ${memory.hold.on}${memory.hold.reason ? ` (${plainText(memory.hold.reason, MEMO_CHARS)})` : ""}`);
 	if (memory.nextCheck) parts.push(`next check ${memory.nextCheck}${memory.nextCheckDue ? " (due)" : ""}`);
-	if (memory.expectation) parts.push(`expect: ${plainWatchText(memory.expectation, MEMO_CHARS)}`);
-	if (memory.nextAction) parts.push(`next: ${plainWatchText(memory.nextAction, MEMO_CHARS)}`);
+	if (memory.expectation) parts.push(`expect: ${plainText(memory.expectation, MEMO_CHARS)}`);
+	if (memory.nextAction) parts.push(`next: ${plainText(memory.nextAction, MEMO_CHARS)}`);
 	return parts.length ? `\n    memo: ${parts.join(" · ")}` : "";
 }
 
@@ -244,10 +231,10 @@ export function renderWatchItem(item: TaskWatchItem): string {
 	const unacked = item.memory ? new Set(item.memory.unacked.map((event) => `${event.id}@${event.version}`)) : null;
 	const mark = (c: TaskWatchCondition) => (!c.actionable ? "·" : unacked && !unacked.has(`${c.id}@${c.version}`) ? "✓" : "!");
 	const conditions = item.conditions
-		.map((c) => `\n    ${mark(c)} ${plainWatchText(c.reason, REASON_CHARS)} [${c.id}@${c.version}]${mark(c) === "✓" ? " acknowledged" : ""}`)
+		.map((c) => `\n    ${mark(c)} ${plainText(c.reason, REASON_CHARS)} [${c.id}@${c.version}]${mark(c) === "✓" ? " acknowledged" : ""}`)
 		.join("");
 	const pr = item.pr ? ` · PR #${item.pr.number} ${item.pr.state}${item.pr.ci ? ` CI ${item.pr.ci}` : ""}` : "";
-	const head = `<${item.ref}> "${plainWatchText(item.title, TITLE_CHARS)}" · ${item.relation}${item.closed ? " · closed" : ""} · ${plainWatchText(item.column.label, 40)} · agent ${item.agent.state}${pr}`;
+	const head = `<${item.ref}> "${plainText(item.title, TITLE_CHARS)}" · ${item.relation}${item.closed ? " · closed" : ""} · ${plainText(item.column.label, 40)} · agent ${item.agent.state}${pr}`;
 	return `${head}${conditions}${memoryLine(item.memory)}`;
 }
 

@@ -14,7 +14,6 @@ import {
 	renderWatchDigest,
 	renderWatchItem,
 	renderWatchList,
-	plainWatchText,
 	type TaskWatchItem,
 	unhandledWatchChanges,
 	unseenEntries,
@@ -22,6 +21,7 @@ import {
 	type WatchSighting,
 	wakeBlockKeys,
 } from "../../shared/task-watch-attention";
+import { plainText } from "../../shared/plain-text";
 import type { ExtensionFactory } from "./turn";
 import { TASK_WATCH_EXTENSION } from "./approvals";
 
@@ -121,8 +121,8 @@ export function checkTaskWatchCall(params: HarnessTaskWatchCall): HarnessTaskWat
 
 /** What the model reads for an answer, and the attention keys that answer showed it. */
 export function renderTaskWatchReply(call: HarnessTaskWatchCall, reply: HarnessTaskWatchReply): { text: string; shown: WatchAttentionEntry[] } {
-	if (!reply.ok) throw new Error(`task_watch ${call.action}: ${plainWatchText(reply.error, 400)}`);
-	const limits = (reply.limits ?? []).slice(0, 3).map((limit) => `(dev3 could not observe: ${plainWatchText(limit, 160)})`);
+	if (!reply.ok) throw new Error(`task_watch ${call.action}: ${plainText(reply.error, 400)}`);
+	const limits = (reply.limits ?? []).slice(0, 3).map((limit) => `(dev3 could not observe: ${plainText(limit, 160)})`);
 	const items = reply.items ?? [];
 	if (call.action === "changes") {
 		const changes = renderWatchChanges(reply.entries ?? [], TOOL_MAX_ROWS, reply.total);
@@ -133,7 +133,7 @@ export function renderTaskWatchReply(call: HarnessTaskWatchCall, reply: HarnessT
 		return { text: [renderWatchList(items, TOOL_MAX_ROWS), ...limits].join("\n"), shown: unhandledWatchChanges(listed) };
 	}
 	const item = items[0];
-	const note = reply.note ? plainWatchText(reply.note, 300) : "";
+	const note = reply.note ? plainText(reply.note, 300) : "";
 	return { text: [note, item ? renderWatchItem(item) : ""].filter(Boolean).join("\n"), shown: item ? unhandledWatchChanges([item]) : [] };
 }
 

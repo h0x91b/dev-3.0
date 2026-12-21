@@ -3,7 +3,6 @@ import {
 	attentionKey,
 	DIGEST_MAX_CHARS,
 	DIGEST_MAX_LINES,
-	plainWatchText,
 	renderWatchDigest,
 	renderWatchItem,
 	type TaskWatchItem,
@@ -11,6 +10,7 @@ import {
 	unseenEntries,
 	wakeBlockKeys,
 } from "../../shared/task-watch-attention";
+import { plainText } from "../../shared/plain-text";
 import type { TaskWatchItem as SnapshotItem } from "../../shared/task-watch";
 import type { WatchMemoryOverlay as SnapshotOverlay } from "../../shared/task-watch-memory";
 
@@ -127,10 +127,10 @@ describe("the digest", () => {
 	});
 });
 
-describe("plainWatchText and renderWatchItem", () => {
+describe("plainText and renderWatchItem", () => {
 	it("flattens to one clipped line", () => {
-		expect(plainWatchText("a\n\nb\tc", 100)).toBe("a b c");
-		expect(plainWatchText("abcdef", 4)).toBe("abc…");
+		expect(plainText("a\n\nb\tc", 100)).toBe("a b c");
+		expect(plainText("abcdef", 4)).toBe("abc…");
 	});
 
 	it("marks an acknowledged event apart from an open one, and keeps column and agent apart", () => {
