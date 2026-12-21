@@ -26,8 +26,8 @@ export const COORDINATOR_TITLE = "text-accent-emphasis";
 
 const FILL: Record<TaskRole, string> = {
 	coordinator: "bg-accent-fill text-white",
-	// Measured: bg-elevated is Lc 0 against the card in both themes; fg/30 is the neutral that clears 15.
-	"board-cleanup": "bg-fg/30 text-fg",
+	// Measured: bg-elevated is Lc 0 against the card in both themes; role-neutral/30 clears 15 (dark keeps the original bright ink).
+	"board-cleanup": "bg-role-neutral/30 text-role-neutral",
 };
 
 const LABEL_KEY = { coordinator: "task.coordinatorBadge", "board-cleanup": "task.boardCleanupBadge" } as const;

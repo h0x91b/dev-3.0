@@ -76,6 +76,7 @@ export default {
 				"fg-2": "rgb(var(--text-secondary) / <alpha-value>)",
 				"fg-3": "rgb(var(--text-tertiary) / <alpha-value>)",
 				"fg-muted": "rgb(var(--text-muted) / <alpha-value>)",
+				"role-neutral": "rgb(var(--role-neutral) / <alpha-value>)",
 				edge: "rgb(var(--border-default) / <alpha-value>)",
 				"edge-active": "rgb(var(--border-active) / <alpha-value>)",
 				accent: {
