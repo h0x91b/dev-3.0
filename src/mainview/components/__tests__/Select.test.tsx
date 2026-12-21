@@ -222,6 +222,128 @@ describe("Select — searchable + creatable", () => {
 	});
 });
 
+function InlineHarness({
+	onChange,
+	initial = "alpha",
+	opts = options.filter((o) => !o.disabled),
+	matchOn,
+}: {
+	onChange?: (v: string) => void;
+	initial?: string;
+	opts?: SelectOption[];
+	matchOn?: "label" | "labelAndValue";
+}) {
+	const [value, setValue] = useState(initial);
+	return (
+		<>
+			<label htmlFor="inline-select">Fruit</label>
+			<Select
+				id="inline-select"
+				value={value}
+				options={opts}
+				inlineSearch
+				matchOn={matchOn}
+				searchPlaceholder="Search fruit"
+				emptyLabel="Nothing matches"
+				onChange={(v) => {
+					setValue(v);
+					onChange?.(v);
+				}}
+			/>
+		</>
+	);
+}
+
+const inlineField = () => screen.getByRole("combobox", { name: "Fruit" });
+
+describe("Select — inline search field", () => {
+	it("is one text field showing the selected label, with no second filter field in the list", async () => {
+		const user = userEvent.setup();
+		render(<InlineHarness />);
+		expect(inlineField()).toHaveValue("Alpha");
+
+		await user.click(inlineField());
+		expect(screen.getByRole("listbox")).not.toBeNull();
+		expect(screen.getAllByRole("combobox")).toHaveLength(1);
+		expect(screen.getAllByRole("option")).toHaveLength(3);
+	});
+
+	it("filters the list as the user types in the field, and Enter picks the first match", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		render(<InlineHarness onChange={onChange} />);
+		await user.clear(inlineField());
+		await user.keyboard("del");
+
+		expect(inlineField()).toHaveValue("del");
+		expect(screen.getByRole("option", { name: "Delta" })).not.toBeNull();
+		expect(screen.queryByRole("option", { name: "Beta" })).toBeNull();
+
+		await user.keyboard("{Enter}");
+		expect(onChange).toHaveBeenCalledWith("delta");
+		expect(inlineField()).toHaveValue("Delta");
+		expect(screen.queryByRole("listbox")).toBeNull();
+	});
+
+	it("says so when nothing matches", async () => {
+		const user = userEvent.setup();
+		render(<InlineHarness />);
+		await user.clear(inlineField());
+		await user.keyboard("zzz");
+		expect(screen.getByText("Nothing matches")).not.toBeNull();
+		expect(screen.queryAllByRole("option")).toHaveLength(0);
+	});
+
+	it("Escape closes the list and puts the selected label back", async () => {
+		const user = userEvent.setup();
+		render(<InlineHarness />);
+		await user.clear(inlineField());
+		await user.keyboard("del");
+		await user.keyboard("{Escape}");
+		expect(screen.queryByRole("listbox")).toBeNull();
+		expect(inlineField()).toHaveValue("Alpha");
+	});
+
+	it("emptying the field and pressing Enter keeps the selected option, not the first row", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		render(<InlineHarness initial="delta" onChange={onChange} />);
+		await user.click(inlineField());
+		await user.keyboard("{Backspace}");
+		expect(inlineField()).toHaveValue("");
+
+		await user.keyboard("{Enter}");
+		expect(onChange).not.toHaveBeenCalledWith("alpha");
+		expect(inlineField()).toHaveValue("Delta");
+	});
+
+	it("emptying a field typed into keeps the selection too", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		render(<InlineHarness initial="delta" onChange={onChange} />);
+		await user.click(inlineField());
+		await user.keyboard("be");
+		await user.keyboard("{Backspace}{Backspace}{Enter}");
+		expect(onChange).not.toHaveBeenCalledWith("alpha");
+		expect(onChange).not.toHaveBeenCalledWith("beta");
+		expect(inlineField()).toHaveValue("Delta");
+	});
+
+	it("with matchOn label, an id-valued option is not listed for text found only in its id", async () => {
+		const user = userEvent.setup();
+		const idValued: SelectOption[] = [
+			{ value: "8f3ade12-0b6e-4c1a-9e2d-5a7b1c3d4e6f", label: "acme-web" },
+			{ value: "c0de4b7a-2f91-4e8d-b6a3-1d9e7f5c2a08", label: "mobile-app" },
+			{ value: "17b9f2c4-6a0e-4d3b-8c5f-9e2a4b6d8f01", label: "design-system" },
+		];
+		render(<InlineHarness initial={idValued[0].value} opts={idValued} matchOn="label" />);
+		await user.clear(inlineField());
+		await user.keyboard("de");
+
+		expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["design-system"]);
+	});
+});
+
 describe("section headings", () => {
 	const sectioned: SelectOption[] = [
 		{ value: "a", label: "Alpha", section: "Yours" },

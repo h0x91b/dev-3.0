@@ -61,6 +61,8 @@ const kanban = {
 	// CreateTaskModal
 	"createTask.title": "New Task",
 	"createTask.projectLabel": "Project",
+	"createTask.projectSearch": "Search projects…",
+	"createTask.projectNoMatch": "No matching projects",
 	"createTask.descriptionLabel": "Description",
 	"createTask.descriptionPlaceholder": "Describe what needs to be done...",
 	"createTask.generatedTitle": "Title:",
