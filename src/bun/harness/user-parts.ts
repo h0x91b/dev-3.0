@@ -175,6 +175,11 @@ function steerTurn(record: Extract<LedgerRecord, { type: "steer" }>, end: Extrac
 	}
 	const sent = log.get(record.inbox);
 	if (!sent) return null;
+	// Another agent's message keeps its sender card, as it would in a turn of its own.
+	if (sent.origin) return { ...window, split: (message) => {
+		const parts = splitRecordedPrompt(message.text, [sent]);
+		return parts && { ...message, parts, steered: true };
+	} };
 	return { ...window, split: (message) => (splitPieces(message.text, [sent], INBOX_SEPARATOR) ? { ...message, steered: true } : null) };
 }
 

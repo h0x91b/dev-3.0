@@ -145,8 +145,10 @@ export const FAKE_PARK_COMMAND = `echo parked-ran >> ${FAKE_PARK_FILE}`;
 /**
  * `fake-steer` (the user steering a running turn): a prompt starting `steer:` is answered `steered: <it>`, and one
  * starting `after:` with `after: <it>`; a prompt naming `final` gets a slow text reply, anything else one slow bash
- * call and then text. The waits leave a steer room to land mid-run.
+ * call and then text. The waits leave a steer room to land mid-run. Another agent's message (`<dev3-ai-message>`) is
+ * answered like a steer, and a prompt saying `ask me` gets a slow `ask_user` call.
  */
+export const FAKE_STEER_AGENT_ENVELOPE = "<dev3-ai-message>";
 export const FAKE_STEER_TOOL_MS = 1_500;
 export const FAKE_STEER_FINAL_MS = 1_500;
 
@@ -577,9 +579,11 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 							]);
 			} else if (body.model === "fake-steer") {
 				const said = messageText(messages[promptIndex]);
-				parts = said.startsWith("steer:") || said.startsWith("after:")
-					? text(`${said.startsWith("steer:") ? "steered" : "after"}: ${said}`)
-					: afterTool || said.includes("final")
+				parts = said.startsWith("steer:") || said.startsWith("after:") || said.startsWith(FAKE_STEER_AGENT_ENVELOPE)
+					? text(`${said.startsWith("after:") ? "after" : "steered"}: ${said}`)
+					: said.includes("ask me") && !afterTool
+						? toolCalls([{ name: "ask_user", args: FAKE_ASK_QUESTION }])
+						: afterTool || said.includes("final")
 						? text("final answer")
 						: toolCalls([{ name: "bash", args: { command: `sleep ${FAKE_STEER_TOOL_MS / 1000}; echo slept` } }]);
 			} else if (body.model === "fake-think" && !afterTool) {
@@ -618,7 +622,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = toolCalls([{ name: "bash", args: { command: "echo hello-from-tool task=$DEV3_TASK_ID" } }]);
 			}
 			const slowSummary = (body.model === "gpt-6.10-luna" || body.model === "fake-compact" || body.model === "fake-afold") && (body.tools ?? []).length === 0 && messages.some((m) => messageText(m).includes(`Additional focus: ${FAKE_COMPACT_SLOW_INSTRUCTIONS}`));
-			const steerFinal = body.model === "fake-steer" && !afterTool && messageText(messages[promptIndex]).includes("final") && !messageText(messages[promptIndex]).startsWith("steer:");
+			const steerSaid = messageText(messages[promptIndex]);
+			const steerFinal = body.model === "fake-steer" && !afterTool && (steerSaid.includes("final") || steerSaid.includes("ask me")) && !steerSaid.startsWith("steer:");
 			// `afold-compact hold`: the reply after the compact call waits, so a stop lands before the compaction starts.
 			const heldReply = body.model === "fake-afold" && (body.tools ?? []).length > 0 && afterTool && messageText(messages[promptIndex]).startsWith("afold-compact hold");
 			const slowAside = besideAsk?.said.includes("slowly") === true;

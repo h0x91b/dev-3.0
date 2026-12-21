@@ -1,5 +1,7 @@
 # Steering a running dev3 turn, and the user's own queue
 
+Extended on 2026-12-21 by `decisions/2026/12/21/steer-agent-messages-into-running-turn.md`: other agents' messages now steer a running turn too, instead of waiting for it to end.
+
 ## Context
 
 The user asked for Codex's model: Enter while the agent works steers the running turn, Tab queues for after it. The

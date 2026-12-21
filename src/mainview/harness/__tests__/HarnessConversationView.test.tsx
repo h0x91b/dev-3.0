@@ -3736,6 +3736,83 @@ describe("steering a running turn and queueing for after it", () => {
 		expect(screen.getAllByTestId("harness-queue-item").map((row) => row.dataset.kind)).toEqual(["steer", "agent", "you"]);
 	});
 
+	it("shows a peer's message handed to the run as a pending steer under its sender: it leads, stays put and cannot be edited or taken back", async () => {
+		const queue = {
+			...NO_QUEUE,
+			items: [
+				queueItem("q1", "after: mine"),
+				queueItem("c1", "body one", { kind: "agent", from: { kind: "task", ref: "seq:901", role: "coordinator" }, subject: "burst 1", steering: true }),
+				queueItem("c2", "body two", { kind: "agent", from: { kind: "task", ref: "seq:902" }, subject: "burst 2", steering: true }),
+			],
+		};
+		request.getHarnessConversation.mockResolvedValue(running({ queue }));
+		renderView();
+		const rows = await screen.findAllByTestId("harness-queue-item");
+		expect(rows.map((row) => [row.dataset.kind, row.dataset.steering ?? null])).toEqual([
+			["agent", "true"],
+			["agent", "true"],
+			["you", null],
+		]);
+		expect(within(rows[0]).getByTestId("harness-queue-steer-pending")).toHaveTextContent("Lands after the current step");
+		expect(within(rows[0]).getByText("seq:901")).toBeInTheDocument();
+		expect(within(rows[0]).getByText("burst 1")).toBeInTheDocument();
+		expect(rows[0]).toHaveAccessibleName("Pending steer: seq:901: burst 1");
+		for (const row of rows.slice(0, 2)) {
+			expect(within(row).queryByTestId("harness-queue-handle")).toBeNull();
+			expect(within(row).queryByTestId("harness-queue-steer-recall")).toBeNull();
+			expect(within(row).queryByTestId("harness-queue-item-edit")).toBeNull();
+		}
+		// The header speaks only for the Tab that goes after the run; the steers are counted apart.
+		expect(screen.getByTestId("harness-queue-toggle")).toHaveTextContent("Up next1");
+		expect(screen.getByTestId("harness-queue-steering")).toHaveTextContent("2 steering");
+		expect(screen.getByRole("region", { name: "Up next" })).toBeInTheDocument();
+		expect(screen.queryByTestId("harness-queue-together")).toBeNull();
+		expect(screen.getByTestId("harness-queue-hint")).toHaveTextContent("Goes after this run");
+		expect(screen.getByTestId("harness-queue-flush")).toHaveTextContent("Steer now");
+		rows[0].focus();
+		fireEvent.keyDown(rows[0], { key: "Delete", code: "Delete" });
+		fireEvent.keyDown(rows[0], { key: "ArrowDown", code: "ArrowDown", altKey: true });
+		expect(request.recallHarnessSteer).not.toHaveBeenCalled();
+		expect(request.takeQueuedHarnessMessage).not.toHaveBeenCalled();
+		expect(request.reorderHarnessQueue).not.toHaveBeenCalled();
+
+		// Two of mine queued, Send together off: the switch and the one-by-one hint are about those two only.
+		const mine = [queueItem("q1", "after: one"), queueItem("q2", "after: two")];
+		push({ runId: "r1", kind: "queued", count: 2, queue: { ...queue, together: false, items: [...queue.items.slice(1), ...mine] } });
+		expect(screen.getByTestId("harness-queue-toggle")).toHaveTextContent("Up next2");
+		expect(screen.getByTestId("harness-queue-steering")).toHaveTextContent("2 steering");
+		expect(screen.getByTestId("harness-queue-together")).toHaveAttribute("aria-checked", "false");
+		expect(screen.getByTestId("harness-queue-hint")).toHaveTextContent("Goes one by one after this run");
+		expect(screen.getByTestId("harness-queue-flush")).toHaveTextContent("Steer all now");
+
+		// Nothing of mine waits: the tray is about the steers alone, with nothing to send or switch.
+		push({ runId: "r1", kind: "queued", count: 0, queue: { ...queue, items: queue.items.slice(1) } });
+		expect(screen.getByTestId("harness-queue-toggle")).toHaveTextContent("Steering2");
+		expect(screen.getByRole("region", { name: "Steering" })).toBeInTheDocument();
+		expect(screen.queryByTestId("harness-queue-steering")).toBeNull();
+		expect(screen.queryByTestId("harness-queue-hint")).toBeNull();
+		expect(screen.queryByTestId("harness-queue-flush")).toBeNull();
+		expect(screen.queryByTestId("harness-queue-together")).toBeNull();
+		expect(screen.getAllByTestId("harness-queue-steer-pending")).toHaveLength(2);
+	});
+
+	it("says the queue waits for the answer while a turn runs beside a question, and still lets the user steer their own row", async () => {
+		const queue = {
+			...NO_QUEUE,
+			waitsFor: "question" as const,
+			items: [queueItem("q1", "after: mine"), queueItem("c1", "body one", { kind: "agent", from: { kind: "task", ref: "seq:901" }, subject: "burst 1" })],
+		};
+		request.getHarnessConversation.mockResolvedValue(running({ queue }));
+		renderView();
+		const rows = await screen.findAllByTestId("harness-queue-item");
+		expect(screen.getByTestId("harness-queue-toggle")).toHaveTextContent("Up next2");
+		expect(screen.getByTestId("harness-queue-hint")).toHaveTextContent("Waits for your answer");
+		expect(screen.queryByTestId("harness-queue-steering")).toBeNull();
+		expect(within(rows[1]).queryByTestId("harness-queue-item-flush")).toBeNull();
+		fireEvent.click(within(rows[0]).getByTestId("harness-queue-item-flush"));
+		await waitFor(() => expect(request.flushHarnessQueue).toHaveBeenCalledWith({ ...ids, id: "q1" }));
+	});
+
 	it("edits a queued message in place: Enter saves the whole text, Escape cancels", async () => {
 		const queue = { ...NO_QUEUE, items: [queueItem("q1", "clipped…")] };
 		request.getHarnessConversation.mockResolvedValue(running({ queue }));

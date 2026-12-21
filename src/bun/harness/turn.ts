@@ -417,6 +417,9 @@ export function startHarnessTurn(
 	let steering: Promise<void> = Promise.resolve();
 	/** Steers sent while the session loads: pi takes them with the prompt, at the loop's first poll. */
 	const early: HarnessSteer[] = [];
+	/** Other agents' steers, and whether the turn now waits for the user: from then on none of them reaches pi. */
+	const agentSteers = new Set<string>();
+	let waitsForUser = false;
 	const cancel = new AbortController();
 	const retries = new TurnRetries(request.retries);
 	let partial = false;
@@ -690,7 +693,17 @@ export function startHarnessTurn(
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
 				// A subagent cannot ask the user: a question is its answer to the parent.
-				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((asked) => (question = asked), request.questionNote?.kind === "aside" ? request.questionNote.question : undefined) }]),
+				...(request.subagent
+					? []
+					: [
+							{
+								name: ASK_USER_EXTENSION,
+								factory: askUserExtension((asked) => {
+									question = asked;
+									holdAgentSteers();
+								}, request.questionNote?.kind === "aside" ? request.questionNote.question : undefined),
+							},
+						]),
 				...(children
 					? [
 							{
@@ -722,7 +735,10 @@ export function startHarnessTurn(
 							},
 						]
 					: []),
-				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => (parked = calls), confirm, validateArgs) }] : []),
+				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => {
+							parked = calls;
+							holdAgentSteers();
+						}, confirm, validateArgs) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				// A subagent answers its parent, never the user: it gets no style.
 				...(request.handoffSummary && !request.subagent ? [{ name: "dev3-handoff", factory: handoffContext(request.handoffSummary) }] : []),
@@ -876,6 +892,37 @@ export function startHarnessTurn(
 		});
 	}
 
+	/** Takes steer `id` out of pi's queue; false once pi drained it into the conversation. */
+	function unqueueSteer(id: string): boolean {
+		const buffered = early.findIndex((each) => each.id === id);
+		if (buffered >= 0) early.splice(buffered, 1);
+		const message = steerMessages.get(id);
+		// Never in pi's queue (still loading, on its way in, refused, or never handed here): it can no longer go.
+		if (!message || !session || !enqueue) {
+			recalled.add(id);
+			return true;
+		}
+		// pi drains its queue synchronously at a step boundary: a message still in it has not been taken.
+		const agent = session.agent;
+		agent.steeringMode = "all";
+		const waiting = agent.peekQueuedMessages();
+		if (!waiting.includes(message as (typeof waiting)[number])) return false;
+		agent.clearSteeringQueue();
+		for (const other of waiting) if (other !== message) enqueue(other);
+		steerMessages.delete(id);
+		recalled.add(id);
+		return true;
+	}
+
+	/**
+	 * The turn asked the user, or parked a batch for their decision: another agent's message pi has not taken yet would
+	 * reach the model before the user's reply. It stays out; the run's end hands it back to the queue, which waits.
+	 */
+	function holdAgentSteers(): void {
+		waitsForUser = true;
+		for (const id of agentSteers) unqueueSteer(id);
+	}
+
 	/** pi queues a steer as a message it builds itself: tagged on its way in, the only handle that survives skill expansion. */
 	function tagSteers(live: AgentSession): void {
 		const agent = live.agent;
@@ -922,29 +969,16 @@ export function startHarnessTurn(
 		},
 		steer(steer) {
 			if (finished || aborted || request.compact || request.subagent || request.summarizeHandoff) return false;
+			if (steer.from === "agent") {
+				if (waitsForUser) return false;
+				agentSteers.add(steer.id);
+			}
 			if (!promptSent || !session) early.push(steer);
 			else queueSteer(session, steer);
 			return true;
 		},
 		cancelSteer(id) {
-			const buffered = early.findIndex((each) => each.id === id);
-			if (buffered >= 0) early.splice(buffered, 1);
-			const message = steerMessages.get(id);
-			// Never in pi's queue (still loading, on its way in, refused, or never handed here): it can no longer go.
-			if (!message || !session || !enqueue) {
-				recalled.add(id);
-				return "cancelled";
-			}
-			// pi drains its queue synchronously at a step boundary: a message still in it has not been taken.
-			const agent = session.agent;
-			agent.steeringMode = "all";
-			const waiting = agent.peekQueuedMessages();
-			if (!waiting.includes(message as (typeof waiting)[number])) return "taken";
-			agent.clearSteeringQueue();
-			for (const other of waiting) if (other !== message) enqueue(other);
-			steerMessages.delete(id);
-			recalled.add(id);
-			return "cancelled";
+			return unqueueSteer(id) ? "cancelled" : "taken";
 		},
 		answerConfirm(answer) {
 			const now = waiting;

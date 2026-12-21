@@ -207,6 +207,8 @@ export interface HarnessSteer {
 	id: string;
 	text: string;
 	images?: HarnessPromptImage[];
+	/** Another agent's message: never let in once the turn waits for the user's answer or decision. */
+	from?: "agent";
 }
 
 /** The event a turn emits when pi took steer `steerId` into its conversation, just before that user message's own events. */

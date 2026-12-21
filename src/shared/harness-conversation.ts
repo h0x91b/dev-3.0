@@ -453,10 +453,12 @@ export interface HarnessQueueItem {
 	subject?: string;
 	/** When the user queued their own row: ↑ pulls back the newest, whatever the tray order. */
 	at?: string;
+	/** An `agent` row handed to the running turn: it lands at the next step, not after the run. */
+	steering?: true;
 }
 
 export interface HarnessQueue {
-	/** In the order they go; steers last, as pi takes them at the run's next step (the tray shows them first). */
+	/** In the order they go; steers (and steering agent rows) last, as pi takes them at the run's next step (the tray shows them first). */
 	items: HarnessQueueItem[];
 	/** The queue goes as one turn (the default), or one turn per row. */
 	together: boolean;

@@ -49,7 +49,7 @@ let pushes: HarnessConversationEvent[];
 let boardChanges: { projectId: string; taskId: string; change: HarnessTurnChange }[];
 let reconciled: string[];
 let requests: HarnessTurnRequest[];
-let steered: { runId: string; id: string; text: string }[];
+let steered: { runId: string; id: string; text: string; from?: "agent" }[];
 let release: () => void;
 /** The running turn's event sink, as the host handed it to the worker. */
 let emit: (event: HarnessEvent) => void = () => {};
@@ -2875,6 +2875,192 @@ describe("steering a running turn and queueing for after it", () => {
 		expect(() => conversations.updateQueued(project, task, agent.id, "forged")).toThrow();
 		expect(conversations.takeQueued(project, task, b.id)).toEqual({ text: "second", pastes: ["x".repeat(3_000)], images: [] });
 		expect((await conversations.conversation(project, task)).queue.items).toHaveLength(2);
+		release();
+		await ended(1);
+	});
+});
+
+describe("another agent's message steers a running turn", () => {
+	const ledger = () => readLedger(taskDir());
+	const ended = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));
+	const peer = (n: number, body = `result ${n}`) => ({ kind: "agent-message" as const, from: { kind: "task" as const, ref: `<seq:${n}>`, title: `Peer ${n}` }, subject: `subject ${n}`, body });
+	const envelope = (n: number, body = `result ${n}`) => `<dev3-ai-message>\n<from-task><seq:${n}></from-task>\n<message>\n${body}\n</message>\n</dev3-ai-message>`;
+	const send = (conversations: HarnessConversations, n: number, body?: string) => conversations.enqueue(project, task, envelope(n, body), { origin: peer(n, body) });
+	const lastQueue = () => [...pushes].reverse().find((push) => push.kind === "queued") as Extract<HarnessConversationEvent, { kind: "queued" }>;
+	const runStartInbox = () => ledger().flatMap((record) => (record.type === "run-start" ? [record.inbox ?? []] : []));
+
+	it("hands it to the run's next step as an agent's steer, shown pending under its sender, never as the user's", async () => {
+		const { conversations } = service();
+		const { runId } = await conversations.send(project, task, "work");
+		conversations.queue(project, task, "after: mine");
+		const { id } = send(conversations, 7);
+		expect(steered).toEqual([{ runId, id, text: envelope(7), from: "agent" }]);
+		expect(ledger().filter((record) => record.type === "steer")).toEqual([expect.objectContaining({ runId, inbox: id })]);
+		const { queue } = await conversations.conversation(project, task);
+		expect(queue.items.map((item) => [item.kind, item.steering ?? false, item.subject ?? item.text])).toEqual([
+			["you", false, "after: mine"],
+			["agent", true, "subject 7"],
+		]);
+		// Only the Tab waits for after the run.
+		expect(lastQueue().count).toBe(1);
+		await expect(conversations.recallSteer(project, task, id)).rejects.toThrow(/not yours/);
+		expect(conversations.queuedMessage(project, task, id)).toBeNull();
+		takeSteer(id);
+		const delivered = pushes.find((push) => push.kind === "steer-delivered");
+		expect(delivered).toMatchObject({ steerId: id, parts: [peer(7)] });
+		release();
+		await ended(1);
+		// The Tab goes alone after it; the peer's message is never sent twice.
+		await vi.waitFor(() => expect(requests).toHaveLength(2));
+		expect(requests[1].prompt).toBe("after: mine");
+		release();
+		await ended(2);
+		expect(runStartInbox()).toEqual([[], [expect.any(String)]]);
+		expect(runStartInbox().flat()).not.toContain(id);
+	});
+
+	it("keeps a burst in arrival order and the whole envelope, a long file-backed one included", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "work");
+		const long = "Read it in full and act on it: /tmp/report.md";
+		const ids = [1, 2, 3, 4, 5].map((n) => send(conversations, n, n === 3 ? long : undefined).id);
+		expect(steered.map((steer) => [steer.id, steer.text])).toEqual(ids.map((id, index) => [id, envelope(index + 1, index === 2 ? long : undefined)]));
+		release();
+		await ended(1);
+	});
+
+	it("leaves traffic with no recorded sender, and a held message, for after the run", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "work");
+		const plain = conversations.enqueue(project, task, "a hand-off");
+		const held = conversations.enqueue(project, task, envelope(8), { origin: peer(8), hold: true });
+		expect(steered).toEqual([]);
+		expect((await conversations.conversation(project, task)).queue.items.map((item) => [item.id, item.steering ?? false])).toEqual([
+			[plain.id, false],
+			[held.id, false],
+		]);
+		release();
+		await ended(1);
+	});
+
+	it("goes as a turn of its own when nothing runs", async () => {
+		const { conversations } = service();
+		const { id } = send(conversations, 9);
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		expect(runStartInbox()).toEqual([[id]]);
+		expect(requests[0].prompt).toBe(envelope(9));
+		expect(steered).toEqual([]);
+		release();
+		await ended(1);
+	});
+
+	it("waits while the run is stopping, and one pi never took goes once in the next turn", async () => {
+		const { conversations } = service({}, undefined, null, { abortEnds: true });
+		const { runId } = await conversations.send(project, task, "work");
+		const taken = send(conversations, 1).id;
+		conversations.abort(task.id);
+		const stopping = send(conversations, 2).id;
+		expect(steered.map((steer) => steer.id)).toEqual([taken]);
+		await ended(1);
+		expect(ledger().find((record) => record.type === "run-end" && record.runId === runId)).toMatchObject({ steersUndelivered: [taken] });
+		// Held by the Stop, both wait; Send now sends them once, in order.
+		const { queue } = await conversations.conversation(project, task);
+		expect(queue.held).toBe(true);
+		expect(queue.items.map((item) => [item.id, item.steering ?? false])).toEqual([
+			[taken, false],
+			[stopping, false],
+		]);
+		await conversations.flushQueue(project, task);
+		expect(runStartInbox()[1]).toEqual([taken, stopping]);
+		release();
+		await ended(2);
+	});
+
+	it("waits for the answer while a turn runs beside a waiting question, then goes once after it", async () => {
+		const question = { toolCallId: "call-ask", question: "Which database?", options: ["Postgres", "SQLite"] };
+		const { conversations } = service({}, undefined, null, { result: (request) => (request.prompt === "set it up" ? { question } : {}) });
+		await conversations.send(project, task, "set it up");
+		release();
+		await ended(1);
+
+		const { runId } = await conversations.send(project, task, "unrelated: look at the logs");
+		expect(requests[1].questionNote).toMatchObject({ kind: "aside", toolCallId: "call-ask" });
+		const steer = await conversations.steer(project, task, "also check the port");
+		if (steer.mode !== "steered") throw new Error(`not steered: ${steer.mode}`);
+		const mine = steer;
+		const burst = [1, 2, 3, 4, 5].map((n) => send(conversations, n).id);
+		// Only the user's own steer goes beside the question; the peers' messages wait for its answer.
+		expect(steered).toEqual([{ runId, id: mine.id, text: "also check the port" }]);
+		const beside = await conversations.conversation(project, task);
+		expect(beside.question).toEqual(question);
+		expect(beside.queue.waitsFor).toBe("question");
+		expect(beside.queue.items.filter((item) => item.kind === "agent").map((item) => [item.id, item.steering ?? false])).toEqual(burst.map((id) => [id, false]));
+		takeSteer(mine.id);
+		release();
+		await ended(2);
+		expect((await conversations.conversation(project, task)).question).toEqual(question);
+		expect(requests).toHaveLength(2);
+		expect(ledger().filter((record) => record.type === "steer").map((record) => (record as { inbox: string }).inbox)).toEqual([mine.id]);
+
+		// The card answers it; the answer's own run takes the burst at its first step, in order and once.
+		await expect(conversations.answer(project, task, "call-ask", { option: 0 })).resolves.toEqual({ answered: true });
+		expect(requests[2].prompt).toBe("Postgres");
+		await vi.waitFor(() => expect(steered.map((steer) => steer.id)).toEqual([mine.id, ...burst]));
+		expect(steered.slice(1).every((steer) => steer.from === "agent" && steer.runId !== runId)).toBe(true);
+		for (const id of burst) takeSteer(id);
+		release();
+		await ended(3);
+		expect((await conversations.conversation(project, task)).question).toBeNull();
+		expect((await conversations.conversation(project, task)).queue.items).toEqual([]);
+		expect(requests).toHaveLength(3);
+		expect(runStartInbox().flat().filter((id) => burst.includes(id))).toEqual([]);
+	});
+
+	it("waits out a provider retry's backoff, then steers the retried turn", async () => {
+		const { conversations } = service();
+		const { runId } = await conversations.send(project, task, "work");
+		emit({ type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 1000 });
+		const { id } = send(conversations, 4);
+		expect(steered).toEqual([]);
+		emit({ type: "auto_retry_end" });
+		expect(steered).toEqual([{ runId, id, text: envelope(4), from: "agent" }]);
+		expect(lastQueue().queue.items.map((item) => [item.id, item.steering ?? false])).toEqual([[id, true]]);
+		release();
+		await ended(1);
+	});
+
+	it("steers one that arrived while the turn started at its first step", async () => {
+		let hold: (() => void) | null = null;
+		const held = new Promise<void>((resolve) => {
+			hold = resolve;
+		});
+		const { conversations } = service({
+			account: async (accountId) => {
+				await held;
+				return { id: accountId, agentDir: `/accounts/${accountId}` };
+			},
+		});
+		const sending = conversations.send(project, task, "work");
+		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "queued")).toBe(false));
+		const { id } = send(conversations, 4);
+		expect(steered).toEqual([]);
+		(hold as unknown as () => void)();
+		const { runId } = await sending;
+		expect(steered).toEqual([{ runId, id, text: envelope(4), from: "agent" }]);
+		release();
+		await ended(1);
+	});
+
+	it("hands one step's share of traffic at a time: the rest goes once pi took what came before", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "work");
+		const big = (n: number) => send(conversations, n, `${n}`.repeat(MAX_INBOX_MESSAGE_CHARS * 0.6)).id;
+		const [first, second, third] = [big(1), big(2), big(3)];
+		expect(steered.map((steer) => steer.id)).toEqual([first]);
+		takeSteer(first);
+		expect(steered.map((steer) => steer.id)).toEqual([first, second]);
+		takeSteer(second);
+		expect(steered.map((steer) => steer.id)).toEqual([first, second, third]);
 		release();
 		await ended(1);
 	});
