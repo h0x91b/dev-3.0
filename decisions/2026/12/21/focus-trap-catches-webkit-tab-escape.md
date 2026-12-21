@@ -4,34 +4,40 @@
 
 `useFocusTrap` (`src/mainview/utils/useFocusTrap.ts`) lets Tab run natively and steps in only when focus sits on its
 own first or last tabbable. On macOS, WKWebView (the desktop shell) and Safari skip `<button>` elements on Tab unless
-Full Keyboard Access is on (`AppleKeyboardUIMode` 0, the default); only text fields, textareas and native `<select>` are
-visited. A dialog whose first/last tabbables are buttons therefore never hits the wrap branch, and the native move
-lands on the board behind the dialog (seen in New Task: Shift+Tab from Project focused "Search tasks"). Issue h0x91b/dev-3.0#2651.
+Full Keyboard Access is on (`AppleKeyboardUIMode` 0, the default); only text fields, textareas, native `<select>` and
+elements with an explicit `tabindex` are visited. A dialog whose first/last tabbables are buttons therefore never hit
+the wrap branch, and the native move landed on the board behind the dialog (seen in New Task: Shift+Tab from Project
+focused "Search tasks"). Issue h0x91b/dev-3.0#2651.
 
 ## 2. Investigation
 
-Reproduced in a real system WKWebView: a Swift harness loaded the dev-server's web UI and sent native `NSEvent` Tab
-presses, with `-AppleKeyboardUIMode 0` / `2` passed as an argument-domain override so the user's global setting was
-untouched. Mode 0 skipped the button trigger and escaped the dialog; mode 2 visited buttons and stayed inside.
-Chromium (agent-browser, Playwright) always visits buttons and cannot reproduce it. JavaScript cannot read the mode.
+Reproduced in a real system WKWebView: a Swift harness loaded the web UI and sent native `NSEvent` Tab presses,
+with `-AppleKeyboardUIMode 0` / `2` as an argument-domain override so the user's global setting was untouched.
+Mode 0 skipped buttons and escaped the dialog; mode 2 visited buttons and stayed inside. A review harness on the real
+trap confirmed both escape paths are caught, including focus leaving the web view (the zero-delay timer's `focus()`
+returns first responder to the web view). Chromium always visits buttons and cannot reproduce it; JavaScript cannot
+read the keyboard mode. Such harnesses open windows and take keyboard focus: run them only where that is allowed.
 
 ## 3. Decision
 
-Keep the native move and catch an escape after it: on a Tab the trap did not handle, a capture-phase `focusin`
-outside the dialog (not inside an overlay layer, not inside another live trap) is stopped and focus wraps to the
-last (Shift+Tab) or first (Tab) tabbable. A `setTimeout(0)` check covers focus leaving the page, where no `focusin`
-fires. Separately, New Task renders its attach button after the description in the DOM, so in browsers that do
-visit buttons Shift+Tab from the description reaches the Project field.
+Keep the native move and catch an escape after it. On a Tab nobody prevented, a capture-phase `focusin` outside the
+dialog (not inside an overlay layer, not inside another live trap) is stopped and focus wraps; a `setTimeout(0)`
+check covers focus leaving the page, where no `focusin` fires. The wrap aims at the last (Shift+Tab) / first (Tab)
+element native order stops on (`visitedByDefaultTab`), falling back to the trap's own ends, then to the container if
+the target ignores `focus()`. Only one trap answers a Tab (`owningTrap`: the innermost holding focus, else the newest),
+which also fixes a dialog portalled over another dragging every Tab to the inner one's first element. New Task renders
+its attach button after the description in the DOM, so in browsers that visit buttons Shift+Tab reaches Project.
 
 ## 4. Risks
 
-The wrap target can be a button WebKit would not visit natively; focus still stays in the dialog and the next native
-Tab continues from there. The outside element briefly holds focus; its `focusin` is stopped in the capture phase, so
-React's `onFocus` there does not run, but a native `focus` listener on that element would.
+The escaped element briefly holds focus: its `focusin` is stopped in the capture phase so React's `onFocus` never runs,
+but native `focus`/`blur` listeners do fire — a terminal behind a dialog may send a focus-in/out report to its PTY
+(before this change it took focus outright). Unverified: whether the wrapped-to element shows `:focus-visible` after
+focus came back from outside the page, where the previous active element was `<body>`.
 
 ## 5. Alternatives considered
 
-Always moving focus programmatically through the trap's list: would make buttons reachable on desktop, but changes
-Tab for every dialog against the platform's convention, and the file already records that a programmatic first Tab
-loses `:focus-visible`. Detecting WebKit and treating only text fields as first/last: the keyboard mode is not
-readable from JavaScript, so it would be wrong for Full Keyboard Access users.
+Always moving focus programmatically through the trap's list (h0x91b/dev-3.0#2793): makes buttons reachable on
+desktop, but takes over every Tab inside dialogs against the platform's convention with a larger diff, and the file
+records that a programmatic first Tab loses `:focus-visible`. Detecting WebKit and treating only text fields as
+first/last: the keyboard mode is not readable from JavaScript, so it would be wrong for Full Keyboard Access users.

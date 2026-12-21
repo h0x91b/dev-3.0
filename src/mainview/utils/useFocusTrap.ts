@@ -49,9 +49,35 @@ function getFocusable(container: HTMLElement): HTMLElement[] {
 	return tabbablePanel(container) ?? collect(container);
 }
 
-/** Mounted trap containers, and where each one hands focus back on close. */
+const NON_TEXT_INPUT_TYPES = new Set(["button", "submit", "reset", "checkbox", "radio", "file", "image", "range", "color", "hidden"]);
+
+/** Whether WebKit's default Tab order (macOS Full Keyboard Access off) stops here: it skips buttons and links. */
+function visitedByDefaultTab(el: HTMLElement): boolean {
+	if (el.hasAttribute("tabindex")) return true;
+	if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
+	if (el instanceof HTMLInputElement) return !NON_TEXT_INPUT_TYPES.has(el.type);
+	return el.isContentEditable;
+}
+
+/** Mounted trap containers, oldest first, and where each one hands focus back on close. */
 const liveContainers = new Set<HTMLElement>();
 const restoreTargets = new WeakMap<HTMLElement, Element | null>();
+
+/**
+ * The one trap that answers Tab: the innermost one holding focus, else the newest.
+ * Without it, a dialog portalled over another had both traps answer, and the outer
+ * one — seeing focus outside itself — dragged every Tab to the inner one's first row.
+ */
+function owningTrap(): HTMLElement | undefined {
+	const active = document.activeElement;
+	let owner: HTMLElement | undefined;
+	let newest: HTMLElement | undefined;
+	for (const candidate of liveContainers) {
+		newest = candidate;
+		if (active && candidate.contains(active) && (!owner || owner.contains(candidate))) owner = candidate;
+	}
+	return owner ?? newest;
+}
 
 /**
  * A dialog that replaced another in the same commit captured an element inside
@@ -139,8 +165,9 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
 			container.focus();
 		}
 
-		// The wrap target for a Tab the trap let through natively, while it is in flight.
-		let nativeTab: { shift: boolean } | null = null;
+		// The Tab this trap let through, while its native move is in flight. A Tab anyone
+		// prevents (this trap's own wrap, a component's handler) moves nothing natively.
+		let nativeTab: KeyboardEvent | null = null;
 
 		/** Focus outside this dialog that belongs to nobody else: no open panel, no other trap. */
 		function escaped(el: Element | null): boolean {
@@ -152,35 +179,40 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
 			return true;
 		}
 
+		/** Wrap a Tab that escaped. Native order skipped the dialog's ends to escape, so aim at an end it stops on. */
 		function wrapBack(shift: boolean) {
 			if (!container) return;
 			const focusables = getFocusable(container);
-			const target = shift ? focusables[focusables.length - 1] : focusables[0];
-			(target ?? container).focus();
+			const stops = focusables.filter(visitedByDefaultTab);
+			const pool = stops.length > 0 ? stops : focusables;
+			const target = shift ? pool[pool.length - 1] : pool[0];
+			target?.focus();
+			// A hidden or inert target ignores focus(); never leave it on the element that escaped.
+			if (!target || document.activeElement !== target) container.focus();
 		}
 
 		// WebKit's own Tab order skips buttons unless macOS Full Keyboard Access is on, so the
 		// first/last the trap watches can be elements focus never visits — the native move then
 		// leaves the dialog. Catch that and wrap instead. See decisions/2026/12/21/focus-trap-catches-webkit-tab-escape.md
 		function onFocusIn(e: FocusEvent) {
-			if (!nativeTab || !escaped(e.target as Element)) return;
+			if (!nativeTab || nativeTab.defaultPrevented || !escaped(e.target as Element)) return;
 			e.stopPropagation();
-			const { shift } = nativeTab;
+			const { shiftKey } = nativeTab;
 			nativeTab = null;
-			wrapBack(shift);
+			wrapBack(shiftKey);
 		}
 
 		function onKeyDown(e: KeyboardEvent) {
-			if (e.key !== "Tab" || !container) return;
+			if (e.key !== "Tab" || !container || owningTrap() !== container) return;
 			if (!e.defaultPrevented) {
-				const tab = { shift: e.shiftKey };
-				nativeTab = tab;
+				nativeTab = e;
 				// No focusin at all when focus leaves the page (to <body> or the browser chrome).
 				setTimeout(() => {
-					if (nativeTab !== tab) return;
+					if (nativeTab !== e) return;
 					nativeTab = null;
+					if (e.defaultPrevented) return;
 					const active = document.activeElement;
-					if (!active || active === document.body || escaped(active)) wrapBack(tab.shift);
+					if (!active || active === document.body || escaped(active)) wrapBack(e.shiftKey);
 				}, 0);
 			}
 

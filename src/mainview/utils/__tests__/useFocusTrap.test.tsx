@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { createPortal } from "react-dom";
 import userEvent from "@testing-library/user-event";
 import { registerOverlayLayer } from "../overlay-layers";
 import { useFocusTrap } from "../useFocusTrap";
@@ -183,9 +184,6 @@ describe("useFocusTrap", () => {
 		});
 	});
 
-	// A portalled dropdown / popover is a sibling of the dialog on document.body,
-	// so without the overlay-layer stack the trap pulled focus straight back into
-	// the dialog and the panel's rows were unreachable by keyboard.
 	// WebKit without macOS Full Keyboard Access skips buttons on Tab, so a native move
 	// the trap let through can jump past its first/last and out of the dialog. These
 	// tests play the browser: the Tab keydown goes through, then focus lands outside.
@@ -250,6 +248,75 @@ describe("useFocusTrap", () => {
 			expect(document.activeElement).toBe(screen.getByText("last"));
 		});
 
+		// The ends native order skipped are the buttons; wrapping onto one would put a
+		// Shift+Tabbing user on a submit button.
+		function FieldDialog() {
+			const ref = useFocusTrap<HTMLDivElement>();
+			return (
+				<div ref={ref} role="dialog" tabIndex={-1}>
+					<button>close</button>
+					<input aria-label="title" />
+					<textarea aria-label="body" />
+					<button>submit</button>
+				</div>
+			);
+		}
+
+		it("wraps an escaped Shift+Tab to the last field native order stops on, not a button", () => {
+			const { outside, cleanup } = withOutside();
+			render(<FieldDialog />);
+			const title = screen.getByLabelText("title");
+			title.focus();
+
+			fireEvent.keyDown(title, { key: "Tab", shiftKey: true });
+			outside.focus();
+
+			expect(document.activeElement).toBe(screen.getByLabelText("body"));
+			cleanup();
+		});
+
+		it("wraps an escaped Tab to the first field native order stops on, not a button", () => {
+			const { outside, cleanup } = withOutside();
+			render(<FieldDialog />);
+			const body = screen.getByLabelText("body");
+			body.focus();
+
+			fireEvent.keyDown(body, { key: "Tab" });
+			outside.focus();
+
+			expect(document.activeElement).toBe(screen.getByLabelText("title"));
+			cleanup();
+		});
+
+		it("falls back to the dialog itself when the wrap target ignores focus", () => {
+			const { outside, cleanup } = withOutside();
+			render(<FieldDialog />);
+			const body = screen.getByLabelText("body");
+			// Stands in for a hidden or inert field: focus() does nothing.
+			Object.defineProperty(screen.getByLabelText("title"), "focus", { value: () => {} });
+			body.focus();
+
+			fireEvent.keyDown(body, { key: "Tab" });
+			outside.focus();
+
+			expect(document.activeElement).toBe(screen.getByRole("dialog"));
+			cleanup();
+		});
+
+		it("leaves a Tab a component prevented alone, even when focus then moves outside", () => {
+			const { outside, cleanup } = withOutside();
+			render(<Dialog />);
+			const middle = screen.getByText("middle");
+			middle.focus();
+			middle.addEventListener("keydown", (e) => e.preventDefault());
+
+			fireEvent.keyDown(middle, { key: "Tab" });
+			outside.focus();
+
+			expect(document.activeElement).toBe(outside);
+			cleanup();
+		});
+
 		it("leaves focus that moved outside without a Tab alone", () => {
 			const { outside, cleanup } = withOutside();
 			render(<Dialog />);
@@ -280,6 +347,56 @@ describe("useFocusTrap", () => {
 		});
 	});
 
+	// A confirm() host opened over a modal: both traps are live, the inner one portalled
+	// to body. Only the trap holding focus may answer Tab.
+	describe("with a dialog portalled over another", () => {
+		function Inner() {
+			const ref = useFocusTrap<HTMLDivElement>();
+			return (
+				<div ref={ref} role="alertdialog" tabIndex={-1}>
+					<button>inner-a</button>
+					<button>inner-b</button>
+					<button>inner-c</button>
+				</div>
+			);
+		}
+		function Outer() {
+			const ref = useFocusTrap<HTMLDivElement>();
+			return (
+				<div ref={ref} role="dialog" tabIndex={-1}>
+					<button>outer-a</button>
+					<button>outer-b</button>
+					{createPortal(<Inner />, document.body)}
+				</div>
+			);
+		}
+
+		it("lets Tab walk the inner dialog instead of jumping to its first element", async () => {
+			const user = userEvent.setup();
+			render(<Outer />);
+			screen.getByText("inner-a").focus();
+
+			await user.tab();
+			expect(document.activeElement).toBe(screen.getByText("inner-b"));
+			await user.tab();
+			expect(document.activeElement).toBe(screen.getByText("inner-c"));
+		});
+
+		it("wraps within the inner dialog in both directions", async () => {
+			const user = userEvent.setup();
+			render(<Outer />);
+			screen.getByText("inner-c").focus();
+
+			await user.tab();
+			expect(document.activeElement).toBe(screen.getByText("inner-a"));
+			await user.tab({ shift: true });
+			expect(document.activeElement).toBe(screen.getByText("inner-c"));
+		});
+	});
+
+	// A portalled dropdown / popover is a sibling of the dialog on document.body,
+	// so without the overlay-layer stack the trap pulled focus straight back into
+	// the dialog and the panel's rows were unreachable by keyboard.
 	describe("with an open portalled panel", () => {
 		function renderWithPanel(rowsTabbable: boolean, passive = false) {
 			const panel = document.createElement("div");
