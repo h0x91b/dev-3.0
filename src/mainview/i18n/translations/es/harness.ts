@@ -37,8 +37,6 @@ const harness = {
 	"harness.emptyBody": "Los mensajes van a {model}.",
 	"harness.timelineActions": "Acciones",
 	"harness.timelineAnswer": "Respuesta",
-	"harness.timelineMetrics": "Métricas",
-	"harness.timelineCode": "Código",
 	"harness.you": "Tú",
 	"harness.peerAgent": "Otro agente",
 	"harness.trafficFrom": "De",

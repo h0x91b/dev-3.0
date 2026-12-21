@@ -1449,14 +1449,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 						</div>
 					) : (
 						// The stream rows' container (StreamRow). Its size containment also makes it the containing block of fixed descendants: portal a popover.
-						<div ref={followContent} className={`${HARNESS_COLUMN} harness-stream flex flex-col gap-5 py-5 [container-type:inline-size]`} style={{
-							...chatTextScaleStyle(textScale),
-							"--phase-you": JSON.stringify(t("harness.you")),
-							"--phase-actions": JSON.stringify(t("harness.timelineActions")),
-							"--phase-answer": JSON.stringify(t("harness.timelineAnswer")),
-							"--phase-metrics": JSON.stringify(t("harness.timelineMetrics")),
-							"--phase-code": JSON.stringify(t("harness.timelineCode")),
-						} as React.CSSProperties} data-testid="harness-stream">
+						<div ref={followContent} className={`${HARNESS_COLUMN} harness-stream flex flex-col gap-5 py-5 [container-type:inline-size]`} style={chatTextScaleStyle(textScale)} data-testid="harness-stream">
 							{handoff && (
 								<ConversationHandoff handoff={handoff} onToggle={(open) => {
 									const el = scrollRef.current;
