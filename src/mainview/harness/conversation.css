@@ -24,9 +24,34 @@
 	background-color: var(--chat-solid, rgb(var(--surface-raised) / 0.85));
 }
 
-/* Session sits over the solid dock, including when the dock overlays the chat. */
-[data-theme="dark"] .harness-session {
-	background-color: color-mix(in srgb, var(--bg-grad-to) 40%, transparent);
+/* The docked Inspector lets the app's own gradient through a light tint, so it shares the chat's backdrop. */
+[data-theme="dark"] .harness-dock {
+	background-color: rgb(var(--glass-header-rgb) / 0.3);
+}
+
+/* A drawer lies over the transcript: a dense fill keeps it legible even where the blur is not painted.
+   The prefixed property goes first: the minifier drops an unprefixed one that precedes it. */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+	[data-theme="dark"] .harness-dock[data-drawer] {
+		background-color: rgb(var(--glass-column-rgb) / 0.9);
+		-webkit-backdrop-filter: blur(var(--glass-blur-column));
+		backdrop-filter: blur(var(--glass-blur-column));
+	}
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+	[data-theme="dark"] .harness-dock[data-drawer] {
+		background-color: rgb(var(--surface-raised));
+	}
+}
+
+[data-theme="dark"] .harness-dock .harness-dock-bar {
+	background-color: transparent;
+	border-color: rgb(var(--glass-border-rgb) / var(--glass-border-column-alpha));
+}
+
+[data-theme="dark"] .harness-session-card {
+	background-color: rgb(var(--glass-card-rgb) / var(--glass-card-alpha));
 }
 
 /* WebKit can treat both the preference and its negation as unknown. */
@@ -36,8 +61,18 @@
 		background-image: none;
 	}
 
-	[data-theme="dark"] .harness-session {
+	[data-theme="dark"] :is(.harness-dock, .harness-dock[data-drawer], .harness-dock .harness-dock-bar) {
 		background-color: rgb(var(--surface-raised));
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+	}
+
+	[data-theme="dark"] .harness-dock .harness-dock-bar {
+		border-color: rgb(var(--border-default));
+	}
+
+	[data-theme="dark"] .harness-session-card {
+		background-color: rgb(var(--surface-base) / 0.5);
 	}
 }
 
@@ -89,8 +124,8 @@
 @media (prefers-reduced-transparency: reduce) {
 	[data-theme="dark"] .dev3-ui .usage-popover.popover {
 		background: rgb(var(--surface-elevated));
-		backdrop-filter: none;
 		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
 	}
 }
 
