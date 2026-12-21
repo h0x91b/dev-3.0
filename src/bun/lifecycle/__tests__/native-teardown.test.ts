@@ -417,6 +417,7 @@ describe("native teardown ordering", () => {
 
 		expect(run.order).toEqual(["askAgentToExit"]);
 		expect(run.error?.message).toBe("host did not exit");
+		expect(run.compensation).toMatchObject({ type: "deleteFailed" });
 		expect(data.deleteTask).not.toHaveBeenCalled();
 		expect(git.removeWorktree).not.toHaveBeenCalled();
 	});

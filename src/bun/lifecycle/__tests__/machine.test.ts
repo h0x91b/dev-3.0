@@ -792,6 +792,22 @@ describe("task lifecycle transition table", () => {
 		expect(types.indexOf("removeTaskWorkspace")).toBeLessThan(types.indexOf("deleteTaskRecord"));
 	});
 
+	it("clears the Shutting down view when either aborting delete step fails, so the delete can be retried", () => {
+		const running = transition(state("in-progress"), { type: "deleteRequested" });
+		for (const type of ["destroyTaskPty", "deleteTaskRecord"] as const) {
+			expect(running.effects.find((candidate) => candidate.type === type), type).toMatchObject({
+				onError: "abort",
+				compensatingEvent: { type: "deleteFailed" },
+			});
+		}
+
+		const failed = transition(state("in-progress"), { type: "deleteFailed", error: "host did not exit" });
+		expect(failed.effects).toEqual([
+			expect.objectContaining({ type: "push", message: "taskUpdated", view: "current" }),
+			expect.objectContaining({ type: "reject", message: "host did not exit", onError: "abort" }),
+		]);
+	});
+
 	it("declares merge prompt resolution and PR identity pushes, and routes PR promotion and review-agent fallback through moveRequested", () => {
 		const current = state("review-by-user");
 		const dismissed = transition(current, {

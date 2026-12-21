@@ -60,3 +60,15 @@ describe("errorEvent — a prepared task whose save failed", () => {
 		expect(errorEvent(effect, new Error("lock timeout"))).toEqual({ type: "preparedPersistFailed", runId: "r1", error: "lock timeout" });
 	});
 });
+
+describe("errorEvent — the compensation a failed delete step dispatches", () => {
+	it("keeps the step's own error message, so the delete toast reads as before", async () => {
+		const { errorEvent } = await import("../service");
+		const effect = {
+			type: "destroyTaskPty",
+			onError: "abort",
+			compensatingEvent: { type: "deleteFailed", error: "Task delete failed" },
+		} as Parameters<typeof errorEvent>[0];
+		expect(errorEvent(effect, new Error("host did not exit"))).toEqual({ type: "deleteFailed", error: "host did not exit" });
+	});
+});

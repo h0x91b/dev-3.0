@@ -718,6 +718,7 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 		case "resetRequested":
 			return resetTransition(state, event);
 		case "resetFailed":
+		case "deleteFailed":
 			return {
 				next: state,
 				effects: [
@@ -746,6 +747,7 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 			};
 		}
 		case "deleteRequested": {
+			const failed: LifecycleEvent = { type: "deleteFailed", error: "Task delete failed" };
 			const tearsDown = ACTIVE_STATUSES.has(state.column.status) || state.facts.hasWorktree;
 			const effects: LifecycleEffect[] = [
 				effect({ type: "clearTaskRuntime" }),
@@ -758,7 +760,7 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 				effect({ type: "gracefulAgentExit" }),
 				// A failed terminal teardown aborts before cleanup, workspace removal,
 				// and the record delete — the task stays deletable once the tree is gone.
-				effect({ type: "destroyTaskPty" }, "abort"),
+				effect({ type: "destroyTaskPty" }, "abort", failed),
 			];
 			if (tearsDown) {
 				effects.push(
@@ -781,7 +783,7 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 				effects.push(effect({ type: "removeTaskWorkspace", allowDerivedPath: true }));
 			}
 			effects.push(
-				effect({ type: "deleteTaskRecord" }, "abort"),
+				effect({ type: "deleteTaskRecord" }, "abort", failed),
 				// Without it a deleted task lingers in every list the deleting view does not own.
 				effect({ type: "push", message: "taskRemoved" }),
 			);
