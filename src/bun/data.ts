@@ -16,6 +16,7 @@ import {
 } from "../shared/terminal-backend-identity";
 import { createLogger } from "./logger";
 import { DEV3_HOME, OPS_DIR } from "./paths";
+import { serializeTaskIndex, taskIndexPath } from "../shared/task-context-index";
 import { atomicWriteFile } from "./atomic-write";
 import { detectClonePaths } from "./cow-clone";
 import { withFileLock } from "./file-lock";
@@ -1021,6 +1022,13 @@ async function rawSaveTasks(
 	// reads the file exactly as before.
 	await atomicWriteFile(file, JSON.stringify(split.tasks));
 	tasksCache.delete(file);
+	// Publish under the same board lock. A crash or older writer leaves a stale
+	// index that readers reject by file identity.
+	try {
+		await atomicWriteFile(taskIndexPath(file), serializeTaskIndex(file, split.tasks));
+	} catch (err) {
+		log.warn("Could not refresh CLI task index", { projectId: project.id, err });
+	}
 	rememberHarnessTaskIds(project.id, tasks.filter(isDev3Variant).map((task) => task.id));
 	log.info(`Saved ${tasks.length} task(s)`, { projectId: project.id });
 	notifyBoardChanged(project.id);
