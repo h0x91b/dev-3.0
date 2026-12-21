@@ -81,15 +81,39 @@ describe("buildHandoffMessage", () => {
 	// The default note must fit ONE pty read, envelope included. Over the threshold
 	// it spills to a file, and the first thing a booting agent would hear is a
 	// pointer to its own handoff — the very indirection this note exists to explain.
-	it("fits one pty read with a long path and a long sender title", () => {
+	it.each([false, true])("fits one pty read with a long path and a long sender title (launcher reads whole: %s)", (whole) => {
 		const reportsDir = `/Users/someone/.dev3.0/worktrees/${"Users-someone-Desktop-src-shared-dev-3.0"}/2d6381a0/reports`;
 		const wrapped = wrapAgentMessage(
-			buildHandoffMessage(reportsDir),
+			buildHandoffMessage(reportsDir, null, whole),
 			{ taskId: "47205843-3a29-4693-97af-3ce852b5f898", seq: 1141, seqShared: false, title: "Coordinator — orchestrating the dev-3.0 board and its children", projectId: "p1" },
 			"p1",
 			HANDOFF_SUBJECT,
 		);
 		expect(Buffer.byteLength(wrapped)).toBeLessThanOrEqual(AGENT_MESSAGE_SPILL_THRESHOLD_BYTES);
+	});
+
+	// A dev3 conversation takes any message whole, so "a long one can lose its head" would be false there.
+	it("gives a launcher that reads whole the durability reason instead of the lost-head one", () => {
+		const body = buildHandoffMessage("/r", null, true);
+		expect(body).toMatch(/as a FILE/);
+		expect(body).toContain("the file outlives this session");
+		expect(body).not.toContain("lose its head");
+		expect(buildHandoffMessage("/r")).toContain("lose its head");
+	});
+});
+
+describe("the reason the handoff gives follows where the child's replies land", () => {
+	it.each([
+		["a launching dev3 chat", { ...source, chatId: "6f0c2a1e-6c39-4c51-9d0e-0f3c7b1d2a44" }, null, true],
+		["a launcher task running on dev3", source, { id: "parent", agentId: "builtin-dev3" }, true],
+		["a proven terminal agent", { ...source, agent: { paneId: "%3" } }, { id: "parent", agentId: "builtin-dev3" }, false],
+		["a terminal launcher task", source, { id: "parent", agentId: "claude" }, false],
+		["an unresolvable launcher", source, null, false],
+	])("%s", async (_name, from, launcher, whole) => {
+		resolveTaskAcrossProjects.mockResolvedValue(launcher ? { project, task: launcher } : null);
+		getTask.mockResolvedValue(liveTask());
+		await deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source: from as typeof source });
+		expect(sendMessageImmediately.mock.calls[0]?.[1]).toBe(buildHandoffMessage("/tmp/wt/child-12/reports", undefined, whole as boolean));
 	});
 });
 

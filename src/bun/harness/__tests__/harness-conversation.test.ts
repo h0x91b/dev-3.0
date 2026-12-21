@@ -1502,6 +1502,22 @@ describe("harness conversations", () => {
 			expect(boardChanges.map(({ change }) => change.kind)).toEqual(["started", "ended", "started", "ended"]);
 		});
 
+		it("hands the model a peer's 8k+ review whole, beside the user's own queued message and a short peer note", async () => {
+			const { conversations } = service();
+			await conversations.send(project, task, "work");
+			const body = Array.from({ length: 120 }, (_, i) => `<review id="rv-${i}"><image path="/img/экран-${i}.png"/><comment>Маркер 1: кнопка уехала; маркер 2: заголовок обрезан.</comment></review>`).join("\n");
+			const review = `<dev3-ai-message>\n<from-task><seq:2916></from-task>\n<message>\n${body}\n</message>\n</dev3-ai-message>`;
+			expect(review.length).toBeGreaterThan(MAX_PUSHED_PROMPT_CHARS);
+			conversations.queue(project, task, "мой вопрос");
+			conversations.enqueue(project, task, review);
+			conversations.enqueue(project, task, "short peer");
+			release();
+			await vi.waitFor(() => expect(requests).toHaveLength(2));
+			expect(requests[1].prompt).toBe(["мой вопрос", review, "short peer"].join("\n\n"));
+			release();
+			await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(2));
+		});
+
 		it("sends the queue one message per turn with Send together off, each after the turn before it ends", async () => {
 			const { conversations } = service();
 			conversations.setQueueTogether(project, task, false);

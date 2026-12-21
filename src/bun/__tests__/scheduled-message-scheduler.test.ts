@@ -763,7 +763,7 @@ describe("scheduled-message scheduler — native-backend tasks", () => {
 		expect(sendPromptToNativeAgentPane).toHaveBeenCalledWith(
 			expect.objectContaining({ id: task.id }),
 			"fix this",
-			{ hold: false, epilogue: expect.any(Function), author: null },
+			{ hold: false, epilogue: expect.any(Function), author: null, harness: false },
 		);
 	});
 

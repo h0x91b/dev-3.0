@@ -1797,9 +1797,9 @@ export type AppRPCSchema = {
 			/**
 			 * Type `text` + Enter into the task's live agent pane right now, without
 			 * queueing (the diff viewer's per-thread "send to agent"). Throws when the
-			 * task has no live agent session. Payloads over
-			 * {@link AGENT_MESSAGE_SPILL_THRESHOLD_BYTES} are written to a file and the
-			 * agent gets that path — `spilledPath` then names the file for the toast.
+			 * task has no live agent session. A terminal agent gets a payload over
+			 * {@link AGENT_MESSAGE_SPILL_THRESHOLD_BYTES} as a file path — `spilledPath` then
+			 * names the file for the toast; a dev3 conversation always gets the text itself.
 			 */
 			sendAgentMessageNow: {
 				params: { taskId: string; projectId: string; text: string };

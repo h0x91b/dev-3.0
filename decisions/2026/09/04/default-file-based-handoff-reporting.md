@@ -1,5 +1,7 @@
 # File-based reporting is the default handoff note, plus one optional `--handoff-file`
 
+> Amended on 2026-12-21 by `decisions/2026/12/21/deliver-long-messages-whole-to-dev3-conversations.md`: a launcher whose replies land in a dev3 conversation reads any message whole, so its children are told the file is worth it because it outlives the session; terminal launchers keep the lost-head reason.
+
 ## Context
 
 `deliverLaunchHandoff` (`src/bun/agent-launch-handoff.ts`) gave a peer-launched task one sentence: a

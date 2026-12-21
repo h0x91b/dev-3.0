@@ -44,8 +44,7 @@ import { holdMessageForPane, resolveHandoffPane, sendPromptToAgentPane, sendProm
 import { type HeldMessageTarget, addressedAgentRefusal, resolveMainAgentTarget } from "./agent-message-target";
 import { resolveNativeAgentPane, sendPromptToNativeAgentPane, sendPromptToNativePane } from "./agent-prompt-native";
 import { agentPromptLedger } from "./agent-prompt-ledger";
-import { hasChat, targetChatId } from "./harness-sender";
-import { isDev3Variant } from "../shared/dev3-agent";
+import { hasChat, routesToHarness, targetChatId } from "./harness-sender";
 import { createLogger } from "./logger";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { refreshClaudeHooksForTask } from "./agent-hooks-refresh";
@@ -92,10 +91,15 @@ export async function deliverAgentPrompt(
 		hook?: Pick<HookDeliverable, "text" | "delivered" | "notice">;
 		/** Another agent's message, as recorded at delivery: the harness view's only source of its sender. */
 		harnessOrigin?: HarnessAgentMessagePart;
+		/**
+		 * The caller's {@link routesToHarness} verdict, which it sized `prompt` for: a body left whole for a
+		 * conversation must never be typed into a terminal instead. Asked here when absent.
+		 */
+		harness?: boolean;
 	} = {},
 ): Promise<AgentPromptDelivery> {
 	const chatId = targetChatId(task, target);
-	if (chatId || isDev3Variant(task)) return deliverHarnessPrompt(task, prompt, target, opts.epilogue, opts.harnessOrigin, chatId);
+	if (opts.harness ?? routesToHarness(task, target)) return deliverHarnessPrompt(task, prompt, target, opts.epilogue, opts.harnessOrigin, chatId);
 	// The prompt about to land will fire UserPromptSubmit, so the hooks have to be
 	// in place before it is typed, not after. A no-op unless something rewrote the
 	// settings file behind us. Done at hold time too: a held message may land many
@@ -229,7 +233,7 @@ export async function handoffPaneBehindPrompt(
 	target: ScheduledMessageTarget,
 	native = taskTerminalBackendIdentity(task) === "native",
 ): Promise<string | null> {
-	if (targetChatId(task, target) || isDev3Variant(task)) return null;
+	if (routesToHarness(task, target)) return null;
 	const prompted = agentPromptLedger.promptPanes(task.id);
 	if (prompted.size === 0) return null;
 	const paneId =
