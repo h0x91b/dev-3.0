@@ -139,7 +139,7 @@ async function addHarnessChat(params: AddChat) {
 	const chat: HarnessChat = {
 		id: randomUUID(), configId: params.configId, accountId: account.id, accountLabel: account.label,
 		harnessThinkingLevel: params.thinkingLevel ?? null,
-		...(params.handoff ? { handoff: { state: "preparing", ownerPid: process.pid } } : {}),
+		...(params.handoff ? { handoff: { state: "preparing", ownerPid: process.pid, startedAt: new Date().toISOString() } } : {}),
 	};
 	const { task, result: existing } = await data.updateTaskWith(project, params.taskId, (current) => {
 		assertActive(project, current);

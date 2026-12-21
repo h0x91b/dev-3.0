@@ -15,7 +15,7 @@ import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, DOCKED_A
 import { carryLiveItemTabs, ItemScopeContext, liveItemScope, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import { isTouchPrimary } from "../utils/platform";
 import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
-import { ConversationHandoff } from "../harness/ConversationHandoff";
+import { ConversationHandoff, HandoffFailed, HandoffProgress } from "../harness/ConversationHandoff";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveSteer, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useLocale, useT } from "../i18n";
@@ -62,7 +62,12 @@ interface HarnessConversationViewProps {
 	onWake?: () => Promise<void>;
 	/** The task's review comments: those on reply text are written and sent from this view. */
 	review?: ReviewComment[];
+	/** The agent a chat's handoff summarizes, when the task has exactly one kind of agent. */
+	handoffSource?: string | null;
 }
+
+/** Chats this window saw migrating: the host clears the mark once the summary settles, and a failure still says what it was. */
+const migratedChats = new Set<string>();
 
 const ROLE_LABEL_KEYS: Record<string, TranslationKey> = {
 	coordinator: "createTask.taskTypeCoordinator",
@@ -886,7 +891,7 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 	return <TaskConversation key={props.taskId} {...props} />;
 }
 
-function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, review }: HarnessConversationViewProps) {
+function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, review, handoffSource = null }: HarnessConversationViewProps) {
 	const t = useT();
 	const { state, live, tools, ended, liveStats, reload, setModel, setThinkingLevel } = useHarnessConversation(projectId, taskId);
 	const stored = state.status === "ready" ? state.conversation.messages : null;
@@ -1072,6 +1077,14 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		if (!ended) return;
 		setAnnouncement(ended.outcome === "settled" ? t("harness.replyFinished") : ended.outcome === "aborted" ? t("harness.turnStopped") : t("harness.turnFailed", { error: ended.error ?? ended.outcome }));
 	}, [ended, t]);
+
+	// The summary's wait ends out of sight of a screen reader: say it is ready (a failure announces itself as an alert).
+	const handoffState = state.status === "ready" ? (state.conversation.handoff?.state ?? null) : null;
+	const handoffWas = useRef(handoffState);
+	useEffect(() => {
+		if (handoffWas.current === "preparing" && (handoffState === "ready" || handoffState === "partial")) setAnnouncement(t("harness.handoffReadyAnnounce"));
+		handoffWas.current = handoffState;
+	}, [handoffState, t]);
 
 	// A question the agent waits on is announced once, so a screen-reader user hears why the turn stopped (review 2576 N5).
 	const waitingQuestion = state.status === "ready" && state.conversation.runningRunId === null && !live ? state.conversation.question : null;
@@ -1260,6 +1273,10 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const recovery = idle && !newerVersion ? state.conversation.recovery : undefined;
 	const preview = recovery?.preview;
 	const empty = messages.length === 0 && !live && !recovery && !handoff && !chat?.continuationError;
+	// A chat with nothing in it yet shows its summary's wait or failure where the conversation will be, not in a corner.
+	const handoffAlone = !!handoff && messages.length === 0 && !live && !recovery && (handoff.state === "preparing" || handoff.state === "failed" || !handoff.summary);
+	if (handoff?.state === "preparing" && chat?.promoteOnHandoff) migratedChats.add(taskId);
+	const migrating = migratedChats.has(taskId);
 	const model = composer.choice?.model ? `${composer.choice.model.provider}/${composer.choice.model.id}` : t("harness.modelDefault");
 	// Only while idle, nothing waits for a decision, and the message is shown as its own bubble.
 	const editableId = running === null && !newerVersion && !hibernated && composer.choice && !state.conversation.approval ? editableMessageId(messages) : null;
@@ -1403,6 +1420,10 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 							{/* The first message is the likeliest to be refused before it runs: its reason shows here too (review 2595 W2). */}
 							{shownEnd && <div className="mt-3"><TurnEndLine end={shownEnd} /></div>}
 						</div>
+					) : handoffAlone && handoff ? (
+						handoff.state === "preparing"
+							? <HandoffProgress conversationKey={taskId} handoff={handoff} migrating={migrating} source={handoffSource} />
+							: <HandoffFailed handoff={handoff} migrating={migrating} />
 					) : (
 						// The stream rows' container (StreamRow). Its size containment also makes it the containing block of fixed descendants: portal a popover.
 						<div ref={followContent} className={`${HARNESS_COLUMN} harness-stream flex flex-col gap-5 py-5 [container-type:inline-size]`} style={{
@@ -1464,7 +1485,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					</OpenToolsContext.Provider>
 					{replyComments.chip}
 				</div>
-				{!stuck && !empty && (
+				{!stuck && !empty && !handoffAlone && (
 					<div className="dev3-ui absolute bottom-3 left-1/2 -translate-x-1/2">
 						<button type="button" onClick={jumpToLatest} className="rounded-full px-3 py-1 text-xs shadow-lg" data-testid="harness-jump-latest">
 							{t("harness.jumpToLatest")}
