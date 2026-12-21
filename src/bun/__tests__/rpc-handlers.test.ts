@@ -3190,6 +3190,8 @@ describe("handlers.createTask", () => {
 			project,
 			expect.objectContaining({ id: task.id, status: "todo" }),
 			undefined,
+			undefined,
+			{ terminalAlive: expect.any(Function) },
 		);
 		expect(pty.createSession).toHaveBeenCalled();
 	});
@@ -3323,6 +3325,8 @@ describe("handlers.createTask", () => {
 			project,
 			expect.objectContaining({ id: task.id, status: "todo", existingBranch: "feature/login" }),
 			"feature/login",
+			undefined,
+			{ terminalAlive: expect.any(Function) },
 		);
 	});
 
@@ -3802,7 +3806,7 @@ describe("handlers.moveTask", () => {
 		vi.mocked(data.updateTask).mockResolvedValue(updatedTask);
 
 		await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" });
-		expect(git.createWorktree).toHaveBeenCalledWith(project, task, "feature/login");
+		expect(git.createWorktree).toHaveBeenCalledWith(project, task, "feature/login", undefined, { terminalAlive: expect.any(Function) });
 	});
 
 	it("completed → in-progress (reopen): clears description for launch", async () => {
@@ -5693,7 +5697,7 @@ describe("activateTask", () => {
 		const result = await activateTask(project, task);
 
 		expect(result).toEqual({ worktreePath: "/tmp/wt", branchName: "dev3/task-1" });
-		expect(git.createWorktree).toHaveBeenCalledWith(preResolved, task, undefined);
+		expect(git.createWorktree).toHaveBeenCalledWith(preResolved, task, undefined, undefined, { terminalAlive: expect.any(Function) });
 		expect(git.applySparseCheckout).toHaveBeenCalledWith("/tmp/wt", ["src", "tests"]);
 		expect(cowClone.clonePaths).toHaveBeenCalledWith(project.path, "/tmp/wt", ["branch-cache"]);
 		expect(pty.createSession).toHaveBeenCalledOnce();
@@ -6193,6 +6197,7 @@ describe("handlers.spawnVariants", () => {
 				}),
 				"feature/login",
 				undefined,
+				{ terminalAlive: expect.any(Function) },
 			);
 		});
 	});
@@ -6858,6 +6863,7 @@ describe("handlers.addAttempts", () => {
 				}),
 				"feature/login",
 				undefined,
+				{ terminalAlive: expect.any(Function) },
 			);
 		});
 	});
@@ -7068,6 +7074,7 @@ describe("handlers.addAttempts", () => {
 				}),
 				"feature/login",
 				undefined,
+				{ terminalAlive: expect.any(Function) },
 			);
 		});
 	});
@@ -16466,7 +16473,7 @@ describe("moveTaskToCustomColumn — resume logic", () => {
 
 		const result = await handlers.moveTaskToCustomColumn({ taskId: "task-1", projectId: "proj-1", customColumnId: "col-aaa" });
 
-		expect(git.createWorktree).toHaveBeenCalledWith(project, task, undefined);
+		expect(git.createWorktree).toHaveBeenCalledWith(project, task, undefined, undefined, { terminalAlive: expect.any(Function) });
 		expect(data.updateTask).toHaveBeenCalledWith(project, "task-1", expect.objectContaining({
 			status: "in-progress",
 			worktreePath: "/tmp/new-wt",

@@ -81,6 +81,7 @@ import {
 	launchTaskPty,
 	resolveResumeTargets,
 	restoreReopenedExtraPanes,
+	taskTerminalAlive,
 	agentOfLegacyPane,
 	savedAgentVerdict,
 } from "../rpc-handlers/tmux-pty";
@@ -117,6 +118,7 @@ import {
 import { headlessScriptFiles, runHeadlessScript, type HeadlessScriptFiles } from "./headless-script-run";
 import { runDev3Setup } from "./dev3-setup";
 import { getMergeCompletionFingerprint } from "./merge-fingerprint";
+import { reclaimRefusalFlags } from "./reclaim-refusal";
 import type {
 	LifecycleColumn,
 	LifecycleEvent,
@@ -613,8 +615,8 @@ async function prepareTask(
 			"creating-worktree",
 			"createWorktree",
 			() => launch.label === "variant" || launch.label === "attempt"
-				? git.createWorktree(resolvedProject, task, launch.existingBranch ?? undefined, launch.variantBranchName)
-				: git.createWorktree(resolvedProject, task, launch.existingBranch ?? undefined),
+				? git.createWorktree(resolvedProject, task, launch.existingBranch ?? undefined, launch.variantBranchName, { terminalAlive: () => taskTerminalAlive(task) })
+				: git.createWorktree(resolvedProject, task, launch.existingBranch ?? undefined, undefined, { terminalAlive: () => taskTerminalAlive(task) }),
 		);
 		if (worktree.variantBranchesKept) await noteFreshVariantBranch(project, task, worktree.variantBranchesKept);
 		const resolved = await preparationStep(
@@ -624,7 +626,8 @@ async function prepareTask(
 			"resolveOperationalProjectConfig",
 			() => resolveOperationalProjectConfig(resolvedProject, worktree.worktreePath, { foreignCode: task.foreignCode }),
 		);
-		if (resolved.sparseCheckoutEnabled && resolved.sparseCheckoutPaths?.length) {
+		// A folder taken back from an earlier run already had both, and a clone replaces its paths.
+		if (!worktree.adopted && resolved.sparseCheckoutEnabled && resolved.sparseCheckoutPaths?.length) {
 			await preparationStep(
 				task,
 				effect.runId,
@@ -633,7 +636,7 @@ async function prepareTask(
 				() => git.applySparseCheckout(worktree.worktreePath, resolved.sparseCheckoutPaths!),
 			);
 		}
-		await preparationStep(
+		if (!worktree.adopted) await preparationStep(
 			task,
 			effect.runId,
 			"cloning-shared-paths",
@@ -1355,7 +1358,7 @@ export async function executeLifecycleEffect(
 							error: error instanceof Error ? error.message : String(error),
 							origin: effect.origin,
 							target: effect.target,
-							...(error instanceof Error && error.name === "WorkspaceReclaimRefusedError" ? { preserveWorkspace: true } : {}),
+							...reclaimRefusalFlags(error),
 						}, ctx.stateTask),
 					)
 					.catch((error) => {

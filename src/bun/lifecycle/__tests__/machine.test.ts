@@ -236,6 +236,30 @@ describe("task lifecycle transition table", () => {
 		});
 	});
 
+	it("leaves a terminal the refusal found running, and the folder, when the retry stops for a live session", () => {
+		const preparing = state("in-progress", {
+			runtime: { phase: "preparing", stage: "creating-worktree", runId: "run-live", origin: { status: "todo", customColumnId: null } },
+			facts: { hasWorktree: false, usesWorktrees: true, hasPrIdentity: false, peerReviewEnabled: true },
+		});
+		const result = transition(preparing, {
+			type: "preparationFailed",
+			runId: "run-live",
+			error: "This task still has its terminal session running",
+			preserveWorkspace: true,
+			preserveTerminal: true,
+		});
+
+		expect(result.next.column).toEqual({ status: "todo", customColumnId: null });
+		expect(result.effects.map((effect) => effect.type)).toEqual([
+			"cancelPreparationProcesses",
+			"clearTaskRuntime",
+			"releasePorts",
+			"persistPreparationFailure",
+			"push",
+			"push",
+		]);
+	});
+
 	it("asks the agent to quit right before the terminal is killed on every teardown path", () => {
 		const cases = [
 			["completion", { type: "moveRequested", target: { status: "completed" }, runId: "run-x" }],

@@ -162,6 +162,8 @@ export type LifecycleEvent =
 		 * script or remove the worktree/branch it just protected.
 		 */
 		preserveWorkspace?: boolean;
+		/** The refusal found this task's terminal still running: it is not this run's to stop. */
+		preserveTerminal?: boolean;
 	}
 	| {
 		type: "preparationCancelled";

@@ -3,6 +3,7 @@ import * as data from "../data";
 import { forgetAgyTask } from "../agy-session-state";
 import { agentPromptLedger } from "../agent-prompt-ledger";
 import { forgetTaskPreparation, markTaskPreparationCancelled } from "../preparation-runtime";
+import { reclaimRefusalFlags } from "./reclaim-refusal";
 import { log } from "../rpc-handlers/shared";
 import { TaskActorRegistry } from "./actor";
 import {
@@ -57,7 +58,7 @@ export function errorEvent(effect: LifecycleEffect, error: unknown): LifecycleEv
 			...effect.compensatingEvent,
 			error: error instanceof Error ? error.message : String(error),
 			compensating: true,
-			...(isWorkspaceReclaimRefusal(error) ? { preserveWorkspace: true } : {}),
+			...reclaimRefusalFlags(error),
 		};
 	}
 	if (effect.compensatingEvent.type === "resetFailed") {

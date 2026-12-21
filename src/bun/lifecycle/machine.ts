@@ -101,17 +101,21 @@ function preparationFailureEffects(
 	error: string | null,
 	includeFailurePush: boolean,
 	preserveWorkspace = false,
+	preserveTerminal = false,
 ): LifecycleEffect[] {
 	const effects: LifecycleEffect[] = [
 		effect({ type: "cancelPreparationProcesses" }),
 		effect({ type: "clearTaskRuntime" }),
 		effect({ type: "releasePorts" }),
-		effect({ type: "gracefulAgentExit" }),
-		// Aborts on failure: an unconfirmed terminal teardown must not be followed by
-		// the cleanup script or worktree removal. The failure keeps the persisted
-		// preparation state, so the worktree survives for an explicit retry.
-		effect({ type: "destroyTaskPty" }, "abort"),
-		effect({ type: "killDevServer" }),
+		// A terminal found running before this run started anything is not this run's to stop.
+		...(preserveTerminal ? [] : [
+			effect({ type: "gracefulAgentExit" }),
+			// Aborts on failure: an unconfirmed terminal teardown must not be followed by
+			// the cleanup script or worktree removal. The failure keeps the persisted
+			// preparation state, so the worktree survives for an explicit retry.
+			effect({ type: "destroyTaskPty" }, "abort"),
+			effect({ type: "killDevServer" }),
+		]),
 	];
 	if (!preserveWorkspace && state.facts.usesWorktrees && (state.facts.hasWorktree || state.runtime.phase === "preparing")) {
 		// The folder at the derived path may be a stale leftover holding work (the
@@ -854,7 +858,7 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 					column: { status: "todo", customColumnId: null },
 					runtime: { phase: "idle" },
 				},
-				effects: preparationFailureEffects(state, event.error, true, event.preserveWorkspace === true),
+				effects: preparationFailureEffects(state, event.error, true, event.preserveWorkspace === true, event.preserveTerminal === true),
 			};
 		}
 		case "preparationCancelled": {
