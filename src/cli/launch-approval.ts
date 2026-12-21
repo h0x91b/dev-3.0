@@ -37,7 +37,7 @@ export async function withWaitHeartbeat<T>(wait: Promise<T>): Promise<T> {
 	const started = Date.now();
 	const hint = setTimeout(() => {
 		process.stderr.write(
-			`The app shows the dialog once nobody has typed or clicked in it for ${UNSOLICITED_DIALOG_IDLE_MS / 1000} seconds`
+			`The app shows the dialog once nobody has typed, clicked or held a key in it for ${UNSOLICITED_DIALOG_IDLE_MS / 1000} seconds`
 			+ ` (a launch: a ${LAUNCH_DIALOG_SHORT_PAUSE_MS / 1000}-second pause once it has waited that long, and at ${LAUNCH_DIALOG_MAX_WAIT_MS / 1000} seconds regardless)`
 			+ " and no full-screen image or artifact viewer is open.\n",
 		);

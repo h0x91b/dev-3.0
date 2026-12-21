@@ -570,6 +570,15 @@ describe("a launch request while the user keeps working in the app", () => {
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
+	it("treats a held key as no pause at all, so it opens under the key only at 45 s", () => {
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true, bubbles: true })); });
+		render(<Probe id="launch" boundedWait />);
+		advance(LAUNCH_DIALOG_MAX_WAIT_MS - 100);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(100);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
 	it("restarts the wait for a request that comes back later", () => {
 		typeInTerminal();
 		const { rerender } = render(<Probe id="launch" boundedWait />);

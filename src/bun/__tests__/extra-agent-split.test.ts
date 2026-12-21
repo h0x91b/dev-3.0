@@ -33,6 +33,7 @@ vi.mock("../tmux", () => ({
 	MAIN_HALF_LAYOUT_FORMAT: { formatString: "" },
 	WINDOW_SIZE_FORMAT: { formatString: "" },
 	TMUX_MAIN_HALF_LAYOUT_OPTION: "@dev3_main_half_layout",
+	TMUX_MAIN_HALF_ARRANGEMENT_OPTION: "@dev3_main_half_arrangement",
 	taskSessionName: (taskId: string) => `dev3-task-${taskId}`,
 	tmux: {
 		listPanes: mocks.listPanes,

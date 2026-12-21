@@ -1,4 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
+import { readTaskIndex, taskFileIdentity, type TaskIdentity } from "./task-context-index";
+import type { Task } from "./types";
 import { isDev3Variant } from "./dev3-agent";
 import { projectTasksFile, type StorageProject } from "./project-storage";
 
@@ -36,7 +38,56 @@ export function readProjectTaskRecordsSync<T extends object = Record<string, unk
 	if (!existsSync(file)) return null;
 	const parsed = JSON.parse(readFileSync(file, "utf-8")) as unknown;
 	const records = Array.isArray(parsed) ? (parsed as T[]) : [];
-	if (visibility === "all" || !records.some((record) => isDev3Variant(record as { agentId?: string | null }))) return records;
+	return visibility === "all" ? records : visibleTaskRecords(dev3Home, records);
+}
+
+function visibleTaskRecords<T extends object>(dev3Home: string, records: T[]): T[] {
+	if (!records.some((record) => isDev3Variant(record as { agentId?: string | null }))) return records;
 	// Only a board holding a dev3 task pays for reading settings.json.
 	return ownHarnessEnabledSync(dev3Home) ? records : records.filter((record) => !isDev3Variant(record as { agentId?: string | null }));
 }
+
+type StoredTask = Task & Record<string, unknown>;
+type Snapshot = { source: string; identities: TaskIdentity[]; full?: StoredTask[] };
+
+// Shared by dispatch, socket discovery and offline commands in one CLI process.
+// Cache unfiltered rows so a visibility toggle takes effect even without a save.
+class CliTaskReader {
+	private snapshots = new Map<string, Snapshot>();
+
+	identities(home: string, project: StorageProject): TaskIdentity[] | null {
+		const snapshot = this.read(home, project, false);
+		return snapshot && visibleTaskRecords(home, snapshot.identities);
+	}
+
+	full(home: string, project: StorageProject): StoredTask[] | null {
+		const tasks = this.read(home, project, true)?.full;
+		return tasks ? visibleTaskRecords(home, tasks) : null;
+	}
+
+	private read(home: string, project: StorageProject, full: boolean): Snapshot | null {
+		const file = projectTasksFile(home, project);
+		let source: string;
+		try {
+			source = taskFileIdentity(file);
+		} catch {
+			return null;
+		}
+		const cached = this.snapshots.get(file);
+		if (cached?.source === source && (!full || cached.full)) return cached;
+
+		const identities = full ? null : readTaskIndex(file, source);
+		let snapshot: Snapshot;
+		if (identities) {
+			snapshot = { source, identities };
+		} else {
+			const tasks = readProjectTaskRecordsSync<StoredTask>(home, project, "all");
+			if (!tasks) return null;
+			snapshot = { source, identities: tasks, full: tasks };
+		}
+		this.snapshots.set(file, snapshot);
+		return snapshot;
+	}
+}
+
+export const cliTasks = new CliTaskReader();

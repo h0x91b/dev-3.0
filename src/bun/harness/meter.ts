@@ -212,7 +212,7 @@ function entryCost(entry: BranchEntry, pricing: MeterPricing, before: string | u
 const SPENDING_ENTRIES = new Set(["compaction", "branch_summary", "usage"]);
 
 /** Tokens a reply reports for its whole request, as pi counts context: 0 for a failed or aborted one. */
-function contextOf(message: MeterMessage): number {
+export function contextOf(message: MeterMessage): number {
 	if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted") return 0;
 	const usage = message.usage;
 	return count(usage?.totalTokens) || count(usage?.input) + count(usage?.output) + count(usage?.cacheRead) + count(usage?.cacheWrite);
@@ -291,7 +291,8 @@ export function meterAt(context: readonly MeterMessage[], end: number, hidden: r
 	return { message, call, contextTokens, contextWindow, costUsd: priced ? cost : null };
 }
 
-function tokens(value: number): string {
+/** A token count as the meter writes it: 950, 12.3k, 272k, 1.1M. */
+export function tokens(value: number): string {
 	if (value < 1_000) return String(value);
 	const thousands = value / 1_000;
 	const k = thousands.toFixed(thousands >= 100 ? 0 : 1);

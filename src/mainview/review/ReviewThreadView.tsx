@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { ReviewComment } from "../../shared/review";
 import { useT } from "../i18n";
 
@@ -8,6 +8,8 @@ export interface ReviewThreadViewProps {
 	comments: ReviewComment[];
 	/** The thread's anchor, worded for the surface; printed once above the bubbles. */
 	label: string;
+	/** What the thread is about, under the label: a quoted selection on a surface with no line to point at. */
+	context?: ReactNode;
 	registerCommentRef: (commentId: string, element: HTMLDivElement | null) => void;
 	editingCommentId: string | null;
 	onStartEdit: (commentId: string) => void;
@@ -32,6 +34,7 @@ const SECONDARY_BUTTON = "dev3-inline-comment__button dev3-inline-comment__butto
 export function ReviewThreadView({
 	comments,
 	label,
+	context,
 	registerCommentRef,
 	editingCommentId,
 	onStartEdit,
@@ -70,6 +73,7 @@ export function ReviewThreadView({
 			<div className="dev3-inline-comment__meta text-micro font-semibold uppercase tracking-[0.08em] text-fg-muted">
 				{label}
 			</div>
+			{context}
 			{comments.map((comment) => {
 				const resolved = Boolean(comment.resolvedAt);
 				return (

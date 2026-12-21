@@ -504,6 +504,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-bash", "fake-text", "fake-read-big"].map((id) => ({ id, contextWindow: 100 })) };
 		// GPT Astra as a 1.05M-window provider lists it, and as openai lists it at 272k.
 		models.providers.big = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "gpt-astra", contextWindow: 1_050_000 }, { id: "gpt-astra-mini", contextWindow: 272_000 }] };
+		// pi compacts past 15k of a 20k window: a 25-token reading is far under it, yet leaves no 16k next step, so the compact tool runs.
+		const OWN_COMPACT_MODELS = ["fake-compact", "fake-resume", "fake-compact-ask", "fake-compact-park"];
+		models.providers.tight = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: OWN_COMPACT_MODELS.map((id) => ({ id, contextWindow: 20_000 })) };
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
 		// pi keeps 20k recent tokens by default, which would leave nothing this small to compact.
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
@@ -546,24 +549,28 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const undersized = [await turn("roomy", "one", small("fake-text")), await turn("roomy", "two", small("fake-text"))];
 		// The model's own compact: queued once, refused the second time, run once the turn settles.
 		const before = fake.requests.length;
-		const compacted = await turn("own", "please compact", { provider: "fake", id: "fake-compact" });
+		const compacted = await turn("own", "please compact", { provider: "tight", id: "fake-compact" });
 		// Read as the turn reports: it waits for the compaction it started.
 		const summaries = entries("own").filter((entry) => entry.type === "compaction").map((entry) => entry.summary ?? "");
 		const summaryAsks = fake.requests.slice(before).filter((r) => r.model === "fake-compact" && r.tools.length === 0);
 		// Review 2690 N4: a stop while that compaction runs; the next turn is told it did not happen (W1).
 		const stopFrom = fake.requests.length;
-		const stoppedCompact = await turn("own-stop", "please compact slowly", { provider: "fake", id: "fake-compact" }, undefined, async (runId) => {
+		const stoppedCompact = await turn("own-stop", "please compact slowly", { provider: "tight", id: "fake-compact" }, undefined, async (runId) => {
 			await waitFor(() => fake.requests.slice(stopFrom).some((r) => r.model === "fake-compact" && r.tools.length === 0), "the slow summary request");
 			worker.abort(runId, 10_000);
 		});
 		const notices = entries("own-stop").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice");
 		// The user's check: a chunked file read interrupted by the agent's own compact resumes from the saved line, unasked.
 		writeFileSync(join(worktree, "chunks.txt"), ["line one", "line two", "line three", "line four", "line five"].join("\n"));
-		const resumed = await turn("resume", "read chunks.txt two lines at a time", { provider: "fake", id: "fake-resume" });
+		const resumed = await turn("resume", "read chunks.txt two lines at a time", { provider: "tight", id: "fake-resume" });
 		// Review 2709 W1: compact, then a question. The turn ends waiting for the answer, with no resume after it.
-		const compactAsk = await turn("compact-ask", "compact, then ask me", { provider: "fake", id: "fake-compact-ask" });
+		const compactAsk = await turn("compact-ask", "compact, then ask me", { provider: "tight", id: "fake-compact-ask" });
 		// Review 2709 D1: compact, then a gated call the user must approve. The turn ends parked, with no resume after it.
-		const compactPark = await observe(worker, request({ sessionId: "compact-park", prompt: "compact, then run it", model: { provider: "fake", id: "fake-compact-park" }, approvals: true }));
+		const compactPark = await observe(worker, request({ sessionId: "compact-park", prompt: "compact, then run it", model: { provider: "tight", id: "fake-compact-park" }, approvals: true }));
+		// The same model on a 128k window: 25 tokens leave ample room, so both of its compact calls are declined.
+		const roomyFrom = fake.requests.length;
+		const ownRoomy = await turn("own-roomy", "please compact", { provider: "fake", id: "fake-compact" });
+		const roomySummaryAsks = fake.requests.slice(roomyFrom).filter((r) => r.model === "fake-compact" && r.tools.length === 0).length;
 		// pi's own compaction past the hard limit between a tool call and its reply: the run goes on by itself. Compacting at
 		// 50 %, the 25-token replies stay under it; the big read's result alone passes it.
 		writeFileSync(join(worktree, "big.txt"), "big file line\n".repeat(40));
@@ -599,6 +606,15 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				toolResults: compacted.toolResults,
 				summaries,
 				askedWith: summaryAsks.map((r) => r.lastText.includes("Additional focus: keep the open task list")),
+			},
+			ownRoomy: {
+				outcome: ownRoomy.result.outcome,
+				lastText: ownRoomy.result.lastText,
+				toolResults: ownRoomy.toolResults,
+				summaryAsks: roomySummaryAsks,
+				compactions: entries("own-roomy").filter((entry) => entry.type === "compaction").length,
+				resumes: entries("own-roomy").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
+				notices: entries("own-roomy").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice").length,
 			},
 			resume: {
 				outcome: resumed.result.outcome,
@@ -836,6 +852,100 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			userIds: entries.filter((entry) => entry.type === "message" && entry.message?.role === "user").map((entry) => entry.id),
 			transcript: transcript.map((message) => ({ id: message.id, role: message.role, topic: message.topic, ...(message.role === "user" ? { text: message.text, topicFold: message.topicFold } : {}), ...(message.role === "assistant" ? { dropped: message.dropped } : {}) })),
 		};
+	},
+
+	/** Seq 3046: folds after the model's own compact was stopped, against folds with no compact and after one that ran. */
+	async "abort-compact-fold"() {
+		const baseRequest = request;
+		const agentMessage = (n: number) =>
+			`<dev3-ai-message>\n<from-task><seq:${n}></from-task>\n<message>\nafold-work ${n}\n</message>\n</dev3-ai-message>\n<dev3-board at="now" project="contract">\n${"- [seq:1] a task on the board\n".repeat(200)}</dev3-board>`;
+		// pi keeps 20k recent tokens by default, which would leave this short history nothing to compact.
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const worker = spawnWorker();
+		const model = { provider: "fake", id: "fake-afold" };
+		const entries = (sessionId: string) =>
+			readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; id: string; parentId?: string | null; customType?: string; data?: unknown; targetId?: string; replacement?: unknown; message?: { role?: string } });
+		const variant = async (sessionId: string, stop: "none" | "inflight" | "before" | "complete", history: string[] = [], foldPrompt = "afold-fold", notesChange = false, work = ["afold-work 1", "afold-work 2"]) => {
+			const turns: TurnObservation[] = [];
+			// A note added between turns changes dev3's system text, as a task note does on a real board.
+			let notes = 0;
+			const request = (overrides: Partial<HarnessTurnRequest>) => baseRequest({ ...overrides, ...(notesChange ? { appendSystemPrompt: [`[notes] ${++notes}`] } : {}) });
+			for (const prompt of history) await observe(worker, request({ sessionId, prompt, model }));
+			const at = (name: string) => ({ name, t: Math.round(performance.now()) });
+			const timeline: { name: string; t: number }[] = [];
+			for (const prompt of work) turns.push(await observe(worker, request({ sessionId, prompt, model })));
+			const compactFrom = fake.requests.length;
+			if (stop !== "none") {
+				const from = fake.requests.length;
+				timeline.push(at("compact turn start"));
+				turns.push(
+					await observe(worker, request({ sessionId, prompt: stop === "complete" ? "afold-compact" : stop === "before" ? "afold-compact hold" : "afold-compact slowly", model }), async (runId) => {
+						if (stop === "complete") return;
+						if (stop === "before") {
+							// The held reply after the compact call: the run has not settled, so nothing is compacting yet.
+							await waitFor(() => fake.requests.slice(from).filter((r) => r.model === "fake-afold" && r.tools.length > 0).length === 2, "the reply after the compact call");
+						} else {
+							await waitFor(() => fake.requests.slice(from).some((r) => r.model === "fake-afold" && r.tools.length === 0), "the slow summary request");
+						}
+						timeline.push(at("abort sent"));
+						await worker.abort(runId, 10_000);
+						timeline.push(at("abort returned"));
+					}),
+				);
+				timeline.push(at("compact turn result"));
+			}
+			const foldFrom = fake.requests.length;
+			timeline.push(at("fold turn start"));
+			const fold = await observe(worker, request({ sessionId, prompt: foldPrompt, model }));
+			timeline.push(at("fold turn result"));
+			const next = await observe(worker, request({ sessionId, prompt: "afold-after", model }));
+			const all = entries(sessionId);
+			const users = all.filter((entry) => entry.type === "message" && entry.message?.role === "user").map((entry) => entry.id);
+			const t0 = timeline[0]?.t ?? 0;
+			return {
+				outcomes: [...turns, fold, next].map((turn) => turn.result.outcome),
+				compactTurn: stop !== "none" ? { toolResults: turns[work.length].toolResults, events: turns[work.length].events, hostElapsedMs: turns[work.length].hostElapsedMs, error: turns[work.length].result.error } : null,
+				foldToolResults: fold.toolResults,
+				foldRaw: fake.requests.slice(foldFrom, foldFrom + fold.requests.length).map((r) => r.raw),
+				nextRaw: next.requests.map((r) => r.raw),
+				userIds: users,
+				folds: all.filter((entry) => entry.type === "custom" && entry.customType === FOLD_ENTRY_TYPE).map((entry) => entry.data),
+				edits: all.filter((entry) => entry.type === "context_edit").map((entry) => ({ targetId: entry.targetId, dropped: entry.replacement === null })),
+				compactions: all.filter((entry) => entry.type === "compaction").length,
+				notices: all.filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice").length,
+				resumes: all.filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
+				systemMessages: all.filter((entry) => entry.type === "message" && entry.message?.role === "system").length,
+				summaryRequests: fake.requests.slice(compactFrom, foldFrom).filter((r) => r.model === "fake-afold" && r.tools.length === 0).length,
+				entryCount: entries(sessionId).length,
+				types: all.map((entry) => `${entry.type}${entry.customType ? `:${entry.customType}` : ""}${entry.message?.role ? `:${entry.message.role}` : ""}#${entry.id}<-${entry.parentId ?? "root"}`),
+				timeline: timeline.map((mark) => ({ name: mark.name, ms: mark.t - t0 })),
+			};
+		};
+		const out = {
+			none: await variant("afold-none", "none"),
+			inflight: await variant("afold-inflight", "inflight"),
+			before: await variant("afold-before", "before"),
+			complete: await variant("afold-complete", "complete"),
+			// The user's session: an earlier compaction that ran, more work, then the stopped one.
+			prior: await variant("afold-prior", "inflight", ["afold-work 0", "afold-compact"]),
+			priorNone: await variant("afold-prior-none", "none", ["afold-work 0", "afold-compact"]),
+			// The stopped turn itself, with its notice, folded.
+			stoppedTurn: await variant("afold-stopped-turn", "inflight", [], "afold-fold 1 2"),
+			// No compact at all: the system text changes between turns, so pi records a system message inside each.
+			notes: await variant("afold-notes", "none", [], "afold-fold", true),
+			// The coordinator's turns: peer agent messages with board snapshots, folded as one span with nothing kept.
+			agentMessages: await variant("afold-agents", "none", [], "afold-span", false, [1, 2, 3].map(agentMessage)),
+			agentMessagesNotes: await variant("afold-agents-notes", "none", [], "afold-span", true, [1, 2, 3].map(agentMessage)),
+		};
+		// A late answer to the stopped summary request must not land: wait out the fake's hold, then count again.
+		await Bun.sleep(FAKE_SLOW_MS + 500);
+		const late = { compactions: entries("afold-inflight").filter((entry) => entry.type === "compaction").length, entries: entries("afold-inflight").length };
+		await worker.terminate();
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		return { ...out, late: { ...late, entriesBefore: out.inflight.entryCount } };
 	},
 
 	/** Review 2662 N-d: the same priced model shows no cost on a subscription sign-in, and shows it on an API key. */

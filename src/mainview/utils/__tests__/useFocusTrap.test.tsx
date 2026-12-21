@@ -187,13 +187,13 @@ describe("useFocusTrap", () => {
 	// so without the overlay-layer stack the trap pulled focus straight back into
 	// the dialog and the panel's rows were unreachable by keyboard.
 	describe("with an open portalled panel", () => {
-		function renderWithPanel(rowsTabbable: boolean) {
+		function renderWithPanel(rowsTabbable: boolean, passive = false) {
 			const panel = document.createElement("div");
 			panel.innerHTML = rowsTabbable
 				? `<button>row one</button><button>row two</button>`
 				: `<button tabindex="-1">option one</button><button tabindex="-1">option two</button>`;
 			document.body.appendChild(panel);
-			const unregister = registerOverlayLayer(panel, () => {});
+			const unregister = registerOverlayLayer(panel, () => {}, { passive });
 			const view = render(<Dialog />);
 			return {
 				panel,
@@ -226,6 +226,18 @@ describe("useFocusTrap", () => {
 
 			expect(document.activeElement).toBe(screen.getByText("row one"));
 			expect(panel.contains(document.activeElement)).toBe(true);
+			cleanup();
+		});
+
+		it("leaves the dialog ring alone for a hover preview, which closes when focus moves on", async () => {
+			const user = userEvent.setup();
+			const { panel, cleanup } = renderWithPanel(true, true);
+
+			screen.getByText("first").focus();
+			await user.tab();
+
+			expect(document.activeElement).toBe(screen.getByText("middle"));
+			expect(panel.contains(document.activeElement)).toBe(false);
 			cleanup();
 		});
 

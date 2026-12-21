@@ -73,10 +73,10 @@ function nativePaneOrdinal(paneId: string): number {
 	return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
 }
 
-/** Whether one more pane keeps every right-half row and column at the usable minimum. */
+/** Whether one more pane keeps every right-half row and column usable in the remembered arrangement. */
 function mainHalfHasRoom(window: MainHalfWindow): boolean {
 	if (!window.size) return false;
-	const grid = planMainHalfGrid({ cols: window.size.cols, rows: window.size.rows, others: window.others.length + 1, separator: window.native ? 0 : 1 });
+	const grid = planMainHalfGrid({ cols: window.size.cols, rows: window.size.rows, others: window.others.length + 1, separator: window.native ? 0 : 1, arrangement: window.arrangement });
 	return !!grid && grid.columns.every((column) => column.width >= PANE_SPLIT_MIN_COLS && column.rows.every((rows) => rows >= PANE_SPLIT_MIN_ROWS));
 }
 
