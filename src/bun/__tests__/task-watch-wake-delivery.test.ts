@@ -68,7 +68,8 @@ import { holdMessageForPane, sendPromptToAgentPane, sendPromptToPane } from "../
 import { enqueueHarnessPrompt } from "../rpc-handlers/harness-conversation";
 import { messageLogDir, readAgentMessageLog, resetAgentMessageLogPruneState } from "../agent-message-log";
 import { readWakeFile, setWakeOptIn, taskWatchDir } from "../task-watch-wake-store";
-import { startTaskWatchWake, stopTaskWatchWake, wakeParentStateOf } from "../task-watch-wake-live";
+import { startTaskWatchWake, stopTaskWatchWake, taskWatchWakeEngine, wakeParentStateOf } from "../task-watch-wake-live";
+import { addressedAgentRefusal, resolveMainAgentTarget } from "../agent-message-target";
 import { WAKE_QUIET_MS, type WakeClock } from "../task-watch-wake";
 
 const project = { id: "a1c9fe4e-8389-4214-9018-4a2580c261f0", name: "Proj", path: "/Users/x/repo" } as unknown as Project;
@@ -99,7 +100,7 @@ const terminal = { sessionState: { panes: [{ paneId: "%1", agentCmd: "claude", s
 const native = { agentId: "builtin-dev3" } as Partial<Task>;
 
 const exitedChild: WakeTargetInput = {
-	key: `${project.id}:child-1`, ref: "seq:3088", closed: false, manualCompletion: false, lastReportAt: null, prNumber: null,
+	key: `${project.id}:child-1`, ref: "seq:3088", closed: false, status: "in-progress", reviewTask: false, manualCompletion: false, lastReportAt: null, prNumber: null,
 	conditions: [{ id: "agent-exited", version: "2026-12-21T11:59:00.000Z", kind: "agent-exited", actionable: true, since: "2026-12-21T11:59:00.000Z" }],
 	memory: { hold: false, snoozed: false, snoozeUntil: null, nextCheck: null, acked: new Set(), muted: false },
 };
@@ -186,6 +187,68 @@ describe("Task Watch wake reaches a coordinator through dev3 message's own path"
 		expect(sendPromptToAgentPane).not.toHaveBeenCalled();
 		const read = await readWakeFile(PARENT);
 		expect(read.kind === "ok" && read.file.delivered).toEqual({});
+	});
+});
+
+describe("a held terminal wake is checked again when it is released", () => {
+	const author = { paneId: "%1", sessionId: "s1", paneToken: "tok", agentProcess: { pid: 42, startedAt: "x" } };
+	/** Deliver into the hold, then return the release check the hold would run before typing. */
+	async function heldVerify(): Promise<() => Promise<string | null>> {
+		vi.mocked(resolveMainAgentTarget).mockResolvedValueOnce({ ok: true, paneId: "%1", author } as never);
+		board.parent = coordinator(terminal);
+		await boardSaveAndSettle();
+		expect(holdMessageForPane).toHaveBeenCalledTimes(1);
+		const verify = vi.mocked(holdMessageForPane).mock.calls[0][4] as (() => Promise<string | null>) | undefined;
+		if (!verify) throw new Error("the hold got no release check");
+		return verify;
+	}
+	const ledger = async () => {
+		await taskWatchWakeEngine()?.idle();
+		const read = await readWakeFile(PARENT);
+		return read.kind === "ok" ? read.file.delivered : null;
+	};
+
+	it("lets it through while nothing changed", async () => {
+		const verify = await heldVerify();
+		await expect(verify()).resolves.toBeNull();
+		expect(addressedAgentRefusal).toHaveBeenCalledWith(expect.anything(), author, "%1");
+		expect(Object.keys((await ledger()) ?? {})).toHaveLength(1);
+	});
+
+	it("drops it after notices were turned off, and forgets it was sent", async () => {
+		const verify = await heldVerify();
+		await setWakeOptIn(PARENT, project.id, false, new Date(T0));
+		await expect(verify()).resolves.toMatch(/turned off/);
+		expect(await ledger()).toEqual({});
+	});
+
+	it("drops it once the coordinator closed, went to Has Questions or hibernated", async () => {
+		for (const change of [{ status: "completed" }, { status: "user-questions" }, { hibernated: true }] as const) {
+			vi.clearAllMocks();
+			stopTaskWatchWake();
+			board.listeners.length = 0;
+			rmSync(taskWatchDir(), { recursive: true, force: true });
+			await setWakeOptIn(PARENT, project.id, true, new Date(T0 - 60_000));
+			const verify = await heldVerify();
+			board.parent = { ...(board.parent as object), ...change };
+			await expect(verify()).resolves.toMatch(/can no longer take it/);
+			expect(await ledger()).toEqual({});
+		}
+	});
+
+	it("drops it when another agent now runs in the coordinator's pane, then wakes the new one", async () => {
+		const verify = await heldVerify();
+		vi.mocked(addressedAgentRefusal).mockResolvedValueOnce("the addressed agent moved to pane %9; not typed into pane %1");
+		await expect(verify()).resolves.toMatch(/moved to pane %9/);
+		expect(await ledger()).toEqual({});
+		// Judged again after the per-parent gap: the replacement agent hears about it once.
+		clock.t += 60_000;
+		for (const timer of clock.timers.filter((t) => t.at <= clock.t)) {
+			clock.timers = clock.timers.filter((t) => t !== timer);
+			timer.fn();
+		}
+		await taskWatchWakeEngine()?.idle();
+		expect(holdMessageForPane).toHaveBeenCalledTimes(2);
 	});
 });
 

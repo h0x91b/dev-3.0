@@ -53,6 +53,8 @@ interface Child {
 	key: string;
 	ref: string;
 	closed?: boolean;
+	status?: string;
+	reviewTask?: boolean;
 	manualCompletion?: boolean;
 	lastReportAt?: string | null;
 	prNumber?: number | null;
@@ -63,7 +65,7 @@ interface Child {
 function harness() {
 	const clock = new FakeClock();
 	const state = { parent: "receivable" as WakeParentState, children: [] as Child[], watchedPrs: new Set<number>(), fail: false };
-	const sent: Array<{ text: string; subject: string }> = [];
+	const sent: Array<{ text: string; subject: string; drop: (why: string) => void }> = [];
 	const deliverResult: { current: WakeDeliveryResult } = { current: { status: "delivered", messageId: "m", durable: true } };
 	const make = (bootId: string) => new TaskWatchWakeEngine({
 		clock,
@@ -71,13 +73,13 @@ function harness() {
 		listOptedIn: async () => [{ parentTaskId: PARENT, projectId: PROJECT }],
 		parent: async () => ({ state: state.parent, watchedPrs: state.watchedPrs }),
 		targets: async () => state.children.map((child) => ({
-			key: child.key, ref: child.ref, closed: child.closed ?? false, manualCompletion: child.manualCompletion ?? false,
+			key: child.key, ref: child.ref, closed: child.closed ?? false, status: child.status ?? "in-progress", reviewTask: child.reviewTask ?? false, manualCompletion: child.manualCompletion ?? false,
 			lastReportAt: child.lastReportAt ?? null, prNumber: child.prNumber ?? null, conditions: child.conditions,
 			memory: { hold: false, snoozed: false, snoozeUntil: null, nextCheck: null, acked: new Set(), muted: false, ...child.memory },
 		})),
-		deliver: async (_ref, text, subject) => {
+		deliver: async (_ref, text, subject, attempt) => {
 			if (state.fail) throw new Error("pane-absent");
-			sent.push({ text, subject });
+			sent.push({ text, subject, drop: attempt.onDropped });
 			return { ...deliverResult.current, messageId: `m${sent.length}` };
 		},
 	});
@@ -242,6 +244,22 @@ describe("Task Watch wake engine", () => {
 		expect(engine.pendingTimers().dueAt).toBe(T0 + 60 * 60_000);
 	});
 
+	it("a next check the parent set fires even while the task is snoozed; a hold silences events but not the check", async () => {
+		const h = harness();
+		const at = T0 + 5 * 60_000;
+		h.state.children = [
+			child(1, [exited(T0)], { memory: { snoozed: true, snoozeUntil: iso(T0 + 60 * 60_000), nextCheck: iso(at) } }),
+			child(2, [exited(T0)], { memory: { hold: true, nextCheck: iso(at) } }),
+		];
+		const engine = h.make("boot-a");
+		await engine.start();
+		expect(h.sent).toHaveLength(0);
+		await h.clock.advance(at - T0, engine);
+		expect(h.sent).toHaveLength(1);
+		const lines = h.sent[0].text.split("\n").filter((line) => line.startsWith("- <"));
+		expect(lines).toEqual([expect.stringContaining(`<seq:1> the next check you set is due [next-check@${iso(at)}]`), expect.stringContaining(`<seq:2> the next check you set is due`)]);
+	});
+
 	it("a snooze that runs out delivers what arrived during it, on its own timer", async () => {
 		const h = harness();
 		const until = T0 + 15 * 60_000;
@@ -302,6 +320,105 @@ describe("Task Watch wake engine", () => {
 		const fifth = h.make("boot-e");
 		await fifth.start();
 		expect(h.sent).toHaveLength(3);
+	});
+
+	it("an exit wakes only for unfinished work: never in a review column, Has Questions or a PR-review task", async () => {
+		const h = harness();
+		h.state.children = [
+			child(1, [exited(T0)], { status: "review-by-user" }),
+			child(2, [exited(T0)], { status: "review-by-ai" }),
+			child(3, [exited(T0)], { status: "review-by-colleague" }),
+			child(4, [exited(T0)], { status: "user-questions" }),
+			child(5, [exited(T0)], { reviewTask: true }),
+			child(6, [exited(T0)]),
+		];
+		const engine = h.make("boot-a");
+		await engine.start();
+		expect(h.sent).toHaveLength(1);
+		expect(h.sent[0].text.split("\n").filter((line) => line.startsWith("- "))).toEqual([expect.stringContaining("<seq:6>")]);
+		expect(h.sent[0].text).not.toMatch(/crash/i);
+	});
+
+	it("more than eight at once: lists eight, records only those, sends the rest one gap later", async () => {
+		const h = harness();
+		h.state.children = Array.from({ length: 11 }, (_, i) => child(100 + i, [exited(T0 - (11 - i) * 1000)]));
+		const engine = h.make("boot-a");
+		await engine.start();
+		expect(h.sent).toHaveLength(1);
+		const listed = (text: string) => text.split("\n").filter((line) => line.startsWith("- <"));
+		expect(listed(h.sent[0].text)).toHaveLength(8);
+		expect(h.sent[0].text).toContain("- 3 more come in the next notice");
+		const read = await readWakeFile(PARENT);
+		expect(read.kind === "ok" && Object.keys(read.file.delivered)).toHaveLength(8);
+		expect(engine.pendingTimers().dueAt).toBe(T0 + WAKE_MIN_GAP_MS);
+
+		await h.clock.advance(WAKE_MIN_GAP_MS, engine);
+		expect(h.sent).toHaveLength(2);
+		expect(listed(h.sent[1].text)).toHaveLength(3);
+		expect(h.sent[1].text).not.toContain("more come");
+		const all = new Set([...listed(h.sent[0].text), ...listed(h.sent[1].text)].map((line) => line.split(" ")[1]));
+		expect(all.size).toBe(11);
+		await changeAndSettle(engine, h.clock);
+		expect(h.sent).toHaveLength(2);
+	});
+
+	it("keeps one id@version apart for different tasks", async () => {
+		const h = harness();
+		h.state.children = [child(1, [merged(5, T0 - 10 * 60_000)], { prNumber: 5 }), child(2, [merged(5, T0 - 10 * 60_000)], { prNumber: 5 }), child(3, [exited(T0)]), child(4, [exited(T0)])];
+		const engine = h.make("boot-a");
+		await engine.start();
+		expect(h.sent[0].text.split("\n").filter((line) => line.startsWith("- <"))).toHaveLength(4);
+		const read = await readWakeFile(PARENT);
+		if (read.kind !== "ok") throw new Error("no wake file");
+		expect(Object.keys(read.file.delivered).sort()).toEqual([1, 2, 3, 4].map((n) => `${PROJECT}:child-${n}`).sort());
+		// A new exit on ONE of them wakes for that one only.
+		await h.clock.advance(WAKE_MIN_GAP_MS, engine);
+		h.state.children[3] = child(4, [exited(h.clock.now())]);
+		await changeAndSettle(engine, h.clock);
+		expect(h.sent).toHaveLength(2);
+		expect(h.sent[1].text.split("\n").filter((line) => line.startsWith("- <"))).toEqual([expect.stringContaining("<seq:4>")]);
+	});
+
+	it("a held wake dropped before it was typed is undone and judged again", async () => {
+		const h = harness();
+		h.state.children = [child(1, [exited(T0)])];
+		h.deliverResult.current = { status: "held", messageId: null, durable: false };
+		const engine = h.make("boot-a");
+		await engine.start();
+		expect(h.sent).toHaveLength(1);
+		h.sent[0].drop("the addressed agent moved to pane %9");
+		await engine.idle();
+		await h.clock.advance(WAKE_QUIET_MS, engine);
+		const read = await readWakeFile(PARENT);
+		expect(read.kind === "ok" && read.file.delivered).toEqual({});
+		// The per-parent gap still applies, then it goes to whoever the coordinator's agent is now.
+		await h.clock.advance(WAKE_MIN_GAP_MS, engine);
+		expect(h.sent).toHaveLength(2);
+		// A second drop report of the first wake changes nothing.
+		h.sent[0].drop("late duplicate");
+		await h.clock.advance(WAKE_QUIET_MS, engine);
+		const after = await readWakeFile(PARENT);
+		expect(after.kind === "ok" && Object.keys(after.file.delivered)).toHaveLength(1);
+	});
+
+	it("a wake written as sending by a boot that died is sent once more, never twice", async () => {
+		const h = harness();
+		h.state.children = [child(1, [exited(T0)])];
+		await updateWakeFile(PARENT, PROJECT, (file) => {
+			file.delivered[`${PROJECT}:child-1`] = { "agent-exited": {
+				version: iso(T0), at: iso(T0 - 120_000), wakeId: "w-old", messageId: null, status: "sending", durable: false, bootId: "boot-dead", seenAt: iso(T0 - 120_000),
+			} };
+			file.lastDeliveryAt = iso(T0 - 120_000);
+		});
+		const engine = h.make("boot-a");
+		await engine.start();
+		expect(h.sent).toHaveLength(1);
+		const read = await readWakeFile(PARENT);
+		expect(read.kind === "ok" && read.file.delivered[`${PROJECT}:child-1`]["agent-exited"]).toMatchObject({ redelivered: true, status: "delivered" });
+		engine.stop();
+		const next = h.make("boot-b");
+		await next.start();
+		expect(h.sent).toHaveLength(1);
 	});
 
 	it("startup reconcile delivers what changed while dev3 was down, without any change event", async () => {

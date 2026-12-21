@@ -19,7 +19,7 @@ import type { WakeParentState } from "../shared/task-watch-wake";
 import * as data from "./data";
 import { primaryChat } from "./harness-sender";
 import { createLogger } from "./logger";
-import { listOptedInParents } from "./task-watch-wake-store";
+import { listOptedInParents, readWakeFile } from "./task-watch-wake-store";
 import { realClock, TaskWatchWakeEngine, type WakeClock, type WakeDeliveryResult, type WakeParentRef, type WakeParentView, type WakeTargetsSource } from "./task-watch-wake";
 
 const log = createLogger("task-watch-wake");
@@ -59,12 +59,33 @@ async function parentView(ref: WakeParentRef): Promise<WakeParentView> {
 	return { state: wakeParentStateOf(task), watchedPrs: parentWatchedPrs(task) };
 }
 
-async function deliverWake(ref: WakeParentRef, text: string, subject: string): Promise<WakeDeliveryResult> {
+/**
+ * Asked when a held terminal wake is released: still opted in, and the parent still
+ * reachable (not closed, asleep, waiting on the user or without its agent). The bound
+ * agent check runs before it, so a replaced agent drops the wake too.
+ */
+export async function wakeReleaseRefusal(ref: WakeParentRef): Promise<string | null> {
+	const read = await readWakeFile(ref.parentTaskId);
+	if (read.kind !== "ok" || !read.file.optIn?.enabled) return "Task Watch notices were turned off";
+	const task = await loadParent(ref);
+	const state = task ? wakeParentStateOf(task) : "unknown";
+	return state === "receivable" ? null : `the coordinator can no longer take it (${state})`;
+}
+
+export async function deliverWake(
+	ref: WakeParentRef,
+	text: string,
+	subject: string,
+	attempt: { wakeId: string; onDropped: (why: string) => void },
+): Promise<WakeDeliveryResult> {
 	const task = await loadParent(ref);
 	if (!task || wakeParentStateOf(task) !== "receivable") throw new Error("the parent is no longer receivable");
 	// Loaded on demand: the scheduler pulls in the whole prompt-delivery stack.
 	const { sendMessageImmediately } = await import("./scheduled-message-scheduler");
-	const delivery = await sendMessageImmediately(task, text, null, null, { subject, origin: "dev3", hold: true });
+	const delivery = await sendMessageImmediately(task, text, null, null, {
+		subject, origin: "dev3", hold: true,
+		releaseCheck: { verify: () => wakeReleaseRefusal(ref), onRefused: attempt.onDropped },
+	});
 	const status = delivery.status === "not-delivered" ? "unconfirmed" : delivery.status;
 	// A conversation's inbox is on disk; a held terminal message lives in memory until the pane goes quiet.
 	const durable = delivery.status !== "held" || delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS;

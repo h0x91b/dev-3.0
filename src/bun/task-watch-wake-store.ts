@@ -24,9 +24,14 @@ const MAX_LEDGER_EVENTS = 500;
 const UUID_RE = /^[0-9a-f-]{8,64}$/i;
 
 export interface WakeLedgerEntry extends DeliveredEvent {
+	/** One id per wake attempt: a drop or a failure undoes exactly the entries it wrote. */
+	wakeId: string;
 	messageId: string | null;
-	/** The delivery verdict: `held` in a terminal is in memory only until the pane goes quiet. */
-	status: "delivered" | "held" | "unconfirmed";
+	/**
+	 * `sending` is written before the message is handed over, so a crash in between is a
+	 * lost delivery, not a forgotten one. `held` in a terminal is in memory until the pane goes quiet.
+	 */
+	status: "sending" | "delivered" | "held" | "unconfirmed";
 	/** True when the message is safe on disk (a dev3 conversation's inbox) or already landed. */
 	durable: boolean;
 	/** The app process that delivered it; a non-durable entry from another boot may have been lost. */
@@ -139,15 +144,13 @@ export function deliveredView(file: WakeFile, bootId: string): Map<string, Map<s
 	return view;
 }
 
-/** Record one delivery, refresh `seenAt` of events still observed, and drop old unobserved ones. */
+/** Record one wake as `sending` (see {@link WakeLedgerEntry.status}), refresh `seenAt` of events still observed, and drop old unobserved ones. */
 export function applyDelivery(
 	file: WakeFile,
 	input: {
 		events: ReadonlyArray<{ key: string; id: string; version: string }>;
 		observed: ReadonlyArray<{ key: string; id: string }>;
-		messageId: string | null;
-		status: WakeLedgerEntry["status"];
-		durable: boolean;
+		wakeId: string;
 		bootId: string;
 		now: Date;
 	},
@@ -161,12 +164,34 @@ export function applyDelivery(
 		const previous = file.delivered[event.key]?.[event.id];
 		const lostBefore = previous && previous.version === event.version && !previous.durable && previous.bootId !== input.bootId;
 		(file.delivered[event.key] ??= {})[event.id] = {
-			version: event.version, at, messageId: input.messageId, status: input.status, durable: input.durable,
+			version: event.version, at, wakeId: input.wakeId, messageId: null, status: "sending", durable: false,
 			bootId: input.bootId, seenAt: at, ...(lostBefore || (previous?.version === event.version && previous.redelivered) ? { redelivered: true as const } : {}),
 		};
 	}
-	if (input.events.length > 0) file.lastDeliveryAt = at;
 	pruneLedger(file, input.now.getTime(), new Set(input.observed.map(({ key, id }) => `${key}|${id}`)));
+}
+
+/** The delivery verdict for every entry one wake wrote. */
+export function settleDelivery(file: WakeFile, wakeId: string, verdict: Pick<WakeLedgerEntry, "status" | "durable" | "messageId">, now: Date): void {
+	for (const events of Object.values(file.delivered)) {
+		for (const entry of Object.values(events)) if (entry.wakeId === wakeId) Object.assign(entry, verdict);
+	}
+	// Only a wake that was handed over starts the per-parent gap; a failed one does not delay the next.
+	file.lastDeliveryAt = now.toISOString();
+}
+
+/** Forget what one wake wrote: it failed, or its held message was dropped before it was typed. Idempotent. */
+export function undoDelivery(file: WakeFile, wakeId: string): number {
+	let removed = 0;
+	for (const [key, events] of Object.entries(file.delivered)) {
+		for (const [id, entry] of Object.entries(events)) {
+			if (entry.wakeId !== wakeId) continue;
+			delete events[id];
+			removed++;
+		}
+		if (Object.keys(events).length === 0) delete file.delivered[key];
+	}
+	return removed;
 }
 
 /** Drop entries no longer observed for the retention period; an event still observed is never dropped. */

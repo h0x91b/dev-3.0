@@ -22,7 +22,8 @@ import {
 	type WakeParentState,
 	type WakeTargetInput,
 } from "../shared/task-watch-wake";
-import { applyDelivery, deliveredView, listOptedInParents, readWakeFile, updateWakeFile, type WakeLedgerEntry } from "./task-watch-wake-store";
+import { randomUUID } from "node:crypto";
+import { applyDelivery, deliveredView, listOptedInParents, readWakeFile, settleDelivery, undoDelivery, updateWakeFile, type WakeLedgerEntry } from "./task-watch-wake-store";
 import { createLogger } from "./logger";
 
 const log = createLogger("task-watch-wake");
@@ -55,7 +56,7 @@ export interface WakeParentView {
 }
 
 export interface WakeDeliveryResult {
-	status: WakeLedgerEntry["status"];
+	status: Exclude<WakeLedgerEntry["status"], "sending">;
 	messageId: string | null;
 	durable: boolean;
 }
@@ -71,8 +72,13 @@ export interface WakeDeps extends WakeTargetsSource {
 	bootId: string;
 	listOptedIn(): Promise<WakeParentRef[]>;
 	parent(ref: WakeParentRef): Promise<WakeParentView>;
-	/** Hands the text to the parent's agent; throws when it was not delivered. */
-	deliver(ref: WakeParentRef, text: string, subject: string): Promise<WakeDeliveryResult>;
+	/**
+	 * Hands the text to the parent's agent; throws when it was not delivered. `onDropped`
+	 * is called if a held message is dropped before it is typed (opt-out, parent gone,
+	 * agent replaced), so the wake is undone and judged again.
+	 */
+	deliver(ref: WakeParentRef, text: string, subject: string, attempt: { wakeId: string; onDropped: (why: string) => void }): Promise<WakeDeliveryResult>;
+	newWakeId?: () => string;
 }
 
 /** What the last evaluation of one parent concluded, for `wake status`. */
@@ -124,9 +130,19 @@ export class TaskWatchWakeEngine {
 		}, wait);
 	}
 
-	/** Resolves once no evaluation is running (tests, and a clean shutdown). */
+	private readonly undos = new Set<Promise<void>>();
+
+	private track(work: Promise<void>): void {
+		this.undos.add(work);
+		void work.finally(() => this.undos.delete(work));
+	}
+
+	/** Resolves once no evaluation or undo is running (tests, and a clean shutdown). */
 	async idle(): Promise<void> {
-		while (this.running) await this.running;
+		while (this.running || this.undos.size > 0) {
+			if (this.running) await this.running;
+			await Promise.all([...this.undos]);
+		}
 	}
 
 	/** Timers this engine holds right now: a debounce and/or one due timer, never a periodic tick. */
@@ -191,6 +207,17 @@ export class TaskWatchWakeEngine {
 		}, Math.max(0, at - this.deps.clock.now()));
 	}
 
+	/** A held wake was dropped before it was typed: forget it and judge the parent again. */
+	private async undo(ref: WakeParentRef, wakeId: string, why: string): Promise<void> {
+		try {
+			const { result: removed } = await updateWakeFile(ref.parentTaskId, ref.projectId, (file) => undoDelivery(file, wakeId));
+			if (removed > 0) log.info("Task Watch wake dropped before it was typed; undone", { parent: ref.parentTaskId.slice(0, 8), why });
+		} catch (err) {
+			log.warn("Task Watch wake could not undo a dropped message", { parent: ref.parentTaskId.slice(0, 8), error: String(err) });
+		}
+		this.noteChange();
+	}
+
 	/** Returns the moment this parent wants to be looked at again, if any. */
 	private async evaluateParent(ref: WakeParentRef): Promise<number | null> {
 		const now = this.deps.clock.now();
@@ -218,17 +245,29 @@ export class TaskWatchWakeEngine {
 				record({ blocked: fresh.state, pending: decision.deliver.length, nextDueAt: null, lastError: null });
 				return null;
 			}
-			const result = await this.deps.deliver(ref, wrapTaskWatchWakeMessage(decision.deliver), taskWatchWakeSubject(decision.deliver));
 			const observed = targets.flatMap((target) => [
 				...target.conditions.map((condition) => ({ key: target.key, id: condition.id })),
 				...(target.memory.nextCheck ? [{ key: target.key, id: "next-check" }] : []),
 			]);
+			const wakeId = (this.deps.newWakeId ?? randomUUID)();
 			await updateWakeFile(ref.parentTaskId, ref.projectId, (file) => applyDelivery(file, {
-				events: decision.deliver, observed, messageId: result.messageId, status: result.status, durable: result.durable,
-				bootId: this.deps.bootId, now: new Date(this.deps.clock.now()),
+				events: decision.deliver, observed, wakeId, bootId: this.deps.bootId, now: new Date(now),
 			}));
+			let result: WakeDeliveryResult;
+			try {
+				result = await this.deps.deliver(ref, wrapTaskWatchWakeMessage(decision.deliver, decision.overflow), taskWatchWakeSubject(decision.deliver), {
+					wakeId,
+					onDropped: (why) => this.track(this.undo(ref, wakeId, why)),
+				});
+			} catch (err) {
+				await updateWakeFile(ref.parentTaskId, ref.projectId, (file) => undoDelivery(file, wakeId));
+				throw err;
+			}
+			await updateWakeFile(ref.parentTaskId, ref.projectId, (file) => settleDelivery(file, wakeId, {
+				status: result.status, durable: result.durable, messageId: result.messageId,
+			}, new Date(this.deps.clock.now())));
 			log.info("Task Watch wake delivered", {
-				parent: ref.parentTaskId.slice(0, 8), events: decision.deliver.length, status: result.status,
+				parent: ref.parentTaskId.slice(0, 8), events: decision.deliver.length, overflow: decision.overflow, status: result.status,
 				kinds: [...new Set(decision.deliver.map((event) => event.kind))].join(","),
 			});
 			record({ blocked: null, pending: 0, nextDueAt: decision.nextDueAt, lastError: null });

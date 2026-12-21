@@ -35,6 +35,7 @@ import { harnessSessionId } from "../ledger";
 import { readThinkingTimes, THINKING_TIMES_FILE } from "../thinking-times";
 import { TOOL_TEXT_LIMIT } from "../tool-view";
 import { readHarnessTranscript } from "../transcript";
+import { wrapTaskWatchWakeMessage } from "../../../shared/task-watch-wake";
 
 // The real reader, wrapped so a test can make one read race the end of a message.
 vi.mock("../transcript", async (importOriginal) => {
@@ -1857,6 +1858,30 @@ describe("harness conversations", () => {
 			await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(3));
 		});
 
+		it("keeps a Task Watch wake behind the agent's question: it never answers it, and goes once after the answer", async () => {
+			const question = { toolCallId: "call-ask", question: "Which database?", options: ["Postgres", "SQLite"] };
+			const { conversations } = service({}, undefined, null, { result: (request) => (request.prompt === "set it up" ? { question } : {}) });
+			await conversations.send(project, task, "set it up");
+			release();
+			await settledPushes();
+			const wake = wrapTaskWatchWakeMessage([{ key: "p:c", ref: "seq:3088", id: "agent-exited", version: "2026-12-21T11:59:00.000Z", kind: "agent-exited", prNumber: null, since: "2026-12-21T11:59:00.000Z" }]);
+			conversations.enqueue(project, task, wake);
+			await conversations.drain(project, task);
+			await conversations.drain(project, task, { quiet: true });
+			expect(requests.map((request) => request.prompt)).toEqual(["set it up"]);
+			expect((await conversations.conversation(project, task)).question).toEqual(question);
+
+			await conversations.answer(project, task, "call-ask", { option: 1 });
+			release();
+			await vi.waitFor(() => expect(requests).toHaveLength(3));
+			expect(requests[1].prompt).toBe("SQLite");
+			expect(requests[2].prompt).toContain("<dev3-task-watch>");
+			expect(requests[2].questionNote).toBeUndefined();
+			release();
+			await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(3));
+			expect(requests.filter((request) => request.prompt.includes("<dev3-task-watch>"))).toHaveLength(1);
+		});
+
 		it("answers only the question that waits, with the option's text from the host's record (review 2576 W2)", async () => {
 			const question = { toolCallId: "call-ask", question: "Which database?", options: ["Postgres", "SQLite"] };
 			const { conversations } = service({}, undefined, null, { result: (request) => (request.prompt === "set it up" ? { question } : {}) });
@@ -2188,6 +2213,22 @@ describe("harness conversations", () => {
 				// The queue goes once the decision's turn is through, with no decision of its own.
 				await vi.waitFor(() => expect(requests).toHaveLength(3));
 				expect(requests[2].prompt).toContain("from a peer");
+				expect(requests[2].decision).toBeUndefined();
+				release();
+				await ended(3);
+			});
+
+			it("keeps a Task Watch wake behind a parked batch: it decides nothing and goes after the decision's turn", async () => {
+				const { conversations, binding } = await parked();
+				conversations.enqueue(project, task, wrapTaskWatchWakeMessage([{ key: "p:c", ref: "seq:7", id: "review-ready", version: "v", kind: "review-ready", prNumber: null, since: "2026-12-21T11:00:00.000Z" }]));
+				await conversations.drain(project, task);
+				expect(requests).toHaveLength(1);
+				expect((await conversations.conversation(project, task)).approval).not.toBeNull();
+				await expect(conversations.decide(project, task, binding, false)).resolves.toEqual({ decided: true });
+				expect(requests[1]).toMatchObject({ prompt: DENIED_PROMPT, decision: { decision: "deny" } });
+				release();
+				await vi.waitFor(() => expect(requests).toHaveLength(3));
+				expect(requests[2].prompt).toContain("<dev3-task-watch>");
 				expect(requests[2].decision).toBeUndefined();
 				release();
 				await ended(3);

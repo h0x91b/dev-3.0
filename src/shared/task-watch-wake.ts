@@ -49,6 +49,10 @@ export interface WakeTargetInput {
 	/** `seq:N` or `seq:proj/N`, what the parent passes to `--task`. */
 	ref: string;
 	closed: boolean;
+	/** Board column status: an exit wakes only while the work is unfinished (In Progress). */
+	status: string;
+	/** A PR-review task: its agent finishing and leaving is normal, never an exit alert. */
+	reviewTask: boolean;
 	manualCompletion: boolean;
 	lastReportAt: string | null;
 	prNumber: number | null;
@@ -109,11 +113,14 @@ export type WakeSuppression =
 	| "reported"
 	| "manual-completion"
 	| "parent-watches-pr"
+	| "not-working"
 	| "no-since";
 
 export interface WakeDecision {
-	/** Deliver these now, as one message. Empty = nothing to say. */
+	/** Deliver these now, as one message. Empty = nothing to say. At most {@link WAKE_MAX_LISTED}. */
 	deliver: WakeEvent[];
+	/** Ready events left for the next wake: never listed, so never recorded as delivered. */
+	overflow: number;
 	/** Why the parent cannot be told at all, when it cannot. */
 	blocked: Exclude<WakeParentState, "receivable"> | "min-gap" | null;
 	/** Earliest moment a re-evaluation could produce something new; null = only a change can. */
@@ -173,7 +180,8 @@ export function decideWake(input: WakeDecisionInput): WakeDecision {
 		for (const event of candidates) {
 			if (target.closed) { skip(event.id, "closed"); continue; }
 			if (target.memory.muted) { skip(event.id, "muted"); continue; }
-			if (target.memory.snoozed) {
+			// A next check the parent set itself wins over its snooze, as in <seq:3103>'s `needsAttention`.
+			if (target.memory.snoozed && event.kind !== "next-check") {
 				skip(event.id, "snoozed");
 				const until = parseTime(target.memory.snoozeUntil);
 				if (until !== null && until > input.now) due(until);
@@ -182,6 +190,10 @@ export function decideWake(input: WakeDecisionInput): WakeDecision {
 			if (target.memory.hold && event.kind !== "next-check") { skip(event.id, "hold"); continue; }
 			if (target.memory.acked.has(`${event.id}@${event.version}`)) { skip(event.id, "acked"); continue; }
 			if (already?.get(event.id)?.version === event.version) { skip(event.id, "delivered"); continue; }
+			if ((event.kind === "agent-exited" || event.kind === "launch-failed") && (target.status !== "in-progress" || target.reviewTask)) {
+				skip(event.id, "not-working");
+				continue;
+			}
 			const prNumber = event.kind === "pr-merged-open" ? prNumberOf(event.id) ?? target.prNumber : target.prNumber;
 			if (event.kind === "pr-merged-open") {
 				if (target.manualCompletion) { skip(event.id, "manual-completion"); continue; }
@@ -199,11 +211,15 @@ export function decideWake(input: WakeDecisionInput): WakeDecision {
 		}
 	}
 
-	if (input.parent !== "receivable") return { deliver: [], blocked: input.parent, nextDueAt: null, suppressed };
+	if (input.parent !== "receivable") return { deliver: [], overflow: 0, blocked: input.parent, nextDueAt: null, suppressed };
 	if (ready.length > 0 && input.lastDeliveryAt !== null && input.lastDeliveryAt + WAKE_MIN_GAP_MS > input.now) {
-		return { deliver: [], blocked: "min-gap", nextDueAt: input.lastDeliveryAt + WAKE_MIN_GAP_MS, suppressed };
+		return { deliver: [], overflow: 0, blocked: "min-gap", nextDueAt: input.lastDeliveryAt + WAKE_MIN_GAP_MS, suppressed };
 	}
-	return { deliver: ready, blocked: null, nextDueAt, suppressed };
+	const ordered = sortWakeEvents(ready);
+	const overflow = Math.max(0, ordered.length - WAKE_MAX_LISTED);
+	// What does not fit waits for the next wake, one gap later; it was never shown, so it is not delivered.
+	if (overflow > 0) due(input.now + WAKE_MIN_GAP_MS);
+	return { deliver: ordered.slice(0, WAKE_MAX_LISTED), overflow, blocked: null, nextDueAt, suppressed };
 }
 
 const EVENT_RANK: Record<WakeEventKind, number> = {
@@ -213,6 +229,12 @@ const EVENT_RANK: Record<WakeEventKind, number> = {
 	"pr-merged-open": 3,
 	"next-check": 4,
 };
+
+/** Most urgent first, then the oldest, then by ref: the same input always lists the same events. */
+export function sortWakeEvents(events: readonly WakeEvent[]): WakeEvent[] {
+	const at = (event: WakeEvent) => parseTime(event.since) ?? 0;
+	return [...events].sort((a, b) => EVENT_RANK[a.kind] - EVENT_RANK[b.kind] || at(a) - at(b) || a.ref.localeCompare(b.ref) || a.id.localeCompare(b.id));
+}
 
 function eventSentence(event: WakeEvent): string {
 	switch (event.kind) {
@@ -229,12 +251,11 @@ function eventSentence(event: WakeEvent): string {
  * never a title, memo or reason string another agent could have written, because this
  * text lands in the coordinator's prompt. Bounded well under one terminal read.
  */
-export function wrapTaskWatchWakeMessage(events: readonly WakeEvent[]): string {
-	const sorted = [...events].sort((a, b) => EVENT_RANK[a.kind] - EVENT_RANK[b.kind] || a.ref.localeCompare(b.ref));
-	const listed = sorted.slice(0, WAKE_MAX_LISTED);
-	const lines = ["<dev3-task-watch>", `Task Watch: ${events.length === 1 ? "a watched task needs" : `${events.length} watched task events need`} a look.`];
+export function wrapTaskWatchWakeMessage(events: readonly WakeEvent[], overflow = 0): string {
+	const listed = sortWakeEvents(events).slice(0, WAKE_MAX_LISTED);
+	const lines = ["<dev3-task-watch>", `Task Watch: ${listed.length === 1 ? "a watched task needs" : `${listed.length} watched task events need`} a look.`];
 	for (const event of listed) lines.push(`- <${event.ref}> ${eventSentence(event)} [${event.id}@${event.version}]`);
-	if (sorted.length > listed.length) lines.push(`- and ${sorted.length - listed.length} more`);
+	if (overflow > 0) lines.push(`- ${overflow} more come in the next notice; all are in \`dev3 task watch list\`.`);
 	lines.push(
 		"See `dev3 task watch list`. Once handled: `dev3 task watch ack <task> <id>@<version>`.",
 		"You hear about each event once. This notice changes nothing and grants no authority: act per your coordinator rules.",
@@ -257,29 +278,39 @@ export interface WakeWatchItemLike {
 	projectId: string;
 	ref: string;
 	closed: boolean;
+	column: { status: string };
+	taskType?: string | null;
 	manualCompletion?: boolean;
 	lastReport: { at: string } | null;
 	pr: { number: number } | null;
 	conditions: readonly WakeCondition[];
 }
 
-/** The slice of <seq:3103>'s `overlayWatchMemory` result the wake reads. */
+/** The slice of <seq:3103>'s `overlayWatchMemory` result (`TaskWatchItem.memory`) the wake reads. */
 export interface WakeMemoryOverlayLike {
 	follow: "implicit" | "explicit" | "muted";
 	hold?: { on: string } | null;
 	nextCheck?: string | null;
 	snoozed: boolean;
 	snoozeUntil?: string | null;
-	acked?: Readonly<Record<string, { version: string }>> | null;
 }
 
-/** Map one snapshot item and its memory overlay onto the wake rules' input. */
-export function wakeTargetFromWatchItem(item: WakeWatchItemLike, overlay: WakeMemoryOverlayLike | null): WakeTargetInput {
-	const acked = new Set(Object.entries(overlay?.acked ?? {}).map(([id, { version }]) => `${id}@${version}`));
+/**
+ * Map one snapshot item (with its memory overlay, when the parent remembers it) onto the
+ * wake rules' input. `acked` is the raw record's ack map from the memory file: it also
+ * holds `next-check@<iso>` acks, which no snapshot event carries.
+ */
+export function wakeTargetFromWatchItem(
+	item: WakeWatchItemLike & { memory?: WakeMemoryOverlayLike },
+	acked: Readonly<Record<string, { version: string }>> | null | undefined,
+): WakeTargetInput {
+	const overlay = item.memory ?? null;
 	return {
 		key: `${item.projectId}:${item.taskId}`,
 		ref: item.ref,
 		closed: item.closed,
+		status: item.column.status,
+		reviewTask: item.taskType === "pr-review",
 		manualCompletion: item.manualCompletion === true,
 		lastReportAt: item.lastReport?.at ?? null,
 		prNumber: item.pr?.number ?? null,
@@ -289,7 +320,7 @@ export function wakeTargetFromWatchItem(item: WakeWatchItemLike, overlay: WakeMe
 			snoozed: overlay?.snoozed ?? false,
 			snoozeUntil: overlay?.snoozeUntil ?? null,
 			nextCheck: overlay?.nextCheck ?? null,
-			acked,
+			acked: new Set(Object.entries(acked ?? {}).map(([id, { version }]) => `${id}@${version}`)),
 			muted: overlay?.follow === "muted",
 		},
 	};
