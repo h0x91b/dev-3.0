@@ -917,7 +917,11 @@ export function startHarnessTurn(
 		session = created.session;
 		tagSteers(session);
 		// Only the conversation's own turn: a subagent's or a compaction's context is not the one the user reads about.
-		if (!request.subagent && !request.compact) {
+		// Sent at the run's start, so a prompt an extension command answers (no run, no model request) sends none.
+		let manifestSent = request.subagent !== undefined || request.compact !== undefined;
+		const sendManifest = (session: AgentSession) => {
+			if (manifestSent) return;
+			manifestSent = true;
 			try {
 				onEvent({
 					type: CONTEXT_MANIFEST_EVENT,
@@ -953,7 +957,7 @@ export function startHarnessTurn(
 				// The list is for the user to read; a turn never fails over it.
 				onEvent({ type: CONTEXT_MANIFEST_FAILED_EVENT, error: String((err as Error)?.message ?? err).slice(0, 300) });
 			}
-		}
+		};
 		const response = session.agent.onResponse;
 		session.agent.onResponse = (info, model) => {
 			retries.response(info);
@@ -983,6 +987,7 @@ export function startHarnessTurn(
 			});
 		};
 		unsubscribe = session.subscribe((event) => {
+			if (event.type === "agent_start" && session) sendManifest(session);
 			// pi announces a call before it runs its execute: an Abort in between must still reach it.
 			if (event.type === "tool_execution_start") aborts.started(event.toolCallId, event.toolName);
 			else if (event.type === "tool_execution_end") aborts.ended(event.toolCallId);

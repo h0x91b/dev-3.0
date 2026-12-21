@@ -1906,7 +1906,7 @@ describe("tools and thinking (H3a)", () => {
 		const { pushes } = output<Tools>("conversation-tools");
 		// Progress only arrives when bash streamed a non-empty chunk in time; the order around it is fixed.
 		const kinds = pushes.map((p) => p.kind).filter((kind) => kind !== "turn-stats").filter((kind, i, all) => kind !== "tool-progress" && kind !== all[i - 1]);
-		expect(kinds).toEqual(["turn-started", "thinking-delta", "thinking-done", "assistant-done", "tool-started", "tool-ended", "assistant-delta", "assistant-done", "turn-ended"]);
+		expect(kinds).toEqual(["turn-started", "context", "thinking-delta", "thinking-done", "assistant-done", "tool-started", "tool-ended", "assistant-delta", "assistant-done", "turn-ended"]);
 		expect(pushes.filter((p) => p.kind === "tool-progress").every((p) => p.kind === "tool-progress" && p.tail !== "")).toBe(true);
 		expect(pushes.flatMap((p) => (p.kind === "thinking-delta" ? [p.delta] : [])).join("")).toBe(FAKE_THINKING.join(""));
 		const started = pushes.find((p) => p.kind === "tool-started");
