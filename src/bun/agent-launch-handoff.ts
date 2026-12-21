@@ -86,7 +86,8 @@ export const HANDOFF_SUBJECT = "Started by a peer agent";
  * has stayed alive for a settle window; an exit before that abandons the note instead of typing it
  * into the bare shell. A restart while waiting abandons it too, and so does a launch that has no
  * agent running (none started, or its pane parked after it died). Every abandoned note also
- * messages the launching task.
+ * messages the launching task. A task whose agent is a dev3 conversation has no pane to wait for: once
+ * preparation ends, the note joins its inbox.
  *
  * Best-effort and never throws — the child still runs if the note never lands.
  */
@@ -117,6 +118,8 @@ export async function deliverLaunchHandoff(opts: {
 				log.info("Handoff abandoned — task is terminal", { taskId: shortId, status: task.status });
 				return false;
 			}
+			// A dev3 conversation needs no pane: its inbox queues the note behind the description, running or not.
+			if (!task.preparing && routesToHarness(task, { kind: "agent" })) return await sendHandoff(project, task, opts, null);
 			const panes = task.sessionState?.panes ?? [];
 			// No pane, or a parked one (refused or notice-only launch, or its agent died), has no agent to take a note.
 			if (!task.preparing && (panes.length === 0 || panes[0]!.parked)) return await abandon(project, task, opts, { kind: "no-agent" });

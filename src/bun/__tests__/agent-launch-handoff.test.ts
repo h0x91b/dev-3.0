@@ -678,3 +678,28 @@ describe("deliverLaunchHandoff — a launch that ran no agent", () => {
 		expect(sendMessageImmediately.mock.calls.every((call) => call[4]?.subject !== HANDOFF_SUBJECT)).toBe(true);
 	});
 });
+
+// A dev3 Agent task has no terminal at all: its agent reads an on-disk inbox. Seen 2026-12-21, a bulk
+// launch dropped the note for every dev3 Agent child as "no agent is running" while those agents ran fine.
+describe("deliverLaunchHandoff — a dev3 Agent task", () => {
+	const harnessTask = (overrides: Record<string, unknown> = {}) =>
+		liveTask({ seq: 12, agentId: "builtin-dev3", sessionState: undefined, ...overrides });
+
+	it("waits out the preparation, then queues the note for its conversation instead of abandoning it", async () => {
+		resolveTaskAcrossProjects.mockResolvedValue({ project, task: { id: "parent", seq: 7, status: "in-progress" } });
+		getTask.mockResolvedValueOnce(harnessTask({ preparing: true })).mockResolvedValue(harnessTask());
+		let clock = 0;
+		await expect(
+			deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source, sleep: async (ms) => { clock += ms; }, now: () => clock }),
+		).resolves.toBe(true);
+		expect(sendMessageImmediately).toHaveBeenCalledTimes(1);
+		expect(sendMessageImmediately).toHaveBeenCalledWith(
+			expect.objectContaining({ id: "child-1234" }),
+			buildHandoffMessage("/tmp/wt/child-12/reports"),
+			null,
+			source,
+			{ hold: false, subject: HANDOFF_SUBJECT },
+		);
+		expect(pushCliToast).not.toHaveBeenCalled();
+	});
+});
