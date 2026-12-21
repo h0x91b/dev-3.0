@@ -55,6 +55,7 @@ import { activitiesFor } from "./machine";
 import { lifecycleStateFromTask } from "./state";
 import { hasMergeOfferHold, mergeOfferHeld, runPrWatches } from "../pr-watch-runner";
 import { branchPrWatches, pinnedPrNumbers } from "../../shared/pr-watch";
+import { forgetEarlierPrRefreshExcept, refreshEarlierPullRequests } from "./earlier-pr-refresh";
 
 // Bound PR reads so a slow GitHub connection cannot stall status updates.
 export const PR_DETECTION_TIMEOUT_MS = 15_000;
@@ -507,6 +508,7 @@ export function _resetPRPollerState(): void {
 		delete runtime.prNextDue;
 		delete runtime.prPending;
 	});
+	forgetEarlierPrRefreshExcept(new Set());
 	prLastTickAt = 0;
 	scheduleRandom = Math.random;
 	Object.assign(prTick, {
@@ -805,6 +807,10 @@ async function pollTaskWithinDeadline(project: Project, task: Task, suggestCompl
 		log.warn("Pinned PR watch read failed", { taskId: task.id.slice(0, 8), error: String(err) });
 	});
 	const own = ownsPrPoll(project, task) ? pollTaskPrStatus(project, task, suggestCompletion, false, trace) : Promise.resolve(null);
+	// After the own read, so its ledger write lands first; detached, so it never eats the poll's deadline.
+	if (ownsPrPoll(project, task)) void own.catch(() => null).then(() => refreshEarlierPullRequests(project, task)).catch((err) => {
+		log.warn("Earlier PR refresh failed", { taskId: task.id.slice(0, 8), error: String(err) });
+	});
 	const poll = Promise.all([own, pinned]).then(([result]) => result);
 	const settle = () => { if (prTaskInFlight.get(task.id) === trace) prTaskInFlight.delete(task.id); };
 	poll.then(settle, settle);
@@ -886,6 +892,7 @@ export async function checkOpenPRsForPromotion(tick?: PrTickInFlight): Promise<v
 			}
 		}
 	}
+	forgetEarlierPrRefreshExcept(liveTaskIds);
 	forEachLifecycleActorRuntime((runtime, taskId) => {
 		if (liveTaskIds.has(taskId)) return;
 		delete runtime.prNextDue;
@@ -907,6 +914,9 @@ export async function refreshTaskPrStatus(params: { taskId: string; projectId: s
 	const settings = await loadSettings();
 	const suggestCompletion = settings.suggestCompletingTasksAfterMerge !== false;
 	const result = await pollTaskPrStatus(project, task, suggestCompletion, params.force !== false);
+	await refreshEarlierPullRequests(project, task, { force: params.force !== false }).catch((err) => {
+		log.warn("Earlier PR refresh failed", { taskId: task.id.slice(0, 8), error: String(err) });
+	});
 	const runtime = lifecycleActorRuntime(task.id);
 	if (result) runtime.prPending = result.found && result.ciStatus === "pending";
 	delete runtime.prNextDue;

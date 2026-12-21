@@ -58,6 +58,36 @@ export function recordPullRequestSighting(
 	return changed ? ledger : null;
 }
 
+/**
+ * Earlier PRs whose saved state may have moved on since the follow-up replaced them.
+ * MERGED never changes; CLOSED can be reopened, so only a forced refresh re-reads it.
+ */
+export function earlierPullRequestsToRefresh(task: Pick<Task, "prNumber" | "pullRequests">, includeClosed: boolean): number[] {
+	return (task.pullRequests ?? [])
+		.filter((entry) => entry.number !== task.prNumber)
+		.filter((entry) => entry.state !== "MERGED" && (includeClosed || entry.state !== "CLOSED"))
+		.map((entry) => entry.number);
+}
+
+/**
+ * The ledger with fresh GitHub states written onto its earlier PRs, or null when nothing
+ * changed. The current PR is left alone: its live poll owns that entry.
+ */
+export function applyEarlierPullRequestStates(
+	task: Pick<Task, "prNumber" | "pullRequests">,
+	states: ReadonlyMap<number, PullRequestSighting>,
+): TaskPullRequestRecord[] | null {
+	const ledger = [...(task.pullRequests ?? [])];
+	let changed = false;
+	for (const [number, sighting] of states) {
+		if (number === task.prNumber || sighting.number !== number) continue;
+		if (ledger.find((entry) => entry.number === number)?.state === "MERGED") continue;
+		if (!ledger.some((entry) => entry.number === number)) continue;
+		changed = upsert(ledger, sighting, "") || changed;
+	}
+	return changed ? ledger : null;
+}
+
 /** The finished PRs a follow-up replaced, newest first. */
 export function earlierPullRequests(task: Pick<Task, "prNumber" | "pullRequests"> & TaskWithStatus): TaskPullRequestRecord[] {
 	return (task.pullRequests ?? []).filter((entry) => entry.number !== task.prNumber).reverse().map((entry) => trustedRecord(task, entry));
