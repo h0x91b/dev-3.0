@@ -22,7 +22,7 @@ import { withoutTerminalSkills } from "./skills";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SubagentPool, subagentExtension } from "./subagents";
 import { branchForEdit, undoUnsentEdit } from "./edit";
-import { COMPACT_NOTICE_TYPE, COMPACT_RESUME, COMPACT_RESUME_TYPE, type CompactHandle, compactExtension } from "./compact-tool";
+import { COMPACT_NOTICE_TYPE, COMPACT_RESUME, COMPACT_RESUME_TYPE, type CompactGuard, type CompactHandle, compactExtension } from "./compact-tool";
 import { type HarnessContextLimits, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
 
@@ -376,7 +376,12 @@ export function startHarnessTurn(
 	let question: HarnessQuestion | null = null;
 	// A compaction the model asked for, running after its run settled: the turn reports once it ends.
 	let compaction: Promise<void> | null = null;
-	const compact: CompactHandle | null = request.subagent ? null : compactExtension((done) => (compaction = done));
+	// The guard reads pi's settings once the session has them; until then every request runs, as before.
+	let compactionSettings: CompactGuard["settings"] = () => undefined;
+	let cleanupQueued = () => false;
+	const compact: CompactHandle | null = request.subagent
+		? null
+		: compactExtension((done) => (compaction = done), { settings: (model) => compactionSettings(model), cleanupQueued: () => cleanupQueued() });
 	let parked: HarnessParkedCall[] | null = null;
 	// Each steer's pi message, by identity: pi emits that same object as it takes it into the conversation.
 	const steerIds = new WeakMap<object, string>();
@@ -599,6 +604,7 @@ export function startHarnessTurn(
 		const ownCompaction = (settingsManager.getGlobalSettings().compaction ?? {}) as OwnCompactionSettings;
 		const meterNow = meterLimits(request, limitsFor, ownCompaction);
 		const meterBefore = meterLimits(request, (modelKey, contextWindow) => limitsForModel(request.contextLimits, modelKey, { contextWindow, defaults: PRE_RECORD_CONTEXT_LIMITS, families: false }), ownCompaction);
+		compactionSettings = (model) => settingsManager.getCompactionSettings(model);
 		pinSettingsOverrides(settingsManager, {
 			...PI_PRIVACY_SETTINGS,
 			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
@@ -667,7 +673,7 @@ export function startHarnessTurn(
 				{ name: "mcp", factory: pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },
 				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: verifiedPartFactory(pi, part) as ExtensionFactory })),
 				// A subagent runs one short task: it has no long history to manage.
-				...(request.subagent ? [] : [{ name: CONTEXT_EXTENSION, factory: contextExtension() }]),
+				...(request.subagent ? [] : [{ name: CONTEXT_EXTENSION, factory: contextExtension((queued) => (cleanupQueued = queued)) }]),
 				...(compact ? [{ name: COMPACT_EXTENSION, factory: compact.factory }] : []),
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
 				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore }) },

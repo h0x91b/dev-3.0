@@ -569,10 +569,14 @@ interface ToolSessionContext {
 	sessionManager: { buildSessionProjection(): { entries: readonly ContextProjectedEntry[] } };
 }
 
-/** The context tools, and the boundary that commits what `context_edit` queued before the next model call. */
-export function contextExtension(): ExtensionFactory {
+/**
+ * The context tools, and the boundary that commits what `context_edit` queued before the next model call.
+ * `queue` gets whether anything is queued, so the compact guard never credits a saving pi has not committed.
+ */
+export function contextExtension(queue?: (queued: () => boolean) => void): ExtensionFactory {
 	return (pi) => {
 		let pending: ContextDraft[] = [];
+		queue?.(() => pending.length > 0);
 		pi.on("agent_start", () => {
 			pending = [];
 		});
