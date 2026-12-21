@@ -101,9 +101,11 @@ async function listExplorerDirectory(params: {
 		names.filter((name) => !HIDDEN_NAMES.has(name)).map(async (name) => {
 			const path = join(absDir, name);
 			try {
-				const linkTarget = (await lstat(path)).isSymbolicLink() ? await readlink(path) : undefined;
+				const own = await lstat(path);
+				const isLink = own.isSymbolicLink();
 				// `stat` follows symlinks, so a linked directory still expands.
-				const st = await stat(path);
+				const st = isLink ? await stat(path) : own;
+				const linkTarget = isLink ? await readlink(path) : undefined;
 				entries.push({
 					name,
 					path,

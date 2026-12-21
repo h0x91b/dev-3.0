@@ -530,7 +530,7 @@ export default function FileExplorer({
 					data-key={row.key}
 					onClick={() => activate(row)}
 					onContextMenu={(event) => openContextMenu(event, row)}
-					title={entry.linkTarget !== undefined ? `${entry.relPath} → ${entry.linkTarget}` : entry.relPath}
+					title={entry.relPath}
 					className={`flex h-6 cursor-pointer select-none items-center gap-1 pr-2 text-xs ${
 						isActive ? "bg-accent/15 text-fg" : "hover:bg-raised-hover"
 					} ${ignored ? "text-fg-muted" : ""}`}
@@ -544,10 +544,17 @@ export default function FileExplorer({
 					</span>
 					<span className="whitespace-nowrap">{entry.name}</span>
 					{entry.linkTarget !== undefined && (
-						<span className="flex-shrink-0 text-fg-muted" data-testid="explorer-symlink-mark">
-							<SymlinkGlyph />
-							<span className="sr-only">{t("fileExplorer.symlink")}</span>
-						</span>
+						// The target may be an absolute home path: an app tooltip can be streamer-masked, a native title cannot.
+						<Tooltip
+							content={t("fileExplorer.symlink")}
+							detail={<span className="font-mono break-all streamer-private" data-testid="explorer-symlink-target">{entry.linkTarget}</span>}
+							wide
+						>
+							<span className="flex-shrink-0 text-fg-muted" data-testid="explorer-symlink-mark" title="">
+								<SymlinkGlyph />
+								<span className="sr-only">{t("fileExplorer.symlink")}</span>
+							</span>
+						</Tooltip>
 					)}
 				</div>
 				{isOpen && dirState && dirState.status !== "ready" && !(dirState.status === "loading" && dirState.entries) &&

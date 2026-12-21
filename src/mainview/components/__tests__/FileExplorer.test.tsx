@@ -43,7 +43,7 @@ const TREE: Record<string, ExplorerEntry[]> = {
 	"": [
 		entry("src", "directory"),
 		entry("node_modules", "directory", true),
-		{ ...entry("skills", "directory"), linkTarget: "../shared/skills" },
+		{ ...entry("skills", "directory"), linkTarget: "/Users/someone/shared/skills" },
 		entry("README.md", "file"),
 	],
 	src: [entry("src/index.ts", "file"), entry("src/lib", "directory")],
@@ -152,15 +152,16 @@ describe("FileExplorerFrame", () => {
 		expect(screen.getByRole("treeitem", { name: /^src/ })).toHaveAttribute("aria-expanded", "true");
 	});
 
-	it("marks a symlink and names its target in the tooltip; plain entries get no mark", async () => {
+	it("marks a symlink and shows its target streamer-masked in the app tooltip, never in the native title", async () => {
 		setFileExplorerMode("pinned");
 		renderFrame();
 		const link = await screen.findByRole("treeitem", { name: /skills/ });
 		expect(link).toHaveAccessibleName(/skills.*Symlink/);
-		expect(link).toHaveAttribute("title", "skills → ../shared/skills");
-		expect(within(link).getByTestId("explorer-symlink-mark")).toBeInTheDocument();
+		expect(link).toHaveAttribute("title", "skills");
+		await userEvent.hover(within(link).getByTestId("explorer-symlink-mark"));
+		expect(await screen.findByRole("tooltip")).toHaveTextContent("/Users/someone/shared/skills");
+		expect(screen.getByTestId("explorer-symlink-target")).toHaveClass("streamer-private");
 		const plain = screen.getByRole("treeitem", { name: /README/ });
-		expect(plain).toHaveAttribute("title", "README.md");
 		expect(within(plain).queryByTestId("explorer-symlink-mark")).toBeNull();
 	});
 
