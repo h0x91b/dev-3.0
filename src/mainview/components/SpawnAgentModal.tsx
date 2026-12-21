@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { focusHarnessChat } from "../harness/chat-selection";
+import { requestComposerEntry } from "../harness/composer-entry-focus";
+import { harnessConversationKey } from "../../shared/harness-chats";
 import { DEV3_AGENT_ID, withoutDev3Agent } from "../../shared/dev3-agent";
 import { coordinatorDev3Mode } from "../../shared/coordinator-launch";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task } from "../../shared/types";
@@ -333,6 +335,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 		if (existing) toast.info(t("harness.migrateAlready"), { taskId: task.id });
 		trackEvent("migrate_to_dev3", { project_id: project.id, existing: !!existing });
 		spawnedRef.current = true;
+		requestComposerEntry(harnessConversationKey(task.id, chatId));
 		focusHarnessChat(task.id, chatId, existing ? undefined : nextInstruction);
 		onClose();
 	}
@@ -370,6 +373,8 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 					...(nextInstruction ? { prompt: nextInstruction } : {}),
 				});
 				spawnedRef.current = true;
+				// The chat shows once the host's task update lands, later than a click counts as opening it.
+				requestComposerEntry(harnessConversationKey(task.id, chatId));
 				focusHarnessChat(task.id, chatId, nextInstruction);
 				onClose();
 				return;
