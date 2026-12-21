@@ -85,6 +85,7 @@ const SCENARIOS = [
 	"context-edit",
 	"context-fold-block",
 	"context-fold-topic",
+	"abort-compact-fold",
 	"composer-commands",
 	"thinking-level",
 	"edit-message",
@@ -471,6 +472,83 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 				expect(out.transcript[0].topicFold).toEqual(expect.objectContaining({ messages: 8, userMessages: 2, kept: 1 }));
 				expect(out.transcript.some((message) => message.dropped)).toBe(false);
 				expect(out.transcript.slice(6).every((message) => message.topic === undefined)).toBe(true);
+			});
+		});
+
+		describe("folds after a stopped compact, and across a change of dev3's system text (seq 3046)", () => {
+			type Variant = {
+				outcomes: string[];
+				foldToolResults: string[];
+				foldRaw: string[][];
+				nextRaw: string[][];
+				userIds: string[];
+				folds: { kind: string; from: string; entries: string[]; keep: string[] }[];
+				edits: { targetId: string; dropped: boolean }[];
+				compactions: number;
+				notices: number;
+				resumes: number;
+				systemMessages: number;
+				summaryRequests: number;
+			};
+			type Out = Record<"none" | "inflight" | "before" | "complete" | "prior" | "notes" | "agentMessages" | "agentMessagesNotes", Variant> & {
+				late: { compactions: number; entries: number; entriesBefore: number };
+			};
+			const FOLDED_OUTPUT = /topic-afold-[12]-output-line/;
+			/** What a turn's first call after both folds sends: the two summaries with their kept words, none of the folded output. */
+			const expectBothFolded = (variant: Variant) => {
+				const turnId = (n: number) => variant.foldToolResults[0].match(new RegExp(`^\\[([^\\]]+)\\] turn · .* · afold-work ${n}$`, "m"))?.[1];
+				const [first, second] = [turnId(1), turnId(2)];
+				expect(first && second).toBeTruthy();
+				for (const call of [variant.foldRaw[3], variant.nextRaw[0]]) {
+					// Before the fold turn's prompt: its own listing still previews the output it folded.
+					const sent = call.slice(0, call.findIndex((message) => message.includes('"afold-fold'))).join("\n");
+					expect(sent).toContain("Done: first topic: wrote the parser");
+					expect(sent).toContain(`[User message ${first}:]\\nafold-work 1`);
+					expect(sent).toContain("Done: second topic: wrote the printer");
+					expect(sent).toContain(`[User message ${second}:]\\nafold-work 2`);
+					expect(FOLDED_OUTPUT.test(sent)).toBe(false);
+				}
+				expect(variant.folds.map((fold) => fold.keep)).toEqual([[first], [second]]);
+				expect(variant.foldToolResults[4]).toContain("The 4 messages of the folded topic, in order:");
+				expect(variant.foldToolResults[5]).toContain("The 4 messages of the folded topic, in order:");
+			};
+
+			it("folds in the same session after a compact stopped in flight, or before it started, with no resume and no second summary", () => {
+				const out = output<Out>("abort-compact-fold");
+				for (const name of ["inflight", "before", "prior"] as const) {
+					const variant = out[name];
+					expect(variant.outcomes.slice(-3)).toEqual(["aborted", "settled", "settled"]);
+					expect(variant.notices).toBe(1);
+					expect(variant.resumes).toBe(name === "prior" ? 1 : 0);
+					expect(variant.compactions).toBe(name === "prior" ? 1 : 0);
+					expect(variant.summaryRequests).toBe(name === "before" ? 0 : 1);
+					expectBothFolded(variant);
+				}
+				expectBothFolded(out.none);
+				// The stopped summary's answer, had it come late, changed nothing in the session.
+				expect(out.late).toEqual({ compactions: 0, entries: out.late.entriesBefore, entriesBefore: out.late.entriesBefore });
+			});
+
+			it("offers nothing from before a compaction that ran: that loss is the compaction's, not a fold's", () => {
+				const { complete } = output<Out>("abort-compact-fold");
+				expect(complete.compactions).toBe(1);
+				expect(complete.foldToolResults[0]).not.toContain("Finished turns, for context_fold");
+				expect(complete.folds).toEqual([]);
+			});
+
+			it("applies folds whose turns hold the system message pi records when the task's notes change, instead of queueing and dropping them", () => {
+				const { notes, agentMessages, agentMessagesNotes } = output<Out>("abort-compact-fold");
+				expect(notes.systemMessages).toBeGreaterThan(2);
+				expectBothFolded(notes);
+				// The coordinator's case: three peer messages with board snapshots, folded as one span with nothing kept.
+				for (const variant of [agentMessages, agentMessagesNotes]) {
+					expect(variant.folds).toHaveLength(1);
+					expect(variant.folds[0].entries).toHaveLength(12);
+					expect(variant.foldToolResults[2]).toContain("The 12 messages of the folded topic, in order:");
+					const call = variant.nextRaw[0];
+					expect(/topic-afold-[123]-output-line/.test(call.slice(0, call.findIndex((message) => message.includes('"afold-span'))).join("\n"))).toBe(false);
+				}
+				expect(agentMessagesNotes.edits.map((edit) => edit.targetId)).toEqual(agentMessagesNotes.folds[0].entries);
 			});
 		});
 

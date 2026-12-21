@@ -91,6 +91,7 @@ export const FAKE_MODELS = [
 	"fake-compact-ask",
 	"fake-compact-park",
 	"fake-steer",
+	"fake-afold",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -154,6 +155,12 @@ export const FAKE_FOLD_SUMMARY = "build log: 3,400 GET lines, all 200; nothing f
 /** `fake-topic`: the summary it folds turns 1-2 into, and the command each `topic-work <n>` turn runs. */
 export const FAKE_TOPIC_SUMMARY = { done: "added the retry to the uploader and its test", decided: "three attempts, no backoff", open: "the docs still say one attempt" };
 export const fakeTopicCommand = (n: string) => `for i in $(seq 1 400); do echo topic-${n}-output-line-$i; done`;
+/** `fake-afold`: what each of its two folds says, and the summary its compact writes. */
+export const FAKE_AFOLD_TOPICS = [
+	{ done: "first topic: wrote the parser", decided: "keep tabs", open: "nothing" },
+	{ done: "second topic: wrote the printer", decided: "no colours", open: "a flag for width" },
+];
+export const FAKE_AFOLD_SUMMARY = "Summary: two topics of work so far.";
 /** `fake-compact`: what it asks the summary to keep, and the summary it writes when pi asks for one. */
 export const FAKE_COMPACT_INSTRUCTIONS = "keep the open task list";
 export const FAKE_COMPACT_SUMMARY = "Summary: the user asked twice; nothing is open.";
@@ -364,6 +371,54 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 								: tools.length === 2
 									? toolCalls([{ name: "context_read", args: { id: `${from}/topic` } }])
 									: text("topic folded");
+			} else if (body.model === "fake-afold") {
+				// Abort-then-fold (seq 3046): `afold-work <n>` runs one bash call; `afold-compact[ slowly]` asks to compact;
+				// `afold-fold` lists, folds its first two finished turns in two separate calls, lists again and reads both back.
+				const prompt = messageText(messages[promptIndex]);
+				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
+				// A peer agent's message carries the command inside its envelope, beside a board snapshot.
+				const work = prompt.match(/(?:^|\n)afold-work (\S+)/)?.[1];
+				const turns = tools[0] ? [...messageText(tools[0]).matchAll(/^\[([^\]]+)\] turn · /gm)].map((match) => match[1]) : [];
+				// `afold-fold <a> <b>` folds the a-th and b-th finished turns it lists (default 0 and 1).
+				const picks = (prompt.match(/^afold-fold (\d+) (\d+)/) ?? ["", "0", "1"]).slice(1).map(Number);
+				const [first = "missing", second = "missing"] = picks.map((pick) => turns[pick]);
+				parts =
+					(body.tools ?? []).length === 0
+						? text(FAKE_AFOLD_SUMMARY)
+						: prompt.startsWith(RESUMED_PROMPT)
+							? text("nothing is left to do")
+							: work
+								? tools.length === 0
+									? toolCalls([{ name: "bash", args: { command: fakeTopicCommand(`afold-${work}`) } }])
+									: text(`work ${work} done`)
+								: prompt.startsWith("afold-compact")
+									? tools.length === 0
+										? toolCalls([{ name: "compact", args: { instructions: prompt.includes("slowly") ? FAKE_COMPACT_SLOW_INSTRUCTIONS : FAKE_COMPACT_INSTRUCTIONS } }])
+										: text("compact requested")
+									: prompt.startsWith("afold-span")
+										? // One fold over the first three finished turns, keeping nothing, then a read of it.
+											tools.length === 0
+											? toolCalls([{ name: "context_list", args: {} }])
+											: tools.length === 1
+												? toolCalls([{ name: "context_fold", args: { from: turns[0] ?? "missing", to: turns[2] ?? "missing", ...FAKE_AFOLD_TOPICS[0] } }])
+												: tools.length === 2
+													? toolCalls([{ name: "context_read", args: { id: `${turns[0] ?? "missing"}/topic` } }])
+													: text("folded the span")
+									: !prompt.startsWith("afold-fold")
+										? text("carrying on")
+										: tools.length === 0
+											? toolCalls([{ name: "context_list", args: {} }])
+											: tools.length === 1
+												? toolCalls([{ name: "context_fold", args: { from: first, to: first, ...FAKE_AFOLD_TOPICS[0], keep: [first] } }])
+												: tools.length === 2
+													? toolCalls([{ name: "context_fold", args: { from: second, to: second, ...FAKE_AFOLD_TOPICS[1], keep: [second] } }])
+													: tools.length === 3
+														? toolCalls([{ name: "context_list", args: {} }])
+														: tools.length === 4
+															? toolCalls([{ name: "context_read", args: { id: `${first}/topic` } }])
+															: tools.length === 5
+																? toolCalls([{ name: "context_read", args: { id: `${second}/topic` } }])
+																: text("folded both");
 			} else if (body.model === "fake-compact") {
 				// H10b: calls `compact` twice (the second is refused), then answers; a summary request has no tools.
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
@@ -505,9 +560,11 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			} else {
 				parts = toolCalls([{ name: "bash", args: { command: "echo hello-from-tool task=$DEV3_TASK_ID" } }]);
 			}
-			const slowSummary = body.model === "fake-compact" && (body.tools ?? []).length === 0 && messages.some((m) => messageText(m).includes(`Additional focus: ${FAKE_COMPACT_SLOW_INSTRUCTIONS}`));
+			const slowSummary = (body.model === "fake-compact" || body.model === "fake-afold") && (body.tools ?? []).length === 0 && messages.some((m) => messageText(m).includes(`Additional focus: ${FAKE_COMPACT_SLOW_INSTRUCTIONS}`));
 			const steerFinal = body.model === "fake-steer" && !afterTool && messageText(messages[promptIndex]).includes("final") && !messageText(messages[promptIndex]).startsWith("steer:");
-			const delay = body.model === "fake-slow" || slowSummary ? (options.slowMs ?? FAKE_SLOW_MS) : steerFinal ? FAKE_STEER_FINAL_MS : 0;
+			// `afold-compact hold`: the reply after the compact call waits, so a stop lands before the compaction starts.
+			const heldReply = body.model === "fake-afold" && (body.tools ?? []).length > 0 && afterTool && messageText(messages[promptIndex]).startsWith("afold-compact hold");
+			const delay = body.model === "fake-slow" || slowSummary || heldReply ? (options.slowMs ?? FAKE_SLOW_MS) : steerFinal ? FAKE_STEER_FINAL_MS : 0;
 			const gap = body.model === "fake-markdown" ? (options.markdownChunkMs ?? 0) : 0;
 			const stream = new ReadableStream({
 				async start(controller) {

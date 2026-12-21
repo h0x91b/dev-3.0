@@ -270,6 +270,16 @@ class ContextView {
 		return out;
 	}
 
+	/**
+	 * Whether a topic fold carries or drops this entry. pi edits only user, assistant and tool-result messages and custom
+	 * messages: a system message (dev3's system text changed between turns) stays where it is, or pi refuses the batch.
+	 */
+	inTopic(entry: ContextProjectedEntry): boolean {
+		if (entry.messages.length === 0) return false;
+		const role = this.role(entry.sourceEntry.id);
+		return role === "custom_message" || role === "user" || role === "assistant" || role === "toolResult";
+	}
+
 	/** Context positions of the user messages that start a turn, oldest first. */
 	turnStarts(entries: readonly ContextProjectedEntry[]): number[] {
 		return entries.flatMap((entry, index) => (entry.messages.length > 0 && entry.sourceEntry.type === "message" && entry.sourceEntry.message?.role === "user" ? [index] : []));
@@ -334,7 +344,7 @@ export interface TurnItem {
 function finishedTurns(entries: readonly ContextProjectedEntry[], view: ContextView): TurnItem[] {
 	const starts = view.turnStarts(entries);
 	const turns = starts.slice(0, -1).map((start, index) => {
-		const range = entries.slice(start, starts[index + 1]).filter((entry) => entry.messages.length > 0);
+		const range = entries.slice(start, starts[index + 1]).filter((entry) => view.inTopic(entry));
 		const first = range[0].messages[0] as { content?: unknown };
 		return {
 			id: range[0].sourceEntry.id,
@@ -693,8 +703,9 @@ export function planTopicFold(entries: readonly ContextProjectedEntry[], pending
 	if (toAt < fromAt) return refuse(`[${request.to}]: to comes before from`);
 	const next = starts.find((start) => start > toAt);
 	if (next === undefined) return refuse(`[${request.to}]: a topic must be finished, so it cannot reach into the turn you are in`);
-	const range = entries.slice(fromAt, next).filter((entry) => entry.messages.length > 0);
-	if (range.some((entry) => entry.sourceEntry.type !== "message" && entry.sourceEntry.type !== "custom_message")) return refuse("a compaction or a branch summary lies inside it");
+	const projected = entries.slice(fromAt, next).filter((entry) => entry.messages.length > 0);
+	if (projected.some((entry) => entry.sourceEntry.type !== "message" && entry.sourceEntry.type !== "custom_message")) return refuse("a compaction or a branch summary lies inside it");
+	const range = projected.filter((entry) => view.inTopic(entry));
 	const ids = range.map((entry) => entry.sourceEntry.id);
 	if (ids.some((id) => view.queued.has(id))) return refuse("it overlaps an edit queued in this run; fold it once that edit is in, from your next call");
 	const calls = new Set(range.flatMap((entry) => (entry.sourceEntry.message?.role === "assistant" ? toolCallIds(entry.sourceEntry.message.content) : [])));
