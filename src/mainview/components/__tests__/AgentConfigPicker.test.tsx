@@ -165,6 +165,21 @@ describe("AgentConfigPicker", () => {
 		expect(text(mode())).toBe("Bypass · X-High");
 	});
 
+	it("filters the open Model list by what the user types", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		render(<Harness initial={{ agentId: "builtin-claude", configId: "fable-bypass-xhigh" }} onChange={onChange} />);
+
+		await user.click(model());
+		const search = screen.getByPlaceholderText("Search models…");
+		await user.type(search, "opus");
+		const rows = screen.getAllByRole("option").map((o) => o.textContent?.trim());
+		expect(rows).toEqual(["Opus 4.8"]);
+
+		await user.keyboard("{Enter}");
+		expect(onChange).toHaveBeenLastCalledWith({ agentId: "builtin-claude", configId: "opus-bypass-xhigh" });
+	});
+
 	it("shows the field labels by default (Settings and single-picker dialogs)", () => {
 		render(<Harness initial={{ agentId: "builtin-claude", configId: "fable-auto-medium" }} />);
 		const label = document.querySelector('label[for="test-harness"]');
@@ -179,7 +194,7 @@ describe("AgentConfigPicker", () => {
 		expect(document.querySelector('label[for="test-model"]')?.className).toContain(
 			"[@container_(min-width:34rem)]:sr-only",
 		);
-		expect(screen.getByRole("combobox", { name: "Model" })).toBe(model());
+		expect(screen.getByRole("button", { name: "Model" })).toBe(model());
 	});
 
 	it("changing Mode updates only the config id", async () => {

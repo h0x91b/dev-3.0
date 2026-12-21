@@ -670,6 +670,9 @@ function AgentConfigPicker({
 						onChange={handleModelChange}
 						onOptionDisabledClick={handleGatedConfigClick}
 						growList
+						searchable
+						matchOn="label"
+						searchPlaceholder={t("launch.searchModels")}
 						renderOption={(option) => {
 							const offered = lockedByLabel.get(option.value);
 							const unavailableReason = unavailableByLabel.get(option.value);

@@ -782,7 +782,7 @@ describe("SpawnAgentModal — Migrate to dev3", () => {
 		const close = vi.fn();
 		renderMigrate(coordinator, close);
 		expect(await screen.findByRole("heading", { name: "Migrate to dev3 Agent" })).toBeInTheDocument();
-		expect(await screen.findByRole("combobox", { name: "Model" })).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "Model" })).toBeInTheDocument();
 		expect(screen.getByRole("combobox", { name: "Mode" })).toHaveTextContent("Bypass permissions");
 		expect(screen.queryByRole("combobox", { name: "Harness" })).toBeNull();
 		const submit = await screen.findByRole("button", { name: "Migrate to dev3 Agent" });

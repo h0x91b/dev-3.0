@@ -462,6 +462,7 @@ const kanban = {
 	"launch.lockedCaption": "{price}/M вместо {builtin}",
 	"launch.editModels": "Поменять модели в этом пресете",
 	"launch.connectProvider": "+ Подключить провайдера…",
+	"launch.searchModels": "Поиск моделей…",
 	"launch.modelUnavailable": "Недоступно",
 	"launch.modelUnavailableToast": "Установленный CLI не показывает эту модель для текущего аккаунта. Возможно, нужна более новая версия CLI или другой аккаунт, или модель снята с поддержки.",
 	"launch.modelNeedsCliUpdate": "Обновите Codex",
