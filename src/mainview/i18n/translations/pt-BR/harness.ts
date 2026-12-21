@@ -116,6 +116,8 @@ const harness = {
 	"harness.accountChangeFailed": "Não foi possível trocar a conta, nada mudou: {error}",
 	"harness.effortReset": "Usar o padrão",
 	"harness.effortResetTitle": "Voltar ao esforço da própria conta para este modelo",
+	"harness.effortDefaultIs": "Padrão ({level})",
+	"harness.effortNow": "Esforço: {level}",
 	"harness.settingsLabelEffort": "{model}, esforço {effort}, configurações",
 	"harness.meterFailed": "Uso indisponível",
 	"harness.meterTitle": "Esta sessão",

@@ -451,6 +451,28 @@ export interface HarnessComposerChoice {
 	model: HarnessModelRef | null;
 	/** Null: the account's default effort (its settings), else pi's. */
 	thinkingLevel: HarnessThinkingLevel | null;
+	/** What Default runs as on this account, from its settings.json; absent when dev3 cannot read them. */
+	effortDefaults?: HarnessEffortDefaults;
+}
+
+/** pi's `defaultThinkingLevel` and `modelThinkingLevels` (keyed `provider/id`) of an account's settings. */
+export interface HarnessEffortDefaults {
+	global: HarnessThinkingLevel | null;
+	models: Record<string, HarnessThinkingLevel>;
+}
+
+/** pi's own effort when no setting names one (`DEFAULT_THINKING_LEVEL`). */
+export const PI_DEFAULT_THINKING_LEVEL: HarnessThinkingLevel = "medium";
+
+/** The level Default runs on `model` (`thinkingLevelFor` in turn.ts), clamped to what the model offers; null without levels. */
+export function defaultEffortOf(
+	model: { provider: string; id: string; thinkingLevels?: readonly HarnessThinkingLevel[] } | undefined,
+	defaults: HarnessEffortDefaults | undefined,
+): HarnessThinkingLevel | null {
+	const levels = model?.thinkingLevels ?? [];
+	if (!model || levels.length === 0) return null;
+	const wanted = defaults?.models[`${model.provider}/${model.id}`] ?? defaults?.global ?? PI_DEFAULT_THINKING_LEVEL;
+	return clampEffort(wanted, levels);
 }
 
 export type HarnessAccountStatus = "ready" | "signed-out" | "removed" | "not-harness";

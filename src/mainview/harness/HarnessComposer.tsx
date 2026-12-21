@@ -1,12 +1,15 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { takeHandoffInstruction } from "./chat-selection";
 import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
+import { defaultEffortOf, HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
 import type { AgentSkillInfo } from "../../shared/types";
 import { useT, type TranslationKey } from "../i18n";
 import { api, getRpcConnectionState } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { _resetHarnessModels, cachedHarnessModels, loadHarnessModels } from "./model-lists";
+import { effortLabelKey } from "./effort-labels";
+import { nextModelOf, stepEffort } from "./effort-step";
+import { usePendingEffort } from "./usePendingEffort";
 import type { Route } from "../state";
 import { isMac, isRemote, isTouchPrimary } from "../utils/platform";
 import { matchesShortcut, paletteShortcutKeys } from "../keymap";
@@ -737,6 +740,22 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const chooseThinkingLevel = (level: HarnessThinkingLevel | null) => {
 		onThinkingLevel(level).catch((err) => setError(t("harness.effortChangeFailed", { error: String((err as Error)?.message ?? err) })));
 	};
+	// Shift+↑/↓ steps lead the saved level, so the chip and the next press never read a stale one.
+	const effortSteps = usePendingEffort(choice?.thinkingLevel ?? null);
+	const [effortSaid, setEffortSaid] = useState("");
+	const shownChoice = choice && effortSteps.current !== choice.thinkingLevel ? { ...choice, thinkingLevel: effortSteps.current } : choice;
+	/** One effort step for the next message; false when the model has no effort, so the key keeps selecting text. */
+	const stepEffortBy = (direction: 1 | -1): boolean => {
+		const model = nextModelOf(choice, models);
+		const levels = model?.thinkingLevels ?? [];
+		if (!choice || levels.length <= 1) return false;
+		const level = stepEffort(levels, effortSteps.latest.current, defaultEffortOf(model, choice.effortDefaults), direction);
+		if (level !== undefined && effortSteps.pick(level)) {
+			chooseThinkingLevel(level);
+			setEffortSaid(t("harness.effortNow", { level: t(effortLabelKey(level)) }));
+		}
+		return true;
+	};
 	// The chip needs the model's name, window and effort levels: listed once per account, then on each open.
 	useEffect(() => {
 		if (choice && !cachedHarnessModels(choice.accountId)) void loadModels();
@@ -1181,6 +1200,13 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			stashOrRestore();
 			return;
 		}
+		if (writable && !e.nativeEvent.isComposing) {
+			const direction = matchesShortcut(e.nativeEvent, "harness-effort-up", { typing: false }) ? 1 : matchesShortcut(e.nativeEvent, "harness-effort-down", { typing: false }) ? -1 : 0;
+			if (direction && stepEffortBy(direction)) {
+				e.preventDefault();
+				return;
+			}
+		}
 		// Tab with a draft while the agent works: the message waits for after this run. An empty box keeps Tab for focus.
 		if (steering && !e.nativeEvent.isComposing && matchesShortcut(e.nativeEvent, "harness-queue", { typing: false })) {
 			e.preventDefault();
@@ -1345,6 +1371,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 					<div className="px-1 pt-1 empty:hidden">
 						<AttachmentTray images={images} pastes={pastes} refused={[...new Set([...refused, ...overAttachments, ...(overLimit ? ["messageTotal" as const] : [])])]} tooBig={tooBig} blindModel={blindModel} onRemoveImage={removeImage} onRemovePaste={removePaste} />
 					</div>
+					<span className="sr-only" aria-live="polite" data-testid="harness-effort-announce">
+						{effortSaid}
+					</span>
 					<textarea
 						ref={inputRef}
 						rows={1}
@@ -1399,7 +1428,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								/>
 								<HarnessSettingsChip
 									account={account}
-									choice={choice}
+									choice={shownChoice}
 									accounts={accounts}
 									onAccount={chooseAccount}
 									models={models}

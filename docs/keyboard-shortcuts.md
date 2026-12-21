@@ -39,6 +39,7 @@ this page and the website all read from it.
 | Stop dev3 Agent's running turn (focus in its conversation) | Esc | Esc |
 | Steer the working dev3 Agent: it reads your message after its current step | ↵ | Enter |
 | Queue your message for after dev3 Agent's run (while it works) | ⇥ | Tab |
+| Raise / lower the effort one step for the next message (dev3 Agent message box; models with effort levels) | ⇧↑ / ⇧↓ | Shift+↑ / Shift+↓ |
 | Move a queued message up / down (focused row of the dev3 Agent "Up next" tray) | ⌥↑ / ⌥↓ | Alt+↑ / Alt+↓ |
 | Steer or send a queued message now (focused row of the dev3 Agent "Up next" tray) | ⌘↵ | Ctrl+Enter |
 | Preview a queued message's images and pasted text (focused row of the dev3 Agent "Up next" tray) | Space | Space |

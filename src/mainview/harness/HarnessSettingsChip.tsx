@@ -1,13 +1,14 @@
 import type { Dev3Mode } from "../../shared/dev3-agent";
 import { HarnessPermissions } from "./HarnessPermissions";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import type { HarnessAccountStatus, HarnessComposerAccount, HarnessComposerChoice, HarnessModelOption, HarnessModelRef, HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { defaultEffortOf, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerChoice, type HarnessModelOption, type HarnessModelRef, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { HarnessSignInKind } from "../../shared/harness-accounts";
 import { useT } from "../i18n";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
 import { formatTokens } from "./composer-commands";
 import { effortLabelKey } from "./effort-labels";
 import { EffortSlider } from "./EffortSlider";
+import { nextModelOf } from "./effort-step";
 import type { AccountSwitchPlan } from "./account-switch";
 import HarnessAccountName from "./HarnessAccountName";
 import HarnessModelList from "./HarnessModelList";
@@ -126,8 +127,7 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 	useEffect(() => overlayKit().scheduleReposition(), [view, models, choice, running, mode, modeLocked, switched]);
 
 	const picked = modelInfo(models, choice?.model);
-	// The model the next turn runs: the pick, else the launch default, which `listHarnessModels` puts first.
-	const next = choice?.model ? picked : choice ? models?.[0] : undefined;
+	const next = nextModelOf(choice, models);
 	const modelName = !choice
 		? t("harness.accountChoose")
 		: choice.model
@@ -291,7 +291,7 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 						{next && levels.length > 1 && (
 							<>
 								<hr />
-								<EffortSlider levels={levels} value={effortLevel} onChange={(level) => onThinkingLevel(level)} titleId={`${panelId}-effort`} sliderRef={effortRef} />
+								<EffortSlider levels={levels} value={effortLevel} fallback={defaultEffortOf(next, choice?.effortDefaults)} onChange={(level) => onThinkingLevel(level)} titleId={`${panelId}-effort`} sliderRef={effortRef} />
 							</>
 						)}
 						{next && levels.length <= 1 && (

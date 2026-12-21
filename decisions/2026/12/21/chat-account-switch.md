@@ -33,13 +33,18 @@ choice change.
 - The main turn refuses a model whose provider the account is not signed in for (as subagents already did).
 - The transcript marks where the account changed (`runAccounts`, `accountDividers`).
 - Effort is one `role="slider"` over the model's own levels, lowest to highest, ends labelled; Default is a Reset beside
-  the title and shows no thumb. From Default the first arrow lands on medium (else the middle level).
+  the title and shows no thumb, only a mark where Default runs. Steps from Default start at that level: the account's
+  `modelThinkingLevels` / `defaultThinkingLevel` (sent as `choice.effortDefaults`), else pi's medium, clamped like pi.
+- Shift+↑/↓ in the message box steps the same effort (keymap `harness-effort-up/down`, exact modifiers, not while
+  composing or with the suggestion menu open). A model with no levels keeps the keys for selecting text.
+  `usePendingEffort` makes the newest pick lead the RPC-saved level, so held keys never step from a stale one.
 
 ## 4. Risks
 
 - Stripping reasoning costs older turns' reasoning continuity and one prompt-cache miss after a switch.
 - `/usage` prices the whole session by the current account's subscriptions; per-turn stats are exact.
 - An older build that opens a switched conversation does not strip and may replay the other account's reasoning.
+- Shift+↑/↓ no longer extends a text selection by a line while the model has effort levels; the keys are remappable.
 
 ## 5. Alternatives considered
 

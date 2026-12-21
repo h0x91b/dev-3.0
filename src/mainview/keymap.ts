@@ -256,6 +256,9 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	// While the agent works: Enter steers it at its next step, Tab (with a draft) queues for after the run.
 	{ id: "harness-steer", primary: [], display: { mac: "↵", other: "Enter" }, remappable: false, fixedReasonKey: "keymap.fixed.composerSend", descKey: "keymap.shortcut.harnessSteer", category: "create", conflictGroup: "harness-composer" },
 	{ id: "harness-queue", primary: [{ code: "Tab", mods: [] }], descKey: "keymap.shortcut.harnessQueue", category: "create", conflictGroup: "harness-composer" },
+	// Steps the next message's effort through the model's own levels, clamped at both ends.
+	{ id: "harness-effort-up", primary: [{ code: "ArrowUp", mods: ["Shift"] }], descKey: "keymap.shortcut.harnessEffortUp", category: "create", conflictGroup: "harness-composer" },
+	{ id: "harness-effort-down", primary: [{ code: "ArrowDown", mods: ["Shift"] }], descKey: "keymap.shortcut.harnessEffortDown", category: "create", conflictGroup: "harness-composer" },
 	// A focused row of the "Up next" tray.
 	{ id: "harness-queue-move-up", primary: [{ code: "ArrowUp", mods: ["Alt"] }], descKey: "keymap.shortcut.harnessQueueMoveUp", category: "create", conflictGroup: "harness-composer" },
 	{ id: "harness-queue-flush-row", primary: [mod("Enter")], descKey: "keymap.shortcut.harnessQueueFlushRow", category: "create", conflictGroup: "harness-composer" },

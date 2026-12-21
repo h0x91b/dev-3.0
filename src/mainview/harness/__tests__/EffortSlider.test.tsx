@@ -38,4 +38,14 @@ describe("EffortSlider while its saves are in flight", () => {
 		act(() => vi.advanceTimersByTime(3_000));
 		expect(slider.getAttribute("aria-valuenow")).toBe("4");
 	});
+
+	it("steps from the level Default runs and marks it on the track", () => {
+		const onChange = vi.fn();
+		render(<EffortSlider levels={LEVELS} value={null} fallback="low" onChange={onChange} titleId="effort" />);
+		const slider = screen.getByRole("slider");
+		expect(slider.getAttribute("aria-valuenow")).toBe("2");
+		expect(screen.getByTestId("harness-effort-default-mark")).toBeInTheDocument();
+		fireEvent.keyDown(slider, { key: "ArrowLeft" });
+		expect(onChange).toHaveBeenLastCalledWith("minimal");
+	});
 });

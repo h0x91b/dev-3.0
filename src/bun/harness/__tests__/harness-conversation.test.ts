@@ -3946,6 +3946,11 @@ describe("switching a conversation's account", () => {
 		});
 	};
 
+	it("carries what Default runs as on the chat's account, so the composer steps from the real level", async () => {
+		const built = service({ effortDefaults: (accountId) => ({ global: accountId === "acc-1" ? "low" : "high", models: { "openai/gpt-a": "off" } }) }, accounts, "acc-1", { models });
+		expect((await built.conversations.composer(task)).choice?.effortDefaults).toEqual({ global: "low", models: { "openai/gpt-a": "off" } });
+	});
+
 	it("lists every account and stores the account, model and effort in one write, recording the switch", async () => {
 		const conversations = switching();
 		expect((await conversations.composer(task)).accounts?.map((account) => account.id)).toEqual(["acc-1", "acc-2", "acc-3"]);

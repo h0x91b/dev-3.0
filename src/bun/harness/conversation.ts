@@ -18,6 +18,7 @@ import type {
 	HarnessModelOption,
 	HarnessThinkingLevel,
 	HarnessUsage,
+	HarnessEffortDefaults,
 	HarnessModelRef,
 	HarnessStreamBlock,
 	HarnessInboxOrigin,
@@ -432,6 +433,8 @@ export interface ConversationDeps {
 	contextLimits?: (accountId: string) => HarnessContextLimitsSetting | null;
 	/** The account's startup model (its settings.json), when set. */
 	defaultModel: (accountId: string) => HarnessModelRef | null;
+	/** What Default runs as on the account (its settings.json); absent, the composer steps from pi's default. */
+	effortDefaults?: (accountId: string) => HarnessEffortDefaults;
 	/** The account's agent dir and env. */
 	account: (accountId: string) => Promise<HarnessAccount>;
 	/** The account's sign-ins (provider and type only), to leave a subscription's list-price cost out of `/usage`. */
@@ -589,7 +592,8 @@ export class HarnessConversations {
 		if (status !== "ready") return { ...permissions, account, choice: null, accounts };
 		const model = parseDev3ConfigId(task.configId)?.model ?? this.deps.defaultModel(accountId);
 		const thinkingLevel = isHarnessThinkingLevel(task.harnessThinkingLevel) ? task.harnessThinkingLevel : null;
-		return { ...permissions, account, choice: { accountId, model, thinkingLevel }, accounts };
+		const effortDefaults = this.deps.effortDefaults?.(accountId);
+		return { ...permissions, account, choice: { accountId, model, thinkingLevel, ...(effortDefaults ? { effortDefaults } : {}) }, accounts };
 	}
 
 	/** The first turn fixes an unfixed variant on the account it runs on: a later default change never moves it. */

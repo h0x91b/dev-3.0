@@ -1,23 +1,24 @@
-import { type KeyboardEvent, type PointerEvent, type Ref, useEffect, useRef, useState } from "react";
-import { HARNESS_THINKING_LEVELS, type HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { type KeyboardEvent, type PointerEvent, type Ref, useState } from "react";
+import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
 import { effortLabelKey } from "./effort-labels";
+import { sortedLevels, stepEffort } from "./effort-step";
 import { POPOVER_TOUCH_TARGET } from "./touch-target";
+import { usePendingEffort } from "./usePendingEffort";
 
 interface EffortSliderProps {
 	/** What the model offers; shown lowest to highest whatever order they came in. */
 	levels: readonly HarnessThinkingLevel[];
 	/** The pick; null is Default, which the slider shows with no thumb. A level the model lacks reads as Default. */
 	value: HarnessThinkingLevel | null;
+	/** What Default runs as on this model (`defaultEffortOf`): marked on the track, and where steps from Default start. */
+	fallback?: HarnessThinkingLevel | null;
 	onChange: (level: HarnessThinkingLevel | null) => void;
 	titleId: string;
 	sliderRef?: Ref<HTMLDivElement>;
 }
 
-/** How long a pick may wait for its saved level before the slider shows the saved one again (a failed save). */
-const PENDING_MS = 3000;
-
-/** Steps from Default start here: the model's medium, else its middle level. */
+/** Steps from Default start here when its level is unknown: the model's medium, else its middle level. */
 function anchorOf(levels: readonly HarnessThinkingLevel[]): number {
 	const medium = levels.indexOf("medium");
 	return medium >= 0 ? medium : Math.floor((levels.length - 1) / 2);
@@ -29,61 +30,54 @@ const at = (index: number, count: number) => `calc(0.5rem + (100% - 1rem) * ${co
 /**
  * The composer's effort control: one stepped slider from the model's lowest level to its highest, labelled at both
  * ends, the pick named above it. Default (the account's own level) is no step of its own: it has a Reset beside the
- * title, and the slider then shows no thumb (`decisions/2026/12/21/chat-account-switch.md`).
+ * title, and the slider then shows no thumb, only a mark where Default runs (`decisions/2026/12/21/chat-account-switch.md`).
  */
-export function EffortSlider({ levels, value, onChange, titleId, sliderRef }: EffortSliderProps) {
+export function EffortSlider({ levels, value, fallback = null, onChange, titleId, sliderRef }: EffortSliderProps) {
 	const t = useT();
-	const steps = [...levels].sort((a, b) => HARNESS_THINKING_LEVELS.indexOf(a) - HARNESS_THINKING_LEVELS.indexOf(b));
-	// The saved level comes back over RPC; until it does, the last pick leads, or held arrow keys would lose steps.
-	const [pending, setPending] = useState<{ level: HarnessThinkingLevel | null } | null>(null);
-	useEffect(() => {
-		if (pending && pending.level === value) setPending(null);
-	}, [pending, value]);
-	useEffect(() => {
-		if (!pending) return;
-		const giveUp = setTimeout(() => setPending(null), PENDING_MS);
-		return () => clearTimeout(giveUp);
-	}, [pending]);
-	const current = pending ? pending.level : value;
+	const steps = sortedLevels(levels);
+	const effort = usePendingEffort(value);
+	const current = effort.current;
 	const picked = current === null ? -1 : steps.indexOf(current);
-	// Keys that land before React re-renders still step from the newest pick.
-	const latest = useRef(current);
-	latest.current = current;
+	const fallbackAt = fallback ? steps.indexOf(fallback) : -1;
 	// While a pointer drags, the thumb follows it and the pick is sent once, on release.
 	const [dragging, setDragging] = useState<number | null>(null);
 	const shown = dragging ?? picked;
 	const last = steps.length - 1;
-	const valueText = t(effortLabelKey(shown >= 0 ? steps[shown] : null));
+	const valueText =
+		shown < 0 && fallbackAt >= 0 ? t("harness.effortDefaultIs", { level: t(effortLabelKey(steps[fallbackAt])) }) : t(effortLabelKey(shown >= 0 ? steps[shown] : null));
 
 	const pick = (index: number | null) => {
 		const level = index === null ? null : steps[index];
-		if (level === latest.current) return;
-		latest.current = level;
-		setPending({ level });
-		onChange(level);
+		if (effort.pick(level)) onChange(level);
 	};
 	const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-		const index = latest.current === null ? -1 : steps.indexOf(latest.current);
+		const index = effort.latest.current === null ? -1 : steps.indexOf(effort.latest.current);
 		const from = index >= 0 ? index : null;
-		const anchor = anchorOf(steps);
-		const next: Record<string, () => number | null> = {
-			ArrowRight: () => (from === null ? anchor : Math.min(last, from + 1)),
-			ArrowUp: () => (from === null ? anchor : Math.min(last, from + 1)),
-			PageUp: () => (from === null ? anchor : Math.min(last, from + 1)),
-			ArrowLeft: () => (from === null ? anchor : Math.max(0, from - 1)),
-			ArrowDown: () => (from === null ? anchor : Math.max(0, from - 1)),
-			PageDown: () => (from === null ? anchor : Math.max(0, from - 1)),
+		// From Default: one step from the level Default runs, or, unknown, onto the model's middle.
+		const step = (direction: 1 | -1) => () => {
+			if (from === null && fallbackAt < 0) return anchorOf(steps);
+			const level = stepEffort(steps, effort.latest.current, fallback, direction);
+			return level === undefined ? (from ?? undefined) : steps.indexOf(level);
+		};
+		const next: Record<string, () => number | null | undefined> = {
+			ArrowRight: step(1),
+			ArrowUp: step(1),
+			PageUp: step(1),
+			ArrowLeft: step(-1),
+			ArrowDown: step(-1),
+			PageDown: step(-1),
 			Home: () => 0,
 			End: () => last,
 			Delete: () => null,
 			Backspace: () => null,
 		};
-		const step = next[e.key];
-		if (!step) return;
+		const move = next[e.key];
+		if (!move) return;
 		// The kit's panel moves focus on Up/Down: run first (capture) and keep the key from it, as the model radios do.
 		e.preventDefault();
 		e.stopPropagation();
-		pick(step());
+		const to = move();
+		if (to !== undefined) pick(to);
 	};
 	const nearest = (e: PointerEvent<HTMLDivElement>) => {
 		const box = e.currentTarget.getBoundingClientRect();
@@ -119,7 +113,7 @@ export function EffortSlider({ levels, value, onChange, titleId, sliderRef }: Ef
 				aria-labelledby={titleId}
 				aria-valuemin={0}
 				aria-valuemax={last}
-				aria-valuenow={shown >= 0 ? shown : anchorOf(steps)}
+				aria-valuenow={shown >= 0 ? shown : fallbackAt >= 0 ? fallbackAt : anchorOf(steps)}
 				aria-valuetext={valueText}
 				aria-orientation="horizontal"
 				onKeyDownCapture={onKeyDown}
@@ -158,6 +152,14 @@ export function EffortSlider({ levels, value, onChange, titleId, sliderRef }: Ef
 						style={{ insetInlineStart: at(index, steps.length) }}
 					/>
 				))}
+				{shown < 0 && fallbackAt >= 0 && (
+					<span
+						aria-hidden="true"
+						className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-fg-3 bg-elevated rtl:translate-x-1/2"
+						style={{ insetInlineStart: at(fallbackAt, steps.length) }}
+						data-testid="harness-effort-default-mark"
+					/>
+				)}
 				{shown >= 0 && (
 					<span
 						aria-hidden="true"

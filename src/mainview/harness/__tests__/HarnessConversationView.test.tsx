@@ -2944,8 +2944,10 @@ describe("composer commands and skills (H8 item 6)", () => {
 			await screen.findByTestId("harness-composer");
 			fireEvent.click(screen.getByTestId("harness-settings-chip"));
 			await waitFor(() => expect(slider()).toBeInTheDocument());
-			expect(slider()).toHaveAttribute("aria-valuetext", "Default");
+			// pi's medium clamps up to High on this model: that is what Default runs.
+			expect(slider()).toHaveAttribute("aria-valuetext", "Default (High)");
 			expect(screen.queryByTestId("harness-effort-thumb")).toBeNull();
+			expect(screen.getByTestId("harness-effort-default-mark")).toBeInTheDocument();
 			const chip = screen.getByTestId("harness-settings-chip");
 			expect(chip).toHaveAccessibleName("Fake, settings");
 			expect(chip).not.toHaveTextContent("·");
@@ -2976,8 +2978,10 @@ describe("composer commands and skills (H8 item 6)", () => {
 			// The kit caps the panel at the height it measured: a saved choice places it again.
 			const reposition = vi.spyOn(overlayKit(), "scheduleReposition");
 			slider().focus();
-			// From Default the first step lands on the middle level, never on an end by surprise.
+			// From Default a step starts at the level Default runs (High here): up has nowhere to go, down is Low.
 			fireEvent.keyDown(slider(), { key: "ArrowRight" });
+			expect(request.setHarnessThinkingLevel).not.toHaveBeenCalled();
+			fireEvent.keyDown(slider(), { key: "ArrowLeft" });
 			expect(request.setHarnessThinkingLevel).toHaveBeenLastCalledWith({ ...ids, level: "low" });
 			await waitFor(() => expect(slider()).toHaveAttribute("aria-valuetext", "Low"));
 			fireEvent.keyDown(slider(), { key: "ArrowUp" });
@@ -3002,11 +3006,76 @@ describe("composer commands and skills (H8 item 6)", () => {
 			await waitFor(() => expect(slider()).toHaveAttribute("aria-valuetext", "Off"));
 			fireEvent.click(screen.getByTestId("harness-effort-reset"));
 			expect(request.setHarnessThinkingLevel).toHaveBeenLastCalledWith({ ...ids, level: null });
-			await waitFor(() => expect(slider()).toHaveAttribute("aria-valuetext", "Default"));
+			await waitFor(() => expect(slider()).toHaveAttribute("aria-valuetext", "Default (High)"));
 			expect(screen.getByTestId("harness-settings-chip")).toHaveAttribute("aria-expanded", "true");
 			// A 44px target on touch, like the chip (review 2678 S3).
 			expect(slider().className).toContain("max-sm:h-[44px]");
 			expect(slider().className).toContain("[@media(pointer:coarse)]:h-[44px]");
+		});
+
+		describe("Shift+↑/↓ in the message box", () => {
+			const shift = (key: "ArrowUp" | "ArrowDown", extra: Record<string, unknown> = {}) => fireEvent.keyDown(input(), { key, code: key, shiftKey: true, ...extra });
+			const levelsAsked = () => request.setHarnessThinkingLevel.mock.calls.map(([params]) => (params as { level: string | null }).level);
+
+			it("steps one level per press from the level Default runs, clamps at the ends, and keeps the draft and caret", async () => {
+				request.listHarnessModels.mockResolvedValue([reasoning]);
+				request.setHarnessThinkingLevel.mockImplementation(async ({ level }: { level: string | null }) => composerWith(level));
+				renderView();
+				await screen.findByTestId("harness-composer");
+				await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalled());
+				input().focus();
+				type("half a thought");
+				input().setSelectionRange(4, 4);
+				// Default runs High here (pi's medium, clamped up): up has nowhere to go and is still kept from the text.
+				expect(shift("ArrowUp")).toBe(false);
+				expect(request.setHarnessThinkingLevel).not.toHaveBeenCalled();
+				// Two presses before any save answers: the second steps from the first, not from the stale saved level.
+				shift("ArrowDown");
+				shift("ArrowDown");
+				expect(levelsAsked()).toEqual(["low", "off"]);
+				expect(shift("ArrowDown")).toBe(false);
+				expect(levelsAsked()).toEqual(["low", "off"]);
+				await waitFor(() => expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("· Off"));
+				expect(screen.getByTestId("harness-effort-announce")).toHaveTextContent("Effort: Off");
+				shift("ArrowUp");
+				expect(levelsAsked()).toEqual(["low", "off", "low"]);
+				expect(input()).toHaveValue("half a thought");
+				expect(input().selectionStart).toBe(4);
+				expect(input()).toHaveFocus();
+			});
+
+			it("starts from the account's own default effort when its settings name one", async () => {
+				request.listHarnessModels.mockResolvedValue([reasoning]);
+				request.getHarnessConversation.mockResolvedValue(conversation({ composer: { ...conversation().composer, choice: { ...choice, effortDefaults: { global: "high", models: { "fake/fake-markdown": "low" } } } } }));
+				request.setHarnessThinkingLevel.mockImplementation(async ({ level }: { level: string | null }) => composerWith(level));
+				renderView();
+				await screen.findByTestId("harness-composer");
+				await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalled());
+				shift("ArrowUp");
+				expect(levelsAsked()).toEqual(["high"]);
+			});
+
+			it("leaves the keys alone with another modifier, while composing, or on a model without effort", async () => {
+				request.listHarnessModels.mockResolvedValue([reasoning]);
+				renderView();
+				await screen.findByTestId("harness-composer");
+				await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalled());
+				expect(shift("ArrowDown", { altKey: true })).toBe(true);
+				expect(shift("ArrowDown", { ctrlKey: true })).toBe(true);
+				expect(shift("ArrowDown", { metaKey: true })).toBe(true);
+				expect(shift("ArrowDown", { isComposing: true })).toBe(true);
+				expect(fireEvent.keyDown(input(), { key: "ArrowDown", code: "ArrowDown" })).toBe(true);
+				expect(request.setHarnessThinkingLevel).not.toHaveBeenCalled();
+			});
+
+			it("keeps Shift+↑/↓ for selecting text on a model without effort levels", async () => {
+				request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake" }]);
+				renderView();
+				await screen.findByTestId("harness-composer");
+				await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalled());
+				expect(shift("ArrowUp")).toBe(true);
+				expect(request.setHarnessThinkingLevel).not.toHaveBeenCalled();
+			});
 		});
 
 		it("offers the levels of the launch default when the task picked no model (review 2678 S2)", async () => {

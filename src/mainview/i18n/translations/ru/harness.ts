@@ -118,6 +118,8 @@ const harness = {
 	"harness.accountChangeFailed": "Не удалось сменить аккаунт, ничего не изменилось: {error}",
 	"harness.effortReset": "По умолчанию",
 	"harness.effortResetTitle": "Вернуть уровень, который аккаунт задаёт для этой модели",
+	"harness.effortDefaultIs": "По умолчанию ({level})",
+	"harness.effortNow": "Рассуждения: {level}",
 	"harness.settingsLabelEffort": "{model}, рассуждения: {effort}, настройки",
 	"harness.meterFailed": "Расход недоступен",
 	"harness.meterTitle": "Эта сессия",
