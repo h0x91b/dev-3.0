@@ -842,7 +842,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	};
 
 	const stop = () => {
-		api.request.abortHarnessTurn({ projectId, taskId }).catch((err) => setError(String((err as Error)?.message ?? err)));
+		api.request.abortHarnessTurn({ projectId, taskId, runId: runningRunId ?? undefined }).catch((err) => setError(String((err as Error)?.message ?? err)));
 	};
 
 	const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1172,7 +1172,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 					</span>
 				)}
 				{error && (
-					<p id="harness-send-error" role="status" className="text-xs text-danger" data-testid="harness-send-error">
+					<p id="harness-send-error" role="alert" className="text-sm text-danger-strong [overflow-wrap:anywhere]" data-testid="harness-send-error">
 						{error}
 					</p>
 				)}

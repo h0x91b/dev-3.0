@@ -85,7 +85,13 @@ interface TurnStatusProps {
 export function TurnStatus({ label, stats, receivedAt }: TurnStatusProps) {
 	const t = useT();
 	useSecondTick();
-	const time = (stats ? workMs(stats) : 0) + performance.now() - receivedAt;
+	const elapsed = performance.now() - receivedAt;
+	const time = (stats ? workMs(stats) : 0) + elapsed;
+	const retry = stats?.phase?.kind === "retrying" ? stats.phase : null;
+	const remaining = retry && (retry.dueAt ? retry.dueAt - Date.now() : retry.delayMs - elapsed);
+	const countdown = retry && t("harness.activityRetrying", {
+		attempt: String(retry.attempt), max: String(retry.maxAttempts), seconds: String(Math.max(0, Math.ceil((remaining ?? 0) / 1000))),
+	});
 	return (
 		<p
 			className={`flex ${HARNESS_FIT} items-center gap-3 rounded-[10px] bg-accent/[0.08] px-3 py-2 text-sm-plus tabular-nums`}
@@ -94,8 +100,8 @@ export function TurnStatus({ label, stats, receivedAt }: TurnStatusProps) {
 		>
 			<HarnessIcon name="timer" className="size-3.5 shrink-0 text-accent motion-safe:animate-pulse" />
 			{/* Only the label is announced: a screen reader hears the phase change, never the seconds. */}
-			<span role="status" className="min-w-0 truncate font-semibold text-fg" data-testid="harness-working-label">
-				{label}
+			<span role="status" className="min-w-0 font-semibold text-fg" data-testid="harness-working-label">
+				{countdown ? <><span aria-hidden="true">{countdown}</span><span className="sr-only">{label}</span></> : label}
 			</span>
 			<span aria-hidden="true" className="shrink-0 whitespace-nowrap text-fg-2" data-testid="harness-working-figures">
 				{formatClock(time)}

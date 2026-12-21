@@ -23,6 +23,7 @@ const request = vi.hoisted(() => ({
 	answerHarnessQuestion: vi.fn(),
 	decideHarnessApproval: vi.fn(),
 	abortHarnessTurn: vi.fn(),
+	retryHarnessTurn: vi.fn(),
 	listHarnessModels: vi.fn(),
 	setHarnessModel: vi.fn(),
 	setHarnessThinkingLevel: vi.fn(),
@@ -477,7 +478,7 @@ describe("HarnessConversationView", () => {
 		expect(screen.queryByText(/LEAK/)).toBeNull();
 
 		fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-		expect(request.abortHarnessTurn).toHaveBeenCalledWith(ids);
+		expect(request.abortHarnessTurn).toHaveBeenCalledWith({ ...ids, runId: "run-1" });
 
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({
@@ -580,14 +581,16 @@ describe("HarnessConversationView", () => {
 		it("leaves the composer empty when the prompt was sent, failed or not", async () => {
 			await sendAndWaitForClear("this one ran");
 			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "provider down" });
-			await screen.findByTestId("harness-turn-end");
+			expect(screen.queryByTestId("harness-turn-end")).toBeNull();
+			expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
 			expect(input().value).toBe("");
 		});
 
 		it("never restores a message this window did not send", async () => {
 			await sendAndWaitForClear("mine");
 			push({ runId: "run-other", kind: "turn-ended", outcome: "error", notRun: true });
-			await screen.findByTestId("harness-turn-end");
+			expect(screen.queryByTestId("harness-turn-end")).toBeNull();
+			expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
 			expect(input().value).toBe("");
 		});
 	});
@@ -613,7 +616,7 @@ describe("HarnessConversationView", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9" }));
 		renderView();
 		fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
-		expect(request.abortHarnessTurn).toHaveBeenCalledWith(ids);
+		expect(request.abortHarnessTurn).toHaveBeenCalledWith({ ...ids, runId: "run-9" });
 		expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
 	});
 
@@ -1157,20 +1160,20 @@ describe("HarnessConversationView tools and thinking", () => {
 	});
 });
 
+const figures = (over: Partial<HarnessTurnStats> = {}): HarnessTurnStats => ({
+	elapsedMs: 42_000,
+	waitedMs: 0,
+	modelCalls: 2,
+	toolCalls: 3,
+	failedToolCalls: 0,
+	tokens: { input: 1_000, output: 500, cacheRead: 0, cacheWrite: 0 },
+	subagentTokens: 0,
+	costUsd: null,
+	...over,
+});
+
 describe("HarnessConversationView turn footer (parity W2)", () => {
 	const at = (s: number) => `2026-12-20T10:00:${String(s).padStart(2, "0")}.000Z`;
-	const figures = (over: Partial<HarnessTurnStats> = {}): HarnessTurnStats => ({
-		elapsedMs: 42_000,
-		waitedMs: 0,
-		modelCalls: 2,
-		toolCalls: 3,
-		failedToolCalls: 0,
-		tokens: { input: 1_000, output: 500, cacheRead: 0, cacheWrite: 0 },
-		subagentTokens: 0,
-		costUsd: null,
-		...over,
-	});
-
 	it("foots each ended turn: the newest at rest, an older one on hover or focus, a stopped one always and in one line", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({
@@ -1242,14 +1245,72 @@ describe("HarnessConversationView run states", () => {
 		expect(screen.queryByTestId("harness-queue-tray")).toBeNull();
 	});
 
+	it("restores an interrupted follow-up with an inline error and Retry", async () => {
+		const followUp = { id: "u2", role: "user" as const, text: "And the next step?", at: "" };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [...stored, followUp], interrupted: true, recovery: { reason: "interrupted", runId: "follow", action: "retry", retries: 0 } }));
+		renderView();
+		await screen.findByText(followUp.text);
+		const note = screen.getByTestId("harness-interrupted");
+		expect.soft(note, note.textContent ?? "").toHaveAttribute("role", "alert");
+		expect(within(note).queryByRole("button", { name: "Retry" })).toBeEnabled();
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	it("binds Retry to the failed run exactly once and leaves the draft alone", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, recovery: { runId: "old", reason: "worker", action: "retry", retries: 3 } }));
+		let finish!: (result: { retried: boolean }) => void;
+		request.retryHarnessTurn.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+		renderView();
+		const retry = await screen.findByRole("button", { name: "Retry" });
+		expect(screen.getByText(/All 3 automatic retries failed/)).toBeVisible();
+		fireEvent.change(input(), { target: { value: "my unrelated draft" } });
+		fireEvent.click(retry);
+		fireEvent.click(retry);
+		expect(request.retryHarnessTurn).toHaveBeenCalledExactlyOnceWith({ ...ids, runId: "old" });
+		await act(async () => finish({ retried: false }));
+		expect(input().value).toBe("my unrelated draft");
+		expect(screen.getByText(/Couldn’t retry safely/)).toBeVisible();
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	it("hands partial work to the user without inserting or sending a prompt", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, recovery: { runId: "old", reason: "interrupted", action: "review", retries: 0 } }));
+		renderView();
+		const follow = await screen.findByRole("button", { name: "Write a follow-up" });
+		fireEvent.change(input(), { target: { value: "check it" } });
+		fireEvent.click(follow);
+		expect(input()).toHaveFocus();
+		expect(input().value).toBe("check it");
+		expect(request.retryHarnessTurn).not.toHaveBeenCalled();
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	it("keeps the retry countdown and Stop on the new run across stale events and a late read", async () => {
+		const waiting = { ...figures({}), phase: { kind: "retrying" as const, attempt: 2, maxAttempts: 3, delayMs: 2000 } };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, runningRunId: "old" }));
+		renderView();
+		await screen.findByRole("button", { name: "Stop" });
+		let finish!: (result: HarnessConversation) => void;
+		request.getHarnessConversation.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+		push({ runId: "old", kind: "turn-ended", outcome: "interrupted" });
+		push({ runId: "new", kind: "turn-started", prompt: "", at: "2026-12-21T12:18:29Z" });
+		push({ runId: "new", kind: "turn-stats", stats: waiting, usage: null });
+		push({ runId: "old", kind: "turn-started", prompt: "late", at: "2026-12-21T12:17:21Z" });
+		push({ runId: "old", kind: "turn-ended", outcome: "error" });
+		push({ runId: "old", kind: "turn-stats", stats: figures({}), usage: null });
+		await act(async () => finish(conversation({ messages: stored })));
+		expect(screen.getByTestId("harness-working-label")).toHaveTextContent("Retry 2 of 3 in 2 s");
+		fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+		expect(request.abortHarnessTurn).toHaveBeenCalledWith({ ...ids, runId: "new" });
+	});
+
 	it("says the last turn was cut short at the end of the transcript, until the next turn starts", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, interrupted: true }));
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, interrupted: true, recovery: { reason: "interrupted", runId: "follow", action: "retry", retries: 0 } }));
 		renderView();
 		const note = await screen.findByTestId("harness-interrupted");
-		expect(note).toHaveTextContent("The last turn was cut short when dev3 stopped; its last reply may be missing.");
+		expect(note).toHaveTextContent("Reply interrupted");
 		expect(note.compareDocumentPosition(screen.getByText("Starting")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
-		// Not a failure, and the next send still works.
-		expect(note.className).not.toContain("text-danger");
+		expect(note).toHaveAttribute("role", "alert");
 		expect(screen.getByRole("textbox", { name: "Message" })).toBeEnabled();
 		push({ runId: "run-1", kind: "turn-started", prompt: "again", at: "" });
 		expect(screen.queryByTestId("harness-interrupted")).toBeNull();

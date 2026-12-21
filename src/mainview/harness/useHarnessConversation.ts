@@ -10,6 +10,7 @@ import type {
 	HarnessUserPart,
 	HarnessQuestion,
 } from "../../shared/harness-conversation";
+import { MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import { api } from "../rpc";
 import { pendingDecisions, publishDecisionCount } from "./decision-count";
 
@@ -107,7 +108,7 @@ export const HARNESS_EVENT = "rpc:harnessConversationEvent";
 
 /** The turn running now: the host's record, or one pushed since the conversation was read. */
 export function runningRunIdOf(conversation: Pick<HarnessConversation, "runningRunId">, live: HarnessLiveTurn | null): string | null {
-	return conversation.runningRunId ?? live?.runId ?? null;
+	return live?.runId ?? conversation.runningRunId;
 }
 
 export function useHarnessConversation(projectId: string, taskId: string) {
@@ -117,20 +118,28 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 	const [tools, setTools] = useState<Record<string, HarnessToolLive>>({});
 	const [liveStats, setLiveStats] = useState<HarnessLiveStats | null>(null);
 	const generation = useRef(0);
-	const lastPushedRun = useRef<string | null>(null);
+	const active = useRef<string | null>(null);
+	const retired = useRef(new Set<string>());
+	const newest = useRef(0);
+	const ready = useRef(false);
+	const retire = (runId: string) => {
+		const ids = retired.current;
+		ids.add(runId);
+		if (ids.size > MAX_RUN_STARTS) ids.delete(ids.values().next().value!);
+	};
 
 	const reload = useCallback(async () => {
 		const mine = ++generation.current;
-		const previousRun = lastPushedRun.current;
 		try {
 			const conversation = await api.request.getHarnessConversation({ projectId, taskId });
 			if (mine !== generation.current) return;
-			// Opening a tab or finishing its handoff can race a continuation. An older read
-			// supplies the transcript but must not clear a run and deltas already pushed.
-			if (lastPushedRun.current !== previousRun && lastPushedRun.current !== conversation.runningRunId) {
-				setState({ status: "ready", conversation: { ...conversation, runningRunId: null, runningMessage: null } });
-				return;
+			ready.current = true;
+			active.current = conversation.runningRunId;
+			for (const [id, at] of Object.entries(conversation.runStarts)) {
+				if (id !== active.current) retire(id);
+				newest.current = Math.max(newest.current, Date.parse(at) || 0);
 			}
+			if (conversation.recovery) retire(conversation.recovery.runId);
 			setState({ status: "ready", conversation });
 			setLive((current) => {
 				const { runningRunId, runningMessage, runningCompact } = conversation;
@@ -150,26 +159,42 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 	}, [projectId, taskId]);
 
 	useEffect(() => {
+		ready.current = false;
+		active.current = null;
+		retired.current.clear();
+		newest.current = 0;
 		setState({ status: "loading" });
 		setLive(null);
 		setEnded(null);
 		setTools({});
 		setLiveStats(null);
 		void reload();
+		return () => { generation.current++; };
 	}, [reload]);
 
 	useEffect(() => {
 		const onEvent = (e: Event) => {
 			const event = (e as CustomEvent<HarnessConversationEvent>).detail;
 			if (event.projectId !== projectId || event.taskId !== taskId) return;
+			if (event.kind !== "queued" && event.kind !== "restarted" && retired.current.has(event.runId)) return;
 			if (event.kind === "turn-started") {
-				lastPushedRun.current = event.runId;
+				const at = Date.parse(event.at);
+				if (active.current === event.runId || at < newest.current) return;
+				if (active.current) retire(active.current);
+				active.current = event.runId;
+				if (at) newest.current = at;
+				// A read begun before this push can only replace the new stream with the older turn.
+				if (ready.current) generation.current++;
+				else void reload();
 				setEnded(null);
 				setLiveStats({ runId: event.runId, stats: null, receivedAt: performance.now() });
 				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), ...(event.images ? { images: event.images } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}), ...(event.question ? { question: event.question } : {}) });
 				return;
 			}
+			if (event.kind !== "queued" && event.kind !== "restarted" && active.current && event.runId !== active.current) return;
 			if (event.kind === "turn-ended") {
+				retire(event.runId);
+				active.current = null;
 				setEnded({ runId: event.runId, outcome: event.outcome, error: event.error, ...(event.extension ? { extension: event.extension } : {}), ...(event.notRun ? { notRun: true } : {}) });
 				// The stored transcript replaces the streamed text once it is read back.
 				void reload();
@@ -180,6 +205,8 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				return;
 			}
 			if (event.kind === "restarted") {
+				if (active.current) retire(active.current);
+				active.current = null;
 				setLiveStats(null);
 				setLive(null);
 				setEnded(null);

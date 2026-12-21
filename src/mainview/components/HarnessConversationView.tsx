@@ -25,6 +25,7 @@ import { TaskRefText } from "./TaskRefText";
 import type { Route } from "../state";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
 import { modelDividers } from "../harness/model-dividers";
+import { TurnRecovery } from "../harness/TurnRecovery";
 import { TOUCH_TARGET } from "../harness/touch-target";
 import type { HarnessEdit } from "../harness/HarnessComposer";
 import { formatTokens } from "../harness/composer-commands";
@@ -699,7 +700,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 			<article className="group/turn flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
 				<h3 className="sr-only">{t("harness.agent")}</h3>
 				{shown}
-				{error && <p className={`${HARNESS_MEASURE} text-sm-plus text-danger`}>{t("harness.replyFailed", { error })}</p>}
+				{error && <p role="alert" className={`${HARNESS_MEASURE} text-sm-plus text-danger-strong [overflow-wrap:anywhere]`}>{t("harness.replyFailed", { error })}</p>}
 				{/* With figures, the footer says it was stopped and after how long: one line, not two. */}
 				{stopped && !turnStats && <p className="text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
 				{dropped && <ContextMarker label={t("harness.droppedFromContext")} testId="harness-dropped" />}
@@ -738,7 +739,7 @@ function TurnEndLine({ end }: { end: HarnessTurnEnd }) {
 				: t("harness.turnFailed", { error });
 	return (
 		<div className="flex flex-col items-start gap-1.5">
-			<p className={`text-xs ${end.outcome === "aborted" ? "text-fg-muted" : "text-danger"}`} data-testid="harness-turn-end">
+			<p role={end.outcome === "aborted" ? "status" : "alert"} className={end.outcome === "aborted" ? "text-xs text-fg-muted" : "text-sm text-danger-strong [overflow-wrap:anywhere]"} data-testid="harness-turn-end">
 				{text}
 			</p>
 			{end.extension && <DisableExtension extension={end.extension} />}
@@ -1133,7 +1134,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		);
 	}
 
-	const { composer, interrupted, newerVersion, handoff } = state.conversation;
+	const { composer, newerVersion, handoff } = state.conversation;
 	const running = runningRunIdOf(state.conversation, live);
 	// The host's own record of the question, not one read from the transcript. A turn sent beside it keeps it waiting:
 	// its start says so, and a view opened onto that turn reads it from the host. Any other turn takes it away.
@@ -1160,7 +1161,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const activityLabel = liveTurn?.compact
 		? t("harness.compacting")
 		: phase?.kind === "retrying"
-				? t("harness.activityRetrying", { attempt: String(phase.attempt), max: String(phase.maxAttempts) })
+				? t("harness.activityRetrying", { attempt: String(phase.attempt), max: String(phase.maxAttempts), seconds: String(Math.ceil(phase.delayMs / 1000)) })
 				: phase?.kind === "compacting"
 					? t("harness.activityCompactingContext")
 					: activity === null || activity === "working"
@@ -1179,7 +1180,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const runStats = state.conversation.runStats;
 	const newestEnded = [...turnEnds.values()].filter((runId) => runStats[runId]).sort((a, b) => ((runStarts.get(a) ?? "") < (runStarts.get(b) ?? "") ? 1 : -1))[0] ?? null;
 	const lastMessage = messages[messages.length - 1];
-	const empty = messages.length === 0 && !live && !handoff && !chat?.continuationError;
+	const recovery = idle && !newerVersion ? state.conversation.recovery : undefined;
+	const empty = messages.length === 0 && !live && !recovery && !handoff && !chat?.continuationError;
 	const model = composer.choice?.model ? `${composer.choice.model.provider}/${composer.choice.model.id}` : t("harness.modelDefault");
 	// Only while idle, nothing waits for a decision, and the message is shown as its own bubble.
 	const editableId = running === null && !newerVersion && !hibernated && composer.choice && !state.conversation.approval ? editableMessageId(messages) : null;
@@ -1245,7 +1247,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					toolsRun={storedToolsRun && index > lastPrompt}
 					heldIds={heldIds}
 					waitingIds={waitingIds}
-					error={message.error}
+					error={recovery && message === lastMessage ? undefined : message.error}
 					stopped={message.stopped}
 					dropped={message.dropped}
 					pendingQuestion={pendingQuestion}
@@ -1335,14 +1337,21 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 									<TurnStatus label={activityLabel} stats={turnClock?.stats ?? null} receivedAt={turnClock?.receivedAt ?? clockFallback} />
 								</StreamRow>
 							)}
-							{interrupted && !live && !ended && (
+							{recovery && (
 								<StreamRow>
-									<p className="text-xs text-fg-muted text-pretty" data-testid="harness-interrupted">
-										{t("harness.interrupted")}
-									</p>
+									<TurnRecovery
+										key={recovery.runId}
+										projectId={projectId}
+										taskId={taskId}
+										recovery={recovery}
+										blocked={!!(hibernated || handoff?.state === "preparing" || activeEdit || pendingQuestion || pendingApproval)}
+										signedIn={!!composer.account?.signedIn}
+										refresh={reload}
+										focusComposer={focusComposer}
+									/>
 								</StreamRow>
 							)}
-							{!live && shownEnd && !(shownEnd.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && (
+							{!recovery && !live && shownEnd && !(shownEnd.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && (
 								<StreamRow>
 									<TurnEndLine end={shownEnd} />
 								</StreamRow>
