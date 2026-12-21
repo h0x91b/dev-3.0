@@ -1,3 +1,4 @@
+import { HarnessIcon } from "./HarnessIcon";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { HARNESS_COLUMN } from "./column";
@@ -25,36 +26,8 @@ export const DOCKED_ACTIONS =
 /** The small amber line that says what kind of decision a docked card is. */
 export const DOCKED_EYEBROW = "text-micro font-semibold uppercase tracking-[0.07em] text-warning-strong";
 
-function ShieldIcon({ className = "size-3.5" }: { className?: string }) {
-	return (
-		<svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
-			<path d="M8 1.75 2.75 3.75v4c0 3.1 2.2 5.4 5.25 6.5 3.05-1.1 5.25-3.4 5.25-6.5v-4L8 1.75Z" />
-		</svg>
-	);
-}
-
-function AskIcon({ className = "size-3.5" }: { className?: string }) {
-	return (
-		<svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-			<circle cx="8" cy="8" r="6.25" />
-			<path d="M6.25 6.25a1.75 1.75 0 1 1 2.6 1.53c-.5.28-.85.62-.85 1.22v.25" />
-			<path d="M8 11.4v.1" strokeWidth="1.8" />
-		</svg>
-	);
-}
-
-/** The icon for a decision: a shield for an approval, a question mark for a question. */
-export function DecisionIcon({ decisionKey, className }: { decisionKey: string; className?: string }) {
-	return decisionKey === APPROVAL_DECISION ? <ShieldIcon className={className} /> : <AskIcon className={className} />;
-}
-
-function InboxIcon() {
-	return (
-		<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
-			<path d="M2 9.5 3.6 3.6a1 1 0 0 1 1-.85h6.8a1 1 0 0 1 1 .85L14 9.5v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-3Z" />
-			<path d="M2 9.5h3.25l.75 1.5h4l.75-1.5H14" />
-		</svg>
-	);
+export function DecisionIcon({ decisionKey, className = "size-3.5" }: { decisionKey: string; className?: string }) {
+	return <HarnessIcon name={decisionKey === APPROVAL_DECISION ? "lock-keyhole" : "askBubble"} className={className} />;
 }
 
 const shows = new Map<string, (key: string | null) => boolean>();
@@ -90,14 +63,9 @@ export function DecisionMarker({ taskId, count }: { taskId: string; count: numbe
 				className={`${FOCUS_RING} flex min-h-9 w-full items-center gap-2.5 rounded-[0.625rem] bg-warning/10 px-3 py-2 text-left text-sm-plus font-semibold text-warning-strong transition-colors hover:bg-warning/15 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]`}
 				onClick={() => showDecision(taskId)}
 			>
-				<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-					<path d="M2 9.5l1.8-6h8.4l1.8 6v3.5H2z" />
-					<path d="M2 9.5h3.5l1 1.5h3l1-1.5H14" />
-				</svg>
+				<HarnessIcon name="bell" className="size-3.5 shrink-0" />
 				<span className="min-w-0 text-pretty">{t.plural("harness.decisionMarker", count)}</span>
-				<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-					<path d="M8 3v10M4 9l4 4 4-4" />
-				</svg>
+				<HarnessIcon name="arrow-down-to-line" className="size-3.5 shrink-0" />
 			</button>
 		</p>
 	);
@@ -211,7 +179,7 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 		>
 			<div className="flex min-w-0 shrink-0 items-center gap-3 [container-type:inline-size]">
 				<h3 className="flex shrink-0 items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.07em] text-warning-strong">
-					<InboxIcon />
+					<HarnessIcon name="list-checks" className="size-3.5 shrink-0" />
 					{tabbed ? t("harness.dockTitleCount", { count: String(decisions.length) }) : t("harness.dockTitle")}
 				</h3>
 				{tabbed && (

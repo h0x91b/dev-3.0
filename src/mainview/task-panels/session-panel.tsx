@@ -3,6 +3,7 @@ import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranc
 import type { HarnessComposerChoice, HarnessConversation, HarnessUsage } from "../../shared/harness-conversation";
 import { useLocale, useT } from "../i18n";
 import type { TaskInlineDiffRequest } from "../components/task-inline-diff";
+import { HarnessIcon } from "../harness/HarnessIcon";
 import { useVisit } from "../harness/last-seen";
 import { formatAway, sinceYouLeft } from "../harness/since-you-left";
 import { runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
@@ -103,20 +104,15 @@ function Section({ title, meta, testId, children }: { title: string; meta?: stri
 }
 
 const ICONS = {
-	reply: <path d="M2.5 3.5h11v7.5H8l-3 2.5V11H2.5z" />,
-	file: <><path d="M4 1.8h5l3 3v9.4H4z" /><path d="M9 1.8v3h3" /></>,
-	fork: <><circle cx="4" cy="3.5" r="1.5" /><circle cx="12" cy="3.5" r="1.5" /><circle cx="8" cy="12.5" r="1.5" /><path d="M4 5v1c0 2 4 2.2 4 5M12 5v1c0 2-4 2.2-4 5" /></>,
-	shield: <><path d="M8 1.8l5 2v4c0 3.2-2.2 5.4-5 6.4-2.8-1-5-3.2-5-6.4v-4z" /><path d="M8 5.5v3M8 10.5v.01" /></>,
-	question: <><circle cx="8" cy="8" r="6.2" /><path d="M6.3 6.2a1.8 1.8 0 1 1 2.5 1.7c-.5.2-.8.6-.8 1.1v.4M8 11.4v.01" /></>,
+	reply: "message-square-text",
+	file: "file-pen-line",
+	fork: "bot",
+	shield: "shield-question",
+	question: "askBubble",
 } as const;
 
-/** A row's leading glyph, 14 px on the text's first line. */
 function RowIcon({ name }: { name: keyof typeof ICONS }) {
-	return (
-		<svg aria-hidden="true" viewBox="0 0 16 16" className="mt-[3px] h-3.5 w-3.5 flex-shrink-0 self-start text-fg-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-			{ICONS[name]}
-		</svg>
-	);
+	return <HarnessIcon name={ICONS[name]} className="mt-[3px] size-3.5 shrink-0 self-start text-fg-3" />;
 }
 
 /** One line of a card: an optional glyph, then its content. */
@@ -251,7 +247,7 @@ function WaitingSection({ taskId, conversation, running }: { taskId: string; con
 			)}
 			{running && pending === 0 && (
 				<p className="flex items-center gap-2 py-[3px]" data-testid="session-running">
-					<span aria-hidden="true" className="mx-[3px] h-2 w-2 flex-shrink-0 rounded-full bg-accent motion-safe:animate-pulse" />
+					<HarnessIcon name="beadTriangle" className="mx-[3px] size-2 shrink-0 text-accent motion-safe:animate-pulse" />
 					{t("sessionPanel.running")}
 				</p>
 			)}

@@ -216,7 +216,19 @@
 /* Checklist and steps share one 18px marker. */
 .dev3-ui.dev3-block :is(ul.checklist, ol.steps) { display: grid; gap: 7px; padding: 0; list-style: none; }
 .dev3-ui.dev3-block :is(.checklist, .steps) > li { position: relative; min-height: 20px; padding-inline-start: 28px; }
-.dev3-ui.dev3-block :is(.checklist, .steps) > li::before {
+.dev3-ui.dev3-block .dev3-list-mark {
+	position: absolute;
+	inset-block-start: 1px;
+	inset-inline-start: 0;
+	width: 18px;
+	height: 18px;
+	color: rgb(var(--dev3-text-secondary));
+}
+.dev3-ui.dev3-block li.active > .dev3-list-mark { color: rgb(var(--dev3-accent-ink, var(--dev3-accent))); }
+.dev3-ui.dev3-block li.done > .dev3-list-mark { color: rgb(var(--dev3-success)); }
+.dev3-ui.dev3-block li.failed > .dev3-list-mark { color: rgb(var(--dev3-danger)); }
+.dev3-ui.dev3-block .steps > li:not(.done, .failed)::before,
+.dev3-ui.dev3-block :is(.checklist, .steps) > li.skipped::before {
 	position: absolute;
 	top: 1px;
 	inset-inline-start: 0;
@@ -237,7 +249,7 @@
 .dev3-ui.dev3-block .steps { counter-reset: dev3-step; gap: 0; }
 .dev3-ui.dev3-block .steps > li { padding-bottom: 12px; counter-increment: dev3-step; }
 .dev3-ui.dev3-block .steps > li:last-child { padding-bottom: 0; }
-.dev3-ui.dev3-block .steps > li::before { content: counter(dev3-step); font-variant-numeric: tabular-nums; }
+.dev3-ui.dev3-block .steps > li:not(.done, .failed, .skipped)::before { content: counter(dev3-step); font-variant-numeric: tabular-nums; }
 .dev3-ui.dev3-block .steps > li:not(:last-child)::after {
 	position: absolute;
 	top: 23px;
@@ -247,10 +259,7 @@
 	background: rgb(var(--dev3-border) / .8);
 	content: "";
 }
-.dev3-ui.dev3-block :is(.checklist, .steps) > li.done::before { border-color: transparent; background: rgb(var(--dev3-success)); color: rgb(var(--dev3-surface-base)); content: "✓"; }
-.dev3-ui.dev3-block :is(.checklist, .steps) > li.failed::before { border-color: transparent; background: rgb(var(--dev3-danger)); color: rgb(var(--dev3-surface-base)); content: "✕"; font-size: .625rem; }
-.dev3-ui.dev3-block :is(.checklist, .steps) > li.active::before { border-color: rgb(var(--dev3-accent)); box-shadow: 0 0 0 3px rgb(var(--dev3-accent) / .16); color: rgb(var(--dev3-accent-ink, var(--dev3-accent))); }
-.dev3-ui.dev3-block .checklist > li.active::before { background: radial-gradient(circle, rgb(var(--dev3-accent)) 0 3px, rgb(var(--dev3-surface-raised)) 3.5px); }
+.dev3-ui.dev3-block .steps > li.active::before { border-color: rgb(var(--dev3-accent)); box-shadow: 0 0 0 3px rgb(var(--dev3-accent) / .16); color: rgb(var(--dev3-accent-ink, var(--dev3-accent))); }
 .dev3-ui.dev3-block :is(.checklist, .steps) > li.skipped { color: rgb(var(--dev3-text-muted)); }
 .dev3-ui.dev3-block :is(.checklist, .steps) > li.skipped::before { border-style: dashed; content: ""; }
 .dev3-ui.dev3-block .steps > li.done:not(:last-child)::after { background: rgb(var(--dev3-success) / .5); }

@@ -6,6 +6,7 @@ import { messageImageUrl } from "./composer-images";
 import { InlineToolsContext, itemPanelId, openHarnessItem, useItemInFront, useItemTabsAvailable } from "./item-tabs";
 import { TOUCH_TARGET } from "./touch-target";
 import { formatBytes } from "../utils/formatBytes";
+import { HarnessIcon } from "./HarnessIcon";
 
 /** One look for an attachment on a sent message, the composer tray's card: a thumbnail, then its name over its facts. */
 export const ATTACHMENT_CARD = "flex h-12 max-w-[15rem] shrink-0 items-center gap-2 rounded-xl border border-edge bg-elevated ps-1.5 pe-3 text-start";
@@ -21,15 +22,6 @@ export const messageImageItemId = (entryId: string, index: number): string => `i
 /** A stored image's data URL once its row nears the screen: a long history never reads every image at once. */
 export function useMessageImage(projectId: string, taskId: string, entryId: string, index: number, wanted: boolean): [AttachmentRead | undefined, () => void] {
 	return useAttachmentRead(() => messageImageUrl(projectId, taskId, entryId, index), `${projectId}/${taskId}/${entryId}/${index}`, wanted);
-}
-
-/** A read that failed, unlike a gone one, says so and retries on click (review 2693 n2). */
-export function RetryIcon({ className = "size-5" }: { className?: string }) {
-	return (
-		<svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-			<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.5h-2.5" />
-		</svg>
-	);
 }
 
 export function useNearScreen<T extends Element>(): [React.RefObject<T | null>, boolean] {
@@ -88,15 +80,12 @@ function StoredThumb({ projectId, taskId, entryId, at, image, position }: { proj
 					<img src={url} alt="" className={`img-edge object-cover ${CARD_THUMB}`} />
 				) : failed ? (
 					<span title={t("harness.readFailed")} className={`flex items-center justify-center bg-raised text-fg-2 ${CARD_THUMB}`} data-testid="harness-message-image-failed">
-						<RetryIcon className="size-4" />
+						<HarnessIcon name="refresh-cw" className="size-4" />
 					</span>
 				) : url === null ? (
 					// Gone from the session: unlike the loading box, it says so (review 2693 N2).
 					<span title={t("harness.imageGone")} className={`flex items-center justify-center border border-dashed border-edge-active text-fg-muted ${CARD_THUMB}`} data-testid="harness-message-image-gone">
-						<svg viewBox="0 0 16 16" aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-							<rect x="2.5" y="3" width="11" height="10" rx="1.5" />
-							<path d="M2.5 10.5l3-3 2.5 2.5M3 3.5l10 9" />
-						</svg>
+						<HarnessIcon name="file-x" className="size-4" />
 					</span>
 				) : (
 					<span aria-hidden="true" className={`block bg-raised ${CARD_THUMB}`} />
@@ -166,7 +155,7 @@ export function ReadFailed({ onRetry }: { onRetry: () => void }) {
 		<div className="flex flex-col items-start gap-2 text-sm text-fg-2" data-testid="harness-read-failed">
 			<p className="text-pretty">{t("harness.readFailedPanel")}</p>
 			<button type="button" onClick={onRetry} className="flex items-center gap-1.5 px-2.5 py-1 text-xs">
-				<RetryIcon className="size-3.5" />
+				<HarnessIcon name="refresh-cw" className="size-3.5" />
 				{t("harness.retry")}
 			</button>
 		</div>

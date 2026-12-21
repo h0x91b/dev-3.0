@@ -19,7 +19,8 @@ import type { HarnessTurnEnd } from "./useHarnessConversation";
 import { admitImages, base64Bytes, hasFiles, filesOf, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
 import { chipText, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage, windowRefusal } from "./composer-pastes";
 import { AttachmentTray } from "./AttachmentTray";
-import HarnessQueueTray, { type SteerRecallOutcome, SteerIcon } from "./HarnessQueueTray";
+import HarnessQueueTray, { type SteerRecallOutcome } from "./HarnessQueueTray";
+import { HarnessIcon } from "./HarnessIcon";
 
 const NO_ACCOUNT_MESSAGE = {
 	none: "harness.noAccount",
@@ -1081,7 +1082,7 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 									className={`primary flex h-8 shrink-0 items-center gap-1.5 !rounded-full !px-3 !py-0 text-sm ${PILL_HIT_TARGET}`}
 									data-testid="harness-steer"
 								>
-									<SteerIcon className="size-3.5" />
+									<HarnessIcon name="corner-up-right" className="size-3.5" />
 									{t("harness.steer")}
 									<kbd aria-hidden="true" className="rounded bg-base-ink/20 px-1 font-sans text-micro max-sm:hidden [@media(pointer:coarse)]:hidden">↵</kbd>
 								</button>
@@ -1093,7 +1094,7 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 									className={`flex size-8 shrink-0 items-center justify-center !rounded-full !p-0 ${ROUND_HIT_TARGET}`}
 									data-testid="harness-stop"
 								>
-									<span aria-hidden className="h-2.5 w-2.5 rounded-[2px] bg-fg-2" />
+									<HarnessIcon name="stopDisc" className="size-2.5 text-fg-2" />
 								</button>
 							</>
 						) : running ? (
@@ -1103,7 +1104,7 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 								className={`flex h-8 shrink-0 items-center gap-1.5 !rounded-full !px-3 !py-0 text-sm ${PILL_HIT_TARGET}`}
 								data-testid="harness-stop"
 							>
-								<span aria-hidden className="h-2.5 w-2.5 rounded-[2px] bg-fg-2" />
+								<HarnessIcon name="stopDisc" className="size-2.5 text-fg-2" />
 								{t("harness.stop")}
 							</button>
 						) : (
@@ -1116,9 +1117,7 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 								className={`primary flex size-8 shrink-0 items-center justify-center !rounded-full !p-0 ${ROUND_HIT_TARGET}`}
 								data-testid="harness-send"
 							>
-								<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-4 ${HIT_ICON}`} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-									<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
-								</svg>
+								<HarnessIcon name="send-horizontal" className={`size-4 ${HIT_ICON}`} />
 							</button>
 						)}
 					</div>

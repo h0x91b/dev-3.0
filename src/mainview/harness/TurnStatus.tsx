@@ -1,3 +1,4 @@
+import { HarnessIcon } from "./HarnessIcon";
 import { useEffect, useState } from "react";
 import type { HarnessTurnStats } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
@@ -76,19 +77,6 @@ interface TurnStatusProps {
 	receivedAt: number;
 }
 
-const BAR_DELAYS = ["", "[animation-delay:150ms]", "[animation-delay:300ms]"];
-
-/** Mockup C's three pulsing bars; still for anyone who asked for less motion. */
-function WorkingBars() {
-	return (
-		<span aria-hidden="true" className="inline-flex h-[14px] shrink-0 items-center gap-[3px]" data-testid="harness-working-bars">
-			{BAR_DELAYS.map((delay) => (
-				<i key={delay} className={`h-full w-[3px] rounded-[2px] bg-accent motion-safe:animate-pulse [animation-duration:1s] ${delay}`} />
-			))}
-		</span>
-	);
-}
-
 /**
  * The running turn's one status line (mockup C): what it does now, its working time and its figures so far.
  * It stays for the whole turn, reply text included; once the turn ends its numbers live on in the turn footer.
@@ -103,7 +91,7 @@ export function TurnStatus({ label, stats, receivedAt }: TurnStatusProps) {
 			data-testid="harness-working"
 			title={stats ? turnDetail(t, stats) : undefined}
 		>
-			<WorkingBars />
+			<HarnessIcon name="timer" className="size-3.5 shrink-0 text-accent motion-safe:animate-pulse" />
 			{/* Only the label is announced: a screen reader hears the phase change, never the seconds. */}
 			<span role="status" className="min-w-0 truncate font-semibold text-fg" data-testid="harness-working-label">
 				{label}
