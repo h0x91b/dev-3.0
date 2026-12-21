@@ -15,6 +15,7 @@ vi.mock("../harness-turn-status", () => ({ applyHarnessTurnChange: vi.fn(async (
 import * as data from "../data";
 import { DEV3_HOME } from "../paths";
 import { readInboxLog } from "../harness/inbox";
+import { markDev3HostThread } from "../harness/lock";
 import { prepareHarnessHandoff } from "../harness-handoff";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { harnessChatHandlers, recoverAddedChats } from "../rpc-handlers/harness-chats";
@@ -122,6 +123,89 @@ describe("a tmux task's native conversations", () => {
 		expect((await harnessConversationHandlers.getHarnessConversation(request(first.chatId))).composer.account).toMatchObject({ id: "qb", label: "Second" });
 		expect((await harnessConversationHandlers.getHarnessConversation(request(second.chatId))).composer.account).toMatchObject({ id: "qa" });
 		expect(existsSync(join(dir(second.chatId), "runs.jsonl"))).toBe(false);
+	});
+
+	describe("moving a chat to an account that keys the same model under another provider", () => {
+		const astra = (provider: string) => ({ provider, id: "gpt-6.3-astra" });
+		const listsByAccount: Record<string, Array<{ provider: string; id: string; name: string }>> = {
+			qa: [{ ...astra("openai"), name: "GPT-6.3 Astra" }],
+			qb: [{ ...astra("openai-codex"), name: "GPT-6.3 Astra" }],
+		};
+		beforeEach(() => {
+			_setHarnessConversationDeps({
+				harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "ChatGPT (OpenAI)", signedIn: true, email: null }, { id: "qb", label: "ChatGPT (Codex)", signedIn: true, email: null }], activeId: "qa" }),
+				account: async (id) => ({ id, agentDir: `/accounts/${id}` }),
+				worker: (account) => ({ models: async () => listsByAccount[account.id] ?? [] }) as never,
+				defaultModel: () => null,
+				liveTask: async () => null, push: () => {}, reconcile: async () => {},
+			});
+		});
+		const chatOn = async (accountId: string, provider: string, primary: boolean) => {
+			const chat = { id: `c-${provider}`, configId: `dev3-never-ask|model=${provider}/gpt-6.3-astra`, accountId, accountLabel: "x", harnessThinkingLevel: "medium" as const };
+			await data.updateTask(project, task.id, { harnessChats: [chat], ...(primary ? { primaryChatId: chat.id } : {}) });
+			return chat.id;
+		};
+
+		for (const [from, to, fromProvider, toProvider] of [["qa", "qb", "openai", "openai-codex"], ["qb", "qa", "openai-codex", "openai"]] as const) {
+			for (const primary of [true, false]) {
+				it(`stores ${toProvider} on ${to} for a ${primary ? "migrated primary" : "secondary"} chat, keeping mode and effort`, async () => {
+					const chatId = await chatOn(from, fromProvider, primary);
+					const composer = await harnessConversationHandlers.setHarnessAccount({ ...request(chatId), accountId: to, model: astra(toProvider), level: "medium" });
+					expect(composer.choice).toMatchObject({ accountId: to, model: astra(toProvider), thinkingLevel: "medium" });
+					expect((await stored()).harnessChats?.[0]).toMatchObject({ accountId: to, configId: `dev3-never-ask|model=${toProvider}/gpt-6.3-astra`, harnessThinkingLevel: "medium" });
+					// A reload reads the same pair back: never the new account beside the old provider key.
+					expect((await harnessConversationHandlers.getHarnessConversation(request(chatId))).composer.choice).toMatchObject({ accountId: to, model: astra(toProvider) });
+				});
+			}
+
+			it(`stores ${toProvider} on ${to} for an ordinary dev3 Agent task too`, async () => {
+				const own = await data.addTask(project, "Native task", "in-progress", { agentId: "builtin-dev3", configId: `dev3-never-ask|model=${fromProvider}/gpt-6.3-astra` });
+				await data.updateTask(project, own.id, { accountId: from, accountLabel: "x", harnessThinkingLevel: "medium" });
+				const ids = { projectId: project.id, taskId: own.id };
+				await harnessConversationHandlers.setHarnessAccount({ ...ids, accountId: to, model: astra(toProvider), level: "medium" });
+				expect(await data.getTask(project, own.id)).toMatchObject({ accountId: to, configId: `dev3-never-ask|model=${toProvider}/gpt-6.3-astra`, harnessThinkingLevel: "medium" });
+				expect((await harnessConversationHandlers.getHarnessConversation(ids)).composer.choice).toMatchObject({ accountId: to, model: astra(toProvider), thinkingLevel: "medium" });
+			});
+		}
+
+		it("sends a message typed right after the switch on the new account and its key, never the old one", async () => {
+			markDev3HostThread();
+			const turns: Array<{ account: string; model: unknown; thinkingLevel: unknown }> = [];
+			let listed!: () => void;
+			const slowList = new Promise<void>((resolve) => (listed = resolve));
+			_setHarnessConversationDeps({
+				harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "ChatGPT (OpenAI)", signedIn: true, email: null }, { id: "qb", label: "ChatGPT (Codex)", signedIn: true, email: null }], activeId: "qa" }),
+				account: async (id) => ({ id, agentDir: `/accounts/${id}` }),
+				worker: (account) => ({
+					piVersion: "1.7.0",
+					models: async () => {
+						if (account.id === "qb") await slowList;
+						return listsByAccount[account.id] ?? [];
+					},
+					runTurn: async (turn: { model?: unknown; thinkingLevel?: unknown }) => {
+						turns.push({ account: account.id, model: turn.model, thinkingLevel: turn.thinkingLevel });
+						return new Promise(() => {});
+					},
+					abort: () => false,
+				}) as never,
+				defaultModel: () => null,
+				liveTask: async () => null, push: () => {}, reconcile: async () => {}, turnStatus: async () => {}, turnContext: async () => ({}),
+			});
+			const chatId = await chatOn("qa", "openai", true);
+			const switched = harnessConversationHandlers.setHarnessAccount({ ...request(chatId), accountId: "qb", model: astra("openai-codex"), level: "medium" });
+			const sent = harnessConversationHandlers.sendHarnessMessage({ ...request(chatId), text: "right after the switch" });
+			listed();
+			await switched;
+			await sent;
+			await vi.waitFor(() => expect(turns).toHaveLength(1));
+			expect(turns[0]).toEqual({ account: "qb", model: astra("openai-codex"), thinkingLevel: "medium" });
+		});
+
+		it("stores the account's default (no model) on a chat when the switch drops a model the account lacks", async () => {
+			const chatId = await chatOn("qa", "openai", true);
+			await harnessConversationHandlers.setHarnessAccount({ ...request(chatId), accountId: "qb", model: null, level: null });
+			expect((await stored()).harnessChats?.[0]).toMatchObject({ accountId: "qb", configId: "dev3-never-ask" });
+		});
 	});
 
 	it("continues once per explicit change even with concurrent requests, keeping addressed inboxes separate", async () => {

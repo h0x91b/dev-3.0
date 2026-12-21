@@ -713,6 +713,77 @@ describe("HarnessConversationView", () => {
 			expect(said).toHaveTextContent("High effort isn't offered there. Next messages use Low.");
 		});
 
+		describe("to an account that keys the same model under another provider", () => {
+			const levels = ["minimal", "low", "medium", "high", "xhigh", "max"];
+			const astra = (provider: string) => ({ provider, id: "gpt-6.3-astra", name: "GPT-6.3 Astra", thinkingLevels: levels });
+			const byAccount: Record<string, ReturnType<typeof astra>[]> = { "acc-1": [astra("openai")], "acc-2": [{ ...astra("openai-codex"), id: "gpt-6.2", name: "GPT-6.2" }, astra("openai-codex")] };
+
+			it("stores that account's key with the same effort, no model click, and says nothing was dropped", async () => {
+				request.getHarnessConversation.mockResolvedValue(conversation({ composer: composerOn("acc-1", { provider: "openai", id: "gpt-6.3-astra" }, "medium") }));
+				request.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => byAccount[accountId]);
+				request.setHarnessAccount.mockResolvedValue(composerOn("acc-2", { provider: "openai-codex", id: "gpt-6.3-astra" }, "medium"));
+				renderView();
+				await screen.findByTestId("harness-composer");
+				fireEvent.click(screen.getByTestId("harness-settings-chip"));
+				await waitFor(() => expect(rows()).toHaveLength(3));
+				fireEvent.click(rows()[1]);
+				await waitFor(() => expect(request.setHarnessAccount).toHaveBeenCalledWith({ ...ids, accountId: "acc-2", model: { provider: "openai-codex", id: "gpt-6.3-astra" }, level: "medium" }));
+				const said = await screen.findByTestId("harness-account-switched");
+				expect(said).toHaveTextContent("Next messages go to Personal.");
+				expect(said).not.toHaveTextContent("isn't available");
+				expect(request.setHarnessModel).not.toHaveBeenCalled();
+			});
+
+			it("holds a message sent while the switch is still listing models until the switch is stored", async () => {
+				let listed!: () => void;
+				const slow = new Promise<void>((resolve) => (listed = resolve));
+				const order: string[] = [];
+				request.getHarnessConversation.mockResolvedValue(conversation({ composer: composerOn("acc-1", { provider: "openai", id: "gpt-6.3-astra" }, "medium") }));
+				request.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => {
+					if (accountId === "acc-2") await slow;
+					return byAccount[accountId];
+				});
+				request.setHarnessAccount.mockImplementation(async () => {
+					order.push("switch");
+					return composerOn("acc-2", { provider: "openai-codex", id: "gpt-6.3-astra" }, "medium");
+				});
+				request.sendHarnessMessage.mockImplementation(async () => {
+					order.push("send");
+					return { runId: "r-next" };
+				});
+				renderView();
+				await screen.findByTestId("harness-composer");
+				fireEvent.click(screen.getByTestId("harness-settings-chip"));
+				await waitFor(() => expect(rows()).toHaveLength(3));
+				fireEvent.click(rows()[1]);
+				fireEvent.change(input(), { target: { value: "right after the switch" } });
+				fireEvent.keyDown(input(), { key: "Enter", metaKey: true });
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+				listed();
+				await waitFor(() => expect(order).toEqual(["switch", "send"]));
+			});
+
+			it("keeps the draft and sends nothing when the switch it waited for fails", async () => {
+				request.getHarnessConversation.mockResolvedValue(conversation({ composer: composerOn("acc-1", { provider: "openai", id: "gpt-6.3-astra" }, "medium") }));
+				request.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => byAccount[accountId]);
+				let refuse!: (error: Error) => void;
+				request.setHarnessAccount.mockImplementation(() => new Promise((_resolve, reject) => (refuse = reject)));
+				renderView();
+				await screen.findByTestId("harness-composer");
+				fireEvent.click(screen.getByTestId("harness-settings-chip"));
+				await waitFor(() => expect(rows()).toHaveLength(3));
+				fireEvent.click(rows()[1]);
+				await waitFor(() => expect(request.setHarnessAccount).toHaveBeenCalled());
+				fireEvent.change(input(), { target: { value: "kept" } });
+				fireEvent.keyDown(input(), { key: "Enter", metaKey: true });
+				refuse(new Error("signed out meanwhile"));
+				expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("signed out meanwhile");
+				expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+				expect(input()).toHaveValue("kept");
+			});
+		});
+
 		it("changes nothing when the new account's models cannot be listed or the switch is refused", async () => {
 			request.getHarnessConversation.mockResolvedValue(conversation({ composer: composerOn("acc-1", choice.model, null) }));
 			request.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => {

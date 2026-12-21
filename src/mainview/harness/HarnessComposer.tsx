@@ -719,6 +719,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		);
 	};
 
+	const accountSwitch = useRef<Promise<AccountSwitchPlan> | null>(null);
 	const chooseModel = (model: HarnessModelRef | null) => {
 		onModel(model).catch((err) => setError(t("harness.modelChangeFailed", { error: String((err as Error)?.message ?? err) })));
 	};
@@ -726,16 +727,24 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	 * Lists the new account's models first: the model stays when it is there, else that account's default runs, and the
 	 * effort is clamped the way pi would. The chip says what changed; a list that cannot be read changes nothing.
 	 */
-	const chooseAccount = async (accountId: string): Promise<AccountSwitchPlan> => {
+	const chooseAccount = (accountId: string): Promise<AccountSwitchPlan> => {
 		setError(null);
-		try {
-			const plan = planAccountSwitch(choice, await loadHarnessModels(accountId));
-			await onAccount(accountId, plan.model, plan.level);
-			return plan;
-		} catch (err) {
-			setError(t("harness.accountChangeFailed", { error: String((err as Error)?.message ?? err) }));
-			throw err;
-		}
+		const switching = (async () => {
+			try {
+				const plan = planAccountSwitch(choice, await loadHarnessModels(accountId));
+				await onAccount(accountId, plan.model, plan.level);
+				return plan;
+			} catch (err) {
+				setError(t("harness.accountChangeFailed", { error: String((err as Error)?.message ?? err) }));
+				throw err;
+			}
+		})();
+		accountSwitch.current = switching;
+		const settled = () => {
+			if (accountSwitch.current === switching) accountSwitch.current = null;
+		};
+		switching.then(settled, settled);
+		return switching;
 	};
 	const chooseThinkingLevel = (level: HarnessThinkingLevel | null) => {
 		onThinkingLevel(level).catch((err) => setError(t("harness.effortChangeFailed", { error: String((err as Error)?.message ?? err) })));
@@ -801,7 +810,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	};
 	// Text typed after a paste can still pass the limit: Send waits, and the tray says why (review 2701 W1).
 	const overLimit = pastes.length > 0 && overMessageLimit(text, pastes);
-	const chosenModel = choice?.model ? models?.find((model) => model.provider === choice.model?.provider && model.id === choice.model?.id) : models?.[0];
+	const chosenModel = nextModelOf(choice, models);
 	// Checked again on every model switch: the same draft goes to a model whose context holds it.
 	const tooBig = overLimit ? null : windowRefusal(text, pastes, chosenModel);
 	const overAttachments = overAttachmentLimits({ images, pastes });
@@ -1123,6 +1132,12 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		if (!canSend) return;
 		setSending(true);
 		setError(null);
+		// Enter right after an account pick sends on that account: never ahead of its save, never after it failed.
+		const switching = accountSwitch.current;
+		if (switching && !(await switching.then(() => true, () => false))) {
+			setSending(false);
+			return;
+		}
 		sent.set(taskId, { text, images, pastes, runId: null });
 		try {
 			const result = await api.request.sendHarnessMessage({ projectId, taskId, text, ...payload() });

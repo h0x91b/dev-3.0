@@ -24,6 +24,11 @@ choice change.
   signed-out or unknown account and a model that account does not list. The renderer lists the target's models first
   (`planAccountSwitch`): the model stays when listed, else that account's default runs; the effort is clamped like pi
   (`clampEffort`, now in `shared/harness-conversation.ts`). The popover says what changed.
+- "Listed" means `sameModelOn`: the exact provider and id, else the one entry with that id under another provider key
+  (ChatGPT `openai` vs Codex `openai-codex`, measured 2026-12-22: the exact-match plan dropped the model and a chat's
+  save dropped `configId`, so B ran with A's key and pi refused it). The turn resolves a stored pick the same way, a pick
+  the account lacks still goes as stored and fails, never another model. `sendHarnessMessage` waits for choice edits
+  already sent (`afterChoices`), and the composer holds Send until an account switch in flight is stored.
 - Each `run-start` records its `route` (account, resolved model, effort). A retry, manual or automatic, runs on its
   run's route (`retryRoute`) and is refused, never rerouted, when that account cannot run. `canRetry` no longer cancels
   an automatic retry over a newer choice. The turn's stats bill the route's account.

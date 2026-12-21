@@ -4037,6 +4037,45 @@ describe("switching a conversation's account", () => {
 		expect(starts[1]).toMatchObject({ route: { accountId: "acc-2" } });
 	});
 
+	describe("a stored model the account keys under another provider", () => {
+		const keyed = () => [
+			{ provider: "openai-codex", id: "gpt-6.2", name: "GPT-6.2" },
+			{ provider: "openai-codex", id: "gpt-6.3-astra", name: "GPT-6.3 Astra", thinkingLevels: ["low", "medium", "high"] },
+		];
+		const stored = (id: string) => ({ ...task, accountId: "acc-2", harnessThinkingLevel: "medium" as const, configId: dev3ConfigId(DEV3_MODE_NEVER_ASK, { provider: "openai", id }) });
+
+		it("runs the next message on that account's key for the same model id, and its retry too, never the account's default", async () => {
+			vi.useFakeTimers();
+			try {
+				const conversations = routed(accounts, { models: keyed, deltas: [], result: { outcome: "error", error: "400 validation failed" } });
+				const switched = stored("gpt-6.3-astra");
+				liveTask = switched;
+				const { runId } = await conversations.send(project, switched, "next");
+				expect(workerAccounts).toEqual(["acc-2"]);
+				expect(requests[0]).toMatchObject({ model: { provider: "openai-codex", id: "gpt-6.3-astra" }, thinkingLevel: "medium" });
+				expect(readLedger(taskDir()).find((record) => record.type === "run-start")).toMatchObject({ route: { accountId: "acc-2", model: { provider: "openai-codex", id: "gpt-6.3-astra" }, thinkingLevel: "medium" } });
+				release();
+				await vi.advanceTimersByTimeAsync(0);
+				expect(await conversations.retry(project, switched, runId)).toBe(true);
+				expect(requests[1]).toMatchObject({ model: { provider: "openai-codex", id: "gpt-6.3-astra" }, thinkingLevel: "medium" });
+				expect(workerAccounts.every((id) => id === "acc-2")).toBe(true);
+				release();
+				await vi.advanceTimersByTimeAsync(0);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("sends a model the account does not list as stored, on that account: no other model, no other account", async () => {
+			const conversations = routed(accounts, { models: keyed, deltas: [] });
+			await conversations.send(project, stored("gpt-gone"), "next");
+			expect(workerAccounts).toEqual(["acc-2"]);
+			expect(requests[0].model).toEqual({ provider: "openai", id: "gpt-gone" });
+			release();
+			await settledPushes();
+		});
+	});
+
 	it("keeps a retry on the route its run went, and refuses it once that account is signed out instead of using another", async () => {
 		vi.useFakeTimers();
 		try {
