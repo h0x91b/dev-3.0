@@ -1,5 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { registerOverlayLayer } from "../overlay-layers";
 import { useFocusTrap } from "../useFocusTrap";
 
@@ -254,5 +256,163 @@ describe("useFocusTrap", () => {
 			expect(document.activeElement).toBe(screen.getByText("middle"));
 			cleanup();
 		});
+	});
+
+	// WKWebView under macOS's default keyboard setting (Full Keyboard Access off)
+	// moves Tab only between text fields and selects, document-wide. A trap that
+	// wrapped only at its own first/last element let that move skip the dialog's
+	// buttons and land on the board behind it.
+	describe("when the native Tab skips buttons (WKWebView default keyboard mode)", () => {
+		/** Dispatches Tab like a browser, then performs WebKit's default-mode move unless prevented. */
+		function webkitDefaultTab(shift = false) {
+			const from = document.activeElement ?? document.body;
+			const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey: shift, bubbles: true, cancelable: true });
+			from.dispatchEvent(event);
+			if (event.defaultPrevented) return;
+			const stops = Array.from(document.querySelectorAll<HTMLElement>("input, textarea, select"));
+			const ahead = stops.filter((el) => from.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+			const behind = stops.filter((el) => el.compareDocumentPosition(from) & Node.DOCUMENT_POSITION_FOLLOWING);
+			const target = shift ? behind[behind.length - 1] : ahead[0];
+			if (target) target.focus();
+			else (from as HTMLElement).blur?.();
+		}
+
+		function FormDialog({ onFieldKeyDown }: { onFieldKeyDown?: (e: ReactKeyboardEvent) => void }) {
+			const ref = useFocusTrap<HTMLDivElement>();
+			return (
+				<div ref={ref} role="dialog" tabIndex={-1}>
+					<button>help</button>
+					<button>close</button>
+					<input aria-label="project" onKeyDown={onFieldKeyDown} />
+					<textarea aria-label="description" onKeyDown={onFieldKeyDown} />
+					<button>create</button>
+				</div>
+			);
+		}
+
+		let search: HTMLInputElement;
+		beforeEach(() => {
+			search = document.createElement("input");
+			search.setAttribute("aria-label", "search");
+			document.body.prepend(search);
+		});
+		afterEach(() => search.remove());
+
+		it("Shift+Tab from the first text field steps onto the button before it, not the page behind", () => {
+			render(<FormDialog />);
+			screen.getByLabelText("project").focus();
+
+			webkitDefaultTab(true);
+			expect(document.activeElement).toBe(screen.getByText("close"));
+			webkitDefaultTab(true);
+			expect(document.activeElement).toBe(screen.getByText("help"));
+			webkitDefaultTab(true);
+			expect(document.activeElement).toBe(screen.getByText("create"));
+		});
+
+		it("Tab from the last text field steps onto the trailing button, then wraps", () => {
+			render(<FormDialog />);
+			screen.getByLabelText("description").focus();
+
+			webkitDefaultTab();
+			expect(document.activeElement).toBe(screen.getByText("create"));
+			webkitDefaultTab();
+			expect(document.activeElement).toBe(screen.getByText("help"));
+		});
+
+		it("leaves Tab to a field that claims it, like an autocomplete accepting a suggestion", () => {
+			render(<FormDialog onFieldKeyDown={(e) => e.key === "Tab" && e.preventDefault()} />);
+			const description = screen.getByLabelText("description");
+			description.focus();
+
+			webkitDefaultTab();
+			expect(document.activeElement).toBe(description);
+		});
+
+		it("pulls focus back when a handler stops propagation and the native move leaves the dialog", async () => {
+			render(<FormDialog onFieldKeyDown={(e) => e.stopPropagation()} />);
+			screen.getByLabelText("project").focus();
+
+			webkitDefaultTab(true);
+			expect(document.activeElement).toBe(search);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(document.activeElement).toBe(screen.getByText("create"));
+		});
+	});
+
+	it("asks for a visible focus ring when it moves focus", async () => {
+		const user = userEvent.setup();
+		render(<Dialog />);
+		const middle = screen.getByText("middle");
+		const focus = vi.spyOn(middle, "focus");
+
+		screen.getByText("first").focus();
+		await user.tab();
+
+		expect(focus).toHaveBeenCalledWith({ focusVisible: true });
+	});
+
+	it("skips an element that refuses focus", async () => {
+		const user = userEvent.setup();
+		render(<Dialog />);
+		Object.defineProperty(screen.getByText("middle"), "focus", { value: () => {} });
+
+		screen.getByText("first").focus();
+		await user.tab();
+
+		expect(document.activeElement).toBe(screen.getByText("last"));
+	});
+
+	it("treats a radio group as one Tab stop on its checked button", async () => {
+		const user = userEvent.setup();
+		function RadioDialog() {
+			const ref = useFocusTrap<HTMLDivElement>();
+			return (
+				<div ref={ref} role="dialog" tabIndex={-1}>
+					<button>before</button>
+					<input type="radio" name="kind" aria-label="a" />
+					<input type="radio" name="kind" aria-label="b" defaultChecked />
+					<button>after</button>
+				</div>
+			);
+		}
+		render(<RadioDialog />);
+
+		screen.getByText("before").focus();
+		await user.tab();
+		expect(document.activeElement).toBe(screen.getByLabelText("b"));
+		await user.tab();
+		expect(document.activeElement).toBe(screen.getByText("after"));
+	});
+
+	it("lets only the dialog on top move focus when another is portalled over it", async () => {
+		const user = userEvent.setup();
+		function Inner() {
+			const ref = useFocusTrap<HTMLDivElement>();
+			return createPortal(
+				<div ref={ref} role="alertdialog" tabIndex={-1}>
+					<button>yes</button>
+					<button>no</button>
+				</div>,
+				document.body,
+			);
+		}
+		function Outer({ inner }: { inner: boolean }) {
+			const ref = useFocusTrap<HTMLDivElement>();
+			return (
+				<div ref={ref} role="dialog" tabIndex={-1}>
+					<button>outer</button>
+					{inner && <Inner />}
+				</div>
+			);
+		}
+		const { rerender } = render(<Outer inner={false} />);
+		rerender(<Outer inner />);
+
+		screen.getByText("yes").focus();
+		await user.tab();
+		expect(document.activeElement).toBe(screen.getByText("no"));
+		await user.tab();
+		expect(document.activeElement).toBe(screen.getByText("yes"));
 	});
 });

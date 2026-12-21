@@ -743,43 +743,11 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 				</div>
 
 				{/* Description textarea + drop zone */}
-				<div className="space-y-1.5">
-					<div className="flex items-center justify-between">
+				<div className="relative space-y-1.5">
+					<div className="flex items-center justify-between min-h-7">
 						<label htmlFor="create-task-description" className="text-fg-2 text-sm font-medium">
 							{t("createTask.descriptionLabel")}
 						</label>
-						{showAttachButton && (
-							<>
-								<input
-									ref={attachInputRef}
-									type="file"
-									multiple
-									className="hidden"
-									onChange={handleAttachPicked}
-									data-testid="create-task-attach-input"
-								/>
-								<button
-									type="button"
-									onClick={() => attachInputRef.current?.click()}
-									disabled={attachUploading}
-									aria-label={t("images.attachFiles")}
-									title={t("images.attachFiles")}
-									className="flex items-center justify-center w-7 h-7 rounded-lg text-fg-3 hover:text-fg hover:bg-overlay-hover transition-colors disabled:opacity-40"
-									data-testid="create-task-attach"
-								>
-									{attachUploading ? (
-										<div className="w-3.5 h-3.5 border-2 border-fg-muted/30 border-t-accent rounded-full animate-spin" />
-									) : (
-										<span
-											className="text-base leading-none"
-											style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}
-										>
-											{"\u{F03E2}"}
-										</span>
-									)}
-								</button>
-							</>
-						)}
 					</div>
 
 					<div
@@ -834,6 +802,40 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 							/>
 						)}
 					</div>
+					{/* After the textarea in the DOM so Tab reaches the description first; drawn in the label row. */}
+					{showAttachButton && (
+						<div className="absolute top-0 right-0 !mt-0">
+							<input
+								ref={attachInputRef}
+								type="file"
+								multiple
+								className="hidden"
+								tabIndex={-1}
+								onChange={handleAttachPicked}
+								data-testid="create-task-attach-input"
+							/>
+							<button
+								type="button"
+								onClick={() => attachInputRef.current?.click()}
+								disabled={attachUploading}
+								aria-label={t("images.attachFiles")}
+								title={t("images.attachFiles")}
+								className="flex items-center justify-center w-7 h-7 rounded-lg text-fg-3 hover:text-fg hover:bg-overlay-hover transition-colors disabled:opacity-40"
+								data-testid="create-task-attach"
+							>
+								{attachUploading ? (
+									<div className="w-3.5 h-3.5 border-2 border-fg-muted/30 border-t-accent rounded-full animate-spin" />
+								) : (
+									<span
+										className="text-base leading-none"
+										style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}
+									>
+										{"\u{F03E2}"}
+									</span>
+								)}
+							</button>
+						</div>
+					)}
 					{isPasting && (
 						<span className="text-micro text-accent animate-pulse">{t(pasteKind === "text" ? "paste.savingText" : "images.pasting")}</span>
 					)}

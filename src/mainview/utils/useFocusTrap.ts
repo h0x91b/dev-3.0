@@ -10,17 +10,35 @@ import { getTabbableOverlayLayerElements } from "./overlay-layers";
 const FOCUSABLE_SELECTOR = [
 	"a[href]",
 	"button:not([disabled])",
-	"input:not([disabled])",
+	'input:not([disabled]):not([type="hidden"])',
 	"select:not([disabled])",
 	"textarea:not([disabled])",
+	"summary",
 	'[tabindex]:not([tabindex="-1"])',
 ].join(",");
 
+function isNamedRadio(el: HTMLElement): el is HTMLInputElement {
+	return el instanceof HTMLInputElement && el.type === "radio" && el.name !== "";
+}
+
+/** A radio group is one Tab stop, as natively: its checked button, else its first. */
+function oneStopPerRadioGroup(els: HTMLElement[]): HTMLElement[] {
+	const stops = new Map<string, HTMLInputElement>();
+	for (const el of els) {
+		if (!isNamedRadio(el)) continue;
+		const current = stops.get(el.name);
+		if (!current || (!current.checked && el.checked)) stops.set(el.name, el);
+	}
+	return els.filter((el) => !isNamedRadio(el) || stops.get(el.name) === el);
+}
+
 function collect(root: HTMLElement): HTMLElement[] {
-	return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-		// A `button` with tabindex="-1" still matches the selector above but is not
-		// tabbable — that is how a roving-focus listbox marks its rows.
-		(el) => el.getAttribute("aria-hidden") !== "true" && el.tabIndex >= 0,
+	return oneStopPerRadioGroup(
+		Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+			// A `button` with tabindex="-1" still matches the selector above but is not
+			// tabbable — that is how a roving-focus listbox marks its rows.
+			(el) => el.getAttribute("aria-hidden") !== "true" && el.tabIndex >= 0,
+		),
 	);
 }
 
@@ -69,6 +87,70 @@ function resolveRestoreTarget(target: Element | null): Element | null {
 	return el;
 }
 
+/**
+ * The trap that answers Tab: the innermost one holding focus, else the newest.
+ * A confirm portalled over a modal and a dialog nested inside one would
+ * otherwise both move focus on the same key press.
+ */
+function owningTrap(): HTMLElement | undefined {
+	const active = document.activeElement;
+	let owner: HTMLElement | undefined;
+	let newest: HTMLElement | undefined;
+	for (const c of liveContainers) {
+		newest = c;
+		if (active && c.contains(active) && (!owner || owner.contains(c))) owner = c;
+	}
+	return owner ?? newest;
+}
+
+/**
+ * Where a step from `active` starts in `ring`. An element outside the ring —
+ * the container itself, a `tabindex="-1"` row, or focus that already escaped —
+ * steps to the nearest ring element in document order, wrapping at the ends.
+ */
+function stepStart(ring: HTMLElement[], active: Element | null, backward: boolean): number {
+	const at = active ? ring.indexOf(active as HTMLElement) : -1;
+	if (at >= 0) return backward ? at - 1 : at + 1;
+	if (!active) return backward ? ring.length - 1 : 0;
+	if (backward) {
+		for (let i = ring.length - 1; i >= 0; i--) {
+			if (ring[i].compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING) return i;
+		}
+		return ring.length - 1;
+	}
+	const next = ring.findIndex((el) => active.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+	return next >= 0 ? next : 0;
+}
+
+/**
+ * Moves focus one Tab stop along the ring, skipping any element that refuses
+ * focus (hidden, inside a closed `<details>` or an inert subtree).
+ * `focusVisible` keeps the ring showing in WebKit, which otherwise hides it on
+ * a scripted focus that follows a mouse click; Chromium shows it either way.
+ */
+function stepFocus(container: HTMLElement, backward: boolean) {
+	const ring = getFocusable(container);
+	if (ring.length === 0) {
+		if (!container.contains(document.activeElement)) container.focus();
+		return;
+	}
+	const start = stepStart(ring, document.activeElement, backward);
+	for (let i = 0; i < ring.length; i++) {
+		const offset = backward ? -i : i;
+		const el = ring[(((start + offset) % ring.length) + ring.length) % ring.length];
+		el.focus({ focusVisible: true });
+		if (document.activeElement === el) return;
+	}
+}
+
+/** True when focus sits in the dialog or in the panel that currently owns its ring. */
+function focusInsideRing(container: HTMLElement): boolean {
+	const active = document.activeElement;
+	if (!active) return false;
+	const panel = tabbablePanel(container);
+	return panel ? panel.includes(active as HTMLElement) : container.contains(active);
+}
+
 /** True when another mounted trap already holds focus — it opened in this dialog's place. */
 function focusTakenByAnotherTrap(container: HTMLElement): boolean {
 	const active = document.activeElement;
@@ -88,6 +170,7 @@ function focusTakenByAnotherTrap(container: HTMLElement): boolean {
  *   1. moves focus into the dialog container on mount (unless something inside
  *      already grabbed it, e.g. an `autoFocus` input),
  *   2. cycles Tab / Shift+Tab within the container's focusable elements,
+ *      moving focus itself on every press (see below),
  *   3. restores focus to whatever was focused before the dialog opened.
  *
  * Attach the returned ref to the dialog container element. The container should
@@ -99,6 +182,12 @@ function focusTakenByAnotherTrap(container: HTMLElement): boolean {
  * have focus yanked back to its own trigger button on unmount. It is a callback,
  * not a flag, because the decision is made in the click handler — the dialog
  * unmounts in that same commit and never re-renders to publish a new value.
+ *
+ * The trap never lets the browser perform a Tab move. Under macOS's default
+ * keyboard setting WKWebView's native Tab skips buttons and links, so a
+ * "wrap only at the first/last element" trap let it jump straight past them and
+ * out of the dialog. A component that claims Tab itself (`preventDefault` in its
+ * own handler, e.g. an autocomplete accepting a suggestion) keeps it.
  *
  * Works identically in the Electrobun desktop shell and the browser remote mode.
  */
@@ -139,57 +228,36 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
 			container.focus();
 		}
 
-		function onKeyDown(e: KeyboardEvent) {
-			if (e.key !== "Tab" || !container) return;
+		// Capture marks the press as ours before any handler runs; the window-level
+		// bubble listener moves focus after every handler had its say. A handler
+		// that stops propagation instead lets the native move happen, so the timer
+		// pulls focus back if that move left the dialog.
+		let pending: KeyboardEvent | null = null;
 
-			const focusables = getFocusable(container);
-			if (focusables.length === 0) {
-				// Nothing to focus inside — keep focus on the container itself.
-				e.preventDefault();
-				return;
-			}
-
-			const first = focusables[0];
-			const last = focusables[focusables.length - 1];
-			const active = document.activeElement;
-
-			// An open panel owns the ring. Focus still on its trigger (or anywhere
-			// else in the dialog) is pulled straight into the panel, so the very
-			// first Tab after opening a popover lands on one of its rows.
-			const panel = tabbablePanel(container);
-			if (panel && !panel.includes(active as HTMLElement)) {
-				e.preventDefault();
-				(e.shiftKey ? last : first).focus();
-				return;
-			}
-
-			const inside = panel ? true : container.contains(active);
-
-			if (e.shiftKey) {
-				// Backward: wrap to the last element at the first element, the
-				// container, or if focus has escaped the dialog.
-				if (active === first || active === container || !inside) {
-					e.preventDefault();
-					last.focus();
-				}
-			} else {
-				// Forward: wrap to the first element only at the last element or if
-				// focus escaped. When the container ITSELF holds focus (dialog just
-				// opened), DON'T preventDefault — let the browser Tab natively into
-				// the first child. A native Tab reliably triggers :focus-visible,
-				// whereas a programmatic .focus() from the (non-focus-visible)
-				// container does not, which left the very first Tab showing no ring.
-				if (active === last || (!inside && active !== container)) {
-					e.preventDefault();
-					first.focus();
-				}
-			}
+		function onKeyDownCapture(e: KeyboardEvent) {
+			if (e.key !== "Tab" || !container || owningTrap() !== container) return;
+			pending = e;
+			setTimeout(() => {
+				if (pending !== e) return;
+				pending = null;
+				if (!e.defaultPrevented && !focusInsideRing(container)) stepFocus(container, e.shiftKey);
+			}, 0);
 		}
 
-		// Capture phase so the trap wins regardless of other keydown listeners.
-		document.addEventListener("keydown", onKeyDown, true);
+		function onKeyDownBubble(e: KeyboardEvent) {
+			if (pending !== e || !container) return;
+			pending = null;
+			if (e.defaultPrevented) return;
+			e.preventDefault();
+			stepFocus(container, e.shiftKey);
+		}
+
+		document.addEventListener("keydown", onKeyDownCapture, true);
+		window.addEventListener("keydown", onKeyDownBubble);
 		return () => {
-			document.removeEventListener("keydown", onKeyDown, true);
+			document.removeEventListener("keydown", onKeyDownCapture, true);
+			window.removeEventListener("keydown", onKeyDownBubble);
+			pending = null;
 			// Return focus to where the user was before the dialog opened — unless a
 			// dialog that replaced this one already took it.
 			if (shouldRestore.current?.() === false) return;

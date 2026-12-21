@@ -208,6 +208,18 @@ describe("CreateTaskModal", () => {
 		);
 	});
 
+	it("puts the attach button after the description in Tab order", async () => {
+		renderModal({ projects: [mockProject, otherProject] });
+		const user = userEvent.setup();
+		const description = screen.getByPlaceholderText(/describe what needs/i);
+
+		screen.getByLabelText("Project").focus();
+		await user.tab();
+		expect(document.activeElement).toBe(description);
+		await user.tab();
+		expect(document.activeElement).toBe(screen.getByTestId("create-task-attach"));
+	});
+
 	it("defaults the project selector to the board that opened the modal", async () => {
 		renderModal({ projects: [mockProject, otherProject] });
 
