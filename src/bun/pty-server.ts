@@ -49,6 +49,7 @@ import { forgetSession, noteBytesIn, noteFlush, noteQueued, noteWindow } from ".
 import { ptyOutputRecorder } from "./freeze-diagnostics/pty-output";
 import { PTY_WS_CLOSE } from "../shared/pty-ws-close-codes";
 import { DEFAULT_PTY_SIZE } from "../shared/terminal-size";
+import { NATIVE_FIRST_PANE_ID } from "../shared/split-tree";
 import { nativeTaskSessionId, type TerminalLaunchSpec } from "./task-terminal-backend";
 import {
 	tmux,
@@ -470,9 +471,8 @@ async function publishNativeDeathIfLastPane(session: PtySession, closedPaneId: s
 		survivors,
 	});
 	// The bare-key entry now points at a pane that is gone. Left in place, the
-	// survivor that slides into index 0 is handed this dead session by
-	// `getPanePtyUrl` (which picks the bare key by POSITION) and renders as a dead
-	// pane while its shell is running. Dropping it makes the next attach rebind.
+	// first pane's URL still resolves to this dead session and renders as a dead
+	// pane while its shell runs. Dropping it makes the next attach rebind.
 	dropStaleNativeBinding(session);
 }
 
@@ -571,7 +571,8 @@ export async function createNativeTaskSession(
 			rows: size.rows,
 		});
 		// Bind pane-1 under the bare taskId key (all existing paths stay unchanged).
-		const firstPane = panesState.panes[0];
+		// By stable id: a swap changes the order, never which pane is the first one.
+		const firstPane = panesState.panes.find((pane) => pane.paneId === NATIVE_FIRST_PANE_ID);
 		if (!firstPane) throw new Error("coordinator created zero panes");
 		session.native = await bindNativeTaskPane(
 			firstPane.sessionId,
@@ -648,7 +649,7 @@ export async function reattachNativeTaskSession(taskId: string, projectId: strin
 			if (!existing) sessions.delete(taskId);
 			return false;
 		}
-		const firstPane = panesState.panes[0];
+		const firstPane = panesState.panes.find((pane) => pane.paneId === NATIVE_FIRST_PANE_ID);
 		if (!firstPane) {
 			if (!existing) sessions.delete(taskId);
 			return false;

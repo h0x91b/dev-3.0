@@ -993,6 +993,15 @@ describe("getPanePtyUrl", () => {
 		expect(result).toEqual({ gone: true });
 	});
 
+	it("keeps pane-1 on the bare key and pane-2 on a composite key after a swap put pane-2 first", async () => {
+		const swapped = makeTwoPaneNativeState();
+		mocks.nativeTaskPanesState.mockResolvedValue({ ...swapped, panes: [...swapped.panes].reverse() });
+
+		expect(await taskPanesHandlers.getPanePtyUrl({ taskId: TASK_ID, paneId: "pane-1" })).toEqual({ url: ptyWsUrl(9999, TASK_ID) });
+		expect(await taskPanesHandlers.getPanePtyUrl({ taskId: TASK_ID, paneId: "pane-2" })).toEqual({ url: ptyWsUrl(9999, `${TASK_ID}~pane-2`) });
+		expect(mocks.ensureNativePanePtySession).toHaveBeenCalledWith(TASK_ID, "pane-2", "sess-2", "proj-1", "/tmp/wt");
+	});
+
 	it("reports a non-first pane gone when its host cannot be bound", async () => {
 		mocks.hasSession.mockImplementation((key: string) => key !== `${TASK_ID}~pane-2`);
 		const result = await taskPanesHandlers.getPanePtyUrl({ taskId: TASK_ID, paneId: "pane-2" });

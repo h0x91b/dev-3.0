@@ -65,7 +65,7 @@ import {
 	type MultipanePaneEntry,
 	type NativeMultipaneRecord,
 } from "./record";
-import type { NativeMainHalfBaseline } from "../../shared/main-half-layout";
+import { isNativeMainHalfApplied, type NativeMainHalfBaseline } from "../../shared/main-half-layout";
 
 const RECORD_LOCK_TIMEOUT_MS = 30_000;
 const RESIZE_APPLY_TIMEOUT_MS = 5000;
@@ -655,9 +655,9 @@ export class NativeMultipaneCoordinator {
 	 * Publish a geometry-only layout change: same pane set, new ratios/shape.
 	 * Rejects when the new tree's pane id set differs from the current one (a missing or extra
 	 * id); the order is free, since a swap is a reorder. The record's pane list is rebuilt from
-	 * the tree, so it follows. `byUser` lets a new main-half baseline replace a `manual` marker.
+	 * the tree, so it follows. `replaceManual` lets a new main-half baseline replace a `manual` marker.
 	 */
-	async publishGeometry(tree: SplitTree, options: { mainHalf?: NativeMainHalfBaseline; byUser?: boolean } = {}): Promise<void> {
+	async publishGeometry(tree: SplitTree, options: { mainHalf?: NativeMainHalfBaseline; replaceManual?: boolean } = {}): Promise<void> {
 		const validation = validateSplitTree(tree);
 		if (!validation.valid) {
 			throw new Error(`invalid SplitTree: ${validation.errors.join("; ")}`);
@@ -670,7 +670,7 @@ export class NativeMultipaneCoordinator {
 		return this.withOwnedRecord(async (current) => {
 			// A manual resize can land after the automatic cut was planned; a cut the user asked for wins.
 			const mainHalf = options.mainHalf;
-			if (current.mainHalf === "manual" && mainHalf && mainHalf !== "manual" && !options.byUser) return;
+			if (current.mainHalf === "manual" && mainHalf && mainHalf !== "manual" && !options.replaceManual) return;
 			// Zoom rides along with the geometry: the toolbar drives zoom through this
 			// path, so clearing it here would make the Zoom button a silent no-op.
 			this.publish(current, { ...tree }, mainHalf);
@@ -681,7 +681,7 @@ export class NativeMultipaneCoordinator {
 	async setMainHalf(mainHalf: NativeMainHalfBaseline | undefined): Promise<void> {
 		return this.withOwnedRecord(async (current) => {
 			if (mainHalf === undefined) {
-				if (typeof current.mainHalf !== "string") return;
+				if (!current.mainHalf || isNativeMainHalfApplied(current.mainHalf)) return;
 				if (current.panes.length !== 1 || current.panes[0].paneId !== NATIVE_FIRST_PANE_ID) return;
 			} else if (current.mainHalf === "manual") return;
 			if (JSON.stringify(current.mainHalf) === JSON.stringify(mainHalf)) return;

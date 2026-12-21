@@ -344,7 +344,7 @@ describe("the main-half baseline rides through every record write", () => {
 		await closeNativeTaskPane(TASK_ID, third);
 		expect(await mainHalfOf(TASK_ID)).toBe("manual");
 
-		await setNativeTaskPaneLayout(TASK_ID, (await nativeTaskPaneWindow(TASK_ID))!.tree, { mainHalf: "pending" });
+		await setNativeTaskPaneLayout(TASK_ID, (await nativeTaskPaneWindow(TASK_ID))!.tree, { mainHalf: { pending: true } });
 		expect(await mainHalfOf(TASK_ID)).toBe("manual");
 		await setNativeMainHalf(TASK_ID, undefined);
 		expect(await mainHalfOf(TASK_ID)).toBe("manual");
@@ -363,14 +363,14 @@ describe("the main-half baseline rides through every record write", () => {
 
 	it("a pane that died while the app was down is reconciled out and the baseline survives", async () => {
 		const { first, second } = await twoPanes();
-		await setNativeMainHalf(TASK_ID, "pending");
+		await setNativeMainHalf(TASK_ID, { pending: true });
 		_resetBackendForTests();
 		for (const [sessionId, entry] of paneRecords) if (sessionId.endsWith(second)) entry.alive = false;
 		const window = await nativeTaskPaneWindow(TASK_ID);
 		expect(window!.tree.activePaneId).toBeTruthy();
 		const state = await nativeTaskPanesState(TASK_ID);
 		expect(state!.panes.map((pane) => pane.paneId)).toEqual([first]);
-		expect(await mainHalfOf(TASK_ID)).toBe("pending");
+		expect(await mainHalfOf(TASK_ID)).toEqual({ pending: true });
 	});
 
 	it("setMainHalf on a torn-down pane set fails instead of writing a record", async () => {
@@ -557,7 +557,7 @@ describe("the main-half baseline survives an app restart", () => {
 	it("retries a pending cut after a too-small window grows across a restart", async () => {
 		await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 1, rows: GRID.rows });
 		await withMainHalfLayout(TASK, SOCKET, () => splitNativeTaskPane(TASK_ID, MAIN, "vertical", { cwd: "/work", env: {} }));
-		expect(await mainHalfOf(TASK_ID)).toBe("pending");
+		expect(await mainHalfOf(TASK_ID)).toEqual({ pending: true, arrangement: "rows" });
 		expect(await isCut()).toBe(false);
 		restart();
 		Object.assign(paneRecords.get(`dev3-task-${TASK_ID}-${MAIN}`)!.record, { cols: GRID.cols, rows: GRID.rows / 2 });
@@ -613,7 +613,7 @@ describe("a record without a usable baseline", () => {
 describe("a lone main pane", () => {
 	it("drops a manual or pending marker from the disk and keeps an applied baseline", async () => {
 		await start();
-		for (const marker of ["manual", "pending"] as const) {
+		for (const marker of ["manual", { pending: true }] as const) {
 			await setNativeMainHalf(TASK_ID, marker);
 			restart();
 			expect((await readMainHalfWindow(TASK, SOCKET)).managed).toBe(true);

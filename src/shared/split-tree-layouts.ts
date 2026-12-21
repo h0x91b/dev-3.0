@@ -147,9 +147,9 @@ export function applySplitLayout(tree: SplitTree, preset: SplitLayoutPreset): Sp
 }
 
 /**
- * The main agent on the left half, the other panes on the right in `arrangement`
- * (by default as even rows in as few columns as keep every row tall enough). `grid` is the window in cells, scaled from the
- * main pane's real size, since the tree has none. Panes fill the columns in tree order.
+ * The main agent on the left half, the other panes on the right in `arrangement`, filling the columns
+ * in tree order. `grid` is the window in cells, scaled from the main pane's real size, since the tree
+ * has none.
  */
 export function buildMainHalfTree(tree: SplitTree, mainPaneId: string, grid: { cols: number; rows: number }, arrangement: MainHalfArrangement = "rows"): SplitTree | null {
 	const others = listPaneIds(tree).filter((id) => id !== mainPaneId);

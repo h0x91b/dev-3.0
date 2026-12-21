@@ -406,11 +406,19 @@ describe("arrangements of the right half", () => {
 });
 
 describe("chooseCycleArrangement", () => {
-	const base = { cols: 332, rows: 93, separator: 1, shape: true, pending: false } as const;
+	type Arrangement = "rows" | "columns" | "grid";
+	const window = { cols: 332, rows: 93, separator: 1 } as const;
+	const cutKey = (size: { cols: number; rows: number }, others: number, arrangement: Arrangement) => JSON.stringify(planMainHalfGrid({ ...size, others, separator: 1, arrangement })?.columns.map((column) => column.rows.length));
+	/** The screen shows the remembered arrangement as cut for a window of `cut` size (the current size unless it drifted). */
+	const choose = (others: number, remembered: Arrangement, extra: { cols?: number; rows?: number; shape?: boolean; pending?: boolean; cut?: { cols: number; rows: number } } = {}) => {
+		const size = { cols: extra.cols ?? window.cols, rows: extra.rows ?? window.rows };
+		const shownKey = cutKey(extra.cut ?? size, others, remembered);
+		return chooseCycleArrangement({ ...size, separator: 1, others, window: extra.shape === false ? "outside" : extra.pending ? "pending" : "managed", remembered, onScreen: (kind) => cutKey(size, others, kind) === shownKey });
+	};
 	const walk = (others: number) => {
-		const seen = ["rows"];
+		const seen: Arrangement[] = ["rows"];
 		for (let step = 0; step < 4; step++) {
-			const next = chooseCycleArrangement({ ...base, others, remembered: seen[seen.length - 1] as "rows" });
+			const next = choose(others, seen[seen.length - 1]);
 			if (next === "unchanged" || next === "tooSmall") return next;
 			seen.push(next);
 		}
@@ -425,24 +433,41 @@ describe("chooseCycleArrangement", () => {
 	it("skips grid when it cuts the same cells as columns (two other panes), and stops with one", () => {
 		expect(walk(2)).toEqual(["rows", "columns", "rows", "columns", "rows"]);
 		expect(walk(1)).toBe("unchanged");
-		expect(chooseCycleArrangement({ ...base, others: 0, remembered: "rows" })).toBe("unchanged");
+		expect(choose(0, "rows")).toBe("unchanged");
 	});
 
 	it("restores rows outside dev3's shape, whatever was remembered", () => {
-		expect(chooseCycleArrangement({ ...base, others: 5, shape: false, remembered: "grid" })).toBe("rows");
-		expect(chooseCycleArrangement({ ...base, others: 1, shape: false, remembered: "columns" })).toBe("rows");
+		expect(choose(5, "grid", { shape: false })).toBe("rows");
+		expect(choose(1, "columns", { shape: false })).toBe("rows");
 	});
 
 	it("applies the remembered arrangement while a pane is pending", () => {
-		expect(chooseCycleArrangement({ ...base, others: 5, pending: true, remembered: "columns" })).toBe("columns");
+		expect(choose(5, "columns", { pending: true })).toBe("columns");
+	});
+
+	it("puts the remembered cut on screen when the window drifted from it, rather than stepping to a candidate that already is the screen", () => {
+		// Columns cut for 180x40 (two columns) and shown in 260x40, where columns would be three; grid is the two columns on screen.
+		expect(choose(3, "columns", { cols: 260, rows: 40, cut: { cols: 180, rows: 40 } })).toBe("columns");
+		expect(choose(3, "columns", { cols: 260, rows: 40 })).toBe("grid");
+	});
+
+	it("re-applies the remembered arrangement when every arrangement cuts alike but the screen drifted, and leaves a matching screen alone", () => {
+		expect(choose(7, "rows", { cols: 220, rows: 50, cut: { cols: 100, rows: 50 } })).toBe("rows");
+		expect(choose(7, "rows", { cols: 220, rows: 50 })).toBe("unchanged");
+	});
+
+	it("skips an arrangement that does not fit while the remembered one does, instead of dropping to the fallback", () => {
+		// 7 right panes in a 3-row window: columns fits, grid does not, rows cuts like columns.
+		expect(choose(7, "columns", { rows: 3 })).toBe("unchanged");
+		expect(planMainHalfGrid({ ...window, rows: 3, others: 7, arrangement: "grid" })).toBeNull();
 	});
 
 	it("reports a window too small for the cut it already has, instead of reporting nothing to change", () => {
-		expect(chooseCycleArrangement({ ...base, cols: 100, rows: 3, others: 5, remembered: "rows" })).toBe("tooSmall");
-		expect(chooseCycleArrangement({ ...base, cols: 128, rows: 12, others: 8, remembered: "columns" })).toBe("tooSmall");
+		expect(choose(5, "rows", { cols: 100, rows: 3 })).toBe("tooSmall");
+		expect(choose(8, "columns", { cols: 128, rows: 12 })).toBe("tooSmall");
 	});
 
 	it("reports a window too small for the cut", () => {
-		expect(chooseCycleArrangement({ ...base, cols: 100, rows: 3, others: 5, shape: false, remembered: "rows" })).toBe("tooSmall");
+		expect(choose(5, "rows", { cols: 100, rows: 3, shape: false })).toBe("tooSmall");
 	});
 });

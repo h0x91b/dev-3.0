@@ -59,7 +59,7 @@ beforeEach(() => {
 	layoutWindow = unmanaged;
 });
 
-const unmanaged: MainHalfWindow = { mainAlive: true, managed: false, deferred: false, appendTarget: null, mainWindowActive: true, paneIds: [], others: [], size: null, native: null };
+const unmanaged: MainHalfWindow = { mainAlive: true, managed: false, deferred: false, appendTarget: null, mainWindowActive: true, paneIds: [], others: [], size: null, arrangement: "rows", native: null };
 
 /** The main window as `withMainHalfLayout` hands it to the placement. */
 let layoutWindow: MainHalfWindow = unmanaged;
@@ -114,6 +114,21 @@ describe("decidePaneRunSplit in a window dev3 lays out", () => {
 
 		mocks.tmuxListPanes.mockResolvedValue([...mainRows, row("%8", 200, 50, RUN(3), { windowId: "@2" })]);
 		expect(await decide({ task: TMUX_TASK, socket: "dev3", selfPaneId: "%0", below: false })).toMatchObject({ kind: "split", target: { paneId: "%8" } });
+	});
+
+	it("checks capacity in the remembered arrangement, not in rows", async () => {
+		// 332x17 with six right panes in a grid: a seventh would not fit the grid, even though rows would admit it.
+		layoutWindow = { ...managed({ cols: 332, rows: 17 }, 6), arrangement: "grid" };
+		mocks.tmuxListPanes.mockResolvedValue([row("%0", 166, 17, "claude")]);
+		expect(await decide({ task: TMUX_TASK, socket: "dev3", selfPaneId: "%0", below: false })).toMatchObject({ kind: "new-window" });
+		layoutWindow = { ...managed({ cols: 332, rows: 17 }, 5), arrangement: "grid" };
+		expect(await decide({ task: TMUX_TASK, socket: "dev3", selfPaneId: "%0", below: false })).toMatchObject({ kind: "append" });
+	});
+
+	it("applies the remembered arrangement on native too", async () => {
+		layoutWindow = { ...managed({ cols: 332, rows: 17 }, 6), arrangement: "grid", native: { grid: { cols: 332, rows: 17 }, reported: null } };
+		mocks.nativeTaskPanesState.mockResolvedValue({ layout: serializeSplitTree(createSplitTree()), panes: [{ paneId: "pane-1", cols: 332, rows: 17, alive: true }] });
+		expect(await decide({ task: NATIVE_TASK, socket: "dev3", selfPaneId: null, below: false })).toMatchObject({ kind: "no-room" });
 	});
 
 	it("refuses on native when the managed window is full, since there is no other window", async () => {

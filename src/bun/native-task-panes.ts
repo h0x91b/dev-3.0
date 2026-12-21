@@ -318,12 +318,12 @@ export async function closeNativeTaskPane(
 	return { sessionTornDown: true, state: null };
 }
 
-/** Publish a geometry-only layout change (same pane set, new ratios/shape); `mainHalf` sets the baseline in the same write; `byUser` lets it replace a manual marker. */
-export function publishNativeTaskPaneLayout(taskId: string, tree: SplitTree, options: { mainHalf?: NativeMainHalfBaseline; byUser?: boolean }): Promise<void> {
+/** Publish a geometry-only layout change (same pane set, new ratios/shape); `mainHalf` sets the baseline in the same write; `replaceManual` lets it replace a manual marker. */
+export function publishNativeTaskPaneLayout(taskId: string, tree: SplitTree, options: { mainHalf?: NativeMainHalfBaseline; replaceManual?: boolean }): Promise<void> {
 	return getBackend().publishPaneGeometry(coordinatorId(taskId), tree, options);
 }
 
-export async function setNativeTaskPaneLayout(taskId: string, tree: SplitTree, options: { mainHalf?: NativeMainHalfBaseline; byUser?: boolean } = {}): Promise<NativeTaskPanesState> {
+export async function setNativeTaskPaneLayout(taskId: string, tree: SplitTree, options: { mainHalf?: NativeMainHalfBaseline } = {}): Promise<NativeTaskPanesState> {
 	await publishNativeTaskPaneLayout(taskId, tree, options);
 	return requireState(taskId, "setLayout");
 }

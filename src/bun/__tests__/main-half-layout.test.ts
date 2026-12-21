@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
 	nativeTaskPanesState: vi.fn(),
 	setNativeTaskPaneLayout: vi.fn(),
 	baselines: new Map<string, unknown>(),
+	markerWrites: [] as unknown[],
 }));
 
 vi.mock("../tmux", () => ({
@@ -65,7 +66,11 @@ vi.mock("../native-task-panes", () => ({
 		if (options?.mainHalf) mocks.baselines.set(taskId, options.mainHalf);
 		return mocks.setNativeTaskPaneLayout(taskId, tree, options);
 	},
-	setNativeMainHalf: async (taskId: string, baseline: unknown) => void (baseline === undefined ? mocks.baselines.delete(taskId) : mocks.baselines.set(taskId, baseline)),
+	setNativeMainHalf: async (taskId: string, baseline: unknown) => {
+		mocks.markerWrites.push(baseline);
+		if (baseline === undefined) mocks.baselines.delete(taskId);
+		else mocks.baselines.set(taskId, baseline);
+	},
 }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
@@ -121,6 +126,7 @@ beforeEach(() => {
 	mocks.setWindowOption.mockResolvedValue(undefined);
 	mocks.unsetWindowOption.mockResolvedValue(undefined);
 	mocks.swapPanes.mockResolvedValue(undefined);
+	mocks.selectPane.mockResolvedValue(undefined);
 	mocks.toggleZoom.mockResolvedValue(undefined);
 	mocks.setNativeTaskPaneLayout.mockResolvedValue(undefined);
 	mocks.nativeTaskPanesState.mockResolvedValue(null);
@@ -548,6 +554,20 @@ describe("cycleMainHalfLayout on tmux", () => {
 		noWrites();
 	});
 
+	it("compares candidates with what the screen shows: another remembered arrangement on screen is re-applied", async () => {
+		// Six others cut as columns on screen, but the window remembers rows: the click puts the remembered rows back.
+		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(6, W, H, "columns"), { stored: layoutOf(6, W, H, "columns"), arrangement: "rows" }));
+		await expect(cycleMainHalfLayout(TASK, SOCKET)).resolves.toBe("applied");
+		expect(mocks.selectLayout).toHaveBeenCalledWith("@1", layoutOf(6, W, H, "rows"), { socket: SOCKET });
+	});
+
+	it("keeps the focused pane focused even when a later step fails, and falls back", async () => {
+		mocks.listPanes.mockResolvedValue(windowRows("0000,332x93,0,0{110x93,0,0,2,110x93,111,0,1,110x93,222,0,0}", { stored: MAIN_HALF_MANUAL, order: ["%2", "%1", "%0"], activePane: "%2" }));
+		mocks.selectLayout.mockRejectedValue(new Error("select-layout failed"));
+		await expect(cycleMainHalfLayout(TASK, SOCKET)).resolves.toBe("fallback");
+		expect(mocks.selectPane).toHaveBeenCalledWith("%2", { socket: SOCKET });
+	});
+
 	it("unzooms a zoomed window even when nothing else would change", async () => {
 		mocks.listPanes.mockResolvedValue(managed(2, "rows", { zoomed: true }));
 		await expect(cycleMainHalfLayout(TASK, SOCKET)).resolves.toBe("applied");
@@ -662,6 +682,8 @@ describe("cycleMainHalfLayout on tmux", () => {
 		await markTmuxMainHalfManual(TASK, SOCKET);
 		expect(mocks.setWindowOption).toHaveBeenCalledWith("@1", "@dev3_main_half_layout", MAIN_HALF_MANUAL, { socket: SOCKET });
 		expect(mocks.unsetWindowOption).toHaveBeenCalledWith("@1", ARRANGEMENT, { socket: SOCKET });
+		// The arrangement goes first: a failure in between must not leave a manual window that still claims an arrangement.
+		expect(mocks.unsetWindowOption.mock.invocationCallOrder[0]).toBeLessThan(mocks.setWindowOption.mock.invocationCallOrder[0]);
 
 		vi.clearAllMocks();
 		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(3), { arrangement: "columns" }));
@@ -671,7 +693,7 @@ describe("cycleMainHalfLayout on tmux", () => {
 });
 
 describe("appendTargetFor", () => {
-	const window: MainHalfWindow = { mainAlive: true, managed: true, deferred: false, appendTarget: "%5", mainWindowActive: true, paneIds: [], others: [], size: null, native: null };
+	const window: MainHalfWindow = { mainAlive: true, managed: true, deferred: false, appendTarget: "%5", mainWindowActive: true, paneIds: [], others: [], size: null, arrangement: "rows", native: null };
 
 	it("aims an unspecific split at the end of a managed window the user is looking at", () => {
 		expect(appendTargetFor(window)).toBe("%5");
@@ -1003,15 +1025,52 @@ describe("native backend", () => {
 
 			await expect(cycleMainHalfLayout({ ...TASK, id: "native-c8" }, SOCKET)).resolves.toBe("applied");
 			expect(mocks.setNativeTaskPaneLayout).toHaveBeenCalledTimes(1);
-			expect(mocks.setNativeTaskPaneLayout.mock.calls[0][2]).toMatchObject({ byUser: true, mainHalf: { arrangement: "rows" } });
+			expect(mocks.setNativeTaskPaneLayout.mock.calls[0][2]).toMatchObject({ replaceManual: true, mainHalf: { arrangement: "rows" } });
 			expect(sameSplitShape(published(), buildMainHalfTree(tree, "pane-1", GRID, "rows")!)).toBe(true);
 			expect(baselineOf("native-c8")).toMatchObject({ arrangement: "rows" });
+		});
+
+		it("keeps the remembered arrangement through a pending marker, and the next click uses it", async () => {
+			await cutWindow("native-c12", 4);
+			await cycleMainHalfLayout({ ...TASK, id: "native-c12" }, SOCKET);
+			const columns = published();
+			expect(baselineOf("native-c12")).toMatchObject({ arrangement: "columns" });
+
+			// A pane opens while zoomed: nothing is cut, the marker stays pending but remembers the columns.
+			const zoomed = { ...splitPane(columns, "pane-4", "horizontal"), zoomedPaneId: "pane-2" };
+			mocks.nativeTaskPaneLayout.mockResolvedValueOnce({ ...columns, zoomedPaneId: "pane-2" }).mockResolvedValue(zoomed);
+			mocks.setNativeTaskPaneLayout.mockClear();
+			await withMainHalfLayout({ ...TASK, id: "native-c12" }, SOCKET, async () => ({ paneId: "pane-5" }));
+			expect(mocks.setNativeTaskPaneLayout).not.toHaveBeenCalled();
+			expect(mocks.baselines.get("native-c12")).toEqual({ pending: true, arrangement: "columns" });
+
+			// The re-cut at the next event still uses columns.
+			mocks.nativeTaskPaneLayout.mockResolvedValue({ ...zoomed, zoomedPaneId: null });
+			await reapplyMainHalfLayout({ ...TASK, id: "native-c12" }, SOCKET);
+			expect(baselineOf("native-c12")).toMatchObject({ arrangement: "columns" });
+
+			// A click while still pending re-applies columns instead of falling back to rows.
+			mocks.baselines.set("native-c12", { pending: true, arrangement: "columns" });
+			mocks.nativeTaskPaneLayout.mockResolvedValue(zoomed);
+			await cycleMainHalfLayout({ ...TASK, id: "native-c12" }, SOCKET);
+			expect(baselineOf("native-c12")).toMatchObject({ arrangement: "columns" });
+			expect(published()).toMatchObject({ zoomedPaneId: null });
+		});
+
+		it("reads the window once and never writes the manual marker before the click", async () => {
+			const tree = splitPane(splitPane(createSplitTree(), "pane-1", "horizontal"), "pane-2", "vertical");
+			reportMain(tree, GRID);
+			mocks.nativeTaskPaneLayout.mockResolvedValue(tree);
+			mocks.markerWrites.length = 0;
+			await cycleMainHalfLayout({ ...TASK, id: "native-c13" }, SOCKET);
+			expect(mocks.markerWrites).not.toContain(MAIN_HALF_MANUAL);
+			expect(baselineOf("native-c13")).toMatchObject({ arrangement: "rows" });
 		});
 
 		it("the automatic re-cut does not ask to replace a manual marker", async () => {
 			const tree = await cutWindow("native-c11", 3);
 			await addTo(tree, splitPane(tree, "pane-3", "horizontal"), "native-c11");
-			expect(mocks.setNativeTaskPaneLayout.mock.calls[0][2]?.byUser).toBeUndefined();
+			expect(mocks.setNativeTaskPaneLayout.mock.calls[0][2]?.replaceManual).toBeUndefined();
 		});
 	});
 });

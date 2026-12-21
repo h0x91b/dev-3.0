@@ -53,6 +53,7 @@ import {
 	splitPresetToPaneLayoutPreset,
 } from "../../shared/pane-action-mapping";
 import {
+	NATIVE_FIRST_PANE_ID,
 	focusPane,
 	getPaneRects,
 	listPaneIds,
@@ -700,7 +701,7 @@ async function getPanePtyUrl(params: { taskId: string; paneId: string }): Promis
 		throw new Error(`Pane ${params.paneId} not found in task ${params.taskId.slice(0, 8)}`);
 	}
 	// First pane is registered under the bare taskId; additional panes use a composite key.
-	const isFirstPane = nativeState.panes[0]?.paneId === params.paneId;
+	const isFirstPane = params.paneId === NATIVE_FIRST_PANE_ID;
 	const sessionKey = isFirstPane
 		? params.taskId
 		: paneSessionKey(params.taskId, params.paneId);

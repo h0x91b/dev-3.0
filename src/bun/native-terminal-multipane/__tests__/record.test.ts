@@ -132,7 +132,7 @@ describe("native multipane record mainHalf", () => {
 
 	it("round-trips every kind and keeps every other field valid", () => {
 		const base = twoPaneRecord();
-		for (const mainHalf of [applied(base), { ...applied(base), reported: null }, { kind: "manual" as const }, { kind: "pending" as const }]) {
+		for (const mainHalf of [applied(base), { ...applied(base), reported: null }, { kind: "manual" as const }, { kind: "pending" as const }, { kind: "pending" as const, arrangement: "columns" as const }]) {
 			const record = parseWith(mainHalf)!;
 			expect(JSON.parse(serializeMultipaneRecord(record))).toEqual({ ...base, mainHalf });
 		}

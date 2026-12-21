@@ -12,22 +12,38 @@ export const MAIN_HALF_MANUAL = "manual";
 /** Stored when a pane joined a zoomed window: it is re-cut at the next event, whatever its geometry. */
 export const MAIN_HALF_PENDING = "pending";
 
-/** How the panes besides main are arranged in the right half. */
-export type MainHalfArrangement = "rows" | "columns" | "grid";
+/** How the panes besides main are arranged in the right half, in the order the Layout button walks them. */
+export const MAIN_HALF_ARRANGEMENTS = ["rows", "columns", "grid"] as const;
+export type MainHalfArrangement = (typeof MAIN_HALF_ARRANGEMENTS)[number];
 
-/** The order the Layout button walks them in. */
-const MAIN_HALF_ARRANGEMENTS: readonly MainHalfArrangement[] = ["rows", "columns", "grid"];
+export function isMainHalfArrangement(value: unknown): value is MainHalfArrangement {
+	return MAIN_HALF_ARRANGEMENTS.some((arrangement) => arrangement === value);
+}
 
 /** A stored value, or nothing / anything unknown, as an arrangement: `rows` is the default. */
-export function parseMainHalfArrangement(value: string | undefined | null): MainHalfArrangement {
-	return MAIN_HALF_ARRANGEMENTS.find((arrangement) => arrangement === value) ?? "rows";
+export function parseMainHalfArrangement(value: unknown): MainHalfArrangement {
+	return isMainHalfArrangement(value) ? value : "rows";
+}
+
+export interface NativeMainHalfApplied {
+	tree: SplitTree;
+	grid: { cols: number; rows: number };
+	reported: { cols: number; rows: number } | null;
+	arrangement?: MainHalfArrangement;
+}
+
+/** A pane joined a window dev3 could not re-cut yet; the arrangement it was cut in is kept for the re-cut. */
+export interface NativeMainHalfPending {
+	pending: true;
+	arrangement?: MainHalfArrangement;
 }
 
 /** What dev3 remembers of a native window: the tree it cut, for what window size, or a marker. */
-export type NativeMainHalfBaseline =
-	| { tree: SplitTree; grid: { cols: number; rows: number }; reported: { cols: number; rows: number } | null; arrangement?: MainHalfArrangement }
-	| typeof MAIN_HALF_MANUAL
-	| typeof MAIN_HALF_PENDING;
+export type NativeMainHalfBaseline = NativeMainHalfApplied | NativeMainHalfPending | typeof MAIN_HALF_MANUAL;
+
+export function isNativeMainHalfApplied(baseline: NativeMainHalfBaseline | undefined): baseline is NativeMainHalfApplied {
+	return typeof baseline === "object" && "tree" in baseline;
+}
 
 export interface CellRect {
 	left: number;
@@ -87,10 +103,8 @@ export interface MainHalfGrid {
 }
 
 /**
- * Columns for the right half. `rows`: the fewest that give every row the minimum height; when even
- * the widest cut cannot, the widest cut (at least one column) with short rows. `columns`: the widest
- * cut. `grid`: about as many columns as rows, `ceil(sqrt(others))`, capped by the widest cut.
- * `null` when a pane would get less than one cell.
+ * Columns of the right half: `rows` the fewest that keep every row tall enough, `columns` the widest
+ * cut, `grid` `ceil(sqrt(others))` capped by it. `null` when a pane would get less than one cell.
  */
 export function planMainHalfGrid(input: MainHalfGridInput): MainHalfGrid | null {
 	const { cols, rows, others, separator, arrangement = "rows" } = input;
@@ -114,34 +128,29 @@ export function planMainHalfGrid(input: MainHalfGridInput): MainHalfGrid | null 
 }
 
 export interface MainHalfCycleInput extends Omit<MainHalfGridInput, "arrangement"> {
-	/** The window still has dev3's main-half shape. */
-	shape: boolean;
-	/** A pane joined a window that dev3 could not re-cut yet: its cut is not on screen, so the remembered one is applied. */
-	pending: boolean;
+	/** `managed`: dev3's shape; `pending`: a pane joined that dev3 could not cut yet; `outside`: the user rearranged it. */
+	window: "managed" | "pending" | "outside";
 	remembered: MainHalfArrangement;
+	/** Whether the screen shows exactly the cut this arrangement would make now. */
+	onScreen: (arrangement: MainHalfArrangement) => boolean;
 }
 
 /**
- * What a click on the Layout button applies: outside dev3's shape the default arrangement, inside it
- * the next one whose cut differs from the current one. `unchanged` when none does, `tooSmall` when the
- * window cannot hold the cut (the caller then falls back to the plain preset cycle).
+ * What a click on the Layout button applies: `rows` outside dev3's shape; the remembered arrangement
+ * while the screen does not show it; else the next one that fits and changes the screen. `unchanged`
+ * when nothing would, `tooSmall` when the window cannot hold the cut (the caller falls back).
  */
 export function chooseCycleArrangement(input: MainHalfCycleInput): MainHalfArrangement | "unchanged" | "tooSmall" {
-	const { shape, pending, remembered, ...grid } = input;
+	const { window, remembered, onScreen, ...grid } = input;
 	if (grid.others === 0) return "unchanged";
-	if (shape && !planMainHalfGrid({ ...grid, arrangement: remembered })) return "tooSmall";
-	const target = shape ? (pending ? remembered : nextDistinctArrangement(grid, remembered)) : "rows";
-	if (target === "unchanged") return target;
-	return planMainHalfGrid({ ...grid, arrangement: target }) ? target : "tooSmall";
-}
-
-function nextDistinctArrangement(grid: Omit<MainHalfGridInput, "arrangement">, current: MainHalfArrangement): MainHalfArrangement | "unchanged" {
-	const cut = (arrangement: MainHalfArrangement) => JSON.stringify(planMainHalfGrid({ ...grid, arrangement }));
-	const now = cut(current);
-	const start = MAIN_HALF_ARRANGEMENTS.indexOf(current);
+	const fits = (arrangement: MainHalfArrangement) => !!planMainHalfGrid({ ...grid, arrangement });
+	if (window === "outside") return fits("rows") ? "rows" : "tooSmall";
+	if (!fits(remembered)) return "tooSmall";
+	if (window === "pending" || !onScreen(remembered)) return remembered;
+	const start = MAIN_HALF_ARRANGEMENTS.indexOf(remembered);
 	for (let step = 1; step < MAIN_HALF_ARRANGEMENTS.length; step++) {
 		const candidate = MAIN_HALF_ARRANGEMENTS[(start + step) % MAIN_HALF_ARRANGEMENTS.length];
-		if (cut(candidate) !== now) return candidate;
+		if (fits(candidate) && !onScreen(candidate)) return candidate;
 	}
 	return "unchanged";
 }

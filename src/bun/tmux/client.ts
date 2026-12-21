@@ -628,11 +628,11 @@ export class TmuxClient {
 	}
 
 	/**
-	 * `swap-pane -d -s <src> -t <dst>` — trade the two panes' places. Even with `-d`, focus on
-	 * `dst` lands on `src` (tmux 3.6a), so a caller that cares re-selects the pane afterwards.
+	 * `swap-pane -d -s <source> -t <target>` — trade the two panes' places. Even with `-d`, focus on
+	 * `target` lands on `source` (tmux 3.6a), so a caller that cares re-selects the pane afterwards.
 	 */
-	swapPanes(src: string, dst: string, opts?: CommandOpts): Promise<void> {
-		return this.runCommand(opts?.socket, ["swap-pane", "-d", "-s", src, "-t", dst], opts);
+	swapPanes(source: string, target: string, opts?: CommandOpts): Promise<void> {
+		return this.runCommand(opts?.socket, ["swap-pane", "-d", "-s", source, "-t", target], opts);
 	}
 
 	/** `select-pane -L/-R/-U/-D -t` — move focus by direction. */
