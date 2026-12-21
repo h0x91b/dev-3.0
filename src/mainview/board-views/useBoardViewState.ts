@@ -63,8 +63,8 @@ const savesInFlight = new Map<string, number>();
 // Counts reads per board: a result lands only if no newer read has started since.
 const readGenerations = new Map<string, number>();
 const listeners = new Set<() => void>();
-// Which named view each board × form factor last applied. Session memory, like the
-// board query it travels with, so a fresh launch never claims a filter it does not show.
+// Which named view each board × form factor last applied. Session memory only: a restored
+// query may have been edited since, so a fresh launch never claims a view it does not show.
 const appliedNamed = new Map<string, string>();
 
 /** Lets a silent (lost) request stop holding the board hidden; the transport itself waits 6 minutes. */

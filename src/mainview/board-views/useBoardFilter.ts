@@ -10,7 +10,7 @@ import { epicFilterToken, epicOf, withEpicToken } from "../utils/taskEpic";
 import { useTaskPrBadges } from "../hooks/useTaskPrBadges";
 import { boardFilterKey, useRememberedFilter } from "../hooks/useRememberedFilter";
 import { childrenFilterToken, childrenTokenRefs, withChildrenToken, type TaskLineage } from "../utils/taskLineage";
-import { matchesTaskQuery, statusFilterValues } from "../utils/taskSearch";
+import { matchesTaskQuery, pruneStaleFacetTokens, statusFilterValues } from "../utils/taskSearch";
 import { useTaskVisibility } from "./useTaskVisibility";
 import {
 	buildFilterGroups,
@@ -72,9 +72,29 @@ export function useBoardFilter({ project, space, memberProjects, tasks, agents, 
 		[isSpaceBoard, memberProjects, project],
 	);
 	const projectById = useMemo(() => new Map(boardProjects.map((p) => [p.id, p])), [boardProjects]);
-	// A space board keeps its own filter apart from its anchor project.
+	// Filter chips: one per label NAME across the board's projects, same merge rule
+	// as the lanes. The `label:"…"` token already matches by name, so a merged chip
+	// and the token it toggles mean the same thing.
+	const labels = useMemo<Label[]>(() => {
+		if (!isSpaceBoard) return project.labels ?? [];
+		const byName = new Map<string, Label>();
+		for (const member of boardProjects) {
+			for (const label of member.labels ?? []) {
+				const key = label.name.trim().toLowerCase();
+				if (!byName.has(key)) byName.set(key, label);
+			}
+		}
+		return [...byName.values()];
+	}, [isSpaceBoard, boardProjects, project.labels]);
+	// A space board keeps its own filter apart from its anchor project. A restored filter
+	// loses the labels deleted since, once a space board's member projects have loaded.
 	const filterKey = boardFilterKey(project.id, space?.id);
-	const [query, setQuery] = useRememberedFilter(filterKey);
+	const labelsLoaded = !isSpaceBoard || (memberProjects?.length ?? 0) > 0;
+	const reconcileRestored = useMemo(
+		() => (labelsLoaded ? (q: string) => pruneStaleFacetTokens(q, { labels: labels.map((l) => l.name) }) : null),
+		[labelsLoaded, labels],
+	);
+	const [query, setQuery] = useRememberedFilter(filterKey, reconcileRestored);
 	const { visibility, setVisibility, ready: visibilityReady, confirmed: visibilityConfirmed } = useTaskVisibility(space ? { kind: "space", id: space.id } : { kind: "project", id: project.id });
 
 	// PR badge data: what each task already carries (sticky prNumber/prUrl +
@@ -101,20 +121,6 @@ export function useBoardFilter({ project, space, memberProjects, tasks, agents, 
 		setQuery(withEpicToken(query, epicFilterToken(epic)));
 	}, [query, setQuery]);
 
-	// Filter chips: one per label NAME across the board's projects, same merge rule
-	// as the lanes. The `label:"…"` token already matches by name, so a merged chip
-	// and the token it toggles mean the same thing.
-	const labels = useMemo<Label[]>(() => {
-		if (!isSpaceBoard) return project.labels ?? [];
-		const byName = new Map<string, Label>();
-		for (const member of boardProjects) {
-			for (const label of member.labels ?? []) {
-				const key = label.name.trim().toLowerCase();
-				if (!byName.has(key)) byName.set(key, label);
-			}
-		}
-		return [...byName.values()];
-	}, [isSpaceBoard, boardProjects, project.labels]);
 	// Per project: two projects that renamed the same status cannot be reconciled,
 	// so a space board uses dev3's canonical status names.
 	const customStatusLabels = useMemo(
