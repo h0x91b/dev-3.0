@@ -59,7 +59,7 @@ import NativePaneLayoutLab from "./labs/native-pane/NativePaneLayoutLab";
 import { setToastSuppressed, taskToastContext, ToastHost, toast, type ToastEntry, type ToastOrigin } from "./toast";
 import { resolveToastOriginFrom } from "./utils/toastOrigin";
 import { toastClearanceRef } from "./toast-clearance";
-import { completionOfferTitle, endAgentAsk, forgetCompletionHandOffUnlessOn, getCompletionOfferStyle, hasCompletionOffer, holdMergeOffersForAgentAsk, isCompletionStripMounted, offerCompletion, retainAgentAsks, setCompletionOfferStyle, startCompletionHandOff, takeCompletionReturnRoute } from "./completion-offers";
+import { completionOfferTitle, endAgentAsk, forgetCompletionHandOffUnlessOn, getCompletionOfferStyle, hasCompletionOffer, hasMergeOfferOnScreen, holdMergeOffersForAgentAsk, isCompletionStripMounted, offerCompletion, retainAgentAsks, setCompletionOfferStyle, startCompletionHandOff, takeCompletionReturnRoute } from "./completion-offers";
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
 import { AgentBatchRequestHost } from "./components/AgentBatchRequestModal";
 import { addBatchRow, type BatchAnswer, type BatchRow } from "./agent-batch-requests";
@@ -2601,8 +2601,9 @@ function App() {
 			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy, batch } = maskSilencedRequester(request);
 			// One question per task: this ask takes over a merge offer for it, batched or not.
 			if (!isAgentRequestResolved(requestId)) holdMergeOffersForAgentAsk(requestId, taskId);
-			// Asked together with other tasks by one CLI call: the batch dialog shows it.
-			if (batch && addBatchRow({ requestId, kind: "complete", batch, taskId, projectId, taskTitle, subject, requester, reason, nothingToDestroy })) return;
+			// Asked together with other tasks by one CLI call: the batch dialog shows it, unless the
+			// task's merge offer is already on screen; that one answers this request alone.
+			if (batch && !hasMergeOfferOnScreen(taskId) && addBatchRow({ requestId, kind: "complete", batch, taskId, projectId, taskTitle, subject, requester, reason, nothingToDestroy })) return;
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
 			let approved = false;
@@ -2620,6 +2621,8 @@ function App() {
 			let checkedAttachedRepo: string | null = null;
 			try {
 				const isNew = !hasCompletionOffer(taskId, "agent");
+				// The task's merge offer on screen takes this ask: it is already in front of the user.
+				const joinsMergeOffer = hasMergeOfferOnScreen(taskId);
 				const answer = offerCompletion({
 					taskId, projectId, kind: "agent", ...(reason ? { reason } : {}), ...(requester ? { requester } : {}), ...(nothingToDestroy ? { nothingToDestroy } : {}),
 					dialogInfo: taskDialogInfoFromSubject(taskTitle, projectId, subject, taskId),
@@ -2632,8 +2635,8 @@ function App() {
 						: {}),
 					signal: abort.signal,
 				});
-				// A dialog ask raises no bell or toast, in either style.
-				if (isNew && !noTaskView) withdrawBell = announceCompletionOffer({
+				// A dialog ask raises no bell or toast, in either style; nor does one the merge offer on screen took.
+				if (isNew && !noTaskView && !joinsMergeOffer) withdrawBell = announceCompletionOffer({
 					taskId, projectId, taskTitle, subject,
 					reason: completionOfferTitle({ kind: "agent", requester }, t),
 				});
@@ -2684,9 +2687,10 @@ function App() {
 		// connect and on every reconnect. `showing` dedups, so an offer already on
 		// its task is untouched.
 		function replayPending() {
+			const listedAt = Date.now();
 			api.request.listPendingCompletionRequests({}).then((pending) => {
 				// A resolution pushed while the transport was down never arrived.
-				retainAgentAsks(pending.map((request) => request.requestId));
+				retainAgentAsks(pending.map((request) => request.requestId), listedAt);
 				// No host to wait for: an offer lives in a store, not in ConfirmHost.
 				for (const request of pending) void showCompletionDialog(request);
 			}).catch((err) => console.error("listPendingCompletionRequests failed:", err));
@@ -4219,7 +4223,7 @@ function App() {
 			<ConfirmHost onBusyChange={setConfirmBusy} />
 			<AttachmentPreviewHost />
 			<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromCompletionAsk} />
-			<AgentBatchRequestHost answer={answerBatchRow} onApproved={leaveApprovedBatchTasks} />
+			<AgentBatchRequestHost answer={answerBatchRow} onApproved={leaveApprovedBatchTasks} held={confirmBusy} />
 			{/* Answering these is not the user working elsewhere: the next queued request need not wait. */}
 			<AgentRequestDialogScope>
 				<AutoHibernateSuggestions blocked={!settingsLoaded || confirmBusy || !!pendingAgentRequest} />

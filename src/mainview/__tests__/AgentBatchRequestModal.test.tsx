@@ -81,6 +81,20 @@ describe("AgentBatchRequestModal", () => {
 		expect(screen.queryByTestId("agent-batch-dialog")).toBeNull();
 	});
 
+	it("waits while a confirm dialog is on screen instead of stacking over it, and keeps a batch already shown", async () => {
+		unsaved.set("task-0", CLEAN).set("task-1", CLEAN);
+		const answer = vi.fn();
+		const host = (held: boolean) => <I18nProvider><AgentBatchRequestHost answer={answer} held={held} /></I18nProvider>;
+		const { rerender } = render(host(true));
+		act(() => { addBatchRow(row(0, 2)); addBatchRow(row(1, 2)); });
+		await act(async () => {});
+		expect(screen.queryByTestId("agent-batch-dialog")).toBeNull();
+		rerender(host(false));
+		expect(await screen.findByTestId("agent-batch-dialog")).toBeInTheDocument();
+		rerender(host(true));
+		expect(screen.getByTestId("agent-batch-dialog")).toBeInTheDocument();
+	});
+
 	it("declines every task with Decline all", async () => {
 		unsaved.set("task-0", CLEAN).set("task-1", CLEAN);
 		const { answer, onApproved } = renderHost();
