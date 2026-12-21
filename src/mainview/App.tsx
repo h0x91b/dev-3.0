@@ -94,6 +94,7 @@ import RemoteAccessDownNotice from "./components/RemoteAccessDownNotice";
 import RemoteSignIn from "./components/RemoteSignIn";
 import RemoteAccessExposedPorts from "./components/RemoteAccessExposedPorts";
 import { ConfirmHost, confirm, whenConfirmHostMounted } from "./confirm";
+import { AttachmentPreviewHost } from "./harness/AttachmentPreview";
 import SecretRequestModal from "./components/SecretRequestModal";
 import type { SecretRequest } from "../shared/secret-request";
 import AgentLaunchRequestModal from "./components/AgentLaunchRequestModal";
@@ -4206,6 +4207,7 @@ function App() {
 			{/* Agents block on these answers, and confirm() declines when no host is
 			    mounted — so the hosts stay up in immersive fullscreen too. */}
 			<ConfirmHost onBusyChange={setConfirmBusy} />
+			<AttachmentPreviewHost />
 			<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromCompletionAsk} />
 			<AgentBatchRequestHost answer={answerBatchRow} onApproved={leaveApprovedBatchTasks} />
 			{/* Answering these is not the user working elsewhere: the next queued request need not wait. */}

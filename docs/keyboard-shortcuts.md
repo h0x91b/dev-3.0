@@ -41,6 +41,7 @@ this page and the website all read from it.
 | Queue your message for after dev3 Agent's run (while it works) | ⇥ | Tab |
 | Move a queued message up / down (focused row of the dev3 Agent "Up next" tray) | ⌥↑ / ⌥↓ | Alt+↑ / Alt+↓ |
 | Steer or send a queued message now (focused row of the dev3 Agent "Up next" tray) | ⌘↵ | Ctrl+Enter |
+| Preview a queued message's images and pasted text (focused row of the dev3 Agent "Up next" tray) | Space | Space |
 | Media viewer, video: previous / next frame (hold to keep stepping) | , / . | , / . |
 | Media viewer, video: go to the start / end | Home / End | Home / End |
 | Media viewer, video: back / forward 15 seconds | J / L | J / L |

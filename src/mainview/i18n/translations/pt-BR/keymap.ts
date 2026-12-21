@@ -60,6 +60,7 @@ const keymap = {
 	"keymap.shortcut.harnessStash": "Guardar o rascunho e limpar a caixa; com a caixa vazia, trazer de volta o último guardado (chat do dev3 Agent)",
 	"keymap.shortcut.harnessStop": "Parar o turno em andamento do agente (chat do dev3 Agent)",
 	"keymap.shortcut.harnessQueueMoveDown": "Descer uma mensagem na fila (bandeja \"A seguir\" do dev3 Agent)",
+	"keymap.shortcut.harnessQueuePreview": "Ver as imagens e o texto colado de uma mensagem na fila (bandeja \"A seguir\" do dev3 Agent)",
 	"keymap.shortcut.harnessQueueFlushRow": "Direcionar ou enviar agora uma mensagem da fila (bandeja \"A seguir\" do dev3 Agent)",
 	"keymap.shortcut.harnessQueueMoveUp": "Subir uma mensagem na fila (bandeja \"A seguir\" do dev3 Agent)",
 	"keymap.shortcut.harnessQueue": "Colocar sua mensagem na fila para depois da execução do agente (chat do dev3 Agent, enquanto ele trabalha)",

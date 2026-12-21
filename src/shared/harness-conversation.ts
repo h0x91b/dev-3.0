@@ -216,6 +216,9 @@ export interface HarnessPromptImage {
 	mimeType: string;
 }
 
+/** A message the session has not stored yet: a queued or steered one by its inbox id, or the running turn's prompt. */
+export type HarnessPendingSource = { inbox: string } | { run: string };
+
 /** The image types every vision model takes; the host checks the bytes, not the declared type. */
 export const HARNESS_PROMPT_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
 /** Per message: how many images, how large each, and all of them together (one RPC carries them). */

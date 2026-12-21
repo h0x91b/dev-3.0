@@ -2904,6 +2904,47 @@ describe("steering a running turn and queueing for after it", () => {
 		expect(requests).toHaveLength(1);
 	});
 
+	it("serves a pending message's own images and pastes by inbox or run id, and nothing for another task or a guess", async () => {
+		const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]).toString("base64");
+		const { conversations } = service();
+		const { runId } = await conversations.send(project, task, "look", { images: [{ data: png, mimeType: "image/png" }], pastes: ["sent paste\n".repeat(25)] });
+		// The running prompt: read from the turn this host runs.
+		expect(conversations.pendingAttachment(project, task, { run: runId }, "image", 0)).toBe(`data:image/png;base64,${png}`);
+		expect(conversations.pendingAttachment(project, task, { run: runId }, "pasted", 0)).toBe("sent paste\n".repeat(25));
+		expect(conversations.pendingAttachment(project, task, { run: runId }, "image", 1)).toBeNull();
+		const queued = conversations.queue(project, task, "and these", { images: [{ data: png, mimeType: "image/png" }, { data: png, mimeType: "image/png" }], pastes: ["<img src=x onerror=alert(1)>\n".repeat(21)] });
+		expect(conversations.pendingAttachment(project, task, { inbox: queued.id }, "image", 1)).toBe(`data:image/png;base64,${png}`);
+		expect(conversations.pendingAttachment(project, task, { inbox: queued.id }, "pasted", 0)).toBe("<img src=x onerror=alert(1)>\n".repeat(21));
+		// Another agent's message, another task, a guessed or malformed id or index: nothing.
+		const agent = conversations.enqueue(project, task, "from a peer");
+		expect(conversations.pendingAttachment(project, task, { inbox: agent.id }, "pasted", 0)).toBeNull();
+		expect(conversations.pendingAttachment(project, { ...task, id: "t2" }, { inbox: queued.id }, "image", 0)).toBeNull();
+		expect(conversations.pendingAttachment(project, { ...task, id: "t2" }, { run: runId }, "image", 0)).toBeNull();
+		expect(conversations.pendingAttachment(project, task, { inbox: "../t2/inbox/x" }, "image", 0)).toBeNull();
+		expect(conversations.pendingAttachment(project, task, { inbox: queued.id }, "image", -1)).toBeNull();
+		expect(conversations.pendingAttachment(project, task, { inbox: queued.id }, "image", 1.5)).toBeNull();
+		expect(conversations.pendingAttachment(project, task, { run: "not-a-run" }, "image", 0)).toBeNull();
+		expect(conversations.pendingAttachment(project, task, {} as never, "image", 0)).toBeNull();
+		expect(conversations.pendingAttachment(project, task, { inbox: queued.id }, "file" as never, 0)).toBeNull();
+		// Taken back: gone.
+		conversations.takeQueued(project, task, queued.id);
+		expect(conversations.pendingAttachment(project, task, { inbox: queued.id }, "image", 0)).toBeNull();
+		release();
+		await ended(1);
+		// A turn the queue started: its prompt's attachments are its inbox messages', in the order the row counts them. The
+		// peer's message goes first, alone, and holds no attachment of the user's.
+		const mine = conversations.queue(project, task, "drained", { images: [{ data: png, mimeType: "image/png" }] });
+		const runOf = (id: string) => readLedger(taskDir()).find((record): record is Extract<typeof record, { type: "run-start" }> => record.type === "run-start" && !!record.inbox?.includes(id))?.runId;
+		await vi.waitFor(() => expect(runOf(agent.id)).toBeDefined());
+		expect(conversations.pendingAttachment(project, task, { run: runOf(agent.id) as string }, "image", 0)).toBeNull();
+		release();
+		await ended(2);
+		await vi.waitFor(() => expect(runOf(mine.id)).toBeDefined());
+		expect(conversations.pendingAttachment(project, task, { run: runOf(mine.id) as string }, "image", 0)).toBe(`data:image/png;base64,${png}`);
+		release();
+		await ended(3);
+	});
+
 	it("lets the user edit, reorder and take back their own queued messages, never another agent's", async () => {
 		const { conversations } = service();
 		await conversations.send(project, task, "work");
