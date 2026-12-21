@@ -9,7 +9,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { awsFileStyle, bedrockProfileEnv, mergeAwsProfiles, parseAwsProfiles } from "../../../shared/aws-profiles";
 import { listAwsProfiles } from "../../aws-profiles";
-import { bedrockWorkerEnv } from "../accounts";
+import type { HarnessSignInHandlers, HarnessSignInResult } from "../account-worker";
+import { bedrockWorkerEnv, listHarnessAccounts } from "../accounts";
+import { HarnessSignIns, type SignInWorker } from "../sign-in";
 import type { WorkerToHost } from "../protocol";
 import { runSignIn, type SignInRuntime, type SignInRuntimePrompt, withBedrockProfileEnv } from "../sign-in-runner";
 
@@ -200,5 +202,51 @@ describe("the harness worker's AWS file variables", () => {
 		expect(bedrockWorkerEnv(tmp)).toEqual({});
 		writeFileSync(join(tmp, "auth.json"), JSON.stringify({ "amazon-bedrock": { type: "api_key", key: "tok" } }));
 		expect(bedrockWorkerEnv(tmp)).toEqual({});
+	});
+});
+
+describe("the host's Bedrock profile sign-in", () => {
+	/** A worker whose Bedrock sign-in asks for the method, then the profile name, as pi-ai's does. */
+	function bedrockWorker() {
+		let handlers: HarnessSignInHandlers | null = null;
+		let finish: ((r: HarnessSignInResult) => void) | null = null;
+		const answers: unknown[] = [];
+		const worker: SignInWorker & { answers: unknown[] } = {
+			answers,
+			signInProviders: async () => [{ id: "amazon-bedrock", name: "Amazon Bedrock", apiKey: { name: "AWS credentials or bearer token" } }],
+			signIn: (_loginId, _request, h) => {
+				handlers = h;
+				h.onPrompt({ id: "m", type: "select", message: "Method", options: [{ id: "aws-profile", label: "AWS profile" }] });
+				return new Promise((r) => (finish = r));
+			},
+			answerSignIn: (_loginId, promptId, answer) => {
+				answers.push(answer);
+				// The real worker answers over a message port: never inside this call.
+				setTimeout(() => {
+					handlers?.onPromptClosed(promptId);
+					if (promptId === "m") handlers?.onPrompt({ id: "p", type: "text", message: "Enter AWS profile name", kind: "aws-profile" });
+					else finish?.({ ok: true });
+				}, 0);
+			},
+			cancelSignIn: () => {},
+			terminate: async () => {},
+		};
+		return worker;
+	}
+
+	it("names a new account after its AWS profile and passes only the allowed extras to the worker", async () => {
+		const root = join(tmp, "accounts");
+		const worker = bedrockWorker();
+		const signIns = new HarnessSignIns({ root, worker: () => worker, push: () => {}, accountsChanged: () => {} });
+		const session = await signIns.open(null);
+		await vi.waitFor(() => expect(signIns.get(session.sessionId)?.phase).toBe("choose"));
+		signIns.start(session.sessionId, "amazon-bedrock", "api_key");
+		await vi.waitFor(() => expect(signIns.get(session.sessionId)?.prompt?.id).toBe("m"));
+		signIns.answer(session.sessionId, "m", "aws-profile", { AWS_REGION: "ignored-here" });
+		await vi.waitFor(() => expect(signIns.get(session.sessionId)?.prompt?.id).toBe("p"));
+		signIns.answer(session.sessionId, "p", "og-aws-claude-code", { AWS_REGION: "us-west-2", AWS_SECRET_ACCESS_KEY: "no" });
+		await vi.waitFor(() => expect(signIns.get(session.sessionId)?.phase).toBe("succeeded"));
+		expect(worker.answers).toEqual([{ value: "aws-profile" }, { value: "og-aws-claude-code", env: { AWS_REGION: "us-west-2" } }]);
+		expect(listHarnessAccounts(root).accounts.map((a) => a.label)).toEqual(["Amazon Bedrock · og-aws-claude-code"]);
 	});
 });

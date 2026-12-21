@@ -24,6 +24,12 @@ provider's entry under pi's own auth.json lock.
 - `bedrockWorkerEnv` (`harness/accounts.ts`) lifts `AWS_CONFIG_FILE` / `AWS_SHARED_CREDENTIALS_FILE` from that
   credential into the account's worker env; `accountConfig` then retires a worker whose files changed.
 - Profiles are listed by `listAwsProfiles` (`bun/aws-profiles.ts`): names and regions only, never a key.
+- The bundled chunk could never load Bedrock: pi-ai imports it through a variable specifier esbuild cannot follow, so
+  every turn failed with "Cannot find module …/bedrock-converse-stream.js". `pi-entry.ts` exports pi's
+  `registerLazyBedrockProvider` (a literal `import()`, so the AWS SDK lands in the chunk) and the harness worker calls
+  it beside `registerBunOAuthFlows`. The chunk grew 13.9 MB to 15.3 MB; load memory stayed about 68 MB.
+- A new Bedrock account is labelled `Amazon Bedrock · <profile>` (`sign-in.ts` `succeeded`), since every one used to
+  read "AWS credentials or bearer token".
 
 ## Risks
 

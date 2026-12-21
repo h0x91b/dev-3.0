@@ -62,6 +62,8 @@ interface Session {
 	/** The running sign-in's outcome, settled once the worker's flow has cleaned up. */
 	running: Promise<unknown> | null;
 	expiry: ReturnType<typeof setTimeout>;
+	/** The AWS profile a Bedrock sign-in answered with: it names the new account, which would otherwise read like every other. */
+	awsProfile: string | null;
 }
 
 /** A stable id for this install, which some providers ask a sign-in to name (OpenAI's agent host id). */
@@ -124,6 +126,7 @@ export class HarnessSignIns {
 			worker,
 			loginId: null,
 			running: null,
+			awsProfile: null,
 			expiry: setTimeout(() => void this.close(sessionId), this.deps.maxSessionMs ?? MAX_SESSION_MS),
 		};
 		this.sessions.set(sessionId, session);
@@ -143,6 +146,7 @@ export class HarnessSignIns {
 		const deviceId = harnessDeviceId(this.deps.root);
 		const loginId = randomUUID();
 		session.loginId = loginId;
+		session.awsProfile = null;
 		this.update(sessionId, {
 			phase: "running",
 			providerId,
@@ -191,7 +195,9 @@ export class HarnessSignIns {
 	answer(sessionId: string, promptId: string, value: string | null, env?: Record<string, string>): void {
 		const session = this.require(sessionId);
 		if (!session.loginId || session.state.prompt?.id !== promptId) return;
-		const extra = session.state.prompt.kind === "aws-profile" ? bedrockProfileEnv(env) : {};
+		const isProfile = session.state.prompt.kind === "aws-profile";
+		const extra = isProfile ? bedrockProfileEnv(env) : {};
+		if (isProfile && value !== null) session.awsProfile = value.trim() || null;
 		session.worker.answerSignIn(session.loginId, promptId, value === null ? { cancel: true } : { value, ...(Object.keys(extra).length ? { env: extra } : {}) });
 		this.update(sessionId, { prompt: null });
 	}
@@ -243,7 +249,8 @@ export class HarnessSignIns {
 	private succeeded(sessionId: string, provider: HarnessSignInProvider, method: HarnessSignInMethod): void {
 		const session = this.require(sessionId);
 		if (session.state.isNew) {
-			const label = method === "oauth" ? harnessSignInLabel(provider) : (provider.apiKey?.name ?? provider.name);
+			const label =
+				method === "oauth" ? harnessSignInLabel(provider) : session.awsProfile ? `${provider.name} · ${session.awsProfile}` : (provider.apiKey?.name ?? provider.name);
 			registerHarnessAccount(session.state.accountId, label, this.deps.root);
 			// Registered now: closing the session must keep it.
 			session.state = { ...session.state, isNew: false };

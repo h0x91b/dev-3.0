@@ -3003,7 +3003,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const auth = JSON.parse(readFileSync(join(harnessAccountDir(root, session.accountId), "auth.json"), "utf8"));
 		const { harnessAccount } = await import("../../accounts");
 		const account = await harnessAccount(session.accountId, root);
-		return { offered, bearerPromptKind, methodPromptKind, methodOptions, profilePromptKind, phase, error, stored: auth["amazon-bedrock"] ?? null, workerEnv: account.env ?? null };
+		const label = listHarnessAccounts(root).accounts.find((a) => a.id === session.accountId)?.label ?? null;
+		return { offered, bearerPromptKind, methodPromptKind, methodOptions, profilePromptKind, phase, error, stored: auth["amazon-bedrock"] ?? null, workerEnv: account.env ?? null, label };
 	},
 	async memory() {
 		const worker = spawnWorker({}, { maxTurns: 1_000 });

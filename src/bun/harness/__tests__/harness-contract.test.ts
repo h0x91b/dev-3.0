@@ -156,6 +156,10 @@ describe("the built chunk", () => {
 		expect(output<Turn>("one-turn").result.piVersion).toBe(pinned);
 	});
 
+	it("carries pi's Bedrock request code, which a bundle cannot load from pi-ai's own files", () => {
+		expect(readFileSync(join(chunkDir, "pi-sdk.js"), "utf8")).toContain("ConverseStreamCommand");
+	});
+
 	it("carries no install telemetry reporter", () => {
 		expect(readFileSync(join(chunkDir, "pi-sdk.js"), "utf8")).not.toContain("report-install");
 	});
@@ -2373,6 +2377,7 @@ describe("dev3 harness Bedrock AWS profile sign-in", () => {
 		error: string | null;
 		stored: unknown;
 		workerEnv: Record<string, string> | null;
+		label: string | null;
 	}
 
 	it("shows dev3's profile form only for the runtime's AWS profile step", () => {
@@ -2390,6 +2395,7 @@ describe("dev3 harness Bedrock AWS profile sign-in", () => {
 		expect(out.phase).toBe("succeeded");
 		expect(out.stored).toEqual({ type: "api_key", env: { AWS_PROFILE: "contract-profile", AWS_REGION: "us-west-2", AWS_CONFIG_FILE: "/fake/contract/aws-config" } });
 		expect(out.workerEnv).toEqual({ AWS_CONFIG_FILE: "/fake/contract/aws-config" });
+		expect(out.label).toBe("Amazon Bedrock · contract-profile");
 	});
 });
 

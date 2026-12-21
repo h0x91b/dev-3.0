@@ -69,6 +69,7 @@ function loadPi(): Promise<PiModule> {
 		// Without node_modules, `quickjs-wasi/quickjs.wasm` cannot be resolved; the chunk ships a copy.
 		if (config.quickjsWasmPath) pi.setEmbeddedQuickJSWasmPath(config.quickjsWasmPath);
 		pi.registerBunOAuthFlows();
+		pi.registerLazyBedrockProvider();
 		return pi;
 	});
 	return piModule;
