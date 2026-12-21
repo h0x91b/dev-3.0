@@ -186,6 +186,31 @@ describe("runPrWatches", () => {
 		expect(lastStoredWatches()).toEqual([watch("merged", { failedNotifiedHead: HEAD })]);
 	});
 
+	it("ends an active ci,merged watch on a green CI and asks for the merge watch", async () => {
+		vi.mocked(liveAgentPaneIds).mockResolvedValue(["pane-2"]);
+		current = task({ prWatches: [watch("ci", { alsoMerged: true })] });
+		await runPrWatches(project, "t1", greenSample, URL, Date.now(), true);
+
+		expect(sendMessageImmediately).toHaveBeenCalledTimes(1);
+		const text = vi.mocked(sendMessageImmediately).mock.calls[0][1] as string;
+		expect(text).toContain("<pr:7>: CI finished");
+		expect(text).toContain("No watch is left.");
+		expect(text).toContain("`dev3 pr watch --until merged`");
+		expect(lastStoredWatches()).toBeNull();
+	});
+
+	it("tells once and removes both of a subscriber's ci,merged and merged watches on a merge", async () => {
+		vi.mocked(liveAgentPaneIds).mockResolvedValue(["pane-2"]);
+		current = task({ prWatches: [watch("ci", { alsoMerged: true }), watch("merged")] });
+		await runPrWatches(project, "t1", { ...greenSample, state: "MERGED" }, URL, Date.now(), true);
+
+		expect(sendMessageImmediately).toHaveBeenCalledTimes(1);
+		const text = vi.mocked(sendMessageImmediately).mock.calls[0][1] as string;
+		expect(text).toContain("<pr:7> merged.");
+		expect(text).toContain("No watch is left.");
+		expect(lastStoredWatches()).toBeNull();
+	});
+
 	it("skips a late sample of a head the branch's own remote ref has since moved past, whatever the upstream is", async () => {
 		const pushed = "3".repeat(40);
 		vi.mocked(git.getRemoteBranchTips).mockResolvedValue({ tips: [pushed], ambiguous: false });

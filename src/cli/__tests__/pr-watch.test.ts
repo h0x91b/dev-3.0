@@ -22,14 +22,14 @@ let stdout = "";
 let stderr = "";
 const spies: Array<{ mockRestore(): void }> = [];
 
-function args(flags: Record<string, string> = {}): ParsedArgs {
-	return { positional: [], flags };
+function args(flags: Record<string, string> = {}, repeated?: Record<string, string[]>): ParsedArgs {
+	return { positional: [], flags, ...(repeated ? { repeated } : {}) };
 }
 
 /** Run the command; returns the exit code it asked for, or null when it returned normally. */
-async function run(flags: Record<string, string>, context: CliContext | null = ctx): Promise<number | null> {
+async function run(flags: Record<string, string>, context: CliContext | null = ctx, repeated?: Record<string, string[]>): Promise<number | null> {
 	try {
-		await handlePrWatch(args(flags), "/tmp/x.sock", context);
+		await handlePrWatch(args(flags, repeated), "/tmp/x.sock", context);
 		return null;
 	} catch (err) {
 		const match = /^EXIT_(\d+)$/.exec((err as Error).message);
@@ -190,6 +190,22 @@ describe("dev3 pr watch", () => {
 		expect(await run({}, null)).toBe(3);
 		expect(stderr).toContain("No task in context");
 		expect(send).not.toHaveBeenCalled();
+	});
+
+	it("refuses a repeated --until without calling the app", async () => {
+		expect(await run({ until: "merged" }, ctx, { until: ["ci", "merged"] })).toBe(3);
+		expect(stderr).toContain("--until takes one value; list both as --until ci,merged.");
+		expect(send).not.toHaveBeenCalled();
+	});
+
+	it("lists a ci,merged watch under its combined label", async () => {
+		send.mockResolvedValue({
+			id: "1",
+			ok: true,
+			data: { watches: [{ until: "ci,merged", prNumber: 7, headSha: "abc1234", createdAt: "2026-12-21T10:00:00.000Z" }] },
+		});
+		await run({ list: "true" });
+		expect(stdout).toBe("<pr:7>  until ci,merged  head abc1234  since 2026-12-21T10:00:00.000Z\n");
 	});
 
 	it("says a PR in another repository cannot be watched when --pr gets a URL or owner/repo#N", async () => {

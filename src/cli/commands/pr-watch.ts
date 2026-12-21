@@ -41,6 +41,7 @@ export async function handlePrWatch(args: ParsedArgs, socketPath: string, contex
 	if ((off || list) && args.flags.until !== undefined) exitUsage(`--off and --list take no --until.\n${WATCH_USAGE}`);
 	if (list && args.flags.pr !== undefined) exitUsage(`--list takes no --pr; it prints every watch.\n${WATCH_USAGE}`);
 
+	if ((args.repeated?.until?.length ?? 0) > 1) exitUsage(`--until takes one value; list both as --until ci,merged.\n${WATCH_USAGE}`);
 	const until = parsePrWatchUntil(args.flags.until ?? "ci");
 	if (!until) exitUsage(`--until takes ci, merged or ci,merged (either order), got "${args.flags.until}".\n${WATCH_USAGE}`);
 	let prNumber: number | undefined;

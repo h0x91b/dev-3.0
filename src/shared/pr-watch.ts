@@ -5,8 +5,8 @@ export const PR_WATCH_UNTIL = ["ci", "merged"] as const;
 export type PrWatchUntil = (typeof PR_WATCH_UNTIL)[number];
 
 /** What `--until` may ask for: one stored kind, or both at once. */
-export type PrWatchRequest = PrWatchUntil | "ci,merged";
-export const PR_WATCH_REQUESTS: readonly PrWatchRequest[] = [...PR_WATCH_UNTIL, "ci,merged"];
+export const PR_WATCH_REQUESTS = [...PR_WATCH_UNTIL, "ci,merged"] as const;
+export type PrWatchRequest = (typeof PR_WATCH_REQUESTS)[number];
 
 /** Parses `--until`: a comma list of stored kinds, in either order; null for anything else. */
 export function parsePrWatchUntil(raw: string): PrWatchRequest | null {
@@ -24,7 +24,7 @@ export function parsePrWatchUntil(raw: string): PrWatchRequest | null {
 export interface PrWatch {
 	id: string;
 	until: PrWatchUntil;
-	/** Only on `until: ci`: a ci watch already ends on merge or close, so this records that both were asked for (listing, next-step text). Older app versions read it as a plain ci watch. */
+	/** Only on `until: ci`: a ci watch already ends on merge or close, so this records that both were asked for. It drives the `--list` label and the remaining-watch line only. Older app versions read it as a plain ci watch. */
 	alsoMerged?: true;
 	prNumber: number;
 	/** Local HEAD at subscribe time, moved to the PR head when the agent pushes again. */

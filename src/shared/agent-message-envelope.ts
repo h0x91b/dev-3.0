@@ -188,12 +188,12 @@ const PR_MERGED_SENTENCE: Record<PrMergedCompletion, (prNumber: number) => strin
 	pinned: (n) => `${formatPrRef(n)} merged. It is not this task's own PR, so dev3 offers no completion for it.`,
 };
 
-function prNoticeSentence(prNumber: number, notice: PrStatusNotice, completion: PrMergedCompletion, alone: boolean): string {
+function prNoticeSentence(prNumber: number, notice: PrStatusNotice, completion: PrMergedCompletion): string {
 	switch (notice.kind) {
 		case "merged":
 			return PR_MERGED_SENTENCE[completion](prNumber);
 		case "replaced":
-			return `${formatPrRef(notice.oldNumber)} is no longer this branch's open PR; watch ended.${alone ? ` Run \`dev3 pr watch --until ${notice.until}\` again if you still need it.` : ""}`;
+			return `${formatPrRef(notice.oldNumber)} is no longer this branch's open PR; watch ended.`;
 		case "closed":
 			return `${formatPrRef(prNumber)} closed without merge.`;
 		case "ci-passed":
@@ -237,6 +237,12 @@ function prNextStepSentence(notices: readonly PrStatusNotice[], remaining: reado
 	if (has("ci-passed") && !coversMerge) {
 		return `Still waiting for the merge? Run \`dev3 pr watch --until merged${flag}\`. Do not watch CI again until a new push.`;
 	}
+	if (!coversMerge && notices.every((notice) => notice.kind === "replaced")) {
+		const labels = new Set(notices.flatMap((notice) => (notice.kind === "replaced" ? [notice.until] : [])));
+		// Different labels collapse into one watch: it covers ci when any of them did, and every watch covers the merge.
+		const until = labels.size === 1 ? [...labels][0] : [...labels].some((label) => label !== "merged") ? "ci,merged" : "merged";
+		return `Run \`dev3 pr watch --until ${until}\` again if you still need it.`;
+	}
 	return null;
 }
 
@@ -258,13 +264,12 @@ export function wrapPrStatusMessage(input: {
 	/** What the merge path does next: leave completion to the agent, offer it itself, only post a notice, or wait for local work to land. */
 	completion: PrMergedCompletion;
 }): string {
-	const alone = input.notices.every((notice) => notice.kind === "replaced");
-	const sentences = [...new Set(input.notices.map((notice) => prNoticeSentence(input.prNumber, notice, input.completion, alone)))];
+	const sentences = [...new Set(input.notices.map((notice) => prNoticeSentence(input.prNumber, notice, input.completion)))];
 	const lines = ["<dev3-pr-status>", ...sentences];
 	if (isPlainPullRequestUrl(input.url, input.prNumber)) lines.push(input.url);
-	// A pinned watch's next command must name its PR; a replaced notice speaks of the old PR, so it never drives the hint.
+	// A pinned watch's next command must name its PR.
 	const flag = input.completion === "pinned" ? ` --pr ${input.prNumber}` : "";
-	const nextStep = prNextStepSentence(input.notices.filter((notice) => notice.kind !== "replaced"), input.remaining, flag);
+	const nextStep = prNextStepSentence(input.notices, input.remaining, flag);
 	if (nextStep) lines.push(nextStep);
 	lines.push(
 		`${input.remaining.length > 0 ? `Watch until ${input.remaining.join(" and ")} stays active.` : "No watch is left."} Act per your task rules.`,
