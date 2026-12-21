@@ -1070,9 +1070,13 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		if (!content) return;
 		observer.current = new ResizeObserver(() => {
 			const el = scrollRef.current;
-			if (el && stuckRef.current) el.scrollTop = el.scrollHeight;
+			if (!el || !el.clientHeight) return;
+			if (stuckRef.current) el.scrollTop = el.scrollHeight;
+			// A wider layout can fit the whole reply without firing a scroll event.
+			else if (el.scrollHeight <= el.clientHeight) setStuck(true);
 		});
 		observer.current.observe(content);
+		if (content.parentElement) observer.current.observe(content.parentElement);
 	}, []);
 
 	// A new text size reflows every row: a reader up in the history keeps their line (the bottom follows itself).

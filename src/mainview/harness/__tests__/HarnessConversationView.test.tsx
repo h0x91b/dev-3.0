@@ -2042,6 +2042,14 @@ describe("HarnessConversationView following the latest message", () => {
 			box.scrollHeight = 1500;
 			act(() => resized());
 			expect(el.scrollTop).toBe(300);
+			// The reader is at the top when a wide layout makes the whole conversation fit.
+			el.scrollTop = 0;
+			box.scrollHeight = box.clientHeight;
+			act(() => resized());
+			expect(screen.queryByTestId("harness-jump-latest")).toBeNull();
+			box.scrollHeight = 800;
+			act(() => observed.get(el)!());
+			expect(el.scrollTop).toBe(800);
 		} finally {
 			globalThis.ResizeObserver = original;
 		}
