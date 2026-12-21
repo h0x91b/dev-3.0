@@ -2060,12 +2060,77 @@ describe("composer commands and skills (H8 item 6)", () => {
 		expect(rows[3]).toHaveAttribute("aria-selected", "true");
 	});
 
-	it("offers nothing after a / that does not start the message, which pi would not expand", async () => {
+	const draft = (value: string, caret: number) => {
+		fireEvent.change(input(), { target: { value, selectionStart: caret, selectionEnd: caret } });
+	};
+	const SKILLS = [
+		{ name: "better-ui", description: "Polish the interface", source: "agents" },
+		{ name: "tdd", description: "Test first", source: "agents" },
+	];
+
+	it("completes a skill at the caret inside a message with the keyboard, keeping the rest of the draft and sending nothing", async () => {
+		request.listHarnessSkills.mockResolvedValue(SKILLS);
 		renderView();
 		await screen.findByTestId("harness-composer");
 		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalled());
+		const text = "проверь /better-u здесь";
+		draft(text, text.indexOf("u здесь") + 1);
+		await waitFor(() => expect(listbox()).not.toBeNull());
+		// Inside a message only skills are offered: the composer's own commands run only as a whole message.
+		expect(options()).toEqual([expect.stringMatching(/^\/skill:better-uiPolish the interface/)]);
+		fireEvent.keyDown(input(), { key: "Enter" });
+		expect(input().value).toBe("проверь /skill:better-ui здесь");
+		await waitFor(() => expect(input().selectionStart).toBe("проверь /skill:better-ui ".length));
+		expect(input()).toHaveFocus();
+		expect(listbox()).toBeNull();
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+		// The picker closed, Enter sends the whole draft as written.
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "проверь /skill:better-ui здесь" }));
+	});
+
+	it("completes the mention under the caret with the pointer or Tab in a multiline draft with several mentions", async () => {
+		request.listHarnessSkills.mockResolvedValue(SKILLS);
+		renderView();
+		await screen.findByTestId("harness-composer");
+		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalled());
+		const text = "first /tdd then\nalso /bet\nlast line";
+		draft(text, text.indexOf("/bet") + 4);
+		await waitFor(() => expect(listbox()).not.toBeNull());
+		fireEvent.click(within(listbox() as HTMLElement).getByRole("option", { name: /better-ui/ }));
+		const once = "first /tdd then\nalso /skill:better-ui \nlast line";
+		expect(input().value).toBe(once);
+		await waitFor(() => expect(input().selectionStart).toBe(once.indexOf("\nlast")));
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+		// The other mention stays untouched until the caret goes back to it.
+		// Moving the caret alone, as a click or an arrow key does.
+		input().setSelectionRange(once.indexOf("/tdd") + 3, once.indexOf("/tdd") + 3);
+		fireEvent.select(input());
+		await waitFor(() => expect(options()).toEqual([expect.stringMatching(/^\/skill:tdd/)]));
+		fireEvent.keyDown(input(), { key: "Tab" });
+		expect(input().value).toBe("first /skill:tdd then\nalso /skill:better-ui \nlast line");
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	it("opens nothing on a slash inside a URL or a path, and Escape still dismisses a mention", async () => {
+		request.listHarnessSkills.mockResolvedValue(SKILLS);
+		renderView();
+		await screen.findByTestId("harness-composer");
+		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalled());
+		type("see https://example.com/better");
+		expect(listbox()).toBeNull();
+		type("open src/better");
+		expect(listbox()).toBeNull();
+		type("run /usr/bin");
+		expect(listbox()).toBeNull();
 		type("please /co");
 		expect(listbox()).toBeNull();
+		type("please /bet");
+		await waitFor(() => expect(listbox()).not.toBeNull());
+		fireEvent.keyDown(input(), { key: "Escape" });
+		expect(listbox()).toBeNull();
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "please /bet" }));
 	});
 
 	it("runs /compact with its instructions instead of sending them to the model", async () => {
@@ -3336,6 +3401,23 @@ describe("steering a running turn and queueing for after it", () => {
 		fireEvent.keyDown(input(), { key: "Tab", code: "Tab" });
 		await waitFor(() => expect(request.queueHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "then open a PR" }));
 		await waitFor(() => expect(input().value).toBe(""));
+	});
+
+	it("lets Tab complete an open mention while the agent works, and queues the draft once the picker is closed", async () => {
+		request.listHarnessSkills.mockResolvedValue([{ name: "better-ui", description: "Polish the interface", source: "agents" }]);
+		request.getHarnessConversation.mockResolvedValue(running());
+		renderView();
+		await screen.findByTestId("harness-stop");
+		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalled());
+		type("then run /better");
+		await waitFor(() => expect(screen.queryByRole("listbox", { name: "Commands and skills" })).not.toBeNull());
+		fireEvent.keyDown(input(), { key: "Tab", code: "Tab" });
+		expect(input().value).toBe("then run /skill:better-ui ");
+		expect(request.queueHarnessMessage).not.toHaveBeenCalled();
+		await waitFor(() => expect(screen.queryByRole("listbox", { name: "Commands and skills" })).toBeNull());
+		fireEvent.keyDown(input(), { key: "Tab", code: "Tab" });
+		await waitFor(() => expect(request.queueHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "then run /skill:better-ui " }));
+		expect(request.steerHarnessMessage).not.toHaveBeenCalled();
 	});
 
 	it("leaves Tab to focus when the box is empty, and sends as always when no turn runs", async () => {
