@@ -32,6 +32,8 @@ interface ConfigFormProps {
 	showPersonalClonePaths?: boolean;
 	/** The clone list shown here is hidden in tasks by the repository's committed one. */
 	clonePathsShadowedInTasks?: boolean;
+	/** `extraClonePaths` entries another config file adds: shown, not editable here. */
+	inheritedExtraClonePaths?: string[];
 }
 
 export function ConfigForm({
@@ -45,6 +47,7 @@ export function ConfigForm({
 	worktreeLayer = false,
 	showPersonalClonePaths = false,
 	clonePathsShadowedInTasks = false,
+	inheritedExtraClonePaths = [],
 }: ConfigFormProps) {
 	const t = useT();
 	const [detecting, setDetecting] = useState(false);
@@ -278,6 +281,11 @@ export function ConfigForm({
 						removeLabel={t("listEditor.removeItem")}
 						browse={repoBrowse}
 					/>
+					{inheritedExtraClonePaths.length > 0 && (
+						<p className="text-fg-3 text-xs mt-2" data-testid="inherited-extra-clone-paths">
+							{t("projectSettings.extraClonePathsInherited", { paths: inheritedExtraClonePaths.join(", ") })}
+						</p>
+					)}
 				</div>
 			)}
 

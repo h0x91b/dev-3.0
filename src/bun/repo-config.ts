@@ -182,14 +182,6 @@ export function resolveConfigProvenance(
 }
 
 /**
- * Fields a foreign-code worktree may not supply: whatever a repo file can turn
- * into a running command (schema `executes`), plus `extraClonePaths`, which could
- * copy the user's secrets into a worktree the reviewed code then reads.
- * Everything else is read from any layer.
- */
-const COMMAND_BEARING_KEYS: ReadonlySet<keyof Dev3RepoConfig> = TRUSTED_LAYERS_ONLY_CONFIG_KEYS;
-
-/**
  * One config file plus whether its content is trusted to carry commands.
  * `trusted: false` marks a layer read out of a worktree standing on someone
  * else's branch: its non-executable fields still apply, its commands never do.
@@ -198,7 +190,7 @@ type ConfigLayer = { config: Dev3RepoConfig | null; trusted: boolean };
 
 /** Layer value for one key, or undefined when this layer may not supply it. */
 function layerValue(layer: ConfigLayer, key: keyof Dev3RepoConfig): unknown {
-	if (!layer.trusted && COMMAND_BEARING_KEYS.has(key)) return undefined;
+	if (!layer.trusted && TRUSTED_LAYERS_ONLY_CONFIG_KEYS.has(key)) return undefined;
 	return effective(layer.config?.[key], key);
 }
 
@@ -336,7 +328,7 @@ export async function resolveProjectConfig(project: Project, configPath?: string
  *
  * ONE exception, and it is a security boundary: pass `foreignCode` for a task
  * standing on a branch the user did not write (`Task.foreignCode`). The worktree's
- * layers then stop supplying {@link COMMAND_BEARING_KEYS} — a pull request cannot
+ * layers then stop supplying {@link TRUSTED_LAYERS_ONLY_CONFIG_KEYS} — a pull request cannot
  * hand dev3 a `setupScript` or a `BASH_ENV` to run before anyone read the diff.
  * The worktree still supplies everything that does not execute, and the project's
  * own checkout still supplies the commands, so the task launches normally.
@@ -662,6 +654,6 @@ export function describeEditReach(
 	});
 	return {
 		shadowedBy: shadow?.id,
-		ignoredAsForeign: index !== -1 && !layers[index].trusted && COMMAND_BEARING_KEYS.has(key),
+		ignoredAsForeign: index !== -1 && !layers[index].trusted && TRUSTED_LAYERS_ONLY_CONFIG_KEYS.has(key),
 	};
 }

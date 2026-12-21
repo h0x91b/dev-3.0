@@ -656,6 +656,7 @@ const settings = {
 	"projectSettings.extraClonePaths": "Личные пути клонирования",
 	"projectSettings.extraClonePathsDesc": "Копируются в каждую новую задачу после списка выше, даже если репозиторий коммитит свой список или отключает клонирование. Не попадают в git: сохраняются в .dev3/config.local.json.",
 	"projectSettings.addExtraClonePath": "Добавить личный путь",
+	"projectSettings.extraClonePathsInherited": "Также копируются, заданы в .dev3/config.json или другом общем файле (меняйте их там): {paths}",
 	"projectSettings.clonePathsShadowedInTasks": "Новые задачи не получают этот список: репозиторий коммитит свои Clone Paths в .dev3/config.json, и в worktree задачи побеждает этот файл. Перенесите личные пути в «Личные пути клонирования» ниже.",
 	"projectSettings.autoDetect": "Автодетект",
 	"projectSettings.autoDetecting": "Сканирование...",

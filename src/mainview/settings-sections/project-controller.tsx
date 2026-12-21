@@ -16,6 +16,7 @@ import { useIsControlHidden } from "../hooks/useIsControlHidden";
 import { genericFieldKeys } from "../components/project-settings/SchemaConfigFields";
 import { CONFIG_BOOLEAN_DEFAULTS, encodeGitHubAccountValue, getEffectiveCompareRef, type ProjectConfigValues } from "../components/project-settings/config-values";
 import type { ProjectSettingsTab } from "./registry";
+import { unionClonePaths, withoutClonePaths } from "../../shared/clone-paths";
 
 function normalizeReviewPrompt(prompt: string): string {
 	return prompt.trim() === DEFAULT_REVIEW_PROMPT ? "" : prompt.trim();
@@ -37,6 +38,10 @@ export type WorktreeSubTab = "repo" | "local";
  * Only includes these fields if they were actually present in the input config —
  * avoids creating phantom `clonePaths: []` entries that shadow project-level values. See #378.
  */
+function sameList(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+	return (a ?? []).join("\0") === (b ?? []).join("\0");
+}
+
 function sanitizeConfigPaths<T extends Dev3RepoConfig>(config: T): T {
 	const { defaultCompareRefMode: _legacyCompareRefMode, ...rest } = config as T & { defaultCompareRefMode?: string };
 	const result = { ...rest } as T;
@@ -141,7 +146,9 @@ export function useProjectSettingsController({
 		devServers: p.devServers,
 		cleanupScript: p.cleanupScript,
 		clonePaths: p.clonePaths,
-		extraClonePaths: p.extraClonePaths,
+		// The resolved list joins every file's; the form edits config.local.json's own,
+		// which refreshConfigFileOverride loads.
+		extraClonePaths: undefined,
 		defaultBaseBranch: p.defaultBaseBranch,
 		defaultCompareRef: getEffectiveCompareRef(
 			p,
@@ -194,14 +201,27 @@ export function useProjectSettingsController({
 	// A personal clonePaths beside a committed one shows here, yet a task's worktree
 	// checks out the committed file, which wins there.
 	const [clonePathsShadowedInTasks, setClonePathsShadowedInTasks] = useState(false);
+	// What each file itself holds for extraClonePaths, as last read from disk.
+	const [extraClonePathFiles, setExtraClonePathFiles] = useState<{ repo: string[]; local: string[] }>({ repo: [], local: [] });
 	const refreshConfigFileOverride = useCallback(async () => {
 		const { hasRepoConfig: hasRepo, hasLocalConfig: hasLocal } = await api.request.getProjectConfigFiles({ projectId });
 		setConfigFileOverride(hasLocal ? ".dev3/config.local.json" : hasRepo ? ".dev3/config.json" : null);
-		const { repo, local } = hasRepo && hasLocal
+		const { repo, local } = hasRepo || hasLocal
 			? await api.request.getProjectConfigs({ projectId })
 			: { repo: {}, local: {} };
 		setClonePathsShadowedInTasks(repo.clonePaths !== undefined && (local.clonePaths?.length ?? 0) > 0);
+		const localExtra = local.extraClonePaths?.length ? local.extraClonePaths : undefined;
+		setExtraClonePathFiles({ repo: repo.extraClonePaths ?? [], local: localExtra ?? [] });
+		// Keep an unsaved edit of the list; otherwise show the file's own list.
+		const before = loadedProjectConfig.current.extraClonePaths;
+		loadedProjectConfig.current = { ...loadedProjectConfig.current, extraClonePaths: localExtra };
+		setProjectConfig((cur) => (sameList(cur.extraClonePaths, before) ? { ...cur, extraClonePaths: localExtra } : cur));
 	}, [projectId]);
+	// Entries another file adds; removing them from the personal list would not stop the copy.
+	const inheritedExtraClonePaths = unionClonePaths(
+		extraClonePathFiles.repo,
+		withoutClonePaths(project?.extraClonePaths, extraClonePathFiles.local),
+	);
 	useEffect(() => {
 		if (project) refreshConfigFileOverride().catch(() => {});
 	}, [project?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -842,6 +862,7 @@ export function useProjectSettingsController({
 		setEnvTextError,
 		configFileOverride,
 		clonePathsShadowedInTasks,
+		inheritedExtraClonePaths,
 		setConfigFileOverride,
 		refreshConfigFileOverride,
 		reviewConfig,

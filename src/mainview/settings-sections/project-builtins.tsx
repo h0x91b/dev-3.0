@@ -268,7 +268,7 @@ function BuiltinBoardTab() {
 }
 
 function BuiltinProjectConfigTab() {
-	const { project, t, projectId, projectConfig, setProjectConfig, savingProject, githubStatus, envTextError, setEnvTextError, configFileOverride, clonePathsShadowedInTasks, aiReviewAgentId, setAiReviewAgentId, aiReviewConfigId, setAiReviewConfigId, aiReviewPrompt, setAiReviewPrompt, availableAgents, agentAvailability, reviewModePrompt, setReviewModePrompt, coordinatorPrompt, setCoordinatorPrompt, inheritedReviewModePrompt, inheritedCoordinatorPrompt, handleToggleUseRepoConfig, handleSaveProjectConfig, githubAccounts, activeGitHubAccount, selectedGitHubValue, selectedGitHubMissing, projectDirty, discardProjectConfig } = useProjectSettingsContext();
+	const { project, t, projectId, projectConfig, setProjectConfig, savingProject, githubStatus, envTextError, setEnvTextError, configFileOverride, clonePathsShadowedInTasks, inheritedExtraClonePaths, aiReviewAgentId, setAiReviewAgentId, aiReviewConfigId, setAiReviewConfigId, aiReviewPrompt, setAiReviewPrompt, availableAgents, agentAvailability, reviewModePrompt, setReviewModePrompt, coordinatorPrompt, setCoordinatorPrompt, inheritedReviewModePrompt, inheritedCoordinatorPrompt, handleToggleUseRepoConfig, handleSaveProjectConfig, githubAccounts, activeGitHubAccount, selectedGitHubValue, selectedGitHubMissing, projectDirty, discardProjectConfig } = useProjectSettingsContext();
 	useSectionDirty({ dirty: projectDirty, saving: savingProject, blocked: envTextError, save: handleSaveProjectConfig, discard: discardProjectConfig });
 	return (
 		<>
@@ -321,6 +321,7 @@ function BuiltinProjectConfigTab() {
 						onEnvErrorChange={setEnvTextError}
 						showPersonalClonePaths={repoConfigEnabled(project)}
 						clonePathsShadowedInTasks={repoConfigEnabled(project) && clonePathsShadowedInTasks}
+						inheritedExtraClonePaths={inheritedExtraClonePaths}
 					/>
 	
 					<SettingsSection
@@ -622,7 +623,7 @@ function BuiltinWorktreeTab() {
 								worktreeLayer={!!selectedTask?.worktreePath && selectedTask.worktreePath !== project.path}
 								envStorageScope="local"
 								onEnvErrorChange={setEnvTextError}
-								showPersonalClonePaths
+								showPersonalClonePaths={!selectedTask?.worktreePath || selectedTask.worktreePath === project.path}
 							/>
 						)}
 					</>

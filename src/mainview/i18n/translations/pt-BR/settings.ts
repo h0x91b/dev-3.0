@@ -626,6 +626,7 @@ const settings = {
 	"projectSettings.extraClonePaths": "Caminhos de clonagem pessoais",
 	"projectSettings.extraClonePathsDesc": "Copiados para cada nova tarefa depois da lista acima, mesmo quando o repositório versiona a própria lista ou desliga a clonagem. Fora do git: salvos em .dev3/config.local.json.",
 	"projectSettings.addExtraClonePath": "Adicionar caminho pessoal",
+	"projectSettings.extraClonePathsInherited": "Também copiados, definidos em .dev3/config.json ou outro arquivo compartilhado (edite-os lá): {paths}",
 	"projectSettings.clonePathsShadowedInTasks": "Novas tarefas não recebem esta lista: o repositório versiona os próprios Clone Paths em .dev3/config.json e, dentro do worktree de uma tarefa, esse arquivo vence. Mova os caminhos pessoais para «Caminhos de clonagem pessoais» abaixo.",
 	"projectSettings.autoDetect": "Detectar automaticamente",
 	"projectSettings.autoDetecting": "Verificando...",

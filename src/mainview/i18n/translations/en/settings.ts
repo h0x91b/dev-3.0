@@ -626,6 +626,7 @@ const settings = {
 	"projectSettings.extraClonePaths": "Personal Clone Paths",
 	"projectSettings.extraClonePathsDesc": "Copied into every new task after the list above, even when the repository commits its own list or turns cloning off. Kept out of git: saved to .dev3/config.local.json.",
 	"projectSettings.addExtraClonePath": "Add personal path",
+	"projectSettings.extraClonePathsInherited": "Also copied, set in .dev3/config.json or another shared file (edit it there): {paths}",
 	"projectSettings.clonePathsShadowedInTasks": "New tasks don't get this list: the repository commits its own Clone Paths in .dev3/config.json, and inside a task's worktree that file wins. Move personal paths to Personal Clone Paths below.",
 	"projectSettings.autoDetect": "Auto-detect",
 	"projectSettings.autoDetecting": "Scanning...",

@@ -10,7 +10,7 @@ New key `extraClonePaths` (`src/shared/config-schema.ts`, flags `unionAcrossLaye
 
 ## Risks
 
-A personal list saved through Project Settings also captures entries a committed `config.json` puts in `extraClonePaths` (the form shows the resolved union); harmless duplicates, removed by the union. The Settings warning compares only the main checkout's two files, so a task branch that changes the committed list is not reflected.
+Project Settings edits only `config.local.json`'s own list and lists entries other files add as read-only text (`inheritedExtraClonePaths` in `project-controller.tsx`). Seeding the form with the resolved union instead copied a committed list into a new `config.local.json` on any unrelated save, and let users "remove" a committed entry that came back in tasks. The Settings warning compares only the main checkout's two files, so a task branch that changes the committed list is not reflected.
 
 ## Alternatives considered
 

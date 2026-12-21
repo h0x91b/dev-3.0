@@ -25,3 +25,9 @@ export function unionClonePaths(...lists: ReadonlyArray<readonly string[] | unde
 export function effectiveClonePaths(config: { clonePaths?: readonly string[]; extraClonePaths?: readonly string[] }): string[] {
 	return unionClonePaths(config.clonePaths, config.extraClonePaths);
 }
+
+/** The paths of `list` that `remove` does not name, in either spelling. */
+export function withoutClonePaths(list: readonly string[] | undefined, remove: readonly string[] | undefined): string[] {
+	const drop = new Set((remove ?? []).map(clonePathKey));
+	return (list ?? []).filter((path) => !drop.has(clonePathKey(path)));
+}
