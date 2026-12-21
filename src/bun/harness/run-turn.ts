@@ -2,6 +2,8 @@
  * One harness turn for one task, end to end on the host: the task's D2 folder, the run lock, the
  * ledger, the version refusal's input, and the deadlines. H4a's `harness` delivery arm calls this.
  */
+import type { HarnessMcpProblem } from "../../shared/harness-mcp";
+import type { HarnessMcpLaunch } from "./mcp-servers";
 import { failedAgentExtension } from "./trusted-tier";
 import { harnessSkillsDir } from "./skills";
 import { clearInput, recoveryFor, type RetryInput, type RetryPlan, saveInput } from "./recovery";
@@ -78,6 +80,8 @@ export interface HarnessTaskTurn {
 	extensionPaths?: string[];
 	/** Installed agent parts (the trusted tier); the worker drops them on someone else's code. */
 	trustedExtensions?: TrustedExtensionRef[];
+	/** Approved MCP servers resolved for this turn, and those that could not be (a missing variable): noted in its run-end. */
+	mcp?: { servers: HarnessMcpLaunch[]; secrets: string[]; problems: HarnessMcpProblem[] };
 	appendSystemPrompt?: string[];
 	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;
@@ -236,6 +240,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				extensionPaths: turn.extensionPaths,
 				skillPaths: [harnessSkillsDir(turn.dev3Home)],
 				...(turn.trustedExtensions?.length ? { trustedExtensions: turn.trustedExtensions } : {}),
+				...(turn.mcp?.servers.length ? { mcpServers: turn.mcp.servers, mcpSecrets: turn.mcp.secrets } : {}),
 				...(turn.approvals ? { approvals: true, ...(turn.liveConfirmMs ? { liveConfirmMs: turn.liveConfirmMs } : {}) } : {}),
 				...(decision ? { decision } : {}),
 				appendSystemPrompt: turn.appendSystemPrompt,
@@ -280,6 +285,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		const stats = await Promise.resolve(turn.stats?.()).catch(() => undefined);
 		const head = result.parked ? await (turn.headSha?.(turn.task.worktreePath) ?? Promise.resolve(null)).catch(() => null) : null;
 		if (lockLost || !lock.touch()) return { ...result, error: HARNESS_LOCK_TAKEN_OVER };
+		const mcpProblems = [...(turn.mcp?.problems ?? []), ...(result.mcp ?? [])];
 		const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, turn.trustedExtensions ?? []) : null;
 		try {
 			// A worker can exit with its progress write missing. The host may still have observed output.
@@ -303,6 +309,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(failed ? { extension: failed } : {}),
 				...(stats ? { stats } : {}),
 				...(undelivered.length ? { steersUndelivered: [...undelivered] } : {}),
+				// Only a turn that reached pi tried its servers; a refused one says nothing about them.
+				...(mcpProblems.length && result.promptSent !== false ? { mcp: mcpProblems } : {}),
 			});
 		} catch (error) {
 			// The turn happened (a full disk, say); its run-end is missing, so the next turn closes it as interrupted.

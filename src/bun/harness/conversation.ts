@@ -44,7 +44,7 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessTurnDecision, type HarnessTurnOutcome, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
-import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, latestRun, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, questionCarried, readLedger, newestLedgerPiVersion, runStarts, runStats, lastRunInterrupted, unsentRun } from "./ledger";
+import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, latestRun, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, questionCarried, readLedger, newestLedgerPiVersion, runMcpProblems, runStarts, runStats, lastRunInterrupted, unsentRun } from "./ledger";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { acquireRunLock, runLockLive } from "./lock";
@@ -52,7 +52,7 @@ import { createLogger } from "../logger";
 import { enqueueInbox, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
 import { batchParts, pastedTextOf, splitComposedPrompt, withUserParts } from "./user-parts";
 import { checkPromptPastes, composePrompt } from "./prompt-pastes";
-import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn } from "./run-turn";
+import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn, type HarnessTaskTurn } from "./run-turn";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
 import { agentExtensionFailure, failedAgentExtension, NO_AGENT_EXTENSIONS, turnAgentExtensions, type TurnAgentExtensions } from "./trusted-tier";
 import type { ActiveAgentExtension } from "../extensions";
@@ -130,6 +130,8 @@ interface TaskTurn {
 	worker: HarnessAccountWorker | null;
 	/** The agent extensions this turn loads: its worker is the one for this set. */
 	extensions: TurnAgentExtensions;
+	/** The approved MCP servers it connects, resolved as it starts; none for a `/compact` or someone else's code. */
+	mcp?: HarnessTaskTurn["mcp"];
 	/** Set once someone asked the turn to stop; its run-end records who. */
 	stoppedBy: HarnessStoppedBy | null;
 	/** The assistant message being streamed, as already pushed: a view opening mid-reply starts from it. */
@@ -419,6 +421,8 @@ export interface ConversationDeps {
 	worker: (account: HarnessAccount) => HarnessAccountWorker;
 	/** The installed agent extensions a turn of that kind may load; absent means none. Only `turnAgentExtensions` reads it. */
 	agentExtensions?: (turn: { foreignCode: boolean }) => Promise<ActiveAgentExtension[]>;
+	/** The MCP servers a turn of that kind connects (`McpStore.forTurn`); absent means none. */
+	mcpServers?: (turn: { foreignCode: boolean; compact: boolean }) => Promise<NonNullable<HarnessTaskTurn["mcp"]>>;
 	push: (event: HarnessConversationEvent) => void;
 	/** The bundled pi's version, or null when this build has no chunk (then nothing is refused up front). */
 	bundledPiVersion: () => string | null;
@@ -580,7 +584,7 @@ export class HarnessConversations {
 				const { typed, images, parts } = userMessage(target.input.text, target.input.images, target.input.pastes);
 				recovery.preview = { text: clipPrompt(typed), at: target.plan.checkpoint.origin, images: images.length, parts: parts?.map(clipPart) };
 			}
-			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 
@@ -1373,6 +1377,8 @@ export class HarnessConversations {
 			if (options.retry && task.accountId !== choice.accountId) throw new HarnessNoAccountError();
 			if (!options.retry) await this.fixAccount(project, task, account);
 			entry.extensions = await turnAgentExtensions(task, this.activeAgentExtensions);
+			// A broken list never blocks the chat: the turn runs without MCP.
+			entry.mcp = await this.deps.mcpServers?.({ foreignCode: task.foreignCode === true, compact: entry.compact !== undefined }).catch(() => undefined);
 			entry.worker = this.deps.worker({ ...(await this.deps.account(choice.accountId)), extensionSet: entry.extensions.set });
 			const { model, contextWindow, name } = await this.turnModel(entry.worker, choice.accountId, choice.model);
 			entry.window = contextWindow !== null ? { contextWindow, name: name ?? "this model" } : null;
@@ -1577,6 +1583,7 @@ export class HarnessConversations {
 			task: { id: task.id, worktreePath: task.worktreePath as string, foreignCode: task.foreignCode },
 			worker,
 			trustedExtensions: entry.extensions.extensions.map((ext) => ({ id: ext.id, name: ext.name, path: ext.path, sha256: ext.agentSha256 })),
+			...(entry.mcp ? { mcp: entry.mcp } : {}),
 			prompt,
 			...(entry.images ? { images: entry.images } : {}),
 			...(entry.pieces ? { promptPieces: entry.pieces } : {}),

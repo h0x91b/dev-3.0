@@ -98,6 +98,7 @@ const SCENARIOS = [
 	"steer",
 	"recall-steer",
 	"agent-steer",
+	"mcp",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -2409,5 +2410,89 @@ describe("taking a pending steer back against a real pi", () => {
 		expect(early.reached).toBe(false);
 		expect(early.delivered).toEqual([]);
 		expect(early.runs).toBe(1);
+	});
+});
+
+describe("MCP servers the user approved (decisions/2026/12/21/harness-mcp-servers.md)", () => {
+	interface McpOut {
+		own: { outcome: string; toolResults: string[]; mcp: { name: string; state: string; error?: string }[]; activeTools: string[]; resultJson: string };
+		startsAfterOwn: number;
+		probes: Record<string, { ok: boolean; tools?: { name: string }[]; error?: string }>;
+		unapprovedProbe: string;
+		guards: { foreignOffered: string[]; foreignMcp: unknown[]; startsBeforeGuards: number; startsAfterGuards: number; hostGuards: Record<string, number> };
+		afterDisable: { names: string[]; toolResults: string[] };
+		afterEdit: string[];
+		states: Record<string, string>;
+		overviewJson: string;
+		park: { parked: string[]; ranTools: string[]; ranOutcome: string };
+		reports: { env: string[]; cwd: string; sentinels: string[]; argv: string[] }[];
+		httpRequests: { method: string; authorized: boolean }[];
+		fileMode: number;
+	}
+	const SECRETS = ["sentinel-http-token-1234", "sentinel-approved-9012", "sentinel-shell-token-5678", "sentinel-account-key-3456", "sentinel-wrong-token-0000", "sentinel-dev3-identity"];
+
+	it("calls a stdio and a streamable-HTTP server's tools in a chat turn, directly declared", () => {
+		const out = output<McpOut>("mcp");
+		expect(out.own.outcome).toBe("settled");
+		expect(out.own.toolResults.sort()).toEqual(["mcp__local__echo: stdio-echo:ping", "mcp__remote__echo: http-echo:ping"]);
+		expect(out.own.activeTools).toEqual(expect.arrayContaining(["mcp__local__echo", "mcp__local__whoami", "mcp__remote__echo"]));
+	});
+
+	it("names each broken server with an actionable, redacted reason, and the chat still settles", () => {
+		const { own } = output<McpOut>("mcp");
+		const byName = Object.fromEntries(own.mcp.map((problem) => [problem.name, problem]));
+		expect(Object.keys(byName).sort()).toEqual(["crashy", "locked", "missing"]);
+		expect(byName.missing.error).toMatch(/^Command not found: \/nonexistent\/dev3-mcp-fixture\./);
+		expect(byName.locked.error).toMatch(/HTTP 401.*token header/);
+		expect(byName.crashy.error).toContain("exited before it was ready");
+		expect(byName.crashy.error).toContain("fatal: bad token ••••");
+	});
+
+	it("starts a stdio server in home with the OS basics and its own approved variables only", () => {
+		const out = output<McpOut>("mcp");
+		for (const start of out.reports) {
+			expect(start.env).toEqual(["HOME", "MCP_FIXTURE_REPORT", "MCP_FIXTURE_TOKEN", "PATH"]);
+			expect(start.sentinels).toEqual(["MCP_FIXTURE_TOKEN=sentinel-approved-9012"]);
+			expect(start.cwd.endsWith("/home")).toBe(true);
+		}
+	});
+
+	it("leaks no secret into the turn result, the test results or the renderer's overview", () => {
+		const out = output<McpOut>("mcp");
+		const shown = [out.own.resultJson, JSON.stringify(out.probes), out.overviewJson, JSON.stringify(out.own.mcp)].join("\n");
+		for (const secret of SECRETS) expect(shown).not.toContain(secret);
+		expect(out.fileMode).toBe(0o600);
+	});
+
+	it("tests only an approved server, and reports what it offers or why it failed", () => {
+		const out = output<McpOut>("mcp");
+		expect(out.probes.local.tools?.map((tool) => tool.name)).toEqual(["echo", "whoami"]);
+		expect(out.probes.remote.tools?.map((tool) => tool.name)).toEqual(["echo"]);
+		expect(out.probes.missing.ok).toBe(false);
+		expect(out.probes.locked.error).toMatch(/HTTP 401/);
+		expect(out.unapprovedProbe).toMatch(/only after you approve it/);
+	});
+
+	it("connects nothing for someone else's code, a /compact or a subagent", () => {
+		const { guards } = output<McpOut>("mcp");
+		expect(guards.foreignOffered).toEqual([]);
+		expect(guards.foreignMcp).toEqual([]);
+		expect(guards.startsAfterGuards).toBe(guards.startsBeforeGuards);
+		expect(guards.hostGuards).toEqual({ foreign: 0, compact: 0, subagent: 0 });
+	});
+
+	it("keeps a disabled server off across a reload, and an edited one off until it is approved again", () => {
+		const out = output<McpOut>("mcp");
+		expect(out.afterDisable.names).not.toContain("local");
+		expect(out.afterDisable.toolResults).toEqual(["mcp__remote__echo: http-echo:ping"]);
+		expect(out.afterEdit).not.toContain("remote");
+		expect(out.states).toMatchObject({ local: "off", remote: "changed", unapproved: "off" });
+	});
+
+	it("parks an MCP call for approval and runs it once approved, even before the server reconnects", () => {
+		const { park } = output<McpOut>("mcp");
+		expect(park.parked).toEqual(["mcp__local__echo"]);
+		expect(park.ranTools[0]).toBe("mcp__local__echo: stdio-echo:ping");
+		expect(park.ranOutcome).toBe("settled");
 	});
 });

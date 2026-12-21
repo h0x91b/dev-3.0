@@ -9,6 +9,8 @@ import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, Ha
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
+import type { HarnessMcpProblem, HarnessMcpTestResult } from "../../shared/harness-mcp";
+import type { HarnessMcpLaunch } from "./mcp-servers";
 
 /** One harness turn: one user message, run to settle, then everything task-specific is dropped. */
 export interface HarnessTurnRequest {
@@ -58,6 +60,10 @@ export interface HarnessTurnRequest {
 	skillPaths?: string[];
 	/** Installed extensions' agent parts (the trusted tier); the worker drops them on a `foreignCode` turn. */
 	trustedExtensions?: TrustedExtensionRef[];
+	/** The MCP servers the user approved, resolved on the host; the worker drops them on a foreign, compact or subagent turn. */
+	mcpServers?: HarnessMcpLaunch[];
+	/** Every secret `mcpServers` carries: redacted from the errors the turn reports. */
+	mcpSecrets?: string[];
 	appendSystemPrompt?: string[];
 	handoffSummary?: string;
 	/** The user's response style: sent as a conversation message when the context lacks it (`responseStyleExtension`). Omitted: none is sent. */
@@ -197,6 +203,8 @@ export interface HarnessTurnResult {
 	usage?: HarnessTurnUsage;
 	/** A subagent of this turn did not stop in time and may still run: the worker is not safe to reuse. */
 	childrenHung?: true;
+	/** MCP servers that offered no tool by the turn's end, and why (redacted). */
+	mcp?: HarnessMcpProblem[];
 }
 
 /**
@@ -244,7 +252,9 @@ export type HostToWorker =
 	| { op: "sign-in-answer"; loginId: string; promptId: string; value?: string; cancel?: boolean }
 	| { op: "sign-in-cancel"; loginId: string }
 	/** Removes one provider's credential from the account. */
-	| { op: "sign-out"; requestId: string; providerId: string };
+	| { op: "sign-out"; requestId: string; providerId: string }
+	/** The user's Test connection of one approved MCP server: connect, list tools, close. */
+	| { op: "mcp-probe"; requestId: string; server: HarnessMcpLaunch; secrets: string[] };
 
 /** What a running sign-in shows the user; the provider's own words, relayed as they come. */
 export type HarnessSignInEvent =
@@ -295,7 +305,8 @@ export type WorkerToHost =
 	| { type: "sign-in-event"; loginId: string; event: HarnessSignInEvent }
 	| { type: "sign-in-done"; loginId: string; ok: boolean; cancelled?: boolean; error?: string }
 	| { type: "sign-out"; requestId: string; error?: string }
-	| { type: "steer-cancelled"; requestId: string; outcome: HarnessSteerCancelOutcome };
+	| { type: "steer-cancelled"; requestId: string; outcome: HarnessSteerCancelOutcome }
+	| { type: "mcp-probe"; requestId: string; result: HarnessMcpTestResult };
 
 export const HEARTBEAT_INTERVAL_MS = 1_000;
 

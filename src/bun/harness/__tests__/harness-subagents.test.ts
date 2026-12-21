@@ -151,6 +151,9 @@ describe("subagentRequest", () => {
 		// A child's answer goes to its parent, never on screen: it has no use for the inline UI block catalog.
 		skillPaths: "excluded",
 		trustedExtensions: "copied",
+		// A child spawns no MCP server of its own: every one would start another process (MCP v1 ruling).
+		mcpServers: "excluded",
+		mcpSecrets: "excluded",
 		appendSystemPrompt: "own",
 		// The style shapes what the user sees; a child answers its parent.
 		responseStyle: "excluded",

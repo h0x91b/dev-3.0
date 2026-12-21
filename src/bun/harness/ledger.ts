@@ -3,6 +3,7 @@
  * a `run-start` before it runs and a `run-end` after, so a start with no end is a turn that
  * died with dev3. Readers skip lines they do not know, and a torn last line.
  */
+import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type FailedAgentExtension, type HarnessParkedCall, type HarnessQuestion, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
@@ -85,6 +86,8 @@ export type LedgerRecord =
 			stats?: HarnessTurnStats;
 			/** Steers handed to this run that pi never took: they wait in the queue again. */
 			steersUndelivered?: string[];
+			/** Approved MCP servers that were not usable in this run, and why (redacted): a note under it. */
+			mcp?: HarnessMcpProblem[];
 	  }
 	/**
 	 * The user steered run `runId` with inbox message `inbox` (written before the worker hears of it, as `run-start` is):
@@ -280,6 +283,16 @@ export function latestRun(records: LedgerRecord[]) {
 export function lastRunInterrupted(records: LedgerRecord[]): boolean {
 	const run = latestRun(records);
 	return !!run && !run.end && !run.marked("completed") && !run.marked("cancelled");
+}
+
+/** The MCP servers each shown run could not use (ledger `run-end.mcp`), by run id: a note under that run. */
+export function runMcpProblems(records: LedgerRecord[]): Record<string, HarnessMcpProblem[]> {
+	const shown = new Set(Object.keys(runStarts(records)));
+	const problems: Record<string, HarnessMcpProblem[]> = {};
+	for (const record of currentConversation(records)) {
+		if (record.type === "run-end" && record.mcp?.length && shown.has(record.runId)) problems[record.runId] = record.mcp;
+	}
+	return problems;
 }
 
 /** Turns that started and never ended: they died with the dev3 that ran them. */
