@@ -738,7 +738,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			input.setSelectionRange(caretAt, caretAt);
 		});
 	};
-	useEffect(() => subscribeTerminalPaste(taskId, (inserted) => insertPath.current(inserted)), [taskId]);
+	useEffect(() => subscribeTerminalPaste(taskId, (inserted) => insertPath.current(inserted), "message"), [taskId]);
 
 	const wake = async () => {
 		if (!onWake || waking) return;

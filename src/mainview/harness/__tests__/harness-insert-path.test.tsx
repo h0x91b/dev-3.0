@@ -4,7 +4,7 @@ import type { HarnessConversation } from "../../../shared/harness-conversation";
 import HarnessConversationView from "../../components/HarnessConversationView";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
-import { requestTerminalPaste, terminalPasteTarget } from "../../terminal-paste-request";
+import { pasteTargetKind, requestTerminalPaste, terminalPasteTarget } from "../../terminal-paste-request";
 import { _resetComposerMemory } from "../HarnessComposer";
 
 const request = vi.hoisted(() => ({
@@ -44,13 +44,17 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 }
 
 async function renderView({ hibernated = false } = {}) {
-	render(
+	return renderWith(hibernated);
+}
+
+async function renderWith(hibernated: boolean) {
+	const view = render(
 		<I18nProvider>
 			<HarnessConversationView projectId="p1" taskId="t1" navigate={vi.fn()} hibernated={hibernated} />
 		</I18nProvider>,
 	);
 	await screen.findByTestId("harness-composer");
-	return screen.getByTestId("harness-composer-input") as HTMLTextAreaElement;
+	return Object.assign(screen.getByTestId("harness-composer-input") as HTMLTextAreaElement, { unmountView: view.unmount });
 }
 
 const insert = (text: string, taskId = "t1") => act(() => requestTerminalPaste(terminalPasteTarget("p1", taskId), text));
@@ -76,6 +80,14 @@ describe("the file explorer's Insert path on a dev3 chat", () => {
 		insert("README.md ");
 		expect(input.value).toBe("look at src/app.ts  please README.md ");
 		await waitFor(() => expect(document.activeElement).toBe(input));
+	});
+
+	it("marks its task as a message target while mounted, so the file menu says where the path goes", async () => {
+		const input = await renderView();
+		expect(pasteTargetKind("t1")).toBe("message");
+		expect(pasteTargetKind("t2")).toBe("terminal");
+		input.unmountView();
+		expect(pasteTargetKind("t1")).toBe("terminal");
 	});
 
 	it("ignores a path meant for another task, and one sent while the task is hibernated", async () => {

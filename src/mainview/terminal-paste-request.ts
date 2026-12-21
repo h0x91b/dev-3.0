@@ -18,11 +18,26 @@ export function requestTerminalPaste(target: string, text: string): void {
 	window.dispatchEvent(new CustomEvent(EVENT, { detail: { target, text } }));
 }
 
-export function subscribeTerminalPaste(target: string, onRequest: (text: string) => void): () => void {
+/** Targets a message box answers, counted per mounted box. */
+const messageTargets = new Map<string, number>();
+
+/** "message" while a dev3 message box takes the target's paths, so the menu names where they go. */
+export function pasteTargetKind(target: string): "terminal" | "message" {
+	return messageTargets.has(target) ? "message" : "terminal";
+}
+
+export function subscribeTerminalPaste(target: string, onRequest: (text: string) => void, kind: "terminal" | "message" = "terminal"): () => void {
+	if (kind === "message") messageTargets.set(target, (messageTargets.get(target) ?? 0) + 1);
 	const listener = (event: Event) => {
 		const detail = (event as CustomEvent<{ target?: string; text?: string }>).detail;
 		if (detail?.target === target && typeof detail.text === "string") onRequest(detail.text);
 	};
 	window.addEventListener(EVENT, listener);
-	return () => window.removeEventListener(EVENT, listener);
+	return () => {
+		window.removeEventListener(EVENT, listener);
+		if (kind !== "message") return;
+		const left = (messageTargets.get(target) ?? 1) - 1;
+		if (left > 0) messageTargets.set(target, left);
+		else messageTargets.delete(target);
+	};
 }

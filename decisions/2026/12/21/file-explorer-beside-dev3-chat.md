@@ -6,7 +6,7 @@
 
 ## Decision
 
-`TaskWorkspacePane` wraps the standalone dev3 conversation in the same `TerminalCompanion` it gives the terminal, enabled under the same conditions (worktree present, not narrow, not immersive), without `onOpenYazi`. The header's `file-explorer` runtime item no longer excludes dev3 tasks. Insert path keeps its one channel (`terminal-paste-request.ts`): `HarnessComposer` subscribes on its conversation key and inserts the text at the caret, so the explorer and the file menu needed no change.
+`TaskWorkspacePane` wraps the standalone dev3 conversation in the same `TerminalCompanion` it gives the terminal, enabled under the same conditions (worktree present, not narrow, not immersive), without `onOpenYazi`. The header's `file-explorer` runtime item no longer excludes dev3 tasks. Insert path keeps its one channel (`terminal-paste-request.ts`): `HarnessComposer` subscribes on its conversation key as a `"message"` target and inserts the text at the caret; `pasteTargetKind` lets the file menu's Insert item read "Insert path in message" there instead of "in terminal". `FileMenuScope`, the extension-facing API, is unchanged.
 
 ## Risks
 
