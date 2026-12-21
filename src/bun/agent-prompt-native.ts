@@ -270,7 +270,12 @@ export async function sendPromptToNativePane(
 	task: Task,
 	paneId: string,
 	prompt: string,
-	opts: { hold?: boolean; verify?: () => Promise<string | null> } = {},
+	opts: {
+		hold?: boolean;
+		verify?: () => Promise<string | null>;
+		/** The caller's check must run at release, which a forwarded delivery cannot do: refuse a peer-owned pane. */
+		localRelease?: boolean;
+	} = {},
 ): Promise<AgentPromptDelivery> {
 	const hold = opts.hold === true;
 	const terminal = await bindPane(task, paneId);
@@ -293,6 +298,10 @@ export async function sendPromptToNativePane(
 		}
 
 		case "peer": {
+			if (opts.localRelease) {
+				log.info("Not forwarding a delivery that must be checked again at release", { ...context, ownerPid: owner.pid });
+				return notDelivered("read-only", `another dev3 process (pid ${owner.pid}) owns this pane, so the message could not be re-checked when it lands`);
+			}
 			// The owner holds it without our closures, so a bound agent is checked
 			// here, right before the hand-over, and not again at release.
 			const refused = opts.verify ? await opts.verify() : null;

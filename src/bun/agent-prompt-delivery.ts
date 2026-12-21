@@ -83,6 +83,34 @@ export async function withEpilogue(prompt: string, epilogue?: AgentPromptEpilogu
  * Type `prompt` into `task`'s agent (or into one concrete pane) and submit it,
  * reporting which of the three answers the backend could actually give.
  */
+/**
+ * A caller's own condition for a held message, re-asked at release (e.g. the Task Watch
+ * wake: the parent still opted in and still reachable). `onRefused` hears every refusal,
+ * the bound agent's included, so the caller can undo its own record of the send. A native
+ * pane another dev3 process owns cannot run it at release, so such a message is refused there.
+ */
+export interface AgentPromptReleaseCheck {
+	verify?: () => Promise<string | null>;
+	onRefused?: (why: string) => void;
+}
+
+function composeReleaseVerify(
+	bound: (() => Promise<string | null>) | undefined,
+	check: AgentPromptReleaseCheck | undefined,
+): (() => Promise<string | null>) | undefined {
+	if (!check) return bound;
+	return async () => {
+		let why: string | null;
+		try {
+			why = (bound ? await bound() : null) ?? (check.verify ? await check.verify() : null);
+		} catch (err) {
+			why = `the release check failed (${String(err)})`;
+		}
+		if (why !== null) check.onRefused?.(why);
+		return why;
+	};
+}
+
 export async function deliverAgentPrompt(
 	task: Task,
 	prompt: string,
@@ -100,6 +128,8 @@ export async function deliverAgentPrompt(
 		 * conversation must never be typed into a terminal instead. Asked here when absent.
 		 */
 		harness?: boolean;
+		/** Asked again when a held message is released, after the bound-agent check; a refusal drops it. */
+		releaseCheck?: AgentPromptReleaseCheck;
 	} = {},
 ): Promise<AgentPromptDelivery> {
 	const chatId = targetChatId(task, target);
@@ -121,14 +151,14 @@ export async function deliverAgentPrompt(
 		const bound = await heldMessagePane(task, target, opts.author ?? null);
 		if (!bound.ok) return { status: "not-delivered", reason: "pane-absent", detail: bound.detail, paneId: "" };
 		const author = bound.author;
-		const verify = author ? () => addressedAgentRefusal(task, author, bound.paneId) : undefined;
+		const verify = composeReleaseVerify(author ? () => addressedAgentRefusal(task, author, bound.paneId) : undefined, opts.releaseCheck);
 		if (!native) return holdMessageForPane(task, bound.paneId, prompt, opts.epilogue, verify, hookOffer(task, prompt, opts));
 		// The native arm folds the trailer in NOW rather than at release time, so a
 		// held message carries a snapshot up to one hold window old. Its delivery is
 		// a closure that may be forwarded to whichever process owns the pane's
 		// writer lease, and a closure does not cross a process boundary — a stale
 		// trailer beats a trailer that silently vanishes on the forwarding path.
-		return sendPromptToNativePane(task, bound.paneId, await withEpilogue(prompt, opts.epilogue), { hold: true, verify });
+		return sendPromptToNativePane(task, bound.paneId, await withEpilogue(prompt, opts.epilogue), { hold: true, verify, ...(opts.releaseCheck ? { localRelease: true } : {}) });
 	}
 	const gatedPane = await handoffPaneBehindPrompt(task, target, native);
 	if (gatedPane) return holdHandoffBehindPrompt(task, gatedPane, prompt, native, opts.epilogue);

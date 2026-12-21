@@ -15,7 +15,7 @@ import {
 import * as data from "./data";
 import { AGENT_PROMPT_QUEUED_FOR_HARNESS, type AgentPromptDelivery } from "../shared/agent-prompt-delivery";
 import type { AgentMessageOrigin } from "../shared/agent-message-log";
-import { type AgentPromptEpilogue, announceHeldBehindPrompt, deliverAgentPrompt, handoffPaneBehindPrompt } from "./agent-prompt-delivery";
+import { type AgentPromptEpilogue, announceHeldBehindPrompt, deliverAgentPrompt, handoffPaneBehindPrompt, type AgentPromptReleaseCheck } from "./agent-prompt-delivery";
 import { agentPromptLedger } from "./agent-prompt-ledger";
 import { coordinatorBoardEpilogue } from "./coordinator-board";
 import { boardRecipientKey, forgetBoardBaseline } from "./coordinator-board-baselines";
@@ -173,6 +173,7 @@ async function deliverToTarget(
 	message: ScheduledMessage,
 	hold: boolean,
 	sender?: ExternalSenderStamp,
+	releaseCheck?: AgentPromptReleaseCheck,
 ): Promise<TargetDelivery> {
 	// Agent-to-agent traffic is wrapped at delivery time, so the queue (and the
 	// card chip that previews it) keeps the plain text the sender wrote.
@@ -223,7 +224,7 @@ async function deliverToTarget(
 		}
 		: undefined;
 	const harnessOrigin = harness ? harnessMessagePart(task, message, sender) : undefined;
-	const delivery = await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness });
+	const delivery = await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness, releaseCheck });
 	// Refused, the stored body is still the only whole copy: the log row keeps pointing at it.
 	const refused = delivery.status === "not-delivered";
 	if (refused) epilogue.lost?.();
@@ -657,6 +658,8 @@ export async function sendMessageImmediately(
 		author?: ScheduledMessageAuthor | null;
 		/** A registered external sender wrote it (`--as-sender`); wins over `source`. */
 		externalSender?: ExternalSender | null;
+		/** Re-asked when a held terminal message is released (`AgentPromptReleaseCheck`). */
+		releaseCheck?: AgentPromptReleaseCheck;
 	} = {},
 ): Promise<MessageDelivery & { spilledPath: string | null; messageId: string }> {
 	const trimmed = validateText(text);
@@ -678,7 +681,7 @@ export async function sendMessageImmediately(
 		...(origin ? { origin } : {}),
 		...(opts.author ? { author: opts.author } : {}),
 	};
-	const { delivery, sent } = await deliverToTarget(task, message, opts.hold !== false, stamp);
+	const { delivery, sent } = await deliverToTarget(task, message, opts.hold !== false, stamp, opts.releaseCheck);
 	await recordMessageAttempt(task, sent, delivery, external ?? undefined);
 	if (delivery.status === "not-delivered") {
 		// A bound message says which agent is gone; a bare refusal keeps the old wording.
