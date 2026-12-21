@@ -18,6 +18,7 @@ import ResumeAccountPicker, { isClaudePane, savedResumeAccount } from "./ResumeA
 import AgentPickerSkeleton from "./AgentPickerSkeleton";
 import MemoryPressureBanner from "./MemoryPressureBanner";
 import TaskDialogSubjectCard from "./TaskDialogSubjectCard";
+import { TaskRefText } from "./TaskRefText";
 import { useTaskPriorityEditor } from "../hooks/useTaskPriorityEditor";
 import ApprovalReasonNote from "./ApprovalReasonNote";
 import OpenDependenciesNote from "./OpenDependenciesNote";
@@ -400,7 +401,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 					{request.spawn?.prompt && (
 						<div className="space-y-1">
 							<p className="text-fg-3 text-xs">{t("agentLaunch.initialPrompt")}</p>
-							<pre className={`text-fg-2 text-sm whitespace-pre-wrap break-words max-h-40 overflow-y-auto ${mask}`}>{request.spawn.prompt}</pre>
+							<pre className={`text-fg-2 text-sm whitespace-pre-wrap break-words max-h-40 overflow-y-auto ${mask}`}><TaskRefText text={request.spawn.prompt} contextProjectId={request.requesterProjectId ?? request.projectId} pathLinks={false} /></pre>
 						</div>
 					)}
 					{request.spawn?.handoff && (

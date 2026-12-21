@@ -8,6 +8,7 @@ import { taskPRBadgeFromStoredData } from "../utils/taskPrBadge";
 import { taskCardAgent } from "../utils/taskCardAgent";
 import { useAgents } from "../hooks/useAgents";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
+import { useHoverPreviewLayer } from "../utils/useOverlayLayer";
 import { useStatusColors } from "../hooks/useStatusColors";
 import { useProjectPrivacy } from "../sensitive-projects";
 import { useTaskPrRefPreview, type PreviewState } from "../task-ref-preview";
@@ -359,20 +360,15 @@ export function TaskRefHoverCard({ refUri, contextProjectId, children }: TaskRef
 		timer.current = setTimeout(() => setAnchor(null), HIDE_DELAY_MS);
 	};
 	useEffect(() => clear, []);
+	useHoverPreviewLayer(cardRef, anchor !== null, () => setAnchor(null));
 	useEffect(() => {
 		if (!anchor) return;
-		const close = () => setAnchor(null);
-		const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
 		const onScroll = (event: Event) => {
 			if (event.target instanceof Node && cardRef.current?.contains(event.target)) return;
-			close();
+			setAnchor(null);
 		};
-		document.addEventListener("keydown", onKey, true);
 		window.addEventListener("scroll", onScroll, true);
-		return () => {
-			document.removeEventListener("keydown", onKey, true);
-			window.removeEventListener("scroll", onScroll, true);
-		};
+		return () => window.removeEventListener("scroll", onScroll, true);
 	}, [anchor, cardRef]);
 
 	return (

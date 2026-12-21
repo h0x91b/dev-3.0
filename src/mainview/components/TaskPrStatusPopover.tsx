@@ -8,6 +8,7 @@ import { toast } from "../toast";
 import { prDisplayState, prStateTone, type PRDisplayState } from "../utils/prStateTone";
 import { computeBesidePosition, type RectLike } from "../utils/popoverPosition";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
+import { useHoverPreviewLayer } from "../utils/useOverlayLayer";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import BottomSheet from "./BottomSheet";
 import PrByline from "./PrByline";
@@ -291,22 +292,16 @@ export default function TaskPrStatusPopover({ prInfo, projectId, taskId, onRefre
 		if (hideOpenPopover === hideRef.current) hideOpenPopover = null;
 	}, [cancelAutoRefresh, cancelHide]);
 
+	useHoverPreviewLayer(popoverRef, open, hide);
 	useEffect(() => {
 		if (!open) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") hide();
-		};
 		const onScroll = (event: Event) => {
 			const target = event.target;
 			if (target instanceof Node && popoverRef.current?.contains(target)) return;
 			hide();
 		};
-		document.addEventListener("keydown", onKeyDown, true);
 		window.addEventListener("scroll", onScroll, true);
-		return () => {
-			document.removeEventListener("keydown", onKeyDown, true);
-			window.removeEventListener("scroll", onScroll, true);
-		};
+		return () => window.removeEventListener("scroll", onScroll, true);
 	}, [hide, open]);
 
 	useLayoutEffect(() => {
