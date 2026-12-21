@@ -50,6 +50,20 @@ let reconciled: string[];
 let requests: HarnessTurnRequest[];
 let steered: { runId: string; id: string; text: string }[];
 let release: () => void;
+/** The running turn's event sink, as the host handed it to the worker. */
+let emit: (event: HarnessEvent) => void = () => {};
+/**
+ * A stand-in for pi's steering queue inside the worker: a steer waits in it until `takeSteer` drains it, and a recall
+ * is decided against it when the worker answers, after `cancelDelay`, never when the host asks.
+ */
+let piQueue: Set<string>;
+let cancelDelay: () => Promise<void>;
+let cancelSteer: ReturnType<typeof vi.fn>;
+/** pi drains steer `id` at a step boundary; its `steer_delivered` reaches the host only with `announce`. */
+const takeSteer = (id: string, announce = true) => {
+	piQueue.delete(id);
+	if (announce) emit({ type: "steer_delivered", steerId: id });
+};
 /** What the board says about the task now: null once it takes no messages (finished, torn down). */
 let liveTask: { id: string; worktreePath: string | null; accountId?: string | null; configId?: string | null } | null;
 const project = { id: "p1", path: "/projects/app" };
@@ -98,11 +112,21 @@ function fakeWorker(script: FakeScript = {}) {
 		steer: vi.fn((runId: string, steer: { id: string; text: string }) => {
 			if (!live.has(runId)) return false;
 			steered.push({ runId, ...steer });
+			piQueue.add(steer.id);
 			return true;
 		}),
+		cancelSteer: (cancelSteer = vi.fn(async (runId: string, id: string) => {
+			if (!live.has(runId)) return "not-running";
+			await cancelDelay();
+			if (!live.has(runId)) return "not-running";
+			if (!piQueue.has(id)) return "taken";
+			piQueue.delete(id);
+			return "cancelled";
+		})),
 		runTurn: async (request: HarnessTurnRequest, onEvent?: (event: HarnessEvent) => void, _deadlines?: unknown, onConfirm?: (message: HarnessConfirmMessage) => void) => {
 			requests.push(request);
 			confirmTo = onConfirm;
+			emit = (event) => onEvent?.(event);
 			live.add(request.runId);
 			const released = new Promise<void>((resolve) => {
 				release = resolve;
@@ -166,6 +190,9 @@ beforeEach(() => {
 	pushes = [];
 	requests = [];
 	steered = [];
+	piQueue = new Set();
+	cancelDelay = async () => {};
+	emit = () => {};
 	boardChanges = [];
 	reconciled = [];
 	liveTask = task;
@@ -2391,5 +2418,185 @@ describe("steering a running turn and queueing for after it", () => {
 		expect((await conversations.conversation(project, task)).queue.items).toHaveLength(2);
 		release();
 		await ended(1);
+	});
+});
+
+describe("taking a pending steer back for editing", () => {
+	const ledger = () => readLedger(taskDir());
+	const ended = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));
+	const queueItems = async (conversations: HarnessConversations) => (await conversations.conversation(project, task)).queue.items.map((item) => [item.kind, item.text]);
+	const inboxFiles = () => (existsSync(join(taskDir(), INBOX_DIR)) ? readdirSync(join(taskDir(), INBOX_DIR)) : []);
+	const steerId = (result: unknown) => (result as { id: string }).id;
+
+	it("hands back the whole message, takes it out of pi's queue, and never sends it again", async () => {
+		const { conversations } = service();
+		const { runId } = await conversations.send(project, task, "work");
+		// Inner lines and their indentation survive; the ends were trimmed when it was sent, as for every message.
+		const typed = "Use the staging bucket\n\n  and keep the old one read-only";
+		const paste = "p".repeat(3_000);
+		const id = steerId(await conversations.steer(project, task, typed, { pastes: [paste] }));
+		expect(piQueue.has(id)).toBe(true);
+		const recall = await conversations.recallSteer(project, task, id);
+		expect(recall).toEqual({ status: "recalled", message: { text: typed, pastes: [paste], images: [] } });
+		expect(cancelSteer).toHaveBeenCalledWith(runId, id);
+		expect(piQueue.has(id)).toBe(false);
+		expect(await queueItems(conversations)).toEqual([]);
+		expect(inboxFiles()).toEqual([]);
+		release();
+		await ended(1);
+		// pi never had it: its run-end says so, and with its file gone nothing sends it again.
+		expect(ledger().find((record) => record.type === "run-end" && record.runId === runId)).toMatchObject({ steersUndelivered: [id] });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(requests).toHaveLength(1);
+		expect(pushes.some((push) => push.kind === "steer-delivered")).toBe(false);
+	});
+
+	it("says delivered, never recalled, when pi took the steer while the recall travelled", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "work");
+		const id = steerId(await conversations.steer(project, task, "skip windows"));
+		// pi drains it at a step boundary before the worker answers; its steer_delivered lands only afterwards.
+		cancelDelay = async () => takeSteer(id, false);
+		await expect(conversations.recallSteer(project, task, id)).resolves.toEqual({ status: "delivered" });
+		expect(inboxFiles()).toHaveLength(1);
+		emit({ type: "steer_delivered", steerId: id });
+		expect(pushes.filter((push) => push.kind === "steer-delivered")).toHaveLength(1);
+		expect(await queueItems(conversations)).toEqual([]);
+		release();
+		await ended(1);
+		expect(ledger().find((record) => record.type === "run-end")).not.toHaveProperty("steersUndelivered");
+		// Asked again once its turn ended: still delivered, never a late recall.
+		await expect(conversations.recallSteer(project, task, id)).resolves.toEqual({ status: "delivered" });
+	});
+
+	it("says delivered at once for a steer the host already saw land", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "work");
+		const id = steerId(await conversations.steer(project, task, "skip windows"));
+		takeSteer(id);
+		await expect(conversations.recallSteer(project, task, id)).resolves.toEqual({ status: "delivered" });
+		expect(cancelSteer).not.toHaveBeenCalled();
+		release();
+		await ended(1);
+	});
+
+	it("leaves an agent message and the other steers where they were, in order", async () => {
+		const { conversations } = service();
+		const { runId } = await conversations.send(project, task, "work");
+		conversations.enqueue(project, task, "from a peer");
+		const first = steerId(await conversations.steer(project, task, "first steer"));
+		const second = steerId(await conversations.steer(project, task, "second steer"));
+		const third = steerId(await conversations.steer(project, task, "third steer"));
+		await expect(conversations.recallSteer(project, task, second)).resolves.toMatchObject({ status: "recalled" });
+		expect([...piQueue]).toEqual([first, third]);
+		expect(await queueItems(conversations)).toEqual([["agent", "from a peer"], ["steer", "first steer"], ["steer", "third steer"]]);
+		takeSteer(first);
+		release();
+		await ended(1);
+		expect(ledger().find((record) => record.type === "run-end" && record.runId === runId)).toMatchObject({ steersUndelivered: [second, third] });
+		// What pi never took goes next, the peer's message included; the recalled steer does not.
+		await vi.waitFor(() => expect(requests).toHaveLength(2));
+		expect(requests[1].prompt).toContain("from a peer");
+		expect(requests[1].prompt).toContain("third steer");
+		expect(requests[1].prompt).not.toContain("second steer");
+		release();
+		await ended(2);
+	});
+
+	it("answers a double click once, and keeps handing the message back, hours later too, until a view releases it", async () => {
+		let now = 1_000;
+		const { conversations } = service({ now: () => now });
+		await conversations.send(project, task, "work");
+		const id = steerId(await conversations.steer(project, task, "once"));
+		let open: () => void = () => {};
+		cancelDelay = () => new Promise((resolve) => (open = resolve));
+		const a = conversations.recallSteer(project, task, id);
+		const b = conversations.recallSteer(project, task, id);
+		await vi.waitFor(() => expect(cancelSteer).toHaveBeenCalledTimes(1));
+		open();
+		const [first, second] = await Promise.all([a, b]);
+		expect(first).toEqual({ status: "recalled", message: { text: "once", pastes: [], images: [] } });
+		expect(second).toEqual(first);
+		await expect(conversations.recallSteer(project, task, id)).resolves.toEqual(first);
+		expect(cancelSteer).toHaveBeenCalledTimes(1);
+		// Retries ran out and the view came back much later: the text is still there for it, and nothing was sent.
+		now += 5 * 60 * 60_000;
+		expect(conversations.recalledWaiting(task)).toEqual([{ id, message: first.status === "recalled" ? first.message : null }]);
+		await expect(conversations.recallSteer(project, task, id)).resolves.toEqual(first);
+		expect(piQueue.has(id)).toBe(false);
+		expect(inboxFiles()).toEqual([]);
+		conversations.releaseRecalled(task, id);
+		conversations.releaseRecalled(task, id);
+		expect(conversations.recalledWaiting(task)).toEqual([]);
+		await expect(conversations.recallSteer(project, task, id)).resolves.toEqual({ status: "gone" });
+		release();
+		await ended(1);
+		// Its run-end names it undelivered: never reported as something the agent read, and nothing sent it.
+		await expect(conversations.recallSteer(project, task, id)).resolves.toEqual({ status: "gone" });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(requests).toHaveLength(1);
+	});
+
+	it("hands back a steer whose turn ended in the worker before the recall reached it, and never sends it", async () => {
+		const { conversations } = service();
+		const { runId } = await conversations.send(project, task, "work");
+		const id = steerId(await conversations.steer(project, task, "late"));
+		// The worker no longer runs the turn; the host has not heard its result yet.
+		cancelSteer.mockImplementationOnce(async () => "not-running");
+		await expect(conversations.recallSteer(project, task, id)).resolves.toMatchObject({ status: "recalled", message: { text: "late" } });
+		release();
+		await ended(1);
+		expect(ledger().find((record) => record.type === "run-end" && record.runId === runId)).toMatchObject({ steersUndelivered: [id] });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(requests).toHaveLength(1);
+		expect(await queueItems(conversations)).toEqual([]);
+	});
+
+	it("says delivered, never recalled, when the turn ended and the next one took the steer while the recall travelled", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "work");
+		const id = steerId(await conversations.steer(project, task, "late"));
+		cancelDelay = async () => {
+			release();
+			await vi.waitFor(() => expect(requests).toHaveLength(2));
+		};
+		await expect(conversations.recallSteer(project, task, id)).resolves.toEqual({ status: "delivered" });
+		expect(requests[1].prompt).toBe("late");
+		release();
+		await ended(2);
+	});
+
+	it("hands back a steer the worker never answered for once the worker died", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "work");
+		const id = steerId(await conversations.steer(project, task, "orphan"));
+		cancelDelay = async () => {
+			throw new Error("the harness worker exited");
+		};
+		await expect(conversations.recallSteer(project, task, id)).resolves.toMatchObject({ status: "recalled", message: { text: "orphan" } });
+		release();
+		await ended(1);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(requests).toHaveLength(1);
+	});
+
+	it("takes back a steer a Stop handed back to the queue, and says delivered once a later turn took it", async () => {
+		const { conversations } = service(undefined, undefined, null, { abortEnds: true });
+		await conversations.send(project, task, "work");
+		const held = steerId(await conversations.steer(project, task, "held by the stop"));
+		conversations.abort(task.id);
+		await ended(1);
+		expect(await queueItems(conversations)).toEqual([["you", "held by the stop"]]);
+		await expect(conversations.recallSteer(project, task, held)).resolves.toMatchObject({ status: "recalled", message: { text: "held by the stop" } });
+		expect(await queueItems(conversations)).toEqual([]);
+		// One that went out in the next turn is no longer the user's to take back.
+		await conversations.send(project, task, "again");
+		const sent = steerId(await conversations.steer(project, task, "goes next"));
+		release();
+		await ended(2);
+		await vi.waitFor(() => expect(requests).toHaveLength(3));
+		await expect(conversations.recallSteer(project, task, sent)).resolves.toEqual({ status: "delivered" });
+		release();
+		await ended(3);
 	});
 });

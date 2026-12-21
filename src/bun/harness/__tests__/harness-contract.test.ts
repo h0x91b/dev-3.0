@@ -90,6 +90,7 @@ const SCENARIOS = [
 	"edit-message",
 	"context-limits",
 	"steer",
+	"recall-steer",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -1969,5 +1970,56 @@ describe("dev3 harness sign-in (H4d)", () => {
 		expect(result.homeEntries).toEqual([]);
 		expect(result.agentDirEntries).toEqual(["auth.json", "models.json"]);
 		expect(result.rootEntries).not.toContain("pi-accounts.json");
+	});
+});
+
+describe("taking a pending steer back against a real pi", () => {
+	interface RecallOut {
+		between: { steered: string; recall: { status: string; message?: { text: string; pastes: string[] } }; queueAfterRecall: number; reached: boolean; requests: number; delivered: string[]; undelivered: boolean; runs: number; stored: string[] };
+		adjacent: { recall: string; delivered: string[]; keptReached: boolean; awayReached: boolean; peerReached: boolean; stored: string[] };
+		late: { recall: { status: string }; reached: boolean; delivered: string[]; runs: number };
+		early: { recall: string; reached: boolean; runs: number; delivered: string[] };
+	}
+	const out = () => output<RecallOut>("recall-steer");
+
+	it("hands the steer back whole and the model never receives it, in this run or a later one", () => {
+		const { between } = out();
+		expect(between.steered).toBe("steered");
+		expect(between.recall).toEqual({ status: "recalled", message: { text: "steer: recalled words\n  second line", pastes: [], images: [] } });
+		expect(between.queueAfterRecall).toBe(0);
+		// The run went on to its next request after the bash call: the steer would have ridden on it.
+		expect(between.requests).toBeGreaterThanOrEqual(2);
+		expect(between.reached).toBe(false);
+		expect(between.delivered).toEqual([]);
+		expect(between.undelivered).toBe(true);
+		expect(between.runs).toBe(1);
+		expect(between.stored).toEqual(["work on it"]);
+	});
+
+	it("keeps the other steer and the peer's message going, only the recalled one stays away", () => {
+		const { adjacent } = out();
+		expect(adjacent.recall).toBe("recalled");
+		expect(adjacent.delivered).toEqual(["steer: keep this one"]);
+		expect(adjacent.keptReached).toBe(true);
+		expect(adjacent.peerReached).toBe(true);
+		expect(adjacent.awayReached).toBe(false);
+		expect(adjacent.stored).not.toContain("steer: take this back");
+	});
+
+	it("says delivered once pi took the steer, and the agent got it exactly once", () => {
+		// Asked once the steer landed: the run may already have ended, and the answer is the same.
+		const { late } = out();
+		expect(late.recall).toEqual({ status: "delivered" });
+		expect(late.reached).toBe(true);
+		expect(late.delivered).toEqual(["steer: already read"]);
+		expect(late.runs).toBe(1);
+	});
+
+	it("takes back a steer buffered while the session loads before pi ever sees it", () => {
+		const { early } = out();
+		expect(early.recall).toBe("recalled");
+		expect(early.reached).toBe(false);
+		expect(early.delivered).toEqual([]);
+		expect(early.runs).toBe(1);
 	});
 });
