@@ -19,6 +19,7 @@ import {
 	STATUS_COLORS,
 	STATUS_COLORS_LIGHT,
 	DEFAULT_AGENTS,
+	DEFAULT_CLAUDE_CONFIG_ID,
 	DEFAULT_EXTERNAL_APPS,
 	getPrimaryStopTarget,
 	LABEL_COLORS,
@@ -335,6 +336,32 @@ describe("DEFAULT_AGENTS", () => {
 		expect(claude!.baseCommand).toBe("claude");
 	});
 
+	it("mirrors the Opus 5.5 and Sonnet 5.5 preset matrices for Opus 5.6 and Sonnet 5.6", () => {
+		const claude = DEFAULT_AGENTS.find((a) => a.id === "builtin-claude")!;
+		for (const [next, prev, model] of [
+			["opus56", "opus55", "claude-opus-5-6[1m]"],
+			["sonnet56", "sonnet55", "claude-sonnet-5-6"],
+		] as const) {
+			const nextConfigs = claude.configurations.filter((c) => new RegExp(`-${next}(-|$)`).test(c.id));
+			const prevConfigs = claude.configurations.filter((c) => new RegExp(`-${prev}(-|$)`).test(c.id));
+			expect(nextConfigs.map((c) => c.id)).toEqual(prevConfigs.map((c) => c.id.replace(prev, next)));
+			for (const [i, config] of nextConfigs.entries()) {
+				const twin = prevConfigs[i];
+				expect(config.model, config.id).toBe(model);
+				expect({ ...config, id: twin.id, name: twin.name, model: twin.model }, config.id).toEqual(twin);
+			}
+		}
+	});
+
+	it("lists Opus 5.6 / Sonnet 5.6 right above their 5.5 twins, with Sonnet 5.6 never the default", () => {
+		const claude = DEFAULT_AGENTS.find((a) => a.id === "builtin-claude")!;
+		const ids = claude.configurations.map((c) => c.id);
+		for (const id of ids.filter((i) => /-(opus|sonnet)56(-|$)/.test(i))) {
+			expect(ids.indexOf(id.replace("56", "55")), id).toBe(ids.indexOf(id) + 1);
+		}
+		expect(claude.configurations.find((c) => c.id === claude.defaultConfigId)?.model).not.toMatch(/sonnet/);
+	});
+
 	it("uses the pinned 1M Fable 5.2 model in Fable 5.2 presets", () => {
 		const claude = DEFAULT_AGENTS.find((a) => a.id === "builtin-claude");
 		const fable52Configs = claude!.configurations.filter((config) => /-fable52(-|$)/.test(config.id));
@@ -428,12 +455,13 @@ describe("DEFAULT_AGENTS", () => {
 		}
 	});
 
-	it("defaults Claude to Opus 5.5 at Medium effort", () => {
+	it("defaults Claude to the explicit 1M Opus 5.6 id at Medium effort", () => {
 		const claude = DEFAULT_AGENTS.find((a) => a.id === "builtin-claude");
-		expect(claude!.defaultConfigId).toBe("claude-auto-opus55-medium");
+		expect(claude!.defaultConfigId).toBe("claude-auto-opus56-medium");
+		expect(DEFAULT_CLAUDE_CONFIG_ID).toBe(claude!.defaultConfigId);
 
 		const cfg = claude!.configurations.find((c) => c.id === claude!.defaultConfigId);
-		expect(cfg!.model).toBe("claude-opus-5-5[1m]");
+		expect(cfg!.model).toBe("claude-opus-5-6[1m]");
 		expect(cfg!.effort).toBe("medium");
 		expect(cfg!.permissionMode).toBe("auto");
 	});
@@ -501,12 +529,12 @@ describe("DEFAULT_AGENTS", () => {
 			"claude-approvals-haiku55",
 		]);
 		for (const config of haiku) expect(config.effort).toBeUndefined();
-		expect(claude!.defaultConfigId).toBe("claude-auto-opus55-medium");
+		expect(claude!.defaultConfigId).toBe("claude-auto-opus56-medium");
 	});
 
-	it("keeps Claude's default on Opus 5.5, not the new Sonnet 5.5", () => {
+	it("keeps Claude's default on Opus 5.6, not the new Sonnet 5.6", () => {
 		const claude = DEFAULT_AGENTS.find((a) => a.id === "builtin-claude");
-		expect(claude!.defaultConfigId).toBe("claude-auto-opus55-medium");
+		expect(claude!.defaultConfigId).toBe("claude-auto-opus56-medium");
 	});
 
 	it("uses GPT-6.3 Astra Medium bypass as the default Codex configuration", () => {
