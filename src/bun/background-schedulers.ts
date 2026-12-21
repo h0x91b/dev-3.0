@@ -7,6 +7,8 @@ import { startTaskKeepAliveScheduler, stopTaskKeepAliveScheduler } from "./task-
 import { startWorktreeCleanupScheduler, stopWorktreeCleanupScheduler } from "./worktree-cleanup-scheduler";
 import { discoverPeerSockets } from "./instance-broadcast";
 import { startLogArchiveScheduler, stopLogArchiveScheduler } from "./log-archive-scheduler";
+import { startTaskWatchWake, stopTaskWatchWake } from "./task-watch-wake-live";
+import { wakeTargetsFromSnapshot, watchMemoryChangeFeed } from "./task-watch-wake-sources";
 import { createLogger } from "./logger";
 
 const log = createLogger("background-schedulers");
@@ -45,6 +47,8 @@ function startClockJobs(): void {
 	startWorktreeCleanupScheduler();
 	// Packs day logs older than three days into `.tgz`. First pass five minutes after boot.
 	startLogArchiveScheduler();
+	// Task Watch notices to opted-in coordinators; one process only, or every notice goes out twice.
+	startTaskWatchWake({ targets: wakeTargetsFromSnapshot, changeFeeds: [watchMemoryChangeFeed] });
 }
 
 function stopClockJobs(): void {
@@ -57,6 +61,7 @@ function stopClockJobs(): void {
 		stopAgentExitProbe,
 		stopWorktreeCleanupScheduler,
 		stopLogArchiveScheduler,
+		stopTaskWatchWake,
 	];
 	for (const stop of stops) {
 		try { stop(); } catch (err) { log.warn(`${stop.name} failed`, { error: String(err) }); }

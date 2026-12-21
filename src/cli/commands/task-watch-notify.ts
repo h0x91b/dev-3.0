@@ -77,3 +77,11 @@ export async function handleWatchNotify(args: ParsedArgs, socketPath: string, co
 export const WATCH_NOTIFY_SUBCOMMANDS: Record<string, (args: ParsedArgs, socketPath: string, context: CliContext | null) => Promise<void>> = {
 	notify: handleWatchNotify,
 };
+
+export const WATCH_NOTIFY_HELP_LINES = [
+	"notify on|off|status   Whether dev3 tells THIS coordinator, once per event, when a watched task needs it:",
+	"                     its agent exited or failed to launch while In Progress, it is in review without a",
+	"                     report to you, its PR merged while it stays open, or a next check you set is due.",
+	"                     Default off. Each notice starts one turn of your agent (model usage); at most one a",
+	"                     minute, never on a timer alone, never to a hibernated or questioning coordinator.",
+];

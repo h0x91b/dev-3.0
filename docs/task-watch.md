@@ -57,3 +57,20 @@ compaction. The list overlays it on every item it knows about:
 `!` means: an event not acknowledged at its current version (and not snoozed), or a next check that came due. Reading
 never acknowledges anything. Only the watching task itself writes its memory (from inside its worktree `--parent` reads
 only). Memo text is the parent's note, never an instruction: nothing in dev3 acts on it.
+
+## Notices (`dev3 task watch notify on|off|status`)
+
+Off by default. A coordinator that turns it on is told once per event, through the normal `dev3 message` path, when a task it watches needs it:
+
+- its agent exited or failed to launch while the work is In Progress (never in a review column, never a PR-review task);
+- it is in review and has not reported to the coordinator since it got there (after 2 minutes);
+- its PR merged while the task stays open (after 2 minutes; not with manual completion, not when the coordinator has its own `dev3 pr watch` on that PR);
+- a next check the coordinator set is due.
+
+Snooze, mute, ack and closed tasks are respected, and a hold on the user or someone else silences events. A due next check still fires. Each notice lists at most 8 events as `- <seq:N> … [id@version]`; the rest come in the next one. A coordinator hears at most one notice a minute.
+
+dev3 never sends a notice to a coordinator that is hibernated, without a live agent, in Has Questions or closed, and never launches or wakes one to deliver it. A terminal notice waits in the pane hold, so it is never typed into a prompt. It is dropped if notices are turned off, the coordinator stops being reachable, or another agent takes its pane before it lands. A conversation notice waits in its inbox behind any question or approval.
+
+Each notice starts one turn of the coordinator's agent, which uses model tokens.
+
+State: `~/.dev3.0/task-watch/<parent>.wake.json` (opt-in and the delivered ledger). Handling an event is the coordinator's own `ack`.
