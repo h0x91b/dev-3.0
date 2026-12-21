@@ -4,7 +4,7 @@ import { seqIsShared } from "../../shared/agent-message-envelope";
 import { parseTaskHandle, projectMatchesQualifier } from "../../shared/task-refs";
 import { HARNESS_TASK_HIDDEN_PREFIX, ID_PREFIX_MIN_LENGTH, getTaskTitle, isCoordinatorTask, parentTaskIdOf } from "../../shared/types";
 import { isOwnHarnessEnabled } from "../harness-visibility";
-import { hasExternalAgents } from "../../shared/dev3-agent";
+import { hasExternalAgents, isDev3Variant } from "../../shared/dev3-agent";
 import * as data from "../data";
 import { loadEffectiveTaskHistory } from "../task-blobs";
 import { senderIdentity, speaksForTask } from "../harness-sender";
@@ -453,7 +453,8 @@ export async function resolveAgentMessageSource(
 	const self = found.task.id === targetTaskId;
 	const mixed = (!!found.task.harnessChats?.length && isOwnHarnessEnabled()) || hasExternalAgents(found.task);
 	if (self && (!mixed || !message || (message === "scheduled" && params.agentHandle == null))) return null;
-	const identity: Pick<AgentMessageSource, "agent" | "chatId" | "agentUnavailable"> = mixed ? await senderIdentity(found.task, params) : {};
+	// A dev3 task speaks only with proof, so its sender is always checked.
+	const identity: Pick<AgentMessageSource, "agent" | "chatId" | "agentUnavailable" | "dev3Agent"> = mixed || isDev3Variant(found.task) ? await senderIdentity(found.task, params) : {};
 	const primary = speaksForTask(found.task, identity);
 	if (self && params.agentHandle == null && (primary || (!identity.agent && !identity.chatId))) return null;
 	// Whether `seq:<N>` still resolves on the SENDER's board decides the reply
@@ -477,7 +478,7 @@ export async function resolveAgentMessageSource(
  * says why instead, and the envelope then offers no reply command at all.
  */
 export async function withSenderAgent(source: AgentMessageSource, params: Record<string, unknown>): Promise<AgentMessageSource> {
-	if (source.agent || source.chatId || source.agentUnavailable) return source;
+	if (source.agent || source.chatId || source.agentUnavailable || source.dev3Agent) return source;
 	let sender: Task | null = null;
 	try {
 		sender = (await resolveTaskAcrossProjects(source.taskId))?.task ?? null;

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../harness-visibility", () => ({ isOwnHarnessEnabled: () => true }));
 
-import { primarySender, routesToHarness, speaksForTask, terminalIsSecondary } from "../harness-sender";
+import { dev3AgentProofEnv, primarySender, routesToHarness, senderIdentity, speaksForTask, terminalIsSecondary } from "../harness-sender";
 import { hasExternalAgents } from "../../shared/dev3-agent";
 import type { Task } from "../../shared/types";
 
@@ -32,18 +32,25 @@ describe("terminal agents that joined a dev3 task", () => {
 		expect(routesToHarness(dev3Task(), { kind: "pane", paneId: "%5" }), "no agent joined: the inbox refuses the pane").toBe(true);
 	});
 
-	it("never speak for the task; dev3's own agent, which runs in no pane, does", () => {
+	it("never speak for the task: only positive proof does, never a missing pane or chat", () => {
 		const task = dev3Task([joinedPane]);
 		expect(speaksForTask(task, { agent: { paneId: "%5" } as never })).toBe(false);
 		expect(speaksForTask(task, { chatId: "chat-1" })).toBe(false);
-		expect(speaksForTask(task, {})).toBe(true);
+		expect(speaksForTask(task, {}), "no signs at all").toBe(false);
+		expect(speaksForTask(task, { dev3Agent: true })).toBe(true);
+		expect(speaksForTask(dev3Task(), {}), "even with no agent joined").toBe(false);
 	});
 
-	it("never inherit a coordinator's authority: only dev3's own agent, which runs in no pane, keeps it", async () => {
+	it("grant a coordinator's authority only to the proof dev3 hands its own conversation", async () => {
 		const coordinator = { ...dev3Task([joinedPane]), taskType: "coordinator" } as Task;
-		expect(await primarySender(coordinator, { sourcePaneId: "%5", sourcePid: 42 }), "a proven terminal agent").toBe(false);
-		expect(await primarySender(coordinator, { sourcePaneId: "%7" }), "an unprovable caller in a pane").toBe(false);
-		expect(await primarySender(coordinator, {}), "dev3's own agent").toBe(true);
-		expect(await primarySender({ ...coordinator, sessionState: { panes: [] } } as Task, {})).toBe(true);
+		const proof = dev3AgentProofEnv(coordinator.id).DEV3_AGENT_PROOF;
+		expect(await primarySender(coordinator, { sourceDev3Proof: proof }), "dev3's own agent").toBe(true);
+		expect(await senderIdentity(coordinator, { sourceDev3Proof: proof })).toEqual({ dev3Agent: true });
+		expect(await primarySender(coordinator, {}), "no pane, no proof").toBe(false);
+		expect(await primarySender(coordinator, { sourcePaneId: "%5", sourcePid: 42 }), "a terminal agent").toBe(false);
+		expect(await primarySender(coordinator, { sourceDev3Proof: "0".repeat(64) }), "a forged proof").toBe(false);
+		expect(await primarySender({ ...coordinator, id: "other" } as Task, { sourceDev3Proof: proof }), "another task's proof").toBe(false);
+		expect(await primarySender({ ...coordinator, sessionState: { panes: [] } } as Task, {}), "no agent joined yet: still proof only").toBe(false);
+		expect(await primarySender({ ...terminalTask, taskType: "coordinator" } as Task, { sourceDev3Proof: proof }), "terminal tasks keep their own rule").toBe(true);
 	});
 });
