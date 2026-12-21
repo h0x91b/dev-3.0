@@ -1,4 +1,5 @@
 import type { ChatHandoff } from "./harness-chats";
+import type { HarnessMcpProblem } from "./harness-mcp";
 import type { HarnessSignInKind } from "./harness-accounts";
 
 /**
@@ -303,6 +304,8 @@ export interface HarnessParkedCall {
 	gated: boolean;
 	/** One line for the card: a bash command, a path, or the tool's name. */
 	summary: string;
+	/** An MCP tool's server approval when it parked: replayed only while that same approval is loaded. */
+	mcpApproval?: string;
 }
 
 /** A parked call as the card shows it: in full, so the user sees exactly what Run would run (review 2577 W5). */
@@ -525,6 +528,8 @@ export interface HarnessConversation {
 	runningStats?: HarnessTurnStats;
 	/** The ended runs' numbers (ledger `run-end.stats`), by run id; a run from before dev3 kept them has none. */
 	runStats: Record<string, HarnessTurnStats>;
+	/** Approved MCP servers the ended runs could not use, by run id (ledger `run-end.mcp`); absent from an older host. */
+	runMcp?: Record<string, HarnessMcpProblem[]>;
 	/** The last turn started and never ended, and no dev3 runs it now: it died with the dev3 that ran it. */
 	interrupted: boolean;
 	/** A newer dev3 continued this conversation: this one refuses its turns, so the composer is disabled. */

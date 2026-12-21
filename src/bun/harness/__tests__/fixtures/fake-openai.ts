@@ -131,6 +131,7 @@ export const FAKE_MODELS = [
 	"fake-compact-park",
 	"fake-steer",
 	"fake-afold",
+	"fake-mcp",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -636,6 +637,15 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = [...reasoning(...FAKE_THINKING), ...toolCalls([{ name: "bash", args: { command: FAKE_THINK_COMMAND } }])];
 			} else if (body.model === "fake-markdown") {
 				parts = text(...FAKE_MARKDOWN_REPLY);
+			} else if (body.model === "fake-mcp") {
+				// Calls every MCP `echo` tool it was offered once, then says what they answered (or which tools it saw).
+				const offered = (body.tools ?? []).map((t) => t.function?.name ?? "");
+				const echoes = offered.filter((name) => /^mcp__.+__echo$/.test(name));
+				parts = afterTool
+					? text(`mcp said: ${messages.slice(promptIndex + 1).filter((m) => m.role === "tool").map(messageText).join(" | ")}`)
+					: echoes.length
+						? toolCalls(echoes.map((name) => ({ name, args: { text: "ping" } })))
+						: text(`no mcp tools; offered: ${offered.join(",")}`);
 			} else if (afterTool || body.model === "fake-text" || body.model === "fake-vision" || body.model === "fake-slow" || body.model === "fake-reasoning") {
 				parts = text(`done after ${messages.length} messages`);
 			} else if (body.model === "fake-read-big") {

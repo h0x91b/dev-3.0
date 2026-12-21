@@ -9,6 +9,8 @@ import { TurnRetries } from "./retry";
 import { canContinue, CONTINUATION_MESSAGE, sessionStamp } from "./continuation";
 import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
+import type { HarnessMcpLaunch } from "./mcp-servers";
+import { bindParkedMcp, MCP_STARTUP_WAIT_MS, mcpExtensionOptions, McpStatusRecorder, STALE_MCP_CALL_TEXT, staleMcpCall } from "./mcp-turn";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -170,6 +172,31 @@ export function harnessLoaderSources(extensionPaths: string[] = [], skillPaths: 
 
 /** No `mcp.json` from the account dir or the project: MCP comes back as a list dev3 asks consent for (H5). */
 export const NO_MCP_CONFIG = () => ({ servers: [], errors: [] });
+
+/** Resolves once every name in `wanted` is in `present()`, or after `timeoutMs`, or on abort; never throws. */
+export async function waitForTools(present: () => readonly string[], wanted: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+	const deadline = performance.now() + timeoutMs;
+	for (;;) {
+		const names = new Set(present());
+		if (wanted.every((name) => names.has(name))) return true;
+		if (signal?.aborted || performance.now() >= deadline) return false;
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+}
+
+interface TurnMcp {
+	launches: HarnessMcpLaunch[];
+	recorder: McpStatusRecorder;
+}
+
+/**
+ * The approved MCP servers this turn connects: none on someone else's code, a `/compact` or a subagent, whatever the
+ * host sent. The host never sends them there either (`McpStore.forTurn`); this is the last hop before pi.
+ */
+export function turnMcp(request: Pick<HarnessTurnRequest, "mcpServers" | "mcpSecrets" | "foreignCode" | "compact" | "subagent">): TurnMcp | null {
+	if (request.foreignCode || request.compact || request.subagent || !request.mcpServers?.length) return null;
+	return { launches: request.mcpServers, recorder: new McpStatusRecorder(request.mcpServers, request.mcpSecrets ?? []) };
+}
 
 export const ASK_USER_TOOL = "ask_user";
 export const MAX_ASK_USER_OPTIONS = 6;
@@ -414,6 +441,7 @@ export function startHarnessTurn(
 	const mark = (state: "partial" | "completed" | "failed" | "blocked" | "waiting" | "attempt", attempt?: number, due?: number) => {
 		if (request.checkpoint) appendLedger(request.sessionDir, { type: "recovery", runId: request.runId, at: new Date().toISOString(), state, attempt, due });
 	};
+	let mcp: TurnMcp | null = null;
 	// A subagent's turn starts none of its own (depth 1).
 	const children = request.subagent ? null : new SubagentPool();
 	let subscriptions: ReadonlySet<string> = new Set();
@@ -470,6 +498,9 @@ export function startHarnessTurn(
 			...(parked ? { parked } : {}),
 			...(usage ? { usage } : {}),
 		};
+		const mcpProblems = mcp?.recorder.problems(result.activeTools);
+		if (mcpProblems?.length) result.mcp = mcpProblems;
+		mcp?.recorder.close();
 		if (!session) {
 			resolveDone(result);
 			return;
@@ -537,10 +568,20 @@ export function startHarnessTurn(
 		const matched = matchParkedCalls(live.agent.state.messages, decision.calls);
 		if (!matched) return { decision: "changed", parked: parkedIds, ran: [] };
 		const ran: ApprovalDetails["ran"] = [];
+		// An MCP call runs only on the approval it parked under, never on a server switched off or replaced since.
+		const launches = mcp?.launches ?? [];
+		const stale = new Set(decision.calls.filter((record) => staleMcpCall(record, launches)).map((record) => record.toolCallId));
+		// This runs before MCP's own startup wait: an approved MCP call waits for its server's tools to register.
+		const mcpNames = matched.calls.filter((call) => call.name.startsWith("mcp__") && !stale.has(call.id)).map((call) => call.name);
+		if (mcp && mcpNames.length) await waitForTools(() => live.agent.state.tools.map((tool) => tool.name), mcpNames, MCP_STARTUP_WAIT_MS, cancel.signal);
 		const sources = new Map(live.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
 		for (const call of matched.calls) {
 			if (cancel.signal.aborted) break;
 			const id = `${call.id}:approved`;
+			if (stale.has(call.id)) {
+				ran.push({ id, name: call.name, args: call.arguments, result: { content: [{ type: "text", text: STALE_MCP_CALL_TEXT }] }, isError: true });
+				continue;
+			}
 			if (runsOnlyInItsTurn(call.name, sources.get(call.name))) {
 				ran.push({ id, name: call.name, args: call.arguments, result: { content: [{ type: "text", text: CALL_AGAIN_TEXT }] }, isError: true });
 				continue;
@@ -676,6 +717,7 @@ export function startHarnessTurn(
 		const home = process.env.HOME || homedir();
 		// Read every turn, a child's too, so an edit reaches the next one; it is system text, never a message, so a resume does not repeat it.
 		const userGlobal = readUserGlobalInstructions(home);
+		mcp = turnMcp(request);
 		const resourceLoader = new pi.DefaultResourceLoader({
 			cwd: request.cwd,
 			agentDir,
@@ -742,7 +784,7 @@ export function startHarnessTurn(
 						]
 					: []),
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => {
-							parked = calls;
+							parked = bindParkedMcp(calls, mcp?.launches ?? []);
 							holdAgentSteers();
 						}, confirm, validateArgs) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
@@ -752,7 +794,7 @@ export function startHarnessTurn(
 				...(request.questionNote && !request.subagent && !request.compact ? [{ name: QUESTION_NOTE_EXTENSION, factory: questionNoteExtension(request.questionNote) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
-				{ name: "mcp", factory: pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },
+				{ name: "mcp", factory: pi.createMcpExtension(mcp ? mcpExtensionOptions(pi, mcp.launches, mcp.recorder) : { loadConfig: NO_MCP_CONFIG }), replaceable: true },
 				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: verifiedPartFactory(pi, part) as ExtensionFactory })),
 				// A subagent runs one short task: it has no long history to manage.
 				...(request.subagent ? [] : [{ name: CONTEXT_EXTENSION, factory: contextExtension((queued) => (cleanupQueued = queued)) }]),

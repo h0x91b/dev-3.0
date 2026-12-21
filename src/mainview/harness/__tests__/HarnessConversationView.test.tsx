@@ -1252,6 +1252,35 @@ describe("HarnessConversationView turn footer (parity W2)", () => {
 		expect(shown).toBe("0:42·3 tools·1.5k tok");
 	});
 
+	it("notes under its turn an approved MCP server that turn could not use, with the way to its settings", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u0", role: "user", text: "first", at: at(0) },
+					{ id: "a0", role: "assistant", at: at(1), blocks: [{ kind: "text", text: "One." }] },
+					{ id: "u1", role: "user", text: "second", at: at(5) },
+					{ id: "a1", role: "assistant", at: at(6), blocks: [{ kind: "text", text: "Two." }] },
+				],
+				runStarts: { "run-0": at(0), "run-1": at(5) },
+				runStats: { "run-0": figures({ elapsedMs: 9_000 }), "run-1": figures({ elapsedMs: 9_000 }) },
+				runMcp: { "run-0": [{ name: "github", state: "failed", error: "The server refused the credentials (HTTP 401)." }, { name: "slow", state: "pending" }] },
+			}),
+		);
+		const opened = vi.fn();
+		window.addEventListener("dev3:openSettingsSection", opened);
+		renderView();
+		await screen.findByText("Two.");
+		const notes = screen.getAllByTestId("harness-mcp-note");
+		expect(notes).toHaveLength(1);
+		expect(notes[0].closest("[data-testid=harness-agent-message]")).toHaveTextContent("One.");
+		expect(notes[0]).toHaveTextContent("2 MCP servers were not available in this turn");
+		expect(notes[0]).toHaveTextContent("github: The server refused the credentials (HTTP 401).");
+		expect(notes[0]).toHaveTextContent("slow: still connecting when the turn ended");
+		fireEvent.click(within(notes[0]).getByRole("button", { name: "Open MCP settings" }));
+		expect(opened.mock.calls[0][0].detail).toEqual({ section: "extensions", anchor: "harness-mcp-servers" });
+		window.removeEventListener("dev3:openSettingsSection", opened);
+	});
+
 	it("keeps today's lines for a turn with no recorded figures: no footer, the Stopped line stays", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({

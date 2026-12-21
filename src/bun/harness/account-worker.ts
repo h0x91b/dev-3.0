@@ -6,6 +6,8 @@
  * - recycling: after an idle timeout, after `maxTurns`, or once a turn's abort hung (n2).
  * A dead worker turns every live turn into `interrupted`. Never imports pi: the worker loads it.
  */
+import type { HarnessMcpTestResult } from "../../shared/harness-mcp";
+import type { HarnessMcpLaunch } from "./mcp-servers";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -214,7 +216,7 @@ export class HarnessAccountWorker {
 			else if (message.type === "stray-error") options.onStrayError?.(message.error);
 			else if (message.type === "catalog-error") options.onCatalogError?.(message.reason);
 			else if (message.type === "loading-code") this.codeLoads = message.depth;
-			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled") this.settleRequest(message.requestId, message);
+			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled" || message.type === "mcp-probe") this.settleRequest(message.requestId, message);
 			else if (message.type === "sign-in-prompt") this.signIns.get(message.loginId)?.handlers.onPrompt(message.prompt);
 			else if (message.type === "sign-in-prompt-closed") this.signIns.get(message.loginId)?.handlers.onPromptClosed(message.promptId);
 			else if (message.type === "sign-in-event") this.signIns.get(message.loginId)?.handlers.onEvent(message.event);
@@ -319,6 +321,13 @@ export class HarnessAccountWorker {
 		this.modelWaiters.delete(requestId);
 		if (models) waiter.resolve(models);
 		else waiter.reject(new Error(error ?? "the harness worker listed no models"));
+	}
+
+	/** The user's Test connection of one approved MCP server; the error in the result is already redacted. */
+	async probeMcp(server: HarnessMcpLaunch, secrets: string[]): Promise<HarnessMcpTestResult> {
+		const reply = await this.request((requestId) => ({ op: "mcp-probe", requestId, server, secrets }));
+		if (reply.type !== "mcp-probe") throw new Error("the harness worker did not test the server");
+		return reply.result;
 	}
 
 	/** The providers this account's runtime can sign in to. */

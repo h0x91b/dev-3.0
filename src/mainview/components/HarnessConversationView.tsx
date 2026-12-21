@@ -25,7 +25,8 @@ import { clockMinute, gutterSpeakers, gutterTimes, type RowGlyph, StreamRow } fr
 import { FixedToolsContext, type ToolGroupCall, ToolStep, type ToolStepChoice, type ToolStepChoices, ToolStepChoicesContext } from "../harness/ToolStep";
 import { type CallOutcome, fixedCalls } from "../harness/tool-outcome";
 import { TaskRefText } from "./TaskRefText";
-import type { Route } from "../state";
+import { OPEN_SETTINGS_SECTION_EVENT, type OpenSettingsSectionDetail, type Route } from "../state";
+import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
 import { modelDividers } from "../harness/model-dividers";
 import { TurnRecovery } from "../harness/TurnRecovery";
@@ -631,6 +632,8 @@ export interface AgentMessageProps {
 	turnStats?: HarnessTurnStats;
 	/** Its turn is the newest that ended: the footer shows at rest, not only on hover. */
 	newestTurn?: boolean;
+	/** Approved MCP servers its turn could not use, when this is the last message it wrote. */
+	mcpProblems?: HarnessMcpProblem[];
 }
 
 /** A progress push renews the whole overlay; a message re-renders only when one of its own tools changed (review 2571 n6). */
@@ -640,7 +643,33 @@ export function sameOwnTools(prev: AgentMessageProps, next: AgentMessageProps): 
 	return next.blocks.every((block) => block.kind !== "tool" || prev.tools[block.id] === next.tools[block.id]);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, streaming = false, error, stopped = false, dropped = false, pendingQuestion = null, questionAnswer, questionAnsweredAt, at = null, day = false, glyph = null, turnStats, newestTurn = false }: AgentMessageProps) {
+const MCP_SETTINGS: OpenSettingsSectionDetail = { section: "extensions", anchor: "harness-mcp-servers" };
+
+/** Approved MCP servers a turn could not use: one actionable line each, never the whole turn failing. */
+export function McpTurnNote({ problems }: { problems: HarnessMcpProblem[] }) {
+	const t = useT();
+	return (
+		<div className="rounded-lg bg-warning/10 px-3 py-2 text-xs text-fg-2 space-y-1" role="note" data-testid="harness-mcp-note">
+			<p className="font-medium text-warning-strong">{t.plural("harness.mcp.turnNote", problems.length)}</p>
+			<ul className="space-y-0.5">
+				{problems.map((problem) => (
+					<li key={problem.name} className="whitespace-pre-line break-words">
+						{problem.state === "pending" ? t("harness.mcp.turnPending", { name: problem.name }) : `${problem.name}: ${problem.error ?? ""}`}
+					</li>
+				))}
+			</ul>
+			<button
+				type="button"
+				onClick={() => window.dispatchEvent(new CustomEvent<OpenSettingsSectionDetail>(OPEN_SETTINGS_SECTION_EVENT, { detail: MCP_SETTINGS }))}
+				className="text-accent hover:text-accent-emphasis underline underline-offset-2"
+			>
+				{t("harness.mcp.openSettings")}
+			</button>
+		</div>
+	);
+}
+
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, streaming = false, error, stopped = false, dropped = false, pendingQuestion = null, questionAnswer, questionAnsweredAt, at = null, day = false, glyph = null, turnStats, newestTurn = false, mcpProblems }: AgentMessageProps) {
 	const t = useT();
 	const ownScope = useContext(ItemScopeContext);
 	const answeredId = questionAnswer === undefined ? null : lastQuestionId(blocks);
@@ -709,6 +738,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 				{/* With figures, the footer says it was stopped and after how long: one line, not two. */}
 				{stopped && !turnStats && <p className="text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
 				{dropped && <ContextMarker label={t("harness.droppedFromContext")} testId="harness-dropped" />}
+				{mcpProblems && mcpProblems.length > 0 && <McpTurnNote problems={mcpProblems} />}
 				{turnStats && <TurnFooter stats={turnStats} newest={newestTurn} stopped={stopped} />}
 			</article>
 		</StreamRow>
@@ -1311,6 +1341,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					taskId={taskId}
 					turnStats={turnEnds.has(index) ? runStats[turnEnds.get(index) as string] : undefined}
 					newestTurn={turnEnds.get(index) === newestEnded}
+					mcpProblems={turnEnds.has(index) ? state.conversation.runMcp?.[turnEnds.get(index) as string] : undefined}
 				/>
 				{waitsHere && pendingApproval.expired && <StreamRow><ApprovalCard approval={pendingApproval} onDecide={decideApproval} /></StreamRow>}
 			</ItemScopeContext.Provider>

@@ -21,3 +21,8 @@ export { createJiti } from "../../../node_modules/@earendil-works/pi-coding-agen
 export { VIRTUAL_MODULES } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/virtual-modules.js";
 // Estimate the serialized summary request with the same counter pi-ai uses for output headroom.
 export { estimateContextTokens as estimateSummaryInput } from "../../../node_modules/@earendil-works/pi-ai/dist/utils/estimate.js";
+// MCP for dev3 chats builds its own transports (no inherited env, nothing re-expanded) and keeps pi off the account
+// dir's OAuth store: `harness/mcp-turn.ts`, `decisions/2026/12/21/harness-mcp-servers.md`.
+export { McpClient, McpHttpError, StdioTransport, StreamableHttpTransport } from "@earendil-works/pi-mcp";
+export { McpOAuthCredentialStore } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/oauth.js";
+export { InMemoryAuthStorageBackend } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/auth-storage.js";

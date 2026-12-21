@@ -2,6 +2,7 @@ import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
 import type { RPCSchema } from "electrobun/bun";
+import type { HarnessMcpImportListing, HarnessMcpOverview, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../harness-mcp";
 import type { PageMemoryCounters } from "../page-memory";
 import type { ConversationMatch } from "../conversation-search-core";
 import type { ImportConversationsResult, ImportableConversationView } from "../conversation-import-model";
@@ -238,6 +239,44 @@ export type AppRPCSchema = {
 			setBuiltinBoardViewEnabled: {
 				params: { viewId: string; enabled: boolean };
 				response: void;
+			};
+			/** MCP servers of dev3 agent chats (`shared/harness-mcp.ts`); never a secret value, only names and masks. */
+			listHarnessMcpServers: {
+				params: void;
+				response: HarnessMcpOverview;
+			};
+			/** Adds (no `previousName`) or edits a server; it stays off until approved. Desktop only. */
+			saveHarnessMcpServer: {
+				params: { server: HarnessMcpServerInput; previousName?: string };
+				response: HarnessMcpServerView;
+			};
+			/** The consent: `hash` is the one the dialog showed, a definition that changed since is refused. Desktop only. */
+			approveHarnessMcpServer: {
+				params: { name: string; hash: string };
+				response: HarnessMcpServerView;
+			};
+			disableHarnessMcpServer: {
+				params: { name: string };
+				response: void;
+			};
+			removeHarnessMcpServer: {
+				params: { name: string };
+				response: void;
+			};
+			/** Reads other MCP clients' user-level configs: parses files only, runs and contacts nothing. Desktop only. */
+			listHarnessMcpImports: {
+				params: void;
+				response: HarnessMcpImportListing;
+			};
+			/** Adds the chosen candidates, off. Desktop only. */
+			importHarnessMcpServers: {
+				params: { keys: string[] };
+				response: HarnessMcpServerView[];
+			};
+			/** Connects one approved server once and lists its tools. Desktop only. */
+			testHarnessMcpServer: {
+				params: { name: string };
+				response: HarnessMcpTestResult;
 			};
 			/** The kill switch. A remote session may only turn it off. */
 			setExtensionsEnabled: {

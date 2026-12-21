@@ -80,6 +80,7 @@ const defaultDeps: ConversationDeps = {
 	signIns: (accountId) => readHarnessSignIns(defaultHarnessAccountsRoot(), accountId),
 	worker: harnessAccountWorker,
 	agentExtensions: async (turn) => (await import("../extensions")).activeAgentExtensions(turn),
+	mcpServers: async (turn) => (await import("../harness/mcp-store")).harnessMcpStore().forTurn(turn),
 	push: (event) => getPushMessage()?.("harnessConversationEvent", event),
 	bundledPiVersion: () => {
 		const paths = harnessRuntimePaths();

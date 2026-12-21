@@ -20,6 +20,7 @@ import {
 	type HostToWorker,
 	type WorkerToHost,
 } from "../harness/protocol";
+import { probeMcpServer } from "../harness/mcp-turn";
 import { runSignIn, type SignInHandle, type SignInRuntime, signInProviders } from "../harness/sign-in-runner";
 import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harness/turn";
 import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
@@ -225,6 +226,17 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	}
 	if (request.op === "models") {
 		post({ type: "models", requestId: request.requestId, ...(await listModels()) });
+		return;
+	}
+	if (request.op === "mcp-probe") {
+		let result: Awaited<ReturnType<typeof probeMcpServer>>;
+		try {
+			result = await probeMcpServer(await whileLoadingCode(loadPi), request.server, request.secrets);
+		} catch (error) {
+			piModule = null;
+			result = { ok: false, error: `pi did not load: ${String((error as Error)?.message ?? error)}`, durationMs: 0 };
+		}
+		post({ type: "mcp-probe", requestId: request.requestId, result });
 		return;
 	}
 	if (request.op !== "turn") {
