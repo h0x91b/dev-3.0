@@ -603,6 +603,13 @@ describe("cycleMainHalfLayout on tmux", () => {
 		mocks.listPanes.mockResolvedValue(swapped("%0"));
 		await cycleMainHalfLayout(TASK, SOCKET);
 		expect(mocks.selectPane).not.toHaveBeenCalled();
+
+		// A third pane keeps its own focus through the swap; selecting it again could undo a change made meanwhile.
+		vi.clearAllMocks();
+		mocks.listPanes.mockResolvedValue(swapped("%1"));
+		await cycleMainHalfLayout(TASK, SOCKET);
+		expect(mocks.swapPanes).toHaveBeenCalled();
+		expect(mocks.selectPane).not.toHaveBeenCalled();
 	});
 
 	it("does not touch focus when no swap is needed", async () => {
@@ -901,6 +908,20 @@ describe("native backend", () => {
 		mocks.nativeTaskPaneLayout.mockResolvedValue(createSplitTree());
 		await expect(readMainHalfWindow({ ...TASK, id: "native-15" }, SOCKET)).resolves.toMatchObject({ managed: true });
 		expect(mocks.baselines.has("native-15")).toBe(false);
+	});
+
+	it("keeps a pending marker and its arrangement once main is alone, so the next pane is cut the same way", async () => {
+		mocks.baselines.set("native-16", { pending: true, arrangement: "columns" });
+		mocks.nativeTaskPaneLayout.mockResolvedValue(createSplitTree());
+		await expect(readMainHalfWindow({ ...TASK, id: "native-16" }, SOCKET)).resolves.toMatchObject({ managed: true, arrangement: "columns" });
+		expect(mocks.baselines.get("native-16")).toEqual({ pending: true, arrangement: "columns" });
+
+		let tree = createSplitTree();
+		for (let i = 1; i < 4; i++) tree = splitPane(tree, listPaneIds(tree)[i - 1], "horizontal");
+		const cut = await addTo(createSplitTree(), tree, "native-16");
+		// Three other panes as rows would be one column; as columns they take two.
+		expect(new Set([...getPaneRects(cut)].filter(([id]) => id !== "pane-1").map(([, rect]) => rect.x)).size).toBe(2);
+		expect(mocks.baselines.get("native-16")).toMatchObject({ arrangement: "columns" });
 	});
 
 	it("does nothing when the main pane is gone", async () => {

@@ -428,8 +428,8 @@ function ingestPtyOutput(session: PtySession, data: string | Uint8Array): void {
  * Pane 1 is bound under the bare taskId, which is what made closing it — or its
  * shell simply exiting — read as the task ending. So the pane set decides, not
  * the pane's key: death is published only when this pane was the last one.
- * A surviving pane set instead drops the stale binding, and the survivor that
- * takes index 0 adopts the bare key on the next viewer attach.
+ * A surviving pane set instead drops the stale binding; survivors keep their
+ * composite keys, and the bare key belongs to pane-1 alone.
  */
 function markNativeClosed(session: PtySession): void {
 	const closedPaneId = session.native?.paneId ?? null;

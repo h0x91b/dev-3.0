@@ -6,6 +6,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+	MAIN_HALF_ARRANGEMENTS,
 	MAIN_HALF_MANUAL,
 	MAIN_HALF_PENDING,
 	chooseCycleArrangement,
@@ -17,6 +18,7 @@ import {
 	parseMainHalfArrangement,
 	planMainHalfGrid,
 	planMainHalfLayout,
+	type MainHalfArrangement,
 } from "../../shared/main-half-layout";
 import { buildMainHalfTree } from "../../shared/split-tree-layouts";
 import { PANE_SPLIT_MIN_COLS, PANE_SPLIT_MIN_ROWS } from "../../shared/pane-split-plan";
@@ -359,8 +361,8 @@ describe("nativeMainHalfManaged", () => {
 });
 
 describe("arrangements of the right half", () => {
-	const tmuxGrid = (others: number, arrangement?: "rows" | "columns" | "grid") => mustGrid({ cols: 332, rows: 93, others, separator: 1, arrangement });
-	const shape = (others: number, arrangement?: "rows" | "columns" | "grid") => tmuxGrid(others, arrangement).columns.map((column) => column.rows.length);
+	const tmuxGrid = (others: number, arrangement?: MainHalfArrangement) => mustGrid({ cols: 332, rows: 93, others, separator: 1, arrangement });
+	const shape = (others: number, arrangement?: MainHalfArrangement) => tmuxGrid(others, arrangement).columns.map((column) => column.rows.length);
 
 	it("rows keeps the fewest columns, columns the widest cut, grid about as many columns as rows", () => {
 		expect(shape(5, "rows")).toEqual([5]);
@@ -393,7 +395,7 @@ describe("arrangements of the right half", () => {
 	});
 
 	it("gives no plan when the panes would get less than one cell, in every arrangement", () => {
-		for (const arrangement of ["rows", "columns", "grid"] as const) {
+		for (const arrangement of MAIN_HALF_ARRANGEMENTS) {
 			expect(planMainHalfLayout({ width: 100, height: 3, paneIds: ids(6), arrangement })).toBeNull();
 			expect(planMainHalfGrid({ cols: 100, rows: 3, others: 5, separator: 1, arrangement })).toBeNull();
 		}
@@ -406,17 +408,16 @@ describe("arrangements of the right half", () => {
 });
 
 describe("chooseCycleArrangement", () => {
-	type Arrangement = "rows" | "columns" | "grid";
 	const window = { cols: 332, rows: 93, separator: 1 } as const;
-	const cutKey = (size: { cols: number; rows: number }, others: number, arrangement: Arrangement) => JSON.stringify(planMainHalfGrid({ ...size, others, separator: 1, arrangement })?.columns.map((column) => column.rows.length));
+	const cutKey = (size: { cols: number; rows: number }, others: number, arrangement: MainHalfArrangement) => JSON.stringify(planMainHalfGrid({ ...size, others, separator: 1, arrangement })?.columns.map((column) => column.rows.length));
 	/** The screen shows the remembered arrangement as cut for a window of `cut` size (the current size unless it drifted). */
-	const choose = (others: number, remembered: Arrangement, extra: { cols?: number; rows?: number; shape?: boolean; pending?: boolean; cut?: { cols: number; rows: number } } = {}) => {
+	const choose = (others: number, remembered: MainHalfArrangement, extra: { cols?: number; rows?: number; shape?: boolean; pending?: boolean; zoomed?: boolean; cut?: { cols: number; rows: number } } = {}) => {
 		const size = { cols: extra.cols ?? window.cols, rows: extra.rows ?? window.rows };
 		const shownKey = cutKey(extra.cut ?? size, others, remembered);
-		return chooseCycleArrangement({ ...size, separator: 1, others, window: extra.shape === false ? "outside" : extra.pending ? "pending" : "managed", remembered, onScreen: (kind) => cutKey(size, others, kind) === shownKey });
+		return chooseCycleArrangement({ ...size, separator: 1, others, window: extra.shape === false ? "outside" : extra.pending ? "pending" : "managed", remembered, zoomed: extra.zoomed ?? false, onScreen: (kind) => cutKey(size, others, kind) === shownKey });
 	};
 	const walk = (others: number) => {
-		const seen: Arrangement[] = ["rows"];
+		const seen: MainHalfArrangement[] = ["rows"];
 		for (let step = 0; step < 4; step++) {
 			const next = choose(others, seen[seen.length - 1]);
 			if (next === "unchanged" || next === "tooSmall") return next;
@@ -460,6 +461,14 @@ describe("chooseCycleArrangement", () => {
 		// 7 right panes in a 3-row window: columns fits, grid does not, rows cuts like columns.
 		expect(choose(7, "columns", { rows: 3 })).toBe("unchanged");
 		expect(planMainHalfGrid({ ...window, rows: 3, others: 7, arrangement: "grid" })).toBeNull();
+	});
+
+	it("re-applies the remembered arrangement on a zoomed window when nothing else would change, and leaves the rest alone", () => {
+		expect(choose(7, "rows", { cols: 220, rows: 50, zoomed: true })).toBe("rows");
+		expect(choose(1, "columns", { zoomed: true })).toBe("columns");
+		expect(choose(0, "rows", { zoomed: true })).toBe("rows");
+		expect(choose(5, "rows", { zoomed: true })).toBe("columns");
+		expect(choose(5, "rows", { shape: false, zoomed: true })).toBe("rows");
 	});
 
 	it("reports a window too small for the cut it already has, instead of reporting nothing to change", () => {

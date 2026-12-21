@@ -131,6 +131,8 @@ export interface MainHalfCycleInput extends Omit<MainHalfGridInput, "arrangement
 	/** `managed`: dev3's shape; `pending`: a pane joined that dev3 could not cut yet; `outside`: the user rearranged it. */
 	window: "managed" | "pending" | "outside";
 	remembered: MainHalfArrangement;
+	/** A zoomed window shows its unzoomed layout, so a click on it still has the zoom to undo. */
+	zoomed: boolean;
 	/** Whether the screen shows exactly the cut this arrangement would make now. */
 	onScreen: (arrangement: MainHalfArrangement) => boolean;
 }
@@ -138,11 +140,13 @@ export interface MainHalfCycleInput extends Omit<MainHalfGridInput, "arrangement
 /**
  * What a click on the Layout button applies: `rows` outside dev3's shape; the remembered arrangement
  * while the screen does not show it; else the next one that fits and changes the screen. `unchanged`
- * when nothing would, `tooSmall` when the window cannot hold the cut (the caller falls back).
+ * when nothing would (the remembered one again while zoomed), `tooSmall` when the window cannot hold
+ * the cut (the caller falls back).
  */
 export function chooseCycleArrangement(input: MainHalfCycleInput): MainHalfArrangement | "unchanged" | "tooSmall" {
-	const { window, remembered, onScreen, ...grid } = input;
-	if (grid.others === 0) return "unchanged";
+	const { window, remembered, zoomed, onScreen, ...grid } = input;
+	const nothing = zoomed ? remembered : "unchanged";
+	if (grid.others === 0) return nothing;
 	const fits = (arrangement: MainHalfArrangement) => !!planMainHalfGrid({ ...grid, arrangement });
 	if (window === "outside") return fits("rows") ? "rows" : "tooSmall";
 	if (!fits(remembered)) return "tooSmall";
@@ -152,7 +156,7 @@ export function chooseCycleArrangement(input: MainHalfCycleInput): MainHalfArran
 		const candidate = MAIN_HALF_ARRANGEMENTS[(start + step) % MAIN_HALF_ARRANGEMENTS.length];
 		if (fits(candidate) && !onScreen(candidate)) return candidate;
 	}
-	return "unchanged";
+	return nothing;
 }
 
 export interface MainHalfLayoutInput {

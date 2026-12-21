@@ -149,7 +149,7 @@ interface NativeRead {
 	window: MainHalfWindow;
 	tree: SplitTree;
 	baseline: NativeMainHalfBaseline | undefined;
-	/** The window is a lone main with a marker left over: it starts over, and the marker is to be cleared. */
+	/** The window is a lone main with a manual marker left over: it starts over, and the marker is to be cleared. */
 	clearMarker: boolean;
 }
 
@@ -162,8 +162,8 @@ async function readNativeWindow(task: Task): Promise<NativeRead | null> {
 	const mainPane = stored.panes.find((pane) => pane.paneId === NATIVE_FIRST_PANE_ID);
 	const reported = mainPane && mainPane.cols > 0 && mainPane.rows > 0 ? { cols: mainPane.cols, rows: mainPane.rows } : null;
 	const rects = getPaneRects(tree);
-	// A lone main drops the manual and pending markers; a remembered cut keeps its grid for a quick reopen.
-	const clearMarker = ids.length <= 1 && !!stored.mainHalf && !isNativeMainHalfApplied(stored.mainHalf);
+	// A lone main drops the manual marker; a pending or applied baseline keeps the remembered arrangement.
+	const clearMarker = ids.length <= 1 && stored.mainHalf === MAIN_HALF_MANUAL;
 	const baseline = clearMarker ? undefined : stored.mainHalf;
 	const applied = isNativeMainHalfApplied(baseline) ? baseline : undefined;
 	// The main pane still reports the size the window was cut for: that cut size holds (a pane reports a resize late).
@@ -350,25 +350,24 @@ async function cycleTmux(task: Task, socket: string): Promise<MainHalfCycleResul
 		separator: 1,
 		window: first !== mainPaneId || !mainHalfLayoutManaged({ stored: window.stored, current: window.layout }) ? "outside" : window.stored === MAIN_HALF_PENDING ? "pending" : "managed",
 		remembered: window.arrangement,
+		zoomed: window.zoomed,
 		onScreen: (kind) => {
 			const plan = planFor(kind);
 			return !!plan && sameCells(parsed.panes, plan.rects);
 		},
 	});
 	if (choice === "tooSmall") return "fallback";
-	// A zoomed window shows its unzoomed layout, so a click on it still has the zoom to undo.
-	const arrangement = choice === "unchanged" ? (window.zoomed ? window.arrangement : null) : choice;
-	if (!arrangement) return "unchanged";
-	const plan = planFor(arrangement);
+	if (choice === "unchanged") return "unchanged";
+	const plan = planFor(choice);
 	if (!plan) return "fallback";
-	// A swap hands focus held by the other pane to main; the focused pane must stay focused.
-	const refocus = first !== mainPaneId && window.activePaneId && window.activePaneId !== mainPaneId ? window.activePaneId : null;
+	// swap-pane -d hands the focus of the pane swapped with main to main; any other focused pane keeps it.
+	const refocus = first !== mainPaneId && window.activePaneId === first ? first : null;
 	try {
 		if (window.zoomed) await tmux.toggleZoom(window.windowId, { socket });
 		if (first !== mainPaneId) await tmux.swapPanes(mainPaneId, first, { socket });
 		await tmux.selectLayout(window.windowId, plan.layout, { socket });
 		await tmux.setWindowOption(window.windowId, TMUX_MAIN_HALF_LAYOUT_OPTION, plan.layout, { socket });
-		await tmux.setWindowOption(window.windowId, TMUX_MAIN_HALF_ARRANGEMENT_OPTION, arrangement, { socket });
+		await tmux.setWindowOption(window.windowId, TMUX_MAIN_HALF_ARRANGEMENT_OPTION, choice, { socket });
 	} finally {
 		if (refocus) await tmux.selectPane(refocus, { socket }).catch(() => undefined);
 	}
@@ -390,19 +389,18 @@ async function cycleNative(task: Task): Promise<MainHalfCycleResult> {
 		separator: 0,
 		window: !window.managed && !window.deferred ? "outside" : typeof baseline === "object" && "pending" in baseline ? "pending" : "managed",
 		remembered: window.arrangement,
+		zoomed: tree.zoomedPaneId !== null,
 		onScreen: (kind) => {
 			const next = cut(kind);
 			return !!next && sameSplitShape(next, tree);
 		},
 	});
 	if (choice === "tooSmall") return "fallback";
-	// A zoomed tree keeps its shape, so a click on it still has the zoom to undo.
-	const arrangement = choice === "unchanged" ? (tree.zoomedPaneId !== null ? window.arrangement : null) : choice;
-	if (!arrangement) return "unchanged";
-	const next = cut(arrangement);
+	if (choice === "unchanged") return "unchanged";
+	const next = cut(choice);
 	if (!next) return "fallback";
 	// One write for the cut and its baseline; the click is the user's, so it replaces a manual marker.
-	await publishNativeTaskPaneLayout(task.id, next, { mainHalf: { tree: next, ...native, arrangement }, replaceManual: true });
+	await publishNativeTaskPaneLayout(task.id, next, { mainHalf: { tree: next, ...native, arrangement: choice }, replaceManual: true });
 	return "applied";
 }
 

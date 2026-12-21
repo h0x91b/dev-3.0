@@ -611,14 +611,18 @@ describe("a record without a usable baseline", () => {
 });
 
 describe("a lone main pane", () => {
-	it("drops a manual or pending marker from the disk and keeps an applied baseline", async () => {
+	it("drops a manual marker from the disk and keeps a pending or applied baseline", async () => {
 		await start();
-		for (const marker of ["manual", { pending: true }] as const) {
-			await setNativeMainHalf(TASK_ID, marker);
-			restart();
-			expect((await readMainHalfWindow(TASK, SOCKET)).managed).toBe(true);
-			expect(await mainHalfOf(TASK_ID)).toBeUndefined();
-		}
+		await setNativeMainHalf(TASK_ID, "manual");
+		restart();
+		expect((await readMainHalfWindow(TASK, SOCKET)).managed).toBe(true);
+		expect(await mainHalfOf(TASK_ID)).toBeUndefined();
+
+		const pending = { pending: true as const, arrangement: "columns" as const };
+		await setNativeMainHalf(TASK_ID, pending);
+		restart();
+		expect((await readMainHalfWindow(TASK, SOCKET)).managed).toBe(true);
+		expect(await mainHalfOf(TASK_ID)).toEqual(pending);
 		const { tree } = await paneWindow();
 		const applied = { tree, grid: GRID, reported: { cols: 80, rows: 24 } };
 		await setNativeMainHalf(TASK_ID, applied);
