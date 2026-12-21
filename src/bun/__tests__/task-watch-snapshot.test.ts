@@ -225,6 +225,37 @@ describe("dev3 Agent turn", () => {
 	});
 });
 
+describe("mixed child: terminal task whose primary is a dev3 chat", () => {
+	it("is busy from the chat's run lock while the terminal shows no panes, never a false exit", async () => {
+		const { DEV3_HOME } = await import("../paths");
+		const { harnessTaskDataDir } = await import("../../shared/project-storage");
+		const { harnessConversationKey } = await import("../../shared/harness-chats");
+		const { setOwnHarnessEnabled } = await import("../harness-visibility");
+		const { mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+		const mixed = t(A, {
+			id: "mixed-0001", seq: 21, agentId: "claude", agentExitedAt: ago(50), runtimeState: { runtime: "idle", updatedAt: NOW },
+			sessionState: { panes: [] }, harnessChats: [{ id: "m1" }] as never, primaryChatId: "m1", ...childOf(parent),
+		});
+		state.boards[0]!.tasks.push(mixed);
+		const dir = harnessTaskDataDir(DEV3_HOME, A as never, harnessConversationKey("mixed-0001", "m1"));
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(`${dir}/run.lock`, JSON.stringify({ pid: process.ppid, instance: "other-dev3", runId: "r1", startedAt: new Date().toISOString() }));
+		const item = async () => (await loadTaskWatchSnapshot({ parentRef: "parent-1", now: NOW })).items.find((i) => i.taskId === "mixed-0001")!;
+		try {
+			setOwnHarnessEnabled(true);
+			const seen = await item();
+			expect(seen.agent).toEqual({ state: "harness" });
+			expect(seen.turn).toEqual({ state: "busy", since: null, source: "harness" });
+			expect(seen.events).toEqual([]);
+			setOwnHarnessEnabled(false);
+			expect((await item()).agent).toEqual({ state: "disconnected" });
+		} finally {
+			setOwnHarnessEnabled(false);
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
 describe("watchEventsFor", () => {
 	it("answers for any task, child or not, closed or on another board", async () => {
 		const [board] = state.boards;

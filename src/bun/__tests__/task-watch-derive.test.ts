@@ -54,6 +54,7 @@ function obs(t: Task, overrides: Partial<WatchObservation> = {}): WatchObservati
 		prNumber: null,
 		mainTurn: null,
 		harnessRunning: null,
+		primaryChatId: null,
 		...overrides,
 	};
 }
@@ -171,6 +172,20 @@ describe("deriveWatchItem", () => {
 		expect(secondChatBusy.turn).toEqual({ state: "busy", since: null, source: "harness" });
 		const unread = derive(obs(task({ agentId: "builtin-dev3", status: "in-progress" }), { harnessRunning: null }));
 		expect(unread.turn).toEqual({ state: "unknown", since: null, source: null });
+	});
+
+	it("reads a terminal task migrated to a primary dev3 chat as harness-run, not as an exited agent", () => {
+		const migrated = task({ agentExitedAt: ago(30), runtimeState: { runtime: "idle", updatedAt: NOW }, sessionState: { panes: [] } });
+		const busy = derive(obs(migrated, { primaryChatId: "c1", harnessRunning: true }));
+		expect(busy.agent).toEqual({ state: "harness" });
+		expect(busy.turn).toEqual({ state: "busy", since: null, source: "harness" });
+		expect(busy.conditions.filter((c) => c.actionable)).toEqual([]);
+		expect(busy.conditions.map((c) => c.kind)).not.toContain("agent-disconnected");
+		// Without the migration the same record is a lost terminal, and with a live shell an exit.
+		expect(derive(obs(migrated)).agent.state).toBe("disconnected");
+		const shellOnly = { ...migrated, runtimeState: { runtime: "running" as const, updatedAt: NOW } };
+		expect(derive(obs(shellOnly)).conditions[0]!.kind).toBe("agent-exited");
+		expect(derive(obs(shellOnly, { primaryChatId: "c1", harnessRunning: true })).events).toEqual([]);
 	});
 
 	it("never takes a working column as proof of a turn without a hook report", () => {

@@ -18,7 +18,7 @@ dev3 task watch list [--parent <id|seq:N>] [--project <id>] [--all] [--limit <N>
 | Field | Source |
 |---|---|
 | `column` | `status` + custom column: the board placement only |
-| `agent` | runtime: `running`, `exited`, `disconnected`, `launch-failed`, `hibernated`, `not-started`, `harness`, `unknown`… |
+| `agent` | runtime: `running`, `exited`, `disconnected`, `launch-failed`, `hibernated`, `not-started`, `harness`, `unknown`… A terminal task migrated to a primary dev3 chat is `harness`: its empty or exited terminal is not an exit |
 | `turn` | `busy`/`idle` only from evidence: the main pane's last prompt/stop hook (`source: hooks`), or a live run lock of any of a dev3 Agent task's chats (`source: harness`); otherwise `unknown`. The column is never taken as proof |
 | `lastActivityAt` | last hook, prompt or output dev3 saw since the app started; `null` = not observed |
 | `lastUpdate` | newest overview change, note, artifact, report to the parent, PR or PR head commit — never a board move |

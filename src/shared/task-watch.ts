@@ -176,6 +176,8 @@ export interface WatchObservation {
 	mainTurn: { event: "Stop" | "UserPromptSubmit"; at: number } | null;
 	/** dev3 Agent task: whether a live dev3 holds the run lock of any of its chats; null = not read. */
 	harnessRunning: boolean | null;
+	/** A terminal task migrated to dev3: its primary is this dev3 chat, so the terminal is not its agent. */
+	primaryChatId: string | null;
 }
 
 const CONDITION_RANK: Record<TaskWatchConditionKind, number> = Object.fromEntries(
@@ -206,12 +208,16 @@ export function columnOf(task: Task, customColumns: readonly CustomColumn[]): Ta
 	};
 }
 
-/** Runtime, kept apart from the column: a working column says nothing about whether an agent runs. */
-export function agentStateOf(task: Task): TaskWatchAgentState {
+/**
+ * Runtime, kept apart from the column: a working column says nothing about whether an agent runs.
+ * A task whose primary is a dev3 chat is run by the harness, so an empty or exited terminal is no exit.
+ */
+export function agentStateOf(task: Task, primaryChatId: string | null = null): TaskWatchAgentState {
 	if (task.status === "completed" || task.status === "cancelled") return { state: "closed" };
 	if (task.hibernated) return { state: "hibernated" };
 	if (task.preparing || task.runtimeState?.runtime === "preparing") return { state: "preparing" };
 	if (task.shuttingDown || task.runtimeState?.runtime === "tearing-down") return { state: "tearing-down" };
+	if (primaryChatId && task.status !== "todo" && !task.draft) return { state: "harness" };
 	if (task.launchFailure) return { state: "launch-failed", at: task.launchFailure.at ?? null, exitCode: task.launchFailure.exitCode ?? null };
 	if (task.preparationError || task.setupFailedExitCode != null) {
 		return { state: "launch-failed", at: null, exitCode: task.setupFailedExitCode ?? null };
@@ -303,7 +309,7 @@ export function deriveWatchItem(obs: WatchObservation, processStartedAt: number 
 	const { task } = obs;
 	const closed = task.status === "completed" || task.status === "cancelled";
 	const column = columnOf(task, obs.customColumns);
-	const agent = agentStateOf(task);
+	const agent = agentStateOf(task, obs.primaryChatId);
 	const pr = prOf(task, obs.prNumber, obs.prMerged);
 	const manualCompletion = taskCompletesManually(task);
 	const conditions: TaskWatchCondition[] = [];
