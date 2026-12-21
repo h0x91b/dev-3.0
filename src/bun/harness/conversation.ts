@@ -40,7 +40,7 @@ import type {
 	FailedAgentExtension,
 	HarnessToolAbortOutcome,
 } from "../../shared/harness-conversation";
-import { ABORTABLE_TOOLS } from "./tool-abort";
+import { ABORTABLE_TOOLS } from "../../shared/harness-conversation";
 import { composedPromptLength, editableMessageId, HARNESS_PROMPT_IMAGE_TYPES, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, QUEUE_ROW_CHARS, overContextWindow, windowMessageChars, windowMessageTokens } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";

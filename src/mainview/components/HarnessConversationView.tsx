@@ -7,6 +7,7 @@ import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { CopyButton, type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { replyTurns, turnMarkdown } from "../harness/message-markdown";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
+import { ToolAbortRunContext } from "../harness/AbortToolButton";
 import { useLastSeenMarker } from "../harness/last-seen";
 import { runCallMessages, runLastMessages } from "../harness/run-scope";
 import { isStopEscape, promptHistory } from "../harness/composer-keys";
@@ -668,6 +669,7 @@ function toolState(result: HarnessToolResult | undefined, running: boolean, wait
 	// A parked call's stored "not run" is pi's placeholder while the user decides: it waits, it was not skipped.
 	if (waiting && (!result || result.notRun)) return "waiting";
 	if (result?.notRun) return "not-run";
+	if (result?.userAborted) return "aborted";
 	if (result) return result.isError ? "failed" : "done";
 	return running ? "running" : "unfinished";
 }
@@ -1473,6 +1475,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 						<span aria-hidden className="h-px flex-1 bg-edge" />
 					</div>
 				)}
+				<ToolAbortRunContext.Provider value={storedToolsRun && index > lastPrompt ? running : null}>
 				<AgentMessage
 					blocks={blocks}
 					scopes={run?.scopes}
@@ -1497,6 +1500,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					mcpProblems={turnEnds.has(index) ? state.conversation.runMcp?.[turnEnds.get(index) as string] : undefined}
 					{...replyCopy(index, run?.last ?? index)}
 				/>
+				</ToolAbortRunContext.Provider>
 				{waitsHere && pendingApproval.expired && <StreamRow><ApprovalCard approval={pendingApproval} onDecide={decideApproval} /></StreamRow>}
 			</ItemScopeContext.Provider>
 		);
@@ -1512,7 +1516,9 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				if (segment.blocks.length > 0)
 					rows.push(
 						<ItemScopeContext.Provider key={`live:${index}`} value={liveItemScope(liveTurn.runId)}>
-							<AgentMessage blocks={segment.blocks} tools={tools} toolsRun heldIds={heldIds} waitingIds={waitingIds} projectId={projectId} taskId={taskId} streaming={last && liveTurn.open} glyph={speaker("agent")} />
+							<ToolAbortRunContext.Provider value={liveTurn.runId}>
+								<AgentMessage blocks={segment.blocks} tools={tools} toolsRun heldIds={heldIds} waitingIds={waitingIds} projectId={projectId} taskId={taskId} streaming={last && liveTurn.open} glyph={speaker("agent")} />
+							</ToolAbortRunContext.Provider>
 						</ItemScopeContext.Provider>,
 					);
 				if (segment.steer) {

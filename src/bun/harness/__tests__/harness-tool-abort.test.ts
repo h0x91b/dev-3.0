@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ABORTABLE_TOOLS, ToolCallAborts, USER_ABORTED_DETAIL, USER_ABORTED_NOTE, userAbortedResult } from "../tool-abort";
+import { ABORTABLE_TOOLS } from "../../../shared/harness-conversation";
+import { ToolCallAborts, USER_ABORTED_DETAIL, USER_ABORTED_NOTE, userAbortedResult } from "../tool-abort";
 import { toolResultView } from "../tool-view";
 
 /** A call that runs until its signal aborts, then fails the way pi's bash does: its output so far, then a status. */
@@ -105,7 +106,7 @@ describe("ToolCallAborts", () => {
 		const running = bash.execute("call_1", {} as never, turn.signal);
 		expect(seen[0]).not.toBe(turn.signal);
 		aborts.abort("call_1");
-		expect((await running).content.at(-1)?.text).toBe(USER_ABORTED_NOTE);
+		expect((await running).content.slice(-1)[0]?.text).toBe(USER_ABORTED_NOTE);
 	});
 });
 

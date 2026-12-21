@@ -4,10 +4,7 @@
  * child turn) while its siblings and the turn go on. Only tools whose `execute` honours its signal are offered.
  * Design: `decisions/2026/12/21/abort-one-tool-call.md`. The pi module is never imported here.
  */
-import { SUBAGENT_TOOL, type HarnessToolAbortOutcome } from "../../shared/harness-conversation";
-
-/** Tools that stop their own work when their call's signal aborts: pi's `bash` and dev3's `subagent`. */
-export const ABORTABLE_TOOLS: ReadonlySet<string> = new Set(["bash", SUBAGENT_TOOL]);
+import { ABORTABLE_TOOLS, type HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 
 /** The abort reason a call's signal carries when the user, not the turn, stopped it. */
 export const USER_ABORT_REASON = "dev3-user-aborted-tool-call";

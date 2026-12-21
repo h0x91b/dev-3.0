@@ -44,6 +44,9 @@ export type HarnessToolAbortOutcome = "aborting" | "not-running" | "stale" | "un
 /** dev3's own tool that starts a subagent: the host and the renderer name it from here. */
 export const SUBAGENT_TOOL = "subagent";
 
+/** The tools a user may abort one call of while the turn goes on: both are dev3's own and stop on their signal. */
+export const ABORTABLE_TOOLS: ReadonlySet<string> = new Set(["bash", SUBAGENT_TOOL]);
+
 /** One subagent as its parent's stored result describes it: what its card shows once the turn is over. */
 export interface HarnessSubagentSummary {
 	/** `<parent run>:sub:<spawn>`: the transcript RPC's key and the inspector's tab id. Results stored before v1.67 may repeat theirs. */

@@ -1436,7 +1436,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				return { isError: inner.isError === true, userAborted: inner.result?.details?.dev3UserAborted === true };
 			});
 			const models = fake.requests.slice(before).map((r) => r.model);
-			const lastParent = fake.requests.slice(before).filter((r) => r.model === "fake-abort-batch").at(-1);
+			const lastParent = fake.requests.slice(before).filter((r) => r.model === "fake-abort-batch").pop();
 			return {
 				...acted,
 				outcome: result.outcome,
