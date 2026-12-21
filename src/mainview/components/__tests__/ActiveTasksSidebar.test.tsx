@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "../../i18n";
 import ActiveTasksSidebar from "../ActiveTasksSidebar";
+import InlineRename from "../InlineRename";
 import { _resetCompletionOffersForTests, showCompletionAskOnScreen } from "../../completion-offers";
 import { COORDINATOR_TITLE } from "../TaskRoleBand";
 import type { CodingAgent, Project, Task } from "../../../shared/types";
@@ -625,15 +626,17 @@ function makeTask(overrides?: Partial<Task>): Task {
 		expect(live.compareDocumentPosition(dead) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
-	it("returns to the Kanban board when the focused task is clicked again", async () => {
+	function renderFocusedTask(returnToBoardOnActiveTaskClick?: boolean) {
 		const user = userEvent.setup();
 		const navigate = vi.fn();
 		render(
 			<I18nProvider>
+				<InlineRename taskId="t1" projectId={project.id} currentTitle="Editing title" />
 				<ActiveTasksSidebar
 					project={project}
-					tasks={[makeTask()]}
+					tasks={[makeTask(), makeTask({ id: "t2", title: "Other task", groupId: null })]}
 					activeTaskId="t1"
+					returnToBoardOnActiveTaskClick={returnToBoardOnActiveTaskClick}
 					dispatch={vi.fn()}
 					navigate={navigate}
 					agents={[claudeAgent]}
@@ -642,6 +645,54 @@ function makeTask(overrides?: Partial<Task>): Task {
 				/>
 			</I18nProvider>,
 		);
+
+		return { user, navigate };
+	}
+
+	it("keeps input focus and stays on the task when returning to the board is disabled", async () => {
+		const { user, navigate } = renderFocusedTask(false);
+		await user.click(screen.getByTitle("Edit title"));
+		const editor = screen.getByDisplayValue("Editing title");
+		await user.click(screen.getByText("Привет! как сам?"));
+		expect(navigate).not.toHaveBeenCalled();
+		expect(editor).toHaveFocus();
+	});
+
+	it("lets nested buttons take focus even when returning to the board is disabled", async () => {
+		const { user } = renderFocusedTask(false);
+		const toggle = screen.getByTestId("sidebar-task-hidden-toggle-t1");
+		await user.pointer({ target: toggle, keys: "[MouseLeft>]" });
+		expect(toggle).toHaveFocus();
+	});
+
+	it("opens another task when returning to the board is disabled", async () => {
+		const { user, navigate } = renderFocusedTask(false);
+		await user.click(screen.getByText("Other task"));
+		expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1", activeTaskId: "t2" });
+	});
+
+	it("opens a task with the same id in another project when returning to the board is disabled", async () => {
+		const user = userEvent.setup();
+		const navigate = vi.fn();
+		const { api } = await import("../../rpc");
+		const otherProject = { ...project, id: "p2", name: "Other project" };
+		const otherTask = makeTask({ projectId: "p2", title: "Other project task" });
+		localStorage.setItem("dev3-sidebar-scope", "global");
+		vi.mocked(api.request.getAllProjectTasks).mockResolvedValueOnce([{ projectId: "p2", tasks: [otherTask], todoCount: 0 }]);
+		render(
+			<I18nProvider>
+				<ActiveTasksSidebar project={project} allProjects={[project, otherProject]} tasks={[]}
+					activeTaskId="t1" returnToBoardOnActiveTaskClick={false} dispatch={vi.fn()}
+					navigate={navigate} agents={[claudeAgent]} bellCounts={new Map()} taskPorts={new Map()} />
+			</I18nProvider>,
+		);
+
+		await user.click(await screen.findByText("Other project task"));
+		expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p2", activeTaskId: "t1" });
+	});
+
+	it.each([undefined, true])("returns to the Kanban board on a repeat click (setting: %s)", async (setting) => {
+		const { user, navigate } = renderFocusedTask(setting);
 
 		await user.click(screen.getByText("Привет! как сам?"));
 		expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1" });

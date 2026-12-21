@@ -100,6 +100,7 @@ export interface ActiveTasksSidebarProps {
 	tasks?: Task[];
 	allProjects?: Project[];
 	activeTaskId?: string;
+	returnToBoardOnActiveTaskClick?: boolean;
 	dispatch: Dispatch<AppAction>;
 	navigate: (route: Route) => void;
 	agents: CodingAgent[];
@@ -185,6 +186,7 @@ function ActiveTasksSidebar({
 	tasks = [],
 	allProjects,
 	activeTaskId,
+	returnToBoardOnActiveTaskClick = true,
 	dispatch,
 	navigate,
 	agents,
@@ -896,6 +898,7 @@ function ActiveTasksSidebar({
 											task={task}
 											taskProject={taskProject}
 											isActive={isActive}
+											ignoreRowActivation={isActive && !returnToBoardOnActiveTaskClick}
 											completionAskOnScreen={askOnScreen?.taskId === task.id && askOnScreen.projectId === task.projectId
 												? (askRowClearOfDialog ? "lifted" : "lit")
 												: undefined}

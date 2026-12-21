@@ -252,6 +252,7 @@ export interface GlobalSettings {
 	 */
 	completedTours?: string[];
 	taskOpenMode?: "split" | "fullscreen"; // how active tasks open when clicked
+	returnToBoardOnActiveTaskClick?: boolean; // enabled unless explicitly false
 	/** ⌘1–⌘9 address spaces and standalone projects in the dashboard's mixed order instead of projects. */
 	digitsFollowSpaces?: boolean;
 	/**

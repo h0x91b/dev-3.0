@@ -43,6 +43,7 @@ interface ActiveTaskRowProps {
 	/** The task's OWN project — custom columns and labels resolve against it. */
 	taskProject: Project;
 	isActive: boolean;
+	ignoreRowActivation: boolean;
 	/** This task's completion ask is the dialog on screen, so the row lights up. "lifted" also
 	 *  draws it above the backdrop, which it does only when it clears the dialog panel sideways. */
 	completionAskOnScreen?: "lit" | "lifted";
@@ -87,6 +88,7 @@ function ActiveTaskRow({
 	task,
 	taskProject,
 	isActive,
+	ignoreRowActivation,
 	completionAskOnScreen,
 	bellCount,
 	agent,
@@ -254,9 +256,18 @@ function ActiveTaskRow({
 					.filter(Boolean)
 					.join(" — ")
 			}
+			onMouseDown={(e) => {
+				if (!ignoreRowActivation || e.button !== 0 || !(e.target instanceof Element)) return;
+				// Keep the editor focused unless the press belongs to a nested control.
+				if (e.target.closest('button, a, input, select, textarea, [tabindex], [role="button"]') === e.currentTarget) {
+					e.preventDefault();
+					// InlineRename also commits on document mousedown, independently of blur.
+					e.stopPropagation();
+				}
+			}}
 			onClick={(e) => {
 				// A long press or a macOS Ctrl+click opened the menu; the click that follows it is not a tap.
-				if (contextMenu.swallowClick(e)) return;
+				if (contextMenu.swallowClick(e) || ignoreRowActivation) return;
 				openTask();
 			}}
 			{...contextMenu.handlers}
@@ -276,7 +287,7 @@ function ActiveTaskRow({
 				}
 				if (e.key === "Enter" || e.key === " ") {
 					e.preventDefault();
-					openTask();
+					if (!ignoreRowActivation) openTask();
 				}
 			}}
 			onMouseEnter={(e) => {

@@ -167,6 +167,7 @@ describe("saveSettings", () => {
 			// Default-on, but both explicit choices survive (absent reads as "on").
 			["experimentalAgentTraffic", undefined, false, true],
 			["experimentalTerminalBidi", undefined, false, true],
+			["returnToBoardOnActiveTaskClick", undefined, false, true],
 			// Default-off: only an explicit true is a stored opt-in.
 			["freezeDiagnosticsEnabled", undefined, undefined, true],
 			// Absent = the docked panel; an explicit false is a choice and must survive a restart.
@@ -435,6 +436,7 @@ describe("saveSettings", () => {
 			completedTours: ["first-task"],
 			reviewModePrompt: "Review the diff and report only blockers.",
 			taskOpenMode: "fullscreen",
+			returnToBoardOnActiveTaskClick: false,
 			digitsFollowSpaces: true,
 			defaultDiffViewMode: "unified",
 			remoteSilentUpdate: false,

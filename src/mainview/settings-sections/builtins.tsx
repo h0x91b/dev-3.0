@@ -68,6 +68,7 @@ function BuiltinBehaviorSection() {
 			prOriginTaskLinkSupported={s.prOriginTaskLinkSupported}
 			onTaskSortOrderChange={s.handleTaskSortOrderChange}
 			onTaskOpenModeChange={s.handleTaskOpenModeChange}
+			onReturnToBoardOnActiveTaskClickToggle={s.handleReturnToBoardOnActiveTaskClickToggle}
 			onTipsDisabledToggle={s.handleTipsDisabledToggle}
 			onTipsReset={s.handleTipsReset}
 			onReviewModePromptChange={s.handleReviewModePromptChange}
