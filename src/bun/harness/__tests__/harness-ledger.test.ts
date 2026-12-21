@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MAX_RUN_STARTS } from "../../../shared/harness-conversation";
-import { appendLedger, closedQuestions, harnessSessionId, isHarnessSessionFile, LEDGER_FILE, lastRunHeld, newestLedgerPiVersion, pendingApproval, pendingQuestion, questionCarried, readLedger, runStarts, unfinishedRuns, untoldDismissal } from "../ledger";
+import { appendLedger, closedQuestions, harnessSessionId, isHarnessSessionFile, LEDGER_FILE, lastRunHeld, newestLedgerPiVersion, pendingApproval, pendingQuestion, questionCarried, readLedger, runStarts, unfinishedRuns, untoldDismissal, accountReplayBoundary, type LedgerRecord } from "../ledger";
 import { enqueueInbox } from "../inbox";
+import { stripForeignReplay } from "../account-replay";
 import { compareVersions, readSessionHeaderVersion, versionRefusal } from "../versions";
 
 const at = "2026-12-12T00:00:00.000Z";
@@ -206,5 +207,56 @@ describe("version refusal", () => {
 		writeFileSync(file, "not json");
 		expect(readSessionHeaderVersion(file)).toBeUndefined();
 		expect(readSessionHeaderVersion(join(dir, "vanished.jsonl"))).toBeUndefined();
+	});
+});
+
+describe("replay across an account switch", () => {
+	const start = (runId: string, at: string, accountId?: string): LedgerRecord => ({
+		type: "run-start", runId, at, pid: 1, instance: "i", ...(accountId ? { route: { accountId, model: null, thinkingLevel: null } } : {}),
+	});
+	const ms = (at: string) => Date.parse(at);
+
+	it("is null while every run ran on the same account, routed or from before routes", () => {
+		expect(accountReplayBoundary([], "a")).toBeNull();
+		expect(accountReplayBoundary([start("1", "2026-12-21T10:00:00Z"), start("2", "2026-12-21T11:00:00Z")], "a")).toBeNull();
+		expect(accountReplayBoundary([start("1", "2026-12-21T10:00:00Z"), start("2", "2026-12-21T11:00:00Z", "a")], "a")).toBeNull();
+	});
+
+	it("ends at the run after the newest one on another account, or now when that run is the newest", () => {
+		const records = [start("1", "2026-12-21T10:00:00Z", "a"), start("2", "2026-12-21T11:00:00Z", "b"), start("3", "2026-12-21T12:00:00Z", "a")];
+		expect(accountReplayBoundary(records, "a")).toBe(ms("2026-12-21T12:00:00Z"));
+		expect(accountReplayBoundary(records.slice(0, 2), "a", 42)).toBe(42);
+		// Back on b: a's runs, older and newer, are another account's.
+		expect(accountReplayBoundary(records, "b", 42)).toBe(42);
+	});
+
+	it("reads runs from before routes as the account the first switch left, and an unstamped one as unknown", () => {
+		const legacy = [start("1", "2026-12-21T10:00:00Z")];
+		const away: LedgerRecord = { type: "account", at: "2026-12-21T10:30:00Z", accountId: "b", previous: "a" };
+		expect(accountReplayBoundary([...legacy, away], "b", 7)).toBe(7);
+		expect(accountReplayBoundary([...legacy, away], "a", 7)).toBeNull();
+		expect(accountReplayBoundary([...legacy, { ...away, previous: null }], "a", 7)).toBe(7);
+	});
+
+	it("ignores a conversation the user restarted", () => {
+		const records: LedgerRecord[] = [start("1", "2026-12-21T10:00:00Z", "b"), { type: "new-conversation", at: "2026-12-21T10:30:00Z", generation: 1 }, start("2", "2026-12-21T11:00:00Z", "a")];
+		expect(accountReplayBoundary(records, "a")).toBeNull();
+	});
+
+	it("strips signed reasoning and signatures from older replies only, keeping their visible text and tool calls", () => {
+		const reply = (timestamp: number) => ({
+			role: "assistant", timestamp, provider: "openai", model: "gpt-a",
+			content: [
+				{ type: "thinking", thinking: "", thinkingSignature: "enc", redacted: true },
+				{ type: "text", text: "Done", textSignature: "msg_1" },
+				{ type: "toolCall", id: "c1", name: "bash", arguments: {}, thoughtSignature: "sig" },
+			],
+		});
+		const user = { role: "user", timestamp: 1, content: "hi" };
+		const [kept, old, recent] = stripForeignReplay([user, reply(10), reply(30)], 20);
+		expect(kept).toBe(user);
+		expect(old.content).toEqual([{ type: "text", text: "Done" }, { type: "toolCall", id: "c1", name: "bash", arguments: {} }]);
+		expect(old).toMatchObject({ provider: "openai", model: "gpt-a", timestamp: 10 });
+		expect(recent).toEqual(reply(30));
 	});
 });

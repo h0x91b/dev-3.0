@@ -19,7 +19,7 @@ import type { HarnessAccountWorker, HarnessTurnDeadlines } from "./account-worke
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { HarnessUnavailableError } from "./runner";
 import { inboxLedgerState, removeInboxMessages } from "./inbox";
-import { LEDGER_FILE, type PlannedRestart, appendLedger, harnessSessionId, latestRun, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
+import { LEDGER_FILE, type PlannedRestart, appendLedger, harnessSessionId, latestRun, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, unfinishedRuns, accountReplayBoundary, type HarnessRunRoute } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import type { TrustedExtensionRef } from "./trusted-extensions";
@@ -80,6 +80,8 @@ export interface HarnessTaskTurn {
 	inboxIds?: readonly string[];
 	model?: HarnessTurnRequest["model"];
 	thinkingLevel?: HarnessTurnRequest["thinkingLevel"];
+	/** The account, model and effort recorded in `run-start`; replies from another account lose their replay-only data. */
+	route?: HarnessRunRoute;
 	/** The account's context limits, read as the turn starts (H10c). */
 	contextLimits?: HarnessTurnRequest["contextLimits"];
 	projectTrusted?: boolean;
@@ -256,7 +258,9 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(turn.promptPieces?.length ? { prompt: [...turn.promptPieces] } : {}),
 			...(question.carried ? { question: question.carried } : {}),
 			...(question.note?.kind === "dismissed" ? { dismissalTold: question.note.toolCallId } : {}),
+			...(turn.route ? { route: turn.route } : {}),
 		});
+		const replayBefore = turn.route ? accountReplayBoundary(records, turn.route.accountId, Date.parse(at)) : null;
 		activeRuns.set(runId, dir);
 		turn.cancel?.addEventListener("abort", cancelled);
 		turn.cancel?.addEventListener("abort", resume);
@@ -281,6 +285,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(turn.edit ? { edit: turn.edit } : {}),
 				model: turn.model,
 				...(turn.thinkingLevel ? { thinkingLevel: turn.thinkingLevel } : {}),
+				...(replayBefore !== null ? { dropReplayBefore: replayBefore } : {}),
 				...(turn.contextLimits ? { contextLimits: turn.contextLimits } : {}),
 				foreignCode: turn.task.foreignCode === true,
 				projectTrusted: turn.projectTrusted,

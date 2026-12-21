@@ -1000,6 +1000,14 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; level: HarnessThinkingLevel | null };
 				response: HarnessComposerState;
 			};
+			/**
+			 * The account, model and effort for the conversation's next turns, stored together: a running turn and its retries
+			 * keep the route they started on. `model` must be one the account lists; null runs its default.
+			 */
+			setHarnessAccount: {
+				params: { taskId: string; projectId: string; accountId: string; model: HarnessModelRef | null; level: HarnessThinkingLevel | null };
+				response: HarnessComposerState;
+			};
 			/** Wakes a hibernated dev3 task; what waited in its inbox is sent to its agent. */
 			wakeDev3Task: {
 				params: { taskId: string; projectId: string };

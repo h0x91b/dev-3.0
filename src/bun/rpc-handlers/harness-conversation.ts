@@ -114,6 +114,7 @@ const defaultDeps: ConversationDeps = {
 	},
 	saveThinkingLevel: (ids, level) => saveChoice(ids, { harnessThinkingLevel: level }),
 	saveAccount: (ids, account) => saveChoice(ids, account),
+	saveChoice: (ids, choice) => saveChoice(ids, choice),
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };
 
@@ -259,6 +260,11 @@ export const harnessConversationHandlers = {
 	async setHarnessThinkingLevel(params: { projectId: string; taskId: string; level: HarnessThinkingLevel | null }) {
 		const { project, task } = await harnessTask(params);
 		return conversations.setThinkingLevel(project, task, params.level ?? null);
+	},
+	async setHarnessAccount(params: { projectId: string; taskId: string; accountId: string; model: HarnessModelRef | null; level: HarnessThinkingLevel | null }) {
+		const { project, task } = await harnessTask(params);
+		if (typeof params.accountId !== "string" || !params.accountId) throw new Error("Name the account to switch to");
+		return conversations.setAccount(project, task, params.accountId, params.model ?? null, params.level ?? null);
 	},
 	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
 		const { project, task } = await harnessTask(params);

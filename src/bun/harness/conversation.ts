@@ -45,7 +45,7 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessTurnDecision, type HarnessTurnOutcome, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
-import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, questionCarried, readLedger, untoldDismissal, closedQuestions, newestLedgerPiVersion, runMcpProblems, runStarts, runStats, lastRunInterrupted, unsentRun } from "./ledger";
+import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, questionCarried, readLedger, untoldDismissal, closedQuestions, newestLedgerPiVersion, runMcpProblems, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts } from "./ledger";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { acquireRunLock, runLockLive } from "./lock";
@@ -458,8 +458,10 @@ export interface ConversationDeps {
 	saveConfigId?: (ids: TaskIds, change: (current: ConversationTask) => string) => Promise<ConversationTask>;
 	/** Stores the variant's effort (null: back to the account's default). */
 	saveThinkingLevel?: (ids: TaskIds, level: HarnessThinkingLevel | null) => Promise<void>;
-	/** Fixes the variant's account for its life, with the label that names it once removed. */
+	/** Stamps the account a conversation's first turn ran on, with the label that names it once removed. */
 	saveAccount?: (ids: TaskIds, account: { accountId: string; accountLabel: string }) => Promise<void>;
+	/** Stores a switched account with its model and effort, in one write. */
+	saveChoice?: (ids: TaskIds, choice: { accountId: string; accountLabel: string; configId: string; harnessThinkingLevel: HarnessThinkingLevel | null }) => Promise<void>;
 	/** The worktree's commit, checked again before an approved batch runs. */
 	headSha?: (worktreePath: string) => Promise<string | null>;
 	/** How long a gated batch waits for the user inside its turn; default {@link HARNESS_LIVE_CONFIRM_MS}. */
@@ -486,6 +488,14 @@ export class HarnessNoAccountError extends Error {
 	constructor() {
 		super("No dev3 harness account is signed in: add one in Settings → Accounts");
 		this.name = "HarnessNoAccountError";
+	}
+}
+
+/** The account a switch or a retry names cannot run a turn now; nothing falls back to another one. */
+export class HarnessAccountUnavailableError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "HarnessAccountUnavailableError";
 	}
 }
 
@@ -560,9 +570,9 @@ export class HarnessConversations {
 	}
 
 	/**
-	 * The variant's own account and model. An account not fixed yet is the registry default, else the first signed-in
-	 * one (`dev3FallbackAccount`), fixed by the first turn
-	 * (`send`). Never another account: a removed, signed-out or foreign one disables the composer and is named there.
+	 * The conversation's own account and model. An account not stamped yet is the registry default, else the first
+	 * signed-in one (`dev3FallbackAccount`), stamped by the first turn (`send`); only the user moves it (`setAccount`).
+	 * Never another account on its own: a removed, signed-out or foreign one disables sending and is named there.
 	 */
 	async composer(task: ConversationTask): Promise<HarnessComposerState> {
 		const { accounts, activeId } = await this.deps.harnessAccounts();
@@ -570,16 +580,16 @@ export class HarnessConversations {
 		const permissions: Pick<HarnessComposerState, "mode" | "modeLocked"> = { mode: locked ? DEV3_MODE_ASK_CHANGES : this.mode(task), ...(locked ? { modeLocked: true } : {}) };
 		// Not fixed yet: the account a dev3 launch would pick, so launch, composer and first turn agree (review 2582 N5).
 		const accountId = task.accountId ?? dev3FallbackAccount(accounts, activeId, (account) => account.signedIn)?.id ?? null;
-		if (!accountId) return { ...permissions, account: null, choice: null };
+		if (!accountId) return { ...permissions, account: null, choice: null, accounts };
 		const found = accounts.find((account) => account.id === accountId);
 		const label = found?.label ?? task.accountLabel ?? null;
 		// dev3 stamps a label with every account it fixes; an id it never fixed came from a pre-#2578 composer.json.
 		const status = found ? (found.signedIn ? "ready" : "signed-out") : task.accountLabel ? "removed" : "not-harness";
 		const account = { id: accountId, label, email: found?.email ?? null, signedIn: found?.signedIn === true, status, signIns: found?.signIns } as const;
-		if (status !== "ready") return { ...permissions, account, choice: null };
+		if (status !== "ready") return { ...permissions, account, choice: null, accounts };
 		const model = parseDev3ConfigId(task.configId)?.model ?? this.deps.defaultModel(accountId);
 		const thinkingLevel = isHarnessThinkingLevel(task.harnessThinkingLevel) ? task.harnessThinkingLevel : null;
-		return { ...permissions, account, choice: { accountId, model, thinkingLevel } };
+		return { ...permissions, account, choice: { accountId, model, thinkingLevel }, accounts };
 	}
 
 	/** The first turn fixes an unfixed variant on the account it runs on: a later default change never moves it. */
@@ -593,6 +603,23 @@ export class HarnessConversations {
 		if (task.foreignCode) return DEV3_MODE_ASK_CHANGES;
 		if (!task.configId) return DEV3_MODE_NEVER_ASK;
 		return parseDev3ConfigId(task.configId)?.mode ?? DEV3_MODE_ASK_CHANGES;
+	}
+
+	/**
+	 * The route a retry of `runId` runs on: the one its run-start recorded, or, for a run from before routes, the
+	 * conversation's own account. Refused when that account cannot run now: never sent on another one instead.
+	 */
+	private async retryRoute(project: StorageProject, task: ConversationTask, runId: string, current: HarnessComposerChoice | null): Promise<HarnessComposerChoice> {
+		const route = runStartOf(readLedger(this.dir(project, task.id)), runId)?.route;
+		if (!route) {
+			if (!current || task.accountId !== current.accountId) throw new HarnessNoAccountError();
+			return current;
+		}
+		const { accounts } = await this.deps.harnessAccounts();
+		const account = accounts.find((entry) => entry.id === route.accountId);
+		if (!account) throw new HarnessAccountUnavailableError("The account this reply ran on is no longer in Settings → Accounts: send it again instead");
+		if (!account.signedIn) throw new HarnessAccountUnavailableError(`${account.label}, the account this reply ran on, is signed out: sign in again, or send it again instead`);
+		return { accountId: route.accountId, model: route.model, thinkingLevel: isHarnessThinkingLevel(route.thinkingLevel) ? route.thinkingLevel : null };
 	}
 
 	private approvalsOn(task: ConversationTask): boolean {
@@ -630,8 +657,19 @@ export class HarnessConversations {
 				const { typed, images, parts } = userMessage(target.input.text, target.input.images, target.input.pastes);
 				recovery.preview = { text: clipPrompt(typed), at: target.plan.checkpoint.origin, images: images.length, parts: parts?.map(clipPart) };
 			}
-			return { messages, question: pendingQuestion(ledger), closedQuestions: closedQuestions(ledger), ...this.queuedAnswerView(dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			return { messages, question: pendingQuestion(ledger), closedQuestions: closedQuestions(ledger), ...this.queuedAnswerView(dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
+	}
+
+	/** `runAccounts` as labels: the registry's, else the one stored with the conversation, else nothing to name it by. */
+	private runAccountLabels(ledger: LedgerRecord[], task: ConversationTask, composer: HarnessComposerState): Record<string, string> {
+		const labels = new Map((composer.accounts ?? []).map((account) => [account.id, account.label]));
+		const named: Record<string, string> = {};
+		for (const [runId, accountId] of Object.entries(runAccounts(ledger))) {
+			const label = labels.get(accountId) ?? (accountId === task.accountId ? task.accountLabel : null);
+			if (label) named[runId] = label;
+		}
+		return named;
 	}
 
 	private board(ids: TaskIds, move: (ids: TaskIds) => Promise<void>): void {
@@ -728,6 +766,37 @@ export class HarnessConversations {
 		if (!this.deps.saveThinkingLevel) throw new Error("This dev3 cannot store a harness task's effort");
 		await this.deps.saveThinkingLevel({ projectId: project.id, taskId: task.id }, level);
 		return this.composer({ ...task, harnessThinkingLevel: level });
+	}
+
+	/**
+	 * Moves the conversation to another account with the model and effort it runs there, stored in one write: never an
+	 * account beside a model it cannot run. A running turn and its retries keep their own route (`send`); the next turn
+	 * takes this one, and the ledger records the switch for `accountReplayBoundary`.
+	 */
+	async setAccount(project: StorageProject & { id: string }, task: ConversationTask, accountId: string, model: HarnessModelRef | null, level: HarnessThinkingLevel | null): Promise<HarnessComposerState> {
+		this.assertEnabled();
+		if (level !== null && !isHarnessThinkingLevel(level)) throw new Error("Unknown effort level");
+		const { accounts } = await this.deps.harnessAccounts();
+		const target = accounts.find((account) => account.id === accountId);
+		if (!target) throw new HarnessAccountUnavailableError("This account is no longer in Settings → Accounts");
+		if (!target.signedIn) throw new HarnessAccountUnavailableError(`${target.label} is signed out: sign in again in Settings → Accounts`);
+		if (model) {
+			const listed = await this.models(accountId);
+			if (!listed.some((option) => option.provider === model.provider && option.id === model.id)) {
+				throw new HarnessAccountUnavailableError(`${model.provider}/${model.id} is not available on ${target.label}`);
+			}
+		}
+		if (!this.deps.saveChoice) throw new Error("This dev3 cannot store a harness conversation's account");
+		const mode = parseDev3ConfigId(task.configId)?.mode ?? DEV3_MODE_NEVER_ASK;
+		const configId = dev3ConfigId(mode, model);
+		const previous = task.accountId ?? null;
+		await this.deps.saveChoice({ projectId: project.id, taskId: task.id }, { accountId, accountLabel: target.label, configId, harnessThinkingLevel: level });
+		if (previous !== accountId) {
+			const dir = this.dir(project, task.id);
+			mkdirSync(dir, { recursive: true });
+			appendLedger(dir, { type: "account", at: new Date().toISOString(), accountId, previous });
+		}
+		return this.composer({ ...task, accountId, accountLabel: target.label, configId, harnessThinkingLevel: level });
 	}
 
 	/** The messages waiting in the task's inbox, oldest first; a file that can never be sent is dropped on the way. */
@@ -1661,15 +1730,20 @@ export class HarnessConversations {
 			settle();
 		};
 		try {
-			const { choice, account } = await this.composer(task);
+			const composed = await this.composer(task);
+			const { account } = composed;
+			// A retry or planned resume goes where its run went, whatever the composer says by then; a newer pick waits for the next turn.
+			const routeRun = options.retry?.runId ?? options.planned?.runId;
+			const choice = routeRun ? await this.retryRoute(project, task, routeRun, composed.choice) : composed.choice;
 			if (!choice) throw new HarnessNoAccountError();
-			if ((options.retry || options.planned) && task.accountId !== choice.accountId) throw new HarnessNoAccountError();
+			// A planned resume acts unasked: once the chat moved to another account it waits for the user.
+			if (options.planned && composed.choice?.accountId !== choice.accountId) throw new HarnessNoAccountError();
 			if (!options.retry && !options.planned) await this.fixAccount(project, task, account);
 			entry.extensions = await turnAgentExtensions(task, this.activeAgentExtensions);
 			// A broken list never blocks the chat: the turn runs without MCP.
 			entry.mcp = await this.deps.mcpServers?.({ foreignCode: task.foreignCode === true, compact: entry.compact !== undefined }).catch(() => undefined);
 			entry.worker = this.deps.worker({ ...(await this.deps.account(choice.accountId)), extensionSet: entry.extensions.set });
-			const { model, contextWindow, name } = await this.turnModel(entry.worker, choice.accountId, choice.model);
+			const { model, contextWindow, name } = options.retry && !choice.model ? { model: null, contextWindow: null, name: null } : await this.turnModel(entry.worker, choice.accountId, choice.model);
 			entry.window = contextWindow !== null ? { contextWindow, name: name ?? "this model" } : null;
 			// The composer says so before Send; this is the same refusal for a caller that did not ask first.
 			if (contextWindow !== null && overContextWindow(prompt.length, contextWindow)) {
@@ -1878,14 +1952,16 @@ export class HarnessConversations {
 			cancel: entry.cancel.signal,
 			canRetry: async () => {
 				const current = await this.deps.liveTask(ids);
+				// A crash continuation or a planned resume acts unasked, so it pauses once account, model or approvals moved on.
 				if (current && (entry.retry?.continuation || entry.planned)) {
 					const { choice: fresh } = await this.composer(current);
-					if (!fresh || this.approvalsOn(current) !== this.approvalsOn(task)) return false;
+					if (!fresh || fresh.accountId !== choice.accountId || this.approvalsOn(current) !== this.approvalsOn(task)) return false;
 					const model = fresh.model ?? (await this.turnModel(worker, fresh.accountId, null)).model;
 					if (!model || model.provider !== choice.model?.provider || model.id !== choice.model.id) return false;
 				}
-				return !!current && current.id === task.id && current.worktreePath === task.worktreePath && current.accountId === choice.accountId &&
-					current.configId === task.configId && current.harnessThinkingLevel === task.harnessThinkingLevel && !!current.foreignCode === !!task.foreignCode &&
+				// A newer account, model or effort waits for the next turn: the retry keeps this run's route (`retryRoute`).
+				return !!current && current.id === task.id && current.worktreePath === task.worktreePath &&
+					this.approvalsOn(current) === this.approvalsOn(task) && !!current.foreignCode === !!task.foreignCode &&
 					!this.closing.has(task.id) && !entry.stoppedBy && this.turns.get(task.id) === entry;
 			},
 			project,
@@ -1906,6 +1982,7 @@ export class HarnessConversations {
 			},
 			model: choice.model ?? undefined,
 			...(choice.thinkingLevel ? { thinkingLevel: choice.thinkingLevel } : {}),
+			route: { accountId: choice.accountId, model: choice.model, thinkingLevel: choice.thinkingLevel },
 			contextLimits: this.deps.contextLimits?.(choice.accountId) ?? undefined,
 			approvals: entry.approvals,
 			liveConfirmMs: this.deps.liveConfirmMs ?? HARNESS_LIVE_CONFIRM_MS,
@@ -1936,7 +2013,7 @@ export class HarnessConversations {
 					}
 				}
 				carriedQuestion = carried;
-				const tracker = new TurnStatsTracker(() => this.deps.now?.() ?? Date.now(), this.subscription(task));
+				const tracker = new TurnStatsTracker(() => this.deps.now?.() ?? Date.now(), this.subscription({ ...task, accountId: choice.accountId }));
 				const push = new TrailingThrottle(() => this.deps.push({ ...ids, runId, kind: "turn-stats", stats: tracker.snapshot(), usage: usage.latest }), TURN_STATS_PUSH_MS, () => this.deps.now?.() ?? Date.now());
 				const usage = new LiveUsage(
 					() => this.usage(project, task),

@@ -31,6 +31,7 @@ const PARENT: HarnessTurnRequest = {
 	images: [{ data: "aGk=", mimeType: "image/png" }],
 	model: { provider: "fake", id: "parent-model" },
 	thinkingLevel: "high",
+	dropReplayBefore: 1_700_000_000_000,
 	foreignCode: true,
 	projectTrusted: true,
 	taskEnv: { DEV3_TASK_ID: "task-1" },
@@ -149,6 +150,8 @@ describe("subagentRequest", () => {
 		edit: "excluded",
 		model: "own",
 		thinkingLevel: "copied",
+		// A child starts a fresh session: no earlier reply of another account is in it.
+		dropReplayBefore: "excluded",
 		foreignCode: "copied",
 		projectTrusted: "copied",
 		taskEnv: "own",
