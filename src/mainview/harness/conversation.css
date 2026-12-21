@@ -141,3 +141,77 @@
 		stroke-dasharray: 0 100;
 	}
 }
+
+/* A new chat's summary wait or failure: one calm card where the conversation will be, depth from layered shadows. */
+.harness-handoff-card {
+	--handoff-glow: var(--accent);
+	background:
+		radial-gradient(120% 70% at 50% 0%, rgb(var(--handoff-glow) / 0.08), transparent 65%),
+		rgb(var(--surface-raised));
+	box-shadow:
+		0 0 0 1px rgb(var(--border-default) / 0.55),
+		0 1px 2px rgb(var(--dev3-shadow, 15 23 42) / 0.06),
+		0 16px 40px -16px rgb(var(--dev3-shadow, 15 23 42) / 0.18);
+}
+
+.harness-handoff-card[data-tone="danger"] {
+	--handoff-glow: var(--danger);
+}
+
+.harness-handoff-note {
+	border-top: 1px solid rgb(var(--border-default) / 0.45);
+}
+
+.harness-handoff-chip {
+	background-color: rgb(var(--text-primary) / 0.06);
+}
+
+.harness-handoff-chip.harness-handoff-target {
+	background-color: rgb(var(--accent) / 0.12);
+}
+
+[data-theme="dark"] .harness-handoff-card {
+	background:
+		radial-gradient(120% 70% at 50% 0%, rgb(var(--handoff-glow) / 0.14), transparent 65%),
+		var(--chat-solid, rgb(var(--glass-card-rgb) / var(--glass-card-alpha)));
+	box-shadow:
+		0 0 0 1px rgb(var(--text-primary) / 0.08),
+		inset 0 1px 0 rgb(var(--text-primary) / 0.06),
+		0 16px 40px -16px rgb(0 0 0 / 0.5);
+}
+
+[data-theme="dark"] .harness-handoff-note {
+	border-top-color: rgb(var(--text-primary) / 0.08);
+}
+
+/* The dots travel from the source to dev3 Agent; with reduced motion they hold still and the clock shows progress. */
+.harness-handoff-flow > span {
+	opacity: 0.55;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.harness-handoff-flow > span {
+		animation: harness-handoff-flow 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+	}
+
+	.harness-handoff-flow > span:nth-child(2) {
+		animation-delay: 0.25s;
+	}
+
+	.harness-handoff-flow > span:nth-child(3) {
+		animation-delay: 0.5s;
+	}
+}
+
+@keyframes harness-handoff-flow {
+	0%,
+	100% {
+		opacity: 0.2;
+		transform: translateX(-1px);
+	}
+
+	50% {
+		opacity: 1;
+		transform: translateX(1px);
+	}
+}

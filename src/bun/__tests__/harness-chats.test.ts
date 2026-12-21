@@ -106,6 +106,16 @@ describe("a tmux task's native conversations", () => {
 		expect(existsSync(dir(chatId))).toBe(false);
 	});
 
+	it("records when a summary started, so a reopened view shows the true wait", async () => {
+		deferHandoff();
+		const before = Date.now();
+		const { chatId } = await add(true);
+		const handoff = (await stored()).harnessChats?.find((chat) => chat.id === chatId)?.handoff;
+		expect(handoff?.state).toBe("preparing");
+		expect(Date.parse(handoff?.startedAt ?? "")).toBeGreaterThanOrEqual(before);
+		expect(chatHandoff(project, await stored(), key(chatId))?.startedAt).toBe(handoff?.startedAt);
+	});
+
 	it("surfaces an unavailable summary and never silently starts without it", async () => {
 		vi.mocked(prepareHarnessHandoff).mockResolvedValueOnce({ state: "failed", error: "source" });
 		const { chatId } = await add(true);

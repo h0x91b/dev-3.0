@@ -1,8 +1,9 @@
 import { useEffect, useRef } from "react";
 import type { Dispatch, DragEvent, MutableRefObject } from "react";
-import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
+import { ACTIVE_STATUSES, type CodingAgent, type Project, type Task } from "../../shared/types";
 import { harnessConversationKey } from "../../shared/harness-chats";
 import { useWorkspaceChats } from "../harness/chat-selection";
+import { useAgents } from "../hooks/useAgents";
 import { TaskAgentTabs, agentTabId } from "./TaskAgentTabs";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { getTaskOpenMode, taskClosedHomeRoute, type AppAction, type Route } from "../state";
@@ -22,6 +23,14 @@ import { SESSION_PANEL_ID } from "../task-panels/session-panel";
 import { TerminalCompanion } from "../terminal-companion/TerminalCompanion";
 import { useYaziLauncher } from "./task-info-panel/useYaziLauncher";
 import { catchStrayFileDrag } from "../harness/stray-drop";
+
+/** The agent a handoff reads, named only when every agent pane of the task runs the same one: a guess would mislead. */
+function handoffSourceName(task: Task | undefined, agents: CodingAgent[]): string | null {
+	const ids = new Set((task?.sessionState?.panes ?? []).map((pane) => pane.agentId).filter((id): id is string => !!id));
+	if (ids.size !== 1) return null;
+	const [id] = ids;
+	return agents.find((agent) => agent.id === id)?.name ?? null;
+}
 
 // The conversation takes a drop and prevents first; the dock's drop goes to the composer too.
 function catchDockFileDrop(e: DragEvent<HTMLDivElement>): void {
@@ -102,6 +111,7 @@ function TaskWorkspacePane({
 	const selected = tabbed ? chat : undefined;
 	const conversationKey = harnessConversationKey(taskId, selected?.id);
 	const harness = standalone || !!selected;
+	const agents = useAgents(selected?.handoff !== undefined);
 	const terminalVisible = !inlineDiffRequest && !standalone;
 	useEffect(() => {
 		if (!terminalVisible || skipCopyModeReset) return;
@@ -212,6 +222,7 @@ function TaskWorkspacePane({
 								navigate={navigate}
 								review={task.review}
 								chat={entry}
+								handoffSource={handoffSourceName(task, agents)}
 							/>
 						)}
 					</div>

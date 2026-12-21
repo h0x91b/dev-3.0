@@ -203,11 +203,68 @@ it("leaves a preparing draft editable, presents one collapsed partial handoff, a
 	expect(await composer()).toHaveValue("hello");
 	request.getHarnessConversation.mockResolvedValue(conversation({ handoff: { state: "failed", error: "INTERNAL_ERROR" } }));
 	push(first, { kind: "restarted" });
-	await screen.findByText("Could not summarize the earlier conversation.");
+	await screen.findByText("Could not summarize the earlier conversation");
 	expect(screen.queryByText("INTERNAL_ERROR")).toBeNull();
 	expect(await composer()).toHaveValue("follow-up\n\nhello");
 	await user.click(screen.getByTestId("harness-send"));
 	expect(request.sendHarnessMessage).toHaveBeenCalledWith({ projectId: ids.projectId, taskId: first, text: "follow-up\n\nhello" });
+});
+
+it("centers a migration's wait with its source and true clock, then names its failure and keeps the draft", async () => {
+	const user = userEvent.setup();
+	const startedAt = new Date(Date.now() - 95_000).toISOString();
+	request.getAgents.mockResolvedValue([{ id: DEV3_AGENT_ID }, { id: "synthetic", name: "Synthetic CLI" }]);
+	const migrating = { ...task, harnessChats: [{ ...task.harnessChats![0], handoff: { state: "preparing" as const, startedAt }, promoteOnHandoff: { from: null } }] };
+	focusHarnessChat(task.id, "first");
+	request.getHarnessConversation.mockResolvedValue(conversation({ handoff: { state: "preparing", startedAt } }));
+	const view = mount(migrating);
+	const panel = await screen.findByTestId("harness-handoff-progress");
+	expect(panel).toHaveTextContent("Migrating to dev3 Agent");
+	expect(await screen.findByLabelText("From Synthetic CLI to dev3 Agent")).toBeInTheDocument();
+	expect(screen.getByTestId("harness-handoff-elapsed").textContent).toMatch(/^Working for 1:3\d$/);
+	expect(screen.getByTestId("harness-handoff-slow")).toBeInTheDocument();
+	expect(screen.getByRole("status")).toHaveTextContent("Migrating to dev3 Agent");
+	await user.type(await composer(), "keep me");
+	expect(screen.getByTestId("harness-send")).toBeDisabled();
+	// The host clears the migration mark when the summary settles: the failure still says it was a migration.
+	const settled = { ...task, harnessChats: [{ ...task.harnessChats![0], handoff: { state: "failed" as const, error: "interrupted" } }] };
+	view.rerender(
+		<I18nProvider>
+			<TaskPanelInstances tasks={[settled]} />
+			<TaskWorkspacePane {...ids} tasks={[settled]} projects={[]} navigate={vi.fn()} dispatch={view.dispatch} inlineDiffRequest={null} onCloseInlineDiff={vi.fn()} />
+		</I18nProvider>,
+	);
+	request.getHarnessConversation.mockResolvedValue(conversation({ handoff: { state: "failed", error: "interrupted" } }));
+	push(first, { kind: "restarted" });
+	const failed = await screen.findByTestId("harness-handoff-failed");
+	expect(screen.getByRole("alert")).toBe(failed.firstElementChild);
+	expect(failed).toHaveTextContent("Migration to dev3 Agent did not finish");
+	expect(failed).toHaveTextContent("dev3 restarted before the summary finished.");
+	expect(screen.queryByTestId("harness-handoff-progress")).toBeNull();
+	expect(await composer()).toHaveValue("keep me");
+	expect(screen.getByTestId("harness-send")).toBeEnabled();
+});
+
+it("names no source it cannot be sure of, starts the clock quietly and announces a ready summary", async () => {
+	const mixed = {
+		...task,
+		sessionState: { panes: [...task.sessionState!.panes, { paneId: "%4", agentId: "other", agentCmd: "other", configId: null, sessionId: null }] },
+		harnessChats: [task.harnessChats![0], { ...task.harnessChats![1], handoff: { state: "preparing" as const } }],
+	};
+	request.getAgents.mockResolvedValue([{ id: DEV3_AGENT_ID }, { id: "synthetic", name: "Synthetic CLI" }, { id: "other", name: "Other CLI" }]);
+	focusHarnessChat(task.id, "second");
+	request.getHarnessConversation.mockResolvedValue(conversation({ handoff: { state: "preparing", error: "summary" } }));
+	mount(mixed);
+	const panel = await screen.findByTestId("harness-handoff-progress");
+	expect(panel).toHaveTextContent("Summarizing the earlier conversation");
+	expect(screen.getByLabelText("From Earlier agent to dev3 Agent")).toBeInTheDocument();
+	expect(screen.getByTestId("harness-handoff-elapsed")).toHaveTextContent("Started just now");
+	expect(screen.queryByTestId("harness-handoff-slow")).toBeNull();
+	request.getHarnessConversation.mockResolvedValue(conversation({ handoff: { state: "ready", summary: "Done so far" } }));
+	push(second, { kind: "restarted" });
+	expect(await screen.findByText("Conversation handoff")).toBeInTheDocument();
+	expect(screen.queryByTestId("harness-handoff-progress")).toBeNull();
+	expect(screen.getByText("The summary of the earlier conversation is ready.")).toBeInTheDocument();
 });
 
 it("can explicitly return routing to the terminal without stopping either conversation", async () => {
