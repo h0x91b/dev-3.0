@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { HarnessRecovery } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
 import { api } from "../rpc";
+import { HarnessIcon } from "./HarnessIcon";
 import { TOUCH_TARGET } from "./touch-target";
 
 const titles = {
@@ -62,10 +63,7 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 	return (
 		<div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[10px] border-s-[3px] border-danger bg-danger/[0.08] px-3 py-3 text-sm text-fg" data-testid="harness-interrupted">
 			<div className="flex min-w-0 flex-[1_1_16rem] items-start gap-2">
-				<svg className="mt-0.5 size-4 shrink-0 text-danger-strong" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8">
-					<circle cx="10" cy="10" r="8" />
-					<path strokeLinecap="round" d="M10 6v4.5m0 3.2v.1" />
-				</svg>
+				<HarnessIcon name="triangle-alert" className="mt-0.5 size-4 shrink-0 text-danger-strong" />
 				<div className="space-y-0.5 text-pretty">
 					<h3 className="font-semibold">{t(titles[reason])}</h3>
 					<p>{hint()}</p>
