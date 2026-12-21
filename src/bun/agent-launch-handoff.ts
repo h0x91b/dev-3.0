@@ -102,7 +102,7 @@ export async function deliverLaunchHandoff(opts: {
 	/** The launcher's standing text, read from its `--handoff-file`. */
 	launcherNote?: string | null;
 	/** The preparation run the launch started: a dev3 variant's note waits for that run's description. */
-	launchRunId?: string | null;
+	launchRunId: string | null;
 	sleep?: (ms: number) => Promise<void>;
 	now?: () => number;
 }): Promise<boolean> {
@@ -115,7 +115,7 @@ export async function deliverLaunchHandoff(opts: {
 	let boundLaunchId: string | null = null;
 	let boundPaneId: string | null = null;
 	let deadline = startedAt + STARTUP_CEILING_MS;
-	// No run id (an older caller): the note does not wait for a description.
+	// A null run id comes from a launch that did not start preparing (deferred, or a non-active target): it ends as no-agent anyway.
 	let briefSettled = !opts.launchRunId;
 	let preparedAt: number | null = null;
 

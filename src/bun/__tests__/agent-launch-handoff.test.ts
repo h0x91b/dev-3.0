@@ -125,7 +125,7 @@ describe("the reason the handoff gives follows where the child's replies land", 
 	])("%s", async (_name, from, launcher, whole) => {
 		resolveTaskAcrossProjects.mockResolvedValue(launcher ? { project, task: launcher } : null);
 		getTask.mockResolvedValue(liveTask());
-		await deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source: from as typeof source });
+		await deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source: from as typeof source });
 		expect(sendMessageImmediately.mock.calls[0]?.[1]).toBe(buildHandoffMessage("/tmp/wt/child-12/reports", undefined, whole as boolean));
 	});
 });
@@ -133,7 +133,7 @@ describe("the reason the handoff gives follows where the child's replies land", 
 describe("deliverLaunchHandoff", () => {
 	it("delivers the note once the child's agent pane is up", async () => {
 		getTask.mockResolvedValue(liveTask());
-		await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source })).resolves.toBe(true);
+		await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source })).resolves.toBe(true);
 		expect(sendMessageImmediately).toHaveBeenCalledWith(
 			expect.objectContaining({ id: "child-1234" }),
 			buildHandoffMessage("/tmp/wt/child-12/reports"),
@@ -145,7 +145,7 @@ describe("deliverLaunchHandoff", () => {
 
 	it("carries the launcher's handoff note into the delivered body", async () => {
 		getTask.mockResolvedValue(liveTask());
-		await deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source, launcherNote: "Report to Seq 1141 only." });
+		await deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source, launcherNote: "Report to Seq 1141 only." });
 		expect(sendMessageImmediately.mock.calls[0]?.[1]).toContain("Report to Seq 1141 only.");
 	});
 
@@ -153,13 +153,13 @@ describe("deliverLaunchHandoff", () => {
 	// window while its launcher waits for a reply that cannot come.
 	it("never holds the note — the child hears it at once", async () => {
 		getTask.mockResolvedValue(liveTask());
-		await deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source });
+		await deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source });
 		expect(sendMessageImmediately.mock.calls[0]?.[4]).toMatchObject({ hold: false });
 	});
 
 	it("gives up without sending when the child is already terminal", async () => {
 		getTask.mockResolvedValue(liveTask({ status: "cancelled" }));
-		await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source })).resolves.toBe(false);
+		await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source })).resolves.toBe(false);
 		expect(sendMessageImmediately).not.toHaveBeenCalled();
 	});
 
@@ -169,6 +169,7 @@ describe("deliverLaunchHandoff", () => {
 		const result = await deliverLaunchHandoff({
 			projectId: "p1",
 			childTaskId: "child-1234",
+			launchRunId: null,
 			source,
 			sleep: async () => { clock += 1_000; },
 			now: () => clock,
@@ -190,6 +191,7 @@ describe("deliverLaunchHandoff — a launched agy session", () => {
 		return deliverLaunchHandoff({
 			projectId: "p1",
 			childTaskId: "child-1234",
+			launchRunId: null,
 			source,
 			sleep: async (ms) => {
 				clock += ms;
@@ -300,6 +302,7 @@ describe("deliverLaunchHandoff — a launched Claude session", () => {
 		return deliverLaunchHandoff({
 			projectId: "p1",
 			childTaskId: "child-1234",
+			launchRunId: null,
 			source,
 			sleep: async (ms) => {
 				clock += ms;
@@ -381,7 +384,7 @@ describe("deliverLaunchHandoff — a launched Claude session", () => {
 		sendMessageImmediately.mockRejectedValue(new Error("no live agent session"));
 		let clock = 0;
 		const result = await deliverLaunchHandoff({
-			projectId: "p1", childTaskId: "child-1234", source,
+			projectId: "p1", childTaskId: "child-1234", launchRunId: null, source,
 			sleep: async (ms) => { clock += ms; },
 			now: () => clock,
 		});
@@ -412,6 +415,7 @@ describe("deliverLaunchHandoff — a launch without start receipts (Codex style)
 		return deliverLaunchHandoff({
 			projectId: "p1",
 			childTaskId: "child-1234",
+			launchRunId: null,
 			source,
 			sleep: async (ms) => {
 				clock += ms;
@@ -589,6 +593,7 @@ describe("deliverLaunchHandoff — a Claude resume", () => {
 		return deliverLaunchHandoff({
 			projectId: "p1",
 			childTaskId: "child-1234",
+			launchRunId: null,
 			source,
 			sleep: async (ms) => {
 				clock += ms;
@@ -658,7 +663,7 @@ describe("deliverLaunchHandoff — a launch that ran no agent", () => {
 
 	function run() {
 		let clock = 0;
-		return deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source, sleep: async (ms) => { clock += ms; }, now: () => clock });
+		return deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source, sleep: async (ms) => { clock += ms; }, now: () => clock });
 	}
 
 	it.each([
