@@ -28,7 +28,7 @@ import { formatTokens } from "../harness/composer-commands";
 import { filesOf, forgetSentImages, hasFiles, sentImagesOf } from "../harness/composer-images";
 import { MessageImages } from "../harness/MessageImages";
 import { MessagePastes } from "../harness/MessagePastes";
-import { HARNESS_COLUMN } from "../harness/column";
+import { HARNESS_COLUMN, HARNESS_MEASURE } from "../harness/column";
 import { MessageFolds } from "../harness/MessageFolds";
 import { ContextMarker } from "../harness/ContextMarker";
 import { TopicFoldGroup } from "../harness/TopicFold";
@@ -56,8 +56,8 @@ function trafficSpeaker(part: HarnessAgentMessagePart): "coordinator" | "peer" {
 	return part.from.kind === "task" && part.from.role === "coordinator" ? "coordinator" : "peer";
 }
 
-/** A message from a person or an agent: a tinted card with a coloured start edge, its tone added per speaker. */
-const MESSAGE_CARD = "min-w-0 rounded-[0.625rem] border-s-[3px] px-3 py-2.5";
+/** A message from a person or an agent: a tinted card with a coloured start edge, its tone added per speaker. As wide as prose gets. */
+const MESSAGE_CARD = `min-w-0 ${HARNESS_MEASURE} rounded-[0.625rem] border-s-[3px] px-3 py-2.5`;
 
 const TRAFFIC_TONE = {
 	coordinator: { card: "border-role-coordinator bg-role-coordinator/[0.06]", ink: "text-role-coordinator", pill: "bg-role-coordinator/15" },

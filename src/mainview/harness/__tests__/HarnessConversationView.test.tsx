@@ -12,7 +12,7 @@ import { _resetComposerMemory } from "../HarnessComposer";
 import { overlayKit } from "../../ui-kit/usePopover";
 import { markSeen, readLastSeen, resetLastSeenForTests, useVisit } from "../last-seen";
 import { APPROVAL_DECISION, questionDecision, showDecision } from "../DecisionDock";
-import { HARNESS_COLUMN } from "../column";
+import { HARNESS_COLUMN, HARNESS_MEASURE } from "../column";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -707,6 +707,15 @@ describe("HarnessConversationView", () => {
 		}
 		expect(screen.getByTestId("harness-usage-meter")).toHaveAttribute("data-popover-align", "end");
 		expect(screen.getByTestId("harness-composer").firstElementChild?.className).toContain(HARNESS_COLUMN);
+	});
+
+	it("spans the chat pane with the shared column and keeps a message card to the prose measure", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user" as const, at: "", text: "Nice. Ship it." }] }));
+		renderView();
+		const card = await screen.findByTestId("harness-user-message");
+		// No width cap or centring on the column: a wide pane is the conversation's (wide-chat QA, 2026-12-21).
+		expect(HARNESS_COLUMN).not.toMatch(/max-w-|mx-auto/);
+		expect(card.className).toContain(HARNESS_MEASURE);
 	});
 
 	it("lists models when it opens and on every chip open, names the model once listed, and says when a pick is not saved", async () => {
