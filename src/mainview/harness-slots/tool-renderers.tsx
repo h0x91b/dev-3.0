@@ -1,3 +1,4 @@
+import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { memo, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { SUBAGENT_TOOL } from "../../shared/harness-conversation";
 import { useLocale } from "../i18n";
@@ -61,7 +62,7 @@ export const ToolCardChain = memo(function ToolCardChain(props: ToolCardProps) {
 		isError: result?.isError === true,
 		patch: result?.patch ?? null,
 		tail: tail ?? null,
-		scope: Object.freeze({ projectId, taskId, locale }),
+		scope: Object.freeze({ projectId, taskId: harnessOwnerTaskId(taskId), locale }),
 	}), [frozenArgs, id, name, state, result, tail, projectId, taskId, locale]);
 	if (!call) return <HostCard {...props} />;
 	return <ChainStep chain={chain} from={0} call={call} host={props} />;

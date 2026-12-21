@@ -8,13 +8,15 @@
  * following focus via `resolveAgentPromptTargetPane`.
  */
 
+import { primaryChat } from "./harness-sender";
 import type { ScheduledMessageAuthor, Task } from "../shared/types";
 import type { PaneRunListing } from "../shared/pane-runs";
-import { encodeAgentHandle } from "../shared/agent-handle";
+import { chatAgentHandle, encodeAgentHandle } from "../shared/agent-handle";
 import { NATIVE_FIRST_PANE_ID } from "../shared/split-tree";
 import { listNativeTaskAgents } from "./native-agent-attribution";
 import { nativeTaskPanesState } from "./native-task-panes";
 import { liveAgentPaneIds, readPaneAgentIdentity, resolveScheduledMessageAuthorPane } from "./scheduled-message-author";
+import { isOwnHarnessEnabled } from "./harness-visibility";
 import { mainPaneEntry } from "../shared/main-pane-entry";
 import { findAuxPanes } from "./task-aux-panes";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
@@ -50,12 +52,12 @@ async function livePaneIds(task: Task): Promise<string[]> {
 export async function agentPaneRoles(task: Task): Promise<Map<string, AgentPaneRole>> {
 	const roles = new Map<string, AgentPaneRole>();
 	if (taskTerminalBackendIdentity(task) === "native") {
-		roles.set(NATIVE_FIRST_PANE_ID, "main");
+		roles.set(NATIVE_FIRST_PANE_ID, primaryChat(task) ? "agent" : "main");
 		// The sidecar also lists the main pane (an OpenCode V2 launch writes one): never demote it.
 		for (const agent of await listNativeTaskAgents(task)) if (!roles.has(agent.paneId)) roles.set(agent.paneId, "agent");
 	} else {
 		const panes = task.sessionState?.panes ?? [];
-		const main = mainPaneEntry(panes);
+		const main = primaryChat(task) ? null : mainPaneEntry(panes);
 		for (const pane of panes) {
 			if (pane.paneId && !roles.has(pane.paneId)) roles.set(pane.paneId, pane === main ? "main" : "agent");
 		}
@@ -72,7 +74,10 @@ export async function agentPaneRoles(task: Task): Promise<Map<string, AgentPaneR
  */
 export async function withAgentPanes(task: Task, listing: PaneRunListing): Promise<PaneRunListing> {
 	const roles = await agentPaneRoles(task).catch(() => new Map<string, AgentPaneRole>());
-	if (roles.size === 0) return listing;
+	const chats = task.harnessChats?.length && isOwnHarnessEnabled()
+		? task.harnessChats.map((chat) => ({ agentHandle: chatAgentHandle(chat.id), main: primaryChat(task) === chat.id }))
+		: undefined;
+	if (roles.size === 0 && !chats) return listing;
 	const panes = await Promise.all(listing.panes.map(async (pane) => {
 		const agentRole = roles.get(pane.paneId);
 		if (!agentRole || pane.alive === false) return agentRole ? { ...pane, agentRole } : pane;
@@ -81,7 +86,7 @@ export async function withAgentPanes(task: Task, listing: PaneRunListing): Promi
 			? { ...pane, agentRole, agentHandle: encodeAgentHandle(identity.author) }
 			: { ...pane, agentRole, agentHandleUnavailable: identity.detail };
 	}));
-	return { ...listing, panes };
+	return { ...listing, panes, ...(chats ? { chats } : {}) };
 }
 
 /**
@@ -90,6 +95,7 @@ export async function withAgentPanes(task: Task, listing: PaneRunListing): Promi
  * id yet (Codex before its hook), uses its oldest live pane. A swap reorders the list, but tmux never reuses a `%N`.
  */
 export function mainAgentPaneId(task: Task, live: string[]): string | null {
+	if (primaryChat(task)) return null;
 	if (taskTerminalBackendIdentity(task) === "native") return NATIVE_FIRST_PANE_ID;
 	const entries = task.sessionState?.panes ?? [];
 	if (entries.length === 0) return oldestTmuxPane(live);
@@ -143,6 +149,7 @@ export async function addressedAgentRefusal(task: Task, author: ScheduledMessage
  * there: then its reply command needs no `--agent`. Anything unproven says no.
  */
 export async function isSoleMainAgent(task: Task, agent: ScheduledMessageAuthor): Promise<boolean> {
+	if (task.harnessChats?.length && isOwnHarnessEnabled()) return false;
 	const live = await liveAgentPaneIds(task);
 	const reviews = await findAuxPanes(task, "columnAgent", socketOf(task), { strict: true }).catch(() => null);
 	if (!live || !reviews) return false;

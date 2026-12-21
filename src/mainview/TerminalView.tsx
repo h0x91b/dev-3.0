@@ -2469,6 +2469,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 		function handleKeydown(e: KeyboardEvent) {
 			const active = document.activeElement;
 			if (active && active !== document.body) return;
+			if (containerRef.current?.closest("[inert]")) return;
 			const optionChar = getOptionCharacter(e);
 			if (optionChar === null) {
 				if (e.ctrlKey || e.altKey || e.metaKey) return;

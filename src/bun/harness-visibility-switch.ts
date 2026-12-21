@@ -10,11 +10,11 @@ async function allProjects(): Promise<Project[]> {
 	return [...await data.loadProjects(), ...await data.loadVirtualProjects()];
 }
 
-async function harnessTasks(): Promise<Task[]> {
+async function harnessTasks(includeChats = false): Promise<Task[]> {
 	const found: Task[] = [];
 	for (const project of await allProjects()) {
 		for (const task of await data.loadTasksUnfiltered(project)) {
-			if (isDev3Variant(task)) found.push(task);
+			if (isDev3Variant(task) || (includeChats && task.harnessChats?.length)) found.push(task);
 		}
 	}
 	return found;
@@ -37,7 +37,7 @@ async function pushLaunchAgents(push: Push): Promise<void> {
  */
 export async function applyOwnHarnessSetting(enabled: boolean, push: Push): Promise<void> {
 	if (enabled === isOwnHarnessEnabled()) return;
-	const tasks = await harnessTasks();
+	const tasks = await harnessTasks(enabled);
 	if (!enabled) {
 		for (const task of tasks) push?.("taskRemoved", { projectId: task.projectId, taskId: task.id });
 		setOwnHarnessEnabled(false);

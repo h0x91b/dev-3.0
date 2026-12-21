@@ -1,3 +1,4 @@
+import { useChatSelected } from "../task-panels/dock-store";
 import type { ComponentType } from "react";
 import { ACTIVE_STATUSES, taskUsesWorktree } from "../../shared/types";
 import { isDev3Variant } from "../../shared/dev3-agent";
@@ -193,7 +194,8 @@ function ScheduledMessagesItem() {
 function PaneControlsItem() {
 	const { task } = useTaskHeaderScope();
 	const { layout } = useTaskHeaderInternals();
-	if (!useOnDesktopBar()) return null;
+	const chatSelected = useChatSelected(task.id);
+	if (!useOnDesktopBar() || chatSelected) return null;
 	return (
 		<>
 			<div className="w-px h-6 self-center bg-edge flex-shrink-0 mx-1" aria-hidden="true" />

@@ -1,0 +1,224 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
+import { harnessConversationKey } from "../../../shared/harness-chats";
+import type { HarnessConversation } from "../../../shared/harness-conversation";
+import type { Task } from "../../../shared/types";
+import { focusHarnessChat } from "../../harness/chat-selection";
+import { _resetComposerMemory } from "../../harness/HarnessComposer";
+import { HARNESS_EVENT } from "../../harness/useHarnessConversation";
+import { fetchPaneState } from "../../pane-state-bus";
+import { I18nProvider } from "../../i18n";
+import { activeDockKey, getTaskDock } from "../../task-panels/dock-store";
+import { installTaskPanelBuiltins } from "../../task-panels/__tests__/install-builtins";
+import { SESSION_PANEL_ID } from "../../task-panels/session-panel";
+import TaskPanelInstances from "../../task-panels/TaskPanelInstances";
+import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
+import TaskWorkspacePane from "../TaskWorkspacePane";
+
+const request = vi.hoisted(() => ({
+	exitCopyModeAllPanes: vi.fn().mockResolvedValue(undefined),
+	getAgents: vi.fn(),
+	taskPaneState: vi.fn(),
+	getHarnessConversation: vi.fn(),
+	getTaskReview: vi.fn().mockResolvedValue(null),
+	listHarnessSkills: vi.fn().mockResolvedValue([]),
+	listHarnessModels: vi.fn().mockResolvedValue([]),
+	listRecalledHarnessSteers: vi.fn().mockResolvedValue([]),
+	getHarnessUsage: vi.fn(() => new Promise(() => {})),
+	sendHarnessMessage: vi.fn().mockResolvedValue({ runId: "run" }),
+	abortHarnessTurn: vi.fn().mockResolvedValue({ aborted: true }),
+	setPrimaryChat: vi.fn(),
+	stopFormerPrimary: vi.fn(),
+}));
+const confirm = vi.hoisted(() => vi.fn());
+vi.mock("../../confirm", () => ({ confirm }));
+vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false, getRpcConnectionState: () => "connected" }));
+vi.mock("../TaskTerminal", () => ({ default: () => <div data-testid="tmux" /> }));
+installImmediateIntersectionObserver();
+
+const ids = { projectId: "project", taskId: "example" };
+const task: Task = {
+	id: ids.taskId, projectId: ids.projectId, seq: 1, title: "Example", description: "", status: "in-progress",
+	baseBranch: "main", branchName: "topic", groupId: null, variantIndex: null, worktreePath: "/tmp/example",
+	agentId: "synthetic", configId: null, createdAt: "", updatedAt: "",
+	sessionState: { panes: [{ main: true, paneId: "%3", agentId: "synthetic", agentCmd: "synthetic", configId: null, sessionId: null }] },
+	harnessChats: ["first", "second"].map((id) => ({ id, accountId: "fake", accountLabel: "Fake", configId: "dev3-never-ask" })),
+};
+const first = harnessConversationKey(task.id, "first");
+const second = harnessConversationKey(task.id, "second");
+
+function conversation(overrides: Partial<HarnessConversation> = {}): HarnessConversation {
+	return {
+		messages: [], truncated: false, runningRunId: null, runningMessage: null, runStarts: {}, runStats: {},
+		interrupted: false, newerVersion: false, queued: 0, question: null, approval: null, extensionFailure: null,
+		unsentTurn: null, queue: { items: [], together: true, held: false, waitsFor: null },
+		composer: {
+			account: { id: "fake", label: "Fake", email: null, signedIn: true, status: "ready" },
+			choice: { accountId: "fake", model: { provider: "fake", id: "model" }, thinkingLevel: null },
+		},
+		...overrides,
+	};
+}
+
+function mount(record = task) {
+	const dispatch = vi.fn();
+	const view = render(
+		<I18nProvider>
+			<TaskPanelInstances tasks={[record]} />
+			<TaskWorkspacePane {...ids} tasks={[record]} projects={[]} navigate={vi.fn()} dispatch={dispatch} inlineDiffRequest={null} onCloseInlineDiff={vi.fn()} />
+		</I18nProvider>,
+	);
+	return { ...view, dispatch };
+}
+
+const composer = () => screen.findByRole("textbox", { name: "Message" });
+function push(taskId: string, event: object) {
+	act(() => { window.dispatchEvent(new CustomEvent(HARNESS_EVENT, { detail: { ...ids, taskId, ...event } })); });
+}
+
+beforeEach(async () => {
+	vi.clearAllMocks();
+	sessionStorage.clear();
+	_resetComposerMemory();
+	focusHarnessChat(task.id, null);
+	await installTaskPanelBuiltins();
+	request.getAgents.mockResolvedValue([{ id: DEV3_AGENT_ID }]);
+	request.taskPaneState.mockResolvedValue({ agentPanes: [{ paneId: "%3", main: false, agent: "Synthetic" }] });
+	request.getHarnessConversation.mockResolvedValue(conversation());
+});
+
+it("keeps tmux mounted and restores separate drafts and Session docks, independently of primary", async () => {
+	const user = userEvent.setup();
+	const { unmount } = mount();
+	const terminal = screen.getByTestId("tmux");
+	await screen.findByRole("tab", { name: "Terminal Primary", selected: true });
+	act(() => focusHarnessChat(task.id, "first"));
+	await user.type(await composer(), "first draft");
+	expect(terminal.closest("[inert]")).toBeTruthy();
+	expect(activeDockKey(task.id)).toBe(first);
+	expect(getTaskDock(first).open).toContain(SESSION_PANEL_ID);
+	expect(screen.queryByTestId("session-panel")).toBeNull();
+	await user.click(screen.getByTestId("task-dock-show"));
+	expect(screen.getByTestId("task-dock")).toHaveAttribute("data-drawer");
+	expect(screen.getByTestId("session-panel")).toBeInTheDocument();
+	await user.click(screen.getByTestId("task-dock-hide"));
+	await user.click(screen.getByRole("tab", { name: "dev3 2" }));
+	expect(await composer()).toHaveValue("");
+	await user.type(await composer(), "second draft");
+	await user.click(screen.getByRole("tab", { name: "Terminal Primary" }));
+	expect(screen.getByTestId("tmux")).toBe(terminal);
+	expect(terminal.closest("[inert]")).toBeNull();
+	expect(activeDockKey(task.id)).toBe(task.id);
+	expect(request.exitCopyModeAllPanes).toHaveBeenCalledTimes(1);
+	await user.keyboard("{ArrowRight}");
+	expect(screen.getByRole("tab", { name: "dev3 1", selected: true })).toHaveFocus();
+	expect(await composer()).toHaveValue("first draft");
+	await user.keyboard("{End}");
+	expect(await composer()).toHaveValue("second draft");
+	unmount();
+	_resetComposerMemory();
+	const restored = mount();
+	expect(await composer()).toHaveValue("second draft");
+	await user.click(screen.getByTestId("harness-send"));
+	expect(request.sendHarnessMessage).toHaveBeenCalledWith({ projectId: ids.projectId, taskId: second, text: "second draft" });
+	expect(request.setPrimaryChat).not.toHaveBeenCalled();
+	restored.unmount();
+	_resetComposerMemory();
+	mount();
+	expect(await composer()).toHaveValue("");
+	await user.click(screen.getByRole("tab", { name: "dev3 1" }));
+	expect(await composer()).toHaveValue("first draft");
+});
+
+it("routes a running conversation's stream and stop to that chat and only promotes on explicit action", async () => {
+	const user = userEvent.setup();
+	const primary = { ...task, primaryChatId: "first" };
+	request.setPrimaryChat.mockResolvedValue(primary);
+	request.getHarnessConversation.mockImplementation(async ({ taskId }) => conversation(taskId === first
+		? { runningRunId: "run", runningMessage: [{ kind: "text", text: "In flight" }] }
+		: {}));
+	focusHarnessChat(task.id, "first");
+	const { dispatch } = mount();
+	await screen.findByText("In flight");
+	push(second, { kind: "assistant-delta", runId: "run", delta: "wrong chat" });
+	push(first, { kind: "assistant-delta", runId: "run", delta: " here" });
+	expect(screen.getByText("In flight here")).toBeInTheDocument();
+	await user.click(screen.getByRole("button", { name: "Make primary" }));
+	expect(request.setPrimaryChat).toHaveBeenCalledExactlyOnceWith({ ...ids, chatId: "first" });
+	expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task: primary });
+	expect(request.abortHarnessTurn).not.toHaveBeenCalled();
+	expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	await user.click(screen.getByTestId("harness-stop"));
+	expect(request.abortHarnessTurn).toHaveBeenCalledWith({ projectId: ids.projectId, taskId: first });
+	await user.click(screen.getByRole("tab", { name: "dev3 2" }));
+	await composer();
+	expect(screen.queryByText(/In flight/)).toBeNull();
+	expect(screen.queryByTestId("harness-stop")).toBeNull();
+});
+
+it("leaves a preparing draft editable, presents one collapsed partial handoff, and allows manual recovery", async () => {
+	const user = userEvent.setup();
+	focusHarnessChat(task.id, "first", "follow-up");
+	request.getHarnessConversation.mockResolvedValue(conversation({ handoff: { state: "preparing" } }));
+	mount();
+	await screen.findByText(/Summarizing the earlier conversation/);
+	await user.type(await composer(), "hello{Enter}");
+	expect(screen.getByTestId("harness-send")).toBeDisabled();
+	expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	request.getHarnessConversation.mockResolvedValue(conversation({ handoff: { state: "partial", summary: "Full summary\nSecond line" } }));
+	push(first, { kind: "restarted" });
+	const summary = await screen.findByText("Conversation handoff");
+	expect(summary.closest("details")).not.toHaveAttribute("open");
+	expect(screen.getByText(/only part of the earlier conversation/)).toBeInTheDocument();
+	await user.click(summary);
+	expect(summary.closest("details")).toHaveAttribute("open");
+	expect(screen.getByText(/Full summary/).textContent).toBe("Full summary\nSecond line");
+	expect(await composer()).toHaveValue("hello");
+	request.getHarnessConversation.mockResolvedValue(conversation({ handoff: { state: "failed", error: "INTERNAL_ERROR" } }));
+	push(first, { kind: "restarted" });
+	await screen.findByText("Could not summarize the earlier conversation.");
+	expect(screen.queryByText("INTERNAL_ERROR")).toBeNull();
+	expect(await composer()).toHaveValue("follow-up\n\nhello");
+	await user.click(screen.getByTestId("harness-send"));
+	expect(request.sendHarnessMessage).toHaveBeenCalledWith({ projectId: ids.projectId, taskId: first, text: "follow-up\n\nhello" });
+});
+
+it("can explicitly return routing to the terminal without stopping either conversation", async () => {
+	const user = userEvent.setup();
+	request.setPrimaryChat.mockResolvedValue(task);
+	const { dispatch } = mount({ ...task, primaryChatId: "first" });
+	await user.click(await screen.findByRole("button", { name: "Make primary" }));
+	expect(request.setPrimaryChat).toHaveBeenCalledExactlyOnceWith({ ...ids, chatId: null });
+	expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task });
+	expect(request.stopFormerPrimary).not.toHaveBeenCalled();
+	expect(request.abortHarnessTurn).not.toHaveBeenCalled();
+});
+
+it("confirms the exact former primary pane and hides its actions after it exits", async () => {
+	const user = userEvent.setup();
+	const primary = { ...task, primaryChatId: "second" };
+	mount(primary);
+	const stop = await screen.findByRole("button", { name: "Stop agent" });
+	confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+	await user.click(stop);
+	expect(request.stopFormerPrimary).not.toHaveBeenCalled();
+	await user.click(stop);
+	expect(request.stopFormerPrimary).toHaveBeenCalledExactlyOnceWith({ ...ids, paneId: "%3" });
+	expect(request.setPrimaryChat).not.toHaveBeenCalled();
+	request.taskPaneState.mockResolvedValue({ agentPanes: [] });
+	await act(async () => { await fetchPaneState(task.id); });
+	await screen.findByRole("tab", { name: "dev3 2 Primary" });
+	expect(screen.queryByRole("button", { name: "Stop agent" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Make primary" })).toBeNull();
+});
+
+it("ignores a removed chat and falls back to the original terminal when the harness is disabled", async () => {
+	focusHarnessChat(task.id, "removed");
+	mount();
+	await screen.findByRole("tab", { name: "Terminal Primary", selected: true });
+	act(() => { window.dispatchEvent(new CustomEvent("rpc:agentsUpdated", { detail: [] })); });
+	await waitFor(() => expect(screen.queryByRole("tablist")).toBeNull());
+	expect(request.getHarnessConversation).not.toHaveBeenCalled();
+	expect(screen.getByTestId("tmux").closest("[inert]")).toBeNull();
+});

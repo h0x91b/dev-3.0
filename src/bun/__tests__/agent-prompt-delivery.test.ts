@@ -1,3 +1,4 @@
+import { setOwnHarnessEnabled } from "../harness-visibility";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The routing seam: which backend's delivery path a task's persisted
@@ -349,6 +350,28 @@ describe("deliverAgentPrompt — a hand-off into a pane showing a prompt (#2342)
 		await deliverAgentPrompt(task(), "peer report", { kind: "agent" }, { hold: true });
 		expect(resolveHandoffPane).not.toHaveBeenCalled();
 		expect(pushCliToast).not.toHaveBeenCalled();
+	});
+});
+
+describe("dev3 chats alongside a terminal", () => {
+	it("routes defaults to the primary without following focus and pins explicit addresses in both directions", async ({ onTestFinished }) => {
+		setOwnHarnessEnabled(true);
+		onTestFinished(() => setOwnHarnessEnabled(false));
+		const first = crypto.randomUUID();
+		const second = crypto.randomUUID();
+		const harnessChats = [first, second].map((id) => ({ id, configId: "c", accountId: "a", accountLabel: "A" }));
+		const mixed = task({ harnessChats, primaryChatId: second });
+		await deliverAgentPrompt(mixed, "default");
+		await deliverAgentPrompt(mixed, "pinned", { kind: "pane", paneId: `dev3-${first}` });
+		expect(vi.mocked(enqueueHarnessPrompt).mock.calls.map(([, , options]) => options?.chatId)).toEqual([second, first]);
+		expect(resolveMainAgentTarget).not.toHaveBeenCalled();
+		await expect(deliverAgentPrompt(mixed, "pane", { kind: "pane", paneId: "%1" })).resolves.toMatchObject({ status: "delivered" });
+		expect(sendPromptToPane).toHaveBeenCalled();
+		await expect(deliverAgentPrompt(mixed, "missing", { kind: "pane", paneId: `dev3-${crypto.randomUUID()}` })).resolves.toMatchObject({ status: "not-delivered" });
+		setOwnHarnessEnabled(false);
+		await expect(deliverAgentPrompt(mixed, "disabled", { kind: "pane", paneId: `dev3-${first}` })).resolves.toMatchObject({ status: "not-delivered" });
+		expect(enqueueHarnessPrompt).toHaveBeenCalledTimes(2);
+		expect(sendPromptToPane).toHaveBeenCalledTimes(1);
 	});
 });
 

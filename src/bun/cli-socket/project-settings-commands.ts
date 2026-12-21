@@ -1,3 +1,4 @@
+import { primarySender } from "../harness-sender";
 import { isCoordinatorTask, type Project } from "../../shared/types";
 import {
 	PROJECT_CLI_SETTING_KEYS,
@@ -18,11 +19,11 @@ import { resolveTaskAcrossProjects } from "./task-resolution";
  * (no task context) and coordinators may flip them - the same rule as
  * `dev3 epic create`. Any other agent asks the user.
  */
-async function assertMayChangeProjectSetting(sourceTaskId: unknown, key: string): Promise<void> {
-	const ref = typeof sourceTaskId === "string" ? sourceTaskId.trim() : "";
+async function assertMayChangeProjectSetting(params: Record<string, unknown>, key: string): Promise<void> {
+	const ref = typeof params.sourceTaskId === "string" ? params.sourceTaskId.trim() : "";
 	if (!ref) return;
 	const found = await resolveTaskAcrossProjects(ref);
-	if (found && isCoordinatorTask(found.task)) return;
+	if (found && isCoordinatorTask(found.task) && await primarySender(found.task, params)) return;
 	throw new Error(
 		`${PROJECT_SETTING_FORBIDDEN_PREFIX}Only the user or a coordinator task can change ${key}. Ask the user to switch it in Project Settings, or to run this command from a terminal outside any task.`,
 	);
@@ -65,7 +66,7 @@ export const projectSettingsHandlers: Record<string, Handler> = {
 		// The CLI parsed the value already; parse again so a raw socket caller gets the same rules.
 		const value = parseProjectCliSettingValue(key, String(params.value ?? ""));
 		if (value instanceof Error) throw value;
-		await assertMayChangeProjectSetting(params.sourceTaskId, key);
+		await assertMayChangeProjectSetting(params, key);
 		const project = await data.getProject(projectId);
 		assertSettingApplies(project, key, value);
 		const before = readProjectCliSettings(project)[key];

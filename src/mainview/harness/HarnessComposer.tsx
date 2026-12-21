@@ -1,3 +1,5 @@
+import { harnessOwnerTaskId } from "../../shared/harness-chats";
+import { takeHandoffInstruction } from "./chat-selection";
 import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
 import type { AgentSkillInfo } from "../../shared/types";
@@ -30,8 +32,26 @@ const NO_ACCOUNT_MESSAGE = {
 	ready: "harness.accountSignedOut",
 } as const satisfies Record<HarnessAccountStatus | "none", TranslationKey>;
 
-/** Drafts outlive switching tasks, never the app. */
+/** Only an added chat's plain text survives a reload of this window. Attachments stay in the bounded tray. */
 const drafts = new Map<string, string>();
+const draftKey = (id: string) => `dev3-chat-draft:${id}`;
+
+function textDraft(id: string): string {
+	const text = drafts.get(id);
+	if (text !== undefined || harnessOwnerTaskId(id) === id) return text ?? "";
+	try { return sessionStorage.getItem(draftKey(id)) ?? ""; } catch { return ""; }
+}
+
+function rememberText(id: string, text: string): void {
+	drafts.set(id, text);
+	if (harnessOwnerTaskId(id) === id) return;
+	try {
+		// A full store must not restore an older draft after a reload.
+		sessionStorage.removeItem(draftKey(id));
+		if (text) sessionStorage.setItem(draftKey(id), text);
+	} catch { /* Blocked or full: switching still keeps the draft in this window. */ }
+}
+
 /** What a message carries besides its words. */
 interface Attachments {
 	images: TrayImage[];
@@ -228,6 +248,9 @@ export interface HarnessEdit {
 }
 
 interface HarnessComposerProps {
+	/** Leave the draft editable while the handoff is being summarized. */
+	handoffPending?: boolean;
+	handoffFailed?: boolean;
 	projectId: string;
 	taskId: string;
 	composer: HarnessComposerState;
@@ -261,9 +284,9 @@ interface HarnessComposerProps {
 	dropRef?: MutableRefObject<((files: File[]) => void) | null>;
 }
 
-function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, dropRef }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, dropRef }: HarnessComposerProps) {
 	const t = useT();
-	const [text, setText] = useState(() => drafts.get(taskId) ?? "");
+	const [text, setText] = useState(() => textDraft(taskId));
 	const [images, setImages] = useState<TrayImage[]>(() => attachmentDrafts.get(taskId)?.images ?? []);
 	const imagesRef = useRef(images);
 	imagesRef.current = images;
@@ -296,7 +319,7 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 
 	useEffect(() => {
 		const draft = attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS;
-		setText(drafts.get(taskId) ?? "");
+		setText(textDraft(taskId));
 		setImages(draft.images);
 		setPastes(draft.pastes);
 		setRefused(clearedDrafts.delete(taskId) ? ["cleared"] : []);
@@ -316,7 +339,7 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 	};
 	useEffect(() => {
 		if (editing) {
-			stash.current ??= drafts.get(taskId) ?? "";
+			stash.current ??= textDraft(taskId);
 			stashedAttachments.current ??= attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS;
 			original.current = editing.text;
 			endedHere.current = false;
@@ -362,7 +385,7 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 			const kept = !endedHere.current && text.trim() && text !== original.current;
 			const restored = kept && stash.current.trim() ? `${text}\n\n${stash.current}` : kept ? text : stash.current;
 			setText(restored);
-			drafts.set(taskId, restored);
+			rememberText(taskId, restored);
 			stash.current = null;
 			setImages(stashedAttachments.current?.images ?? []);
 			setPastes(stashedAttachments.current?.pastes ?? []);
@@ -439,9 +462,15 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 	const updateText = (value: string) => {
 		setText(value);
 		// An edit's text is not the draft: the draft is what comes back afterwards.
-		if (!editing) drafts.set(taskId, value);
+		if (!editing) rememberText(taskId, value);
 		if (error) setError(null);
 	};
+
+	useEffect(() => {
+		if (editing || !(handoffFailed || running || queue.items.length)) return;
+		const instruction = takeHandoffInstruction(taskId);
+		if (instruction && handoffFailed) updateText(joinDraft(instruction, textDraft(taskId)));
+	}, [taskId, handoffFailed, running, queue.items.length, editing]);
 
 	// The end and the send's answer race over the wire: whichever lands second restores.
 	useEffect(() => {
@@ -449,7 +478,7 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 		if (!lastEnd || !mine?.runId || mine.runId !== lastEnd.runId) return;
 		sent.delete(taskId);
 		if (!lastEnd.notRun) return;
-		const typed = drafts.get(taskId) ?? "";
+		const typed = textDraft(taskId);
 		const restored = typed.trim() ? `${mine.text}\n\n${typed}` : mine.text;
 		updateText(restored);
 		// The draft's own attachments join only where the limits leave room, as during an edit's load (review 2701 N3).
@@ -522,13 +551,13 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 	// Checked again on every model switch: the same draft goes to a model whose context holds it.
 	const tooBig = overLimit ? null : windowRefusal(text, pastes, chosenModel);
 	const overAttachments = overAttachmentLimits({ images, pastes });
-	const canSend = writable && !running && !sending && !loadingAttachments && !overLimit && !tooBig && overAttachments.length === 0 && (text.trim().length > 0 || images.length > 0 || pastes.length > 0);
+	const canSend = !handoffPending && writable && !running && !sending && !loadingAttachments && !overLimit && !tooBig && overAttachments.length === 0 && (text.trim().length > 0 || images.length > 0 || pastes.length > 0);
 	// An edit is a message, and so is anything with attachments: `/compact` and the other commands are not offered in its place.
 	const command = editing || images.length > 0 || pastes.length > 0 ? null : parseComposerCommand(text);
 	const hasDraft = text.trim().length > 0 || images.length > 0 || pastes.length > 0;
 	// While the agent works a message steers it (Enter) or waits for after this run (Tab).
 	const steering = running && !editing && !command && hasDraft;
-	const canSteer = steering && writable && !sending && !loadingAttachments && !overLimit && !tooBig && overAttachments.length === 0;
+	const canSteer = !handoffPending && steering && writable && !sending && !loadingAttachments && !overLimit && !tooBig && overAttachments.length === 0;
 	const ownQueued = queue.items.filter((item) => item.kind === "you");
 	const newestQueued = ownQueued.reduce<HarnessQueueItem | undefined>((newest, item) => (!newest || (item.at ?? "") >= (newest.at ?? "") ? item : newest), undefined);
 	const blindModel = chosenModel && !chosenModel.images ? chosenModel.name : null;
@@ -537,7 +566,7 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 		...(pastes.length ? { pastes: pastes.map((paste) => paste.text) } : {}),
 	});
 	// Reading usage or picking a model or effort touches no turn, so they work while one runs.
-	const canRun = command !== null && writable && !sending && (command.name !== "compact" || !running);
+	const canRun = !handoffPending && command !== null && writable && !sending && (command.name !== "compact" || !running);
 
 	const token = writable ? suggestionToken(text, caret) : null;
 	const suggestions = token && dismissedAt !== text ? composerSuggestions(token.query, skills, { commands: token.start === 0 }) : [];
@@ -703,9 +732,9 @@ function HarnessComposer({ projectId, taskId, composer, queue = NO_QUEUE, runnin
 		const back = trayOf(message);
 		if (editingRef.current) {
 			// Editing borrows the box: the steer waits in the draft that comes back when the edit ends.
-			const waiting = joinDraft(message.text, stash.current ?? drafts.get(taskId) ?? "");
+			const waiting = joinDraft(message.text, stash.current ?? textDraft(taskId));
 			stash.current = waiting;
-			drafts.set(taskId, waiting);
+			rememberText(taskId, waiting);
 			stashedAttachments.current = joinAttachments(back, stashedAttachments.current ?? attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS);
 			if (back.images.length || back.pastes.length) pinnedDrafts.add(taskId);
 			rememberAttachmentDraft(taskId, stashedAttachments.current);

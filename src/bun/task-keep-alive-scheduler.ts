@@ -1,3 +1,4 @@
+import { primaryChat } from "./harness-sender";
 import type { Project, Task } from "../shared/types";
 import { getTaskTitle } from "../shared/types";
 import type { KeepAliveState } from "../shared/types/keep-alive";
@@ -99,6 +100,7 @@ async function tickProject(project: Project): Promise<void> {
 
 /** Exported for unit tests — the per-task revive decision. */
 export async function evaluateTask(project: Project, task: Task, now: number): Promise<void> {
+	if (primaryChat(task)) return;
 	// Liveness is the AGENT PROCESS, not the tmux session: panes keep a shell after
 	// the agent exits (`keepShell`), so a live session is not a live agent.
 	const liveness = await taskMainAgentLiveness(task);

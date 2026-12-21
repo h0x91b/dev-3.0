@@ -1,3 +1,4 @@
+import { harnessOwnerTaskId } from "../../../shared/harness-chats";
 import { createContext, useContext, useEffect, useMemo, useState, type ComponentProps } from "react";
 import { createMermaidPlugin } from "@streamdown/mermaid";
 import type { MermaidConfig } from "mermaid";
@@ -434,12 +435,12 @@ export function HarnessReplyMarkdown({
 	compact?: "answer" | "thought";
 }) {
 	const rendererConfig = useMarkdownRendererConfig();
-	const scope = useMemo(() => ({ projectId, taskId }), [projectId, taskId]);
+	const scope = useMemo(() => ({ projectId, taskId: harnessOwnerTaskId(taskId) }), [projectId, taskId]);
 	const images = useReplyImages(projectId, taskId);
 	const Nested = useMemo(() => function NestedReplyMarkdown({ body: nested }: { body: string }) {
 		return <HarnessReplyMarkdown body={String(nested ?? "")} projectId={projectId} taskId={taskId} extensionBlocks={false} />;
 	}, [projectId, taskId]);
-	const code = useHarnessCodeRenderers(projectId, taskId, Nested, extensionBlocks);
+	const code = useHarnessCodeRenderers(projectId, scope.taskId, Nested, extensionBlocks);
 	// ```dev3 is dev3's own inline UI block: always first, so no extension can take the language.
 	const renderers = useMemo(() => [INLINE_BLOCK_RENDERER, ...(code.renderers ?? [])], [code.renderers]);
 	return (

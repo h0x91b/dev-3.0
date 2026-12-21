@@ -47,6 +47,21 @@ beforeEach(() => {
 afterEach(() => setOwnHarnessEnabled(false));
 
 describe("applyHarnessTurnChange", () => {
+	it("only lets the current chat primary move a shared task, even on a late stop", async () => {
+		const chats = ["a", "b"].map((id) => ({ id, configId: "dev3-never-ask", accountId: "qa", accountLabel: "QA" }));
+		withStatus("user-questions", { agentId: "builtin-claude", primaryChatId: "a", harnessChats: chats });
+		const first = { ...ids, taskId: "t1_chat_a" };
+		await applyHarnessTurnChange(first, { kind: "started" });
+		expect(task.status).toBe("in-progress");
+		task.primaryChatId = "b";
+		await applyHarnessTurnChange(first, { kind: "ended", outcome: "settled" });
+		expect(task.status).toBe("in-progress");
+		await applyHarnessTurnChange({ ...ids, taskId: "t1_chat_b" }, { kind: "ended", outcome: "settled" });
+		expect(task.status).toBe("review-by-user");
+		expect(moveTask).toHaveBeenCalledTimes(2);
+		expect(moveTask).toHaveBeenLastCalledWith(expect.objectContaining({ taskId: "t1" }));
+	});
+
 	it("moves the card to Agent is Working on start, guarded by the status it read, with no questions badge", async () => {
 		await applyHarnessTurnChange(ids, { kind: "started" });
 		expect(moveTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", newStatus: "in-progress", keepCustomColumn: false, ifStatus: "user-questions", skipQuestionsBadge: true });

@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from "react";
-import { withoutDev3Agent } from "../../shared/dev3-agent";
+import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { focusHarnessChat } from "../harness/chat-selection";
+import { DEV3_AGENT_ID, withoutDev3Agent } from "../../shared/dev3-agent";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task } from "../../shared/types";
 import type { HandoffPreview, HandoffSourceOption, TaskHandoffOptions } from "../../shared/conversation-handoff-model";
 import { CONVERSATION_SOURCE_LABELS } from "../../shared/conversation-import-model";
@@ -13,7 +15,7 @@ import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import { useT } from "../i18n";
 import HelpSpot from "./HelpSpot";
 import { trackAgentLaunched, trackEvent } from "../analytics";
-import { leaveLaunchForAccountSettings } from "./AgentAccountIndicator";
+import { leaveLaunchForAccountSettings, useDev3LaunchBlocked } from "./AgentAccountIndicator";
 import AgentConfigPicker from "./AgentConfigPicker";
 import AgentPickerSkeleton from "./AgentPickerSkeleton";
 import MemoryPressureBanner from "./MemoryPressureBanner";
@@ -50,6 +52,9 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 	const [accountId, setAccountId] = useState<string | null | undefined>(undefined);
 	// A new agent in the task starts on the task's own AWS account.
 	const [bedrockProfile, setBedrockProfile] = useState<string | null | undefined>(task.bedrockProfile);
+	const [thinkingLevel, setThinkingLevel] = useState<HarnessThinkingLevel | null | undefined>();
+	const nativeChat = agentId === DEV3_AGENT_ID;
+	const chatBlocked = useDev3LaunchBlocked([{ agentId, accountId }]);
 	const [spawning, setSpawning] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
@@ -66,6 +71,7 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 	const paneState = useTaskPaneState(task.id);
 	// Taking over and closing the source rewrite the tmux pane registry; the native backend has none.
 	const takeoverSupported = paneState?.backend === "tmux";
+	const availableAgents = task.terminalBackend === "native" || paneState?.backend === "native" ? withoutDev3Agent(agents) : agents;
 
 	useEffect(() => {
 		api.request.previewTaskHandoff({ taskId: task.id, projectId: project.id })
@@ -96,9 +102,9 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 			api.request.getAgents(),
 			api.request.getGlobalSettings(),
 		]).then(([served, gs]) => {
-			// Spawned agents are terminal panes: dev3 is neither offered nor a fallback default.
+			// Keep the default a terminal agent. A native chat is always an explicit pick.
 			const a = withoutDev3Agent(served);
-			setAgents(a);
+			setAgents(served);
 			setGlobalSettings(gs);
 
 			// Set defaults
@@ -139,7 +145,7 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 		window.addEventListener("keydown", handleKey);
 		return () => window.removeEventListener("keydown", handleKey);
 	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [spawning, globalSettings, agentId, configId, accountId, bedrockProfile, handoff, instruction, sourcePaneId, asMain, closeSource]);
+	}, [spawning, globalSettings, agentId, configId, accountId, bedrockProfile, handoff, instruction, sourcePaneId, asMain, closeSource, thinkingLevel, chatBlocked]);
 
 	const handleToggleFavorite = useToggleFavorite(setGlobalSettings);
 
@@ -150,7 +156,7 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 	}, [error]);
 
 	async function handleSpawn() {
-		if (agentNotInstalled) return;
+		if (agentNotInstalled || chatBlocked || spawning) return;
 		setSpawning(true);
 		setError(null);
 		const nextInstruction = handoff ? instruction.trim() : "";
@@ -162,6 +168,17 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 			}
 			: {};
 		try {
+			if (nativeChat) {
+				const { chatId } = await api.request.addHarnessChat({
+					taskId: task.id, projectId: project.id, configId, accountId, thinkingLevel, handoff,
+					...(handoff && sourcePaneId ? { handoffFromPaneId: sourcePaneId } : {}),
+					...(nextInstruction ? { prompt: nextInstruction } : {}),
+				});
+				spawnedRef.current = true;
+				focusHarnessChat(task.id, chatId, nextInstruction);
+				onClose();
+				return;
+			}
 			const result = await api.request.spawnAgentInTask({
 				taskId: task.id,
 				projectId: project.id,
@@ -188,20 +205,22 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 			spawnedRef.current = true;
 			// The terminal holds this until the new pane is attachable, then types
 			// straight into it — the user's next keystroke is the agent's prompt.
+			focusHarnessChat(task.id, null);
 			requestTaskTerminalFocus(task.id);
 			onClose();
 		} catch (err) {
 			setError(String(err));
+		} finally {
+			setSpawning(false);
 		}
-		setSpawning(false);
 	}
 
 	const selectedAgent = agents.find((a) => a.id === agentId);
 	const selectedAvailability = agentAvailability.find((a) => a.agentId === agentId);
-	const agentNotInstalled = selectedAvailability ? !selectedAvailability.installed : false;
+	const agentNotInstalled = !nativeChat && selectedAvailability ? !selectedAvailability.installed : false;
 	// "Not ready" (missing agent / still loading) must not look like "in flight",
 	// which keeps full colour and gets a spinner instead.
-	const notReady = agentNotInstalled || !globalSettings;
+	const notReady = agentNotInstalled || chatBlocked || !globalSettings;
 	const pressFeedback = reducedMotion
 		? "transition-colors"
 		: "transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.96]";
@@ -217,7 +236,7 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 				aria-modal="true"
 				aria-labelledby="spawn-agent-title"
 				tabIndex={-1}
-				className="bg-overlay rounded-2xl shadow-2xl shadow-black/50 border border-edge-active w-full max-w-2xl mx-4 overflow-hidden outline-none"
+				className="bg-overlay rounded-2xl shadow-2xl shadow-black/50 border border-edge-active w-full max-w-2xl mx-4 max-h-[95dvh] overflow-y-auto outline-none"
 				onClick={(e) => e.stopPropagation()}
 			>
 				{/* Header */}
@@ -240,14 +259,21 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 						<AgentConfigPicker
 							idPrefix="spawn"
 							projectId={project.id}
-							agents={agents}
+							agents={availableAgents}
 							agentId={agentId}
 							configId={configId}
 							agentAvailability={agentAvailability}
 							onChange={(next) => {
+								if (next.agentId !== agentId) {
+									setThinkingLevel(undefined);
+									setAsMain(false);
+									setCloseSource(false);
+								}
 								setAgentId(next.agentId);
 								setConfigId(next.configId);
 							}}
+							thinkingLevel={thinkingLevel}
+							onThinkingLevelChange={setThinkingLevel}
 							accountId={accountId}
 							onAccountChange={setAccountId}
 							bedrockProfile={bedrockProfile}
@@ -282,7 +308,7 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 									<span>
 										<span className="text-fg text-sm font-medium block">{t("spawnAgent.handoff")}</span>
 										<span className="text-fg-3 text-xs block mt-0.5">
-											{t.plural("spawnAgent.handoffDesc", handoffPreview.turns, {
+											{nativeChat ? t("harness.addChatHint", { agent: CONVERSATION_SOURCE_LABELS[handoffPreview.source] }) : t.plural("spawnAgent.handoffDesc", handoffPreview.turns, {
 												agent: CONVERSATION_SOURCE_LABELS[handoffPreview.source],
 												count: handoffPreview.turns,
 											})}
@@ -307,7 +333,7 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 										</div>
 									</div>
 								)}
-								{handoff && takeoverSupported && (
+								{handoff && takeoverSupported && !nativeChat && (
 									<div className="ml-[1.625rem] mt-2.5 space-y-1.5">
 										<label className={`flex items-start gap-2.5 ${closingMain ? "cursor-default" : "cursor-pointer"}`}>
 											<input
@@ -361,7 +387,7 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 											data-testid="spawn-agent-instruction"
 										/>
 										<p id="spawn-agent-instruction-hint" className="text-fg-3 text-xs mt-1">
-											{t("spawnAgent.instructionHint")}
+											{t(nativeChat ? "harness.instructionHint" : "spawnAgent.instructionHint")}
 										</p>
 									</div>
 								)}
@@ -411,7 +437,7 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 						data-testid="spawn-agent-submit"
 						onClick={handleSpawn}
 						disabled={spawning || !globalSettings}
-						aria-disabled={agentNotInstalled || undefined}
+						aria-disabled={agentNotInstalled || chatBlocked || undefined}
 						aria-describedby={agentNotInstalled && selectedAgent ? NOT_INSTALLED_ID : undefined}
 						className={`text-sm font-medium px-5 py-2 rounded-xl inline-flex items-center gap-2 ${pressFeedback} ${
 							notReady

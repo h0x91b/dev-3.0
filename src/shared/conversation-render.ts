@@ -107,9 +107,14 @@ function renderTurn(
 	turn: ConversationTurn,
 	results: Map<string, ConversationEvent>,
 	options: RenderOptions,
-): string[] {
+): { lines: string[]; clipped: boolean } {
 	const limit = options.toolOutputLimit ?? DEFAULT_TOOL_OUTPUT_LIMIT;
 	const lines: string[] = [];
+	let clipped = false;
+	const excerpt = (text: string) => {
+		if (text.length > limit) clipped = true;
+		return clamp(text, limit);
+	};
 
 	lines.push(turn.trigger === "user" ? `## Turn ${turn.index}` : "## Before the first request");
 	lines.push("");
@@ -131,12 +136,12 @@ function renderTurn(
 		actions.push(`- ${describeToolCall(canonical)}`);
 		// A patch or a written file is the substance of the action, not its output.
 		if ((canonical.op === "file.patch" || canonical.op === "code.exec") && canonical.body) {
-			actions.push("```", clamp(canonical.body, limit), "```");
+			actions.push("```", excerpt(canonical.body), "```");
 		}
 		const result = event.tool?.callId ? results.get(event.tool.callId) : undefined;
 		const output = result?.tool?.output?.trim();
 		if (output && limit > 0) {
-			actions.push(result?.tool?.isError ? "  failed with:" : "  output:", "```", clamp(output, limit), "```");
+			actions.push(result?.tool?.isError ? "  failed with:" : "  output:", "```", excerpt(output), "```");
 		} else if (result?.tool?.isError) {
 			actions.push("  (failed)");
 		}
@@ -152,7 +157,7 @@ function renderTurn(
 		lines.push("**What it answered:**", "", answer.trim(), "");
 	}
 
-	return lines;
+	return { lines, clipped };
 }
 
 /** The first thing the user asked for, verbatim. Null when the session opened
@@ -175,6 +180,16 @@ export function firstUserRequest(parsed: ParsedConversation): string | null {
  * path: always available, for any source agent and any target.
  */
 export function renderHandoff(parsed: ParsedConversation, options: RenderOptions = {}): string {
+	return renderWithCoverage(parsed, options).text;
+}
+
+interface Retelling {
+	text: string;
+	/** The parser missed records, turns were dropped or some content did not fit. */
+	partial: boolean;
+}
+
+function renderWithCoverage(parsed: ParsedConversation, options: RenderOptions): Retelling {
 	const target = options.target ?? "markdown";
 	const results = resultsByCallId(conversationEvents(parsed));
 
@@ -191,7 +206,12 @@ export function renderHandoff(parsed: ParsedConversation, options: RenderOptions
 	if (dropped > 0) {
 		lines.push(`_The first ${dropped} of ${substantive.length} turns are omitted; the rest follow._`, "");
 	}
-	for (const turn of kept) lines.push(...renderTurn(turn, results, options));
+	let partial = parsed.fidelity.level === "partial" || dropped > 0;
+	for (const turn of kept) {
+		const rendered = renderTurn(turn, results, options);
+		partial ||= rendered.clipped;
+		lines.push(...rendered.lines);
+	}
 
 	lines.push(
 		"---",
@@ -203,7 +223,7 @@ export function renderHandoff(parsed: ParsedConversation, options: RenderOptions
 		for (const warning of parsed.fidelity.warnings) lines.push(`_⚠ ${warning}_`);
 	}
 
-	return `${lines.join("\n")}\n`;
+	return { text: `${lines.join("\n")}\n`, partial };
 }
 
 /**
@@ -224,21 +244,19 @@ const TAIL_TURN_STEPS = [60, 30, 15, 8, 4, 2, 1];
  * stated by the renderer itself, and a body still over the cap after one turn
  * ends with a marker rather than stopping mid-sentence with no notice.
  */
-function fitToLimit(parsed: ParsedConversation, limit: number, base: RenderOptions): string {
-	const render = (maxTurns: number): string => renderHandoff(parsed, { ...base, maxTurns });
-
+function fitToLimit(parsed: ParsedConversation, limit: number, base: RenderOptions): Retelling {
+	let text = "";
 	for (const maxTurns of TAIL_TURN_STEPS) {
-		const text = render(maxTurns);
-		if (text.length <= limit) return text;
+		const rendered = renderWithCoverage(parsed, { ...base, maxTurns });
+		if (rendered.text.length <= limit) return rendered;
+		text = rendered.text;
 	}
 
-	const text = render(1);
-	if (text.length <= limit) return text;
 	// Named from the transcript, not hardcoded: a Codex import must not be told to
 	// go look in Claude Code.
 	const agent = CONVERSATION_SOURCE_LABELS[parsed.source];
 	const marker = `\n…[${text.length - limit} more characters cut — the full conversation is still in ${agent}'s own transcript]\n`;
-	return `${text.slice(0, Math.max(0, limit - marker.length))}${marker}`;
+	return { text: `${text.slice(0, Math.max(0, limit - marker.length))}${marker}`, partial: true };
 }
 
 /**
@@ -255,7 +273,7 @@ export function renderImportedDescription(
 		// A description is a brief, not an archive: an imported conversation's
 		// tool output is worth a glance, never 2 KB per call.
 		toolOutputLimit: 400,
-	});
+	}).text;
 }
 
 /**
@@ -278,7 +296,7 @@ export const HANDOFF_FILE_LIMIT = 120_000;
 export function renderHandoffFile(
 	parsed: ParsedConversation,
 	options: { limit?: number; target?: RenderTarget } = {},
-): string {
+): Retelling {
 	return fitToLimit(parsed, options.limit ?? HANDOFF_FILE_LIMIT, {
 		target: options.target ?? "claude",
 		leadWithFirstRequest: true,

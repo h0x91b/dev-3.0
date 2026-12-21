@@ -83,6 +83,8 @@ interface TaskDockProps {
 	/** The task's record, for the panels "+" may open; a dev3 task also gets the wider default. */
 	task?: Task;
 	dev3?: boolean;
+	/** A chat sharing a task with a terminal always opens full width, with Session one click away. */
+	chatTab?: boolean;
 	/** The workspace pane's width, 0 before it is measured. A dev3 dock turns into a drawer below 1180 px. */
 	paneWidth?: number;
 }
@@ -107,11 +109,11 @@ export function dev3DockWidth(chosen: number | null, total: number): number {
  * panel itself: it publishes the body as the task's seat, and `TaskPanelInstances`
  * moves the open panels into it.
  */
-export default function TaskDock({ taskId, covered, canDock, task, dev3 = false, paneWidth = 0 }: TaskDockProps) {
+export default function TaskDock({ taskId, covered, canDock, task, dev3 = false, chatTab = false, paneWidth = 0 }: TaskDockProps) {
 	const t = useT();
 	const dock = useTaskDock(taskId);
 	const hidden = useTaskDockHidden();
-	const drawer = dev3 && paneWidth > 0 && paneWidth < DEV3_DRAWER_BELOW;
+	const drawer = chatTab || (dev3 && paneWidth > 0 && paneWidth < DEV3_DRAWER_BELOW);
 	const drawerOpen = useSyncExternalStore(subscribeTaskDocks, () => isTaskDockDrawerOpen(taskId));
 	const away = drawer ? !drawerOpen : hidden;
 	const registry = getTaskPanelsRegistry();
@@ -133,7 +135,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	const stripTabs = pinnedTab ? tabs.filter((tab) => tab !== pinnedTab) : tabs;
 	const active = resolveActiveTab(taskId, stripTabs.map((tab) => tab.def.id), dock.active);
 	// A lone panel needs no strip unless it is closable or "+" has more to open: then the strip carries them.
-	const showStrip = stripTabs.length > 1 || stripTabs.some((tab) => tab.def.closable !== false) || addable.length > 0;
+	const showStrip = chatTab || stripTabs.length > 1 || stripTabs.some((tab) => tab.def.closable !== false) || addable.length > 0;
 
 	const [owner] = useState(() => ({}));
 	const [body, setBody] = useState<HTMLDivElement | null>(null);

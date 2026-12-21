@@ -1,3 +1,5 @@
+import { setOwnHarnessEnabled } from "../harness-visibility";
+import { harnessSenderEnv } from "../harness-sender";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Project, ProjectSettingsUpdate, Task } from "../../shared/types";
 
@@ -78,6 +80,23 @@ describe("projects.settings.set", () => {
 		await expect(set({ projectId: "proj-1", key: "storageRoot", value: "elsewhere" })).rejects.toThrow(/home or project/);
 		await expect(set({ projectId: "proj-1", key: "name", value: "  " })).rejects.toThrow(/blank/);
 		expect(update).not.toHaveBeenCalled();
+	});
+
+	it("requires the current primary chat for coordinator-only switches", async ({ onTestFinished }) => {
+		setOwnHarnessEnabled(true);
+		onTestFinished(() => setOwnHarnessEnabled(false));
+		const owner = taskOf("coordinator")!;
+		const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
+		owner.task.harnessChats = [first, second].map((id) => ({ id, configId: "c", accountId: "a", accountLabel: "A" }));
+		owner.task.primaryChatId = second;
+		resolveTask.mockResolvedValue(owner);
+		const params = { projectId: "proj-1", key: "gitWorkflow", value: false, sourceTaskId: owner.task.id };
+		const claim = (id: string) => ({ ...params, sourceChatId: id, sourceChatProof: harnessSenderEnv(owner.task.id, id).DEV3_CHAT_PROOF });
+		await expect(set(params)).rejects.toThrow(/^project-setting-forbidden: /);
+		await expect(set(claim(first))).rejects.toThrow(/^project-setting-forbidden: /);
+		expect(update).not.toHaveBeenCalled();
+		await expect(set(claim(second))).resolves.toMatchObject({ value: false });
+		expect(update).toHaveBeenCalledTimes(1);
 	});
 
 	it("lets the user and coordinators change a switch, and refuses any other task", async () => {

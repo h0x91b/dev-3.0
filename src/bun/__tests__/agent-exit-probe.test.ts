@@ -1,3 +1,4 @@
+import { setOwnHarnessEnabled } from "../harness-visibility";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "../../shared/types";
 
@@ -55,6 +56,12 @@ beforeEach(() => {
 afterEach(() => stopAgentExitProbe());
 
 describe("agentExitDecision", () => {
+	it("does not mark a promoted chat exited when the former terminal process exits", ({ onTestFinished }) => {
+		setOwnHarnessEnabled(true);
+		onTestFinished(() => setOwnHarnessEnabled(false));
+		expect(agentExitDecision(task({ primaryChatId: "chat" }), "exited")).toBe("keep");
+	});
+
 	it("marks, keeps, clears or leaves a task alone according to the probed liveness", () => {
 		expect(agentExitDecision(task(), "exited"), "marks a candidate whose agent exited").toBe("mark");
 		expect(agentExitDecision(task({ agentExitedAt: FLAG }), "exited"), "keeps an existing mark while the agent stays exited").toBe("keep");

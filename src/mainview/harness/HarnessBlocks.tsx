@@ -1,4 +1,5 @@
 import { HarnessIcon } from "./HarnessIcon";
+import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { createContext, memo, type ReactNode, useContext, useEffect, useId, useState } from "react";
 import type { HarnessToolResult } from "../../shared/harness-conversation";
 import Tooltip from "../components/Tooltip";
@@ -277,7 +278,7 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 	return (
 		<>
 			{path && (
-				<TaskRefScopeContext.Provider value={{ projectId, taskId }}>
+				<TaskRefScopeContext.Provider value={{ projectId, taskId: harnessOwnerTaskId(taskId) }}>
 					<p className="min-w-0 text-xs">
 						<PathLink path={path}>
 							<span className="font-mono text-fg-2">{visibleApprovalText(path)}</span>

@@ -298,6 +298,7 @@ export interface PaneRunListing {
 	readonly screenReadableDetail: string;
 	readonly selfPaneId: string | null;
 	readonly panes: readonly PaneRunPaneLine[];
+	readonly chats?: readonly { agentHandle: string; main: boolean }[];
 	readonly runs: readonly PaneRunView[];
 }
 
@@ -322,6 +323,12 @@ export function renderPaneRunListing(listing: PaneRunListing): string {
 		lines.push(`  ${pane.index}. ${pane.paneId} ${pane.label}${marks.length ? ` [${marks.join(", ")}]` : ""}`);
 		if (pane.agentHandle) lines.push(`     message it: --agent ${pane.agentHandle}`);
 		else if (pane.agentHandleUnavailable) lines.push(`     no --agent handle: ${pane.agentHandleUnavailable}`);
+	}
+	if (listing.chats?.length) {
+		lines.push("", "dev3 chats:");
+		for (const [index, chat] of listing.chats.entries()) {
+			lines.push(`  dev3 ${index + 1} [${chat.main ? "main agent" : "extra agent"}]`, `     message it: --agent ${chat.agentHandle}`);
+		}
 	}
 	lines.push("", "runs:");
 	if (listing.runs.length === 0) {

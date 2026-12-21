@@ -166,6 +166,14 @@ describe("message — immediate (bare form)", () => {
 describe("message — --agent addresses one agent of the task", () => {
 	const HANDLE = encodeAgentHandle({ paneId: "%3", sessionId: null, paneToken: "gen-1", agentProcess: "303@Mon Oct 26 09:00:00 2026" });
 
+	it("accepts a dev3 chat handle for immediate and scheduled messages", async () => {
+		const agent = "dev3-aaaaaaaa-1111-2222-3333-444444444444";
+		mockSend.mockResolvedValue(okResp({ delivered: true, status: "held", taskId: "other", pending: 1 }));
+		await handleMessage(args(["review it"], { task: "seq:42", agent }), SOCKET, CTX);
+		await handleMessage(args(["review it"], { task: "seq:42", agent, in: "30m" }), SOCKET, CTX);
+		expect(mockSend.mock.calls.map(([, , params]) => params?.agentHandle)).toEqual([agent, agent]);
+	});
+
 	it("sends the handle along on both forms", async () => {
 		mockSend.mockResolvedValue(okResp({ delivered: true, status: "held", taskId: "other", pending: 1 }));
 		await handleMessage(args(["review it"], { task: "seq:42", agent: HANDLE }), SOCKET, CTX);

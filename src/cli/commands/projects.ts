@@ -1,3 +1,4 @@
+import { senderAgentParams } from "../sender-agent";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Project, SpacesFile } from "../../shared/types";
@@ -209,7 +210,7 @@ async function setSetting(args: ParsedArgs, socketPath: string, context: CliCont
 
 	const params: Record<string, unknown> = { projectId: settingsProjectId(args, context), key, value };
 	// The app decides who may change it: the user outside any task, or a coordinator.
-	if (context?.taskId) params.sourceTaskId = context.taskId;
+	if (context?.taskId) Object.assign(params, { sourceTaskId: context.taskId }, senderAgentParams(context));
 	const resp = await sendRequest(socketPath, "projects.settings.set", params, { timeoutMs: SETTINGS_TIMEOUT_MS });
 	if (!resp.ok) {
 		const error = resp.error ?? "";

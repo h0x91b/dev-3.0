@@ -22,6 +22,8 @@ export interface HarnessTurnRequest {
 	/** pi session id; the same id resumes the same session file. */
 	sessionId: string;
 	prompt: string;
+	/** Summarize a terminal retelling in one model call, outside the chat's session and without tools. */
+	summarizeHandoff?: true;
 	/** Images sent with `prompt` (pi's `PromptOptions.images`), checked by the host. */
 	images?: HarnessPromptImage[];
 	/** Compacts the session (pi's `AgentSession.compact`) instead of sending `prompt`; the user's `/compact`. */
@@ -50,6 +52,7 @@ export interface HarnessTurnRequest {
 	/** Installed extensions' agent parts (the trusted tier); the worker drops them on a `foreignCode` turn. */
 	trustedExtensions?: TrustedExtensionRef[];
 	appendSystemPrompt?: string[];
+	handoffSummary?: string;
 	/** The user's response style: sent as a conversation message when the context lacks it (`responseStyleExtension`). Omitted: none is sent. */
 	responseStyle?: HarnessResponseStyle;
 	/** Whether `prompt` answers the waiting `ask_user` question or goes beside it (`questionNoteExtension`). Omitted: no note. */

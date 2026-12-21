@@ -86,6 +86,8 @@ export interface ScheduledMessageAuthor {
  * `wrapAgentMessage` so the receiver knows who wrote it and how to reply.
  */
 export interface AgentMessageSource {
+	/** Originating native conversation when a terminal task has more than one agent. */
+	chatId?: string;
 	/** Sender task id (used to skip wrapping when a task messages itself). */
 	taskId: string;
 	/** Sender's stable `seq` — the reply address (`--task seq:<N>`) unless it is a variant. */

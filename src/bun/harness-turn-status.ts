@@ -2,6 +2,7 @@
  * Moves a harness task's card as its turns start and end (H4a, design D3), and puts right a card
  * left in Agent is Working by a turn that no longer runs. The mapping is `harness/board.ts`.
  */
+import { harnessChatId, harnessOwnerTaskId } from "../shared/harness-chats";
 import { harnessTaskDataDir } from "../shared/project-storage";
 import type { Project, Task } from "../shared/types";
 import { agentPromptLedger } from "./agent-prompt-ledger";
@@ -18,6 +19,12 @@ import { raiseTurnAttention } from "./turn-attention";
 
 const log = createLogger("harness-turn-status");
 
+function ownsCard(task: Task, key: string): boolean {
+	const id = harnessChatId(key);
+	if (!id) return isDev3Variant(task);
+	return isOwnHarnessEnabled() && task.primaryChatId === id && !!task.harnessChats?.some((chat) => chat.id === id && chat.handoff?.state !== "preparing");
+}
+
 async function applyMove(project: Project, task: Task, change: HarnessTurnChange): Promise<void> {
 	if (change.kind !== "idle") recordTaskActivity(task.id);
 	const move = harnessBoardMove(change, task.status);
@@ -33,10 +40,10 @@ async function applyMove(project: Project, task: Task, change: HarnessTurnChange
 /** Applies one turn change to the task's card, in arrival order with its other board moves. */
 export function applyHarnessTurnChange(ids: { projectId: string; taskId: string }, change: HarnessTurnChange): Promise<void> {
 	return agentPromptLedger
-		.run(ids.taskId, async () => {
+		.run(harnessOwnerTaskId(ids.taskId), async () => {
 			const project = await data.getProject(ids.projectId);
-			const task = await data.getTask(project, ids.taskId);
-			if (isDev3Variant(task)) await applyMove(project, task, change);
+			const task = await data.getTask(project, harnessOwnerTaskId(ids.taskId));
+			if (ownsCard(task, ids.taskId)) await applyMove(project, task, change);
 		})
 		.catch((error) => log.warn("Could not move a harness task's card", { taskId: ids.taskId.slice(0, 8), change: change.kind, error: String(error) }));
 }
@@ -45,12 +52,12 @@ export function applyHarnessTurnChange(ids: { projectId: string; taskId: string 
 export async function reconcileHarnessTask(ids: { projectId: string; taskId: string }, dev3Home = DEV3_HOME): Promise<void> {
 	if (!isOwnHarnessEnabled()) return;
 	try {
-		await agentPromptLedger.run(ids.taskId, async () => {
+		await agentPromptLedger.run(harnessOwnerTaskId(ids.taskId), async () => {
 			const project = await data.getProject(ids.projectId);
-			const task = await data.getTask(project, ids.taskId);
-			if (!isDev3Variant(task) || task.status !== "in-progress") return;
+			const task = await data.getTask(project, harnessOwnerTaskId(ids.taskId));
+			if (!ownsCard(task, ids.taskId) || task.status !== "in-progress") return;
 			// Read in the queue: a turn that took the lock meanwhile has its own moves behind this one.
-			const idle = harnessIdleState(harnessTaskDataDir(dev3Home, project, task.id));
+			const idle = harnessIdleState(harnessTaskDataDir(dev3Home, project, ids.taskId));
 			if (idle) await applyMove(project, task, idle);
 		});
 	} catch (error) {

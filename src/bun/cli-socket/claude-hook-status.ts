@@ -1,3 +1,4 @@
+import { primaryChat } from "../harness-sender";
 import { CLAUDE_TOOL_STATUS_EVENTS, type ClaudeToolStatusEvent } from "../../shared/claude-status-hook";
 import { hookEventStartsTurn, hookMoveKeepsCustomColumn } from "../../shared/agent-hooks";
 import { claudeApprovals } from "../claude-approval-state";
@@ -20,7 +21,7 @@ export function scheduleClaudeBackgroundExpiry(taskId: string, projectId: string
 		void claudeApprovals.run(taskId, async () => {
 			const { task } = await resolveTaskFromParams({ taskId, projectId });
 			const target = claudeApprovals.expireStale(task.id, task.status);
-			if (target && target !== task.status) {
+			if (!primaryChat(task) && target && target !== task.status) {
 				await moveTask({ taskId: task.id, projectId: task.projectId, newStatus: target, keepCustomColumn: hookMoveKeepsCustomColumn(false, target), ifStatus: task.status });
 			}
 		}).then(
@@ -44,7 +45,7 @@ export const applyClaudeHookStatus: Handler = (params) => claudeApprovals.run(St
 			sessionId,
 			agentId: typeof params.agentId === "string" && params.agentId ? params.agentId : undefined,
 		});
-		if (!target) return task;
+		if (!target || primaryChat(task)) return task;
 		const keepCustomColumn = hookMoveKeepsCustomColumn(hookEventStartsTurn(event), target);
 		if (target === task.status && (keepCustomColumn || task.customColumnId == null)) return task;
 		if (heldForOtherPane(task, target, [sessionId ?? null], event)) return task;

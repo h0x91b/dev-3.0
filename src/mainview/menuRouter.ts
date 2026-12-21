@@ -1,3 +1,4 @@
+import { activeDockKey } from "./task-panels/dock-store";
 import { api } from "./rpc";
 import { startClosePanePicker } from "./close-pane-picker";
 import { openAgentTrafficLog } from "./agent-traffic-events";
@@ -265,7 +266,7 @@ export async function handleMenuAction(action: string, ctx: AppActionContext): P
 			// Close Pane opens the two-step visual picker (overlay in TaskTerminal),
 			// matching the toolbar button. Desktop-only menu → no narrow fallback.
 			const taskId = currentTaskId(ctx.state);
-			if (!taskId) return;
+			if (!taskId || activeDockKey(taskId) !== taskId) return;
 			startClosePanePicker(taskId);
 			return;
 		}
@@ -281,7 +282,7 @@ export async function handleMenuAction(action: string, ctx: AppActionContext): P
 		case "term-layout-main-v":
 		case "term-layout-cycle": {
 			const taskId = currentTaskId(ctx.state);
-			if (!taskId) return;
+			if (!taskId || activeDockKey(taskId) !== taskId) return;
 			const paneAction = PANE_ACTION_MAP[action];
 			try {
 				await api.request.taskPaneAction({ taskId, action: paneAction });

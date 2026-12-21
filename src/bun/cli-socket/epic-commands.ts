@@ -1,3 +1,4 @@
+import { primarySender } from "../harness-sender";
 import type { Epic } from "../../shared/types";
 import { EPIC_CREATE_FORBIDDEN_PREFIX, isCoordinatorTask } from "../../shared/types";
 import * as epicsData from "../epics-data";
@@ -15,11 +16,11 @@ async function pushEpicsUpdated(): Promise<void> {
  * registry; any other agent attaches existing epics. Keeps a swarm of agents
  * from flooding everyone's pickers.
  */
-async function assertMayCreateEpic(sourceTaskId: unknown): Promise<void> {
-	const ref = typeof sourceTaskId === "string" ? sourceTaskId.trim() : "";
+async function assertMayCreateEpic(params: Record<string, unknown>): Promise<void> {
+	const ref = typeof params.sourceTaskId === "string" ? params.sourceTaskId.trim() : "";
 	if (!ref) return;
 	const found = await resolveTaskAcrossProjects(ref);
-	if (found && isCoordinatorTask(found.task)) return;
+	if (found && isCoordinatorTask(found.task) && await primarySender(found.task, params)) return;
 	throw new Error(
 		`${EPIC_CREATE_FORBIDDEN_PREFIX}Only the user or a coordinator task can create an epic. Attach an existing one instead: "dev3 epic list", then "dev3 task update --epic <name|id>".`,
 	);
@@ -40,7 +41,7 @@ export const epicHandlers: Record<string, Handler> = {
 	},
 
 	"epic.create": async (params): Promise<Epic> => {
-		await assertMayCreateEpic(params.sourceTaskId);
+		await assertMayCreateEpic(params);
 		const epic = await epicsData.createEpic(String(params.name ?? ""), stringParam(params, "color"));
 		await pushEpicsUpdated();
 		return epic;

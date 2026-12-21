@@ -20,7 +20,7 @@ export type HandoffJobResult =
 	| { kind: "none" }
 	| { kind: "unchanged" }
 	| { kind: "preview"; preview: HandoffPreview; fingerprint: TranscriptFingerprint }
-	| { kind: "render"; preview: HandoffPreview; text: string };
+	| { kind: "render"; preview: HandoffPreview; text: string; partial: boolean };
 
 function previewOf(conversation: ParsedConversation): HandoffPreview {
 	return {
@@ -48,5 +48,5 @@ export function executeHandoffJob(job: HandoffJob): HandoffJobResult {
 
 	const preview = previewOf(newest.conversation);
 	if (job.kind === "preview") return { kind: "preview", preview, fingerprint: newest.fingerprint };
-	return { kind: "render", preview, text: renderHandoffFile(newest.conversation, { target: job.target }) };
+	return { kind: "render", preview, ...renderHandoffFile(newest.conversation, { target: job.target }) };
 }

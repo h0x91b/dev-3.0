@@ -1,3 +1,5 @@
+> Partly superseded on 2026-12-21 by [same-task-harness-chats](same-task-harness-chats.md). An added dev3 chat keeps its plain text draft across reloads in the same window.
+
 # Recall a pending steer by taking it out of pi's own queue
 
 ## Context

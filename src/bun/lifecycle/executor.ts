@@ -61,6 +61,7 @@ import * as repoConfig from "../repo-config";
 import { isTaskSoundEnabled, type TaskSoundStatus } from "../../shared/task-sound-statuses";
 import { loadSettingsSync } from "../settings";
 import { getUserShell } from "../shell-env";
+import { harnessConversationKey } from "../../shared/harness-chats";
 import { forgetDev3TaskEnv } from "../harness-task-env";
 import { killProcessTree, signalPids } from "../process-reaper";
 import { stopOpenCodeServers } from "../opencode-server";
@@ -553,6 +554,7 @@ async function prepareTask(
 		const harness = isDev3Variant(task);
 		// Started or reopened: messages queued for it may go out again (a teardown held them).
 		if (harness) reopenHarnessTask(task.id);
+		for (const chat of task.harnessChats ?? []) reopenHarnessTask(harnessConversationKey(task.id, chat.id));
 		if (!effect.isReopen && !harness) {
 			await preparationStep(task, effect.runId, "resolving-config", "checkAgentInstalled", () => (
 				assertLaunchAgentsInstalled([{ agentId: launch.agentId, configId: launch.configId }])
@@ -1199,7 +1201,9 @@ function prStatusUnchanged(task: Task, payload: { prNumber?: number; prUrl?: str
 
 /** A harness task woken from hibernation takes messages again, and sends what its teardown left queued. */
 function liftHarnessHoldOnWake(task: Task, patch: Partial<Task> | undefined): void {
-	if (patch?.hibernated === false && isDev3Variant(task)) wakeHarnessTask({ projectId: task.projectId, taskId: task.id });
+	if (patch?.hibernated !== false) return;
+	if (isDev3Variant(task)) wakeHarnessTask({ projectId: task.projectId, taskId: task.id });
+	for (const chat of task.harnessChats ?? []) wakeHarnessTask({ projectId: task.projectId, taskId: harnessConversationKey(task.id, chat.id) });
 }
 
 export async function executeLifecycleEffect(
@@ -1366,6 +1370,14 @@ export async function executeLifecycleEffect(
 		case "destroyTaskPty":
 			// A harness turn writes into the worktree from its worker: it ends before anything below removes it.
 			if (isDev3Variant(ctx.sourceTask)) await stopHarnessTaskTurn(ctx.sourceTask.id);
+			if (ctx.sourceTask.harnessChats?.length) {
+				const { cancelChatHandoff } = await import("../rpc-handlers/harness-chats");
+				await Promise.all(ctx.sourceTask.harnessChats.map((chat) => {
+					const key = harnessConversationKey(ctx.sourceTask.id, chat.id);
+					cancelChatHandoff(key);
+					return stopHarnessTaskTurn(key);
+				}));
+			}
 			// Routed by the task's own backend identity, not by whatever happens to be
 			// in memory: teardown must stop the tree this task actually owns and touch
 			// no session — of either backend — belonging to anything else.

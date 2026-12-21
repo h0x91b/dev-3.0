@@ -424,6 +424,7 @@ export interface ConversationDeps {
 export interface HarnessTurnContext {
 	taskEnv?: Record<string, string>;
 	appendSystemPrompt?: string[];
+	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;
 }
 

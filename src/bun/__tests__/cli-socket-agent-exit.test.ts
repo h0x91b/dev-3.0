@@ -1,3 +1,6 @@
+import { noteAgentLaunched, resetAgentSessionRecordsForTests } from "../agent-session-receipts";
+import { moveTask, pushCliAttention } from "../rpc-handlers";
+import { setOwnHarnessEnabled } from "../harness-visibility";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "../../shared/types";
 
@@ -15,6 +18,7 @@ vi.mock("../agent-terminal-prompt-log", () => ({ recordTerminalPromptSubmission:
 vi.mock("../rate-limit-monitor", () => ({ forgetClaudeSessionDump: vi.fn() }));
 vi.mock("../task-sessions", () => ({ rememberTaskSession: vi.fn() }));
 vi.mock("../extra-agent-exit", () => ({ recordAgentTurnEvent: vi.fn(), paneTurnOpen: vi.fn(() => false) }));
+vi.mock("../main-agent", () => ({ invalidateMainAgentChoices: vi.fn() }));
 vi.mock("../cli-agent-exit", () => ({ exitCliAgent: vi.fn(async () => ({ outcome: "scheduled" })) }));
 
 import { agentHandlers } from "../cli-socket/agent-commands";
@@ -38,6 +42,24 @@ beforeEach(() => {
 });
 
 describe("turn reports that feed `dev3 agent exit`", () => {
+	it("preserves terminal receipts and session capture without letting its Stop, failure or exit move the primary chat", async ({ onTestFinished }) => {
+		setOwnHarnessEnabled(true);
+		onTestFinished(() => setOwnHarnessEnabled(false));
+		fixtures.task.primaryChatId = "chat";
+		noteAgentLaunched(base.taskId, SESSION, { startReceipts: true });
+		onTestFinished(resetAgentSessionRecordsForTests);
+		const params = { ...base, sessionId: SESSION, paneId: "%5" };
+		await agentHandlers["agent.sessionStarted"]!(params);
+		await agentHandlers["task.claudeTurnEnded"]!({ ...params, stopTarget: "review-by-user" });
+		expect(recordAgentTurnEvent).toHaveBeenCalledWith(fixtures.task, "%5", "Stop", SESSION);
+		await agentHandlers["task.agentHook"]!({ ...params, harness: "codex", event: "Stop", approvalHold: "Approve" });
+		expect(capturePaneSession).toHaveBeenCalled();
+		await expect(agentHandlers["task.claudeStopFailure"]!({ ...params, error: "rate_limit" })).resolves.toMatchObject({ moved: false });
+		await expect(agentHandlers["agent.exited"]!({ ...params, exitCode: 143 })).resolves.toEqual({ moved: false });
+		expect(moveTask).not.toHaveBeenCalled();
+		expect(pushCliAttention).not.toHaveBeenCalled();
+	});
+
 	it("records a Claude Stop from a pane, but not a session end or a report with no pane", async () => {
 		await agentHandlers["task.claudeTurnEnded"]!({ ...base, sessionId: SESSION, paneId: "%5" });
 		expect(recordAgentTurnEvent).toHaveBeenCalledWith(fixtures.task, "%5", "Stop", SESSION);

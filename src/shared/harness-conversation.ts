@@ -1,3 +1,4 @@
+import type { ChatHandoff } from "./harness-chats";
 import type { HarnessSignInKind } from "./harness-accounts";
 
 /**
@@ -488,6 +489,7 @@ export type HarnessSteerRecall = { status: "recalled"; message: HarnessQueuedMes
 export const MAX_RUN_STARTS = 50;
 
 export interface HarnessConversation {
+	handoff?: ChatHandoff & { summary?: string };
 	/** The newest messages only, oldest first. */
 	messages: HarnessTranscriptMessage[];
 	/** Older messages exist that `messages` leaves out. */

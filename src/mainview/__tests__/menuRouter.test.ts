@@ -1,3 +1,5 @@
+import { harnessConversationKey } from "../../shared/harness-chats";
+import { setTaskDockSeat } from "../task-panels/dock-store";
 import { describe, expect, it, vi } from "vitest";
 import { BROWSER_HANDLED_ACTIONS, handleMenuAction } from "../menuRouter";
 import { registerBoardViewCommandHandler, resetBoardViewCommandsForTests } from "../board-views/view-commands";
@@ -49,6 +51,21 @@ describe("handleMenuAction — term-close-pane", () => {
 		window.removeEventListener("dev3:closePanePicker", listener);
 		expect(listener).toHaveBeenCalledTimes(1);
 		expect((listener.mock.calls[0][0] as CustomEvent).detail).toEqual({ taskId: "task-42" });
+	});
+
+	it("leaves the hidden tmux layout untouched while a chat has the workspace", async () => {
+		const key = harnessConversationKey("task-42", "example");
+		const owner = {};
+		const listener = vi.fn();
+		window.addEventListener("dev3:closePanePicker", listener);
+		setTaskDockSeat(key, owner, null);
+		try {
+			await handleMenuAction("term-close-pane", taskCtx);
+			expect(listener).not.toHaveBeenCalled();
+		} finally {
+			setTaskDockSeat(key, owner, undefined);
+			window.removeEventListener("dev3:closePanePicker", listener);
+		}
 	});
 
 	it("is a no-op when no task is focused", async () => {

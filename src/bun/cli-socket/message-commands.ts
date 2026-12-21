@@ -9,8 +9,9 @@ import {
 import { senderEvidenceOf } from "../sender-evidence";
 import { requireExternalSender } from "../external-senders";
 import { toScheduledMessageListing } from "../../shared/scheduled-message-listing";
-import { LEGACY_AGENT_HANDLE_PREFIX, decodeAgentHandle } from "../../shared/agent-handle";
-import type { AgentMessageSource, ScheduledMessageAuthor } from "../../shared/types";
+import { LEGACY_AGENT_HANDLE_PREFIX, chatAgentHandle, chatIdFromHandle, decodeAgentHandle } from "../../shared/agent-handle";
+import { hasChat, sendingChatId } from "../harness-sender";
+import type { AgentMessageSource, ScheduledMessageAuthor, ScheduledMessageTarget, Task } from "../../shared/types";
 import { type Handler, withSenderVariant } from "./shared";
 import { messageVariantIndex, resolveAgentMessageSource, resolveTaskFromParams, withSenderAgent } from "./task-resolution";
 import { absolutizeSenderPaths } from "../path-refs-agent";
@@ -20,20 +21,25 @@ import { absolutizeSenderPaths } from "../path-refs-agent";
  * Refused outright, with nothing sent, when the handle is malformed or this
  * platform cannot verify an agent: an explicit address never degrades to the task.
  */
-function addressedAgent(params: Record<string, unknown>): ScheduledMessageAuthor | null {
-	if (params.agentHandle === undefined || params.agentHandle === null) return null;
+function addressedAgent(task: Task, params: Record<string, unknown>): { author: ScheduledMessageAuthor | null; target?: ScheduledMessageTarget } {
+	if (params.agentHandle == null) return { author: null };
+	const chatId = typeof params.agentHandle === "string" ? chatIdFromHandle(params.agentHandle.trim()) : undefined;
+	if (chatId) {
+		if (!hasChat(task, chatId)) throw new Error("--agent: this dev3 conversation is unavailable on this task. Nothing was sent.");
+		return { author: null, target: { kind: "pane", paneId: chatAgentHandle(chatId) } };
+	}
 	if (process.platform === "win32") throw new Error(`--agent: ${AGENT_IDENTITY_UNSUPPORTED_DETAIL}. Nothing was sent.`);
 	if (typeof params.agentHandle === "string" && params.agentHandle.trim().startsWith(LEGACY_AGENT_HANDLE_PREFIX)) {
 		throw new Error("--agent: that handle was written by an older dev3 and is no longer accepted. Copy the agent's current handle from `dev3 pane list --task <id>`. Nothing was sent.");
 	}
 	const author = typeof params.agentHandle === "string" ? decodeAgentHandle(params.agentHandle) : null;
 	if (!author) throw new Error("--agent: not an agent handle. Copy one from `dev3 pane list --task <id>`. Nothing was sent.");
-	return author;
+	return { author };
 }
 
 /** The sender, stamped with its agent, plus why replies cannot reach that agent when they cannot. */
-async function stampedSource(params: Record<string, unknown>, targetTaskId: string): Promise<AgentMessageSource | null> {
-	const source = await resolveAgentMessageSource(params, targetTaskId);
+async function stampedSource(params: Record<string, unknown>, targetTaskId: string, mode: "immediate" | "scheduled"): Promise<AgentMessageSource | null> {
+	const source = await resolveAgentMessageSource(params, targetTaskId, mode);
 	return source ? withSenderAgent(source, params) : null;
 }
 
@@ -58,9 +64,9 @@ export const messageHandlers: Record<string, Handler> = {
 		const externalSender = params.asSender === undefined ? null : requireExternalSender(params.asSender);
 		if (externalSender && params.sourceTaskId) throw new Error("--as-sender cannot be used from inside a task worktree.");
 		if (externalSender && params.agentHandle != null) throw new Error("--as-sender cannot be combined with --agent: a sender's message goes to the task's main agent.");
-		const author = addressedAgent(params);
-		const source = externalSender ? null : await stampedSource(params, task.id);
-		const delivery = await sendMessageImmediately(task, await absolutizeSenderPaths(text, source, project.id), null, source, { subject, author, externalSender });
+		const { author, target } = addressedAgent(task, params);
+		const source = externalSender ? null : await stampedSource(params, task.id, "immediate");
+		const delivery = await sendMessageImmediately(task, await absolutizeSenderPaths(text, source, project.id), target ?? null, source, { subject, author, externalSender });
 		return {
 			delivered: true,
 			status: delivery.status,
@@ -85,16 +91,18 @@ export const messageHandlers: Record<string, Handler> = {
 		// Same gate as the immediate send: a delay changes nothing about the subject.
 		const subject = requireMessageSubject(params.subject, text);
 		if (params.asSender !== undefined) throw new Error("--as-sender cannot be combined with --in or --at.");
-		const addressed = addressedAgent(params);
+		const { author: addressed, target } = addressedAgent(task, params);
 		if (addressed) {
 			// Refused now, while the sender is listening, not hours later at fire time.
 			const live = await resolveScheduledMessageAuthorPane(task, addressed);
 			if (!live.ok) throw new Error(`Could not schedule the message — ${live.detail}.`);
 		}
-		const source = await stampedSource(params, task.id);
+		const source = await stampedSource(params, task.id, "scheduled");
 		// An explicit `--agent` wins; otherwise only a self-reminder is bound to its
 		// author, since a message for another task is addressed to its main agent.
-		const author = addressed ?? (params.sourceTaskId === task.id
+		const ownChat = params.sourceTaskId === task.id ? sendingChatId(task, params) : undefined;
+		const pinned = target ?? (!addressed && ownChat ? { kind: "pane" as const, paneId: chatAgentHandle(ownChat) } : undefined);
+		const author = addressed ?? (!pinned && params.sourceTaskId === task.id
 			? await captureScheduledMessageAuthor(
 				task,
 				typeof params.sourcePaneId === "string" ? params.sourcePaneId : null,
@@ -102,7 +110,7 @@ export const messageHandlers: Record<string, Handler> = {
 				senderEvidenceOf(params),
 			)
 			: null);
-		const updated = await scheduleMessageCore(project, task, { text: await absolutizeSenderPaths(text, source, project.id), at, source, subject, author });
+		const updated = await scheduleMessageCore(project, task, { text: await absolutizeSenderPaths(text, source, project.id), at, source, subject, author, ...(pinned ? { target: pinned } : {}) });
 		const queue = updated.scheduledMessages ?? [];
 		// Appended under the tasks-file lock, so the returned queue ends with ours.
 		const messageId = queue[queue.length - 1]?.id;

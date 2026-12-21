@@ -1,3 +1,4 @@
+import { senderAgentParams } from "../sender-agent";
 import type { CliResponse, Epic } from "../../shared/types";
 import { EPIC_CREATE_FORBIDDEN_PREFIX, EPIC_REF_INVALID_PREFIX } from "../../shared/types";
 import { CLI_EXIT_CODE_EPIC_CREATE_FORBIDDEN, CLI_EXIT_CODE_EPIC_REF_INVALID } from "../../shared/cli-exit-codes";
@@ -59,7 +60,7 @@ async function createEpic(args: ParsedArgs, socketPath: string, context: CliCont
 	const color = flagValue(args, "color");
 	if (color) params.color = color;
 	// The app decides who may create: the user outside any task, or a coordinator.
-	if (context?.taskId) params.sourceTaskId = context.taskId;
+	if (context?.taskId) Object.assign(params, { sourceTaskId: context.taskId }, senderAgentParams(context));
 	const resp = await sendRequest(socketPath, "epic.create", params);
 	if (!resp.ok) exitEpicRequestFailed(resp, "Failed to create epic");
 	const epic = resp.data as Epic;
