@@ -31,7 +31,7 @@
  *    `src/shared/agent-prompt-delivery.ts`.
  */
 
-import type { HarnessAgentMessagePart } from "../shared/harness-conversation";
+import type { HarnessInboxOrigin } from "../shared/harness-conversation";
 import type { ScheduledMessageAuthor, ScheduledMessageTarget, Task } from "../shared/types";
 import {
 	AGENT_PROMPT_HELD_BEHIND_PROMPT,
@@ -121,8 +121,8 @@ export async function deliverAgentPrompt(
 		author?: ScheduledMessageAuthor | null;
 		/** Lets the agent's tool hook take a held message instead of the pane (tmux only). */
 		hook?: Pick<HookDeliverable, "text" | "delivered" | "notice">;
-		/** Another agent's message, as recorded at delivery: the harness view's only source of its sender. */
-		harnessOrigin?: HarnessAgentMessagePart;
+		/** Explicit user origin or the other agent's recorded message. */
+		harnessOrigin?: HarnessInboxOrigin;
 		/**
 		 * The caller's {@link routesToHarness} verdict, which it sized `prompt` for: a body left whole for a
 		 * conversation must never be typed into a terminal instead. Asked here when absent.
@@ -187,7 +187,7 @@ async function deliverHarnessPrompt(
 	prompt: string,
 	target: ScheduledMessageTarget,
 	epilogue: AgentPromptEpilogue | undefined,
-	origin: HarnessAgentMessagePart | undefined,
+	origin: HarnessInboxOrigin | undefined,
 	chatId?: string,
 ): Promise<AgentPromptDelivery> {
 	if (chatId && !hasChat(task, chatId)) return { status: "not-delivered", reason: "pane-absent", detail: "this dev3 conversation is unavailable on this task" };

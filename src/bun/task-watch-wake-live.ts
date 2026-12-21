@@ -73,7 +73,7 @@ export function harnessWakeState(project: Project, task: Task): "idle" | "busy" 
 		const dir = harnessTaskDataDir(DEV3_HOME, project, harnessConversationKey(task.id, primaryChat(task) ?? null));
 		if (runLockLive(dir)) return "busy";
 		const ledger = readLedger(dir);
-		if (pendingQuestion(ledger) || pendingApproval(ledger) || lastRunHeld(ledger)) return "waiting-on-user";
+		if (pendingQuestion(ledger) || pendingApproval(ledger) || lastRunHeld(ledger, dir)) return "waiting-on-user";
 		return "idle";
 	} catch {
 		return "unknown";

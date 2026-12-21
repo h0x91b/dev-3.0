@@ -20,7 +20,7 @@ import type {
 	HarnessUsage,
 	HarnessModelRef,
 	HarnessStreamBlock,
-	HarnessAgentMessagePart,
+	HarnessInboxOrigin,
 	HarnessApproval,
 	HarnessApprovalBinding,
 	HarnessApprovalCall,
@@ -721,7 +721,7 @@ export class HarnessConversations {
 			items.push(steer.agent ?? { id, kind: "steer", text: clip(steer.typed, QUEUE_ROW_CHARS), images: steer.images, pastes: steer.pastes });
 		}
 		const idle = !entry;
-		const view: HarnessQueue = { items, together: readQueueSettings(dir).together, held: idle && lastRunHeld(ledger), waitsFor: null };
+		const view: HarnessQueue = { items, together: readQueueSettings(dir).together, held: idle && lastRunHeld(ledger, dir), waitsFor: null };
 		// A run beside a waiting question carries it on its run-start: the queue still waits for the answer.
 		if (pendingQuestion(ledger)) return { ...view, waitsFor: "question" };
 		if (!idle) return view;
@@ -1037,7 +1037,7 @@ export class HarnessConversations {
 		project: StorageProject & { id: string },
 		task: ConversationTask,
 		text: string,
-		options: { first?: boolean; origin?: HarnessAgentMessagePart; hold?: boolean } = {},
+		options: { first?: boolean; origin?: HarnessInboxOrigin; hold?: boolean } = {},
 	): { id: string } {
 		this.assertEnabled();
 		if (!options.hold && this.closing.has(task.id)) throw new Error("This harness task is being stopped: it takes no messages");
@@ -1088,7 +1088,7 @@ export class HarnessConversations {
 			const parked = pendingApproval(ledger);
 			if (parked && !(await this.approvalExpiry(parked, task))) return;
 			// Reopening the view, or restarting dev3, after a Stop must not start the queue the user stopped.
-			if ((options.quiet || options.respectHold) && lastRunHeld(ledger)) return;
+			if ((options.quiet || options.respectHold) && lastRunHeld(ledger, this.dir(project, task.id))) return;
 			// A task deleted meanwhile, or a board that cannot be read: nothing to send to.
 			const live = await this.deps.liveTask(ids).catch(() => null);
 			if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id)) return;
@@ -1478,7 +1478,7 @@ export class HarnessConversations {
 		let settle: () => void = () => {};
 		const entry: TaskTurn = { lease, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), steers: new Map() };
 		entry.retry = options.retry;
-		if (!inboxIds && !approval && !compact && !edit && !options.answers && !options.retry) entry.input = { text: typed, images, pastes };
+		if (!approval && !compact && !edit && !options.answers && !options.retry) entry.input = { text: typed, images, pastes };
 		this.turns.set(task.id, entry);
 		const release = () => {
 			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);

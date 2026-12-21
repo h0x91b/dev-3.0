@@ -4,7 +4,7 @@
  */
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
-import type { HarnessAgentMessagePart, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
+import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -173,7 +173,7 @@ async function harnessTask(params: { projectId: string; taskId: string }): Promi
 export async function enqueueHarnessPrompt(
 	task: Task,
 	text: string,
-	options: { first?: boolean; origin?: HarnessAgentMessagePart; chatId?: string } = {},
+	options: { first?: boolean; origin?: HarnessInboxOrigin; chatId?: string } = {},
 ): Promise<{ id: string }> {
 	const { chatId, ...delivery } = options;
 	const { project, task: fresh } = await harnessTask({ projectId: task.projectId, taskId: harnessConversationKey(task.id, chatId) });

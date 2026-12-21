@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HarnessPromptImage, HarnessRecovery, HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { readInboxLog } from "./inbox";
+import { splitRecordedPrompt } from "./user-parts";
 import { pidAlive } from "./lock";
 import { sessionStamp } from "./continuation";
 import { composePrompt } from "./prompt-pastes";
@@ -66,10 +68,28 @@ function failureReason(end: Extract<LedgerRecord, { type: "run-end" }> | undefin
 	return transientFailure(error) ? "provider" : "failed";
 }
 
+/** A mixed batch can continue only as stored history. Never infer authorship from prompt text. */
+function humanTurn(dir: string, inbox: string[], steers: string[], point: ContinuationPoint, recent: HarnessTranscriptMessage[]): boolean {
+	const delivered = point.steers ?? [];
+	if (delivered.length !== steers.length || delivered.some((id, i) => id !== steers[i])) return false;
+	if (!inbox.length && !steers.length) return true;
+	const users = recent.filter(m => m.role === "user");
+	if (users.length !== steers.length + 1 || users[0].id !== point.entryId) return false;
+	const log = readInboxLog(dir);
+	let human = !inbox.length;
+	for (const [index, ids] of [inbox, ...steers.map(id => [id])].entries()) {
+		if (!ids.length) continue;
+		const records = ids.flatMap(id => log.get(id) ?? []);
+		if (records.length !== ids.length || !splitRecordedPrompt(users[index].text, records)) return false;
+		if (records.some(r => !r.origin && (r.user === true || r.human === true))) human = true;
+	}
+	return human;
+}
+
 export function recoveryFor(dir: string, records: LedgerRecord[], messages: HarnessTranscriptMessage[], bootFile?: string | null) {
 	const run = latestRun(records);
 	if (!run) return null;
-	const { start, end, marked, last, retries, steered } = run;
+	const { start, end, marked, last, retries, steers } = run;
 	if (end?.stoppedBy || marked("cancelled") || marked("completed") || end?.outcome === "refused" || end?.extension || end?.parked || end?.question) return null;
 	if (end && end.outcome !== "interrupted" && end.outcome !== "error" && !end.stopCause) return null;
 
@@ -86,8 +106,8 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 		user.text !== (input.pastes.length ? composePrompt(input.text, input.pastes).prompt : input.text) ||
 		(user.images?.length ?? 0) !== input.images.length
 	)));
-	const needsUser = start.continuation || start.reviewOnly || mismatched || steered || start.inbox?.length || start.question || pendingApproval(records) || pendingQuestion(records);
-	const ambiguous = needsUser || marked("partial") ||
+	const needsUser = start.continuation || start.reviewOnly || mismatched || start.question || pendingApproval(records) || pendingQuestion(records);
+	const ambiguous = needsUser || steers.length || start.inbox?.length || marked("partial") ||
 		recent.some((m) => m !== user && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
 	const action = !ambiguous && (user || input) ? "retry" : "review";
 	const reason = failureReason(end, marked("shutdown"));
@@ -103,7 +123,8 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 	const point = boundary?.point;
 	const idle = Date.now() - Math.max(since, pulse ? Date.parse(pulse) : since, boundary ? Date.parse(boundary.at) : since);
 	const continuation = bootFile && orphan && !needsUser && marked("partial") && !marked("failed") &&
-		point?.file && sessionStamp(bootFile) === point.file && (!user || user.id === point.entryId) ? point : undefined;
+		point?.file && sessionStamp(bootFile) === point.file && (!user || user.id === point.entryId) &&
+		humanTurn(dir, start.inbox ?? [], steers, point, recent) ? point : undefined;
 	const automatic = (!!continuation || action === "retry") && idle >= 0 && idle <= RECOVERY_WINDOW_MS && !!input && !marked("blocked") && reason !== "shutdown" && (orphan || workerLost || reason === "provider") &&
 		Number.isSafeInteger(due) && due - Date.now() <= 2_147_483_647 && age >= 0 && Number.isInteger(attempt) && attempt >= 1 && attempt <= MAX_RETRIES;
 	const plan: RetryPlan = {

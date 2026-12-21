@@ -103,6 +103,9 @@ export interface HarnessAgentMessagePart {
 	body: string;
 }
 
+/** Known sender of a delivered prompt. Absence is never evidence of a human sender. */
+export type HarnessInboxOrigin = "user" | HarnessAgentMessagePart;
+
 /**
  * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
  * delivered that message; text that merely looks like an envelope stays `text`.

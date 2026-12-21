@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type HarnessComposerAccount, type HarnessConversationEvent, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES } from "../../../shared/harness-conversation";
 import { harnessConversationKey } from "../../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../../shared/project-storage";
+import { composePrompt } from "../prompt-pastes";
 import { sessionStamp, worktreeIdentity } from "../continuation";
 import { DEV3_MODE_NEVER_ASK, dev3ConfigId } from "../../../shared/dev3-agent";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
@@ -997,9 +998,9 @@ describe("harness conversations", () => {
 		});
 		afterEach(() => { vi.useRealTimers(); });
 
-		async function orphan(target = task, prompt = text, handoffSummary?: string) {
+		async function orphan(target = task, prompt = text, handoffSummary?: string, inboxIds?: string[]) {
 			const { conversations } = service({ turnContext: async () => ({ handoffSummary }) }, undefined, null, { deltas: [] });
-			const { runId } = await conversations.send(project, target, prompt, { images, pastes });
+			const { runId } = await conversations.send(project, target, prompt, { images, pastes, inboxIds });
 			const dir = harnessTaskDataDir(dev3Home, project, target.id);
 			const file = join(dir, "retry-input.json");
 			const input = readFileSync(file);
@@ -1245,10 +1246,10 @@ describe("harness conversations", () => {
 			expect(requests).toHaveLength(1);
 		});
 
-		async function interruptedStream() {
+		async function interruptedStream(inboxIds?: string[]) {
 			const target = { ...task, worktreePath: dev3Home };
 			liveTask = target;
-			const runId = await orphan(target);
+			const runId = await orphan(target, text, undefined, inboxIds);
 			const file = join(taskDir(), "stream_dev3-t1.jsonl");
 			const at = new Date().toISOString();
 			const content = [{ type: "text", text: requests[0].prompt }, { type: "image", ...images[0] }];
@@ -1257,6 +1258,36 @@ describe("harness conversations", () => {
 			appendLedger(taskDir(), { type: "continuation-point", runId, at, point: { entryId: "u", leaf: "u", file: sessionStamp(file)!, worktree: worktreeIdentity(dev3Home)! } });
 			return { target, runId, file };
 		}
+
+		it.each(["human", "unattributed", "changed", "missing", "pending steer", "review only"] as const)("checks inbox provenance before continuation: %s", async state => {
+			const body = composePrompt(text, pastes).prompt;
+			const id = state === "missing" ? "unknown" : enqueueInbox(taskDir(), state === "changed" ? "other" : body, state === "unattributed" ? {} : { origin: "user" }).id;
+			const { target, runId } = await interruptedStream([id]);
+			if (state === "pending steer") appendLedger(taskDir(), { type: "steer", runId, at: new Date().toISOString(), inbox: "late" });
+			if (state === "review only") {
+				const path = join(taskDir(), "runs.jsonl");
+				writeFileSync(path, readFileSync(path, "utf8").replace('"checkpoint":', '"reviewOnly":true,"checkpoint":'));
+			}
+			const { conversations } = service();
+			expect(await conversations.retry(project, target, runId)).toBe(false);
+			expect(await conversations.recoverAtBoot(project, target)).toBe(state === "human");
+			await tick(1000);
+			if (state === "human") {
+				expect(requests[1]).toMatchObject({ prompt: "", continuation: { entryId: "u" } });
+				expect(requests[1].images).toBeUndefined();
+				release();
+				await tick();
+			} else expect(requests).toHaveLength(1);
+		});
+
+		it("does not retry an inbox command before a verified boundary", async () => {
+			const { id } = enqueueInbox(taskDir(), "/run", { origin: "user" });
+			const runId = await orphan(task, "/run", undefined, [id]);
+			const { conversations } = service();
+			expect(await conversations.retry(project, task, runId)).toBe(false);
+			expect(await conversations.recoverAtBoot(project, task)).toBe(false);
+			expect(requests).toHaveLength(1);
+		});
 
 		it("continues a long active stream once from a pulse, never by opening or manually retrying it", async () => {
 			const { target, runId } = await interruptedStream();
