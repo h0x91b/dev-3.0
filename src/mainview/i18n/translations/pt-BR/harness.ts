@@ -124,7 +124,7 @@ const harness = {
 	"harness.permissions": "Permissões",
 	"harness.permissionsAsk": "Perguntar antes de alterar",
 	"harness.permissionsBypass": "Ignorar permissões",
-	"harness.permissionsHint": "Vale para o próximo grupo de chamadas de ferramentas neste chat. As solicitações pendentes ainda precisam da sua decisão. As confirmações do dev3 continuam valendo.",
+	"harness.permissionsHint": "Vale para o próximo grupo de chamadas neste chat. As solicitações pendentes e as confirmações do dev3 ainda exigem sua decisão.",
 	"harness.permissionsLocked": "Alterações em código externo exigem aprovação.",
 	"harness.permissionsFailed": "Não foi possível atualizar as permissões. Reabra o chat para conferir o modo.",
 	"harness.settingsNextMessage": "O modelo e o esforço mudam a partir da sua próxima mensagem.",

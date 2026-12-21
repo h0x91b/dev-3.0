@@ -287,6 +287,7 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, models
 								{t("harness.effortNone")}
 							</div>
 						)}
+						{running && <p className="px-2.5 pb-1 text-xs leading-normal text-fg-2 text-pretty">{t("harness.settingsNextMessage")}</p>}
 						{account?.label != null && (
 							<>
 								<hr />
@@ -299,7 +300,6 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, models
 								</div>
 							</>
 						)}
-						{running && <p className="border-t border-edge px-2.5 pb-1 pt-2 text-xs text-fg-2 text-pretty">{t("harness.settingsNextMessage")}</p>}
 						{mode && <>
 							<hr />
 							<HarnessPermissions mode={mode} locked={modeLocked} onMode={onMode} />

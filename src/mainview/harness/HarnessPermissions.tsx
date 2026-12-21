@@ -31,21 +31,33 @@ export function HarnessPermissions({ mode, locked, onMode }: Props) {
 	return (
 		<div role="group" aria-labelledby={id} aria-describedby={`${id}-hint`} aria-busy={saving}>
 			<div className="popover-title" id={id}>{t("harness.permissions")}</div>
-			{([DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK] as const).map((value) => (
-				<button
-					key={value}
-					type="button"
-					data-popover-keep-open
-					aria-pressed={mode === value}
-					aria-disabled={locked || saving}
-					className={`!min-h-[34px] !py-1.5 aria-disabled:cursor-default ${POPOVER_TOUCH_TARGET} ${mode === value ? "font-medium text-fg" : "text-fg-2"}`}
-					onClick={() => void choose(value)}
-				>
-					{t(value === DEV3_MODE_NEVER_ASK ? "harness.permissionsBypass" : "harness.permissionsAsk")}
-					{mode === value && <HarnessIcon name="check-check" className="ms-auto size-3 shrink-0 text-accent" />}
-				</button>
-			))}
-			<p id={`${id}-hint`} className="px-2.5 py-1 text-xs text-fg-2 text-pretty">
+			<div className="mx-1.5 grid grid-cols-2 gap-1.5">
+				{([DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK] as const).map((value) => {
+					const active = mode === value;
+					const ask = value === DEV3_MODE_ASK_CHANGES;
+					return (
+						<button
+							key={value}
+							type="button"
+							data-popover-keep-open
+							aria-pressed={active}
+							aria-disabled={locked || saving}
+							className={`!min-h-10 !justify-center !gap-1.5 !rounded-lg !border !border-solid !px-1.5 !py-1.5 !text-center !text-xs font-medium !leading-snug aria-disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${POPOVER_TOUCH_TARGET} ${active ? "!border-accent/60 !bg-accent/15 !text-accent" : "!border-edge hover:!border-edge-active hover:!bg-overlay-hover"}`}
+							onClick={() => void choose(value)}
+						>
+							{active ? (
+								<svg aria-hidden="true" className="size-4 shrink-0" viewBox="0 0 16 16">
+									<circle cx="8" cy="8" r="7" fill="currentColor" />
+									<path d="m5 8 2 2 4-4" fill="none" stroke="rgb(var(--surface-overlay))" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+								</svg>
+							) : <span aria-hidden="true" className="size-3.5 shrink-0 rounded-full border border-fg-muted" />}
+							<span className="min-w-0 text-balance [overflow-wrap:anywhere]">{t(ask ? "harness.permissionsAsk" : "harness.permissionsBypass")}</span>
+						</button>
+					);
+				})}
+			</div>
+			<p id={`${id}-hint`} className="flex items-start gap-1.5 px-2.5 pb-1 pt-2 text-xs leading-normal text-fg-2 text-pretty">
+				<HarnessIcon name={locked ? "lock-keyhole" : "shield-question"} className="mt-0.5 size-3.5 shrink-0" />
 				{t(locked ? "harness.permissionsLocked" : "harness.permissionsHint")}
 			</p>
 			{failed && <p role="alert" className="px-2.5 py-1 text-xs text-danger">{t("harness.permissionsFailed")}</p>}

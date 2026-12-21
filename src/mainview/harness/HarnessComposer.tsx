@@ -1318,7 +1318,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						style={chatTextScaleStyle(textScale)}
 						data-testid="harness-composer-input"
 					/>
-					<div className={`flex min-w-0 items-center gap-1.5 ${COMPOSER_ROW_GAP}`}>
+					<div className={`flex min-w-0 items-center gap-1.5 ${COMPOSER_ROW_GAP} ${steering ? "flex-wrap" : ""}`}>
 						{choice && (
 							<>
 								<button
@@ -1369,7 +1369,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						)}
 						{!choice && <span className="flex-1" />}
 						{steering ? (
-							<>
+							<div className={`ms-auto flex items-center gap-1.5 ${COMPOSER_ROW_GAP}`}>
 								<button
 									type="button"
 									onClick={() => void enqueue()}
@@ -1404,7 +1404,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								>
 									<HarnessIcon name="stopDisc" className="size-2.5 text-fg-2" />
 								</button>
-							</>
+							</div>
 						) : running ? (
 							<button
 								type="button"
