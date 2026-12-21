@@ -3,6 +3,7 @@
  * handler refuses while `experimentalOwnHarness` is off. The work is in `harness/conversation.ts`.
  */
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
+import { inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
 import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
@@ -12,7 +13,7 @@ import { type Dev3Mode, isDev3Variant } from "../../shared/dev3-agent";
 import { dev3FallbackAccount } from "../../shared/harness-accounts";
 import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
 import { chunkPiVersion } from "../harness/account-worker";
-import { harnessAccountDefaultModel, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns } from "../harness/accounts";
+import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns } from "../harness/accounts";
 import { listHarnessSkills } from "../harness/skills";
 import { dev3ModelOrder, type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
@@ -76,6 +77,7 @@ const defaultDeps: ConversationDeps = {
 	harnessAccounts: async () => harnessComposerAccounts(),
 	contextLimits: (accountId) => readHarnessContextLimits(accountId),
 	defaultModel: (accountId) => harnessAccountDefaultModel(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
+	effortDefaults: (accountId) => harnessAccountEffortDefaults(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
 	account: (accountId) => harnessAccount(accountId),
 	signIns: (accountId) => readHarnessSignIns(defaultHarnessAccountsRoot(), accountId),
 	worker: harnessAccountWorker,
@@ -114,6 +116,7 @@ const defaultDeps: ConversationDeps = {
 	},
 	saveThinkingLevel: (ids, level) => saveChoice(ids, { harnessThinkingLevel: level }),
 	saveAccount: (ids, account) => saveChoice(ids, account),
+	saveChoice: (ids, choice) => saveChoice(ids, choice),
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };
 
@@ -249,16 +252,27 @@ export const harnessConversationHandlers = {
 		return conversations.models(params.accountId);
 	},
 	async setHarnessModel(params: { projectId: string; taskId: string; model: HarnessModelRef | null }) {
-		const { project, task } = await harnessTask(params);
-		return conversations.setModel(project, task, params.model ?? null);
+		return inChoiceOrder(params, async () => {
+			const { project, task } = await harnessTask(params);
+			return conversations.setModel(project, task, params.model ?? null);
+		});
 	},
 	async setHarnessMode(params: { projectId: string; taskId: string; mode: Dev3Mode }) {
 		const { project, task } = await harnessTask(params);
 		return conversations.setMode(project, task, params.mode);
 	},
 	async setHarnessThinkingLevel(params: { projectId: string; taskId: string; level: HarnessThinkingLevel | null }) {
-		const { project, task } = await harnessTask(params);
-		return conversations.setThinkingLevel(project, task, params.level ?? null);
+		return inChoiceOrder(params, async () => {
+			const { project, task } = await harnessTask(params);
+			return conversations.setThinkingLevel(project, task, params.level ?? null);
+		});
+	},
+	async setHarnessAccount(params: { projectId: string; taskId: string; accountId: string; model: HarnessModelRef | null; level: HarnessThinkingLevel | null }) {
+		if (typeof params.accountId !== "string" || !params.accountId) throw new Error("Name the account to switch to");
+		return inChoiceOrder(params, async () => {
+			const { project, task } = await harnessTask(params);
+			return conversations.setAccount(project, task, params.accountId, params.model ?? null, params.level ?? null);
+		});
 	},
 	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
 		const { project, task } = await harnessTask(params);

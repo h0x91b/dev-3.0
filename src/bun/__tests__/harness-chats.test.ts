@@ -106,6 +106,24 @@ describe("a tmux task's native conversations", () => {
 		expect((await harnessConversationHandlers.getHarnessConversation(ids)).composer).toMatchObject({ mode: DEV3_MODE_ASK_CHANGES, modeLocked: true });
 	});
 
+	it("switches one chat's account, keeping the other chats and the terminal on theirs, and reads it back after a reload", async () => {
+		_setHarnessConversationDeps({
+			harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "Sample", signedIn: true, email: null }, { id: "qb", label: "Second", signedIn: true, email: null }], activeId: "qa" }),
+			liveTask: async () => null, push: () => {}, reconcile: async () => {},
+		});
+		const [first, second] = await Promise.all([add(), add()]);
+		const composer = await harnessConversationHandlers.setHarnessAccount({ ...request(first.chatId), accountId: "qb", model: null, level: "low" });
+		expect(composer.choice).toMatchObject({ accountId: "qb", thinkingLevel: "low" });
+		const record = await stored();
+		expect(record.harnessChats?.find((chat) => chat.id === first.chatId)).toMatchObject({ accountId: "qb", accountLabel: "Second", harnessThinkingLevel: "low", configId: DEV3_MODE_ASK_CHANGES });
+		expect(record.harnessChats?.find((chat) => chat.id === second.chatId)).toMatchObject({ accountId: "qa" });
+		expect(record).toMatchObject({ agentId: task.agentId, configId: task.configId, sessionState: task.sessionState });
+		// A reload reads the chat's own choice back, the switch recorded in its own ledger only.
+		expect((await harnessConversationHandlers.getHarnessConversation(request(first.chatId))).composer.account).toMatchObject({ id: "qb", label: "Second" });
+		expect((await harnessConversationHandlers.getHarnessConversation(request(second.chatId))).composer.account).toMatchObject({ id: "qa" });
+		expect(existsSync(join(dir(second.chatId), "runs.jsonl"))).toBe(false);
+	});
+
 	it("continues once per explicit change even with concurrent requests, keeping addressed inboxes separate", async () => {
 		const first = await add();
 		const second = await add();

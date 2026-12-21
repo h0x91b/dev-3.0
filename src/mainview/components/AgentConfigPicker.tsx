@@ -7,7 +7,7 @@ import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { toast } from "../toast";
 import AgentAccountIndicator, { agentAccountKindFor, dev3LaunchAccount, useHarnessAccounts, useHarnessSignIn } from "./AgentAccountIndicator";
 import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, applyLaunchRestrictions, parseDev3ConfigId } from "../../shared/dev3-agent";
-import { HARNESS_THINKING_LEVELS, isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { clampEffort, isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { effortLabelKey } from "../harness/effort-labels";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
@@ -45,14 +45,6 @@ const NO_AWS_PROFILE = "";
 /** Select value for dev3's Default effort: stored as null, the account's own level. */
 const DEFAULT_EFFORT = "__default_effort__";
 
-/** The level pi runs for `level` on a model offering `levels` (pi-ai's `clampThinkingLevel`): the next one up, else down. */
-export function clampEffort(level: HarnessThinkingLevel, levels: readonly HarnessThinkingLevel[]): HarnessThinkingLevel | null {
-	if (levels.includes(level)) return level;
-	const at = HARNESS_THINKING_LEVELS.indexOf(level);
-	const up = HARNESS_THINKING_LEVELS.slice(at + 1).find((candidate) => levels.includes(candidate));
-	const down = HARNESS_THINKING_LEVELS.slice(0, at).reverse().find((candidate) => levels.includes(candidate));
-	return up ?? down ?? null;
-}
 /** Select value for the inherit row (`bedrockProfileInheritLabel`): stored as undefined. */
 const INHERIT_AWS_PROFILE = "\u0000inherit";
 import ConnectProviderModal from "./ConnectProviderModal";

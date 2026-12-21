@@ -376,6 +376,15 @@ export interface HarnessModelOption extends HarnessModelRef {
 export const HARNESS_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type HarnessThinkingLevel = (typeof HARNESS_THINKING_LEVELS)[number];
 
+/** The level pi runs for `level` on a model offering `levels` (pi-ai's `clampThinkingLevel`): the next one up, else down. */
+export function clampEffort(level: HarnessThinkingLevel, levels: readonly HarnessThinkingLevel[]): HarnessThinkingLevel | null {
+	if (levels.includes(level)) return level;
+	const at = HARNESS_THINKING_LEVELS.indexOf(level);
+	const up = HARNESS_THINKING_LEVELS.slice(at + 1).find((candidate) => levels.includes(candidate));
+	const down = HARNESS_THINKING_LEVELS.slice(0, at).reverse().find((candidate) => levels.includes(candidate));
+	return up ?? down ?? null;
+}
+
 export function isHarnessThinkingLevel(value: unknown): value is HarnessThinkingLevel {
 	return typeof value === "string" && (HARNESS_THINKING_LEVELS as readonly string[]).includes(value);
 }
@@ -442,6 +451,28 @@ export interface HarnessComposerChoice {
 	model: HarnessModelRef | null;
 	/** Null: the account's default effort (its settings), else pi's. */
 	thinkingLevel: HarnessThinkingLevel | null;
+	/** What Default runs as on this account, from its settings.json; absent when dev3 cannot read them. */
+	effortDefaults?: HarnessEffortDefaults;
+}
+
+/** pi's `defaultThinkingLevel` and `modelThinkingLevels` (keyed `provider/id`) of an account's settings. */
+export interface HarnessEffortDefaults {
+	global: HarnessThinkingLevel | null;
+	models: Record<string, HarnessThinkingLevel>;
+}
+
+/** pi's own effort when no setting names one (`DEFAULT_THINKING_LEVEL`). */
+export const PI_DEFAULT_THINKING_LEVEL: HarnessThinkingLevel = "medium";
+
+/** The level Default runs on `model` (`thinkingLevelFor` in turn.ts), clamped to what the model offers; null without levels. */
+export function defaultEffortOf(
+	model: { provider: string; id: string; thinkingLevels?: readonly HarnessThinkingLevel[] } | undefined,
+	defaults: HarnessEffortDefaults | undefined,
+): HarnessThinkingLevel | null {
+	const levels = model?.thinkingLevels ?? [];
+	if (!model || levels.length === 0) return null;
+	const wanted = defaults?.models[`${model.provider}/${model.id}`] ?? defaults?.global ?? PI_DEFAULT_THINKING_LEVEL;
+	return clampEffort(wanted, levels);
 }
 
 export type HarnessAccountStatus = "ready" | "signed-out" | "removed" | "not-harness";
@@ -451,12 +482,15 @@ export interface HarnessComposerState {
 	mode?: import("./dev3-agent").Dev3Mode;
 	modeLocked?: boolean;
 	/**
-	 * The variant's account: fixed at launch or by its first turn, the registry default until then; null when there is
-	 * none. `label` is the stored one once removed. `not-harness`: an id dev3 never fixed (a pre-#2578 pi account).
+	 * The conversation's account: picked at launch, stamped by its first turn, or switched in the composer; the registry
+	 * default until then; null when there is none. `label` is the stored one once removed. `not-harness`: an id dev3
+	 * never stamped (a pre-#2578 pi account).
 	 */
 	account: { id: string; label: string | null; email: string | null; signedIn: boolean; status: HarnessAccountStatus; signIns?: HarnessSignInKind[] } | null;
 	/** Null when that account cannot run a turn: the composer is disabled and names it. */
 	choice: HarnessComposerChoice | null;
+	/** Every dev3 harness account, to switch to from the composer; only a signed-in one can be picked. */
+	accounts?: HarnessComposerAccount[];
 }
 
 /** An installed extension whose agent part failed to load, and pi's error, raw: the view words it. */
@@ -543,6 +577,11 @@ export interface HarnessConversation {
 	runStarts: Record<string, string>;
 	/** The running turn's numbers so far; later `turn-stats` pushes replace them. */
 	runningStats?: HarnessTurnStats;
+	/**
+	 * The account each run was sent on, by run id, as its label (the stored one once removed): the transcript marks where
+	 * it changed. A run from before the conversation could change account has none.
+	 */
+	runAccounts?: Record<string, string>;
 	/** The ended runs' numbers (ledger `run-end.stats`), by run id; a run from before dev3 kept them has none. */
 	runStats: Record<string, HarnessTurnStats>;
 	/** Approved MCP servers the ended runs could not use, by run id (ledger `run-end.mcp`); absent from an older host. */

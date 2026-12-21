@@ -38,6 +38,21 @@ export interface PromptPiece {
 	sha256: string;
 }
 
+/** What a run was sent on: its retries reuse it, whatever the composer says by then. */
+export interface HarnessRunRoute {
+	accountId: string;
+	model: { provider: string; id: string } | null;
+	thinkingLevel: string | null;
+}
+
+/**
+ * Where a turn goes, and nothing the composer only shows (effort defaults): checkpoint bindings hash it, so a resume
+ * rebuilt from the recorded route, or a run an older dev3 started, binds the same.
+ */
+export function runRoute(choice: HarnessRunRoute): HarnessRunRoute {
+	return { accountId: choice.accountId, model: choice.model, thinkingLevel: choice.thinkingLevel };
+}
+
 export interface TurnCheckpoint {
 	inputHash: string;
 	binding: string;
@@ -92,6 +107,8 @@ export type LedgerRecord =
 			question?: HarnessQuestion;
 			/** The question the user dismissed, which this run's prompt told the model about (`dismissed` note). */
 			dismissalTold?: string;
+			/** The account, model and effort it was sent on; a run from before accounts could change has none. */
+			route?: HarnessRunRoute;
 	  }
 	| {
 			type: "run-end";
@@ -129,6 +146,8 @@ export type LedgerRecord =
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string }
 	/** The user dismissed the waiting `ask_user` question `toolCallId` without answering it: it no longer waits. */
 	| { type: "question-dismissed"; at: string; toolCallId: string; question: string }
+	/** The user switched the conversation's account in the composer; `previous` is null when none was stamped. */
+	| { type: "account"; at: string; accountId: string; previous: string | null }
 	/** The user restarted the task: later turns go to a fresh pi session, and nothing before this record waits. */
 	| { type: "new-conversation"; at: string; generation: number };
 
@@ -203,6 +222,35 @@ export function newestLedgerPiVersion(records: LedgerRecord[]): string | undefin
 		if (!newest || compareVersions(record.piVersion, newest) > 0) newest = record.piVersion;
 	}
 	return newest;
+}
+
+/** The run-start of `runId`, if the ledger has it. */
+export function runStartOf(records: readonly LedgerRecord[], runId: string): Extract<LedgerRecord, { type: "run-start" }> | undefined {
+	for (const record of records) if (record.type === "run-start" && record.runId === runId) return record;
+	return undefined;
+}
+
+/**
+ * The time before which this conversation's replies may have been written on another account than `accountId`, or null
+ * when none was. Signed or encrypted reasoning from before it must not be replayed (`chat-account-switch` decision).
+ * A run without a route ran on the account the conversation was locked to: the `previous` of the first switch, else
+ * the account of the first routed run. `now` closes a differing newest run.
+ */
+export function accountReplayBoundary(all: readonly LedgerRecord[], accountId: string, now = Date.now()): number | null {
+	const records = currentConversation(all as LedgerRecord[]);
+	const first = records.find((record) => record.type === "account" || (record.type === "run-start" && record.route));
+	// Nothing routed and no switch yet: every run so far ran on the account the conversation is locked to.
+	if (!first) return null;
+	// A switch away from an unstamped account: what its runs ran on is unknown, so they never match.
+	const locked = first.type === "account" ? first.previous : first.type === "run-start" ? first.route?.accountId : null;
+	const starts = records.filter((record) => record.type === "run-start");
+	let boundary: number | null = null;
+	starts.forEach((start, index) => {
+		if ((start.route ? start.route.accountId : locked) === accountId) return;
+		const next = starts[index + 1];
+		boundary = next ? Date.parse(next.at) : now;
+	});
+	return boundary;
 }
 
 /** Keep an interrupted request ahead of its queue until it recovers or the user chooses what goes next. */
@@ -327,6 +375,16 @@ export function failedExtensionRun(records: LedgerRecord[]): (FailedAgentExtensi
 export function runStarts(records: LedgerRecord[]): Record<string, string> {
 	const starts = currentConversation(records).flatMap((record) => (record.type === "run-start" ? [[record.runId, record.at] as const] : []));
 	return Object.fromEntries(starts.slice(-MAX_RUN_STARTS));
+}
+
+/** The account each run `runStarts` names was sent on, by run id; a run from before routes has none. */
+export function runAccounts(records: LedgerRecord[]): Record<string, string> {
+	const shown = new Set(Object.keys(runStarts(records)));
+	const accounts: Record<string, string> = {};
+	for (const record of currentConversation(records)) {
+		if (record.type === "run-start" && record.route && shown.has(record.runId)) accounts[record.runId] = record.route.accountId;
+	}
+	return accounts;
 }
 
 /** The numbers the runs `runStarts` names ended with, by run id: a footer for each, never one for a run long gone. */

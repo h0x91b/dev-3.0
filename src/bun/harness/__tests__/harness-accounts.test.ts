@@ -15,6 +15,7 @@ import {
 	discardHarnessAccountDir,
 	harnessAccount,
 	harnessAccountDir,
+	harnessAccountEffortDefaults,
 	harnessComposerAccounts,
 	listHarnessAccounts,
 	readHarnessContextLimits,
@@ -560,5 +561,20 @@ describe("context limits (H10c)", () => {
 			JSON.stringify({ compaction: { reserveTokens: 4096, modelOverrides: { "anthropic/a": { reserveTokens: 1000 }, "anthropic/b": { keepRecentTokens: 5 } } } }),
 		);
 		expect(readPiCompactionReserve(id, root)).toEqual({ global: 4096, models: { "anthropic/a": 1000 } });
+	});
+});
+
+describe("harnessAccountEffortDefaults", () => {
+	it("reads pi's default and per-model effort from the account's settings, skipping what pi would not run", () => {
+		const dir = mkdtempSync(join(tmpdir(), "dev3-effort-defaults-"));
+		try {
+			expect(harnessAccountEffortDefaults(dir)).toEqual({ global: null, models: {} });
+			writeFileSync(join(dir, "settings.json"), JSON.stringify({ defaultThinkingLevel: "high", modelThinkingLevels: { "openai/gpt-a": "low", "openai/gpt-b": "turbo" } }));
+			expect(harnessAccountEffortDefaults(dir)).toEqual({ global: "high", models: { "openai/gpt-a": "low" } });
+			writeFileSync(join(dir, "settings.json"), "{ not json");
+			expect(harnessAccountEffortDefaults(dir)).toEqual({ global: null, models: {} });
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

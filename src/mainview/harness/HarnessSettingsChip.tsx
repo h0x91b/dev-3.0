@@ -1,13 +1,15 @@
 import type { Dev3Mode } from "../../shared/dev3-agent";
 import { HarnessPermissions } from "./HarnessPermissions";
-import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { HarnessComposerChoice, HarnessModelOption, HarnessModelRef, HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { defaultEffortOf, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerChoice, type HarnessModelOption, type HarnessModelRef, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { HarnessSignInKind } from "../../shared/harness-accounts";
 import { useT } from "../i18n";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
 import { formatTokens } from "./composer-commands";
-import { effortColumns, labelFit } from "./effort-columns";
 import { effortLabelKey } from "./effort-labels";
+import { EffortSlider } from "./EffortSlider";
+import { nextModelOf } from "./effort-step";
+import type { AccountSwitchPlan } from "./account-switch";
 import HarnessAccountName from "./HarnessAccountName";
 import HarnessModelList from "./HarnessModelList";
 import { POPOVER_TOUCH_TARGET } from "./touch-target";
@@ -35,6 +37,20 @@ interface ShortlistRow {
 }
 
 
+/** Stands in for an account label inside a translated sentence, so the label can be wrapped for streamer mode. */
+const ACCOUNT_SLOT = "\u2060account\u2060";
+function withPrivateAccount(text: string, label: string): ReactNode {
+	const at = text.indexOf(ACCOUNT_SLOT);
+	if (at < 0) return text;
+	return (
+		<>
+			{text.slice(0, at)}
+			<span className="streamer-private">{label}</span>
+			{text.slice(at + ACCOUNT_SLOT.length)}
+		</>
+	);
+}
+
 const sameModel = (a: HarnessModelRef | null | undefined, b: HarnessModelRef | null | undefined) => !!a && !!b && a.provider === b.provider && a.id === b.id;
 
 function modelInfo(models: HarnessModelOption[] | null, model: HarnessModelRef | null | undefined): HarnessModelOption | undefined {
@@ -45,8 +61,13 @@ interface HarnessSettingsChipProps {
 	mode?: Dev3Mode;
 	modeLocked?: boolean;
 	onMode: (mode: Dev3Mode) => Promise<void>;
-	account: { label: string | null; email: string | null; signIns?: HarnessSignInKind[] } | null;
-	choice: HarnessComposerChoice;
+	account: { id: string; label: string | null; email: string | null; status?: HarnessAccountStatus; signIns?: HarnessSignInKind[] } | null;
+	/** Null while the conversation's account cannot run a turn: the panel then offers only another account. */
+	choice: HarnessComposerChoice | null;
+	/** Every dev3 harness account; a signed-in one can be switched to. */
+	accounts: readonly HarnessComposerAccount[];
+	/** Moves the conversation to another account; resolves with what had to change, rejects with nothing changed. */
+	onAccount: (accountId: string) => Promise<AccountSwitchPlan>;
 	models: HarnessModelOption[] | null;
 	modelsFailed: boolean;
 	/** A turn runs: a change applies from the next message. */
@@ -62,17 +83,20 @@ interface HarnessSettingsChipProps {
 
 /**
  * The composer's settings control (H8 item 5): the chip names the model and its effort; its popover holds the model,
- * the effort, the task's account (read-only: it is fixed at launch) and the permissions and text size. The usage has its own meter.
+ * the effort slider, the conversation's account (switchable, `chat-account-switch` decision), the permissions and the chat's
+ * text size. The usage has its own meter.
  */
-function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, models, modelsFailed, running, disabled, onOpen, onModel, onThinkingLevel, open, triggerClassName = "" }: HarnessSettingsChipProps) {
+function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accounts, onAccount, models, modelsFailed, running, disabled, onOpen, onModel, onThinkingLevel, open, triggerClassName = "" }: HarnessSettingsChipProps) {
 	const t = useT();
 	const [view, setView] = useState<"main" | "model">("main");
 	/** What the next open shows, set by a command; a plain click opens the main view. */
 	const pendingRef = useRef<Omit<SettingsChipOpen, "n"> | null>(null);
 	const effortRef = useRef<HTMLDivElement>(null);
 	const panelId = useId();
-	const focusOn = (target: SettingsChipOpen["focus"]) =>
-		requestAnimationFrame(() => (target === "effort" ? (effortRef.current?.querySelector<HTMLElement>('[tabindex="0"]') ?? effortRef.current) : null)?.focus());
+	const focusOn = (target: SettingsChipOpen["focus"]) => requestAnimationFrame(() => (target === "effort" ? effortRef.current : null)?.focus());
+	/** What the last account switch had to change, said until the panel closes or another switch. */
+	const [switched, setSwitched] = useState<{ plan: AccountSwitchPlan; label: string; dropped: string | null } | null>(null);
+	const [switching, setSwitching] = useState(false);
 	// A settings panel, not a menu: its buttons drill in, go back or set a value, and the panel stays open.
 	const { triggerRef, panelRef } = usePopover({
 		haspopup: "dialog",
@@ -80,6 +104,7 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, models
 			const pending = pendingRef.current;
 			pendingRef.current = null;
 			setView(pending?.view ?? "main");
+			setSwitched(null);
 			onOpen();
 			focusOn(pending?.focus);
 		},
@@ -99,44 +124,59 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, models
 		}
 	}, [open?.n]);
 	// The kit caps the panel at the height it measured when placing it: anything that grows the content places it again.
-	useEffect(() => overlayKit().scheduleReposition(), [view, models, choice, running, mode, modeLocked]);
+	useEffect(() => overlayKit().scheduleReposition(), [view, models, choice, running, mode, modeLocked, switched]);
 
-	const picked = modelInfo(models, choice.model);
-	// The model the next turn runs: the pick, else the launch default, which `listHarnessModels` puts first.
-	const next = choice.model ? picked : models?.[0];
-	const modelName = choice.model
-		? (picked?.name ?? `${choice.model.provider}/${choice.model.id}`)
-		: next
-			? t("harness.modelDefaultNamed", { model: next.name || `${next.provider}/${next.id}` })
-			: t("harness.modelDefault");
+	const picked = modelInfo(models, choice?.model);
+	const next = nextModelOf(choice, models);
+	const modelName = !choice
+		? t("harness.accountChoose")
+		: choice.model
+			? (picked?.name ?? `${choice.model.provider}/${choice.model.id}`)
+			: next
+				? t("harness.modelDefaultNamed", { model: next.name || `${next.provider}/${next.id}` })
+				: t("harness.modelDefault");
 	const levels = next?.thinkingLevels ?? [];
 	// Only a level the model has: a saved one it lacks runs as its default.
-	const effort = choice.thinkingLevel && levels.includes(choice.thinkingLevel) ? t(effortLabelKey(choice.thinkingLevel)) : null;
+	const effortLevel = choice?.thinkingLevel && levels.includes(choice.thinkingLevel) ? choice.thinkingLevel : null;
+	const effort = effortLevel ? t(effortLabelKey(effortLevel)) : null;
 	const chipLabel = effort ? t("harness.settingsLabelEffort", { model: modelName, effort }) : t("harness.settingsLabel", { model: modelName });
 
-	const efforts: (HarnessThinkingLevel | null)[] = [null, ...levels];
-	const effortLabels = efforts.map((level) => t(effortLabelKey(level)));
-	const [effortGrid, setEffortGrid] = useState<HTMLDivElement | null>(null);
-	const [columns, setColumns] = useState(() => effortColumns(efforts.length, () => true));
-	// Columns follow what the labels need in this locale and panel width: ru "По умолчанию" never fits four across.
-	const labelsKey = effortLabels.join("\n");
-	useLayoutEffect(() => {
-		const fit = () => setColumns(effortColumns(efforts.length, effortGrid ? labelFit(effortGrid, effortLabels) : () => true));
-		fit();
-		if (!effortGrid) return;
-		const observer = new ResizeObserver(fit);
-		observer.observe(effortGrid);
-		return () => observer.disconnect();
-	}, [effortGrid, labelsKey]);
-	// A saved level this model lacks checks nothing; Default then keeps the group reachable by Tab.
-	const reachable = efforts.includes(choice.thinkingLevel) ? choice.thinkingLevel : null;
+	// Every account, a signed-out one shown but not pickable; a current one gone from the list gets a row of its own.
+	const accountRows = accounts;
+	const currentListed = account ? accountRows.some((entry) => entry.id === account.id) : true;
+	const switchTo = async (target: HarnessComposerAccount) => {
+		if (switching || target.id === account?.id || !target.signedIn) return;
+		setSwitching(true);
+		try {
+			const plan = await onAccount(target.id);
+			// Named from the list of the account it left: the new one may not list the dropped model at all.
+			setSwitched({ plan, label: target.label, dropped: plan.droppedModel ? modelLabel(plan.droppedModel) : null });
+		} catch {
+			// The composer names the failure under the box; nothing changed.
+			setSwitched(null);
+		} finally {
+			setSwitching(false);
+		}
+	};
+	const moveFocus = (e: KeyboardEvent<HTMLDivElement>) => {
+		const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+		if (!step) return;
+		e.preventDefault();
+		e.stopPropagation();
+		// Arrows only move: a switch lists another account's models, so it waits for Space or Enter.
+		const radios = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)')];
+		radios[(radios.indexOf(document.activeElement as HTMLButtonElement) + step + radios.length) % radios.length]?.focus();
+	};
+	const modelLabel = (model: HarnessModelRef | HarnessModelOption | null | undefined) =>
+		model ? (modelInfo(models, model)?.name || ("name" in model && model.name) || `${model.provider}/${model.id}`) : t("harness.modelDefault");
 	// The newest model of each GPT class the account lists, else the first few in its order; the current model always
 	// shows, after them when it is not one of them, so a pick never reorders the rows. A current model the list lacks
 	// (still loading, failed, or gone) keeps its own row, so the setting never vanishes.
 	const shortlist: ShortlistRow[] = (() => {
+		if (!choice) return [];
 		const row = (option: HarnessModelOption): ShortlistRow => ({
 			key: `${option.provider}/${option.id}`,
-			label: sameModel(option, next) && !choice.model ? modelName : option.name || `${option.provider}/${option.id}`,
+			label: sameModel(option, next) && !choice?.model ? modelName : option.name || `${option.provider}/${option.id}`,
 			contextWindow: option.contextWindow,
 			checked: sameModel(option, next),
 			pick: { provider: option.provider, id: option.id },
@@ -201,7 +241,7 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, models
 							<span aria-hidden>‹</span> {t("harness.settingsBack")}
 						</button>
 						<HarnessModelList
-							model={choice.model}
+							model={choice?.model ?? null}
 							models={models}
 							failed={modelsFailed}
 							onChange={(model) => {
@@ -213,6 +253,8 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, models
 					</div>
 				) : (
 					<div className="flex flex-col">
+						{choice && (
+							<>
 						<div className="popover-title" id={`${panelId}-model`}>{t("harness.model")}</div>
 						<div role="radiogroup" aria-labelledby={`${panelId}-model`} onKeyDownCapture={moveRadio} data-testid="harness-model-shortlist">
 							{shortlist.map((row) => (
@@ -249,37 +291,7 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, models
 						{next && levels.length > 1 && (
 							<>
 								<hr />
-								<div className="popover-title" id={`${panelId}-effort`}>{t("harness.effort")}</div>
-								<div
-									ref={(grid) => {
-										effortRef.current = grid;
-										setEffortGrid(grid);
-									}}
-									role="radiogroup"
-									aria-labelledby={`${panelId}-effort`}
-									onKeyDownCapture={moveRadio}
-									className="mx-1.5 mb-1.5 grid gap-1"
-									style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
-									data-testid="harness-effort"
-								>
-									{efforts.map((level) => {
-										const checked = choice.thinkingLevel === level;
-										return (
-											<button
-												key={level ?? "default"}
-												type="button"
-												role="radio"
-												data-popover-keep-open
-												aria-checked={checked}
-												tabIndex={level === reachable ? 0 : -1}
-												onClick={() => !checked && onThinkingLevel(level)}
-												className={`!min-h-[32px] !justify-center !rounded-lg !border !border-solid !px-1 !py-1 !text-xs whitespace-nowrap ${POPOVER_TOUCH_TARGET} ${checked ? "!border-accent/60 !bg-accent/15 font-medium !text-accent" : "!border-edge text-fg hover:!border-edge-active hover:!bg-overlay-hover hover:!text-fg"}`}
-											>
-												{t(effortLabelKey(level))}
-											</button>
-										);
-									})}
-								</div>
+								<EffortSlider levels={levels} value={effortLevel} fallback={defaultEffortOf(next, choice?.effortDefaults)} onChange={(level) => onThinkingLevel(level)} titleId={`${panelId}-effort`} sliderRef={effortRef} />
 							</>
 						)}
 						{next && levels.length <= 1 && (
@@ -287,17 +299,80 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, models
 								{t("harness.effortNone")}
 							</div>
 						)}
+							</>
+						)}
 						{running && <p className="px-2.5 pb-1 text-xs leading-normal text-fg-2 text-pretty">{t("harness.settingsNextMessage")}</p>}
-						{account?.label != null && (
+						{(accountRows.length > 0 || account?.label != null) && (
 							<>
-								<hr />
-								<div className="popover-title">{t("harness.account")}</div>
-								<div className="flex min-w-0 items-baseline gap-2 px-2.5 pb-1.5 text-sm" data-testid="harness-account">
-									<span className="streamer-private min-w-0 truncate text-fg">
-										<HarnessAccountName t={t} label={account.label} email={account.email} signIns={account.signIns} />
-									</span>
-									<span className="ms-auto shrink-0 text-xs text-fg-2">{t("harness.accountFixed")}</span>
+								{choice && <hr />}
+								<div className="popover-title" id={`${panelId}-account`}>{t("harness.account")}</div>
+								<div role="radiogroup" aria-labelledby={`${panelId}-account`} aria-busy={switching} onKeyDownCapture={moveFocus} data-testid="harness-account-list">
+									{!currentListed && account?.label != null && (
+										<button type="button" role="radio" aria-checked tabIndex={0} aria-disabled={account.status !== "ready" || undefined} data-popover-keep-open className={`!min-h-[34px] !py-1.5 ${POPOVER_TOUCH_TARGET}`}>
+											<span className="streamer-private min-w-0 truncate font-medium text-fg">
+												<HarnessAccountName t={t} label={account.label} email={account.email} signIns={account.signIns} />
+											</span>
+											<span className="ms-auto flex shrink-0 items-center gap-2 text-xs text-fg-2">
+												{account.status === "removed" && t("harness.accountRowRemoved")}
+												{account.status === "not-harness" && t("harness.accountRowForeign")}
+												{account.status === "signed-out" && t("harness.accountRowSignedOut")}
+												<HarnessIcon name="check-check" className="size-3 shrink-0 text-accent" />
+											</span>
+										</button>
+									)}
+									{accountRows.map((entry) => {
+										const checked = entry.id === account?.id;
+										const usable = entry.signedIn;
+										const firstUsable = accountRows.find((row) => row.signedIn);
+										return (
+											<button
+												key={entry.id}
+												type="button"
+												role="radio"
+												aria-checked={checked}
+												tabIndex={checked || (!account && entry === firstUsable) ? 0 : -1}
+												disabled={!usable}
+												aria-disabled={switching || undefined}
+												data-popover-keep-open
+												onClick={() => void switchTo(entry)}
+												className={`!min-h-[34px] !py-1.5 ${POPOVER_TOUCH_TARGET}`}
+												data-testid="harness-account-row"
+											>
+												<span className={`streamer-private min-w-0 truncate ${checked ? "font-medium text-fg" : "text-fg-2"}`}>
+													<HarnessAccountName t={t} label={entry.label} email={entry.email} signIns={entry.signIns} />
+												</span>
+												<span className="ms-auto flex shrink-0 items-center gap-2 text-xs text-fg-2">
+													{!usable && t("harness.accountRowSignedOut")}
+													<HarnessIcon name="check-check" className={`size-3 shrink-0 text-accent ${checked ? "" : "invisible"}`} />
+												</span>
+											</button>
+										);
+									})}
 								</div>
+								{switched && (
+									<div role="status" className="flex flex-col gap-0.5 px-2.5 pb-1.5 pt-0.5 text-xs text-fg-2 text-pretty" data-testid="harness-account-switched">
+										{switched.plan.droppedModel && (
+											<p>
+												{withPrivateAccount(
+													t("harness.accountModelDropped", {
+														model: switched.dropped ?? "",
+														account: ACCOUNT_SLOT,
+														fallback: switched.plan.runs ? modelLabel(switched.plan.runs) : t("harness.modelDefault"),
+													}),
+													switched.label,
+												)}
+											</p>
+										)}
+										{switched.plan.effort && (
+											<p>
+												{switched.plan.effort.to
+													? t("harness.accountEffortClamped", { from: t(effortLabelKey(switched.plan.effort.from)), to: t(effortLabelKey(switched.plan.effort.to)) })
+													: t("harness.accountEffortNone", { from: t(effortLabelKey(switched.plan.effort.from)) })}
+											</p>
+										)}
+										{!switched.plan.droppedModel && !switched.plan.effort && <p>{withPrivateAccount(t("harness.accountSwitched", { account: ACCOUNT_SLOT }), switched.label)}</p>}
+									</div>
+								)}
 							</>
 						)}
 						{mode && <>

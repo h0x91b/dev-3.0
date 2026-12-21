@@ -4,6 +4,9 @@ const request = vi.hoisted(() => ({ listHarnessModels: vi.fn() }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 
 import { _resetHarnessModels, cachedHarnessModels, loadHarnessModels } from "../model-lists";
+import { planAccountSwitch } from "../account-switch";
+import { accountDividers } from "../model-dividers";
+import type { HarnessThinkingLevel } from "../../../shared/harness-conversation";
 
 const OPUS = { provider: "anthropic", id: "opus", contextWindow: 200_000 };
 
@@ -27,5 +30,42 @@ describe("harness model lists", () => {
 		expect(cachedHarnessModels("acc")).toBeNull();
 		await expect(loadHarnessModels("acc")).resolves.toEqual([OPUS]);
 		expect(request.listHarnessModels).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("planAccountSwitch", () => {
+	const gpt = { provider: "openai", id: "gpt-a", name: "GPT A", thinkingLevels: ["off", "low", "high"] as HarnessThinkingLevel[] };
+	const claude = { provider: "anthropic", id: "claude-b", name: "Claude B", thinkingLevels: ["low", "medium", "max"] as HarnessThinkingLevel[] };
+	const plain = { provider: "other", id: "plain", name: "Plain" };
+
+	it("keeps a model and effort the new account offers, changing nothing", () => {
+		expect(planAccountSwitch({ model: { provider: "openai", id: "gpt-a" }, thinkingLevel: "high" }, [claude, gpt])).toEqual({
+			model: { provider: "openai", id: "gpt-a" }, level: "high", droppedModel: null, runs: gpt, effort: null,
+		});
+	});
+
+	it("takes the new account's default for a model it lacks, and clamps the effort to that model the way pi does", () => {
+		expect(planAccountSwitch({ model: { provider: "openai", id: "gpt-a" }, thinkingLevel: "high" }, [claude])).toEqual({
+			model: null, level: "max", droppedModel: { provider: "openai", id: "gpt-a" }, runs: claude, effort: { from: "high", to: "max" },
+		});
+	});
+
+	it("clears an effort the model cannot take at all, and keeps Default as Default", () => {
+		expect(planAccountSwitch({ model: null, thinkingLevel: "low" }, [plain])).toMatchObject({ level: null, effort: { from: "low", to: null } });
+		expect(planAccountSwitch({ model: null, thinkingLevel: null }, [gpt])).toMatchObject({ model: null, level: null, effort: null, droppedModel: null });
+		expect(planAccountSwitch(null, [gpt])).toMatchObject({ model: null, level: null, runs: gpt });
+	});
+});
+
+describe("accountDividers", () => {
+	const at = (minute: number) => `2026-12-21T10:0${minute}:00.000Z`;
+	const reply = (minute: number) => ({ id: `a${minute}`, at: at(minute), role: "assistant" as const, blocks: [] });
+	const starts = new Map([["r1", at(0)], ["r2", at(2)], ["r3", at(4)], ["r4", at(6)]]);
+
+	it("marks the first reply of each stretch on another account, never across a run with no account named", () => {
+		const messages = [reply(1), reply(3), reply(5), reply(7)];
+		expect(accountDividers(messages, starts, { r1: "Work", r2: "Personal", r4: "Work" })).toEqual(new Map([[1, "Personal"], [3, "Work"]]));
+		expect(accountDividers(messages, starts, { r1: "Work", r2: "Work" })).toEqual(new Map());
+		expect(accountDividers(messages, starts, undefined)).toEqual(new Map());
 	});
 });

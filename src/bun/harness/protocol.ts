@@ -52,6 +52,11 @@ export interface HarnessTurnRequest {
 	model?: { provider: string; id: string };
 	/** Reasoning effort for this turn; absent = the account's default, else pi's (never the session's last one). */
 	thinkingLevel?: string;
+	/**
+	 * Epoch ms: assistant messages older than this may come from another account, so their signed or encrypted reasoning
+	 * is left out of every request, as pi does for another model. Absent: the conversation never changed account.
+	 */
+	dropReplayBefore?: number;
 	/** Branch code from someone else (a PR review): the project is never trusted. */
 	foreignCode: boolean;
 	/** The account's saved trust decision for this project; ignored for foreign code. Default false. */

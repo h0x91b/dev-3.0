@@ -246,6 +246,18 @@ describe("harness conversations", () => {
 		expect(requests[0].contextLimits).toEqual(setting);
 	});
 
+	it("keeps every effort level a model lists, up to xhigh and max, and drops only names pi does not have", async () => {
+		const astra = ["minimal", "low", "medium", "high", "xhigh", "max"];
+		const listed = [
+			{ provider: "openai-codex", id: "gpt-6.3-astra", name: "GPT-6.3 Astra", thinkingLevels: astra },
+			{ provider: "anthropic", id: "opus", name: "Opus", thinkingLevels: ["off", ...astra, "ultra"] },
+		];
+		const { conversations } = service({}, undefined, null, { models: () => listed });
+		const models = await conversations.models("acc-1");
+		expect(models.find((model) => model.id === "gpt-6.3-astra")?.thinkingLevels).toEqual(astra);
+		expect(models.find((model) => model.id === "opus")?.thinkingLevels).toEqual(["off", ...astra]);
+	});
+
 	it("lists the models in that order, so the composer reads a no-model task's levels off the head (review 2678 S2)", async () => {
 		const listed = [
 			{ provider: "openai-codex", id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
@@ -403,7 +415,7 @@ describe("harness conversations", () => {
 			return { ...variant, configId };
 		} }, accounts, "acc-1");
 		const variant = { ...task, accountId: "acc-2", configId: "dev3-ask-changes" };
-		expect(await conversations.composer(variant)).toEqual({
+		expect(await conversations.composer(variant)).toMatchObject({
 			mode: "dev3-ask-changes",
 			account: { id: "acc-2", label: "Two", email: null, signedIn: true, status: "ready" },
 			choice: { accountId: "acc-2", model: { provider: "default", id: "model-of-acc-2" }, thinkingLevel: null },
@@ -467,24 +479,24 @@ describe("harness conversations", () => {
 			thinkingLevel: null,
 		});
 		const signedOut = service({}, accounts, "acc-1").conversations;
-		expect(await signedOut.composer({ ...task, accountId: "signed-out" })).toEqual({ mode: DEV3_MODE_NEVER_ASK, account: { id: "signed-out", label: "Out", email: null, signedIn: false, status: "signed-out" }, choice: null });
+		expect(await signedOut.composer({ ...task, accountId: "signed-out" })).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: { id: "signed-out", label: "Out", email: null, signedIn: false, status: "signed-out" }, choice: null });
 		await expect(signedOut.send(project, { ...task, accountId: "signed-out" }, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
 		// No default: the first signed-in account, as `dev3FallbackAccount` picks at launch (review 2582 N5).
 		expect((await service({}, accounts, null).conversations.composer(launchedOnDefault)).account).toMatchObject({ id: "acc-1", status: "ready" });
-		expect(await service({}, [accounts[0]], null).conversations.composer(launchedOnDefault)).toEqual({ mode: DEV3_MODE_NEVER_ASK, account: null, choice: null });
-		expect(await service({}, [], null).conversations.composer(launchedOnDefault)).toEqual({ mode: DEV3_MODE_NEVER_ASK, account: null, choice: null });
+		expect(await service({}, [accounts[0]], null).conversations.composer(launchedOnDefault)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: null, choice: null });
+		expect(await service({}, [], null).conversations.composer(launchedOnDefault)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: null, choice: null });
 		expect(requests).toEqual([]);
 		expect(savedAccounts).toEqual([]);
 	});
 
 	it("names a removed account by the label stored with it, and calls an id dev3 never fixed a terminal agent's", async () => {
 		const { conversations } = service({}, [{ id: "acc-1", label: "One", email: null, signedIn: true }], "acc-1");
-		expect(await conversations.composer({ ...task, accountId: "gone", accountLabel: "Old work" })).toEqual({
+		expect(await conversations.composer({ ...task, accountId: "gone", accountLabel: "Old work" })).toMatchObject({
 			mode: DEV3_MODE_NEVER_ASK,
 			account: { id: "gone", label: "Old work", email: null, signedIn: false, status: "removed" },
 			choice: null,
 		});
-		expect(await conversations.composer({ ...task, accountId: "pi-account" })).toEqual({
+		expect(await conversations.composer({ ...task, accountId: "pi-account" })).toMatchObject({
 			mode: DEV3_MODE_NEVER_ASK,
 			account: { id: "pi-account", label: null, email: null, signedIn: false, status: "not-harness" },
 			choice: null,
@@ -520,7 +532,7 @@ describe("harness conversations", () => {
 		await settledPushes();
 		expect(savedAccounts).toHaveLength(1);
 		accounts.splice(0, 1);
-		expect(await conversations.composer(fixed)).toEqual({ mode: DEV3_MODE_NEVER_ASK, account: { id: "acc-1", label: "One", email: null, signedIn: false, status: "removed" }, choice: null });
+		expect(await conversations.composer(fixed)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: { id: "acc-1", label: "One", email: null, signedIn: false, status: "removed" }, choice: null });
 		await expect(conversations.send(project, fixed, "third")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
 		expect(requests).toHaveLength(2);
 	});
@@ -1036,8 +1048,8 @@ describe("harness conversations", () => {
 		});
 		afterEach(() => { vi.useRealTimers(); });
 
-		async function orphan(target = task, prompt = text, handoffSummary?: string, inboxIds?: string[]) {
-			const { conversations } = service({ turnContext: async () => ({ handoffSummary }) }, undefined, null, { deltas: [] });
+		async function orphan(target = task, prompt = text, handoffSummary?: string, inboxIds?: string[], deps: Partial<ConversationDeps> = {}) {
+			const { conversations } = service({ ...deps, turnContext: async () => ({ handoffSummary }) }, undefined, null, { deltas: [] });
 			const { runId } = await conversations.send(project, target, prompt, { images, pastes, inboxIds });
 			const dir = harnessTaskDataDir(dev3Home, project, target.id);
 			const file = join(dir, "retry-input.json");
@@ -1274,20 +1286,22 @@ describe("harness conversations", () => {
 			if (state === "expired") await tick(310_000);
 			else if (state === "missing") rmSync(join(taskDir(), "retry-input.json"));
 			else if (state === "teardown") liveTask = null;
-			else if (state === "account") liveTask = { ...task, accountId: "removed" };
+			// The run's own account signed out since: a retry never moves to another account instead.
+			else if (state === "account") liveTask = { ...task, accountId: "acc-2" };
 			else if (state === "steer") appendLedger(taskDir(), { type: "steer", runId, at, inbox: "st1" });
 			else if (state === "exhausted") appendLedger(taskDir(), { type: "recovery", runId, at, state: "attempt", attempt: 3 });
 			else appendLedger(taskDir(), { type: "recovery", runId, at, state });
-			const { conversations } = service();
+			const signedOut = [{ id: "acc-1", label: "Work", email: null, signedIn: false }, { id: "acc-2", label: "Two", email: null, signedIn: true }];
+			const { conversations } = state === "account" ? service({}, signedOut) : service();
 			expect(await conversations.recoverAtBoot(project, task).catch(() => false)).toBe(false);
 			await tick(8000);
 			expect(requests).toHaveLength(1);
 		});
 
-		async function interruptedStream(inboxIds?: string[]) {
+		async function interruptedStream(inboxIds?: string[], deps: Partial<ConversationDeps> = {}) {
 			const target = { ...task, worktreePath: dev3Home };
 			liveTask = target;
-			const runId = await orphan(target, text, undefined, inboxIds);
+			const runId = await orphan(target, text, undefined, inboxIds, deps);
 			const file = join(taskDir(), "stream_dev3-t1.jsonl");
 			const at = new Date().toISOString();
 			const content = [{ type: "text", text: requests[0].prompt }, { type: "image", ...images[0] }];
@@ -1341,6 +1355,18 @@ describe("harness conversations", () => {
 			release();
 			await tick();
 			expect(await conversations.recoverAtBoot(project, target)).toBe(false);
+		});
+
+		// The composer's effort defaults are shown, not routed: a resume rebuilt from the run's route must bind the same.
+		it("continues a checkpointed stream on an account whose settings name effort defaults", async () => {
+			const effortDefaults = () => ({ global: "low" as const, models: {} });
+			const { target } = await interruptedStream(undefined, { effortDefaults });
+			const { conversations } = service({ effortDefaults });
+			expect(await conversations.recoverAtBoot(project, target)).toBe(true);
+			await tick(1000);
+			expect(requests[1]).toMatchObject({ continuation: { entryId: "u" }, retries: 1 });
+			release();
+			await tick();
 		});
 
 		it.each(["stale", "cancelled", "shutdown", "completed", "approval", "steer", "foreign", "worktree", "model", "history", "second crash"] as const)("pauses a checkpointed stream after %s", async state => {
@@ -3900,5 +3926,144 @@ describe("taking a pending steer back for editing", () => {
 		await expect(conversations.recallSteer(project, task, sent)).resolves.toEqual({ status: "delivered" });
 		release();
 		await ended(3);
+	});
+});
+
+describe("switching a conversation's account", () => {
+	const accounts: HarnessComposerAccount[] = [
+		{ id: "acc-1", label: "Work", email: null, signedIn: true },
+		{ id: "acc-2", label: "Personal", email: null, signedIn: true },
+		{ id: "acc-3", label: "Old", email: null, signedIn: false },
+	];
+	const models = () => [
+		{ provider: "openai", id: "gpt-a", name: "GPT A", thinkingLevels: ["off", "low", "high"] },
+		{ provider: "anthropic", id: "claude-b", name: "Claude B" },
+	];
+	let workerAccounts: string[];
+	let saved: Array<Record<string, unknown>>;
+	beforeEach(() => {
+		workerAccounts = [];
+		saved = [];
+	});
+	const switching = (list = accounts, script: FakeScript = { models }) => {
+		const built = service({ saveChoice: async (_ids, choice) => void saved.push(choice) }, list, "acc-1", script);
+		return built.conversations;
+	};
+	const routed = (list = accounts, script: FakeScript = { models }) => {
+		const { worker } = fakeWorker(script);
+		return new HarnessConversations({
+			dev3Home,
+			harnessAccounts: async () => ({ accounts: list, activeId: "acc-1" }),
+			defaultModel: () => null,
+			account: async (accountId) => ({ id: accountId, agentDir: `/accounts/${accountId}` }),
+			worker: (account) => {
+				workerAccounts.push(account.id);
+				return worker;
+			},
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => "1.7.0",
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async () => liveTask,
+			saveAccount: async () => {},
+			saveChoice: async (_ids, choice) => void saved.push(choice),
+		});
+	};
+
+	it("carries what Default runs as on the chat's account, so the composer steps from the real level", async () => {
+		const built = service({ effortDefaults: (accountId) => ({ global: accountId === "acc-1" ? "low" : "high", models: { "openai/gpt-a": "off" } }) }, accounts, "acc-1", { models });
+		expect((await built.conversations.composer(task)).choice?.effortDefaults).toEqual({ global: "low", models: { "openai/gpt-a": "off" } });
+	});
+
+	it("lists every account and stores the account, model and effort in one write, recording the switch", async () => {
+		const conversations = switching();
+		expect((await conversations.composer(task)).accounts?.map((account) => account.id)).toEqual(["acc-1", "acc-2", "acc-3"]);
+		const next = await conversations.setAccount(project, { ...task, configId: "dev3-ask-changes" }, "acc-2", { provider: "openai", id: "gpt-a" }, "high");
+		expect(saved).toEqual([{ accountId: "acc-2", accountLabel: "Personal", configId: dev3ConfigId("dev3-ask-changes", { provider: "openai", id: "gpt-a" }), harnessThinkingLevel: "high" }]);
+		expect(next.choice).toEqual({ accountId: "acc-2", model: { provider: "openai", id: "gpt-a" }, thinkingLevel: "high" });
+		expect(next.account).toMatchObject({ id: "acc-2", label: "Personal", status: "ready" });
+		expect(readLedger(taskDir()).filter((record) => record.type === "account")).toEqual([expect.objectContaining({ accountId: "acc-2", previous: "acc-1" })]);
+	});
+
+	it("refuses a signed-out or unknown account and a model the account does not list, storing nothing", async () => {
+		const conversations = switching();
+		await expect(conversations.setAccount(project, task, "acc-3", null, null)).rejects.toThrow("That account is signed out");
+		await expect(conversations.setAccount(project, task, "acc-9", null, null)).rejects.toThrow("no longer in Settings");
+		await expect(conversations.setAccount(project, task, "acc-2", { provider: "openai", id: "gpt-gone" }, null)).rejects.toThrow("openai/gpt-gone is not available on that account");
+		await expect(conversations.setAccount(project, task, "acc-2", null, "extreme" as never)).rejects.toThrow("Unknown effort");
+		expect(saved).toEqual([]);
+		expect(readLedger(taskDir())).toEqual([]);
+	});
+
+	it("records each turn's route, and the next turn after a switch runs on the new account without replaying the old one's reasoning", async () => {
+		const conversations = routed();
+		await conversations.send(project, task, "first");
+		release();
+		await settledPushes();
+		// The route names the model the turn resolved, the account's default included.
+		expect(readLedger(taskDir()).find((record) => record.type === "run-start")).toMatchObject({ route: { accountId: "acc-1", model: requests[0].model, thinkingLevel: null } });
+		expect(requests[0]).not.toHaveProperty("dropReplayBefore");
+		await conversations.setAccount(project, task, "acc-2", { provider: "openai", id: "gpt-a" }, null);
+		pushes = [];
+		await conversations.send(project, { ...task, accountId: "acc-2", configId: dev3ConfigId(DEV3_MODE_NEVER_ASK, { provider: "openai", id: "gpt-a" }) }, "second");
+		release();
+		await settledPushes();
+		// The switch lists the new account's models with its own worker before the turn does.
+		expect(workerAccounts).toEqual(["acc-1", "acc-2", "acc-2"]);
+		expect(requests[1].dropReplayBefore).toEqual(expect.any(Number));
+		const starts = readLedger(taskDir()).filter((record) => record.type === "run-start");
+		expect(starts[1]).toMatchObject({ route: { accountId: "acc-2" } });
+	});
+
+	it("keeps a retry on the route its run went, and refuses it once that account is signed out instead of using another", async () => {
+		vi.useFakeTimers();
+		try {
+			const conversations = routed(accounts, { models, deltas: [], result: { outcome: "error", error: "400 validation failed" } });
+			const { runId } = await conversations.send(project, task, "first");
+			release();
+			await vi.advanceTimersByTimeAsync(0);
+			await conversations.setAccount(project, task, "acc-2", null, "low");
+			const switched = { ...task, accountId: "acc-2", harnessThinkingLevel: "low" };
+			liveTask = switched;
+			expect(await conversations.retry(project, switched, runId)).toBe(true);
+			expect(workerAccounts).toEqual(["acc-1", "acc-1"]);
+			expect(requests[1].model).toEqual(requests[0].model);
+			expect(requests[1]).not.toHaveProperty("thinkingLevel");
+			release();
+			await vi.advanceTimersByTimeAsync(0);
+			const signedOut = routed(accounts.map((account) => (account.id === "acc-1" ? { ...account, signedIn: false } : account)));
+			const latest = readLedger(taskDir()).filter((record) => record.type === "run-start").pop()!;
+			await expect(signedOut.retry(project, switched, latest.runId)).rejects.toThrow("The account this reply ran on is signed out");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("holds a planned resume for review once the chat moved to another account, and runs the next turn there", async () => {
+		const conversations = routed(accounts, { models, deltas: [] });
+		const { runId } = await conversations.send(project, task, "first");
+		const dir = taskDir();
+		const records = readFileSync(join(dir, "runs.jsonl"), "utf8").replace(`"pid":${process.pid}`, '"pid":2147483640');
+		release();
+		await settledPushes();
+		// What a host that quit for an update leaves: the run unended, its restart point, a dead owner's lock.
+		writeFileSync(join(dir, "runs.jsonl"), records);
+		const at = new Date().toISOString();
+		appendLedger(dir, { type: "planned-restart", at, runId, point: { format: 1, runId, piVersion: "1.7.0", leaf: "l", binding: "b", worktree: "w", file: "f", steers: [], steerDigest: "" } });
+		writeFileSync(join(dir, LOCK_FILE), JSON.stringify({ runId, pid: 2147483640, instance: "old", startedAt: at }));
+		const switched = { ...task, accountId: "acc-2" };
+		const fresh = routed();
+		const workers = workerAccounts.length;
+		expect(await fresh.recoverAtBoot(project, switched)).toBe(false);
+		// Neither the run's account nor the new one is asked: the reply waits for the user, never resent.
+		expect(workerAccounts).toHaveLength(workers);
+		expect(requests).toHaveLength(1);
+		expect(readLedger(dir).pop()).toMatchObject({ type: "run-end", runId, outcome: "error" });
+		pushes = [];
+		await fresh.send(project, switched, "second");
+		release();
+		await settledPushes();
+		expect(workerAccounts[workerAccounts.length - 1]).toBe("acc-2");
+		expect(readLedger(dir).filter((record) => record.type === "run-start").pop()).toMatchObject({ route: { accountId: "acc-2" } });
 	});
 });

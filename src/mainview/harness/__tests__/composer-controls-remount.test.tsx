@@ -17,6 +17,8 @@ const chip = (open: SettingsChipOpen | null) => (
 		<HarnessSettingsChip
 			account={null}
 			choice={{ accountId: "acc-1", model: { provider: "fake", id: "fake-markdown" }, thinkingLevel: null }}
+			accounts={[]}
+			onAccount={vi.fn()}
 			models={null}
 			modelsFailed={false}
 			running={false}
