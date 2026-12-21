@@ -31,6 +31,11 @@ vi.mock("../task-workspace-guard", async (importOriginal) => ({
 	assertTaskWorkspacePresent: vi.fn((_project: unknown, path: string | null | undefined) => path ?? ""),
 	worktreeAccessState: vi.fn(() => "present"),
 }));
+vi.mock("../launch-location", () => ({
+	getLaunchLocationIssue: vi.fn(async () => null),
+	installBundleCopy: vi.fn(async () => ({ launch: "/Applications/dev-3.0.app", replaced: false })),
+	scheduleRelaunch: vi.fn(),
+}));
 vi.mock("electrobun/bun", () => ({
 	PATHS: {
 		VIEWS_FOLDER: "/fake-bundle/Resources/app/views/",
@@ -9680,7 +9685,51 @@ describe("handlers.downloadUpdate", () => {
 });
 
 describe("handlers.applyUpdate", () => {
-	beforeEach(() => vi.clearAllMocks());
+	beforeEach(async () => {
+		vi.clearAllMocks();
+		(await import("../restart-gate")).restartGate.resetForTests();
+	});
+
+	it("waits for dev3 Agent work instead of restarting, then restarts once by itself when it ends", async () => {
+		const { restartGate } = await import("../restart-gate");
+		const push = vi.fn();
+		setPushMessage(push);
+		const turnA = restartGate.admit("harness:p1:t1")!;
+		const turnB = restartGate.admit("harness:p2:t2")!;
+		expect(await handlers.applyUpdate()).toEqual({ restarting: false, waiting: 2 });
+		// The countdown's own request joins it: still one restart.
+		expect(await handlers.applyUpdate({ automatic: true })).toEqual({ restarting: false, waiting: 2 });
+		expect(updater.applyUpdate).not.toHaveBeenCalled();
+		expect(await handlers.getRestartWait()).toMatchObject({ phase: "waiting", working: 2, source: "update" });
+		turnA.release();
+		expect(updater.applyUpdate).not.toHaveBeenCalled();
+		turnB.release();
+		await vi.waitFor(() => expect(updater.applyUpdate).toHaveBeenCalledOnce());
+		expect(push).toHaveBeenCalledWith("restartWaitChanged", expect.objectContaining({ phase: "restarting" }));
+	});
+
+	it("cancels a waiting restart: the updater never runs", async () => {
+		const { restartGate } = await import("../restart-gate");
+		const turn = restartGate.admit("harness:p1:t1")!;
+		await handlers.applyUpdate();
+		expect(await handlers.cancelPendingRestart()).toEqual({ cancelled: true });
+		turn.release();
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(updater.applyUpdate).not.toHaveBeenCalled();
+		expect(await handlers.cancelPendingRestart()).toEqual({ cancelled: false });
+	});
+
+	it("reports a restart that failed after its wait, and takes work again", async () => {
+		const { restartGate } = await import("../restart-gate");
+		const push = vi.fn();
+		setPushMessage(push);
+		vi.mocked(updater.applyUpdate).mockRejectedValueOnce(new Error("swap failed"));
+		const turn = restartGate.admit("harness:p1:t1")!;
+		await handlers.applyUpdate();
+		turn.release();
+		await vi.waitFor(() => expect(push).toHaveBeenCalledWith("restartWaitChanged", expect.objectContaining({ phase: "idle", failure: expect.objectContaining({ message: "swap failed" }) })));
+		expect(restartGate.admit("harness:p1:t1")).not.toBeNull();
+	});
 
 	it("delegates to updater.applyUpdate", async () => {
 		await handlers.applyUpdate();
@@ -9695,6 +9744,35 @@ describe("handlers.applyUpdate", () => {
 		await expect(handlers.applyUpdate()).rejects.toThrow("swap failed");
 
 		expect(push).toHaveBeenCalledWith("updateDownloadProgress", { status: "idle" });
+	});
+});
+
+describe("handlers.moveAppToApplications", () => {
+	beforeEach(async () => {
+		vi.clearAllMocks();
+		(await import("../restart-gate")).restartGate.resetForTests();
+		const { getLaunchLocationIssue } = await import("../launch-location");
+		vi.mocked(getLaunchLocationIssue).mockResolvedValue({ kind: "dmg", bundlePath: "/Volumes/dev3/dev-3.0.app", destination: "/Applications/dev-3.0.app", volumePath: "/Volumes/dev3" } as never);
+	});
+
+	it("copies now but relaunches only after dev3 Agent work ends, once", async () => {
+		vi.useFakeTimers();
+		try {
+			const { restartGate } = await import("../restart-gate");
+			const { installBundleCopy, scheduleRelaunch } = await import("../launch-location");
+			const turn = restartGate.admit("harness:p1:t1")!;
+			expect(await handlers.moveAppToApplications()).toEqual({ ok: true, destination: "/Applications/dev-3.0.app", waiting: 1 });
+			expect(installBundleCopy).toHaveBeenCalledOnce();
+			expect(scheduleRelaunch).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(Utils.quit).not.toHaveBeenCalled();
+			turn.release();
+			await vi.advanceTimersByTimeAsync(400);
+			expect(scheduleRelaunch).toHaveBeenCalledOnce();
+			expect(Utils.quit).toHaveBeenCalledOnce();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 

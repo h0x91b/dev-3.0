@@ -127,6 +127,16 @@ const updates = {
 	"update.remoteLinkSurvives": "The public link and this session are kept — the page reconnects on its own.",
 	"update.workingTasksWarning_one": "{count} agent is working. Restarting now can interrupt it.",
 	"update.workingTasksWarning_other": "{count} agents are working. Restarting now can interrupt them.",
+	"update.agentsWorkingNote_one": "{count} dev3 Agent chat is working. The restart waits for it to finish, then runs on its own.",
+	"update.agentsWorkingNote_other": "{count} dev3 Agent chats are working. The restart waits for them to finish, then runs on its own.",
+	"update.waitingChip_one": "Waiting for {count} agent",
+	"update.waitingChip_other": "Waiting for {count} agents",
+	"update.waitingBody_one": "dev3 restarts on its own once {count} dev3 Agent chat finishes. Nothing is interrupted.",
+	"update.waitingBody_other": "dev3 restarts on its own once {count} dev3 Agent chats finish. Nothing is interrupted.",
+	"update.cancelRestart": "Cancel Restart",
+	"update.restartCancelled": "Restart cancelled. The update stays ready.",
+	"launchLocation.waiting_one": "The copy is in place. dev3 reopens from there once {count} dev3 Agent chat finishes.",
+	"launchLocation.waiting_other": "The copy is in place. dev3 reopens from there once {count} dev3 Agent chats finish.",
 	"changelog.showMore": "Show more",
 } as const;
 

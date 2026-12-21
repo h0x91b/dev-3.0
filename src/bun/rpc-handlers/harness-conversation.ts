@@ -247,7 +247,7 @@ export const harnessConversationHandlers = {
 		assertAwake(task);
 		// The user's own message: a task they still write to is not being torn down.
 		conversations.reopen(task.id);
-		const sent = await conversations.send(project, task, params.text, { images: params.images, pastes: params.pastes });
+		const sent = await conversations.sendOrQueue(project, task, params.text, { images: params.images, pastes: params.pastes });
 		const id = harnessChatId(task.id);
 		if (id && chatOf(task, id).continuationError) {
 			await updateChat(project, task.id, (chat) => ({ ...chat, continuationError: undefined }));

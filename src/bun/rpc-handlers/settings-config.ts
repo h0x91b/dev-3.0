@@ -50,6 +50,9 @@ import { copyHomeDataIntoProject, copyProjectDataToHome } from "../project-stora
 import { projectTasksFile, storesInProject } from "../../shared/project-storage";
 import { withFileLock } from "../file-lock";
 import { recordStorageSwitch } from "../project-storage-live";
+import { restartGate, restartWhenIdle } from "../restart-gate";
+import { isDev3Variant } from "../../shared/dev3-agent";
+import type { RestartWaitState } from "../../shared/restart-wait";
 import { extractConfigFromParams, getPushMessage, getSystemRequirements, log, pushCliToast, resolveBinaryPath, setFocusMode } from "./shared";
 import { binaryCandidatesOnPath, tmuxSearchPaths } from "./shared-pure";
 import { agentBinaryPathOverride, brokenCustomPath, enforcedCustomBinaryPaths, isExecutableFile, staleCustomPath } from "../executable";
@@ -702,8 +705,17 @@ async function downloadUpdate(): Promise<{ ok: boolean; error?: string }> {
 	return { ok: result.ok, error: result.error };
 }
 
-async function applyUpdate(): Promise<{ restarting: boolean; message?: string }> {
-	log.info("-> applyUpdate");
+async function applyUpdate(params?: { automatic?: boolean } | void): Promise<{ restarting: boolean; message?: string; waiting?: number }> {
+	const automatic = !!(params && params.automatic);
+	log.info("-> applyUpdate", { automatic });
+	// Never while a dev3 Agent works: it waits for them all, then restarts once (restart-gate.ts).
+	const outcome = await restartWhenIdle(automatic ? "update-auto" : "update", performUpdateRestart);
+	if ("waiting" in outcome) return { restarting: false, waiting: outcome.waiting };
+	return outcome.result;
+}
+
+/** The physical restart into the downloaded update. Throws, as the Restart button reports a failure. */
+async function performUpdateRestart(): Promise<{ restarting: boolean; message?: string }> {
 	if (isHeadless()) {
 		const settings = await loadSettings();
 		const { runSelfUpdate } = await import("../self-update");
@@ -727,20 +739,31 @@ async function applyUpdate(): Promise<{ restarting: boolean; message?: string }>
 	return { restarting: true };
 }
 
+function getRestartWait(): RestartWaitState {
+	return restartGate.state();
+}
+
+function cancelPendingRestart(): { cancelled: boolean } {
+	return { cancelled: restartGate.cancel() };
+}
+
+// Every window follows the gate: the update chip says what the restart waits for, and a failed one is shown.
+restartGate.subscribe((state) => getPushMessage()?.("restartWaitChanged", state));
+
 /**
  * What the update popover needs to warn before restarting: whether this is a
  * headless box at all, whether the app is being reached remotely, and how many
  * tasks are mid-flight right now.
  *
  * The task count is a WARNING, not a gate because this is an explicit manual
- * action. Helper restarts preserve detached tmux agents, but a process supervisor
+ * action. It counts terminal agents only: dev3 Agent work IS a gate (restart-gate.ts). Helper restarts preserve detached tmux agents, but a process supervisor
  * may terminate them, so the warning states that risk while leaving the choice live.
  *
  * `remoteActive` IS a gate, but only over the unattended countdown: nobody in a
  * browser can see a timer running on the desktop, so it must not fire under them.
  * The manual restart stays available in every state.
  */
-async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteActive: boolean; workingTasks: number }> {
+async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteActive: boolean; workingTasks: number; agentsWorking: number }> {
 	const headless = isHeadless();
 	const { isRemoteAccessActive } = await import("../remote-access-server");
 	const remoteActive = isRemoteAccessActive();
@@ -749,12 +772,13 @@ async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteAct
 		const projects = [...await data.loadProjects(), ...await data.loadVirtualProjects()];
 		for (const project of projects) {
 			const tasks = await data.loadTasks(project);
-			workingTasks += tasks.filter(isTaskWorking).length;
+			// dev3 Agent work is not at risk: the restart waits for it (`agentsWorking`).
+			workingTasks += tasks.filter((task) => isTaskWorking(task) && !isDev3Variant(task)).length;
 		}
 	} catch (err) {
 		log.warn("getUpdateRestartContext: could not count working tasks", { error: String(err) });
 	}
-	return { headless, remoteActive, workingTasks };
+	return { headless, remoteActive, workingTasks, agentsWorking: restartGate.working() };
 }
 
 async function saveLastRoute({ route }: { route: string }): Promise<void> {
@@ -1221,6 +1245,8 @@ export const settingsConfigHandlers = {
 	downloadUpdate,
 	applyUpdate,
 	getUpdateRestartContext,
+	getRestartWait,
+	cancelPendingRestart,
 	saveLastRoute,
 	getLastRoute,
 	getAppVersion,

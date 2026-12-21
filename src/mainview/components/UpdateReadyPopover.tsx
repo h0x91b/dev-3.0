@@ -76,6 +76,11 @@ interface UpdateReadyPopoverProps {
 	 * otherwise reads as "lose the link I am holding".
 	 */
 	keepsRemoteLink?: boolean;
+	/** dev3 Agent chats working now: the restart waits for them instead of cutting them off. */
+	agentsWorking?: number;
+	/** Set while a requested restart waits for that many chats; the panel offers Cancel instead of Restart. */
+	waitingForAgents?: number | null;
+	onCancelRestart?: () => void;
 	onRestart: () => void;
 	onSeeAllChanges: () => void;
 	/** Preview (simulator) mode: disable the restart button so it never quits the app. */
@@ -94,6 +99,9 @@ export default function UpdateReadyPopover({
 	restarting,
 	workingTasks = 0,
 	keepsRemoteLink = false,
+	agentsWorking = 0,
+	waitingForAgents = null,
+	onCancelRestart,
 	onRestart,
 	onSeeAllChanges,
 	preview = false,
@@ -125,6 +133,15 @@ export default function UpdateReadyPopover({
 			{keepsRemoteLink && (
 				<p className="text-fg-3 text-xs">{t("update.remoteLinkSurvives")}</p>
 			)}
+			{waitingForAgents !== null ? (
+				<p className="text-fg-2 text-xs" role="status" data-testid="update-waiting-for-agents">
+					{t.plural("update.waitingBody", waitingForAgents)}
+				</p>
+			) : agentsWorking > 0 && (
+				<p className="text-fg-3 text-xs" data-testid="update-agents-wait-note">
+					{t.plural("update.agentsWorkingNote", agentsWorking)}
+				</p>
+			)}
 			{workingTasks > 0 && (
 				<p className="text-fg-2 text-xs flex items-start gap-1.5">
 					<span aria-hidden="true">⚠️</span>
@@ -149,6 +166,15 @@ export default function UpdateReadyPopover({
 						{t("update.postponeBtn")}
 					</button>
 				</div>
+			) : waitingForAgents !== null ? (
+				<button
+					type="button"
+					onClick={onCancelRestart}
+					data-testid="update-cancel-restart"
+					className="w-full px-3 py-2 text-sm font-medium rounded-lg bg-raised text-fg border border-edge hover:bg-raised-hover transition-colors"
+				>
+					{t("update.cancelRestart")}
+				</button>
 			) : (
 				<button
 					onClick={onRestart}

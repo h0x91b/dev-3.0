@@ -54,6 +54,7 @@ import { enqueueInbox, type InboxDrop, type InboxLogRecord, type InboxMessage, i
 import { batchParts, pastedTextOf, splitComposedPrompt, withUserParts } from "./user-parts";
 import { checkPromptPastes, composePrompt } from "./prompt-pastes";
 import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn, type HarnessTaskTurn } from "./run-turn";
+import { type Lease, type RestartGate, restartGate, RestartSealedError } from "../restart-gate";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
 import { agentExtensionFailure, failedAgentExtension, NO_AGENT_EXTENSIONS, turnAgentExtensions, type TurnAgentExtensions } from "./trusted-tier";
 import type { ActiveAgentExtension } from "../extensions";
@@ -168,6 +169,8 @@ interface TaskTurn {
 	closed?: true;
 	/** The model's context window, for the steer's refusal past it; null when unknown. */
 	window?: { contextWindow: number; name: string } | null;
+	/** Holds an app restart off from the send until the turn's end and the queued turn after it are through. */
+	lease: Lease;
 }
 
 type TurnSteer = { delivered: boolean; recalled?: true; typed: string; parts?: HarnessUserPart[]; images: number; pastes: number; agent?: HarnessQueueItem };
@@ -449,6 +452,8 @@ export interface ConversationDeps {
 	/** What each turn carries beside its message: the task's env and the harness protocol (H4c). Read per turn. */
 	turnContext?: (ids: TaskIds) => Promise<HarnessTurnContext>;
 	now?: () => number;
+	/** What an app restart waits for; the host's own gate by default. */
+	restartGate?: RestartGate;
 }
 
 export interface HarnessTurnContext {
@@ -513,6 +518,20 @@ export class HarnessConversations {
 
 	private activeAgentExtensions = (turn: { foreignCode: boolean }): Promise<ActiveAgentExtension[]> =>
 		this.deps.agentExtensions?.(turn) ?? Promise.resolve([]);
+
+	private get gate(): RestartGate {
+		return this.deps.restartGate ?? restartGate;
+	}
+
+	/** One lease key per conversation: a background chat is its own, in whichever project. */
+	private workKey(projectId: string, taskId: string): string {
+		return `harness:${projectId}:${taskId}`;
+	}
+
+	/** Refused while the restart runs: the queue goes again if the restart fails, or at the next boot if it does not. */
+	private drainAfterRestart(project: StorageProject & { id: string }, task: ConversationTask): void {
+		this.gate.whenUnsealed(this.workKey(project.id, task.id), () => void this.drain(project, task, { respectHold: true }).catch(() => {}));
+	}
 
 	private dir(project: StorageProject, taskId: string): string {
 		return harnessTaskDataDir(this.deps.dev3Home, project, taskId);
@@ -593,9 +612,12 @@ export class HarnessConversations {
 	}
 
 	private board(ids: TaskIds, move: (ids: TaskIds) => Promise<void>): void {
+		// The card's move is the turn's last write: a restart waits for it too.
+		const lease = this.gate.hold(this.workKey(ids.projectId, ids.taskId));
 		const next = (this.boardMoves.get(ids.taskId) ?? Promise.resolve()).then(() => move(ids)).catch(() => {});
 		this.boardMoves.set(ids.taskId, next);
 		void next.then(() => {
+			lease.release();
 			if (this.boardMoves.get(ids.taskId) === next) this.boardMoves.delete(ids.taskId);
 		});
 	}
@@ -751,8 +773,13 @@ export class HarnessConversations {
 			// A turn that started while the expiry was checked takes the message as a steer.
 			if (this.turns.has(task.id)) return this.steer(project, task, text, options);
 			if (waits) return { mode: "queued", id: this.file(project, task, message).id };
-			const { runId } = await this.send(project, task, text, options);
-			return { mode: "sent", runId };
+			try {
+				const { runId } = await this.send(project, task, text, options);
+				return { mode: "sent", runId };
+			} catch (error) {
+				if (!(error instanceof RestartSealedError)) throw error;
+				return { mode: "queued", id: this.queueForRestart(project, task, message).id };
+			}
 		}
 		// A second window may still offer Send while a relaunched host is already retrying the same input.
 		const checkpoint = entry.retry?.checkpoint;
@@ -766,6 +793,23 @@ export class HarnessConversations {
 		const filed = this.file(project, task, message, false);
 		this.steerFiled(project, task, entry, filed);
 		return this.turns.get(task.id)?.steers.has(filed.id) ? { mode: "steered", id: filed.id } : { mode: "queued", id: filed.id };
+	}
+
+	/** The user's message while dev3 restarts: it waits in the queue, which goes once dev3 runs again. */
+	private queueForRestart(project: StorageProject & { id: string }, task: ConversationTask, message: UserMessage): InboxMessage {
+		const filed = this.file(project, task, message);
+		this.drainAfterRestart(project, task);
+		return filed;
+	}
+
+	/** `send` for the composer's Send: refused by a restart under way, the message is queued instead of lost. */
+	async sendOrQueue(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { images?: unknown; pastes?: unknown } = {}): Promise<{ runId: string } | { queued: string }> {
+		try {
+			return await this.send(project, task, text, options);
+		} catch (error) {
+			if (!(error instanceof RestartSealedError)) throw error;
+			return { queued: this.queueForRestart(project, task, userMessage(text, options.images, options.pastes)).id };
+		}
 	}
 
 	/** Files the user's message in the queue; `push` tells every open view. */
@@ -1016,6 +1060,20 @@ export class HarnessConversations {
 	 * reached pi; `quiet` does too, and keeps a failure off the card (a retry nobody asked for).
 	 */
 	async drain(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean; respectHold?: boolean; only?: string } = {}): Promise<void> {
+		// Taken before the first await: a turn's end hands its queue on without a moment where nothing works.
+		const lease = this.gate.admit(this.workKey(project.id, task.id));
+		if (!lease) {
+			this.drainAfterRestart(project, task);
+			return;
+		}
+		try {
+			await this.drainHeld(project, task, options);
+		} finally {
+			lease.release();
+		}
+	}
+
+	private async drainHeld(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean; respectHold?: boolean; only?: string }): Promise<void> {
 		const ids = { projectId: project.id, taskId: task.id };
 		// Lowered by a refusal past the model's window, so the next batch splits; bounded rounds, as a model may change between them.
 		let fits = MAX_MESSAGE_CHARS;
@@ -1072,6 +1130,10 @@ export class HarnessConversations {
 				if (error instanceof HarnessInboxTakenError) {
 					attempt++;
 					continue;
+				}
+				if (error instanceof RestartSealedError) {
+					this.drainAfterRestart(project, task);
+					return;
 				}
 				if (error instanceof HarnessTaskBusyError || error instanceof HarnessApprovalHeldError || options.quiet) return;
 				// The messages stay queued; the card says why nothing answers them.
@@ -1409,9 +1471,12 @@ export class HarnessConversations {
 		if (!task.worktreePath) throw new Error("This harness task has no worktree yet: start it first");
 		const busy = this.turns.get(task.id);
 		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
+		// Admitted with the reservation, before the first await: the restart's seal and a new turn never overlap.
+		const lease = this.gate.admit(this.workKey(project.id, task.id));
+		if (!lease) throw new RestartSealedError();
 		// Claimed before the first await: a second send while this one starts is refused, never raced.
 		let settle: () => void = () => {};
-		const entry: TaskTurn = { cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), steers: new Map() };
+		const entry: TaskTurn = { lease, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), steers: new Map() };
 		entry.retry = options.retry;
 		if (!inboxIds && !approval && !compact && !edit && !options.answers && !options.retry) entry.input = { text: typed, images, pastes };
 		this.turns.set(task.id, entry);
@@ -1439,6 +1504,8 @@ export class HarnessConversations {
 			return await this.start(project, task, prompt, { ...choice, model }, entry, release, inboxIds, parts, decide, question);
 		} catch (error) {
 			release();
+			// A turn that did start keeps its lease until its end: only one refused before that lets go here.
+			if (!entry.runId) entry.lease.release();
 			throw error;
 		}
 	}
@@ -1736,7 +1803,9 @@ export class HarnessConversations {
 					return false;
 				},
 			)
-			.then((drainNext) => (drainNext ? this.drain(project, task) : undefined));
+			.then((drainNext) => (drainNext ? this.drain(project, task) : undefined))
+			.catch((error) => log.warn("A harness turn's queued follow-up failed", { taskId: task.id.slice(0, 8), error: String(error) }))
+			.finally(() => entry.lease.release());
 		// Busy, off or a failed ledger write rejects before the turn starts: the caller hears it.
 		return Promise.race([startedRun, turn.then(() => startedRun)]).then((runId) => ({ runId }));
 	}

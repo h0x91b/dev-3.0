@@ -21,6 +21,7 @@ import { useCompact } from "../utils/useCompact";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { msUntilQuiet } from "../user-input-activity";
 import { useUpdateDownloadProgress } from "../hooks/useUpdateDownloadProgress";
+import { useRestartWait } from "../hooks/useRestartWait";
 import { api, isElectrobun } from "../rpc";
 import { digitKeyLabel, isMac, isRemote } from "../utils/platform";
 import { subscribeFullscreen, isFullscreenActive, isFullscreenSupported, toggleFullscreen } from "../fullscreen";
@@ -160,6 +161,9 @@ function UpdateSpinner() {
 function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForward, canGoBack, canGoForward, updateVersion, updateAnnouncement, updateChangelog, remoteAccessActive, helpDiscovered, tourRunning, suppressHelpCallout, digitsFollowSpaces = false }: GlobalHeaderProps) {
 	const t = useT();
 	const { status: downloadStatus, progress: downloadProgress } = useUpdateDownloadProgress();
+	// The host holds a restart off while dev3 Agent chats work and runs it by itself after them.
+	const restartWait = useRestartWait();
+	const waitingForAgents = restartWait.phase === "waiting" ? restartWait.working : null;
 	const highlightHelp = !helpDiscovered && !tourRunning && !suppressHelpCallout && HELP_ATTRACTOR_SCREENS.has(route.screen);
 	const privacy = useProjectPrivacy();
 	const { file: spacesFile } = useSpaces();
@@ -186,7 +190,8 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	const overflowMenuRef = useRef<HTMLDivElement>(null);
 	const [showUpdateDropdown, setShowUpdateDropdown] = useState(false);
 	const [restarting, setRestarting] = useState(false);
-	const [restartContext, setRestartContext] = useState<{ headless: boolean; remoteActive: boolean; workingTasks: number } | null>(null);
+	const [restartContext, setRestartContext] = useState<{ headless: boolean; remoteActive: boolean; workingTasks: number; agentsWorking?: number } | null>(null);
+	const mountedAtRef = useRef(Date.now());
 	const [showToast, setShowToast] = useState(false);
 	const pinnedToastSlot = usePinnedToastSlot();
 	// Seconds left before the unattended restart; `null` = no timer is running. Only a
@@ -247,8 +252,17 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	// Keeping this separate from the timer below lets the timer stop and start on remote
 	// state without re-opening a toast the user postponed.
 	useEffect(() => {
-		if (updateVersion && !restarting) setShowToast(true);
+		if (updateVersion && !restarting && waitingForAgents === null) setShowToast(true);
 	}, [updateAnnouncement]);
+
+	// A restart that ran after its wait has nobody awaiting it: its failure is told here, once.
+	useEffect(() => {
+		const failure = restartWait.failure;
+		if (!failure || failure.at < mountedAtRef.current) return;
+		mountedAtRef.current = failure.at + 1;
+		setRestarting(false);
+		toast.error(t("update.applyFailed", { error: failure.message }), { source: "update" });
+	}, [restartWait.failure?.at]);
 
 	// The 5-minute countdown itself. It exists only while the toast is up AND remote
 	// access is off; flipping remote on mid-countdown stops it, flipping remote off
@@ -299,7 +313,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 			if (countdownRef.current) clearInterval(countdownRef.current);
 			// Consume the expiry: a later re-render (the 5 s context poll) must not fire it again.
 			setCountdown(null);
-			handleRestart();
+			handleRestart(true);
 		}
 	}, [countdown, showToast, restartContext, remoteEngaged]);
 
@@ -433,6 +447,8 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 			? t("update.downloadingPercent", { percent: String(downloadProgress) })
 			: t("update.downloading");
 	const busyLabel = downloadStatus === "downloading" ? downloadLabel : t("update.restarting");
+	// Another window's restart, or this one's once the wait is over: the chip says it runs.
+	const restartRuns = restarting || restartWait.phase === "restarting";
 
 	// Closing the prompt by any route — X, Postpone, "see all changes" — postpones:
 	// the timer is cancelled, and only the next announcement brings the prompt back.
@@ -445,8 +461,8 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 		}
 	}
 
-	async function handleRestart() {
-		if (restarting) return;
+	async function handleRestart(automatic = false) {
+		if (restarting || waitingForAgents !== null) return;
 		setRestarting(true);
 		dismissToast();
 		setShowUpdateDropdown(false);
@@ -456,7 +472,15 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 			// here so an update triggered right after a navigation still restores
 			// to the correct surface.
 			await api.request.saveLastRoute({ route: JSON.stringify(route) });
-			const outcome = await api.request.applyUpdate();
+			const outcome = await api.request.applyUpdate({ automatic });
+			// dev3 Agent chats are working: the host restarts once they finish, the chip follows it.
+			if (outcome && typeof outcome.waiting === "number") {
+				if (outcome.waiting > 0) {
+					setRestarting(false);
+					if (!automatic) toast.info(t.plural("update.waitingBody", outcome.waiting), { source: "update" });
+				}
+				return;
+			}
 			// Installed, but this process is not being replaced (a foreground headless
 			// server has nothing to relaunch it). Stop pretending a restart is coming.
 			if (outcome && !outcome.restarting) {
@@ -466,6 +490,15 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 		} catch (err) {
 			setRestarting(false);
 			toast.error(t("update.applyFailed", { error: String(err) }), { source: "update" });
+		}
+	}
+
+	async function cancelRestart() {
+		try {
+			const { cancelled } = await api.request.cancelPendingRestart();
+			if (cancelled) toast.info(t("update.restartCancelled"), { source: "update" });
+		} catch (err) {
+			toast.error(String(err), { source: "update" });
 		}
 	}
 
@@ -1244,13 +1277,13 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 							<button
 								onClick={() => setShowUpdateDropdown((v) => !v)}
 								data-testid="update-chip"
-								disabled={restarting}
-								aria-busy={restarting}
-								className={`header-anim flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent/15 text-accent transition-colors ${restarting ? "cursor-default" : "hover:bg-accent/25 motion-safe:animate-pulse"}`}
-								aria-label={restarting ? busyLabel : t("update.readyTooltip", { version: updateVersion })}
+								disabled={restartRuns}
+								aria-busy={restartRuns || waitingForAgents !== null}
+								className={`header-anim flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent/15 text-accent transition-colors ${restartRuns ? "cursor-default" : waitingForAgents !== null ? "hover:bg-accent/25" : "hover:bg-accent/25 motion-safe:animate-pulse"}`}
+								aria-label={restartRuns ? busyLabel : waitingForAgents !== null ? t.plural("update.waitingBody", waitingForAgents) : t("update.readyTooltip", { version: updateVersion })}
 							>
-								{restarting ? <UpdateSpinner /> : <UpdateReadyIcon className="w-4 h-4" />}
-								<span className="text-micro font-semibold tabular-nums whitespace-nowrap">{restarting ? busyLabel : t("update.readyLabel")}</span>
+								{restartRuns || waitingForAgents !== null ? <UpdateSpinner /> : <UpdateReadyIcon className="w-4 h-4" />}
+								<span className="text-micro font-semibold tabular-nums whitespace-nowrap">{restartRuns ? busyLabel : waitingForAgents !== null ? t.plural("update.waitingChip", waitingForAgents) : t("update.readyLabel")}</span>
 							</button>
 					</Tooltip>
 						{showUpdateDropdown && (
@@ -1258,10 +1291,13 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 								<UpdateReadyPopover
 									version={updateVersion}
 									changelog={updateChangelog}
-									restarting={restarting}
+									restarting={restartRuns}
 									workingTasks={restartContext?.workingTasks ?? 0}
+									agentsWorking={restartContext?.agentsWorking ?? 0}
+									waitingForAgents={waitingForAgents}
+									onCancelRestart={cancelRestart}
 									keepsRemoteLink={restartContext?.headless ?? false}
-									onRestart={handleRestart}
+									onRestart={() => void handleRestart()}
 									onSeeAllChanges={() => {
 										setShowUpdateDropdown(false);
 										navigate({ screen: "changelog" });
@@ -1727,9 +1763,14 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 								{t("update.remoteNoAutoRestart")}
 							</div>
 						)}
+						{(restartContext?.agentsWorking ?? 0) > 0 && (
+							<div className="text-fg-3 text-xs mt-2" data-testid="update-agents-wait-note">
+								{t.plural("update.agentsWorkingNote", restartContext?.agentsWorking ?? 0)}
+							</div>
+						)}
 						<div className="flex items-center gap-2 mt-2.5">
 							<button
-								onClick={handleRestart}
+								onClick={() => void handleRestart()}
 								className="px-3 py-1.5 text-xs font-medium rounded-lg bg-accent-fill text-white hover:bg-accent-fill-hover transition-colors"
 							>
 								{countdown !== null && countdown > 0 ? t("update.restartCountdown", { seconds: String(countdown) }) : t("update.restartBtn")}

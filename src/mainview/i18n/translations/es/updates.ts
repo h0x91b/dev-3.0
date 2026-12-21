@@ -124,6 +124,16 @@ const updates = {
 	"update.remoteLinkSurvives": "El enlace público y esta sesión se conservan: la página se reconecta por sí sola.",
 	"update.workingTasksWarning_one": "{count} agente está trabajando. Reiniciar ahora puede interrumpirlo.",
 	"update.workingTasksWarning_other": "{count} agentes están trabajando. Reiniciar ahora puede interrumpirlos.",
+	"update.agentsWorkingNote_one": "{count} chat de dev3 Agent está trabajando. El reinicio espera a que termine y luego se hace solo.",
+	"update.agentsWorkingNote_other": "{count} chats de dev3 Agent están trabajando. El reinicio espera a que terminen y luego se hace solo.",
+	"update.waitingChip_one": "Esperando a {count} agente",
+	"update.waitingChip_other": "Esperando a {count} agentes",
+	"update.waitingBody_one": "dev3 se reinicia solo cuando termine {count} chat de dev3 Agent. No se interrumpe nada.",
+	"update.waitingBody_other": "dev3 se reinicia solo cuando terminen {count} chats de dev3 Agent. No se interrumpe nada.",
+	"update.cancelRestart": "Cancelar reinicio",
+	"update.restartCancelled": "Reinicio cancelado. La actualización sigue lista.",
+	"launchLocation.waiting_one": "La copia ya está en su sitio. dev3 se abre desde allí cuando termine {count} chat de dev3 Agent.",
+	"launchLocation.waiting_other": "La copia ya está en su sitio. dev3 se abre desde allí cuando terminen {count} chats de dev3 Agent.",
 	"changelog.showMore": "Mostrar más",
 };
 

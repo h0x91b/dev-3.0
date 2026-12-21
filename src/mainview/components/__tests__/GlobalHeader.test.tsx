@@ -26,6 +26,8 @@ vi.mock("../../rpc", () => ({
 			// the remote link) as soon as an update is offered.
 			getUpdateRestartContext: vi.fn().mockResolvedValue({ headless: false, remoteActive: false, workingTasks: 0 }),
 			saveLastRoute: vi.fn(),
+			getRestartWait: vi.fn().mockResolvedValue({ phase: "idle", working: 0, source: null, since: null, failure: null }),
+			cancelPendingRestart: vi.fn().mockResolvedValue({ cancelled: true }),
 			renameTask: vi.fn(),
 			// `behindOrigin` > 0 keeps the pull button rendered — it hides when there is nothing to pull.
 			getProjectCurrentBranch: vi.fn().mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false, behindOrigin: 2 }),
@@ -69,6 +71,8 @@ vi.mock("../../toast", () => ({
 import { api } from "../../rpc";
 import { toast } from "../../toast";
 import { resetUpdateDownloadProgressForTests } from "../../hooks/useUpdateDownloadProgress";
+import { resetRestartWaitForTests } from "../../hooks/useRestartWait";
+import type { RestartWaitState } from "../../../shared/restart-wait";
 
 const mockedApi = vi.mocked(api, true);
 
@@ -1152,6 +1156,65 @@ describe("GlobalHeader — update countdown", () => {
 		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
 		expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
+	});
+
+	describe("a restart that waits for dev3 Agent chats", () => {
+		const chip = () => screen.getByTestId("update-chip");
+		const waitState = (working: number): RestartWaitState => ({ phase: "waiting", working, source: "update", since: 1, failure: null });
+		const pushWait = (state: RestartWaitState) => act(() => { window.dispatchEvent(new CustomEvent("rpc:restartWaitChanged", { detail: state })); });
+
+		beforeEach(() => resetRestartWaitForTests());
+
+		it("says it waits on the chip and in the popover, keeps the app usable, and cancels from there", async () => {
+			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
+			mockedApi.request.applyUpdate.mockResolvedValue({ restarting: false, waiting: 2 });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			act(() => { fireEvent.click(screen.getByText(/Restart to Update \(\d+s\)/)); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			pushWait(waitState(2));
+
+			expect(mockedApi.request.applyUpdate).toHaveBeenCalledWith({ automatic: false });
+			expect(toast.info).toHaveBeenCalledWith("dev3 restarts on its own once 2 dev3 Agent chats finish. Nothing is interrupted.", { source: "update" });
+			expect(chip()).toBeEnabled();
+			expect(chip()).toHaveAttribute("aria-busy", "true");
+			expect(chip()).toHaveTextContent("Waiting for 2 agents");
+			expect(screen.queryByTestId("update-prompt-pinned")).not.toBeInTheDocument();
+
+			pushWait(waitState(1));
+			expect(chip()).toHaveTextContent("Waiting for 1 agent");
+
+			act(() => { fireEvent.click(chip()); });
+			expect(screen.getByTestId("update-waiting-for-agents")).toHaveTextContent("once 1 dev3 Agent chat finishes");
+			expect(screen.queryByText("Restart to Update")).not.toBeInTheDocument();
+			await act(async () => { fireEvent.click(screen.getByTestId("update-cancel-restart")); await vi.advanceTimersByTimeAsync(0); });
+			expect(mockedApi.request.cancelPendingRestart).toHaveBeenCalledTimes(1);
+			expect(toast.info).toHaveBeenCalledWith("Restart cancelled. The update stays ready.", { source: "update" });
+
+			pushWait({ phase: "idle", working: 1, source: null, since: null, failure: null });
+			expect(chip()).toHaveTextContent("Update");
+			expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
+		});
+
+		it("the countdown's own request is marked automatic and raises no toast", async () => {
+			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
+			mockedApi.request.applyUpdate.mockResolvedValue({ restarting: false, waiting: 1 });
+			await act(async () => { await vi.advanceTimersByTimeAsync(301_000); });
+			expect(mockedApi.request.applyUpdate).toHaveBeenCalledWith({ automatic: true });
+			expect(toast.info).not.toHaveBeenCalled();
+		});
+
+		it("warns before the click that the restart will wait, and tells a failure after the wait", async () => {
+			mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: false, workingTasks: 0, agentsWorking: 3 });
+			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			expect(screen.getByTestId("update-agents-wait-note")).toHaveTextContent("3 dev3 Agent chats are working. The restart waits for them to finish");
+
+			pushWait({ phase: "restarting", working: 0, source: "update", since: 1, failure: null });
+			expect(chip()).toHaveTextContent("Restarting...");
+			pushWait({ phase: "idle", working: 0, source: null, since: null, failure: { message: "swap failed", at: Date.now() + 10 } });
+			expect(toast.error).toHaveBeenCalledWith("Couldn't apply the update: swap failed", { source: "update" });
+			expect(chip()).toHaveTextContent("Update");
+		});
 	});
 
 	describe("install state on the Update chip", () => {

@@ -203,9 +203,20 @@ export const systemHandlers: Record<string, Handler> = {
 				channel,
 			};
 		}
-		return await runSelfUpdate({ channel, restart: true });
+		// The server's own restart: it waits for dev3 Agent work like every other one, and runs by itself after it.
+		const { restartWhenIdle } = await import("../restart-gate");
+		const outcome = await restartWhenIdle("update-cli", () => runSelfUpdate({ channel, restart: true }));
+		if ("result" in outcome) return outcome.result;
+		return { ok: true, restarting: false, waiting: outcome.waiting, message: deferredUpdateMessage(outcome.waiting) };
 	},
 };
+
+/** What `dev3 update` prints when the server's restart waits for dev3 Agent work (0: one already runs). */
+export function deferredUpdateMessage(waiting: number): string {
+	if (waiting === 0) return "A restart of this server is already under way.";
+	const what = waiting === 1 ? "1 dev3 Agent conversation is" : `${waiting} dev3 Agent conversations are`;
+	return `${what} still working, so nothing is interrupted: the update installs and the server restarts by itself once they finish. Cancel the wait from the Update chip in the app.`;
+}
 
 /** Project, worktree and trust of the checkout a `dev3 config` call targets. */
 async function configTarget(params: Record<string, unknown>): Promise<{ project: Project; worktreePath?: string; foreignCode: boolean }> {

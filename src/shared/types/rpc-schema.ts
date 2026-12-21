@@ -4,6 +4,7 @@ import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "..
 import type { RPCSchema } from "electrobun/bun";
 import type { HarnessMcpImportListing, HarnessMcpOverview, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../harness-mcp";
 import type { PageMemoryCounters } from "../page-memory";
+import type { RestartWaitState } from "../restart-wait";
 import type { ConversationMatch } from "../conversation-search-core";
 import type { ImportConversationsResult, ImportableConversationView } from "../conversation-import-model";
 import type { SpawnAgentResult, TaskHandoffOptions } from "../conversation-handoff-model";
@@ -1007,7 +1008,8 @@ export type AppRPCSchema = {
 			/** Resolves once the turn holds the task's lock; its progress arrives as `harnessConversationEvent`. */
 			sendHarnessMessage: {
 				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
-				response: { runId: string };
+				/** `queued`: an app restart is under way, so the message waits in the queue and goes once dev3 is back. */
+				response: { runId: string } | { queued: string };
 			};
 			/**
 			 * The composer's Enter while a turn may run: steered into the running turn at its next step, sent when none
@@ -1481,18 +1483,32 @@ export type AppRPCSchema = {
 				response: { ok: boolean; error?: string };
 			};
 			applyUpdate: {
-				params: void;
+				/** `automatic`: the countdown ran out, nobody clicked. */
+				params: { automatic?: boolean } | void;
 				/**
 				 * `restarting: false` means the update is INSTALLED but this process is not
 				 * going to be replaced — a headless server with nothing out there to relaunch
 				 * it. The button has to stop spinning and say so, or it reads "Restarting…"
 				 * forever for an update that already succeeded.
+				 * `waiting`: dev3 Agent work holds the restart off; it runs on its own once
+				 * that many conversations are through (`restartWaitChanged` follows it).
 				 */
-				response: { restarting: boolean; message?: string };
+				response: { restarting: boolean; message?: string; waiting?: number };
 			};
 			getUpdateRestartContext: {
 				params: void;
-				response: { headless: boolean; remoteActive: boolean; workingTasks: number };
+				/** `agentsWorking`: dev3 Agent conversations a restart would wait for. */
+				response: { headless: boolean; remoteActive: boolean; workingTasks: number; agentsWorking?: number };
+			};
+			/** Whether an app restart waits for dev3 Agent work, as `restartWaitChanged` pushes it. */
+			getRestartWait: {
+				params: void;
+				response: RestartWaitState;
+			};
+			/** Drops a restart that still waits; false once it runs. */
+			cancelPendingRestart: {
+				params: void;
+				response: { cancelled: boolean };
 			};
 			saveLastRoute: {
 				params: { route: string };
@@ -1532,7 +1548,7 @@ export type AppRPCSchema = {
 			/** Copy the bundle into Applications, then quit and relaunch from there; `ok: true` arrives just before the quit. */
 			moveAppToApplications: {
 				params: void;
-				response: { ok: true; destination: string } | { ok: false; error: string };
+				response: { ok: true; destination: string; waiting?: number } | { ok: false; error: string };
 			};
 			/** macOS: the live tmux server can lose (or has lost) folder access for task terminals. */
 			getTmuxServerNotice: {
@@ -2776,6 +2792,8 @@ export type AppRPCSchema = {
 			 */
 			agentRateLimitsUpdated: AgentRateLimitsReport;
 			updateDownloadProgress: { status: string; progress?: number };
+			/** The host's restart gate changed: waiting for dev3 Agent work, restarting, or a deferred restart failed. */
+			restartWaitChanged: RestartWaitState;
 			/**
 			 * Live `git clone` output for the Add Project modal — the last few
 			 * stderr lines, terminal-style (`\r` rewrites collapsed). Correlated

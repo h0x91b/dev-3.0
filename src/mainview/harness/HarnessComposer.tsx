@@ -1035,9 +1035,15 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		setError(null);
 		sent.set(taskId, { text, images, pastes, runId: null });
 		try {
-			const { runId } = await api.request.sendHarnessMessage({ projectId, taskId, text, ...payload() });
-			rememberSentImages(taskId, runId, images);
+			const result = await api.request.sendHarnessMessage({ projectId, taskId, text, ...payload() });
 			clearDraft();
+			// dev3 restarts for an update: the message waits in the queue and goes once it is back.
+			if ("queued" in result) {
+				sent.delete(taskId);
+				return;
+			}
+			const { runId } = result;
+			rememberSentImages(taskId, runId, images);
 			const mine = sent.get(taskId);
 			if (mine?.text === text) mine.runId = runId;
 			setSentRunId(runId);

@@ -85,7 +85,9 @@ no agent session is at risk because the supervisor can tear down the whole cgrou
 container.
 
 Past **72 hours** of waiting, browser and observable terminal activity stop delaying the
-update, but the supervisor safety gate still applies. Turn the whole thing off in
+update, but the supervisor safety gate still applies. A working **dev3 Agent** chat always
+holds the restart, with no time limit: the update waits until every one is done, then installs
+and restarts once (the same holds for the Update button and `dev3 update`). Turn the whole thing off in
 **Settings → System → "Update a remote box on its own"** to hold a box on one build while
 you investigate something.
 
