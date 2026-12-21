@@ -125,6 +125,19 @@ describe("harnessMarkdownBlocks", () => {
 		expect(getHarnessMarkdownBlocksRegistry().list()).toHaveLength(0);
 	});
 
+	it("lets a trusted extension take ```echarts and ```mermaid, with dev3's chart as the end of its chain", async () => {
+		await contribute("harnessMarkdownBlocks", (ctx) => {
+			ctx.harnessMarkdownBlocks.register({ id: "x:mermaid", languages: ["mermaid"], render: () => <p data-testid="own-diagram">own</p> });
+			ctx.harnessMarkdownBlocks.register({ id: "x:echarts", languages: ["ECharts"], render: () => null });
+		});
+		render(reply("```mermaid\nflowchart LR\n  A --> B\n```\n\n```echarts\n{ not json\n```"));
+		expect(await screen.findByTestId("own-diagram")).toBeInTheDocument();
+		expect(screen.queryByTestId("harness-diagram")).toBeNull();
+		// The extension passed on ```echarts: dev3 still frames it as a chart, never as a plain code block.
+		expect(await screen.findByTestId("harness-chart")).toBeInTheDocument();
+		expect(screen.queryByText("{ not json")?.closest("[data-testid='harness-reply-code']:not(.dev3-chart)") ?? null).toBeNull();
+	});
+
 	it("refuses a bad def, and a builtin: id outside dev3's own plugins", async () => {
 		const errors: unknown[] = [];
 		await contribute("harnessMarkdownBlocks", (ctx) => {

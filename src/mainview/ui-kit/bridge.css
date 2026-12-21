@@ -19,6 +19,12 @@
 	--dev3-danger: var(--danger-strong);
 	--dev3-shadow: 0 0 0;
 	--dev3-z-overlay: 900;
+	--dev3-viz-1: var(--viz-1);
+	--dev3-viz-2: var(--viz-2);
+	--dev3-viz-3: var(--viz-3);
+	--dev3-viz-4: var(--viz-4);
+	--dev3-viz-5: var(--viz-5);
+	--dev3-viz-6: var(--viz-6);
 }
 [data-theme="light"] .dev3-ui {
 	--dev3-shadow: 15 23 42;

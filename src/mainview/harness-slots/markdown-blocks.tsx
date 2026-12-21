@@ -23,9 +23,9 @@ function PlainCodeBlock({ code, language, isIncomplete }: CustomRendererProps) {
 
 /**
  * Each renderer for this language in turn: a throw or a null passes the block on, a render crash falls to the
- * rest of the chain, and the end of the chain is the plain code block.
+ * rest of the chain, and the end of the chain is dev3's own renderer for the language, else the plain code block.
  */
-function CodeBlockChain({ chain, from, block, fence }: { chain: Chain; from: number; block: HarnessCodeBlock; fence: CustomRendererProps }) {
+function CodeBlockChain({ chain, from, block, fence, Tail }: { chain: Chain; from: number; block: HarnessCodeBlock; fence: CustomRendererProps; Tail: ComponentType<CustomRendererProps> }) {
 	for (let index = from; index < chain.length; index++) {
 		const entry = chain[index];
 		let drawn: unknown;
@@ -37,29 +37,32 @@ function CodeBlockChain({ chain, from, block, fence }: { chain: Chain; from: num
 		}
 		if (drawn === null || drawn === undefined || drawn === false) continue;
 		return (
-			<SlotErrorBoundary slot={SLOT} itemId={entry.def.id} resetKey={`${entry.def.id}#${block.complete}`} fallback={() => <CodeBlockChain chain={chain} from={index + 1} block={block} fence={fence} />}>
+			<SlotErrorBoundary slot={SLOT} itemId={entry.def.id} resetKey={`${entry.def.id}#${block.complete}`} fallback={() => <CodeBlockChain chain={chain} from={index + 1} block={block} fence={fence} Tail={Tail} />}>
 				<CordisContext.Provider value={entry.ctx}>
 					<div data-harness-block={entry.def.id} className="my-2 min-w-0">{drawn as never}</div>
 				</CordisContext.Provider>
 			</SlotErrorBoundary>
 		);
 	}
-	return <PlainCodeBlock {...fence} />;
+	return <Tail {...fence} />;
 }
 
+const NO_BUILTINS: readonly CustomRenderer[] = [];
 let generation = 0;
 const generations = new WeakMap<readonly unknown[], number>();
 
 /**
- * Streamdown renderers for the fence languages extensions registered, or none. `key` changes whenever the set
- * does: Streamdown holds on to the renderers it was mounted with.
+ * Streamdown renderers for the fence languages extensions registered, plus dev3's own `builtins`. An extension
+ * that registered a builtin's language draws first and the builtin ends its chain, so a trusted extension can
+ * replace a chart without losing it when the extension passes. `key` changes whenever the set does: Streamdown
+ * holds on to the renderers it was mounted with.
  */
-export function useHarnessCodeRenderers(projectId: string, taskId: string, Markdown: ComponentType<{ body: string }>, enabled = true): { renderers: CustomRenderer[] | undefined; key: string } {
+export function useHarnessCodeRenderers(projectId: string, taskId: string, Markdown: ComponentType<{ body: string }>, enabled = true, builtins: readonly CustomRenderer[] = NO_BUILTINS): { renderers: CustomRenderer[] | undefined; key: string } {
 	const registry = getHarnessMarkdownBlocksRegistry();
 	const entries = useSyncExternalStore(registry.subscribe, registry.list);
 	const [locale] = useLocale();
 	return useMemo(() => {
-		if (!enabled || entries.length === 0) return { renderers: undefined, key: "" };
+		if (!enabled || entries.length === 0) return { renderers: builtins.length ? [...builtins] : undefined, key: "" };
 		let version = generations.get(entries);
 		if (version === undefined) generations.set(entries, (version = ++generation));
 		const scope: HarnessScope = Object.freeze({ projectId, taskId, locale });
@@ -67,13 +70,18 @@ export function useHarnessCodeRenderers(projectId: string, taskId: string, Markd
 		for (const entry of entries) {
 			for (const language of entry.def.languages) byLanguage.set(language, [...(byLanguage.get(language) ?? []), entry]);
 		}
-		const renderers = [...byLanguage].map(([language, chain]): CustomRenderer => ({
-			language,
-			component: (fence: CustomRendererProps) => {
-				const block: HarnessCodeBlock = Object.freeze({ code: fence.code, language, meta: fence.meta ?? null, complete: !fence.isIncomplete, scope, Markdown });
-				return <CodeBlockChain chain={chain} from={0} block={block} fence={fence} />;
-			},
-		}));
-		return { renderers, key: `${version}:${locale}` };
-	}, [enabled, entries, projectId, taskId, locale, Markdown]);
+		const tails = new Map(builtins.flatMap((builtin) => [builtin.language].flat().map((language) => [language, builtin.component] as const)));
+		const extended = [...byLanguage].map(([language, chain]): CustomRenderer => {
+			const Tail = tails.get(language) ?? PlainCodeBlock;
+			return {
+				language,
+				component: (fence: CustomRendererProps) => {
+					const block: HarnessCodeBlock = Object.freeze({ code: fence.code, language, meta: fence.meta ?? null, complete: !fence.isIncomplete, scope, Markdown });
+					return <CodeBlockChain chain={chain} from={0} block={block} fence={fence} Tail={Tail} />;
+				},
+			};
+		});
+		const untaken = builtins.filter((builtin) => ![builtin.language].flat().some((language) => byLanguage.has(language)));
+		return { renderers: [...extended, ...untaken], key: `${version}:${locale}` };
+	}, [enabled, entries, projectId, taskId, locale, Markdown, builtins]);
 }

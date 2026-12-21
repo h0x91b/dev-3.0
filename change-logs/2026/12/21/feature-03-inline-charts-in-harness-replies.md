@@ -1,0 +1,3 @@
+Short: Live charts and diagrams in chat
+
+An agent in dev3's own harness can now draw real Mermaid diagrams (flowchart, sequence, state, class, ER, Gantt, timeline, mindmap and more) and interactive Apache ECharts charts (line, bar, pie, scatter, heatmap, gauge, Sankey, radar, sunburst, tree, graph, funnel, candlestick and every other standard series) right inside its reply, in the app's theme and chat text size, with tooltips, legend toggles and a Source view with Copy. Diagrams render in a frame that cannot load anything from the network and charts are plain data, so a reply can never fetch or run anything by drawing one; anything that cannot be drawn shows its source with the reason.

@@ -1,0 +1,132 @@
+/* ```mermaid and ```echarts in a harness reply. The frame is the reply's code frame (`.dev3-reply-code`, header
+   with Copy), on the solid raised surface charts read their label contrast from. Sizes follow the chat text scale. */
+/* Doubled class: beats the code frame's translucent fill, whatever order the stylesheets load in. */
+.dev3-reply-md .dev3-reply-code.dev3-chart {
+	margin: 0;
+	background: rgb(var(--surface-raised));
+	/* A label's CSS can never place anything outside the frame, fixed or not. */
+	contain: layout paint;
+}
+.dev3-reply-md .dev3-chart-kind {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 0.375rem;
+	min-width: 0;
+}
+.dev3-reply-md .dev3-chart-kind-detail {
+	overflow: hidden;
+	color: rgb(var(--text-muted));
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--dev3-mono-stack, ui-monospace, SFMono-Regular, Menlo, monospace);
+	letter-spacing: 0;
+}
+.dev3-reply-md .dev3-chart-kind-detail::before {
+	content: "·";
+	margin-inline-end: 0.375rem;
+	color: rgb(var(--text-muted) / 0.7);
+}
+.dev3-reply-md .dev3-chart-source-toggle[aria-pressed="true"] {
+	color: rgb(var(--text-primary));
+	background: rgb(var(--text-primary) / 0.07);
+}
+.dev3-reply-md .dev3-chart-note {
+	margin: 0;
+	padding: 0.4375rem 0.75rem;
+	border-bottom: 1px solid rgb(var(--border-default) / 0.4);
+	color: rgb(var(--text-secondary));
+	font-size: calc(0.75rem * var(--dev3-text-scale, 1));
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+}
+.dev3-reply-md .dev3-chart-source {
+	border-top: 1px solid rgb(var(--border-default) / 0.4);
+}
+
+/* A figure keeps the Artifact chart face (`CHART_FONT`) inside a mono-set reply: HTML tooltips and labels inherit it. */
+.dev3-reply-md :is(.dev3-chart-body, .dev3-diagram-body) {
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+/* ---- ECharts: a fixed height (the fence's `height`, scaled with the text), so drawing never moves the reply ---- */
+.dev3-reply-md .dev3-chart-body {
+	position: relative;
+	height: calc(var(--dev3-chart-h, 300) * 1px * var(--dev3-text-scale, 1));
+}
+.dev3-reply-md .dev3-chart-canvas {
+	position: absolute;
+	inset: 0.5rem 0.5rem 0.375rem;
+}
+.dev3-reply-md .dev3-chart-overlay {
+	position: absolute;
+	inset: 0;
+}
+
+/* ---- Mermaid: natural size at the chat text scale, fitted to the column down to 80%, then it scrolls ---- */
+.dev3-reply-md .dev3-diagram-body {
+	padding: 1rem 0.875rem;
+	overflow-x: auto;
+	overflow-y: hidden;
+	overscroll-behavior-x: contain;
+}
+/* The frame clips outside it: keep the keyboard ring inside the scroller. */
+.dev3-reply-md .dev3-diagram-body:focus-visible {
+	outline-offset: -2px;
+}
+.dev3-reply-md .dev3-diagram-canvas {
+	--dev3-diagram-px: calc(var(--dev3-diagram-w, 0) * 1px * var(--dev3-text-scale, 1));
+	width: var(--dev3-diagram-px);
+	max-width: 100%;
+	min-width: calc(var(--dev3-diagram-px) * 0.8);
+	margin-inline: auto;
+	/* The text basis Mermaid measured with in its frame (`mermaid-host.ts`); the drawing scales as a whole. */
+	font-size: 14px;
+	line-height: normal;
+	letter-spacing: normal;
+	overflow-wrap: normal;
+	word-break: normal;
+	white-space: normal;
+	text-align: start;
+}
+.dev3-reply-md .dev3-diagram-canvas[hidden] {
+	display: none;
+}
+.dev3-reply-md .dev3-diagram-canvas > svg {
+	display: block;
+	width: 100%;
+	height: auto;
+	overflow: visible;
+}
+/* The reply's own Markdown rules (paragraph margins, inline code chips) must not re-lay a label Mermaid measured. */
+.dev3-reply-md .dev3-diagram-canvas :is(p, span, div, code, strong, em, b, i) {
+	margin: 0;
+}
+.dev3-reply-md .dev3-diagram-canvas code {
+	padding: 0;
+	border: 0;
+	background: none;
+	font-size: inherit;
+}
+
+/* ---- Pending: the place the drawing will take, with a quiet status ---- */
+.dev3-reply-md .dev3-chart-pending {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 7.5rem;
+	height: 100%;
+	color: rgb(var(--text-muted));
+	font-size: calc(0.75rem * var(--dev3-text-scale, 1));
+	background: linear-gradient(100deg, transparent 30%, rgb(var(--text-primary) / 0.035) 50%, transparent 70%) 0 0 / 220% 100%;
+	animation: dev3-chart-shimmer 1.6s cubic-bezier(0.2, 0, 0, 1) infinite;
+}
+.dev3-reply-md .dev3-chart-body > .dev3-chart-pending {
+	min-height: 0;
+}
+@keyframes dev3-chart-shimmer {
+	from { background-position: 110% 0; }
+	to { background-position: -10% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.dev3-reply-md .dev3-chart-pending { animation: none; }
+}

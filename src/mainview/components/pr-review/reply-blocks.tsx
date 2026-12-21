@@ -53,7 +53,7 @@ export function fenceOf(pre: HastNode | undefined): { code: string; language: st
 	return { code: hastText(code).replace(/\n$/, ""), language };
 }
 
-function ReplyCodeCopy({ code, language }: { code: string; language: string }) {
+export function ReplyCodeCopy({ code, language }: { code: string; language: string }) {
 	const t = useT();
 	const [copied, setCopied] = useState<boolean | null>(null);
 	useEffect(() => {

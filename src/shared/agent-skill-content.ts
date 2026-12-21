@@ -531,7 +531,7 @@ const SKILL_LONG_WAIT_HARNESS = `
 A command that waits for the user's approval can block 13+ minutes: run it with no \`timeout\`, or one of at least 900 seconds.
 `;
 
-// Only dev3's harness draws the fence (src/mainview/harness/inline-blocks/); the full catalog is the harness-only skill.
+// Only dev3's harness draws these fences (src/mainview/harness/inline-blocks/, inline-charts/); the full catalogs are harness-only skills.
 export const SKILL_INLINE_UI_BLOCKS_HARNESS = `
 ## Inline UI blocks
 
@@ -540,8 +540,14 @@ You respond inside a graphical application, not a terminal: a fenced block tagge
 How much to use blocks is the user's response style: a \`[dev3] Response style\` message in the conversation, the newest one applies. Until one arrives, prefer blocks for structured information and keep prose for explanations.
 `;
 
+export const SKILL_INLINE_CHARTS_HARNESS = `
+## Inline charts and diagrams
+
+Real charts and diagrams draw inline too, in the user's theme: a \`mermaid\` fence (flowchart, sequence, state, ER, Gantt…) for structure, an \`echarts\` fence holding one Apache ECharts option as JSON (no functions) for quantities. Read the \`dev3-charts\` skill before your first one. A dashboard or many charts is an artifact.
+`;
+
 const renderHarness = (mode: ProtocolMode): string =>
-	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH_HARNESS + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + SKILL_ARTIFACTS + SKILL_INLINE_UI_BLOCKS_HARNESS + SKILL_GET_ATTENTION + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + SKILL_LONG_WAIT_HARNESS + SKILL_MANUAL_COMPLETION;
+	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH_HARNESS + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + SKILL_ARTIFACTS + SKILL_INLINE_UI_BLOCKS_HARNESS + SKILL_INLINE_CHARTS_HARNESS + SKILL_GET_ATTENTION + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + SKILL_LONG_WAIT_HARNESS + SKILL_MANUAL_COMPLETION;
 
 // Rendered once at module load, like the constants below always were: the PR
 // section reads `process.platform`, and a launch must not see a different body.

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { AgentSkillInfo } from "../../shared/types";
 import { listSkillsIn } from "../skills-catalog";
 
-/** Where dev3 installs the skills only its own harness reads (`dev3-ui-blocks`); terminal agents never see it. */
+/** Where dev3 installs the skills only its own harness reads (`dev3-ui-blocks`, `dev3-charts`); terminal agents never see it. */
 export const harnessSkillsDir = (dev3Home: string): string => join(dev3Home, "harness-skills");
 
 export const TERMINAL_ONLY_SKILLS: ReadonlySet<string> = new Set(["dev3", "dev3-tmux"]);

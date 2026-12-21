@@ -36,13 +36,13 @@ function raw(name: string): string {
 
 const SLICE_VARS = ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5", "--chart-6"];
 
-function getThemeSnapshot(): string {
+export function getThemeSnapshot(): string {
 	if (typeof document === "undefined") return "dark:";
 	const { theme, palette, beigeTone } = document.documentElement.dataset;
 	return `${theme || "dark"}:${palette ?? ""}:${beigeTone ?? ""}`;
 }
 
-function subscribeToTheme(cb: () => void): () => void {
+export function subscribeToTheme(cb: () => void): () => void {
 	const observer = new MutationObserver(cb);
 	observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-palette", "data-beige-tone"] });
 	return () => observer.disconnect();

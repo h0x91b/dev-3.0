@@ -5,6 +5,7 @@ import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import { harnessSkillsDir } from "./harness/skills";
 import { HARNESS_UI_BLOCKS_SKILL_CONTENT, HARNESS_UI_BLOCKS_SKILL_NAME } from "../shared/harness-ui-blocks-skill";
+import { HARNESS_CHARTS_SKILL_CONTENT, HARNESS_CHARTS_SKILL_NAME } from "../shared/harness-charts-skill";
 import { renderConfigFieldTable } from "../shared/config-schema";
 import { ensureCodexConfigFile } from "./codex-config";
 import {
@@ -2211,12 +2212,19 @@ function writeIfChanged(path: string, content: string): boolean {
  * The skills only dev3's own harness reads, under `<dev3 home>/harness-skills`: never a terminal agent's skill dir,
  * because they teach output only the harness can draw. Non-fatal.
  */
+const HARNESS_SKILLS: readonly (readonly [name: string, content: string])[] = [
+	[HARNESS_UI_BLOCKS_SKILL_NAME, HARNESS_UI_BLOCKS_SKILL_CONTENT],
+	[HARNESS_CHARTS_SKILL_NAME, HARNESS_CHARTS_SKILL_CONTENT],
+];
+
 export function installHarnessSkills(dev3Home: string): void {
-	const file = join(harnessSkillsDir(dev3Home), HARNESS_UI_BLOCKS_SKILL_NAME, "SKILL.md");
-	try {
-		if (writeIfChanged(file, HARNESS_UI_BLOCKS_SKILL_CONTENT)) log.info("Harness skill installed", { path: file });
-	} catch (err) {
-		log.warn("Failed to install harness skill (non-fatal)", { path: file, error: String(err) });
+	for (const [name, content] of HARNESS_SKILLS) {
+		const file = join(harnessSkillsDir(dev3Home), name, "SKILL.md");
+		try {
+			if (writeIfChanged(file, content)) log.info("Harness skill installed", { path: file });
+		} catch (err) {
+			log.warn("Failed to install harness skill (non-fatal)", { path: file, error: String(err) });
+		}
 	}
 }
 
