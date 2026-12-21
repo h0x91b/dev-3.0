@@ -1,0 +1,42 @@
+/* One stationary background behind the transcript and composer. Rows tint it without backdrop filters. */
+[data-theme="dark"] .harness-chat {
+	background-image: linear-gradient(
+		var(--bg-grad-angle),
+		var(--bg-grad-from) 0%,
+		var(--bg-grad-mid) 45%,
+		var(--bg-grad-to) 100%
+	);
+}
+
+[data-theme="dark"] .harness-chat .harness-composer {
+	background-color: transparent;
+}
+
+[data-theme="dark"] .harness-chat :is([data-composer-card], .dev3-block :is(.stat, .card)) {
+	background-color: var(--chat-solid, rgb(var(--glass-card-rgb) / var(--glass-card-alpha)));
+}
+
+[data-theme="dark"] .harness-chat .harness-tools {
+	background-color: var(--chat-solid, rgb(var(--glass-card-rgb) / 0.025));
+}
+
+[data-theme="dark"] .harness-chat .dev3-reply-md :is(.dev3-reply-code:not(.dev3-chart), .dev3-reply-table) {
+	background-color: var(--chat-solid, rgb(var(--surface-raised) / 0.85));
+}
+
+/* Session sits over the solid dock, including when the dock overlays the chat. */
+[data-theme="dark"] .harness-session {
+	background-color: color-mix(in srgb, var(--bg-grad-to) 40%, transparent);
+}
+
+/* WebKit can treat both the preference and its negation as unknown. */
+@media (prefers-reduced-transparency: reduce) {
+	[data-theme="dark"] .harness-chat {
+		--chat-solid: rgb(var(--surface-raised));
+		background-image: none;
+	}
+
+	[data-theme="dark"] .harness-session {
+		background-color: rgb(var(--surface-raised));
+	}
+}
