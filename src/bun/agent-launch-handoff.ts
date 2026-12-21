@@ -115,7 +115,7 @@ export async function deliverLaunchHandoff(opts: {
 	let boundLaunchId: string | null = null;
 	let boundPaneId: string | null = null;
 	let deadline = startedAt + STARTUP_CEILING_MS;
-	// A null run id comes from a launch that did not start preparing (deferred, or a non-active target): it ends as no-agent anyway.
+	// Without a run id (the launch did not start preparing) there is no launch prompt outcome to wait for.
 	let briefSettled = !opts.launchRunId;
 	let preparedAt: number | null = null;
 
