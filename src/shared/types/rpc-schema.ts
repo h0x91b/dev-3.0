@@ -1082,6 +1082,14 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; toolCallId: string; option?: number; text?: string };
 				response: { answered: boolean };
 			};
+			/**
+			 * Closes the waiting `ask_user` question `toolCallId` without answering it. False when that question no longer
+			 * waits or a turn runs: nothing else is ever closed.
+			 */
+			dismissHarnessQuestion: {
+				params: { taskId: string; projectId: string; toolCallId: string };
+				response: { dismissed: boolean };
+			};
 			/** Runs or declines the batch the agent parked (H4b-2a), named by when it parked and its hashes; false when it no longer waits. */
 			decideHarnessApproval: {
 				params: { taskId: string; projectId: string; parkedAt: string; argsHashes: string[]; run: boolean };

@@ -346,6 +346,13 @@ export const harnessConversationHandlers = {
 		conversations.reopen(task.id);
 		return conversations.answer(project, task, params.toolCallId, choice);
 	},
+	async dismissHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string }) {
+		const { project, task } = await harnessTask(params);
+		assertAwake(task);
+		if (typeof params.toolCallId !== "string" || !params.toolCallId) throw new Error("A dismissal names the question");
+		conversations.reopen(task.id);
+		return conversations.dismissQuestion(project, task, params.toolCallId);
+	},
 	async decideHarnessApproval(params: { projectId: string; taskId: string; parkedAt: string; argsHashes: string[]; run: boolean }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);

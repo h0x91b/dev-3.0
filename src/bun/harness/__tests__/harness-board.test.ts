@@ -147,4 +147,11 @@ describe("harness board moves (H4a)", () => {
 		};
 		expect(harnessIdleState(dir, racing)).toBeNull();
 	});
+
+	it("leaves Has Questions once the user dismissed the question, unless a parked batch still waits", () => {
+		expect(harnessBoardMove({ kind: "question-closed" }, "user-questions")).toEqual({ status: "review-by-user" });
+		expect(harnessBoardMove({ kind: "question-closed", approval: "bash: ls" }, "user-questions")).toBeNull();
+		expect(harnessBoardMove({ kind: "question-closed" }, "in-progress")).toBeNull();
+		expect(harnessBoardMove({ kind: "question-closed" }, "completed")).toBeNull();
+	});
 });

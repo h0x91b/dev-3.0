@@ -17,6 +17,8 @@ export type HarnessTurnChange =
 	| { kind: "confirm"; approval: string }
 	/** `question`: the turn settled on an `ask_user` question, which waits for the user; `carried`: one it was sent beside, still waiting. */
 	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; question?: string; carried?: boolean; approval?: string }
+	/** The user dismissed the waiting question unanswered; `approval`: a parked batch still waits. */
+	| { kind: "question-closed"; approval?: string }
 	/** No turn runs: what the ledger says about the last one. */
 	| { kind: "idle"; interrupted: boolean; everRan: boolean; question?: string; approval?: string };
 
@@ -89,6 +91,10 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 		if (waiting) return { status: "user-questions", attention: waiting };
 		const target = getAgentHookTargetStatus("Stop", status, HARNESS_STOP_TARGET);
 		return target ? { status: target } : null;
+	}
+	if (change.kind === "question-closed") {
+		// Nothing else waits on the user: the card leaves Has Questions as if the turn had ended on no question.
+		return status === "user-questions" && !change.approval ? { status: HARNESS_STOP_TARGET } : null;
 	}
 	// Only a card that claims a turn is running can be wrong about it.
 	if (status !== "in-progress") return null;

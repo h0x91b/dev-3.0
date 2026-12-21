@@ -203,6 +203,8 @@ export interface HarnessTurnResult {
 	promptSent?: boolean;
 	/** The `ask_user` question the turn ended on, if it settled on one. */
 	question?: HarnessQuestion;
+	/** The waiting question the agent withdrew with `withdraw_question`, and the reason it gave. */
+	withdrawn?: { toolCallId: string; reason: string };
 	/** The batch the turn parked for the user's approval. */
 	parked?: HarnessParkedCall[];
 	/** The session's token use and cost after the turn. */

@@ -16,7 +16,7 @@ import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
-import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_ASK_SECOND_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
+import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_ASK_SECOND_QUESTION, FAKE_WITHDRAW_REASON, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
 import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN, askUserWaitingReason } from "../turn";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
@@ -73,6 +73,7 @@ const SCENARIOS = [
 	"conversation-newer",
 	"ask-user",
 	"ask-user-siblings",
+	"ask-user-close",
 	"approvals",
 	"live-approvals",
 	"subagents",
@@ -2231,6 +2232,73 @@ describe("ask_user (H4b-1)", () => {
 		expect(turn.reply).toBe(`Not the answer: ask again: and the port? · told: ${refusal}`);
 		expect(turn.questionWhileRunning).toEqual(out.question);
 		expect(turn.questionAfter).toEqual(out.question);
+	});
+});
+
+describe("closing a waiting question with no answer", () => {
+	type Said = { role: string; text: string };
+	interface CloseOut {
+		withdraw: {
+			asked: { toolCallId: string; question: string } | null;
+			whileRunning: unknown;
+			queuedWhileBeside: { kind: string; text: string }[];
+			after: { question: unknown; closed: unknown; queued: number };
+			runEnd: Record<string, unknown>;
+			board: Record<string, unknown>;
+			sentBeside: Said[];
+			tool: { result?: { isError?: boolean; text?: string } } | undefined;
+			peerSent: Said[];
+			replies: string[];
+		};
+		dismiss: {
+			asked: { toolCallId: string; question: string } | null;
+			dismissed: { dismissed: boolean };
+			stale: { dismissed: boolean };
+			staleAnswer: { answered: boolean };
+			sentOnDismiss: number;
+			after: { question: unknown; closed: unknown };
+			board: unknown[];
+			sent: Said[];
+			laterSent: Said[];
+			replies: string[];
+			pushed: string[];
+		};
+	}
+	const out = () => output<CloseOut>("ask-user-close");
+
+	it("lets the agent withdraw its own waiting question from a message beside it, with its reason, through the real worker", () => {
+		const { withdraw } = out();
+		expect(withdraw.asked).toMatchObject({ question: FAKE_ASK_QUESTION.question });
+		// The aside note tells the model it may withdraw; the question waits while the turn runs.
+		expect(withdraw.sentBeside[1].text).toContain("withdraw it with withdraw_question and a short reason");
+		expect(withdraw.whileRunning).toEqual(withdraw.asked);
+		// A peer's message is held in the queue during that run, never steered into it (delivery policy unchanged).
+		expect(withdraw.queuedWhileBeside).toEqual([{ kind: "agent", text: expect.stringContaining("a peer's message") }]);
+		expect(withdraw.tool?.result).toMatchObject({ isError: false, text: expect.stringContaining("Withdrawn: the question is closed") });
+		expect(withdraw.runEnd).toMatchObject({ questionWithdrawn: { toolCallId: withdraw.asked?.toolCallId, reason: FAKE_WITHDRAW_REASON } });
+		expect(withdraw.after).toEqual({ question: null, closed: [{ toolCallId: withdraw.asked?.toolCallId, by: "agent", at: expect.any(String), reason: FAKE_WITHDRAW_REASON }], queued: 0 });
+		// The turn ends on nothing waiting: no question on the card, no repeat alert.
+		expect(withdraw.board).toEqual({ kind: "ended", outcome: "settled" });
+		// The peer's message that waited behind the question goes now, bare: no note, no fabricated answer.
+		expect(withdraw.peerSent[withdraw.peerSent.length - 1]?.text).toContain("a peer's message");
+		expect(withdraw.peerSent.some((m) => m.text.startsWith("[dev3] The user"))).toBe(false);
+	});
+
+	it("lets the user dismiss the question: nothing is sent, a stale repeat changes nothing, and the next message carries the note once", () => {
+		const { dismiss } = out();
+		expect(dismiss.dismissed).toEqual({ dismissed: true });
+		expect(dismiss.stale).toEqual({ dismissed: false });
+		expect(dismiss.staleAnswer).toEqual({ answered: false });
+		expect(dismiss.sentOnDismiss).toBe(0);
+		expect(dismiss.after).toEqual({ question: null, closed: [{ toolCallId: dismiss.asked?.toolCallId, by: "user", at: expect.any(String) }] });
+		expect(dismiss.board).toEqual([{ kind: "question-closed" }]);
+		expect(dismiss.pushed).toEqual(["t-dismiss"]);
+		expect(dismiss.sent).toEqual([
+			{ role: "user", text: "carry on with the schema" },
+			{ role: "user", text: expect.stringMatching(/^\[dev3\] The user dismissed your question "Which database should I set up\?" without answering it\. No answer is coming: do not treat it as answered or as their consent\./) },
+		]);
+		expect(dismiss.replies[dismiss.replies.length - 2]).toBe("No answer is coming; on to: carry on with the schema");
+		expect(dismiss.laterSent).toEqual([{ role: "user", text: "and the indexes" }]);
 	});
 });
 

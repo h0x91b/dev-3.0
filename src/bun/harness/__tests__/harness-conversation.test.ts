@@ -2103,6 +2103,139 @@ describe("harness conversations", () => {
 			});
 		});
 
+		describe("a question closed without an answer", () => {
+			const question = { toolCallId: "call-ask", question: "Which database?", options: ["Postgres", "SQLite"] };
+			const asking = (more: (request: HarnessTurnRequest) => Partial<HarnessTurnResult> = () => ({})) =>
+				service({}, undefined, null, { result: (request) => (request.prompt === "set it up" ? { question } : more(request)) });
+			const turnsEnded = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));
+			const last = <T,>(items: readonly T[]): T => items[items.length - 1];
+			const dismissedNote = { kind: "dismissed", toolCallId: "call-ask", question: "Which database?" };
+
+			it("lets the user dismiss only the waiting question, tells the agent once with its next message, and lets the queue go", async () => {
+				const { conversations } = asking();
+				await conversations.send(project, task, "set it up");
+				release();
+				await turnsEnded(1);
+				conversations.enqueue(project, task, "from a peer");
+				await conversations.drain(project, task);
+				expect(requests).toHaveLength(1);
+
+				await expect(conversations.dismissQuestion(project, task, "call-older")).resolves.toEqual({ dismissed: false });
+				await expect(conversations.dismissQuestion(project, task, "call-ask")).resolves.toEqual({ dismissed: true });
+				const view = await conversations.conversation(project, task);
+				expect(view.question).toBeNull();
+				expect(view.closedQuestions).toEqual([expect.objectContaining({ toolCallId: "call-ask", by: "user" })]);
+				expect(readLedger(taskDir()).filter((record) => record.type === "question-dismissed")).toHaveLength(1);
+				expect(pushes.some((push) => push.kind === "question-closed" && push.toolCallId === "call-ask")).toBe(true);
+				await vi.waitFor(() => expect(boardChanges.some(({ change }) => change.kind === "question-closed")).toBe(true));
+				// No reply is made up: the peer's message is the next prompt, the dismissal a note beside it.
+				await vi.waitFor(() => expect(requests).toHaveLength(2));
+				expect(requests[1].prompt).toContain("from a peer");
+				expect(requests[1].questionNote).toEqual(dismissedNote);
+				expect(last(readLedger(taskDir()).filter((record) => record.type === "run-start"))).toMatchObject({ dismissalTold: "call-ask" });
+				release();
+				await turnsEnded(2);
+
+				// Told once; an answer or a second dismissal of it is stale.
+				await expect(conversations.answer(project, task, "call-ask", { option: 0 })).resolves.toEqual({ answered: false });
+				await expect(conversations.dismissQuestion(project, task, "call-ask")).resolves.toEqual({ dismissed: false });
+				await conversations.send(project, task, "carry on");
+				expect(requests[2].questionNote).toBeUndefined();
+				release();
+				await turnsEnded(3);
+			});
+
+			it("refuses a dismissal while a turn beside the question runs, and never auto-dismisses on a message", async () => {
+				const { conversations } = asking();
+				await conversations.send(project, task, "set it up");
+				release();
+				await turnsEnded(1);
+				await conversations.send(project, task, "unrelated message");
+				await expect(conversations.dismissQuestion(project, task, "call-ask")).resolves.toEqual({ dismissed: false });
+				release();
+				await turnsEnded(2);
+				expect((await conversations.conversation(project, task)).question).toEqual(question);
+				expect(readLedger(taskDir()).some((record) => record.type === "question-dismissed")).toBe(false);
+			});
+
+			it("closes the question of one chat only, and a fresh host reads it closed", async () => {
+				const { conversations } = asking();
+				const other = { ...task, id: `${task.id}:chat-2` };
+				await conversations.send(project, task, "set it up");
+				release();
+				await conversations.send(project, other, "set it up");
+				release();
+				await turnsEnded(2);
+				await expect(conversations.dismissQuestion(project, other, "call-ask")).resolves.toEqual({ dismissed: true });
+				expect((await conversations.conversation(project, task)).question).toEqual(question);
+				expect((await conversations.conversation(project, other)).question).toBeNull();
+				// After a reload or a restart of dev3, the ledger alone says it: closed, with nothing to answer.
+				const { conversations: reloaded } = asking();
+				expect((await reloaded.conversation(project, other)).question).toBeNull();
+				expect((await reloaded.conversation(project, other)).closedQuestions).toEqual([expect.objectContaining({ toolCallId: "call-ask", by: "user" })]);
+				expect((await reloaded.conversation(project, task)).question).toEqual(question);
+			});
+
+			it("lets exactly one of a racing answer and dismissal land", async () => {
+				for (const order of ["answer-first", "dismiss-first"] as const) {
+					requests.length = 0;
+					pushes.length = 0;
+					const { conversations } = asking();
+					const own = { ...task, id: `race-${order}` };
+					await conversations.send(project, own, "set it up");
+					release();
+					await turnsEnded(1);
+					const answer = () => conversations.answer(project, own, "call-ask", { option: 1 });
+					const dismiss = () => conversations.dismissQuestion(project, own, "call-ask");
+					const [a, b] = order === "answer-first" ? await Promise.all([answer(), dismiss()]) : (await Promise.all([dismiss(), answer()])).reverse();
+					expect([(a as { answered: boolean }).answered, (b as { dismissed: boolean }).dismissed].filter(Boolean)).toHaveLength(1);
+					if ((a as { answered: boolean }).answered) {
+						expect(last(requests)).toMatchObject({ prompt: "SQLite" });
+						release();
+						await turnsEnded(2);
+					} else expect(requests).toHaveLength(1);
+					expect((await conversations.conversation(project, own)).question).toBeNull();
+				}
+			});
+
+			it("closes the carried question when the agent withdraws it, and only that one", async () => {
+				const { conversations } = asking((request) =>
+					request.prompt === "already decided: SQLite"
+						? { withdrawn: { toolCallId: "call-ask", reason: "You chose SQLite above" } }
+						: request.prompt === "stale id"
+							? { withdrawn: { toolCallId: "call-other", reason: "Not mine" } }
+							: {},
+				);
+				await conversations.send(project, task, "set it up");
+				release();
+				await turnsEnded(1);
+				conversations.enqueue(project, task, "from a peer");
+
+				await conversations.send(project, task, "stale id");
+				release();
+				await turnsEnded(2);
+				expect((await conversations.conversation(project, task)).question).toEqual(question);
+				expect(last(readLedger(taskDir()).filter((record) => record.type === "run-end"))).not.toHaveProperty("questionWithdrawn");
+
+				await conversations.send(project, task, "already decided: SQLite");
+				release();
+				await turnsEnded(3);
+				const view = await conversations.conversation(project, task);
+				expect(view.question).toBeNull();
+				expect(view.closedQuestions).toEqual([expect.objectContaining({ toolCallId: "call-ask", by: "agent", reason: "You chose SQLite above" })]);
+				// The turn ends on nothing waiting: the card leaves Has Questions, no repeat alert.
+				const ended = last(boardChanges.filter(({ change }) => change.kind === "ended")).change;
+				expect(ended).toMatchObject({ outcome: "settled" });
+				expect(ended).toMatchObject({ question: undefined });
+				expect(ended).not.toHaveProperty("carried");
+				// What queued behind the question goes now, with no note: the agent closed it itself.
+				await vi.waitFor(() => expect(last(requests)?.prompt).toContain("from a peer"));
+				expect(last(requests).questionNote).toBeUndefined();
+				release();
+				await turnsEnded(4);
+			});
+		});
+
 		describe("approvals (H4b-2a)", () => {
 			const task = { id: "t1", worktreePath: "/wt/t1", accountId: "acc-1", configId: "dev3-ask-changes" };
 			const neverAsk = { ...task, configId: "dev3-never-ask" };

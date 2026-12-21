@@ -22,6 +22,7 @@ const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
 	sendHarnessMessage: vi.fn(),
 	answerHarnessQuestion: vi.fn(),
+	dismissHarnessQuestion: vi.fn(),
 	decideHarnessApproval: vi.fn(),
 	abortHarnessTurn: vi.fn(),
 	retryHarnessTurn: vi.fn(),
@@ -127,6 +128,7 @@ beforeEach(() => {
 	request.sendHarnessMessage.mockResolvedValue({ runId: "run-1" });
 	request.abortHarnessTurn.mockResolvedValue({ aborted: true });
 	request.answerHarnessQuestion.mockResolvedValue({ answered: true });
+	request.dismissHarnessQuestion.mockResolvedValue({ dismissed: true });
 	request.decideHarnessApproval.mockResolvedValue({ decided: true });
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [{ id: "probe", status: "active" }] });
 	request.listHarnessSkills.mockResolvedValue([{ name: "tdd", description: "Test first", source: "agents" }]);
@@ -1473,7 +1475,7 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
 		renderView();
 		const options = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement).getAllByRole("button");
-		expect(options.map((option) => option.textContent)).toEqual(["Postgres", "SQLite", "Other…"]);
+		expect(options.map((option) => option.textContent)).toEqual(["Postgres", "SQLite", "Other…", "Dismiss"]);
 		const [older, pending] = screen.getAllByTestId("harness-question");
 		expect(older).toHaveTextContent("Which port?");
 		expect(within(older).queryByRole("button")).toBeNull();
@@ -1489,6 +1491,68 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		push({ runId: "run-1", kind: "turn-started", prompt: "SQLite", at: "" });
 		expect(group()).toBeNull();
 		expect(input().placeholder).toBe("Steer the agent… ↵ now · ⇥ after this run");
+	});
+
+	it("dismisses only the waiting question from its card, with no answer sent, and reads the conversation again", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		const card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		const dismiss = card.getByRole("button", { name: "Dismiss" });
+		expect(dismiss).toHaveAttribute("title", "Close this question without answering. The agent is told no answer is coming.");
+		const loads = request.getHarnessConversation.mock.calls.length;
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, closedQuestions: [{ toolCallId: "ask-2", by: "user", at: "2026-12-21T10:05:00.000Z" }] }));
+		fireEvent.click(dismiss);
+		await waitFor(() => expect(request.dismissHarnessQuestion).toHaveBeenCalledWith({ ...ids, toolCallId: "ask-2" }));
+		expect(request.answerHarnessQuestion).not.toHaveBeenCalled();
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+		await waitFor(() => expect(request.getHarnessConversation.mock.calls.length).toBeGreaterThan(loads));
+		await waitFor(() => expect(group()).toBeNull());
+		const record = screen.getAllByTestId("harness-question").find((node) => node.getAttribute("data-tool-call-id") === "ask-2") as HTMLElement;
+		expect(record).toHaveAttribute("data-closed", "user");
+		expect(within(record).getByTestId("harness-question-when")).toHaveTextContent(/^dismissed /);
+	});
+
+	it("waits with Dismiss while a turn runs beside the question, and says why on failure", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		request.dismissHarnessQuestion.mockRejectedValueOnce(new Error("disk full"));
+		renderView();
+		await screen.findByRole("group", { name: "The agent asks" });
+		push({ runId: "run-1", kind: "turn-started", prompt: "beside", at: "", question });
+		const dismiss = within(group() as HTMLElement).getByRole("button", { name: "Dismiss" });
+		expect(dismiss).toBeDisabled();
+		expect(dismiss).toHaveAttribute("aria-describedby", screen.getByTestId("harness-question-wait").id);
+		push({ runId: "run-1", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(within(group() as HTMLElement).getByRole("button", { name: "Dismiss" })).toBeEnabled());
+		fireEvent.click(within(group() as HTMLElement).getByRole("button", { name: "Dismiss" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't dismiss the question: disk full");
+		expect(within(group() as HTMLElement).getByRole("button", { name: "Postgres" })).toBeEnabled();
+	});
+
+	it("re-reads when another window dismissed the question", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		await screen.findByRole("group", { name: "The agent asks" });
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, closedQuestions: [{ toolCallId: "ask-2", by: "user", at: "" }] }));
+		push({ runId: "", kind: "question-closed", toolCallId: "ask-2" });
+		await waitFor(() => expect(group()).toBeNull());
+	});
+
+	it("shows a withdrawn question with the agent's reason, and never folds the next message into it as an answer", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [...stored, { id: "u3", role: "user" as const, text: "never mind, use what you have", at: "" }],
+				closedQuestions: [{ toolCallId: "ask-2", by: "agent", at: "2026-12-21T10:05:00.000Z", reason: "You already chose SQLite in the brief" }],
+			}),
+		);
+		renderView();
+		const records = await screen.findAllByTestId("harness-question");
+		const record = records.find((node) => node.getAttribute("data-tool-call-id") === "ask-2") as HTMLElement;
+		expect(record).toHaveAttribute("data-closed", "agent");
+		expect(record).not.toHaveAttribute("data-answered");
+		expect(within(record).getByTestId("harness-question-when")).toHaveTextContent(/^withdrawn /);
+		expect(within(record).getByTestId("harness-question-withdrawn")).toHaveTextContent("Withdrawn by the agentYou already chose SQLite in the brief");
+		expect(within(record).queryByTestId("harness-question-chosen")).toBeNull();
+		expect(screen.getAllByTestId("harness-user-message").map((bubble) => bubble.querySelector("p")?.textContent)).toContain("never mind, use what you have");
 	});
 
 	it("takes no answer for a question the host does not say is waiting, or while a turn runs", async () => {
@@ -1639,7 +1703,7 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		// The host says the turn runs beside the question: the card stays, its answers wait for the turn.
 		push({ runId: "run-1", kind: "turn-started", prompt: "SQLite", at: "", question });
 		const card = within(group() as HTMLElement);
-		expect(card.getAllByRole("button").map((button) => button.textContent)).toEqual(["Postgres", "SQLite", "Other…"]);
+		expect(card.getAllByRole("button").map((button) => button.textContent)).toEqual(["Postgres", "SQLite", "Other…", "Dismiss"]);
 		expect(card.getByRole("button", { name: "Postgres" })).toBeDisabled();
 		expect(screen.getByTestId("harness-question-wait")).toHaveTextContent("You can answer once the agent finishes replying");
 		expect(card.getByRole("button", { name: "Postgres" })).toHaveAttribute("aria-describedby", screen.getByTestId("harness-question-wait").id);
@@ -1752,7 +1816,7 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [asking("ask-3", free.question, undefined)], question: free }));
 		renderView();
 		const card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
-		expect(card.getAllByRole("button").map((button) => button.textContent)).toEqual(["Send answer"]);
+		expect(card.getAllByRole("button").map((button) => button.textContent)).toEqual(["Send answer", "Dismiss"]);
 		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "dev3" } });
 		fireEvent.keyDown(card.getByRole("textbox", { name: "Your answer" }), { key: "Escape" });
 		expect(card.getByRole("textbox", { name: "Your answer" })).toBeInTheDocument();

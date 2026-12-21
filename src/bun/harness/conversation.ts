@@ -45,7 +45,7 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessTurnDecision, type HarnessTurnOutcome, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
-import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, questionCarried, readLedger, newestLedgerPiVersion, runMcpProblems, runStarts, runStats, lastRunInterrupted, unsentRun } from "./ledger";
+import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, questionCarried, readLedger, untoldDismissal, closedQuestions, newestLedgerPiVersion, runMcpProblems, runStarts, runStats, lastRunInterrupted, unsentRun } from "./ledger";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { acquireRunLock, runLockLive } from "./lock";
@@ -285,7 +285,13 @@ export function turnQuestion(records: LedgerRecord[], options: Pick<SendOptions,
 		// Straight after the question its answer goes as it always did; past other messages it says what it answers.
 		return questionCarried(records) ? { note: { kind: "answer", toolCallId: waiting.toolCallId, question: waiting.question } } : {};
 	}
-	if (!waiting || options.dropsQuestion || options.compact) return {};
+	if (options.compact) return {};
+	if (!waiting) {
+		// A question the user dismissed reaches the model with the next turn it hears from them, never as an answer.
+		const dismissed = untoldDismissal(records);
+		return dismissed ? { note: { kind: "dismissed", ...dismissed } } : {};
+	}
+	if (options.dropsQuestion) return {};
 	return { carried: waiting, note: { kind: "aside", toolCallId: waiting.toolCallId, question: waiting.question } };
 }
 
@@ -620,7 +626,7 @@ export class HarnessConversations {
 				const { typed, images, parts } = userMessage(target.input.text, target.input.images, target.input.pastes);
 				recovery.preview = { text: clipPrompt(typed), at: target.plan.checkpoint.origin, images: images.length, parts: parts?.map(clipPart) };
 			}
-			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			return { messages, question: pendingQuestion(ledger), closedQuestions: closedQuestions(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 
@@ -1334,6 +1340,35 @@ export class HarnessConversations {
 	}
 
 	/**
+	 * The user closes the waiting `ask_user` question without answering it. Only that question, only while no turn runs:
+	 * under the run lock, so an answer and a dismissal never both land. Nothing is sent now; the agent hears of it with
+	 * the next message it gets, and what queued behind the question goes out.
+	 */
+	async dismissQuestion(project: StorageProject & { id: string }, task: ConversationTask, toolCallId: string): Promise<{ dismissed: boolean }> {
+		this.assertEnabled();
+		if (this.turns.has(task.id)) return { dismissed: false };
+		const dir = this.dir(project, task.id);
+		const acquired = acquireRunLock(dir, randomUUID());
+		if (!acquired.ok) return { dismissed: false };
+		let approval: string | undefined;
+		try {
+			const ledger = readLedger(dir);
+			const question = pendingQuestion(ledger);
+			if (question?.toolCallId !== toolCallId) return { dismissed: false };
+			appendLedger(dir, { type: "question-dismissed", at: new Date().toISOString(), toolCallId, question: question.question });
+			approval = approvalSummary(pendingApproval(ledger)?.calls);
+		} finally {
+			acquired.lock.release();
+		}
+		const ids = { projectId: project.id, taskId: task.id };
+		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "question-closed", ...(approval ? { approval } : {}) }));
+		this.deps.push({ ...ids, runId: "", kind: "question-closed", toolCallId });
+		this.pushQueued(project, task);
+		void this.drain(project, task, { respectHold: true });
+		return { dismissed: true };
+	}
+
+	/**
 	 * The user's decision on the parked batch (H4b-2a), bound to when it parked and its hashes, never to an id the
 	 * model's provider chose (review 2577 W4). Run needs a batch that has not expired and that the card could show in
 	 * full (W5); the worker then checks the calls against their hashes before any runs.
@@ -1872,7 +1907,9 @@ export class HarnessConversations {
 					}
 					// Fail closed: an agent extension that did not load ran no turn; the view names it and offers Disable.
 					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
-					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failed, stopCause: result.stopCause, question: (result.question ?? carriedQuestion)?.question, ...(!result.question && carriedQuestion ? { carried: true } : {}), approval: approvalSummary(result.parked) }, release, result.promptSent === false);
+					// The agent withdrew the question it was sent beside: nothing waits on the user for it any more.
+					const stillCarried = result.withdrawn?.toolCallId === carriedQuestion?.toolCallId ? undefined : carriedQuestion;
+					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failed, stopCause: result.stopCause, question: (result.question ?? stillCarried)?.question, ...(!result.question && stillCarried ? { carried: true } : {}), approval: approvalSummary(result.parked) }, release, result.promptSent === false);
 					// Undelivered steers wait in the queue again; a held or waiting queue shows as such.
 					if (entry.steers.size) this.pushQueued(project, task);
 					return drainNext;
