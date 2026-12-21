@@ -14,6 +14,8 @@ import { markSeen, readLastSeen, resetLastSeenForTests, useVisit } from "../last
 import { APPROVAL_DECISION, questionDecision, showDecision } from "../DecisionDock";
 import { HARNESS_COLUMN, HARNESS_MEASURE } from "../column";
 import { RPC_STATUS_EVENT } from "../../diagnostics";
+import userEvent from "@testing-library/user-event";
+import { _resetChatTextScale, CHAT_TEXT_SCALE_KEY } from "../chat-text-size";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -3965,5 +3967,91 @@ describe("taking a pending steer back for editing", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+describe("the conversation's text size", () => {
+	beforeEach(() => {
+		localStorage.removeItem(CHAT_TEXT_SCALE_KEY);
+		_resetChatTextScale();
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u1", role: "user", text: "Show me a table", at: "" },
+					{ id: "a1", role: "assistant", blocks: [{ kind: "text", text: "| a | b |\n|---|---|\n| 1 | 2 |" }], at: "" },
+				],
+			}),
+		);
+	});
+
+	const stream = () => screen.getByTestId("harness-stream");
+	const scaleOf = (el: HTMLElement) => el.style.getPropertyValue("--dev3-text-scale");
+	async function openSettings() {
+		await userEvent.click(screen.getByTestId("harness-settings-chip"));
+		return screen.getByTestId("harness-text-size");
+	}
+
+	it("sets no scale at 100%, so the chat renders as before", async () => {
+		renderView();
+		await screen.findByText("Show me a table");
+		expect([scaleOf(stream()), scaleOf(input())]).toEqual(["", ""]);
+	});
+
+	it("scales the transcript and the message box together from the settings panel", async () => {
+		renderView();
+		await screen.findByText("Show me a table");
+		const control = await openSettings();
+		await userEvent.click(within(control).getByRole("button", { name: "Larger text" }));
+		expect([scaleOf(stream()), scaleOf(input())]).toEqual(["1.1", "1.1"]);
+	});
+
+	it("keeps the draft while the size changes", async () => {
+		renderView();
+		await screen.findByText("Show me a table");
+		await userEvent.type(input(), "half a thought");
+		const control = await openSettings();
+		await userEvent.click(within(control).getByRole("button", { name: "Smaller text" }));
+		expect(input().value).toBe("half a thought");
+	});
+
+	it("keeps the panel open and focus on the button at the largest size", async () => {
+		localStorage.setItem(CHAT_TEXT_SCALE_KEY, "1.4");
+		_resetChatTextScale();
+		renderView();
+		await screen.findByText("Show me a table");
+		const control = await openSettings();
+		const larger = within(control).getByRole("button", { name: "Larger text" });
+		await userEvent.click(larger);
+		await userEvent.click(larger);
+		expect([larger.getAttribute("aria-disabled"), document.activeElement === larger, screen.getByTestId("harness-settings-chip").getAttribute("aria-expanded")]).toEqual(["true", true, "true"]);
+	});
+
+	it("says the new size to a screen reader", async () => {
+		renderView();
+		await screen.findByText("Show me a table");
+		const control = await openSettings();
+		await userEvent.click(within(control).getByRole("button", { name: "Larger text" }));
+		expect(within(control).getByTestId("harness-text-size-status")).toHaveTextContent("Text size 110%");
+	});
+
+	it("brings a chosen size to the next dev3 task it opens", async () => {
+		localStorage.setItem(CHAT_TEXT_SCALE_KEY, "1.3");
+		_resetChatTextScale();
+		renderView();
+		await screen.findByText("Show me a table");
+		expect(scaleOf(stream())).toBe("1.3");
+	});
+
+	it("resets to 100% from the readout, and the readout then does nothing", async () => {
+		localStorage.setItem(CHAT_TEXT_SCALE_KEY, "0.8");
+		_resetChatTextScale();
+		renderView();
+		await screen.findByText("Show me a table");
+		const control = await openSettings();
+		const reset = within(control).getByRole("button", { name: "80%" });
+		expect(reset).toHaveAccessibleDescription("Reset text size to 100%");
+		await userEvent.click(reset);
+		await userEvent.click(reset);
+		expect([scaleOf(stream()), reset.textContent, reset.getAttribute("aria-disabled"), localStorage.getItem(CHAT_TEXT_SCALE_KEY)]).toEqual(["", "100%", "true", null]);
 	});
 });

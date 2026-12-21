@@ -21,6 +21,7 @@ import type { HarnessTurnEnd } from "./useHarnessConversation";
 import { admitImages, base64Bytes, hasFiles, filesOf, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
 import { chipText, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage, windowRefusal } from "./composer-pastes";
 import { AttachmentTray } from "./AttachmentTray";
+import { chatTextScaleStyle, useChatTextScale } from "./chat-text-size";
 import HarnessQueueTray, { type SteerRecallOutcome } from "./HarnessQueueTray";
 import { HarnessIcon } from "./HarnessIcon";
 
@@ -417,12 +418,14 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		setModelsFailed(false);
 	}, [choice?.accountId]);
 
+	// The chat's text size: the box grows with its text, like the transcript above it.
+	const textScale = useChatTextScale();
 	useLayoutEffect(() => {
 		const input = inputRef.current;
 		if (!input) return;
 		input.style.height = "auto";
 		input.style.height = `${Math.min(input.scrollHeight, MAX_INPUT_HEIGHT_PX)}px`;
-	}, [text]);
+	}, [text, textScale]);
 
 	// An edit's attachments are not the draft: the draft is what comes back afterwards.
 	const updateImages = (next: TrayImage[]) => {
@@ -1040,7 +1043,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						aria-controls={suggesting ? listId : undefined}
 						aria-activedescendant={suggesting ? `${listId}-${active}` : undefined}
 						placeholder={t(questionPending ? "harness.besideQuestionPlaceholder" : approvalPending ? "harness.approvalPlaceholder" : running && !editing ? "harness.steerPlaceholder" : "harness.composerPlaceholder")}
-						className="max-h-[11rem] min-h-[2.75rem] w-full resize-none !border-0 !bg-transparent px-2 pb-1 pt-2 text-base focus:shadow-none focus-visible:outline-none sm:text-sm"
+						className="max-h-[11rem] min-h-[2.75rem] w-full resize-none !border-0 !bg-transparent px-2 pb-1 pt-2 font-mono text-base focus:shadow-none focus-visible:outline-none sm:text-chat"
+						style={chatTextScaleStyle(textScale)}
 						data-testid="harness-composer-input"
 					/>
 					<div className={`flex min-w-0 items-center gap-1.5 ${COMPOSER_ROW_GAP}`}>

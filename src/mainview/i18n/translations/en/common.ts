@@ -637,6 +637,9 @@ const common = {
 	"command.goBack": "Go back",
 	"command.goForward": "Go forward",
 	"command.themeLight": "Theme: light",
+	"command.conversationTextLarger": "Conversation text: larger",
+	"command.conversationTextSmaller": "Conversation text: smaller",
+	"command.conversationTextReset": "Conversation text: reset to 100%",
 	"command.themeDark": "Theme: dark",
 	"command.themeAuto": "Theme: system",
 	// Language switch labels are intentionally identical across all locales (the

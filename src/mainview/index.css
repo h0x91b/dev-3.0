@@ -16,8 +16,9 @@ html {
 	background-color: rgb(var(--accent) / 0.35);
 	color: rgb(var(--text-primary));
 }
+/* The dev3 chat's text size may raise the composer above the floor, never below it. */
 .browser-mode textarea, .browser-mode input[type="text"], .browser-mode input:not([type]) {
-	font-size: 16px !important;
+	font-size: max(16px, calc(16px * var(--dev3-text-scale, 1))) !important;
 }
 
 /* ---- Bundled terminal fonts ----

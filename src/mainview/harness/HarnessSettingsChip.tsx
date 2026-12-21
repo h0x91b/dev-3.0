@@ -9,6 +9,7 @@ import { effortLabelKey } from "./effort-labels";
 import HarnessAccountName from "./HarnessAccountName";
 import HarnessModelList from "./HarnessModelList";
 import { POPOVER_TOUCH_TARGET } from "./touch-target";
+import { ChatTextSizeControl } from "./ChatTextSizeControl";
 import { HarnessIcon } from "./HarnessIcon";
 
 /** What a `/model` or `/thinking` asks the chip to open on; `n` changes on every ask. */
@@ -55,7 +56,7 @@ interface HarnessSettingsChipProps {
 
 /**
  * The composer's settings control (H8 item 5): the chip names the model and its effort; its popover holds the model,
- * the effort and the task's account (read-only: it is fixed at launch). The usage has its own meter.
+ * the effort, the task's account (read-only: it is fixed at launch) and the chat's text size. The usage has its own meter.
  */
 function HarnessSettingsChip({ account, choice, models, modelsFailed, running, disabled, onOpen, onModel, onThinkingLevel, open, triggerClassName = "" }: HarnessSettingsChipProps) {
 	const t = useT();
@@ -287,6 +288,9 @@ function HarnessSettingsChip({ account, choice, models, modelsFailed, running, d
 							</>
 						)}
 						{running && <p className="border-t border-edge px-2.5 pb-1 pt-2 text-xs text-fg-2 text-pretty">{t("harness.settingsNextMessage")}</p>}
+						{/* How this device shows every dev3 chat, not a setting of the task: last, and it applies at once. */}
+						<hr />
+						<ChatTextSizeControl />
 					</div>
 				)}
 			</div>

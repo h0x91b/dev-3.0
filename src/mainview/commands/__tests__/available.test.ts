@@ -28,13 +28,18 @@ describe("availableCommands", () => {
 		expect(cmds.some((c) => c.scope === "task")).toBe(false);
 	});
 
-	it("with a task, includes every command (task implies the widest scope)", () => {
-		const cmds = availableCommands({ hasProject: true, hasTask: true });
+	it("with a dev3 task, includes every command (task implies the widest scope)", () => {
+		const cmds = availableCommands({ hasProject: true, hasTask: true, harnessTask: true });
 		expect(cmds).toHaveLength(registered().length);
 	});
 
+	it("offers the conversation text size only on a dev3 task", () => {
+		const textSize = (harnessTask: boolean) => availableCommands({ hasProject: true, hasTask: true, harnessTask }).filter((c) => c.id.startsWith("builtin:conversation-text-")).map((c) => c.id);
+		expect([textSize(false), textSize(true)]).toEqual([[], ["builtin:conversation-text-larger", "builtin:conversation-text-smaller", "builtin:conversation-text-reset"]]);
+	});
+
 	it("preserves registry order", () => {
-		const cmds = availableCommands({ hasProject: true, hasTask: true });
+		const cmds = availableCommands({ hasProject: true, hasTask: true, harnessTask: true });
 		expect(cmds.map((c) => c.id)).toEqual(registered().map((c) => c.id));
 	});
 

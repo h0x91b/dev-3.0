@@ -4,6 +4,7 @@ import type { HarnessSubagentTranscript, HarnessSubagentUsage, HarnessTurnOutcom
 import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
+import { HARNESS_FIT } from "./column";
 import { formatTokens, formatUsd } from "./composer-commands";
 import { OpenToolsContext, ToolCard, type ToolCardProps, type ToolState } from "./HarnessBlocks";
 import { InlineToolsContext, ItemScopeContext, itemPanelId, openHarnessItem, publishHarnessItem, scopedItemId, subagentItemId, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
@@ -295,7 +296,7 @@ export const SubagentCard = memo(function SubagentCard(props: ToolCardProps) {
 	);
 	return (
 		<section
-			className={`min-w-0 rounded-xl text-sm ${selected ? "bg-accent/10 shadow-[0_0_0_1px_rgb(var(--accent)/0.5)]" : "bg-agent/5 shadow-[0_0_0_1px_rgb(var(--agent)/0.35)]"}`}
+			className={`${HARNESS_FIT} rounded-xl text-sm ${selected ? "bg-accent/10 shadow-[0_0_0_1px_rgb(var(--accent)/0.5)]" : "bg-agent/5 shadow-[0_0_0_1px_rgb(var(--agent)/0.35)]"}`}
 			data-testid="harness-subagent"
 			data-subagent-id={subagentId}
 			data-subagent-card={cardKey}

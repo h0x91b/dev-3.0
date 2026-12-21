@@ -1,6 +1,7 @@
 import { HarnessIcon } from "./HarnessIcon";
 import { createContext, type ReactNode, useContext, useId, useState } from "react";
 import { useLocale, useT } from "../i18n";
+import { HARNESS_FIT } from "./column";
 import { InToolStepContext, OpenToolsContext, type ToolState } from "./HarnessBlocks";
 import { ItemScopeContext, itemPanelId, scopedItemId, useFrontItem } from "./item-tabs";
 import { formatDuration } from "./tool-outcome";
@@ -113,7 +114,7 @@ export function ToolStep({ calls, taskId }: { calls: readonly ToolGroupCall[]; t
 	].join(" · ");
 	return (
 		<div
-			className="min-w-0 rounded-[0.625rem] bg-raised/60 shadow-[0_0_0_1px_rgb(var(--border-default)/0.5)]"
+			className={`${HARNESS_FIT} rounded-[0.625rem] bg-raised/60 shadow-[0_0_0_1px_rgb(var(--border-default)/0.5)]`}
 			data-testid={grouped ? "harness-tool-group" : "harness-tool-step"}
 			data-open={(grouped && open) || undefined}
 		>

@@ -6,6 +6,7 @@ import { OPEN_AGENT_TRAFFIC_LOG_EVENT } from "../../agent-traffic-events";
 import { getFileExplorerPrefs, setFileExplorerMode } from "../../file-explorer-prefs";
 import { isTaskDockHidden, openTaskPanel, resetTaskDocksForTests, setTaskDockSeat } from "../../task-panels/dock-store";
 import type { AppActionContext } from "../../app-actions";
+import { _resetChatTextScale, getChatTextScale, stepChatTextScale } from "../../harness/chat-text-size";
 import type { AppState } from "../../state";
 
 const { request, moveTaskToStatus } = vi.hoisted(() => ({
@@ -105,6 +106,10 @@ const EXPECTED: Record<string, Effect[]> = {
 	"view-toggle-file-explorer": [{ check: () => expect(getFileExplorerPrefs().mode).toBe("hidden") }],
 	// The dock starts shown, so the toggle hides it.
 	"view-toggle-side-panels": [{ check: () => expect(isTaskDockHidden()).toBe(true) }],
+	// Each run starts at 100% (storage cleared, store re-read); reset starts one step up.
+	"conversation-text-larger": [{ check: () => expect(getChatTextScale()).toBe(1.1) }],
+	"conversation-text-smaller": [{ check: () => expect(getChatTextScale()).toBe(0.9) }],
+	"conversation-text-reset": [{ check: () => expect(getChatTextScale()).toBe(1) }],
 };
 
 /** State a command needs before it can act: ⌘\ only toggles a dock the task shows. */
@@ -113,6 +118,7 @@ const SETUP: Record<string, () => void> = {
 		openTaskPanel("t1", "builtin:output");
 		setTaskDockSeat("t1", {}, document.createElement("div"));
 	},
+	"conversation-text-reset": () => stepChatTextScale(1),
 };
 
 const registered = () => getCommandsRegistry().list().map((entry) => entry.def);
@@ -125,6 +131,7 @@ describe("built-in palette commands", () => {
 	beforeEach(() => {
 		setFileExplorerMode("pinned");
 		resetTaskDocksForTests();
+		_resetChatTextScale();
 	});
 	afterEach(() => {
 		vi.clearAllMocks();
