@@ -298,6 +298,8 @@ const harness = {
 	"harness.hibernated": "Задача спит. Присланные ей сообщения подождут, пока вы её не разбудите.",
 	"harness.wake": "Разбудить задачу",
 	"harness.wakeFailed": "Не удалось разбудить задачу: {error}",
+	"harness.insertPathUnavailable": "Разбудите задачу, чтобы вставить путь в сообщение",
+	"harness.insertPathBlocked": "Сейчас нельзя вставить путь в сообщение",
 	"harness.image": "Изображение: {label}",
 	"harness.thinking": "Думает…",
 	"harness.thought": "Размышления",

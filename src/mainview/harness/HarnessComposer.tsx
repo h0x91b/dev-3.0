@@ -20,6 +20,8 @@ import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChi
 import type { HarnessTurnEnd } from "./useHarnessConversation";
 import { admitImages, base64Bytes, hasFiles, filesOf, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
 import type { StrayDropPlace } from "./stray-drop";
+import { subscribeTerminalPaste } from "../terminal-paste-request";
+import { toast } from "../toast";
 import { chipText, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage, windowRefusal } from "./composer-pastes";
 import { AttachmentTray } from "./AttachmentTray";
 import { chatTextScaleStyle, useChatTextScale } from "./chat-text-size";
@@ -718,6 +720,30 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	}, [choice?.accountId]);
 
 	const writable = !!choice && !newerVersion && !hibernated;
+
+	// The file explorer's Insert path, addressed to the task: a chat on screen takes it at the caret.
+	// A chat tab mounts only while selected, and then the task's terminal (background) does not listen.
+	const insertPath = useRef<(inserted: string) => void>(() => {});
+	insertPath.current = (inserted) => {
+		const input = inputRef.current;
+		if (!input) return;
+		if (!writable) return void toast.info(t(hibernated ? "harness.insertPathUnavailable" : "harness.insertPathBlocked"));
+		const current = textRef.current;
+		const start = Math.min(input.selectionStart ?? current.length, current.length);
+		const end = Math.min(input.selectionEnd ?? start, current.length);
+		const before = current.slice(0, start);
+		const after = current.slice(end);
+		const body = /^\s/.test(after) ? inserted.trimEnd() : inserted;
+		const piece = (before && !/\s$/.test(before) ? " " : "") + body;
+		const caretAt = start + piece.length;
+		updateText(before + piece + after);
+		setCaret(caretAt);
+		requestAnimationFrame(() => {
+			input.focus();
+			input.setSelectionRange(caretAt, caretAt);
+		});
+	};
+	useEffect(() => subscribeTerminalPaste(harnessOwnerTaskId(taskId), (inserted) => insertPath.current(inserted), "message"), [taskId]);
 
 	const wake = async () => {
 		if (!onWake || waking) return;

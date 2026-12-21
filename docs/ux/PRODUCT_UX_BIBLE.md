@@ -131,7 +131,7 @@ Keyboard-only, one `PaletteShell`; modes, hotkeys and rules: the palette note un
 | Library (destination) | Every artifact and shown media, all projects and task statuses | search, type/project/sort, unseen filter, disk-by-project/task strip, open in the task viewers, open task (archived too); row `⋯` (copy path, desktop reveal, delete clip) + a selection bar deleting clips via the shared-media APIs; keep/pin next | own viewer, own delete logic, index file, header button | `library/LibraryScreen.tsx`, `shared/library.ts` |
 
 **Archived tasks reach their agent outputs through enumerated rows, not the Runtime bar (`Observed`, 2026-08-08).** A completed/cancelled task has no Runtime bar, so `TaskDetailModal`'s archived view lists every image and artifact as its own clickable row (`SharedOutputsList.tsx`), above Notes: the deliverable outranks the commentary. Rows open the App-hosted viewers at their own index.
-| File explorer | Read-only tree beside a terminal (task, Repo) | browse, preview, copy/insert path | mutation, git colour, board mount | `FileExplorerFrame.tsx` |
+| File explorer | Read-only tree beside a terminal/chat (task, Repo) | browse, preview, copy/insert path | mutation, git colour, board mount | `FileExplorerFrame.tsx` |
 | Modal | Focused create/confirm | create flow, confirm, focused config | navigation, persistent dashboard | `*Modal.tsx` |
 | Popover | Contextual preview/hint | preview, hint, quick action, remediation | multi-step flow, primary destination | `*Popover.tsx` |
 | Context menu | Right-click / long-press object actions; ONE menu per object class, shared by every surface | object action, open-in, destructive | global destination | `TaskContextMenu.tsx` |

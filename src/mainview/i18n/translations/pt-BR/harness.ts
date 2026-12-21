@@ -286,6 +286,8 @@ const harness = {
 	"harness.hibernated": "Esta tarefa está hibernada. As mensagens enviadas a ela esperam até você acordá-la.",
 	"harness.wake": "Acordar a tarefa",
 	"harness.wakeFailed": "Não foi possível acordar a tarefa: {error}",
+	"harness.insertPathUnavailable": "Acorde a tarefa para adicionar um caminho à mensagem",
+	"harness.insertPathBlocked": "Não é possível adicionar um caminho à mensagem agora",
 	"harness.image": "Imagem: {label}",
 	"harness.thinking": "Pensando…",
 	"harness.thought": "Pensamento",

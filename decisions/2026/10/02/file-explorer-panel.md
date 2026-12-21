@@ -1,5 +1,6 @@
 # File explorer panel beside the task terminal and the Repo screen
 
+> Extended on 2026-12-21 by `decisions/2026/12/21/file-explorer-beside-dev3-chat.md`: the explorer also sits beside a dev3 Agent conversation, and Insert path reaches its composer.
 > Extended on 2026-11-15 by `decisions/2026/11/15/project-extra-folders.md`: a project can add extra folders, each listed as its own section of the same tree.
 
 ## Context

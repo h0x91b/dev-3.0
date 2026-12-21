@@ -284,6 +284,8 @@ const harness = {
 	"harness.hibernated": "This task is hibernated. Messages sent to it wait until you wake it.",
 	"harness.wake": "Wake task",
 	"harness.wakeFailed": "Could not wake the task: {error}",
+	"harness.insertPathUnavailable": "Wake the task to add a path to the message",
+	"harness.insertPathBlocked": "Can't add a path to the message right now",
 	"harness.image": "Image: {label}",
 	"harness.thinking": "Thinking…",
 	"harness.thought": "Thought",
