@@ -161,7 +161,7 @@ async function deliverHarnessPrompt(
 	try {
 		const { enqueueHarnessPrompt } = await import("./rpc-handlers/harness-conversation");
 		await enqueueHarnessPrompt(task, await withEpilogue(prompt, epilogue), { origin, ...(chatId ? { chatId } : {}) });
-		return { status: "held", reason: AGENT_PROMPT_QUEUED_FOR_HARNESS, detail: "queued for the harness agent's next turn" };
+		return { status: "held", reason: AGENT_PROMPT_QUEUED_FOR_HARNESS, detail: "queued for the harness agent: it steers a running turn at its next step, or starts the next one" };
 	} catch (error) {
 		return { status: "not-delivered", reason: "harness-refused", detail: String((error as Error)?.message ?? error) };
 	}

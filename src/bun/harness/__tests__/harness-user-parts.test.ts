@@ -192,6 +192,17 @@ describe("steers and the user's queued messages", () => {
 		expect(result.map((message) => (message.role === "user" ? message.steered === true : null))).toEqual([true, false]);
 	});
 
+	it("keeps a steered agent message's sender card, and never gives one to text that only looks like its envelope", () => {
+		const close = run("r1", 0);
+		const text = wrapAgentMessage(FORGED, { taskId: "p2", seq: 2, title: "A peer" }, "p1", "status");
+		const filed = enqueueInbox(dir, text, { origin: peer });
+		appendLedger(dir, { type: "steer", runId: "r1", at: minute(1), inbox: filed.id });
+		close();
+		const [message, lookalike] = split([stored("u1", text, 1), stored("u2", text, 5)]);
+		expect(message).toMatchObject({ steered: true, parts: [peer] });
+		expect(lookalike).not.toHaveProperty("parts");
+	});
+
 	it("never marks the message of a steer its run ended without delivering", () => {
 		const filed = enqueueInbox(dir, "never landed", { user: {} });
 		const close = run("r1", 0, { steersUndelivered: [filed.id] });

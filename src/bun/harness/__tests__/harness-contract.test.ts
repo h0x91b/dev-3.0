@@ -95,6 +95,7 @@ const SCENARIOS = [
 	"luna-compact",
 	"steer",
 	"recall-steer",
+	"agent-steer",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -2076,6 +2077,102 @@ describe("steering a running turn and queueing for after it", () => {
 
 	it("sends one turn per queued message when the queue does not go together", () => {
 		expect(out().single.stored).toEqual(["work on it", "after: a", "after: b"]);
+	});
+});
+
+describe("another agent's messages steer a running turn", () => {
+	interface Trace {
+		runs: number;
+		requestsPerRun: number[];
+		firstSeenInRun: Record<string, number>;
+		inLastRequest: Record<string, number>;
+		lastTexts: string[];
+	}
+	interface Burst extends Trace {
+		pending: { kind: string; steering: boolean; from: string | null }[];
+		steerRecords: number;
+		undelivered: number;
+		queueAfter: number;
+		delivered: string[];
+		stored: { text: string; steered: boolean; parts: string[] }[];
+	}
+	interface AgentSteerOut {
+		together: Burst;
+		oneByOne: Burst;
+		ask: Trace & { undelivered: number; waitsFor: string | null; items: { kind: string; steering: boolean }[] };
+		beside: Trace & { items: { kind: string; steering: boolean }[]; question: string | null; waitsFor: string | null };
+		answer: Trace & { answered: boolean; question: unknown; queue: number; steers: number; stored: { text: string; steered: boolean; parts: string[] }[] };
+		stop: { held: Trace & { held: boolean; items: string[] }; after: Trace; stored: { text: string; parts: string[] }[] };
+	}
+	const out = () => output<AgentSteerOut>("agent-steer");
+	const ALL_IN_RUN_ONE = { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1 };
+	const ONCE_EACH = { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1 };
+
+	it.each(["together", "oneByOne"] as const)("lands a burst of five beside a queued Tab at the run's next step, never after it (%s)", (mode) => {
+		const burst = out()[mode];
+		expect(burst.pending).toEqual([
+			{ kind: "you", steering: false, from: null },
+			...[1, 2, 3, 4, 5].map((n) => ({ kind: "agent", steering: true, from: `<seq:90${n}>` })),
+		]);
+		// The run's second request, after its bash call, carries all five; the Tab alone is the turn after it.
+		expect(burst.requestsPerRun).toEqual([2, 1]);
+		expect(burst.firstSeenInRun).toEqual(ALL_IN_RUN_ONE);
+		expect(burst.lastTexts[2]).toBe("after: tab one");
+		expect(burst.inLastRequest).toEqual(ONCE_EACH);
+		expect(burst.steerRecords).toBe(5);
+		expect(burst.undelivered).toBe(0);
+		expect(burst.queueAfter).toBe(0);
+		expect(burst.delivered).toEqual(Array(5).fill("agent-message"));
+	});
+
+	it("stores each in order with its sender, steered, the long file-backed one included", () => {
+		const stored = out().together.stored;
+		expect(stored.map((message) => message.parts)).toEqual([[], ...[1, 2, 3, 4, 5].map((n) => [`agent:<seq:90${n}>`]), ["text"]]);
+		expect(stored.map((message) => message.steered)).toEqual([false, true, true, true, true, true, false]);
+	});
+
+	it("keeps one that waits for pi out of a turn that asked the user: it waits behind the question", () => {
+		const { ask } = out();
+		expect(ask.firstSeenInRun).toEqual({ 6: 0 });
+		expect(ask.undelivered).toBe(1);
+		expect(ask.waitsFor).toBe("question");
+		expect(ask.items).toEqual([{ kind: "agent", steering: false }]);
+	});
+
+	it("keeps the question through a message beside it and a burst: the burst waits for the card's answer, then goes once", () => {
+		const { beside, answer } = out();
+		// Run 2 is the user's message beside the question: none of the peers' messages reach it.
+		expect(beside.items).toEqual([
+			{ kind: "agent", steering: false },
+			{ kind: "agent", steering: false },
+			{ kind: "agent", steering: false },
+		]);
+		expect(beside.firstSeenInRun).toEqual({ 6: 0, 8: 0, 9: 0 });
+		expect(beside.question).toBe("Which database should I set up?");
+		expect(beside.waitsFor).toBe("question");
+		// The card's answer is run 3, and it takes all three at its next step, each exactly once.
+		expect(answer.answered).toBe(true);
+		expect(answer.question).toBeNull();
+		expect(answer.queue).toBe(0);
+		expect(answer.firstSeenInRun).toEqual({ 6: 3, 8: 3, 9: 3 });
+		expect(answer.inLastRequest).toEqual({ 6: 1, 8: 1, 9: 1 });
+		expect(answer.steers).toBe(4);
+		expect(answer.stored.map((message) => [message.text.slice(0, 12), message.parts])).toEqual([
+			["ask me somet", []],
+			["unrelated: l", []],
+			["Postgres", []],
+			...[6, 8, 9].map((n) => [expect.any(String), [`agent:<seq:90${n}>`]]),
+		]);
+	});
+
+	it("hands one pi never took back to the queue on Stop, and Send now delivers it exactly once", () => {
+		const { stop } = out();
+		expect(stop.held.held).toBe(true);
+		expect(stop.held.items).toEqual(["agent"]);
+		expect(stop.held.firstSeenInRun).toEqual({ 7: 0 });
+		expect(stop.after.firstSeenInRun).toEqual({ 7: 2 });
+		expect(stop.after.inLastRequest).toEqual({ 7: 1 });
+		expect(stop.stored.map((message) => message.parts)).toEqual([[], ["agent:<seq:907>"]]);
 	});
 });
 

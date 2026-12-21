@@ -1888,6 +1888,172 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { between: betweenOut, early: earlyOut, final: finalOut, stopped: { ...stoppedOut, flushedStored }, queued: queuedOut, single: { stored: singleStored } };
 	},
 
+	async "agent-steer"() {
+		// Other agents' messages arriving during a long run steer it, beside a Tab the user queued for after it.
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const tasks = new Map<string, { id: string; worktreePath: string; accountId: string }>();
+		const home = join(workDir, "agent-steer-home");
+		// How many requests the model had got when each run ended: a run's requests are the ones before its end.
+		const requestsAtEnd = new Map<string, number>();
+		const conversations = new HarnessConversations({
+			saveAccount: async () => {},
+			dev3Home: home,
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-steer" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => {
+				pushes.push(event);
+				if (event.kind === "turn-ended") requestsAtEnd.set(event.runId, fake.requests.length);
+			},
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async (ids) => tasks.get(ids.taskId) ?? null,
+		});
+		const project = { id: "p-agent-steer", path: join(workDir, "agent-steer-project") };
+		const taskFor = (id: string) => {
+			const task = { id, worktreePath: worktree, accountId: "contract" };
+			tasks.set(id, task);
+			return task;
+		};
+		const ended = (runId: string) => pushes.some((p) => p.runId === runId && p.kind === "turn-ended");
+		const runsOf = (taskId: string) => [...new Set(pushes.filter((p) => p.taskId === taskId && p.kind === "turn-started").map((p) => p.runId))];
+		const ledgerOf = (taskId: string) => readLedger(harnessTaskDataDir(home, project, taskId));
+		const marker = (n: number) => `AGENT-MSG-${n}`;
+		const longFile = join(workDir, "agent-3-long.md");
+		writeFileSync(longFile, `${"long body line\n".repeat(400)}${marker(3)}-tail\n`);
+		const agentMessage = (n: number) => {
+			const body = n === 3 ? `Read it in full and act on it: ${longFile} (${marker(3)})` : `${marker(n)}: result from peer ${n}`;
+			const text = `<dev3-ai-message>\n<from-task><seq:90${n}></from-task>\n<from-title>Peer ${n}</from-title>\n<subject>burst ${n}</subject>\n<reply-with>dev3 message --task seq:90${n} --subject "re" "text"</reply-with>\n<message>\n${body}\n</message>\n</dev3-ai-message>`;
+			const origin = { kind: "agent-message" as const, from: { kind: "task" as const, ref: `<seq:90${n}>`, title: `Peer ${n}`, ...(n === 1 ? { role: "coordinator" } : {}) }, subject: `burst ${n}`, body };
+			return { text, origin };
+		};
+		/** Which run's requests carried each marker, and how often each appears in the last request the model got. */
+		const trace = (taskId: string, from: number, markers: number[]) => {
+			const runs = runsOf(taskId);
+			const requests = fake.requests.slice(from).map((r, index) => ({ r, at: from + index })).filter(({ r }) => r.model === "fake-steer");
+			const runOf = (at: number) => runs.findIndex((runId) => at < (requestsAtEnd.get(runId) ?? Number.POSITIVE_INFINITY)) + 1;
+			const last = requests[requests.length - 1]?.r;
+			// Only what reached the model as a user message: the fake's own replies echo what they answer.
+			const userWith = (raw: string[], n: number) => raw.filter((message) => (JSON.parse(message) as { role?: string }).role === "user" && message.includes(marker(n))).length;
+			const firstSeen = (n: number) => requests.find(({ r }) => userWith(r.raw, n) > 0);
+			return {
+				runs: runs.length,
+				requestsPerRun: runs.map((_, index) => requests.filter(({ at }) => runOf(at) === index + 1).length),
+				firstSeenInRun: Object.fromEntries(markers.map((n) => {
+					const seen = firstSeen(n);
+					return [n, seen ? runOf(seen.at) : 0];
+				})),
+				inLastRequest: Object.fromEntries(markers.map((n) => [n, last ? userWith(last.raw, n) : 0])),
+				lastTexts: requests.map(({ r }) => r.lastText.slice(0, 40)),
+			};
+		};
+		const stored = async (task: { id: string; worktreePath: string; accountId: string }) =>
+			(await conversations.conversation(project, task)).messages.flatMap((m) =>
+				m.role === "user" ? [{ text: m.text.slice(0, 40), steered: m.steered === true, parts: (m.parts ?? []).map((part) => (part.kind === "agent-message" ? `agent:${part.from.kind === "task" ? part.from.ref : part.from.label}` : part.kind)) }] : [],
+			);
+
+		const burst = async (id: string, together: boolean) => {
+			const task = taskFor(id);
+			conversations.setQueueTogether(project, task, together);
+			const from = fake.requests.length;
+			const run = await conversations.send(project, task, "work on it");
+			await waitFor(() => pushes.some((p) => p.runId === run.runId && p.kind === "tool-started"), "the bash call");
+			conversations.queue(project, task, "after: tab one");
+			for (const n of [1, 2, 3, 4, 5]) {
+				const { text, origin } = agentMessage(n);
+				conversations.enqueue(project, task, text, { origin });
+			}
+			const pending = (await conversations.conversation(project, task)).queue.items.map((item) => ({ kind: item.kind, steering: (item as { steering?: boolean }).steering === true, from: item.from?.kind === "task" ? item.from.ref : null }));
+			await waitFor(() => ended(run.runId), "the burst run's end");
+			// Whatever goes after it: the Tab, and before a fix the burst too.
+			const settle = async () => {
+				let seen = -1;
+				while (seen !== runsOf(task.id).length || !runsOf(task.id).every(ended)) {
+					seen = runsOf(task.id).length;
+					await Bun.sleep(1_500);
+				}
+			};
+			await settle();
+			const ledger = ledgerOf(task.id);
+			return {
+				pending,
+				...trace(task.id, from, [1, 2, 3, 4, 5]),
+				steerRecords: ledger.filter((record) => record.type === "steer").length,
+				undelivered: ledger.flatMap((record) => (record.type === "run-end" ? (record.steersUndelivered ?? []) : [])).length,
+				queueAfter: (await conversations.conversation(project, task)).queue.items.length,
+				delivered: pushes.filter((p) => p.taskId === task.id && p.kind === "steer-delivered").map((p) => (p.kind === "steer-delivered" ? (p.parts ?? []).map((part) => part.kind).join(",") : "")),
+				stored: await stored(task),
+			};
+		};
+		const together = await burst("t-burst-together", true);
+		const oneByOne = await burst("t-burst-single", false);
+
+		// The run asks the user while a peer's message waits for its next step: it never lands after the question.
+		const asking = taskFor("t-agent-ask");
+		let from = fake.requests.length;
+		const askRun = await conversations.send(project, asking, "ask me something");
+		await waitFor(() => fake.requests.length > from, "the asking request");
+		const six = agentMessage(6);
+		conversations.enqueue(project, asking, six.text, { origin: six.origin });
+		await waitFor(() => ended(askRun.runId), "the asking run's end");
+		await Bun.sleep(400);
+		const askQueue = (await conversations.conversation(project, asking)).queue;
+		const askOut = {
+			...trace(asking.id, from, [6]),
+			undelivered: (ledgerOf(asking.id).find((record) => record.type === "run-end" && record.runId === askRun.runId) as { steersUndelivered?: string[] } | undefined)?.steersUndelivered?.length ?? 0,
+			waitsFor: askQueue.waitsFor,
+			items: askQueue.items.map((item) => ({ kind: item.kind, steering: (item as { steering?: boolean }).steering === true })),
+		};
+
+		// The user writes beside the waiting question while a burst arrives: the burst waits for the card's answer.
+		const besideRun = await conversations.send(project, asking, "unrelated: look at the logs");
+		await waitFor(() => pushes.some((p) => p.runId === besideRun.runId && p.kind === "tool-started"), "the beside run's bash call");
+		for (const n of [8, 9]) {
+			const { text, origin } = agentMessage(n);
+			conversations.enqueue(project, asking, text, { origin });
+		}
+		const besideItems = (await conversations.conversation(project, asking)).queue.items.map((item) => ({ kind: item.kind, steering: (item as { steering?: boolean }).steering === true }));
+		await waitFor(() => ended(besideRun.runId), "the beside run's end");
+		await Bun.sleep(400);
+		const afterBeside = await conversations.conversation(project, asking);
+		const besideOut = { items: besideItems, question: afterBeside.question?.question ?? null, waitsFor: afterBeside.queue.waitsFor, ...trace(asking.id, from, [6, 8, 9]) };
+		const toolCallId = afterBeside.question?.toolCallId ?? "";
+		const answered = await conversations.answer(project, asking, toolCallId, { option: 0 });
+		await waitFor(() => runsOf(asking.id).length === 3 && ended(runsOf(asking.id)[2]), "the answer's run");
+		const afterAnswer = await conversations.conversation(project, asking);
+		const answerOut = {
+			answered: answered.answered,
+			question: afterAnswer.question,
+			queue: afterAnswer.queue.items.length,
+			...trace(asking.id, from, [6, 8, 9]),
+			steers: ledgerOf(asking.id).filter((record) => record.type === "steer").length,
+			stored: await stored(asking),
+		};
+
+		// Stopped before pi took it: it waits again, held by the Stop, and Send now delivers it once.
+		const stopping = taskFor("t-agent-stop");
+		from = fake.requests.length;
+		const stopRun = await conversations.send(project, stopping, "final, then stop");
+		await waitFor(() => fake.requests.length > from, "the stopped run's request");
+		const seven = agentMessage(7);
+		conversations.enqueue(project, stopping, seven.text, { origin: seven.origin });
+		conversations.abort(stopping.id);
+		await waitFor(() => ended(stopRun.runId), "the stopped run's end");
+		await Bun.sleep(400);
+		const heldQueue = (await conversations.conversation(project, stopping)).queue;
+		const heldOut = { held: heldQueue.held, items: heldQueue.items.map((item) => item.kind), ...trace(stopping.id, from, [7]) };
+		await conversations.flushQueue(project, stopping);
+		await waitFor(() => runsOf(stopping.id).length === 2 && ended(runsOf(stopping.id)[1]), "the held message's run");
+		const stopOut = { held: heldOut, after: trace(stopping.id, from, [7]), stored: await stored(stopping) };
+
+		await worker.terminate();
+		return { together, oneByOne, ask: askOut, beside: besideOut, answer: answerOut, stop: stopOut };
+	},
+
 	async "recall-steer"() {
 		// The user takes a pending steer back (the tray's ×) against a real pi in the worker: what the model receives is the proof.
 		setOwnHarnessEnabled(true);

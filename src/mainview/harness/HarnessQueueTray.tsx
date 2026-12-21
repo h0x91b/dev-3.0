@@ -36,8 +36,8 @@ const collapsedTasks = new Set<string>();
 
 const ICON_BUTTON = "ghost flex size-7 shrink-0 items-center justify-center !rounded-lg !border-transparent !p-0 text-fg-3 hover:!translate-y-0 hover:!border-transparent hover:bg-elevated-hover hover:text-fg max-sm:size-9 [@media(pointer:coarse)]:size-9";
 
-/** Rows the user can move: steers are already pi's, it takes them at the next step, so they lead the tray. */
-const movable = (item: HarnessQueueItem) => item.kind !== "steer";
+/** Rows the user can move: steers (another agent's too) are already pi's, it takes them at the next step, so they lead the tray. */
+const movable = (item: HarnessQueueItem) => item.kind !== "steer" && !item.steering;
 
 function senderName(item: HarnessQueueItem): string | null {
 	if (!item.from) return null;
@@ -59,6 +59,21 @@ function Glyph({ item, position }: { item: HarnessQueueItem; position: number })
 	return (
 		<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-md bg-edge/30 text-dense font-semibold tabular-nums text-fg-2">
 			{position}
+		</span>
+	);
+}
+
+/** A steer pi takes at its next step: the user's own, or another agent's message handed to the running turn. */
+function SteerPending({ recalling }: { recalling: boolean }) {
+	const t = useT();
+	const label = t(recalling ? "harness.steerRecalling" : "harness.steerPending");
+	return (
+		<span className="flex items-center gap-1.5 ps-1 text-xs text-accent-emphasis" title={label} data-testid="harness-queue-steer-pending">
+			<span aria-hidden="true" className="relative flex size-1.5">
+				{!recalling && <HarnessIcon name="beadRing" className="absolute inset-0 size-1.5 text-accent motion-safe:animate-ping" />}
+				<HarnessIcon name="beadRing" className="relative size-1.5 text-accent" />
+			</span>
+			<span className="max-sm:sr-only">{label}</span>
 		</span>
 	);
 }
@@ -229,7 +244,8 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 		if (item.kind !== "you") return;
 		if (matchesShortcut(e.nativeEvent, "harness-queue-flush-row", { typing: false })) {
 			e.preventDefault();
-			if (!queue.waitsFor) void flush(item.id);
+			// A running turn still takes the user's own steer, even beside a waiting question.
+			if (running || !queue.waitsFor) void flush(item.id);
 			return;
 		}
 		if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
@@ -270,15 +286,20 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 			? t("harness.queueWaitsQuestion")
 			: queue.waitsFor === "approval"
 				? t("harness.queueWaitsApproval")
-				: running && moving.length > 0
+				: running && moving.length > 1
 					? t(queue.together ? "harness.queueTogetherHint" : "harness.queueOneByOneHint")
-					: null;
-	const flushLabel = running ? (own.length ? t("harness.steerAllNow") : null) : queue.waitsFor ? null : t("harness.sendNow");
-	const count = moving.length + steers.length;
+					: running && moving.length === 1
+						? t("harness.queueAfterRunHint")
+						: null;
+	const flushLabel = running ? (own.length ? t(own.length > 1 ? "harness.steerAllNow" : "harness.steerNow") : null) : queue.waitsFor ? null : t("harness.sendNow");
+	// The header speaks for what still waits; rows already handed to the run are counted apart, never as "up next".
+	const steeringOnly = moving.length === 0 && !queue.held;
+	const count = steeringOnly ? steers.length : moving.length;
+	const title = t(queue.held ? "harness.queueHeld" : steeringOnly ? "harness.steering" : "harness.upNext");
 
 	return (
 		<section
-			aria-label={t("harness.upNext")}
+			aria-label={title}
 			className="mx-3.5 rounded-t-2xl bg-elevated px-1.5 pb-1.5 pt-1 shadow-[0_0_0_1px_rgb(var(--border-default)/0.55)]"
 			data-testid="harness-queue-tray"
 			data-held={queue.held || undefined}
@@ -293,9 +314,15 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 					data-testid="harness-queue-toggle"
 				>
 					<HarnessIcon name="smallDown" className={`size-3 transition-transform duration-150 ${collapsed ? "-rotate-90" : ""}`} />
-					{t(queue.held ? "harness.queueHeld" : "harness.upNext")}
-					<span className="rounded-full bg-edge/35 px-1.5 text-micro font-semibold normal-case tracking-normal tabular-nums">{count}</span>
+					{title}
+					<span className="rounded-full bg-edge/35 px-1.5 text-micro font-semibold normal-case tracking-normal tabular-nums" data-testid="harness-queue-count">{count}</span>
 				</button>
+				{!steeringOnly && steers.length > 0 && (
+					<span className="flex shrink-0 items-center gap-1.5 text-xs text-accent-emphasis tabular-nums" data-testid="harness-queue-steering">
+						<HarnessIcon name="beadRing" className="size-1.5 text-accent" />
+						{t.plural("harness.steeringCount", steers.length)}
+					</span>
+				)}
 				{hint && <span className={`min-w-0 flex-1 truncate text-xs ${queue.held ? "text-warning-strong" : "text-fg-3"}`} data-testid="harness-queue-hint">{hint}</span>}
 				{!hint && <span className="flex-1" />}
 				{moving.length > 1 && (
@@ -344,12 +371,13 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 								onKeyDown={(e) => onRowKeyDown(e, item)}
 								onDragOver={(e) => movable(item) && onDragOver(e, index)}
 								onDrop={onDrop}
-								aria-label={mine ? t("harness.queueRowYou", { position: String(position), text: item.text }) : item.kind === "steer" ? t("harness.queueRowSteer", { text: item.text }) : undefined}
+								aria-label={mine ? t("harness.queueRowYou", { position: String(position), text: item.text }) : item.kind === "steer" || item.steering ? t("harness.queueRowSteer", { text: name ? `${name}: ${item.subject ?? item.text}` : item.text }) : undefined}
 								aria-describedby={mine && !isEditing ? `harness-queue-help-${taskId}` : item.kind === "steer" && onRecall ? `harness-queue-steer-help-${taskId}` : undefined}
 								aria-busy={recalling.has(item.id) || undefined}
 								className={`group relative grid min-h-9 grid-cols-[auto_auto_minmax(0,1fr)_auto] items-center gap-2 rounded-[10px] py-1 pe-1 ps-0.5 text-sm outline-none transition-colors duration-100 hover:bg-elevated-hover focus-visible:bg-elevated-hover focus-visible:ring-2 focus-visible:ring-accent/60 motion-safe:animate-slide-up ${dragId === item.id ? "opacity-40" : ""} ${isEditing ? "bg-elevated-hover" : ""}`}
 								data-testid="harness-queue-item"
 								data-kind={item.kind}
+								data-steering={item.steering || undefined}
 							>
 								{dropAt !== null && movable(item) && (dropAt === index || (dropAt === ordered.length && index === ordered.length - 1)) && (
 									<span aria-hidden="true" className={`pointer-events-none absolute inset-x-2 h-0.5 rounded-full bg-accent ${dropAt === index ? "-top-px" : "-bottom-px"}`} />
@@ -427,13 +455,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 										</span>
 										{item.kind === "steer" ? (
 											<span className="flex shrink-0 items-center gap-1">
-												<span className="flex items-center gap-1.5 ps-1 text-xs text-accent-emphasis" title={t(recalling.has(item.id) ? "harness.steerRecalling" : "harness.steerPending")} data-testid="harness-queue-steer-pending">
-													<span aria-hidden="true" className="relative flex size-1.5">
-														{!recalling.has(item.id) && <HarnessIcon name="beadRing" className="absolute inset-0 size-1.5 text-accent motion-safe:animate-ping" />}
-														<HarnessIcon name="beadRing" className="relative size-1.5 text-accent" />
-													</span>
-													<span className="max-sm:sr-only">{t(recalling.has(item.id) ? "harness.steerRecalling" : "harness.steerPending")}</span>
-												</span>
+												<SteerPending recalling={recalling.has(item.id)} />
 												{onRecall && (
 													<button
 														type="button"
@@ -449,9 +471,13 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 													</button>
 												)}
 											</span>
+										) : item.steering ? (
+											<span className="flex shrink-0 items-center pe-1.5">
+												<SteerPending recalling={false} />
+											</span>
 										) : mine ? (
 											<span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 max-sm:opacity-100 [@media(pointer:coarse)]:opacity-100">
-												{!queue.waitsFor && (
+												{(running || !queue.waitsFor) && (
 													<button type="button" tabIndex={-1} onClick={() => void flush(item.id)} aria-label={t(running ? "harness.steerNow" : "harness.sendNow")} title={t(running ? "harness.steerNow" : "harness.sendNow")} className={`${ICON_BUTTON} !text-accent-emphasis`} data-testid="harness-queue-item-flush">
 														<HarnessIcon name={running ? "corner-up-right" : "send-horizontal"} className="size-3.5" />
 													</button>

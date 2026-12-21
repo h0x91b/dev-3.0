@@ -139,6 +139,8 @@ interface TaskTurn {
 	settled: Promise<void>;
 	/** The user's `/compact`: this turn compacts the session instead of prompting. */
 	compact?: { instructions?: string };
+	/** Sent beside a waiting question: other agents' messages wait for its answer instead of steering it. */
+	beside?: true;
 	/** The user's edit: this turn replaces their newest message, entry `entryId`. */
 	edit?: { entryId: string };
 	/** Images the user attached to this turn's prompt, checked. */
@@ -150,13 +152,18 @@ interface TaskTurn {
 	subagents: Map<string, string>;
 	/** Its numbers, the session's usage after its newest model call, and their pushes; set once it started. */
 	stats?: { tracker: TurnStatsTracker; usage: LiveUsage; push: TrailingThrottle; before: Promise<HarnessUsage | null> };
-	/** The user's steers for this run by inbox id, in the order they were sent; `delivered` once pi took one. */
-	steers: Map<string, { delivered: boolean; recalled?: true; typed: string; parts?: HarnessUserPart[]; images: number; pastes: number }>;
+	/**
+	 * This run's steers by inbox id, in the order they were sent; `delivered` once pi took one. `agent` holds another
+	 * agent's message (its queue row), which the user can neither take back nor edit.
+	 */
+	steers: Map<string, TurnSteer>;
 	/** Set as the run's `run-end` is being written: a steer from then on is queued, never recorded against this run. */
 	closed?: true;
 	/** The model's context window, for the steer's refusal past it; null when unknown. */
 	window?: { contextWindow: number; name: string } | null;
 }
+
+type TurnSteer = { delivered: boolean; recalled?: true; typed: string; parts?: HarnessUserPart[]; images: number; pastes: number; agent?: HarnessQueueItem };
 
 /** The user's message as the host checked and built it: what goes to the model and what the row shows. */
 interface UserMessage {
@@ -670,12 +677,14 @@ export class HarnessConversations {
 		const items = this.ordered(project, task).map((message) => queueItem(message, log.get(message.id)));
 		const entry = this.turns.get(task.id);
 		for (const [id, steer] of entry?.steers ?? []) {
-			if (!steer.delivered && !steer.recalled) items.push({ id, kind: "steer", text: clip(steer.typed, QUEUE_ROW_CHARS), images: steer.images, pastes: steer.pastes });
+			if (steer.delivered || steer.recalled) continue;
+			items.push(steer.agent ?? { id, kind: "steer", text: clip(steer.typed, QUEUE_ROW_CHARS), images: steer.images, pastes: steer.pastes });
 		}
 		const idle = !entry;
 		const view: HarnessQueue = { items, together: readQueueSettings(dir).together, held: idle && lastRunHeld(ledger), waitsFor: null };
-		if (!idle) return view;
+		// A run beside a waiting question carries it on its run-start: the queue still waits for the answer.
 		if (pendingQuestion(ledger)) return { ...view, waitsFor: "question" };
+		if (!idle) return view;
 		const parked = pendingApproval(ledger);
 		if (!parked) return view;
 		return this.approvalExpiry(parked, task).then((expired) => (expired ? view : { ...view, waitsFor: "approval" }));
@@ -686,7 +695,7 @@ export class HarnessConversations {
 		this.queueSeq.set(task.id, seq);
 		const send = (queue: HarnessQueue) => {
 			if (this.queueSeq.get(task.id) !== seq) return;
-			const count = queue.items.filter((item) => item.kind !== "steer").length;
+			const count = queue.items.filter((item) => item.kind !== "steer" && !item.steering).length;
 			this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "queued", count, queue });
 		};
 		const view = this.queueView(project, task);
@@ -755,17 +764,52 @@ export class HarnessConversations {
 	 * the checks, so no `run-end` can land in between and settle a steer it never knew. One it cannot take stays queued.
 	 */
 	private steerFiled(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, message: InboxMessage): void {
-		const runId = entry.runId;
-		if (runId && entry.worker && !entry.compact && !entry.backoff && !entry.stoppedBy && !entry.closed) {
-			const dir = this.dir(project, task.id);
-			appendLedger(dir, { type: "steer", runId, at: new Date().toISOString(), inbox: message.id, ...(message.pieces?.length ? { prompt: message.pieces } : {}) });
-			const own = ownMessage(message);
-			const parts = message.pieces ? splitComposedPrompt(message.text, message.pieces)?.parts : undefined;
-			entry.steers.set(message.id, { delivered: false, typed: own.text, ...(parts ? { parts } : {}), images: own.images.length, pastes: own.pastes.length });
-			// A worker that no longer runs it never takes it: its run-end names it undelivered and it waits again.
-			entry.worker.steer(runId, { id: message.id, text: message.text, ...(message.images?.length ? { images: message.images } : {}) });
-		}
+		const own = ownMessage(message);
+		const parts = message.pieces ? splitComposedPrompt(message.text, message.pieces)?.parts : undefined;
+		this.handSteer(project, task, entry, message, { delivered: false, typed: own.text, ...(parts ? { parts } : {}), images: own.images.length, pastes: own.pastes.length });
 		this.pushQueued(project, task);
+	}
+
+	/** The run takes steers now: started, and not compacting, stopping or ending. */
+	private takesSteers(entry: TaskTurn): boolean {
+		return !!entry.runId && !!entry.worker && !entry.compact && !entry.backoff && !entry.stoppedBy && !entry.closed;
+	}
+
+	private handSteer(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, message: InboxMessage, steer: TurnSteer): boolean {
+		const runId = entry.runId;
+		if (!runId || !entry.worker || !this.takesSteers(entry)) return false;
+		appendLedger(this.dir(project, task.id), { type: "steer", runId, at: new Date().toISOString(), inbox: message.id, ...(message.pieces?.length ? { prompt: message.pieces } : {}) });
+		entry.steers.set(message.id, steer);
+		// A worker that no longer runs it never takes it: its run-end names it undelivered and it waits again.
+		entry.worker.steer(runId, { id: message.id, text: message.text, ...(message.images?.length ? { images: message.images } : {}), ...(steer.agent ? { from: "agent" as const } : {}) });
+		return true;
+	}
+
+	/**
+	 * Other agents' waiting messages go into the running turn at its next step, as the user's Enter does, in queue order
+	 * and as one turn's traffic at a time: what does not fit waits for pi to take the ones before it. Only a message dev3
+	 * recorded a sender for; the user's own queue and other traffic still go after the run. Returns whether any went.
+	 */
+	private steerAgentMessages(project: StorageProject & { id: string }, task: ConversationTask): boolean {
+		const entry = this.turns.get(task.id);
+		if (!entry || entry.beside || !this.takesSteers(entry)) return false;
+		const log = readInboxLog(this.dir(project, task.id));
+		let pending = 0;
+		for (const steer of entry.steers.values()) if (steer.agent && !steer.delivered && !steer.recalled) pending += steer.typed.length;
+		let handed = false;
+		for (const message of this.ordered(project, task)) {
+			const origin = message.from === "user" ? undefined : log.get(message.id)?.origin;
+			if (!origin) continue;
+			const sent = message.text.trim();
+			if (pending > 0 && pending + sent.length > MAX_INBOX_MESSAGE_CHARS) break;
+			// Past the model's window: it waits, and the drain after the run says why it cannot go.
+			if (entry.window && overContextWindow(sent.length, entry.window.contextWindow)) break;
+			const row = queueItem(message, log.get(message.id));
+			if (!this.handSteer(project, task, entry, message, { delivered: false, typed: sent, parts: batchParts([message], log), images: 0, pastes: 0, agent: { ...row, steering: true } })) break;
+			pending += sent.length;
+			handed = true;
+		}
+		return handed;
 	}
 
 	/** The user's message for after the running turn (Tab): it waits in the queue; with no turn running it goes now. */
@@ -824,6 +868,7 @@ export class HarnessConversations {
 		// Not this turn's steer (any more): pi never took it if it waits in the queue again, as a run-end hands back.
 		if (!entry || !steer) return this.recallQueued(project, task, id);
 		if (steer.delivered) return { status: "delivered" };
+		if (steer.agent) throw new Error("Another agent's message is not yours to take back");
 		// Recalled, and a view already released it.
 		if (steer.recalled) return { status: "gone" };
 		const dir = this.dir(project, task.id);
@@ -940,8 +985,10 @@ export class HarnessConversations {
 		// Sweeps the files of answered messages first, so they do not count against the inbox's bound.
 		this.waiting(project, task);
 		const { id } = enqueueInbox(this.dir(project, task.id), message, { first: options.first, origin: options.origin });
+		// Another agent's message steers a running turn; idle, it goes as the next one.
+		const steered = !options.hold && this.steerAgentMessages(project, task);
 		this.pushQueued(project, task);
-		if (!options.hold) void this.drain(project, task);
+		if (!options.hold && !steered) void this.drain(project, task);
 		return { id };
 	}
 
@@ -1474,6 +1521,8 @@ export class HarnessConversations {
 				entry.backoff = false;
 				entry.stats?.tracker.setPhase(undefined);
 				entry.stats?.push.now();
+				// Other agents' messages that arrived during the backoff steer the retried turn.
+				if (this.steerAgentMessages(project, task)) this.pushQueued(project, task);
 			} else if (event.type === STEER_DELIVERED) {
 				const steerId = text(event.steerId);
 				const steer = steerId ? entry.steers.get(steerId) : undefined;
@@ -1482,6 +1531,8 @@ export class HarnessConversations {
 				stream.flush();
 				steer.delivered = true;
 				this.deps.push({ ...ids, runId, kind: "steer-delivered", steerId, prompt: clip(steer.typed, MAX_PUSHED_PROMPT_CHARS), at: new Date().toISOString(), ...(steer.parts ? { parts: steer.parts.map(clipPart) } : {}), ...(steer.images ? { images: steer.images } : {}) });
+				// pi took one: what another agent sent past this step's share goes at the next.
+				if (steer.agent) this.steerAgentMessages(project, task);
 				this.pushQueued(project, task);
 			}
 		};
@@ -1541,6 +1592,7 @@ export class HarnessConversations {
 			onStarted: (runId, carried) => {
 				entry.runId = runId;
 				carriedQuestion = carried;
+				if (carried) entry.beside = true;
 				const tracker = new TurnStatsTracker(() => this.deps.now?.() ?? Date.now(), this.subscription(task));
 				const push = new TrailingThrottle(() => this.deps.push({ ...ids, runId, kind: "turn-stats", stats: tracker.snapshot(), usage: usage.latest }), TURN_STATS_PUSH_MS, () => this.deps.now?.() ?? Date.now());
 				const usage = new LiveUsage(
@@ -1569,6 +1621,8 @@ export class HarnessConversations {
 				if (entry.stoppedBy) worker.abort(runId);
 				// A worker that answered before the turn was handed back to us: its first events are not lost.
 				for (const event of early.splice(0)) forward(runId, event);
+				// What other agents sent while it started, or what still waits from before, steers it from its first step.
+				if (this.steerAgentMessages(project, task)) this.pushQueued(project, task);
 				started(runId);
 			},
 			onEvent: (event) => {
