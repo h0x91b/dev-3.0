@@ -230,7 +230,8 @@ function TaskWorkspacePane({
 						taskId={taskId}
 						rootLabel={task?.branchName ?? task?.title ?? ""}
 						enabled={!immersive && !isNarrow && !!task?.worktreePath}
-						onOpenYazi={task && terminalMounted ? yazi.launch : undefined}
+						// yazi opens in the terminal, which a selected chat tab hides.
+						onOpenYazi={task && terminalMounted && !selected ? yazi.launch : undefined}
 						rootSectionLabel={task?.branchName ?? undefined}
 						onEditFolders={() => navigate({ screen: "project-settings", projectId, tab: "project" })}
 					>

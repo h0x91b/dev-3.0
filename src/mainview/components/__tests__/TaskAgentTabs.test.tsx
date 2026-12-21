@@ -410,6 +410,7 @@ describe("the file explorer beside the terminal and its chats", () => {
 		expect(screen.getByTestId("explorer-tree").dataset.yazi).toBe("true");
 		await user.click(await screen.findByRole("tab", { name: "dev3 Agent 1" }));
 		const box = await composer();
+		expect(screen.getByTestId("explorer-tree").dataset.yazi).toBe("false");
 		expect(screen.getByTestId("file-explorer-pinned")).toContainElement(screen.getByTestId("explorer-tree"));
 		expect(screen.getByTestId("file-explorer-pinned").closest("[inert], .hidden")).toBeNull();
 		expect(pasteTargetKind(task.id)).toBe("message");
@@ -417,6 +418,7 @@ describe("the file explorer beside the terminal and its chats", () => {
 		expect(box).toHaveValue("src/app.ts ");
 		await user.click(screen.getByRole("tab", { name: "Terminal Primary" }));
 		expect(screen.getByTestId("tmux")).toBe(tmux);
+		expect(screen.getByTestId("explorer-tree").dataset.yazi).toBe("true");
 		expect(pasteTargetKind(task.id)).toBe("terminal");
 		expect(screen.getAllByTestId("explorer-tree")).toHaveLength(1);
 	});
