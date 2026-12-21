@@ -392,7 +392,7 @@ async function launchReopenedMain(
 	agentId: string | null | undefined,
 	configId: string | null | undefined,
 	resume: boolean,
-	extraOpts: { branchName?: string },
+	extraOpts: { branchName?: string; onAgentStarted?: () => void },
 	opts: Parameters<typeof launchTaskPty>[7],
 ): Promise<void> {
 	try {
@@ -411,7 +411,7 @@ async function launchReopenedMain(
  * conversation. `task.agentId` is the card's agent — the last extra spawned — so it names no main:
  * the first saved slot (the main pane, else whichever pane is first) launches on its own agent.
  */
-async function launchReopenedPty(rootProject: Project, project: Project, task: Task, worktreePath: string, launch: PreparationLaunch, extraOpts: { branchName?: string }): Promise<void> {
+async function launchReopenedPty(rootProject: Project, project: Project, task: Task, worktreePath: string, launch: PreparationLaunch, extraOpts: { branchName?: string; onAgentStarted?: () => void }): Promise<void> {
 	// A column agent is a one-shot reviewer of a board column, not a saved agent: resume skips it too.
 	const saved = task.sessionState?.panes ?? [];
 	const panes = saved.filter((pane) => !pane.columnAgent);
@@ -623,12 +623,30 @@ async function preparationStep<T>(
 	}
 }
 
+function preparationSucceededEvent(effect: Extract<LifecycleEffect, { type: "prepareTask" }>, worktreePath: string, branchName: string | null) {
+	return {
+		type: "preparationSucceeded",
+		runId: effect.runId,
+		worktreePath,
+		branchName,
+		origin: effect.origin,
+		target: effect.target,
+		mode: effect.successPatch,
+		columnReserved: effect.columnReserved,
+	} as const;
+}
+
+/** From the moment its agent's session is confirmed, Cancel preparation saves the start instead of stopping it. */
+function agentStarted(task: Task, effect: Extract<LifecycleEffect, { type: "prepareTask" }>, worktreePath: string, branchName: string | null): () => void {
+	return () => noteLaunchedRun(task.id, preparationSucceededEvent(effect, worktreePath, branchName));
+}
+
 async function prepareTask(
 	project: Project,
 	task: Task,
 	effect: Extract<LifecycleEffect, { type: "prepareTask" }>,
 	reportStage: (stage: PreparingStage) => Promise<void>,
-): Promise<{ worktreePath: string; branchName: string | null; agentLaunched: boolean }> {
+): Promise<{ worktreePath: string; branchName: string | null }> {
 	const launch: PreparationLaunch = effect.launch ?? {
 		label: effect.isReopen ? "reopen" : "activation",
 		agentId: task.agentId,
@@ -678,14 +696,14 @@ async function prepareTask(
 				runDev3Setup(project, launchProject, task, workDir, effect.runId, opsWorktree?.branchName)
 			));
 			if (!harness) await preparationStep(task, effect.runId, "launching-pty", "launchTaskPty", async () => {
-				const extraOpts = opsWorktree ? { branchName: opsWorktree.branchName } : {};
+				const extraOpts = { ...(opsWorktree ? { branchName: opsWorktree.branchName } : {}), onAgentStarted: agentStarted(task, effect, workDir, opsWorktree?.branchName ?? null) };
 				if (effect.isReopen) {
 					await launchReopenedPty(project, launchProject, task, workDir, launch, extraOpts);
 					return;
 				}
 				await launchTaskPty(launchProject, taskWithLaunchDescription(task), workDir, launch.agentId, launch.configId, true, false, extraOpts);
 			});
-			return { worktreePath: workDir, branchName: opsWorktree?.branchName ?? null, agentLaunched: !harness };
+			return { worktreePath: workDir, branchName: opsWorktree?.branchName ?? null };
 		}
 
 		const resolvedProject = await preparationStep(
@@ -739,7 +757,7 @@ async function prepareTask(
 			"launching-pty",
 			"launchTaskPty",
 			async () => {
-				const extraOpts = { branchName: worktree.branchName };
+				const extraOpts = { branchName: worktree.branchName, onAgentStarted: agentStarted(task, effect, worktree.worktreePath, worktree.branchName) };
 				// A taken-back folder runs no setup: it could overwrite the kept work.
 				if (effect.isReopen) {
 					await launchReopenedPty(project, worktree.adopted ? { ...resolved, setupScript: "" } : resolved, task, worktree.worktreePath, launch, extraOpts);
@@ -753,7 +771,7 @@ async function prepareTask(
 				await launchTaskPty(resolved, taskWithLaunchDescription(task), worktree.worktreePath, launch.agentId, launch.configId, true, false, extraOpts);
 			},
 		);
-		return { worktreePath: worktree.worktreePath, branchName: worktree.branchName, agentLaunched: !harness };
+		return { worktreePath: worktree.worktreePath, branchName: worktree.branchName };
 	}, reportStage);
 }
 
@@ -1417,19 +1435,7 @@ export async function executeLifecycleEffect(
 							});
 					}
 				});
-				const succeeded = {
-					type: "preparationSucceeded",
-					runId: effect.runId,
-					worktreePath: prepared.worktreePath,
-					branchName: prepared.branchName,
-					origin: effect.origin,
-					target: effect.target,
-					mode: effect.successPatch,
-					columnReserved: effect.columnReserved,
-				} as const;
-				// From here its agent runs: until the card says so, Cancel preparation must not stop it.
-				if (prepared.agentLaunched) noteLaunchedRun(preparationTask.id, succeeded);
-				return succeeded;
+				return preparationSucceededEvent(effect, prepared.worktreePath, prepared.branchName);
 			};
 			if (effect.awaitCompletion) {
 				try {

@@ -15786,6 +15786,23 @@ describe("launchTaskPty", () => {
 			expect(outcome).toBe("returned");
 		});
 
+		it("reports the agent started once its session exists, while the post-session steps still run, and never for a session that failed", async () => {
+			(await import("../rpc-handlers/tmux-pty/task-launch")).setPostSessionTailBudgetForTests(300);
+			vi.mocked(data.updateTaskWith).mockImplementation(() => new Promise(() => {}));
+			const onAgentStarted = vi.fn();
+			const launch = launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default", false, false, { onAgentStarted });
+
+			await vi.waitFor(() => expect(onAgentStarted).toHaveBeenCalledTimes(1));
+			expect(await settleWithin(launch, 50)).toBe("still preparing");
+			expect(await settleWithin(launch, 1_500)).toBe("returned");
+
+			bridgeLockedWrites();
+			const failed = vi.fn();
+			vi.mocked(pty.createSession).mockImplementationOnce(() => { throw new Error("spawn failed"); });
+			await expect(launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default", false, false, { onAgentStarted: failed })).rejects.toThrow("spawn failed");
+			expect(failed).not.toHaveBeenCalled();
+		});
+
 		it("a post-session tmux timeout never fails a launch whose agent is already running", async () => {
 			const portPool = await import("../port-pool");
 			const ports = vi.spyOn(portPool, "getPortAssignments").mockReturnValue([50001]);

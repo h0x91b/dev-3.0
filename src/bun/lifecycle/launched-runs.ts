@@ -35,3 +35,8 @@ export function launchedRun(taskId: string, runId: string): LaunchedRun | undefi
 export function forgetLaunchedRun(taskId: string, runId?: string): void {
 	if (runId === undefined || runs.get(taskId)?.runId === runId) runs.delete(taskId);
 }
+
+/** What Cancel preparation dispatches: the recorded start of an agent already running, else the cancel itself. */
+export function cancelPreparationEvent(taskId: string, runId: string): LifecycleEvent {
+	return launchedRun(taskId, runId)?.succeeded ?? { type: "preparationCancelled", runId };
+}

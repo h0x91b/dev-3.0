@@ -571,6 +571,8 @@ async function launchTaskPtyOnce(
 		freshWithTaskPrompt?: boolean;
 		/** A resume writes the saved extras as parked, so a pane exit before they are restored cannot drop them. */
 		parkExtras?: boolean;
+		/** Called once the session exists and the launch is committed, before the post-session steps. */
+		onAgentStarted?: () => void;
 	},
 ): Promise<string | null | undefined> {
 	// First, before any trust/hook/config write: tmux would start a missing cwd in $HOME.
@@ -1106,6 +1108,7 @@ async function launchTaskPtyOnce(
 		// Behind a setup wrapper the brief waits for its verdict instead (onSuccess above).
 		if (openCodeSessionId && openCodeLaunch?.prompt && !isSetupWrapper) await startOpenCodePrompt(task.id, openCodeSessionId, openCodeLaunch.prompt);
 		progress.openCodeCommitted = true;
+		opts?.onAgentStarted?.();
 		if (!skipSessionPersist && !opts?.shellNotice) {
 			await runPostSessionTail(task.id, progress.launch, [["clearSupersededLaunchFailure", () => clearSupersededLaunchFailure(project, task, registeredLaunchId, progress.launch)]]);
 		}
@@ -1137,6 +1140,7 @@ async function launchTaskPtyOnce(
 		}
 		if (openCodeSessionId && openCodeLaunch?.prompt && !isSetupWrapper) await startOpenCodePrompt(task.id, openCodeSessionId, openCodeLaunch.prompt);
 		if (!isSetupWrapper) progress.openCodeCommitted = true;
+		opts?.onAgentStarted?.();
 		await runPostSessionTail(task.id, progress.launch, [
 			...(!openCodeSessionId && bindsMainPane
 				? [["bindMainPane", () => persistInitialAgentPaneId(project, task, sessionSocket, mainPaneEntry!, undefined, progress.launch)] as const]

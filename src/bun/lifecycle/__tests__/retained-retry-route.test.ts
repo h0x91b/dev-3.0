@@ -104,7 +104,7 @@ import { _resetFetchState } from "../../git";
 import { isRecoveredLaunch, markRecoveredLaunch, RECOVERED_LAUNCH_NOTE } from "../../recovered-launch";
 import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
 import { executeLifecycleEffect, setPreparedPersistTimingForTests } from "../executor";
-import { forgetLaunchedRun, launchedRun } from "../launched-runs";
+import { cancelPreparationEvent, forgetLaunchedRun, launchedRun } from "../launched-runs";
 import { transition } from "../machine";
 import { lifecycleStateFromTask } from "../state";
 import { cleanup, createTestRepo, g, type TestRepo } from "../../__tests__/git-test-helpers";
@@ -202,6 +202,7 @@ beforeEach(() => {
 	});
 });
 afterEach(() => {
+	forgetLaunchedRun(TASK_ID);
 	setPreparedPersistTimingForTests(null);
 	cleanup(repo);
 	vi.clearAllMocks();
@@ -255,6 +256,36 @@ describe("a single-variant start over the folder a Cancel kept", () => {
 		expect(vi.mocked(launchColumnAgent).mock.calls.length).toBeLessThanOrEqual(1);
 		expect(g("git status --porcelain --untracked-files=all", wt)).toBe(kept);
 		expect(existsSync(join(wt, "SETUP_RAN_SENTINEL"))).toBe(false);
+	});
+});
+
+describe("Cancel preparation once the agent's session is confirmed", () => {
+	it("before the start is even saved, while the launch still runs its post-session steps: saves it, never stops the agent", async () => {
+		let releaseTail: () => void = () => {};
+		let sessionConfirmed = false;
+		vi.mocked(launchTaskPty).mockImplementationOnce(async (_p, _t, _w, _a, _c, _s, _r, opts) => {
+			// The real launch calls this once the session exists and the launch is committed, before the bounded tail.
+			(opts as { onAgentStarted?: () => void } | undefined)?.onAgentStarted?.();
+			sessionConfirmed = true;
+			await new Promise<void>((resolve) => { releaseTail = resolve; });
+			return undefined;
+		});
+		const starting = run(state(), singleVariantStart("run-1"));
+		await vi.waitFor(() => expect(sessionConfirmed).toBe(true));
+		expect(boardTask()).toMatchObject({ status: "in-progress", preparing: true });
+
+		// Exactly what the Cancel preparation RPC dispatches for this card.
+		await run(state(), cancelPreparationEvent(TASK_ID, "run-1"));
+
+		expect(pty.destroySession).not.toHaveBeenCalled();
+		expect(boardTask()).toMatchObject({ status: "in-progress", preparing: false, branchName: "dev3/task-c3c3c3c3" });
+		expect(state().runtime.phase).toBe("running");
+
+		releaseTail();
+		const started = await starting;
+		expect(transition(state(), started.outcome!).effects).toEqual([]);
+		expect(launchTaskPty).toHaveBeenCalledTimes(1);
+		expect(pty.destroySession).not.toHaveBeenCalled();
 	});
 });
 
