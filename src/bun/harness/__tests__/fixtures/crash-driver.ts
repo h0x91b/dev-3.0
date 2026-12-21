@@ -7,6 +7,7 @@ import { buildHarnessChunk } from "../../../../../scripts/build-harness-chunk";
 import { dev3ConfigId, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
 import { harnessConversationKey } from "../../../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
+import { reviewRpc } from "./review-rpc";
 import { buildReviewPrompt } from "../../../../shared/review";
 import type { ConversationDeps } from "../../conversation";
 import { composePrompt } from "../../prompt-pastes";
@@ -136,35 +137,6 @@ async function host(root: string, scenario: Scenario, phase: string) {
 	} finally {
 		await worker.terminate();
 	}
-}
-
-/** Stub the board and desktop shell in this child only. Delivery, inbox, worker and boot use production code. */
-async function reviewRpc(project: object, task: object, deps: ConversationDeps) {
-	const { mock } = await import("bun:test");
-	const boardTask = { ...task, projectId: "project", seq: 1, title: "Review", status: "in-progress", agentId: "builtin-dev3", taskType: "coordinator" };
-	mock.module("../../../pty-server", () => ({}));
-	mock.module("../../../agent-prompt-native", () => ({
-		resolveNativeAgentPane: assert.fail, sendPromptToNativeAgentPane: assert.fail, sendPromptToNativePane: assert.fail,
-	}));
-	mock.module("../../../agent-prompt", () => ({
-		holdMessageForPane: assert.fail, resolveHandoffPane: assert.fail, sendPromptToAgentPane: assert.fail, sendPromptToPane: assert.fail,
-	}));
-	mock.module("../../../scheduled-message-author", () => ({ resolveScheduledMessageAuthorPane: assert.fail }));
-	mock.module("../../../agent-hooks-refresh", () => ({ refreshClaudeHooksForTask: assert.fail }));
-	const data = await import("../../../data");
-	mock.module("../../../data", () => ({ ...data, getProject: async () => project, getTask: async () => boardTask }));
-	mock.module("../../../rpc-handlers", () => ({ pushCliToast: assert.fail, pushCliAttention: assert.fail, pushAgentMessage: assert.fail, getPushMessage: () => null }));
-	mock.module("../../../rpc-handlers/shared", () => ({ getPushMessage: () => null }));
-	mock.module("../../../rpc-handlers/tmux-pty/task-state", () => ({ wakeIfHibernated: assert.fail }));
-	mock.module("../../../agent-message-target", () => ({ agentPaneRoles: async () => new Map(), isSoleMainAgent: assert.fail, addressedAgentRefusal: assert.fail, resolveMainAgentTarget: assert.fail }));
-	mock.module("../../../coordinator-board", () => ({ coordinatorBoardEpilogue: async () => "" }));
-	const { _setHarnessConversationDeps, drainHarnessInbox } = await import("../../../rpc-handlers/harness-conversation");
-	_setHarnessConversationDeps({
-		...deps, agentExtensions: undefined, mcpServers: undefined, turnContext: undefined, contextLimits: undefined,
-		signIns: undefined, saveAccount: undefined, saveConfigId: undefined, saveThinkingLevel: undefined,
-	});
-	const { prCommentsHandlers } = await import("../../../rpc-handlers/pr-comments");
-	return { ...prCommentsHandlers, drainHarnessInbox };
 }
 
 const missingResult = (scenario: Scenario) => scenario === "ambiguous" || scenario === "review-missing";

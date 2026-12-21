@@ -93,7 +93,8 @@ export interface FakeOpenAIOptions {
 	/** The pause between `fake-markdown`'s chunks, so a viewer sees the reply stream in. */
 	markdownChunkMs?: number;
 	/** Override fake-bash per request. Await a barrier to hold a call; null finishes the turn. */
-	bashReply?: (requestNumber: number) => Promise<string | null>;
+	streamBarrier?: Promise<void>;
+	bashReply?: (requestNumber: number) => Promise<string | string[] | null>;
 }
 
 export const FAKE_MODELS = [
@@ -381,7 +382,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			let parts: Uint8Array[];
 			if (body.model === "fake-bash" && options.bashReply) {
 				const command = await options.bashReply(requests.length);
-				parts = command === null ? text("finished without replay") : toolCalls([{ name: "bash", args: { command } }]);
+				parts = command === null ? text("finished without replay") : toolCalls([command].flat().map(cmd => ({ name: "bash", args: { command: cmd } })));
 			} else if (body.model === "fake-flaky") {
 				const calls = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
 				parts =
@@ -696,6 +697,10 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				async start(controller) {
 					if (delay) await Bun.sleep(delay);
 					try {
+						if (options.streamBarrier) {
+							controller.enqueue(text("streaming")[0]);
+							await options.streamBarrier;
+						}
 						for (const part of parts) {
 							controller.enqueue(part);
 							if (gap) await Bun.sleep(gap);

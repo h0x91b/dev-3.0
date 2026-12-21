@@ -53,7 +53,22 @@ export interface ContinuationPoint {
 	worktree: string;
 }
 
+export interface PlannedRestart {
+	format: 1;
+	runId: string;
+	binding: string;
+	worktree: string;
+	piVersion: string;
+	leaf: string;
+	file: string;
+	steers: string[];
+	steerDigest: string;
+	compactInstructions?: string;
+}
+
 export type LedgerRecord =
+	| { type: "planned-restart"; runId: string; at: string; point: PlannedRestart }
+	| { type: "restart-resumed"; runId: string; at: string }
 	| { type: "continuation-point"; runId: string; at: string; point: ContinuationPoint }
 	| { type: "run-pulse"; runId: string; at: string }
 	| { type: "recovery"; runId: string; at: string; state: "partial" | "completed" | "cancelled" | "shutdown" | "blocked" | "failed" | "waiting" | "attempt"; attempt?: number; due?: number }
@@ -190,7 +205,7 @@ export function lastRunHeld(records: LedgerRecord[], dir: string): boolean {
 	if (!run) return false;
 	const { end, start } = run;
 	if (!end) {
-		if (run.marked("cancelled")) return true;
+		if (run.planned || run.marked("cancelled")) return true;
 		if (!start.checkpoint || run.marked("completed")) return false;
 		if (!start.inbox?.length) return true;
 		// Checkpointing traffic for a possible human steer must not hold unrelated queued work.
@@ -299,21 +314,24 @@ export function latestRun(records: LedgerRecord[]) {
 		const retries = marks.reduce((used, m) => Math.max(used, m.attempt ?? 0), start.retries ?? 0);
 		const steers = following.flatMap(r => r.type === "steer" && r.runId === start.runId ? [r.inbox] : []);
 		let boundary: Extract<LedgerRecord, { type: "continuation-point" }> | undefined;
+		let planned: Extract<LedgerRecord, { type: "planned-restart" }> | undefined;
 		let pulse: string | undefined;
 		for (const r of following) {
 			if (!("runId" in r) || r.runId !== start.runId) continue;
 			if (r.type === "recovery" && r.state === "partial") boundary = undefined;
 			if (r.type === "continuation-point") boundary = r;
+			if (r.type === "planned-restart") planned = r;
+			if (r.type === "restart-resumed") planned = undefined;
 			if (r.type === "run-pulse") pulse = r.at;
 		}
-		return { start, end, marked, last, retries, steers, boundary, pulse };
+		return { start, end, marked, last, retries, steers, boundary, pulse, planned: !end && !marked("cancelled") ? planned : undefined };
 	}
 	return null;
 }
 
 export function lastRunInterrupted(records: LedgerRecord[]): boolean {
 	const run = latestRun(records);
-	return !!run && !run.end && !run.marked("completed") && !run.marked("cancelled");
+	return !!run && !run.planned && !run.end && !run.marked("completed") && !run.marked("cancelled");
 }
 
 /** The MCP servers each shown run could not use (ledger `run-end.mcp`), by run id: a note under that run. */

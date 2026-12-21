@@ -31,6 +31,7 @@ export interface HarnessTurnRequest {
 	retries?: number;
 	/** The prompt is already in this session. Continue only from this exact user entry. */
 	resumeEntryId?: string;
+	planned?: import("./ledger").PlannedRestart & { crashBoundary?: import("./ledger").ContinuationPoint };
 	continuation?: import("./ledger").ContinuationPoint;
 	worktreeIdentity?: string;
 	retrySince?: string;
@@ -237,6 +238,7 @@ export type HarnessSteerCancelOutcome = "cancelled" | "taken" | "not-running";
 export type HarnessEvent = { type: string } & Record<string, unknown>;
 
 export type HostToWorker =
+	| { op: "next-step"; runId: string }
 	| { op: "turn"; request: HarnessTurnRequest }
 	| { op: "abort"; runId: string; graceMs: number }
 	/** The user's message for the running turn, delivered at its next step; ignored once the turn has ended. */
@@ -292,6 +294,7 @@ export interface HarnessWorkerStats {
 }
 
 export type WorkerToHost =
+	| { type: "batch-complete"; runId: string; leaf: string; compactInstructions?: string }
 	| { type: "event"; runId: string; event: HarnessEvent }
 	| { type: "result"; runId: string; result: HarnessTurnResult }
 	| (HarnessConfirmMessage & { runId: string })

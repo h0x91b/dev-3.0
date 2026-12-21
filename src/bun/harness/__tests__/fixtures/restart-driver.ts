@@ -1,0 +1,239 @@
+/** Run with `bun src/bun/harness/__tests__/fixtures/restart-driver.ts` on macOS/Linux with bash. */
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { buildHarnessChunk } from "../../../../../scripts/build-harness-chunk";
+import { dev3ConfigId, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
+import { harnessConversationKey } from "../../../../shared/harness-chats";
+import { harnessTaskDataDir } from "../../../../shared/project-storage";
+import { reviewRpc } from "./review-rpc";
+import type { ConversationDeps } from "../../conversation";
+import { buildReviewPrompt } from "../../../../shared/review";
+import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+
+const crashes = (scenario: string) => scenario === "crash" || scenario === "waiting-crash";
+const prompt = "Count once for the planned restart fixture.";
+const model = { provider: "fake", id: "fake-bash" };
+async function host(root: string, scenario: string, phase: string) {
+	const dir = join(root, scenario);
+	const sending = phase === "send";
+	const crash = crashes(scenario);
+	const streaming = scenario === "stream" || scenario === "final";
+	const final = scenario === "final";
+	const stop = scenario === "stop";
+	const changed = scenario === "changed";
+	const resumes = !final && !stop && !changed;
+	const steer = scenario === "steer";
+	const staying = scenario === "cancel" || scenario === "failure";
+	const barrier = Promise.withResolvers<void>();
+	const deltas = new Set<string>();
+	const dev3Home = join(dir, "home", ".dev3.0");
+	assert.equal(process.env.HOME, join(dir, "home"));
+	assert.equal(process.env.DEV3_HOME, dev3Home);
+	assert.equal(process.cwd(), dir);
+	const { markDev3HostThread } = await import("../../lock");
+	const { setOwnHarnessEnabled } = await import("../../../harness-visibility");
+	const { HarnessAccountWorker, chunkPiVersion } = await import("../../account-worker");
+	const { HarnessConversations } = await import("../../conversation");
+	const { findHarnessSessionFile } = await import("../../transcript");
+	const { readLedger, harnessSessionId, latestRun } = await import("../../ledger");
+	markDev3HostThread();
+	setOwnHarnessEnabled(true);
+	const project = { id: "project", path: join(dir, "project"), projectTrusted: true };
+	const task = {
+		id: "task",
+		worktreePath: join(dir, "worktree"), foreignCode: false, projectTrusted: true,
+		accountId: "contract", accountLabel: "Contract", configId: dev3ConfigId(DEV3_MODE_NEVER_ASK, model),
+	};
+	const tasks = [task, { ...task, id: harnessConversationKey(task.id, "other") }];
+	const { RestartGate } = await import("../../../restart-gate");
+	const { enqueueInbox } = await import("../../inbox");
+	const gate = new RestartGate();
+	const data = (id: string) => harnessTaskDataDir(dev3Home, project, id);
+	const fake = startFakeOpenAI({ streamBarrier: sending && streaming ? barrier.promise : undefined, async bashReply(n) {
+		if (sending && n > 2 && scenario === "crash") await barrier.promise;
+		if (!sending || final || n > 2) return null;
+		return [60, 550 + n * 150].map(ms => `echo start-${n}-${ms} >> counter; sleep ${ms / 1000}; ${ms > 60 ? 'for i in {1..300}; do [ -f release-' + n + ' ] && break; sleep 0.05; done;' : ''} echo end-${n}-${ms} >> counter; echo result-${n}-${ms}`);
+	} });
+	const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+	models.providers.fake.models[0].input = ["text", "image"];
+	writeFileSync(join(dir, "agent/models.json"), JSON.stringify(models));
+	writeFileSync(join(dir, "agent/auth.json"), "{}");
+	const chunkPath = join(root, "harness", "pi-sdk.js");
+	const agentDir = join(dir, "agent");
+	let worker: InstanceType<typeof HarnessAccountWorker> | undefined;
+	const getWorker = () => worker ??= new HarnessAccountWorker({
+		accountId: task.accountId, agentDir, chunkPath,
+		quickjsWasmPath: join(root, "harness", "quickjs.wasm"),
+		workerPath: resolve(import.meta.dir, "../../../workers/harness-worker.ts"),
+	});
+	const ended = new Map(tasks.map(t => [t.id, Promise.withResolvers<string>()]));
+	const deps: ConversationDeps = {
+		restartGate: gate,
+		dev3Home,
+		harnessAccounts: async () => ({ accounts: [{ id: task.accountId, label: "Contract", email: null, signedIn: true }], activeId: null }),
+		defaultModel: () => model,
+		account: async (id) => ({ id, agentDir }),
+		worker: getWorker,
+		push: (event) => {
+			if (event.kind === "assistant-delta") deltas.add(event.taskId);
+			if (event.kind === "turn-ended") ended.get(event.taskId)?.resolve(event.error ?? event.outcome);
+		},
+		bundledPiVersion: () => chunkPiVersion(chunkPath),
+		turnStatus: async () => {}, reconcile: async () => {},
+		turnContext: async ({ taskId }) => taskId === task.id ? {
+			taskWatch: { call: async () => ({ ok: true as const, entries: [] }) },
+		} : {},
+		liveTask: async ({ taskId }) => tasks.find(t => t.id === taskId) ?? null,
+	};
+	const rpc = crash || scenario === "batch" ? await reviewRpc(project, task, deps) : null;
+	const ids = { taskId: task.id, projectId: project.id };
+	const conversations = new HarnessConversations(deps);
+	const counter = join(dir, "worktree/counter");
+	const counts = () => existsSync(counter) ? readFileSync(counter, "utf8").trim().split("\n") : [];
+	const timeout = setTimeout(() => { console.error(phase, gate.state(), counts(), fake.requests.length); process.exit(1); }, 90_000);
+	const release = (n: number) => writeFileSync(join(dir, "worktree", "release-" + n), "");
+	const settle = async () => {
+		for (const result of ended.values()) assert.equal(await result.promise, "settled");
+	};
+	if (sending) {
+		const image = { mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
+		writeFileSync(join(dir, "shot.png"), Buffer.from(image.data, "base64"));
+		const review = buildReviewPrompt([{
+			id: "local", origin: "local", author: null, comment: prompt,
+			anchor: { kind: "image-region", imageId: "img", path: join(dir, "shot.png"), name: "shot.png", points: [{ n: 1, x: 0.5, y: 0.5 }], caption: null, x: 0, y: 0, w: 1, h: 1 },
+		}]).trim();
+		enqueueInbox(data(tasks[1].id), prompt, { user: { images: [image] } });
+		await Promise.all([rpc ? rpc.sendAgentMessageNow({ ...ids, text: review }) : conversations.send(project, task, prompt), conversations.drain(project, tasks[1])]);
+		if (streaming) {
+			while (deltas.size !== 2) await Bun.sleep(10);
+			assert.equal(counts().length, 0);
+		} else {
+			while (counts().length < 6) await Bun.sleep(10);
+			assert.equal(counts().filter(s => s.startsWith("start-")).length, 4);
+		}
+		if (steer) {
+			for (const t of tasks) {
+				const result = await conversations.steer(project, t, "follow-up for " + t.id);
+				assert.equal(result.mode, "steered");
+			}
+		}
+		if (scenario === "crash") {
+			release(1);
+			release(2);
+			while (fake.requests.length < 4) await Bun.sleep(10);
+			assert.equal(counts().length, 8);
+			process.kill(process.pid, "SIGKILL");
+		}
+		const blocker = scenario === "waiting-crash" || stop ? gate.hold("still-working") : null;
+		const ready = Promise.withResolvers<void>();
+		gate.requestRestart({ source: "update", async perform() {
+			assert.notEqual(scenario, "cancel");
+			ready.resolve();
+			return { restarting: !staying };
+		} });
+		barrier.resolve();
+		release(1);
+		if (scenario === "cancel") {
+			while (gate.working() !== 1) await Bun.sleep(10);
+			assert.equal(fake.requests.length, 2);
+			assert.equal(counts().length, 7);
+			assert.ok(gate.cancel());
+			while (fake.requests.length < 3) await Bun.sleep(10);
+		}
+		release(2);
+		if (blocker) {
+			while (gate.working() !== 1) await Bun.sleep(10);
+			assert.equal(counts().length, 8);
+			assert.equal(fake.requests.length, 2);
+			for (const t of tasks) assert.ok(!latestRun(readLedger(data(t.id)))?.planned);
+			if (!stop) process.kill(process.pid, "SIGKILL");
+			for (const t of tasks) assert.ok(conversations.abort(t.id));
+			for (const result of ended.values()) assert.equal(await result.promise, "aborted");
+			blocker.release();
+		}
+		if (scenario !== "cancel") await ready.promise;
+		if (staying || final) await settle();
+	} else {
+		if (changed && phase === "recover") {
+			const dir = data(task.id);
+			const path = findHarnessSessionFile(dir, harnessSessionId(task.id, readLedger(dir)))!;
+			writeFileSync(path, "\n", { flag: "a" });
+			tasks[1].accountId = "changed";
+		}
+		await Promise.all(tasks.map(async t => {
+			if (rpc && t === task) await rpc.drainHarnessInbox(ids, true);
+			else assert.equal(await conversations.recoverAtBoot(project, t), resumes && phase === "recover");
+		}));
+		if (resumes && phase === "recover") await settle();
+	}
+	assert.equal(counts().length, final ? 0 : 8);
+	assert.equal(new Set(counts()).size, counts().length);
+	assert.equal(fake.requests.length, staying ? 4 : phase === "reopen" || (!resumes && !sending) ? 0 : 2);
+	const paused = sending && !staying && !final && !stop;
+	for (const t of tasks) {
+		const ledger = readLedger(data(t.id));
+		const run = latestRun(ledger)!;
+		const starts = ledger.filter(r => r.type === "run-start");
+		assert.equal(starts.length, crash ? 2 : 1);
+		if (t !== task || rpc) assert.ok(starts[0].inbox);
+		if (t === task && rpc) {
+			const { readInboxLog } = await import("../../inbox");
+			assert.ok(readInboxLog(data(t.id)).get(starts[0].inbox![0])?.human);
+		}
+		assert.equal(ledger.filter(r => r.type === "planned-restart").length, crash || final || stop || scenario === "cancel" ? 0 : 1);
+		if (paused) assert.ok(run.planned);
+		else assert.equal(run.end?.outcome, stop ? "aborted" : changed ? "error" : "settled");
+		const file = findHarnessSessionFile(data(t.id), harnessSessionId(t.id, ledger))!;
+		const rows = readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line));
+		assert.equal(rows.filter(r => r.message?.role === "toolResult").length, final ? 0 : 2);
+		assert.equal(rows.filter(r => r.message?.role === "user").length, steer && !sending ? 2 : 1);
+		const answers = rows.filter(r => r.message?.role === "assistant");
+		assert.equal(answers.length, paused || final || changed ? 1 : 2);
+		assert.equal(answers.filter(r => r.message.stopReason === "aborted").length, stop ? 1 : 0);
+	}
+	if (phase === "recover" && steer) for (const t of tasks) {
+		assert.equal(fake.requests.filter(req => req.raw.some(line => line.includes('"follow-up for ' + t.id + '"'))).length, 1);
+	}
+	if (phase === "recover" && resumes) assert.equal(fake.requests.filter(req => req.tools.includes("task_watch")).length, 1);
+	if (phase === "recover" && resumes) assert.equal(fake.requests.filter(req => req.raw.join("").includes("image_url")).length, 1);
+	if (phase === "recover") for (const req of fake.requests) {
+		assert.equal(req.raw.filter(line => JSON.parse(line).role === "tool" && line.includes("result-")).length, 2);
+		assert.equal(req.raw.filter(line => line.includes(prompt)).length, 1);
+		assert.equal(req.raw.filter(line => line.includes("You were interrupted mid-task")).length, crash ? 1 : 0);
+		assert.equal(req.raw.filter(line => JSON.parse(line).role === "user" && !line.includes("[dev3 meter]")).length, steer || crash ? 2 : 1);
+	}
+	console.log("PASS", process.pid, scenario, phase, fake.requests.length, counts());
+	clearTimeout(timeout);
+	fake.stop();
+	if (paused) process.exit(0);
+	await worker?.terminate();
+}
+
+assert.ok(import.meta.main);
+if (process.argv[2]) await host(process.argv[2], process.argv[3], process.argv[4]);
+else {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "dev3-planned-")));
+	try {
+		for (const key of Object.keys(process.env)) delete process.env[key];
+		Object.assign(process.env, { HOME: root, PATH: "/usr/bin:/bin", SHELL: "/bin/bash" });
+		assert.ok(await buildHarnessChunk(join(root, "harness")));
+		for (const scenario of ["stop", "changed", "batch", "crash", "waiting-crash", "steer", "stream", "final", "cancel", "failure"]) {
+			const dir = join(root, scenario);
+			for (const name of ["project", "worktree", "agent", "home/.dev3.0"]) mkdirSync(join(dir, name), { recursive: true });
+			for (const phase of scenario === "cancel" || scenario === "failure" ? ["send"] : ["send", "recover", "reopen"]) {
+				const { spawn } = await import("../../../spawn");
+				const proc = spawn([process.execPath, import.meta.path, root, scenario, phase], {
+					cwd: dir, env: { HOME: join(dir, "home"), DEV3_HOME: join(dir, "home/.dev3.0") },
+					stdout: "inherit", stderr: "inherit",
+				});
+				const exit = await proc.exited;
+				if (crashes(scenario) && phase === "send") assert.equal(proc.signalCode, "SIGKILL");
+				else assert.equal(exit, 0);
+			}
+		}
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+}
