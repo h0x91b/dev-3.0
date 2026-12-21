@@ -23,14 +23,18 @@ vi.mock("../../../rpc", () => ({
 			getHarnessContextLimits: vi.fn(),
 			setHarnessContextLimits: vi.fn(),
 			listHarnessModels: vi.fn(),
+			listAwsProfiles: vi.fn(),
 		},
 	},
 }));
+
+vi.mock("../../../folder-picker", () => ({ openFilePicker: vi.fn() }));
 
 vi.mock("../../../confirm", () => ({ confirm: vi.fn().mockResolvedValue(true) }));
 
 import { api } from "../../../rpc";
 import { confirm } from "../../../confirm";
+import { openFilePicker } from "../../../folder-picker";
 
 const mockedApi = vi.mocked(api, true);
 
@@ -94,6 +98,11 @@ beforeEach(() => {
 	mockedApi.request.closeHarnessSignIn.mockResolvedValue(undefined);
 	mockedApi.request.answerHarnessSignIn.mockResolvedValue(undefined);
 	vi.mocked(confirm).mockResolvedValue(true);
+	mockedApi.request.listAwsProfiles.mockImplementation(async ({ configFile }) =>
+		configFile
+			? { profiles: [{ name: "custom-one", region: "ap-southeast-2" }], source: { kind: "file", path: configFile, envKey: "AWS_CONFIG_FILE" } }
+			: { profiles: [{ name: "default", region: "us-east-1" }, { name: "og", region: "us-west-2" }, { name: "sandbox" }], source: { kind: "default" } },
+	);
 });
 
 describe("HarnessAccountsBlock", () => {
@@ -247,6 +256,76 @@ describe("HarnessSignInModal", () => {
 		const masked = title.querySelector(".streamer-private");
 		expect(masked?.textContent).toBe("Personal");
 	});
+
+	const AWS_PROMPT: HarnessSignInState = {
+		...SESSION,
+		phase: "running",
+		providerId: "amazon-bedrock",
+		method: "api_key",
+		prompt: { id: "p3", type: "text", message: "Enter AWS profile name", kind: "aws-profile" },
+	};
+
+	it("offers Bedrock's AWS profiles as a searchable list, typed into from the closed field, with the profile's region", async () => {
+		const user = await openNew();
+		push(AWS_PROMPT);
+		expect(await screen.findByTestId("harness-sign-in-aws-profile")).toBeTruthy();
+		expect(screen.queryByLabelText("Enter AWS profile name")).toBeNull();
+		expect(mockedApi.request.listAwsProfiles).toHaveBeenCalledWith({ configFile: null });
+		const submit = screen.getByTestId("harness-aws-submit") as HTMLButtonElement;
+		expect(submit.disabled).toBe(true);
+		const trigger = await screen.findByRole("button", { name: "AWS profile" });
+		trigger.focus();
+		await user.keyboard("o");
+		const search = screen.getByRole("combobox", { name: "AWS profile" }) as HTMLInputElement;
+		expect(search.value).toBe("o");
+		expect(screen.getByRole("option", { name: /og/ })).toBeTruthy();
+		expect(screen.queryByRole("option", { name: /^default/ })).toBeNull();
+		await user.click(screen.getByRole("option", { name: /og/ }));
+		expect((screen.getByLabelText("Region") as HTMLInputElement).value).toBe("us-west-2");
+		await user.click(submit);
+		expect(mockedApi.request.answerHarnessSignIn).toHaveBeenCalledWith({ sessionId: "s1", promptId: "p3", value: "og", env: { AWS_REGION: "us-west-2" } });
+	});
+
+	it("takes a typed profile name that is not listed", async () => {
+		const user = await openNew();
+		push(AWS_PROMPT);
+		const trigger = await screen.findByRole("button", { name: "AWS profile" });
+		await user.click(trigger);
+		await user.type(screen.getByRole("combobox", { name: "AWS profile" }), "not-listed{Enter}");
+		await user.clear(screen.getByLabelText("Region"));
+		await user.click(screen.getByTestId("harness-aws-submit"));
+		expect(mockedApi.request.answerHarnessSignIn).toHaveBeenCalledWith({ sessionId: "s1", promptId: "p3", value: "not-listed", env: {} });
+	});
+
+	it("reads profiles from a chosen file, stores that file with the sign-in, and goes back to the default files", async () => {
+		const user = await openNew();
+		vi.mocked(openFilePicker).mockResolvedValue("/fake/custom/config");
+		push(AWS_PROMPT);
+		await user.click(await screen.findByTestId("harness-aws-choose-file"));
+		await waitFor(() => expect(mockedApi.request.listAwsProfiles).toHaveBeenCalledWith({ configFile: "/fake/custom/config" }));
+		expect(await screen.findByText("/fake/custom/config")).toHaveClass("streamer-private");
+		await user.click(await screen.findByRole("button", { name: "AWS profile" }));
+		await user.click(screen.getByRole("option", { name: /custom-one/ }));
+		await user.click(screen.getByTestId("harness-aws-submit"));
+		expect(mockedApi.request.answerHarnessSignIn).toHaveBeenCalledWith({
+			sessionId: "s1",
+			promptId: "p3",
+			value: "custom-one",
+			env: { AWS_REGION: "ap-southeast-2", AWS_CONFIG_FILE: "/fake/custom/config" },
+		});
+		await user.click(screen.getByTestId("harness-aws-use-default"));
+		await waitFor(() => expect(mockedApi.request.listAwsProfiles).toHaveBeenLastCalledWith({ configFile: null }));
+		expect(screen.getByTestId("harness-aws-profile-source")).toHaveTextContent("Profiles from ~/.aws/config and ~/.aws/credentials.");
+	});
+
+	it("shows a file it cannot read as an error, and the field still takes a typed name", async () => {
+		await openNew();
+		mockedApi.request.listAwsProfiles.mockResolvedValue({ profiles: [], source: { kind: "default" }, error: "Could not read ~/.aws/config" });
+		push(AWS_PROMPT);
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not read ~/.aws/config");
+		expect(screen.getByRole("button", { name: "AWS profile" })).toBeTruthy();
+	});
+
 });
 
 describe("context limits (H10c)", () => {

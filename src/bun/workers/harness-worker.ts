@@ -119,7 +119,7 @@ const cancelledEarly = new Set<string>();
 
 async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}` }>): Promise<void> {
 	if (request.op === "sign-in-answer") {
-		signIns.get(request.loginId)?.answer(request.promptId, request.value, request.cancel === true);
+		signIns.get(request.loginId)?.answer(request.promptId, request.value, request.cancel === true, request.env);
 		return;
 	}
 	if (request.op === "sign-in-cancel") {

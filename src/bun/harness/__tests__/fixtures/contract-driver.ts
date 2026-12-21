@@ -2950,6 +2950,61 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			agentDirEntries: readdirSync(agentDir).sort(),
 		};
 	},
+	/** Bedrock's AWS profile step against the real pi provider: dev3's form, then region and file stored with the profile. */
+	async "bedrock-profile-sign-in"() {
+		const root = join(workDir, "bedrock-accounts");
+		const states = new Map<string, HarnessSignInState>();
+		const signIns = new HarnessSignIns({
+			root,
+			worker: (account) =>
+				new HarnessAccountWorker({
+					accountId: account.id,
+					agentDir: account.agentDir,
+					workerPath: WORKER_PATH,
+					chunkPath,
+					quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
+				}),
+			push: (state) => states.set(state.sessionId, state),
+			accountsChanged: () => {},
+		});
+		const state = (id: string) => states.get(id) ?? signIns.get(id)!;
+		const until = (id: string, ok: (s: HarnessSignInState) => boolean, what: string) => waitFor(() => ok(state(id)), what);
+
+		const session = await signIns.open(null);
+		await until(session.sessionId, (s) => s.phase !== "loading", "providers");
+		const offered = state(session.sessionId).providers.some((p) => p.id === "amazon-bedrock" && !!p.apiKey);
+
+		// Bearer token: the runtime's own secret field, not dev3's form.
+		signIns.start(session.sessionId, "amazon-bedrock", "api_key");
+		await until(session.sessionId, (s) => s.prompt?.type === "select", "the bearer method choice");
+		signIns.answer(session.sessionId, state(session.sessionId).prompt!.id, "bearer-token");
+		await until(session.sessionId, (s) => s.prompt?.type === "secret", "the bearer token prompt");
+		const bearerPromptKind = state(session.sessionId).prompt!.kind ?? null;
+		signIns.answer(session.sessionId, state(session.sessionId).prompt!.id, null);
+		await until(session.sessionId, (s) => s.phase !== "running", "the declined bearer sign-in");
+
+		signIns.start(session.sessionId, "amazon-bedrock", "api_key");
+		await until(session.sessionId, (s) => s.prompt?.type === "select", "the method choice");
+		const method = state(session.sessionId).prompt!;
+		const methodPromptKind = method.kind ?? null;
+		const methodOptions = (method.options ?? []).map((o) => o.id);
+		signIns.answer(session.sessionId, method.id, "aws-profile");
+		await until(session.sessionId, (s) => s.prompt?.type === "text", "the profile prompt");
+		const profilePromptKind = state(session.sessionId).prompt!.kind ?? null;
+		signIns.answer(session.sessionId, state(session.sessionId).prompt!.id, "contract-profile", {
+			AWS_REGION: "us-west-2",
+			AWS_CONFIG_FILE: "/fake/contract/aws-config",
+			AWS_SECRET_ACCESS_KEY: "must-not-be-stored",
+		});
+		await until(session.sessionId, (s) => s.phase === "succeeded" || s.phase === "failed", "the profile sign-in");
+		const phase = state(session.sessionId).phase;
+		const error = state(session.sessionId).error;
+		await signIns.close(session.sessionId);
+		const auth = JSON.parse(readFileSync(join(harnessAccountDir(root, session.accountId), "auth.json"), "utf8"));
+		const { harnessAccount } = await import("../../accounts");
+		const account = await harnessAccount(session.accountId, root);
+		return { offered, bearerPromptKind, methodPromptKind, methodOptions, profilePromptKind, phase, error, stored: auth["amazon-bedrock"] ?? null, workerEnv: account.env ?? null };
+	},
 	async memory() {
 		const worker = spawnWorker({}, { maxTurns: 1_000 });
 		const turns = Number(process.env.CONTRACT_MEMORY_TURNS ?? 150);

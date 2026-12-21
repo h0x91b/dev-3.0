@@ -14,6 +14,7 @@ import {
 	harnessSignInChoices,
 	harnessSignInLabel,
 } from "../../shared/harness-accounts";
+import { bedrockProfileEnv } from "../../shared/aws-profiles";
 import type { HarnessSignInHandlers, HarnessSignInResult } from "./account-worker";
 import {
 	createHarnessAccountDir,
@@ -28,7 +29,7 @@ import type { HarnessAccount } from "./runner";
 export interface SignInWorker {
 	signInProviders(): Promise<HarnessSignInProvider[]>;
 	signIn(loginId: string, request: { providerId: string; method: HarnessSignInMethod; deviceId: string }, handlers: HarnessSignInHandlers): Promise<HarnessSignInResult>;
-	answerSignIn(loginId: string, promptId: string, answer: { value: string } | { cancel: true }): void;
+	answerSignIn(loginId: string, promptId: string, answer: { value: string; env?: Record<string, string> } | { cancel: true }): void;
 	cancelSignIn(loginId: string): void;
 	terminate(reason?: string): Promise<void>;
 }
@@ -187,10 +188,11 @@ export class HarnessSignIns {
 	}
 
 	/** The user's answer to the shown prompt. Never stored: it goes to the worker as is. */
-	answer(sessionId: string, promptId: string, value: string | null): void {
+	answer(sessionId: string, promptId: string, value: string | null, env?: Record<string, string>): void {
 		const session = this.require(sessionId);
 		if (!session.loginId || session.state.prompt?.id !== promptId) return;
-		session.worker.answerSignIn(session.loginId, promptId, value === null ? { cancel: true } : { value });
+		const extra = session.state.prompt.kind === "aws-profile" ? bedrockProfileEnv(env) : {};
+		session.worker.answerSignIn(session.loginId, promptId, value === null ? { cancel: true } : { value, ...(Object.keys(extra).length ? { env: extra } : {}) });
 		this.update(sessionId, { prompt: null });
 	}
 

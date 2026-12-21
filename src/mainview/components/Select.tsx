@@ -534,8 +534,16 @@ function Select({
 				commitOption(activeIndex);
 				return;
 			default: {
-				// With a filter field the panel's input owns typing.
-				if (withSearch || e.key.length !== 1 || e.altKey || e.ctrlKey || e.metaKey) return;
+				if (e.key.length !== 1 || e.altKey || e.ctrlKey || e.metaKey) return;
+				// With a filter field the panel's input owns typing: a key on the closed trigger opens it, seeded.
+				if (withSearch) {
+					if (open) return;
+					e.preventDefault();
+					openList();
+					setQuery(e.key);
+					setActiveIndex(allowCustom ? -1 : 0);
+					return;
+				}
 				const match = rowOptions.findIndex((o) => o.label.toLowerCase().startsWith(e.key.toLowerCase()));
 				if (match === -1) return;
 				e.preventDefault();

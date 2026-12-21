@@ -349,9 +349,14 @@ export class HarnessAccountWorker {
 		});
 	}
 
-	answerSignIn(loginId: string, promptId: string, answer: { value: string } | { cancel: true }): void {
+	answerSignIn(loginId: string, promptId: string, answer: { value: string; env?: Record<string, string> } | { cancel: true }): void {
 		if (!this.signIns.has(loginId)) return;
-		this.send({ op: "sign-in-answer", loginId, promptId, ...("cancel" in answer ? { cancel: true } : { value: answer.value }) });
+		this.send({
+			op: "sign-in-answer",
+			loginId,
+			promptId,
+			...("cancel" in answer ? { cancel: true } : { value: answer.value, ...(answer.env ? { env: answer.env } : {}) }),
+		});
 	}
 
 	cancelSignIn(loginId: string): void {

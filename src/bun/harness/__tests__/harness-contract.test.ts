@@ -80,6 +80,7 @@ const SCENARIOS = [
 	"memory",
 	"memory-leak",
 	"sign-in",
+	"bedrock-profile-sign-in",
 	"account-models",
 	"shell-credentials",
 	"meter-edges",
@@ -2358,6 +2359,37 @@ describe("dev3 harness sign-in (H4d)", () => {
 		expect(result.homeEntries).toEqual([]);
 		expect(result.agentDirEntries).toEqual(["auth.json", "models.json"]);
 		expect(result.rootEntries).not.toContain("pi-accounts.json");
+	});
+});
+
+describe("dev3 harness Bedrock AWS profile sign-in", () => {
+	interface BedrockOut {
+		offered: boolean;
+		bearerPromptKind: string | null;
+		methodPromptKind: string | null;
+		methodOptions: string[];
+		profilePromptKind: string | null;
+		phase: string;
+		error: string | null;
+		stored: unknown;
+		workerEnv: Record<string, string> | null;
+	}
+
+	it("shows dev3's profile form only for the runtime's AWS profile step", () => {
+		const out = output<BedrockOut>("bedrock-profile-sign-in");
+		expect(out.offered).toBe(true);
+		expect(out.methodOptions).toContain("aws-profile");
+		expect(out.methodPromptKind).toBeNull();
+		expect(out.bearerPromptKind).toBeNull();
+		expect(out.profilePromptKind).toBe("aws-profile");
+	});
+
+	it("stores the profile with its region and file, drops anything else, and hands the file to the worker", () => {
+		const out = output<BedrockOut>("bedrock-profile-sign-in");
+		expect(out.error).toBeNull();
+		expect(out.phase).toBe("succeeded");
+		expect(out.stored).toEqual({ type: "api_key", env: { AWS_PROFILE: "contract-profile", AWS_REGION: "us-west-2", AWS_CONFIG_FILE: "/fake/contract/aws-config" } });
+		expect(out.workerEnv).toEqual({ AWS_CONFIG_FILE: "/fake/contract/aws-config" });
 	});
 });
 

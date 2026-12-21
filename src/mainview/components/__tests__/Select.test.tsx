@@ -175,6 +175,17 @@ describe("Select — searchable + creatable", () => {
 		expect(screen.getByRole("listbox")).not.toBeNull();
 	});
 
+	it("opens from the closed trigger on a typed letter, seeding the filter so typing just continues", async () => {
+		const user = userEvent.setup();
+		render(<CreatableHarness />);
+		openBtn().focus();
+		await user.keyboard("xh");
+		expect(filterField()).toHaveFocus();
+		expect(filterField()).toHaveValue("xh");
+		expect(screen.getByRole("option", { name: "X-High" })).not.toBeNull();
+		expect(screen.queryByRole("option", { name: "Auto" })).toBeNull();
+	});
+
 	it("filters options loosely, so “xhigh” finds “X-High”", async () => {
 		const user = userEvent.setup();
 		render(<CreatableHarness />);

@@ -240,8 +240,8 @@ export type HostToWorker =
 	| { op: "sign-in-providers"; requestId: string }
 	/** Runs one provider sign-in into the account's auth.json; its prompts and events come back with `loginId`. */
 	| { op: "sign-in"; loginId: string; providerId: string; method: HarnessSignInMethod; deviceId: string }
-	/** The user's answer to a prompt; `cancel` rejects it, which ends the sign-in. */
-	| { op: "sign-in-answer"; loginId: string; promptId: string; value?: string; cancel?: boolean }
+	/** The user's answer to a prompt; `cancel` rejects it, which ends the sign-in. `env`: an AWS profile prompt's extras. */
+	| { op: "sign-in-answer"; loginId: string; promptId: string; value?: string; cancel?: boolean; env?: Record<string, string> }
 	| { op: "sign-in-cancel"; loginId: string }
 	/** Removes one provider's credential from the account. */
 	| { op: "sign-out"; requestId: string; providerId: string };

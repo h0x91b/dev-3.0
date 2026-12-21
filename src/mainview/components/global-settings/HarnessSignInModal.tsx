@@ -9,7 +9,10 @@ import {
 	harnessSignInDetail,
 	harnessSignInLabel,
 } from "../../../shared/harness-accounts";
+import type { AwsProfileList } from "../../../shared/aws-profiles";
+import { openFilePicker } from "../../folder-picker";
 import { HarnessIcon } from "../../harness/HarnessIcon";
+import Select from "../Select";
 import type { TFunction, TranslationKey } from "../../i18n";
 import { api } from "../../rpc";
 import { toast } from "../../toast";
@@ -97,6 +100,135 @@ function PromptForm({ prompt, onAnswer, t }: { prompt: HarnessSignInPrompt; onAn
 					className="min-w-0 flex-1 text-sm streamer-private"
 				/>
 				<button type="submit" disabled={!value.trim()} className={PRIMARY}>
+					{t("harnessSignIn.submit")}
+				</button>
+			</div>
+		</form>
+	);
+}
+
+/**
+ * Bedrock's "AWS profile" step: the profiles in the AWS files as a searchable list (any name may be
+ * typed), the region the profile sets, and a way to read another config file. The profile name is
+ * the answer; region and file travel beside it and are stored with the sign-in.
+ */
+function AwsProfileForm({ onAnswer, t }: { onAnswer: (value: string, env: Record<string, string>) => void; t: TFunction }) {
+	const [configFile, setConfigFile] = useState<string | null>(null);
+	const [list, setList] = useState<AwsProfileList | null>(null);
+	const [profile, setProfile] = useState("");
+	const [region, setRegion] = useState("");
+	useEffect(() => {
+		let live = true;
+		setList(null);
+		api.request.listAwsProfiles({ configFile }).then(
+			(next) => live && setList(next),
+			(err) => live && setList({ profiles: [], source: { kind: "default" }, error: errorText(err) }),
+		);
+		return () => {
+			live = false;
+		};
+	}, [configFile]);
+
+	const profiles = list?.profiles ?? [];
+	const pick = (name: string) => {
+		setProfile(name);
+		const known = profiles.find((p) => p.name === name);
+		if (known) setRegion(known.region ?? "");
+	};
+	const chooseFile = () =>
+		void openFilePicker({ title: t("harnessSignIn.awsFilePickerTitle"), initialPath: configFile, showHidden: true }).then((path) => {
+			if (path) setConfigFile(path);
+		});
+	const source = list?.source;
+	const [sourceBefore, sourceAfter] = t("harnessSignIn.awsSourceFile", { path: "\u0000" }).split("\u0000");
+
+	return (
+		<form
+			className="space-y-3"
+			data-testid="harness-sign-in-aws-profile"
+			onSubmit={(event) => {
+				event.preventDefault();
+				const name = profile.trim();
+				if (!name) return;
+				const env: Record<string, string> = {};
+				if (region.trim()) env.AWS_REGION = region.trim();
+				if (source?.kind === "file") env[source.envKey] = source.path;
+				onAnswer(name, env);
+			}}
+		>
+			<div className="space-y-1.5">
+				<label htmlFor="harness-aws-profile" className="block text-fg text-sm">
+					{t("harnessSignIn.awsProfile")}
+				</label>
+				<Select
+					id="harness-aws-profile"
+					value={profile}
+					options={profiles.map((p) => ({ value: p.name, label: p.name }))}
+					onChange={pick}
+					allowCustom
+					placeholder={list ? t("harnessSignIn.awsProfileChoose") : t("harnessSignIn.awsProfilesLoading")}
+					searchPlaceholder={t("harnessSignIn.awsProfileSearch")}
+					searchLabel={t("harnessSignIn.awsProfile")}
+					customOptionLabel={(name) => t("harnessSignIn.awsProfileUseTyped", { name })}
+					emptyLabel={t("harnessSignIn.awsProfileNone")}
+					renderOption={(option, where) => {
+						const r = profiles.find((p) => p.name === option.value)?.region;
+						return (
+							<span className="flex min-w-0 items-baseline gap-2">
+								<span className="truncate streamer-private">{option.label}</span>
+								{r && where === "row" ? <span className="ml-auto shrink-0 text-fg-3 text-xs tabular-nums">{r}</span> : null}
+							</span>
+						);
+					}}
+				/>
+				<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-fg-3 text-xs">
+					<span className="min-w-0 break-all" data-testid="harness-aws-profile-source">
+						{source?.kind === "file" ? (
+							<>
+								{sourceBefore}
+								<span className="streamer-private">{source.path}</span>
+								{sourceAfter}
+							</>
+						) : (
+							t("harnessSignIn.awsSourceDefault")
+						)}
+					</span>
+					<button type="button" onClick={chooseFile} className="ghost px-1.5 py-0.5 text-xs" data-testid="harness-aws-choose-file">
+						{t("harnessSignIn.awsChooseFile")}
+					</button>
+					{configFile ? (
+						<button type="button" onClick={() => setConfigFile(null)} className="ghost px-1.5 py-0.5 text-xs" data-testid="harness-aws-use-default">
+							{t("harnessSignIn.awsUseDefault")}
+						</button>
+					) : null}
+				</div>
+				{list?.error ? (
+					<p role="alert" className="text-danger text-xs break-words streamer-private">
+						{list.error}
+					</p>
+				) : null}
+			</div>
+			<div className="space-y-1.5">
+				<label htmlFor="harness-aws-region" className="block text-fg text-sm">
+					{t("harnessSignIn.awsRegion")}
+				</label>
+				<input
+					id="harness-aws-region"
+					type="text"
+					value={region}
+					autoComplete="off"
+					spellCheck={false}
+					placeholder="us-east-1"
+					aria-describedby="harness-aws-region-hint"
+					onChange={(event) => setRegion(event.target.value)}
+					className="w-full text-sm"
+				/>
+				<p id="harness-aws-region-hint" className="text-fg-3 text-xs">
+					{t("harnessSignIn.awsRegionHint")}
+				</p>
+			</div>
+			<div className="flex justify-end">
+				<button type="submit" disabled={!profile.trim()} className={PRIMARY} data-testid="harness-aws-submit">
 					{t("harnessSignIn.submit")}
 				</button>
 			</div>
@@ -332,7 +464,13 @@ export default function HarnessSignInModal({
 									</a>
 								</div>
 							) : null}
-							{state.prompt ? (
+							{state.prompt?.kind === "aws-profile" ? (
+								<AwsProfileForm
+									key={state.prompt.id}
+									onAnswer={(value, env) => void act(() => api.request.answerHarnessSignIn({ sessionId, promptId: state.prompt!.id, value, env }))}
+									t={t}
+								/>
+							) : state.prompt ? (
 								<PromptForm
 									prompt={state.prompt}
 									onAnswer={(value) => void act(() => api.request.answerHarnessSignIn({ sessionId, promptId: state.prompt!.id, value }))}

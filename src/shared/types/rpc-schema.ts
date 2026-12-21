@@ -32,6 +32,7 @@ import type { TaskSoundStatus } from "../task-sound-statuses";
 import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./changelog";
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
+import type { AwsProfileList } from "../aws-profiles";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
 import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessUsage } from "../harness-conversation";
@@ -924,10 +925,15 @@ export type AppRPCSchema = {
 				params: { sessionId: string; providerId: string; method: HarnessSignInMethod };
 				response: HarnessSignInState;
 			};
-			/** The answer goes to the sign-in as is and is never stored; `null` declines the prompt. */
+			/** The answer goes to the sign-in as is and is never stored; `null` declines the prompt. `env`: an AWS profile prompt's region and file. */
 			answerHarnessSignIn: {
-				params: { sessionId: string; promptId: string; value: string | null };
+				params: { sessionId: string; promptId: string; value: string | null; env?: Record<string, string> };
 				response: void;
+			};
+			/** Profile names and regions for a Bedrock sign-in: the default `~/.aws` files, or `configFile` alone. Never a key. */
+			listAwsProfiles: {
+				params: { configFile?: string | null };
+				response: AwsProfileList;
 			};
 			cancelHarnessSignIn: {
 				params: { sessionId: string };
