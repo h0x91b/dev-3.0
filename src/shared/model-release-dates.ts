@@ -14,6 +14,8 @@
  */
 export const MODEL_RELEASE_DATES: Record<string, string> = {
 	// Claude
+	"claude-opus-5-6[1m]": "2026-12-21",
+	"claude-sonnet-5-6": "2026-12-21",
 	"claude-fable-5-2[1m]": "2026-11-11",
 	"claude-haiku-5-5": "2026-10-08",
 	"claude-sonnet-5-5": "2026-10-05",

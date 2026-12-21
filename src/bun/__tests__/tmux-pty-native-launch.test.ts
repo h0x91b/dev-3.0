@@ -413,6 +413,24 @@ describe("Codex model/CLI version notice (issue #1667)", () => {
 
 		expect(sharedPure.buildModelVersionGateWrapper).not.toHaveBeenCalled();
 	});
+
+	it("launches Claude Opus 5.6 / Sonnet 5.6 unpaused: Claude Code takes an explicit id on any version", async () => {
+		for (const model of ["claude-opus-5-6[1m]", "claude-sonnet-5-6"]) {
+			vi.mocked(agents.resolveCommandForProject).mockResolvedValue({
+				command: `claude --model '${model}'`,
+				extraEnv: {},
+				agent: { baseCommand: "claude" },
+				config: undefined,
+				agentFamily: "claude",
+				launchModel: model,
+			} as never);
+
+			await launchTaskPty(makeProject(), makeTask(), WORKTREE);
+
+			expect(agents.getCodexVersionCached, model).not.toHaveBeenCalled();
+			expect(sharedPure.buildModelVersionGateWrapper, model).not.toHaveBeenCalled();
+		}
+	});
 });
 
 describe("OpenCode V2 launch", () => {

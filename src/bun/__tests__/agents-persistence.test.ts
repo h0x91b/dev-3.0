@@ -14,7 +14,8 @@ vi.mock("../settings", () => ({
 	saveSettings: vi.fn(async () => undefined),
 }));
 
-import { getAllAgents, mergeWithDefaults, saveAllAgents } from "../agents";
+import { AGENTS_LAYOUT_REVISION, getAllAgents, mergeWithDefaults, saveAllAgents } from "../agents";
+import { loadSettings, saveSettings } from "../settings";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 
 beforeEach(() => {
@@ -101,6 +102,53 @@ describe("getAllAgents persistence", () => {
 			.find((agent) => agent.id === "builtin-codex")!
 			.configurations.find((config) => config.id === "codex-default")!;
 		expect(persistedDefault.groupLabel).toBe("GPT-6.3 Astra");
+	});
+});
+
+describe("the one-time move to the Opus 5.6 default", () => {
+	const claude = DEFAULT_AGENTS.find((agent) => agent.id === "builtin-claude")!;
+	const OLD = "claude-auto-opus55-medium";
+
+	/** A settings store that remembers what the resync saves, as the real file does. */
+	function settingsStore(initial: Record<string, unknown>) {
+		let current = { ...initial };
+		vi.mocked(loadSettings).mockImplementation(async () => ({ ...current }) as never);
+		vi.mocked(saveSettings).mockImplementation(async (next: unknown) => { current = { ...(next as Record<string, unknown>) }; });
+		return () => current;
+	}
+
+	afterEach(() => {
+		vi.mocked(loadSettings).mockReset().mockImplementation(async () => ({ agentsLayoutRevision: 10 }) as never);
+		vi.mocked(saveSettings).mockReset().mockImplementation(async () => undefined);
+	});
+
+	it("moves the shipped Opus 5.5 default once, and a roll-back to it survives the next launch", async () => {
+		const settings = settingsStore({ defaultAgentId: "builtin-claude", defaultConfigId: OLD, agentsLayoutRevision: AGENTS_LAYOUT_REVISION - 1 });
+		writeFileSync(AGENTS_FILE, JSON.stringify([{ ...claude, defaultConfigId: OLD }]));
+
+		const first = await getAllAgents();
+		expect(first.find((a) => a.id === "builtin-claude")!.defaultConfigId).toBe("claude-auto-opus56-medium");
+		expect(settings()).toMatchObject({ defaultConfigId: "claude-auto-opus56-medium", agentsLayoutRevision: AGENTS_LAYOUT_REVISION });
+
+		// The user picks Opus 5.5 Medium again, in the agent and in Settings.
+		await saveAllAgents(first.map((a) => (a.id === "builtin-claude" ? { ...a, defaultConfigId: OLD } : a)));
+		await saveSettings({ ...settings(), defaultConfigId: OLD } as never);
+
+		const second = await getAllAgents();
+		expect(second.find((a) => a.id === "builtin-claude")!.defaultConfigId).toBe(OLD);
+		expect(settings().defaultConfigId).toBe(OLD);
+		const persisted = JSON.parse(readFileSync(AGENTS_FILE, "utf8")) as CodingAgent[];
+		expect(persisted.find((a) => a.id === "builtin-claude")!.defaultConfigId).toBe(OLD);
+	});
+
+	it("leaves a Bedrock-routed Claude on Opus 5.5, in the agent and in Settings", async () => {
+		const settings = settingsStore({ defaultAgentId: "builtin-claude", defaultConfigId: OLD, agentsLayoutRevision: AGENTS_LAYOUT_REVISION - 1 });
+		writeFileSync(AGENTS_FILE, JSON.stringify([{ ...claude, defaultConfigId: OLD, llmProvider: "bedrock" }]));
+
+		const loaded = await getAllAgents();
+
+		expect(loaded.find((a) => a.id === "builtin-claude")!.defaultConfigId).toBe(OLD);
+		expect(settings()).toMatchObject({ defaultConfigId: OLD, agentsLayoutRevision: AGENTS_LAYOUT_REVISION });
 	});
 });
 

@@ -293,11 +293,13 @@ describe("saveSettings", () => {
 		const cases: Array<[string, string]> = [
 			// Removed in a preset cleanup.
 			["claude-bypass-opus48", "claude-bypass-opus48-xhigh"],
-			// Retired plain Auto/Bypass land on the default Opus 5.5 Medium tier.
-			["claude-auto", "claude-auto-opus55-medium"],
+			// Retired plain Auto follows the current default; plain Bypass keeps its Opus 5.5 tier.
+			["claude-auto", "claude-auto-opus56-medium"],
 			["claude-bypass", "claude-bypass-opus55-medium"],
 			// Dangling builtin-looking id with no remap entry → current default.
-			["claude-some-preset-that-never-existed", "claude-auto-opus55-medium"],
+			["claude-some-preset-that-never-existed", "claude-auto-opus56-medium"],
+			// An explicit pick of the previous default is a valid id and stays on load.
+			["claude-auto-opus55-medium", "claude-auto-opus55-medium"],
 			["my-custom-config", "my-custom-config"],
 		];
 		for (const [stored, expected] of cases) {
