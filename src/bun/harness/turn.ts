@@ -12,7 +12,7 @@ import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { bindParkedMcp, MCP_STARTUP_WAIT_MS, mcpExtensionOptions, McpStatusRecorder, STALE_MCP_CALL_TEXT, staleMcpCall } from "./mcp-turn";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { lunaCompaction } from "./luna-compaction";
@@ -26,14 +26,16 @@ import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeS
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, COMPACT_EXTENSION, type ApprovalDetails, approvalGate, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
-import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { withoutTerminalSkills } from "./skills";
 import { harnessContextFiles, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
-import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SubagentPool, subagentExtension } from "./subagents";
+import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SUBAGENT_ROLES, SubagentPool, subagentExtension } from "./subagents";
 import { ToolCallAborts } from "./tool-abort";
 import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
+import { contextManifest } from "./context-manifest";
+import { responseStyleInstruction } from "../../shared/harness-response-style";
 import { branchForEdit, undoUnsentEdit } from "./edit";
 import { TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { COMPACT_NOTICE_TYPE, COMPACT_RESUME, COMPACT_RESUME_TYPE, type CompactGuard, type CompactHandle, compactExtension } from "./compact-tool";
@@ -772,12 +774,13 @@ export function startHarnessTurn(
 		// Read every turn, a child's too, so an edit reaches the next one; it is system text, never a message, so a resume does not repeat it.
 		const userGlobal = readUserGlobalInstructions(home);
 		mcp = turnMcp(request);
+		const systemParts: HarnessSystemPart[] = [...(request.appendSystemPrompt ?? []), ...(userGlobal.ok ? [{ part: "user-global" as const, text: renderUserGlobalInstructions(userGlobal) }] : [])];
 		const resourceLoader = new pi.DefaultResourceLoader({
 			cwd: request.cwd,
 			agentDir,
 			settingsManager,
 			// Never undefined: pi would then discover an `APPEND_SYSTEM.md` in the agent dir or the project.
-			appendSystemPrompt: [...(request.appendSystemPrompt ?? []), ...(userGlobal.ok ? [renderUserGlobalInstructions(userGlobal)] : [])],
+			appendSystemPrompt: systemParts.map((part) => part.text),
 			...harnessLoaderSources(request.extensionPaths, request.skillPaths, home),
 			agentsFilesOverride: (base) => ({
 				agentsFiles: harnessContextFiles(base.agentsFiles, {
@@ -910,6 +913,44 @@ export function startHarnessTurn(
 		}
 		session = created.session;
 		tagSteers(session);
+		// Only the conversation's own turn: a subagent's or a compaction's context is not the one the user reads about.
+		if (!request.subagent && !request.compact) {
+			try {
+				onEvent({
+					type: CONTEXT_MANIFEST_EVENT,
+					manifest: contextManifest({
+						runId: request.runId,
+						at: new Date().toISOString(),
+						...(request.model ? { model: `${request.model.provider}/${request.model.id}` } : {}),
+						foreignCode: request.foreignCode,
+						skippedFiles: !userGlobal.ok && userGlobal.reason !== "ENOENT" ? [{ path: userGlobal.path, reason: userGlobal.reason }] : [],
+						systemPrompt: session.systemPrompt,
+						appended: systemParts,
+						contextFiles: resourceLoader.getAgentsFiles().agentsFiles,
+						skills: resourceLoader.getSkills().skills,
+						tools: session.getAllTools(),
+						activeTools: session.getActiveToolNames(),
+						mcpServers: mcp?.launches.map((launch) => launch.name) ?? [],
+						subagentRoles: children ? SUBAGENT_ROLES : [],
+						extensions: request.trustedExtensions ?? [],
+						messages: [
+							...(request.responseStyle ? [{ part: "response-style" as const, text: responseStyleInstruction(request.responseStyle) }] : []),
+							...(request.handoffSummary ? [{ part: "handoff" as const, text: request.handoffSummary }] : []),
+						],
+						fileSize: (path) => {
+							try {
+								return statSync(path).size;
+							} catch {
+								return undefined;
+							}
+						},
+					}),
+				});
+			} catch (err) {
+				// The list is for the user to read; a turn never fails over it.
+				onEvent({ type: CONTEXT_MANIFEST_FAILED_EVENT, error: String((err as Error)?.message ?? err).slice(0, 300) });
+			}
+		}
 		const response = session.agent.onResponse;
 		session.agent.onResponse = (info, model) => {
 			retries.response(info);

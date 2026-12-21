@@ -12,6 +12,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { HarnessContextManifest } from "../../../shared/harness-context";
 import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
@@ -1414,7 +1415,7 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 });
 
 describe("the user's ~/.agents/AGENTS.md in every turn's first model request", () => {
-	type GlobalTurn = { outcome: string; systems: string[]; raw: string[] };
+	type GlobalTurn = { outcome: string; systems: string[]; raw: string[]; manifests: HarnessContextManifest[] };
 	type GlobalOut = Record<"fresh" | "resumed" | "edited" | "subagent" | "foreign" | "escaped" | "escapedTwice" | "inRepoLink" | "aliased" | "broken" | "cyclic" | "fifo" | "directory" | "unreadable", GlobalTurn> & {
 		runningAsRoot: boolean;
 	};
@@ -1464,6 +1465,36 @@ describe("the user's ~/.agents/AGENTS.md in every turn's first model request", (
 		expect(out().escapedTwice.outcome).toBe("settled");
 		expect(out().escapedTwice.systems[0]).not.toContain("CONTRACT-HOST-SECRET");
 		expect(inRepoLink.systems[0]).toContain("CONTRACT-IN-REPO-LINK");
+	});
+
+	it("names what the turn loaded in one context list: dev3's parts, the global and project files, pi's remainder", () => {
+		const { fresh } = out();
+		expect(fresh.manifests).toHaveLength(1);
+		const items = fresh.manifests[0].items;
+		const system = items.filter((item) => item.section === "system");
+		expect(system.map((item) => item.part)).toEqual(expect.arrayContaining(["pi-base", "protocol", "user-global"]));
+		expect(system.find((item) => item.part === "protocol")?.chars).toBe("CONTRACT-DEV3-PROTOCOL".length);
+		expect(system.find((item) => item.part === "pi-base")?.chars).toBeGreaterThan(0);
+		expect(items.filter((item) => item.section === "instructions").map((item) => item.name)).toEqual(["AGENTS.md"]);
+		expect(items.some((item) => item.section === "tools" && item.name === "read")).toBe(true);
+	});
+
+	it("sends no context list for a subagent's turn, and lists the subagent roles on the parent's", () => {
+		const { subagent } = out();
+		expect(subagent.manifests).toHaveLength(1);
+		expect(subagent.manifests[0].items.filter((item) => item.section === "agents").map((item) => item.name)).toEqual(["worker", "scout"]);
+	});
+
+	it("marks a foreign-code turn's list, without the branch's own files", () => {
+		const [manifest] = out().foreign.manifests;
+		expect(manifest.foreignCode).toBe(true);
+		expect(manifest.items.some((item) => item.section === "instructions" && !item.skipped)).toBe(false);
+	});
+
+	it("lists a global file that could not be read with its reason, and a missing one not at all", () => {
+		const o = out();
+		expect(o.broken.manifests[0].items.some((item) => item.skipped)).toBe(false);
+		expect(o.fifo.manifests[0].items.find((item) => item.skipped)).toMatchObject({ name: "AGENTS.md", skipped: "not a regular file" });
 	});
 
 	it("runs the turn without it when the file is broken, cyclic, a FIFO, a directory or unreadable", () => {

@@ -36,6 +36,7 @@ import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState
 import type { TaskPriority } from "./task-priority";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
+import type { HarnessContextManifest } from "../harness-context";
 import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
@@ -919,6 +920,11 @@ export type AppRPCSchema = {
 			getHarnessConversation: {
 				params: { taskId: string; projectId: string };
 				response: HarnessConversation;
+			};
+			/** What the conversation's newest turn put in the model's context (the Context tab); null before the first turn. */
+			getHarnessContext: {
+				params: { taskId: string; projectId: string };
+				response: HarnessContextManifest | null;
 			};
 			/** dev3 harness accounts (Settings → Accounts), apart from every terminal agent's. Refused while the own harness is off. */
 			listHarnessAccounts: {

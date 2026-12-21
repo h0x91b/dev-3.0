@@ -21,7 +21,7 @@ import { HarnessUnavailableError } from "./runner";
 import { inboxLedgerState, removeInboxMessages } from "./inbox";
 import { LEDGER_FILE, type PlannedRestart, appendLedger, harnessSessionId, latestRun, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, unfinishedRuns, accountReplayBoundary, type HarnessRunRoute } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
-import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
+import type { HarnessConfirmMessage, HarnessEvent, HarnessSystemPart, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestion, HarnessTurnStats } from "../../shared/harness-conversation";
 import type { HarnessQuestionNote } from "./question-note";
@@ -91,7 +91,7 @@ export interface HarnessTaskTurn {
 	trustedExtensions?: TrustedExtensionRef[];
 	/** Approved MCP servers resolved for this turn, and those that could not be (a missing variable): noted in its run-end. */
 	mcp?: { servers: HarnessMcpLaunch[]; secrets: string[]; problems: HarnessMcpProblem[] };
-	appendSystemPrompt?: string[];
+	appendSystemPrompt?: HarnessSystemPart[];
 	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;
 	defaultTools?: string[];

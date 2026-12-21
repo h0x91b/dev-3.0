@@ -1,0 +1,107 @@
+/**
+ * Builds a turn's {@link HarnessContextManifest} from what pi resolved for its session. Pure, and free of pi values,
+ * so the host can test it and the import boundary holds; `turn.ts` feeds it the loader's and session's lists.
+ */
+import { basename } from "node:path";
+import { HARNESS_CONTEXT_DETAIL_CHARS, HARNESS_CONTEXT_MAX_ITEMS, type HarnessContextItem, type HarnessContextManifest } from "../../shared/harness-context";
+import { harnessMcpNamespace } from "../../shared/harness-mcp";
+import type { HarnessSystemPart } from "./protocol";
+
+export interface ContextManifestInput {
+	runId: string;
+	at: string;
+	model?: string;
+	foreignCode?: boolean;
+	/** Instruction files that were not read, and why. */
+	skippedFiles?: readonly { path: string; reason: string }[];
+	/** The session's whole system prompt, as pi sends it. */
+	systemPrompt: string;
+	/** dev3's sections pi appends to it, in order. */
+	appended: readonly HarnessSystemPart[];
+	contextFiles: readonly { path: string; content: string }[];
+	skills: readonly { name: string; description: string; filePath: string }[];
+	tools: readonly { name: string; description?: string; parameters?: unknown; promptGuidelines?: unknown; exposure?: string }[];
+	activeTools: readonly string[];
+	mcpServers: readonly string[];
+	subagentRoles: readonly string[];
+	extensions: readonly { name: string; path?: string }[];
+	/** Text dev3 sends as a conversation message beside the prompt. */
+	messages: readonly HarnessSystemPart[];
+	/** A file's size in bytes, for what loads on use; undefined when it cannot be read. */
+	fileSize?: (path: string) => number | undefined;
+}
+
+/** pi's per-skill listing: a `<skill>` block with its name, description and location. */
+const SKILL_LISTING_OVERHEAD = 60;
+/** Exposures pi keeps out of the request until the agent searches for the tool or calls it from code. */
+const ON_DEMAND_EXPOSURES = new Set(["deferred", "codemode"]);
+
+function clip(text: string | undefined): string | undefined {
+	const flat = text?.replace(/\s+/g, " ").trim();
+	if (!flat) return undefined;
+	return flat.length > HARNESS_CONTEXT_DETAIL_CHARS ? `${flat.slice(0, HARNESS_CONTEXT_DETAIL_CHARS - 1)}…` : flat;
+}
+
+function json(value: unknown): number {
+	if (value === undefined) return 0;
+	try {
+		return JSON.stringify(value)?.length ?? 0;
+	} catch {
+		return 0;
+	}
+}
+
+/** A file pi loads as instructions that is really a memory store; none ships today, but one shows here once added. */
+export function isMemoryFile(path: string): boolean {
+	return /^memory\b/i.test(basename(path)) || /[\\/]memor(y|ies)[\\/]/i.test(path);
+}
+
+export function contextManifest(input: ContextManifestInput): HarnessContextManifest {
+	const items: HarnessContextItem[] = [];
+	let known = 0;
+	for (const { part, text } of input.appended) {
+		known += text.length;
+		items.push({ section: "system", name: part, part, chars: text.length });
+	}
+	for (const file of input.contextFiles) {
+		known += file.content.length;
+		items.push({ section: isMemoryFile(file.path) ? "memory" : "instructions", name: basename(file.path), path: file.path, chars: file.content.length });
+	}
+	for (const file of input.skippedFiles ?? []) {
+		items.push({ section: isMemoryFile(file.path) ? "memory" : "instructions", name: basename(file.path), path: file.path, chars: 0, skipped: file.reason });
+	}
+	for (const skill of input.skills) {
+		const chars = skill.name.length + skill.description.length + skill.filePath.length + SKILL_LISTING_OVERHEAD;
+		known += chars;
+		const body = input.fileSize?.(skill.filePath);
+		items.push({ section: "skills", name: skill.name, path: skill.filePath, detail: clip(skill.description), chars, onDemand: true, ...(body ? { onDemandChars: body } : {}) });
+	}
+	// What is left is pi's own text: its base instructions and the tool list it writes into the prompt.
+	items.unshift({ section: "system", name: "pi-base", part: "pi-base", chars: Math.max(0, input.systemPrompt.length - known) });
+	for (const { part, text } of input.messages) items.push({ section: "system", name: part, part, chars: text.length });
+	for (const role of input.subagentRoles) items.push({ section: "agents", name: role, chars: 0, onDemand: true });
+
+	const active = new Set(input.activeTools);
+	const servers = input.mcpServers.map((name) => ({ name, prefix: `mcp__${harnessMcpNamespace(name)}__` }));
+	for (const tool of input.tools) {
+		if (tool.exposure === "hidden") continue;
+		const onDemand = ON_DEMAND_EXPOSURES.has(tool.exposure ?? "");
+		if (!onDemand && !active.has(tool.name)) continue;
+		const size = tool.name.length + (tool.description?.length ?? 0) + json(tool.parameters) + json(tool.promptGuidelines);
+		const server = servers.find((candidate) => tool.name.startsWith(candidate.prefix));
+		items.push({
+			section: server ? "mcp" : "tools",
+			name: tool.name,
+			detail: clip(tool.description),
+			chars: onDemand ? 0 : size,
+			...(onDemand ? { onDemand: true as const, onDemandChars: size } : {}),
+			...(server ? { group: server.name } : {}),
+		});
+	}
+	// A connected server that offered nothing is still listed, so its silence shows.
+	for (const server of servers) {
+		if (!items.some((item) => item.group === server.name)) items.push({ section: "mcp", name: server.name, group: server.name, chars: 0 });
+	}
+	for (const extension of input.extensions) items.push({ section: "extensions", name: extension.name, ...(extension.path ? { path: extension.path } : {}), chars: 0 });
+	return { runId: input.runId, at: input.at, ...(input.model ? { model: input.model } : {}), ...(input.foreignCode ? { foreignCode: true as const } : {}), items: items.slice(0, HARNESS_CONTEXT_MAX_ITEMS) };
+}
