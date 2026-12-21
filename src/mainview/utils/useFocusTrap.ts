@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
-import { getTabbableOverlayLayerElements } from "./overlay-layers";
+import { getOverlayLayerElements, getTabbableOverlayLayerElements } from "./overlay-layers";
 
 /**
  * Selector for natively-focusable / tabbable elements. Mirrors the common
@@ -30,12 +30,12 @@ function collect(root: HTMLElement): HTMLElement[] {
  * `aria-activedescendant`, so its options are `tabindex="-1"` and it deliberately
  * yields nothing here. See `utils/overlay-layers.ts`.
  */
-function tabbablePanel(container: HTMLElement): HTMLElement[] | null {
+function tabbablePanel(container: HTMLElement): { panel: HTMLElement; rows: HTMLElement[] } | null {
 	const layers = getTabbableOverlayLayerElements().filter((el) => !container.contains(el));
 	const top = layers[layers.length - 1];
 	if (!top) return null;
 	const rows = collect(top);
-	return rows.length > 0 ? rows : null;
+	return rows.length > 0 ? { panel: top, rows } : null;
 }
 
 /**
@@ -46,12 +46,44 @@ function tabbablePanel(container: HTMLElement): HTMLElement[] | null {
  * controls the panel covers.
  */
 function getFocusable(container: HTMLElement): HTMLElement[] {
-	return tabbablePanel(container) ?? collect(container);
+	return tabbablePanel(container)?.rows ?? collect(container);
 }
 
-/** Mounted trap containers, and where each one hands focus back on close. */
-const liveContainers = new Set<HTMLElement>();
+const NON_TEXT_INPUT_TYPES = new Set(["button", "submit", "reset", "checkbox", "radio", "file", "image", "range", "color", "hidden"]);
+
+/** Whether WebKit's default Tab order (macOS Full Keyboard Access off) stops here: it skips buttons and links. */
+function visitedByDefaultTab(el: HTMLElement): boolean {
+	if (el.hasAttribute("tabindex")) return true;
+	if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
+	if (el instanceof HTMLInputElement) return !NON_TEXT_INPUT_TYPES.has(el.type);
+	return el.isContentEditable;
+}
+
+/**
+ * Mounted trap containers, each with its stacking stamp (higher = on top), and where
+ * each one hands focus back on close. The stamp is taken at first render, parent
+ * before child; registration runs in layout effects, child first, so its order is not
+ * the stacking order when an outer and an inner dialog mount in one commit.
+ */
+const liveContainers = new Map<HTMLElement, number>();
+let lastTrapStamp = 0;
 const restoreTargets = new WeakMap<HTMLElement, Element | null>();
+
+/**
+ * The one trap that answers Tab: the innermost one holding focus, else the newest.
+ * Without it, a dialog portalled over another had both traps answer, and the outer
+ * one — seeing focus outside itself — dragged every Tab to the inner one's first row.
+ */
+function owningTrap(): HTMLElement | undefined {
+	const active = document.activeElement;
+	let owner: HTMLElement | undefined;
+	let newest: HTMLElement | undefined;
+	for (const [candidate, stamp] of liveContainers) {
+		if (!newest || stamp > (liveContainers.get(newest) ?? 0)) newest = candidate;
+		if (active && candidate.contains(active) && (!owner || owner.contains(candidate))) owner = candidate;
+	}
+	return owner ?? newest;
+}
 
 /**
  * A dialog that replaced another in the same commit captured an element inside
@@ -73,7 +105,7 @@ function resolveRestoreTarget(target: Element | null): Element | null {
 function focusTakenByAnotherTrap(container: HTMLElement): boolean {
 	const active = document.activeElement;
 	if (!active) return false;
-	for (const other of liveContainers) {
+	for (const other of liveContainers.keys()) {
 		if (other !== container && other.contains(active)) return true;
 	}
 	return false;
@@ -115,13 +147,15 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
 	if (previouslyFocused.current === null) {
 		previouslyFocused.current = document.activeElement;
 	}
+	const stamp = useRef(0);
+	if (stamp.current === 0) stamp.current = ++lastTrapStamp;
 
 	// Layout phase, so a dialog that replaces another in one commit is registered
 	// before the replaced dialog's passive cleanup decides whether to restore focus.
 	useLayoutEffect(() => {
 		const container = ref.current;
 		if (!container) return;
-		liveContainers.add(container);
+		liveContainers.set(container, stamp.current);
 		restoreTargets.set(container, previouslyFocused.current);
 		return () => {
 			liveContainers.delete(container);
@@ -139,8 +173,64 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
 			container.focus();
 		}
 
+		// The Tab this trap let through, while its native move is in flight. A Tab anyone
+		// prevents (this trap's own wrap, a component's handler) moves nothing natively.
+		let nativeTab: KeyboardEvent | null = null;
+
+		/**
+		 * Focus that left what owns the ring: the open panel when there is one, else this
+		 * dialog. Overlay layers and dialogs stacked above this one are not escapes; a
+		 * dialog underneath is — typing there would edit what this one covers.
+		 */
+		function escaped(el: Element | null): boolean {
+			if (!container || !el) return false;
+			const open = tabbablePanel(container);
+			if (open) return !open.panel.contains(el);
+			if (container.contains(el)) return false;
+			if (getOverlayLayerElements().some((layer) => layer.contains(el))) return false;
+			const mine = liveContainers.get(container) ?? 0;
+			for (const [other, stamp] of liveContainers) {
+				if (other !== container && stamp > mine && other.contains(el)) return false;
+			}
+			return true;
+		}
+
+		/** Wrap a Tab that escaped. Native order skipped the dialog's ends to escape, so aim at an end it stops on. */
+		function wrapBack(shift: boolean) {
+			if (!container) return;
+			const focusables = getFocusable(container);
+			const stops = focusables.filter(visitedByDefaultTab);
+			const pool = stops.length > 0 ? stops : focusables;
+			const target = shift ? pool[pool.length - 1] : pool[0];
+			target?.focus();
+			// A hidden or inert target ignores focus(); never leave it on the element that escaped.
+			if (!target || document.activeElement !== target) container.focus();
+		}
+
+		// WebKit's own Tab order skips buttons unless macOS Full Keyboard Access is on, so the
+		// first/last the trap watches can be elements focus never visits — the native move then
+		// leaves the dialog. Catch that and wrap instead. See decisions/2026/12/21/focus-trap-catches-webkit-tab-escape.md
+		function onFocusIn(e: FocusEvent) {
+			if (!nativeTab || nativeTab.defaultPrevented || !escaped(e.target as Element)) return;
+			e.stopPropagation();
+			const { shiftKey } = nativeTab;
+			nativeTab = null;
+			wrapBack(shiftKey);
+		}
+
 		function onKeyDown(e: KeyboardEvent) {
-			if (e.key !== "Tab" || !container) return;
+			if (e.key !== "Tab" || !container || owningTrap() !== container) return;
+			if (!e.defaultPrevented) {
+				nativeTab = e;
+				// No focusin at all when focus leaves the page (to <body> or the browser chrome).
+				setTimeout(() => {
+					if (nativeTab !== e) return;
+					nativeTab = null;
+					if (e.defaultPrevented) return;
+					const active = document.activeElement;
+					if (!active || active === document.body || escaped(active)) wrapBack(e.shiftKey);
+				}, 0);
+			}
 
 			const focusables = getFocusable(container);
 			if (focusables.length === 0) {
@@ -156,7 +246,7 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
 			// An open panel owns the ring. Focus still on its trigger (or anywhere
 			// else in the dialog) is pulled straight into the panel, so the very
 			// first Tab after opening a popover lands on one of its rows.
-			const panel = tabbablePanel(container);
+			const panel = tabbablePanel(container)?.rows;
 			if (panel && !panel.includes(active as HTMLElement)) {
 				e.preventDefault();
 				(e.shiftKey ? last : first).focus();
@@ -188,8 +278,11 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
 
 		// Capture phase so the trap wins regardless of other keydown listeners.
 		document.addEventListener("keydown", onKeyDown, true);
+		document.addEventListener("focusin", onFocusIn, true);
 		return () => {
+			nativeTab = null;
 			document.removeEventListener("keydown", onKeyDown, true);
+			document.removeEventListener("focusin", onFocusIn, true);
 			// Return focus to where the user was before the dialog opened — unless a
 			// dialog that replaced this one already took it.
 			if (shouldRestore.current?.() === false) return;
