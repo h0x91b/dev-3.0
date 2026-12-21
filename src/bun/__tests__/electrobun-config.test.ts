@@ -108,6 +108,23 @@ describe("electrobun packaged Bun runtime", () => {
 	});
 });
 
+describe("electrobun FFI callbacks accept Bun 1.4 cstring arguments", () => {
+	// Bun 1.4 hands `FFIType.cstring` callback arguments over as JS strings, and
+	// `new CString(string)` throws "ptr must be a number" — every renderer→bun RPC
+	// would die. Our patch routes them through ffiCStringToString.
+	// See decisions/2026/12/21/package-bun-1-4-5.md.
+	it("the installed native bindings never wrap a callback argument in new CString", () => {
+		const source = readFileSync(
+			fileURLToPath(new URL("../../../node_modules/electrobun/dist/api/bun/proc/native.ts", import.meta.url)),
+			"utf8",
+		);
+		const code = source.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
+		expect(code).toContain("export function ffiCStringToString(value: unknown): string {");
+		expect(code.match(/new CString\(/g)).toEqual(["new CString("]);
+		expect(code).toContain("const rawMessage = ffiCStringToString(msg).trim();");
+	});
+});
+
 describe("electrobun 3D engines stay out of the bundles", () => {
 	// electrobun/bun re-exports three and @babylonjs/core as namespaces, which no
 	// bundler can tree-shake: 11 MB in the main bundle and the CLI each. Our patch

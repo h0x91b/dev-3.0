@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PACKAGED_BUN_VERSION } from "../../../shared/native-terminal-runtime";
 import { spawn, spawnSync } from "../../spawn";
 import { NativeSessionClient } from "../client";
 import { journalFile, parserStateFile, recordFile, sessionDir, tokenFile } from "../paths";
@@ -123,7 +124,7 @@ async function run(): Promise<void> {
 	let client: NativeSessionClient | null = null;
 
 	console.log(`  info - platform=${process.platform} bun=${Bun.version}`);
-	if (isWindows) check(Bun.version === "1.3.14", "native Windows proof runs on Bun 1.3.14");
+	if (isWindows) check(Bun.version === PACKAGED_BUN_VERSION, `native Windows proof runs on the packaged Bun ${PACKAGED_BUN_VERSION}`);
 
 	try {
 		const started = await start(sessionId, { launch, captureMode: "semantic", timeoutMs: 15_000 });

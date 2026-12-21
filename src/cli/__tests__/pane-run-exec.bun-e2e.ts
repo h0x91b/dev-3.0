@@ -237,14 +237,11 @@ try {
 			}
 		}
 
-		// MEASURED, not assumed: in this environment the runner never starts. The child
-		// bun process produces no output, writes no status and exits non-zero before any
-		// dev3 code runs — %SystemRoot% is missing for it too. So `paneRunShell`'s own
-		// refusal is unobservable HERE and is covered by its unit test instead; what is
-		// observable is that nothing dev3 could do at the lookup would have helped.
+		// MEASURED on Bun 1.4.5: the runner starts without %SystemRoot% and `paneRunShell`
+		// refuses by name (under Bun 1.3.14 the child bun could not start at all).
 		check(
-			!stripped.status.state && stripped.cliExitCode !== 0,
-			`the pane-run process could not start at all without %SystemRoot% (status ${String(stripped.status.state)}, exit ${String(stripped.cliExitCode)})`,
+			stripped.status.state === "failed" && String(stripped.status.detail).includes("SystemRoot") && stripped.cliExitCode !== 0,
+			`without %SystemRoot% the pane run refused by name (status ${String(stripped.status.state)}, exit ${String(stripped.cliExitCode)}, detail ${String(stripped.status.detail)})`,
 		);
 		// The launch dialect IS reached in-process, so its refusal is the assertion that
 		// carries the decision — restoring a PATH fallback turns these two red.

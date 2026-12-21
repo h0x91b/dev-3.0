@@ -7,7 +7,7 @@
  * silent until some build step finally cares about the version, which is exactly
  * why it needs a guard rather than review discipline.
  *
- * `MINIMUM_WINDOWS_CONPTY_BUN_VERSION` is the single baseline: it feeds
+ * `PACKAGED_BUN_VERSION` is the single baseline: it feeds
  * `electrobun.config.ts` `build.bunVersion`, so pinning workflows to it keeps
  * the build toolchain and the packaged runtime identical by construction.
  *
@@ -20,7 +20,7 @@ import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { MINIMUM_WINDOWS_CONPTY_BUN_VERSION } from "../../shared/native-terminal-runtime";
+import { PACKAGED_BUN_VERSION } from "../../shared/native-terminal-runtime";
 import { matchesWindowsScope } from "../../shared/windows-ci-scope";
 
 const WORKFLOWS_DIR = fileURLToPath(new URL("../../../.github/workflows", import.meta.url));
@@ -58,12 +58,12 @@ describe("workflow Bun pins", () => {
 
 	it("pins every workflow to the Bun the app packages", () => {
 		const drifted = bunPins()
-			.filter((pin) => pin.version !== MINIMUM_WINDOWS_CONPTY_BUN_VERSION)
+			.filter((pin) => pin.version !== PACKAGED_BUN_VERSION)
 			.map((pin) => `${pin.workflow}:${pin.line} pins Bun ${pin.version}`);
 
 		expect(
 			drifted,
-			`These jobs would build with a Bun the app does not package (${MINIMUM_WINDOWS_CONPTY_BUN_VERSION}):\n${drifted.join("\n")}`,
+			`These jobs would build with a Bun the app does not package (${PACKAGED_BUN_VERSION}):\n${drifted.join("\n")}`,
 		).toEqual([]);
 	});
 
@@ -90,6 +90,6 @@ describe("workflow Bun pins", () => {
 	});
 
 	it("keeps the baseline a plain release version, never a range or tag", () => {
-		expect(MINIMUM_WINDOWS_CONPTY_BUN_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+		expect(PACKAGED_BUN_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
 	});
 });

@@ -85,7 +85,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.3.14"
+          bun-version: "1.4.5"
 
       # No `bun install`: the script imports only src/shared, so this job stays seconds long
       # in front of four sign-and-notarize cycles.
@@ -249,7 +249,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.3.14"
+          bun-version: "1.4.5"
 
       # `pattern:` IS LOAD-BEARING, not tidiness. This run also carries the Windows proof's
       # artifacts, including the ~400 MB unpacked launch tree; an unfiltered download would

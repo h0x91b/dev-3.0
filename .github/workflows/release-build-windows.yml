@@ -82,7 +82,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.3.14"
+          bun-version: "1.4.5"
 
       # `bun install` costs ~255s on Windows — the one platform where it is worth caching, and
       # the same key the Windows proof job uses on purpose: same lockfile, same runner, one

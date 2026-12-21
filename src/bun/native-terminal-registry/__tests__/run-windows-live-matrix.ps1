@@ -13,7 +13,7 @@
 # screen content). Only the <outdir>\share directory should be pasted back;
 # <outdir>\raw stays on this machine.
 #
-# Prerequisites: repo cloned, `bun install` done, Bun 1.3.14 on PATH.
+# Prerequisites: repo cloned, `bun install` done, the packaged Bun (PACKAGED_BUN_VERSION) on PATH.
 # Log into Claude/Codex beforehand so their TUIs start. Optional targets that
 # are not installed are recorded as skipped, not failed.
 #

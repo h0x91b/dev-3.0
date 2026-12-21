@@ -35,6 +35,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { basename, delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { PACKAGED_BUN_VERSION } from "../../shared/native-terminal-runtime";
 import { spawn, spawnSync } from "../spawn";
 import { NativeSessionClient } from "../native-terminal-registry/client";
 import { isProcessAlive } from "../native-terminal-registry/process-identity";
@@ -303,7 +304,7 @@ async function main(): Promise<SoakSummary> {
 	console.log(`  info - platform=${process.platform}/${process.arch} bun=${Bun.version} runtime=${basename(process.execPath)}`);
 	console.log(`  info - sessions=${sessionCount} reconnects=${reconnectCycles} createStop=${createStopCycles} root=<temp>`);
 	if (isWindows) {
-		check(Bun.version === "1.3.14", "harness", "bun-version", "native Windows soak runs on Bun 1.3.14");
+		check(Bun.version === PACKAGED_BUN_VERSION, "harness", "bun-version", `native Windows soak runs on the packaged Bun ${PACKAGED_BUN_VERSION}`);
 	}
 
 	const sessions: SoakSession[] = [];

@@ -27,7 +27,7 @@ jobs:
       - name: Setup build Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.3.14"
+          bun-version: "1.4.5"
 
       # Windows only, and the asymmetry is the point: the same command in the same run
       # takes 4-5s on ubuntu, 10-36s on macOS and 255s on windows-latest — ~94k files
@@ -289,7 +289,7 @@ jobs:
           echo "mutation killed: the isolation check caught the foreign session's bytes"
 
       # Real-runtime lifecycle regression for the persistent native-session
-      # registry — runs on native Windows + POSIX with the pinned Bun 1.3.14.
+      # registry — runs on native Windows + POSIX with the pinned packaged Bun.
       - name: Native-session registry lifecycle E2E
         if: always()
         run: bun run test:native-registry-e2e
@@ -347,7 +347,7 @@ jobs:
 
       # Seq 1254 single-view adapter parity. Drives the shared backend-neutral
       # parity corpus against the native adapter on native Windows + POSIX with
-      # the pinned Bun 1.3.14 (single-view live + pure scenarios; multi-view
+      # the pinned packaged Bun (single-view live + pure scenarios; multi-view
       # deferred to LAY-003/LAY-004). Expected final line: ALL CHECKS PASSED.
       # Completes in ~20s; the step timeout turns a future non-exiting run into a
       # fast, obvious failure instead of eating the job's whole 20-minute budget.
@@ -391,8 +391,8 @@ jobs:
           path: ${{ runner.temp }}\dev3-windows-shell-matrix\
 
       # Seq 1228 live-parser proof. Gates ONLY the deferred path; `callback`
-      # mode is printed as evidence and is EXPECTED to fail on Windows
-      # Bun 1.3.14 (the preserved seq 1185 reproduction, decision 146).
+      # mode is printed as evidence: it failed on Windows Bun 1.3.14 (the
+      # preserved seq 1185 reproduction, decision 146) and passed once on 1.4.5.
       - name: Live-parser regression probe (callback vs deferred)
         if: always()
         run: bun src/bun/native-terminal-registry/regression-probe.ts both
@@ -430,7 +430,7 @@ jobs:
       - name: Setup build Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.3.14"
+          bun-version: "1.4.5"
 
       # Same 255s-on-Windows install as the matrix job above, paid a second time in
       # parallel, so both jobs have to be cached or the gate's duration does not move.
@@ -555,7 +555,7 @@ jobs:
       - name: Setup build Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.3.14"
+          bun-version: "1.4.5"
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install

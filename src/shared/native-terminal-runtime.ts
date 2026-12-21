@@ -2,6 +2,9 @@ import { statSync } from "node:fs";
 import { resolve } from "node:path";
 
 export const MINIMUM_WINDOWS_CONPTY_BUN_VERSION = "1.3.14";
+/** The Bun the app packages and every CI job builds with; at or above the ConPTY floor.
+ * decisions/2026/12/21/package-bun-1-4-5.md */
+export const PACKAGED_BUN_VERSION = "1.4.5";
 export const NATIVE_TERMINAL_HOST_READY_MARKER = "DEV3_PACKAGED_DETACHED_HOST_OK" as const;
 
 export interface NativeTerminalHostIdentity {
