@@ -119,3 +119,8 @@ export function resetExtraAgentExitStateForTests(): void {
 	for (const key of [...pending.keys()]) dropPending(key, () => true);
 	lastTurn.clear();
 }
+
+/** A pane's latest hook-reported turn event, read-only (`dev3 task watch`). */
+export function paneTurnReport(taskId: string, paneId: string): TurnReport | null {
+	return lastTurn.get(exitKey(taskId, paneId)) ?? null;
+}

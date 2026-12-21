@@ -29,6 +29,7 @@ import { SELF_COMPLETION_HINT, buildTaskShowJson, describeTaskEpic, describeTask
 import { exitEpicRequestFailed } from "./epic";
 import { withBooleanFlags } from "./spaces";
 import { dependencyIds, formatDependencyRefs, type ResolvedDependency, type TaskDependencyInfo } from "../../shared/task-dependencies";
+import { handleTaskWatch } from "./task-watch";
 
 // Statuses that destroy the worktree + terminal are never a direct CLI move.
 // Both become a blocking approval request the user answers in the app, so an
@@ -1678,6 +1679,8 @@ export async function handleTask(
 			return hibernateTaskCommand(args, socketPath, context);
 		case "wake":
 			return wakeTaskCommand(args, socketPath, context);
+		case "watch":
+			return handleTaskWatch(args, socketPath, context);
 		case "list":
 			// Alias: the enumerate command lives under the plural `tasks list`.
 			// `task list` is a natural mistype, so forward it transparently.
@@ -1685,7 +1688,7 @@ export async function handleTask(
 		default:
 			exitUsage(
 				`Unknown subcommand: task ${subcommand || "(none)"}` +
-				"\nAvailable: task show, task create, task update, task move, task open, task terminal-backend, task hibernate, task wake",
+				"\nAvailable: task show, task create, task update, task move, task open, task terminal-backend, task hibernate, task wake, task watch",
 			);
 	}
 }
