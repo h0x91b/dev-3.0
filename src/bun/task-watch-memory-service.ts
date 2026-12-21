@@ -9,6 +9,7 @@ import {
 	type WatchTargetMemory,
 } from "../shared/task-watch-memory";
 import { getTaskTitle, parentTaskIdOf, type Project, type Task, type TaskStatus } from "../shared/types";
+import { formatTaskRef } from "../shared/task-refs";
 import { resolveTaskAcrossProjects, resolveTaskFromParams, taskNotFoundError } from "./cli-socket/task-resolution";
 import { watchEventsFor } from "./task-watch-events";
 import { loadWatchMemory, mutateWatchMemory } from "./task-watch-memory";
@@ -32,6 +33,8 @@ export interface WatchRefs {
 	targetRef?: string;
 	/** Board a bare `seq:N` target resolves on; absent = search every board. */
 	targetProjectId?: string;
+	/** The task whose agent asks (its worktree, or the native tool's own task). A write must come from the parent itself. */
+	requesterTaskId?: string;
 }
 
 /** An op as a caller sends it; the service fills baselines and event versions from what it observes. */
@@ -133,6 +136,9 @@ export async function readWatchMemoryTarget(refs: WatchRefs, nowMs: number = Dat
 /** Apply one op for the parent on one target, under the memory file's lock. */
 export async function applyWatchMemory(refs: WatchRefs, op: WatchMemoryRequestOp, nowMs: number = Date.now()): Promise<WatchMemoryApplyView> {
 	const parent = await resolveParent(refs.parentRef);
+	if (refs.requesterTaskId && refs.requesterTaskId !== parent.task.id) {
+		throw new WatchMemoryError(`A task writes only its own watch memory; ${formatTaskRef(parent.task.seq)} is another task. Drop --parent.`);
+	}
 	const target = await resolveTarget(refs, parent.task);
 	const isChild = parentTaskIdOf(target.task) === parent.task.id;
 	const observed = await watchEventsFor(target.project, target.task);

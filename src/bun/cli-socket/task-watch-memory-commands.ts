@@ -61,6 +61,7 @@ function readRefs(params: Record<string, unknown>): WatchRefs {
 		parentRef: typeof params.parentTaskId === "string" ? params.parentTaskId : "",
 		...(typeof params.taskId === "string" ? { targetRef: params.taskId } : {}),
 		...(typeof params.projectId === "string" && params.projectId ? { targetProjectId: params.projectId } : {}),
+		...(typeof params.sourceTaskId === "string" && params.sourceTaskId ? { requesterTaskId: params.sourceTaskId } : {}),
 	};
 }
 

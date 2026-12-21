@@ -56,14 +56,17 @@ describe("dev3 task watch — memory subcommands", () => {
 		expect(mockSend).toHaveBeenCalledWith(SOCKET, "taskWatch.memory.apply", {
 			parentTaskId: CTX.taskId, taskId: "seq:12", projectId: "proj-001",
 			op: { kind: "follow", expectation: "contract by 15:00", nextAction: undefined },
+			sourceTaskId: CTX.taskId,
 		});
 		expect(stdout).toContain("Watching: <seq:12> API lane · followed");
 	});
 
-	it("a qualified seq and a full id search every board; --parent names another watcher", async () => {
+	it("a qualified seq searches every board; a write always carries the worktree's own task", async () => {
 		mockSend.mockResolvedValue(ok());
 		await WATCH_MEMORY_SUBCOMMANDS.unfollow(args(["seq:a1c9fe4e/7"], { parent: "seq:5" }), SOCKET, CTX);
-		expect(mockSend.mock.calls[0][2]).toEqual({ parentTaskId: "seq:5", taskId: "seq:a1c9fe4e/7", op: { kind: "unfollow" } });
+		expect(mockSend.mock.calls[0][2]).toEqual({ parentTaskId: "seq:5", taskId: "seq:a1c9fe4e/7", op: { kind: "unfollow" }, sourceTaskId: CTX.taskId });
+		await WATCH_MEMORY_SUBCOMMANDS.unfollow(args(["seq:a1c9fe4e/7"], { parent: "seq:5" }), SOCKET, null);
+		expect(mockSend.mock.calls[1][2]).toEqual({ parentTaskId: "seq:5", taskId: "seq:a1c9fe4e/7", op: { kind: "unfollow" } });
 	});
 
 	it("outside a worktree without --parent it explains instead of guessing", async () => {

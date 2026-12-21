@@ -73,6 +73,13 @@ describe("task watch memory service", () => {
 		expect(peer).toMatchObject({ relation: "other", record: { follow: "explicit", projectId: OTHER.id, taskId: PEER }, overlay: { follow: "explicit", expectation: "ship the API" } });
 	});
 
+	it("lets a task write only its own memory, but read another's", async () => {
+		await applyWatchMemory({ parentRef: COORD, targetRef: "seq:3", requesterTaskId: COORD }, { kind: "follow" });
+		await expect(applyWatchMemory({ parentRef: COORD, targetRef: "seq:3", requesterTaskId: PEER }, { kind: "forget" })).rejects.toThrow(/only its own watch memory/);
+		await expect(applyWatchMemory({ parentRef: "seq:1", targetRef: "seq:2", requesterTaskId: CHILD }, { kind: "unfollow" })).rejects.toThrow(/only its own/);
+		expect((await readWatchMemoryTarget({ parentRef: COORD, targetRef: "seq:3", requesterTaskId: PEER })).record).toMatchObject({ follow: "explicit" });
+	});
+
 	it("refuses to watch itself and an unknown parent", async () => {
 		await expect(applyWatchMemory({ parentRef: COORD, targetRef: COORD }, { kind: "follow" })).rejects.toThrow(/cannot watch itself/);
 		await expect(applyWatchMemory({ parentRef: "seq:99", targetRef: "seq:2" }, { kind: "follow" })).rejects.toThrow(/not found/);

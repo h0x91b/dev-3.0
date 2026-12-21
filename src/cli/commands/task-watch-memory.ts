@@ -93,7 +93,8 @@ export function describeWatch(result: Pick<ApplyResult, "target" | "relation" | 
 }
 
 async function apply(args: ParsedArgs, socketPath: string, context: CliContext | null, usage: string, op: Record<string, unknown>, verb: string): Promise<void> {
-	const params = { parentTaskId: parentRef(args, context), ...targetParams(args, context, usage), op };
+	// The worktree's own task signs every write, so --parent cannot write another task's memory.
+	const params = { parentTaskId: parentRef(args, context), ...targetParams(args, context, usage), op, ...(context?.taskId ? { sourceTaskId: context.taskId } : {}) };
 	const resp = await sendRequest(socketPath, "taskWatch.memory.apply", params);
 	if (!resp.ok) exitError(resp.error || "Task watch memory update failed");
 	const result = resp.data as ApplyResult;
@@ -240,5 +241,6 @@ export const WATCH_MEMORY_HELP_LINES = [
 	"ack <task> <event>[@<version>]... | --all   Acknowledge events; a changed version shows up again.",
 	"show <task>          This task's memory and the overlay on what dev3 observes now.",
 	"forget <task>        Drop everything this task remembers about it.",
-	"<when>: 30m, 2h, 1h30m, 14:00, 06:00Z or an ISO time. --parent <task> acts for another watching task.",
+	"<when>: 30m, 2h, 1h30m, 14:00, 06:00Z or an ISO time.",
+	"--parent <task>      Read another task's memory; writes are only allowed from outside any task worktree.",
 ];
