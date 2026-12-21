@@ -55,6 +55,16 @@ describe("newestPerGptClass", () => {
 		expect(newestPerGptClass([{ provider: "a", id: "x", name: "GPT-6 Sol" }, { provider: "b", id: "y", name: "GPT-6.0 Sol" }])[0].provider).toBe("a");
 	});
 
+	it("takes a Bedrock account's first-listed profile of a class, not the bare id that shares the plain name", () => {
+		const bedrock = (id: string, name: string) => ({ provider: "amazon-bedrock", id, name });
+		const listed = [
+			bedrock("global.openai.gpt-6.2-astra", "GPT-6.2 Astra (Global)"),
+			bedrock("us.openai.gpt-6.2-astra", "GPT-6.2 Astra (US)"),
+			bedrock("openai.gpt-6.2-astra", "GPT-6.2 Astra"),
+		];
+		expect(ids(newestPerGptClass(listed))).toEqual(["global.openai.gpt-6.2-astra"]);
+	});
+
 	it("is empty for an account without class models", () => {
 		expect(newestPerGptClass([model("gpt-5.5"), model("claude-opus-5-5")])).toEqual([]);
 	});

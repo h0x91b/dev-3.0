@@ -6,6 +6,7 @@
  * so tasks, panes, resume, restart and scheduled launches carry it unchanged;
  * `findAgentConfig` turns it back into the preset with that model.
  */
+import { BEDROCK_GEOS } from "./llm-provider";
 import { MODEL_RELEASE_DATES } from "./model-release-dates";
 import type { AgentConfiguration, CodingAgent } from "./types";
 
@@ -116,10 +117,10 @@ export function dev3ModelOrder<T extends LiveModel>(models: readonly T[], startu
  *  knows for any member, models inside one by version number. A model dev3 has
  *  never heard of still lands on top of its family instead of at the bottom. */
 export function sortLiveModelsNewestFirst(models: readonly LiveModel[]): LiveModel[] {
-	const familyOf = (model: LiveModel) => model.id.replace(/\d.*$/, "");
+	const familyOf = (model: LiveModel) => bedrockParts(model).base.replace(/\d.*$/, "");
 	const familyDate = new Map<string, string>();
 	for (const model of models) {
-		const date = MODEL_RELEASE_DATES[model.id] ?? "";
+		const date = MODEL_RELEASE_DATES[bedrockParts(model).base] ?? "";
 		const family = familyOf(model);
 		if (date > (familyDate.get(family) ?? "")) familyDate.set(family, date);
 	}
@@ -127,7 +128,28 @@ export function sortLiveModelsNewestFirst(models: readonly LiveModel[]): LiveMod
 		const byFamily = (familyDate.get(familyOf(b)) ?? "").localeCompare(familyDate.get(familyOf(a)) ?? "");
 		if (byFamily !== 0) return byFamily;
 		if (familyOf(a) !== familyOf(b)) return familyOf(a).localeCompare(familyOf(b));
-		const byVersion = compareVersionsDesc(versionParts(a.id), versionParts(b.id));
-		return byVersion !== 0 ? byVersion : a.name.localeCompare(b.name);
+		const byVersion = compareVersionsDesc(versionParts(bedrockParts(a).base), versionParts(bedrockParts(b).base));
+		if (byVersion !== 0) return byVersion;
+		const byGeo = bedrockGeoRank(bedrockParts(a).geo) - bedrockGeoRank(bedrockParts(b).geo);
+		return byGeo !== 0 ? byGeo : a.name.localeCompare(b.name);
 	});
+}
+
+const BEDROCK_PROVIDER = "amazon-bedrock";
+
+/** A Bedrock id as `[<geo>.]<vendor>.<model>`: `global.anthropic.claude-opus-5-5` is `claude-opus-5-5` in `global`. */
+function bedrockParts(model: LiveModel): { base: string; geo: string | null } {
+	if (model.provider !== BEDROCK_PROVIDER) return { base: model.id, geo: null };
+	const match = model.id.match(/^(?:([a-z]+)\.(?=[a-z][a-z-]*\.))?[a-z][a-z-]*\.(.+)$/);
+	return match ? { base: match[2], geo: match[1] ?? null } : { base: model.id, geo: null };
+}
+
+/**
+ * dev3's geo order first (`global` leads), then any other geo, then the bare foundation-model id: current Claude
+ * models refuse on-demand calls without an inference profile, and an SCP may allow only one geo.
+ */
+function bedrockGeoRank(geo: string | null): number {
+	if (geo === null) return BEDROCK_GEOS.length + 1;
+	const at = (BEDROCK_GEOS as readonly string[]).indexOf(geo);
+	return at >= 0 ? at : BEDROCK_GEOS.length;
 }
