@@ -515,3 +515,63 @@ describe("growList", () => {
 		}
 	});
 });
+
+describe("Select — preferPrefixMatch", () => {
+	const profiles = [
+		{ value: "my-prod", label: "my-prod" },
+		{ value: "prod", label: "prod" },
+		{ value: "prod-admin", label: "prod-admin" },
+		{ value: "staging", label: "staging" },
+	];
+	function renderProfiles(onChange: (v: string) => void, prefer = true) {
+		render(
+			<Select
+				value=""
+				options={profiles}
+				allowCustom
+				preferPrefixMatch={prefer}
+				searchLabel="Profile"
+				onChange={onChange}
+			/>,
+		);
+	}
+
+	it("commits the first row starting with the typed text on Enter", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		renderProfiles(onChange);
+		await user.click(screen.getByRole("button"));
+		await user.type(screen.getByRole("combobox", { name: "Profile" }), "stag");
+		const field = screen.getByRole("combobox", { name: "Profile" });
+		expect(field).toHaveAttribute("aria-activedescendant", screen.getByRole("option", { name: "staging" }).id);
+		await user.keyboard("{Enter}");
+		expect(onChange).toHaveBeenCalledWith("staging");
+	});
+
+	it("prefers an exact name over an earlier row that only contains it", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		renderProfiles(onChange);
+		await user.click(screen.getByRole("button"));
+		await user.type(screen.getByRole("combobox", { name: "Profile" }), "PROD{Enter}");
+		expect(onChange).toHaveBeenCalledWith("prod");
+	});
+
+	it("still commits the typed text when no row starts with it", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		renderProfiles(onChange);
+		await user.click(screen.getByRole("button"));
+		await user.type(screen.getByRole("combobox", { name: "Profile" }), "rod-ad{Enter}");
+		expect(onChange).toHaveBeenCalledWith("rod-ad");
+	});
+
+	it("keeps the typed text without the option", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		renderProfiles(onChange, false);
+		await user.click(screen.getByRole("button"));
+		await user.type(screen.getByRole("combobox", { name: "Profile" }), "stag{Enter}");
+		expect(onChange).toHaveBeenCalledWith("stag");
+	});
+});

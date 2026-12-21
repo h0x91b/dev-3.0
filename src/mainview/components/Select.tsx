@@ -333,6 +333,7 @@ function Select({
 	inlineSearch,
 	matchOn = "labelAndValue",
 	allowCustom,
+	preferPrefixMatch,
 	placeholder,
 	searchPlaceholder,
 	searchLabel,
@@ -369,6 +370,10 @@ function Select({
 	/** Let the typed text commit as the value, so a list the app shipped never
 	 *  caps what the user can enter (model ids, modes, budgets). */
 	allowCustom?: boolean;
+	/** For a creatable list where a partial name is rarely meant (AWS profiles):
+	 *  while typing, highlight the exact match, else the first row starting with
+	 *  the query, so Enter takes it. Typed text still commits when none does. */
+	preferPrefixMatch?: boolean;
 	/** Trigger text when nothing is selected. */
 	placeholder?: string;
 	searchPlaceholder?: string;
@@ -425,6 +430,18 @@ function Select({
 	const unfilteredSelectedIndex = (currentCustom ? [currentCustom, ...options] : options).findIndex((o) => o.value === value);
 	const selected = declared ?? currentCustom;
 
+	/** Row to highlight for a fresh query: a creatable list highlights nothing
+	 *  unless `preferPrefixMatch` finds a row the query names. */
+	function typingActiveIndex(q: string): number {
+		if (!allowCustom) return 0;
+		if (!preferPrefixMatch) return -1;
+		const needle = q.trim().toLowerCase();
+		const rows = withSearch && needle ? options.filter((o) => looseIncludes(matchText(o), needle)) : options;
+		const names = (o: SelectOption) => [o.value.toLowerCase(), o.label.toLowerCase()];
+		const exact = rows.findIndex((o) => names(o).includes(needle));
+		return exact >= 0 ? exact : rows.findIndex((o) => names(o).some((n) => n.startsWith(needle)));
+	}
+
 	const seeding = useRef(false);
 	useEffect(() => {
 		seeding.current = false;
@@ -466,7 +483,7 @@ function Select({
 		// instead of taking the first row. While typing, the in-panel rule
 		// applies: a creatable list highlights nothing.
 		if (!text.trim()) setActiveIndex(unfilteredSelectedIndex);
-		else setActiveIndex(allowCustom ? -1 : 0);
+		else setActiveIndex(typingActiveIndex(text));
 		if (!open) {
 			setOpen(true);
 			onOpen?.();
@@ -717,7 +734,7 @@ function Select({
 						// A creatable field highlights nothing while typing: pre-highlighting
 						// the first match makes Enter take a shipped option over the value
 						// the user is in the middle of writing.
-						onQueryChange: (q) => { setQuery(q); setActiveIndex(allowCustom ? -1 : 0); },
+						onQueryChange: (q) => { setQuery(q); setActiveIndex(q.trim() ? typingActiveIndex(q) : allowCustom ? -1 : 0); },
 						onKeyDown: handleSearchKeyDown,
 					} : undefined}
 				/>

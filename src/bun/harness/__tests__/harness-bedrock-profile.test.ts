@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { awsFileStyle, bedrockProfileEnv, mergeAwsProfiles, parseAwsProfiles } from "../../../shared/aws-profiles";
 import { listAwsProfiles } from "../../aws-profiles";
-import type { HarnessSignInHandlers, HarnessSignInResult } from "../account-worker";
+import { harnessWorkerEnv, type HarnessSignInHandlers, type HarnessSignInResult, piOnlyEnvKeys } from "../account-worker";
 import { bedrockWorkerEnv, listHarnessAccounts } from "../accounts";
 import { bashEnv } from "../turn";
 import { HarnessSignIns, type SignInWorker } from "../sign-in";
@@ -262,5 +262,21 @@ describe("the agent's bash env", () => {
 		// The user's own shell had one: harnessToolEnv hands it back through taskEnv, and it wins.
 		expect(bashEnv(shell, { taskEnv: { AWS_CONFIG_FILE: "/home/.aws/mine" }, taskEnvUnset: ["AWS_CONFIG_FILE"] }).AWS_CONFIG_FILE).toBe("/home/.aws/mine");
 		expect(bashEnv(shell, { taskEnv: {} }).AWS_CONFIG_FILE).toBe("/bedrock/only");
+	});
+});
+
+describe("the Bedrock transport", () => {
+	it("forces HTTP/1.1 in every worker, over the account's own env", () => {
+		// Bun's node:http2 client drops Bedrock streams in bursts; HTTP/1.1 does not.
+		expect(harnessWorkerEnv({ PATH: "/bin" }, undefined, "/a").AWS_BEDROCK_FORCE_HTTP1).toBe("1");
+		expect(harnessWorkerEnv({ PATH: "/bin" }, { AWS_BEDROCK_FORCE_HTTP1: "0" }, "/a").AWS_BEDROCK_FORCE_HTTP1).toBe("1");
+	});
+
+	it("keeps the switch and the account's AWS files out of the agent's shell", () => {
+		expect(piOnlyEnvKeys({ AWS_CONFIG_FILE: "/f", OPENAI_BASE_URL: "http://proxy" })).toEqual(["AWS_CONFIG_FILE", "AWS_BEDROCK_FORCE_HTTP1"]);
+		const worker = harnessWorkerEnv({ PATH: "/bin" }, { AWS_CONFIG_FILE: "/f" }, "/a");
+		const shell = bashEnv(worker, { taskEnv: {}, taskEnvUnset: piOnlyEnvKeys({ AWS_CONFIG_FILE: "/f" }) });
+		expect(shell).not.toHaveProperty("AWS_BEDROCK_FORCE_HTTP1");
+		expect(shell).not.toHaveProperty("AWS_CONFIG_FILE");
 	});
 });

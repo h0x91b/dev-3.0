@@ -101,6 +101,18 @@ function definedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 }
 
 /**
+ * Bedrock streams over HTTP/1.1: Bun's `node:http2` client drops ConverseStream requests in bursts ("http2 request did
+ * not get a response"), whatever the profile or thread; HTTP/1.1 never failed. See the `bedrock-http1-transport` record.
+ */
+export const BEDROCK_TRANSPORT_ENV: Readonly<Record<string, string>> = Object.freeze({ AWS_BEDROCK_FORCE_HTTP1: "1" });
+
+/** Variables pi reads that the agent's own shell must not inherit. */
+export function piOnlyEnvKeys(accountEnv: Record<string, string> | undefined): string[] {
+	const files = Object.keys(accountEnv ?? {}).filter((key) => (AWS_FILE_ENV_KEYS as readonly string[]).includes(key));
+	return [...files, ...Object.keys(BEDROCK_TRANSPORT_ENV)];
+}
+
+/**
  * Worker env (design n1): dev3's env without any provider credential, then the account's, then what the harness forces.
  * A dev3 account is exactly its auth.json: a key in the user's shell must never sign a turn in (H8 item 1).
  */
@@ -111,7 +123,7 @@ export function harnessWorkerEnv(
 ): Record<string, string> {
 	const env = withoutUserCredentials(definedEnv(baseEnv));
 	// jiti would otherwise run its transform cache under $TMPDIR, which nothing hashes, instead of an extension's source.
-	return { ...env, ...accountEnv, PI_CODING_AGENT_DIR: agentDir, ...PI_PRIVACY_ENV, JITI_FS_CACHE: "false" };
+	return { ...env, ...accountEnv, ...BEDROCK_TRANSPORT_ENV, PI_CODING_AGENT_DIR: agentDir, ...PI_PRIVACY_ENV, JITI_FS_CACHE: "false" };
 }
 
 /**
@@ -199,7 +211,7 @@ export class HarnessAccountWorker {
 			agentDir: options.agentDir,
 			quickjsWasmPath: options.quickjsWasmPath,
 			toolEnv: harnessToolEnv(options.baseEnv ?? process.env),
-			piOnlyEnvKeys: Object.keys(options.accountEnv ?? {}).filter((key) => (AWS_FILE_ENV_KEYS as readonly string[]).includes(key)),
+			piOnlyEnvKeys: piOnlyEnvKeys(options.accountEnv),
 		};
 		this.worker = new Worker(options.workerPath, {
 			name: "dev3-harness",

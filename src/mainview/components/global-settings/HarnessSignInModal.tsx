@@ -169,6 +169,7 @@ function AwsProfileForm({ onAnswer, t }: { onAnswer: (value: string, env: Record
 					options={profiles.map((p) => ({ value: p.name, label: p.name }))}
 					onChange={pick}
 					allowCustom
+					preferPrefixMatch
 					privateValues
 					placeholder={list ? t("harnessSignIn.awsProfileChoose") : t("harnessSignIn.awsProfilesLoading")}
 					searchPlaceholder={t("harnessSignIn.awsProfileSearch")}
