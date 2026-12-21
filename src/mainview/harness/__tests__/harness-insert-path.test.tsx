@@ -1,0 +1,87 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { HarnessConversation } from "../../../shared/harness-conversation";
+import HarnessConversationView from "../../components/HarnessConversationView";
+import { I18nProvider } from "../../i18n";
+import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
+import { requestTerminalPaste, terminalPasteTarget } from "../../terminal-paste-request";
+import { _resetComposerMemory } from "../HarnessComposer";
+
+const request = vi.hoisted(() => ({
+	getHarnessConversation: vi.fn(),
+	listHarnessModels: vi.fn(),
+	listHarnessSkills: vi.fn(),
+	listExtensions: vi.fn(),
+	getHarnessUsage: vi.fn(),
+	readHarnessImage: vi.fn(async () => ({ dataUrl: null })),
+}));
+vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
+vi.mock("../../toast", () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
+
+installImmediateIntersectionObserver();
+
+const choice = { accountId: "acc-1", model: { provider: "fake", id: "fake" }, thinkingLevel: null };
+
+function conversation(over: Partial<HarnessConversation> = {}): HarnessConversation {
+	return {
+		messages: [],
+		truncated: false,
+		runningRunId: null,
+		runningMessage: null,
+		runStarts: {},
+		runStats: {},
+		interrupted: false,
+		newerVersion: false,
+		queued: 0,
+		queue: { items: [], together: true, held: false, waitsFor: null },
+		question: null,
+		approval: null,
+		extensionFailure: null,
+		unsentTurn: null,
+		composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice },
+		...over,
+	};
+}
+
+async function renderView({ hibernated = false } = {}) {
+	render(
+		<I18nProvider>
+			<HarnessConversationView projectId="p1" taskId="t1" navigate={vi.fn()} hibernated={hibernated} />
+		</I18nProvider>,
+	);
+	await screen.findByTestId("harness-composer");
+	return screen.getByTestId("harness-composer-input") as HTMLTextAreaElement;
+}
+
+const insert = (text: string, taskId = "t1") => act(() => requestTerminalPaste(terminalPasteTarget("p1", taskId), text));
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	_resetComposerMemory();
+	request.getHarnessConversation.mockResolvedValue(conversation());
+	request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake", name: "Fake" }]);
+	request.listHarnessSkills.mockResolvedValue([]);
+	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [] });
+	request.getHarnessUsage.mockResolvedValue({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0 });
+});
+
+describe("the file explorer's Insert path on a dev3 chat", () => {
+	it("types the path at the caret, spaced from the word before it, and focuses the box", async () => {
+		const input = await renderView();
+		fireEvent.change(input, { target: { value: "look at please" } });
+		input.setSelectionRange(7, 7);
+		insert("src/app.ts ");
+		expect(input.value).toBe("look at src/app.ts  please");
+		input.setSelectionRange(input.value.length, input.value.length);
+		insert("README.md ");
+		expect(input.value).toBe("look at src/app.ts  please README.md ");
+		await waitFor(() => expect(document.activeElement).toBe(input));
+	});
+
+	it("ignores a path meant for another task, and one sent while the task is hibernated", async () => {
+		const input = await renderView({ hibernated: true });
+		insert("src/app.ts ");
+		insert("src/other.ts ", "t2");
+		expect(input.value).toBe("");
+	});
+});

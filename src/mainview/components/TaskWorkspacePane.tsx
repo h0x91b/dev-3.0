@@ -185,14 +185,24 @@ function TaskWorkspacePane({
 								}}
 							/>
 						) : (
-							<HarnessConversationView
+							// Same explorer as a terminal task's; no yazi, which needs a terminal. Insert path reaches the composer.
+							<TerminalCompanion
 								projectId={projectId}
 								taskId={taskId}
-								navigate={navigate}
-								hibernated={task?.hibernated === true}
-								review={task?.review}
-								onWake={async () => dispatch({ type: "updateTask", task: await api.request.wakeDev3Task({ projectId, taskId }) })}
-							/>
+								rootLabel={task?.branchName ?? task?.title ?? ""}
+								enabled={!immersive && !isNarrow && !!task?.worktreePath}
+								rootSectionLabel={task?.branchName ?? undefined}
+								onEditFolders={() => navigate({ screen: "project-settings", projectId, tab: "project" })}
+							>
+								<HarnessConversationView
+									projectId={projectId}
+									taskId={taskId}
+									navigate={navigate}
+									hibernated={task?.hibernated === true}
+									review={task?.review}
+									onWake={async () => dispatch({ type: "updateTask", task: await api.request.wakeDev3Task({ projectId, taskId }) })}
+								/>
+							</TerminalCompanion>
 						)}
 					</div>
 				)}

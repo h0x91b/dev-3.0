@@ -20,6 +20,7 @@ import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChi
 import type { HarnessTurnEnd } from "./useHarnessConversation";
 import { admitImages, base64Bytes, hasFiles, filesOf, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
 import type { StrayDropPlace } from "./stray-drop";
+import { subscribeTerminalPaste } from "../terminal-paste-request";
 import { chipText, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage, windowRefusal } from "./composer-pastes";
 import { AttachmentTray } from "./AttachmentTray";
 import { chatTextScaleStyle, useChatTextScale } from "./chat-text-size";
@@ -718,6 +719,26 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	}, [choice?.accountId]);
 
 	const writable = !!choice && !newerVersion && !hibernated;
+
+	// The file explorer's Insert path: a dev3 task has no terminal, so the path lands here, at the caret.
+	const insertPath = useRef<(inserted: string) => void>(() => {});
+	insertPath.current = (inserted) => {
+		const input = inputRef.current;
+		if (!input || !writable) return;
+		const current = textRef.current;
+		const start = Math.min(input.selectionStart ?? current.length, current.length);
+		const end = Math.min(input.selectionEnd ?? start, current.length);
+		const before = current.slice(0, start);
+		const piece = (before && !/\s$/.test(before) ? " " : "") + inserted;
+		const caretAt = start + piece.length;
+		updateText(before + piece + current.slice(end));
+		setCaret(caretAt);
+		requestAnimationFrame(() => {
+			input.focus();
+			input.setSelectionRange(caretAt, caretAt);
+		});
+	};
+	useEffect(() => subscribeTerminalPaste(taskId, (inserted) => insertPath.current(inserted)), [taskId]);
 
 	const wake = async () => {
 		if (!onWake || waking) return;
