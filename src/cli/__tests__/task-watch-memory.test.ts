@@ -133,7 +133,7 @@ describe("dev3 task watch — memory subcommands", () => {
 
 	it("an unknown watch subcommand lists the available ones", async () => {
 		await expect(handleTask("watch", args(["frob"]), SOCKET, CTX)).rejects.toThrow("exit 3");
-		expect(stderr).toContain("task watch follow, unfollow, set, snooze, unsnooze, ack, forget, show");
+		expect(stderr).toContain("task watch list, task watch follow, task watch unfollow, task watch set, task watch snooze");
 	});
 
 	it("is documented under dev3 task watch --help", () => {

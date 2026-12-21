@@ -11,9 +11,11 @@ Coordinators lose track of what they asked delegated tasks to do, when to look a
 - At 200 targets only ack-only records are evicted; anything carrying a follow, memo, hold, next check or snooze makes the write fail with a `forget` hint. A file that does not parse is never overwritten.
 - Text is a memo: ≤ 280 chars, one line, framed as a note in every output. Nothing in dev3 acts on it.
 - One host API (`src/bun/task-watch-memory-service.ts`) serves the socket and the native tool; `onWatchMemoryChanged` lets the wake lane re-arm without polling.
+- Only the parent writes its memory: the CLI signs writes with its worktree's task (`sourceTaskId`), the service refuses a write whose requester is another task. Reads of another parent's memory are allowed.
+- `taskWatch.snapshot` reads memory for the parent `loadTaskWatchSnapshot` resolved (`watchMemory` callback), adds followed tasks, hides muted ones unless `--all`, and `annotateWatchSnapshot` overlays `item.memory`, re-counting and re-sorting by `needsAttention` (unacked-and-not-snoozed, or next check due).
 
 ## Risks
-Memory of a parent that is completed stays on disk (a few KB); there is no cleanup yet. Events come from the snapshot lane; if it changes an event id scheme, old acks simply stop matching (the event shows as unacknowledged again), which errs on the side of showing.
+The writer check trusts `sourceTaskId` like every other dev3 socket call: a process on the machine can still forge it. Memory of a parent that is completed stays on disk (a few KB); there is no cleanup yet. Events come from the snapshot lane; if it changes an event id scheme, old acks simply stop matching (the event shows as unacknowledged again), which errs on the side of showing.
 
 ## Alternatives considered
 Fields on `Task` in `tasks.json`: every watch edit would contend on the busiest file and leak parent-private memory into the child's record. One global file: one lock for every coordinator. Storing seq refs: seq collides across projects and is re-minted for variants.

@@ -8,6 +8,11 @@
  * decisions/2026/12/21/task-watch-memory-store.md.
  */
 
+import type { TaskWatchSnapshot, WatchEventRef } from "./task-watch";
+import { needsAttention, sortWatchItems } from "./task-watch";
+
+export type { WatchEventRef };
+
 export const WATCH_MEMORY_SCHEMA = 1;
 export const WATCH_TEXT_MAX = 280;
 export const WATCH_MAX_TARGETS = 200;
@@ -17,11 +22,6 @@ export const WATCH_EVENT_ID_MAX = 160;
 export const WATCH_HOLD_ON = ["user", "parent", "other"] as const;
 export type WatchHoldOn = (typeof WATCH_HOLD_ON)[number];
 
-/** One actionable condition the snapshot observed: `id` is stable, `version` bumps on a meaningful change. */
-export interface WatchEventRef {
-	id: string;
-	version: string;
-}
 
 export interface WatchTargetKey {
 	projectId: string;
@@ -391,4 +391,17 @@ export function overlayWatchMemory(
 		}
 	}
 	return overlay;
+}
+
+/**
+ * The snapshot with each item's memory overlay, re-counted and re-sorted so events
+ * the parent already acknowledged (or snoozed) stop competing for its attention.
+ */
+export function annotateWatchSnapshot(snapshot: TaskWatchSnapshot, memory: WatchMemoryFile | null, nowMs: number): TaskWatchSnapshot {
+	if (!memory || Object.keys(memory.targets).length === 0) return snapshot;
+	const items = sortWatchItems(snapshot.items.map((item) => {
+		if (!memory.targets[watchTargetKey(item)]) return item;
+		return { ...item, memory: overlayWatchMemory({ projectId: item.projectId, taskId: item.taskId, closed: item.closed, events: item.events }, memory, nowMs) };
+	}));
+	return { ...snapshot, items, counts: { ...snapshot.counts, actionable: items.filter(needsAttention).length } };
 }

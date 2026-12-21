@@ -1,9 +1,12 @@
 import {
+	annotateWatchSnapshot,
 	overlayWatchMemory,
+	watchedTargets,
 	WatchMemoryError,
 	watchTargetKey,
 	type WatchEventRef,
 	type WatchHoldOn,
+	type WatchMemoryFile,
 	type WatchMemoryOp,
 	type WatchMemoryOverlay,
 	type WatchTargetMemory,
@@ -11,7 +14,8 @@ import {
 import { getTaskTitle, parentTaskIdOf, type Project, type Task, type TaskStatus } from "../shared/types";
 import { formatTaskRef } from "../shared/task-refs";
 import { resolveTaskAcrossProjects, resolveTaskFromParams, taskNotFoundError } from "./cli-socket/task-resolution";
-import { watchEventsFor } from "./task-watch-events";
+import { loadTaskWatchSnapshot, watchEventsFor } from "./task-watch-snapshot";
+import type { TaskWatchSnapshot } from "../shared/task-watch";
 import { loadWatchMemory, mutateWatchMemory } from "./task-watch-memory";
 
 /**
@@ -160,4 +164,33 @@ export async function applyWatchMemory(refs: WatchRefs, op: WatchMemoryRequestOp
 export async function readWatchMemoryOf(parentRef: string) {
 	const parent = await resolveParent(parentRef);
 	return { parent: describe(parent.project, parent.task), memory: await loadWatchMemory(parent.task.id) };
+}
+
+/**
+ * The watch snapshot with the parent's memory applied: followed tasks added, muted
+ * children hidden unless `includeMuted`, each item's overlay attached. Read-only;
+ * `dev3 task watch list` and the native tool both read this.
+ */
+export async function loadAnnotatedWatchSnapshot(params: {
+	parentRef: string;
+	projectId?: string;
+	includeClosed?: boolean;
+	includeMuted?: boolean;
+	now?: number;
+}): Promise<TaskWatchSnapshot> {
+	const now = params.now ?? Date.now();
+	let memory: WatchMemoryFile | null = null;
+	const snapshot = await loadTaskWatchSnapshot({
+		parentRef: params.parentRef,
+		projectId: params.projectId,
+		includeClosed: params.includeClosed,
+		includeMuted: params.includeMuted,
+		now,
+		watchMemory: async (parentTaskId) => {
+			memory = await loadWatchMemory(parentTaskId);
+			const { explicit, muted } = watchedTargets(memory);
+			return { followed: explicit, muted: new Set(muted.map(watchTargetKey)) };
+		},
+	});
+	return annotateWatchSnapshot(snapshot, memory, now);
 }

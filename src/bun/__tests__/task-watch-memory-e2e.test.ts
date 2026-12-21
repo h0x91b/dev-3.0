@@ -7,21 +7,15 @@ import { requireTestSandbox } from "../../../test-isolation";
 
 /**
  * The real path end to end on an isolated home: the CLI subcommand builds the
- * request, the socket dispatcher runs the handler, the store writes the file.
- * Only the event feed is a fixture (the snapshot lane owns it).
+ * request, the socket dispatcher runs the handler, the store writes the file and
+ * the real snapshot derives the events from the task fixtures (a child in Has
+ * Questions is `needs-input`, versioned by when it entered the column).
  */
 
 const sandboxHome = process.env.HOME;
 const tempHome = mkdtempSync(join(tmpdir(), "dev3-watch-memory-e2e-"));
 const dev3Home = join(tempHome, ".dev3.0");
 
-const events = vi.hoisted(() => new Map<string, Array<{ id: string; version: string }>>());
-vi.mock("../task-watch-events", () => ({
-	watchEventsFor: vi.fn(async (_project: unknown, task: { id: string; status: string }) => ({
-		closed: task.status === "completed" || task.status === "cancelled",
-		events: events.get(task.id) ?? [],
-	})),
-}));
 vi.mock("../rpc-handlers", () => ({
 	isActive: vi.fn(() => true), activateTask: vi.fn(), getPushMessage: vi.fn(() => null), getPushMessageLocal: vi.fn(() => null),
 	moveTask: vi.fn(), triggerColumnAgentIfNeeded: vi.fn(), notifyWatchedTaskStatusChange: vi.fn(),
@@ -44,12 +38,13 @@ const COORD_B = "b0000000-0000-4000-8000-00000000000b";
 const CHILD = "c0000000-0000-4000-8000-00000000000c";
 const CHILD_OF_B = "d0000000-0000-4000-8000-00000000000d";
 
-function task(id: string, seq: number, parent?: string): Task {
+function task(id: string, seq: number, parent?: string, extra: Partial<Task> = {}): Task {
 	return {
 		id, seq, projectId: PROJECT.id, title: `Task ${seq}`, description: "", status: "in-progress", baseBranch: "main",
 		worktreePath: null, branchName: null, groupId: null, variantIndex: null, agentId: null, configId: null,
 		createdAt: "2026-12-21T00:00:00.000Z", updatedAt: "2026-12-21T00:00:00.000Z", notes: [],
 		...(parent ? { origin: { kind: "task", taskId: parent, projectId: PROJECT.id } } : {}),
+		...extra,
 	} as Task;
 }
 
@@ -58,12 +53,23 @@ const ctxB = { projectId: PROJECT.id, taskId: COORD_B, socketPath: "/tmp/e2e.soc
 let out = "";
 let err = "";
 
+/** `dev3 task watch <sub> ...` through the real router. */
 async function cli(context: typeof ctxA | null, sub: string, positional: string[], flags: Record<string, string> = {}) {
-	const { WATCH_MEMORY_SUBCOMMANDS } = await import("../../cli/commands/task-watch-memory");
+	const { handleTaskWatch } = await import("../../cli/commands/task-watch");
 	out = "";
 	err = "";
-	await WATCH_MEMORY_SUBCOMMANDS[sub]({ positional, flags }, "/tmp/e2e.sock", context);
+	await handleTaskWatch({ positional: [sub, ...positional], flags }, "/tmp/e2e.sock", context);
 	return out;
+}
+
+const T1 = "2026-12-21T10:00:00.000Z";
+const T2 = "2026-12-21T11:00:00.000Z";
+
+/** Move the child into Has Questions again: a new `needs-input` version, as the board writes it. */
+function childEntersQuestions(at: string): void {
+	const file = join(dev3Home, "data", SLUG, "tasks.json");
+	const tasks = JSON.parse(readFileSync(file, "utf8")) as Task[];
+	writeFileSync(file, JSON.stringify(tasks.map((t) => (t.id === CHILD ? { ...t, status: "user-questions", statusEnteredAt: at } : t))));
 }
 
 async function showJson(context: typeof ctxA, target: string) {
@@ -85,8 +91,7 @@ beforeEach(async () => {
 	rmSync(dev3Home, { recursive: true, force: true });
 	mkdirSync(join(dev3Home, "data", SLUG), { recursive: true });
 	writeFileSync(join(dev3Home, "projects.json"), JSON.stringify([PROJECT]));
-	writeFileSync(join(dev3Home, "data", SLUG, "tasks.json"), JSON.stringify([task(COORD_A, 1), task(COORD_B, 2), task(CHILD, 3, COORD_A), task(CHILD_OF_B, 4, COORD_B)]));
-	events.clear();
+	writeFileSync(join(dev3Home, "data", SLUG, "tasks.json"), JSON.stringify([task(COORD_A, 1), task(COORD_B, 2), task(CHILD, 3, COORD_A, { status: "user-questions", statusEnteredAt: T1 } as Partial<Task>), task(CHILD_OF_B, 4, COORD_B)]));
 	handle.request = (await import("../cli-socket-server")).handleRequest;
 	vi.spyOn(process.stdout, "write").mockImplementation((chunk) => ((out += String(chunk)), true));
 	vi.spyOn(process.stderr, "write").mockImplementation((chunk) => ((err += String(chunk)), true));
@@ -99,22 +104,40 @@ const E2E_TIMEOUT = 30_000;
 
 describe("task watch memory: CLI → socket → store", () => {
 	it("an ack of the exact older version does not hide a newer one", async () => {
-		events.set(CHILD, [{ id: "ci-failed:7", version: "sha-old" }]);
-		await cli(ctxA, "ack", ["seq:3", "ci-failed:7@sha-old"]);
+		expect(await cli(ctxA, "list", [])).toMatch(/^! <seq:3>/m);
+		await cli(ctxA, "ack", ["seq:3", `needs-input@${T1}`]);
 		expect((await showJson(ctxA, "seq:3")).overlay.unacked).toEqual([]);
+		expect(await cli(ctxA, "list", [])).toMatch(/^ {2}<seq:3>/m);
 
-		events.set(CHILD, [{ id: "ci-failed:7", version: "sha-new" }]);
-		expect((await showJson(ctxA, "seq:3")).overlay.unacked).toEqual([{ id: "ci-failed:7", version: "sha-new" }]);
-		expect(await cli(ctxA, "show", ["seq:3"])).toContain("ci-failed:7@sha-new");
+		childEntersQuestions(T2);
+		expect((await showJson(ctxA, "seq:3")).overlay.unacked).toEqual([{ id: "needs-input", version: T2 }]);
+		expect(await cli(ctxA, "list", [])).toMatch(/^! <seq:3>/m);
 	}, E2E_TIMEOUT);
 
 	it("a snooze ends when an event gets a new version", async () => {
-		events.set(CHILD, [{ id: "needs-input", version: "t1" }]);
 		await cli(ctxA, "snooze", ["seq:3"], { for: "2h" });
 		expect((await showJson(ctxA, "seq:3")).overlay.snoozed).toBe(true);
+		const quiet = await cli(ctxA, "list", []);
+		expect(quiet).toMatch(/^ {2}<seq:3>.*snoozed/m);
+		expect(quiet).toContain("0 need");
 
-		events.set(CHILD, [{ id: "needs-input", version: "t2" }]);
+		childEntersQuestions(T2);
 		expect((await showJson(ctxA, "seq:3")).overlay).toMatchObject({ snoozed: false, snoozeBrokenBy: ["needs-input"] });
+		expect(await cli(ctxA, "list", [])).toMatch(/^! <seq:3>.*snooze broken/m);
+	}, E2E_TIMEOUT);
+
+	it("ack --all takes the versions the snapshot observes now", async () => {
+		await cli(ctxA, "ack", ["seq:3"], { all: "true" });
+		expect((await showJson(ctxA, "seq:3")).record).toMatchObject({ acked: { "needs-input": { version: T1 } } });
+	}, E2E_TIMEOUT);
+
+	it("follow adds a non-child to the list and unfollow of a child mutes it", async () => {
+		await cli(ctxA, "follow", ["seq:4"], { expect: "API by Friday" });
+		await cli(ctxA, "unfollow", ["seq:3"]);
+		const listed = await cli(ctxA, "list", []);
+		expect(listed).toMatch(/<seq:4>.*followed · expect "API by Friday"/);
+		expect(listed).not.toContain("<seq:3>");
+		expect(await cli(ctxA, "list", [], { all: "true" })).toMatch(/<seq:3>.*muted/);
 	}, E2E_TIMEOUT);
 
 	it("hold and next check survive a restart and a full list", async () => {

@@ -4,6 +4,7 @@ import type { ParsedArgs } from "../args";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
 import { formatWatchSnapshot, type TaskWatchSnapshot } from "../../shared/task-watch";
+import { WATCH_MEMORY_SUBCOMMANDS } from "./task-watch-memory";
 
 export type TaskWatchSubcommand = (args: ParsedArgs, socketPath: string, context: CliContext | null) => Promise<void>;
 
@@ -45,6 +46,7 @@ async function listWatched(args: ParsedArgs, socketPath: string, context: CliCon
 /** Every `dev3 task watch <sub>`; other lanes spread their subcommands into this map. */
 export const TASK_WATCH_SUBCOMMANDS: Record<string, TaskWatchSubcommand> = {
 	list: listWatched,
+	...WATCH_MEMORY_SUBCOMMANDS,
 };
 
 export async function handleTaskWatch(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {

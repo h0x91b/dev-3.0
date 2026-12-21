@@ -28,7 +28,8 @@ vi.mock("../cli-socket/task-resolution", () => {
 	};
 });
 
-vi.mock("../task-watch-events", () => ({
+vi.mock("../task-watch-snapshot", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../task-watch-snapshot")>()),
 	watchEventsFor: vi.fn(async (_project: Project, task: Task) => ({
 		closed: task.status === "completed" || task.status === "cancelled",
 		events: fixtures.events.get(task.id) ?? [],
