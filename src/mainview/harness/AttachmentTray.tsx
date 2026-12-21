@@ -11,6 +11,9 @@ import { TRAY_REMOVE_ICON_TOUCH, TRAY_REMOVE_TOUCH, TRAY_GAP_TOUCH } from "./tou
 
 const REFUSAL_KEY: Record<TrayRefusal, TranslationKey> = {
 	type: "harness.imageRefusedType",
+	pdf: "harness.fileRefusedPdf",
+	unavailable: "harness.fileRefusedUnavailable",
+	drawer: "harness.fileRefusedDrawer",
 	count: "harness.imageRefusedCount",
 	size: "harness.imageRefusedSize",
 	total: "harness.imageRefusedTotal",

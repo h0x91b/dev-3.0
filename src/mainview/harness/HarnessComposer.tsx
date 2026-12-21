@@ -19,6 +19,7 @@ import HarnessAccountName from "./HarnessAccountName";
 import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
 import { admitImages, base64Bytes, hasFiles, filesOf, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
+import type { StrayDropPlace } from "./stray-drop";
 import { chipText, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage, windowRefusal } from "./composer-pastes";
 import { AttachmentTray } from "./AttachmentTray";
 import { chatTextScaleStyle, useChatTextScale } from "./chat-text-size";
@@ -309,7 +310,7 @@ interface HarnessComposerProps {
 	onEditLast?: () => void;
 	onEditEnd?: () => void;
 	/** Set by the composer: images dropped anywhere on the conversation land in its tray. */
-	dropRef?: MutableRefObject<((files: File[]) => void) | null>;
+	dropRef?: MutableRefObject<((files: File[], place?: StrayDropPlace) => void) | null>;
 	/** Set by the composer while a turn runs: the view's Escape stops it exactly as Stop does. */
 	stopRef?: MutableRefObject<(() => void) | null>;
 	/** The user's own prompts in this chat, newest first: ↑ and ↓ recall them as editable copies. */
@@ -511,9 +512,15 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		inputRef.current?.focus();
 	};
 	const attachable = !!choice && !newerVersion && !hibernated;
+	// The note above the box says why; the tray points at it rather than the drop doing nothing.
+	const refuseFiles = (files: File[]) => files.length > 0 && setRefused(["unavailable"]);
 	useEffect(() => {
 		if (!dropRef) return;
-		dropRef.current = attachable ? (files) => void attach(files) : null;
+		dropRef.current = (files, place) => {
+			if (!attachable) return void refuseFiles(files);
+			if (place !== "drawer") return void attach(files);
+			if (files.length > 0) setRefused(["drawer"]);
+		};
 		return () => {
 			dropRef.current = null;
 		};
@@ -1133,7 +1140,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
 		const files = filesOf(e.clipboardData?.files);
 		if (files.length === 0) return pasteText(e);
-		if (!attachable) return;
+		if (!attachable) return void refuseFiles(files);
 		// A page's caption still pastes; a copied file's own name is not text the user meant (review 2693 N6).
 		const pasted = e.clipboardData.types.includes("text/plain") ? e.clipboardData.getData("text/plain").trim() : "";
 		const names = new Set(files.map((file) => file.name));
@@ -1164,6 +1171,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		e.stopPropagation();
 		setDragging(false);
 		if (attachable) void attach(filesOf(e.dataTransfer.files));
+		else refuseFiles(filesOf(e.dataTransfer.files));
 	};
 
 	return (
