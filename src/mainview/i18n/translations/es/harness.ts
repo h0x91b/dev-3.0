@@ -291,6 +291,7 @@ const harness = {
 	"harness.wake": "Despertar tarea",
 	"harness.wakeFailed": "No se pudo despertar la tarea: {error}",
 	"harness.insertPathUnavailable": "Despierta la tarea para añadir una ruta al mensaje",
+	"harness.insertPathBlocked": "Ahora no se puede añadir una ruta al mensaje",
 	"harness.image": "Imagen: {label}",
 	"harness.thinking": "Pensando…",
 	"harness.thought": "Razonamiento",

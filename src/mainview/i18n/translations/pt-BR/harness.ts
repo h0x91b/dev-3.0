@@ -287,6 +287,7 @@ const harness = {
 	"harness.wake": "Acordar a tarefa",
 	"harness.wakeFailed": "Não foi possível acordar a tarefa: {error}",
 	"harness.insertPathUnavailable": "Acorde a tarefa para adicionar um caminho à mensagem",
+	"harness.insertPathBlocked": "Não é possível adicionar um caminho à mensagem agora",
 	"harness.image": "Imagem: {label}",
 	"harness.thinking": "Pensando…",
 	"harness.thought": "Pensamento",

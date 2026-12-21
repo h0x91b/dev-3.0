@@ -99,4 +99,12 @@ describe("the file explorer's Insert path on a dev3 chat", () => {
 		expect(input.value).toBe("");
 		expect(toast.info).toHaveBeenCalledWith("Wake the task to add a path to the message");
 	});
+
+	it("does not ask to wake an awake task whose box takes no text for another reason", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ newerVersion: true }));
+		const input = await renderView();
+		insert("src/app.ts ");
+		expect(input.value).toBe("");
+		expect(toast.info).toHaveBeenCalledWith("Can't add a path to the message right now");
+	});
 });

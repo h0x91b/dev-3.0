@@ -727,7 +727,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	insertPath.current = (inserted) => {
 		const input = inputRef.current;
 		if (!input) return;
-		if (!writable) return void toast.info(t("harness.insertPathUnavailable"));
+		if (!writable) return void toast.info(t(hibernated ? "harness.insertPathUnavailable" : "harness.insertPathBlocked"));
 		const current = textRef.current;
 		const start = Math.min(input.selectionStart ?? current.length, current.length);
 		const end = Math.min(input.selectionEnd ?? start, current.length);
