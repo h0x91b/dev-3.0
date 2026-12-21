@@ -1,5 +1,5 @@
 /**
- * MCP servers for dev3 agent chats (the own harness): definitions the user adds or imports, and enables one by one
+ * MCP servers for dev3 Agent chats (the own harness): definitions the user adds or imports, and enables one by one
  * through a consent bound to the exact definition. Pure: the host and the Settings form share it.
  * Design: `decisions/2026/12/21/harness-mcp-servers.md`.
  */

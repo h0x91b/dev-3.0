@@ -32,7 +32,7 @@ function errorText(err: unknown): string {
 type TestState = { running: true } | { running: false; result: HarnessMcpTestResult };
 
 /**
- * Settings → Extensions → MCP servers, shown while the dev3 agent is on. Turning a server on goes through
+ * Settings → Extensions → MCP servers, shown while dev3 Agent (beta) is on. Turning a server on goes through
  * a consent bound to the exact definition; remote sessions may only test, switch off or remove (D12).
  * `decisions/2026/12/21/harness-mcp-servers.md`.
  */

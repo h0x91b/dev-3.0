@@ -1,5 +1,5 @@
 /**
- * Settings → Extensions → MCP servers (dev3 agent chats). Adding, importing and approving decide what runs on this
+ * Settings → Extensions → MCP servers (dev3 Agent chats). Adding, importing and approving decide what runs on this
  * computer, so like installing an extension they are desktop only (D12). A remote session may switch a server off,
  * remove it, or test one already approved: no more than a chat turn it can start does.
  * `decisions/2026/12/21/harness-mcp-servers.md`.
@@ -50,13 +50,13 @@ async function importHarnessMcpServers(params: { keys: string[] }): Promise<Harn
 	return harnessMcpStore().importServers(params.keys);
 }
 
-/** Connects the approved server once, in a dev3 agent account's worker (where pi lives), and lists its tools. */
+/** Connects the approved server once, in a dev3 Agent account's worker (where pi lives), and lists its tools. */
 async function testHarnessMcpServer(params: { name: string }): Promise<HarnessMcpTestResult> {
-	if (!isOwnHarnessEnabled()) throw new Error("Turn on the dev3 agent first (Settings → System → Advanced Experience).");
+	if (!isOwnHarnessEnabled()) throw new Error("Turn on Settings → Advanced Experience → dev3 Agent (beta) first.");
 	const { launch, secrets } = await harnessMcpStore().approvedLaunch(params.name);
 	const { accounts, defaultId } = listHarnessAccounts();
 	const account = dev3FallbackAccount(accounts, defaultId, (entry) => entry.signIns.length > 0) ?? accounts[0];
-	if (!account) throw new Error("Add a dev3 agent account first (Settings → Accounts): the test runs in its worker.");
+	if (!account) throw new Error("Add a dev3 Agent account first (Settings → Accounts): the test runs in its worker.");
 	try {
 		const worker = harnessAccountWorker({ ...(await harnessAccount(account.id)), extensionSet: "" });
 		return await worker.probeMcp(launch, secrets);
