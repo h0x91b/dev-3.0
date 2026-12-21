@@ -21,7 +21,7 @@ import { coordinatorBoardEpilogue } from "./coordinator-board";
 import { boardRecipientKey, forgetBoardBaseline } from "./coordinator-board-baselines";
 import { harnessConversationKey } from "../shared/harness-chats";
 import { agentMessageView, type ExternalSenderStamp, wrapAgentMessage, wrapExternalSenderMessage } from "../shared/agent-message-envelope";
-import type { HarnessAgentMessagePart } from "../shared/harness-conversation";
+import type { HarnessInboxOrigin } from "../shared/harness-conversation";
 import { primaryChat, routesToHarness, speaksForTask, targetChatId } from "./harness-sender";
 import type { ExternalSender } from "../shared/external-senders";
 import { type AgentMessageEnvelope, spillOversizedAgentMessage } from "./agent-message-spill";
@@ -114,12 +114,12 @@ async function currentSender(source: AgentMessageSource): Promise<{ source: Agen
 	}
 }
 
-/** Another agent's message as the harness view shows it, from this record and never from the wrapped text. */
-function harnessMessagePart(task: Task, message: ScheduledMessage, sender: ExternalSenderStamp | undefined): HarnessAgentMessagePart | undefined {
+/** Only an explicit user origin identifies a human. A missing sender also occurs on automated deliveries. */
+function harnessMessageOrigin(task: Task, message: ScheduledMessage, sender: ExternalSenderStamp | undefined): HarnessInboxOrigin | undefined {
 	if (sender) {
 		return { kind: "agent-message", from: { kind: "external", id: sender.id, label: sender.label }, ...(message.subject ? { subject: message.subject } : {}), body: message.text };
 	}
-	if (!message.source) return undefined;
+	if (!message.source) return message.origin === "user" && !message.author ? "user" : undefined;
 	const { ref, body, subject } = agentMessageView(message.text, message.source, task.projectId, message.subject);
 	const { title, role } = message.source;
 	return { kind: "agent-message", from: { kind: "task", ref, ...(title ? { title } : {}), ...(role ? { role } : {}) }, ...(subject ? { subject } : {}), body };
@@ -223,7 +223,7 @@ async function deliverToTarget(
 			delivered: () => recordHookDelivery(task, message),
 		}
 		: undefined;
-	const harnessOrigin = harness ? harnessMessagePart(task, message, sender) : undefined;
+	const harnessOrigin = harness ? harnessMessageOrigin(task, message, sender) : undefined;
 	const delivery = await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness, releaseCheck });
 	// Refused, the stored body is still the only whole copy: the log row keeps pointing at it.
 	const refused = delivery.status === "not-delivered";

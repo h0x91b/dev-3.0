@@ -858,19 +858,26 @@ export function startHarnessTurn(
 			return response?.(info, model);
 		};
 		let retryPending = false;
+		const delivered: string[] = [];
 		let pointUser: string | undefined;
+		let steerPendingPoint = false;
 		let lastLeaf: string | undefined;
 		const checkpointBoundary = () => {
 			if (!request.worktreeIdentity || request.continuation || question || parked || cancel.signal.aborted) return;
-			pointUser ??= sessionManager.getBranch().reverse().find(e => e.type === "message" && e.message.role === "user")?.id;
+			// pi can take early steers before the very first stream delta.
+			if (!pointUser) {
+				const users = sessionManager.getBranch().filter(e => e.type === "message" && e.message.role === "user");
+				pointUser = users[users.length - 1 - delivered.length]?.id;
+			}
 			const leaf = sessionManager.getLeafId();
 			if (!pointUser || !leaf || leaf === lastLeaf) return;
 			const file = sessionStamp(sessionFile);
 			if (!file) return;
 			lastLeaf = leaf;
+			steerPendingPoint = false;
 			appendLedger(request.sessionDir, {
 				type: "continuation-point", runId: request.runId, at: new Date().toISOString(),
-				point: { entryId: pointUser, leaf, file, worktree: request.worktreeIdentity },
+				point: { entryId: pointUser, ...(delivered.length ? { steers: [...delivered] } : {}), leaf, file, worktree: request.worktreeIdentity },
 			});
 		};
 		unsubscribe = session.subscribe((event) => {
@@ -878,7 +885,11 @@ export function startHarnessTurn(
 			if (event.type === "turn_end" && event.toolResults.length) checkpointBoundary();
 			const message = (event as { message?: { role?: string } }).message;
 			const steerId = event.type === "message_start" && message?.role === "user" ? steerIds.get(message) : undefined;
-			if (steerId) onEvent({ type: STEER_DELIVERED, steerId });
+			if (steerId) {
+				delivered.push(steerId);
+				steerPendingPoint = true;
+				onEvent({ type: STEER_DELIVERED, steerId });
+			}
 			const projected = projectSessionEvent(event as unknown as { type: string } & Record<string, unknown>);
 			if (!projected) return;
 			retries.event(projected);
@@ -897,7 +908,7 @@ export function startHarnessTurn(
 				mark("partial");
 				if (streamed) checkpointBoundary();
 			}
-			if (event.type === "tool_execution_start") checkpointBoundary();
+			if (event.type === "tool_execution_start" || (streamed && steerPendingPoint)) checkpointBoundary();
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const reply = event.message;
 				providerError = reply.stopReason === "error" ? reply.errorMessage || "The model returned an error" : undefined;

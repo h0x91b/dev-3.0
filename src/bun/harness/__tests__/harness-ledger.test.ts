@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MAX_RUN_STARTS } from "../../../shared/harness-conversation";
 import { appendLedger, harnessSessionId, isHarnessSessionFile, LEDGER_FILE, lastRunHeld, newestLedgerPiVersion, pendingApproval, pendingQuestion, readLedger, runStarts, unfinishedRuns } from "../ledger";
+import { enqueueInbox } from "../inbox";
 import { compareVersions, readSessionHeaderVersion, versionRefusal } from "../versions";
 
 const at = "2026-12-12T00:00:00.000Z";
@@ -107,10 +108,22 @@ describe("runs.jsonl ledger", () => {
 		expect(harnessSessionId("t1", [restart(1), start("b"), restart(2), start("c")])).toBe("dev3-t1-2");
 		expect(pendingQuestion([...asked, restart(1)])).toBeNull();
 		expect(pendingApproval([...waiting, restart(1)])).toBeNull();
-		expect(lastRunHeld(stopped)).toBe(true);
-		expect(lastRunHeld([...stopped, restart(1)])).toBe(false);
+		const dir = mkdtempSync(join(tmpdir(), "harness-ledger-"));
+		expect(lastRunHeld(stopped, dir)).toBe(true);
+		expect(lastRunHeld([...stopped, restart(1)], dir)).toBe(false);
 		// What the new conversation itself waits on still counts.
 		expect(pendingQuestion([...stopped, restart(1), ...asked])).toEqual(question);
+	});
+
+	it("holds interrupted human work ahead of the queue without holding traffic alone", () => {
+		const dir = mkdtempSync(join(tmpdir(), "harness-ledger-"));
+		const traffic = enqueueInbox(dir, "handoff");
+		const review = enqueueInbox(dir, "review", { origin: "user" });
+		const steer = enqueueInbox(dir, "follow up", { user: {} });
+		const run = { ...start("a"), inbox: [traffic.id], checkpoint: { inputHash: "x", binding: "b", origin: at } };
+		expect(lastRunHeld([run], dir)).toBe(false);
+		expect(lastRunHeld([{ ...run, inbox: [traffic.id, review.id] }], dir)).toBe(true);
+		expect(lastRunHeld([run, { type: "steer", runId: "a", at, inbox: steer.id }], dir)).toBe(true);
 	});
 
 	it("knows every session file of the task, from any conversation, and no other task's", () => {

@@ -8,6 +8,7 @@ import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync
 import { join } from "node:path";
 import { type FailedAgentExtension, type HarnessParkedCall, type HarnessQuestion, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
+import { readInboxLog } from "./inbox";
 import { compareVersions } from "./versions";
 
 export const LEDGER_FILE = "runs.jsonl";
@@ -46,6 +47,7 @@ export interface TurnCheckpoint {
 
 export interface ContinuationPoint {
 	entryId: string;
+	steers?: string[];
 	leaf: string;
 	file: string;
 	worktree: string;
@@ -183,11 +185,21 @@ export function newestLedgerPiVersion(records: LedgerRecord[]): string | undefin
 }
 
 /** Keep an interrupted request ahead of its queue until it recovers or the user chooses what goes next. */
-export function lastRunHeld(records: LedgerRecord[]): boolean {
+export function lastRunHeld(records: LedgerRecord[], dir: string): boolean {
 	const run = latestRun(records);
 	if (!run) return false;
 	const { end, start } = run;
-	if (!end) return run.marked("cancelled") || (Boolean(start.checkpoint) && !run.marked("completed"));
+	if (!end) {
+		if (run.marked("cancelled")) return true;
+		if (!start.checkpoint || run.marked("completed")) return false;
+		if (!start.inbox?.length) return true;
+		// Checkpointing traffic for a possible human steer must not hold unrelated queued work.
+		const log = readInboxLog(dir);
+		return [...start.inbox, ...run.steers].some(id => {
+			const record = log.get(id);
+			return !record || record.human || record.user;
+		});
+	}
 	return end.stoppedBy === "user" || end.promptSent === false || end.outcome === "refused" ||
 		(!end.stoppedBy && (end.outcome === "error" || end.outcome === "interrupted"));
 }
@@ -285,7 +297,7 @@ export function latestRun(records: LedgerRecord[]) {
 		const marked = (state: typeof marks[number]["state"]) => marks.some((m) => m.state === state);
 		const last = marks[marks.length - 1];
 		const retries = marks.reduce((used, m) => Math.max(used, m.attempt ?? 0), start.retries ?? 0);
-		const steered = following.some((r) => r.type === "steer" && r.runId === start.runId);
+		const steers = following.flatMap(r => r.type === "steer" && r.runId === start.runId ? [r.inbox] : []);
 		let boundary: Extract<LedgerRecord, { type: "continuation-point" }> | undefined;
 		let pulse: string | undefined;
 		for (const r of following) {
@@ -294,7 +306,7 @@ export function latestRun(records: LedgerRecord[]) {
 			if (r.type === "continuation-point") boundary = r;
 			if (r.type === "run-pulse") pulse = r.at;
 		}
-		return { start, end, marked, last, retries, steered, boundary, pulse };
+		return { start, end, marked, last, retries, steers, boundary, pulse };
 	}
 	return null;
 }

@@ -7,11 +7,15 @@ import { buildHarnessChunk } from "../../../../../scripts/build-harness-chunk";
 import { dev3ConfigId, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
 import { harnessConversationKey } from "../../../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
+import { buildReviewPrompt } from "../../../../shared/review";
+import { composePrompt } from "../../prompt-pastes";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const attachments = { images: [{ mimeType: "image/png", data: png }], pastes: ["pasted context"] };
 const prompt = "Count once for the crash fixture.";
 const model = { provider: "fake", id: "fake-bash" };
-const scenarios = ["ambiguous", "primary", "secondary", "recheck", "second-crash"] as const;
+const scenarios = ["annotation", "text-review", "queued", "mixed", "peer", "steer", "review-missing", "ambiguous", "primary", "secondary", "recheck", "second-crash"] as const;
 type Scenario = typeof scenarios[number];
 
 async function host(root: string, scenario: Scenario, phase: string) {
@@ -30,10 +34,17 @@ async function host(root: string, scenario: Scenario, phase: string) {
 	setOwnHarnessEnabled(true);
 	const project = { id: "project", path: join(dir, "project"), projectTrusted: true };
 	const task = {
-		id: harnessConversationKey("task", scenario === "secondary" ? "other" : undefined),
+		id: harnessConversationKey("task", scenario === "secondary" || scenario === "text-review" ? "other" : undefined),
 		worktreePath: join(dir, "worktree"), foreignCode: false, projectTrusted: true,
 		accountId: "contract", accountLabel: "Contract", configId: dev3ConfigId(DEV3_MODE_NEVER_ASK, model),
 	};
+	const review = ["annotation", "text-review", "review-missing", "second-crash", "mixed"].includes(scenario);
+	const sent = review ? buildReviewPrompt([{
+		id: "local", origin: "local", author: null, comment: prompt,
+		anchor: scenario !== "text-review"
+			? { kind: "image-region", imageId: "img", path: join(dir, "shot.png"), name: "shot.png", still: join(dir, "markers.png"), caption: null, x: 0, y: 0, w: 1, h: 1 }
+			: { kind: "file-range", path: join(dir, "file.ts"), startLine: 1, endLine: 2, excerpt: "example" },
+	}]).trim() : prompt;
 	const data = harnessTaskDataDir(dev3Home, project, task.id);
 	const chunkPath = join(root, "harness", "pi-sdk.js");
 	const agentDir = join(dir, "agent");
@@ -58,7 +69,15 @@ async function host(root: string, scenario: Scenario, phase: string) {
 	});
 	try {
 		if (phase === "send") {
-			await conversations.send(project, task, prompt);
+			if (scenario === "mixed" || scenario === "peer") {
+				conversations.enqueue(project, task, scenario === "mixed" ? "peer context" : prompt, {
+					hold: scenario === "mixed", origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:12>" }, body: "peer context" },
+				});
+			}
+			if (review) conversations.enqueue(project, task, sent, { origin: "user" });
+			else if (scenario === "queued") conversations.queue(project, task, sent, attachments);
+			else if (scenario !== "peer") await conversations.send(project, task, sent);
+			if (scenario === "steer") assert.equal((await conversations.steer(project, task, "follow up", attachments)).mode, "steered");
 			assert.fail(`Turn ended before SIGKILL: ${await ended.promise}`);
 		}
 		const before = readLedger(data);
@@ -68,19 +87,28 @@ async function host(root: string, scenario: Scenario, phase: string) {
 		const original = entries();
 		if (phase === "recover") {
 			assert.ok(existsSync(join(data, LOCK_FILE)));
-			assert.ok(latestRun(before)?.start.checkpoint);
+			const run = latestRun(before);
+			assert.ok(run?.boundary);
+			if (review || scenario === "queued") assert.equal(run.start.inbox?.length, scenario === "mixed" ? 2 : 1);
+			assert.ok(run?.start.checkpoint);
 			assert.ok(!latestRun(before)?.end);
-			assert.equal(original.filter(e => e.message?.role === "toolResult").length, scenario === "ambiguous" ? 0 : scenario === "recheck" ? 2 : 1);
+			assert.equal(original.filter(e => e.message?.role === "toolResult").length, missingResult(scenario) ? 0 : scenario === "recheck" || scenario === "steer" ? 2 : 1);
 		}
-		const expected = phase === "recover";
+		const expected = phase === "recover" && scenario !== "peer";
 		assert.equal(await conversations.recoverAtBoot(project, task), expected, `${scenario}: ${phase} should start a turn: ${expected}`);
 		if (expected) assert.equal(await ended.promise, "settled");
 		const rows = entries();
 		if (!expected) assert.deepEqual(rows, original);
 		const users = rows.filter(e => e.message?.role === "user");
-		assert.equal(users.length, 1);
+		assert.deepEqual(users, original.filter(e => e.message?.role === "user"));
+		assert.equal(users.length, scenario === "steer" ? 2 : 1);
+		if (scenario === "peer") {
+			assert.equal(readLedger(data).filter(r => r.type === "run-start").length, 1);
+			return;
+		}
 		const content = users[0].message.content;
-		assert.equal(typeof content === "string" ? content : content[0].text, prompt);
+		assert.equal(typeof content === "string" ? content : content[0].text,
+			scenario === "mixed" ? "peer context\n\n" + sent : scenario === "queued" ? composePrompt(sent, attachments.pastes).prompt : sent);
 		assert.equal(users[0].id, original.find(e => e.message?.role === "user")?.id);
 		assert.equal(rows.filter(e => e.type === "custom_message" && e.customType === "dev3-crash-continuation").length, 1);
 		const records = readLedger(data);
@@ -92,11 +120,13 @@ async function host(root: string, scenario: Scenario, phase: string) {
 			assert.ok(rows.some(e => e.message?.role === "assistant" && e.message.content[0]?.text === "finished without replay"));
 			assert.ok(!existsSync(join(data, LOCK_FILE)));
 		}
-		if (scenario === "secondary") assert.equal(readLedger(harnessTaskDataDir(dev3Home, project, "task")).length, 0);
+		if (task.id !== "task") assert.equal(readLedger(harnessTaskDataDir(dev3Home, project, "task")).length, 0);
 	} finally {
 		await worker.terminate();
 	}
 }
+
+const missingResult = (scenario: Scenario) => scenario === "ambiguous" || scenario === "review-missing";
 
 async function prove(root: string, scenario: Scenario) {
 	const { spawn } = await import("../../../spawn");
@@ -111,11 +141,12 @@ async function prove(root: string, scenario: Scenario) {
 		await release.promise;
 		return new Response("released");
 	} });
-	const ambiguous = scenario === "ambiguous";
+	const ambiguous = missingResult(scenario);
 	const recheck = scenario === "recheck";
-	const beforeCrash = ambiguous ? 1 : recheck ? 3 : 2;
+	const beforeCrash = ambiguous ? 1 : recheck || scenario === "steer" ? 3 : 2;
 	const fake = startFakeOpenAI({ async bashReply(n) {
 		if (n === 1) return "echo ran >> counter; echo incremented" + (ambiguous ? `; exec curl -fsS --max-time 30 http://127.0.0.1:${shell.port}/` : "");
+		if (scenario === "steer" && n === 2) return "echo steered";
 		if ((recheck && n === 2) || ((ambiguous || recheck) && n === beforeCrash + 1)) return "echo checked:$(wc -l < counter | tr -d ' ')";
 		if (n === beforeCrash || (n === 3 && scenario === "second-crash")) {
 			blocked.resolve();
@@ -124,7 +155,10 @@ async function prove(root: string, scenario: Scenario) {
 		return null;
 	} });
 	try {
-		writeFileSync(join(dir, "agent/models.json"), fakeModelsJson(fake.baseUrl));
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.fake.models.find((m: { id: string }) => m.id === model.id).input = ["text", "image"];
+		writeFileSync(join(dir, "agent/models.json"), JSON.stringify(models));
+		for (const name of ["shot.png", "markers.png"]) writeFileSync(join(dir, name), Buffer.from(png, "base64"));
 		writeFileSync(join(dir, "agent/auth.json"), "{}");
 		for (const phase of ["send", "recover", "reopen"]) {
 			const proc = spawn([process.execPath, import.meta.path, root, scenario, phase], {
@@ -145,11 +179,16 @@ async function prove(root: string, scenario: Scenario) {
 				clearTimeout(timer);
 			}
 			assert.equal(readFileSync(join(dir, "worktree/counter"), "utf8"), "ran\n");
-			assert.equal(fake.requests.length, beforeCrash + (phase === "send" ? 0 : ambiguous || recheck ? 2 : 1));
-			if (phase !== "send") {
+			assert.equal(fake.requests.length, beforeCrash + (phase === "send" || scenario === "peer" ? 0 : ambiguous || recheck ? 2 : 1));
+			if (phase !== "send" && scenario !== "peer") {
 				const wire = fake.requests[beforeCrash].raw;
 				assert.equal(wire.filter(line => line.includes(prompt)).length, 1);
 				assert.equal(wire.filter(line => line.includes("dev3: You were interrupted mid-task.")).length, 1);
+				if (scenario === "queued" || scenario === "steer") {
+					assert.equal(wire.join("").split(png).length, 2);
+					assert.equal(wire.join("").split("pasted context").length, 2);
+				}
+				if (scenario === "mixed") assert.equal(wire.join("").split("peer context").length, 2);
 				if (ambiguous) assert.ok(wire.some(line => line.includes("No result provided")));
 				if (ambiguous || recheck) {
 					const checks = fake.requests[beforeCrash + 1].raw.filter(line => JSON.parse(line).role === "tool" && line.includes("checked:1"));
