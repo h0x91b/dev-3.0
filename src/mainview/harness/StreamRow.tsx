@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 
 /** Who a row speaks for: the gutter names it, so a stream with no bubbles still reads as a conversation. */
-export type RowGlyph = "you" | "agent" | "coordinator" | "peer";
+export type RowGlyph = "you" | "agent" | "coordinator" | "peer" | "dev3";
 
 // Literal classes, never built from a prefix: Tailwind only generates what it reads in the source.
 // Below a 40rem pane the gutter keeps only the badge (bible §12.3), wide enough for its longest word.
@@ -14,6 +14,7 @@ const BADGE_CLASS: Record<RowGlyph, string> = {
 	agent: "bg-role-agent/15 text-role-agent",
 	coordinator: "bg-role-coordinator/15 text-role-coordinator",
 	peer: "bg-agent/15 text-agent",
+	dev3: "bg-fg/10 text-fg-2",
 };
 
 const BADGE_TEXT: Record<RowGlyph, TranslationKey> = {
@@ -21,6 +22,7 @@ const BADGE_TEXT: Record<RowGlyph, TranslationKey> = {
 	agent: "harness.badgeAgent",
 	coordinator: "harness.badgeCoordinator",
 	peer: "harness.badgePeer",
+	dev3: "harness.badgeSystem",
 };
 
 const BADGE_NAME: Record<RowGlyph, TranslationKey> = {
@@ -28,6 +30,7 @@ const BADGE_NAME: Record<RowGlyph, TranslationKey> = {
 	agent: "harness.agent",
 	coordinator: "createTask.taskTypeCoordinator",
 	peer: "harness.peerAgent",
+	dev3: "harness.systemName",
 };
 
 /** The speaker's short name in the gutter. Hidden from screen readers: each message names its speaker in a heading. */
