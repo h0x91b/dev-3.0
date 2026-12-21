@@ -16,6 +16,14 @@ describe("senderAgentParams", () => {
 		expect(senderAgentParams({ ...ctx, taskId: "task-2" })).not.toHaveProperty("sourceChatProof");
 	});
 
+	it("carries a dev3 task's own-agent proof only from its own task", () => {
+		vi.stubEnv("DEV3_TASK_ID", "task-1");
+		vi.stubEnv("DEV3_AGENT_PROOF", "dev3-proof");
+		expect(senderAgentParams(ctx)).toEqual({ sourceDev3Proof: "dev3-proof" });
+		vi.stubEnv("TMUX_PANE", "%4");
+		expect(senderAgentParams({ ...ctx, taskId: "task-2" })).not.toHaveProperty("sourceDev3Proof");
+	});
+
 	it("sends the pane, pid and the env evidence when they are set", () => {
 		vi.stubEnv("TMUX_PANE", "%4");
 		vi.stubEnv("TMUX", "/private/tmp/tmux-501/dev3,4242,0");

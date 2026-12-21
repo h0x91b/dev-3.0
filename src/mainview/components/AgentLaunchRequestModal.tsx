@@ -414,6 +414,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 					{request.spawn?.asMain && <p className="text-fg-3 text-xs">{t("agentLaunch.spawnAsMain")}</p>}
 					{request.spawn?.closeSource && <p className="text-fg-3 text-xs">{t("agentLaunch.spawnCloseSource")}</p>}
 					{request.spawn?.window && <p className={`text-fg-3 text-xs ${mask}`}>{t("agentLaunch.spawnWindow", { name: request.spawn.window })}</p>}
+					{request.spawn?.joinsDev3 && <p className="text-fg-3 text-xs">{t("agentLaunch.spawnJoinsDev3")}</p>}
 
 					{/* Only speaks up under real pressure, and the forecast scales with
 					    the variant count — same banner the Launch modal shows. A session

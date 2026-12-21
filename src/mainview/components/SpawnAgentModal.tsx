@@ -3,7 +3,7 @@ import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { focusHarnessChat } from "../harness/chat-selection";
 import { requestComposerEntry } from "../harness/composer-entry-focus";
 import { harnessConversationKey } from "../../shared/harness-chats";
-import { DEV3_AGENT_ID, withoutDev3Agent } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, isDev3Variant, withoutDev3Agent } from "../../shared/dev3-agent";
 import { coordinatorDev3Mode } from "../../shared/coordinator-launch";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task } from "../../shared/types";
 import type { HandoffPreview, HandoffSourceOption, TaskHandoffOptions } from "../../shared/conversation-handoff-model";
@@ -80,14 +80,20 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 	const paneState = useTaskPaneState(task.id);
 	// Taking over and closing the source rewrite the tmux pane registry; the native backend has none.
 	const takeoverSupported = paneState?.backend === "tmux";
-	const availableAgents = task.terminalBackend === "native" || paneState?.backend === "native" ? withoutDev3Agent(agents) : agents;
+	// A dev3 task keeps its own conversation: only a terminal agent joins it, with no handoff.
+	const joinsDev3 = isDev3Variant(task);
+	const availableAgents = joinsDev3 || task.terminalBackend === "native" || paneState?.backend === "native" ? withoutDev3Agent(agents) : agents;
 
 	useEffect(() => {
+		if (joinsDev3) {
+			setHandoffScanned(true);
+			return;
+		}
 		api.request.previewTaskHandoff({ taskId: task.id, projectId: project.id })
 			.then(setHandoffOptions)
 			.catch(() => {})
 			.finally(() => setHandoffScanned(true));
-	}, [task.id, project.id]);
+	}, [task.id, project.id, joinsDev3]);
 
 	// Default to the agent the user is looking at, else the one that wrote the newest conversation.
 	// Derived on every render, so a pane state that answers after the handoff scan still counts.
@@ -457,6 +463,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 				{globalSettings ? (
 					<div className="px-6 py-4 space-y-3">
 						{migrate && <p id="migrate-explain" className="text-fg-2 text-sm">{migrateExplain}</p>}
+						{joinsDev3 && <p data-testid="spawn-agent-joins-dev3" className="text-fg-2 text-sm">{t("spawnAgent.joinsDev3")}</p>}
 						{renderNewChatControls(globalSettings)}
 
 						{/* Warning for uninstalled agents */}

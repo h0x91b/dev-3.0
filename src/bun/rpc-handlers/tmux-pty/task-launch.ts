@@ -51,7 +51,7 @@ const MAIN_AGENT_PANE_CAPTURE_ATTEMPTS = 10;
 
 const MAIN_AGENT_PANE_CAPTURE_INTERVAL_MS = 100;
 
-async function waitForTaskTmuxSession(taskId: string, socket: string): Promise<void> {
+export async function waitForTaskTmuxSession(taskId: string, socket: string): Promise<void> {
 	for (let attempt = 0; attempt < MAIN_AGENT_PANE_CAPTURE_ATTEMPTS; attempt++) {
 		if (await pty.tmuxSessionExists(taskId, socket)) return;
 		if (attempt < MAIN_AGENT_PANE_CAPTURE_ATTEMPTS - 1) {
@@ -1452,15 +1452,17 @@ async function reconcileSessionAfterPaneExit(taskId: string, exitedPaneId: strin
 				surviving = surviving.filter(p => p.parked || !!p.paneId);
 			}
 
+			// A dev3 task's terminal agents only assist: nothing resumes them and none ever becomes its agent.
+			const dev3 = isDev3Variant(task);
 			// The last agent pane is gone: keep its conversation id by parking instead of dropping.
-			if (!surviving.some(p => !p.parked && !p.hunter && !p.columnAgent)) {
+			if (!dev3 && !surviving.some(p => !p.parked && !p.hunter && !p.columnAgent)) {
 				const kept = new Set(surviving);
 				surviving = panes.flatMap(p => kept.has(p) ? [p] : p.hunter || p.columnAgent ? [] : [{ ...p, paneId: null, parked: true }]);
 			}
 
 			const removed = panes.filter(p => p !== adoptedFrom && !surviving.includes(p));
 			// The main pane left with one agent beside it: that agent is the task's now, or no message could reach it.
-			surviving = withSoleAgentAsMain(surviving);
+			if (!dev3) surviving = withSoleAgentAsMain(surviving);
 
 			if (surviving.length !== panes.length || surviving.some((p, i) => p.paneId !== panes[i].paneId || p.parked !== panes[i].parked || p.main !== panes[i].main)) {
 				// spawnAgentInTask writes the task-level agent. When the pane it points at is gone, restore it
@@ -1480,7 +1482,8 @@ async function reconcileSessionAfterPaneExit(taskId: string, exitedPaneId: strin
 						sessionState: { panes: surviving },
 						...(restoreAgent ? { agentId: owner.agentId ?? null, configId: owner.configId ?? null } : {}),
 					},
-					result: restoreAgent,
+					// A dev3 task's Terminal tab follows its agents, so every change reaches the renderer.
+					result: restoreAgent || dev3,
 				};
 			}
 			return { updates: {}, result: false };

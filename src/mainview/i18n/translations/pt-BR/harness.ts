@@ -2,6 +2,7 @@ const harness = {
 	"harness.agentTabs": "Conversas da tarefa",
 	"harness.chatTab": "dev3 Agent {number}",
 	"harness.terminalTab": "Terminal",
+	"harness.dev3Tab": "dev3 Agent",
 	"harness.primaryChat": "Principal",
 	"harness.makePrimary": "Tornar principal",
 	"harness.makePrimaryHint": "Enviar as próximas mensagens da tarefa para cá e continuar o trabalho agora.",

@@ -5,6 +5,7 @@ import { rememberVariantBedrockProfile } from "../bedrock-profile-pref";
 import type { TerminalBackendIdentity } from "../../shared/terminal-backend-identity";
 import { isTaskSoundEnabled } from "../../shared/task-sound-statuses";
 import { isDev3Variant } from "../../shared/dev3-agent";
+import { terminalIsSecondary } from "../harness-sender";
 import { ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
 import { armLaunchAfter, clearLaunchAfter, setLaunchAfterPreApproved, startLaunchAfterNow } from "../launch-after";
 import * as data from "../data";
@@ -155,6 +156,8 @@ export async function handleBellAutoStatus(taskId: string): Promise<void> {
 			const tasks = await data.loadTasks(project);
 			const task = tasks.find((candidate) => candidate.id === taskId);
 			if (!task) continue;
+			// A terminal agent beside a conversation that owns the card rings for itself only.
+			if (terminalIsSecondary(task)) return;
 			// Its hooks already report this wait, and a turn-end BEL can land before Stop.
 			const agent = await bellAgentOf(task);
 			if (agent && getAgentAdapter(agent.baseCommand, agent.family).hooksReportPermissionWaits) return;
