@@ -212,7 +212,7 @@ function entryCost(entry: BranchEntry, pricing: MeterPricing, before: string | u
 const SPENDING_ENTRIES = new Set(["compaction", "branch_summary", "usage"]);
 
 /** Tokens a reply reports for its whole request, as pi counts context: 0 for a failed or aborted one. */
-function contextOf(message: MeterMessage): number {
+export function contextOf(message: MeterMessage): number {
 	if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted") return 0;
 	const usage = message.usage;
 	return count(usage?.totalTokens) || count(usage?.input) + count(usage?.output) + count(usage?.cacheRead) + count(usage?.cacheWrite);

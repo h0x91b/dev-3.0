@@ -47,7 +47,7 @@ describe("folding a finished topic (request 2)", () => {
 	it("lists the finished turns, never the current one", () => {
 		const list = listContext(history(), []);
 		expect(list.turns.map((turn) => turn.id)).toEqual(["t1", "t2", "t3"]);
-		expect(list.turns[0]).toMatchObject({ entries: 4, preview: "Find why login fails. Never touch the migrations folder." });
+		expect(list.turns[0]).toMatchObject({ entries: 4, preview: "Find why login fails. Never touch the migrations folder. → Found it: the session cookie expires at once." });
 		expect(formatContextList(list)).toContain("Finished turns, for context_fold");
 	});
 
