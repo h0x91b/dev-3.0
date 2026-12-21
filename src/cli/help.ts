@@ -12,6 +12,7 @@ import { MAX_MESSAGE_SUBJECT_LENGTH, MESSAGE_SUBJECT_WORD_GUIDANCE } from "../sh
 import type { CliCommandSpec } from "../shared/codex-exec-policy";
 import { PANE_RUN_VERB } from "../bun/pane-run-store";
 import { DEV_SERVER_LOG_SINK_VERB } from "../shared/dev-server-log";
+import { WATCH_MEMORY_HELP_LINES, WATCH_MEMORY_HELP_USAGE } from "./commands/task-watch-memory";
 import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA, CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED, CLI_EXIT_CODE_BULK_PARTIAL_FAILURE, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
 
 /** The bulk selectors every multi-task command shares (`src/cli/bulk.ts`). */
@@ -410,7 +411,7 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "watch",
-				usage: "dev3 task watch list [--parent <id|seq:N>] [--project <id>] [--all] [--limit <N>] [--json]",
+				usage: `dev3 task watch list [--parent <id|seq:N>] [--project <id>] [--all] [--limit <N>] [--json]\n  ${WATCH_MEMORY_HELP_USAGE}`,
 				summary: "What needs a parent's attention among the tasks it created, across projects.",
 				details: [
 					"Read-only. The parent is the current task (its whole variant group) unless --parent names one.",
@@ -422,6 +423,8 @@ const COMMANDS: CommandHelp[] = [
 					"--all          Include completed and cancelled children.",
 					"--limit <N>    Quiet items before the rest fold into one line (default 20, 0 = all).",
 					"--json         The full snapshot: conditions with stable event ids and versions.",
+					"",
+					...WATCH_MEMORY_HELP_LINES,
 				],
 			},
 		],
