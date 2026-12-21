@@ -100,10 +100,10 @@ function RowTimeLabel({ at, day }: { at: Date; day: boolean }) {
  * `at` is a string, not a formatted time, so the memoized messages that pass it on keep their props equal.
  * The gutter follows the content in the DOM, so a screen reader meets a message's heading before its time.
  */
-export function StreamRow({ at, day = false, glyph, children }: { at?: string | null; day?: boolean; glyph?: RowGlyph | null; children: ReactNode }) {
+export function StreamRow({ at, day = false, glyph, phase, children }: { phase?: "actions" | "answer"; at?: string | null; day?: boolean; glyph?: RowGlyph | null; children: ReactNode }) {
 	const date = dateOf(at);
 	return (
-		<div className={ROW} data-testid="harness-stream-row">
+		<div className={`harness-row ${ROW}`} data-phase={glyph === "you" ? "you" : phase} data-testid="harness-stream-row">
 			<div className="col-start-2 row-start-1 min-w-0">{children}</div>
 			<div className="col-start-1 row-start-1 flex flex-col items-end gap-1 pt-0.5">
 				{date && <RowTimeLabel at={date} day={day} />}

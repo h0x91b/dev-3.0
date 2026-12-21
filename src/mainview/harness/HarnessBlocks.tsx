@@ -401,7 +401,7 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 
 	if (flat) {
 		return (
-			<div className="min-w-0 py-0.5 text-sm" data-testid="harness-tool-card" data-tool={name} data-state={state} data-tool-call-id={id} data-selected={selected || undefined}>
+			<div className="min-w-0 py-0.5 text-sm" data-testid="harness-tool-card" data-tool={name} data-state={state} data-tool-call-id={id} data-selected={selected || undefined} data-compact={!open || undefined}>
 				<button
 					type="button"
 					aria-expanded={asTab ? undefined : open}

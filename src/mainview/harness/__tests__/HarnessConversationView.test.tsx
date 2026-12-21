@@ -728,12 +728,12 @@ describe("HarnessConversationView", () => {
 		expect(screen.getByTestId("harness-composer").firstElementChild?.className).toContain(HARNESS_COLUMN);
 	});
 
-	it("spans the chat pane with the shared column and keeps a message card to the prose measure", async () => {
+	it("keeps the transcript and composer on the shared column with a measured prompt", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user" as const, at: "", text: "Nice. Ship it." }] }));
 		renderView();
 		const card = await screen.findByTestId("harness-user-message");
-		// No width cap or centring on the column: a wide pane is the conversation's (wide-chat QA, 2026-12-21).
-		expect(HARNESS_COLUMN).not.toMatch(/max-w-|mx-auto/);
+		expect(screen.getByTestId("harness-stream").className).toContain(HARNESS_COLUMN);
+		expect(card.closest("[data-phase]")).toHaveAttribute("data-phase", "you");
 		expect(card.className).toContain(HARNESS_MEASURE);
 	});
 
@@ -2042,6 +2042,14 @@ describe("HarnessConversationView following the latest message", () => {
 			box.scrollHeight = 1500;
 			act(() => resized());
 			expect(el.scrollTop).toBe(300);
+			// The reader is at the top when a wide layout makes the whole conversation fit.
+			el.scrollTop = 0;
+			box.scrollHeight = box.clientHeight;
+			act(() => resized());
+			expect(screen.queryByTestId("harness-jump-latest")).toBeNull();
+			box.scrollHeight = 800;
+			act(() => observed.get(el)!());
+			expect(el.scrollTop).toBe(800);
 		} finally {
 			globalThis.ResizeObserver = original;
 		}
@@ -3277,6 +3285,18 @@ describe("stream rows and tool steps (slice 3b)", () => {
 	const glyphOf = (el: HTMLElement) => rowOf(el).querySelector("[data-testid=harness-row-glyph]")?.getAttribute("data-glyph") ?? null;
 	const groups = () => screen.queryAllByTestId("harness-tool-group");
 
+	it("marks actions and the answer separately even when the speaker badge is shared", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [
+			reply("a1", "", [tool("one", "bash", ok)]),
+			reply("a2", "", [{ kind: "text", text: "Done here" }]),
+		] }));
+		renderView();
+		await screen.findByText("Done here");
+		const rows = screen.getAllByTestId("harness-agent-message").map(rowOf);
+		expect(rows.map(row => row.dataset.phase)).toEqual(["actions", "answer"]);
+		expect(screen.getByTestId("harness-stream").style.getPropertyValue("--phase-code")).toContain("Code");
+	});
+
 	it("marks who speaks in the gutter, the agent once per turn, and shows a minute only when it changes", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({
@@ -3555,8 +3575,12 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9", runningMessage: [], messages: [said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "bash")])] }));
 		renderView();
 		await screen.findByTestId("harness-tool-group-toggle");
-		const [first] = screen.getAllByTestId("harness-tool-card");
+		const [first, second] = screen.getAllByTestId("harness-tool-card");
+		expect(first).toHaveAttribute("data-compact");
 		fireEvent.click(within(first).getAllByRole("button")[0]);
+		// The inline output takes the whole line. Other summaries can still pair on wide panes.
+		expect(first).not.toHaveAttribute("data-compact");
+		expect(second).toHaveAttribute("data-compact");
 		// Its last call working does not fold a step with a row open inline.
 		push({ runId: "run-9", kind: "tool-ended", toolCallId: "t2", result: ok });
 		expect(screen.getByTestId("harness-tool-group-toggle")).toHaveAttribute("aria-expanded", "true");
