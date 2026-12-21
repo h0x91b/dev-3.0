@@ -1,6 +1,8 @@
 # The dev3 harness is a launch-time choice, not a kind of task
 
 > Partly superseded on 2026-12-21 by `decisions/2026/12/21/chat-permissions.md`. The user can change mode during a turn. Foreign code enforces Ask.
+>
+> Partly superseded on 2026-12-21 by `decisions/2026/12/21/chat-account-switch.md`: the account is no longer fixed for a variant's life; the composer switches it per conversation.
 
 Partly superseded on 2026-12-21 by `decisions/2026/12/21/same-task-harness-chats.md`. The + Agent dialog also offers dev3 as an independent chat on tmux tasks. The terminal launch identity remains intact.
 

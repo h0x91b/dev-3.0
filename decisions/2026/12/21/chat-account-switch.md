@@ -1,0 +1,48 @@
+# A dev3 conversation can switch account; effort is a stepped slider
+
+Supersedes item 7's "fixed for its life" account and the "composer account switch" rejection in
+`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`, and the effort radios and read-only account of
+`decisions/2026/12/18/harness-composer-settings-chip.md`.
+
+## 1. Context
+
+The user asked to drop the per-task account lock for native chats: switch between every signed-in account and any
+model it offers, mid-conversation, without a new chat or losing history, draft or attachments. The 2026-12-12 lock was
+policy and UI only: `Task.accountId` and `HarnessChat.accountId` already store a choice per conversation.
+
+## 2. Investigation
+
+pi drops thinking blocks and signatures from a reply written by another **model** (`pi-ai` `transformMessages`,
+`isSameModel` = provider + api + model). It knows nothing about accounts, so a reply from another account of the same
+model would replay reasoning signed or encrypted for that account (OpenAI Responses encrypted reasoning, Anthropic and
+Gemini signatures). Retries reused whatever the composer said by then, and an automatic retry was cancelled by any
+choice change.
+
+## 3. Decision
+
+- `setHarnessAccount` (`HarnessConversations.setAccount`) stores account, model and effort in one write and refuses a
+  signed-out or unknown account and a model that account does not list. The renderer lists the target's models first
+  (`planAccountSwitch`): the model stays when listed, else that account's default runs; the effort is clamped like pi
+  (`clampEffort`, now in `shared/harness-conversation.ts`). The popover says what changed.
+- Each `run-start` records its `route` (account, resolved model, effort). A retry, manual or automatic, runs on its
+  run's route (`retryRoute`) and is refused, never rerouted, when that account cannot run. `canRetry` no longer cancels
+  an automatic retry over a newer choice. The turn's stats bill the route's account.
+- A switch appends a ledger `account` record. `accountReplayBoundary` gives the time before which replies may be another
+  account's; `accountReplayContext` (`harness/account-replay.ts`) strips their thinking blocks and signatures on every
+  model call, exactly as pi does for another model. Runs without a route count as the account the first switch left.
+- The main turn refuses a model whose provider the account is not signed in for (as subagents already did).
+- The transcript marks where the account changed (`runAccounts`, `accountDividers`).
+- Effort is one `role="slider"` over the model's own levels, lowest to highest, ends labelled; Default is a Reset beside
+  the title and shows no thumb. From Default the first arrow lands on medium (else the middle level).
+
+## 4. Risks
+
+- Stripping reasoning costs older turns' reasoning continuity and one prompt-cache miss after a switch.
+- `/usage` prices the whole session by the current account's subscriptions; per-turn stats are exact.
+- An older build that opens a switched conversation does not strip and may replay the other account's reasoning.
+
+## 5. Alternatives considered
+
+- **Start a new chat to change account**: rejected by the user (history and draft must stay).
+- **Strip only on same-model switches**: rejected; pi already strips otherwise, and A→B→A without sends needs the routes.
+- **Keep the radios, add a slider only past four levels**: two controls for one setting.
