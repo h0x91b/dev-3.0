@@ -561,6 +561,16 @@ describe("a PR followed with --pr", () => {
 		expect(vi.mocked(sendMessageImmediately).mock.calls[0][1]).toContain("`dev3 pr watch --until merged --pr 2111`");
 	});
 
+	it("counts a subscriber's watch of the same PR number from the other scope as remaining", async () => {
+		current = task({ prWatches: [watch("ci"), pinned("merged", { prNumber: 7, headSha: HEAD })] });
+		await runPrWatches(project, "t1", greenSample, URL, Date.now(), true);
+		const text = vi.mocked(sendMessageImmediately).mock.calls[0][1] as string;
+		expect(text).toContain("<pr:7>: CI finished");
+		expect(text).toContain("Watch until merged stays active.");
+		expect(text).not.toContain("dev3 pr watch --until");
+		expect(lastStoredWatches()).toEqual([pinned("merged", { prNumber: 7, headSha: HEAD })]);
+	});
+
 	it("clears only the watches of one PR with --off --pr", async () => {
 		current = task({ prWatches: [watch("ci"), pinned("ci"), pinned("merged")] });
 		expect(await clearPrWatches(project, "t1", 2111)).toBe(2);

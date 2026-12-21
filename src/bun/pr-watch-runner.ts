@@ -6,7 +6,7 @@ import * as data from "./data";
 import * as git from "./git";
 import { loadSettings } from "./settings";
 import { getPushMessage, log } from "./rpc-handlers/shared-pure";
-import { applyPrWatchOutcome, evaluatePrWatches, PINNED_PR_WATCH_GIT, upsertPrWatch, type PrWatchOutcome, type PrWatchSample } from "./pr-watch";
+import { applyPrWatchOutcome, evaluatePrWatches, PINNED_PR_WATCH_GIT, upsertPrWatch, prWatchSubscriberKey, type PrWatchOutcome, type PrWatchSample } from "./pr-watch";
 import { isDev3Variant } from "../shared/dev3-agent";
 import { getAgentAdapter } from "../shared/agent-adapters/registry";
 import type { MergeCompletionFingerprint } from "./lifecycle/merge-prompt";
@@ -233,12 +233,6 @@ async function branchWatchGit(taskId: string, worktree: string): Promise<Paramet
 	};
 }
 
-/** The whole identity of the subscribing agent: a pane can host one agent after another. */
-function subscriberKey(watch: PrWatch): string {
-	const author = watch.author;
-	return author ? JSON.stringify([author.paneId, author.sessionId, author.paneToken, author.agentProcess]) : "";
-}
-
 type Fired = PrWatchOutcome["fired"];
 
 /**
@@ -257,7 +251,7 @@ async function deliverFired(
 
 	const subscribers = new Map<string, Fired>();
 	for (const fired of outcome.fired.filter(({ watch }) => held.has(watch.id))) {
-		const key = subscriberKey(fired.watch);
+		const key = prWatchSubscriberKey(fired.watch);
 		subscribers.set(key, [...(subscribers.get(key) ?? []), fired]);
 	}
 
@@ -311,11 +305,11 @@ async function deliverFired(
 		const settle = (current: PrWatch[]) => applyPrWatchOutcome(current, {
 			removeIds: [
 				...outcome.removeIds.filter((id) => ids.has(id)),
-				...(prEnded ? current.filter((watch) => held.has(watch.id) && watch.prNumber === prNumber && keys.includes(subscriberKey(watch))).map((watch) => watch.id) : []),
+				...(prEnded ? current.filter((watch) => held.has(watch.id) && watch.prNumber === prNumber && keys.includes(prWatchSubscriberKey(watch))).map((watch) => watch.id) : []),
 			],
 			patches: Object.fromEntries(Object.entries(outcome.patches).filter(([id]) => ids.has(id))),
 		});
-		const remaining = [...new Set(watchesInScope(settle(fresh.prWatches ?? []), pinnedPr).filter((watch) => keys.includes(subscriberKey(watch))).map(prWatchLabel))];
+		const remaining = [...new Set(settle(fresh.prWatches ?? []).filter((watch) => watch.prNumber === prNumber && keys.includes(prWatchSubscriberKey(watch))).map(prWatchLabel))];
 		const notices = live.map(({ notice }) => notice);
 		let text: string;
 		let handover: MergeCompletionFingerprint | null = null;
@@ -331,7 +325,7 @@ async function deliverFired(
 				handover = await deliveredHead;
 			}
 			const completion: PrMergedCompletion = pinnedPr !== undefined ? "pinned" : noOffer ? "not-offered" : !mergeCoversHead ? "after-local-work" : handover ? "agent-decides" : "offered";
-			text = wrapPrStatusMessage({ prNumber, url: prUrl, notices, remaining, completion, pinnedPr });
+			text = wrapPrStatusMessage({ prNumber, url: prUrl, notices, remaining, completion });
 			const target = paneId === DEV3_INBOX ? null : { kind: "pane" as const, paneId };
 			const delivery = await sendMessageImmediately(fresh, text, target, null, { subject: prStatusSubject(prNumber, notices), origin: "dev3" });
 			log.info("PR watch delivered", {

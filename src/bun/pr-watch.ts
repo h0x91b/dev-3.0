@@ -1,5 +1,5 @@
 import type { PRCheckInfo } from "../shared/types";
-import type { PrStatusNotice, PrWatch } from "../shared/pr-watch";
+import { prWatchLabel, type PrStatusNotice, type PrWatch } from "../shared/pr-watch";
 import { ACTIVE_PROJECT_PENDING_PR_INTERVAL_MS } from "./rpc-handlers/git-poll-throttle";
 import { summarizeChecks } from "./rpc-handlers/pr-status";
 
@@ -63,7 +63,7 @@ export async function evaluatePrWatches(
 	const state = sample.state?.toUpperCase();
 	if (state === "OPEN") {
 		for (const watch of watches.filter((w) => w.prNumber !== sample.number)) {
-			outcome.fired.push({ watch, notice: { kind: "replaced", oldNumber: watch.prNumber } });
+			outcome.fired.push({ watch, notice: { kind: "replaced", oldNumber: watch.prNumber, until: prWatchLabel(watch) } });
 			outcome.removeIds.push(watch.id);
 		}
 	}
@@ -150,7 +150,15 @@ function watchTarget(watch: PrWatch): number | "branch" {
 	return watch.pinned ? watch.prNumber : "branch";
 }
 
-/** Add `next`, replacing any watch of the same kind on the same PR; one per kind and PR. */
+/** The whole identity of the subscribing agent: a pane can host one agent after another. */
+export function prWatchSubscriberKey(watch: PrWatch): string {
+	const author = watch.author;
+	return author ? JSON.stringify([author.paneId, author.sessionId, author.paneToken, author.agentProcess]) : "";
+}
+
+/** Add `next`, replacing the same subscriber's watch of the same stored kind on the same PR; other agents' watches stay. */
 export function upsertPrWatch(watches: readonly PrWatch[], next: PrWatch): PrWatch[] {
-	return [...watches.filter((watch) => watch.until !== next.until || watchTarget(watch) !== watchTarget(next)), next];
+	const sameSlot = (watch: PrWatch) =>
+		watch.until === next.until && watchTarget(watch) === watchTarget(next) && prWatchSubscriberKey(watch) === prWatchSubscriberKey(next);
+	return [...watches.filter((watch) => !sameSlot(watch)), next];
 }

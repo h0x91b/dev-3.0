@@ -273,7 +273,7 @@ describe("wrapPrStatusMessage", () => {
 	});
 
 	it("never carries anything beyond dev3's own words", () => {
-		const out = wrapPrStatusMessage({ prNumber: 2041, url: URL, notices: [failed], remaining: ["ci", "merged"], completion: "agent-decides" });
+		const out = wrapPrStatusMessage({ prNumber: 2041, url: URL, notices: [{ kind: "ci-passed", sha: "1a2b3c4d5e6f", totalChecks: 14 }], remaining: ["ci", "merged"], completion: "agent-decides" });
 		expect(out.split("\n")).toHaveLength(5);
 		expect(out).toContain("Watch until ci and merged stays active.");
 	});
@@ -288,7 +288,7 @@ describe("wrapPrStatusMessage", () => {
 	describe("next step", () => {
 		const passed: PrStatusNotice = { kind: "ci-passed", sha: "abcdef0123", totalChecks: 9 };
 		const msg = (notices: PrStatusNotice[], remaining: Array<"ci" | "merged" | "ci,merged">, pinnedPr?: number) =>
-			wrapPrStatusMessage({ prNumber: 5, url: URL, notices, remaining, completion: "agent-decides", pinnedPr });
+			wrapPrStatusMessage({ prNumber: pinnedPr ?? 5, url: URL, notices, remaining, completion: pinnedPr === undefined ? "agent-decides" : "pinned" });
 		const FINISHED = "The PR is finished: do not watch it again.";
 		const AFTER_FIX = (until: string, flag = "") => `After you push a fix or rerun CI, run \`dev3 pr watch --until ${until}${flag}\`; not before, this run's result will not change.`;
 		const STILL_WAITING = (flag = "") => `Still waiting for the merge? Run \`dev3 pr watch --until merged${flag}\`. Do not watch CI again until a new push.`;
@@ -299,16 +299,28 @@ describe("wrapPrStatusMessage", () => {
 			expect(msg([failed, { kind: "closed" }], ["merged"])).toContain(FINISHED);
 		});
 
-		it("points a replaced watch at the combined one", () => {
-			const out = msg([{ kind: "replaced", oldNumber: 4 }], []);
-			expect(out).toContain("Run `dev3 pr watch --until ci,merged` again if you still need it.");
-			expect(out).not.toContain(FINISHED);
-			expect(out).not.toContain("After you push");
+		it("suggests the label of the watch that ended when a replaced notice is alone", () => {
+			for (const until of ["ci", "merged", "ci,merged"] as const) {
+				const out = msg([{ kind: "replaced", oldNumber: 4, until }], []);
+				expect(out).toContain(`Run \`dev3 pr watch --until ${until}\` again if you still need it.`);
+				expect(out).not.toContain(FINISHED);
+				expect(out).not.toContain("After you push");
+			}
 		});
 
-		it("after a red CI asks for no new watch while a ci watch remains, else for the one that is missing", () => {
-			expect(msg([failed], ["ci"])).not.toContain("After you push");
-			expect(msg([failed], ["ci,merged"])).not.toContain("After you push");
+		it("suggests no command for a replaced notice that comes with notices of the current PR", () => {
+			const replaced: PrStatusNotice = { kind: "replaced", oldNumber: 4, until: "ci,merged" };
+			const out = msg([replaced, passed], []);
+			expect(out).toContain("<pr:4> is no longer this branch's open PR; watch ended.\n");
+			expect(out).not.toContain("again if you still need it");
+			expect(out).toContain(STILL_WAITING());
+			const finished = msg([replaced, { kind: "merged" }], []);
+			expect(finished).not.toContain("again if you still need it");
+			expect(finished).toContain(FINISHED);
+			expect(msg([replaced, failed], [])).toContain(AFTER_FIX("ci,merged"));
+		});
+
+		it("after a red CI asks for the watch that is missing", () => {
 			expect(msg([failed], ["merged"])).toContain(AFTER_FIX("ci"));
 			expect(msg([failed], [])).toContain(AFTER_FIX("ci,merged"));
 		});
@@ -332,10 +344,10 @@ describe("wrapPrStatusMessage", () => {
 
 		it("stays under the spill threshold with the longest next step", () => {
 			const url = `https://github.com/${"o".repeat(39)}/${"r".repeat(100)}/pull/999999`;
-			const out = wrapPrStatusMessage({ prNumber: 999999, url, notices: [{ kind: "merged" }, { kind: "ci-failed", sha: "abcdef0", failedCount: 999, totalChecks: 9999 }], remaining: [], completion: "agent-decides", pinnedPr: 999999 });
+			const out = wrapPrStatusMessage({ prNumber: 999999, url, notices: [{ kind: "merged" }, { kind: "ci-failed", sha: "abcdef0", failedCount: 999, totalChecks: 9999 }], remaining: [], completion: "pinned" });
 			expect(out).toContain(FINISHED);
 			expect(utf8Length(out)).toBeLessThanOrEqual(AGENT_MESSAGE_SPILL_THRESHOLD_BYTES);
-			const red = wrapPrStatusMessage({ prNumber: 999999, url, notices: [{ kind: "ci-failed", sha: "abcdef0", failedCount: 999, totalChecks: 9999 }], remaining: [], completion: "pinned", pinnedPr: 999999 });
+			const red = wrapPrStatusMessage({ prNumber: 999999, url, notices: [{ kind: "ci-failed", sha: "abcdef0", failedCount: 999, totalChecks: 9999 }], remaining: [], completion: "pinned" });
 			expect(utf8Length(red)).toBeLessThanOrEqual(AGENT_MESSAGE_SPILL_THRESHOLD_BYTES);
 		});
 	});

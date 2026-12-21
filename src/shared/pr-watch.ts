@@ -6,7 +6,7 @@ export type PrWatchUntil = (typeof PR_WATCH_UNTIL)[number];
 
 /** What `--until` may ask for: one stored kind, or both at once. */
 export type PrWatchRequest = PrWatchUntil | "ci,merged";
-export const PR_WATCH_REQUESTS: readonly PrWatchRequest[] = ["ci", "merged", "ci,merged"];
+export const PR_WATCH_REQUESTS: readonly PrWatchRequest[] = [...PR_WATCH_UNTIL, "ci,merged"];
 
 /** Parses `--until`: a comma list of stored kinds, in either order; null for anything else. */
 export function parsePrWatchUntil(raw: string): PrWatchRequest | null {
@@ -76,4 +76,5 @@ export type PrStatusNotice =
 	| { kind: "ci-failed"; sha: string; failedCount: number; totalChecks: number }
 	| { kind: "merged" }
 	| { kind: "closed" }
-	| { kind: "replaced"; oldNumber: number };
+	/** `until` is the label of the watch that ended, for the hint to re-subscribe. */
+	| { kind: "replaced"; oldNumber: number; until: PrWatchRequest };
