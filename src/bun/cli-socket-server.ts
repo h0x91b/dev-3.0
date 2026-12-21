@@ -24,6 +24,7 @@ import { taskHandlers } from "./cli-socket/task-commands";
 import { withQualifiedTaskRef } from "./cli-socket/task-resolution";
 import { uiHandlers } from "./cli-socket/ui-commands";
 import { secretCliHandlers } from "./cli-socket/secret-commands";
+import { taskWatchMemoryHandlers } from "./cli-socket/task-watch-memory-commands";
 
 const SOCKETS_DIR = `${DEV3_HOME}/sockets`;
 
@@ -79,6 +80,7 @@ const handlers: Record<string, Handler> = {
 	...epicHandlers,
 	...projectSettingsHandlers,
 	...liveHandlers,
+	...taskWatchMemoryHandlers,
 };
 
 export async function handleRequest(req: CliRequest, signal?: AbortSignal): Promise<CliResponse> {

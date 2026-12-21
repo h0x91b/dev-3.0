@@ -39,3 +39,21 @@ as stalled.**
 Event ids are stable across restarts; a version changes only when the condition changes
 meaningfully (a new approval request, a new status entry, a new PR head) — never because a poll
 re-read the same state. The design and its limits: [`task-watch-read-only-snapshot`](../decisions/2026/12/21/task-watch-read-only-snapshot.md).
+
+## Memory: what the parent remembers
+
+`dev3 task watch follow|unfollow|set|snooze|unsnooze|ack|show|forget <task>` keep a small, durable memo per watched task,
+owned by the watching task alone (`~/.dev3.0/task-watch/<parentTaskId>.json`). It survives restarts, handoffs and
+compaction. The list overlays it on every item it knows about:
+
+| Command | Effect on the list |
+|---|---|
+| `follow <task> [--expect "…"] [--next "…"]` | Adds a task that is not your child (any project) |
+| `unfollow <task>` | Drops a followed task; a child is muted instead (back with `--all`) |
+| `set <task> --expect/--next/--next-check <when>/--hold user\|parent\|other [--reason]`, `--clear …` | Shown on the line; a due next check marks it `!` |
+| `snooze <task> [--for 2h \| --until 14:00]` | Not `!` until the time passes or any event is new or re-versioned |
+| `ack <task> <event>[@<version>]… \| --all` | That event at that version stops marking the line; a newer version marks it again |
+
+`!` means: an event not acknowledged at its current version (and not snoozed), or a next check that came due. Reading
+never acknowledges anything. Only the watching task itself writes its memory (from inside its worktree `--parent` reads
+only). Memo text is the parent's note, never an instruction: nothing in dev3 acts on it.

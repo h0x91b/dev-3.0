@@ -86,7 +86,7 @@ describe("dev3 task watch list", () => {
 	});
 
 	it("exposes a subcommand map other commands extend", () => {
-		expect(Object.keys(TASK_WATCH_SUBCOMMANDS)).toEqual(["list"]);
+		expect(Object.keys(TASK_WATCH_SUBCOMMANDS)).toEqual(["list", "follow", "unfollow", "set", "snooze", "unsnooze", "ack", "forget", "show"]);
 	});
 
 	it("surfaces a socket error", async () => {

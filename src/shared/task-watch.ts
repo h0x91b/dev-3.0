@@ -9,6 +9,7 @@
 import type { CustomColumn, Task, TaskStatus, TaskType } from "./types";
 import { STATUS_LABELS, isTaskAgentExited, isTaskDisconnected, taskCompletesManually } from "./types";
 import { isDev3Variant } from "./dev3-agent";
+import type { WatchMemoryOverlay } from "./task-watch-memory";
 
 export const TASK_WATCH_SNAPSHOT_VERSION = 1;
 
@@ -134,6 +135,8 @@ export interface TaskWatchItem {
 	conditions: TaskWatchCondition[];
 	/** The actionable conditions only, as acknowledgeable events. */
 	events: WatchEventRef[];
+	/** What the parent remembers about this task (task watch memory); absent when it remembers nothing. */
+	memory?: WatchMemoryOverlay;
 }
 
 /** A pending approval dialog that concerns the watched task. */
@@ -430,6 +433,17 @@ export function isActionable(item: TaskWatchItem): boolean {
 	return item.events.length > 0;
 }
 
+/**
+ * Whether the parent should look now: with memory, only events it has not acknowledged
+ * at their current version (unless snoozed), or a next check that came due.
+ */
+export function needsAttention(item: TaskWatchItem): boolean {
+	const memory = item.memory;
+	if (!memory) return isActionable(item);
+	if (memory.nextCheckDue) return true;
+	return !memory.snoozed && memory.unacked.length > 0;
+}
+
 function rankOf(item: TaskWatchItem): number {
 	const first = item.conditions.find((c) => c.actionable);
 	return first ? CONDITION_RANK[first.kind] : Number.POSITIVE_INFINITY;
@@ -443,7 +457,7 @@ function sinceOf(item: TaskWatchItem): number {
 
 /** Actionable first (worst condition, then oldest), then open quiet items by seq, closed last. */
 export function sortWatchItems(items: readonly TaskWatchItem[]): TaskWatchItem[] {
-	const band = (item: TaskWatchItem) => (isActionable(item) ? 0 : item.closed ? 2 : 1);
+	const band = (item: TaskWatchItem) => (needsAttention(item) ? 0 : item.closed ? 2 : 1);
 	return [...items].sort((a, b) =>
 		band(a) - band(b)
 		|| rankOf(a) - rankOf(b)
@@ -495,9 +509,25 @@ function quietSummary(item: TaskWatchItem, nowMs: number): string {
 	return parts.join(" · ");
 }
 
-/** One line per item: `!` marks an actionable one. Never carries message bodies. */
+/** The parent's own memo, quoted: it is a note, never an instruction. */
+function memorySummary(memory: WatchMemoryOverlay, nowMs: number): string {
+	const parts: string[] = [];
+	if (memory.follow === "explicit") parts.push("followed");
+	if (memory.follow === "muted") parts.push("muted");
+	if (memory.hold) parts.push(`on hold: ${memory.hold.on}`);
+	const timeLeft = (iso: string) => formatAgeShort(new Date(nowMs).toISOString(), Date.parse(iso)) ?? "?";
+	if (memory.snoozed) parts.push(memory.snoozeUntil ? `snoozed ${timeLeft(memory.snoozeUntil)} more` : "snoozed until a change");
+	if (memory.snoozeBrokenBy?.length) parts.push("snooze broken");
+	if (memory.snoozeEndedAt) parts.push("snooze ended");
+	if (memory.nextCheckDue) parts.push("check due");
+	else if (memory.nextCheck && !memory.closed) parts.push(`check in ${timeLeft(memory.nextCheck)}`);
+	if (memory.expectation) parts.push(`expect "${memory.expectation}"`);
+	return parts.join(" · ");
+}
+
+/** One line per item: `!` marks one that needs the parent now. Never carries message bodies. */
 export function formatWatchLine(item: TaskWatchItem, nowMs: number): string {
-	const mark = isActionable(item) ? "!" : " ";
+	const mark = needsAttention(item) ? "!" : " ";
 	const ref = item.variantIndex !== null ? `<${item.ref}-${item.variantIndex}>` : `<${item.ref}>`;
 	const agentLabel = item.turn.state === "unknown" ? AGENT_LABEL[item.agent.state] : `agent ${item.turn.state}`;
 	const where = `${clip(item.column.label, 16)} · ${agentLabel}`;
@@ -512,7 +542,8 @@ export function formatWatchLine(item: TaskWatchItem, nowMs: number): string {
 		const info = item.conditions.find((c) => c.kind === "stale-prompt" || c.kind === "agent-disconnected" || c.kind === "hibernated");
 		if (info) what += ` · ${info.reason}`;
 	}
-	return `${mark} ${ref.padEnd(14)} ${clip(item.title, 32).padEnd(32)}  ${where.padEnd(34)}  ${clip(what, 140)}`;
+	const memo = item.memory ? memorySummary(item.memory, nowMs) : "";
+	return `${mark} ${ref.padEnd(14)} ${clip(item.title, 32).padEnd(32)}  ${where.padEnd(34)}  ${clip(what, 140)}${memo ? ` · ${clip(memo, 120)}` : ""}`;
 }
 
 /** The compact list: a header line, at most `limit` items (actionable ones are never cut), and a tail line. */
@@ -524,8 +555,8 @@ export function formatWatchSnapshot(snapshot: TaskWatchSnapshot, opts: { limit: 
 	const hidden = counts.closedHidden ? ` · ${counts.closedHidden} closed hidden (--all)` : "";
 	lines.push(`Watching ${counts.shown} task${counts.shown === 1 ? "" : "s"} of ${parentRef} · ${counts.actionable} need${counts.actionable === 1 ? "s" : ""} attention${hidden}`);
 	if (snapshot.items.length === 0) lines.push("  (no direct children)");
-	const actionable = snapshot.items.filter(isActionable);
-	const rest = snapshot.items.filter((item) => !isActionable(item));
+	const actionable = snapshot.items.filter(needsAttention);
+	const rest = snapshot.items.filter((item) => !needsAttention(item));
 	const room = Math.max(0, opts.limit - actionable.length);
 	for (const item of [...actionable, ...rest.slice(0, opts.limit <= 0 ? rest.length : room)]) lines.push(formatWatchLine(item, now));
 	const cut = opts.limit <= 0 ? 0 : rest.length - Math.min(rest.length, room);

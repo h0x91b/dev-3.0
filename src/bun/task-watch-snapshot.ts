@@ -63,6 +63,8 @@ export interface TaskWatchSnapshotParams {
 	/** `${projectId}:${taskId}` keys hidden from the default list unless `includeMuted`. */
 	muted?: ReadonlySet<string>;
 	includeMuted?: boolean;
+	/** Called once the parent is resolved, so memory is read for exactly that task; overrides followed/muted. */
+	watchMemory?: (parentTaskId: string) => Promise<{ followed: ReadonlyArray<{ projectId: string; taskId: string }>; muted: ReadonlySet<string> }>;
 }
 
 type Board = { project: Project; tasks: Task[] };
@@ -184,6 +186,9 @@ export async function loadTaskWatchSnapshot(params: TaskWatchSnapshotParams): Pr
 	const now = params.now ?? Date.now();
 	const boards = await allBoards();
 	const { project: parentProject, task: parentTask } = await resolveParent(params.parentRef, params.projectId, boards);
+	const remembered = params.watchMemory ? await params.watchMemory(parentTask.id) : null;
+	const followed = remembered?.followed ?? params.followed ?? [];
+	const muted = remembered?.muted ?? params.muted;
 	const sizes = groupSizes(boards);
 
 	// The parent is its whole variant group: a child created by any variant belongs to the group.
@@ -199,7 +204,7 @@ export async function loadTaskWatchSnapshot(params: TaskWatchSnapshotParams): Pr
 			if (parentId && parentIds.has(parentId)) picked.set(task.id, { project, task, relation: "child" });
 		}
 	}
-	for (const target of params.followed ?? []) {
+	for (const target of followed) {
 		if (picked.has(target.taskId) || parentIds.has(target.taskId)) continue;
 		for (const { project, tasks } of boards) {
 			const task = tasks.find((t) => t.id === target.taskId);
@@ -212,7 +217,7 @@ export async function loadTaskWatchSnapshot(params: TaskWatchSnapshotParams): Pr
 
 	let closedHidden = 0;
 	const visible = [...picked.values()].filter(({ project, task }) => {
-		if (!params.includeMuted && params.muted?.has(`${project.id}:${task.id}`)) return false;
+		if (!params.includeMuted && muted?.has(`${project.id}:${task.id}`)) return false;
 		const closed = task.status === "completed" || task.status === "cancelled";
 		if (closed && !params.includeClosed) {
 			closedHidden++;
