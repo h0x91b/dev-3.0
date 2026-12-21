@@ -16,8 +16,8 @@ import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
-import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
-import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN } from "../turn";
+import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_ASK_SECOND_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
+import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN, askUserWaitingReason } from "../turn";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
 const plain = (message: HarnessTranscriptMessage) =>
@@ -1744,7 +1744,19 @@ describe("ask_user (H4b-1)", () => {
 		changes: unknown[];
 		startsWhileAsked: number;
 		queuedWhileAsked: number;
-		after: { question: HarnessConversation["question"]; queued: number; messages: ({ role: "user"; text: string } | { role: "assistant"; blocks: unknown[] })[] };
+		beside: {
+			questionWhileRunning: HarnessConversation["question"];
+			questionAfter: HarnessConversation["question"];
+			sent: { role: string; text: string }[];
+			requests: number;
+			asked: { args: unknown; result?: { text: string; isError: boolean } }[];
+			reply: string;
+			board: unknown;
+		}[];
+		queuedBeside: number;
+		answered: { answered: boolean };
+		answerSent: { role: string; text: string }[];
+		after: { question: HarnessConversation["question"]; queued: number; messages: ({ role: "user"; text: string; question?: { kind: string; toolCallId: string } } | { role: "assistant"; blocks: unknown[] })[] };
 	};
 
 	it("ends the turn on the question in one model request, and blocks the call batched with it", () => {
@@ -1871,10 +1883,53 @@ describe("ask_user (H4b-1)", () => {
 		const out = output<AskOut>("ask-user");
 		expect(out.startsWhileAsked).toBe(1);
 		expect(out.queuedWhileAsked).toBe(1);
+		// The user's own messages beside the question went; the peer's still waited for the answer.
+		expect(out.queuedBeside).toBe(1);
+		expect(out.answered).toEqual({ answered: true });
 		expect(out.after.question).toBeNull();
 		expect(out.after.queued).toBe(0);
-		expect(out.after.messages.filter((m) => m.role === "user").map((m) => (m as { text: string }).text)).toEqual(["set up a database", "Postgres", "a peer's message"]);
-		expect(out.after.messages[3]).toMatchObject({ role: "assistant", blocks: [{ kind: "text", text: "You answered: Postgres" }] });
+		expect(out.after.messages.filter((m) => m.role === "user").map((m) => (m as { text: string }).text)).toEqual(["set up a database", "unrelated: which branch are you on?", "Postgres", "ask again: and the port?", "SQLite", "a peer's message"]);
+	});
+
+	it("sends the user's message beside the waiting question to the model now, marked as not the answer, and keeps the question", () => {
+		const out = output<AskOut>("ask-user");
+		const toolCallId = out.question?.toolCallId;
+		for (const [index, typed] of ["unrelated: which branch are you on?", "Postgres"].entries()) {
+			const turn = out.beside[index];
+			expect(turn.requests).toBe(1);
+			// What the model received last: the user's words as typed, then dev3's note naming the question.
+			expect(turn.sent[1]).toEqual({ role: "user", text: typed });
+			expect(turn.sent[2]).toEqual({ role: "user", text: expect.stringContaining('is not their answer to your question "Which database should I set up?". That question stays open') });
+			expect(turn.questionWhileRunning).toEqual(out.question);
+			expect(turn.questionAfter).toEqual(out.question);
+		}
+		const replies = out.after.messages.filter((m) => m.role === "assistant").map((m) => (m as { blocks: { kind: string; text?: string }[] }).blocks.find((block) => block.kind === "text")?.text);
+		expect(replies.slice(1)).toEqual(["Not the answer: unrelated: which branch are you on?", "Not the answer: Postgres", undefined, expect.stringContaining("Not the answer: ask again"), "You answered: SQLite", expect.any(String)]);
+		// The card stays in Has Questions on the same question, with no second alert for it.
+		expect(out.beside.map((turn) => turn.board)).toEqual(Array(3).fill({ kind: "ended", outcome: "settled", question: FAKE_ASK_QUESTION.question, carried: true }));
+		// The card's answer, past other messages, goes marked as the answer to that question.
+		expect(out.answerSent).toEqual([{ role: "user", text: "SQLite" }, { role: "user", text: '[dev3] The user\'s message above is their answer to your question "Which database should I set up?".' }]);
+		// The transcript reads the notes back, so the view tells a message beside the question from its answer.
+		expect(out.after.messages.filter((m) => m.role === "user").map((m) => (m as { question?: unknown }).question)).toEqual([
+			undefined,
+			{ kind: "aside", toolCallId },
+			{ kind: "aside", toolCallId },
+			{ kind: "aside", toolCallId },
+			{ kind: "answer", toolCallId },
+			undefined,
+		]);
+	});
+
+	it("refuses a second question while the first waits: the model is told so, goes on, and the first question stays", () => {
+		const out = output<AskOut>("ask-user");
+		const turn = out.beside[2];
+		const refusal = askUserWaitingReason(FAKE_ASK_QUESTION.question);
+		expect(turn.asked).toEqual([{ args: FAKE_ASK_SECOND_QUESTION, result: expect.objectContaining({ isError: true, text: refusal }) }]);
+		// One request asked, the next one heard the refusal and replied: the run did not end on the second question.
+		expect(turn.requests).toBe(2);
+		expect(turn.reply).toBe(`Not the answer: ask again: and the port? · told: ${refusal}`);
+		expect(turn.questionWhileRunning).toEqual(out.question);
+		expect(turn.questionAfter).toEqual(out.question);
 	});
 });
 

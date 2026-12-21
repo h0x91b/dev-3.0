@@ -8,6 +8,7 @@ import type {
 	HarnessToolResult,
 	HarnessTurnStats,
 	HarnessUserPart,
+	HarnessQuestion,
 } from "../../shared/harness-conversation";
 import { api } from "../rpc";
 import { pendingDecisions, publishDecisionCount } from "./decision-count";
@@ -35,6 +36,8 @@ export interface HarnessLiveTurn {
 	replaces?: string;
 	/** Messages the user steered into it that pi took in, each after the blocks streamed before it. */
 	steers?: HarnessLiveSteer[];
+	/** The `ask_user` question it was sent beside: it keeps waiting while the turn runs. */
+	question?: HarnessQuestion;
 }
 
 /** A steer the running turn took in: it shows between the blocks, where the agent read it. */
@@ -154,7 +157,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			if (event.kind === "turn-started") {
 				setEnded(null);
 				setLiveStats({ runId: event.runId, stats: null, receivedAt: performance.now() });
-				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), ...(event.images ? { images: event.images } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}) });
+				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), ...(event.images ? { images: event.images } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}), ...(event.question ? { question: event.question } : {}) });
 				return;
 			}
 			if (event.kind === "turn-ended") {

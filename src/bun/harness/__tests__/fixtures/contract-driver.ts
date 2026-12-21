@@ -1928,12 +1928,46 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const startsWhileAsked = pushes.filter((p) => p.kind === "turn-started").length;
 		const queuedWhileAsked = (await conversations.conversation(project, task)).queued;
 
-		const answer = await conversations.send(project, task, "Postgres");
-		await ended(answer.runId);
-		await waitFor(() => pushes.filter((p) => p.kind === "turn-ended").length === 3, "the queued message's turn");
+		// What a request carried, as role and text, dev3's meters left out.
+		const said = (raw: string[] | undefined) =>
+			(raw ?? [])
+				.map((line) => JSON.parse(line) as { role: string; content: unknown })
+				.map((m) => ({ role: m.role, text: typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((c: { text?: string }) => c.text ?? "").join("") : "" }))
+				.filter((m) => !m.text.startsWith("[dev3 meter]"));
+		// Typed in the composer while the question waits: each goes now, beside it, an option's own words included.
+		const besideRun = async (text: string) => {
+			const from = fake.requests.length;
+			const { runId } = await conversations.send(project, task, text);
+			const running = await conversations.conversation(project, task);
+			await ended(runId);
+			const view = await conversations.conversation(project, task);
+			const ran = view.messages.filter((m) => m.role === "assistant").slice(-2);
+			const blocks = ran.flatMap((m) => (m.role === "assistant" ? m.blocks : []));
+			return {
+				questionWhileRunning: running.question,
+				questionAfter: view.question,
+				sent: said(fake.requests[from]?.raw).slice(-3),
+				requests: fake.requests.length - from,
+				asked: blocks.filter((b) => b.kind === "tool" && b.name === "ask_user").map((b) => (b.kind === "tool" ? { args: b.args, result: b.result } : null)),
+				reply: blocks.filter((b) => b.kind === "text").map((b) => (b.kind === "text" ? b.text : "")).join(""),
+				board: changes.filter((c) => c.kind === "ended").slice(-1)[0],
+			};
+		};
+		const beside = [await besideRun("unrelated: which branch are you on?"), await besideRun("Postgres"), await besideRun("ask again: and the port?")];
+		const queuedBeside = (await conversations.conversation(project, task)).queued;
+
+		const toolCallId = waiting.question?.toolCallId ?? "";
+		const answerFrom = fake.requests.length;
+		const answered = await conversations.answer(project, task, toolCallId, { option: 1 });
+		await waitFor(() => pushes.filter((p) => p.kind === "turn-ended").length === 6, "the answer's and the queued message's turns");
+		const answerSent = said(fake.requests[answerFrom]?.raw).slice(-2);
 		const after = await conversations.conversation(project, task);
 		await worker.terminate();
 		return {
+			beside,
+			queuedBeside,
+			answered,
+			answerSent,
 			askRequests,
 			ended: pushes.find((p) => p.runId === asked.runId && p.kind === "turn-ended"),
 			question: waiting.question,
@@ -1942,7 +1976,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			changes,
 			startsWhileAsked,
 			queuedWhileAsked,
-			after: { question: after.question, queued: after.queued, messages: after.messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text } : m.role === "compaction" ? { role: m.role } : { role: m.role, blocks: m.blocks })) },
+			after: { question: after.question, queued: after.queued, messages: after.messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text, ...(m.question ? { question: m.question } : {}) } : m.role === "compaction" ? { role: m.role } : { role: m.role, blocks: m.blocks })) },
 		};
 	},
 

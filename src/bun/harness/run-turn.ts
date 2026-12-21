@@ -15,7 +15,8 @@ import { appendLedger, harnessSessionId, type HarnessStoppedBy, type LedgerRecor
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import type { TrustedExtensionRef } from "./trusted-extensions";
-import type { HarnessTurnStats } from "../../shared/harness-conversation";
+import type { HarnessQuestion, HarnessTurnStats } from "../../shared/harness-conversation";
+import type { HarnessQuestionNote } from "./question-note";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 
 
@@ -74,8 +75,13 @@ export interface HarnessTaskTurn {
 	defaultTools?: string[];
 	deadlines?: Partial<HarnessTurnDeadlines>;
 	onEvent?: (event: HarnessEvent) => void;
-	/** Called once the worker has the turn (so `worker.abort(runId)` reaches it); a throw here never breaks the turn. */
-	onStarted?: (runId: string) => void;
+	/** Called once the worker has the turn (so `worker.abort(runId)` reaches it), with the question it carries; a throw here never breaks the turn. */
+	onStarted?: (runId: string, carried?: HarnessQuestion) => void;
+	/**
+	 * What the turn does to the waiting `ask_user` question, decided under the lock from the ledger as it is then: it
+	 * carries it (sent beside it) or answers it, and the note the model gets. A throw starts nothing.
+	 */
+	question?: (records: LedgerRecord[]) => { carried?: HarnessQuestion; note?: HarnessQuestionNote };
 	/** The turn's numbers as it ends: recorded in its `run-end` for the view's turn footer. */
 	/** Awaited before the run-end is written: the caller may read the session once more for the final numbers. */
 	stats?: () => HarnessTurnStats | undefined | Promise<HarnessTurnStats | undefined>;
@@ -123,6 +129,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		const { taken } = inboxLedgerState(records);
 		if (inboxIds.some((id) => taken.has(id))) throw new HarnessInboxTakenError(turn.task.id);
 		const decision = await turn.decide?.(records);
+		const question = turn.question?.(records) ?? {};
 		if (acquired.tookOver) {
 			appendLedger(dir, { type: "lock-takeover", at: new Date().toISOString(), previous: acquired.tookOver, instance: DEV3_INSTANCE });
 		}
@@ -147,6 +154,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			piVersion: turn.worker.piVersion || undefined,
 			...(inboxIds.length ? { inbox: [...inboxIds] } : {}),
 			...(turn.promptPieces?.length ? { prompt: [...turn.promptPieces] } : {}),
+			...(question.carried ? { question: question.carried } : {}),
 		});
 		const running = turn.worker.runTurn(
 			{
@@ -172,6 +180,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(decision ? { decision } : {}),
 				appendSystemPrompt: turn.appendSystemPrompt,
 				...(turn.responseStyle ? { responseStyle: turn.responseStyle } : {}),
+				...(question.note ? { questionNote: question.note } : {}),
 				defaultTools: turn.defaultTools,
 				newestLedgerPiVersion: newestLedgerPiVersion(records),
 			},
@@ -180,7 +189,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			turn.onConfirm,
 		);
 		try {
-			turn.onStarted?.(runId);
+			turn.onStarted?.(runId, question.carried);
 		} catch {
 			// The turn is the worker's now: a caller's bookkeeping failing must not strand it without its lock.
 		}

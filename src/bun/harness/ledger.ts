@@ -49,6 +49,8 @@ export type LedgerRecord =
 			inbox?: string[];
 			/** The prompt's pieces, in order, when it carries pasted text: the only source of a pasted chip. */
 			prompt?: PromptPiece[];
+			/** The `ask_user` question this run was sent beside, not as its answer: it stays waiting through the run. */
+			question?: HarnessQuestion;
 	  }
 	| {
 			type: "run-end";
@@ -177,6 +179,11 @@ export function lastRunHeld(all: LedgerRecord[]): boolean {
  * (refused, failed before its prompt) decided nothing, so what waits stays (review 2576 N2).
  */
 function newestReachedEnd(all: LedgerRecord[]): Extract<LedgerRecord, { type: "run-end" }> | null {
+	return newestReachedRun(all)?.end ?? null;
+}
+
+/** The newest run that reached pi (or still may), with its end once written. */
+function newestReachedRun(all: LedgerRecord[]): { start: Extract<LedgerRecord, { type: "run-start" }>; end: Extract<LedgerRecord, { type: "run-end" }> | null } | null {
 	const records = currentConversation(all);
 	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
 	for (const record of records) if (record.type === "run-end") ends.set(record.runId, record);
@@ -185,14 +192,24 @@ function newestReachedEnd(all: LedgerRecord[]): Extract<LedgerRecord, { type: "r
 		if (record.type !== "run-start") continue;
 		const end = ends.get(record.runId);
 		if (end && (end.promptSent === false || end.outcome === "refused")) continue;
-		return end ?? null;
+		return { start: record, end: end ?? null };
 	}
 	return null;
 }
 
-/** The `ask_user` question the agent waits on (H4b-1). */
+/**
+ * The `ask_user` question the agent waits on (H4b-1): the one its newest run ended on, or the one that run was sent
+ * beside and carried, running, stopped or dead alike. Only a run started without it, the answer's, ends the wait.
+ */
 export function pendingQuestion(records: LedgerRecord[]): HarnessQuestion | null {
-	return newestReachedEnd(records)?.question ?? null;
+	const run = newestReachedRun(records);
+	return run?.end?.question ?? run?.start.question ?? null;
+}
+
+/** The waiting question came through a turn sent beside it: other messages now stand between it and its answer. */
+export function questionCarried(records: LedgerRecord[]): boolean {
+	const run = newestReachedRun(records);
+	return !run?.end?.question && !!run?.start.question;
 }
 
 /** The batch waiting for the user's approval, with when it parked (H4b-2a). */

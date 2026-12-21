@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
 import { METER_CUSTOM_TYPE, meterExtension, recordMeterLimits, subscriptionProviders } from "./meter";
+import { QUESTION_NOTE_EXTENSION, questionNoteExtension } from "./question-note";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
@@ -161,6 +162,11 @@ export const MAX_ASK_USER_OPTIONS = 6;
 const MAX_QUESTION_CHARS = 2_000;
 const MAX_OPTION_CHARS = 200;
 export const ASK_USER_SHOWN = "The question is shown to the user. Their answer arrives as their next message: end your turn now.";
+/** What the model hears when it asks while its earlier question still waits: nothing is asked, the run goes on. */
+export function askUserWaitingReason(waiting: string): string {
+	const quoted = waiting.length > 300 ? `${waiting.slice(0, 299)}…` : waiting;
+	return `Not asked: your earlier question "${quoted}" still waits for the user's answer on its card, and only one question can wait at a time. Go on without asking; ask again after they answer if you still need to.`;
+}
 export const ASK_USER_BATCH_REASON =
 	"Not run: this message asks the user a question, and nothing else runs until they answer. Call it again after the answer if it is still needed.";
 
@@ -171,7 +177,7 @@ export const ASK_USER_BATCH_REASON =
  * the batch does not end the run, so once a question was asked the next model turn is cut at its start: the
  * question stays, and nothing acts before the answer (review 2576 B1).
  */
-export function askUserExtension(onAsk: (question: HarnessQuestion) => void): ExtensionFactory {
+export function askUserExtension(onAsk: (question: HarnessQuestion) => void, waiting?: string): ExtensionFactory {
 	return (pi) => {
 		let asking: string | null = null;
 		let asked = false;
@@ -182,7 +188,8 @@ export function askUserExtension(onAsk: (question: HarnessQuestion) => void): Ex
 			const message = event.message as { role?: string; content?: unknown };
 			if (message.role !== "assistant") return;
 			const content = Array.isArray(message.content) ? (message.content as { type?: string; id?: string; name?: string }[]) : [];
-			asking = content.find((block) => block?.type === "toolCall" && block.name === ASK_USER_TOOL)?.id ?? null;
+			// A question asked while another waits is refused below, so it does not hold its siblings back either.
+			asking = waiting === undefined ? (content.find((block) => block?.type === "toolCall" && block.name === ASK_USER_TOOL)?.id ?? null) : null;
 		});
 		pi.on("tool_call", (event) => (asking && event.toolCallId !== asking ? { block: true, reason: ASK_USER_BATCH_REASON, terminate: true } : undefined));
 		pi.registerTool({
@@ -208,6 +215,8 @@ export function askUserExtension(onAsk: (question: HarnessQuestion) => void): Ex
 				const text = params.question.trim();
 				// A blank question would leave the task waiting on nothing it can show (review 2576 W3): the model retries.
 				if (!text) throw new Error("ask_user needs a question: it was empty");
+				// The question the user already has stays theirs to answer: a second one would replace it (seq 2916).
+				if (waiting !== undefined) throw new Error(askUserWaitingReason(waiting));
 				const question = {
 					toolCallId,
 					question: text.slice(0, MAX_QUESTION_CHARS),
@@ -632,7 +641,7 @@ export function startHarnessTurn(
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
 				// A subagent cannot ask the user: a question is its answer to the parent.
-				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((asked) => (question = asked)) }]),
+				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((asked) => (question = asked), request.questionNote?.kind === "aside" ? request.questionNote.question : undefined) }]),
 				...(children
 					? [
 							{
@@ -668,6 +677,7 @@ export function startHarnessTurn(
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				// A subagent answers its parent, never the user: it gets no style.
 				...(request.responseStyle && !request.subagent ? [{ name: RESPONSE_STYLE_EXTENSION, factory: responseStyleExtension(request.responseStyle) }] : []),
+				...(request.questionNote && !request.subagent && !request.compact ? [{ name: QUESTION_NOTE_EXTENSION, factory: questionNoteExtension(request.questionNote) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
 				{ name: "mcp", factory: pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },

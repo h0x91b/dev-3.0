@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import { clipToolArgs, fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "../turn";
+import { QUESTION_NOTE_TYPE } from "../question-note";
 import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON } from "../approvals";
 import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, readUserMessageImage, readUserMessageText, subagentFileIn, withoutQuestionCuts } from "../transcript";
 import { SUBAGENT_DIR } from "../protocol";
@@ -474,6 +475,28 @@ describe("withoutQuestionCuts (review 2576 B1)", () => {
 			assistant("a2", "r", [], { stopReason: "aborted" }, 4),
 		]);
 		expect((await readHarnessTranscript(dir, SESSION)).map((message) => message.id)).toEqual(["u1", "a1"]);
+	});
+
+	it("marks a message sent beside a waiting question, and its later answer, from dev3's notes after them", async () => {
+		const note = (id: string, parentId: string, kind: string, n: number, customType = QUESTION_NOTE_TYPE) =>
+			JSON.stringify({ type: "custom_message", customType, content: "[dev3] …", display: false, details: { kind, toolCallId: "q" }, id, parentId, timestamp: at(n) });
+		const dir = session([
+			header,
+			user("u1", null, "set it up"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "q", name: "ask_user", arguments: { question: "Which?", options: ["a", "b"] } }], { stopReason: "toolUse" }),
+			JSON.stringify({ type: "message", id: "r", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "q", content: [{ type: "text", text: "shown" }] } }),
+			user("u2", "r", "a", 4),
+			note("n2", "u2", "aside", 4),
+			assistant("a2", "n2", [{ type: "text", text: "noted" }], {}, 5),
+			user("u3", "a2", "b", 6),
+			note("n3", "u3", "answer", 6),
+			assistant("a3", "n3", [{ type: "text", text: "b it is" }], {}, 7),
+			user("u4", "a3", "thanks", 8),
+			note("n4", "u4", "aside", 8, "someone.else"),
+		]);
+		const messages = await readHarnessTranscript(dir, SESSION);
+		expect(messages.map((message) => message.id)).toEqual(["u1", "a1", "u2", "a2", "u3", "a3", "u4"]);
+		expect(messages.map((message) => (message.role === "user" ? (message.question ?? null) : "-"))).toEqual([null, "-", { kind: "aside", toolCallId: "q" }, "-", { kind: "answer", toolCallId: "q" }, "-", null]);
 	});
 });
 

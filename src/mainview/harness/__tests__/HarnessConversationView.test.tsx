@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type HarnessBlock, type HarnessConversation, type HarnessConversationEvent, type HarnessTurnStats, type HarnessUsage, SUBAGENT_TOOL } from "../../../shared/harness-conversation";
-import HarnessConversationView, { type AgentMessageProps, mergedToolSteps, sameOwnTools } from "../../components/HarnessConversationView";
+import HarnessConversationView, { type AgentMessageProps, _resetAnswerDrafts, mergedToolSteps, sameOwnTools } from "../../components/HarnessConversationView";
 import { HarnessReplyMarkdown, remoteImageUrl } from "../../components/pr-review/markdown";
 import { ToolCard } from "../HarnessBlocks";
 import { I18nProvider } from "../../i18n";
@@ -117,6 +117,7 @@ function queueItem(id: string, text: string, over: Partial<HarnessConversation["
 beforeEach(() => {
 	vi.clearAllMocks();
 	_resetComposerMemory();
+	_resetAnswerDrafts();
 	request.getHarnessConversation.mockResolvedValue(conversation());
 	request.sendHarnessMessage.mockResolvedValue({ runId: "run-1" });
 	request.abortHarnessTurn.mockResolvedValue({ aborted: true });
@@ -1294,7 +1295,7 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		expect(within(older).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["3000 (your answer)", "8080"]);
 		expect(pending).toHaveTextContent("Which database?");
 		expect(screen.queryByTestId("harness-tool-card")).toBeNull();
-		expect(input().placeholder).toBe("Answer the agent's question");
+		expect(input().placeholder).toBe("Message the agent — its question stays open");
 
 		fireEvent.click(options[1]);
 		// The host takes the option's text from its own record, by index, for this very question (review 2576 W2).
@@ -1441,23 +1442,137 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		expect(screen.getAllByTestId("harness-user-message").map((bubble) => bubble.querySelector("p")?.textContent)).toEqual(["set it up"]);
 	});
 
-	it("offers Other…, which moves to the message box for an answer in the user's own words (H8 item 7)", async () => {
+	it("sends a message typed in the composer beside the question, never as its answer, and keeps the same card", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
 		renderView();
-		const group = (await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement;
-		fireEvent.click(within(group).getByRole("button", { name: "Other…" }));
-		expect(document.activeElement).toBe(input());
+		await screen.findByRole("group", { name: "The agent asks" });
+		// The text of an option, typed in the composer, is still a message to the agent, not a pick.
+		fireEvent.change(input(), { target: { value: "SQLite" } });
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "SQLite" }));
 		expect(request.answerHarnessQuestion).not.toHaveBeenCalled();
+		// The host says the turn runs beside the question: the card stays, its answers wait for the turn.
+		push({ runId: "run-1", kind: "turn-started", prompt: "SQLite", at: "", question });
+		const card = within(group() as HTMLElement);
+		expect(card.getAllByRole("button").map((button) => button.textContent)).toEqual(["Postgres", "SQLite", "Other…"]);
+		expect(card.getByRole("button", { name: "Postgres" })).toBeDisabled();
+		expect(screen.getByTestId("harness-question-wait")).toHaveTextContent("You can answer once the agent finishes replying");
+		expect(card.getByRole("button", { name: "Postgres" })).toHaveAttribute("aria-describedby", screen.getByTestId("harness-question-wait").id);
+		// The message shows as the user's own bubble, not folded into the question as its answer.
+		expect(screen.getAllByTestId("harness-question").filter((q) => q.hasAttribute("data-answered"))).toHaveLength(1);
+		push({ runId: "run-1", kind: "turn-ended", outcome: "completed" });
+		await waitFor(() => expect(within(group() as HTMLElement).getByRole("button", { name: "Postgres" })).toBeEnabled());
+		expect(screen.queryByTestId("harness-question-wait")).toBeNull();
 	});
 
-	it("offers Write an answer for a question with no options (H8 item 7)", async () => {
+	it("keeps a stored message sent beside the question as its own bubble, and folds the later marked answer", async () => {
+		const ask = asking("ask-1", "Which port?", ["3000", "8080"]);
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					ask,
+					{ id: "u2", role: "user" as const, text: "8080 is busy?", at: "", question: { kind: "aside" as const, toolCallId: "ask-1" } },
+					{ id: "a2", role: "assistant" as const, blocks: [{ kind: "text" as const, text: "No, it is free." }], at: "" },
+					{ id: "u3", role: "user" as const, text: "8080", at: "", question: { kind: "answer" as const, toolCallId: "ask-1" } },
+				],
+			}),
+		);
+		renderView();
+		const card = await screen.findByTestId("harness-question");
+		expect(card).toHaveAttribute("data-answered", "true");
+		expect(within(card).getByTestId("harness-question-chosen")).toHaveTextContent("8080");
+		expect(screen.getAllByTestId("harness-user-message").map((bubble) => bubble.querySelector("p")?.textContent)).toEqual(["8080 is busy?"]);
+	});
+
+	it("offers Other…, which opens an answer field in the card, sends on Enter, and keeps Shift+Enter and IME for the text (H8 item 7)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		const card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		expect(screen.queryByTestId("harness-question-answer-field")).toBeNull();
+		fireEvent.click(card.getByRole("button", { name: "Other…" }));
+		const field = card.getByRole("textbox", { name: "Your answer" });
+		await waitFor(() => expect(document.activeElement).toBe(field));
+		expect(card.getByRole("button", { name: "Send answer" })).toBeDisabled();
+		fireEvent.change(field, { target: { value: "  MariaDB  " } });
+		fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+		fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+		expect(request.answerHarnessQuestion).not.toHaveBeenCalled();
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, toolCallId: "ask-2", text: "MariaDB" }));
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+		expect(input().value).toBe("");
+	});
+
+	it("closes an empty answer field on Escape and gives focus back to Other…", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		const card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		fireEvent.click(card.getByRole("button", { name: "Other…" }));
+		fireEvent.keyDown(card.getByRole("textbox", { name: "Your answer" }), { key: "Escape" });
+		const other = card.getByRole("button", { name: "Other…" });
+		await waitFor(() => expect(document.activeElement).toBe(other));
+		fireEvent.click(other);
+		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "draft" } });
+		fireEvent.keyDown(card.getByRole("textbox", { name: "Your answer" }), { key: "Escape" });
+		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveValue("draft");
+	});
+
+	it("keeps an unsent answer through a task switch and a turn beside the question, and forgets it once sent", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		let card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		fireEvent.click(card.getByRole("button", { name: "Other…" }));
+		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "half an ans" } });
+		cleanup();
+		renderView();
+		card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveValue("half an ans");
+		push({ runId: "run-1", kind: "turn-started", prompt: "unrelated", at: "", question });
+		card = within(group() as HTMLElement);
+		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveValue("half an ans");
+		// Still editable while the turn runs; only sending waits, and the hint says so.
+		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "half an answe" } });
+		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveValue("half an answe");
+		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveAttribute("aria-describedby", screen.getByTestId("harness-question-wait").id);
+		expect(card.getByRole("button", { name: "Send answer" })).toBeDisabled();
+		fireEvent.keyDown(card.getByRole("textbox", { name: "Your answer" }), { key: "Enter" });
+		expect(request.answerHarnessQuestion).not.toHaveBeenCalled();
+		push({ runId: "run-1", kind: "turn-ended", outcome: "completed" });
+		await waitFor(() => expect(screen.queryByTestId("harness-question-wait")).toBeNull());
+		card = within(group() as HTMLElement);
+		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "half an answer" } });
+		await waitFor(() => expect(card.getByRole("button", { name: "Send answer" })).toBeEnabled());
+		fireEvent.click(card.getByRole("button", { name: "Send answer" }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, toolCallId: "ask-2", text: "half an answer" }));
+		cleanup();
+		renderView();
+		card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		expect(card.queryByRole("textbox", { name: "Your answer" })).toBeNull();
+	});
+
+	it("keeps the typed answer when it is not sent", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		request.answerHarnessQuestion.mockRejectedValueOnce(new Error("disk full"));
+		renderView();
+		const card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		fireEvent.click(card.getByRole("button", { name: "Other…" }));
+		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "MariaDB" } });
+		fireEvent.click(card.getByRole("button", { name: "Send answer" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Not sent: disk full");
+		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveValue("MariaDB");
+	});
+
+	it("shows the answer field at once for a question with no options (H8 item 7)", async () => {
 		const free = { toolCallId: "ask-3", question: "What should it be called?", options: [] };
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [asking("ask-3", free.question, undefined)], question: free }));
 		renderView();
-		const group = (await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement;
-		expect(within(group).getAllByRole("button").map((button) => button.textContent)).toEqual(["Write an answer"]);
-		fireEvent.click(within(group).getByRole("button", { name: "Write an answer" }));
-		expect(document.activeElement).toBe(input());
+		const card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		expect(card.getAllByRole("button").map((button) => button.textContent)).toEqual(["Send answer"]);
+		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "dev3" } });
+		fireEvent.keyDown(card.getByRole("textbox", { name: "Your answer" }), { key: "Escape" });
+		expect(card.getByRole("textbox", { name: "Your answer" })).toBeInTheDocument();
+		fireEvent.click(card.getByRole("button", { name: "Send answer" }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, toolCallId: "ask-3", text: "dev3" }));
 	});
 
 	it("shows an ask_user call pi refused as a failed tool, not a question", async () => {

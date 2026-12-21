@@ -250,6 +250,8 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				edited?: true;
 				/** The user steered the running turn with it: pi took it in at a step boundary, mid-run. */
 				steered?: true;
+				/** What dev3 told the agent it is to the waiting `ask_user` question: sent beside it, or its answer. */
+				question?: { kind: "aside" | "answer"; toolCallId: string };
 		  }
 		| {
 				role: "assistant";
@@ -559,7 +561,8 @@ export interface HarnessSubagentTranscript {
 
 export type HarnessConversationEvent = HarnessConversationEventBase &
 	(
-		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; images?: number; compact?: true; replaces?: string }
+		/** `question`: the `ask_user` question the turn was sent beside, still waiting while it runs. */
+		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; images?: number; compact?: true; replaces?: string; question?: HarnessQuestion }
 		| { kind: "assistant-delta"; delta: string }
 		| { kind: "thinking-delta"; delta: string }
 		/** The thinking just streamed ended: its time goes on the last thinking block, added up when two stream as one. */

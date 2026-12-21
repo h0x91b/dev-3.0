@@ -4,6 +4,7 @@
  * Design: `decisions/2026/12/09/own-harness-design.md`, D1.
  */
 import type { TrustedExtensionRef } from "./trusted-extensions";
+import type { HarnessQuestionNote } from "./question-note";
 import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessQuestion, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
@@ -51,6 +52,8 @@ export interface HarnessTurnRequest {
 	appendSystemPrompt?: string[];
 	/** The user's response style: sent as a conversation message when the context lacks it (`responseStyleExtension`). Omitted: none is sent. */
 	responseStyle?: HarnessResponseStyle;
+	/** Whether `prompt` answers the waiting `ask_user` question or goes beside it (`questionNoteExtension`). Omitted: no note. */
+	questionNote?: HarnessQuestionNote;
 	/** pi's `defaultTools` setting, e.g. `["+codemode"]`. */
 	defaultTools?: string[];
 	/** The newest pi version the task's ledger names (D2): a newer one than ours refuses the turn. */
