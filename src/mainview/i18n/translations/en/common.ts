@@ -958,7 +958,6 @@ const common = {
 	"taskDock.hide": "Hide side panels",
 	"taskDock.show": "Show side panels",
 	"taskDock.showUnseen": "Show side panels: something new",
-	"taskDock.showShort": "Panels",
 	"taskDock.showWaiting_one": "{count} waiting",
 	"taskDock.showWaiting_other": "{count} waiting",
 	"sessionPanel.title": "Session",

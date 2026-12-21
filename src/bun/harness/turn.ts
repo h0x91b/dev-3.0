@@ -39,6 +39,8 @@ export interface HarnessTurnHandle {
 	answerConfirm(answer: HarnessConfirmAnswer): boolean;
 	/** Queues a steer for the run's next step; false when the turn cannot take one (ended, compacting, a subagent). */
 	steer(steer: HarnessSteer): boolean;
+	/** Takes steer `id` back unless pi already drained it; synchronous, so pi's own drain can never land halfway. */
+	cancelSteer(id: string): "cancelled" | "taken";
 }
 
 /** The compaction settings an account's own pi settings may hold. */
@@ -378,6 +380,12 @@ export function startHarnessTurn(
 	let parked: HarnessParkedCall[] | null = null;
 	// Each steer's pi message, by identity: pi emits that same object as it takes it into the conversation.
 	const steerIds = new WeakMap<object, string>();
+	/** The other way round, for a recall: the message pi queued for steer id. */
+	const steerMessages = new Map<string, object>();
+	/** Steers the user took back: one still on its way into pi is dropped at pi's door. */
+	const recalled = new Set<string>();
+	/** pi's own `agent.steer`, untagged: a recall puts the other waiting steers back through it. */
+	let enqueue: ((message: Parameters<AgentSession["agent"]["steer"]>[0]) => void) | null = null;
 	let tagging: string | null = null;
 	// One steer at a time into pi: its input handlers are async, and the tag must name the message being queued.
 	let steering: Promise<void> = Promise.resolve();
@@ -748,7 +756,7 @@ export function startHarnessTurn(
 
 	function queueSteer(live: AgentSession, steer: HarnessSteer): void {
 		steering = steering.then(async () => {
-			if (finished || aborted) return;
+			if (finished || aborted || recalled.has(steer.id)) return;
 			// Every waiting steer lands at the next step together, as typed; never pi's one-per-step default.
 			live.agent.steeringMode = "all";
 			tagging = steer.id;
@@ -766,8 +774,14 @@ export function startHarnessTurn(
 	function tagSteers(live: AgentSession): void {
 		const agent = live.agent;
 		const queue = agent.steer.bind(agent);
+		enqueue = queue;
 		agent.steer = (message) => {
-			if (tagging) steerIds.set(message, tagging);
+			if (tagging) {
+				// Taken back while pi's input handlers ran: it never enters pi's queue.
+				if (recalled.has(tagging)) return;
+				steerIds.set(message, tagging);
+				steerMessages.set(tagging, message);
+			}
 			queue(message);
 		};
 	}
@@ -805,6 +819,26 @@ export function startHarnessTurn(
 			if (!promptSent || !session) early.push(steer);
 			else queueSteer(session, steer);
 			return true;
+		},
+		cancelSteer(id) {
+			const buffered = early.findIndex((each) => each.id === id);
+			if (buffered >= 0) early.splice(buffered, 1);
+			const message = steerMessages.get(id);
+			// Never in pi's queue (still loading, on its way in, refused, or never handed here): it can no longer go.
+			if (!message || !session || !enqueue) {
+				recalled.add(id);
+				return "cancelled";
+			}
+			// pi drains its queue synchronously at a step boundary: a message still in it has not been taken.
+			const agent = session.agent;
+			agent.steeringMode = "all";
+			const waiting = agent.peekQueuedMessages();
+			if (!waiting.includes(message as (typeof waiting)[number])) return "taken";
+			agent.clearSteeringQueue();
+			for (const other of waiting) if (other !== message) enqueue(other);
+			steerMessages.delete(id);
+			recalled.add(id);
+			return "cancelled";
 		},
 		answerConfirm(answer) {
 			const now = waiting;

@@ -412,7 +412,10 @@ function App() {
 	// These modals draw below a full-screen viewer, so one already up gives its turn back while
 	// a viewer covers it: queued again, its auto-approval is held, and it re-arms when shown.
 	const viewerHoldsDialogs = useViewerHoldsUnsolicitedDialogs();
-	const agentRequestTurn = useUnsolicitedDialogTurn(viewerHoldsDialogs ? null : pendingAgentRequest?.requestId ?? null, !confirmBusy);
+	// A launch waits for the user's pause only so long: its agent blocks on the answer. A secret keeps the full rule.
+	const agentRequestTurn = useUnsolicitedDialogTurn(viewerHoldsDialogs ? null : pendingAgentRequest?.requestId ?? null, !confirmBusy, false, {
+		boundedWait: pendingAgentRequest !== undefined && !("env" in pendingAgentRequest),
+	});
 	const agentRequestOnScreen = !confirmBusy && agentRequestTurn ? pendingAgentRequest : undefined;
 	// Queued but not drawn: while the user's typing is what keeps them off screen,
 	// the heartbeat tells the host, which then keeps their auto-approval from firing.

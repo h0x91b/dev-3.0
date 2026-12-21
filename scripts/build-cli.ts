@@ -24,6 +24,15 @@ export function cliBuildPlan(platform: NodeJS.Platform): CliBuildPlan {
 	return { outfile, shellSteps: ["scripts/stage-bundled-tmux.sh", "scripts/sign-cli-binaries.sh"] };
 }
 
+/**
+ * The `bun build` arguments that compile the CLI as it ships. `--splitting` keeps every
+ * dynamically imported command (the statusline fast path, the headless server) out of the
+ * startup parse; see decisions/2026/12/21/statusline-fast-path-entry.md.
+ */
+export function cliCompileArgs(outfile: string): string[] {
+	return ["build", "src/cli/entry.ts", "--compile", "--splitting", "--outfile", outfile];
+}
+
 export const WORKER_ENTRIES = [
 	"src/bun/workers/conversation-handoff-worker.ts",
 	"src/bun/workers/clonefile-worker.ts",
@@ -48,7 +57,7 @@ function runOrExit(command: string[], label: string): void {
 function main(): void {
 	const plan = cliBuildPlan(process.platform);
 	runOrExit(
-		[process.execPath, "build", "src/cli/main.ts", "--compile", "--outfile", plan.outfile],
+		[process.execPath, ...cliCompileArgs(plan.outfile)],
 		`CLI compile into ${plan.outfile}`,
 	);
 

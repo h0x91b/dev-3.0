@@ -7,6 +7,14 @@ import type { TaskStatus } from "./types";
  */
 export const UNSOLICITED_DIALOG_IDLE_MS = 15_000;
 
+/**
+ * A launch request's wait is bounded: once it has waited the idle window for a turn,
+ * a pause this short is enough, and after {@link LAUNCH_DIALOG_MAX_WAIT_MS} it opens
+ * whatever the user is doing. See `decisions/2026/12/20/bound-launch-dialog-quiet-wait.md`.
+ */
+export const LAUNCH_DIALOG_SHORT_PAUSE_MS = 2_000;
+export const LAUNCH_DIALOG_MAX_WAIT_MS = 45_000;
+
 /** The approvals that destroy a worktree, and the status each one moves to. */
 export type DestructiveApprovalKind = "complete" | "cancel" | "reset";
 

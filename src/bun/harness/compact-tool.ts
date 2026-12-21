@@ -11,6 +11,17 @@ export const COMPACT_TOOL = "compact";
 export const COMPACT_REQUESTED =
 	"Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you from the summary, unless your reply ends waiting for the user (an ask_user question, a call they must approve; a plain-text question is repeated after the resume). To free space now, use context_edit.";
 export const COMPACT_REFUSED = "compact was already called in this turn; it runs once, when you finish.";
+/**
+ * The compact tool's description, and the standing context policy every meter line over the soft limit points back to:
+ * one cleanup pass aiming at the target the meter names, not a few percent every few calls.
+ */
+export const COMPACT_DESCRIPTION =
+	"Summarise the conversation so far to free most of your context. It runs when you finish your reply, at most once per turn, and dev3 then resumes you from the summary, unless your reply ends waiting for the user (an ask_user question, a call they must approve; a plain-text question is repeated after the resume). " +
+	"Once the meter says you are over the soft limit, act before more substantial work, unless the user has said they are testing how the context fills: plan one large manual cleanup aiming at the target the meter names, not small edits every few messages. Start from context_list, then batch targeted context_edit calls and context_fold finished topics in as few calls as possible, stale bulky tool output first, keeping every active user instruction word for word, exact facts, ids and paths, the work still open and the next step. " +
+	"The target is an aim: missing it is no reason to compact. Compact only when the user asks, or as a last resort when selective cleanup cannot keep the next steps clear of pi's compaction point; then go on with the task from the summary. " +
+	"Judge by the next meter line: the tokens a tool says it freed are an estimate of what it removed, not your usage. If the meter still reads high because what is left is needed, or is the fixed prompt, carry on: no further cleanup until new work has filled the context again. " +
+	"Never lose the task: compact's instructions must keep the user's goal, their constraints, what is done, and the concrete next step (file paths, line numbers).";
+
 /** The refusal once this turn's compaction already ran: nothing more is queued, so the agent must not stop for it. */
 export const COMPACT_REFUSED_RAN =
 	"compact already ran in this turn and runs once per turn. Free space with context_edit instead; pi still compacts by itself at its hard limit. Keep working.";
@@ -90,7 +101,7 @@ export function compactExtension(onCompaction: (done: Promise<void>) => void): C
 			label: "Compact",
 			exposure: "model-only",
 			description:
-				"Summarise the conversation so far to free most of your context. It runs when you finish your reply, at most once per turn, and dev3 then resumes you from the summary, unless your reply ends waiting for the user (an ask_user question, a call they must approve; a plain-text question is repeated after the resume). Once the meter says you are over the soft limit, free space with context_edit or compact before a step that could reach pi's compaction point, unless the user has said they are testing how the context fills. Never lose the task: the instructions must keep the user's goal, their constraints, what is done, and the concrete next step (file paths, line numbers).",
+				COMPACT_DESCRIPTION,
 			promptSnippet: "Summarise the conversation to free context, once you finish this turn",
 			parameters: {
 				type: "object",

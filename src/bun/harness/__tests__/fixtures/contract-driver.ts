@@ -838,6 +838,100 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/** Seq 3046: folds after the model's own compact was stopped, against folds with no compact and after one that ran. */
+	async "abort-compact-fold"() {
+		const baseRequest = request;
+		const agentMessage = (n: number) =>
+			`<dev3-ai-message>\n<from-task><seq:${n}></from-task>\n<message>\nafold-work ${n}\n</message>\n</dev3-ai-message>\n<dev3-board at="now" project="contract">\n${"- [seq:1] a task on the board\n".repeat(200)}</dev3-board>`;
+		// pi keeps 20k recent tokens by default, which would leave this short history nothing to compact.
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const worker = spawnWorker();
+		const model = { provider: "fake", id: "fake-afold" };
+		const entries = (sessionId: string) =>
+			readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; id: string; parentId?: string | null; customType?: string; data?: unknown; targetId?: string; replacement?: unknown; message?: { role?: string } });
+		const variant = async (sessionId: string, stop: "none" | "inflight" | "before" | "complete", history: string[] = [], foldPrompt = "afold-fold", notesChange = false, work = ["afold-work 1", "afold-work 2"]) => {
+			const turns: TurnObservation[] = [];
+			// A note added between turns changes dev3's system text, as a task note does on a real board.
+			let notes = 0;
+			const request = (overrides: Partial<HarnessTurnRequest>) => baseRequest({ ...overrides, ...(notesChange ? { appendSystemPrompt: [`[notes] ${++notes}`] } : {}) });
+			for (const prompt of history) await observe(worker, request({ sessionId, prompt, model }));
+			const at = (name: string) => ({ name, t: Math.round(performance.now()) });
+			const timeline: { name: string; t: number }[] = [];
+			for (const prompt of work) turns.push(await observe(worker, request({ sessionId, prompt, model })));
+			const compactFrom = fake.requests.length;
+			if (stop !== "none") {
+				const from = fake.requests.length;
+				timeline.push(at("compact turn start"));
+				turns.push(
+					await observe(worker, request({ sessionId, prompt: stop === "complete" ? "afold-compact" : stop === "before" ? "afold-compact hold" : "afold-compact slowly", model }), async (runId) => {
+						if (stop === "complete") return;
+						if (stop === "before") {
+							// The held reply after the compact call: the run has not settled, so nothing is compacting yet.
+							await waitFor(() => fake.requests.slice(from).filter((r) => r.model === "fake-afold" && r.tools.length > 0).length === 2, "the reply after the compact call");
+						} else {
+							await waitFor(() => fake.requests.slice(from).some((r) => r.model === "fake-afold" && r.tools.length === 0), "the slow summary request");
+						}
+						timeline.push(at("abort sent"));
+						await worker.abort(runId, 10_000);
+						timeline.push(at("abort returned"));
+					}),
+				);
+				timeline.push(at("compact turn result"));
+			}
+			const foldFrom = fake.requests.length;
+			timeline.push(at("fold turn start"));
+			const fold = await observe(worker, request({ sessionId, prompt: foldPrompt, model }));
+			timeline.push(at("fold turn result"));
+			const next = await observe(worker, request({ sessionId, prompt: "afold-after", model }));
+			const all = entries(sessionId);
+			const users = all.filter((entry) => entry.type === "message" && entry.message?.role === "user").map((entry) => entry.id);
+			const t0 = timeline[0]?.t ?? 0;
+			return {
+				outcomes: [...turns, fold, next].map((turn) => turn.result.outcome),
+				compactTurn: stop !== "none" ? { toolResults: turns[work.length].toolResults, events: turns[work.length].events, hostElapsedMs: turns[work.length].hostElapsedMs, error: turns[work.length].result.error } : null,
+				foldToolResults: fold.toolResults,
+				foldRaw: fake.requests.slice(foldFrom, foldFrom + fold.requests.length).map((r) => r.raw),
+				nextRaw: next.requests.map((r) => r.raw),
+				userIds: users,
+				folds: all.filter((entry) => entry.type === "custom" && entry.customType === FOLD_ENTRY_TYPE).map((entry) => entry.data),
+				edits: all.filter((entry) => entry.type === "context_edit").map((entry) => ({ targetId: entry.targetId, dropped: entry.replacement === null })),
+				compactions: all.filter((entry) => entry.type === "compaction").length,
+				notices: all.filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice").length,
+				resumes: all.filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
+				systemMessages: all.filter((entry) => entry.type === "message" && entry.message?.role === "system").length,
+				summaryRequests: fake.requests.slice(compactFrom, foldFrom).filter((r) => r.model === "fake-afold" && r.tools.length === 0).length,
+				entryCount: entries(sessionId).length,
+				types: all.map((entry) => `${entry.type}${entry.customType ? `:${entry.customType}` : ""}${entry.message?.role ? `:${entry.message.role}` : ""}#${entry.id}<-${entry.parentId ?? "root"}`),
+				timeline: timeline.map((mark) => ({ name: mark.name, ms: mark.t - t0 })),
+			};
+		};
+		const out = {
+			none: await variant("afold-none", "none"),
+			inflight: await variant("afold-inflight", "inflight"),
+			before: await variant("afold-before", "before"),
+			complete: await variant("afold-complete", "complete"),
+			// The user's session: an earlier compaction that ran, more work, then the stopped one.
+			prior: await variant("afold-prior", "inflight", ["afold-work 0", "afold-compact"]),
+			priorNone: await variant("afold-prior-none", "none", ["afold-work 0", "afold-compact"]),
+			// The stopped turn itself, with its notice, folded.
+			stoppedTurn: await variant("afold-stopped-turn", "inflight", [], "afold-fold 1 2"),
+			// No compact at all: the system text changes between turns, so pi records a system message inside each.
+			notes: await variant("afold-notes", "none", [], "afold-fold", true),
+			// The coordinator's turns: peer agent messages with board snapshots, folded as one span with nothing kept.
+			agentMessages: await variant("afold-agents", "none", [], "afold-span", false, [1, 2, 3].map(agentMessage)),
+			agentMessagesNotes: await variant("afold-agents-notes", "none", [], "afold-span", true, [1, 2, 3].map(agentMessage)),
+		};
+		// A late answer to the stopped summary request must not land: wait out the fake's hold, then count again.
+		await Bun.sleep(FAKE_SLOW_MS + 500);
+		const late = { compactions: entries("afold-inflight").filter((entry) => entry.type === "compaction").length, entries: entries("afold-inflight").length };
+		await worker.terminate();
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		return { ...out, late: { ...late, entriesBefore: out.inflight.entryCount } };
+	},
+
 	/** Review 2662 N-d: the same priced model shows no cost on a subscription sign-in, and shows it on an API key. */
 	async "meter-subscription"() {
 		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
@@ -1352,9 +1446,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 
 	async "slow-load"() {
 		// 2 s checks convict after two silent ones, as in `heartbeat`: 1 s checks convicted a starved CI worker
-		// outside any load. The load window allows six. The healthy load blocks until the host has counted three:
-		// past the limit outside a load, however slowly the box reached the spin, and still inside the window.
-		const policy = { heartbeatCheckMs: 2_000, loadWindowMs: 12_000 };
+		// outside any load. The healthy load blocks until the host has counted three, one past that limit. It runs
+		// under the product's load window: a 12 s one left ~6 s for CI stalls around the block, and CI ran out.
+		const policy = { heartbeatCheckMs: 2_000 };
 		const release = join(workDir, "release-load");
 		const slow = spawnWorker({ CONTRACT_LOAD_RELEASE: release }, policy);
 		let silentChecksSurvived = -1;
@@ -1366,7 +1460,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		});
 		const healthyAlive = slow.isAlive;
 		await slow.terminate();
-		const stuck = spawnWorker({}, policy);
+		// The negative control: a 12 s window, so the frozen load is convicted quickly once it passes.
+		const stuck = spawnWorker({}, { ...policy, loadWindowMs: 12_000 });
 		const t0 = performance.now();
 		const frozen = await observe(stuck, request({ extensionPaths: [join(extDir, "slow-load.ts")] }));
 		return { healthy, healthyAlive, silentChecksSurvived, frozen, frozenAfterMs: Math.round(performance.now() - t0), frozenAlive: stuck.isAlive };
@@ -1608,6 +1703,112 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 
 		await worker.terminate();
 		return { between: betweenOut, early: earlyOut, final: finalOut, stopped: { ...stoppedOut, flushedStored }, queued: queuedOut, single: { stored: singleStored } };
+	},
+
+	async "recall-steer"() {
+		// The user takes a pending steer back (the tray's ×) against a real pi in the worker: what the model receives is the proof.
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const tasks = new Map<string, { id: string; worktreePath: string; accountId: string }>();
+		const home = join(workDir, "recall-home");
+		const conversations = new HarnessConversations({
+			saveAccount: async () => {},
+			dev3Home: home,
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-steer" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async (ids) => tasks.get(ids.taskId) ?? null,
+		});
+		const project = { id: "p-recall", path: join(workDir, "recall-project") };
+		const taskFor = (id: string) => {
+			const task = { id, worktreePath: worktree, accountId: "contract" };
+			tasks.set(id, task);
+			return task;
+		};
+		const ended = (runId: string) => pushes.some((p) => p.runId === runId && p.kind === "turn-ended");
+		const runsOf = (taskId: string) => [...new Set(pushes.filter((p) => p.taskId === taskId && p.kind === "turn-started").map((p) => p.runId))];
+		const delivered = (taskId: string) => pushes.filter((p) => p.taskId === taskId && p.kind === "steer-delivered").map((p) => (p.kind === "steer-delivered" ? p.prompt : ""));
+		// Every message of every request the model got, as sent: a recalled steer must be in none of them.
+		const reached = (from: number, words: string) => fake.requests.slice(from).some((r) => r.raw.some((message) => message.includes(words)));
+		const storedUser = async (task: { id: string; worktreePath: string; accountId: string }) =>
+			(await conversations.conversation(project, task)).messages.filter((m) => m.role === "user").map((m) => (m.role === "user" ? m.text : ""));
+		const undelivered = (taskId: string, runId: string) =>
+			(readLedger(harnessTaskDataDir(home, project, taskId)).find((r) => r.type === "run-end" && r.runId === runId) as { steersUndelivered?: string[] } | undefined)?.steersUndelivered ?? [];
+		const settle = async (taskId: string) => {
+			await Bun.sleep(400);
+			return runsOf(taskId).length;
+		};
+
+		// Taken back while the bash call runs: pi had it queued for the next step, and the next request goes without it.
+		const between = taskFor("t-recall-between");
+		let from = fake.requests.length;
+		const run = await conversations.send(project, between, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === run.runId && p.kind === "tool-started"), "the bash call");
+		const typed = "steer: recalled words\n  second line";
+		const steered = await conversations.steer(project, between, typed);
+		const id = (steered as { id: string }).id;
+		const recall = await conversations.recallSteer(project, between, id);
+		const queueAfterRecall = (await conversations.conversation(project, between)).queue.items.length;
+		await waitFor(() => ended(run.runId), "the recalled turn's end");
+		const betweenOut = {
+			steered: steered.mode,
+			recall,
+			queueAfterRecall,
+			reached: reached(from, "recalled words"),
+			requests: fake.requests.slice(from).filter((r) => r.model === "fake-steer").length,
+			delivered: delivered(between.id),
+			undelivered: undelivered(between.id, run.runId).includes(id),
+			runs: await settle(between.id),
+			stored: await storedUser(between),
+		};
+
+		// Two steers and a peer's message: only the recalled one stays away, the other steer still lands in this run.
+		const adjacent = taskFor("t-recall-adjacent");
+		from = fake.requests.length;
+		const adjacentRun = await conversations.send(project, adjacent, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === adjacentRun.runId && p.kind === "tool-started"), "the adjacent bash call");
+		conversations.enqueue(project, adjacent, "after: from a peer");
+		await conversations.steer(project, adjacent, "steer: keep this one");
+		const away = (await conversations.steer(project, adjacent, "steer: take this back")) as { id: string };
+		const adjacentRecall = await conversations.recallSteer(project, adjacent, away.id);
+		await waitFor(() => runsOf(adjacent.id).length === 2 && ended(runsOf(adjacent.id)[1]), "the peer message's turn");
+		const adjacentOut = {
+			recall: adjacentRecall.status,
+			delivered: delivered(adjacent.id),
+			keptReached: reached(from, "keep this one"),
+			awayReached: reached(from, "take this back"),
+			peerReached: reached(from, "from a peer"),
+			stored: await storedUser(adjacent),
+		};
+
+		// Too late: pi took it at the step boundary, so the recall says delivered and hands nothing back.
+		const late = taskFor("t-recall-late");
+		from = fake.requests.length;
+		const lateRun = await conversations.send(project, late, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === lateRun.runId && p.kind === "tool-started"), "the late bash call");
+		const lateSteer = (await conversations.steer(project, late, "steer: already read")) as { id: string };
+		await waitFor(() => delivered(late.id).length === 1, "the late steer's delivery");
+		const lateRecall = await conversations.recallSteer(project, late, lateSteer.id);
+		await waitFor(() => ended(lateRun.runId), "the late turn's end");
+		const lateOut = { recall: lateRecall, reached: reached(from, "already read"), delivered: delivered(late.id), runs: await settle(late.id) };
+
+		// Sent while the session still loads: buffered in the worker, taken back before pi ever saw it.
+		const early = taskFor("t-recall-early");
+		from = fake.requests.length;
+		const earlyRun = await conversations.send(project, early, "work on it");
+		const earlySteer = (await conversations.steer(project, early, "steer: never loaded")) as { id: string };
+		const earlyRecall = await conversations.recallSteer(project, early, earlySteer.id);
+		await waitFor(() => ended(earlyRun.runId), "the early turn's end");
+		const earlyOut = { recall: earlyRecall.status, reached: reached(from, "never loaded"), runs: await settle(early.id), delivered: delivered(early.id) };
+
+		await worker.terminate();
+		return { between: betweenOut, adjacent: adjacentOut, late: lateOut, early: earlyOut };
 	},
 
 	async "conversation-tools"() {

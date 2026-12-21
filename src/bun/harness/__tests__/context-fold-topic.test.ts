@@ -92,6 +92,21 @@ describe("folding a finished topic (request 2)", () => {
 		]);
 	});
 
+	it("leaves the system messages pi records between turns in place: pi edits none, so one in the range would drop the whole fold (seq 3046)", () => {
+		// dev3's system text (the task's notes) changed before t2 and before t3: pi records each change as a system message.
+		const entries = history();
+		entries.splice(8, 0, message("s2", "system", ""));
+		entries.splice(4, 0, message("s1", "system", ""));
+		expect(listContext(entries, []).turns.map((turn) => [turn.id, turn.entries])).toEqual([["t1", 4], ["t2", 4], ["t3", 2]]);
+		const result = drafts(planTopicFold(entries, [], fold));
+		const targets = result.flatMap((draft) => (draft.type === "context_edit" ? [draft.targetId] : []));
+		expect(targets).toEqual(["t1", "a1", "r1", "a2", "t2", "a3", "r2", "a4"]);
+		const record = result.find((draft) => draft.type === "custom")?.data;
+		expect(isTopicFoldRecord(record) && record.entries).toEqual(targets);
+		const after = committed(entries, result);
+		expect(after.filter((entry) => entry.messages.length > 0).map((entry) => entry.sourceEntry.id)).toEqual(["t1", "s1", "s2", "t3", "a5", "t4", "a6"]);
+	});
+
 	it("refuses what is not a finished, closed range of whole turns", () => {
 		expect(refused(planTopicFold(history(), [], { ...fold, from: "a1" }))[0]).toMatch(/^\[a1\]: from must be a user message/);
 		expect(refused(planTopicFold(history(), [], { ...fold, from: "t2", to: "t1" }))).toEqual(["[t1]: to comes before from"]);

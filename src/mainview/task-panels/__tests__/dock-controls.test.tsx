@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { Context } from "cordis";
 import { I18nProvider } from "../../i18n";
 import { getAppRoot } from "../../plugins/root";
-import TaskDock from "../TaskDock";
+import TaskDock, { DEV3_AUTO_WIDTH, DEV3_CHAT_MIN, dev3DockWidth, maxDockWidth } from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
 import { getTaskDock, isTaskDockDrawerOpen, isTaskDockHidden, openTaskPanel, setTaskDockHidden, toggleTaskDockHiddenFor } from "../dock-store";
 import { handleSidePanelsShortcut } from "../side-panels-shortcut";
@@ -78,7 +78,7 @@ describe("task dock controls", () => {
 		expect(screen.getByTestId("probe-t2").dataset.openDiff).toBe("no");
 	});
 
-	it("counts on the tab what the panel says waits, live, and on the Show pill once the dock is hidden", () => {
+	it("counts on the tab what the panel says waits, live, and on the Show rail once the dock is hidden", () => {
 		act(() => {
 			openTaskPanel("t1", "ext:open");
 			openTaskPanel("t1", "ext:badged");
@@ -152,7 +152,7 @@ describe("task dock controls", () => {
 		expect(screen.queryByTestId("task-dock-show")).toBeNull();
 	});
 
-	it("sizes a dev3 task's dock to 42 % of the pane and keeps its width only once the user sizes it", () => {
+	it("starts a dev3 task's dock at the auto width and keeps its width only once the user sizes it", () => {
 		localStorage.setItem("dev3-artifact-panel-width", "360");
 		act(() => openTaskPanel("t1", "ext:open"));
 		// The task record can arrive after the dock mounts: it is a dev3 task only from the second render.
@@ -160,12 +160,11 @@ describe("task dock controls", () => {
 		expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(360);
 		rerender(<Screen dev3 />);
 		const dock = screen.getByTestId("task-dock");
-		const share = Math.max(420, window.innerWidth * 0.42);
-		expect(parseFloat(dock.style.width)).toBeCloseTo(share, 0);
+		expect(parseFloat(dock.style.width)).toBe(DEV3_AUTO_WIDTH);
 		expect(localStorage.getItem("dev3-conversation-dock-width")).toBeNull();
 
 		fireEvent.keyDown(screen.getByRole("separator"), { key: "ArrowLeft" });
-		expect(localStorage.getItem("dev3-conversation-dock-width")).toBe(String(Math.round(share + 24)));
+		expect(localStorage.getItem("dev3-conversation-dock-width")).toBe(String(DEV3_AUTO_WIDTH + 24));
 		expect(localStorage.getItem("dev3-artifact-panel-width")).toBe("360");
 	});
 
@@ -222,15 +221,21 @@ describe("task dock controls", () => {
 		expect(localStorage.getItem("dev3-conversation-dock-width")).not.toBeNull();
 	});
 
-	it("puts the Show button on its own rail beside a terminal, and floats it only over a conversation", () => {
+	it("puts the Show button on its own rail beside a terminal and beside a conversation at every width, never over the chat", () => {
 		act(() => {
 			openTaskPanel("t1", "ext:open");
 			setTaskDockHidden(true);
 		});
 		const { rerender } = render(<Screen />);
-		expect(screen.getByTestId("task-dock-show").className).not.toContain("absolute");
-		rerender(<Screen dev3 />);
-		expect(screen.getByTestId("task-dock-show").className).toContain("absolute");
+		// A class token, not a substring: the rail button's hit area is an `after:absolute` pseudo-element.
+		const positioned = () => screen.getByTestId("task-dock-show").className.split(" ").includes("absolute");
+		expect(positioned()).toBe(false);
+		// The chat's column runs to the pane edge at every width, so a floating button would sit on its Copy buttons and tool rows.
+		rerender(<Screen dev3 paneWidth={1920} />);
+		expect(positioned()).toBe(false);
+		rerender(<Screen dev3 paneWidth={1000} />);
+		expect(positioned()).toBe(false);
+		expect(screen.getByTestId("task-dock-show").getAttribute("aria-expanded")).toBe("false");
 	});
 });
 
@@ -275,7 +280,7 @@ describe("dev3 dock across pane widths", () => {
 		expect(isTaskDockDrawerOpen("t1")).toBe(false);
 	});
 
-	it("opens the drawer only for a panel the user asked for; an agent's push marks the Show pill and leaves Hide alone", () => {
+	it("opens the drawer only for a panel the user asked for; an agent's push marks the Show rail and leaves Hide alone", () => {
 		act(() => {
 			openTaskPanel("t1", "ext:open", { activate: false });
 			setTaskDockHidden(true);
@@ -314,14 +319,26 @@ describe("dev3 dock across pane widths", () => {
 		expect(screen.getByRole("separator")).toBeTruthy();
 	});
 
-	it("stops the chat growing past 1000 px on a wide pane and pins the Session-like panel in a column of its own", () => {
+	it("starts compact on every pane width, a 2560 px monitor included", () => {
+		for (const pane of [1440, 1920, 2560, 3840]) {
+			withWindowWidth(pane, () => {
+				act(() => openTaskPanel("t1", "ext:open"));
+				const { unmount } = render(<Screen dev3 paneWidth={pane} />);
+				expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(DEV3_AUTO_WIDTH);
+				unmount();
+			});
+		}
+	});
+
+	it("pins the Session-like panel in a column of its own once the user widens the dock past 900 px", () => {
 		withWindowWidth(2560, () => {
+			localStorage.setItem("dev3-conversation-dock-width", "1000");
 			act(() => {
 				openTaskPanel("t1", "ext:pin");
 				openTaskPanel("t1", "ext:open");
 			});
 			render(<Screen dev3 paneWidth={2560} />);
-			expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(1560);
+			expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(1000);
 			const pinned = screen.getByTestId("task-dock-pinned");
 			expect(pinned.contains(screen.getByTestId("pin-t1"))).toBe(true);
 			expect(screen.getByTestId("pin-t1").dataset.presentation).toBe("docked");
@@ -331,17 +348,76 @@ describe("dev3 dock across pane widths", () => {
 		});
 	});
 
-	it("keeps the pinned panel a tab when it is the only one, or the dock is too narrow for two columns", () => {
-		withWindowWidth(1440, () => {
+	it("keeps the pinned panel a tab at the auto width, where two columns do not fit", () => {
+		withWindowWidth(2560, () => {
 			act(() => {
 				openTaskPanel("t1", "ext:pin");
 				openTaskPanel("t1", "ext:open");
 			});
-			render(<Screen dev3 paneWidth={1440} />);
-			expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBeCloseTo(1440 * 0.42, 0);
+			render(<Screen dev3 paneWidth={2560} />);
 			expect(screen.queryByTestId("task-dock-pinned")).toBeNull();
 			expect(screen.getByRole("tab", { name: "Pinned" })).toBeTruthy();
 		});
+	});
+
+	it("fits a saved width to a narrower pane without overwriting it, and restores it when the pane widens", () => {
+		withWindowWidth(2560, () => {
+			localStorage.setItem("dev3-conversation-dock-width", "1360");
+			act(() => {
+				openTaskPanel("t1", "ext:pin");
+				openTaskPanel("t1", "ext:open");
+			});
+			const { rerender } = render(<Screen dev3 paneWidth={2560} />);
+			expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(1360);
+			rerender(<Screen dev3 paneWidth={1440} />);
+			expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(1440 - DEV3_CHAT_MIN);
+			expect(screen.queryByTestId("task-dock-pinned")).toBeNull();
+			rerender(<Screen dev3 paneWidth={2560} />);
+			expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(1360);
+			expect(screen.getByTestId("task-dock-pinned")).toBeTruthy();
+			expect(localStorage.getItem("dev3-conversation-dock-width")).toBe("1360");
+		});
+	});
+
+	it("shows an oversized saved width at the pane's bound and leaves the saved value alone", () => {
+		withWindowWidth(1920, () => {
+			localStorage.setItem("dev3-conversation-dock-width", "5000");
+			act(() => openTaskPanel("t1", "ext:open"));
+			render(<Screen dev3 paneWidth={1920} />);
+			expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(1920 - DEV3_CHAT_MIN);
+			expect(localStorage.getItem("dev3-conversation-dock-width")).toBe("5000");
+			// The keyboard steps from the width on screen, not from the stored 5000.
+			fireEvent.keyDown(screen.getByRole("separator"), { key: "ArrowRight" });
+			expect(localStorage.getItem("dev3-conversation-dock-width")).toBe(String(1920 - DEV3_CHAT_MIN - 24));
+		});
+	});
+
+	it("puts the auto width back on a double-click of the handle", () => {
+		withWindowWidth(1920, () => {
+			localStorage.setItem("dev3-conversation-dock-width", "900");
+			act(() => openTaskPanel("t1", "ext:open"));
+			render(<Screen dev3 paneWidth={1920} />);
+			fireEvent.doubleClick(screen.getByRole("separator"));
+			expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(DEV3_AUTO_WIDTH);
+			expect(localStorage.getItem("dev3-conversation-dock-width")).toBeNull();
+		});
+	});
+});
+
+describe("dock width bounds", () => {
+	it("leaves a dev3 chat its minimum and a terminal task its 80 % share", () => {
+		expect(maxDockWidth(2560, true)).toBe(2560 - DEV3_CHAT_MIN);
+		expect(maxDockWidth(2560, false)).toBe(2048);
+		// Never under the dock's own minimum, however narrow the pane.
+		expect(maxDockWidth(600, true)).toBe(360);
+	});
+
+	it("shows the auto width without a choice and fits any choice into the pane", () => {
+		expect(dev3DockWidth(null, 1920)).toBe(DEV3_AUTO_WIDTH);
+		expect(dev3DockWidth(null, 3840)).toBe(DEV3_AUTO_WIDTH);
+		expect(dev3DockWidth(200, 1920)).toBe(360);
+		expect(dev3DockWidth(900, 1920)).toBe(900);
+		expect(dev3DockWidth(5000, 1920)).toBe(1920 - DEV3_CHAT_MIN);
 	});
 });
 

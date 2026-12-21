@@ -85,11 +85,13 @@ const SCENARIOS = [
 	"context-edit",
 	"context-fold-block",
 	"context-fold-topic",
+	"abort-compact-fold",
 	"composer-commands",
 	"thinking-level",
 	"edit-message",
 	"context-limits",
 	"steer",
+	"recall-steer",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -287,7 +289,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		it("changes nothing before the edit's commit, then exactly the replaced tool result, in place", () => {
 			const { replaced } = output<Out>("context-edit");
 			expect(replaced.outcome).toBe("settled");
-			expect(replaced.toolResults[1]).toBe("context_edit: Queued 1 edit (~3 tokens freed). They take effect from your next call.");
+			expect(replaced.toolResults[1]).toBe("context_edit: Queued 1 edit (~3 tokens freed). They take effect from your next call, whose meter shows your usage.");
 			const [, listed, edited] = replaced.raw;
 			expect(extend(replaced.raw.slice(0, 2))).toEqual([true]);
 			const before = listed.slice(0, -1);
@@ -473,6 +475,83 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			});
 		});
 
+		describe("folds after a stopped compact, and across a change of dev3's system text (seq 3046)", () => {
+			type Variant = {
+				outcomes: string[];
+				foldToolResults: string[];
+				foldRaw: string[][];
+				nextRaw: string[][];
+				userIds: string[];
+				folds: { kind: string; from: string; entries: string[]; keep: string[] }[];
+				edits: { targetId: string; dropped: boolean }[];
+				compactions: number;
+				notices: number;
+				resumes: number;
+				systemMessages: number;
+				summaryRequests: number;
+			};
+			type Out = Record<"none" | "inflight" | "before" | "complete" | "prior" | "notes" | "agentMessages" | "agentMessagesNotes", Variant> & {
+				late: { compactions: number; entries: number; entriesBefore: number };
+			};
+			const FOLDED_OUTPUT = /topic-afold-[12]-output-line/;
+			/** What a turn's first call after both folds sends: the two summaries with their kept words, none of the folded output. */
+			const expectBothFolded = (variant: Variant) => {
+				const turnId = (n: number) => variant.foldToolResults[0].match(new RegExp(`^\\[([^\\]]+)\\] turn · .* · afold-work ${n}$`, "m"))?.[1];
+				const [first, second] = [turnId(1), turnId(2)];
+				expect(first && second).toBeTruthy();
+				for (const call of [variant.foldRaw[3], variant.nextRaw[0]]) {
+					// Before the fold turn's prompt: its own listing still previews the output it folded.
+					const sent = call.slice(0, call.findIndex((message) => message.includes('"afold-fold'))).join("\n");
+					expect(sent).toContain("Done: first topic: wrote the parser");
+					expect(sent).toContain(`[User message ${first}:]\\nafold-work 1`);
+					expect(sent).toContain("Done: second topic: wrote the printer");
+					expect(sent).toContain(`[User message ${second}:]\\nafold-work 2`);
+					expect(FOLDED_OUTPUT.test(sent)).toBe(false);
+				}
+				expect(variant.folds.map((fold) => fold.keep)).toEqual([[first], [second]]);
+				expect(variant.foldToolResults[4]).toContain("The 4 messages of the folded topic, in order:");
+				expect(variant.foldToolResults[5]).toContain("The 4 messages of the folded topic, in order:");
+			};
+
+			it("folds in the same session after a compact stopped in flight, or before it started, with no resume and no second summary", () => {
+				const out = output<Out>("abort-compact-fold");
+				for (const name of ["inflight", "before", "prior"] as const) {
+					const variant = out[name];
+					expect(variant.outcomes.slice(-3)).toEqual(["aborted", "settled", "settled"]);
+					expect(variant.notices).toBe(1);
+					expect(variant.resumes).toBe(name === "prior" ? 1 : 0);
+					expect(variant.compactions).toBe(name === "prior" ? 1 : 0);
+					expect(variant.summaryRequests).toBe(name === "before" ? 0 : 1);
+					expectBothFolded(variant);
+				}
+				expectBothFolded(out.none);
+				// The stopped summary's answer, had it come late, changed nothing in the session.
+				expect(out.late).toEqual({ compactions: 0, entries: out.late.entriesBefore, entriesBefore: out.late.entriesBefore });
+			});
+
+			it("offers nothing from before a compaction that ran: that loss is the compaction's, not a fold's", () => {
+				const { complete } = output<Out>("abort-compact-fold");
+				expect(complete.compactions).toBe(1);
+				expect(complete.foldToolResults[0]).not.toContain("Finished turns, for context_fold");
+				expect(complete.folds).toEqual([]);
+			});
+
+			it("applies folds whose turns hold the system message pi records when the task's notes change, instead of queueing and dropping them", () => {
+				const { notes, agentMessages, agentMessagesNotes } = output<Out>("abort-compact-fold");
+				expect(notes.systemMessages).toBeGreaterThan(2);
+				expectBothFolded(notes);
+				// The coordinator's case: three peer messages with board snapshots, folded as one span with nothing kept.
+				for (const variant of [agentMessages, agentMessagesNotes]) {
+					expect(variant.folds).toHaveLength(1);
+					expect(variant.folds[0].entries).toHaveLength(12);
+					expect(variant.foldToolResults[2]).toContain("The 12 messages of the folded topic, in order:");
+					const call = variant.nextRaw[0];
+					expect(/topic-afold-[123]-output-line/.test(call.slice(0, call.findIndex((message) => message.includes('"afold-span'))).join("\n"))).toBe(false);
+				}
+				expect(agentMessagesNotes.edits.map((edit) => edit.targetId)).toEqual(agentMessagesNotes.folds[0].entries);
+			});
+		});
+
 		it("stores the edits append-only and keeps the raw history for the user", () => {
 			const out = output<Out>("context-edit");
 			expect(out.contextEdits.map((edit) => edit.replacement)).toEqual([
@@ -506,7 +585,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			compactPark: { parked: string[] | null; compactions: number; resumes: number; stopped: boolean };
 			midRun: { outcome: string; lastText: string; order: string[] };
 		};
-		const WORDS = " · over the 20% soft limit, pi compacts at 75%: before a step that could reach 75%, free space with context_edit or context_fold, or compact (keep goal, constraints, progress, next step)";
+		const WORDS = " · over the 20% soft limit, pi compacts at 75%: before more work, one batched context_edit/context_fold of stale bulky output and finished topics toward 9% (9); compact only as last resort";
 		const percentOf = (line: string) => Number(line.match(/\((\d+)%\)/)?.[1] ?? Number.NaN);
 
 		it("names the soft limit on every line at or above it, the first call after each user message included, and on no other", () => {
@@ -521,7 +600,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 
 		it("repeats the words on every call of a turn that stays above the limit, and keeps each earlier line as sent", () => {
 			const { repeatMeters } = output<Out>("context-limits");
-			const words = WORDS.replace("over the 20%", "over the 10%");
+			const words = WORDS.replace("over the 20%", "over the 10%").replace("toward 9% (9)", "toward 4% (4)");
 			const calls = repeatMeters.flat();
 			calls.slice(1).forEach((meters, index) => expect(meters.slice(0, calls[index].length)).toEqual(calls[index]));
 			const last = calls[calls.length - 1] as string[];
@@ -551,12 +630,12 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect((calls[calls.length - 1] as string[]).filter((line) => line.endsWith(WORDS)).length).toBeGreaterThan(0);
 			// One entry per change, the first with what came before it; unchanged limits add none.
 			expect(changed.records).toEqual([
-				{ soft: 0.2, compactsAt: 0.75, repeat: true, words: 2, before: { soft: 0.2, compactsAt: 0.75 } },
-				{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 2 },
+				{ soft: 0.2, compactsAt: 0.75, repeat: true, words: 3, before: { soft: 0.2, compactsAt: 0.75 } },
+				{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 3 },
 			]);
 			expect(changed.softRecords).toBe(1);
 			// Under the defaults the lines before the first entry keep the old 60 % default they were written with.
-			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 2, before: { soft: 0.6, compactsAt: 0.75 } }]);
+			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 3, before: { soft: 0.6, compactsAt: 0.75 } }]);
 			expect(changed.users).toEqual(["one", "two", "three"]);
 		});
 
@@ -572,7 +651,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
 			expect(wide.before).toEqual({ soft: 0.6, compactsAt: 0.85 });
 			// 272k: no family default (review 2697 N2), so 70/85, or the account's values.
-			expect(only(astra.mini)).toEqual({ soft: 0.7, compactsAt: 0.85, repeat: true, words: 2, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(only(astra.mini)).toEqual({ soft: 0.7, compactsAt: 0.85, repeat: true, words: 3, before: { soft: 0.6, compactsAt: 0.85 } });
 			expect(only(astra.miniAccount)).toMatchObject({ soft: 0.5, compactsAt: 0.6 });
 			expect(only(astra.account).soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(only(astra.override)).toMatchObject({ soft: 0.3, compactsAt: 0.4 });
@@ -581,10 +660,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		it("records each window's limits as one conversation moves between 272k and 1.05M, and resends each model the lines it saw unchanged", () => {
 			const { astra, astraSwitchMeters } = output<Out>("context-limits");
 			const [mini, wide, ...back] = astra.switch as { soft: number; compactsAt: number; before?: unknown }[];
-			expect(mini).toEqual({ soft: 0.7, compactsAt: 0.85, repeat: true, words: 2, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(mini).toEqual({ soft: 0.7, compactsAt: 0.85, repeat: true, words: 3, before: { soft: 0.6, compactsAt: 0.85 } });
 			expect(wide.soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
-			expect(back).toEqual([{ soft: 0.7, compactsAt: 0.85, repeat: true, words: 2 }, wide]);
+			expect(back).toEqual([{ soft: 0.7, compactsAt: 0.85, repeat: true, words: 3 }, wide]);
 			// Lines render against the window in use, so each model's own requests extend each other; its cache is its own.
 			for (const turns of [[0, 2], [1, 3]]) {
 				const calls = turns.flatMap((index) => astraSwitchMeters[index]);
@@ -1969,5 +2048,56 @@ describe("dev3 harness sign-in (H4d)", () => {
 		expect(result.homeEntries).toEqual([]);
 		expect(result.agentDirEntries).toEqual(["auth.json", "models.json"]);
 		expect(result.rootEntries).not.toContain("pi-accounts.json");
+	});
+});
+
+describe("taking a pending steer back against a real pi", () => {
+	interface RecallOut {
+		between: { steered: string; recall: { status: string; message?: { text: string; pastes: string[] } }; queueAfterRecall: number; reached: boolean; requests: number; delivered: string[]; undelivered: boolean; runs: number; stored: string[] };
+		adjacent: { recall: string; delivered: string[]; keptReached: boolean; awayReached: boolean; peerReached: boolean; stored: string[] };
+		late: { recall: { status: string }; reached: boolean; delivered: string[]; runs: number };
+		early: { recall: string; reached: boolean; runs: number; delivered: string[] };
+	}
+	const out = () => output<RecallOut>("recall-steer");
+
+	it("hands the steer back whole and the model never receives it, in this run or a later one", () => {
+		const { between } = out();
+		expect(between.steered).toBe("steered");
+		expect(between.recall).toEqual({ status: "recalled", message: { text: "steer: recalled words\n  second line", pastes: [], images: [] } });
+		expect(between.queueAfterRecall).toBe(0);
+		// The run went on to its next request after the bash call: the steer would have ridden on it.
+		expect(between.requests).toBeGreaterThanOrEqual(2);
+		expect(between.reached).toBe(false);
+		expect(between.delivered).toEqual([]);
+		expect(between.undelivered).toBe(true);
+		expect(between.runs).toBe(1);
+		expect(between.stored).toEqual(["work on it"]);
+	});
+
+	it("keeps the other steer and the peer's message going, only the recalled one stays away", () => {
+		const { adjacent } = out();
+		expect(adjacent.recall).toBe("recalled");
+		expect(adjacent.delivered).toEqual(["steer: keep this one"]);
+		expect(adjacent.keptReached).toBe(true);
+		expect(adjacent.peerReached).toBe(true);
+		expect(adjacent.awayReached).toBe(false);
+		expect(adjacent.stored).not.toContain("steer: take this back");
+	});
+
+	it("says delivered once pi took the steer, and the agent got it exactly once", () => {
+		// Asked once the steer landed: the run may already have ended, and the answer is the same.
+		const { late } = out();
+		expect(late.recall).toEqual({ status: "delivered" });
+		expect(late.reached).toBe(true);
+		expect(late.delivered).toEqual(["steer: already read"]);
+		expect(late.runs).toBe(1);
+	});
+
+	it("takes back a steer buffered while the session loads before pi ever sees it", () => {
+		const { early } = out();
+		expect(early.recall).toBe("recalled");
+		expect(early.reached).toBe(false);
+		expect(early.delivered).toEqual([]);
+		expect(early.runs).toBe(1);
 	});
 });

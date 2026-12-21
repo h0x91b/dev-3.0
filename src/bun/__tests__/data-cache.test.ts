@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mkdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { readTaskIndex, taskFileIdentity, taskIndexPath } from "../../shared/task-context-index";
 import type { Project, Task } from "../../shared/types";
 
 const { logDebug, testHome } = vi.hoisted(() => ({
@@ -98,6 +99,24 @@ beforeEach(() => {
 	mkdirSync(HOME, { recursive: true });
 	_resetDataCaches();
 	logDebug.mockClear();
+});
+
+describe("CLI context index", () => {
+	const file = `${HOME}/data/${SLUG}/tasks.json`;
+
+	it("publishes ordered identities without task content on save", async () => {
+		await saveTasks(makeProject(), [makeTask(), makeTask({ id: "t2", seq: 2, agentId: "builtin-claude" })]);
+		expect(readTaskIndex(file, taskFileIdentity(file))).toEqual([
+			{ id: "t1", seq: 1, agentId: null },
+			{ id: "t2", seq: 2, agentId: "builtin-claude" },
+		]);
+	});
+
+	it("keeps the board save successful when the index cannot be written", async () => {
+		mkdirSync(taskIndexPath(file), { recursive: true });
+		await saveTasks(makeProject(), [makeTask()]);
+		expect(await loadTasks(makeProject())).toMatchObject([{ id: "t1" }]);
+	});
 });
 
 describe("tasks read cache", () => {

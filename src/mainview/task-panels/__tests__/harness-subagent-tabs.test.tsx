@@ -74,6 +74,21 @@ describe("a subagent card as a dock tab", () => {
 		expect(within(step).getByTestId("harness-tool-body").textContent).toContain("x.ts:3");
 	});
 
+	it("shows the answer in its tab as a reply: Markdown and a dev3 card, full height, no raw marks", async () => {
+		const text = "**Found it** in `x.ts`:\n\n- one\n- two\n\n```dev3\n<div class=\"card\"><span class=\"pill success\">passed</span></div>\n```";
+		render(<Screen cards={[{ ...props, result: stored({}, text) }]} />);
+		fireEvent.click(header("scan logs"));
+		const answer = within(screen.getByTestId("harness-item-panel")).getByTestId("harness-subagent-answer");
+		expect(within(answer).getByText("Found it").tagName).toBe("STRONG");
+		expect(within(answer).getByText("x.ts").tagName).toBe("CODE");
+		expect(within(answer).getAllByRole("listitem")).toHaveLength(2);
+		expect(within(await within(answer).findByTestId("harness-ui-block")).getByText("passed")).toHaveClass("pill", "success");
+		expect(answer.textContent).not.toMatch(/\*\*|`|dev3/);
+		// The tab has the height for all of it and the pane's width: it scrolls with the panel, never on its own.
+		expect(answer).toHaveClass("min-w-0");
+		expect(answer).not.toHaveClass("max-h-80");
+	});
+
 	it("gives cards whose parents repeat a call id in two messages their own tabs and their own child (review 2684 delta W1)", async () => {
 		request.getHarnessSubagentTranscript.mockImplementation(async ({ subagentId }: { subagentId: string }) => ({
 			truncated: false,

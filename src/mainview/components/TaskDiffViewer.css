@@ -229,6 +229,10 @@
 	background: rgb(var(--border-default) / 0.28);
 	font-size: 0.88em;
 }
+/* A reply nested in a card keeps the card's small type: a heading only steps up by weight. */
+.dev3-reply-compact :is(h1, h2, h3, h4, h5, h6) {
+	font-size: 1.0833em;
+}
 /* Markers hang outside the text, so a wrapped item lines up under its first word. */
 .dev3-reply-md :is(ul, ol) {
 	padding-inline-start: 1.25rem;
@@ -239,6 +243,18 @@
 }
 .dev3-reply-md li + li {
 	margin-top: 0.1875rem;
+}
+/* The column spans a wide pane (harness/column.ts): prose keeps a readable measure, a frame starts at that
+   measure and grows to the column only when its code or columns need it, then scrolls inside.
+   While a reply streams, Streamdown wraps each block in a bare div, one level deeper. */
+.dev3-reply-md > * > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6),
+.dev3-reply-md > * > div:not([class]) > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
+	max-width: 48rem;
+}
+.dev3-reply-md :is(.dev3-reply-code, .dev3-reply-table) {
+	width: fit-content;
+	min-width: min(100%, 48rem);
+	max-width: 100%;
 }
 /* Blocks of the reply itself are spaced by the reply; the margin only separates a frame nested in a list or quote. */
 .dev3-reply-md :is(.dev3-reply-code, .dev3-reply-table) {
