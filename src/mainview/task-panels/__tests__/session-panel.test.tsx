@@ -147,7 +147,7 @@ describe("Session panel", () => {
 			cards: (
 				<>
 					<QuestionRecord question={old} answer="Yes" projectId="p1" taskId="t1" />
-					<QuestionCard question={waiting} onAnswer={async () => {}} projectId="p1" taskId="t1" />
+					<QuestionCard question={waiting} onAnswer={async () => true} projectId="p1" taskId="t1" />
 				</>
 			),
 		});
@@ -165,7 +165,7 @@ describe("Session panel", () => {
 		request.getBranchStatus.mockResolvedValue(branch([]));
 		const decisions = [
 			{ key: APPROVAL_DECISION, label: "Run the calls?", card: <ApprovalCard approval={APPROVAL as HarnessApproval} onDecide={async () => {}} /> },
-			{ key: questionDecision("q-new"), label: "Which fix?", card: <QuestionCard question={waiting} onAnswer={async () => {}} projectId="p1" taskId="t1" /> },
+			{ key: questionDecision("q-new"), label: "Which fix?", card: <QuestionCard question={waiting} onAnswer={async () => true} projectId="p1" taskId="t1" /> },
 		];
 		renderPanel({ cards: <DecisionDock taskId="t1" decisions={decisions} onEmpty={() => {}} /> });
 		expect(screen.getByRole("tab", { name: "Run the calls?" }).getAttribute("aria-selected")).toBe("true");
@@ -187,7 +187,7 @@ describe("Session panel", () => {
 			cards: (
 				<>
 					<QuestionRecord question={old} answer="Yes" projectId="p1" taskId="t1" />
-					<QuestionCard question={waiting} onAnswer={async () => {}} projectId="p1" taskId="t1" />
+					<QuestionCard question={waiting} onAnswer={async () => true} projectId="p1" taskId="t1" />
 				</>
 			),
 		});

@@ -15,8 +15,8 @@ export type HarnessTurnChange =
 	| { kind: "started" }
 	/** The running turn asks the user before a call that can change things (H4b-2b); `started` again once answered. */
 	| { kind: "confirm"; approval: string }
-	/** `question`: the turn settled on an `ask_user` question, which waits for the user. */
-	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; question?: string; approval?: string }
+	/** `question`: the turn settled on an `ask_user` question, which waits for the user; `carried`: one it was sent beside, still waiting. */
+	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; question?: string; carried?: boolean; approval?: string }
 	/** No turn runs: what the ledger says about the last one. */
 	| { kind: "idle"; interrupted: boolean; everRan: boolean; question?: string; approval?: string };
 
@@ -83,6 +83,8 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 	if (change.kind === "ended") {
 		const failure = harnessTurnFailure(change);
 		if (failure) return { status: "user-questions", attention: failure };
+		// The question the user was already told about still waits: the card stays on it with no second alert.
+		if (change.carried && change.question) return change.approval ? { status: "user-questions", attention: approvalReason(change.approval) } : { status: "user-questions" };
 		const waiting = waitingReason(change);
 		if (waiting) return { status: "user-questions", attention: waiting };
 		const target = getAgentHookTargetStatus("Stop", status, HARNESS_STOP_TARGET);
