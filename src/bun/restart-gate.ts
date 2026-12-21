@@ -82,6 +82,8 @@ export interface RestartProbes {
 }
 
 export class RestartGate {
+	private pauses = new Set<{ commit: () => void; thaw: () => void }>();
+	private guardTimer: ReturnType<typeof setInterval> | null = null;
 	private leases = new Map<string, number>();
 	private pending: Pending | null = null;
 	private sealed = false;
@@ -116,6 +118,30 @@ export class RestartGate {
 
 	isSealed(): boolean {
 		return this.sealed;
+	}
+
+	/** A batch may yield its lease only while all non-agent guards are clear. Keep the worker alive until exit. */
+	pauseBatch(lease: Lease, commit: () => void, resume: () => void): (() => void) | null {
+		if (!this.pending || this.sealed || this.holdNow(this.clock.now())) return null;
+		const thaw = () => {
+			if (!this.pauses.delete(pause)) return;
+			if (!this.pauses.size && this.guardTimer) {
+				clearInterval(this.guardTimer);
+				this.guardTimer = null;
+			}
+			resume();
+		};
+		const pause = { commit, thaw };
+		this.pauses.add(pause);
+		this.guardTimer ??= setInterval(() => {
+			if (this.pending && !this.sealed && this.holdNow(this.clock.now())) this.thawAll();
+		}, DRAFT_RECHECK_MS);
+		lease.release();
+		return thaw;
+	}
+
+	private thawAll(): void {
+		for (const pause of [...this.pauses]) pause.thaw();
 	}
 
 	/** Conversations working now. */
@@ -186,6 +212,7 @@ export class RestartGate {
 		if (!this.pending || this.sealed) return false;
 		log.info("Pending restart cancelled", { source: this.pending.source, working: this.leases.size, hold: this.holdBy });
 		this.pending = null;
+		this.thawAll();
 		this.stopQuietWait();
 		this.notify();
 		return true;
@@ -196,6 +223,7 @@ export class RestartGate {
 		if (this.stuckTimer) clearTimeout(this.stuckTimer);
 		this.stuckTimer = null;
 		this.stopQuietWait();
+		this.thawAll();
 		this.leases.clear();
 		this.pending = null;
 		this.sealed = false;
@@ -249,6 +277,8 @@ export class RestartGate {
 		if (!this.pending || this.sealed || this.leases.size > 0) return;
 		const held = this.holdNow(this.clock.now());
 		if (held) {
+			this.thawAll();
+			if (this.leases.size) return;
 			if (this.quietTimer) clearTimeout(this.quietTimer);
 			this.quietTimer = setTimeout(() => {
 				this.quietTimer = null;
@@ -282,6 +312,7 @@ export class RestartGate {
 		this.notify();
 		let run: Promise<{ restarting: boolean; message?: string }>;
 		try {
+			for (const pause of this.pauses) pause.commit();
 			run = Promise.resolve(pending.perform());
 		} catch (error) {
 			run = Promise.reject(error);
@@ -316,6 +347,7 @@ export class RestartGate {
 	private unseal(failure: string | null): void {
 		this.sealed = false;
 		this.pending = null;
+		this.thawAll();
 		if (failure) this.failure = { message: failure, at: this.clock.now() };
 		const resume = [...this.afterUnseal.values()];
 		this.afterUnseal.clear();

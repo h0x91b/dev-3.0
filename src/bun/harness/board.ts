@@ -6,7 +6,7 @@
 import { getAgentHookTargetStatus } from "../../shared/agent-hooks";
 import { ACTIVE_STATUSES, type TaskStatus } from "../../shared/types";
 import { approvalSummary } from "./approvals";
-import { type LedgerRecord, pendingApproval, pendingQuestion, readLedger, lastRunInterrupted } from "./ledger";
+import { type LedgerRecord, pendingApproval, pendingQuestion, readLedger, latestRun, lastRunInterrupted } from "./ledger";
 import { runLockLive } from "./lock";
 import { HARNESS_LOCK_TAKEN_OVER } from "./run-turn";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
@@ -106,7 +106,7 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
  */
 export function harnessIdleState(dir: string, read: (dir: string) => LedgerRecord[] = readLedger): Extract<HarnessTurnChange, { kind: "idle" }> | null {
 	const records = read(dir);
-	if (runLockLive(dir)) return null;
+	if (latestRun(records)?.planned || runLockLive(dir)) return null;
 	const question = pendingQuestion(records)?.question;
 	const approval = approvalSummary(pendingApproval(records)?.calls);
 	return {

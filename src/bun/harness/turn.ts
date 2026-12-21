@@ -5,6 +5,7 @@
  * task-specific outlives the turn (design D1, "A turn"). The pi module is passed in, so this
  * file never imports pi itself — only types, which the bundler erases.
  */
+import { completeBatch, resumeBatch, validSession } from "./planned-restart";
 import { TurnRetries } from "./retry";
 import { canContinue, CONTINUATION_MESSAGE, sessionStamp } from "./continuation";
 import { appendLedger } from "./ledger";
@@ -51,6 +52,7 @@ const HANDOFF_SUMMARY_PROMPT = [
 
 export interface HarnessTurnHandle {
 	readonly done: Promise<HarnessTurnResult>;
+	nextStep(): void;
 	/** Cancels the turn. `interrupted` when it has not stopped within `graceMs`: an extension handler can hang forever. */
 	abort(graceMs: number): Promise<"aborted" | "interrupted" | "not-running">;
 	/** The user's answer to the live confirm; false (and ignored) unless it names the one waiting, with its hashes. */
@@ -364,6 +366,7 @@ async function closeSession(session: AgentSession, graceMs: number): Promise<str
 }
 
 export interface HarnessTurnHooks {
+	onBatch?: (leaf: string, compactInstructions?: string) => void;
 	/** Sees every session the turn creates, so the worker can tell whether it was collected. */
 	onSession?: (session: object) => void;
 	/** Wraps work that loads code and may block the thread for seconds (the heartbeat's load window). */
@@ -405,6 +408,7 @@ export function startHarnessTurn(
 	let sessionFile: string | undefined;
 	let sessionHeaderVersion: number | undefined;
 	let extensionErrors: string[] = [];
+	let nextStep: (() => void) | undefined;
 	let unsubscribe: (() => void) | null = null;
 	let finished = false;
 	let aborted = false;
@@ -419,7 +423,7 @@ export function startHarnessTurn(
 	let cleanupQueued = () => false;
 	const compact: CompactHandle | null = request.subagent
 		? null
-		: compactExtension((done) => (compaction = done), { settings: (model) => compactionSettings(model), cleanupQueued: () => cleanupQueued() });
+		: compactExtension((done) => (compaction = done), { settings: (model) => compactionSettings(model), cleanupQueued: () => cleanupQueued() }, request.planned?.compactInstructions);
 	let parked: HarnessParkedCall[] | null = null;
 	// Each steer's pi message, by identity: pi emits that same object as it takes it into the conversation.
 	const steerIds = new WeakMap<object, string>();
@@ -674,9 +678,18 @@ export function startHarnessTurn(
 			finish("error", `subagent session ${request.sessionId} already exists`);
 			return;
 		}
+		if (request.planned && (!existing || sessionHeaderVersion !== pi.CURRENT_SESSION_VERSION ||
+			!validSession(request.planned, existing, request.cwd, pi.VERSION))) {
+			finish("error", "The planned restart no longer matches this session");
+			return;
+		}
 		const sessionManager = existing
 			? pi.SessionManager.open(existing, request.sessionDir)
 			: pi.SessionManager.create(request.cwd, request.sessionDir, { id: request.sessionId, ...(request.subagent?.parentSession ? { parentSession: request.subagent.parentSession } : {}) });
+		if (request.planned && (sessionManager.getSessionId() !== request.sessionId || sessionManager.getLeafId() !== request.planned.leaf || !completeBatch(sessionManager))) {
+			finish("error", "The last tool batch could not be verified");
+			return;
+		}
 		if (request.retrySince && !request.resumeEntryId && sessionManager.getBranch().some((entry) =>
 			(entry.type === "message" || entry.type === "compaction") && Date.parse(entry.timestamp) >= Date.parse(request.retrySince!)
 		)) {
@@ -770,6 +783,7 @@ export function startHarnessTurn(
 										// Every hook, decided once: a new one fails to compile here until it says what a child gets (review 2665 D3).
 										const childHooks: { [K in keyof Required<HarnessTurnHooks>]: HarnessTurnHooks[K] } = {
 											onSession,
+											onBatch: undefined,
 											whileLoadingCode,
 											prepareRuntime,
 											// Shared: one card open at a time across the turn and its children.
@@ -944,7 +958,27 @@ export function startHarnessTurn(
 			for (const steer of early.splice(0)) queueSteer(session, steer);
 			await steering;
 		}
-		if (request.compact) await session.compact(request.compact.instructions || undefined);
+		let restoring = !!request.planned;
+		const prepare = session.agent.prepareNextTurnWithContext;
+		if (prepare && hooks.onBatch && !request.subagent) {
+			const notify = hooks.onBatch;
+			// pi only reaches this hook for a continuing turn, after every sibling's message_end and turn_end.
+			session.agent.prepareNextTurnWithContext = async (turn, signal) => {
+				const leaf = sessionManager.getLeafId();
+				if (restoring) restoring = false;
+				else if (leaf && turn.toolResults.length && !question && !parked && !aborted && completeBatch(sessionManager)) {
+					await new Promise<void>(resolve => {
+						nextStep = resolve;
+						notify(leaf, compact?.pending());
+					});
+					nextStep = undefined;
+					if (cancel.signal.aborted) throw new Error("Stopped at batch boundary");
+				}
+				return prepare(turn, signal);
+			};
+		}
+		if (request.planned) await resumeBatch(session, cancel.signal);
+		else if (request.compact) await session.compact(request.compact.instructions || undefined);
 		else if (request.continuation) {
 			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: CONTINUATION_MESSAGE, display: true }, { triggerTurn: true });
 		} else if (request.resumeEntryId) {
@@ -1032,10 +1066,12 @@ export function startHarnessTurn(
 
 	return {
 		done,
+		nextStep() { nextStep?.(); },
 		async abort(graceMs) {
 			if (finished) return "not-running";
 			aborted = true;
 			cancel.abort();
+			nextStep?.();
 			// Children first, with half the grace: the parent's stop is theirs too, and it waits for them.
 			void children?.stopAll(graceMs / 2);
 			if (!session) {

@@ -45,7 +45,7 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessTurnDecision, type HarnessTurnOutcome, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
-import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, latestRun, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, questionCarried, readLedger, newestLedgerPiVersion, runMcpProblems, runStarts, runStats, lastRunInterrupted, unsentRun } from "./ledger";
+import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, questionCarried, readLedger, newestLedgerPiVersion, runMcpProblems, runStarts, runStats, lastRunInterrupted, unsentRun } from "./ledger";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { acquireRunLock, runLockLive } from "./lock";
@@ -128,6 +128,7 @@ interface TaskTurn {
 	cancel: AbortController;
 	input?: RetryInput;
 	retry?: RetryPlan;
+	planned?: PlannedRestart;
 	backoff?: boolean;
 	runId: string | null;
 	worker: HarnessAccountWorker | null;
@@ -239,6 +240,7 @@ export class HarnessQueueItemGoneError extends Error {
 /** What a turn is besides its text: who it came from, what it answers, and what it carries. */
 interface SendOptions {
 	retry?: RetryPlan;
+	planned?: PlannedRestart;
 	/** The inbox messages the prompt was built from. */
 	inboxIds?: readonly string[];
 	parts?: HarnessUserPart[];
@@ -834,7 +836,7 @@ export class HarnessConversations {
 
 	/** The run takes steers now: started, and not compacting, stopping or ending. */
 	private takesSteers(entry: TaskTurn): boolean {
-		return !!entry.runId && !!entry.worker && !entry.compact && !entry.backoff && !entry.stoppedBy && !entry.closed;
+		return !this.gate.isSealed() && !!entry.runId && !!entry.worker && !entry.compact && !entry.backoff && !entry.stoppedBy && !entry.closed;
 	}
 
 	private handSteer(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, message: InboxMessage, steer: TurnSteer): boolean {
@@ -1084,7 +1086,7 @@ export class HarnessConversations {
 			const ledger = readLedger(this.dir(project, task.id));
 			// The agent waits for the user's answer or approval: what others sent goes out after it, never instead of it.
 			// An expired batch no longer waits: the queue goes out, and its turn tells the agent (review 2577 N5).
-			if (pendingQuestion(ledger)) return;
+			if (latestRun(ledger)?.planned || pendingQuestion(ledger)) return;
 			const parked = pendingApproval(ledger);
 			if (parked && !(await this.approvalExpiry(parked, task))) return;
 			// Reopening the view, or restarting dev3, after a Stop must not start the queue the user stopped.
@@ -1450,7 +1452,32 @@ export class HarnessConversations {
 	}
 
 	async recoverAtBoot(project: StorageProject & { id: string }, task: ConversationTask): Promise<boolean> {
-		const latest = latestRun(readLedger(this.dir(project, task.id)));
+		const dir = this.dir(project, task.id);
+		const latest = latestRun(readLedger(dir));
+		if (latest?.planned) {
+			if (this.turns.has(task.id) || this.closing.has(task.id) || runLockLive(dir) || this.runState(project, task).newerVersion) return false;
+			try {
+				if (latest.start.runId !== latest.planned.runId) throw new Error("Invalid restart run");
+				await this.send(project, task, "", { planned: latest.planned });
+				return true;
+			} catch (error) {
+				if (error instanceof HarnessTaskBusyError || error instanceof RestartSealedError) return false;
+				// A changed account, history or SDK needs review. Never fall through to a crash prompt.
+				const acquired = acquireRunLock(dir, randomUUID());
+				if (!acquired.ok) return false;
+				try {
+					const run = latestRun(readLedger(dir));
+					if (!run?.planned || run.start.runId !== latest.start.runId) return false;
+					appendLedger(dir, {
+						type: "run-end", runId: run.start.runId, at: new Date().toISOString(), outcome: "error",
+						error: "The planned restart could not be verified. Review this chat before continuing.",
+						piVersion: run.start.piVersion ?? "", steersUndelivered: Array.isArray(run.planned.steers) ? run.planned.steers : [],
+					});
+				} finally { acquired.lock.release(); }
+				this.board({ projectId: project.id, taskId: task.id }, ids => this.deps.turnStatus(ids, { kind: "ended", outcome: "error", error: "Review this chat before continuing after restart" }));
+				return false;
+			}
+		}
 		if (!latest?.start.checkpoint || latest.end || latest.marked("cancelled") || latest.marked("shutdown")) return false;
 		return this.retry(project, task, latest.start.runId, true);
 	}
@@ -1467,7 +1494,7 @@ export class HarnessConversations {
 		const { prompt, pieces } = pastes.length ? composePrompt(typed, pastes) : { prompt: typed, pieces: undefined };
 		// The live row shows the chips at once, from the same split the stored message gets.
 		const parts = options.parts ?? (pieces ? splitComposedPrompt(prompt, pieces)?.parts : undefined);
-		if (!prompt && images.length === 0 && !options.retry?.entryId) throw new Error("An empty message is not sent");
+		if (!prompt && images.length === 0 && !options.retry?.entryId && !options.planned) throw new Error("An empty message is not sent");
 		if (!task.worktreePath) throw new Error("This harness task has no worktree yet: start it first");
 		const busy = this.turns.get(task.id);
 		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
@@ -1478,7 +1505,8 @@ export class HarnessConversations {
 		let settle: () => void = () => {};
 		const entry: TaskTurn = { lease, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), steers: new Map() };
 		entry.retry = options.retry;
-		if (!approval && !compact && !edit && !options.answers && !options.retry) entry.input = { text: typed, images, pastes };
+		entry.planned = options.planned;
+		if (!approval && !compact && !edit && !options.answers && !options.retry && !options.planned) entry.input = { text: typed, images, pastes };
 		this.turns.set(task.id, entry);
 		const release = () => {
 			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);
@@ -1487,8 +1515,8 @@ export class HarnessConversations {
 		try {
 			const { choice, account } = await this.composer(task);
 			if (!choice) throw new HarnessNoAccountError();
-			if (options.retry && task.accountId !== choice.accountId) throw new HarnessNoAccountError();
-			if (!options.retry) await this.fixAccount(project, task, account);
+			if ((options.retry || options.planned) && task.accountId !== choice.accountId) throw new HarnessNoAccountError();
+			if (!options.retry && !options.planned) await this.fixAccount(project, task, account);
 			entry.extensions = await turnAgentExtensions(task, this.activeAgentExtensions);
 			// A broken list never blocks the chat: the turn runs without MCP.
 			entry.mcp = await this.deps.mcpServers?.({ foreignCode: task.foreignCode === true, compact: entry.compact !== undefined }).catch(() => undefined);
@@ -1687,10 +1715,16 @@ export class HarnessConversations {
 			input: entry.input,
 			binding: checkpointBinding(project.id, task.id, task.worktreePath, !!task.foreignCode, this.approvalsOn(task), choice, entry.extensions.set, extra.handoffSummary),
 			retry: entry.retry,
+			planned: entry.planned,
+			pendingSteers: () => [...entry.steers].filter(([, steer]) => !steer.delivered && !steer.recalled).map(([id]) => id),
+			pauseBatch: (commit, resume) => this.gate.pauseBatch(entry.lease, commit, () => {
+				entry.lease = this.gate.hold(this.workKey(project.id, task.id));
+				resume();
+			}),
 			cancel: entry.cancel.signal,
 			canRetry: async () => {
 				const current = await this.deps.liveTask(ids);
-				if (current && entry.retry?.continuation) {
+				if (current && (entry.retry?.continuation || entry.planned)) {
 					const { choice: fresh } = await this.composer(current);
 					if (!fresh || this.approvalsOn(current) !== this.approvalsOn(task)) return false;
 					const model = fresh.model ?? (await this.turnModel(worker, fresh.accountId, null)).model;
@@ -1735,6 +1769,18 @@ export class HarnessConversations {
 			},
 			onStarted: (runId, carried) => {
 				entry.runId = runId;
+				if (entry.planned) {
+					const dir = this.dir(project, task.id);
+					const history = readInboxLog(dir);
+					for (const id of entry.planned.steers) {
+						const filed = readInboxMessage(dir, id);
+						if (!filed) continue;
+						const agent = filed.from !== "user";
+						entry.steers.set(id, { delivered: false, typed: filed.text, images: filed.images?.length ?? 0, pastes: 0,
+							...(agent ? { agent: { ...queueItem(filed, history.get(id)), steering: true } } : {}) });
+						worker.steer(runId, { id, text: filed.text, images: filed.images, ...(agent ? { from: "agent" as const } : {}) });
+					}
+				}
 				carriedQuestion = carried;
 				if (carried) entry.beside = true;
 				const tracker = new TurnStatsTracker(() => this.deps.now?.() ?? Date.now(), this.subscription(task));
@@ -1813,7 +1859,7 @@ export class HarnessConversations {
 	/** True when a turn of this task was running or starting here; one still starting stops as it starts. */
 	abort(taskId: string, by: HarnessStoppedBy = "user", expected?: string): boolean {
 		const entry = this.turns.get(taskId);
-		if (!entry || (expected !== undefined && expected !== (entry.runId ?? entry.retry?.runId))) return false;
+		if (!entry || (expected !== undefined && expected !== (entry.runId ?? entry.retry?.runId ?? entry.planned?.runId))) return false;
 		entry.cancel.abort();
 		entry.stoppedBy ??= by;
 		if (entry.runId && entry.worker) entry.worker.abort(entry.runId);

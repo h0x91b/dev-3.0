@@ -88,7 +88,7 @@ function humanTurn(dir: string, inbox: string[], steers: string[], point: Contin
 
 export function recoveryFor(dir: string, records: LedgerRecord[], messages: HarnessTranscriptMessage[], bootFile?: string | null) {
 	const run = latestRun(records);
-	if (!run) return null;
+	if (!run || run.planned) return null;
 	const { start, end, marked, last, retries, steers } = run;
 	if (end?.stoppedBy || marked("cancelled") || marked("completed") || end?.outcome === "refused" || end?.extension || end?.parked || end?.question) return null;
 	if (end && end.outcome !== "interrupted" && end.outcome !== "error" && !end.stopCause) return null;

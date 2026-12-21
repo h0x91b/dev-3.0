@@ -128,6 +128,8 @@ export function harnessToolEnv(baseEnv: NodeJS.ProcessEnv): Record<string, strin
 }
 
 interface LiveTurn {
+	onBatch?: (leaf: string, resume: () => void, compactInstructions?: string) => void;
+	suspend?: (paused: boolean) => void;
 	onEvent?: (event: HarnessEvent) => void;
 	onConfirm?: (message: HarnessConfirmMessage) => void;
 	onTaskWatch?: (call: HarnessTaskWatchHostCall) => Promise<HarnessTaskWatchReply>;
@@ -211,6 +213,19 @@ export class HarnessAccountWorker {
 		this.worker.on("message", (message: WorkerToHost) => {
 			this.beatsSinceCheck += 1;
 			if (message.type === "event") this.onWorkerEvent(message.runId, message.event);
+			else if (message.type === "batch-complete") {
+				const { runId, leaf } = message;
+				const turn = this.live.get(runId);
+				if (!turn) return;
+				const resume = () => {
+					if (this.live.get(runId) !== turn) return;
+					turn.suspend?.(false);
+					this.send({ op: "next-step", runId });
+				};
+				turn.suspend?.(true);
+				if (turn.onBatch) turn.onBatch(leaf, resume, message.compactInstructions);
+				else resume();
+			}
 			else if (message.type === "confirm" || message.type === "confirm-closed") this.live.get(message.runId)?.onConfirm?.(message);
 			else if (message.type === "task-watch") this.answerTaskWatch(message.runId, message.callId, message.call);
 			else if (message.type === "result") this.settle(message.runId, message.result);
@@ -264,6 +279,7 @@ export class HarnessAccountWorker {
 		deadlines: Partial<HarnessTurnDeadlines> = {},
 		onConfirm?: (message: HarnessConfirmMessage) => void,
 		onTaskWatch?: (call: HarnessTaskWatchHostCall) => Promise<HarnessTaskWatchReply>,
+		onBatch?: LiveTurn["onBatch"],
 	): Promise<HarnessTurnResult> {
 		// Never handed to the worker: the prompt provably did not reach pi.
 		if (this.exited || this.stopping) {
@@ -275,7 +291,7 @@ export class HarnessAccountWorker {
 		this.turnsStarted += 1;
 		const limits = { ...DEFAULT_TURN_DEADLINES, ...deadlines };
 		return new Promise((resolve) => {
-			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, resolve, clearDeadlines: () => {} };
+			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, resolve, clearDeadlines: () => {} };
 			this.live.set(request.runId, turn);
 			this.armDeadlines(request.runId, turn, limits);
 			this.send({ op: "turn", request });
@@ -448,7 +464,20 @@ export class HarnessAccountWorker {
 			if (idleTimer) clearTimeout(idleTimer);
 			idleTimer = toolsRunning > 0 || confirming ? null : setTimeout(() => expire("idle-deadline"), limits.idleMs);
 		};
-		const wallTimer = setTimeout(() => expire("wall-deadline"), limits.wallMs);
+		let remaining = limits.wallMs;
+		let started = Date.now();
+		let wallTimer = setTimeout(() => expire("wall-deadline"), remaining);
+		turn.suspend = (paused) => {
+			if (paused) {
+				clearTimeout(wallTimer);
+				if (idleTimer) clearTimeout(idleTimer);
+				remaining -= Date.now() - started;
+			} else {
+				started = Date.now();
+				wallTimer = setTimeout(() => expire("wall-deadline"), remaining);
+				rearmIdle();
+			}
+		};
 		const userOnEvent = turn.onEvent;
 		turn.onEvent = (event) => {
 			if (event.type === "tool_execution_start") toolsRunning += 1;
