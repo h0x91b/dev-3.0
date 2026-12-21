@@ -385,6 +385,17 @@ export interface HarnessModelOption extends HarnessModelRef {
 	images?: true;
 }
 
+/**
+ * `wanted` as an account lists it: the exact provider and id, else the one entry with that id under another provider
+ * key (ChatGPT's `openai` vs Codex's `openai-codex`). Never a guess between two keys, never another model.
+ */
+export function sameModelOn<M extends HarnessModelRef>(models: readonly M[], wanted: HarnessModelRef): M | undefined {
+	const exact = models.find((model) => model.provider === wanted.provider && model.id === wanted.id);
+	if (exact) return exact;
+	const keyed = models.filter((model) => model.id === wanted.id);
+	return keyed.length === 1 ? keyed[0] : undefined;
+}
+
 /** pi's reasoning effort levels (`ThinkingLevel`), lowest first. */
 export const HARNESS_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type HarnessThinkingLevel = (typeof HARNESS_THINKING_LEVELS)[number];

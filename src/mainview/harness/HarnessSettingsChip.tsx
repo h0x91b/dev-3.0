@@ -1,7 +1,7 @@
 import type { Dev3Mode } from "../../shared/dev3-agent";
 import { HarnessPermissions } from "./HarnessPermissions";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { defaultEffortOf, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerChoice, type HarnessModelOption, type HarnessModelRef, type HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { defaultEffortOf, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerChoice, type HarnessModelOption, type HarnessModelRef, type HarnessThinkingLevel, sameModelOn } from "../../shared/harness-conversation";
 import type { HarnessSignInKind } from "../../shared/harness-accounts";
 import { useT } from "../i18n";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
@@ -54,7 +54,7 @@ function withPrivateAccount(text: string, label: string): ReactNode {
 const sameModel = (a: HarnessModelRef | null | undefined, b: HarnessModelRef | null | undefined) => !!a && !!b && a.provider === b.provider && a.id === b.id;
 
 function modelInfo(models: HarnessModelOption[] | null, model: HarnessModelRef | null | undefined): HarnessModelOption | undefined {
-	return model ? models?.find((option) => sameModel(option, model)) : undefined;
+	return model && models ? sameModelOn(models, model) : undefined;
 }
 
 interface HarnessSettingsChipProps {
@@ -241,7 +241,7 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 							<span aria-hidden>‹</span> {t("harness.settingsBack")}
 						</button>
 						<HarnessModelList
-							model={choice?.model ?? null}
+							model={picked ? { provider: picked.provider, id: picked.id } : (choice?.model ?? null)}
 							models={models}
 							failed={modelsFailed}
 							onChange={(model) => {

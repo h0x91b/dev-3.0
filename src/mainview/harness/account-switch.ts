@@ -1,4 +1,4 @@
-import { clampEffort, type HarnessComposerChoice, type HarnessModelOption, type HarnessModelRef, type HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { clampEffort, type HarnessComposerChoice, type HarnessModelOption, type HarnessModelRef, type HarnessThinkingLevel, sameModelOn } from "../../shared/harness-conversation";
 
 /** What moving to another account stores, and what it had to change on the way: the panel says so, never silently. */
 export interface AccountSwitchPlan {
@@ -12,16 +12,16 @@ export interface AccountSwitchPlan {
 	effort: { from: HarnessThinkingLevel; to: HarnessThinkingLevel | null } | null;
 }
 
-const same = (a: HarnessModelRef, b: HarnessModelRef) => a.provider === b.provider && a.id === b.id;
-
 /**
- * Keeps the model when the new account lists it, else takes that account's default (the head of its list, as a turn
- * would); keeps the effort when that model offers it, else the level pi would clamp it to.
+ * Keeps the model when the new account lists it, under its own provider key if that differs (`sameModelOn`), else takes
+ * that account's default (the head of its list, as a turn would); keeps the effort when that model offers it, else the
+ * level pi would clamp it to.
  */
 export function planAccountSwitch(current: Pick<HarnessComposerChoice, "model" | "thinkingLevel"> | null, models: readonly HarnessModelOption[]): AccountSwitchPlan {
 	const wanted = current?.model ?? null;
-	const kept = wanted && models.some((option) => same(option, wanted)) ? wanted : null;
-	const runs = (kept ? models.find((option) => same(option, kept)) : models[0]) ?? null;
+	const listed = wanted ? sameModelOn(models, wanted) : undefined;
+	const kept = listed ? { provider: listed.provider, id: listed.id } : null;
+	const runs = listed ?? models[0] ?? null;
 	const from = current?.thinkingLevel ?? null;
 	const levels = runs?.thinkingLevels ?? [];
 	const level = from && levels.length > 1 ? clampEffort(from, levels) : from && !runs ? from : null;

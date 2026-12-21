@@ -50,6 +50,33 @@ describe("planAccountSwitch", () => {
 		});
 	});
 
+	describe("the same model id under another provider key", () => {
+		const levels = ["minimal", "low", "medium", "high", "xhigh", "max"] as HarnessThinkingLevel[];
+		const astra = (provider: string) => ({ provider, id: "gpt-6.3-astra", name: "GPT-6.3 Astra", thinkingLevels: levels });
+		const other = { provider: "openai-codex", id: "gpt-6.2", name: "GPT-6.2", thinkingLevels: levels };
+
+		for (const [from, to] of [["openai", "openai-codex"], ["openai-codex", "openai"]]) {
+			it(`keeps ${from}'s model on an account that keys it as ${to}, with its effort`, () => {
+				// The account's default heads the list: it must not win over the same model under another key.
+				expect(planAccountSwitch({ model: { provider: from, id: "gpt-6.3-astra" }, thinkingLevel: "medium" }, [other, astra(to)])).toEqual({
+					model: { provider: to, id: "gpt-6.3-astra" }, level: "medium", droppedModel: null, runs: astra(to), effort: null,
+				});
+			});
+		}
+
+		it("prefers the exact provider when the account lists both keys", () => {
+			expect(planAccountSwitch({ model: { provider: "openai", id: "gpt-6.3-astra" }, thinkingLevel: "high" }, [astra("openai-codex"), astra("openai")])).toMatchObject({
+				model: { provider: "openai", id: "gpt-6.3-astra" }, droppedModel: null,
+			});
+		});
+
+		it("guesses no key when two other providers list the id, and says the model is dropped", () => {
+			expect(planAccountSwitch({ model: { provider: "openai", id: "gpt-6.3-astra" }, thinkingLevel: "high" }, [other, astra("openai-codex"), astra("azure")])).toMatchObject({
+				model: null, droppedModel: { provider: "openai", id: "gpt-6.3-astra" }, runs: other,
+			});
+		});
+	});
+
 	it("clears an effort the model cannot take at all, and keeps Default as Default", () => {
 		expect(planAccountSwitch({ model: null, thinkingLevel: "low" }, [plain])).toMatchObject({ level: null, effort: { from: "low", to: null } });
 		expect(planAccountSwitch({ model: null, thinkingLevel: null }, [gpt])).toMatchObject({ model: null, level: null, effort: null, droppedModel: null });

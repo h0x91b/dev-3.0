@@ -42,7 +42,7 @@ import type {
 	HarnessToolResult,
 } from "../../shared/harness-conversation";
 import { ABORTABLE_TOOLS } from "../../shared/harness-conversation";
-import { composedPromptLength, editableMessageId, HARNESS_PROMPT_IMAGE_TYPES, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, QUEUE_ROW_CHARS, overContextWindow, windowMessageChars, windowMessageTokens } from "../../shared/harness-conversation";
+import { composedPromptLength, editableMessageId, HARNESS_PROMPT_IMAGE_TYPES, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, QUEUE_ROW_CHARS, overContextWindow, sameModelOn, windowMessageChars, windowMessageTokens } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -735,8 +735,10 @@ export class HarnessConversations {
 		try {
 			const listed = (await worker.models()).map((model) => ({ ...model, selector: `${model.provider}/${model.id}` }));
 			const head = dev3ModelOrder(listed, this.deps.defaultModel(accountId))[0];
-			const model = picked ?? (head ? { provider: head.provider, id: head.id } : null);
-			const info = model ? listed.find((entry) => entry.provider === model.provider && entry.id === model.id) : undefined;
+			// A pick stored under another provider key of the same model runs as this account keys it; one it lacks goes as stored.
+			const keyed = picked ? sameModelOn(listed, picked) : head;
+			const model = keyed ? { provider: keyed.provider, id: keyed.id } : picked;
+			const info = keyed;
 			return { model, contextWindow: info?.contextWindow ?? null, name: info?.name || (model ? `${model.provider}/${model.id}` : null) };
 		} catch {
 			return { model: picked, contextWindow: null, name: null };
@@ -1978,7 +1980,7 @@ export class HarnessConversations {
 				if (current && (entry.retry?.continuation || entry.planned)) {
 					const { choice: fresh } = await this.composer(current);
 					if (!fresh || fresh.accountId !== choice.accountId || this.approvalsOn(current) !== this.approvalsOn(task)) return false;
-					const model = fresh.model ?? (await this.turnModel(worker, fresh.accountId, null)).model;
+					const { model } = await this.turnModel(worker, fresh.accountId, fresh.model);
 					if (!model || model.provider !== choice.model?.provider || model.id !== choice.model.id) return false;
 				}
 				// A newer account, model or effort waits for the next turn: the retry keeps this run's route (`retryRoute`).

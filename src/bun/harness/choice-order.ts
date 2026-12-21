@@ -20,3 +20,8 @@ export function inChoiceOrder<T>(ids: { projectId: string; taskId: string }, run
 	});
 	return next;
 }
+
+/** Settles once every edit already sent for the task is stored, without joining the line: a send reads what they wrote. */
+export function afterChoices(ids: { projectId: string; taskId: string }): Promise<void> {
+	return chains.get(`${ids.projectId}:${harnessOwnerTaskId(ids.taskId)}`)?.then(() => undefined) ?? Promise.resolve();
+}

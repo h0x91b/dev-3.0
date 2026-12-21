@@ -3,7 +3,7 @@
  * handler refuses while `experimentalOwnHarness` is off. The work is in `harness/conversation.ts`.
  */
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
-import { inChoiceOrder } from "../harness/choice-order";
+import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
 import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
@@ -52,7 +52,8 @@ async function loadHarnessTask(ids: { projectId: string; taskId: string }): Prom
 	return { project, task: chatId ? conversationTask(owner, chatId) : owner };
 }
 
-async function saveChoice(ids: { projectId: string; taskId: string }, patch: Partial<Pick<Task, "harnessThinkingLevel" | "accountId" | "accountLabel">>) {
+/** One write of a task's or chat's choice. A chat keeps every field it is given: an account without its model is a route pi cannot run. */
+async function saveChoice(ids: { projectId: string; taskId: string }, patch: Partial<Pick<Task, "harnessThinkingLevel" | "accountId" | "accountLabel" | "configId">>) {
 	const { project } = await loadHarnessTask(ids);
 	if (!harnessChatId(ids.taskId)) {
 		await data.updateTask(project, ids.taskId, patch);
@@ -61,6 +62,7 @@ async function saveChoice(ids: { projectId: string; taskId: string }, patch: Par
 	await updateChat(project, ids.taskId, (chat) => ({
 		...chat, accountId: patch.accountId ?? chat.accountId,
 		accountLabel: patch.accountLabel ?? chat.accountLabel,
+		configId: patch.configId ?? chat.configId,
 		...("harnessThinkingLevel" in patch ? { harnessThinkingLevel: patch.harnessThinkingLevel } : {}),
 	}));
 }
@@ -275,6 +277,8 @@ export const harnessConversationHandlers = {
 		});
 	},
 	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
+		// A message sent right after an account, model or effort pick runs on that pick, never the one it replaced.
+		await afterChoices(params);
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
 		// The user's own message: a task they still write to is not being torn down.
