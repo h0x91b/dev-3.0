@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "../../shared/types";
 
 vi.mock("../pty-server", () => ({ getNativeTaskOutputTime: vi.fn(), getSessionTmuxName: vi.fn(() => "dev3-task") }));
-vi.mock("../tmux", () => ({ PEEK_PANE_FORMAT: "activity", PANE_SPLIT_LAYOUT_FORMAT: "layout", DEFAULT_TMUX_SOCKET: "default", tmux: { listPanes: vi.fn() } }));
+vi.mock("../tmux", () => ({ PEEK_PANE_FORMAT: "activity", PANE_SPLIT_LAYOUT_FORMAT: "layout", DEFAULT_TMUX_SOCKET: "default", tmux: { listPanes: vi.fn(), hasSession: vi.fn() } }));
 vi.mock("../native-task-panes", () => ({ nativeTaskPanesState: vi.fn() }));
 vi.mock("../instance-broadcast", () => ({ discoverPeerSockets: vi.fn(() => []) }));
 vi.mock("../rpc-handlers/tmux-pty/dev-servers", () => ({ readLiveDevServerNames: vi.fn(async () => []) }));
@@ -22,6 +22,7 @@ beforeEach(() => {
 	vi.resetAllMocks();
 	vi.mocked(discoverPeerSockets).mockReturnValue([]);
 	vi.mocked(readLiveDevServerNames).mockResolvedValue([]);
+	vi.mocked(tmux.hasSession).mockResolvedValue(true);
 	vi.mocked(tmux.listPanes).mockResolvedValue([pane] as never);
 	vi.mocked(nativeTaskPanesState).mockResolvedValue({ panes: [{ paneId: "one", alive: true }] } as never);
 	vi.mocked(getNativeTaskOutputTime).mockReturnValue(30_000);
@@ -32,6 +33,13 @@ describe("real automatic hibernation eligibility probe", () => {
 		expect(await readAutoHibernateOutputAt(task)).toBe(20_000);
 		expect(tmux.listPanes).toHaveBeenCalledWith(PANE_SPLIT_LAYOUT_FORMAT, { target: "dev3-task", scope: "session", socket: "task-socket" });
 		expect(tmux.listPanes).toHaveBeenCalledWith(PEEK_PANE_FORMAT, { target: "dev3-task", scope: "session", socket: "task-socket" });
+	});
+
+	it("treats a task with no tmux session or server as unobserved, without throwing", async () => {
+		vi.mocked(tmux.hasSession).mockResolvedValue(false);
+		expect(await readAutoHibernateOutputAt(task)).toBeNull();
+		expect(tmux.hasSession).toHaveBeenCalledWith("dev3-task", { socket: "task-socket" });
+		expect(tmux.listPanes).not.toHaveBeenCalled();
 	});
 
 	it("protects a terminal without sole agent ownership or with an invalid tmux clock", async () => {
