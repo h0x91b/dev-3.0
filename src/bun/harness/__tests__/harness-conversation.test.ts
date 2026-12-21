@@ -1114,6 +1114,7 @@ describe("harness conversations", () => {
 			expect(await conversations.recoverAtBoot(project, task)).toBe(true);
 			const { runningRunId } = await conversations.conversation(project, task);
 			expect(await conversations.steer(project, task, text, { images, pastes })).toEqual({ mode: "sent", runId: runningRunId });
+			expect(await service().conversations.steer(project, task, text, { images, pastes })).toEqual({ mode: "sent", runId: runningRunId });
 			expect(await conversations.retry(project, task, old)).toBe(false);
 			expect(steered).toHaveLength(0);
 			await tick(1000);
@@ -1121,6 +1122,20 @@ describe("harness conversations", () => {
 			await tick(8000);
 			expect(requests).toHaveLength(2);
 			expect((await conversations.conversation(project, task)).queue.items).toHaveLength(0);
+		});
+
+		it.each(["output", "tool"])("holds for review after the host saw %s even if the worker died before its final record", async (kind) => {
+			const { conversations } = service({}, undefined, null, {
+				deltas: kind === "output" ? ["partial"] : [],
+				events: kind === "tool" ? [{ type: "tool_execution_start", toolCallId: "write", toolName: "write", args: {} }] : [],
+				result: lost,
+			});
+			const { runId } = await conversations.send(project, task, "test");
+			release();
+			await tick(30_000);
+			expect(requests).toHaveLength(1);
+			expect((await conversations.conversation(project, task)).recovery?.action).toBe("review");
+			expect(await conversations.retry(project, task, runId)).toBe(false);
 		});
 
 		it("keeps the server deadline and the same attempt across a second restart", async () => {

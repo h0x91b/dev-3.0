@@ -43,9 +43,10 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 		if (retries >= 3) return t("harness.retriesExhausted");
 		return t("harness.retryHint");
 	};
-	const retry = async () => {
+	const recover = async () => {
 		if (sending.current || blocked) return;
 		if (!signedIn) return setFailure(t("harness.retrySignIn"));
+		if (action === "review") return focusComposer();
 		sending.current = true;
 		setBusy(true);
 		setFailure("");
@@ -71,7 +72,7 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 				</div>
 			</div>
 			<div className="dev3-ui">
-				<button type="button" className={TOUCH_TARGET} disabled={blocked || busy} onClick={action === "review" ? focusComposer : retry}>
+				<button type="button" className={TOUCH_TARGET} disabled={blocked || busy} onClick={recover}>
 					{action === "review" ? t("harness.writeFollowUp") : t("harness.retryTurn")}
 				</button>
 			</div>

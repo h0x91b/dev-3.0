@@ -1303,6 +1303,23 @@ describe("HarnessConversationView run states", () => {
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 	});
 
+	it("does not refresh or send into the next chat when a retry response arrives after a switch", async () => {
+		const view = (taskId: string) => <I18nProvider><HarnessConversationView projectId={ids.projectId} taskId={taskId} navigate={vi.fn()} /></I18nProvider>;
+		request.getHarnessConversation.mockResolvedValueOnce(conversation({ messages: stored, recovery: { runId: "old", reason: "worker", action: "retry", retries: 0 } }));
+		let finish!: (result: { retried: boolean }) => void;
+		request.retryHarnessTurn.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+		const { rerender } = render(view(ids.taskId));
+		fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+		rerender(view("t2"));
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		fireEvent.change(input(), { target: { value: "second draft" } });
+		await act(async () => finish({ retried: false }));
+		expect(input().value).toBe("second draft");
+		expect(request.retryHarnessTurn).toHaveBeenCalledExactlyOnceWith({ ...ids, runId: "old" });
+		expect(request.getHarnessConversation).toHaveBeenCalledTimes(2);
+		expect(screen.queryByTestId("harness-interrupted")).toBeNull();
+	});
+
 	it("hands partial work to the user without inserting or sending a prompt", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, recovery: { runId: "old", reason: "interrupted", action: "review", retries: 0 } }));
 		renderView();

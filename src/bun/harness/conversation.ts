@@ -708,13 +708,19 @@ export class HarnessConversations {
 	async steer(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { images?: unknown; pastes?: unknown } = {}): Promise<HarnessSteerResult> {
 		this.assertEnabled();
 		const message = userMessage(text, options.images, options.pastes);
+		const input = { text: message.typed, images: message.images, pastes: message.pastes };
 		const entry = this.turns.get(task.id);
 		if (!entry) {
 			const dir = this.dir(project, task.id);
 			// Typed during a run that has since ended on a parked batch: it waits, it decides nothing.
 			const ledger = readLedger(dir);
 			// A waiting question does not hold it: it goes now, beside the question, which stays.
-			const waits = runLockLive(dir) || (await this.approvalWaits(ledger, task));
+			const running = runLockLive(dir);
+			const latest = running ? latestRun(ledger) : null;
+			if (latest && !latest.end && latest.start.retries && latest.start.checkpoint && matchesInput(input, latest.start.checkpoint)) {
+				return { mode: "sent", runId: latest.start.runId };
+			}
+			const waits = running || (await this.approvalWaits(ledger, task));
 			// A turn that started while the expiry was checked takes the message as a steer.
 			if (this.turns.has(task.id)) return this.steer(project, task, text, options);
 			if (waits) return { mode: "queued", id: this.file(project, task, message).id };
@@ -723,7 +729,8 @@ export class HarnessConversations {
 		}
 		// A second window may still offer Send while a relaunched host is already retrying the same input.
 		const checkpoint = entry.retry?.checkpoint;
-		if (entry.runId && checkpoint && matchesInput({ text: message.typed, images: message.images, pastes: message.pastes }, checkpoint)) {
+		if (checkpoint && matchesInput(input, checkpoint)) {
+			if (!entry.runId) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: "starting" });
 			return { mode: "sent", runId: entry.runId };
 		}
 		if (entry.window && overContextWindow(message.prompt.length, entry.window.contextWindow)) {

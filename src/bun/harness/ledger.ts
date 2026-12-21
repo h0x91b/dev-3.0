@@ -51,6 +51,7 @@ export type LedgerRecord =
 			pid: number;
 			instance: string;
 			checkpoint?: TurnCheckpoint;
+			reviewOnly?: true;
 			retries?: number;
 			/** Written up front: a newer pi that dies mid-turn must still block an older one (W8). */
 			piVersion?: string;
@@ -264,12 +265,13 @@ export function latestRun(records: LedgerRecord[]) {
 	for (let i = current.length - 1; i >= 0; i--) {
 		const start = current[i];
 		if (start.type !== "run-start") continue;
-		const end = current.slice(i + 1).find((r): r is Extract<LedgerRecord, { type: "run-end" }> => r.type === "run-end" && r.runId === start.runId);
-		const marks = current.slice(i + 1).filter((r): r is Extract<LedgerRecord, { type: "recovery" }> => r.type === "recovery" && r.runId === start.runId);
+		const following = current.slice(i + 1);
+		const end = following.find((r): r is Extract<LedgerRecord, { type: "run-end" }> => r.type === "run-end" && r.runId === start.runId);
+		const marks = following.filter((r): r is Extract<LedgerRecord, { type: "recovery" }> => r.type === "recovery" && r.runId === start.runId);
 		const marked = (state: typeof marks[number]["state"]) => marks.some((m) => m.state === state);
 		const last = marks[marks.length - 1];
 		const retries = marks.reduce((used, m) => Math.max(used, m.attempt ?? 0), start.retries ?? 0);
-		const steered = current.slice(i + 1).some((r) => r.type === "steer" && r.runId === start.runId);
+		const steered = following.some((r) => r.type === "steer" && r.runId === start.runId);
 		return { start, end, marked, last, retries, steered };
 	}
 	return null;

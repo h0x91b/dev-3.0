@@ -144,7 +144,13 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 	const { lock } = acquired;
 	let lockLost = false;
 	const cancelled = () => {
-		if (activeRuns.has(runId)) appendLedger(dir, { type: "recovery", runId, at: new Date().toISOString(), state: "cancelled" });
+		if (!activeRuns.has(runId)) return;
+		try {
+			appendLedger(dir, { type: "recovery", runId, at: new Date().toISOString(), state: "cancelled" });
+		} catch {
+			// Stop must reach the worker even if its ledger is full.
+			try { clearInput(dir); } catch { /* The ordinary run-end still records stoppedBy. */ }
+		}
 	};
 	// Another dev3 took the lock over (ours went untouched past the stale window): stop writing.
 	const toucher = setInterval(() => {
@@ -193,7 +199,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			type: "run-start",
 			runId,
 			at,
-			...(checkpoint ? { checkpoint } : {}),
+			...(checkpoint ? { checkpoint } : !retry ? { reviewOnly: true as const } : {}),
 			...(retry?.automatic ? { retries: retry.attempt } : {}),
 			pid: process.pid,
 			instance: DEV3_INSTANCE,
@@ -205,6 +211,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		activeRuns.set(runId, dir);
 		turn.cancel?.addEventListener("abort", cancelled);
 		if (turn.cancel?.aborted) cancelled();
+		let observedWork = false;
 		const dispatch = () => turn.worker.runTurn(
 			{
 				runId,
@@ -238,7 +245,10 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				defaultTools: turn.defaultTools,
 				newestLedgerPiVersion: newestLedgerPiVersion(records),
 			},
-			turn.onEvent,
+			(event) => {
+				if (event.type === "tool_execution_start" || (event.type === "message_update" && (event.assistantMessageEvent as { delta?: string })?.delta)) observedWork = true;
+				turn.onEvent?.(event);
+			},
 			turn.deadlines,
 			turn.onConfirm,
 		);
@@ -272,6 +282,10 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		if (lockLost || !lock.touch()) return { ...result, error: HARNESS_LOCK_TAKEN_OVER };
 		const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, turn.trustedExtensions ?? []) : null;
 		try {
+			// A worker can exit with its progress write missing. The host may still have observed output.
+			if (observedWork && (result.outcome === "interrupted" || result.outcome === "error") && !latestRun(readLedger(dir))?.marked("partial")) {
+				appendLedger(dir, { type: "recovery", state: "partial", runId, at: new Date().toISOString() });
+			}
 			appendLedger(dir, {
 				type: "run-end",
 				runId,

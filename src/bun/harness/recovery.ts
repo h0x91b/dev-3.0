@@ -84,7 +84,7 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 		user.text !== (input.pastes.length ? composePrompt(input.text, input.pastes).prompt : input.text) ||
 		(user.images?.length ?? 0) !== input.images.length
 	)));
-	const ambiguous = mismatched || steered || start.inbox?.length || start.question || marked("partial") || pendingApproval(records) || pendingQuestion(records) ||
+	const ambiguous = start.reviewOnly || mismatched || steered || start.inbox?.length || start.question || marked("partial") || pendingApproval(records) || pendingQuestion(records) ||
 		recent.some((m) => m !== user && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
 	const action = !ambiguous && (user || input) ? "retry" : "review";
 	const reason = failureReason(end, marked("shutdown"));
