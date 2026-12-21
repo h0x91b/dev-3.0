@@ -16794,27 +16794,37 @@ describe("checkOpenPRsForPromotion", () => {
 			await handlers.refreshTaskPrStatus({ taskId: task.id, projectId: project.id });
 
 			// One read for every earlier PR that can still change; never MERGED, never the current PR.
+			const saved = [ledger[0], ledger[1], { ...ledger[2], state: "MERGED" }, ledger[3]];
+			await vi.waitFor(() => expect(data.updateTask).toHaveBeenCalledWith(project, task.id, { pullRequests: saved }));
 			expect(github.readPullRequestStates).toHaveBeenCalledTimes(1);
 			expect(github.readPullRequestStates).toHaveBeenCalledWith(project, task.worktreePath, [40, 41]);
-			const saved = [ledger[0], ledger[1], { ...ledger[2], state: "MERGED" }, ledger[3]];
-			expect(data.updateTask).toHaveBeenCalledWith(project, task.id, { pullRequests: saved });
 			expect(push).toHaveBeenCalledWith("taskUpdated", { projectId: project.id, task: expect.objectContaining({ pullRequests: saved }) });
 		});
 
 		it("the background poll re-reads only OPEN earlier PRs, and not on every tick", async () => {
 			const { task } = setup({ prNumber: 42, prUrl: url(42), pullRequests: ledger });
 			vi.mocked(github.readTaskPullRequest).mockResolvedValue(answer());
-			const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-
-			await checkOpenPRsForPromotion(); await settle();
-			expect(github.readPullRequestStates).toHaveBeenCalledTimes(1);
+			await checkOpenPRsForPromotion();
+			await vi.waitFor(() => expect(github.readPullRequestStates).toHaveBeenCalledTimes(1));
 			expect(github.readPullRequestStates).toHaveBeenLastCalledWith(expect.anything(), task.worktreePath, [41]);
 
 			// The task's own PR is due again at once; its earlier PRs are not.
 			delete lifecycleService.lifecycleActorRuntime(task.id).prNextDue;
-			await checkOpenPRsForPromotion(); await settle();
-			expect(github.readTaskPullRequest).toHaveBeenCalledTimes(2);
+			await checkOpenPRsForPromotion();
+			await vi.waitFor(() => expect(github.readTaskPullRequest).toHaveBeenCalledTimes(2));
+			await new Promise((resolve) => setTimeout(resolve, 20));
 			expect(github.readPullRequestStates).toHaveBeenCalledTimes(1);
+		});
+
+		it("neither Refresh PR status nor the poll waits for a slow earlier-PR read", async () => {
+			const { project, task } = setup({ prNumber: 42, prUrl: url(42), pullRequests: ledger });
+			vi.mocked(github.readTaskPullRequest).mockResolvedValue(answer());
+			vi.mocked(github.readPullRequestStates).mockReturnValue(new Promise(() => {}));
+
+			expect(await handlers.refreshTaskPrStatus({ taskId: task.id, projectId: project.id })).toEqual({ outcome: "updated" });
+			delete lifecycleService.lifecycleActorRuntime(task.id).prNextDue;
+			await checkOpenPRsForPromotion();
+			expect(github.readTaskPullRequest).toHaveBeenCalledTimes(2);
 		});
 
 		it("asks again once the interval has passed, and a forced refresh never waits for it", async () => {

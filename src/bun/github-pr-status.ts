@@ -341,6 +341,7 @@ export async function readPullRequestStates(project: Selection, cwd: string, num
 			signal.throwIfAborted();
 			const repo = await resolveRepository(project, cwd, account, deadline - Date.now());
 			signal.throwIfAborted();
+			// Honours the missing-repository backoff but never sets it: the task's own poll, which runs first, does.
 			if (!repo || isRepositoryInBackoff(identity(account, repo), Date.now())) return null;
 			const fields = wanted.map((n) => `pr${n}: pullRequest(number: ${n}) { number url title state mergedAt }`).join("\n");
 			type Raw = { number: number; url: string; title: string | null; state: string; mergedAt: string | null } | null;

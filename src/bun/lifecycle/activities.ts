@@ -788,6 +788,13 @@ function followsPinnedPrs(task: Task): boolean {
 	return !!task.worktreePath && !TERMINAL_TASK_STATUSES.has(task.status) && pinnedPrNumbers(task.prWatches).length > 0;
 }
 
+/** Re-read the task's earlier PRs once `after` settles, without holding the caller. */
+function startEarlierPrRefresh(project: Project, task: Task, after: Promise<unknown>, force = false): void {
+	void after.catch(() => null).then(() => refreshEarlierPullRequests(project, task, { force })).catch((err) => {
+		log.warn("Earlier PR refresh failed", { taskId: task.id.slice(0, 8), error: String(err) });
+	});
+}
+
 /**
  * Poll one task under {@link PR_TASK_POLL_TIMEOUT_MS}. A timed-out poll keeps
  * running detached; until it settles the task is skipped rather than stacked.
@@ -806,11 +813,10 @@ async function pollTaskWithinDeadline(project: Project, task: Task, suggestCompl
 	const pinned = pollPinnedPrWatches(project, task).catch((err) => {
 		log.warn("Pinned PR watch read failed", { taskId: task.id.slice(0, 8), error: String(err) });
 	});
-	const own = ownsPrPoll(project, task) ? pollTaskPrStatus(project, task, suggestCompletion, false, trace) : Promise.resolve(null);
+	const ownsPoll = ownsPrPoll(project, task);
+	const own = ownsPoll ? pollTaskPrStatus(project, task, suggestCompletion, false, trace) : Promise.resolve(null);
 	// After the own read, so its ledger write lands first; detached, so it never eats the poll's deadline.
-	if (ownsPrPoll(project, task)) void own.catch(() => null).then(() => refreshEarlierPullRequests(project, task)).catch((err) => {
-		log.warn("Earlier PR refresh failed", { taskId: task.id.slice(0, 8), error: String(err) });
-	});
+	if (ownsPoll) startEarlierPrRefresh(project, task, own);
 	const poll = Promise.all([own, pinned]).then(([result]) => result);
 	const settle = () => { if (prTaskInFlight.get(task.id) === trace) prTaskInFlight.delete(task.id); };
 	poll.then(settle, settle);
@@ -914,9 +920,8 @@ export async function refreshTaskPrStatus(params: { taskId: string; projectId: s
 	const settings = await loadSettings();
 	const suggestCompletion = settings.suggestCompletingTasksAfterMerge !== false;
 	const result = await pollTaskPrStatus(project, task, suggestCompletion, params.force !== false);
-	await refreshEarlierPullRequests(project, task, { force: params.force !== false }).catch((err) => {
-		log.warn("Earlier PR refresh failed", { taskId: task.id.slice(0, 8), error: String(err) });
-	});
+	// Detached: it pushes `taskUpdated` itself, so Refresh never waits for a second GitHub read.
+	startEarlierPrRefresh(project, task, Promise.resolve(), params.force !== false);
 	const runtime = lifecycleActorRuntime(task.id);
 	if (result) runtime.prPending = result.found && result.ciStatus === "pending";
 	delete runtime.prNextDue;

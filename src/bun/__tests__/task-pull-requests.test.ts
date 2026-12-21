@@ -142,4 +142,9 @@ describe("refreshing earlier PRs", () => {
 		]);
 		expect(applyEarlierPullRequestStates(task, new Map([[3, { number: 3, url: "u3", state: "OPEN" }]]))).toBeNull();
 	});
+
+	it("skips an answer from another repository's PR with the same number, and never rewrites the URL", () => {
+		expect(applyEarlierPullRequestStates(task, new Map([[3, { number: 3, url: "other/u3", state: "MERGED" }]]))).toBeNull();
+		expect(applyEarlierPullRequestStates(task, new Map([[3, { number: 3, url: "U3", state: "MERGED" }]]))?.[2]).toEqual(entry(3, "MERGED"));
+	});
 });

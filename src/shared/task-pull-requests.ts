@@ -71,7 +71,8 @@ export function earlierPullRequestsToRefresh(task: Pick<Task, "prNumber" | "pull
 
 /**
  * The ledger with fresh GitHub states written onto its earlier PRs, or null when nothing
- * changed. The current PR is left alone: its live poll owns that entry.
+ * changed. The current PR is left alone: its live poll owns that entry. An answer whose
+ * URL differs is another repository's PR with the same number (origin moved), so it is skipped.
  */
 export function applyEarlierPullRequestStates(
 	task: Pick<Task, "prNumber" | "pullRequests">,
@@ -81,9 +82,9 @@ export function applyEarlierPullRequestStates(
 	let changed = false;
 	for (const [number, sighting] of states) {
 		if (number === task.prNumber || sighting.number !== number) continue;
-		if (ledger.find((entry) => entry.number === number)?.state === "MERGED") continue;
-		if (!ledger.some((entry) => entry.number === number)) continue;
-		changed = upsert(ledger, sighting, "") || changed;
+		const entry = ledger.find((candidate) => candidate.number === number);
+		if (!entry || entry.state === "MERGED" || entry.url.toLowerCase() !== sighting.url.toLowerCase()) continue;
+		changed = upsert(ledger, { ...sighting, url: entry.url }, "") || changed;
 	}
 	return changed ? ledger : null;
 }
