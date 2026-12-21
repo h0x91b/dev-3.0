@@ -159,13 +159,13 @@ export async function answerTaskWatchCall(
 export async function harnessTaskWatchHost(options: {
 	task: Task;
 	speaksForTask: boolean;
-	backend: TaskWatchBackend | null;
+	backend: TaskWatchBackend;
 	liveTask: LiveTaskLookup;
 	liveSpeaksForTask: (task: Task) => boolean;
 	now?: () => number;
 }): Promise<HarnessTaskWatchHost | undefined> {
 	const { task, backend } = options;
-	if (!backend || !taskWatchAllowed(task, options.speaksForTask)) return undefined;
+	if (!taskWatchAllowed(task, options.speaksForTask)) return undefined;
 	const now = options.now ?? Date.now;
 	const parentRef = task.id;
 	return {

@@ -11,6 +11,8 @@ import {
 	unseenEntries,
 	wakeBlockKeys,
 } from "../../shared/task-watch-attention";
+import type { TaskWatchItem as SnapshotItem } from "../../shared/task-watch";
+import type { WatchMemoryOverlay as SnapshotOverlay } from "../../shared/task-watch-memory";
 
 const cond = (id: string, version: string, actionable = true) => ({ id, version, kind: id.split(":")[0], actionable, reason: `${id} happened`, since: null });
 const memo = (unacked: { id: string; version: string }[], extra: Partial<NonNullable<TaskWatchItem["memory"]>> = {}) => ({
@@ -137,5 +139,13 @@ describe("plainWatchText and renderWatchItem", () => {
 		expect(text).toContain("✓ needs-input happened [needs-input@a] acknowledged");
 		expect(text).toContain("! ci-failed:7 happened [ci-failed:7@c1]");
 		expect(text).toContain("expect: PR by 15:00");
+	});
+});
+
+describe("the snapshot it reads", () => {
+	it("takes the real Task Watch item and memory overlay as they are (checked by the type checker)", () => {
+		const item = (real: SnapshotItem): TaskWatchItem => real;
+		const overlay = (real: SnapshotOverlay): NonNullable<TaskWatchItem["memory"]> => real;
+		expect([typeof item, typeof overlay]).toEqual(["function", "function"]);
 	});
 });

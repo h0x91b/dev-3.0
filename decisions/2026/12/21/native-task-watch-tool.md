@@ -14,7 +14,7 @@
 ## Risks
 - The digest is a hidden custom message: the user sees it only through the model's reply.
 - At a snooze's end the digest re-shows an event seen before the snooze, once; the event wake re-sends only events that appeared during it. Deliberate: the digest is per-turn context, the wake is an interruption.
-- Production backend wiring depends on the snapshot and memory exports landing on main.
+- The backend is `src/bun/harness-task-watch-backend.ts` over `loadAnnotatedWatchSnapshot` and `applyWatchMemory` (`requesterTaskId` = the turn's task id). A memory file no reader can parse costs the digest and turns tool calls into the service's error; the chat goes on.
 
 ## Alternatives considered
 - Spawn `dev3 task watch --json` from the worker: rejected for the Windows/PATH reasons above and for duplicating trust checks.

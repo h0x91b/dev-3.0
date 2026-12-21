@@ -32,9 +32,8 @@ describe("who gets task_watch", () => {
 		expect(taskWatchAllowed({ id: "x" } as Task, true)).toBe(false);
 	});
 
-	it("offers nothing without a backend or outside a coordinator", async () => {
+	it("offers nothing outside a coordinator's primary conversation", async () => {
 		const live = async () => coordinator();
-		expect(await harnessTaskWatchHost({ task: coordinator(), speaksForTask: true, backend: null, liveTask: live, liveSpeaksForTask: () => true })).toBeUndefined();
 		expect(await harnessTaskWatchHost({ task: { id: "s" } as Task, speaksForTask: true, backend: backendOf([]), liveTask: live, liveSpeaksForTask: () => true })).toBeUndefined();
 		expect(await harnessTaskWatchHost({ task: coordinator(), speaksForTask: false, backend: backendOf([]), liveTask: live, liveSpeaksForTask: () => true })).toBeUndefined();
 	});
