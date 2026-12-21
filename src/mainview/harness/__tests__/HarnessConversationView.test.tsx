@@ -3411,13 +3411,16 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		expect(times.map((time) => within(time).queryByTestId("harness-row-day")?.textContent ?? null)).toEqual(["Mar 1", null, "Mar 2", null]);
 	});
 
-	it("shows the user's words as a full-width row, not a bubble, with Edit at its trailing edge", async () => {
+	it("shows the user's words as a full-width row, not a bubble, with Copy and Edit at its trailing edge", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", "2026-12-18T10:00:00.000Z", "make it so"), reply("a1", "2026-12-18T10:00:05.000Z", [{ kind: "text", text: "done" }])] }));
 		renderView();
 		const row = (await screen.findByText("make it so")).closest("article") as HTMLElement;
 		expect(row.className).toContain("border-s-[3px]");
 		expect(row.className).not.toContain("justify-end");
-		expect(row.lastElementChild).toBe(within(row).getByRole("button", { name: "Edit message" }));
+		// The row's actions sit at its trailing edge, Edit last, after Copy.
+		const actions = row.lastElementChild as HTMLElement;
+		expect(actions.lastElementChild).toBe(within(row).getByRole("button", { name: "Edit message" }));
+		expect(actions.firstElementChild).toBe(within(row).getByRole("button", { name: "Copy message" }));
 	});
 
 	it("folds a settled step under one line and opens it on a click", async () => {

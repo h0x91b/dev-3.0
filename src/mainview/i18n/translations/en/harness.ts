@@ -299,6 +299,8 @@ const harness = {
 	"harness.toolChanges": "Changes",
 	"harness.copyOutput": "Copy output",
 	"harness.copyDiff": "Copy diff",
+	"harness.copyAsMarkdown": "Copy as Markdown",
+	"harness.copyMessage": "Copy message",
 	"harness.copyCode": "Copy",
 	"harness.copyCodeAria": "Copy code",
 	"harness.copyCodeNamed": "Copy {language} code",
