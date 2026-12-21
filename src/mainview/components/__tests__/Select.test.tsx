@@ -186,6 +186,19 @@ describe("Select — searchable + creatable", () => {
 		expect(screen.queryByRole("option", { name: "Auto" })).toBeNull();
 	});
 
+	it("steps from the typed text to the first match on ArrowDown, and to the last row on ArrowUp", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		render(<CreatableHarness onChange={onChange} />);
+		await user.click(openBtn());
+		await user.keyboard("x{ArrowDown}{Enter}");
+		expect(onChange).toHaveBeenLastCalledWith("xhigh");
+
+		await user.click(openBtn());
+		await user.keyboard("x{ArrowUp}{Enter}");
+		expect(onChange).toHaveBeenLastCalledWith("x");
+	});
+
 	it("keeps every key of a burst that lands before the filter field takes focus", () => {
 		render(<CreatableHarness />);
 		const trigger = openBtn();

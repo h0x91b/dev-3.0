@@ -313,6 +313,12 @@ function SelectListbox({
 	);
 }
 
+/** The next highlighted row. With none highlighted (a creatable list while typing), Down starts at the first, Up at the last. */
+function stepActive(current: number, step: number, last: number): number {
+	if (current === -1) return step > 0 ? 0 : last;
+	return Math.min(last, Math.max(0, current + step));
+}
+
 function Select({
 	id,
 	value,
@@ -488,8 +494,7 @@ function Select({
 	}
 
 	function moveActive(step: number) {
-		const last = rowOptions.length - 1;
-		setActiveIndex((i) => Math.min(last, Math.max(0, (i === -1 ? 0 : i) + step)));
+		setActiveIndex((i) => stepActive(i, step, rowOptions.length - 1));
 	}
 
 	function handleSearchKeyDown(e: ReactKeyboardEvent<HTMLInputElement>) {
@@ -524,7 +529,7 @@ function Select({
 				e.preventDefault();
 				if (!open) return openList();
 				const step = e.key === "ArrowDown" ? 1 : -1;
-				setActiveIndex((i) => Math.min(last, Math.max(0, (i === -1 ? 0 : i) + step)));
+				setActiveIndex((i) => stepActive(i, step, last));
 				return;
 			}
 			case "Home":
