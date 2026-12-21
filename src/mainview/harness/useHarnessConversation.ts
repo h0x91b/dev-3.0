@@ -121,7 +121,6 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 	const active = useRef<string | null>(null);
 	const retired = useRef(new Set<string>());
 	const newest = useRef(0);
-	const ready = useRef(false);
 	const retire = (runId: string) => {
 		const ids = retired.current;
 		ids.add(runId);
@@ -130,16 +129,24 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 
 	const reload = useCallback(async () => {
 		const mine = ++generation.current;
+		const previousRun = active.current;
 		try {
 			const conversation = await api.request.getHarnessConversation({ projectId, taskId });
 			if (mine !== generation.current) return;
-			ready.current = true;
-			active.current = conversation.runningRunId;
+			// A retry can start while the initial read is pending. Keep the transcript
+			// from that read without replacing the new run, its stats or its deltas.
+			const superseded = active.current && active.current !== previousRun && active.current !== conversation.runningRunId;
+			if (!superseded) active.current = conversation.runningRunId;
+			else if (conversation.runningRunId) retire(conversation.runningRunId);
 			for (const [id, at] of Object.entries(conversation.runStarts)) {
 				if (id !== active.current) retire(id);
 				newest.current = Math.max(newest.current, Date.parse(at) || 0);
 			}
 			if (conversation.recovery) retire(conversation.recovery.runId);
+			if (superseded) {
+				setState({ status: "ready", conversation: { ...conversation, runningRunId: null, runningMessage: null, recovery: undefined, interrupted: false } });
+				return;
+			}
 			setState({ status: "ready", conversation });
 			setLive((current) => {
 				const { runningRunId, runningMessage, runningCompact } = conversation;
@@ -159,7 +166,6 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 	}, [projectId, taskId]);
 
 	useEffect(() => {
-		ready.current = false;
 		active.current = null;
 		retired.current.clear();
 		newest.current = 0;
@@ -183,9 +189,6 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				if (active.current) retire(active.current);
 				active.current = event.runId;
 				if (at) newest.current = at;
-				// A read begun before this push can only replace the new stream with the older turn.
-				if (ready.current) generation.current++;
-				else void reload();
 				setEnded(null);
 				setLiveStats({ runId: event.runId, stats: null, receivedAt: performance.now() });
 				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), ...(event.images ? { images: event.images } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}), ...(event.question ? { question: event.question } : {}) });

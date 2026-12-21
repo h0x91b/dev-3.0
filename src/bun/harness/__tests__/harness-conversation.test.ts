@@ -994,10 +994,10 @@ describe("harness conversations", () => {
 		});
 		afterEach(() => { vi.useRealTimers(); });
 
-		async function orphan() {
+		async function orphan(target = task, prompt = text) {
 			const { conversations } = service({}, undefined, null, { deltas: [] });
-			const { runId } = await conversations.send(project, task, text, { images, pastes });
-			const dir = taskDir();
+			const { runId } = await conversations.send(project, target, prompt, { images, pastes });
+			const dir = harnessTaskDataDir(dev3Home, project, target.id);
 			const file = join(dir, "retry-input.json");
 			const input = readFileSync(file);
 			const records = readFileSync(join(dir, "runs.jsonl"), "utf8").replace(`"pid":${process.pid}`, '"pid":2147483640');
@@ -1169,6 +1169,36 @@ describe("harness conversations", () => {
 			expect((await conversations.conversation(project, task)).recovery?.action).toBe("review");
 			expect(await conversations.retry(project, task, runId)).toBe(false);
 			expect(requests).toHaveLength(1);
+		});
+
+		it("keeps retries, locks, images and Stop isolated for two conversations in the same worktree", async () => {
+			const first = { ...task, id: "conversation-a" };
+			const second = { ...task, id: "conversation-b" };
+			const oldFirst = await orphan(first, "first conversation");
+			const oldSecond = await orphan(second, "second conversation");
+			const { conversations } = service({
+				liveTask: async ({ taskId }) => [first, second].find((chat) => chat.id === taskId) ?? null,
+			});
+			expect(await conversations.retry(project, second, oldFirst)).toBe(false);
+			expect(await conversations.retry(project, first, oldSecond)).toBe(false);
+			expect(await conversations.recoverAtBoot(project, first)).toBe(true);
+			expect(await conversations.recoverAtBoot(project, second)).toBe(true);
+			const secondRun = (await conversations.conversation(project, second)).runningRunId!;
+			expect(conversations.abort(first.id, "user", secondRun)).toBe(false);
+			expect(conversations.abort(second.id, "user", secondRun)).toBe(true);
+			await tick(1000);
+			expect(requests).toHaveLength(3);
+			expect(requests[2]).toMatchObject({
+				taskId: first.id, sessionId: harnessSessionId(first.id),
+				sessionDir: harnessTaskDataDir(dev3Home, project, first.id),
+				prompt: requests[0].prompt, images, retries: 1,
+			});
+			expect(requests[2].prompt).not.toContain("second conversation");
+			release();
+			await tick(10_000);
+			expect(requests).toHaveLength(3);
+			expect(await conversations.recoverAtBoot(project, second)).toBe(false);
+			expect((await conversations.conversation(project, first)).recovery).toBeUndefined();
 		});
 
 		it("guards a waiting attempt against Stop and delayed Stop for the wrong run, leaving steering queued", async () => {

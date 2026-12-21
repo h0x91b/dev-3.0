@@ -33,6 +33,23 @@ function push(event: EventBody) {
 	});
 }
 
+it("keeps the new retry and the original transcript when a read started before the retry", async () => {
+	let resolve!: (value: HarnessConversation) => void;
+	const pending = new Promise<HarnessConversation>((done) => { resolve = done; });
+	request.getHarnessConversation.mockReturnValue(pending);
+	const { result } = renderHook(() => useHarnessConversation(ids.projectId, ids.taskId));
+	push({ kind: "turn-started", prompt: "", at: "" });
+	push({ kind: "assistant-delta", delta: "recovered" });
+	const messages = [{ id: "u", role: "user" as const, text: "original", at: "" }];
+	await act(async () => resolve({
+		...running, messages, runningRunId: null, runningMessage: null, interrupted: true,
+		recovery: { runId: "old", reason: "interrupted", action: "retry", retries: 0 },
+	}));
+	push({ kind: "turn-ended", runId: "old", outcome: "error" });
+	expect(result.current.state).toMatchObject({ status: "ready", conversation: { messages, interrupted: false, recovery: undefined } });
+	expect(result.current.live).toMatchObject({ runId: "run-1", blocks: [{ kind: "text", text: "recovered" }] });
+});
+
 describe("useHarnessConversation: thinking times (parity slice 6)", () => {
 	it("puts a pushed thinking time on the live thinking block, and ignores one for another run", async () => {
 		request.getHarnessConversation.mockResolvedValue(running);
