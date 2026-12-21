@@ -19,6 +19,7 @@ The "Each project uses its own Claude folder" switch writes `CLAUDE_CONFIG_DIR={
 - If the launch fails to write `info/exclude`, that launch runs on `~/.claude` instead of the project folder; the log says why.
 - Off macOS, the check runs two blocking git calls per call to `resolveProjectEnv`: about 5 ms on ext4, 25-35 ms on a WSL `/mnt` drive, once per project when the login list opens.
 - The toast fires once per folder per run, so a second task launched on the same refused project after the first one gets only the log line.
+- A refused project falls back to `~/.claude`; the add flow says so (`claude-folder-notice-at-project-add.md`), and the launch's fallback toast covers a project added before the switch was turned on.
 
 ## Alternatives considered
 - Keep the macOS gate and document the trailing-slash spelling. Rejected: anyone can fix that bug away, and it leaks the login on a repo that tracks `.claude/`.

@@ -352,14 +352,20 @@ export async function resolveOperationalProjectConfig(
 export async function resolveProjectEnv(
 	project: Project,
 	worktreePath?: string | null,
-	opts?: { foreignCode?: boolean },
+	opts?: { foreignCode?: boolean; agentEnvDefaults?: Record<string, string> },
 ): Promise<Record<string, string>> {
-	return envOfResolvedProject(await resolveOperationalProjectConfig(project, worktreePath ?? undefined, opts), project);
+	return envOfResolvedProject(await resolveOperationalProjectConfig(project, worktreePath ?? undefined, opts), project, opts);
 }
 
 /** {@link resolveProjectEnv} for a caller that already resolved the project and needs more of it than the env. */
-export async function envOfResolvedProject(resolved: Project, project: Project): Promise<Record<string, string>> {
-	return applyAgentEnvDefaults(resolved.env ?? {}, await loadAgentEnvDefaults(), project, homedir(), (dir) =>
+export async function envOfResolvedProject(
+	resolved: Project,
+	project: Project,
+	opts?: { agentEnvDefaults?: Record<string, string> },
+): Promise<Record<string, string>> {
+	// `agentEnvDefaults` given (even as undefined) answers "what if the global defaults were these".
+	const defaults = opts && "agentEnvDefaults" in opts ? opts.agentEnvDefaults : await loadAgentEnvDefaults();
+	return applyAgentEnvDefaults(resolved.env ?? {}, defaults, project, homedir(), (dir) =>
 		projectClaudeConfigDirAllowed(project, dir),
 	);
 }
