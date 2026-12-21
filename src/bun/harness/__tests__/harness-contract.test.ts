@@ -94,6 +94,8 @@ const SCENARIOS = [
 	"thinking-level",
 	"edit-message",
 	"context-limits",
+	"context-boundary",
+	"context-boundary-turns",
 	"luna-compact",
 	"steer",
 	"recall-steer",
@@ -612,6 +614,151 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		});
 	});
 
+	describe("the 80 / 95 defaults at the boundary, on a strict provider", () => {
+		type Count = { window: number; input: number; maxTokens: number | null; summary: boolean; refused: boolean; completion: number; finish: string | null };
+		type Session = { outcomes: string[]; error: string | null; lastText: string; measured: number; counts: Count[]; compactions: (number | null)[]; meter: string | null; toolResults: number };
+		type Out = Record<string, Session> & { points: Record<string, number> };
+		const out = () => output<Out>("context-boundary");
+		const words = (soft: number, at: number, target: string) =>
+			`over the ${soft}% soft limit, pi compacts at ${at}%: before more work, one batched context_edit/context_fold of stale bulky output and finished topics toward ${target}; compact only as last resort`;
+
+		it("compacts where pi's 16,384-token reserve floor allows, up to 95 %: 48k of 64k, 111.6k of 128k, 255.6k of 272k, 997.5k of 1.05M", () => {
+			expect(out().points).toEqual({ 64: 48_000, 128: 111_616, 272: 255_616, 1050: 997_500 });
+		});
+
+		it("does not compact just under that point, and lets the next request through with room for its answer", () => {
+			for (const [name, window, meter] of [
+				["under272", 272_000, words(80, 94, "40% (109k)")],
+				["under128", 128_000, words(80, 87, "40% (51.2k)")],
+				["under64", 64_000, words(70, 75, "35% (22.4k)")],
+				["under1050", 1_050_000, words(80, 95, "40% (420k)")],
+			] as const) {
+				const run = out()[name];
+				expect(run.outcomes, name).toEqual(["settled", "settled"]);
+				expect(run.compactions, name).toEqual([]);
+				expect(run.measured, name).toBeLessThan(out().points[String(window / 1_000)]);
+				expect(run.counts.some((count) => count.refused), name).toBe(false);
+				expect(run.meter?.endsWith(meter), name).toBe(true);
+			}
+			// The answer just under 255.6k of 272k may run to about 12.8k tokens: pi-ai keeps 4,096 of the 16,384 for its estimate.
+			const room = out().under272.counts[1].maxTokens ?? 0;
+			expect(room).toBeGreaterThan(12_000);
+			expect(room).toBeLessThan(13_000);
+			expect(out().under1050.counts[1].maxTokens).toBe(32_768);
+		});
+
+		it("compacts just past it before the next request, with a summary request the provider accepts", () => {
+			for (const name of ["over272", "over128", "over64", "over1050"]) {
+				const run = out()[name];
+				expect(run.outcomes, name).toEqual(["settled", "settled"]);
+				expect(run.compactions, name).toEqual([run.measured]);
+				expect(run.counts.some((count) => count.refused), name).toBe(false);
+				const summary = run.counts.find((count) => count.summary);
+				expect(summary && summary.input + (summary.maxTokens ?? 0), name).toBeLessThanOrEqual(summary?.window ?? 0);
+				expect(run.counts[run.counts.length - 1]?.input, name).toBeLessThan(2_000);
+			}
+		});
+
+		it("respects a per-model override above the default's point: 90 % of 1.05M compacts at 945k", () => {
+			const run = out().override1050;
+			expect(run.measured).toBeGreaterThan(945_000);
+			expect(run.compactions).toEqual([run.measured]);
+			expect(run.outcomes).toEqual(["settled", "settled"]);
+		});
+
+		it("compacts mid-run when a tool batch jumps past the point, and past the whole window, without ever sending an oversized request", () => {
+			for (const name of ["jump272", "pastWindow272"]) {
+				const run = out()[name];
+				expect(run.outcomes, name).toEqual(["settled", "settled"]);
+				expect(run.compactions, name).toHaveLength(1);
+				expect(run.counts.some((count) => count.refused), name).toBe(false);
+				expect(run.lastText, name).toBe("answered 5 tokens");
+			}
+			expect(out().jump272.compactions[0]).toBeGreaterThan(255_616);
+			// Three ~13k results on 255k: 289k, past the 272k window, summarized before any request carries them.
+			expect(out().pastWindow272.compactions[0]).toBeGreaterThan(272_000);
+		});
+
+		it("recovers an answer cut by its room with one compaction and a retry", () => {
+			const run = out().length272;
+			const cut = run.counts[1];
+			expect(cut).toMatchObject({ finish: "length", refused: false });
+			expect(cut.completion).toBe(cut.maxTokens);
+			expect(cut.completion).toBeLessThan(20_000);
+			expect(run.compactions).toHaveLength(1);
+			expect(run.counts[run.counts.length - 1]).toMatchObject({ finish: "stop", refused: false });
+			expect(run.outcomes).toEqual(["settled", "settled"]);
+		});
+
+		it("recovers a provider that counts 20k above pi's estimate: one overflow refusal, then compaction and a retry", () => {
+			const run = out().overcount272;
+			expect(run.counts.filter((count) => count.refused)).toHaveLength(1);
+			expect(run.compactions).toHaveLength(1);
+			expect(run.counts[run.counts.length - 1]).toMatchObject({ finish: "stop", refused: false });
+			expect(run.outcomes).toEqual(["settled", "settled"]);
+		});
+	});
+
+	describe("the 95 % default over a many-turn history, with pi's own 20k kept and a Luna listed", () => {
+		type Request = { model: string; input: number; maxTokens: number | null; summary: boolean; refused: boolean; finish: string | null };
+		type Session = { turns: number; measured: number; historyRefused: number; outcome: string[]; lastText: string; requests: Request[]; compactions: { tokensBefore: number | null; luna: string | null }[]; toolResults: number };
+		const out = () => output<Record<string, Session> & { point: number }>("context-boundary-turns");
+		const summaries = (run: Session) => run.requests.filter((request) => request.summary);
+		const fits = (request: Request) => request.input + (request.maxTokens ?? 0) <= (request.model === "boundary-128k" ? 128_000 : 272_000);
+		const sessions = ["under272", "over272", "jump272", "pastWindow272", "overcount272", "over128", "lower272"];
+
+		it("builds every history over many turns without a refusal, and settles every turn", () => {
+			for (const name of sessions) {
+				const run = out()[name];
+				expect(run.turns, name).toBeGreaterThan(5);
+				expect(run.historyRefused, name).toBe(0);
+				expect(run.outcome, name).toEqual(["settled", "settled"]);
+				expect(run.lastText, name).toBe("answered 5 tokens");
+				expect(summaries(run).every(fits), name).toBe(true);
+			}
+		});
+
+		it("keeps 255,616 of 272k exact: no compaction just under it, one right after the turn that passes it", () => {
+			expect(out().point).toBe(255_616);
+			expect(out().under272.measured).toBeLessThan(255_616);
+			expect(out().under272.compactions).toEqual([]);
+			expect(out().over272.measured).toBeGreaterThan(255_616);
+			expect(out().over272.compactions).toEqual([{ tokensBefore: out().over272.measured, luna: null }]);
+			// What pi keeps: the last turn of about 21k, not the whole history.
+			const resumed = out().over272.requests[out().over272.requests.length - 1].input;
+			expect(resumed).toBeGreaterThan(20_000);
+			expect(resumed).toBeLessThan(30_000);
+		});
+
+		it("compacts mid-run after a tool batch jumps past the point or the window, never sending an oversized request", () => {
+			for (const name of ["jump272", "pastWindow272"]) {
+				const run = out()[name];
+				expect(run.toolResults, name).toBeGreaterThan(1);
+				expect(run.requests.some((request) => request.refused), name).toBe(false);
+				expect(run.compactions, name).toHaveLength(1);
+			}
+			expect(out().jump272.compactions[0].tokensBefore).toBeGreaterThan(255_616);
+			expect(out().pastWindow272.compactions[0].tokensBefore).toBeGreaterThan(272_000);
+		});
+
+		it("recovers a provider that counts above pi's estimate with one refusal and one compaction", () => {
+			expect(out().overcount272.requests.filter((request) => request.refused)).toHaveLength(1);
+			expect(out().overcount272.compactions).toHaveLength(1);
+		});
+
+		it("sends the summary to Luna when it fits Luna's window, and to the selected model when 255.6k of history does not", () => {
+			for (const name of ["over128", "lower272", "overcount272"]) {
+				expect(out()[name].compactions.map((entry) => entry.luna), name).toEqual(["gpt-6.20-luna"]);
+				expect(summaries(out()[name]).map((request) => request.model), name).toEqual(["gpt-6.20-luna"]);
+			}
+			for (const name of ["over272", "jump272", "pastWindow272"]) {
+				expect(out()[name].compactions.map((entry) => entry.luna), name).toEqual([null]);
+				expect(out()[name].requests.some((request) => request.model === "gpt-6.20-luna"), name).toBe(false);
+				expect(summaries(out()[name])[0].input, name).toBeGreaterThan(222_274);
+			}
+		});
+	});
+
 	describe("Luna summaries", () => {
 		type Run = { outcome: string; calls: string[][]; saved: unknown[][] };
 		const runs = () => output<Record<"own" | "manual" | "fallback" | "abort" | "auto", Run>>("luna-compact");
@@ -663,7 +810,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			compactPark: { parked: string[] | null; compactions: number; resumes: number; stopped: boolean };
 			midRun: { outcome: string; lastText: string; order: string[] };
 		};
-		const WORDS = " · over the 20% soft limit, pi compacts at 75%: before more work, one batched context_edit/context_fold of stale bulky output and finished topics toward 9% (9); compact only as last resort";
+		const WORDS = " · over the 20% soft limit, pi compacts at 75%: before more work, one batched context_edit/context_fold of stale bulky output and finished topics toward 10% (10); compact only as last resort";
 		const percentOf = (line: string) => Number(line.match(/\((\d+)%\)/)?.[1] ?? Number.NaN);
 
 		it("names the soft limit on every line at or above it, the first call after each user message included, and on no other", () => {
@@ -678,7 +825,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 
 		it("repeats the words on every call of a turn that stays above the limit, and keeps each earlier line as sent", () => {
 			const { repeatMeters } = output<Out>("context-limits");
-			const words = WORDS.replace("over the 20%", "over the 10%").replace("toward 9% (9)", "toward 4% (4)");
+			const words = WORDS.replace("over the 20%", "over the 10%").replace("toward 10% (10)", "toward 5% (5)");
 			const calls = repeatMeters.flat();
 			calls.slice(1).forEach((meters, index) => expect(meters.slice(0, calls[index].length)).toEqual(calls[index]));
 			const last = calls[calls.length - 1] as string[];
@@ -708,12 +855,12 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect((calls[calls.length - 1] as string[]).filter((line) => line.endsWith(WORDS)).length).toBeGreaterThan(0);
 			// One entry per change, the first with what came before it; unchanged limits add none.
 			expect(changed.records).toEqual([
-				{ soft: 0.2, compactsAt: 0.75, repeat: true, words: 3, before: { soft: 0.2, compactsAt: 0.75 } },
-				{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 3 },
+				{ soft: 0.2, compactsAt: 0.75, repeat: true, words: 4, before: { soft: 0.2, compactsAt: 0.75 } },
+				{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 4 },
 			]);
 			expect(changed.softRecords).toBe(1);
 			// Under the defaults the lines before the first entry keep the old 60 % default they were written with.
-			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 3, before: { soft: 0.6, compactsAt: 0.75 } }]);
+			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 4, before: { soft: 0.6, compactsAt: 0.75 } }]);
 			expect(changed.users).toEqual(["one", "two", "three"]);
 		});
 
@@ -728,8 +875,8 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(wide.soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
 			expect(wide.before).toEqual({ soft: 0.6, compactsAt: 0.85 });
-			// 272k: no family default (review 2697 N2), so 70/85, or the account's values.
-			expect(only(astra.mini)).toEqual({ soft: 0.7, compactsAt: 0.85, repeat: true, words: 3, before: { soft: 0.6, compactsAt: 0.85 } });
+			// 272k: no family default (review 2697 N2), so 80/95 with pi's reserve floor (94 %), or the account's values.
+			expect(only(astra.mini)).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 4, before: { soft: 0.6, compactsAt: 0.85 } });
 			expect(only(astra.miniAccount)).toMatchObject({ soft: 0.5, compactsAt: 0.6 });
 			expect(only(astra.account).soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(only(astra.override)).toMatchObject({ soft: 0.3, compactsAt: 0.4 });
@@ -738,10 +885,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		it("records each window's limits as one conversation moves between 272k and 1.05M, and resends each model the lines it saw unchanged", () => {
 			const { astra, astraSwitchMeters } = output<Out>("context-limits");
 			const [mini, wide, ...back] = astra.switch as { soft: number; compactsAt: number; before?: unknown }[];
-			expect(mini).toEqual({ soft: 0.7, compactsAt: 0.85, repeat: true, words: 3, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(mini).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 4, before: { soft: 0.6, compactsAt: 0.85 } });
 			expect(wide.soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
-			expect(back).toEqual([{ soft: 0.7, compactsAt: 0.85, repeat: true, words: 3 }, wide]);
+			expect(back).toEqual([{ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 4 }, wide]);
 			// Lines render against the window in use, so each model's own requests extend each other; its cache is its own.
 			for (const turns of [[0, 2], [1, 3]]) {
 				const calls = turns.flatMap((index) => astraSwitchMeters[index]);
@@ -779,7 +926,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			// Both calls are declined before anything promises a stop, and each says how much room is left.
 			expect(ownRoomy.toolResults).toHaveLength(2);
 			for (const line of ownRoomy.toolResults) {
-				expect(line).toMatch(/^compact: compact declined, nothing is queued: the context holds \d+ tokens and pi compacts past 109k/);
+				expect(line).toMatch(/^compact: compact declined, nothing is queued: the context holds \d+ tokens and pi compacts past 112k/);
 				expect(line).toContain("send /compact, which always runs");
 			}
 		});

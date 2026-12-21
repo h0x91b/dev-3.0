@@ -91,9 +91,12 @@ export interface LimitsRecord extends SoftLimit {
 	words?: MeterWords;
 }
 
-/** The soft-limit words new lines are written with; 2 names context_fold, 3 a one-pass cleanup target. Lines already sent keep their version. */
-export type MeterWords = 1 | 2 | 3;
-export const METER_WORDS: MeterWords = 3;
+/**
+ * The soft-limit words new lines are written with; 2 names context_fold, 3 a one-pass cleanup target at 3/7 of the soft
+ * limit, 4 the same words aiming at half of it. Lines already sent keep their version.
+ */
+export type MeterWords = 1 | 2 | 3 | 4;
+export const METER_WORDS: MeterWords = 4;
 
 /** The limits one meter line was written with, whether it repeats the soft-limit words, and which words. */
 export interface LineLimits extends SoftLimit {
@@ -306,11 +309,11 @@ const fullness = (meter: Meter) => (meter.contextTokens === null || meter.contex
 const percent = (fraction: number) => Math.round(fraction * 100);
 
 /**
- * Where one cleanup pass aims to bring the context, in whole percents of the window: the default's 30 for a 70 % soft
- * limit, and the same share of any other soft limit, a token-based one included, so it always sits well below it.
+ * Where one cleanup pass aims to bring the context, in whole percents of the window: half the soft limit (40 for the
+ * default 80), a token-based one included, so it always sits well below it. Version 3 lines keep their 3/7.
  */
-export function cleanupTargetPercent(soft: number): number {
-	return Math.max(1, Math.round((percent(soft) * 3) / 7));
+export function cleanupTargetPercent(soft: number, words: MeterWords = METER_WORDS): number {
+	return Math.max(1, Math.round(words === 3 ? (percent(soft) * 3) / 7 : percent(soft) / 2));
 }
 
 /**
@@ -324,8 +327,8 @@ export function softLimitWords(limits: LineLimits, contextWindow: number | null 
 		return limits.compactsAt === null ? words : `${words} (pi compacts at ${percent(limits.compactsAt)}%)`;
 	}
 	const over = limits.compactsAt === null ? `over the ${soft}% soft limit` : `over the ${soft}% soft limit, pi compacts at ${percent(limits.compactsAt)}%`;
-	if (limits.words === 3) {
-		const target = cleanupTargetPercent(limits.soft);
+	if (limits.words >= 3) {
+		const target = cleanupTargetPercent(limits.soft, limits.words);
 		const size = contextWindow === null ? "" : ` (${tokens(Math.round((contextWindow * target) / 100))})`;
 		return `${over}: before more work, one batched context_edit/context_fold of stale bulky output and finished topics toward ${target}%${size}; compact only as last resort`;
 	}

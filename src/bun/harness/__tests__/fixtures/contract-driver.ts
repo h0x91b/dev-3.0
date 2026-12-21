@@ -33,7 +33,7 @@ import { HarnessConversations } from "../../conversation";
 import { HarnessSignIns } from "../../sign-in";
 import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
-import { FAKE_ASK_GHOST_FILE, FAKE_BIG_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_BIG_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { composePrompt } from "../../prompt-pastes";
 import { FOLD_ENTRY_TYPE } from "../../context-fold";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
@@ -1997,6 +1997,149 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 
 		await worker.terminate();
 		return { between: betweenOut, early: earlyOut, final: finalOut, stopped: { ...stoppedOut, flushedStored }, queued: queuedOut, single: { stored: singleStored } };
+	},
+
+	/**
+	 * The 80 / 95 defaults at their boundary, on a strict provider (`boundary-<N>k` in `fake-openai.ts`): where pi really
+	 * compacts on 64k, 128k, 272k and 1.05M windows, what room a request just under that point gets for its answer, a
+	 * tool batch that jumps past the window, an answer cut by `length`, a provider counting above pi's estimate, and a
+	 * per-model override above the default.
+	 */
+	async "context-boundary"() {
+		const windows = [64, 128, 272, 1050];
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.edge = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: windows.map((k) => ({ id: `boundary-${k}k`, contextWindow: k * 1_000, maxTokens: 128_000 })) };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		// The history is one long prompt: keeping 1 recent token lets pi summarize it, as it would many turns of the same size.
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const worker = spawnWorker();
+		const edge = (k: number) => ({ provider: "edge", id: `boundary-${k}k` });
+		const entries = (sessionId: string) =>
+			readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; tokensBefore?: number; customType?: string; data?: unknown });
+		// What a first request holds besides its history: the system prompt, tools and dev3's notes, as both sides count them.
+		const calibration = await observe(worker, request({ sessionId: "calibrate", prompt: "history", model: edge(272) }));
+		const base = fake.requests.find((r) => r.boundary && r.lastText === "history")?.boundary?.input ?? 0;
+		/** A first prompt that fills the context to about `fill` tokens: real characters, 3.5 to a token as pi counts them. */
+		const history = (fill: number) => `history ${"x".repeat(Math.max(0, Math.round((fill - base) * 3.5)))}`;
+		type Contextlimits = HarnessTurnRequest["contextLimits"];
+		const session = async (sessionId: string, k: number, fill: number, next: string, contextLimits?: Contextlimits) => {
+			const from = fake.requests.length;
+			const first = await observe(worker, request({ sessionId, prompt: history(fill), model: edge(k), ...(contextLimits ? { contextLimits } : {}) }));
+			const second = await observe(worker, request({ sessionId, prompt: next, model: edge(k), ...(contextLimits ? { contextLimits } : {}) }));
+			const counts = fake.requests.slice(from).flatMap((r) => (r.boundary ? [r.boundary] : []));
+			return {
+				outcomes: [first.result.outcome, second.result.outcome],
+				error: second.result.error ?? null,
+				lastText: second.result.lastText,
+				// The context pi measured after the first turn: what its threshold check reads.
+				measured: (counts[0]?.input ?? 0) + (counts[0]?.completion ?? 0),
+				counts,
+				compactions: entries(sessionId).filter((entry) => entry.type === "compaction").map((entry) => entry.tokensBefore ?? null),
+				meter: second.requests[0]?.meters.slice(-1)[0] ?? null,
+				toolResults: second.toolResults.length,
+			};
+		};
+		const point = (k: number, hard = 0.95) => k * 1_000 - Math.max(Math.min(16_384, Math.floor((k * 1_000) / 4)), k * 1_000 - Math.floor(k * 1_000 * hard));
+		const out = {
+			base,
+			calibration: calibration.result.outcome,
+			points: Object.fromEntries(windows.map((k) => [k, point(k)])),
+			under272: await session("under-272", 272, point(272) - 600, "next"),
+			over272: await session("over-272", 272, point(272) + 400, "next"),
+			jump272: await session("jump-272", 272, 240_000, "jump:2"),
+			pastWindow272: await session("past-window-272", 272, point(272) - 600, "jump:3"),
+			length272: await session("length-272", 272, point(272) - 600, "reply:20000"),
+			overcount272: await session("overcount-272", 272, 250_000, "overcount:20000"),
+			under128: await session("under-128", 128, point(128) - 600, "next"),
+			over128: await session("over-128", 128, point(128) + 400, "next"),
+			under64: await session("under-64", 64, point(64) - 600, "next"),
+			over64: await session("over-64", 64, point(64) + 400, "next"),
+			under1050: await session("under-1050", 1050, point(1050) - 600, "next"),
+			over1050: await session("over-1050", 1050, point(1050) + 400, "next"),
+			override1050: await session("override-1050", 1050, point(1050, 0.9) + 400, "next", { models: { "edge/boundary-1050k": { soft: 0.8, hard: 0.9 } } }),
+		};
+		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		return out;
+	},
+
+	async "context-boundary-turns"() {
+		// Pi's own keepRecentTokens (20k), a history of many turns, and a strict Luna beside the selected model, as ChatGPT lists it.
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.edge = {
+			baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake",
+			models: [...[128, 272].map((k) => ({ id: `boundary-${k}k`, contextWindow: k * 1_000, maxTokens: 128_000 })), { id: BOUNDARY_LUNA, contextWindow: 272_000, maxTokens: 128_000 }],
+		};
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		const worker = spawnWorker();
+		const edge = (k: number) => ({ provider: "edge", id: `boundary-${k}k` });
+		const compactions = (sessionId: string) =>
+			readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; tokensBefore?: number; details?: { dev3Luna?: string } })
+				.filter((entry) => entry.type === "compaction")
+				.map((entry) => ({ tokensBefore: entry.tokensBefore ?? null, luna: entry.details?.dev3Luna ?? null }));
+		const turnTokens = 21_000;
+		type Contextlimits = HarnessTurnRequest["contextLimits"];
+		const session = async (sessionId: string, k: number, fill: number, next: string, contextLimits?: Contextlimits) => {
+			const from = fake.requests.length;
+			const send = (prompt: string) => observe(worker, request({ sessionId, prompt, model: edge(k), ...(contextLimits ? { contextLimits } : {}) }));
+			const counted = () => fake.requests.slice(from).flatMap((r) => (r.boundary ? [r.boundary] : []));
+			/** The context pi measures after a turn: its last request's input and answer. */
+			const measuredNow = () => {
+				const last = counted().slice(-1)[0];
+				return last ? last.input + last.completion : 0;
+			};
+			const prompt = (turn: number, tokens: number) => `turn ${turn} ${"x".repeat(Math.max(0, Math.round(tokens * 3.5)))}`;
+			// Each turn adds its prompt plus what wraps it (meter, reply); the last turn is sized from the one before it.
+			await send(prompt(0, turnTokens));
+			let turns = 1;
+			let wrap = 0;
+			while (fill - measuredNow() - wrap > turnTokens + 2_000) {
+				const before = measuredNow();
+				await send(prompt(turns++, turnTokens));
+				wrap = measuredNow() - before - turnTokens;
+			}
+			// Pi checks its threshold when a turn ends, so an over-the-point history compacts right after its last turn.
+			const last = fake.requests.length;
+			const final = await send(prompt(turns++, fill - measuredNow() - wrap));
+			const measuredBy = fake.requests[last]?.boundary;
+			const after = await send(next);
+			const tail = fake.requests.slice(last).filter((r) => r.boundary);
+			return {
+				turns,
+				measured: measuredBy ? measuredBy.input + measuredBy.completion : 0,
+				historyRefused: fake.requests.slice(from, last).filter((r) => r.boundary?.refused).length,
+				outcome: [final.result.outcome, after.result.outcome],
+				error: after.result.error ?? null,
+				lastText: after.result.lastText,
+				requests: tail.map((r) => ({ model: r.model, ...(r.boundary as NonNullable<typeof r.boundary>) })),
+				compactions: compactions(sessionId),
+				meter: after.requests[0]?.meters.slice(-1)[0] ?? null,
+				toolResults: after.toolResults.length,
+			};
+		};
+		const point = 272_000 - 16_384;
+		const out = {
+			point,
+			under272: await session("turns-under-272", 272, point - 600, "next"),
+			over272: await session("turns-over-272", 272, point + 400, "next"),
+			jump272: await session("turns-jump-272", 272, 240_000, "jump:2"),
+			pastWindow272: await session("turns-past-window-272", 272, point - 600, "jump:3"),
+			overcount272: await session("turns-overcount-272", 272, 250_000, "overcount:20000"),
+			over128: await session("turns-over-128", 128, 128_000 - 16_384 + 400, "next"),
+			lower272: await session("turns-lower-272", 272, Math.floor(272_000 * 0.85) + 400, "next", { models: { "edge/boundary-272k": { soft: 0.7, hard: 0.85 } } }),
+		};
+		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		return out;
 	},
 
 	async "agent-steer"() {

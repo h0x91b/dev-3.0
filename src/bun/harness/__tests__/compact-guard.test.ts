@@ -39,6 +39,15 @@ describe("the compact guard's verdict", () => {
 		expect(verdict(150_000, 272_000)).toMatchObject({ kind: "room", compactsAt: 231_200, free: 81_200 });
 	});
 
+	it("keeps its own 16,384-token next-step allowance under the 95 % default: on 272k it declines up to 239,232 and runs past it", () => {
+		const at95 = { settings: settingsAt(272_000, 0.95) };
+		// pi compacts past 255,616 (its 16,384 reserve floor, not 5 % = 13,600); a next step needs 16,384 more below that.
+		expect(verdict(150_000, 272_000, at95)).toMatchObject({ kind: "room", compactsAt: 255_616, free: 105_616 });
+		expect(verdict(239_232, 272_000, at95).kind).toBe("room");
+		expect(verdict(239_233, 272_000, at95).kind).toBe("run");
+		expect(verdict(255_616, 272_000, at95).kind).toBe("run");
+	});
+
 	it("uses the model's effective reserve: a custom hard limit, the account's own reserve, and a small window's floor", () => {
 		// A per-model hard limit of 50 % on 128k: pi compacts past 64k.
 		const half = { settings: settingsAt(128_000, 0.5) };

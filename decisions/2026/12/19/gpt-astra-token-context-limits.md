@@ -1,5 +1,7 @@
 # GPT Astra's dev3 context limits are set in tokens, not percents
 
+Superseded in part on 2026-12-21 by `decisions/2026/12/21/harness-context-80-40-95.md`: the defaults are now 80 / 95, so a 272k listing warns at 217.6k and pi compacts at 255,616 (its 16,384-token reserve floor); the family's 220k / 300k are unchanged.
+
 ## Context
 
 The user asked for built-in limits for GPT Astra models: every model id containing "astra", from any provider. Providers that list Astra with a 1.05M window (OpenRouter, Vercel, Azure, Bedrock, opencode, Copilot) would compact at about 892k on the 70 / 85 defaults. All of that sits past the 272k price step, where input and cache cost double. openai, openai-codex and radius list the same model at 272k. A percent cannot be right for both windows: the cost boundary is a token count.

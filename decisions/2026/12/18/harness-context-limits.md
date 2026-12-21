@@ -1,6 +1,6 @@
 # Soft and hard context limits for the dev3 harness agent, and its own compact
 
-Superseded in part on 2026-12-20 by `decisions/2026/12/20/harness-soft-limit-words-every-line.md`: the soft-limit words now repeat on every line at or above the limit, with directive wording; lines pinned by an older build keep the crossing-only rule below. Also on 2026-12-20, `decisions/2026/12/20/harness-resume-after-own-compact.md`: after the model's own compact the turn resumes the agent instead of ending.
+Superseded in part on 2026-12-20 by `decisions/2026/12/20/harness-soft-limit-words-every-line.md`: the soft-limit words now repeat on every line at or above the limit, with directive wording; lines pinned by an older build keep the crossing-only rule below. Also on 2026-12-20, `decisions/2026/12/20/harness-resume-after-own-compact.md`: after the model's own compact the turn resumes the agent instead of ending. On 2026-12-21, `decisions/2026/12/21/harness-context-80-40-95.md`: the defaults are 80 % / 95 %, with the reserve floor below kept.
 
 ## Context
 
