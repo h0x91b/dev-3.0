@@ -2631,7 +2631,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const together = await burst("t-burst-together", true);
 		const oneByOne = await burst("t-burst-single", false);
 
-		// The run asks the user while a peer's message waits for its next step: it never lands after the question.
+		// The run asks the user while a peer's message waits for its next step: it never lands after the question in that
+		// run, and goes next as a turn of its own beside the question, which stays.
 		const asking = taskFor("t-agent-ask");
 		let from = fake.requests.length;
 		const askRun = await conversations.send(project, asking, "ask me something");
@@ -2639,16 +2640,18 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const six = agentMessage(6);
 		conversations.enqueue(project, asking, six.text, { origin: six.origin });
 		await waitFor(() => ended(askRun.runId), "the asking run's end");
+		await waitFor(() => runsOf(asking.id).length === 2 && ended(runsOf(asking.id)[1]), "the peer's run beside the question");
 		await Bun.sleep(400);
 		const askQueue = (await conversations.conversation(project, asking)).queue;
 		const askOut = {
 			...trace(asking.id, from, [6]),
 			undelivered: (ledgerOf(asking.id).find((record) => record.type === "run-end" && record.runId === askRun.runId) as { steersUndelivered?: string[] } | undefined)?.steersUndelivered?.length ?? 0,
+			question: (await conversations.conversation(project, asking)).question?.question ?? null,
 			waitsFor: askQueue.waitsFor,
 			items: askQueue.items.map((item) => ({ kind: item.kind, steering: (item as { steering?: boolean }).steering === true })),
 		};
 
-		// The user writes beside the waiting question while a burst arrives: the burst waits for the card's answer.
+		// The user writes beside the waiting question while a burst arrives: the burst steers that run.
 		const besideRun = await conversations.send(project, asking, "unrelated: look at the logs");
 		await waitFor(() => pushes.some((p) => p.runId === besideRun.runId && p.kind === "tool-started"), "the beside run's bash call");
 		for (const n of [8, 9]) {
@@ -2662,7 +2665,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const besideOut = { items: besideItems, question: afterBeside.question?.question ?? null, waitsFor: afterBeside.queue.waitsFor, ...trace(asking.id, from, [6, 8, 9]) };
 		const toolCallId = afterBeside.question?.toolCallId ?? "";
 		const answered = await conversations.answer(project, asking, toolCallId, { option: 0 });
-		await waitFor(() => runsOf(asking.id).length === 3 && ended(runsOf(asking.id)[2]), "the answer's run");
+		await waitFor(() => runsOf(asking.id).length === 4 && ended(runsOf(asking.id)[3]), "the answer's run");
 		const afterAnswer = await conversations.conversation(project, asking);
 		const answerOut = {
 			answered: answered.answered,
@@ -2963,7 +2966,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const project = { id: "p-close", path: join(workDir, "close-project") };
 		const withdrawTask = { id: "t-withdraw", worktreePath: worktree, accountId: "contract" };
 		const dismissTask = { id: "t-dismiss", worktreePath: worktree, accountId: "contract" };
-		const tasks = new Map([withdrawTask, dismissTask].map((task) => [task.id, task]));
+		const peerTask = { id: "t-peer", worktreePath: worktree, accountId: "contract" };
+		const tasks = new Map([withdrawTask, dismissTask, peerTask].map((task) => [task.id, task]));
 		const conversations = new HarnessConversations({
 			saveAccount: async () => {},
 			dev3Home,
@@ -2999,7 +3003,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await conversations.send(project, withdrawTask, "withdraw it, we settled that already");
 		const running = await conversations.conversation(project, withdrawTask);
 		const whileRunning = running.question;
-		// Another agent's message is not steered into a run beside the question: it waits in the queue (unchanged policy).
+		// Traffic with no recorded sender (a hand-off, a Task Watch wake) is not steered beside the question: it waits.
 		const queuedWhileBeside = running.queue.items.map((item) => ({ kind: item.kind, text: item.text }));
 		await waitFor(() => endedCount(withdrawTask.id) === 3, "the withdrawing turn and the peer's message after it");
 		const withdrawn = await conversations.conversation(project, withdrawTask);
@@ -3027,6 +3031,20 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await conversations.send(project, dismissTask, "and the indexes");
 		await waitFor(() => endedCount(dismissTask.id) === 3, "a later turn");
 		const laterSent = said(fake.requests[later]?.raw).slice(-1);
+
+		// Another agent's signed message reaches the idle agent while its question waits, and the agent withdraws it.
+		await conversations.send(project, peerTask, "set up a database");
+		await waitFor(() => endedCount(peerTask.id) === 1, "the third question");
+		const peerAsked = (await conversations.conversation(project, peerTask)).question;
+		const unsigned = conversations.enqueue(project, peerTask, "a hand-off with no sender");
+		const fromPeer = fake.requests.length;
+		const body = "withdraw it: the review settled on SQLite";
+		const signed = conversations.enqueue(project, peerTask, `<dev3-ai-message>\n${body}\n</dev3-ai-message>`, {
+			origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:9>", title: "Reviewer" }, body },
+		});
+		await waitFor(() => endedCount(peerTask.id) === 3, "the peer's turn and the hand-off after the withdrawal");
+		const peerView = await conversations.conversation(project, peerTask);
+		const peerRunStarts = readLedger(harnessTaskDataDir(dev3Home, project, peerTask.id)).flatMap((r) => (r.type === "run-start" ? [r.inbox ?? []] : []));
 		await worker.terminate();
 		return {
 			withdraw: {
@@ -3053,6 +3071,16 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				laterSent,
 				replies: await replies(dismissTask),
 				pushed: pushes.filter((p) => p.kind === "question-closed").map((p) => p.taskId),
+			},
+			peer: {
+				asked: peerAsked,
+				signed: signed.id,
+				unsigned: unsigned.id,
+				runStarts: peerRunStarts,
+				sent: said(fake.requests[fromPeer]?.raw).slice(-2),
+				handOffSent: said(fake.requests[fake.requests.length - 1]?.raw).slice(-1),
+				after: { question: peerView.question, closed: peerView.closedQuestions, queued: peerView.queued },
+				replies: await replies(peerTask),
 			},
 		};
 	},

@@ -150,8 +150,6 @@ interface TaskTurn {
 	settled: Promise<void>;
 	/** The user's `/compact`: this turn compacts the session instead of prompting. */
 	compact?: { instructions?: string };
-	/** Sent beside a waiting question: other agents' messages wait for its answer instead of steering it. */
-	beside?: true;
 	/** The user's edit: this turn replaces their newest message, entry `entryId`. */
 	edit?: { entryId: string };
 	/** Images the user attached to this turn's prompt, checked. */
@@ -257,6 +255,8 @@ interface SendOptions {
 	answers?: string;
 	/** The turn leaves the waiting question behind: an edit above the message that asked it. */
 	dropsQuestion?: boolean;
+	/** Other agents' messages sent while a question waits: the note beside them says they are not the user's answer. */
+	fromAgent?: true;
 }
 
 /** An edit branches above the message that asked the waiting question: the question goes with that branch. */
@@ -278,7 +278,7 @@ export class HarnessQuestionStaleError extends Error {
  * What a turn does to the waiting `ask_user` question, from the ledger under the turn's lock: an answer must name the
  * question that waits, and anything else is sent beside it, which keeps it waiting and tells the model so.
  */
-export function turnQuestion(records: LedgerRecord[], options: Pick<SendOptions, "answers" | "dropsQuestion" | "compact">): { carried?: HarnessQuestion; note?: HarnessQuestionNote } {
+export function turnQuestion(records: LedgerRecord[], options: Pick<SendOptions, "answers" | "dropsQuestion" | "compact" | "fromAgent">): { carried?: HarnessQuestion; note?: HarnessQuestionNote } {
 	const waiting = pendingQuestion(records);
 	if (options.answers !== undefined) {
 		if (waiting?.toolCallId !== options.answers) throw new HarnessQuestionStaleError();
@@ -292,7 +292,7 @@ export function turnQuestion(records: LedgerRecord[], options: Pick<SendOptions,
 		return dismissed ? { note: { kind: "dismissed", ...dismissed } } : {};
 	}
 	if (options.dropsQuestion) return {};
-	return { carried: waiting, note: { kind: "aside", toolCallId: waiting.toolCallId, question: waiting.question } };
+	return { carried: waiting, note: { kind: "aside", toolCallId: waiting.toolCallId, question: waiting.question, ...(options.fromAgent ? { from: "agent" as const } : {}) } };
 }
 
 /** Joins a subagent's id and its tool call's into one progress key; a turn's own tool call ids never hold it. */
@@ -740,6 +740,12 @@ export class HarnessConversations {
 		return inQueueOrder(waiting, readQueueSettings(this.dir(project, task.id)).order);
 	}
 
+	/** The waiting messages dev3 recorded another agent as the sender of, in queue order. */
+	private fromAgents(project: StorageProject & { id: string }, task: ConversationTask): InboxMessage[] {
+		const log = readInboxLog(this.dir(project, task.id));
+		return this.ordered(project, task).filter((message) => message.from !== "user" && !!log.get(message.id)?.origin);
+	}
+
 	/**
 	 * The queue as the tray shows it: what waits, in order, then the running turn's steers pi has not taken yet. Async only
 	 * while a batch is parked: an expired one holds nothing, as `drain` sends past it (review 2744 W3).
@@ -888,7 +894,7 @@ export class HarnessConversations {
 	 */
 	private steerAgentMessages(project: StorageProject & { id: string }, task: ConversationTask): boolean {
 		const entry = this.turns.get(task.id);
-		if (!entry || entry.beside || !this.takesSteers(entry)) return false;
+		if (!entry || !this.takesSteers(entry)) return false;
 		const log = readInboxLog(this.dir(project, task.id));
 		let pending = 0;
 		for (const steer of entry.steers.values()) if (steer.agent && !steer.delivered && !steer.recalled) pending += steer.typed.length;
@@ -1116,11 +1122,14 @@ export class HarnessConversations {
 		for (let attempt = 1; attempt <= 3 && round < DRAIN_ROUNDS; round++) {
 			if (!isOwnHarnessEnabled() || this.turns.has(task.id)) return;
 			const ledger = readLedger(this.dir(project, task.id));
-			// The agent waits for the user's answer or approval: what others sent goes out after it, never instead of it.
-			// An expired batch no longer waits: the queue goes out, and its turn tells the agent (review 2577 N5).
-			if (latestRun(ledger)?.planned || pendingQuestion(ledger)) return;
+			// A run planned to resume after a restart goes first. A parked batch waits for the user's decision: nothing goes
+			// before it. An expired one no longer waits: the queue goes out, and its turn tells the agent (review 2577 N5).
+			if (latestRun(ledger)?.planned) return;
 			const parked = pendingApproval(ledger);
 			if (parked && !(await this.approvalExpiry(parked, task))) return;
+			// While a question waits only other agents' messages go, beside it; the user's own queue and traffic with no
+			// recorded sender (a Task Watch wake, a hand-off) wait for the answer.
+			const asked = pendingQuestion(ledger) !== null;
 			// Reopening the view, or restarting dev3, after a Stop must not start the queue the user stopped.
 			if ((options.quiet || options.respectHold) && lastRunHeld(ledger, this.dir(project, task.id))) return;
 			// A task deleted meanwhile, or a board that cannot be read: nothing to send to.
@@ -1128,7 +1137,7 @@ export class HarnessConversations {
 			if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id)) return;
 			// A newer dev3 continued this conversation: every turn would be refused, so nothing is taken.
 			if (this.runState(project, live).newerVersion) return;
-			const ordered = this.ordered(project, live);
+			const ordered = asked ? this.fromAgents(project, live) : this.ordered(project, live);
 			const waiting = options.only ? ordered.filter((message) => message.id === options.only) : ordered;
 			const [head] = waiting;
 			if (head && overWindow && head.text.trim().length > fits) {
@@ -1151,7 +1160,7 @@ export class HarnessConversations {
 				} else {
 					const parts = batchParts(batch, readInboxLog(this.dir(project, live.id)));
 					const images = batch.flatMap((message) => message.images ?? []);
-					await this.send(project, live, inboxPrompt(batch), { inboxIds, parts, ...(images.length ? { images } : {}) });
+					await this.send(project, live, inboxPrompt(batch), { inboxIds, parts, ...(images.length ? { images } : {}), ...(asked ? { fromAgent: true as const } : {}) });
 				}
 				this.pushQueued(project, live);
 				return;
@@ -1851,7 +1860,6 @@ export class HarnessConversations {
 					}
 				}
 				carriedQuestion = carried;
-				if (carried) entry.beside = true;
 				const tracker = new TurnStatsTracker(() => this.deps.now?.() ?? Date.now(), this.subscription(task));
 				const push = new TrailingThrottle(() => this.deps.push({ ...ids, runId, kind: "turn-stats", stats: tracker.snapshot(), usage: usage.latest }), TURN_STATS_PUSH_MS, () => this.deps.now?.() ?? Date.now());
 				const usage = new LiveUsage(

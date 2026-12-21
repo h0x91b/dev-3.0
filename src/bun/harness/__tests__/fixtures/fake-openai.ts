@@ -233,6 +233,7 @@ function questionNote(message: ChatMessage | undefined): "aside" | "answer" | "d
 	if (message?.role !== "user") return null;
 	const said = messageText(message);
 	if (said.startsWith("[dev3] The user dismissed your question ")) return "dismissed";
+	if (said.startsWith("[dev3] The message above is from another agent, ")) return "aside";
 	if (!said.startsWith("[dev3] The user's message above ")) return null;
 	return said.includes("is not their answer") ? "aside" : "answer";
 }

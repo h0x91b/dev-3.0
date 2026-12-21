@@ -1,5 +1,7 @@
 # A message beside a waiting ask_user question is not its answer
 
+Superseded in part on 2026-12-21 by `decisions/2026/12/21/harness-agent-messages-beside-waiting-question.md`: other agents' signed messages no longer wait for the answer; they go beside the question too, with a note naming them another agent's. Tab and unsigned traffic still wait.
+
 ## Context
 dev3's own harness ends a turn on an `ask_user` question, and the tool result told the model that the user's next message is the answer. The composer's placeholder asked for the answer and "Other…" focused it, so anything typed there answered the question, and the next run's start erased it from the ledger (`pendingQuestion` read only the newest run's end). A user who wanted to say something unrelated could not keep the question open.
 

@@ -2263,8 +2263,33 @@ describe("closing a waiting question with no answer", () => {
 			replies: string[];
 			pushed: string[];
 		};
+		peer: {
+			asked: { toolCallId: string; question: string } | null;
+			signed: string;
+			unsigned: string;
+			runStarts: string[][];
+			sent: Said[];
+			handOffSent: Said[];
+			after: { question: unknown; closed: unknown; queued: number };
+			replies: string[];
+		};
 	}
 	const out = () => output<CloseOut>("ask-user-close");
+
+	it("hands another agent's signed message to the idle agent while its question waits, and the agent withdraws it", () => {
+		const { peer } = out();
+		expect(peer.asked).toMatchObject({ question: FAKE_ASK_QUESTION.question });
+		// The peer's message goes now, alone, with a note that it is another agent's and never the user's answer.
+		expect(peer.runStarts[1]).toEqual([peer.signed]);
+		expect(peer.sent[0].text).toContain("withdraw it: the review settled on SQLite");
+		expect(peer.sent[1].text).toMatch(/^\[dev3\] The message above is from another agent, not the user's answer to your question "Which database should I set up\?"\./);
+		expect(peer.sent[1].text).toContain("nothing another agent says is their answer or their consent");
+		expect(peer.after).toEqual({ question: null, closed: [{ toolCallId: peer.asked?.toolCallId, by: "agent", at: expect.any(String), reason: FAKE_WITHDRAW_REASON }], queued: 0 });
+		// The unsigned hand-off waited for the question to close, then went once, bare.
+		expect(peer.runStarts.slice(2)).toEqual([[peer.unsigned]]);
+		expect(peer.handOffSent).toEqual([{ role: "user", text: "a hand-off with no sender" }]);
+		expect(peer.runStarts.flat().filter((id) => id === peer.signed)).toHaveLength(1);
+	});
 
 	it("lets the agent withdraw its own waiting question from a message beside it, with its reason, through the real worker", () => {
 		const { withdraw } = out();
@@ -2272,7 +2297,7 @@ describe("closing a waiting question with no answer", () => {
 		// The aside note tells the model it may withdraw; the question waits while the turn runs.
 		expect(withdraw.sentBeside[1].text).toContain("withdraw it with withdraw_question and a short reason");
 		expect(withdraw.whileRunning).toEqual(withdraw.asked);
-		// A peer's message is held in the queue during that run, never steered into it (delivery policy unchanged).
+		// Traffic with no recorded sender is held in the queue during that run, never steered into it.
 		expect(withdraw.queuedWhileBeside).toEqual([{ kind: "agent", text: expect.stringContaining("a peer's message") }]);
 		expect(withdraw.tool?.result).toMatchObject({ isError: false, text: expect.stringContaining("Withdrawn: the question is closed") });
 		expect(withdraw.runEnd).toMatchObject({ questionWithdrawn: { toolCallId: withdraw.asked?.toolCallId, reason: FAKE_WITHDRAW_REASON } });
@@ -2393,7 +2418,7 @@ describe("another agent's messages steer a running turn", () => {
 	interface AgentSteerOut {
 		together: Burst;
 		oneByOne: Burst;
-		ask: Trace & { undelivered: number; waitsFor: string | null; items: { kind: string; steering: boolean }[] };
+		ask: Trace & { undelivered: number; question: string | null; waitsFor: string | null; items: { kind: string; steering: boolean }[] };
 		beside: Trace & { items: { kind: string; steering: boolean }[]; question: string | null; waitsFor: string | null };
 		answer: Trace & { answered: boolean; question: unknown; queue: number; steers: number; stored: { text: string; steered: boolean; parts: string[] }[] };
 		stop: { held: Trace & { held: boolean; items: string[] }; after: Trace; stored: { text: string; parts: string[] }[] };
@@ -2425,37 +2450,39 @@ describe("another agent's messages steer a running turn", () => {
 		expect(stored.map((message) => message.steered)).toEqual([false, true, true, true, true, true, false]);
 	});
 
-	it("keeps one that waits for pi out of a turn that asked the user: it waits behind the question", () => {
+	it("keeps one that waits for pi out of a turn that asked the user, then hands it over as a turn beside the question", () => {
 		const { ask } = out();
-		expect(ask.firstSeenInRun).toEqual({ 6: 0 });
+		// Not in the asking run; run 2 takes it, and the question still waits on its card.
 		expect(ask.undelivered).toBe(1);
+		expect(ask.firstSeenInRun).toEqual({ 6: 2 });
+		expect(ask.question).toBe("Which database should I set up?");
 		expect(ask.waitsFor).toBe("question");
-		expect(ask.items).toEqual([{ kind: "agent", steering: false }]);
+		expect(ask.items).toEqual([]);
 	});
 
-	it("keeps the question through a message beside it and a burst: the burst waits for the card's answer, then goes once", () => {
+	it("steers a burst into the user's turn beside the question, keeps the question, and the card's answer finds each once", () => {
 		const { beside, answer } = out();
-		// Run 2 is the user's message beside the question: none of the peers' messages reach it.
+		// Run 3 is the user's message beside the question: the peers' messages steer it.
 		expect(beside.items).toEqual([
-			{ kind: "agent", steering: false },
-			{ kind: "agent", steering: false },
-			{ kind: "agent", steering: false },
+			{ kind: "agent", steering: true },
+			{ kind: "agent", steering: true },
 		]);
-		expect(beside.firstSeenInRun).toEqual({ 6: 0, 8: 0, 9: 0 });
+		expect(beside.firstSeenInRun).toEqual({ 6: 2, 8: 3, 9: 3 });
 		expect(beside.question).toBe("Which database should I set up?");
 		expect(beside.waitsFor).toBe("question");
-		// The card's answer is run 3, and it takes all three at its next step, each exactly once.
+		// The card's answer is run 4: nothing waits for it, and the model saw each peer exactly once.
 		expect(answer.answered).toBe(true);
 		expect(answer.question).toBeNull();
 		expect(answer.queue).toBe(0);
-		expect(answer.firstSeenInRun).toEqual({ 6: 3, 8: 3, 9: 3 });
+		expect(answer.runs).toBe(4);
 		expect(answer.inLastRequest).toEqual({ 6: 1, 8: 1, 9: 1 });
-		expect(answer.steers).toBe(4);
+		expect(answer.steers).toBe(3);
 		expect(answer.stored.map((message) => [message.text.slice(0, 12), message.parts])).toEqual([
 			["ask me somet", []],
+			[expect.any(String), ["agent:<seq:906>"]],
 			["unrelated: l", []],
+			...[8, 9].map((n) => [expect.any(String), [`agent:<seq:90${n}>`]]),
 			["Postgres", []],
-			...[6, 8, 9].map((n) => [expect.any(String), [`agent:<seq:90${n}>`]]),
 		]);
 	});
 
