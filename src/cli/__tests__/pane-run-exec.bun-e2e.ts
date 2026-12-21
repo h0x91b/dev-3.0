@@ -237,13 +237,11 @@ try {
 			}
 		}
 
-		// MEASURED, per runtime: under Bun 1.3.14 the child bun never starts without
-		// %SystemRoot% (no output, no status); Bun 1.4.5 starts, and `paneRunShell`
-		// refuses by name. Either way nothing runs without it.
-		const refusedByName = stripped.status.state === "failed" && String(stripped.status.detail).includes("SystemRoot");
+		// MEASURED on Bun 1.4.5: the runner starts without %SystemRoot% and `paneRunShell`
+		// refuses by name (under Bun 1.3.14 the child bun could not start at all).
 		check(
-			(!stripped.status.state || refusedByName) && stripped.cliExitCode !== 0,
-			`without %SystemRoot% the pane run never ran its command (status ${String(stripped.status.state)}, exit ${String(stripped.cliExitCode)}, detail ${String(stripped.status.detail)})`,
+			stripped.status.state === "failed" && String(stripped.status.detail).includes("SystemRoot") && stripped.cliExitCode !== 0,
+			`without %SystemRoot% the pane run refused by name (status ${String(stripped.status.state)}, exit ${String(stripped.cliExitCode)}, detail ${String(stripped.status.detail)})`,
 		);
 		// The launch dialect IS reached in-process, so its refusal is the assertion that
 		// carries the decision — restoring a PATH fallback turns these two red.

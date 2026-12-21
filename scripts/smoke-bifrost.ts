@@ -70,10 +70,14 @@ async function bootOnce(): Promise<AttemptResult> {
 
 	const shutdown = async (): Promise<string> => {
 		proc.kill();
+		// Exit first, bounded: a proxy that ignores SIGTERM would hold the pipes open, and on
+		// Windows under Bun 1.4 it still holds its app dir after they close (rm: EBUSY).
+		const exitedInTime = await Promise.race([proc.exited.then(() => true), Bun.sleep(5000).then(() => false)]);
+		if (!exitedInTime) {
+			proc.kill("SIGKILL");
+			await proc.exited;
+		}
 		const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-		// Pipe EOF is not process exit: on Windows under Bun 1.4 the proxy still holds
-		// its app dir when the pipes close, and rm fails with EBUSY.
-		await proc.exited;
 		rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 		return `${out}\n${err}`.trim().split("\n").slice(-20).join("\n");
 	};

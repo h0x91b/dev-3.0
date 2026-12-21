@@ -11,6 +11,7 @@ import {
 	readClaudeDumpIdentity,
 	claudeDumpOwner,
 	resolveOriginalStatusLine,
+	runOriginalStatusLine,
 	sessionDumpFilePath,
 	STATUSLINE_NESTED_ENV,
 	statusLineAccountLabel,
@@ -119,6 +120,20 @@ describe("resolveOriginalStatusLine", () => {
 		writeSettings(home, { type: "command", command: "echo user" });
 		expect(resolveOriginalStatusLine(projectDir, home, configDir)).toEqual({ command: "echo config" });
 		expect(resolveOriginalStatusLine(projectDir, home, "  "), "blank CLAUDE_CONFIG_DIR falls back").toEqual({ command: "echo user" });
+	});
+});
+
+describe("runOriginalStatusLine", () => {
+	it("pipes the payload in and returns the trimmed output", () => {
+		expect(runOriginalStatusLine({ command: "printf 'seg:'; cat; printf '\\n\\n'" }, "IN", tmp)).toBe("seg:IN");
+	});
+
+	// spawnSync waits for pipe EOF (Node, and Bun since 1.4); a background cache refresh that
+	// inherits stdout used to hold every render until the 2 s timeout.
+	it("does not wait for a background job that inherits stdout", () => {
+		const started = Date.now();
+		expect(runOriginalStatusLine({ command: "echo seg; (sleep 5 &)" }, "", tmp)).toBe("seg");
+		expect(Date.now() - started).toBeLessThan(1500);
 	});
 });
 

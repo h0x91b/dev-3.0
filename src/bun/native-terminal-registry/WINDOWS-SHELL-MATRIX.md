@@ -24,8 +24,8 @@ tmux PATH sentinel to remain absent.
 
 ## Run on native Windows
 
-Prerequisites: this repository with dependencies installed and Bun exactly
-1.3.14 on PATH. PowerShell 7 must use an MSI or ZIP executable outside
+Prerequisites: this repository with dependencies installed and exactly
+the packaged Bun (`PACKAGED_BUN_VERSION` in `src/shared/native-terminal-runtime.ts`) on PATH. PowerShell 7 must use an MSI or ZIP executable outside
 `WindowsApps`; Git Bash and WSL are not required. Starting with PowerShell 7.6,
 WinGet defaults to the Store/MSIX package, whose activated process does not
 inherit this registry's Job Object ownership boundary. Install the MSI build:
@@ -53,7 +53,7 @@ output to `windows-shell-matrix.txt`, and per-session diagnostics under `raw\`.
 
 The `Packaged Bun runtime` workflow runs the focused pure/isolation tests on all
 three operating systems, then runs this PowerShell runner on `windows-latest`
-with Bun 1.3.14 and uploads the evidence as `windows-shell-launch-matrix`. A Unix
+with the packaged Bun and uploads the evidence as `windows-shell-launch-matrix`. A Unix
 run is not accepted as Windows evidence; macOS and Linux continue to run the
 existing registry lifecycle test unchanged.
 

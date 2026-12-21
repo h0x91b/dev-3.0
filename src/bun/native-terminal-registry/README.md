@@ -93,7 +93,7 @@ same-PID/state reattach, and Job Object teardown of a descendant tree. A missing
 root executable produces `ShellExecutableNotFoundError` before any host starts;
 a valid shell exiting 37 remains the distinct `shell-command-failed` verdict.
 
-Run from Windows PowerShell 5.1 or PowerShell 7 with Bun 1.3.14:
+Run from Windows PowerShell 5.1 or PowerShell 7 with the packaged Bun (`PACKAGED_BUN_VERSION` in `src/shared/native-terminal-runtime.ts`):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File src\bun\native-terminal-registry\__tests__\run-windows-shell-matrix.ps1
@@ -287,10 +287,10 @@ For the visible two-window Windows takeover and resize exercise, follow
 - `bun run test:native-crash-e2e` — force-kills one recorded host during active
   journal/parser writes, proves bounded owned-tree death, dead status/list,
   token-matched cleanup, same-id restart, sentinel survival, and zero tmux
-  invocation. The CI matrix runs it on Windows, macOS, and Linux with Bun 1.3.14.
+  invocation. The CI matrix runs it on Windows, macOS, and Linux with the packaged Bun.
 - On a real Windows checkout after `bun install --frozen-lockfile`, run
   `powershell -ExecutionPolicy Bypass -File src\bun\native-terminal-registry\__tests__\run-windows-crash-recovery.ps1`.
-  The wrapper requires native Windows and exactly Bun 1.3.14.
+  The wrapper requires native Windows and exactly the packaged Bun (`PACKAGED_BUN_VERSION`).
 - `__tests__/*.test.ts` — vitest units for paths, record serialization, locking,
   stale detection, PID identity, ownership-safe cleanup, journal, protocol,
   structured shell launch, the Win32 handle lifecycle, and import-graph/tmux

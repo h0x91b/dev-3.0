@@ -21,8 +21,8 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { withFileLock } from "../../bun/file-lock";
 import { type AgentAccountIdentity, parseClaudeIdentity } from "../../shared/agent-accounts";
@@ -54,7 +54,7 @@ const DEV3_STATUSLINE_INVOCATION = /(?:^|[\s/\\"'(`;&|=])dev3(?:\.exe|\.cmd)?["'
 /** Max time the user's original statusLine command may take before we drop it. */
 const ORIGINAL_STATUSLINE_TIMEOUT_MS = 2000;
 
-interface OriginalStatusLine {
+export interface OriginalStatusLine {
 	command: string;
 }
 
@@ -100,21 +100,37 @@ export function resolveOriginalStatusLine(
 	return null;
 }
 
-function runOriginalStatusLine(original: OriginalStatusLine, input: string, cwd: string | null): string {
+const ORIGINAL_STATUSLINE_MAX_OUTPUT = 1024 * 1024;
+
+/**
+ * Stdout goes to a file, not a pipe: spawnSync waits for pipe EOF (Node, and Bun since 1.4),
+ * so a script that refreshes a cache in the background (`(update &)`) would hold every render
+ * until the timeout. A file is done when the shell exits.
+ */
+export function runOriginalStatusLine(original: OriginalStatusLine, input: string, cwd: string | null): string {
+	let dir: string | null = null;
 	try {
-		const result = spawnSync("bash", ["-c", original.command], {
-			input,
-			cwd: cwd && existsSync(cwd) ? cwd : undefined,
-			env: { ...process.env, [STATUSLINE_NESTED_ENV]: "1" },
-			timeout: ORIGINAL_STATUSLINE_TIMEOUT_MS,
-			encoding: "utf-8",
-			maxBuffer: 1024 * 1024,
-		});
-		if (typeof result.stdout === "string") return result.stdout.replace(/\s+$/, "");
+		dir = mkdtempSync(join(tmpdir(), "dev3-statusline-"));
+		const outPath = join(dir, "stdout");
+		const fd = openSync(outPath, "w");
+		try {
+			spawnSync("bash", ["-c", original.command], {
+				input,
+				stdio: ["pipe", fd, "ignore"],
+				cwd: cwd && existsSync(cwd) ? cwd : undefined,
+				env: { ...process.env, [STATUSLINE_NESTED_ENV]: "1" },
+				timeout: ORIGINAL_STATUSLINE_TIMEOUT_MS,
+			});
+		} finally {
+			closeSync(fd);
+		}
+		return readFileSync(outPath, "utf-8").slice(0, ORIGINAL_STATUSLINE_MAX_OUTPUT).replace(/\s+$/, "");
 	} catch {
 		// original statusLine crashed/timed out — show only our segment
+		return "";
+	} finally {
+		if (dir) rmSync(dir, { recursive: true, force: true });
 	}
-	return "";
 }
 
 /** Where the per-task session dump goes; null outside a dev3 task (no DEV3_TASK_ID). */

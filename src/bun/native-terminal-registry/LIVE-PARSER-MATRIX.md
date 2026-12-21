@@ -39,7 +39,7 @@ answers regardless of who produced them.
 powershell -NoProfile -ExecutionPolicy Bypass -File src\bun\native-terminal-registry\__tests__\run-windows-live-matrix.ps1
 ```
 
-Prerequisites: `bun install` done, Bun 1.3.14 on PATH; log into Claude/Codex
+Prerequisites: `bun install` done, the packaged Bun (`PACKAGED_BUN_VERSION` in `src/shared/native-terminal-runtime.ts`) on PATH; log into Claude/Codex
 first; `pwsh`/`nvim` optional (recorded as skipped when absent). Useful
 switches: `-SkipAgents`, `-SkipE2E`, `-Cols 100 -Rows 30`,
 `-ClaudeCommand @("claude")`, `-CodexCommand @("codex")`, `-NvimCommand @("nvim")`.
