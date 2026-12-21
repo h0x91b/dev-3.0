@@ -1075,12 +1075,12 @@ export type AppRPCSchema = {
 			};
 			/**
 			 * Answers the `ask_user` question `toolCallId` from its card: its option `option`, taken from the host's record,
-			 * or the user's own `text`. False when that question no longer waits (answered, replaced, or a turn runs): never
-			 * a second answer.
+			 * or the user's own `text`. `queued` while a turn of this dev3 runs beside it: the answer goes first when that turn
+			 * ends, to that question only. False when it no longer waits, or another dev3 runs a turn: never a second answer.
 			 */
 			answerHarnessQuestion: {
 				params: { taskId: string; projectId: string; toolCallId: string; option?: number; text?: string };
-				response: { answered: boolean };
+				response: { answered: boolean; queued?: true };
 			};
 			/**
 			 * Closes the waiting `ask_user` question `toolCallId` without answering it. False when that question no longer

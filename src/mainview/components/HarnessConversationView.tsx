@@ -1,7 +1,7 @@
 import "../harness/conversation.css";
 import "../harness/timeline.css";
 import { type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessClosedQuestion, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessClosedQuestion, type HarnessConversationEvent, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { CopyButton, type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
@@ -18,7 +18,7 @@ import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
 import { ConversationHandoff, HandoffFailed, HandoffProgress } from "../harness/ConversationHandoff";
 import HarnessComposer from "../harness/HarnessComposer";
-import { type HarnessLiveBlock, type HarnessLiveSteer, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
+import { HARNESS_EVENT, type HarnessLiveBlock, type HarnessLiveSteer, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
@@ -411,8 +411,10 @@ interface QuestionCardProps {
 	onAnswer: (toolCallId: string, choice: HarnessAnswerChoice) => Promise<boolean>;
 	/** Closes the question unanswered; true once it went, false when it no longer waits. */
 	onDismiss?: (toolCallId: string) => Promise<boolean>;
-	/** A turn sent beside the question runs: the answer waits for it to end, and can be drafted meanwhile. */
+	/** A turn sent beside the question runs: an answer given now goes as it ends; dismissing waits for it. */
 	busy?: boolean;
+	/** The answer the user already gave while that turn ran: it goes first when the turn ends. */
+	queued?: string;
 	projectId: string;
 	taskId: string;
 	/** Shown in the decision dock: amber frame, its kind named, its answers pinned. */
@@ -426,7 +428,7 @@ const ANSWER_CONTROL = "min-h-9 text-sm max-sm:min-h-[44px] [@media(pointer:coar
  * The `ask_user` question the conversation waits on (H4b-1): an option, its text taken from the host's record, or the
  * user's own words typed here. Only this card answers it; the composer's messages go beside it.
  */
-export function QuestionCard({ question, onAnswer, onDismiss, busy = false, projectId, taskId, docked = false }: QuestionCardProps) {
+export function QuestionCard({ question, onAnswer, onDismiss, busy = false, queued, projectId, taskId, docked = false }: QuestionCardProps) {
 	const t = useT();
 	const [sending, setSending] = useState(false);
 	// A ref, not state: two clicks in one render both read the same state (review 2576 W1).
@@ -440,6 +442,7 @@ export function QuestionCard({ question, onAnswer, onDismiss, busy = false, proj
 	const other = useRef<HTMLButtonElement>(null);
 	const headingId = `harness-question-${question.toolCallId}`;
 	const hintId = `${headingId}-wait`;
+	const answered = queued !== undefined;
 	// One line that grows with the text: the kit's tall textarea would push the question out of the docked card.
 	useLayoutEffect(() => {
 		const node = field.current;
@@ -453,7 +456,7 @@ export function QuestionCard({ question, onAnswer, onDismiss, busy = false, proj
 		else answerDrafts.delete(draftKey);
 	};
 	const send = async (choice: HarnessAnswerChoice) => {
-		if (inFlight.current || busy) return;
+		if (inFlight.current || answered) return;
 		inFlight.current = true;
 		setSending(true);
 		setError(null);
@@ -520,8 +523,9 @@ export function QuestionCard({ question, onAnswer, onDismiss, busy = false, proj
 					<button
 						key={index}
 						type="button"
-						disabled={sending || busy}
-						aria-describedby={busy ? hintId : undefined}
+						disabled={sending || answered}
+						aria-describedby={busy || answered ? hintId : undefined}
+						aria-pressed={answered ? option === queued : undefined}
 						onClick={() => void send({ option: index })}
 						className={`max-w-full text-left break-words ${ANSWER_CONTROL}`}
 						data-testid="harness-question-option"
@@ -529,12 +533,12 @@ export function QuestionCard({ question, onAnswer, onDismiss, busy = false, proj
 						{option}
 					</button>
 				))}
-				{!writing && (
+				{!writing && !answered && (
 					<button ref={other} type="button" onClick={startWriting} className={`ghost ${ANSWER_CONTROL}`} data-testid="harness-question-other">
 						{t("harness.questionOther")}
 					</button>
 				)}
-				{writing && (
+				{writing && !answered && (
 					<div className="flex basis-full items-end gap-2">
 						<textarea
 							ref={field}
@@ -548,12 +552,12 @@ export function QuestionCard({ question, onAnswer, onDismiss, busy = false, proj
 							className="!max-h-32 !min-h-0 min-w-0 flex-1 !resize-none"
 							data-testid="harness-question-answer-field"
 						/>
-						<button type="button" disabled={sending || busy || !draft.trim()} aria-describedby={busy ? hintId : undefined} onClick={sendText} className={`shrink-0 ${ANSWER_CONTROL}`} data-testid="harness-question-send">
+						<button type="button" disabled={sending || !draft.trim()} aria-describedby={busy ? hintId : undefined} onClick={sendText} className={`shrink-0 ${ANSWER_CONTROL}`} data-testid="harness-question-send">
 							{t("harness.questionSendAnswer")}
 						</button>
 					</div>
 				)}
-				{onDismiss && (
+				{onDismiss && !answered && (
 					<button
 						type="button"
 						disabled={sending || busy}
@@ -566,7 +570,11 @@ export function QuestionCard({ question, onAnswer, onDismiss, busy = false, proj
 						{t("harness.questionDismiss")}
 					</button>
 				)}
-				{busy && (
+				{answered ? (
+					<p id={hintId} role="status" className="basis-full whitespace-pre-wrap break-words text-xs text-fg-3" data-testid="harness-question-queued">
+						{t("harness.questionAnswerQueued", { answer: queued })}
+					</p>
+				) : busy && (
 					<p id={hintId} className="basis-full text-xs text-fg-3" data-testid="harness-question-wait">
 						{t("harness.questionWaitsForTurn")}
 					</p>
@@ -983,6 +991,17 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		[projectId, taskId, reload],
 	);
 	useEffect(() => () => closeAttachmentPreviewOf(`${projectId}/${taskId}`), [projectId, taskId]);
+	// An answer given during a turn never went: the question closed first (withdrawn, replaced), or sending failed.
+	useEffect(() => {
+		const onEvent = (e: Event) => {
+			const event = (e as CustomEvent<HarnessConversationEvent>).detail;
+			if (event.kind !== "answer-dropped" || event.projectId !== projectId || event.taskId !== taskId) return;
+			if (event.error) toast.error(t("harness.sendFailed", { error: event.error }));
+			else toast.info(t("harness.questionAnswerDropped", { answer: visibleApprovalText(event.answer) }));
+		};
+		window.addEventListener(HARNESS_EVENT, onEvent);
+		return () => window.removeEventListener(HARNESS_EVENT, onEvent);
+	}, [projectId, taskId, t]);
 	const dismissQuestion = useCallback(
 		async (toolCallId: string) => {
 			const { dismissed } = await api.request.dismissHarnessQuestion({ projectId, taskId, toolCallId });
@@ -1382,7 +1401,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 			? [{
 					key: questionDecision(pendingQuestion.toolCallId),
 					label: visibleApprovalText(pendingQuestion.question),
-					card: <QuestionCard key={pendingQuestion.toolCallId} question={pendingQuestion} onAnswer={answerQuestion} onDismiss={dismissQuestion} busy={running !== null} projectId={projectId} taskId={taskId} docked />,
+					card: <QuestionCard key={pendingQuestion.toolCallId} question={pendingQuestion} onAnswer={answerQuestion} onDismiss={dismissQuestion} busy={running !== null} queued={state.conversation.queuedAnswer?.toolCallId === pendingQuestion.toolCallId ? state.conversation.queuedAnswer.text : undefined} projectId={projectId} taskId={taskId} docked />,
 				}]
 			: []),
 	];

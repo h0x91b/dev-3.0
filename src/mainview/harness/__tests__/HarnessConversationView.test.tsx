@@ -51,7 +51,8 @@ const request = vi.hoisted(() => ({
 	releaseRecalledHarnessSteer: vi.fn(),
 }));
 const toastError = vi.hoisted(() => vi.fn());
-vi.mock("../../toast", () => ({ toast: { error: toastError, info: vi.fn(), success: vi.fn() } }));
+const toastInfo = vi.hoisted(() => vi.fn());
+vi.mock("../../toast", () => ({ toast: { error: toastError, info: toastInfo, success: vi.fn() } }));
 
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false, getRpcConnectionState: () => "connected" }));
 
@@ -1555,17 +1556,20 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		expect(screen.getAllByTestId("harness-user-message").map((bubble) => bubble.querySelector("p")?.textContent)).toContain("never mind, use what you have");
 	});
 
-	it("takes no answer for a question the host does not say is waiting, or while a turn runs", async () => {
+	it("takes no answer for a question the host does not say is waiting, and keeps the card of a turn running beside one", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored }));
 		renderView();
 		await screen.findAllByTestId("harness-question");
 		expect(group()).toBeNull();
 		expect(input().placeholder).toBe("Message the agent");
 		cleanup();
+		// Reopened while a turn runs beside the question: the card is still there to answer, only Dismiss waits.
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, runningRunId: "run-9" }));
 		renderView();
-		await screen.findAllByTestId("harness-question");
-		expect(group()).toBeNull();
+		const card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		expect(card.getByRole("button", { name: "Postgres" })).toBeEnabled();
+		expect(card.getByRole("button", { name: "Dismiss" })).toBeDisabled();
+		expect(screen.getByTestId("harness-question-wait")).toBeInTheDocument();
 	});
 
 	it("keeps the options and says why when the answer is not sent, until the question is no longer waiting", async () => {
@@ -1700,17 +1704,18 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		fireEvent.keyDown(input(), { key: "Enter" });
 		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "SQLite" }));
 		expect(request.answerHarnessQuestion).not.toHaveBeenCalled();
-		// The host says the turn runs beside the question: the card stays, its answers wait for the turn.
+		// The host says the turn runs beside the question: the card stays, answerable; only Dismiss waits for the turn.
 		push({ runId: "run-1", kind: "turn-started", prompt: "SQLite", at: "", question });
 		const card = within(group() as HTMLElement);
 		expect(card.getAllByRole("button").map((button) => button.textContent)).toEqual(["Postgres", "SQLite", "Other…", "Dismiss"]);
-		expect(card.getByRole("button", { name: "Postgres" })).toBeDisabled();
-		expect(screen.getByTestId("harness-question-wait")).toHaveTextContent("You can answer once the agent finishes replying");
+		expect(card.getByRole("button", { name: "Postgres" })).toBeEnabled();
+		expect(card.getByRole("button", { name: "Dismiss" })).toBeDisabled();
+		expect(screen.getByTestId("harness-question-wait")).toHaveTextContent("You can answer now: it goes as soon as the agent finishes replying. Dismissing waits until then.");
 		expect(card.getByRole("button", { name: "Postgres" })).toHaveAttribute("aria-describedby", screen.getByTestId("harness-question-wait").id);
 		// The message shows as the user's own bubble, not folded into the question as its answer.
 		expect(screen.getAllByTestId("harness-question").filter((q) => q.hasAttribute("data-answered"))).toHaveLength(1);
 		push({ runId: "run-1", kind: "turn-ended", outcome: "completed" });
-		await waitFor(() => expect(within(group() as HTMLElement).getByRole("button", { name: "Postgres" })).toBeEnabled());
+		await waitFor(() => expect(within(group() as HTMLElement).getByRole("button", { name: "Dismiss" })).toBeEnabled());
 		expect(screen.queryByTestId("harness-question-wait")).toBeNull();
 	});
 
@@ -1779,13 +1784,10 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		push({ runId: "run-1", kind: "turn-started", prompt: "unrelated", at: "", question });
 		card = within(group() as HTMLElement);
 		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveValue("half an ans");
-		// Still editable while the turn runs; only sending waits, and the hint says so.
+		// Still editable while the turn runs, and the hint says when an answer goes.
 		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "half an answe" } });
 		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveValue("half an answe");
 		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveAttribute("aria-describedby", screen.getByTestId("harness-question-wait").id);
-		expect(card.getByRole("button", { name: "Send answer" })).toBeDisabled();
-		fireEvent.keyDown(card.getByRole("textbox", { name: "Your answer" }), { key: "Enter" });
-		expect(request.answerHarnessQuestion).not.toHaveBeenCalled();
 		push({ runId: "run-1", kind: "turn-ended", outcome: "completed" });
 		await waitFor(() => expect(screen.queryByTestId("harness-question-wait")).toBeNull());
 		card = within(group() as HTMLElement);
@@ -1797,6 +1799,55 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		renderView();
 		card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
 		expect(card.queryByRole("textbox", { name: "Your answer" })).toBeNull();
+	});
+
+	it("takes one answer during a turn beside the question, shows it waiting, and never a second one", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		request.answerHarnessQuestion.mockResolvedValueOnce({ answered: true, queued: true });
+		renderView();
+		await screen.findByRole("group", { name: "The agent asks" });
+		push({ runId: "run-1", kind: "turn-started", prompt: "from another agent", at: "", question });
+		let card = within(group() as HTMLElement);
+		fireEvent.click(card.getByRole("button", { name: "Other…" }));
+		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "MariaDB" } });
+		fireEvent.keyDown(card.getByRole("textbox", { name: "Your answer" }), { key: "Enter" });
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, toolCallId: "ask-2", text: "MariaDB" }));
+		push({ runId: "run-1", kind: "answer-queued", toolCallId: "ask-2", answer: "MariaDB" });
+		card = within(group() as HTMLElement);
+		expect(await screen.findByTestId("harness-question-queued")).toHaveTextContent("Your answer goes as soon as the agent finishes replying: “MariaDB”");
+		expect(screen.getByTestId("harness-question-queued")).toHaveAttribute("role", "status");
+		// Answered: nothing else on the card can send a second answer or close the question.
+		expect(card.getByRole("button", { name: "Postgres" })).toBeDisabled();
+		expect(card.getByRole("button", { name: "SQLite" })).toBeDisabled();
+		expect(card.queryByRole("button", { name: "Other…" })).toBeNull();
+		expect(card.queryByRole("textbox", { name: "Your answer" })).toBeNull();
+		expect(card.queryByRole("button", { name: "Dismiss" })).toBeNull();
+		fireEvent.click(card.getByRole("button", { name: "Postgres" }));
+		expect(request.answerHarnessQuestion).toHaveBeenCalledTimes(1);
+		// Reopened, the host's record still shows it waiting.
+		cleanup();
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, runningRunId: "run-1", queuedAnswer: { toolCallId: "ask-2", text: "SQLite" } }));
+		renderView();
+		card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		expect(await screen.findByTestId("harness-question-queued")).toHaveTextContent("“SQLite”");
+		expect(card.getByRole("button", { name: "SQLite" })).toHaveAttribute("aria-pressed", "true");
+		expect(card.getByRole("button", { name: "Postgres" })).toHaveAttribute("aria-pressed", "false");
+	});
+
+	it("says so when the question closed before an answer given during a turn could go", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		await screen.findByRole("group", { name: "The agent asks" });
+		const reads = request.getHarnessConversation.mock.calls.length;
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question: null }));
+		push({ runId: "", kind: "answer-dropped", toolCallId: "ask-2", answer: "Postgres" });
+		expect(toastInfo).toHaveBeenCalledWith("The question closed before your answer went, so the agent never got it: “Postgres”");
+		await waitFor(() => expect(request.getHarnessConversation.mock.calls.length).toBeGreaterThan(reads));
+		await waitFor(() => expect(screen.queryByRole("group", { name: "The agent asks" })).toBeNull());
+		// Another task's dropped answer says nothing here.
+		toastInfo.mockClear();
+		push({ runId: "", kind: "answer-dropped", toolCallId: "ask-9", answer: "x", taskId: "other" });
+		expect(toastInfo).not.toHaveBeenCalled();
 	});
 
 	it("keeps the typed answer when it is not sent", async () => {

@@ -174,9 +174,10 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			}
 			setState({ status: "ready", conversation });
 			setLive((current) => {
-				const { runningRunId, runningMessage, runningCompact } = conversation;
-				// Opened mid-message: start from what was streamed so far; the pushes that follow continue it.
-				if (runningRunId) return current?.runId === runningRunId ? current : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, ...(runningCompact ? { compact: true } : {}) };
+				const { runningRunId, runningMessage, runningCompact, question } = conversation;
+				// Opened mid-message: start from what was streamed so far; the pushes that follow continue it. A turn sent
+				// beside the question keeps its card.
+				if (runningRunId) return current?.runId === runningRunId ? current : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, ...(runningCompact ? { compact: true } : {}), ...(question ? { question } : {}) };
 				return null;
 			});
 			// Results are in the transcript now; only a running turn's tools still need the overlay.
@@ -218,6 +219,18 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			}
 			// Closed while no turn ran, here or in another window: what waits and the transcript's record change.
 			if (event.kind === "question-closed") {
+				void reload();
+				return;
+			}
+			// Answered while a turn ran beside the question: the card shows the answer waiting for that turn's end.
+			if (event.kind === "answer-queued") {
+				setState((current) => current.status === "ready" && current.conversation.question?.toolCallId === event.toolCallId
+					? { ...current, conversation: { ...current.conversation, queuedAnswer: { toolCallId: event.toolCallId, text: event.answer } } }
+					: current);
+				return;
+			}
+			// The question closed before the answer could go: the view says so; the card and the record change.
+			if (event.kind === "answer-dropped") {
 				void reload();
 				return;
 			}

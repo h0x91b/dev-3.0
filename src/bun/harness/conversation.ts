@@ -168,6 +168,8 @@ interface TaskTurn {
 	steers: Map<string, TurnSteer>;
 	/** Set as the run's `run-end` is being written: a steer from then on is queued, never recorded against this run. */
 	closed?: true;
+	/** The question this turn answers: until its run starts, the ledger still shows that question waiting. */
+	answers?: string;
 	/** The model's context window, for the steer's refusal past it; null when unknown. */
 	window?: { contextWindow: number; name: string } | null;
 	/** Holds an app restart off from the send until the turn's end and the queued turn after it are through. */
@@ -521,6 +523,8 @@ export class HarnessConversations {
 	private claimed = new Map<string, Set<string>>();
 	/** The latest queue push per task, so a view that awaited an approval's expiry never lands over a newer one. */
 	private queueSeq = new Map<string, number>();
+	/** The user's answer given while a turn ran here, per conversation: it goes first when that turn ends, to that question only. */
+	private queuedAnswers = new Map<string, { toolCallId: string; text: string }>();
 	/** Recalls in flight, by task and steer: a second click joins the first instead of racing it. */
 	private recalls = new Map<string, Promise<HarnessSteerRecall>>();
 	/** Recalled steers no view has said it holds yet, by task: a lost answer or a reload never loses the text. */
@@ -626,7 +630,7 @@ export class HarnessConversations {
 				const { typed, images, parts } = userMessage(target.input.text, target.input.images, target.input.pastes);
 				recovery.preview = { text: clipPrompt(typed), at: target.plan.checkpoint.origin, images: images.length, parts: parts?.map(clipPart) };
 			}
-			return { messages, question: pendingQuestion(ledger), closedQuestions: closedQuestions(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			return { messages, question: pendingQuestion(ledger), closedQuestions: closedQuestions(ledger), ...this.queuedAnswerView(task.id, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, runStarts: runStarts(ledger), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 
@@ -1099,7 +1103,7 @@ export class HarnessConversations {
 	 * lock; otherwise its holder will. `respectHold` leaves a queue whose last turn was stopped or never
 	 * reached pi; `quiet` does too, and keeps a failure off the card (a retry nobody asked for).
 	 */
-	async drain(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean; respectHold?: boolean; only?: string } = {}): Promise<void> {
+	async drain(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean; respectHold?: boolean; only?: string; answerOnly?: true } = {}): Promise<void> {
 		// Taken before the first await: a turn's end hands its queue on without a moment where nothing works.
 		const lease = this.gate.admit(this.workKey(project.id, task.id));
 		if (!lease) {
@@ -1113,7 +1117,7 @@ export class HarnessConversations {
 		}
 	}
 
-	private async drainHeld(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean; respectHold?: boolean; only?: string }): Promise<void> {
+	private async drainHeld(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean; respectHold?: boolean; only?: string; answerOnly?: true }): Promise<void> {
 		const ids = { projectId: project.id, taskId: task.id };
 		// Lowered by a refusal past the model's window, so the next batch splits; bounded rounds, as a model may change between them.
 		let fits = MAX_MESSAGE_CHARS;
@@ -1127,6 +1131,8 @@ export class HarnessConversations {
 			if (latestRun(ledger)?.planned) return;
 			const parked = pendingApproval(ledger);
 			if (parked && !(await this.approvalExpiry(parked, task))) return;
+			// The user's answer given during the turn that just ended goes before any message queued behind it.
+			if ((this.queuedAnswers.has(task.id) && (await this.sendQueuedAnswer(project, task, ledger))) || options.answerOnly) return;
 			// While a question waits only other agents' messages go, beside it; the user's own queue and traffic with no
 			// recorded sender (a Task Watch wake, a hand-off) wait for the answer.
 			const asked = pendingQuestion(ledger) !== null;
@@ -1331,21 +1337,75 @@ export class HarnessConversations {
 	 * W2), or the user's own words. The turn claims the question under its lock, so a stale window or a second click
 	 * never sends a second answer, and an answer never lands on a newer question.
 	 */
-	async answer(project: StorageProject & { id: string }, task: ConversationTask, toolCallId: string, choice: { option: number } | { text: string }): Promise<{ answered: boolean }> {
+	async answer(project: StorageProject & { id: string }, task: ConversationTask, toolCallId: string, choice: { option: number } | { text: string }): Promise<{ answered: boolean; queued?: true }> {
 		this.assertEnabled();
 		const question = pendingQuestion(readLedger(this.dir(project, task.id)));
 		if (question?.toolCallId !== toolCallId) return { answered: false };
 		const text = "option" in choice ? question.options[choice.option] : typeof choice.text === "string" ? choice.text.trim() : "";
 		if (text === undefined) throw new Error(`The question has no option ${"option" in choice ? choice.option : ""}`);
 		if (!text) throw new Error("An empty answer is not sent");
+		// One answer per question: a second click while the first waits for a turn's end changes nothing.
+		if (this.queuedAnswers.has(task.id)) return { answered: false };
+		// A turn runs here beside the question (another agent's message, the user's own): the answer goes as it ends.
+		// One that answers it already (another window, a second click) leaves nothing to answer.
+		const running = this.turns.get(task.id);
+		if (running) return running.answers === toolCallId ? { answered: false } : this.queueAnswer(project, task, toolCallId, text);
 		try {
 			await this.send(project, task, text, { answers: toolCallId });
 			return { answered: true };
 		} catch (error) {
-			// A turn runs (beside the question, or in another dev3), or the question was answered or replaced meanwhile.
+			// Lost the race to a turn that just started here: the answer still goes first, when that turn ends.
+			const now = this.turns.get(task.id);
+			if (error instanceof HarnessTaskBusyError && now && now.answers !== toolCallId && !this.queuedAnswers.has(task.id)) return this.queueAnswer(project, task, toolCallId, text);
+			// Another dev3 runs a turn, or the question was answered or replaced meanwhile.
 			if (error instanceof HarnessTaskBusyError || error instanceof HarnessQuestionStaleError) return { answered: false };
 			throw error;
 		}
+	}
+
+	private queuedAnswerView(taskId: string, ledger: LedgerRecord[]): { queuedAnswer?: { toolCallId: string; text: string } } {
+		const queued = this.queuedAnswers.get(taskId);
+		return queued && pendingQuestion(ledger)?.toolCallId === queued.toolCallId ? { queuedAnswer: { ...queued } } : {};
+	}
+
+	private queueAnswer(project: StorageProject & { id: string }, task: ConversationTask, toolCallId: string, text: string): { answered: true; queued: true } {
+		this.queuedAnswers.set(task.id, { toolCallId, text });
+		this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "answer-queued", toolCallId, answer: text });
+		return { answered: true, queued: true };
+	}
+
+	/**
+	 * Sends the answer the user gave while a turn ran here, ahead of anything queued, and only to the question it named,
+	 * which must still wait. True when the drain stops here: the answer went, or a turn still holds it back.
+	 */
+	private async sendQueuedAnswer(project: StorageProject & { id: string }, task: ConversationTask, ledger: LedgerRecord[]): Promise<boolean> {
+		const queued = this.queuedAnswers.get(task.id);
+		if (!queued) return false;
+		const ids = { projectId: project.id, taskId: task.id };
+		const drop = (error?: string) => {
+			this.queuedAnswers.delete(task.id);
+			this.deps.push({ ...ids, runId: "", kind: "answer-dropped", toolCallId: queued.toolCallId, answer: queued.text, ...(error ? { error } : {}) });
+		};
+		// Withdrawn, dismissed or replaced meanwhile: never carried over to another question.
+		if (pendingQuestion(ledger)?.toolCallId !== queued.toolCallId) {
+			drop();
+			return false;
+		}
+		const live = await this.deps.liveTask(ids).catch(() => null);
+		if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id)) return true;
+		this.queuedAnswers.delete(task.id);
+		try {
+			await this.send(project, live, queued.text, { answers: queued.toolCallId });
+		} catch (error) {
+			if (error instanceof HarnessTaskBusyError) {
+				if (!this.queuedAnswers.has(task.id)) this.queuedAnswers.set(task.id, queued);
+			} else {
+				// Answered or replaced meanwhile, or the send failed: the card says it never went, and takes an answer again.
+				this.queuedAnswers.set(task.id, queued);
+				drop(error instanceof HarnessQuestionStaleError ? undefined : String((error as Error)?.message ?? error));
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -1578,6 +1638,7 @@ export class HarnessConversations {
 		const entry: TaskTurn = { lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), steers: new Map() };
 		entry.retry = options.retry;
 		entry.planned = options.planned;
+		if (options.answers) entry.answers = options.answers;
 		if (!approval && !compact && !edit && !options.answers && !options.retry && !options.planned) entry.input = { text: typed, images, pastes };
 		this.turns.set(task.id, entry);
 		const release = () => {
@@ -1928,7 +1989,8 @@ export class HarnessConversations {
 					return false;
 				},
 			)
-			.then((drainNext) => (drainNext ? this.drain(project, task) : undefined))
+			// A stopped or failed turn sends nothing queued, except the answer the user gave while it ran.
+			.then((drainNext) => (drainNext ? this.drain(project, task) : this.queuedAnswers.has(task.id) ? this.drain(project, task, { answerOnly: true }) : undefined))
 			.catch((error) => log.warn("A harness turn's queued follow-up failed", { taskId: task.id.slice(0, 8), error: String(error) }))
 			.finally(() => entry.lease.release());
 		// Busy, off or a failed ledger write rejects before the turn starts: the caller hears it.
