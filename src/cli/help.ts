@@ -408,6 +408,22 @@ const COMMANDS: CommandHelp[] = [
 					`A task that is not hibernated exits ${CLI_EXIT_CODE_TASK_NOT_HIBERNATED}; nothing is launched.`,
 				],
 			},
+			{
+				name: "watch",
+				usage: "dev3 task watch list [--parent <id|seq:N>] [--project <id>] [--all] [--limit <N>] [--json]",
+				summary: "What needs a parent's attention among the tasks it created, across projects.",
+				details: [
+					"Read-only. The parent is the current task (its whole variant group) unless --parent names one.",
+					"One line per child, actionable first, each with its concrete reason: an approval or",
+					"prompt waiting, input needed, an agent gone from a working column, a launch failure,",
+					"a merged PR on an open task, failing CI, changes requested, ready for review.",
+					"Board column and agent runtime are shown apart. Unknown activity is reported as",
+					"unknown, never as stalled. PR state comes from the last poll; nothing calls GitHub.",
+					"--all          Include completed and cancelled children.",
+					"--limit <N>    Quiet items before the rest fold into one line (default 20, 0 = all).",
+					"--json         The full snapshot: conditions with stable event ids and versions.",
+				],
+			},
 		],
 	},
 	{

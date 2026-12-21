@@ -123,6 +123,15 @@ const PROMPT_END_MARKER_HARNESSES: ReadonlySet<PromptHarness> = new Set(["omp", 
 /** Events after which the session's input box is back: no prompt of it can be up. */
 const SESSION_RETURN_EVENTS: ReadonlySet<AgentStatusHookEvent> = new Set(["UserPromptSubmit", "Stop", "Interrupt", "SessionStart", "SessionEnd"]);
 
+/** One open prompt or queued question, without content. `openedAt` is null for a queued Codex question. */
+export interface OpenPromptSummary {
+	paneId: string | null;
+	sessionId: string;
+	toolName: string | null;
+	harness: PromptHarness;
+	openedAt: number | null;
+}
+
 /** Told once per pane whose LAST open prompt just closed. */
 export type PromptClosedListener = (taskId: string, paneId: string) => void;
 
@@ -177,6 +186,18 @@ export class AgentPromptLedger {
 		for (const prompt of task.open.values()) if (prompt.harness !== "agy" && !ownKeys.includes(prompt.sessionId)) return true;
 		for (const queuedSession of task.queued.keys()) if (!ownKeys.includes(queuedSession)) return true;
 		return false;
+	}
+
+	/** Metadata of every open prompt of a task, for read-only observers (`dev3 task watch`): no prompt text exists here. */
+	openPromptSummaries(taskId: string): OpenPromptSummary[] {
+		const task = this.tasks.get(taskId);
+		if (!task) return [];
+		const out: OpenPromptSummary[] = [];
+		for (const p of task.open.values()) out.push({ paneId: p.paneId, sessionId: p.sessionId, toolName: p.toolName, harness: p.harness, openedAt: p.openedAt });
+		for (const [sessionId, questions] of task.queued) {
+			if (questions.size > 0) out.push({ paneId: task.queuedPanes.get(sessionId) ?? null, sessionId, toolName: null, harness: "codex", openedAt: null });
+		}
+		return out;
 	}
 
 	/** The panes of this task showing a prompt; empty is the common case and costs no pane lookup. */

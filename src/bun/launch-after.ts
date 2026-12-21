@@ -32,7 +32,8 @@ export function prNumberOf(task: Task): number | null {
 	return records.length ? records[records.length - 1]!.number : null;
 }
 
-function isPrMerged(task: Task): boolean {
+/** The task's own PR merged, by the poller's cache or the PR records — never a GitHub call. */
+export function isPrMerged(task: Task): boolean {
 	const cache = task.prStatusCache;
 	if (cache?.mergeState?.state === "MERGED" && (task.prNumber == null || cache.number === task.prNumber)) return true;
 	return (task.pullRequests ?? []).some((pr) => pr.state === "MERGED" && (task.prNumber == null || pr.number === task.prNumber));
