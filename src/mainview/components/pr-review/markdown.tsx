@@ -406,6 +406,8 @@ export function CommentMarkdown({ body }: { body: string }) {
 	);
 }
 
+const COMPACT_TONE = { answer: "text-fg-2", thought: "text-fg-3" } as const;
+
 /**
  * A harness agent's reply (design D4): task-text rules, so its HTML stays literal text. The text is partly
  * attacker-influenced (the agent reads web pages), so no image is fetched on view.
@@ -416,6 +418,7 @@ export function HarnessReplyMarkdown({
 	taskId,
 	streaming = false,
 	extensionBlocks = true,
+	compact,
 }: {
 	body: string;
 	projectId: string;
@@ -423,6 +426,8 @@ export function HarnessReplyMarkdown({
 	streaming?: boolean;
 	/** False for Markdown an extension's own block renders through `block.Markdown`: no renderer recursion. */
 	extensionBlocks?: boolean;
+	/** A reply nested in a card (a subagent's answer, a thought): the same rules in the card's small type and tone. */
+	compact?: "answer" | "thought";
 }) {
 	const rendererConfig = useMarkdownRendererConfig();
 	const scope = useMemo(() => ({ projectId, taskId }), [projectId, taskId]);
@@ -436,7 +441,7 @@ export function HarnessReplyMarkdown({
 	return (
 		<TaskRefScopeContext.Provider value={scope}>
 			<ReplyImagesContext.Provider value={images}>
-				<div className="dev3-pr-md dev3-task-desc-md dev3-reply-md min-w-0 text-sm leading-relaxed text-fg" data-testid="harness-reply-markdown">
+				<div className={`dev3-pr-md dev3-task-desc-md dev3-reply-md min-w-0 leading-relaxed ${compact ? `dev3-reply-compact text-xs ${COMPACT_TONE[compact]}` : "text-sm text-fg"}`} data-testid="harness-reply-markdown">
 					<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} gatedImages codeFrames codeRenderers={renderers} codeRenderersKey={`dev3:${code.key}`} />
 				</div>
 			</ReplyImagesContext.Provider>

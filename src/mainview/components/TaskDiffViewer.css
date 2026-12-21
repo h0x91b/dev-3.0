@@ -229,6 +229,10 @@
 	background: rgb(var(--border-default) / 0.28);
 	font-size: 0.88em;
 }
+/* A reply nested in a card keeps the card's small type: a heading only steps up by weight. */
+.dev3-reply-compact :is(h1, h2, h3, h4, h5, h6) {
+	font-size: 1.0833em;
+}
 /* Markers hang outside the text, so a wrapped item lines up under its first word. */
 .dev3-reply-md :is(ul, ol) {
 	padding-inline-start: 1.25rem;

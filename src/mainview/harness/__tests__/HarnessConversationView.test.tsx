@@ -3008,7 +3008,7 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		expect(groups()).toHaveLength(0);
 	});
 
-	it("keeps the running turn's step open, counts what runs, and folds it once the turn settles", async () => {
+	it("keeps a step open while a call runs and folds it the moment the last one works, before the turn ends", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9", runningMessage: [], messages: [said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "bash")])] }));
 		renderView();
 		const toggle = await screen.findByTestId("harness-tool-group-toggle");
@@ -3016,11 +3016,96 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		expect(toggle).toHaveAttribute("aria-expanded", "true");
 		push({ runId: "run-9", kind: "tool-ended", toolCallId: "t2", result: ok });
 		expect(toggle).toHaveTextContent(/^2 tool calls$/);
-		// Still the running turn: it stays open until the turn ends.
-		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		// The turn still runs, but nothing in the step needs a look: only the summary line stays.
+		expect(screen.getByTestId("harness-working")).toBeInTheDocument();
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		expect(screen.getByTestId("harness-tool-group-body")).not.toBeVisible();
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "bash", ok)])] }));
 		push({ runId: "run-9", kind: "turn-ended", outcome: "settled" });
-		await waitFor(() => expect(screen.getByTestId("harness-tool-group-toggle")).toHaveAttribute("aria-expanded", "false"));
+		await waitFor(() => expect(screen.queryByTestId("harness-working")).toBeNull());
+		expect(screen.getByTestId("harness-tool-group-toggle")).toHaveAttribute("aria-expanded", "false");
+	});
+
+	it("reopens a folded live step for a call that joins it, and folds it again once that call works", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", "")] }));
+		renderView();
+		await screen.findByText("u1");
+		push({ runId: "run-9", kind: "turn-started", prompt: "go", at: "" });
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t1", name: "bash", args: { command: "lint" } });
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t2", name: "bash", args: { command: "diff" } });
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t3", name: "bash", args: { command: "rg" } });
+		const toggle = screen.getByTestId("harness-tool-group-toggle");
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		push({ runId: "run-9", kind: "tool-ended", toolCallId: "t1", result: ok });
+		push({ runId: "run-9", kind: "tool-ended", toolCallId: "t2", result: ok });
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		push({ runId: "run-9", kind: "tool-ended", toolCallId: "t3", result: ok });
+		expect(toggle).toHaveTextContent(/^3 tool calls$/);
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t4", name: "bash", args: { command: "test" } });
+		expect(toggle).toHaveTextContent("4 tool calls · 1 running");
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		push({ runId: "run-9", kind: "tool-ended", toolCallId: "t4", result: ok });
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		// Only one step for the whole run: the same element folded and opened, nothing remounted.
+		expect(groups()).toHaveLength(1);
+	});
+
+	it("keeps a running turn's step open when its calls end with a failure nobody redid", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", "")] }));
+		renderView();
+		await screen.findByText("u1");
+		push({ runId: "run-9", kind: "turn-started", prompt: "go", at: "" });
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t1", name: "bash", args: { command: "lint" } });
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t2", name: "bash", args: { command: "test" } });
+		push({ runId: "run-9", kind: "tool-ended", toolCallId: "t1", result: ok });
+		push({ runId: "run-9", kind: "tool-ended", toolCallId: "t2", result: boom });
+		const toggle = screen.getByTestId("harness-tool-group-toggle");
+		expect(toggle).toHaveTextContent("2 tool calls · 1 failed");
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+	});
+
+	it("does not fold a step from under the keyboard's focus, and folds it once the focus leaves", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", "")] }));
+		renderView();
+		await screen.findByText("u1");
+		push({ runId: "run-9", kind: "turn-started", prompt: "go", at: "" });
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t1", name: "bash", args: { command: "lint" } });
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t2", name: "bash", args: { command: "diff" } });
+		const row = within(screen.getAllByTestId("harness-tool-card")[0]).getAllByRole("button")[0];
+		act(() => row.focus());
+		push({ runId: "run-9", kind: "tool-ended", toolCallId: "t1", result: ok });
+		push({ runId: "run-9", kind: "tool-ended", toolCallId: "t2", result: ok });
+		const toggle = screen.getByTestId("harness-tool-group-toggle");
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		expect(document.activeElement).toBe(row);
+		act(() => row.blur());
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+	});
+
+	it("keeps the reader's own choice on a live step through new calls and the turn's stored transcript", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", "2026-12-18T10:00:00.000Z")] }));
+		renderView();
+		await screen.findByText("u1");
+		push({ runId: "run-9", kind: "turn-started", prompt: "go", at: "2026-12-18T10:00:01.000Z" });
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t1", name: "bash", args: { command: "lint" } });
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t2", name: "bash", args: { command: "diff" } });
+		// Folded by hand while it runs: a joining call does not open it again.
+		fireEvent.click(screen.getByTestId("harness-tool-group-toggle"));
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t3", name: "bash", args: { command: "rg" } });
+		expect(screen.getByTestId("harness-tool-group-toggle")).toHaveAttribute("aria-expanded", "false");
+		for (const id of ["t1", "t2", "t3"]) push({ runId: "run-9", kind: "tool-ended", toolCallId: id, result: ok });
+		// Opened by hand once it folded: it stays open when the stored transcript replaces the live rows.
+		fireEvent.click(screen.getByTestId("harness-tool-group-toggle"));
+		expect(screen.getByTestId("harness-tool-group-toggle")).toHaveAttribute("aria-expanded", "true");
+		const stored = (calls: string[]) => reply(`a-${calls.join("")}`, "2026-12-18T10:00:02.000Z", calls.map((id) => tool(id, "bash", ok)));
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ runStarts: { "run-9": "2026-12-18T10:00:01.000Z" }, messages: [said("u1", "2026-12-18T10:00:00.000Z"), { ...said("u2", "2026-12-18T10:00:01.000Z", "go") }, stored(["t1", "t2"]), stored(["t3"])] }),
+		);
+		push({ runId: "run-9", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(screen.queryByTestId("harness-working")).toBeNull());
+		await waitFor(() => expect(screen.getByTestId("harness-tool-group-toggle")).toHaveTextContent(/^3 tool calls$/));
+		expect(screen.getByTestId("harness-tool-group-toggle")).toHaveAttribute("aria-expanded", "true");
 	});
 
 	it("keeps focus on a running row when a second call joins its step (review 2692 W1)", async () => {
@@ -3038,11 +3123,14 @@ describe("stream rows and tool steps (slice 3b)", () => {
 	});
 
 	it("keeps a settled step open while one of its rows is open inline", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9", runningMessage: [], messages: [said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "bash", ok)])] }));
+		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9", runningMessage: [], messages: [said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "bash")])] }));
 		renderView();
 		await screen.findByTestId("harness-tool-group-toggle");
 		const [first] = screen.getAllByTestId("harness-tool-card");
 		fireEvent.click(within(first).getAllByRole("button")[0]);
+		// Its last call working does not fold a step with a row open inline.
+		push({ runId: "run-9", kind: "tool-ended", toolCallId: "t2", result: ok });
+		expect(screen.getByTestId("harness-tool-group-toggle")).toHaveAttribute("aria-expanded", "true");
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "bash", ok)])] }));
 		push({ runId: "run-9", kind: "turn-ended", outcome: "settled" });
 		await waitFor(() => expect(screen.queryByTestId("harness-working")).toBeNull());
@@ -3356,5 +3444,62 @@ describe("steering a running turn and queueing for after it", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [...stored, { id: "u2", role: "user", text: "skip windows", at: "", steered: true }] }));
 		renderView();
 		expect(await screen.findByTestId("harness-steered")).toBeInTheDocument();
+	});
+});
+
+describe("an opened thought reads as a reply", () => {
+	const card = '```dev3\n<div class="card fixed"><span class="pill success">checked</span><script>alert(1)</script></div>\n```';
+	const thought = (text: string, over: object = {}) =>
+		conversation({ messages: [{ id: "u1", at: "", role: "user", text: "sum" }, { id: "a1", at: "", role: "assistant", blocks: [{ kind: "thinking", text, durationMs: 3_000, ...over }, { kind: "text", text: "5" }] }] });
+	const openThought = async (name: RegExp | string) => {
+		fireEvent.click(await screen.findByRole("button", { name }));
+		return screen.getByTestId("harness-thinking");
+	};
+
+	it("renders a stored thought's Markdown and dev3 card, sanitized, in its own small muted type", async () => {
+		request.getHarnessConversation.mockResolvedValue(thought(`**Computing 2+3 separately**\n\n- take \`2\`\n- add *3*\n\n${card}\n\n<b>literal</b>`));
+		renderView();
+		const box = await openThought("Thought for 3s");
+		expect(within(box).getByText("Computing 2+3 separately").tagName).toBe("STRONG");
+		expect(within(box).getAllByRole("listitem")).toHaveLength(2);
+		expect(within(box).getByText("2").tagName).toBe("CODE");
+		expect(within(box).getByText("3").tagName).toBe("EM");
+		const block = await within(box).findByTestId("harness-ui-block");
+		expect(block.querySelector(".card")!.className).toBe("card");
+		expect(block.querySelector("script")).toBeNull();
+		expect(box.querySelector("b")).toBeNull();
+		expect(box).toHaveTextContent("<b>literal</b>");
+		expect(box.textContent).not.toMatch(/\*\*|```/);
+		expect(within(box).getByTestId("harness-reply-markdown")).toHaveClass("dev3-reply-compact", "text-xs", "text-fg-3");
+		// The disclosure, its heading and the shortened notice stay as they were.
+		expect(screen.getByRole("button", { name: "Thought for 3s" })).toHaveAttribute("aria-expanded", "true");
+	});
+
+	it("keeps an ordinary code fence as code, a redacted thought hidden, and the shortened notice above the text", async () => {
+		const stored = thought("```html\n<div class=\"card\">x</div>\n```", { shortened: true });
+		const reply = stored.messages[1] as Extract<HarnessConversation["messages"][number], { role: "assistant" }>;
+		reply.blocks.splice(1, 0, { kind: "thinking", text: "", redacted: true });
+		request.getHarnessConversation.mockResolvedValue(stored);
+		renderView();
+		const box = await openThought("Thought for 3s");
+		expect(screen.getByTestId("harness-thinking-hidden")).toBeInTheDocument();
+		const notice = within(box).getByText(/^Shortened:/);
+		expect(notice.compareDocumentPosition(within(box).getByTestId("harness-reply-markdown")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(within(box).queryByTestId("harness-ui-block")).toBeNull();
+		expect(within(box).getByTestId("harness-reply-code")).toHaveAttribute("data-language", "html");
+	});
+
+	it("draws a placeholder while a streamed thought's dev3 fence is still open, then the finished card", async () => {
+		renderView();
+		await screen.findByRole("textbox", { name: "Message" });
+		push({ runId: "run-1", kind: "turn-started", prompt: "sum", at: "" });
+		push({ runId: "run-1", kind: "thinking-delta", delta: "**Plan**\n\n```dev3\n<div class=\"card\"><span class=\"pill\">half" });
+		const box = await openThought("Thinking…");
+		expect(within(box).getByText("Plan").tagName).toBe("STRONG");
+		expect(within(box).getByTestId("harness-ui-block-pending")).toBeInTheDocument();
+		expect(box).not.toHaveTextContent("half");
+		push({ runId: "run-1", kind: "thinking-delta", delta: " done</span></div>\n```\n" });
+		expect(await within(box).findByTestId("harness-ui-block")).toHaveTextContent("half done");
+		expect(within(box).queryByTestId("harness-ui-block-pending")).toBeNull();
 	});
 });

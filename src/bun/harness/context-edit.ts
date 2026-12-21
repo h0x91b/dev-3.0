@@ -558,7 +558,7 @@ export function contextExtension(): ExtensionFactory {
 				pending = [...pending.filter((draft) => !(draft.type === "context_edit" && refolded.has(draft.targetId))), ...plan.drafts];
 				// A fold counts once, by its record: its message's edit is bookkeeping.
 				const count = plan.drafts.filter((draft) => draft.type === "custom" || !refolded.has(draft.targetId)).length;
-				const text = `Queued ${count} edit${count === 1 ? "" : "s"} (~${plan.freedTokens} tokens freed). They take effect from your next call.`;
+				const text = `Queued ${count} edit${count === 1 ? "" : "s"} (~${plan.freedTokens} tokens freed). They take effect from your next call, whose meter shows your usage.`;
 				return { content: [{ type: "text" as const, text }], details: plan as ContextEditPlan };
 			},
 		});
@@ -567,7 +567,7 @@ export function contextExtension(): ExtensionFactory {
 			label: "Fold a finished topic",
 			exposure: "model-only",
 			description:
-				"Fold a finished topic of this conversation into one summary in your context: whole turns, from the user message that opened it to the end of the turn `to` starts. Say what was done, what was decided and what is still open. List in keep the user messages whose instructions still apply: they stay word for word. Ids come from context_list's finished turns. The user's history is kept, and context_read reads any folded message back. It re-sends everything after `from` once, so fold when your context is filling, together with your other edits.",
+				"Fold a finished topic of this conversation into one summary in your context: whole turns, from the user message that opened it to the end of the turn `to` starts. Say what was done, what was decided and what is still open. List in keep the user messages whose instructions still apply: they stay word for word. Ids come from context_list's finished turns. The user's history is kept, and context_read reads any folded message back. It re-sends everything after `from` once, so fold when your context is filling, in the same cleanup pass as your other edits.",
 			promptSnippet: "Fold a finished topic into one summary of what was done, decided and still open",
 			promptGuidelines: ["Fold only a topic you have finished, keep every user instruction that still applies, and keep working from the summary instead of redoing what it says is done."],
 			parameters: {
@@ -588,7 +588,7 @@ export function contextExtension(): ExtensionFactory {
 				if ("refused" in plan) return { content: [{ type: "text" as const, text: `Nothing was folded:\n${plan.refused.join("\n")}` }], details: plan as ContextEditPlan };
 				pending = [...pending, ...plan.drafts];
 				const folded = plan.drafts.filter((draft) => draft.type === "context_edit").length;
-				const text = `Queued the fold of ${folded} messages (~${plan.freedTokens} tokens freed). It takes effect from your next call.`;
+				const text = `Queued the fold of ${folded} messages (~${plan.freedTokens} tokens freed). It takes effect from your next call, whose meter shows your usage.`;
 				return { content: [{ type: "text" as const, text }], details: plan as ContextEditPlan };
 			},
 		});

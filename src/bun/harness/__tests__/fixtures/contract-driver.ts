@@ -1352,9 +1352,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 
 	async "slow-load"() {
 		// 2 s checks convict after two silent ones, as in `heartbeat`: 1 s checks convicted a starved CI worker
-		// outside any load. The load window allows six. The healthy load blocks until the host has counted three:
-		// past the limit outside a load, however slowly the box reached the spin, and still inside the window.
-		const policy = { heartbeatCheckMs: 2_000, loadWindowMs: 12_000 };
+		// outside any load. The healthy load blocks until the host has counted three, one past that limit. It runs
+		// under the product's load window: a 12 s one left ~6 s for CI stalls around the block, and CI ran out.
+		const policy = { heartbeatCheckMs: 2_000 };
 		const release = join(workDir, "release-load");
 		const slow = spawnWorker({ CONTRACT_LOAD_RELEASE: release }, policy);
 		let silentChecksSurvived = -1;
@@ -1366,7 +1366,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		});
 		const healthyAlive = slow.isAlive;
 		await slow.terminate();
-		const stuck = spawnWorker({}, policy);
+		// The negative control: a 12 s window, so the frozen load is convicted quickly once it passes.
+		const stuck = spawnWorker({}, { ...policy, loadWindowMs: 12_000 });
 		const t0 = performance.now();
 		const frozen = await observe(stuck, request({ extensionPaths: [join(extDir, "slow-load.ts")] }));
 		return { healthy, healthyAlive, silentChecksSurvived, frozen, frozenAfterMs: Math.round(performance.now() - t0), frozenAlive: stuck.isAlive };
