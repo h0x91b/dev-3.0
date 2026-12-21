@@ -1,3 +1,5 @@
+import { setOwnHarnessEnabled } from "../harness-visibility";
+import { harnessSenderEnv } from "../harness-sender";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../shared/types";
 import { PR_WATCH_NO_PR_PREFIX, PR_WATCH_PR_FINISHED_PREFIX, type PrWatch } from "../../shared/pr-watch";
@@ -49,6 +51,19 @@ beforeEach(() => {
 });
 
 describe("pr.watch.add", () => {
+	it("records the subscribing chat independently of the primary pane without persisting proof", async ({ onTestFinished }) => {
+		setOwnHarnessEnabled(true);
+		onTestFinished(() => setOwnHarnessEnabled(false));
+		const id = crypto.randomUUID();
+		task.harnessChats = [{ id, configId: "c", accountId: "a", accountLabel: "A" }];
+		const sourceChatProof = harnessSenderEnv(task.id, id).DEV3_CHAT_PROOF;
+		await add({ sourceTaskId: task.id, sourceChatId: id, sourceChatProof });
+		expect(captureSenderAgent).not.toHaveBeenCalled();
+		const watch = vi.mocked(addPrWatch).mock.calls[0][2];
+		expect(watch.chatId).toEqual(id);
+		expect(JSON.stringify(watch)).not.toContain(sourceChatProof);
+	});
+
 	it("looks up the open PR of the branch, records its identity and stores the watch at the local HEAD and remote tip", async () => {
 		vi.mocked(git.getRemoteBranchTips).mockResolvedValue({ tips: ["9".repeat(40)], ambiguous: false });
 		const res = await add();

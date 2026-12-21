@@ -1,6 +1,9 @@
 import { useEffect, useRef } from "react";
 import type { Dispatch, DragEvent, MutableRefObject } from "react";
-import type { Project, Task } from "../../shared/types";
+import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
+import { harnessConversationKey } from "../../shared/harness-chats";
+import { useWorkspaceChats } from "../harness/chat-selection";
+import { TaskAgentTabs, agentTabId } from "./TaskAgentTabs";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { getTaskOpenMode, taskClosedHomeRoute, type AppAction, type Route } from "../state";
 import type { NavigationGuard } from "../navigation-guard";
@@ -95,8 +98,13 @@ function TaskWorkspacePane({
 	// terminal re-entry, but never as a side effect of the app-only fullscreen
 	// remount because that would mutate user-owned tmux state.
 	// A dev3 task has no terminal: its agent runs inside dev3.
-	const harness = isDev3Variant(task);
-	const terminalVisible = !inlineDiffRequest && !harness;
+	const standalone = isDev3Variant(task);
+	const { chats, chat } = useWorkspaceChats(task);
+	const tabbed = !!chats?.length && !!task && !task.hibernated && !task.preparing && !task.shuttingDown && ACTIVE_STATUSES.includes(task.status);
+	const selected = tabbed ? chat : undefined;
+	const conversationKey = harnessConversationKey(taskId, selected?.id);
+	const harness = standalone || !!selected;
+	const terminalVisible = !inlineDiffRequest && !standalone;
 	useEffect(() => {
 		if (!terminalVisible || skipCopyModeReset) return;
 		api.request.exitCopyModeAllPanes({ taskId }).catch(() => {
@@ -106,8 +114,8 @@ function TaskWorkspacePane({
 
 	// A dev3 task opens with its Session tab in the dock, behind whatever the user had in front.
 	useEffect(() => {
-		if (harness) openTaskPanel(taskId, SESSION_PANEL_ID, { activate: false });
-	}, [harness, taskId]);
+		if (harness) openTaskPanel(conversationKey, SESSION_PANEL_ID, { activate: false });
+	}, [harness, conversationKey]);
 
 	// The diff is an in-place overlay, so closing it reveals the already-mounted
 	// terminal instead of remounting it. Restore DOM focus explicitly; otherwise
@@ -120,14 +128,21 @@ function TaskWorkspacePane({
 		if (!inlineDiffWasOpenRef.current) return;
 		inlineDiffWasOpenRef.current = false;
 		workspaceRef.current
-			?.querySelector<HTMLElement>('[data-terminal="true"]')
+			?.querySelector<HTMLElement>(harness ? '[data-testid="harness-composer-input"]' : '[data-terminal="true"]')
 			?.focus({ preventScroll: true });
-	}, [inlineDiffRequest]);
+	}, [inlineDiffRequest, harness]);
+
+	const panel = (id?: string) => {
+		if (!tabbed) return {};
+		const tab = agentTabId(taskId, id);
+		return { role: "tabpanel", id: `${tab}-panel`, "aria-labelledby": tab };
+	};
 
 	return (
-		<div ref={workspaceRef} className="h-full w-full relative overflow-hidden" data-task-workspace={taskId} data-help-id={immersive ? undefined : "terminal.task"} data-tour-anchor={immersive ? undefined : "task.terminal"}>
+		<div ref={workspaceRef} className="relative flex h-full w-full flex-col overflow-hidden" data-task-workspace={taskId} data-help-id={immersive ? undefined : "terminal.task"} data-tour-anchor={immersive ? undefined : "task.terminal"}>
+			{tabbed && !inlineDiffRequest && <TaskAgentTabs key={task.id} task={task} chats={chats} selected={selected} dispatch={dispatch} />}
 			<div
-				className={inlineDiffRequest ? "h-full hidden" : "h-full flex min-w-0"}
+				className={inlineDiffRequest ? "hidden" : "relative flex min-h-0 min-w-0 flex-1"}
 				// A dev3 task has no worktree upload: a file that misses the conversation and lands on the dock must not
 				// leave the app for the browser's own view of it (review 2693 N8).
 				onDragOver={harness ? swallowFileDrop : undefined}
@@ -140,7 +155,7 @@ function TaskWorkspacePane({
 				   leaving task's content in the freshly re-created canvas,
 				   then remounts again once the new url arrives — producing
 				   the "clean of screen of the task we leave" flicker. */}
-				{harness ? (
+				{standalone && (
 					<div className="flex min-w-0 min-h-0 flex-1 flex-col">
 						{/* Preparing (its setup script can run for minutes): progress and Cancel, like a terminal task's. */}
 						{task?.preparing && project ? (
@@ -163,8 +178,9 @@ function TaskWorkspacePane({
 							/>
 						)}
 					</div>
-				) : (
-					<div className="flex min-w-0 min-h-0 flex-1 flex-col">
+				)}
+				{!standalone && (
+					<div {...panel()} inert={!!selected} className={selected ? "hidden" : "flex min-w-0 min-h-0 flex-1 flex-col"}>
 						<TerminalCompanion
 							projectId={projectId}
 							taskId={taskId}
@@ -183,12 +199,26 @@ function TaskWorkspacePane({
 								navigate={navigate}
 								dispatch={dispatch}
 								hideInfoPanel
+								background={!!selected}
 							/>
 						</TerminalCompanion>
 						{yazi.dialog}
 					</div>
 				)}
-				<TaskDock taskId={taskId} covered={!!inlineDiffRequest || immersive} canDock={!isNarrow} task={task} dev3={harness} paneWidth={paneWidth} />
+				{tabbed && chats.map((entry) => (
+					<div key={entry.id} {...panel(entry.id)} className={entry === selected ? "flex min-w-0 min-h-0 flex-1 flex-col" : "hidden"}>
+						{entry === selected && (
+							<HarnessConversationView
+								projectId={projectId}
+								taskId={conversationKey}
+								navigate={navigate}
+								review={task.review}
+								chat={entry}
+							/>
+						)}
+					</div>
+				))}
+				<TaskDock key={conversationKey} taskId={conversationKey} covered={!!inlineDiffRequest || immersive} canDock={!isNarrow} task={task} dev3={harness} chatTab={!!selected} paneWidth={paneWidth} />
 			</div>
 
 			{inlineDiffRequest && task && project && (

@@ -76,7 +76,7 @@ describe("session items", () => {
 		renderSession();
 		expect(labels()).toEqual([
 			"Spawn a swarm of read-only bug hunters in the right pane",
-			"Spawn another agent in a new pane",
+			"Add another agent to this task",
 			"Message agent",
 			"Hibernate",
 			"scheduled-chip",

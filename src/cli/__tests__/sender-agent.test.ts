@@ -7,6 +7,15 @@ const ctx: CliContext = { projectId: "proj-1", taskId: "task-1", socketPath: "/t
 afterEach(() => vi.unstubAllEnvs());
 
 describe("senderAgentParams", () => {
+	it("carries a chat's proof only from its own task, even in an inherited tmux environment", () => {
+		vi.stubEnv("TMUX_PANE", "%2");
+		vi.stubEnv("DEV3_TASK_ID", "task-1");
+		vi.stubEnv("DEV3_CHAT_ID", "c1");
+		vi.stubEnv("DEV3_CHAT_PROOF", "host-proof");
+		expect(senderAgentParams(ctx)).toEqual({ sourceChatId: "c1", sourceChatProof: "host-proof" });
+		expect(senderAgentParams({ ...ctx, taskId: "task-2" })).not.toHaveProperty("sourceChatProof");
+	});
+
 	it("sends the pane, pid and the env evidence when they are set", () => {
 		vi.stubEnv("TMUX_PANE", "%4");
 		vi.stubEnv("TMUX", "/private/tmp/tmux-501/dev3,4242,0");

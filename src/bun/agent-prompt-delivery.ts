@@ -44,6 +44,7 @@ import { holdMessageForPane, resolveHandoffPane, sendPromptToAgentPane, sendProm
 import { type HeldMessageTarget, addressedAgentRefusal, resolveMainAgentTarget } from "./agent-message-target";
 import { resolveNativeAgentPane, sendPromptToNativeAgentPane, sendPromptToNativePane } from "./agent-prompt-native";
 import { agentPromptLedger } from "./agent-prompt-ledger";
+import { hasChat, targetChatId } from "./harness-sender";
 import { isDev3Variant } from "../shared/dev3-agent";
 import { createLogger } from "./logger";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
@@ -93,7 +94,8 @@ export async function deliverAgentPrompt(
 		harnessOrigin?: HarnessAgentMessagePart;
 	} = {},
 ): Promise<AgentPromptDelivery> {
-	if (isDev3Variant(task)) return deliverHarnessPrompt(task, prompt, target, opts.epilogue, opts.harnessOrigin);
+	const chatId = targetChatId(task, target);
+	if (chatId || isDev3Variant(task)) return deliverHarnessPrompt(task, prompt, target, opts.epilogue, opts.harnessOrigin, chatId);
 	// The prompt about to land will fire UserPromptSubmit, so the hooks have to be
 	// in place before it is typed, not after. A no-op unless something rewrote the
 	// settings file behind us. Done at hold time too: a held message may land many
@@ -148,11 +150,13 @@ async function deliverHarnessPrompt(
 	target: ScheduledMessageTarget,
 	epilogue: AgentPromptEpilogue | undefined,
 	origin: HarnessAgentMessagePart | undefined,
+	chatId?: string,
 ): Promise<AgentPromptDelivery> {
-	if (target.kind === "pane") return { status: "not-delivered", reason: "pane-absent", detail: "a harness task has no panes" };
+	if (chatId && !hasChat(task, chatId)) return { status: "not-delivered", reason: "pane-absent", detail: "this dev3 conversation is unavailable on this task" };
+	if (!chatId && target.kind === "pane") return { status: "not-delivered", reason: "pane-absent", detail: "a harness task has no panes" };
 	try {
 		const { enqueueHarnessPrompt } = await import("./rpc-handlers/harness-conversation");
-		await enqueueHarnessPrompt(task, await withEpilogue(prompt, epilogue), { origin });
+		await enqueueHarnessPrompt(task, await withEpilogue(prompt, epilogue), { origin, ...(chatId ? { chatId } : {}) });
 		return { status: "held", reason: AGENT_PROMPT_QUEUED_FOR_HARNESS, detail: "queued for the harness agent's next turn" };
 	} catch (error) {
 		return { status: "not-delivered", reason: "harness-refused", detail: String((error as Error)?.message ?? error) };
@@ -225,6 +229,7 @@ export async function handoffPaneBehindPrompt(
 	target: ScheduledMessageTarget,
 	native = taskTerminalBackendIdentity(task) === "native",
 ): Promise<string | null> {
+	if (targetChatId(task, target) || isDev3Variant(task)) return null;
 	const prompted = agentPromptLedger.promptPanes(task.id);
 	if (prompted.size === 0) return null;
 	const paneId =

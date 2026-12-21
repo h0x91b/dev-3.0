@@ -73,6 +73,11 @@ vi.mock("../../rpc", () => ({
 				taskSortOrder: "oldest-first",
 				updateChannel: "stable",
 			}),
+			addHarnessChat: vi.fn().mockResolvedValue({ chatId: "qa-chat" }),
+			listHarnessAccounts: vi.fn().mockResolvedValue({
+				defaultId: "sample", accounts: [{ id: "sample", label: "Fixture", createdAt: 1, signIns: [{ type: "api_key", provider: "fake" }] }],
+			}),
+			getAgentLiveModels: vi.fn().mockResolvedValue({ status: "unknown" }),
 			spawnAgentInTask: vi.fn().mockResolvedValue({ handoff: null, main: false, closingSource: null }),
 			previewTaskHandoff: vi.fn().mockResolvedValue(null),
 			getProjectClaudeLogin: vi.fn().mockResolvedValue({ configDir: null, identity: null }),
@@ -192,6 +197,25 @@ describe("SpawnAgentModal", () => {
 	describe("handing the conversation to the new agent", () => {
 		const newest = { source: "claude" as const, sessionId: "s1", turns: 12, toolCalls: 40, fidelity: "full" as const };
 		const preview = { newest, sources: [] };
+
+		it("opens a native chat with a summary without splitting or promoting the source", async () => {
+			const user = userEvent.setup();
+			mockedApi.request.getAgents.mockResolvedValue([claudeAgent, DEV3_AGENT]);
+			mockedApi.request.previewTaskHandoff.mockResolvedValue(preview);
+			const close = vi.fn();
+			renderModal(close);
+			await user.click(await screen.findByRole("combobox", { name: "Harness" }));
+			await user.click(await screen.findByText("dev3"));
+			await user.click(await screen.findByTestId("spawn-agent-handoff"));
+			expect(screen.getByText(/summarizes the Claude Code conversation/)).toBeInTheDocument();
+			expect(screen.queryByTestId("spawn-agent-close-source")).toBeNull();
+			await user.click(screen.getByTestId("spawn-agent-submit"));
+			await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+			expect(mockedApi.request.addHarnessChat).toHaveBeenCalledWith(expect.objectContaining({
+				taskId: "t1", projectId: "p1", handoff: true, configId: DEV3_AGENT.defaultConfigId,
+			}));
+			expect(mockedApi.request.spawnAgentInTask).not.toHaveBeenCalled();
+		});
 
 		it("offers nothing when this task has no conversation to retell", async () => {
 			mockedApi.request.previewTaskHandoff.mockResolvedValue(null);

@@ -1,3 +1,4 @@
+import { setOwnHarnessEnabled } from "../harness-visibility";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneSessionEntry, Project, Task } from "../../shared/types";
 import { MAIN_AGENT_NATIVE_REFUSAL } from "../../shared/main-agent";
@@ -32,7 +33,7 @@ import { scheduledExtraAgentExitWait } from "../extra-agent-exit";
 import { getAllAgents } from "../agents";
 import { getPushMessage } from "../rpc-handlers/shared-pure";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
-import { MAIN_AGENT_CHOICES_TTL_MS, _resetMainAgentChoicesCacheForTests, mainAgentChoices, mainAgentRefusal, setMainAgentPane } from "../main-agent";
+import { MAIN_AGENT_CHOICES_TTL_MS, _resetMainAgentChoicesCacheForTests, mainAgentChoices, invalidateMainAgentChoices, mainAgentRefusal, setMainAgentPane } from "../main-agent";
 
 const project = { id: "p1", name: "Fixture", path: "/repo" } as Project;
 const pane = (paneId: string, extra: Partial<PaneSessionEntry> = {}): PaneSessionEntry => ({
@@ -61,6 +62,20 @@ describe("setMainAgentPane", () => {
 		expect(stored.sessionState?.panes.map((p) => [p.paneId, p.main])).toEqual([["%4", true], ["%1", false], ["%6", false]]);
 		expect(stored).toMatchObject({ agentId: "agent-%4", configId: "config-%4" });
 		expect(push).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ projectId: "p1" }));
+	});
+
+	it("promotes the original terminal back from a chat even when the pane already has main set", async ({ onTestFinished }) => {
+		setOwnHarnessEnabled(true);
+		onTestFinished(() => setOwnHarnessEnabled(false));
+		stored = { ...stored, primaryChatId: "chat" };
+		const panes = stored.sessionState;
+		vi.mocked(readPaneAgentIdentity).mockResolvedValueOnce({ ok: false, reason: "unknown", detail: "missing" });
+		await expect(setMainAgentPane(project, stored, "%1")).resolves.toMatchObject({ outcome: "refused" });
+		expect(stored.primaryChatId).toBe("chat");
+		await expect(setMainAgentPane(project, stored, "%1")).resolves.toMatchObject({ outcome: "made-main", previousPaneId: null, already: false });
+		expect(stored.primaryChatId).toBeNull();
+		expect(stored.sessionState).toEqual(panes);
+		expect(push).toHaveBeenCalledTimes(1);
 	});
 
 	it("changes nothing for the pane that is already main", async () => {
@@ -141,4 +156,15 @@ describe("mainAgentChoices", () => {
 			vi.useRealTimers();
 		}
 	});
+});
+
+it("reports a sole terminal and then its exit as long as a dev3 chat is primary", async ({ onTestFinished }) => {
+	setOwnHarnessEnabled(true);
+	onTestFinished(() => setOwnHarnessEnabled(false));
+	stored = { ...stored, primaryChatId: "chat" };
+	expect(await mainAgentChoices(stored, ["%1"])).toEqual([{ paneId: "%1", main: false, agent: "Claude" }]);
+	vi.mocked(exitedAgentPaneIds).mockResolvedValue(["%1"]);
+	invalidateMainAgentChoices(stored.id);
+	expect(await mainAgentChoices(stored, ["%1"])).toEqual([]);
+	expect(await mainAgentChoices(stored, [])).toEqual([]);
 });

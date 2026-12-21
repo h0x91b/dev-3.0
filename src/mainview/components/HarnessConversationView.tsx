@@ -10,6 +10,9 @@ import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, type DockedDecision, questionDecision } from "../harness/DecisionDock";
 import { carryLiveItemTabs, ItemScopeContext, liveItemScope, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
+import { isTouchPrimary } from "../utils/platform";
+import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
+import { ConversationHandoff } from "../harness/ConversationHandoff";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveSteer, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useLocale, useT } from "../i18n";
@@ -41,6 +44,7 @@ import { splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
 const STICK_PX = 48;
 
 interface HarnessConversationViewProps {
+	chat?: HarnessChat;
 	projectId: string;
 	taskId: string;
 	navigate: (route: Route) => void;
@@ -86,14 +90,14 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 				<HarnessIcon name="messages-square" className="h-3.5 w-3.5 shrink-0" />
 				<span className="shrink-0 font-semibold">
 					{t("harness.trafficFrom")}{" "}
-					{from.kind === "task" ? <TaskRefText text={from.ref} contextProjectId={projectId} taskId={taskId} pathLinks={false} /> : from.label}
+					{from.kind === "task" ? <TaskRefText text={from.ref} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /> : from.label}
 				</span>
 				{from.kind === "task" && from.title && <span className="min-w-0 truncate font-medium">{from.title}</span>}
 				{role && <span className={`shrink-0 rounded-full px-1.5 py-px text-dense font-semibold uppercase tracking-wide ${tone.pill}`}>{roleKey ? t(roleKey) : role}</span>}
 			</h3>
 			{part.subject && <p className="mt-1 text-sm font-medium text-fg text-pretty">{part.subject}</p>}
 			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg-2">
-				<TaskRefText text={part.body} contextProjectId={projectId} taskId={taskId} pathLinks={false} />
+				<TaskRefText text={part.body} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} />
 			</p>
 		</article>
 	);
@@ -457,7 +461,7 @@ export function QuestionCard({ question, onAnswer, busy = false, projectId, task
 				{t("harness.questionHeading")}
 			</h4>
 			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg text-pretty">
-				<TaskRefText text={question.question} contextProjectId={projectId} taskId={taskId} pathLinks={false} />
+				<TaskRefText text={question.question} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} />
 			</p>
 			{/* Docked, a failure shows above the pinned answers, so nothing sits under them. */}
 			{docked && failure}
@@ -536,7 +540,7 @@ export function QuestionRecord({ question, answer, answeredAt, projectId, taskId
 				<DecisionIcon decisionKey={questionDecision(question.toolCallId)} className="mt-[3px] size-3.5 shrink-0 text-fg-3" />
 				<h4 id={headingId} className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm-plus font-semibold text-fg text-pretty">
 					<span className="sr-only">{t("harness.questionHeading")}: </span>
-					<TaskRefText text={question.question} contextProjectId={projectId} taskId={taskId} pathLinks={false} />
+					<TaskRefText text={question.question} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} />
 				</h4>
 				{when && (
 					<time dateTime={when.iso} title={when.full} className="mt-px shrink-0 whitespace-nowrap text-micro font-medium text-fg-3" data-testid="harness-question-when">
@@ -842,7 +846,7 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 	return <TaskConversation key={props.taskId} {...props} />;
 }
 
-function TaskConversation({ projectId, taskId, navigate, hibernated = false, onWake, review }: HarnessConversationViewProps) {
+function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, review }: HarnessConversationViewProps) {
 	const t = useT();
 	const { state, live, tools, ended, liveStats, reload, setModel, setThinkingLevel } = useHarnessConversation(projectId, taskId);
 	const stored = state.status === "ready" ? state.conversation.messages : null;
@@ -866,6 +870,10 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	);
 	const composerInput = useRef<HTMLTextAreaElement>(null);
 	const focusComposer = useCallback(() => composerInput.current?.focus(), []);
+	useLayoutEffect(() => {
+		// Keyboard navigation keeps focus on the tab strip. A new chat takes focus after its dialog closes.
+		if (chat && state.status === "ready" && !isTouchPrimary() && document.activeElement === document.body) composerInput.current?.focus({ preventScroll: true });
+	}, [chat?.id, state.status]);
 	const dropImages = useRef<((files: File[]) => void) | null>(null);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const replyComments = useReplyComments({ projectId, taskId, review, scrollRef, composerInput });
@@ -1105,7 +1113,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		);
 	}
 
-	const { composer, interrupted, newerVersion } = state.conversation;
+	const { composer, interrupted, newerVersion, handoff } = state.conversation;
 	const running = runningRunIdOf(state.conversation, live);
 	// The host's own record of the question, not one read from the transcript. A turn sent beside it keeps it waiting:
 	// its start says so, and a view opened onto that turn reads it from the host. Any other turn takes it away.
@@ -1151,7 +1159,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const runStats = state.conversation.runStats;
 	const newestEnded = [...turnEnds.values()].filter((runId) => runStats[runId]).sort((a, b) => ((runStarts.get(a) ?? "") < (runStarts.get(b) ?? "") ? 1 : -1))[0] ?? null;
 	const lastMessage = messages[messages.length - 1];
-	const empty = messages.length === 0 && !live;
+	const empty = messages.length === 0 && !live && !handoff && !chat?.continuationError;
 	const model = composer.choice?.model ? `${composer.choice.model.provider}/${composer.choice.model.id}` : t("harness.modelDefault");
 	// Only while idle, nothing waits for a decision, and the message is shown as its own bubble.
 	const editableId = running === null && !newerVersion && !hibernated && composer.choice && !state.conversation.approval ? editableMessageId(messages) : null;
@@ -1284,6 +1292,15 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 					) : (
 						// The stream rows' container (StreamRow). Its size containment also makes it the containing block of fixed descendants: portal a popover.
 						<div ref={followContent} className={`${HARNESS_COLUMN} flex flex-col gap-5 py-5 [container-type:inline-size]`}>
+							{handoff && (
+								<ConversationHandoff handoff={handoff} onToggle={(open) => {
+									const el = scrollRef.current;
+									if (!el) return;
+									if (open) el.scrollTop = 0;
+									setStuck(el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_PX);
+								}} />
+							)}
+							{chat?.continuationError && <p role="alert" className="text-sm text-danger">{t("harness.continuationFailed")}</p>}
 							{state.conversation.truncated && (
 								<p className="text-center text-xs text-fg-muted" data-testid="harness-older-hidden">
 									{t("harness.olderHidden")}
@@ -1331,7 +1348,29 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 			</p>
 			{replyComments.dock}
 			<DecisionDock taskId={taskId} decisions={decisions} onEmpty={focusComposer} />
-			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} queue={state.conversation.queue} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null && running === null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} onThinkingLevel={setThinkingLevel} navigate={navigate} editing={activeEdit} onEditLast={startEdit} onEditEnd={() => setEditing(null)} dropRef={dropImages} />
+			<HarnessComposer
+				handoffPending={handoff?.state === "preparing"}
+				handoffFailed={handoff?.state === "failed" || !!chat?.continuationError}
+				inputRef={composerInput}
+				projectId={projectId}
+				taskId={taskId}
+				composer={composer}
+				queue={state.conversation.queue}
+				runningRunId={running}
+				newerVersion={newerVersion}
+				questionPending={pendingQuestion !== null && running === null}
+				approvalPending={pendingApproval !== null && !pendingApproval.expired}
+				lastEnd={shownEnd}
+				hibernated={hibernated}
+				onWake={onWake}
+				onModel={setModel}
+				onThinkingLevel={setThinkingLevel}
+				navigate={navigate}
+				editing={activeEdit}
+				onEditLast={startEdit}
+				onEditEnd={() => setEditing(null)}
+				dropRef={dropImages}
+			/>
 		</section>
 	);
 }

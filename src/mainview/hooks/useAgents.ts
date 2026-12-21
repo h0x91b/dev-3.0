@@ -12,9 +12,10 @@ import { ignoreStartupReadFailure, startupRead } from "../startup-read";
  * `agentsUpdated` push the backend fans out on every save, the same way
  * `useTaskSortOrder` follows `globalSettingsUpdated`.
  */
-export function useAgents(): CodingAgent[] {
+export function useAgents(enabled = true): CodingAgent[] {
 	const [agents, setAgents] = useState<CodingAgent[]>([]);
 	useEffect(() => {
+		if (!enabled) return;
 		let alive = true;
 		startupRead("agent presets", () => api.request.getAgents(), { isCancelled: () => !alive })
 			.then((next) => { if (alive) setAgents(next); })
@@ -27,6 +28,6 @@ export function useAgents(): CodingAgent[] {
 			alive = false;
 			window.removeEventListener("rpc:agentsUpdated", onUpdated);
 		};
-	}, []);
+	}, [enabled]);
 	return agents;
 }

@@ -45,6 +45,19 @@ describe("useHarnessConversation: thinking times (parity slice 6)", () => {
 	});
 });
 
+it("retains the automatic continuation when a handoff restart reads back an earlier idle snapshot", async () => {
+	request.getHarnessConversation.mockResolvedValue({ ...running, runningRunId: null, runningMessage: null });
+	const { result } = renderHook(() => useHarnessConversation(ids.projectId, ids.taskId));
+	await waitFor(() => expect(result.current.state.status).toBe("ready"));
+	const handoff = { state: "ready", summary: "Earlier work" } as const;
+	request.getHarnessConversation.mockResolvedValue({ ...running, runningRunId: null, runningMessage: null, handoff });
+	push({ kind: "restarted" });
+	push({ kind: "turn-started", prompt: "Continue", at: "" });
+	push({ kind: "assistant-delta", delta: "Work in progress" });
+	await waitFor(() => expect(result.current.state).toMatchObject({ status: "ready", conversation: { handoff } }));
+	expect(result.current.live).toMatchObject({ runId: "run-1", blocks: [{ kind: "text", text: "Work in progress" }] });
+});
+
 describe("addSteer", () => {
 	const turn = { runId: "r1", prompt: "go", blocks: [{ kind: "text" as const, text: "a" }], open: true };
 

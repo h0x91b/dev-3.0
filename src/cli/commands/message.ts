@@ -10,7 +10,7 @@ import { singleTextInput } from "../text-input";
 import { parseDelay, formatCountdown } from "../../shared/duration";
 import { describeScheduledTime, parseScheduleAt } from "../../shared/schedule-at";
 import { handleScheduledQueue, isScheduledQueueCommand } from "./message-schedule";
-import { LEGACY_AGENT_HANDLE_PREFIX, decodeAgentHandle } from "../../shared/agent-handle";
+import { LEGACY_AGENT_HANDLE_PREFIX, chatIdFromHandle, decodeAgentHandle } from "../../shared/agent-handle";
 import { senderAgentParams } from "../sender-agent";
 import { MAX_SCHEDULED_MESSAGE_LENGTH } from "../../shared/types";
 import type { AgentPromptDeliveryStatus } from "../../shared/agent-prompt-delivery";
@@ -45,6 +45,7 @@ function parseAgentFlag(raw: unknown): string | undefined {
 	if (value.startsWith(LEGACY_AGENT_HANDLE_PREFIX)) {
 		exitUsage("--agent: that handle was written by an older dev3 and is no longer accepted. Nothing was sent. Copy the agent's current handle from `dev3 pane list --task <id>`.");
 	}
+	if (chatIdFromHandle(value)) return value;
 	if (!decodeAgentHandle(value)) exitUsage(`"${value}" is not an agent handle. Copy one from \`dev3 pane list --task <id>\`.`);
 	if (process.platform === "win32") {
 		exitError("--agent is not available on Windows yet: agent identity cannot be verified there. Nothing was sent.");
@@ -183,7 +184,7 @@ export async function handleMessage(
 	if (projectId) params.projectId = projectId;
 	// Running inside a worktree means an agent is the author: hand the app our own
 	// task id so it can wrap the text in the cross-task envelope (it resolves both
-	// ends and skips wrapping when a task messages itself).
+	// ends and distinguishes a self-reminder from a message to a sibling agent).
 	if (context?.taskId) params.sourceTaskId = context.taskId;
 	Object.assign(params, senderAgentParams(context));
 	if (asSender) params.asSender = asSender;

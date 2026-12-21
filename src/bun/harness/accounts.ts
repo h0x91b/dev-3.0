@@ -1,3 +1,4 @@
+import type { HarnessModelRef } from "../../shared/harness-conversation";
 /**
  * dev3 harness accounts on disk: `<root>/accounts.json` and one agent dir per account,
  * `<root>/<id>/` (the harness worker's `PI_CODING_AGENT_DIR`: auth.json, models.json, settings.json).
@@ -244,4 +245,17 @@ export function harnessComposerAccounts(root: string = defaultHarnessAccountsRoo
 		})),
 		activeId: defaultId,
 	};
+}
+
+/** The account's startup model in its settings.json (`defaultProvider` + `defaultModel`). */
+export function harnessAccountDefaultModel(agentDir: string): HarnessModelRef | null {
+	const file = join(agentDir, "settings.json");
+	try {
+		if (!existsSync(file)) return null;
+		const settings = JSON.parse(readFileSync(file, "utf8")) as { defaultProvider?: unknown; defaultModel?: unknown };
+		const { defaultProvider: provider, defaultModel: id } = settings;
+		return typeof provider === "string" && provider && typeof id === "string" && id ? { provider, id } : null;
+	} catch {
+		return null;
+	}
 }

@@ -197,3 +197,13 @@ export function decodeAgentHandle(handle: string): ScheduledMessageAuthor | null
 	// One spelling per binding: a re-encoding that differs means bytes this version never writes.
 	return encodeAgentHandle(author) === value ? author : null;
 }
+
+/** A dev3 conversation's identity is durable across worker restarts. It belongs to one task only. */
+export function chatAgentHandle(chatId: string): string {
+	return `dev3-${chatId}`;
+}
+
+export function chatIdFromHandle(handle: string): string | undefined {
+	const id = handle.startsWith("dev3-") ? handle.slice(5) : "";
+	return UUID_RE.test(id) ? id : undefined;
+}

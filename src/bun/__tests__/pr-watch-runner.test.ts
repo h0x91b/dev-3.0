@@ -1,3 +1,4 @@
+import { setOwnHarnessEnabled } from "../harness-visibility";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../shared/types";
 import type { PrWatch } from "../../shared/pr-watch";
@@ -118,6 +119,18 @@ describe("runPrWatches", () => {
 		expect(text).toContain("<pr:7>: CI finished on 2222222: all 1 checks GitHub listed passed.");
 		expect([target, source]).toEqual([{ kind: "pane", paneId: "pane-2" }, null]);
 		expect(opts).toEqual({ subject: "<pr:7>: CI passed", origin: "dev3" });
+		expect(lastStoredWatches()).toBeNull();
+	});
+
+	it("keeps a subscription pinned to its dev3 chat after another chat becomes primary", async ({ onTestFinished }) => {
+		setOwnHarnessEnabled(true);
+		onTestFinished(() => setOwnHarnessEnabled(false));
+		const chatId = crypto.randomUUID();
+		const harnessChats = [chatId, crypto.randomUUID()].map((id) => ({ id, configId: "c", accountId: "a", accountLabel: "A" }));
+		current = task({ primaryChatId: harnessChats[1].id, harnessChats, prWatches: [watch("ci", { chatId })] });
+		await runPrWatches(project, "t1", greenSample, URL, Date.now(), true);
+		expect(vi.mocked(sendMessageImmediately).mock.calls[0][2]).toEqual({ kind: "pane", paneId: `dev3-${chatId}` });
+		expect(liveAgentPaneIds).not.toHaveBeenCalled();
 		expect(lastStoredWatches()).toBeNull();
 	});
 

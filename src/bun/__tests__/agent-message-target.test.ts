@@ -1,3 +1,5 @@
+import { renderPaneRunListing } from "../../shared/pane-runs";
+import { setOwnHarnessEnabled } from "../harness-visibility";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../native-task-panes", () => ({ nativeTaskPanesState: vi.fn() }));
@@ -202,6 +204,19 @@ describe("withAgentPanes — what `dev3 pane list` adds", () => {
 		({ paneId, index, label: "", active: false, self: false, alive, runId: null });
 	const listing = (panes: PaneRunPaneLine[]): PaneRunListing =>
 		({ backend: "tmux", screenReadable: true, screenReadableDetail: "", selfPaneId: null, panes, runs: [] });
+
+	it("keeps terminal handles and lists each dev3 chat with its own handle and role", async ({ onTestFinished }) => {
+		setOwnHarnessEnabled(true);
+		onTestFinished(() => setOwnHarnessEnabled(false));
+		const harnessChats = ["a", "b"].map((id) => ({ id, configId: "c", accountId: "a", accountLabel: "A" }));
+		const mixed = task(undefined, { primaryChatId: "b", harnessChats });
+		const out = await withAgentPanes(mixed, listing([line("%1", 1)]));
+		expect(out.panes[0]).toMatchObject({ agentRole: "agent" });
+		expect(decodeAgentHandle(out.panes[0]!.agentHandle!)).toEqual(author("%1"));
+		expect(mainAgentPaneId(mixed, ["%1"])).toBeNull();
+		expect(out.chats).toEqual([{ agentHandle: "dev3-a", main: false }, { agentHandle: "dev3-b", main: true }]);
+		expect(renderPaneRunListing(out)).toContain("dev3 2 [main agent]\n     message it: --agent dev3-b");
+	});
 
 	it("gives each live agent pane its role and a handle that decodes to that agent", async () => {
 		const out = await withAgentPanes(task(), listing([line("%1", 1), line("%3", 3), line("%4", 4)]));

@@ -131,6 +131,7 @@ describe("subagentRequest", () => {
 		sessionDir: "own",
 		sessionId: "own",
 		prompt: "own",
+		summarizeHandoff: "excluded",
 		// The user's images go with the parent's prompt; a child gets its task in words.
 		images: "excluded",
 		// A child runs its task; a compaction is the parent's own turn (H8 item 6).
@@ -151,6 +152,7 @@ describe("subagentRequest", () => {
 		responseStyle: "excluded",
 		// The note is about the parent's own prompt and the user's question; a child has neither.
 		questionNote: "excluded",
+		handoffSummary: "excluded",
 		defaultTools: "copied",
 		contextLimits: "copied",
 		newestLedgerPiVersion: "excluded",

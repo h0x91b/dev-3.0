@@ -1,3 +1,4 @@
+import { primaryChat } from "./harness-sender";
 import type { Project, Task } from "../shared/types";
 import type { ApprovalReason } from "../shared/approval-reason";
 import type { MainAgentOutcome } from "../shared/main-agent";
@@ -51,7 +52,7 @@ async function performPromote(opts: AgentPromoteOptions): Promise<MainAgentOutco
 	if (refusal) return refused(refusal);
 	const entry = (task.sessionState?.panes ?? []).find((candidate) => candidate.paneId === paneId)!;
 	// Already main: nothing to ask about.
-	if (mainPaneEntry(task.sessionState?.panes ?? [])?.paneId === paneId) return setMainAgentPane(project, task, paneId);
+	if (!primaryChat(task) && mainPaneEntry(task.sessionState?.panes ?? [])?.paneId === paneId) return setMainAgentPane(project, task, paneId);
 
 	let current = task;
 	if (requester) {

@@ -66,7 +66,7 @@ export const tooltips = {
 	"ttip.infoPanel.changesSummaryBranch": "Ahead / behind counts commits against {branch}. The working tree is clean, so this opens the committed branch diff.",
 	"ttip.infoPanel.showDiff": "This file's committed changes on the branch, compared against the base branch.",
 	"ttip.infoPanel.spawnAgent":
-		"Adds one more agent pane to this task's tmux window. Both agents share the same worktree — handy for a helper or a reviewer.",
+		"All agents share this worktree. Terminal agents open in a pane. With Own harness on, choose dev3 for a separate chat tab.",
 	"ttip.infoPanel.bugHunters":
 		"Launches several read-only agents that comb this worktree for bugs in parallel and report what they find. They cannot modify files.",
 	"ttip.infoPanel.worktreeConfig": "Per-task overrides for how this worktree is set up.",

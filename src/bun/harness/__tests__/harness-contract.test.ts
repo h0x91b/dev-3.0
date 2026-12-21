@@ -37,6 +37,7 @@ interface Turn {
 
 const SCENARIOS = [
 	"one-turn",
+	"handoff-summary",
 	"resume",
 	"handled-prompt",
 	"extension-tool",
@@ -156,6 +157,34 @@ describe("the built chunk", () => {
 });
 
 describe("§1: one turn, resume, handled input, park, cancel", () => {
+	it("summarizes only the selected terminal session without exposing tools or replaying it in a chat", () => {
+		const result = output<{ tools: string[][]; prompts: string[] }>("handoff-summary");
+		expect(result).toMatchObject({
+			complete: { state: "ready", summary: "done after 2 messages" },
+			partial: { state: "partial", summary: "done after 2 messages" },
+			wroteSession: false,
+			followUps: [{ summaries: 1, replayedSource: false }, { summaries: 1, replayedSource: false }],
+			visible: ["continue", "assistant", "second turn", "assistant"],
+		});
+		expect(result.prompts[0]).toContain("the selected pane");
+		expect(result.prompts.join(" ")).not.toContain("a different task");
+		expect(result.prompts.join(" ")).not.toMatch(/Nothing is\s+still running/);
+		expect(result.tools).toEqual([[], [], [], []]);
+	});
+
+	it("reports lost or invalid handoffs without passing error text or old prompts to the new agent", () => {
+		expect(output("handoff-summary")).toMatchObject({
+			disabled: { state: "failed", error: "cancelled" },
+			badPane: { state: "failed", error: "source" },
+			emptyPane: { state: "failed", error: "source" },
+			missing: { state: "failed", error: "source" },
+			badModel: { state: "failed", error: "model" },
+			toolAttempt: { state: "failed", error: "summary" },
+			cancelled: { state: "failed", error: "cancelled" },
+			removed: { state: "failed", error: "account" },
+		});
+	});
+
 	it("runs a turn to settle, with the task env reaching bash through the spawn hook", () => {
 		const turn = output<Turn>("one-turn");
 		expect(turn.result.outcome).toBe("settled");

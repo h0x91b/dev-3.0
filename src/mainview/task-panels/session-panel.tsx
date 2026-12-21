@@ -1,3 +1,4 @@
+import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranch } from "../../shared/types";
 import type { HarnessComposerChoice, HarnessConversation, HarnessUsage } from "../../shared/harness-conversation";
@@ -30,7 +31,7 @@ type Decision = { kind: "approval" } | { kind: "question"; toolCallId: string };
 
 /** The pending decision's card in this task's conversation, so a row can bring it into view. */
 function decisionCard(taskId: string, decision: Decision): HTMLElement | null {
-	const pane = document.querySelector(`[data-task-workspace="${CSS.escape(taskId)}"]`);
+	const pane = document.querySelector(`[data-task-workspace="${CSS.escape(harnessOwnerTaskId(taskId))}"]`);
 	const selector = decision.kind === "approval"
 		? `[data-testid="harness-approval"]`
 		: `[data-testid="harness-question"][data-tool-call-id="${CSS.escape(decision.toolCallId)}"]`;
@@ -50,14 +51,14 @@ export function revealDecision(taskId: string, decision: Decision): void {
  * A dev3 task's Session tab: what needs the user, whether the agent is busy, and what the
  * branch changed. Read-only. It loads only while it is the tab on screen.
  */
-export function SessionPanel({ task, project, presentation, openDiff }: TaskPanelProps) {
+export function SessionPanel({ taskId, task, project, presentation, openDiff }: TaskPanelProps) {
 	if (presentation !== "docked" || !task) return null;
-	return <SessionBody task={task} project={project} openDiff={openDiff} />;
+	return <SessionBody taskId={taskId} task={task} project={project} openDiff={openDiff} />;
 }
 
-function SessionBody({ task, project, openDiff }: { task: Task; project: Project | undefined; openDiff?: (request: TaskInlineDiffRequest) => void }) {
+function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task: Task; project: Project | undefined; openDiff?: (request: TaskInlineDiffRequest) => void }) {
 	const t = useT();
-	const { state, live, reload } = useHarnessConversation(task.projectId, task.id);
+	const { state, live, reload } = useHarnessConversation(task.projectId, taskId);
 	const conversation = state.status === "ready" ? state.conversation : null;
 	const running = !!conversation && runningRunIdOf(conversation, live) !== null;
 	const hasGit = !!project && taskHasGitBar(project, task);
@@ -65,7 +66,7 @@ function SessionBody({ task, project, openDiff }: { task: Task; project: Project
 	const openFile = openDiff && project ? (path: string) => openDiff(fileDiffRequest(task, project, path)) : undefined;
 	// A pending decision is the one thing to act on, so the summary never pushes it down.
 	const waitsOnUser = !!conversation && (!!waitingApproval(conversation) || !!conversation.question);
-	const since = conversation && <SinceSection taskId={task.id} conversation={conversation} files={files} />;
+	const since = conversation && <SinceSection taskId={taskId} conversation={conversation} files={files} />;
 
 	return (
 		<div className="h-full min-h-0 overflow-y-auto p-4" data-testid="session-panel">
@@ -74,11 +75,11 @@ function SessionBody({ task, project, openDiff }: { task: Task; project: Project
 				{state.status === "failed" ? (
 					<FailedLine message={t("sessionPanel.loadFailed")} onRetry={() => void reload()} />
 				) : (
-					<WaitingSection taskId={task.id} conversation={conversation} running={running} />
+					<WaitingSection taskId={taskId} conversation={conversation} running={running} />
 				)}
 				{waitsOnUser && since}
 				{hasGit && <FilesSection files={files} onOpen={openFile} />}
-				{conversation && <UsageSection projectId={task.projectId} taskId={task.id} choice={conversation.composer.choice} />}
+				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} />}
 			</div>
 		</div>
 	);

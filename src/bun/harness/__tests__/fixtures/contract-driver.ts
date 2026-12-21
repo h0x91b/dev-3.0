@@ -11,8 +11,10 @@
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { claudeTranscriptDir } from "../../../../shared/conversation-search-core";
+import type { Project, Task } from "../../../../shared/types";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { appendLedger, readLedger } from "../../ledger";
@@ -24,6 +26,7 @@ import { argsHash } from "../../approvals";
 import { findHarnessSessionFile, readHarnessTranscript, readHarnessUsage } from "../../transcript";
 import { readSessionHeaderVersion } from "../../versions";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
+import { DEV3_HOME } from "../../../paths";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import type { HarnessTurnChange } from "../../board";
 import { HarnessConversations } from "../../conversation";
@@ -697,6 +700,77 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const turn = await observe(worker, request());
 		await worker.terminate();
 		return turn;
+	},
+
+	async "handoff-summary"() {
+		const { prepareHarnessHandoff } = await import("../../../harness-handoff");
+		const { configureHarnessRuntime, harnessAccountWorker, stopAllHarnessWorkers } = await import("../../runner");
+		const { createHarnessAccountDir, defaultHarnessAccountsRoot, registerHarnessAccount, harnessAccount } = await import("../../accounts");
+		const root = defaultHarnessAccountsRoot();
+		if (!resolve(root).startsWith(resolve(workDir) + sep)) throw new Error("A handoff fixture needs isolated accounts");
+		const id = createHarnessAccountDir(root);
+		const dir = harnessAccountDir(root, id);
+		writeFileSync(join(dir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(dir, "settings.json"), JSON.stringify({ defaultProvider: "fake", defaultModel: "fake-text" }));
+		writeFileSync(join(dir, "auth.json"), JSON.stringify({ fake: { type: "api_key", key: "fake" } }));
+		registerHarnessAccount(id, "Local", root);
+		// Load the same worker and chunk as the other scenarios through the host's own runtime.
+		for (const [file, source] of [["workers/harness-worker.js", WORKER_PATH], ["harness/pi-sdk.js", chunkPath]]) {
+			const path = join(workDir, file);
+			mkdirSync(dirname(path), { recursive: true });
+			writeFileSync(path, `export * from ${JSON.stringify(pathToFileURL(source).href)};\n`);
+		}
+		const source = claudeTranscriptDir(join(workDir, "home", ".claude"), worktree);
+		mkdirSync(source, { recursive: true });
+		const sessionId = "44444444-4444-4444-8444-444444444444";
+		const write = (sessionId: string, text: string, extra = "") => writeFileSync(join(source, sessionId + ".jsonl"),
+			JSON.stringify({ type: "user", uuid: "u", sessionId, cwd: worktree, message: { role: "user", content: [{ type: "text", text }] } }) + "\n" + extra);
+		write(sessionId, "the selected pane");
+		write("55555555-5555-4555-8555-555555555555", "a different task");
+		const project = { id: "p", path: worktree } as Project;
+		const task = { id: "t", worktreePath: worktree, sessionState: { panes: [{ paneId: "%1", sessionId }] } } as Task;
+		const chat = { id: "chat", configId: "dev3-never-ask", accountId: id, accountLabel: "Local" };
+		setOwnHarnessEnabled(false);
+		const disabled = await prepareHarnessHandoff(project, task, chat);
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(workDir);
+		try {
+			const complete = await prepareHarnessHandoff(project, task, chat, "%1");
+			const badPane = await prepareHarnessHandoff(project, task, chat, "%2");
+			const emptyPane = await prepareHarnessHandoff(project, task, chat, "");
+			const badModel = await prepareHarnessHandoff(project, task, { ...chat, configId: "dev3-never-ask|model=fake/missing" });
+			const toolAttempt = await prepareHarnessHandoff(project, task, { ...chat, configId: "dev3-never-ask|model=fake/fake-bash" });
+			write(sessionId, "newer record", "{");
+			const partial = await prepareHarnessHandoff(project, task, chat);
+			const cancel = new AbortController();
+			const running = prepareHarnessHandoff(project, task, { ...chat, configId: "dev3-never-ask|model=fake/fake-slow" }, undefined, cancel.signal);
+			await waitFor(() => fake.requests.some((r) => r.model === "fake-slow"), "the handoff to reach the model");
+			cancel.abort();
+			const cancelled = await running;
+			const missing = await prepareHarnessHandoff(project, { ...task, sessionState: undefined }, chat);
+			const removed = await prepareHarnessHandoff(project, task, { ...chat, accountId: "removed" });
+			const summaries = fake.requests.slice();
+			const wroteSession = existsSync(harnessTaskDataDir(DEV3_HOME, project, task.id));
+			if (complete.state === "failed") throw new Error(complete.error);
+			const worker = harnessAccountWorker(await harnessAccount(id));
+			for (const prompt of ["continue", "second turn"]) {
+				const follow = request({ sessionId: "follow", prompt, model: { provider: "fake", id: "fake-text" }, handoffSummary: complete.summary });
+				await worker.runTurn(follow);
+			}
+			const transcript = await readHarnessTranscript(sessionDir, "follow");
+			return {
+				complete, disabled, badPane, emptyPane, badModel, toolAttempt, partial, cancelled, missing, removed, wroteSession,
+				tools: summaries.map((r) => r.tools),
+				prompts: summaries.map((r) => r.lastText),
+				followUps: fake.requests.slice(summaries.length).map((r) => ({
+					summaries: r.raw.join("\n").split(complete.summary).length - 1,
+					replayedSource: r.raw.some((entry) => entry.includes("the selected pane")),
+				})),
+				visible: transcript.messages.map((m) => m.role === "user" ? m.text : m.role),
+			};
+		} finally {
+			await stopAllHarnessWorkers("done");
+		}
 	},
 
 	/**

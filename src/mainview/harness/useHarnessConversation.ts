@@ -117,12 +117,20 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 	const [tools, setTools] = useState<Record<string, HarnessToolLive>>({});
 	const [liveStats, setLiveStats] = useState<HarnessLiveStats | null>(null);
 	const generation = useRef(0);
+	const lastPushedRun = useRef<string | null>(null);
 
 	const reload = useCallback(async () => {
 		const mine = ++generation.current;
+		const previousRun = lastPushedRun.current;
 		try {
 			const conversation = await api.request.getHarnessConversation({ projectId, taskId });
 			if (mine !== generation.current) return;
+			// Opening a tab or finishing its handoff can race a continuation. An older read
+			// supplies the transcript but must not clear a run and deltas already pushed.
+			if (lastPushedRun.current !== previousRun && lastPushedRun.current !== conversation.runningRunId) {
+				setState({ status: "ready", conversation: { ...conversation, runningRunId: null, runningMessage: null } });
+				return;
+			}
 			setState({ status: "ready", conversation });
 			setLive((current) => {
 				const { runningRunId, runningMessage, runningCompact } = conversation;
@@ -155,6 +163,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			const event = (e as CustomEvent<HarnessConversationEvent>).detail;
 			if (event.projectId !== projectId || event.taskId !== taskId) return;
 			if (event.kind === "turn-started") {
+				lastPushedRun.current = event.runId;
 				setEnded(null);
 				setLiveStats({ runId: event.runId, stats: null, receivedAt: performance.now() });
 				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), ...(event.images ? { images: event.images } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}), ...(event.question ? { question: event.question } : {}) });

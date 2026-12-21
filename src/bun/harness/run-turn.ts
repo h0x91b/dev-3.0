@@ -71,6 +71,7 @@ export interface HarnessTaskTurn {
 	/** Installed agent parts (the trusted tier); the worker drops them on someone else's code. */
 	trustedExtensions?: TrustedExtensionRef[];
 	appendSystemPrompt?: string[];
+	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;
 	defaultTools?: string[];
 	deadlines?: Partial<HarnessTurnDeadlines>;
@@ -179,6 +180,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(turn.approvals ? { approvals: true, ...(turn.liveConfirmMs ? { liveConfirmMs: turn.liveConfirmMs } : {}) } : {}),
 				...(decision ? { decision } : {}),
 				appendSystemPrompt: turn.appendSystemPrompt,
+				...(turn.handoffSummary ? { handoffSummary: turn.handoffSummary } : {}),
 				...(turn.responseStyle ? { responseStyle: turn.responseStyle } : {}),
 				...(question.note ? { questionNote: question.note } : {}),
 				defaultTools: turn.defaultTools,

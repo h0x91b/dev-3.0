@@ -1,5 +1,7 @@
 # The dev3 harness is a launch-time choice, not a kind of task
 
+Partly superseded on 2026-12-21 by `decisions/2026/12/21/same-task-harness-chats.md`. The + Agent dialog also offers dev3 as an independent chat on tmux tasks. The terminal launch identity remains intact.
+
 Status: **Accepted (the user's rulings, 2026-12-12).** Setting off = dev3 tasks hidden completely; the account is fixed
 per variant, the model may change mid-task like `/model`; no last-pick memory (parity); legacy tasks are imported once.
 

@@ -1,7 +1,7 @@
 import type { PrStatusNotice, PrWatchUntil } from "./pr-watch";
 import { parseGitHubPullRequestUrl } from "./pr-status";
 import { ID_PREFIX_MIN_LENGTH, type AgentMessageSource } from "./types";
-import { encodeAgentHandle } from "./agent-handle";
+import { chatAgentHandle, encodeAgentHandle } from "./agent-handle";
 import { formatPrRef, formatTaskRefFor, qualifyRefsFor } from "./task-refs";
 
 /**
@@ -70,7 +70,7 @@ export function wrapAgentMessage(
 	// were required.
 	if (shownSubject) lines.push(`<subject>${escapeXmlText(shownSubject)}</subject>`);
 	lines.push(
-		source.agent
+		source.chatId || source.agent
 			? `<reply-with>${agentReplyCommand({
 				target: {
 					id: source.taskId,
@@ -81,7 +81,7 @@ export function wrapAgentMessage(
 				},
 				fromProjectId: receiverProjectId,
 				quoted: "your reply",
-				agentHandle: senderAlone ? undefined : encodeAgentHandle(source.agent),
+				agentHandle: source.chatId ? chatAgentHandle(source.chatId) : source.agent && !senderAlone ? encodeAgentHandle(source.agent) : undefined,
 			})}</reply-with>`
 			: `<reply-unavailable>${escapeXmlText(source.agentUnavailable || REPLY_UNAVAILABLE_UNRECORDED)}</reply-unavailable>`,
 		"<message>",

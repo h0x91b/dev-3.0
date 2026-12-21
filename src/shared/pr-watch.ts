@@ -22,6 +22,8 @@ export interface PrWatch {
 	tipsAtSubscribe?: string[];
 	/** The agent process that subscribed; the message goes to its pane, never to a sibling's. */
 	author?: ScheduledMessageAuthor;
+	/** The subscribing dev3 conversation on a task that also has a terminal. */
+	chatId?: string;
 	/**
 	 * `--pr <N>` naming a PR that is not this task's own branch PR (a review target, a PR a
 	 * coordinator follows): polled by number, judged on GitHub's head, never the task's PR.

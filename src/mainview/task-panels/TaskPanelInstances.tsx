@@ -1,3 +1,4 @@
+import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { Project, Task } from "../../shared/types";
 import { useT } from "../i18n";
@@ -116,14 +117,15 @@ export default function TaskPanelInstances({ tasks, projects = [], diffTaskId, o
 		// A pinned panel has its own column, so the tab in front is picked among the others.
 		const pinnedId = getTaskDockPinnedSeat(taskId)?.panelId;
 		const active = resolveActiveTab(taskId, dockedPanelIds(dock).filter((id) => byId.has(id) && id !== pinnedId), dock.active);
-		const task = tasks.find((candidate) => candidate.id === taskId);
+		const ownerTaskId = harnessOwnerTaskId(taskId);
+		const task = tasks.find((candidate) => candidate.id === ownerTaskId);
 		const project = task ? projects.find((candidate) => candidate.id === task.projectId) : undefined;
 		for (const panelId of dock.open) {
 			const entry = byId.get(panelId);
 			if (!entry) continue;
 			const { presentation, seat } = presentationOf(taskId, panelId, active, dock.floating.includes(panelId));
 			instances.push(
-				<PanelInstance key={`${taskId}\u0000${panelId}`} taskId={taskId} task={task} project={project} entry={entry} presentation={presentation} seat={seat} parking={parking} openDiff={taskId === diffTaskId ? onOpenDiff : undefined} />,
+				<PanelInstance key={`${taskId}\u0000${panelId}`} taskId={taskId} task={task} project={project} entry={entry} presentation={presentation} seat={seat} parking={parking} openDiff={ownerTaskId === diffTaskId ? onOpenDiff : undefined} />,
 			);
 		}
 	}

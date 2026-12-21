@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { render, act, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import TerminalView, { type TerminalHandle, TERMINAL_SYNC_GATE_TIMEOUT_MS, _setRefitDebounceForTests, buildResizeDance, buildCursorMoveSequence, clearStaleSelectionOnWrite, normalizePastedText } from "../TerminalView";
@@ -486,6 +487,17 @@ describe("TerminalView – focus-on-type", () => {
 
 		expect(mockFocus).toHaveBeenCalledTimes(1);
 		expect(mockInput).toHaveBeenCalledWith("a", true);
+	});
+
+	it("never forwards a key to a terminal behind a conversation tab", async () => {
+		const user = userEvent.setup();
+		await renderAndSetup();
+		mockFocus.mockClear();
+		mockInput.mockClear();
+		document.querySelector<HTMLElement>("[data-terminal='true']")!.parentElement!.setAttribute("inert", "");
+		await user.keyboard("x");
+		expect(mockFocus).not.toHaveBeenCalled();
+		expect(mockInput).not.toHaveBeenCalled();
 	});
 
 	it("does nothing when an <input> has focus", async () => {
