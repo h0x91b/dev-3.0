@@ -309,6 +309,7 @@ interface HarnessComposerProps {
 	/** The task is hibernated: the composer offers Wake instead of sending. */
 	hibernated?: boolean;
 	onWake?: () => Promise<void>;
+	onMode: (mode: import("../../shared/dev3-agent").Dev3Mode) => Promise<void>;
 	/** A model for the next turns (null: the account's default); the account is fixed per variant. */
 	onModel: (model: HarnessModelRef | null) => Promise<void>;
 	/** An effort for the next turns (null: the account's default). */
@@ -330,7 +331,7 @@ interface HarnessComposerProps {
 }
 const NO_HISTORY: readonly HistoryPrompt[] = [];
 
-function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, dropRef, stopRef, history = NO_HISTORY }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onMode, onModel, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, dropRef, stopRef, history = NO_HISTORY }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => textDraft(taskId));
 	const [images, setImages] = useState<TrayImage[]>(() => attachmentDrafts.get(taskId)?.images ?? []);
@@ -1317,7 +1318,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						style={chatTextScaleStyle(textScale)}
 						data-testid="harness-composer-input"
 					/>
-					<div className={`flex min-w-0 items-center gap-1.5 ${COMPOSER_ROW_GAP}`}>
+					<div className={`flex min-w-0 items-center gap-1.5 ${COMPOSER_ROW_GAP} ${steering ? "flex-wrap" : ""}`}>
 						{choice && (
 							<>
 								<button
@@ -1355,6 +1356,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 									running={running}
 									disabled={!writable}
 									onOpen={loadModels}
+									mode={composer.mode}
+									modeLocked={composer.modeLocked}
+									onMode={onMode}
 									onModel={chooseModel}
 									onThinkingLevel={chooseThinkingLevel}
 									open={chipOpen}
@@ -1365,7 +1369,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						)}
 						{!choice && <span className="flex-1" />}
 						{steering ? (
-							<>
+							<div className={`ms-auto flex items-center gap-1.5 ${COMPOSER_ROW_GAP}`}>
 								<button
 									type="button"
 									onClick={() => void enqueue()}
@@ -1400,7 +1404,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								>
 									<HarnessIcon name="stopDisc" className="size-2.5 text-fg-2" />
 								</button>
-							</>
+							</div>
 						) : running ? (
 							<button
 								type="button"

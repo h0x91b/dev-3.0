@@ -4,7 +4,7 @@ import LaunchVariantsModal from "../LaunchVariantsModal";
 import { I18nProvider } from "../../i18n";
 import type { CodingAgent, GlobalSettings, Project, Task, TaskStatus, SystemMemorySnapshot } from "../../../shared/types";
 import type { AppAction } from "../../state";
-import { DEV3_AGENT } from "../../../shared/dev3-agent";
+import { DEV3_AGENT, DEV3_MODE_ASK_CHANGES } from "../../../shared/dev3-agent";
 
 vi.mock("../../rpc", () => ({
 	api: {
@@ -136,12 +136,14 @@ function renderModal(
 		task?: Task;
 		onGlobalSettingsChange?: (settings: GlobalSettings) => void;
 		agents?: CodingAgent[];
+		mode?: "spawn" | "addAttempts";
 	},
 ) {
 	return render(
 		<I18nProvider>
 			<LaunchVariantsModal
 				task={opts?.task ?? baseTask}
+				mode={opts?.mode}
 				project={project}
 				targetStatus={opts?.targetStatus ?? "in-progress"}
 				agents={opts?.agents ?? agents}
@@ -933,13 +935,48 @@ describe("LaunchVariantsModal — coordinator on dev3", () => {
 		mockedApi.request.listHarnessAccounts.mockResolvedValue({ accounts: [{ id: "acct-work", label: "Work", signIns: [{ provider: "anthropic", type: "oauth" }], createdAt: 1 }], defaultId: "acct-work" } as never);
 	});
 
-	it("preselects dev3 in Ask before changing tools while it is offered, and the coordinator preset when it is not", () => {
+	it("preselects dev3 in Bypass permissions while it is offered, and the coordinator preset when it is not", () => {
 		const { unmount } = renderModal(makeProject(), { globalSettings: makeGlobalSettings({ ...preset, experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT, codexAgent], task: coordinator });
 		expect(getSelectedText(getHarnessButtons()[0])).toBe("dev3 Agent");
-		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changing tools");
+		expect(getSelectedText(getModeButtons()[0])).toBe("Bypass permissions");
 		unmount();
 		renderModal(makeProject(), { globalSettings: makeGlobalSettings(preset), task: coordinator });
 		expect(getSelectedText(getModelButtons()[0])).toBe("Opus 4.8");
+	});
+
+	it("launches a native coordinator in the mode explicitly picked by the user", async () => {
+		const user = userEvent.setup();
+		mockedApi.request.getAgentLiveModels.mockResolvedValue({
+			status: "resolved", models: [{ selector: "fake/demo", provider: "fake", id: "demo", name: "Demo model", thinkingLevels: [] }],
+		});
+		mockedApi.request.spawnVariants.mockResolvedValue([]);
+		renderModal(makeProject(), { globalSettings: makeGlobalSettings({ experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT], task: coordinator });
+		await waitFor(() => expect(getSelectedText(getModelButtons()[0])).toBe("Demo model"));
+		expect(getSelectedText(getModeButtons()[0])).toBe("Bypass permissions");
+		await selectOption(user, getModeButtons()[0], "Ask before changes");
+		await user.click(screen.getByRole("button", { name: "Launch" }));
+		expect(mockedApi.request.spawnVariants).toHaveBeenCalledWith(expect.objectContaining({
+			variants: [expect.objectContaining({ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=fake/demo" })],
+		}));
+	});
+
+	it("keeps a native coordinator's explicit Ask setting on retry", () => {
+		renderModal(makeProject(), {
+			mode: "addAttempts", agents: [claudeAgent, DEV3_AGENT],
+			task: { ...coordinator, agentId: DEV3_AGENT.id, configId: DEV3_MODE_ASK_CHANGES },
+		});
+		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changes");
+	});
+
+	it("keeps foreign code on Ask even after switching agents", async () => {
+		const user = userEvent.setup();
+		renderModal(makeProject(), { agents: [claudeAgent, DEV3_AGENT], task: { ...coordinator, foreignCode: true } });
+		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changes");
+		await selectOption(user, getHarnessButtons()[0], "Claude");
+		await selectOption(user, getHarnessButtons()[0], "dev3 Agent");
+		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changes");
+		await user.click(getModeButtons()[0]);
+		expect(screen.getByRole("option", { name: /Bypass permissions/ })).toHaveAttribute("aria-disabled", "true");
 	});
 
 	it("brings back the coordinator preset when the row switches to its terminal agent, and launches the visible pick", async () => {

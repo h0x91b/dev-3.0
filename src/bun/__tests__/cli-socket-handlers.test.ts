@@ -815,6 +815,11 @@ describe("agent.spawn window", () => {
 });
 
 describe("handleRequest dispatch", () => {
+	it("keeps native chat permission changes out of the agent socket", async () => {
+		const response = await handleRequest(makeRequest("setHarnessMode", { taskId: "t", projectId: "p", mode: "dev3-never-ask" }));
+		expect(response).toMatchObject({ ok: false, error: "Unknown method: setHarnessMode" });
+	});
+
 	it("returns error for unknown method", async () => {
 		const resp = await handleRequest(makeRequest("unknown.method"));
 		expect(resp.ok).toBe(false);

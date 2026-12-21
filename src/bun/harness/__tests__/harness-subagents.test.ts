@@ -183,6 +183,15 @@ describe("subagentRequest", () => {
 		else expect(request[key]).not.toEqual(PARENT[key]);
 	});
 
+	it("shares a live policy with children already started and those launched after a change", () => {
+		const approvals = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+		const parent = { ...PARENT, approvals };
+		const child = subagentRequest(parent, 1, { task: "t" }, undefined, undefined);
+		Atomics.store(approvals, 0, 1);
+		expect(child.approvals).toBe(approvals);
+		expect(subagentRequest(parent, 2, { task: "t" }, undefined, undefined).approvals).toBe(approvals);
+	});
+
 	it("asks live for as long as the parent does, and not at all when approvals are off", () => {
 		expect(request.liveConfirmMs).toBe(120_000);
 		const off = subagentRequest({ ...PARENT, approvals: false }, 1, { task: "t" }, undefined, undefined);

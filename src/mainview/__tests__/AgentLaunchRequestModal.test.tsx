@@ -964,6 +964,19 @@ describe("AgentLaunchRequestModal — dev3", () => {
 		} as never);
 	});
 
+	it("keeps the suggested model and forces Ask for foreign code", async () => {
+		const user = userEvent.setup();
+		const { onRespond } = renderModal(makeRequest({
+			foreignCode: true, suggested: { agentId: "builtin-dev3", configId: "dev3-never-ask|model=fake/demo" },
+		}));
+		const accept = screen.getByTestId("agent-launch-accept");
+		await waitFor(() => expect(accept).toBeEnabled());
+		await user.click(accept);
+		expect(onRespond).toHaveBeenCalledWith(true, expect.objectContaining({
+			variants: [{ agentId: "builtin-dev3", configId: "dev3-ask-changes|model=fake/demo" }],
+		}));
+	});
+
 	it("starts a task launch on the dev3 launch default", async () => {
 		const user = userEvent.setup();
 		const { onRespond } = renderModal();

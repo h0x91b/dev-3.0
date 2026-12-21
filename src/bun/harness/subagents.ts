@@ -179,7 +179,7 @@ export function subagentRequest(
 		// The hard limit holds for a child's session too; it gets no soft-limit words, having no context tools.
 		...(parent.contextLimits ? { contextLimits: parent.contextLimits } : {}),
 		// A child asks live through the parent's card; unanswered, its batch parks, which for a one-shot child means not run.
-		...(parent.approvals ? { approvals: true, ...(parent.liveConfirmMs ? { liveConfirmMs: parent.liveConfirmMs } : {}) } : {}),
+		...(parent.approvals ? { approvals: parent.approvals, ...(parent.liveConfirmMs ? { liveConfirmMs: parent.liveConfirmMs } : {}) } : {}),
 		subagent: {
 			role: params.role ?? "worker",
 			...(parentSessionFile ? { parentSession: relative(sessionDir, parentSessionFile) } : {}),

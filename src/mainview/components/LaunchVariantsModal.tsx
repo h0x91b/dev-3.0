@@ -3,7 +3,7 @@ import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task, Task
 import { getTaskTitle, hasGitWorkflow, isCoordinatorTask } from "../../shared/types";
 import { isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { coordinatorDialogDefault, coordinatorLaunchDefault } from "../../shared/coordinator-launch";
-import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, applyLaunchRestrictions, launchDefault, parseDev3ConfigId } from "../../shared/dev3-agent";
 import type { ScheduleMode } from "../../shared/schedule";
 import { launchFailureHintKey } from "../../shared/launch-failure";
 import { isAgentNotInstalledError } from "../../shared/agent-install";
@@ -83,7 +83,7 @@ function LaunchVariantsModal({
 	function makeDefaultVariant(): VariantRow {
 		// Coordinators start on dev3 while it is offered, else their own preset; everything else on the global default, then the first agent.
 		const coordinator = isCoordinatorTask(task)
-			? coordinatorDialogDefault(agents, globalSettings, agents.some((agent) => agent.id === DEV3_AGENT_ID))
+			? coordinatorDialogDefault(agents, globalSettings, agents.some((agent) => agent.id === DEV3_AGENT_ID), task)
 			: null;
 		const fallback = launchDefault(globalSettings, globalSettings.experimentalOwnHarness === true);
 		let agentId: string | null = coordinator?.agentId ?? fallback.agentId ?? null;
@@ -127,13 +127,13 @@ function LaunchVariantsModal({
 		const configId = sandboxBypass?.id ?? normalConfigId;
 		// On retry (addAttempts) seed the source task's account so the attempt
 		// re-runs under the same one; a fresh todo has none → the default preselect.
-		return {
+		return applyLaunchRestrictions({
 			agentId,
 			configId,
 			accountId: task.accountId,
 			bedrockProfile: task.bedrockProfile,
 			...(isHarnessThinkingLevel(task.harnessThinkingLevel) ? { harnessThinkingLevel: task.harnessThinkingLevel } : {}),
-		};
+		}, task.foreignCode);
 	}
 
 	const [variants, setVariants] = useState<VariantRow[]>(() => [makeDefaultVariant()]);
@@ -249,7 +249,7 @@ function LaunchVariantsModal({
 
 	/** A coordinator switched back to its own terminal agent gets the coordinator preset, not that agent's generic default. */
 	function withCoordinatorPreset(variant: VariantRow, next: { agentId: string | null; configId: string | null }) {
-		if (!isCoordinatorTask(task) || next.agentId === variant.agentId) return next;
+		if (!isCoordinatorTask(task) || next.agentId === variant.agentId || next.agentId === DEV3_AGENT_ID) return next;
 		const preset = coordinatorLaunchDefault(agents, globalSettings);
 		return preset && preset.agentId === next.agentId ? { ...next, configId: preset.configId } : next;
 	}
@@ -529,6 +529,7 @@ function LaunchVariantsModal({
 									agents={agents}
 									agentId={variant.agentId}
 									configId={variant.configId}
+									foreignCode={task.foreignCode}
 									agentAvailability={agentAvailability}
 									onChange={(next) => updateVariant(index, withCoordinatorPreset(variant, next))}
 									accountId={variant.accountId}

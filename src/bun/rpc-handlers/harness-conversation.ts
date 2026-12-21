@@ -8,7 +8,7 @@ import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, Harness
 import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
-import { isDev3Variant } from "../../shared/dev3-agent";
+import { type Dev3Mode, isDev3Variant } from "../../shared/dev3-agent";
 import { dev3FallbackAccount } from "../../shared/harness-accounts";
 import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
 import { chunkPiVersion } from "../harness/account-worker";
@@ -51,14 +51,14 @@ async function loadHarnessTask(ids: { projectId: string; taskId: string }): Prom
 	return { project, task: chatId ? conversationTask(owner, chatId) : owner };
 }
 
-async function saveChoice(ids: { projectId: string; taskId: string }, patch: Partial<Pick<Task, "configId" | "harnessThinkingLevel" | "accountId" | "accountLabel">>) {
+async function saveChoice(ids: { projectId: string; taskId: string }, patch: Partial<Pick<Task, "harnessThinkingLevel" | "accountId" | "accountLabel">>) {
 	const { project } = await loadHarnessTask(ids);
 	if (!harnessChatId(ids.taskId)) {
 		await data.updateTask(project, ids.taskId, patch);
 		return;
 	}
 	await updateChat(project, ids.taskId, (chat) => ({
-		...chat, configId: patch.configId ?? chat.configId, accountId: patch.accountId ?? chat.accountId,
+		...chat, accountId: patch.accountId ?? chat.accountId,
 		accountLabel: patch.accountLabel ?? chat.accountLabel,
 		...("harnessThinkingLevel" in patch ? { harnessThinkingLevel: patch.harnessThinkingLevel } : {}),
 	}));
@@ -89,6 +89,7 @@ const defaultDeps: ConversationDeps = {
 	turnStatus: async (ids, change) => (await import("../harness-turn-status")).applyHarnessTurnChange(ids, change),
 	reconcile: async (ids) => (await import("../harness-turn-status")).reconcileHarnessTask(ids),
 	turnContext: async (ids) => (await import("../harness-turn-context")).harnessTurnContext(ids),
+	reloadTask: async (ids) => (await harnessTask(ids)).task,
 	liveTask: async (ids) => {
 		const { task } = await loadHarnessTask(ids);
 		const id = harnessChatId(task.id);
@@ -97,7 +98,20 @@ const defaultDeps: ConversationDeps = {
 	},
 	dropped: (ids, drop) => log.warn("Dropped a harness inbox file that can never be sent", { taskId: ids.taskId.slice(0, 8), ...drop }),
 	// Lazy, like the board moves: tests mock these modules partially, and a top-level import breaks them.
-	saveConfigId: (ids, configId) => saveChoice(ids, { configId }),
+	async saveConfigId(ids, change) {
+		const { project } = await loadHarnessTask(ids);
+		const chatId = harnessChatId(ids.taskId);
+		if (chatId) {
+			const owner = await updateChat(project, ids.taskId, (chat, task) => ({ ...chat, configId: change(conversationTask(task, chatId)) }));
+			return conversationTask(owner, chatId);
+		}
+		const { task } = await data.updateTaskWith(project, ids.taskId, (current) => {
+			if (!isDev3Variant(current)) throw new Error("Only a harness task has a conversation");
+			return { updates: { configId: change(current) }, result: null };
+		});
+		getPushMessage()?.("taskUpdated", { projectId: project.id, task });
+		return task;
+	},
 	saveThinkingLevel: (ids, level) => saveChoice(ids, { harnessThinkingLevel: level }),
 	saveAccount: (ids, account) => saveChoice(ids, account),
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
@@ -237,6 +251,10 @@ export const harnessConversationHandlers = {
 	async setHarnessModel(params: { projectId: string; taskId: string; model: HarnessModelRef | null }) {
 		const { project, task } = await harnessTask(params);
 		return conversations.setModel(project, task, params.model ?? null);
+	},
+	async setHarnessMode(params: { projectId: string; taskId: string; mode: Dev3Mode }) {
+		const { project, task } = await harnessTask(params);
+		return conversations.setMode(project, task, params.mode);
 	},
 	async setHarnessThinkingLevel(params: { projectId: string; taskId: string; level: HarnessThinkingLevel | null }) {
 		const { project, task } = await harnessTask(params);

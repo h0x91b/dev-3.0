@@ -7,7 +7,7 @@ import { subscribeTaskTerminalFocus } from "../../terminal-focus-request";
 import type { CodingAgent, GlobalSettings, Project, Task } from "../../../shared/types";
 import type { TaskPaneState } from "../../../shared/task-panes";
 import { PANE_STATE_EVENT } from "../../pane-state-bus";
-import { DEV3_AGENT, DEV3_MODE_ASK_CHANGES } from "../../../shared/dev3-agent";
+import { DEV3_AGENT, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../../shared/dev3-agent";
 
 const claudeAgent: CodingAgent = {
 	id: "builtin-claude",
@@ -761,13 +761,29 @@ describe("SpawnAgentModal — Migrate to dev3", () => {
 		mockedApi.request.addHarnessChat.mockResolvedValue({ chatId: "qa-chat" });
 	});
 
-	it("has no harness choice, proposes Ask before changing tools, and migrates with one click into a marked handoff", async () => {
+	it.each([baseTask, { ...coordinator, foreignCode: true }])("leaves ordinary and foreign migrations on Ask ($taskType)", async (task) => {
+		renderMigrate(task);
+		expect(await screen.findByRole("combobox", { name: "Mode" })).toHaveTextContent("Ask before changes");
+	});
+
+	it("migrates with an explicit Ask choice", async () => {
+		const user = userEvent.setup();
+		renderMigrate();
+		await user.click(await screen.findByRole("combobox", { name: "Mode" }));
+		await user.click(screen.getByRole("option", { name: "Ask before changes" }));
+		await user.click(screen.getByRole("button", { name: "Migrate to dev3 Agent" }));
+		await vi.waitFor(() => expect(mockedApi.request.addHarnessChat).toHaveBeenCalledWith(expect.objectContaining({
+			configId: DEV3_MODE_ASK_CHANGES, migrate: true,
+		})));
+	});
+
+	it("has no harness choice, proposes Bypass permissions for coordinators, and migrates with one click into a marked handoff", async () => {
 		const user = userEvent.setup();
 		const close = vi.fn();
 		renderMigrate(coordinator, close);
 		expect(await screen.findByRole("heading", { name: "Migrate to dev3 Agent" })).toBeInTheDocument();
 		expect(await screen.findByRole("combobox", { name: "Model" })).toBeInTheDocument();
-		expect(screen.getByRole("combobox", { name: "Mode" })).toBeInTheDocument();
+		expect(screen.getByRole("combobox", { name: "Mode" })).toHaveTextContent("Bypass permissions");
 		expect(screen.queryByRole("combobox", { name: "Harness" })).toBeNull();
 		const submit = await screen.findByRole("button", { name: "Migrate to dev3 Agent" });
 		await vi.waitFor(() => expect(submit).toBeEnabled());
@@ -775,7 +791,7 @@ describe("SpawnAgentModal — Migrate to dev3", () => {
 		await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
 		expect(mockedApi.request.addHarnessChat).toHaveBeenCalledOnce();
 		expect(mockedApi.request.addHarnessChat).toHaveBeenCalledWith(expect.objectContaining({
-			taskId: "t1", handoff: true, migrate: true, configId: DEV3_MODE_ASK_CHANGES,
+			taskId: "t1", handoff: true, migrate: true, configId: DEV3_MODE_NEVER_ASK,
 		}));
 		expect(mockedApi.request.spawnAgentInTask).not.toHaveBeenCalled();
 	});

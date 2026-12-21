@@ -805,7 +805,7 @@ export function startHarnessTurn(
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => {
 							parked = bindParkedMcp(calls, mcp?.launches ?? []);
 							holdAgentSteers();
-						}, confirm, validateArgs) }] : []),
+						}, confirm, validateArgs, request.approvals) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				// A subagent answers its parent, never the user: it gets no style.
 				...(request.handoffSummary && !request.subagent ? [{ name: "dev3-handoff", factory: handoffContext(request.handoffSummary) }] : []),

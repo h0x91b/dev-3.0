@@ -1,5 +1,7 @@
 # Coordinators default to dev3 and migrate in place
 
+> Partly superseded on 2026-12-21 by `decisions/2026/12/21/chat-permissions.md`. New and migrated native coordinators default to Bypass where allowed.
+
 ## Context
 
 With Own harness on, a new coordinator should start on dev3, and a running terminal coordinator needs a visible way to move to dev3 without losing its card, worktree, panes or role. Unattended starts must not change agent or permissions behind the user's back.

@@ -78,8 +78,8 @@ export interface HarnessTurnRequest {
 	defaultTools?: string[];
 	/** The newest pi version the task's ledger names (D2): a newer one than ours refuses the turn. */
 	newestLedgerPiVersion?: string;
-	/** The user asks to approve tool calls that can change things (H4b-2a): such a call parks its batch. */
-	approvals?: boolean;
+	/** Fixed for a standalone turn. A chat shares one atomic flag with its worker and children for the duration of a turn. */
+	approvals?: boolean | Int32Array;
 	/** With approvals on, a gated batch first waits this long for the user's answer inside the turn, then parks (H4b-2b). */
 	liveConfirmMs?: number;
 	/** What becomes of the batch the last turn parked, as the host decided it after its checks. */

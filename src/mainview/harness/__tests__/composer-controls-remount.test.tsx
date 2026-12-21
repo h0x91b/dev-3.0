@@ -22,6 +22,7 @@ const chip = (open: SettingsChipOpen | null) => (
 			running={false}
 			disabled={false}
 			onOpen={vi.fn()}
+			onMode={vi.fn()}
 			onModel={vi.fn()}
 			onThinkingLevel={vi.fn()}
 			open={open}
