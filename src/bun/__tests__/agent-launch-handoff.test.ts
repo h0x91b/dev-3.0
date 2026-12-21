@@ -47,7 +47,7 @@ vi.mock("../git", () => ({
 import { wrapAgentMessage } from "../../shared/agent-message-envelope";
 import { AGENT_MESSAGE_SPILL_THRESHOLD_BYTES, type Task } from "../../shared/types";
 import { buildHandoffMessage, deliverLaunchHandoff, HANDOFF_SUBJECT } from "../agent-launch-handoff";
-import { queueHarnessLaunchPrompt } from "../harness-launch-prompt";
+import { queueHarnessLaunchPrompt, takeLaunchPrompt } from "../harness-launch-prompt";
 import { noteAgentExited, noteAgentLaunched, noteAgentSessionStarted, resetAgentSessionRecordsForTests } from "../agent-session-receipts";
 
 const project = { id: "p1", path: "/tmp/proj" };
@@ -774,10 +774,25 @@ describe("deliverLaunchHandoff — a dev3 variant", () => {
 		boot({ preparingPolls: 2, settleAtPoll: 3 });
 		await expect(run()).resolves.toBe(false);
 		expect(handoffCalls()).toHaveLength(0);
-		expect(applyHarnessTurnChange).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(applyHarnessTurnChange).toHaveBeenCalledTimes(1));
 		expect(launcherCalls()).toHaveLength(1);
 		expect(launcherCalls()[0]![1]).toContain("description could not be sent");
 		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ level: "error", message: expect.stringContaining("description could not be sent") }));
+	});
+
+	it("abandons as restarted when a retry puts the task into a new preparation run, and releases the first run", async () => {
+		let polls = 0;
+		getTask.mockImplementation(async () => {
+			polls += 1;
+			return dev3Task({ preparing: true, runtimeState: { runtime: "preparing", runId: polls === 1 ? "r1" : "r2" } });
+		});
+		await expect(run()).resolves.toBe(false);
+		expect(polls).toBe(2);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]![1]).toContain("was restarted");
+		await queueHarnessLaunchPrompt(dev3Task() as unknown as Task, { runId: "r1", withDescription: true });
+		expect(takeLaunchPrompt("r1"), "released, so a late settle stores nothing").toBeNull();
 	});
 
 	it("counts the ceiling from the end of a long preparation", async () => {

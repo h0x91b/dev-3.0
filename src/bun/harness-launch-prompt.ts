@@ -43,12 +43,10 @@ async function sendLaunchPrompt(task: Task, withDescription: boolean): Promise<L
 	} catch (error) {
 		const reason = `The task's description could not be sent to its agent: ${String((error as Error)?.message ?? error)}`;
 		log.warn("Could not queue a dev3 variant's description", { taskId: task.id.slice(0, 8), error: String(error) });
-		try {
-			const { applyHarnessTurnChange } = await import("./harness-turn-status");
-			await applyHarnessTurnChange({ projectId: task.projectId, taskId: task.id }, { kind: "ended", outcome: "error", error: reason });
-		} catch (statusError) {
-			log.warn("Could not mark a dev3 variant's unsent description", { taskId: task.id.slice(0, 8), error: String(statusError) });
-		}
+		// Not awaited: the card move goes through the lifecycle actor that is running this effect.
+		void import("./harness-turn-status")
+			.then(({ applyHarnessTurnChange }) => applyHarnessTurnChange({ projectId: task.projectId, taskId: task.id }, { kind: "ended", outcome: "error", error: reason }))
+			.catch((statusError) => log.warn("Could not mark a dev3 variant's unsent description", { taskId: task.id.slice(0, 8), error: String(statusError) }));
 		return "failed";
 	}
 }

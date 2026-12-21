@@ -140,8 +140,9 @@ async function pollForHandoff(opts: HandoffOptions, armed: { runId: string | nul
 					// Its preparation runs the setup script, so the ceiling counts from the preparation's end.
 					ceilingFrom = now();
 					const runId = task.runtimeState?.runId;
-					if (runId && runId !== armed.runId) {
-						if (armed.runId) releaseLaunchPrompt(armed.runId);
+					// Bound to the first run seen: a different one is a cancel and retry, and the note is meant for the gone run.
+					if (runId && armed.runId && runId !== armed.runId) return await abandon(project, task, opts, { kind: "restarted" });
+					if (runId && !armed.runId) {
 						armLaunchPrompt(runId);
 						armed.runId = runId;
 					}

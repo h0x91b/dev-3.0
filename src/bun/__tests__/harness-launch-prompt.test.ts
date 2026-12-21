@@ -55,7 +55,7 @@ describe("launch prompt outcome of an armed run", () => {
 		enqueueHarnessPrompt.mockRejectedValue(new Error("too long"));
 		armLaunchPrompt("failed-run");
 		await queueHarnessLaunchPrompt(task("Do the thing"), { runId: "failed-run", withDescription: true });
-		expect(applyHarnessTurnChange).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(applyHarnessTurnChange).toHaveBeenCalledTimes(1));
 		expect(takeLaunchPrompt("failed-run")).toBe("failed");
 	});
 
@@ -65,6 +65,15 @@ describe("launch prompt outcome of an armed run", () => {
 		armLaunchPrompt("failed-run-2");
 		await queueHarnessLaunchPrompt(task("Do the thing"), { runId: "failed-run-2", withDescription: true });
 		expect(takeLaunchPrompt("failed-run-2")).toBe("failed");
+	});
+
+	it("is failed without waiting for the card move, which runs behind the lifecycle actor of this very effect", async () => {
+		enqueueHarnessPrompt.mockRejectedValue(new Error("too long"));
+		applyHarnessTurnChange.mockReturnValue(new Promise(() => {}));
+		armLaunchPrompt("stuck-run");
+		await queueHarnessLaunchPrompt(task("Do the thing"), { runId: "stuck-run", withDescription: true });
+		expect(takeLaunchPrompt("stuck-run")).toBe("failed");
+		await vi.waitFor(() => expect(applyHarnessTurnChange).toHaveBeenCalledTimes(1));
 	});
 
 	it("is consumed by take", async () => {
