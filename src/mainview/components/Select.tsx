@@ -323,6 +323,7 @@ function Select({
 	onOpen,
 	searchable,
 	inlineSearch,
+	matchOn = "labelAndValue",
 	allowCustom,
 	placeholder,
 	searchPlaceholder,
@@ -353,6 +354,9 @@ function Select({
 	/** The field itself is a text input: typing in it filters the list, which
 	 *  then holds only the results. Replaces the in-panel filter field. */
 	inlineSearch?: boolean;
+	/** What a typed query matches. Use `label` when values are opaque ids
+	 *  (UUIDs): matching those lists rows whose names never contain the query. */
+	matchOn?: "label" | "labelAndValue";
 	/** Let the typed text commit as the value, so a list the app shipped never
 	 *  caps what the user can enter (model ids, modes, budgets). */
 	allowCustom?: boolean;
@@ -396,7 +400,8 @@ function Select({
 		? { value, label: value, custom: true }
 		: undefined;
 	const trimmed = query.trim();
-	const filtered = withSearch && trimmed ? options.filter((o) => looseIncludes(`${o.label} ${o.value}`, trimmed)) : options;
+	const matchText = (o: SelectOption) => (matchOn === "label" ? o.label : `${o.label} ${o.value}`);
+	const filtered = withSearch && trimmed ? options.filter((o) => looseIncludes(matchText(o), trimmed)) : options;
 	const typedIsNew = !!(allowCustom && trimmed) &&
 		!options.some((o) => o.value === trimmed || o.label.toLowerCase() === trimmed.toLowerCase());
 	const rowOptions: SelectOption[] = [
@@ -405,6 +410,8 @@ function Select({
 		...(typedIsNew ? [{ value: trimmed, label: customOptionLabel ? customOptionLabel(trimmed) : trimmed, custom: true }] : []),
 	];
 	const selectedIndex = rowOptions.findIndex((o) => o.value === value);
+	/** Where the selection sits once the query is empty again. */
+	const unfilteredSelectedIndex = (currentCustom ? [currentCustom, ...options] : options).findIndex((o) => o.value === value);
 	const selected = declared ?? currentCustom;
 
 	function openList(index = selectedIndex === -1 ? 0 : selectedIndex) {
@@ -439,8 +446,11 @@ function Select({
 	function handleInlineChange(text: string) {
 		setQuery(text);
 		setTyped(true);
-		// Same rule as the in-panel field: a creatable list highlights nothing while typing.
-		setActiveIndex(allowCustom ? -1 : 0);
+		// An emptied field highlights the selection again, so Enter keeps it
+		// instead of taking the first row. While typing, the in-panel rule
+		// applies: a creatable list highlights nothing.
+		if (!text.trim()) setActiveIndex(unfilteredSelectedIndex);
+		else setActiveIndex(allowCustom ? -1 : 0);
 		if (!open) {
 			setOpen(true);
 			onOpen?.();
@@ -458,6 +468,8 @@ function Select({
 			case "Enter":
 				e.preventDefault();
 				if (!open) return openList();
+				// Emptied field, nothing highlighted: keep the current value.
+				if (!trimmed && activeIndex === -1) return setOpen(false);
 				commitFromQuery();
 				return;
 			case "Tab":

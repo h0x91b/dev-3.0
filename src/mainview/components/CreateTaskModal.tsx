@@ -735,6 +735,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 							}))}
 							onChange={handleProjectChange}
 							inlineSearch
+							matchOn="label"
 							searchPlaceholder={t("createTask.projectSearch")}
 							emptyLabel={t("createTask.projectNoMatch")}
 						/>
