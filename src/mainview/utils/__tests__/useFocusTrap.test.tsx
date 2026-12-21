@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { registerOverlayLayer } from "../overlay-layers";
 import { useFocusTrap } from "../useFocusTrap";
@@ -186,6 +186,100 @@ describe("useFocusTrap", () => {
 	// A portalled dropdown / popover is a sibling of the dialog on document.body,
 	// so without the overlay-layer stack the trap pulled focus straight back into
 	// the dialog and the panel's rows were unreachable by keyboard.
+	// WebKit without macOS Full Keyboard Access skips buttons on Tab, so a native move
+	// the trap let through can jump past its first/last and out of the dialog. These
+	// tests play the browser: the Tab keydown goes through, then focus lands outside.
+	describe("when the browser's own Tab order leaves the dialog", () => {
+		function withOutside() {
+			const outside = document.createElement("input");
+			outside.setAttribute("aria-label", "outside");
+			document.body.appendChild(outside);
+			return { outside, cleanup: () => document.body.removeChild(outside) };
+		}
+
+		it("wraps a Shift+Tab that escaped to the last focusable", () => {
+			const { outside, cleanup } = withOutside();
+			render(<Dialog />);
+			const middle = screen.getByText("middle");
+			middle.focus();
+
+			fireEvent.keyDown(middle, { key: "Tab", shiftKey: true });
+			outside.focus();
+
+			expect(document.activeElement).toBe(screen.getByText("last"));
+			cleanup();
+		});
+
+		it("wraps a Tab that escaped to the first focusable", () => {
+			const { outside, cleanup } = withOutside();
+			render(<Dialog />);
+			const middle = screen.getByText("middle");
+			middle.focus();
+
+			fireEvent.keyDown(middle, { key: "Tab" });
+			outside.focus();
+
+			expect(document.activeElement).toBe(screen.getByText("first"));
+			cleanup();
+		});
+
+		it("does not let the outside element see the escaped focus", () => {
+			const { outside, cleanup } = withOutside();
+			const onFocusIn = vi.fn();
+			outside.addEventListener("focusin", onFocusIn);
+			render(<Dialog />);
+			const middle = screen.getByText("middle");
+			middle.focus();
+
+			fireEvent.keyDown(middle, { key: "Tab" });
+			outside.focus();
+
+			expect(onFocusIn).not.toHaveBeenCalled();
+			cleanup();
+		});
+
+		it("pulls focus back when the Tab left the page entirely", async () => {
+			render(<Dialog />);
+			const middle = screen.getByText("middle");
+			middle.focus();
+
+			fireEvent.keyDown(middle, { key: "Tab", shiftKey: true });
+			middle.blur();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+
+			expect(document.activeElement).toBe(screen.getByText("last"));
+		});
+
+		it("leaves focus that moved outside without a Tab alone", () => {
+			const { outside, cleanup } = withOutside();
+			render(<Dialog />);
+			screen.getByText("middle").focus();
+
+			outside.focus();
+
+			expect(document.activeElement).toBe(outside);
+			cleanup();
+		});
+
+		it("leaves a Tab into an open portalled panel alone", () => {
+			const panel = document.createElement("div");
+			panel.innerHTML = `<input aria-label="panel field">`;
+			document.body.appendChild(panel);
+			const unregister = registerOverlayLayer(panel, () => {}, { passive: true });
+			render(<Dialog />);
+			const middle = screen.getByText("middle");
+			middle.focus();
+
+			fireEvent.keyDown(middle, { key: "Tab" });
+			const field = panel.querySelector("input") as HTMLInputElement;
+			field.focus();
+
+			expect(document.activeElement).toBe(field);
+			unregister();
+			document.body.removeChild(panel);
+		});
+	});
+
 	describe("with an open portalled panel", () => {
 		function renderWithPanel(rowsTabbable: boolean, passive = false) {
 			const panel = document.createElement("div");

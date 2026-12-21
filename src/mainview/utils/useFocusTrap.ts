@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
-import { getTabbableOverlayLayerElements } from "./overlay-layers";
+import { getOverlayLayerElements, getTabbableOverlayLayerElements } from "./overlay-layers";
 
 /**
  * Selector for natively-focusable / tabbable elements. Mirrors the common
@@ -139,8 +139,50 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
 			container.focus();
 		}
 
+		// The wrap target for a Tab the trap let through natively, while it is in flight.
+		let nativeTab: { shift: boolean } | null = null;
+
+		/** Focus outside this dialog that belongs to nobody else: no open panel, no other trap. */
+		function escaped(el: Element | null): boolean {
+			if (!container || !el || container.contains(el)) return false;
+			if (getOverlayLayerElements().some((layer) => layer.contains(el))) return false;
+			for (const other of liveContainers) {
+				if (other !== container && other.contains(el)) return false;
+			}
+			return true;
+		}
+
+		function wrapBack(shift: boolean) {
+			if (!container) return;
+			const focusables = getFocusable(container);
+			const target = shift ? focusables[focusables.length - 1] : focusables[0];
+			(target ?? container).focus();
+		}
+
+		// WebKit's own Tab order skips buttons unless macOS Full Keyboard Access is on, so the
+		// first/last the trap watches can be elements focus never visits — the native move then
+		// leaves the dialog. Catch that and wrap instead. See decisions/2026/12/21/focus-trap-catches-webkit-tab-escape.md
+		function onFocusIn(e: FocusEvent) {
+			if (!nativeTab || !escaped(e.target as Element)) return;
+			e.stopPropagation();
+			const { shift } = nativeTab;
+			nativeTab = null;
+			wrapBack(shift);
+		}
+
 		function onKeyDown(e: KeyboardEvent) {
 			if (e.key !== "Tab" || !container) return;
+			if (!e.defaultPrevented) {
+				const tab = { shift: e.shiftKey };
+				nativeTab = tab;
+				// No focusin at all when focus leaves the page (to <body> or the browser chrome).
+				setTimeout(() => {
+					if (nativeTab !== tab) return;
+					nativeTab = null;
+					const active = document.activeElement;
+					if (!active || active === document.body || escaped(active)) wrapBack(tab.shift);
+				}, 0);
+			}
 
 			const focusables = getFocusable(container);
 			if (focusables.length === 0) {
@@ -188,8 +230,11 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
 
 		// Capture phase so the trap wins regardless of other keydown listeners.
 		document.addEventListener("keydown", onKeyDown, true);
+		document.addEventListener("focusin", onFocusIn, true);
 		return () => {
+			nativeTab = null;
 			document.removeEventListener("keydown", onKeyDown, true);
+			document.removeEventListener("focusin", onFocusIn, true);
 			// Return focus to where the user was before the dialog opened — unless a
 			// dialog that replaced this one already took it.
 			if (shouldRestore.current?.() === false) return;
