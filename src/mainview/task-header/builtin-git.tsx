@@ -677,42 +677,50 @@ function CommitItem() {
 	);
 }
 
-/** A conflicting rebase is handed to the agent instead of being disabled. */
+/**
+ * A conflicting rebase is handed to the agent instead of being disabled. A paused
+ * rebase keeps the button live even at behind=0 — it reopens Continue / Abort.
+ */
 function RebaseItem() {
 	const t = useT();
 	const surface = useTaskHeaderSurface();
 	const { git, branchStatus, baseUnreachable, canRunActions } = useGitFacts();
 	if (!canRunActions) return null;
 	const behind = branchStatus?.behind ?? 0;
-	const needsAgent = !!branchStatus && behind > 0 && !branchStatus.canRebase;
+	const paused = !!branchStatus?.rebasePaused;
+	const needsAgent = !paused && !!branchStatus && behind > 0 && !branchStatus.canRebase;
+	const nothingToDo = !paused && behind === 0;
+	const label = paused ? t("infoPanel.rebaseResolve") : needsAgent ? t("infoPanel.rebaseViaAgentShort") : t("infoPanel.rebase");
 	if (surface === "sheet") {
 		return (
 			<GitSheetRow
-				icon={<RebaseIcon className={`h-5 w-5 shrink-0 ${!branchStatus || behind === 0 ? "text-fg-muted" : "text-accent"}`} />}
-				label={needsAgent ? t("infoPanel.rebaseViaAgentShort") : t("infoPanel.rebase")}
-				disabled={!branchStatus || behind === 0}
-				reason={!branchStatus ? t("infoPanel.statusLoading") : behind === 0 ? t("infoPanel.rebaseDisabled") : undefined}
+				icon={<RebaseIcon className={`h-5 w-5 shrink-0 ${!branchStatus || nothingToDo ? "text-fg-muted" : "text-accent"}`} />}
+				label={label}
+				disabled={!branchStatus || nothingToDo}
+				reason={!branchStatus ? t("infoPanel.statusLoading") : nothingToDo ? t("infoPanel.rebaseDisabled") : undefined}
 				run={() => void git.handleRebase()}
 			/>
 		);
 	}
 	const tooltip = !branchStatus
 		? t("infoPanel.statusLoading")
-		: baseUnreachable
-			? t("infoPanel.baseUnreachableTooltip", { ref: git.displayRef })
-			: behind === 0
-				? t("infoPanel.rebaseDisabled")
-				: needsAgent
-					? t("infoPanel.rebaseViaAgent")
-					: t("infoPanel.rebase");
+		: paused
+			? t("infoPanel.rebaseResolveTooltip")
+			: baseUnreachable
+				? t("infoPanel.baseUnreachableTooltip", { ref: git.displayRef })
+				: behind === 0
+					? t("infoPanel.rebaseDisabled")
+					: needsAgent
+						? t("infoPanel.rebaseViaAgent")
+						: t("infoPanel.rebase");
 	return (
 		<GitBarButton
 			tooltip={tooltip}
 			detail={t("ttip.git.rebase")}
-			disabled={!branchStatus || behind === 0 || git.rebasing}
-			ariaLabel={needsAgent ? t("infoPanel.rebaseViaAgent") : t("infoPanel.rebase")}
+			disabled={!branchStatus || nothingToDo || git.rebasing}
+			ariaLabel={paused ? t("infoPanel.rebaseResolve") : needsAgent ? t("infoPanel.rebaseViaAgent") : t("infoPanel.rebase")}
 			icon={<RebaseIcon className={ICON_CLASS} />}
-			label={git.rebasing ? t("infoPanel.rebasing") : needsAgent ? t("infoPanel.rebaseViaAgentShort") : t("infoPanel.rebase")}
+			label={git.rebasing ? t("infoPanel.rebasing") : label}
 			busy={git.rebasing}
 			onClick={git.handleRebase}
 		/>

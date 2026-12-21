@@ -109,7 +109,6 @@ beforeEach(() => {
 });
 
 const OPERATIONS = [
-	{ name: "rebase", run: () => gitOperationHandlers.rebaseTask({ taskId: TASK.id, projectId: PROJECT.id }) },
 	{ name: "push", run: () => gitOperationHandlers.pushTask({ taskId: TASK.id, projectId: PROJECT.id }) },
 	{ name: "merge", run: () => gitOperationHandlers.mergeTask({ taskId: TASK.id, projectId: PROJECT.id }) },
 ] as const;

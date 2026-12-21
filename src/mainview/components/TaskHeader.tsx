@@ -52,6 +52,7 @@ import ForeignCodeMark from "./ForeignCodeMark";
 import TaskOriginRow from "./TaskOriginRow";
 import TaskCompletionStrip from "./task-info-panel/TaskCompletionStrip";
 import TaskEpicRow from "./TaskEpicRow";
+import TaskRebaseProblemModal from "./TaskRebaseProblemModal";
 import { isMac } from "../utils/platform";
 import { terminalFullscreenShortcutLabel } from "../utils/terminalFullscreen";
 
@@ -208,6 +209,16 @@ function TaskHeaderFrame({
 		isTaskActive,
 		enabled: hasGit,
 	});
+	const rebaseDialog = git.rebaseProblem && (
+		<TaskRebaseProblemModal
+			problem={git.rebaseProblem}
+			busy={git.rebaseBusy}
+			onRetry={() => void (git.rebaseProblem?.kind === "agent-unavailable" ? git.startDirectRebase() : git.handleRebase())}
+			onContinue={git.continueRebase}
+			onAbort={git.abortRebase}
+			onClose={git.dismissRebaseProblem}
+		/>
+	);
 	// The session bar's dialogs and hibernation, shared by its items, its sheet rows and
 	// the restore control (chrome).
 	const session = useTaskSessionController({ task, project, dispatch });
@@ -670,6 +681,8 @@ function TaskHeaderFrame({
 					</BottomSheet>
 
 					{session.dialogs}
+				{rebaseDialog}
+					{rebaseDialog}
 					{notesOverlayOpen && (
 						<TaskNotesOverlay task={task} project={project} dispatch={dispatch} onClose={() => setNotesOverlayOpen(false)} />
 					)}
@@ -741,6 +754,7 @@ function TaskHeaderFrame({
 				</div>
 
 				{session.dialogs}
+				{rebaseDialog}
 
 				{notesOverlayOpen && (
 					<TaskNotesOverlay task={task} project={project} dispatch={dispatch} onClose={() => setNotesOverlayOpen(false)} />

@@ -4,7 +4,7 @@
  * Two jobs, and they are opposites:
  *  - POSIX is pinned as literal text. macOS and Linux users must see byte-for-byte
  *    what the hand-written bash produced in behaviour; a diff here is a change to
- *    every rebase, push and merge pane in the field.
+ *    every push and merge pane in the field.
  *  - Windows is asserted by PROPERTY, because there is no previous text to match.
  *    The properties are the ones whose absence is silent: no POSIX shell path, no
  *    `>` redirection of the verdict file, and a cleared `$LASTEXITCODE`.
@@ -19,7 +19,6 @@ import {
 	buildGitOpScript,
 	mergeGitOpSpec,
 	pushGitOpSpec,
-	rebaseGitOpSpec,
 } from "../git-op-script";
 import { generatedScriptName } from "../rpc-handlers/shared-pure";
 
@@ -86,51 +85,6 @@ describe("POSIX git-op scripts (pinned)", () => {
 		expect(script).toContain("✓ Force push complete");
 	});
 
-	it("keeps the rebase's fetch non-fatal and its conflict guidance intact", () => {
-		asPlatform("darwin");
-		const script = buildGitOpScript(rebaseGitOpSpec({
-			exitFilePath: EXIT,
-			fetchBranch: "main",
-			rebaseTarget: "origin/main",
-		}));
-		// A failed fetch must not write a verdict or leave the script: the bash
-		// original rebased onto the refs already on disk, and that is deliberate.
-		expect(script).toContain("'git' 'fetch' 'origin' 'main' '--quiet'");
-		expect(script).toMatch(/__DEV3_EC0 -ne 0[\s\S]*?continuing[\s\S]*?\nfi\n/);
-		expect(script.match(/exit \$__DEV3_EC0/)).toBeNull();
-		expect(script).toContain("'git' 'rebase' 'origin/main'");
-		expect(script).toContain("git rebase --continue");
-		expect(script).toContain("git rebase --abort");
-	});
-
-	// `git rebase` exits 1 when it stopped mid-rebase and 128 when it refused
-	// before touching the branch (both measured). One blanket "resolve conflicts,
-	// then --continue" sent the user hunting for conflicts that never existed.
-	it("tells apart a stopped rebase from one git refused to start, and skips the fetch for a local target", () => {
-		asPlatform("darwin");
-		const script = buildGitOpScript(rebaseGitOpSpec({
-			exitFilePath: EXIT,
-			fetchBranch: null,
-			rebaseTarget: "master",
-		}));
-		expect(script).toContain("if [ $__DEV3_EC0 -eq 1 ]; then");
-		const [onOne, onAnythingElse] = script.split("if [ $__DEV3_EC0 -eq 1 ]; then")[1].split(/^\s*else\s*$/m);
-		expect(onOne).toContain("git rebase --continue");
-		expect(onOne).toContain("git rebase --abort");
-		expect(onAnythingElse).toContain("Nothing to continue or abort");
-		expect(onAnythingElse).not.toContain("git rebase --continue");
-
-		// A local rebase target means no remote to fetch from: the step is absent, not
-		// present-and-failing with "Fetch exited with 128 — continuing".
-		expect(script).not.toContain("fetch");
-		expect(script).toContain("'git' 'rebase' 'master'");
-		// The rebase is now step 0, so its code is the one that becomes the verdict.
-		expect(script).toContain("printf '%s' \"$__DEV3_EC0\" > '/tmp/dev3-T-git-rebase.sh.exit'");
-	});
-
-	// A local rebase target means no remote to fetch from: the step is absent, not
-	// present-and-failing with "Fetch exited with 128 — continuing".
-
 	it("passes the merge subject as a file, never as an argument", () => {
 		asPlatform("darwin");
 		const script = buildGitOpScript(mergeGitOpSpec({
@@ -192,7 +146,6 @@ describe("Windows git-op scripts", () => {
 		const exitFile = "C:/Temp/dev3-T-git-push.ps1.exit";
 		return {
 			push: buildGitOpScript(pushGitOpSpec({ exitFilePath: exitFile })),
-			rebase: buildGitOpScript(rebaseGitOpSpec({ exitFilePath: exitFile, fetchBranch: "main", rebaseTarget: "origin/main" })),
 			merge: buildGitOpScript(mergeGitOpSpec({
 				exitFilePath: exitFile,
 				checkoutCommand: ["git", "checkout", "main"],
@@ -205,8 +158,8 @@ describe("Windows git-op scripts", () => {
 	};
 
 	it("contains no bash whatsoever and clears $LASTEXITCODE before every command it judges", () => {
-		const { push, rebase, merge } = scripts();
-		for (const [name, script] of Object.entries({ push, rebase, merge })) {
+		const { push, merge } = scripts();
+		for (const [name, script] of Object.entries({ push, merge })) {
 			expect(script, name).not.toContain("#!/bin/bash");
 			expect(script, name).not.toContain("read -n 1 -s");
 			expect(script, name).not.toMatch(/\bprintf '/);
@@ -240,13 +193,13 @@ describe("Windows git-op scripts", () => {
 });
 
 describe("buildGitOpScript", () => {
-	it("refuses a script whose last step cannot produce a verdict", () => {
+	it("refuses a script with no step to produce a verdict", () => {
 		asPlatform("darwin");
 		expect(() => buildGitOpScript({
 			exitFilePath: EXIT,
 			successMessage: "Done",
 			successHoldSeconds: 1,
-			steps: [{ command: ["git", "fetch"], optional: true }],
-		})).toThrow(/gating step/);
+			steps: [],
+		})).toThrow(/needs a step/);
 	});
 });

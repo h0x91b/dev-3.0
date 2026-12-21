@@ -1,5 +1,7 @@
 # One compare-ref resolver, for reads AND writes
 
+> Superseded for Rebase on 2026-12-21 by `decisions/2026/12/21/task-rebase-runs-git-directly.md`: Rebase now runs git directly with no pane; `rebaseGitOpSpec`, `failureAdviceWhen` and `branchOnCode` (items 3 and 5) are gone, the target resolution here still applies.
+
 ## Context
 
 `decisions/2026/08/21/compare-base-without-a-remote.md` made the comparison base
