@@ -3,6 +3,7 @@
  * handler refuses while `experimentalOwnHarness` is off. The work is in `harness/conversation.ts`.
  */
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
+import { inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
 import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
@@ -251,21 +252,27 @@ export const harnessConversationHandlers = {
 		return conversations.models(params.accountId);
 	},
 	async setHarnessModel(params: { projectId: string; taskId: string; model: HarnessModelRef | null }) {
-		const { project, task } = await harnessTask(params);
-		return conversations.setModel(project, task, params.model ?? null);
+		return inChoiceOrder(params, async () => {
+			const { project, task } = await harnessTask(params);
+			return conversations.setModel(project, task, params.model ?? null);
+		});
 	},
 	async setHarnessMode(params: { projectId: string; taskId: string; mode: Dev3Mode }) {
 		const { project, task } = await harnessTask(params);
 		return conversations.setMode(project, task, params.mode);
 	},
 	async setHarnessThinkingLevel(params: { projectId: string; taskId: string; level: HarnessThinkingLevel | null }) {
-		const { project, task } = await harnessTask(params);
-		return conversations.setThinkingLevel(project, task, params.level ?? null);
+		return inChoiceOrder(params, async () => {
+			const { project, task } = await harnessTask(params);
+			return conversations.setThinkingLevel(project, task, params.level ?? null);
+		});
 	},
 	async setHarnessAccount(params: { projectId: string; taskId: string; accountId: string; model: HarnessModelRef | null; level: HarnessThinkingLevel | null }) {
-		const { project, task } = await harnessTask(params);
 		if (typeof params.accountId !== "string" || !params.accountId) throw new Error("Name the account to switch to");
-		return conversations.setAccount(project, task, params.accountId, params.model ?? null, params.level ?? null);
+		return inChoiceOrder(params, async () => {
+			const { project, task } = await harnessTask(params);
+			return conversations.setAccount(project, task, params.accountId, params.model ?? null, params.level ?? null);
+		});
 	},
 	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
 		const { project, task } = await harnessTask(params);

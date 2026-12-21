@@ -38,6 +38,8 @@ choice change.
 - Shift+↑/↓ in the message box steps the same effort (keymap `harness-effort-up/down`, exact modifiers, not while
   composing or with the suggestion menu open). A model with no levels keeps the keys for selecting text.
   `usePendingEffort` makes the newest pick lead the RPC-saved level, so held keys never step from a stale one.
+  The bun side applies one task's model, effort and account edits one at a time in arrival order (`inChoiceOrder`):
+  parallel read-modify-writes were measured storing an older pick than the last one sent.
 
 ## 4. Risks
 
