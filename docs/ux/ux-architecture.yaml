@@ -358,7 +358,7 @@ ux_architecture:
           session_agent:
             position: "row1.right"
             domain: "drive the session & agents"
-            contents: ["spawn_agent", "bug_hunters", "tmux_controls", "send_scheduled_message"]
+            contents: ["dev3_migrate", "spawn_agent", "bug_hunters", "tmux_controls", "send_scheduled_message"]
             note: "send_scheduled_message (\"Send later\") queues a one-shot prompt to the live agent; it drives the session, so it lives here, NOT in the runtime bar. Offered only when a live agent session exists. Also edits the message draft. See UX_DECISIONS 2026-07-11, 2026-11-11."
           git:
             position: "row2.left"

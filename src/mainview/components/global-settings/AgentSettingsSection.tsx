@@ -395,6 +395,7 @@ export default function AgentSettingsSection({
 				</p>
 				<p className="text-fg-3 text-sm mb-3">
 					{t("settings.coordinatorAgentDesc")}
+					{globalSettings.experimentalOwnHarness === true && <> {t("settings.coordinatorAgentDev3Note")}</>}
 				</p>
 				<AgentConfigPicker
 					idPrefix="coordinator-agent"

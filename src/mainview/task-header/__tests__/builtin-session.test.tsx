@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { Context } from "cordis";
 import { I18nProvider } from "../../i18n";
 import { applyBuiltinPlugins, resetPluginsForTests } from "../../plugins/runtime";
@@ -8,10 +8,14 @@ import type { Project, Task } from "../../../shared/types";
 import { ACTIVE_STATUSES } from "../../../shared/types";
 import type { TaskBranchStatusController } from "../../components/task-info-panel/useTaskBranchStatus";
 import { BUILTIN_TASK_HEADER_PLUGIN } from "../builtins";
+import { api } from "../../rpc";
+import { focusHarnessChat } from "../../harness/chat-selection";
+import { DEV3_AGENT } from "../../../shared/dev3-agent";
 import type { TaskSessionController } from "../useTaskSession";
 import { TaskHeaderProvider, TaskHeaderRegionItems, type TaskHeaderLayout, type TaskHeaderSurface } from "../scope";
 
-vi.mock("../../rpc", () => ({ api: { request: {} } }));
+vi.mock("../../rpc", () => ({ api: { request: { getAgents: vi.fn(async () => []) } } }));
+vi.mock("../../harness/chat-selection", async (original) => ({ ...await original<object>(), focusHarnessChat: vi.fn() }));
 vi.mock("../../components/ScheduledMessagesChip", () => ({ default: () => <i data-testid="scheduled-chip" /> }));
 vi.mock("../../components/task-info-panel/TaskPaneControls", () => ({
 	default: ({ compact }: { compact?: boolean }) => <i data-testid="pane-controls" data-compact={String(!!compact)} />,
@@ -25,6 +29,7 @@ const NARROW: TaskHeaderLayout = { ...DESKTOP, narrow: true };
 function controller(): TaskSessionController {
 	return {
 		openSpawnAgent: vi.fn(),
+		openMigrateToDev3: vi.fn(),
 		openBugHunters: vi.fn(),
 		openScheduleMessage: vi.fn(),
 		hibernate: vi.fn(async () => {}),
@@ -165,3 +170,50 @@ describe("session items", () => {
 		error.mockRestore();
 	});
 });
+
+describe("Migrate to dev3 Agent", () => {
+	const coordinator = { ...baseTask, taskType: "coordinator" } as Task;
+	const offerDev3 = (on: boolean) => vi.mocked(api.request.getAgents).mockResolvedValue(on ? [DEV3_AGENT] : []);
+
+	it("leads the bar of a coordinator whose terminal is primary, while dev3 is offered", async () => {
+		offerDev3(true);
+		const session = renderSession({ task: coordinator });
+		fireEvent.click(await screen.findByRole("button", { name: "Migrate to dev3 Agent" }));
+		expect(session.openMigrateToDev3).toHaveBeenCalledOnce();
+		expect(labels()[0]).toBe("Migrate to dev3 Agent");
+		expect(screen.getByText("Migrate to dev3 Agent")).toBeInTheDocument();
+	});
+
+	it("stays away from standard tasks, a chat already primary, native terminals and a hidden dev3", async () => {
+		offerDev3(true);
+		for (const task of [baseTask, { ...coordinator, primaryChatId: "c1" }, { ...coordinator, terminalBackend: "native" }] as Task[]) {
+			renderSession({ task });
+			await act(async () => {});
+			expect(screen.queryByTestId("task-migrate-dev3")).toBeNull();
+			cleanup();
+		}
+		offerDev3(false);
+		renderSession({ task: coordinator });
+		await act(async () => {});
+		expect(screen.queryByTestId("task-migrate-dev3")).toBeNull();
+	});
+
+	it("reads as progress while the summary runs, and a click shows that chat instead of a second migration", async () => {
+		offerDev3(true);
+		const task = { ...coordinator, harnessChats: [{ id: "c1", configId: "dev3-ask-changes", handoff: { state: "preparing" }, promoteOnHandoff: { from: null } }] } as Task;
+		const session = renderSession({ task });
+		fireEvent.click(await screen.findByRole("button", { name: "Migrating…" }));
+		expect(session.openMigrateToDev3).not.toHaveBeenCalled();
+		expect(focusHarnessChat).toHaveBeenCalledWith("t1", "c1");
+	});
+
+	it("gives the narrow sheet a Migrate row that closes the sheet first", async () => {
+		offerDev3(true);
+		const closeSheet = vi.fn();
+		const session = renderSession({ task: coordinator, layout: NARROW, surface: "sheet", closeSheet });
+		fireEvent.click(await screen.findByTestId("task-actions-migrate-dev3"));
+		expect(closeSheet).toHaveBeenCalledOnce();
+		expect(session.openMigrateToDev3).toHaveBeenCalledOnce();
+	});
+});
+

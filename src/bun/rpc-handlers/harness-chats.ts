@@ -24,6 +24,8 @@ type AddChat = Ids & {
 	handoff: boolean;
 	handoffFromPaneId?: string;
 	prompt?: string;
+	/** Migrate to dev3: the chat becomes primary once its summary is ready, never before. */
+	migrate?: boolean;
 };
 
 const preparing = new Map<string, AbortController>();
@@ -52,6 +54,23 @@ async function continueChat(project: Project, task: Task, chat: HarnessChat, ins
 	}
 }
 
+/** The chat that is still summarizing toward primary: a second Migrate (another click, another window) gets it back. */
+function pendingMigration(task: Task): HarnessChat | undefined {
+	return task.harnessChats?.find((chat) => chat.promoteOnHandoff && chat.handoff?.state === "preparing");
+}
+
+/** Promote only while the primary is still the one the user migrated away from and the task can still take it. */
+async function promoteMigratedChat(project: Project, taskId: string, chatId: string, from: string | null): Promise<Task | null> {
+	const { task, result: promoted } = await data.updateTaskWith(project, taskId, (current) => {
+		const ok = (current.primaryChatId ?? null) === from && current.harnessChats?.some((chat) => chat.id === chatId)
+			&& !!current.worktreePath && ACTIVE_STATUSES.includes(current.status) && !current.hibernated && !current.shuttingDown;
+		return ok ? { updates: { primaryChatId: chatId }, result: true } : { updates: {}, result: false };
+	});
+	if (!promoted) return null;
+	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
+	return task;
+}
+
 async function finishHandoff(project: Project, task: Task, chat: HarnessChat, params: AddChat, signal: AbortSignal) {
 	const key = harnessConversationKey(task.id, chat.id);
 	const result = await prepareHarnessHandoff(project, task, chat, params.handoffFromPaneId, signal);
@@ -66,10 +85,17 @@ async function finishHandoff(project: Project, task: Task, chat: HarnessChat, pa
 	}
 	await agentPromptLedger.run(task.id, async () => {
 		if (signal.aborted) handoff = { state: "failed", error: "cancelled" };
-		const fresh = await updateChat(project, key, (current) => ({ ...current, handoff }));
+		// The mark is read from the record: an explicit Make primary meanwhile has already cleared it.
+		let promotion: HarnessChat["promoteOnHandoff"];
+		let fresh = await updateChat(project, key, (current) => {
+			promotion = current.promoteOnHandoff;
+			const { promoteOnHandoff: _settled, ...rest } = current;
+			return { ...rest, handoff };
+		});
 		const ids = { projectId: project.id, taskId: key };
 		getPushMessage()?.("harnessConversationEvent", { ...ids, runId: "", kind: "restarted" });
 		if (signal.aborted || !isOwnHarnessEnabled()) return;
+		if (promotion && handoff.state !== "failed") fresh = await promoteMigratedChat(project, task.id, chat.id, promotion.from) ?? fresh;
 		const instruction = params.prompt?.trim();
 		const shouldContinue = !!instruction || fresh.primaryChatId === chat.id;
 		if (shouldContinue) {
@@ -88,8 +114,11 @@ export async function recoverAddedChats(project: Project, task: Task): Promise<v
 		const key = harnessConversationKey(task.id, chat.id);
 		if (chat.handoff?.state === "preparing") {
 			if (chat.handoff.ownerPid && isPidAlive(chat.handoff.ownerPid)) continue;
-			await updateChat(project, key, (current) => current.handoff?.state === "preparing"
-				? { ...current, handoff: { state: "failed", error: "interrupted" } } : current);
+			await updateChat(project, key, (current) => {
+				if (current.handoff?.state !== "preparing") return current;
+				const { promoteOnHandoff: _interrupted, ...rest } = current;
+				return { ...rest, handoff: { state: "failed", error: "interrupted" } };
+			});
 		}
 		await (await import("../harness-turn-status")).recoverHarnessTask({ projectId: project.id, taskId: key });
 	}
@@ -105,16 +134,23 @@ async function addHarnessChat(params: AddChat) {
 	if (!params.configId || !parseDev3ConfigId(params.configId)) throw new Error("Select a dev3 mode.");
 	if (params.thinkingLevel != null && !isHarnessThinkingLevel(params.thinkingLevel)) throw new Error("Unknown thinking level.");
 	if (!params.handoff && (params.handoffFromPaneId || params.prompt)) throw new Error("Choose a conversation to hand off first.");
+	if (params.migrate && !params.handoff) throw new Error("Migrating continues this task's conversation.");
 	const account = await requireChatAccount(params.accountId);
 	const chat: HarnessChat = {
 		id: randomUUID(), configId: params.configId, accountId: account.id, accountLabel: account.label,
 		harnessThinkingLevel: params.thinkingLevel ?? null,
 		...(params.handoff ? { handoff: { state: "preparing", ownerPid: process.pid } } : {}),
 	};
-	const { task } = await data.updateTaskWith(project, params.taskId, (current) => {
+	const { task, result: existing } = await data.updateTaskWith(project, params.taskId, (current) => {
 		assertActive(project, current);
-		return { updates: { harnessChats: [...current.harnessChats ?? [], chat] }, result: null };
+		if (!params.migrate) return { updates: { harnessChats: [...current.harnessChats ?? [], chat] }, result: null };
+		if (current.primaryChatId) throw new Error("A dev3 chat is already primary.");
+		const pending = pendingMigration(current);
+		if (pending) return { updates: {}, result: pending.id };
+		const marked: HarnessChat = { ...chat, promoteOnHandoff: { from: null } };
+		return { updates: { harnessChats: [...current.harnessChats ?? [], marked] }, result: null };
 	});
+	if (existing) return { chatId: existing, existing: true };
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
 	if (params.handoff) {
 		const key = harnessConversationKey(task.id, chat.id);
@@ -127,6 +163,18 @@ async function addHarnessChat(params: AddChat) {
 	return { chatId: chat.id };
 }
 
+function withoutPromotion(chat: HarnessChat): HarnessChat {
+	if (!chat.promoteOnHandoff) return chat;
+	const { promoteOnHandoff: _cleared, ...rest } = chat;
+	return rest;
+}
+
+async function clearPendingPromotions(project: Project, taskId: string): Promise<void> {
+	await data.updateTaskWith(project, taskId, (current) => current.harnessChats?.some((chat) => chat.promoteOnHandoff)
+		? { updates: { harnessChats: current.harnessChats!.map(withoutPromotion) }, result: null }
+		: { updates: {}, result: null });
+}
+
 async function setPrimaryChat(params: Ids & { chatId: string | null }): Promise<Task> {
 	const { taskId, projectId, chatId } = params;
 	const project = await data.getProject(projectId);
@@ -135,6 +183,7 @@ async function setPrimaryChat(params: Ids & { chatId: string | null }): Promise<
 			const owner = await data.getTask(project, taskId);
 			assertActive(project, owner);
 			if (!owner.primaryChatId) return owner;
+			await clearPendingPromotions(project, taskId);
 			const paneId = mainPaneEntry(owner.sessionState?.panes ?? [])?.paneId;
 			if (!paneId) throw new Error("There is no terminal agent to promote.");
 			const { setMainAgentPane } = await import("../main-agent");
@@ -152,8 +201,9 @@ async function setPrimaryChat(params: Ids & { chatId: string | null }): Promise<
 			assertActive(project, current);
 			const chat = chatOf(current, chatId);
 			if (current.primaryChatId === chatId) return { updates: {}, result: false };
+			// An explicit choice outranks any migration still summarizing.
 			return {
-				updates: { primaryChatId: chatId, harnessChats: current.harnessChats!.map((item) => item === chat ? { ...item, continuationError: undefined } : item) },
+				updates: { primaryChatId: chatId, harnessChats: current.harnessChats!.map((item) => withoutPromotion(item === chat ? { ...item, continuationError: undefined } : item)) },
 				result: true,
 			};
 		});

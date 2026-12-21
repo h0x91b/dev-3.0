@@ -3,13 +3,14 @@ import type { AgentMessageSource, Project, ResetKeptBranch, Task, TaskPriority, 
 import { agentReplyCommand, seqIsShared } from "../../shared/agent-message-envelope";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../../shared/external-senders";
 import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchAutoApproveMs, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, isAttachedRepoInTaskFolder, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
-import { coordinatorLaunchDefault } from "../../shared/coordinator-launch";
+import { coordinatorDialogDefault, coordinatorLaunchDefault } from "../../shared/coordinator-launch";
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
 import { createAgentRequest, getAgentRequestState, joinAgentRequest, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
 import * as data from "../data";
 import { DESTRUCTIVE_APPROVAL_TARGET, type AgentApprovalNotAttached, type AgentApprovalStatus, type DestructiveApprovalKind } from "../../shared/agent-approval";
 import type { AgentLaunchChoice, LaunchVariant } from "../../shared/types";
+import { isOwnHarnessEnabled } from "../harness-visibility";
 import { deliverLaunchHandoff } from "../agent-launch-handoff";
 import { getPushMessage, launchTaskWithAgentChoice, moveTask, resetTaskToTodo } from "../rpc-handlers";
 import { loadSettings } from "../settings";
@@ -393,10 +394,9 @@ export async function requestAgentLaunchApproval(opts: {
 	const { task, requester } = opts;
 	// Read before any await. A dialog already open for this task is joined: launching beside it would ignore its answer.
 	const skipDialog = opts.preApproved === true && getAgentRequestState("launch", task.id).state !== "pending";
-	// A coordinator's own preset preselects the dialog and is what an unwatched auto-approval launches.
-	const suggested = opts.suggested ?? (isCoordinatorTask(task)
-		? coordinatorLaunchDefault(await getAllAgents(), await loadSettings())
-		: null);
+	// A coordinator's own preset is what a start nobody watches launches; the dialog preselects dev3 while it is offered.
+	const coordinatorPreset = !opts.suggested && isCoordinatorTask(task) ? await coordinatorPresets() : null;
+	const suggested = opts.suggested ?? coordinatorPreset?.unattended ?? null;
 	if (isExternalSenderRequester(requester) && opts.launcherNote) {
 		throw new Error("--handoff-file does not apply with --as-sender: a sender's launch gets no handoff note.");
 	}
@@ -405,7 +405,7 @@ export async function requestAgentLaunchApproval(opts: {
 	if (skipDialog) {
 		choice = { variants: [suggested ?? { agentId: null, configId: null }] };
 	} else {
-		const answer = await askLaunchApproval({ ...opts, suggested, defaultPriority });
+		const answer = await askLaunchApproval({ ...opts, suggested, preselect: coordinatorPreset?.dialog ?? null, defaultPriority });
 		if (!answer.approved) return answer.stale ? { approved: false, stale: true } : { approved: false };
 		// An auto-approval with no client watching carries no launch choice at all —
 		// one default variant, and the inherited priority must still apply, so it is
@@ -415,6 +415,14 @@ export async function requestAgentLaunchApproval(opts: {
 	return performApprovedLaunch(opts, choice, defaultPriority);
 }
 
+async function coordinatorPresets(): Promise<{ unattended: LaunchVariant | null; dialog: LaunchVariant | null }> {
+	const [agents, settings] = await Promise.all([getAllAgents(), loadSettings()]);
+	return {
+		unattended: coordinatorLaunchDefault(agents, settings),
+		dialog: coordinatorDialogDefault(agents, settings, isOwnHarnessEnabled()),
+	};
+}
+
 /** Show the launch dialog and wait for the user's answer (or the unwatched auto-approval). */
 async function askLaunchApproval(opts: {
 	project: Project;
@@ -422,6 +430,8 @@ async function askLaunchApproval(opts: {
 	targetStatus: TaskStatus;
 	requester: AgentMessageSource | ExternalSenderRequester;
 	suggested: LaunchVariant | null;
+	/** What the dialog shows first when it differs from what an unwatched approval launches. */
+	preselect?: LaunchVariant | null;
 	defaultPriority: TaskPriority;
 	reason?: ApprovalReason;
 	openDependencies?: ResolvedDependency[];
@@ -473,7 +483,7 @@ async function askLaunchApproval(opts: {
 		...(isHarnessThinkingLevel(task.harnessThinkingLevel) ? { taskThinkingLevel: task.harnessThinkingLevel } : {}),
 		canAddVariants: canSpawnAsVariants(task),
 		autoApproveAt,
-		...(suggested ? { suggested } : {}),
+		...(opts.preselect ?? suggested ? { suggested: opts.preselect ?? suggested } : {}),
 		...(opts.reason ? { reason: opts.reason } : {}),
 		...(opts.openDependencies?.length ? { openDependencies: opts.openDependencies.map((d) => d.seq) } : {}),
 		...(opts.queuePosition ? { queuePosition: opts.queuePosition } : {}),

@@ -360,6 +360,7 @@ const infoPanel = {
 	"taskHeaderItem.status.include-tests": "Include tests in diff",
 	"taskHeaderItem.session.bug-hunters": "Find bugs",
 	"taskHeaderItem.session.spawn-agent": "Add agent",
+	"taskHeaderItem.session.migrate": "Migrate to dev3 Agent",
 	"taskHeaderItem.session.send-later": "Message agent",
 	"taskHeaderItem.session.hibernate": "Hibernate",
 	"taskHeaderItem.session.scheduled-messages": "Scheduled messages",

@@ -191,6 +191,9 @@ const help = {
 	"help.modal.spawnAgent.title": "Añadir un agente",
 	"help.modal.spawnAgent.body":
 		"Los agentes comparten el árbol de trabajo. Los agentes de terminal se abren en un panel. Con el arnés propio activado, elige dev3 para abrir un chat en otra pestaña.",
+	"help.modal.migrateToDev3.title": "Migrar a dev3 Agent",
+	"help.modal.migrateToDev3.body":
+		"El coordinador conserva su tarjeta, su worktree y su terminal. dev3 Agent resume esta conversación en una pestaña de chat, que pasa a ser la principal cuando el resumen está listo y continúa una vez. Detén tú el agente de la terminal cuando ya no lo necesites.",
 	"help.modal.taskDetail.title": "Detalles de la tarea",
 	"help.modal.taskDetail.body":
 		"Edita todo sobre la tarea: título, descripción (el prompt del agente), etiquetas, prioridad y estado. La fila de backend de terminal cambia tmux/nativo para el próximo arranque de esta tarea y se bloquea mientras su terminal está activo.",

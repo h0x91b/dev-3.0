@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, type Dispatch } from "react";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task, TaskStatus } from "../../shared/types";
 import { getTaskTitle, hasGitWorkflow, isCoordinatorTask } from "../../shared/types";
 import { isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
-import { coordinatorLaunchDefault } from "../../shared/coordinator-launch";
+import { coordinatorDialogDefault, coordinatorLaunchDefault } from "../../shared/coordinator-launch";
 import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId } from "../../shared/dev3-agent";
 import type { ScheduleMode } from "../../shared/schedule";
 import { launchFailureHintKey } from "../../shared/launch-failure";
@@ -81,8 +81,10 @@ function LaunchVariantsModal({
 	const t = useT();
 
 	function makeDefaultVariant(): VariantRow {
-		// Coordinators start on their own preset; everything else on the global default, then the first agent.
-		const coordinator = isCoordinatorTask(task) ? coordinatorLaunchDefault(agents, globalSettings) : null;
+		// Coordinators start on dev3 while it is offered, else their own preset; everything else on the global default, then the first agent.
+		const coordinator = isCoordinatorTask(task)
+			? coordinatorDialogDefault(agents, globalSettings, agents.some((agent) => agent.id === DEV3_AGENT_ID))
+			: null;
 		const fallback = launchDefault(globalSettings, globalSettings.experimentalOwnHarness === true);
 		let agentId: string | null = coordinator?.agentId ?? fallback.agentId ?? null;
 		let agent = agentId ? agents.find((a) => a.id === agentId) : null;
@@ -243,6 +245,13 @@ function LaunchVariantsModal({
 
 	function removeVariant(index: number) {
 		setVariants((prev) => prev.filter((_, i) => i !== index));
+	}
+
+	/** A coordinator switched back to its own terminal agent gets the coordinator preset, not that agent's generic default. */
+	function withCoordinatorPreset(variant: VariantRow, next: { agentId: string | null; configId: string | null }) {
+		if (!isCoordinatorTask(task) || next.agentId === variant.agentId) return next;
+		const preset = coordinatorLaunchDefault(agents, globalSettings);
+		return preset && preset.agentId === next.agentId ? { ...next, configId: preset.configId } : next;
 	}
 
 	function updateVariant(index: number, updates: Partial<VariantRow>) {
@@ -521,7 +530,7 @@ function LaunchVariantsModal({
 									agentId={variant.agentId}
 									configId={variant.configId}
 									agentAvailability={agentAvailability}
-									onChange={(next) => updateVariant(index, next)}
+									onChange={(next) => updateVariant(index, withCoordinatorPreset(variant, next))}
 									accountId={variant.accountId}
 									onAccountChange={(accountId) => updateVariant(index, { accountId })}
 									bedrockProfile={variant.bedrockProfile}

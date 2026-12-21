@@ -1963,8 +1963,8 @@ export type AppRPCSchema = {
 				response: { ok: boolean; tool: string | null };
 			};
 			addHarnessChat: {
-				params: { taskId: string; projectId: string; configId: string | null; accountId?: string | null; thinkingLevel?: HarnessThinkingLevel | null; handoff: boolean; handoffFromPaneId?: string; prompt?: string };
-				response: { chatId: string };
+				params: { taskId: string; projectId: string; configId: string | null; accountId?: string | null; thinkingLevel?: HarnessThinkingLevel | null; handoff: boolean; handoffFromPaneId?: string; prompt?: string; migrate?: boolean };
+				response: { chatId: string; existing?: boolean };
 			};
 			setPrimaryChat: {
 				params: { taskId: string; projectId: string; chatId: string | null };

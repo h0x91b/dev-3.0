@@ -170,6 +170,7 @@ const settings = {
 	"settings.defaultConfigDesc": "Configuración aplicada al lanzar tareas",
 	"settings.coordinatorAgent": "Agente coordinador",
 	"settings.coordinatorAgentDesc": "Agente y preajuste con los que arranca una tarea coordinadora. Las demás tareas usan el agente predeterminado.",
+	"settings.coordinatorAgentDev3Note": "Con «Harness propio» activado, el diálogo de inicio propone dev3 Agent para los coordinadores; este preajuste se usa si lo eliges allí y en los inicios sin diálogo.",
 	"settings.llmProvider": "Proveedor LLM",
 	"settings.llmProviderDesc": "Backend de este agente. Un proveedor externo fija sus propios ids de modelo en lugar de los alias de dev3.",
 	"settings.providerNative": "Nativo",

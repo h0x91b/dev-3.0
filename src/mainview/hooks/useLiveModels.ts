@@ -11,8 +11,10 @@ import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
  * the account changes, because the account decides which providers are signed in.
  */
 export function useLiveModels(agent: CodingAgent | undefined | null, accountId?: string | null): LiveModel[] | null {
-	const [models, setModels] = useState<LiveModel[] | null>(null);
 	const agentId = agent?.id ?? null;
+	// Keyed by agent: right after a switch the previous agent's list would otherwise be offered for one render,
+	// long enough for the picker to auto-pick a model the new agent does not have.
+	const [answer, setAnswer] = useState<{ agentId: string; models: LiveModel[] | null } | null>(null);
 	// A dev3 harness sign-in changes which models its account serves, with the dialog still open.
 	const [signIns, setSignIns] = useState(0);
 	useEffect(() => {
@@ -22,7 +24,7 @@ export function useLiveModels(agent: CodingAgent | undefined | null, accountId?:
 		return () => window.removeEventListener("rpc:harnessAccountsChanged", bump);
 	}, [agentId]);
 	useEffect(() => {
-		setModels(null);
+		setAnswer(null);
 		if (!agentId) return;
 		let cancelled = false;
 		// Inside the chain, so an RPC missing from a partial test mock is a caught
@@ -30,14 +32,14 @@ export function useLiveModels(agent: CodingAgent | undefined | null, accountId?:
 		Promise.resolve()
 			.then(() => api.request.getAgentLiveModels({ agentId, accountId }))
 			.then((result) => {
-				if (!cancelled) setModels(result?.status === "resolved" ? result.models : null);
+				if (!cancelled) setAnswer({ agentId, models: result?.status === "resolved" ? result.models : null });
 			})
 			.catch(() => {
-				if (!cancelled) setModels(null);
+				if (!cancelled) setAnswer(null);
 			});
 		return () => {
 			cancelled = true;
 		};
 	}, [agentId, accountId, signIns]);
-	return models;
+	return answer && answer.agentId === agentId ? answer.models : null;
 }
