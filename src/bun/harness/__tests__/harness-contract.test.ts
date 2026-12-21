@@ -434,7 +434,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 				expect(out.outcomes).toEqual(["settled", "settled", "settled", "settled"]);
 				const [from, second] = out.userIds;
 				expect(out.toolResults[0]).toContain(`Finished turns, for context_fold`);
-				expect(out.toolResults[0]).toMatch(new RegExp(`\\[${from}\\] turn · 4 entries · ~\\d+ tokens · topic-work 1\\n\\[${second}\\] turn · 4 entries`));
+				expect(out.toolResults[0]).toMatch(new RegExp(`\\[${from}\\] turn · 4 entries · ~\\d+ tokens · topic-work 1 → work 1 done\\n\\[${second}\\] turn · 4 entries`));
 				expect(out.toolResults[1]).toMatch(/^context_fold: Queued the fold of 8 messages \(~\d+ tokens freed\)/);
 				expect(out.toolResults[2]).toContain(`The 8 messages of the folded topic, in order:\n[${from}] user · ~`);
 			});
@@ -496,7 +496,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			const FOLDED_OUTPUT = /topic-afold-[12]-output-line/;
 			/** What a turn's first call after both folds sends: the two summaries with their kept words, none of the folded output. */
 			const expectBothFolded = (variant: Variant) => {
-				const turnId = (n: number) => variant.foldToolResults[0].match(new RegExp(`^\\[([^\\]]+)\\] turn · .* · afold-work ${n}$`, "m"))?.[1];
+				const turnId = (n: number) => variant.foldToolResults[0].match(new RegExp(`^\\[([^\\]]+)\\] turn · .* · afold-work ${n} → work ${n} done$`, "m"))?.[1];
 				const [first, second] = [turnId(1), turnId(2)];
 				expect(first && second).toBeTruthy();
 				for (const call of [variant.foldRaw[3], variant.nextRaw[0]]) {

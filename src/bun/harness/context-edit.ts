@@ -30,6 +30,8 @@ import {
 	type UserBlock,
 	userBlocks,
 } from "./context-fold";
+import { blockPreview, PREVIEW_CHARS, replyPreview, resultPreview, turnPreview } from "./context-preview";
+import { contextOf, type MeterMessage } from "./meter";
 import type { ExtensionFactory } from "./turn";
 
 export { CONTEXT_EXTENSION };
@@ -43,7 +45,7 @@ const DEFAULT_LIST_LIMIT = 30;
 const MAX_LIST_LIMIT = 100;
 const MAX_EDITS = 50;
 const MAX_REPLACEMENT_CHARS = 2_000;
-const PREVIEW_CHARS = 80;
+const INDEX_PREVIEW_CHARS = 80;
 
 interface Block {
 	type?: string;
@@ -110,28 +112,8 @@ export function tokensOf(content: unknown): number {
 	return Math.max(1, Math.ceil(chars / 4));
 }
 
-function textOf(content: unknown): string {
-	return blocksOf(content)
-		.map((block) => (typeof block.text === "string" ? block.text : ""))
-		.join(" ")
-		.replace(/\s+/g, " ")
-		.trim();
-}
-
 function toolCallIds(content: unknown): string[] {
 	return blocksOf(content).flatMap((block) => (block.type === "toolCall" && typeof block.id === "string" ? [block.id] : []));
-}
-
-function previewOf(entry: ContextSourceEntry): string {
-	const message = entry.message;
-	if (!message) return "";
-	if (message.role === "toolResult") {
-		const name = typeof message.toolName === "string" ? message.toolName : "tool";
-		return `${name}: ${textOf(message.content)}`.slice(0, PREVIEW_CHARS);
-	}
-	const calls = blocksOf(message.content).flatMap((block) => (block.type === "toolCall" && typeof block.name === "string" ? [block.name] : []));
-	const said = textOf(message.content);
-	return [said, calls.length ? `calls ${calls.join(", ")}` : ""].filter(Boolean).join(" · ").slice(0, PREVIEW_CHARS);
 }
 
 function blockBody(content: unknown, block: UserBlock): string {
@@ -143,11 +125,6 @@ function blockBody(content: unknown, block: UserBlock): string {
 /** A block's rough size in context, by the same count as {@link tokensOf}. */
 function blockTokens(content: unknown, block: UserBlock): number {
 	return block.kind === "image" ? tokensOf([{ type: "image" }]) : tokensOf(blockBody(content, block));
-}
-
-function blockPreview(content: unknown, block: UserBlock): string {
-	const body = block.kind === "image" ? block.mimeType : blockBody(content, block).replace(/\s+/g, " ").trim();
-	return `${describeBlock(block)} · ${body}`.slice(0, PREVIEW_CHARS);
 }
 
 /** Where the model's context stands for editing: what it may touch, and what is off limits. */
@@ -303,33 +280,125 @@ class ContextView {
 	}
 }
 
-/** What the model may edit, largest first up to `limit`, then shown oldest first. */
-export function listContext(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], limit = DEFAULT_LIST_LIMIT): { items: ContextItem[]; editable: number; editableTokens: number; turns: TurnItem[] } {
+type Order = "time" | "size" | "type";
+type Candidate = Omit<ContextItem, "preview"> & { preview: () => string };
+
+function largest<T extends { tokens: number }>(rows: T[], limit: number, order: Order): T[] {
+	const sorted = [...rows].sort((a, b) => b.tokens - a.tokens).slice(0, limit);
+	if (order === "size") return sorted;
+	const selected = new Set(sorted);
+	return rows.filter((row) => selected.has(row));
+}
+
+type ProjectedMessage = MeterMessage & { content?: unknown; summary?: string; toolCallId?: string };
+
+function boardChars(text: string): number {
+	const close = "</dev3-board>";
+	let chars = 0;
+	let start = text.indexOf("<dev3-board");
+	while (start >= 0) {
+		const end = text.indexOf(close, start);
+		if (end < 0) break;
+		chars += end + close.length - start;
+		start = text.indexOf("<dev3-board", end + close.length);
+	}
+	return chars;
+}
+
+function breakdown(entries: readonly ContextProjectedEntry[], view: ContextView) {
+	const categories = new Map<string, number>();
+	const sizes = new Map<string, number>();
+	const calls = new Map<string, Block>();
+	let measured: number | null = null;
+	let estimated = 0;
+	let unknown = 0;
+	const add = (name: string, tokens: number) => {
+		categories.set(name, (categories.get(name) ?? 0) + tokens);
+		estimated += tokens;
+	};
+	for (const entry of entries) {
+		const id = entry.sourceEntry.id;
+		for (const message of entry.messages as ProjectedMessage[]) {
+			const role = message.role;
+			if (role === "assistant") measured = contextOf(message) || null;
+			const content = message.content ?? message.summary;
+			if (content == null) {
+				unknown++;
+				continue;
+			}
+			const tokens = tokensOf(content);
+			sizes.set(id, (sizes.get(id) ?? 0) + tokens);
+			if (role === "assistant") {
+				for (const block of blocksOf(content)) {
+					if (block.type === "toolCall" && typeof block.id === "string") calls.set(block.id, block);
+				}
+			}
+			if (role === "user") {
+				let chars = 0;
+				for (const block of blocksOf(content)) {
+					if (block.type !== "text" || typeof block.text !== "string") continue;
+					chars += boardChars(block.text);
+				}
+				const boards = Math.min(tokens, Math.ceil(chars / 4));
+				if (boards) add("board snapshots (finished turn fold only)", boards);
+				if (tokens > boards) add(!view.queued.has(id) && view.carrier(id) ? "folded topics (turn fold)" : "user messages (block or finished turn fold only)", tokens - boards);
+			} else if (role === "assistant" || role === "toolResult") {
+				const kind = role === "assistant" ? "replies incl. calls/thinking" : "tool results";
+				add(`${kind} (${view.offLimits(id) ? "no direct edit" : role === "assistant" ? "drop with results" : "replace or drop with reply"})`, tokens);
+			} else if (role === "system") add("system instructions (fixed)", tokens);
+			else if (role === "compactionSummary" || role === "branchSummary") add("compaction/branch summaries (fixed)", tokens);
+			else add("other messages (no direct edit)", tokens);
+		}
+	}
+	return { sizes, calls, totals: { categories: Object.fromEntries(categories), estimated, unknown, measured, queued: view.queued.size } };
+}
+
+/** Select before rendering. Budget 12k characters for entries plus at most 20 turn previews. */
+export function listContext(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], limit = DEFAULT_LIST_LIMIT, order: Order = "time") {
 	const view = new ContextView(entries, pending);
-	const editable = entries.flatMap(({ sourceEntry: source }): ContextItem[] => {
-		const content = view.userContent(source.id);
-		if (content !== undefined) {
-			return view.foldableBlocks(source.id).map((block) => ({
-				id: blockId(source.id, block.n),
+	const { sizes, calls, totals } = breakdown(entries, view);
+	const editable = entries.flatMap((entry): Candidate[] => {
+		const id = entry.sourceEntry.id;
+		const message = entry.messages[0] as ProjectedMessage | undefined;
+		if (!message || view.queued.has(id)) return [];
+		if (message.role === "user") {
+			const content = view.userContent(id);
+			if (content === undefined) return [];
+			return view.foldableBlocks(id).map((block) => ({
+				id: blockId(id, block.n),
 				kind: "block in a user message",
 				tokens: blockTokens(content, block),
-				preview: blockPreview(content, block),
+				preview: () => {
+					if (block.kind === "image") return "an image";
+					const body = blockBody(content, block);
+					const visible = blocksOf(message.content).some((part) => part.type === "text" && typeof part.text === "string" && part.text.includes(body));
+					return visible ? blockPreview(describeBlock(block), body) : "[block unavailable]";
+				},
 			}));
 		}
-		if (view.offLimits(source.id) !== null) return [];
-		return [{ id: source.id, kind: source.message?.role === "toolResult" ? "tool result" : "reply", tokens: view.tokens(source.id), preview: previewOf(source) }];
+		if (view.offLimits(id) !== null || message.role !== view.role(id)) return [];
+		const result = message.role === "toolResult";
+		return [{
+			id,
+			kind: result ? "tool result" : "reply",
+			tokens: sizes.get(id) ?? 0,
+			preview: () => result ? resultPreview(message.toolName, message.content, calls.get(message.toolCallId ?? "")) : replyPreview(message.content),
+		}];
 	});
-	const shown = new Set(
-		[...editable]
-			.sort((a, b) => b.tokens - a.tokens)
-			.slice(0, Math.max(1, Math.min(limit, MAX_LIST_LIMIT)))
-			.map((item) => item.id),
-	);
+	const selected = largest(editable, Math.max(1, Math.min(limit, MAX_LIST_LIMIT)), order);
+	if (order === "type") selected.sort((a, b) => a.kind.localeCompare(b.kind));
+	const turns = finishedTurns(entries, view, order, sizes);
+	let remaining = 12_000;
+	const items = selected.map(({ preview, ...item }) => {
+		const text = remaining >= PREVIEW_CHARS ? preview() : "…";
+		remaining -= text.length;
+		return { ...item, preview: text };
+	});
 	return {
-		items: editable.filter((item) => shown.has(item.id)),
+		items, order, turns,
 		editable: editable.length,
 		editableTokens: editable.reduce((sum, item) => sum + item.tokens, 0),
-		turns: finishedTurns(entries, view),
+		...totals,
 	};
 }
 
@@ -340,37 +409,39 @@ export interface TurnItem {
 	preview: string;
 }
 
-/** The finished turns in context, the largest {@link MAX_LISTED_TURNS} shown oldest first: what `context_fold` takes. */
-function finishedTurns(entries: readonly ContextProjectedEntry[], view: ContextView): TurnItem[] {
+function finishedTurns(entries: readonly ContextProjectedEntry[], view: ContextView, order: Order, sizes: Map<string, number>): TurnItem[] {
 	const starts = view.turnStarts(entries);
-	const turns = starts.slice(0, -1).map((start, index) => {
-		const range = entries.slice(start, starts[index + 1]).filter((entry) => view.inTopic(entry));
-		const first = range[0].messages[0] as { content?: unknown };
-		return {
-			id: range[0].sourceEntry.id,
-			entries: range.length,
-			tokens: range.reduce((sum, entry) => sum + view.tokens(entry.sourceEntry.id), 0),
-			preview: textOf(first.content).slice(0, PREVIEW_CHARS),
-		};
+	const turns = starts.slice(0, -1).flatMap((start, index) => {
+		const projected = entries.slice(start, starts[index + 1]).filter((entry) => entry.messages.length);
+		if (projected.some(({ sourceEntry }) => view.queued.has(sourceEntry.id) || !["message", "custom_message"].includes(sourceEntry.type))) return [];
+		const range = projected.filter((entry) => view.inTopic(entry));
+		return [{ id: range[0].sourceEntry.id, range, tokens: range.reduce((sum, entry) => sum + (sizes.get(entry.sourceEntry.id) ?? 0), 0) }];
 	});
-	const shown = new Set([...turns].sort((a, b) => b.tokens - a.tokens).slice(0, MAX_LISTED_TURNS).map((turn) => turn.id));
-	return turns.filter((turn) => shown.has(turn.id));
+	return largest(turns, MAX_LISTED_TURNS, order).map(({ id, range, tokens }) => {
+		const first = range[0].messages[0] as ProjectedMessage;
+		const last = range.reverse().find((entry) => view.role(entry.sourceEntry.id) === "assistant")?.messages[0] as ProjectedMessage | undefined;
+		return { id, entries: range.length, tokens, preview: turnPreview(first.role === "user" ? first.content : undefined, last?.role === "assistant" ? last.content : undefined) };
+	});
 }
 
 export function formatContextList(list: ReturnType<typeof listContext>): string {
-	if (list.editable === 0 && list.turns.length === 0)
-		return "Nothing in your context can be edited yet: only replies and tool results before your latest reply, large delimited blocks in user messages, and finished turns, can.";
-	const head = `${list.editable} entries (~${list.editableTokens} tokens) can be edited or folded; the ${list.items.length} largest, oldest first:`;
+	const order = list.order === "size" ? "largest first" : list.order === "type" ? "by type, oldest first within type" : "oldest first";
+	const head = `${list.editable} entries (~${list.editableTokens} tokens) can be edited or folded; the ${list.items.length} largest, ${order}:`;
 	const lines = list.items.map((item) => `[${item.id}] ${item.kind} · ~${item.tokens} tokens · ${item.preview}`);
-	const tail =
-		"An edit re-sends everything after the oldest entry it touches, so prefer old, large entries and send all your edits in one context_edit call. Fold a block in a user message once you no longer need it word for word: context_read reads it back.";
 	const turns = list.turns.length
 		? [
 				"Finished turns, for context_fold (a topic runs from one turn's id to another's, both included, to the end of that turn):",
 				...list.turns.map((turn) => `[${turn.id}] turn · ${turn.entries} entries · ~${turn.tokens} tokens · ${turn.preview}`),
 			]
 		: [];
-	return [head, ...lines, tail, ...turns].join("\n");
+	return [
+		...(lines.length ? [head, ...lines, "Batch edits to avoid re-sending later entries repeatedly. Fold a block when done with it: context_read reads it back."] : ["No direct edits available."]),
+		...turns,
+		`Last projected reply's provider usage: ${list.measured === null ? "unknown" : list.measured + " tokens"}. Committed projection: ~${list.estimated} tokens (roughly 4 chars/token, images ~1000 each).`,
+		...Object.entries(list.categories).map(([name, tokens]) => `~${tokens} ${name}`),
+		`Unknown: tool schemas, injected messages, provider overhead${list.unknown ? `, ${list.unknown} unscored messages` : ""}. Turns overlap entries. Estimates are not savings.`,
+		...(list.queued ? [`${list.queued} edits pending, excluded from candidates but still counted above.`] : []),
+	].join("\n");
 }
 
 /**
@@ -516,15 +587,15 @@ export function contextExtension(): ExtensionFactory {
 			label: "List context",
 			exposure: "model-only",
 			description:
-				"List what context_edit can change in your context, largest first, with ids and rough token counts: earlier replies and tool results to drop or shorten, and large delimited blocks in user messages (pasted text, fenced blocks, images) to fold.",
+				"Show context categories, usage and the largest edit and finished turn fold candidates, with ids and rough token counts: earlier replies and tool results to drop or shorten, and large delimited blocks in user messages (pasted text, fenced blocks, images) to fold.",
 			promptSnippet: "List what your context holds, to free space with context_edit",
 			parameters: {
 				type: "object",
-				properties: { limit: { type: "integer", minimum: 1, maximum: MAX_LIST_LIMIT, description: `How many of the largest entries to show (default ${DEFAULT_LIST_LIMIT})` } },
+				properties: { order: { type: "string", enum: ["time", "size", "type"], description: "Show largest candidates chronologically (default), largest first or grouped by type" }, limit: { type: "integer", minimum: 1, maximum: MAX_LIST_LIMIT, description: `How many of the largest entries to show (default ${DEFAULT_LIST_LIMIT})` } },
 				additionalProperties: false,
 			} as never,
-			async execute(_toolCallId: string, params: { limit?: number }, _signal: unknown, _onUpdate: unknown, ctx: ToolSessionContext) {
-				const list = listContext(ctx.sessionManager.buildSessionProjection().entries, pending, params.limit);
+			async execute(_toolCallId: string, params: { limit?: number; order?: Order }, _signal: unknown, _onUpdate: unknown, ctx: ToolSessionContext) {
+				const list = listContext(ctx.sessionManager.buildSessionProjection().entries, pending, params.limit, params.order);
 				return { content: [{ type: "text" as const, text: formatContextList(list) }], details: list };
 			},
 		});
@@ -641,7 +712,7 @@ export function readFolded(entries: readonly ContextProjectedEntry[], pending: r
 		const index = covered.map((entryId) => {
 			const source = view.byId.get(entryId)?.sourceEntry;
 			if (!source) return `[${entryId}] compacted away`;
-			return `[${entryId}] ${kindOf(source)} · ~${tokensOf(source.message?.content)} tokens · ${originalText(source).replace(/\s+/g, " ").trim().slice(0, PREVIEW_CHARS)}`;
+			return `[${entryId}] ${kindOf(source)} · ~${tokensOf(source.message?.content)} tokens · ${originalText(source).replace(/\s+/g, " ").trim().slice(0, INDEX_PREVIEW_CHARS)}`;
 		});
 		return readLines([`The ${covered.length} messages of the folded topic, in order:`, ...index].join("\n"), offset, limit, "topic");
 	}
