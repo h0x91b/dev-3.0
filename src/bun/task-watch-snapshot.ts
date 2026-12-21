@@ -30,6 +30,11 @@ import { paneTurnReport } from "./extra-agent-exit-state";
 import { listPendingApprovalSummaries } from "./agent-requests";
 import { readAgentMessageLog } from "./agent-message-log";
 import { isPrMerged, prNumberOf } from "./launch-after";
+import { runLockLive } from "./harness/lock";
+import { DEV3_HOME } from "./paths";
+import { harnessConversationKey } from "../shared/harness-chats";
+import { harnessTaskDataDir } from "../shared/project-storage";
+import { isDev3Variant } from "../shared/dev3-agent";
 import { findTaskByRef, parseSeqRef, resolveTaskAcrossProjects, taskMatchesSeqRef } from "./cli-socket/task-resolution";
 
 /** How many recent message-log rows per board are scanned for reports; bounds the cost on busy boards. */
@@ -124,6 +129,17 @@ function approvalsByTask(): Map<string, WatchApprovalObservation[]> {
 	return out;
 }
 
+/** A dev3 Agent task runs a turn when a live dev3 holds any of its chats' run lock. Read-only: stat, read, pid check. */
+function harnessRunning(project: Project, task: Task): boolean | null {
+	if (!isDev3Variant(task)) return null;
+	try {
+		const keys = [task.id, ...(task.harnessChats ?? []).map((chat) => harnessConversationKey(task.id, chat.id))];
+		return keys.some((key) => runLockLive(harnessTaskDataDir(DEV3_HOME, project, key)));
+	} catch {
+		return null;
+	}
+}
+
 function observe(
 	project: Project,
 	task: Task,
@@ -151,6 +167,7 @@ function observe(
 		prMerged: isPrMerged(task),
 		prNumber: prNumberOf(task),
 		mainTurn: turn,
+		harnessRunning: harnessRunning(project, task),
 	};
 }
 

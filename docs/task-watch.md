@@ -19,7 +19,7 @@ dev3 task watch list [--parent <id|seq:N>] [--project <id>] [--all] [--limit <N>
 |---|---|
 | `column` | `status` + custom column: the board placement only |
 | `agent` | runtime: `running`, `exited`, `disconnected`, `launch-failed`, `hibernated`, `not-started`, `harness`, `unknown`… |
-| `turn` | `busy`/`idle` only when a hook (`source: hooks`) or the dev3 Agent harness reported it; otherwise `unknown` |
+| `turn` | `busy`/`idle` only from evidence: the main pane's last prompt/stop hook (`source: hooks`), or a live run lock of any of a dev3 Agent task's chats (`source: harness`); otherwise `unknown`. The column is never taken as proof |
 | `lastActivityAt` | last hook, prompt or output dev3 saw since the app started; `null` = not observed |
 | `lastUpdate` | newest overview change, note, artifact, report to the parent, PR or PR head commit — never a board move |
 | `lastReport` | newest message from the child to the parent group: time and subject, never the body |

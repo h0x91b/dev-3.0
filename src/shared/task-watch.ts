@@ -6,7 +6,7 @@
  * `decisions/2026/12/21/task-watch-read-only-snapshot.md`.
  */
 
-import type { CustomColumn, Task, TaskStatus } from "./types";
+import type { CustomColumn, Task, TaskStatus, TaskType } from "./types";
 import { STATUS_LABELS, isTaskAgentExited, isTaskDisconnected, taskCompletesManually } from "./types";
 import { isDev3Variant } from "./dev3-agent";
 
@@ -48,7 +48,7 @@ export type TaskWatchAgentState =
 export interface TaskWatchTurn {
 	state: "busy" | "idle" | "unknown";
 	since: string | null;
-	/** `hooks` = the main pane's last prompt/stop hook; `harness` = the dev3 Agent's own turn state. */
+	/** `hooks` = the main pane's last prompt/stop hook; `harness` = a live run lock of any of the dev3 Agent's chats. */
 	source: "hooks" | "harness" | null;
 }
 
@@ -120,6 +120,8 @@ export interface TaskWatchItem {
 	closed: boolean;
 	/** Merge detection reports without suggesting completion: someone closes it by hand. */
 	manualCompletion: boolean;
+	/** The task's role (`pr-review`, `coordinator`, …), null for a standard task. */
+	taskType: TaskType | null;
 	column: { status: TaskStatus; customColumnId: string | null; label: string };
 	agent: TaskWatchAgentState;
 	/** Whether the agent's turn runs, only where it is actually observed; a live terminal alone is not work. */
@@ -172,6 +174,8 @@ export interface WatchObservation {
 	prNumber: number | null;
 	/** The main pane's last hook-reported turn event, when one arrived in this process. */
 	mainTurn: { event: "Stop" | "UserPromptSubmit"; at: number } | null;
+	/** dev3 Agent task: whether a live dev3 holds the run lock of any of its chats; null = not read. */
+	harnessRunning: boolean | null;
 }
 
 const CONDITION_RANK: Record<TaskWatchConditionKind, number> = Object.fromEntries(
@@ -268,10 +272,11 @@ function lastUpdateOf(task: Task, report: TaskWatchReport | null, pr: TaskWatchP
 	]) ?? (task.createdAt ? { kind: "created", at: task.createdAt } : null);
 }
 
-function turnOf(task: Task, agent: TaskWatchAgentState, mainTurn: WatchObservation["mainTurn"]): TaskWatchTurn {
+function turnOf(agent: TaskWatchAgentState, mainTurn: WatchObservation["mainTurn"], harnessRunning: boolean | null): TaskWatchTurn {
 	if (agent.state === "harness") {
-		// The harness moves its card with every turn start and end, and reconciles a card a dead turn left behind.
-		return { state: task.status === "in-progress" ? "busy" : "idle", since: task.statusEnteredAt ?? null, source: "harness" };
+		// The card is no proof: it lags a crash, and only the primary chat moves it. The run lock is.
+		if (harnessRunning === null) return { state: "unknown", since: null, source: null };
+		return { state: harnessRunning ? "busy" : "idle", since: null, source: "harness" };
 	}
 	if (agent.state !== "running" || !mainTurn) return { state: "unknown", since: null, source: null };
 	return { state: mainTurn.event === "UserPromptSubmit" ? "busy" : "idle", since: iso(mainTurn.at), source: "hooks" };
@@ -401,9 +406,10 @@ export function deriveWatchItem(obs: WatchObservation, processStartedAt: number 
 		relation: obs.relation,
 		closed,
 		manualCompletion,
+		taskType: task.taskType ?? null,
 		column,
 		agent,
-		turn: turnOf(task, agent, obs.mainTurn),
+		turn: turnOf(agent, obs.mainTurn, obs.harnessRunning),
 		lastActivityAt: iso(obs.lastActivityMs),
 		lastUpdate: lastUpdateOf(task, obs.lastReport, pr),
 		lastReport: obs.lastReport,

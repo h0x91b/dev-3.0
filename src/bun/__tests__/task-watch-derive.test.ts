@@ -53,6 +53,7 @@ function obs(t: Task, overrides: Partial<WatchObservation> = {}): WatchObservati
 		prMerged: false,
 		prNumber: null,
 		mainTurn: null,
+		harnessRunning: null,
 		...overrides,
 	};
 }
@@ -137,6 +138,8 @@ describe("deriveWatchItem", () => {
 
 		const coordinator = derive(obs({ ...merged, taskType: "coordinator" }, { prMerged: true, prNumber: 2801 }));
 		expect(coordinator.manualCompletion).toBe(true);
+		expect(coordinator.taskType).toBe("coordinator");
+		expect(item.taskType).toBeNull();
 	});
 
 	it("versions CI by the PR head, so identical refreshes keep it and a new head bumps it", () => {
@@ -160,10 +163,19 @@ describe("deriveWatchItem", () => {
 		expect(isActionable(item)).toBe(false);
 	});
 
-	it("reads a dev3 Agent task's turn from its card, which the harness keeps in step", () => {
-		const item = derive(obs(task({ agentId: "builtin-dev3", status: "user-questions" })));
-		expect(item.agent.state).toBe("harness");
-		expect(item.turn).toMatchObject({ state: "idle", source: "harness" });
+	it("reads a dev3 Agent task's turn from its run lock, never from its card", () => {
+		const crashed = derive(obs(task({ agentId: "builtin-dev3", status: "in-progress" }), { harnessRunning: false }));
+		expect(crashed.agent.state).toBe("harness");
+		expect(crashed.turn).toEqual({ state: "idle", since: null, source: "harness" });
+		const secondChatBusy = derive(obs(task({ agentId: "builtin-dev3", status: "review-by-user" }), { harnessRunning: true }));
+		expect(secondChatBusy.turn).toEqual({ state: "busy", since: null, source: "harness" });
+		const unread = derive(obs(task({ agentId: "builtin-dev3", status: "in-progress" }), { harnessRunning: null }));
+		expect(unread.turn).toEqual({ state: "unknown", since: null, source: null });
+	});
+
+	it("never takes a working column as proof of a turn without a hook report", () => {
+		expect(derive(obs(task({ status: "in-progress" }))).turn).toEqual({ state: "unknown", since: null, source: null });
+		expect(derive(obs(task({ status: "in-progress" }), { mainTurn: { event: "Stop", at: NOW - 60_000 } })).turn.state).toBe("idle");
 	});
 
 	it("raises a launch failure and leaves closed tasks without conditions", () => {

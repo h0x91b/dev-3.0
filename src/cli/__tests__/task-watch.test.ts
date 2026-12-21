@@ -29,7 +29,7 @@ function snapshot(): TaskWatchSnapshot {
 		parent: { taskId: TASK_ID, projectId: "proj-001", projectName: "P", seq: 2916, variantIndex: null, title: "Coordinator" },
 		items: [{
 			taskId: "c1", projectId: "proj-001", projectName: "P", seq: 3104, variantIndex: null, ref: "seq:3104", title: "Event wake",
-			relation: "child", closed: false, manualCompletion: false,
+			relation: "child", closed: false, manualCompletion: false, taskType: null,
 			column: { status: "user-questions", customColumnId: null, label: "Has Questions" },
 			agent: { state: "running" }, turn: { state: "idle", since: "2026-12-21T11:48:00.000Z", source: "hooks" },
 			lastActivityAt: "2026-12-21T11:48:00.000Z", lastUpdate: null, lastReport: null, waiting: [], pr: null,
