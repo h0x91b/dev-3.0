@@ -5,7 +5,9 @@
  */
 import { harnessChatId, harnessOwnerTaskId } from "../shared/harness-chats";
 import { chatHandoff } from "./harness-chat-store";
-import { harnessSenderEnv } from "./harness-sender";
+import { harnessSenderEnv, speaksForTask } from "./harness-sender";
+import { harnessTaskWatchHost } from "./harness-task-watch";
+import { harnessTaskWatchBackend } from "./harness-task-watch-backend";
 import { harnessSkillBodyFor } from "../shared/agent-skill-content";
 import { harnessResponseStyle } from "../shared/harness-response-style";
 import { renderRecentNotesContext } from "../shared/recent-notes-context";
@@ -29,7 +31,15 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 	const handoff = chatId ? chatHandoff(project, task, ids.taskId) : undefined;
 	const notes = renderRecentNotesContext(task.notes ?? []);
 	const settings = await loadSettings();
+	const taskWatch = await harnessTaskWatchHost({
+		task,
+		speaksForTask: speaksForTask(task, { chatId }),
+		backend: harnessTaskWatchBackend,
+		liveTask: () => data.getTask(project, task.id),
+		liveSpeaksForTask: (live) => speaksForTask(live, { chatId }),
+	});
 	return {
+		...(taskWatch ? { taskWatch } : {}),
 		responseStyle: harnessResponseStyle(settings.harnessResponseStyle),
 		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId) },
 		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),

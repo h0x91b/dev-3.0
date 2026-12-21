@@ -23,6 +23,7 @@ import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessT
 import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestion, HarnessTurnStats } from "../../shared/harness-conversation";
 import type { HarnessQuestionNote } from "./question-note";
+import type { HarnessTaskWatchHost } from "./task-watch-tool";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 
 
@@ -109,6 +110,8 @@ export interface HarnessTaskTurn {
 	liveConfirmMs?: number;
 	/** The turn's live confirm opening and closing; answers go back through `worker.answerConfirm`. */
 	onConfirm?: (message: HarnessConfirmMessage) => void;
+	/** A coordinator's primary conversation: the digest the turn carries and the host's answer to its `task_watch` calls. */
+	taskWatch?: HarnessTaskWatchHost;
 	/**
 	 * What becomes of the batch the last turn parked, decided under the task's lock from the ledger as it is then
 	 * (review 2577 N1). A throw starts nothing: the lock is released and the caller hears it.
@@ -263,6 +266,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(turn.handoffSummary ? { handoffSummary: turn.handoffSummary } : {}),
 				...(turn.responseStyle ? { responseStyle: turn.responseStyle } : {}),
 				...(question.note ? { questionNote: question.note } : {}),
+				...(turn.taskWatch ? { taskWatch: { digest: true } } : {}),
 				defaultTools: turn.defaultTools,
 				newestLedgerPiVersion: newestLedgerPiVersion(records),
 			},
@@ -272,6 +276,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			},
 			turn.deadlines,
 			turn.onConfirm,
+			turn.taskWatch?.call,
 		);
 		const delay = retry?.automatic && retry.due ? Math.max(0, retry.due - Date.now()) : 0;
 		const waiting = delay && retry && turn.cancel ? { attempt: retry.attempt, due: retry.due, signal: turn.cancel } : null;

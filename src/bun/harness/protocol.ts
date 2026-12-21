@@ -5,6 +5,7 @@
  */
 import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestionNote } from "./question-note";
+import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply, HarnessTaskWatchTurn } from "./task-watch-tool";
 import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessQuestion, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
@@ -84,6 +85,8 @@ export interface HarnessTurnRequest {
 	decision?: HarnessTurnDecision;
 	/** Set on a one-shot subagent's turn (H9): no `ask_user`, no subagents of its own, its role's tools. */
 	subagent?: HarnessSubagentRun;
+	/** A coordinator's primary conversation: the `task_watch` tool, answered by the host, and the attention digest. */
+	taskWatch?: HarnessTaskWatchTurn;
 }
 
 /** `worker` has the parent's tools; `scout` only reads. */
@@ -256,7 +259,9 @@ export type HostToWorker =
 	/** Removes one provider's credential from the account. */
 	| { op: "sign-out"; requestId: string; providerId: string }
 	/** The user's Test connection of one approved MCP server: connect, list tools, close. */
-	| { op: "mcp-probe"; requestId: string; server: HarnessMcpLaunch; secrets: string[] };
+	| { op: "mcp-probe"; requestId: string; server: HarnessMcpLaunch; secrets: string[] }
+	/** The host's answer to the turn's `task-watch` call `callId`. */
+	| { op: "task-watch-reply"; callId: string; reply: HarnessTaskWatchReply };
 
 /** What a running sign-in shows the user; the provider's own words, relayed as they come. */
 export type HarnessSignInEvent =
@@ -308,7 +313,9 @@ export type WorkerToHost =
 	| { type: "sign-in-done"; loginId: string; ok: boolean; cancelled?: boolean; error?: string }
 	| { type: "sign-out"; requestId: string; error?: string }
 	| { type: "steer-cancelled"; requestId: string; outcome: HarnessSteerCancelOutcome }
-	| { type: "mcp-probe"; requestId: string; result: HarnessMcpTestResult };
+	| { type: "mcp-probe"; requestId: string; result: HarnessMcpTestResult }
+	/** A `task_watch` call the running turn's model made; the host answers with `task-watch-reply`. */
+	| { type: "task-watch"; runId: string; callId: string; call: HarnessTaskWatchHostCall };
 
 export const HEARTBEAT_INTERVAL_MS = 1_000;
 

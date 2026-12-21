@@ -37,6 +37,7 @@
  * `decisions/2026/08/25/ride-the-board-in-on-messages-to-a-coordinator.md`.
  */
 
+import { plainText } from "./plain-text";
 import { formatTaskRef } from "./task-refs";
 import { formatAge } from "./task-peek";
 
@@ -104,10 +105,8 @@ export function boardRef(row: BoardRow): string {
 	return `${formatTaskRef(row.seq)}${variant} (${row.taskId.slice(0, 8)})`;
 }
 
-function truncate(text: string, max: number): string {
-	const clean = text.replace(/\s+/g, " ").trim();
-	return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
-}
+/** Column names are free text when the column is a custom one. */
+const MAX_COLUMN = 40;
 
 /**
  * The right-hand column: when the task last landed where it is. Deliberately NOT
@@ -130,15 +129,16 @@ function activityCell(row: BoardRow, nowMs: number): string {
  * padding is there so the eye finds a column, not so every board looks alike. */
 function renderRows(rows: BoardRow[], nowMs: number): string[] {
 	const refs = rows.map(boardRef);
-	const titles = rows.map((r) => truncate(r.title, MAX_TITLE));
+	const titles = rows.map((r) => plainText(r.title, MAX_TITLE));
+	const columns = rows.map((r) => plainText(r.column, MAX_COLUMN));
 	const width = (cells: string[]) => Math.max(0, ...cells.map((c) => c.length));
 	const refWidth = width(refs);
 	const priorityWidth = width(rows.map((r) => r.priority));
-	const columnWidth = width(rows.map((r) => r.column));
+	const columnWidth = width(columns);
 	const titleWidth = width(titles);
 	return rows.map((row, i) =>
 		(`${refs[i].padEnd(refWidth)}  ${row.priority.padEnd(priorityWidth)}  `
-			+ `${row.column.padEnd(columnWidth)}  `
+			+ `${columns[i].padEnd(columnWidth)}  `
 			+ `${titles[i].padEnd(titleWidth)}  ${activityCell(row, nowMs)}`).trimEnd(),
 	);
 }
@@ -151,9 +151,9 @@ function renderRows(rows: BoardRow[], nowMs: number): string[] {
 export function boardRowSignature(row: BoardRow): string {
 	return JSON.stringify([
 		boardRef(row),
-		truncate(row.title, MAX_TITLE),
+		plainText(row.title, MAX_TITLE),
 		row.priority,
-		row.column,
+		plainText(row.column, MAX_COLUMN),
 		row.hibernated,
 		row.draft,
 		row.columnSince,
