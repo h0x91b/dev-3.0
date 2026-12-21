@@ -4,6 +4,7 @@ import { seqIsShared } from "../../shared/agent-message-envelope";
 import { parseTaskHandle, projectMatchesQualifier } from "../../shared/task-refs";
 import { HARNESS_TASK_HIDDEN_PREFIX, ID_PREFIX_MIN_LENGTH, getTaskTitle, isCoordinatorTask, parentTaskIdOf } from "../../shared/types";
 import { isOwnHarnessEnabled } from "../harness-visibility";
+import { hasExternalAgents } from "../../shared/dev3-agent";
 import * as data from "../data";
 import { loadEffectiveTaskHistory } from "../task-blobs";
 import { senderIdentity, speaksForTask } from "../harness-sender";
@@ -450,7 +451,7 @@ export async function resolveAgentMessageSource(
 	}
 	if (!found) return null;
 	const self = found.task.id === targetTaskId;
-	const mixed = !!found.task.harnessChats?.length && isOwnHarnessEnabled();
+	const mixed = (!!found.task.harnessChats?.length && isOwnHarnessEnabled()) || hasExternalAgents(found.task);
 	if (self && (!mixed || !message || (message === "scheduled" && params.agentHandle == null))) return null;
 	const identity: Pick<AgentMessageSource, "agent" | "chatId" | "agentUnavailable"> = mixed ? await senderIdentity(found.task, params) : {};
 	const primary = speaksForTask(found.task, identity);

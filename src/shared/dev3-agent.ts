@@ -12,6 +12,13 @@ export function isDev3Variant(task: { agentId?: string | null } | null | undefin
 	return task?.agentId === DEV3_AGENT_ID;
 }
 
+type ExternalAgentsTask = { agentId?: string | null; sessionState?: { panes: ReadonlyArray<{ paneId?: string | null; parked?: boolean }> } | null };
+
+/** A dev3 task that terminal agents joined through `+ Agent`: its tmux session and Terminal tab live only while they do. */
+export function hasExternalAgents(task: ExternalAgentsTask | null | undefined): boolean {
+	return isDev3Variant(task) && !!task?.sessionState?.panes?.some((pane) => !!pane.paneId && !pane.parked);
+}
+
 /** The Launch dialog's Mode for a dev3 variant: its approval policy. */
 export const DEV3_MODE_NEVER_ASK = "dev3-never-ask";
 /** Ask before tool calls that change things (H4b-2a's parked calls). */

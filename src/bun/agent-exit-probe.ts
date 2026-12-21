@@ -1,4 +1,4 @@
-import { primaryChat } from "./harness-sender";
+import { terminalIsSecondary } from "./harness-sender";
 import type { Project, Task } from "../shared/types";
 import { ACTIVE_STATUSES } from "../shared/types";
 import * as data from "./data";
@@ -21,7 +21,7 @@ export type AgentExitDecision = "mark" | "clear" | "keep";
  * parked, and not already known to have no terminal at all (`runtime: "idle"`).
  */
 export function isAgentExitCandidate(task: Task): boolean {
-	if (primaryChat(task) || task.hibernated || task.draft || task.preparing || task.shuttingDown) return false;
+	if (terminalIsSecondary(task) || task.hibernated || task.draft || task.preparing || task.shuttingDown) return false;
 	if (!task.worktreePath || !ACTIVE_STATUSES.includes(task.status)) return false;
 	if (task.runtimeState?.runtime === "idle") return false;
 	return (task.sessionState?.panes?.length ?? 0) > 0;

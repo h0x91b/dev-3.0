@@ -2,8 +2,9 @@ import { useEffect, useRef } from "react";
 import type { Dispatch, DragEvent, MutableRefObject } from "react";
 import { ACTIVE_STATUSES, type CodingAgent, type Project, type Task } from "../../shared/types";
 import { harnessConversationKey } from "../../shared/harness-chats";
-import { markTaskTerminalEnded, useWorkspaceChats } from "../harness/chat-selection";
+import { markDev3TerminalEnded, markTaskTerminalEnded, useDev3TaskTerminal, useWorkspaceChats } from "../harness/chat-selection";
 import { useAgents } from "../hooks/useAgents";
+import { DEV3_CONVERSATION_TAB, Dev3TaskTabs } from "./Dev3TaskTabs";
 import { TaskAgentTabs, agentTabId } from "./TaskAgentTabs";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { getTaskOpenMode, taskClosedHomeRoute, type AppAction, type Route } from "../state";
@@ -112,10 +113,12 @@ function TaskWorkspacePane({
 	// Once a chat took over, the terminal is optional: its end never offers to close the task or revives its agent.
 	const secondary = tabbed ? chatPrimary : undefined;
 	const terminalMounted = !secondary || terminal !== "ended";
+	// Terminal agents that joined a dev3 task get a Terminal tab beside its conversation, which stays primary.
+	const joined = useDev3TaskTerminal(standalone ? task : undefined);
 	const conversationKey = harnessConversationKey(taskId, selected?.id);
-	const harness = standalone || !!selected;
+	const harness = (standalone && !joined.selected) || !!selected;
 	const agents = useAgents(selected?.handoff !== undefined);
-	const terminalVisible = !inlineDiffRequest && !standalone;
+	const terminalVisible = !inlineDiffRequest && (!standalone || joined.selected);
 	useEffect(() => {
 		if (!terminalVisible || skipCopyModeReset) return;
 		api.request.exitCopyModeAllPanes({ taskId }).catch(() => {
@@ -144,13 +147,14 @@ function TaskWorkspacePane({
 	}, [inlineDiffRequest, harness]);
 
 	const panel = (id?: string) => {
-		if (!tabbed) return {};
+		if (!tabbed && !joined.shown) return {};
 		const tab = agentTabId(taskId, id);
 		return { role: "tabpanel", id: `${tab}-panel`, "aria-labelledby": tab };
 	};
 
 	return (
 		<div ref={workspaceRef} className="relative flex h-full w-full flex-col overflow-hidden" data-task-workspace={taskId} data-help-id={immersive ? undefined : "terminal.task"} data-tour-anchor={immersive ? undefined : "task.terminal"}>
+			{joined.shown && !inlineDiffRequest && task && <Dev3TaskTabs task={task} terminalSelected={joined.selected} />}
 			{tabbed && !inlineDiffRequest && (
 				<TaskAgentTabs key={task.id} task={task} chats={chats} selected={selected} primary={secondary} terminal={secondary ? terminal : "shown"} dispatch={dispatch} />
 			)}
@@ -169,7 +173,7 @@ function TaskWorkspacePane({
 				   then remounts again once the new url arrives — producing
 				   the "clean of screen of the task we leave" flicker. */}
 				{standalone && (
-					<div className="flex min-w-0 min-h-0 flex-1 flex-col">
+					<div {...panel(joined.shown ? DEV3_CONVERSATION_TAB : undefined)} inert={joined.selected} className={joined.selected ? "hidden" : "flex min-w-0 min-h-0 flex-1 flex-col"}>
 						{/* Preparing (its setup script can run for minutes): progress and Cancel, like a terminal task's. */}
 						{task?.preparing && project ? (
 							<TaskPreparingView
@@ -190,6 +194,23 @@ function TaskWorkspacePane({
 								onWake={async () => dispatch({ type: "updateTask", task: await api.request.wakeDev3Task({ projectId, taskId }) })}
 							/>
 						)}
+					</div>
+				)}
+				{standalone && joined.shown && task && (
+					<div {...panel()} inert={!joined.selected} className={joined.selected ? "flex min-w-0 min-h-0 flex-1 flex-col" : "hidden"}>
+						<TaskTerminal
+							key={taskId}
+							projectId={projectId}
+							taskId={taskId}
+							tasks={tasks}
+							projects={projects}
+							navigate={navigate}
+							dispatch={dispatch}
+							hideInfoPanel
+							background={!joined.selected}
+							secondary
+							onEnded={() => markDev3TerminalEnded(task)}
+						/>
 					</div>
 				)}
 				{!standalone && terminalMounted && (
@@ -235,7 +256,7 @@ function TaskWorkspacePane({
 						)}
 					</div>
 				))}
-				<TaskDock key={conversationKey} taskId={conversationKey} covered={!!inlineDiffRequest || immersive} canDock={!isNarrow} task={task} dev3={harness} chatTab={!!selected} paneWidth={paneWidth} />
+				<TaskDock key={conversationKey} taskId={conversationKey} covered={!!inlineDiffRequest || immersive} canDock={!isNarrow} task={task} dev3={standalone || !!selected} chatTab={!!selected} paneWidth={paneWidth} />
 			</div>
 
 			{inlineDiffRequest && task && project && (

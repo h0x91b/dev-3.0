@@ -550,6 +550,7 @@ const kanban = {
 
 	// SpawnAgentModal
 	"spawnAgent.title": "Agregar agente a esta tarea",
+	"spawnAgent.joinsDev3": "Se abrirá en una pestaña Terminal junto a dev3 Agent, que sigue siendo el principal. La pestaña se cierra cuando termina todo lo que se ejecuta en ella, incluida cualquier shell que quede, y la tarea sigue abierta.",
 	"spawnAgent.spawn": "Agregar agente",
 	"spawnAgent.spawning": "Agregando…",
 	"spawnAgent.failed": "No se pudo agregar el agente. {error}",

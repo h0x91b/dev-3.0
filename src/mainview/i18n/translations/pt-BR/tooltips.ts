@@ -67,6 +67,8 @@ export const tooltips = {
 	"ttip.infoPanel.showDiff": "As alterações commitadas deste arquivo na branch, comparadas com a branch base.",
 	"ttip.infoPanel.spawnAgent":
 		"Os agentes compartilham a árvore de trabalho. Agentes de terminal abrem em um painel. Com o beta do dev3 Agent ligado, escolha dev3 Agent para abrir um chat em outra aba.",
+	"ttip.infoPanel.spawnAgentDev3":
+		"Os agentes compartilham a árvore de trabalho. Agentes de terminal abrem em uma aba Terminal ao lado do dev3 Agent, que continua sendo o principal.",
 	"ttip.infoPanel.bugHunters":
 		"Inicia vários agentes somente leitura que vasculham este worktree em busca de bugs, em paralelo, e relatam o que acharem. Eles não podem modificar arquivos.",
 	"ttip.infoPanel.worktreeConfig": "Substituições por tarefa de como este worktree é configurado.",

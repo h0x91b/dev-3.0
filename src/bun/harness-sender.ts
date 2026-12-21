@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { chatIdFromHandle } from "../shared/agent-handle";
 import { mainPaneEntry } from "../shared/main-pane-entry";
-import { isDev3Variant } from "../shared/dev3-agent";
+import { hasExternalAgents, isDev3Variant } from "../shared/dev3-agent";
 import type { AgentMessageSource, ScheduledMessageTarget, Task } from "../shared/types";
 import { senderEvidenceOf } from "./sender-evidence";
 import { isOwnHarnessEnabled } from "./harness-visibility";
@@ -34,6 +34,14 @@ export function primaryChat(task: Task): string | undefined {
 	return task.primaryChatId && isOwnHarnessEnabled() ? task.primaryChatId : undefined;
 }
 
+/**
+ * The task's terminal agents only assist: dev3's own conversation or a primary chat speaks for it. Their hooks,
+ * bells and exits never move its card, and nothing revives them.
+ */
+export function terminalIsSecondary(task: Task): boolean {
+	return isDev3Variant(task) || !!primaryChat(task);
+}
+
 /** Reserve a non-terminal address in the existing pinned target shape so older hosts fail closed. */
 export function targetChatId(task: Task, target: ScheduledMessageTarget): string | undefined {
 	return target.kind === "agent" ? primaryChat(task) : chatIdFromHandle(target.paneId);
@@ -44,10 +52,13 @@ export function targetChatId(task: Task, target: ScheduledMessageTarget): string
  * inbox takes the whole text, so only a terminal recipient needs a long body spilled to a file.
  */
 export function routesToHarness(task: Task, target: ScheduledMessageTarget): boolean {
-	return !!targetChatId(task, target) || isDev3Variant(task);
+	// A dev3 task's panes exist only while terminal agents joined it; until then its inbox refuses any pane.
+	return !!targetChatId(task, target) || (isDev3Variant(task) && (target.kind === "agent" || !hasExternalAgents(task)));
 }
 
 export function speaksForTask(task: Task, source: Pick<AgentMessageSource, "chatId" | "agent">): boolean {
+	// A dev3 task's own agent runs in no pane: a proven terminal agent there is one that joined it.
+	if (isDev3Variant(task)) return !source.agent && !source.chatId;
 	const primary = primaryChat(task);
 	if (primary || source.chatId) return !!primary && primary === source.chatId && hasChat(task, primary);
 	if (!task.harnessChats?.length || !isOwnHarnessEnabled()) return true;
@@ -73,6 +84,8 @@ export async function senderIdentity(task: Task, params: Record<string, unknown>
 /** Multi-agent coordinators grant their task's authority only to the verified primary. */
 export async function primarySender(task: Task, params: Record<string, unknown>): Promise<boolean> {
 	if (primaryChat(task)) return speaksForTask(task, { chatId: sendingChatId(task, params) });
+	// dev3's own agent runs in no pane: once terminal agents joined, any caller from a pane, proven or not, is one of them.
+	if (isDev3Variant(task)) return !hasExternalAgents(task) || !(typeof params.sourcePaneId === "string" && params.sourcePaneId.trim());
 	if (!task.harnessChats?.length || !isOwnHarnessEnabled()) return true;
 	return speaksForTask(task, await senderIdentity(task, params));
 }

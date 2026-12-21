@@ -216,6 +216,8 @@ export interface AgentLaunchRequest {
 		asMain?: boolean;
 		/** The agent the handoff came from closes after its current turn (`--close-source`). */
 		closeSource?: boolean;
+		/** The target is a dev3 task: the agent opens in its Terminal tab and dev3 Agent stays primary. */
+		joinsDev3?: true;
 	};
 	/** `dev3 agent resume`: restore these saved panes. The dialog offers no agent choice, only the
 	 *  Claude account; `accountId` is the current pick (undefined keeps each pane's saved account). */

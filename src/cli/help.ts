@@ -131,7 +131,7 @@ const COMMANDS: CommandHelp[] = [
 					"From a task worktree, asks the user to approve and pick the agent in the app.",
 					"The configured launch auto-approval policy applies; decline exits 10.",
 					"Outside a task worktree, runs directly as a user-initiated launch.",
-					"The target terminal must already be running; no task or worktree is created.",
+					"The target terminal must already be running; no task or worktree is created. A dev3 Agent task opens one for the agent (tmux only; it stays primary, so no --handoff, --as-main or --window).",
 					"A task whose terminal is gone (after a restart) needs agent resume first.",
 				],
 			},

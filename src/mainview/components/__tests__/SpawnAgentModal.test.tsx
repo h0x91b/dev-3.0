@@ -523,6 +523,29 @@ describe("SpawnAgentModal", () => {
 		});
 	});
 
+	it("joins a dev3 task beside dev3 Agent: no dev3 harness, no handoff, and says the task stays open", async () => {
+		const user = userEvent.setup();
+		mockedApi.request.getAgents.mockResolvedValue([DEV3_AGENT, ...agents]);
+		mockedApi.request.spawnAgentInTask.mockResolvedValue({ handoff: null, main: false, closingSource: null } as never);
+		render(
+			<I18nProvider>
+				<SpawnAgentModal task={{ ...baseTask, agentId: "builtin-dev3", configId: "dev3-never-ask" }} project={baseProject} onClose={vi.fn()} />
+			</I18nProvider>,
+		);
+		expect(await screen.findByTestId("spawn-agent-joins-dev3")).toHaveTextContent("dev3 Agent, which stays primary");
+		await vi.waitFor(() => expect((document.getElementById("spawn-harness") as HTMLButtonElement).textContent?.trim()).toBe("Claude"));
+		await user.click(document.getElementById("spawn-harness")!);
+		expect(screen.getByText("Codex")).toBeInTheDocument();
+		expect(screen.queryByText("dev3 Agent")).toBeNull();
+		await user.click(screen.getByText("Codex").closest("button")!);
+		expect(mockedApi.request.previewTaskHandoff).not.toHaveBeenCalled();
+		await vi.waitFor(() => expect(screen.getByTestId("spawn-agent-submit")).toBeEnabled());
+		await user.click(screen.getByTestId("spawn-agent-submit"));
+		await vi.waitFor(() => expect(mockedApi.request.spawnAgentInTask).toHaveBeenCalledWith({
+			taskId: "t1", projectId: "p1", agentId: "builtin-codex", configId: "codex-default", handoff: false, focus: true,
+		}));
+	});
+
 	it("switches agent and resets config", async () => {
 		const user = userEvent.setup();
 		renderModal();

@@ -23,7 +23,8 @@ import { buildProjectTerminalEnv, buildTaskLifecycleEnv, generatedScriptLaunch, 
 import { sessionStateOrLostCodexPane } from "./resume";
 import { launchTaskPty } from "./task-launch";
 import { findTaskAcrossProjects, markTerminalAttached } from "./task-state";
-import { isDev3Variant } from "../../../shared/dev3-agent";
+import { hasExternalAgents, isDev3Variant } from "../../../shared/dev3-agent";
+import { attachDev3TerminalSession, forgetEndedDev3Terminal } from "./dev3-terminal";
 import { primaryChat } from "../../harness-sender";
 
 export async function openFileBrowser(params: { taskId: string; projectId: string }): Promise<{ notInstalled: true; installCommand: string; linuxHint?: boolean } | void> {
@@ -136,6 +137,15 @@ export async function getPtyUrl(params: { taskId: string; resume?: boolean }) {
 		// A view that mounted before it knew the task's host asks for a terminal a harness task never has:
 		// nothing to launch, and nothing to complain about.
 		if (foundTask && isDev3Variant(foundTask)) {
+			// Its terminal lives only while agents that joined it run: reattach to that, never restore or launch one.
+			if (foundProject && await attachDev3TerminalSession(foundProject, foundTask)) {
+				log.info("Reattached to a dev3 task's terminal", { taskId: params.taskId.slice(0, 8) });
+				return { url: ptyWsUrl(pty.getPtyPort(), params.taskId) };
+			}
+			if (hasExternalAgents(foundTask)) {
+				await forgetEndedDev3Terminal(foundTask.id);
+				return { ended: true as const };
+			}
 			log.info("Harness task — no terminal to restore", { taskId: params.taskId.slice(0, 8) });
 			return { url: ptyWsUrl(pty.getPtyPort(), params.taskId) };
 		}
