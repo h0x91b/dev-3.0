@@ -125,7 +125,7 @@ describe("attaching images to a message (A1)", () => {
 		const card = trayImages()[0];
 		expect(card).toHaveTextContent("shot.png");
 		expect(card).toHaveTextContent(`${file.size} B`);
-		fireEvent.load(within(card).getByRole("img"));
+		fireEvent.load(card.querySelector("img") as HTMLImageElement);
 		expect(card).toHaveTextContent(`0 × 0 · ${file.size} B`);
 		// The 20px remove button reaches 44px wide through an invisible hit area, so it never grows into a pill on a phone.
 		const remove = within(card).getByTestId("harness-tray-remove");
@@ -158,8 +158,8 @@ describe("attaching images to a message (A1)", () => {
 		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "", images: [{ data, mimeType: "image/png" }] }));
 		await waitFor(() => expect(trayImages()).toHaveLength(0));
 		push({ runId: "run-1", kind: "turn-started", prompt: "", at: "", images: 1 });
-		const shown = await screen.findByTestId("harness-message-images");
-		expect(within(shown).getByRole("img").getAttribute("src")).toBe(`data:image/png;base64,${data}`);
+		const shown = await screen.findByTestId("harness-message-image");
+		await waitFor(() => expect(shown.querySelector("img")?.getAttribute("src")).toBe(`data:image/png;base64,${data}`));
 	});
 
 	it("says which files stayed out and why, instead of dropping them silently", async () => {
@@ -380,7 +380,7 @@ describe("attachments, review 2693", () => {
 		fireEvent.click(screen.getByTestId("harness-send"));
 		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalled());
 		push({ runId: "run-1", kind: "turn-started", prompt: "", at: "", images: 1 });
-		await screen.findByTestId("harness-message-images");
+		await screen.findByTestId("harness-message-image");
 		expect(_hasSentImages(ids.taskId)).toBe(true);
 		push({ runId: "run-1", kind: "turn-ended", outcome: "completed" });
 		await waitFor(() => expect(_hasSentImages(ids.taskId)).toBe(false));

@@ -197,7 +197,7 @@ describe("pasted text chips in the composer (A2)", () => {
 		fireEvent.click(screen.getByTestId("harness-send"));
 		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalled());
 		push({ runId: "run-1", kind: "turn-started", prompt: "", at: "", parts: [{ kind: "pasted", index: 0, lines: 42, chars: 400 }] });
-		const shown = await screen.findByTestId("harness-message-pastes");
+		const shown = await screen.findByTestId("harness-message-paste");
 		expect(shown).toHaveTextContent("42 lines");
 	});
 

@@ -4,7 +4,7 @@
  */
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
-import type { HarnessAgentMessagePart, HarnessModelRef, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
+import type { HarnessAgentMessagePart, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -349,6 +349,11 @@ export const harnessConversationHandlers = {
 	async readHarnessPastedText(params: { projectId: string; taskId: string; entryId: string; index: number }) {
 		const { project, task } = await harnessTask(params);
 		return { text: await conversations.pastedText(project, task, params.entryId, params.index) };
+	},
+	async readHarnessPendingAttachment(params: { projectId: string; taskId: string; source: HarnessPendingSource; kind: "image" | "pasted"; index: number }) {
+		const { project, task } = await harnessTask(params);
+		const source = params.source && typeof params.source === "object" ? params.source : null;
+		return { value: source ? conversations.pendingAttachment(project, task, source, params.kind, params.index) : null };
 	},
 	/** Wakes a hibernated dev3 task: it takes messages again, and what waited in its inbox goes now. */
 	async wakeDev3Task(params: { projectId: string; taskId: string }): Promise<Task> {

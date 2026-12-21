@@ -25,6 +25,7 @@ import type {
 	HarnessApprovalBinding,
 	HarnessApprovalCall,
 	HarnessParkedCall,
+	HarnessPendingSource,
 	HarnessPromptImage,
 	HarnessQueue,
 	HarnessQueueItem,
@@ -37,7 +38,7 @@ import type {
 	HarnessTranscriptMessage,
 	FailedAgentExtension,
 } from "../../shared/harness-conversation";
-import { composedPromptLength, editableMessageId, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, QUEUE_ROW_CHARS, overContextWindow, windowMessageChars, windowMessageTokens } from "../../shared/harness-conversation";
+import { composedPromptLength, editableMessageId, HARNESS_PROMPT_IMAGE_TYPES, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, QUEUE_ROW_CHARS, overContextWindow, windowMessageChars, windowMessageTokens } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -1155,6 +1156,48 @@ export class HarnessConversations {
 		const ledger = readLedger(dir);
 		const message = await readUserMessageText(dir, harnessSessionId(task.id, ledger), entryId);
 		return message && pastedTextOf(message, ledger, index, readInboxLog(dir));
+	}
+
+	/**
+	 * An attachment of a message the session has not stored yet, from this task's own records only: a queued or steered
+	 * message by its inbox id, or the running turn's prompt by its run id. Null once it is gone (taken back, its turn
+	 * ended and settled, or run by another dev3) and for anything malformed: the view then reads the stored message.
+	 */
+	pendingAttachment(project: StorageProject & { id: string }, task: ConversationTask, source: HarnessPendingSource, kind: "image" | "pasted", index: number): string | null {
+		this.assertEnabled();
+		if (!Number.isInteger(index) || index < 0 || (kind !== "image" && kind !== "pasted")) return null;
+		const dir = this.dir(project, task.id);
+		const messages = this.pendingMessages(dir, task.id, source);
+		if (!messages) return null;
+		if (kind === "image") {
+			const image = messages.flatMap((message) => message.images)[index];
+			return image && (HARNESS_PROMPT_IMAGE_TYPES as readonly string[]).includes(image.mimeType) && typeof image.data === "string" ? `data:${image.mimeType};base64,${image.data}` : null;
+		}
+		return messages.flatMap((message) => message.pastes)[index] ?? null;
+	}
+
+	/** The pending messages `source` names, each with its images and pasted texts, in the order the row counts them. */
+	private pendingMessages(dir: string, taskId: string, source: HarnessPendingSource): { images: HarnessPromptImage[]; pastes: string[] }[] | null {
+		const ofInbox = (id: string) => {
+			const filed = readInboxMessage(dir, id);
+			if (!filed || filed.from !== "user") return null;
+			const pastes = filed.pieces ? (splitComposedPrompt(filed.text, filed.pieces)?.pastes ?? []) : [];
+			return { images: filed.images ?? [], pastes };
+		};
+		if ("inbox" in source && typeof source.inbox === "string") {
+			const message = ofInbox(source.inbox);
+			return message && [message];
+		}
+		if (!("run" in source) || typeof source.run !== "string") return null;
+		const start = readLedger(dir).find((record): record is Extract<LedgerRecord, { type: "run-start" }> => record.type === "run-start" && record.runId === source.run);
+		if (!start) return null;
+		if (start.inbox?.length) {
+			const batch = start.inbox.map(ofInbox);
+			return batch.every((message) => message !== null) ? (batch as { images: HarnessPromptImage[]; pastes: string[] }[]) : null;
+		}
+		// A message sent straight from the composer lives only in the turn this host runs.
+		const entry = this.turns.get(taskId);
+		return entry?.runId === source.run && entry.input ? [{ images: entry.input.images, pastes: entry.input.pastes }] : null;
 	}
 
 	/** The conversation's totals for `/usage`, read from its session file; a running turn's reply counts once it ends. */

@@ -1,0 +1,94 @@
+import type { HarnessMessageImage, HarnessPastedPart, HarnessPendingSource } from "../../shared/harness-conversation";
+import { useT } from "../i18n";
+import { openAttachmentPreview, type PreviewItem } from "./AttachmentPreview";
+import { messageImageUrl, pendingImageUrl } from "./composer-images";
+import { messagePastedText, pendingPastedText } from "./composer-pastes";
+import { ATTACHMENT_CARD, ImageCard, imageFacts, OPENABLE_CARD } from "./MessageImages";
+import { PastedTextLabel, PasteFoldedMark, pasteSize } from "./MessagePastes";
+import { pendingSourceKey } from "./read-cache";
+
+interface MessageAttachmentsProps {
+	projectId: string;
+	taskId: string;
+	/** A stored message's entry: its attachments are read from the session. */
+	entryId?: string;
+	/** A message the session has not stored yet (a steer, the running prompt): read from the host's own records. */
+	pending?: HarnessPendingSource;
+	pasted: readonly HarnessPastedPart[];
+	folded?: ReadonlySet<number>;
+	/** A stored message's images (A1). */
+	images?: readonly HarnessMessageImage[];
+	/** The running prompt's images as this window sent them. */
+	sent?: readonly string[];
+	/** How many images a pending message carries. */
+	count?: number;
+}
+
+type Card = { item: PreviewItem; paste?: HarnessPastedPart };
+
+/**
+ * The pasted texts and images on a user message, as one wrapping row of cards. Each card opens the attachment preview,
+ * which steps through the message's attachments in this order. A message with no source to read from (a recovery's
+ * preview) shows its image count, as before.
+ */
+export function MessageAttachments({ projectId, taskId, entryId, pending, pasted, folded, images, sent, count = 0 }: MessageAttachmentsProps) {
+	const t = useT();
+	const scope = entryId ? `m:${entryId}` : pending ? pendingSourceKey(pending) : null;
+	const cards: Card[] = [];
+	pasted.forEach((part, position) => {
+		if (!scope) return;
+		const read = entryId ? () => messagePastedText(projectId, taskId, entryId, part.index) : () => pendingPastedText(projectId, taskId, pending as HarnessPendingSource, part.index);
+		cards.push({ paste: part, item: { key: `${projectId}/${taskId}/${scope}/pasted/${part.index}`, kind: "pasted", label: t("harness.pastedTextLabel", { n: String(position + 1) }), facts: pasteSize(t, part.lines, part.chars), read } });
+	});
+	const imageLabel = (position: number) => t("harness.imageLabel", { n: String(position + 1) });
+	if (entryId && images?.length) {
+		images.forEach((image, position) => {
+			cards.push({ item: { key: `${projectId}/${taskId}/${scope}/image/${image.index}`, kind: "image", label: imageLabel(position), facts: imageFacts(image) || undefined, read: () => messageImageUrl(projectId, taskId, entryId, image.index) } });
+		});
+	} else if (sent?.length) {
+		sent.forEach((url, position) => {
+			cards.push({ item: { key: `${projectId}/${taskId}/${scope ?? "sent"}/image/${position}`, kind: "image", label: imageLabel(position), read: () => Promise.resolve(url) } });
+		});
+	} else if (pending && count > 0) {
+		for (let index = 0; index < count; index++) {
+			cards.push({ item: { key: `${projectId}/${taskId}/${scope}/image/${index}`, kind: "image", label: imageLabel(index), read: () => pendingImageUrl(projectId, taskId, pending, index) } });
+		}
+	}
+	const items = cards.map((card) => card.item);
+	const open = (index: number) => (trigger: HTMLElement) => openAttachmentPreview(items, index, trigger);
+	const unreadPastes = scope ? [] : pasted;
+	const countOnly = count > 0 && !cards.some((card) => card.item.kind === "image");
+	if (cards.length === 0 && unreadPastes.length === 0 && !countOnly) return null;
+	return (
+		<div className="contents" data-testid="harness-message-attachments-cards">
+			{cards.map((card, index) =>
+				card.paste ? (
+					<button
+						key={card.item.key}
+						type="button"
+						onClick={(event) => open(index)(event.currentTarget)}
+						aria-haspopup="dialog"
+						aria-label={`${card.item.label}: ${card.item.facts}`}
+						className={OPENABLE_CARD}
+						data-testid="harness-message-paste"
+					>
+						<PastedTextLabel lines={card.paste.lines} chars={card.paste.chars} />
+						{folded?.has(card.paste.index) && <PasteFoldedMark />}
+					</button>
+				) : (
+					<ImageCard key={card.item.key} item={card.item} measure={!entryId} onOpen={open(index)} />
+				),
+			)}
+			{unreadPastes.map((part) => (
+				<span key={part.index} className={ATTACHMENT_CARD} data-testid="harness-message-paste">
+					<PastedTextLabel lines={part.lines} chars={part.chars} />
+				</span>
+			))}
+			{countOnly && (
+				<p className="flex h-12 items-center text-xs text-fg-2" data-testid="harness-message-images">
+					{t.plural("harness.imagesSent", count)}
+				</p>
+			)}
+		</div>
+	);
+}

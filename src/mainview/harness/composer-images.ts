@@ -1,6 +1,6 @@
-import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessMessageImage, type HarnessPromptImage, MAX_PROMPT_IMAGE_BYTES, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
+import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessMessageImage, type HarnessPendingSource, type HarnessPromptImage, MAX_PROMPT_IMAGE_BYTES, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
 import { api } from "../rpc";
-import { type AttachmentRead, boundedReadCache, READ_FAILED } from "./read-cache";
+import { type AttachmentRead, boundedReadCache, pendingSourceKey, READ_FAILED, readPending } from "./read-cache";
 
 /** An image in the composer's tray: what goes to the host, plus what the tray shows. */
 export interface TrayImage extends HarnessPromptImage {
@@ -113,6 +113,13 @@ const imageReads = boundedReadCache(MAX_CACHED_IMAGE_CHARS);
 
 export function messageImageUrl(projectId: string, taskId: string, entryId: string, index: number): Promise<AttachmentRead> {
 	return imageReads.read(`${taskId}/${entryId}/${index}`, () => api.request.readHarnessMessageImage({ projectId, taskId, entryId, index }).then((answer) => answer.dataUrl));
+}
+
+/** An image on a message the session has not stored yet (a steer, a queued message, the running prompt). */
+export function pendingImageUrl(projectId: string, taskId: string, source: HarnessPendingSource, index: number): Promise<AttachmentRead> {
+	return readPending(imageReads, `${taskId}/${pendingSourceKey(source)}/${index}`, () =>
+		api.request.readHarnessPendingAttachment({ projectId, taskId, source, kind: "image", index }).then((answer) => answer.value),
+	);
 }
 
 /** Tests only: how much base64 the read cache holds. */

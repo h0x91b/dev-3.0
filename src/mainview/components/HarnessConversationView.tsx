@@ -37,8 +37,8 @@ import { formatTokens } from "../harness/composer-commands";
 import { filesOf, forgetSentImages, hasFiles, sentImagesOf } from "../harness/composer-images";
 import { registerStrayDrop, type StrayDropPlace } from "../harness/stray-drop";
 import { setTaskDockDrawerOpen } from "../task-panels/dock-store";
-import { MessageImages } from "../harness/MessageImages";
-import { MessagePastes } from "../harness/MessagePastes";
+import { MessageAttachments } from "../harness/MessageAttachments";
+import { closeAttachmentPreviewOf } from "../harness/AttachmentPreview";
 import { HARNESS_COLUMN, HARNESS_MEASURE } from "../harness/column";
 import { MessageFolds } from "../harness/MessageFolds";
 import { ContextMarker } from "../harness/ContextMarker";
@@ -153,13 +153,15 @@ interface UserMessageProps {
 	edited?: boolean;
 	/** The composer is editing it now. */
 	editing?: boolean;
-	/** The stored message's id, when it was sent, and the images on it (A1). */
+	/** The stored message's id and the images on it (A1). */
 	entryId?: string;
-	sentAt?: string;
 	images?: HarnessMessageImage[];
 	/** The running turn's prompt: what this window sent, or how many images another window did. */
 	sentImages?: string[];
 	imageCount?: number;
+	/** A message the session has not stored yet, where its attachments are read: a steer's inbox id, the running prompt's run. */
+	pendingInbox?: string;
+	pendingRun?: string;
 	/** Blocks the agent folded in its own context. */
 	folds?: HarnessBlockFold[];
 	/** The user steered the running turn with it: the agent read it mid-run. */
@@ -167,12 +169,13 @@ interface UserMessageProps {
 }
 
 // Memoized, as are the agent's blocks: a streamed delta re-renders the view, and only the live block has changed.
-const UserMessage = memo(function UserMessage({ text, parts, at = null, day = false, projectId, taskId, onEdit, edited, editing, entryId, sentAt, images, sentImages, imageCount, folds, steered = false }: UserMessageProps) {
+const UserMessage = memo(function UserMessage({ text, parts, at = null, day = false, projectId, taskId, onEdit, edited, editing, entryId, images, sentImages, imageCount, pendingInbox, pendingRun, folds, steered = false }: UserMessageProps) {
 	const t = useT();
 	const foldedPastes = useMemo(() => new Set(folds?.flatMap((fold) => (fold.paste === undefined ? [] : [fold.paste])) ?? []), [folds]);
 	// Pasted chips sit under the typed text, with the images; a message of pastes alone still has its row.
 	const pasted = parts?.filter(isPastedPart) ?? [];
 	const rows = useMemo(() => messageRows(parts ?? [{ kind: "text", text }]), [parts, text]);
+	const pending = useMemo(() => (pendingInbox ? { inbox: pendingInbox } : pendingRun ? { run: pendingRun } : undefined), [pendingInbox, pendingRun]);
 	const attached = pasted.length > 0 || !!images?.length || !!sentImages?.length || !!imageCount || !!folds?.length;
 	const shown: MessageRow[] = rows.length === 0 || (attached && !rows.some((row) => row.kind === "text")) ? [...rows, { kind: "text", text: "" }] : rows;
 	const imagesAt = shown.map((part) => part.kind).lastIndexOf("text");
@@ -205,8 +208,7 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 								{index === imagesAt && (
 									// Pastes and images share one wrapping row of cards; it collapses when the message has neither.
 									<div className={`flex flex-wrap gap-2 empty:hidden ${part.text || editedHere(index) ? "pt-2.5" : ""}`} data-testid="harness-message-attachments">
-										<MessagePastes projectId={projectId} taskId={taskId} entryId={entryId} at={sentAt} pasted={pasted} folded={foldedPastes} />
-										<MessageImages projectId={projectId} taskId={taskId} entryId={entryId} at={sentAt} images={images} sent={sentImages} count={imageCount} />
+										<MessageAttachments projectId={projectId} taskId={taskId} entryId={entryId} pending={pending} pasted={pasted} folded={foldedPastes} images={images} sent={sentImages} count={imageCount} />
 									</div>
 								)}
 								{index === imagesAt && <MessageFolds folds={folds} />}
@@ -928,6 +930,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		},
 		[projectId, taskId, reload],
 	);
+	useEffect(() => () => closeAttachmentPreviewOf(`${projectId}/${taskId}`), [projectId, taskId]);
 	const composerInput = useRef<HTMLTextAreaElement>(null);
 	const focusComposer = useCallback(() => composerInput.current?.focus(), []);
 	useLayoutEffect(() => {
@@ -1333,7 +1336,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		const key = messageKey(message, index);
 		if (message.role === "user") {
 			speaker("you");
-			return <UserMessage key={key} {...timeOf(message.at)} text={message.text} parts={message.parts} entryId={message.id} sentAt={message.at} images={message.images} folds={message.folds} steered={message.steered} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
+			return <UserMessage key={key} {...timeOf(message.at)} text={message.text} parts={message.parts} entryId={message.id} images={message.images} folds={message.folds} steered={message.steered} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
 		}
 		if (message.role === "approval") {
 			return (
@@ -1411,7 +1414,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					);
 				if (segment.steer) {
 					speaker("you");
-					rows.push(<UserMessage key={`steer:${segment.steer.id}`} {...timeOf(segment.steer.at)} text={segment.steer.prompt} parts={segment.steer.parts} imageCount={segment.steer.images} steered projectId={projectId} taskId={taskId} />);
+					rows.push(<UserMessage key={`steer:${segment.steer.id}`} {...timeOf(segment.steer.at)} text={segment.steer.prompt} parts={segment.steer.parts} imageCount={segment.steer.images} pendingInbox={segment.steer.id} steered projectId={projectId} taskId={taskId} />);
 				}
 				return rows;
 			})
@@ -1421,6 +1424,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		<section
 			ref={viewRef}
 			data-testid="harness-conversation-view"
+			data-conversation={`${projectId}/${taskId}`}
 			aria-label={t("harness.conversationLabel")}
 			className="harness-chat relative flex h-full w-full min-h-0 flex-col bg-base"
 			// Images dropped on the stream go to the composer's tray: never the browser opening the file.
@@ -1469,7 +1473,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 							)}
 							{streamRows}
 							{preview && <UserMessage {...timeOf(preview.at)} text={preview.text} parts={preview.parts} imageCount={preview.images} projectId={projectId} taskId={taskId} />}
-							{live && showLivePrompt && <UserMessage {...livePromptTime} text={live.prompt} parts={live.parts} sentImages={sentImagesOf(taskId, live.runId)} imageCount={live.images} projectId={projectId} taskId={taskId} />}
+							{live && showLivePrompt && <UserMessage {...livePromptTime} text={live.prompt} parts={live.parts} sentImages={sentImagesOf(taskId, live.runId)} imageCount={live.images} pendingRun={live.runId} projectId={projectId} taskId={taskId} />}
 							{liveRows}
 							{liveApproval?.expired && <StreamRow><ApprovalCard approval={liveApproval} onDecide={decideApproval} /></StreamRow>}
 							{activity && !liveApproval && (

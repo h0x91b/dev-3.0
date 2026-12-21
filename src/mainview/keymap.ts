@@ -260,6 +260,12 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "harness-queue-move-up", primary: [{ code: "ArrowUp", mods: ["Alt"] }], descKey: "keymap.shortcut.harnessQueueMoveUp", category: "create", conflictGroup: "harness-composer" },
 	{ id: "harness-queue-flush-row", primary: [mod("Enter")], descKey: "keymap.shortcut.harnessQueueFlushRow", category: "create", conflictGroup: "harness-composer" },
 	{ id: "harness-queue-move-down", primary: [{ code: "ArrowDown", mods: ["Alt"] }], descKey: "keymap.shortcut.harnessQueueMoveDown", category: "create", conflictGroup: "harness-composer" },
+	// Space is a `RESERVED_CODE`: the focused row hand-writes it, like Quick Look. Listed for the overlay and docs.
+	{
+		id: "harness-queue-preview", primary: [], descKey: "keymap.shortcut.harnessQueuePreview", category: "create",
+		remappable: false, fixedReasonKey: "keymap.fixed.activatesFocused",
+		display: { mac: "Space", other: "Space" },
+	},
 
 	// Bare keys of the open media viewer, the YouTube convention: only that overlay
 	// listens, and never while a field has focus.

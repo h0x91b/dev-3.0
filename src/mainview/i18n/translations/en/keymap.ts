@@ -60,6 +60,7 @@ const keymap = {
 	"keymap.shortcut.harnessStash": "Stash the draft and clear the box; in an empty box, bring the newest stashed draft back (dev3 Agent chat)",
 	"keymap.shortcut.harnessStop": "Stop the agent's running turn (dev3 Agent chat)",
 	"keymap.shortcut.harnessQueueMoveDown": "Move a queued message down (dev3 Agent \"Up next\" tray)",
+	"keymap.shortcut.harnessQueuePreview": "Preview a queued message's images and pasted text (dev3 Agent \"Up next\" tray)",
 	"keymap.shortcut.harnessQueueFlushRow": "Steer or send a queued message now (dev3 Agent \"Up next\" tray)",
 	"keymap.shortcut.harnessQueueMoveUp": "Move a queued message up (dev3 Agent \"Up next\" tray)",
 	"keymap.shortcut.harnessQueue": "Queue your message for after the agent's run (dev3 Agent chat, while it works)",
