@@ -45,6 +45,14 @@ export interface HarnessRunRoute {
 	thinkingLevel: string | null;
 }
 
+/**
+ * Where a turn goes, and nothing the composer only shows (effort defaults): checkpoint bindings hash it, so a resume
+ * rebuilt from the recorded route, or a run an older dev3 started, binds the same.
+ */
+export function runRoute(choice: HarnessRunRoute): HarnessRunRoute {
+	return { accountId: choice.accountId, model: choice.model, thinkingLevel: choice.thinkingLevel };
+}
+
 export interface TurnCheckpoint {
 	inputHash: string;
 	binding: string;

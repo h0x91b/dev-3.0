@@ -27,6 +27,10 @@ choice change.
 - Each `run-start` records its `route` (account, resolved model, effort). A retry, manual or automatic, runs on its
   run's route (`retryRoute`) and is refused, never rerouted, when that account cannot run. `canRetry` no longer cancels
   an automatic retry over a newer choice. The turn's stats bill the route's account.
+- The route and the checkpoint binding come from one `runRoute`: account, model and effort only. The composer's
+  `effortDefaults` are display data. Binding them would make every planned resume or crash continuation rebuilt from
+  the route fail verification (the planned-restart driver's `batch` scenario caught it). A planned resume whose chat
+  moved to another account is held for review before any worker starts.
 - A switch appends a ledger `account` record. `accountReplayBoundary` gives the time before which replies may be another
   account's; `accountReplayContext` (`harness/account-replay.ts`) strips their thinking blocks and signatures on every
   model call, exactly as pi does for another model. Runs without a route count as the account the first switch left.

@@ -1048,8 +1048,8 @@ describe("harness conversations", () => {
 		});
 		afterEach(() => { vi.useRealTimers(); });
 
-		async function orphan(target = task, prompt = text, handoffSummary?: string, inboxIds?: string[]) {
-			const { conversations } = service({ turnContext: async () => ({ handoffSummary }) }, undefined, null, { deltas: [] });
+		async function orphan(target = task, prompt = text, handoffSummary?: string, inboxIds?: string[], deps: Partial<ConversationDeps> = {}) {
+			const { conversations } = service({ ...deps, turnContext: async () => ({ handoffSummary }) }, undefined, null, { deltas: [] });
 			const { runId } = await conversations.send(project, target, prompt, { images, pastes, inboxIds });
 			const dir = harnessTaskDataDir(dev3Home, project, target.id);
 			const file = join(dir, "retry-input.json");
@@ -1298,10 +1298,10 @@ describe("harness conversations", () => {
 			expect(requests).toHaveLength(1);
 		});
 
-		async function interruptedStream(inboxIds?: string[]) {
+		async function interruptedStream(inboxIds?: string[], deps: Partial<ConversationDeps> = {}) {
 			const target = { ...task, worktreePath: dev3Home };
 			liveTask = target;
-			const runId = await orphan(target, text, undefined, inboxIds);
+			const runId = await orphan(target, text, undefined, inboxIds, deps);
 			const file = join(taskDir(), "stream_dev3-t1.jsonl");
 			const at = new Date().toISOString();
 			const content = [{ type: "text", text: requests[0].prompt }, { type: "image", ...images[0] }];
@@ -1355,6 +1355,18 @@ describe("harness conversations", () => {
 			release();
 			await tick();
 			expect(await conversations.recoverAtBoot(project, target)).toBe(false);
+		});
+
+		// The composer's effort defaults are shown, not routed: a resume rebuilt from the run's route must bind the same.
+		it("continues a checkpointed stream on an account whose settings name effort defaults", async () => {
+			const effortDefaults = () => ({ global: "low" as const, models: {} });
+			const { target } = await interruptedStream(undefined, { effortDefaults });
+			const { conversations } = service({ effortDefaults });
+			expect(await conversations.recoverAtBoot(project, target)).toBe(true);
+			await tick(1000);
+			expect(requests[1]).toMatchObject({ continuation: { entryId: "u" }, retries: 1 });
+			release();
+			await tick();
 		});
 
 		it.each(["stale", "cancelled", "shutdown", "completed", "approval", "steer", "foreign", "worktree", "model", "history", "second crash"] as const)("pauses a checkpointed stream after %s", async state => {
@@ -4025,5 +4037,33 @@ describe("switching a conversation's account", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("holds a planned resume for review once the chat moved to another account, and runs the next turn there", async () => {
+		const conversations = routed(accounts, { models, deltas: [] });
+		const { runId } = await conversations.send(project, task, "first");
+		const dir = taskDir();
+		const records = readFileSync(join(dir, "runs.jsonl"), "utf8").replace(`"pid":${process.pid}`, '"pid":2147483640');
+		release();
+		await settledPushes();
+		// What a host that quit for an update leaves: the run unended, its restart point, a dead owner's lock.
+		writeFileSync(join(dir, "runs.jsonl"), records);
+		const at = new Date().toISOString();
+		appendLedger(dir, { type: "planned-restart", at, runId, point: { format: 1, runId, piVersion: "1.7.0", leaf: "l", binding: "b", worktree: "w", file: "f", steers: [], steerDigest: "" } });
+		writeFileSync(join(dir, LOCK_FILE), JSON.stringify({ runId, pid: 2147483640, instance: "old", startedAt: at }));
+		const switched = { ...task, accountId: "acc-2" };
+		const fresh = routed();
+		const workers = workerAccounts.length;
+		expect(await fresh.recoverAtBoot(project, switched)).toBe(false);
+		// Neither the run's account nor the new one is asked: the reply waits for the user, never resent.
+		expect(workerAccounts).toHaveLength(workers);
+		expect(requests).toHaveLength(1);
+		expect(readLedger(dir).pop()).toMatchObject({ type: "run-end", runId, outcome: "error" });
+		pushes = [];
+		await fresh.send(project, switched, "second");
+		release();
+		await settledPushes();
+		expect(workerAccounts[workerAccounts.length - 1]).toBe("acc-2");
+		expect(readLedger(dir).filter((record) => record.type === "run-start").pop()).toMatchObject({ route: { accountId: "acc-2" } });
 	});
 });
