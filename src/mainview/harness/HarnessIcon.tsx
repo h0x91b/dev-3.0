@@ -1,5 +1,6 @@
 // Lucide 0.469.0 paths (ISC and Feather MIT, see THIRD-PARTY-LICENSES) use a 24-unit grid.
 const paths = {
+	"archive": <><rect width="20" height="5" x="2" y="3" rx="1" /><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" /><path d="M10 12h4" /></>,
 	"arrow-down-to-line": <><path d="M12 17V3" /><path d="m6 11 6 6 6-6" /><path d="M19 21H5" /></>,
 	"askBubble": <path d="M5 12H2V2H14V12H9L5 15ZM6.5 5.7a1.6 1.6 0 1 1 2 1.5L8 8M8 10h.01"/>,
 	"badge-check": <><path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z" /><path d="m9 12 2 2 4-4" /></>,

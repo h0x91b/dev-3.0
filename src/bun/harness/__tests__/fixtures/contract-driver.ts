@@ -1195,6 +1195,21 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { ...turn, abortedAfterMs };
 	},
 
+	async "abort-tool"() {
+		const worker = spawnWorker();
+		let abortSentAt = 0;
+		const turn = await observe(worker, request({ model: { provider: "fake", id: "fake-hold" } }), async (runId, events) => {
+			// The bash call is running (it sleeps for a minute): Stop must end it, not wait for it.
+			await waitFor(() => (events.tool_execution_start ?? 0) > 0, "the bash call's start");
+			await Bun.sleep(300);
+			abortSentAt = performance.now();
+			worker.abort(runId, 5_000);
+		});
+		const settledAfterAbortMs = Math.round(performance.now() - abortSentAt);
+		await worker.terminate();
+		return { ...turn, settledAfterAbortMs };
+	},
+
 	async "handler-throws"() {
 		const worker = spawnWorker();
 		const turn = await observe(worker, request({ extensionPaths: [join(extDir, "throws.ts")] }));

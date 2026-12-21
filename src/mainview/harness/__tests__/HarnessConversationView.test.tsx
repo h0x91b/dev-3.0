@@ -2934,17 +2934,17 @@ describe("editing the newest message (H8 item 8)", () => {
 		expect(screen.queryByTestId("harness-editing")).toBeNull();
 	});
 
-	it("edits on ↑ in an empty message box, and only there", async () => {
+	it("edits on ⇧↑ in an empty message box, and only there", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
 		renderView();
 		await screen.findByText("second reply");
 		// Focused, as in the app: a bare key in a focused field is normally left to typing.
 		input().focus();
 		fireEvent.change(input(), { target: { value: "typed" } });
-		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp" });
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", shiftKey: true });
 		expect(screen.queryByTestId("harness-editing")).toBeNull();
 		fireEvent.change(input(), { target: { value: "" } });
-		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp" });
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", shiftKey: true });
 		expect(screen.getByTestId("harness-editing")).toBeInTheDocument();
 		expect(input().value).toBe("second ask");
 	});
@@ -3783,7 +3783,7 @@ describe("steering a running turn and queueing for after it", () => {
 		expect(request.steerHarnessMessage).not.toHaveBeenCalled();
 	});
 
-	it("takes the newest queued message of the user's own back into an empty box with ↑, whatever the tray order, asking once", async () => {
+	it("takes the newest queued message of the user's own back into an empty box with ⇧↑, whatever the tray order, asking once", async () => {
 		// Reordered: the newest sits first, so the tray's last own row is the older one (review 2744 nit 4).
 		const queue = { ...NO_QUEUE, items: [queueItem("q2", "newer", { at: "2026-12-20T10:00:02.000Z" }), queueItem("q1", "older", { at: "2026-12-20T10:00:01.000Z" }), queueItem("c1", "from the coordinator", { kind: "agent" })] };
 		request.getHarnessConversation.mockResolvedValue(running({ queue }));
@@ -3791,8 +3791,8 @@ describe("steering a running turn and queueing for after it", () => {
 		request.takeQueuedHarnessMessage.mockReturnValue(new Promise((resolve) => (answer = resolve)));
 		renderView();
 		await screen.findByTestId("harness-queue-tray");
-		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp" });
-		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp" });
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", shiftKey: true });
+		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", shiftKey: true });
 		// A second ↑ while the first is in flight asks for nothing more (review 2744 nit 5).
 		expect(request.takeQueuedHarnessMessage).toHaveBeenCalledTimes(1);
 		expect(request.takeQueuedHarnessMessage).toHaveBeenCalledWith({ ...ids, id: "q2" });
@@ -4347,5 +4347,355 @@ describe("the conversation's text size", () => {
 		await userEvent.click(reset);
 		await userEvent.click(reset);
 		expect([scaleOf(stream()), reset.textContent, reset.getAttribute("aria-disabled"), localStorage.getItem(CHAT_TEXT_SCALE_KEY)]).toEqual(["", "100%", "true", null]);
+	});
+});
+
+describe("composer keyboard: Escape stops, ↑/↓ recall, ⌃S stashes", () => {
+	const at = "2026-12-21T00:00:00.000Z";
+	const said = (id: string, text: string, over: Record<string, unknown> = {}) => ({ id, at, role: "user" as const, text, ...over });
+	const reply = (id: string, text: string) => ({ id, at, role: "assistant" as const, blocks: [{ kind: "text" as const, text }] });
+	const thread = [
+		said("u1", "first ask"),
+		reply("a1", "first reply"),
+		said("u2", "second ask\nwith two lines"),
+		reply("a2", "second reply"),
+		said("p1", "from a peer", { parts: [{ kind: "agent-message", from: { kind: "task", ref: "<seq:2>", title: "A peer" }, subject: "status", body: "peer text" }] }),
+		reply("a3", "peer reply"),
+		said("q1", "8080", { question: { kind: "answer", toolCallId: "ask-1" } }),
+		reply("a4", "newest reply"),
+	];
+	const running = (over: Partial<HarnessConversation> = {}) => conversation({ messages: thread, runningRunId: "run-1", runningMessage: [], ...over });
+	const key = (k: string, over: Record<string, unknown> = {}) => fireEvent.keyDown(input(), { key: k, code: k, ...over });
+	const ctrlS = (over: Record<string, unknown> = {}) => fireEvent.keyDown(input(), { key: "s", code: "KeyS", ctrlKey: true, ...over });
+	const type = (value: string, caret = value.length) => {
+		fireEvent.change(input(), { target: { value } });
+		input().setSelectionRange(caret, caret);
+	};
+	const flushFrames = () => act(() => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))));
+
+	describe("Escape", () => {
+		it("stops the running turn once, as Stop does, and leaves the draft alone", async () => {
+			request.getHarnessConversation.mockResolvedValue(running());
+			renderView();
+			await screen.findByTestId("harness-stop");
+			input().focus();
+			type("still typing");
+			key("Escape");
+			key("Escape");
+			fireEvent.click(screen.getByTestId("harness-stop"));
+			expect(request.abortHarnessTurn).toHaveBeenCalledTimes(1);
+			expect(request.abortHarnessTurn).toHaveBeenCalledWith({ ...ids, runId: "run-1" });
+			expect(input().value).toBe("still typing");
+			expect(screen.getByTestId("harness-stop")).toHaveAttribute("aria-keyshortcuts", "Escape");
+		});
+
+		it("lets a failed stop be asked again", async () => {
+			request.getHarnessConversation.mockResolvedValue(running());
+			request.abortHarnessTurn.mockRejectedValueOnce(new Error("offline"));
+			renderView();
+			await screen.findByTestId("harness-stop");
+			key("Escape");
+			expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("offline");
+			key("Escape");
+			expect(request.abortHarnessTurn).toHaveBeenCalledTimes(2);
+		});
+
+		it("does nothing while idle, with a modifier, for a key repeat, or when a field handled it first", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+			renderView();
+			await screen.findByText("newest reply");
+			key("Escape");
+			cleanup();
+			request.getHarnessConversation.mockResolvedValue(running());
+			renderView();
+			await screen.findByTestId("harness-stop");
+			key("Escape", { shiftKey: true });
+			key("Escape", { metaKey: true });
+			key("Escape", { repeat: true });
+			key("Escape", { isComposing: true });
+			// The suggestion list takes the first Escape: one key, one effect.
+			type("/mo");
+			expect(await screen.findByTestId("harness-suggestions")).toBeInTheDocument();
+			key("Escape");
+			expect(screen.queryByTestId("harness-suggestions")).toBeNull();
+			expect(request.abortHarnessTurn).not.toHaveBeenCalled();
+			key("Escape");
+			expect(request.abortHarnessTurn).toHaveBeenCalledTimes(1);
+		});
+
+		it("never throws away an approval waiting inside the run", async () => {
+			request.getHarnessConversation.mockResolvedValue(running({ approval: { calls: [], parkedAt: at, expired: null, reviewable: true, live: { until: "2026-12-21T01:00:00.000Z" } } }));
+			renderView();
+			await screen.findByTestId("harness-stop");
+			key("Escape");
+			expect(request.abortHarnessTurn).not.toHaveBeenCalled();
+		});
+
+		it("acts only for its own chat: another field in it, or focus outside it, keeps Escape", async () => {
+			request.getHarnessConversation.mockResolvedValue(running({ queue: { ...NO_QUEUE, items: [queueItem("q1", "later")] } }));
+			request.getQueuedHarnessMessage.mockResolvedValue({ text: "later", pastes: [], images: [] });
+			renderView();
+			fireEvent.click(await screen.findByTestId("harness-queue-text"));
+			const editor = (await screen.findByTestId("harness-queue-editor")) as HTMLTextAreaElement;
+			fireEvent.keyDown(editor, { key: "Escape" });
+			expect(request.abortHarnessTurn).not.toHaveBeenCalled();
+			const outside = document.createElement("input");
+			document.body.append(outside);
+			fireEvent.keyDown(outside, { key: "Escape" });
+			fireEvent.pointerDown(outside);
+			fireEvent.keyDown(document.body, { key: "Escape" });
+			expect(request.abortHarnessTurn).not.toHaveBeenCalled();
+			// A click on the transcript leaves focus on the page: Escape there still belongs to this chat.
+			fireEvent.pointerDown(screen.getByText("newest reply"));
+			fireEvent.keyDown(document.body, { key: "Escape" });
+			expect(request.abortHarnessTurn).toHaveBeenCalledTimes(1);
+			outside.remove();
+		});
+
+		it("is not taken while an overlay claims it", async () => {
+			const { claimEscape } = await import("../../escape-claims");
+			request.getHarnessConversation.mockResolvedValue(running());
+			renderView();
+			await screen.findByTestId("harness-stop");
+			const release = claimEscape();
+			key("Escape");
+			release();
+			expect(request.abortHarnessTurn).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("↑/↓ history", () => {
+		it("walks the user's own prompts in order and comes back to the exact draft, with no reset at the newest", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+			renderView();
+			await screen.findByText("newest reply");
+			input().focus();
+			type("my draft", 3);
+			// The caret is on the first line: ↑ recalls; the agent message and the answer are not the user's prompts.
+			key("ArrowUp");
+			expect(input().value).toBe("second ask\nwith two lines");
+			await flushFrames();
+			expect(input().selectionStart).toBe(0);
+			key("ArrowUp");
+			expect(input().value).toBe("first ask");
+			key("ArrowUp");
+			expect(input().value).toBe("first ask");
+			await flushFrames();
+			input().setSelectionRange(input().value.length, input().value.length);
+			key("ArrowDown");
+			expect(input().value).toBe("second ask\nwith two lines");
+			await flushFrames();
+			expect(input().selectionStart).toBe("second ask\nwith two lines".length);
+			key("ArrowDown");
+			expect(input().value).toBe("my draft");
+			await flushFrames();
+			expect(input().selectionStart).toBe(3);
+			// Not browsing: ↓ is the caret's own.
+			expect(key("ArrowDown")).toBe(true);
+			expect(input().value).toBe("my draft");
+			expect(screen.queryByTestId("harness-editing")).toBeNull();
+		});
+
+		it("leaves ↑ and ↓ to the caret inside multi-line text, with a selection, a modifier or IME", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+			renderView();
+			await screen.findByText("newest reply");
+			type("line one\nline two", 12);
+			expect(key("ArrowUp")).toBe(true);
+			expect(input().value).toBe("line one\nline two");
+			input().setSelectionRange(0, 4);
+			key("ArrowUp");
+			input().setSelectionRange(0, 0);
+			key("ArrowUp", { altKey: true });
+			key("ArrowUp", { isComposing: true });
+			expect(input().value).toBe("line one\nline two");
+		});
+
+		it("keeps edits to a recalled copy, sends it as a new message, then gives the draft back", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+			renderView();
+			await screen.findByText("newest reply");
+			type("draft");
+			input().setSelectionRange(0, 0);
+			key("ArrowUp");
+			type("second ask, sharper", 0);
+			key("ArrowUp");
+			expect(input().value).toBe("first ask");
+			input().setSelectionRange(9, 9);
+			key("ArrowDown");
+			expect(input().value).toBe("second ask, sharper");
+			key("Enter");
+			await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "second ask, sharper" }));
+			expect(request.editHarnessMessage).not.toHaveBeenCalled();
+			await waitFor(() => expect(input().value).toBe("draft"));
+		});
+
+		it("keeps ⇧↑ for editing the newest message, never a plain ↑", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread.slice(0, 4) }));
+			renderView();
+			await screen.findByText("second reply");
+			key("ArrowUp");
+			expect(screen.queryByTestId("harness-editing")).toBeNull();
+			expect(input().value).toBe("second ask\nwith two lines");
+		});
+	});
+
+	describe("⌃S stash", () => {
+		it("sets a draft aside, and the next sent message brings it back", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+			renderView();
+			await screen.findByText("newest reply");
+			type("long thought\nsecond line");
+			expect(ctrlS()).toBe(false);
+			expect(input().value).toBe("");
+			const strip = screen.getByTestId("harness-stash-strip");
+			expect(strip).toHaveTextContent("1 draft stashed");
+			expect(screen.getByTestId("harness-stash-preview")).toHaveTextContent(/^long thought$/);
+			expect(screen.getByTestId("harness-stash-restore")).toHaveTextContent("Bring back");
+			type("quick question");
+			expect(screen.getByTestId("harness-stash-after-send")).toHaveTextContent("returns to the box after you send");
+			expect(screen.queryByTestId("harness-stash-restore")).toBeNull();
+			key("Enter");
+			await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "quick question" }));
+			await waitFor(() => expect(input().value).toBe("long thought\nsecond line"));
+			expect(input()).toHaveFocus();
+			expect(screen.queryByTestId("harness-stash-strip")).toBeNull();
+			expect(request.sendHarnessMessage).toHaveBeenCalledTimes(1);
+		});
+
+		it("keeps the stash and the typed message when the send is refused", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+			request.sendHarnessMessage.mockRejectedValueOnce(new Error("Another turn of this task is running"));
+			renderView();
+			await screen.findByText("newest reply");
+			type("long thought");
+			ctrlS();
+			type("quick question");
+			key("Enter");
+			await screen.findByText(/Another turn of this task is running/);
+			expect(input().value).toBe("quick question");
+			expect(screen.getByTestId("harness-stash-strip")).toHaveTextContent("1 draft stashed");
+			expect(screen.getByTestId("harness-stash-preview")).toHaveTextContent("long thought");
+		});
+
+		it("sets a pasted chip aside with its draft and brings both back after the send", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+			renderView();
+			await screen.findByText("newest reply");
+			fireEvent.paste(input(), { clipboardData: { files: [], types: ["text/plain"], getData: (type: string) => (type === "text/plain" ? "p".repeat(3_000) : "") } });
+			await waitFor(() => expect(screen.getAllByTestId("harness-tray-paste")).toHaveLength(1));
+			type("see the log");
+			ctrlS();
+			expect(screen.queryAllByTestId("harness-tray-paste")).toHaveLength(0);
+			type("quick question");
+			key("Enter");
+			await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "quick question" }));
+			await waitFor(() => expect(input().value).toBe("see the log"));
+			expect(screen.getAllByTestId("harness-tray-paste")).toHaveLength(1);
+			type("see the log, again");
+			key("Enter");
+			await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenLastCalledWith(expect.objectContaining({ text: "see the log, again", pastes: ["p".repeat(3_000)] })));
+		});
+
+		it("brings the newest draft back from the strip's button", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+			renderView();
+			await screen.findByText("newest reply");
+			type("older");
+			ctrlS();
+			type("newer");
+			ctrlS();
+			fireEvent.click(screen.getByTestId("harness-stash-restore"));
+			expect(input().value).toBe("newer");
+			expect(screen.getByTestId("harness-stash-strip")).toHaveTextContent("1 draft stashed");
+			expect(screen.getByTestId("harness-stash-preview")).toHaveTextContent("older");
+		});
+
+		it("brings stashed drafts back newest first on an empty box, and never on ⌘S", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+			renderView();
+			await screen.findByText("newest reply");
+			type("older");
+			ctrlS();
+			type("newer");
+			ctrlS();
+			expect(screen.getByTestId("harness-stash-strip")).toHaveTextContent("2 drafts stashed");
+			expect(fireEvent.keyDown(input(), { key: "s", code: "KeyS", metaKey: true })).toBe(true);
+			ctrlS();
+			expect(input().value).toBe("newer");
+			// A draft in the box is stashed, never overwritten.
+			ctrlS();
+			expect(input().value).toBe("");
+			ctrlS();
+			expect(input().value).toBe("newer");
+			type("");
+			ctrlS();
+			expect(input().value).toBe("older");
+		});
+
+		it("refuses past its bound without dropping anything", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+			renderView();
+			await screen.findByText("newest reply");
+			for (let n = 1; n <= 10; n++) {
+				type(`draft ${n}`);
+				ctrlS();
+			}
+			type("draft 11");
+			ctrlS();
+			expect(input().value).toBe("draft 11");
+			expect(screen.getByTestId("harness-send-error")).toHaveTextContent("Up to 10 drafts can be stashed in this chat");
+			expect(screen.getByTestId("harness-stash-strip")).toHaveTextContent("10 drafts stashed");
+		});
+
+		it("keeps each chat's stash and browse its own across a switch", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+			const view = (taskId: string) => (
+				<I18nProvider>
+					<HarnessConversationView projectId={ids.projectId} taskId={taskId} navigate={vi.fn()} />
+				</I18nProvider>
+			);
+			const { rerender } = render(view("t1"));
+			await screen.findByText("newest reply");
+			type("for chat one");
+			ctrlS();
+			type("draft one", 0);
+			key("ArrowUp");
+			type("second ask, changed", 0);
+			rerender(view("t2"));
+			await screen.findByText("newest reply");
+			expect(screen.queryByTestId("harness-stash-strip")).toBeNull();
+			expect(input().value).toBe("");
+			ctrlS();
+			expect(input().value).toBe("");
+			type("chat two draft");
+			rerender(view("t1"));
+			await screen.findByText("newest reply");
+			await waitFor(() => expect(input().value).toBe("second ask, changed"));
+			expect(screen.getByTestId("harness-stash-strip")).toHaveTextContent("1 draft stashed");
+			input().setSelectionRange(input().value.length, input().value.length);
+			key("ArrowDown");
+			expect(input().value).toBe("draft one");
+			rerender(view("t2"));
+			await screen.findByText("newest reply");
+			await waitFor(() => expect(input().value).toBe("chat two draft"));
+			expect(screen.queryByTestId("harness-stash-strip")).toBeNull();
+		});
+
+		it("keeps its text across a reload of the window", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
+			renderView();
+			await screen.findByText("newest reply");
+			type("survives");
+			ctrlS();
+			cleanup();
+			const { _resetComposerStash } = await import("../composer-stash");
+			_resetComposerStash({ reload: true });
+			renderView();
+			await screen.findByText("newest reply");
+			expect(screen.getByTestId("harness-stash-strip")).toHaveTextContent("1 draft stashed");
+			ctrlS();
+			expect(input().value).toBe("survives");
+		});
 	});
 });

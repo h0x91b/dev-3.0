@@ -245,8 +245,14 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "file-preview-search", primary: [mod("KeyF")], descKey: "keymap.shortcut.filePreviewSearch", category: "view", conflictGroup: "file-preview" },
 	// Only the focused review composer listens, so it cannot shadow an app combo.
 	{ id: "review-comment-send", primary: [mod("Enter")], descKey: "keymap.shortcut.reviewCommentSend", category: "create", conflictGroup: "review-composer" },
-	// Only an empty dev3 composer listens (H8 item 8): typed text keeps ↑ for moving the caret.
-	{ id: "harness-edit-last", primary: [{ code: "ArrowUp", mods: [] }], descKey: "keymap.shortcut.harnessEditLast", category: "create", conflictGroup: "harness-composer" },
+	// Only an empty dev3 composer listens (H8 item 8). Plain ↑ belongs to the prompt history.
+	{ id: "harness-edit-last", primary: [{ code: "ArrowUp", mods: ["Shift"] }], descKey: "keymap.shortcut.harnessEditLast", category: "create", conflictGroup: "harness-composer" },
+	// Only from the caret's first (↑) or last (↓) line of the dev3 composer, so multi-line text still moves the caret.
+	{ id: "harness-history-prev", primary: [{ code: "ArrowUp", mods: [] }], descKey: "keymap.shortcut.harnessHistoryPrev", category: "create", conflictGroup: "harness-composer" },
+	{ id: "harness-history-next", primary: [{ code: "ArrowDown", mods: [] }], descKey: "keymap.shortcut.harnessHistoryNext", category: "create", conflictGroup: "harness-composer" },
+	// Literal Control on macOS too, as in Claude Code: ⌘S is not taken from the app.
+	{ id: "harness-stash", primary: [{ code: "KeyS", mods: ["Ctrl"] }], descKey: "keymap.shortcut.harnessStash", category: "create", conflictGroup: "harness-composer" },
+	{ id: "harness-stop", primary: [], display: { mac: "Esc", other: "Esc" }, remappable: false, fixedReasonKey: "keymap.fixed.reserved", descKey: "keymap.shortcut.harnessStop", category: "create", conflictGroup: "harness-composer" },
 	// While the agent works: Enter steers it at its next step, Tab (with a draft) queues for after the run.
 	{ id: "harness-steer", primary: [], display: { mac: "↵", other: "Enter" }, remappable: false, fixedReasonKey: "keymap.fixed.composerSend", descKey: "keymap.shortcut.harnessSteer", category: "create", conflictGroup: "harness-composer" },
 	{ id: "harness-queue", primary: [{ code: "Tab", mods: [] }], descKey: "keymap.shortcut.harnessQueue", category: "create", conflictGroup: "harness-composer" },

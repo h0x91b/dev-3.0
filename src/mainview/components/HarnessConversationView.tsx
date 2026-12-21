@@ -8,6 +8,7 @@ import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "
 import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { useLastSeenMarker } from "../harness/last-seen";
 import { runCallMessages, runLastMessages } from "../harness/run-scope";
+import { isStopEscape, promptHistory } from "../harness/composer-keys";
 import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, type DockedDecision, questionDecision } from "../harness/DecisionDock";
@@ -882,6 +883,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		if (chat && state.status === "ready" && !isTouchPrimary() && document.activeElement === document.body) composerInput.current?.focus({ preventScroll: true });
 	}, [chat?.id, state.status]);
 	const dropImages = useRef<((files: File[]) => void) | null>(null);
+	const stopTurn = useRef<(() => void) | null>(null);
+	const viewRef = useRef<HTMLElement>(null);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const replyComments = useReplyComments({ projectId, taskId, review, scrollRef, composerInput });
 	// The clock's start when no turn-stats arrived for the running turn (never, in practice): when the view mounted.
@@ -900,6 +903,34 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		return cut >= 0 ? transcript.slice(0, cut) : transcript;
 	}, [stored, replaces]);
 	const [editing, setEditing] = useState<HarnessEdit | null>(null);
+	// The user's own prompts for ↑/↓ in the composer, the running turn's first: other chats and agents never join.
+	const history = useMemo(
+		() => promptHistory(messages, live && { runId: live.runId, prompt: live.prompt, parts: live.parts, compact: live.compact, steers: live.steers }),
+		[messages, live?.runId, live?.prompt, live?.parts, live?.compact, live?.steers],
+	);
+	// Escape stops this chat's turn when focus is in it, or rests on the page after a click in it.
+	const escapeStops = useRef(false);
+	const clickedInside = useRef(false);
+	useEffect(() => {
+		const onPointer = (e: globalThis.PointerEvent) => {
+			clickedInside.current = !!viewRef.current?.contains(e.target as Node | null);
+		};
+		const onKey = (e: globalThis.KeyboardEvent) => {
+			const view = viewRef.current;
+			const target = e.target as Node | null;
+			const here = !!view && (view.contains(target) || ((target === document.body || target === document.documentElement) && clickedInside.current && view.isConnected));
+			if (!here || !escapeStops.current || !isStopEscape(e, composerInput.current)) return;
+			e.preventDefault();
+			e.stopPropagation();
+			stopTurn.current?.();
+		};
+		document.addEventListener("pointerdown", onPointer, true);
+		window.addEventListener("keydown", onKey);
+		return () => {
+			document.removeEventListener("pointerdown", onPointer, true);
+			window.removeEventListener("keydown", onKey);
+		};
+	}, []);
 	// When each run began, as the host's ledger says; a run started since the last read, from its push.
 	// How stored messages are told apart by run (`run-scope.ts`).
 	const pushedStarts = useRef(new Map<string, string>()).current;
@@ -1200,6 +1231,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const startEdit = editable ? () => setEditing({ entryId: editable.id, text: editable.text, ...(editable.images ? { images: editable.images } : {}), ...(editablePastes?.length ? { pastes: editablePastes } : {}) }) : undefined;
 	// Only while its message can still be edited: a turn that started meanwhile ends the edit (W3).
 	const activeEdit = editing && editing.entryId === editable?.id ? editing : null;
+	// A question or an approval waiting inside the run is the user's to answer: Escape never throws it away.
+	escapeStops.current = running !== null && !runningQuestion && !liveApproval;
 	const decisions: DockedDecision[] = [
 		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t(dockedApproval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} docked /> }] : []),
 		...(pendingQuestion
@@ -1300,6 +1333,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 
 	return (
 		<section
+			ref={viewRef}
 			data-testid="harness-conversation-view"
 			aria-label={t("harness.conversationLabel")}
 			className="harness-chat relative flex h-full w-full min-h-0 flex-col bg-base"
@@ -1419,6 +1453,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				onEditLast={startEdit}
 				onEditEnd={() => setEditing(null)}
 				dropRef={dropImages}
+				stopRef={stopTurn}
+				history={history}
 			/>
 		</section>
 	);
