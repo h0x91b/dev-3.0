@@ -21312,6 +21312,37 @@ describe("a pending agent completion ask absorbs the merge offer", () => {
 			expect(agentRequests.completionAskAbsorbsMergeOffer(stored.id)).toBe(false);
 		});
 
+		// Re-review N1: an offer left unanswered for an earlier merge of this branch is no answer for its new head.
+		it("still judges the current head when the offer recorded before the decline is an older merge's", async () => {
+			const OLD = "v1:dev3/task-test:old999";
+			track(parked({ mergeCompletionPrompt: { fingerprint: OLD, promptedAt: "2026-12-20T09:00:00.000Z", dismissedAt: null, precise: true } }));
+			const push = vi.fn();
+			setPushMessage(push);
+			const requestId = decline();
+			expect(await activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, declinedAt)).toBe("merged-at-decline");
+			expect(stored.mergeCompletionPrompt).toMatchObject({ fingerprint: FINGERPRINT, dismissedAt: expect.any(String) });
+
+			stored = { ...stored, status: "review-by-user" };
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(branchMergedPushes(push)).toHaveLength(0);
+		});
+
+		// Re-review N3: a check that finishes after its timeout already released the offer, so it must not dismiss it.
+		it("dismisses nothing when a timed-out check finishes late", async () => {
+			track(parked());
+			let finishCheck!: (sha: string) => void;
+			vi.mocked(git.commitOnRefAsOf).mockReturnValue(new Promise((resolve) => { finishCheck = resolve; }));
+			const requestId = decline();
+			const settled = activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, declinedAt);
+			await vi.advanceTimersByTimeAsync(activities.DECLINE_MERGE_CHECK_TIMEOUT_MS);
+			expect(await settled).toBe("timed-out");
+			finishCheck("base-at-decline");
+			await vi.advanceTimersByTimeAsync(10);
+			expect(git.isContentMergedInto).not.toHaveBeenCalledWith("/tmp/test-worktree", "base-at-decline", expect.anything());
+			expect(stored.mergeCompletionPrompt).toBeUndefined();
+		});
+
 		it("dismisses nothing when the head moved during the check: new work is a new event", async () => {
 			track(parked());
 			vi.mocked(git.getHeadSha).mockResolvedValueOnce("abc123").mockResolvedValue("def456");

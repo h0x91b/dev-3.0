@@ -185,12 +185,21 @@ export function retainAgentAsks(pendingRequestIds: Iterable<string>, listedAt: n
 	for (const [requestId, ask] of [...agentAsks]) if (!pending.has(requestId) && ask.at < listedAt) agentAsks.delete(requestId);
 }
 
+/**
+ * How long an ask whose merge offer closed unanswered here waits before asking on its own.
+ * Another client's answer arrives as two pushes, merge first or ask first; within this
+ * wait the ask's own resolution lands and nothing opens.
+ */
+export const ADOPTED_ASK_REASK_DELAY_MS = 2_000;
+
 /** Resolves when the merge offer on screen is answered; if it goes without an answer, the ask asks on its own. */
 function adoptAgentAsk(carrier: CompletionOffer, params: OfferCompletionParams, resolve: (answer: CompletionOfferAnswer | null) => void): void {
 	let done = false;
+	let reaskTimer: ReturnType<typeof setTimeout> | undefined;
 	const finish = (answer: CompletionOfferAnswer | null) => {
 		if (done) return;
 		done = true;
+		clearTimeout(reaskTimer);
 		params.signal?.removeEventListener("abort", onAbort);
 		const list = adopters.get(carrier.id);
 		if (list) adopters.set(carrier.id, list.filter((a) => a !== adopter));
@@ -198,10 +207,13 @@ function adoptAgentAsk(carrier: CompletionOffer, params: OfferCompletionParams, 
 	};
 	const adopter = (answer: CompletionOfferAnswer | null) => {
 		if (answer === null) {
-			if (done) return;
-			done = true;
-			params.signal?.removeEventListener("abort", onAbort);
-			void offerCompletion(params).then(resolve);
+			if (done || reaskTimer !== undefined) return;
+			reaskTimer = setTimeout(() => {
+				if (done) return;
+				done = true;
+				params.signal?.removeEventListener("abort", onAbort);
+				void offerCompletion(params).then(resolve);
+			}, ADOPTED_ASK_REASK_DELAY_MS);
 			return;
 		}
 		finish(answer === true);

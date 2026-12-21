@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { _resetCompletionOffersForTests, endAgentAsk, hasCompletionOffer, hasMergeOfferOnScreen, holdMergeOffersForAgentAsk, markCompletionOfferHidden, markCompletionOfferShown, registerCompletionStrip, retainAgentAsks, completionHandOffFocused, completionHandOffWantsFocus, isCompletionHandOffTarget, forgetCompletionHandOffUnlessOn, keepTaskOpen, startCompletionHandOff, takeCompletionReturnRoute, moveOffersToTask, RETRY_WINDOW_MS, offerAsksInDialog, offerCompletion, pickCompletionOffer, setCompletionOfferStyle, useCompletionOffers } from "../completion-offers";
-import { renderHook, act, waitFor } from "@testing-library/react";
+import { _resetCompletionOffersForTests, ADOPTED_ASK_REASK_DELAY_MS, endAgentAsk, hasCompletionOffer, hasMergeOfferOnScreen, holdMergeOffersForAgentAsk, markCompletionOfferHidden, markCompletionOfferShown, registerCompletionStrip, retainAgentAsks, completionHandOffFocused, completionHandOffWantsFocus, isCompletionHandOffTarget, forgetCompletionHandOffUnlessOn, keepTaskOpen, startCompletionHandOff, takeCompletionReturnRoute, moveOffersToTask, RETRY_WINDOW_MS, offerAsksInDialog, offerCompletion, pickCompletionOffer, setCompletionOfferStyle, useCompletionOffers } from "../completion-offers";
+import { renderHook, act } from "@testing-library/react";
 
 afterEach(() => _resetCompletionOffersForTests());
 
@@ -169,16 +169,24 @@ describe("completion offers", () => {
 			await expect(merge).resolves.toBe("manual");
 		});
 
-		it("asks on its own when the merge offer goes without an answer", async () => {
-			const { result } = renderHook(() => useCompletionOffers());
-			const controller = new AbortController();
-			act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "merge", signal: controller.signal }); });
-			act(() => markCompletionOfferShown(result.current[0]!.id));
-			const agent = agentAsk();
-			act(() => controller.abort());
-			await waitFor(() => expect(result.current.map((o) => o.kind)).toEqual(["agent"]));
-			act(() => result.current[0]!.answer(true));
-			await expect(agent).resolves.toBe(true);
+		it("asks on its own once the merge offer went without an answer and the ask was not resolved meanwhile", async () => {
+			vi.useFakeTimers();
+			try {
+				const { result } = renderHook(() => useCompletionOffers());
+				const controller = new AbortController();
+				act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "merge", signal: controller.signal }); });
+				act(() => markCompletionOfferShown(result.current[0]!.id));
+				const agent = agentAsk();
+				act(() => controller.abort());
+				act(() => { vi.advanceTimersByTime(ADOPTED_ASK_REASK_DELAY_MS - 1); });
+				expect(result.current).toHaveLength(0);
+				act(() => { vi.advanceTimersByTime(1); });
+				expect(result.current.map((o) => o.kind)).toEqual(["agent"]);
+				act(() => result.current[0]!.answer(true));
+				await expect(agent).resolves.toBe(true);
+			} finally {
+				vi.useRealTimers();
+			}
 		});
 
 		it("lets go of the merge offer when the ask is answered elsewhere", async () => {

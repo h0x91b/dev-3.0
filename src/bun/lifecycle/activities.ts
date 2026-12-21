@@ -140,10 +140,17 @@ export type DeclinedMergeOutcome = "dismissed-offer" | "merged-at-decline" | "no
 export async function settleDeclinedCompletionMerge(projectId: string, taskId: string, requestId: string, declinedAt: number): Promise<DeclinedMergeOutcome> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let outcome: DeclinedMergeOutcome = "failed";
+	// Past the timeout the offer is released, so a late finish must not dismiss it.
+	const check = { timedOut: false };
 	try {
 		outcome = await Promise.race([
-			judgeDeclinedMerge(projectId, taskId, declinedAt),
-			new Promise<DeclinedMergeOutcome>((resolve) => { timer = setTimeout(() => resolve("timed-out"), DECLINE_MERGE_CHECK_TIMEOUT_MS); }),
+			judgeDeclinedMerge(projectId, taskId, declinedAt, check),
+			new Promise<DeclinedMergeOutcome>((resolve) => {
+				timer = setTimeout(() => {
+					check.timedOut = true;
+					resolve("timed-out");
+				}, DECLINE_MERGE_CHECK_TIMEOUT_MS);
+			}),
 		]);
 	} catch (err) {
 		log.warn("Could not judge the merge a declined completion answers", { taskId: taskId.slice(0, 8), error: String(err) });
@@ -157,13 +164,18 @@ export async function settleDeclinedCompletionMerge(projectId: string, taskId: s
 	return outcome;
 }
 
-async function judgeDeclinedMerge(projectId: string, taskId: string, declinedAt: number): Promise<DeclinedMergeOutcome> {
+async function judgeDeclinedMerge(projectId: string, taskId: string, declinedAt: number, check: { timedOut: boolean }): Promise<DeclinedMergeOutcome> {
 	const project = await data.getProject(projectId);
 	const task = await data.getTask(project, taskId);
 	const prompt = task.mergeCompletionPrompt;
 	if (prompt && prompt.dismissedAt == null && Date.parse(prompt.promptedAt) <= declinedAt) {
-		await dismissMergeFingerprint(project.id, task.id, prompt.fingerprint, prompt.precise);
-		return "dismissed-offer";
+		// An offer left unanswered for an earlier merge says nothing about the current head: judge that below.
+		const current = task.branchName ? await getMergeCompletionFingerprint(task, task.branchName) : null;
+		if (check.timedOut) return "timed-out";
+		if (!current || current.fingerprint === prompt.fingerprint) {
+			await dismissMergeFingerprint(project.id, task.id, prompt.fingerprint, prompt.precise);
+			return "dismissed-offer";
+		}
 	}
 	// A reviewed PR's merge is judged by GitHub's state, which has no time here: ask again.
 	if (!task.worktreePath || TERMINAL_TASK_STATUSES.has(task.status) || mergeFollowsReviewedPr(task)) return "skipped";
@@ -178,10 +190,12 @@ async function judgeDeclinedMerge(projectId: string, taskId: string, declinedAt:
 	const ref = await git.resolveCompareRef(project.path, baseBranch);
 	if (!ref) return "skipped";
 	const baseAtDecline = await git.commitOnRefAsOf(task.worktreePath, ref, new Date(declinedAt));
+	if (check.timedOut) return "timed-out";
 	if (!baseAtDecline || !await git.isContentMergedInto(task.worktreePath, baseAtDecline, project)) return "not-merged";
 	// Bound to the head the user declined: work committed since is a new event.
 	const now = await data.getTask(project, taskId);
 	if ((await getMergeCompletionFingerprint(now, branchName)).fingerprint !== fingerprint.fingerprint) return "skipped";
+	if (check.timedOut) return "timed-out";
 	await dismissMergeFingerprint(project.id, task.id, fingerprint.fingerprint, true);
 	return "merged-at-decline";
 }

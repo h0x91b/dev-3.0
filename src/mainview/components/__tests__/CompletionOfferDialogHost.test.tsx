@@ -185,6 +185,37 @@ describe("CompletionOfferDialogHost", () => {
 		});
 	});
 
+	// Another client answered: its merge resolution and its agent resolution arrive as two pushes, in either order.
+	it("opens no agent dialog when the merge modal that held the ask is resolved elsewhere just before the ask is", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			const mergeAbort = new AbortController();
+			const agentAbort = new AbortController();
+			vi.mocked(confirm).mockImplementation((options) => new Promise((resolve) => {
+				options.signal?.addEventListener("abort", () => resolve(false));
+				options.onShown?.();
+			}));
+			renderHost();
+			await act(async () => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "merge", branchName: "feat/x", signal: mergeAbort.signal }); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+			expect(confirm).toHaveBeenCalledTimes(1);
+			let agent!: Promise<CompletionOfferAnswer | null>;
+			await act(async () => {
+				holdMergeOffersForAgentAsk("req-1", "t1");
+				agent = offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent", signal: agentAbort.signal });
+			});
+			await act(async () => { mergeAbort.abort(); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+			await act(async () => { agentAbort.abort(); });
+			await expect(agent).resolves.toBe(false);
+			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+			expect(confirm).toHaveBeenCalledTimes(1);
+			expect(renderHookOffers()).toHaveLength(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("still swaps a merge modal that is queued, not on screen, for the agent's ask", async () => {
 		vi.mocked(confirm).mockImplementation((options) => new Promise((resolve) => {
 			options.signal?.addEventListener("abort", () => resolve(false));
