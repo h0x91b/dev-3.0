@@ -109,6 +109,44 @@ function emit() {
 	for (const listener of listeners) listener();
 }
 
+/** Merge offers on screen, by offer id: an agent's ask on their task withdraws them unanswered. */
+const mergeWithdrawers = new Map<string, () => void>();
+
+/**
+ * Agent completion asks this client knows are waiting, request id → task id, including
+ * ones only the batch dialog shows. While one waits, its task gets no merge offer: the
+ * agent's ask is the one question, and the host answers the merge offer with it.
+ * See `decisions/2026/12/21/agent-completion-ask-absorbs-merge-offer.md`.
+ */
+const agentAsks = new Map<string, string>();
+
+function agentAsksAbout(taskId: string): boolean {
+	if (offers.some((o) => o.taskId === taskId && o.kind === "agent")) return true;
+	for (const asked of agentAsks.values()) if (asked === taskId) return true;
+	return false;
+}
+
+function withdrawMergeOffers(taskId: string): void {
+	for (const offer of offers.filter((o) => o.taskId === taskId && o.kind === "merge")) mergeWithdrawers.get(offer.id)?.();
+}
+
+/** The task's agent asks to complete it (`requestId`): its merge offer steps aside until that ask ends. */
+export function holdMergeOffersForAgentAsk(requestId: string, taskId: string): void {
+	agentAsks.set(requestId, taskId);
+	withdrawMergeOffers(taskId);
+}
+
+/** The ask was answered, here or anywhere: a later merge offer for its task may ask again. */
+export function endAgentAsk(requestId: string): void {
+	agentAsks.delete(requestId);
+}
+
+/** Keeps only the asks the host still lists as pending, so a missed resolution cannot hold forever. */
+export function retainAgentAsks(pendingRequestIds: Iterable<string>): void {
+	const pending = new Set(pendingRequestIds);
+	for (const requestId of [...agentAsks.keys()]) if (!pending.has(requestId)) agentAsks.delete(requestId);
+}
+
 function remove(id: string) {
 	const before = offers.length;
 	offers = offers.filter((o) => o.id !== id);
@@ -117,7 +155,8 @@ function remove(id: string) {
 
 /**
  * Shows an offer on its task and resolves with the user's answer, or `null` when
- * the same kind of offer is already on that task (a forced re-check, a replay).
+ * the same kind of offer is already on that task (a forced re-check, a replay), or
+ * when it is a merge offer the task's agent's own ask took over.
  */
 export function offerCompletion(params: OfferCompletionParams): Promise<CompletionOfferAnswer | null> {
 	return new Promise((resolve) => {
@@ -125,19 +164,27 @@ export function offerCompletion(params: OfferCompletionParams): Promise<Completi
 			resolve(false);
 			return;
 		}
-		if (hasCompletionOffer(params.taskId, params.kind)) {
+		if (hasCompletionOffer(params.taskId, params.kind) || (params.kind === "merge" && agentAsksAbout(params.taskId))) {
 			resolve(null);
 			return;
 		}
+		if (params.kind === "agent") withdrawMergeOffers(params.taskId);
 		const id = `offer-${++nextId}`;
 		let settled = false;
-		const settle = (answer: CompletionOfferAnswer) => {
+		const settle = (answer: CompletionOfferAnswer | null) => {
 			if (settled) return;
 			settled = true;
 			params.signal?.removeEventListener("abort", onAbort);
+			mergeWithdrawers.delete(id);
 			remove(id);
 			resolve(answer);
 		};
+		if (params.kind === "merge") {
+			mergeWithdrawers.set(id, () => {
+				settle(null);
+				offerEnded(params.taskId, false);
+			});
+		}
 		const answer = (value: CompletionOfferAnswer) => {
 			if (settled) return;
 			settle(value);
@@ -395,6 +442,8 @@ export function useCompletionAskOnScreen(): CompletionAskTarget | null {
 export function _resetCompletionOffersForTests(): void {
 	askOnScreen = null;
 	offers = [];
+	mergeWithdrawers.clear();
+	agentAsks.clear();
 	answeredOnTask.clear();
 	handOff = null;
 	style = DEFAULT_COMPLETION_OFFER_STYLE;

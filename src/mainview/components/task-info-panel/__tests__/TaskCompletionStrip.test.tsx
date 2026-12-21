@@ -383,15 +383,16 @@ describe("TaskCompletionStrip", () => {
 	});
 
 	// Otherwise the merge bar takes the agent bar's place under the pointer with
-	// the same two buttons, and the click reads as lost.
-	it("settles both offers on the task with one Keep open", async () => {
+	// the same two buttons, and the click reads as lost. The agent's ask took the
+	// merge offer over when it arrived, so one Keep open is the only answer.
+	it("leaves no merge bar behind the agent's after one Keep open", async () => {
 		renderStrip();
 		const merge = await offer("merge");
 		const agent = await offer("agent");
+		await expect(merge.answer).resolves.toBeNull();
 		await arm();
 		fireEvent.click(screen.getByRole("button", { name: "Keep open" }));
 		await expect(agent.answer).resolves.toBe(false);
-		await expect(merge.answer).resolves.toBe(false);
 		expect(screen.queryByTestId("task-completion-strip")).not.toBeInTheDocument();
 	});
 

@@ -87,7 +87,13 @@ vi.mock("node:fs", () => ({
 	accessSync: vi.fn(),
 }));
 
+// The decline answers the merge offer the ask absorbed; the dismissal itself is tested in rpc-handlers.test.ts.
+vi.mock("../lifecycle/activities", () => ({
+	dismissUnansweredMergePrompt: vi.fn(async () => false),
+}));
+
 import * as data from "../data";
+import { dismissUnansweredMergePrompt } from "../lifecycle/activities";
 import { moveTask, getPushMessage, pushAgentClosedTask } from "../rpc-handlers";
 import { listPendingAgentRequests, resolveAgentRequest, voidAgentRequestsForTask, getAgentRequestState, _resetAgentRequestsForTests } from "../agent-requests";
 
@@ -534,6 +540,41 @@ describe("task.requestCompletion", () => {
 // The reported bug: the dialog stayed open (or opened) after the task was
 // already completed by another path — the board, or a merged PR — so the user
 // had to answer a second time for a task that was already done.
+describe("task.requestCompletion and the merge offer it absorbs", () => {
+	async function answer(approved: boolean, stale = false) {
+		const task = makeTask({ status: "review-by-user" });
+		setupTask(task);
+		const pushFn = vi.fn();
+		vi.mocked(getPushMessage).mockReturnValue(pushFn);
+		vi.mocked(moveTask).mockResolvedValue({ ...task, status: "completed" });
+		const respPromise = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1" }));
+		await vi.waitFor(() => expect(pushFn).toHaveBeenCalled());
+		const { requestId } = pushFn.mock.calls[0][1] as { requestId: string };
+		resolveAgentRequest(requestId, { approved, ...(stale ? { stale: true } : {}) });
+		return { task, resp: await respPromise };
+	}
+
+	it("dismisses the task's unanswered merge offer when the user declines, so it never asks a second time", async () => {
+		const { task, resp } = await answer(false);
+		expect(resp.data).toEqual({ approved: false });
+		expect(dismissUnansweredMergePrompt).toHaveBeenCalledTimes(1);
+		expect(dismissUnansweredMergePrompt).toHaveBeenCalledWith("proj-1", task.id);
+	});
+
+	it("leaves the merge offer alone on approval or when nobody answered", async () => {
+		await answer(true);
+		await answer(false, true);
+		expect(dismissUnansweredMergePrompt).not.toHaveBeenCalled();
+	});
+
+	it("still answers the CLI when the dismissal fails", async () => {
+		vi.mocked(dismissUnansweredMergePrompt).mockRejectedValueOnce(new Error("disk full"));
+		const { resp } = await answer(false);
+		expect(resp.ok).toBe(true);
+		expect(resp.data).toEqual({ approved: false });
+	});
+});
+
 describe("task.requestCompletion with --force", () => {
 	it("completes an opted-in task at once, with no dialog and no connected window", async () => {
 		const task = makeTask({ selfCompletion: true });

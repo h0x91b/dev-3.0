@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { _resetCompletionOffersForTests, completionHandOffFocused, completionHandOffWantsFocus, isCompletionHandOffTarget, forgetCompletionHandOffUnlessOn, keepTaskOpen, startCompletionHandOff, takeCompletionReturnRoute, moveOffersToTask, RETRY_WINDOW_MS, offerAsksInDialog, offerCompletion, pickCompletionOffer, setCompletionOfferStyle, useCompletionOffers } from "../completion-offers";
+import { _resetCompletionOffersForTests, endAgentAsk, holdMergeOffersForAgentAsk, retainAgentAsks, completionHandOffFocused, completionHandOffWantsFocus, isCompletionHandOffTarget, forgetCompletionHandOffUnlessOn, keepTaskOpen, startCompletionHandOff, takeCompletionReturnRoute, moveOffersToTask, RETRY_WINDOW_MS, offerAsksInDialog, offerCompletion, pickCompletionOffer, setCompletionOfferStyle, useCompletionOffers } from "../completion-offers";
 import { renderHook, act } from "@testing-library/react";
 
 afterEach(() => _resetCompletionOffersForTests());
@@ -61,6 +61,58 @@ describe("completion offers", () => {
 		expect(pickCompletionOffer(result.current, "t3")).toBeNull();
 	});
 
+	// One completion question per task: the agent's ask absorbs the merge offer.
+	it("withdraws a task's merge offer, unanswered, when its agent asks, and leaves other tasks alone", async () => {
+		const { result } = renderHook(() => useCompletionOffers());
+		let merge!: Promise<unknown>, otherMerge!: Promise<unknown>;
+		act(() => {
+			merge = offerCompletion({ taskId: "t1", projectId: "p1", kind: "merge" });
+			otherMerge = offerCompletion({ taskId: "t2", projectId: "p1", kind: "merge" });
+		});
+		act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" }); });
+		await expect(merge).resolves.toBeNull();
+		expect(result.current.map((o) => [o.taskId, o.kind])).toEqual([["t2", "merge"], ["t1", "agent"]]);
+		act(() => result.current[0]!.answer(false));
+		await expect(otherMerge).resolves.toBe(false);
+	});
+
+	it("refuses a merge offer while the task's agent asks, through its offer or a batch dialog, until that ask ends", async () => {
+		const { result } = renderHook(() => useCompletionOffers());
+		let agent!: Promise<unknown>;
+		act(() => { agent = offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" }); });
+		await expect(offerCompletion({ taskId: "t1", projectId: "p1", kind: "merge" })).resolves.toBeNull();
+		act(() => result.current[0]!.answer(false));
+		await expect(agent).resolves.toBe(false);
+
+		act(() => holdMergeOffersForAgentAsk("req-1", "t1"));
+		await expect(offerCompletion({ taskId: "t1", projectId: "p1", kind: "merge" })).resolves.toBeNull();
+		expect(result.current).toHaveLength(0);
+		act(() => endAgentAsk("req-1"));
+		act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "merge" }); });
+		expect(result.current.map((o) => o.kind)).toEqual(["merge"]);
+	});
+
+	it("withdraws an open merge offer when a batch dialog takes the task's agent ask", async () => {
+		let merge!: Promise<unknown>;
+		act(() => { merge = offerCompletion({ taskId: "t1", projectId: "p1", kind: "merge" }); });
+		act(() => holdMergeOffersForAgentAsk("req-1", "t1"));
+		await expect(merge).resolves.toBeNull();
+	});
+
+	it("forgets asks the host no longer lists, so a missed resolution cannot hold merge offers forever", async () => {
+		const { result } = renderHook(() => useCompletionOffers());
+		act(() => {
+			holdMergeOffersForAgentAsk("gone", "t1");
+			holdMergeOffersForAgentAsk("still", "t2");
+		});
+		act(() => retainAgentAsks(["still"]));
+		act(() => {
+			void offerCompletion({ taskId: "t1", projectId: "p1", kind: "merge" });
+			void offerCompletion({ taskId: "t2", projectId: "p1", kind: "merge" });
+		});
+		expect(result.current.map((o) => o.taskId)).toEqual(["t1"]);
+	});
+
 	it("keeps offers waiting when the style switches to Dialog, and asks new ones there", () => {
 		const { result } = renderHook(() => useCompletionOffers());
 		act(() => setCompletionOfferStyle("inline"));
@@ -83,17 +135,18 @@ describe("completion offers", () => {
 		const { result } = renderHook(() => useCompletionOffers());
 		let settled = false;
 		act(() => {
-			void offerCompletion({ taskId: "t1", projectId: "p1", kind: "merge" }).then(() => { settled = true; });
 			void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" }).then(() => { settled = true; });
 			void offerCompletion({ taskId: "t2", projectId: "p1", kind: "agent" });
 			void offerCompletion({ taskId: "t3", projectId: "p1", kind: "agent", noTaskView: true });
+			void offerCompletion({ taskId: "t4", projectId: "p1", kind: "merge" }).then(() => { settled = true; });
 		});
 		act(() => {
 			moveOffersToTask("t1");
 			moveOffersToTask("t3");
+			moveOffersToTask("t4");
 		});
 		expect(result.current.map((o) => [o.taskId, o.kind, offerAsksInDialog(o)])).toEqual([
-			["t1", "merge", false], ["t1", "agent", false], ["t2", "agent", true], ["t3", "agent", true],
+			["t1", "agent", false], ["t2", "agent", true], ["t3", "agent", true], ["t4", "merge", false],
 		]);
 		await new Promise((r) => setTimeout(r, 0));
 		expect(settled).toBe(false);
@@ -146,7 +199,8 @@ describe("completion offers", () => {
 			other = offerCompletion({ taskId: "t2", projectId: "p1", kind: "agent" });
 		});
 		act(() => keepTaskOpen("t1"));
-		await expect(merge).resolves.toBe(false);
+		// The agent's ask took the merge offer's place: it was withdrawn, never answered.
+		await expect(merge).resolves.toBeNull();
 		await expect(agent).resolves.toBe(false);
 		const { result } = renderHook(() => useCompletionOffers());
 		expect(result.current.map((o) => o.taskId)).toEqual(["t2"]);

@@ -59,7 +59,7 @@ import NativePaneLayoutLab from "./labs/native-pane/NativePaneLayoutLab";
 import { setToastSuppressed, taskToastContext, ToastHost, toast, type ToastEntry, type ToastOrigin } from "./toast";
 import { resolveToastOriginFrom } from "./utils/toastOrigin";
 import { toastClearanceRef } from "./toast-clearance";
-import { completionOfferTitle, forgetCompletionHandOffUnlessOn, getCompletionOfferStyle, hasCompletionOffer, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle, startCompletionHandOff, takeCompletionReturnRoute } from "./completion-offers";
+import { completionOfferTitle, endAgentAsk, forgetCompletionHandOffUnlessOn, getCompletionOfferStyle, hasCompletionOffer, holdMergeOffersForAgentAsk, isCompletionStripMounted, offerCompletion, retainAgentAsks, setCompletionOfferStyle, startCompletionHandOff, takeCompletionReturnRoute } from "./completion-offers";
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
 import { AgentBatchRequestHost } from "./components/AgentBatchRequestModal";
 import { addBatchRow, type BatchAnswer, type BatchRow } from "./agent-batch-requests";
@@ -111,7 +111,7 @@ import { taskDialogInfoFromSubject } from "./utils/taskDialogInfo";
 import { approvalDialogLinks, approvalRequesterVars, maskSilencedRequester } from "./utils/approvalRequester";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { unsavedWorkWarning } from "./utils/confirmTaskCompletion";
-import { createAgentRequestAbort } from "./utils/agentRequestAbort";
+import { createAgentRequestAbort, isAgentRequestResolved } from "./utils/agentRequestAbort";
 import { getRecentProjectIds, orderByRecency, recordProjectJump } from "./utils/recentProjects";
 import { recordTaskVisit } from "./utils/recentTasks";
 import { navKey, recordNavVisit } from "./utils/recentNav";
@@ -2599,6 +2599,8 @@ function App() {
 			// A startup replay can arrive before the project list: mask against the real verdict.
 			await whenSensitiveProjectsKnown();
 			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy, batch } = maskSilencedRequester(request);
+			// One question per task: this ask takes over a merge offer for it, batched or not.
+			if (!isAgentRequestResolved(requestId)) holdMergeOffersForAgentAsk(requestId, taskId);
 			// Asked together with other tasks by one CLI call: the batch dialog shows it.
 			if (batch && addBatchRow({ requestId, kind: "complete", batch, taskId, projectId, taskTitle, subject, requester, reason, nothingToDestroy })) return;
 			if (showing.has(requestId)) return;
@@ -2670,6 +2672,11 @@ function App() {
 			void showCompletionDialog((e as CustomEvent).detail);
 		}
 		window.addEventListener("rpc:agentCompletionRequested", onAgentCompletionRequested);
+		function onAgentRequestResolved(e: Event) {
+			const requestId = (e as CustomEvent).detail?.requestId;
+			if (typeof requestId === "string") endAgentAsk(requestId);
+		}
+		window.addEventListener("rpc:agentRequestResolved", onAgentRequestResolved);
 
 		// The push above is a one-shot event, so a client that was not listening for
 		// it — starting up, or a transport that dropped and came back without a
@@ -2678,6 +2685,8 @@ function App() {
 		// its task is untouched.
 		function replayPending() {
 			api.request.listPendingCompletionRequests({}).then((pending) => {
+				// A resolution pushed while the transport was down never arrived.
+				retainAgentAsks(pending.map((request) => request.requestId));
 				// No host to wait for: an offer lives in a store, not in ConfirmHost.
 				for (const request of pending) void showCompletionDialog(request);
 			}).catch((err) => console.error("listPendingCompletionRequests failed:", err));
@@ -2690,6 +2699,7 @@ function App() {
 
 		return () => {
 			window.removeEventListener("rpc:agentCompletionRequested", onAgentCompletionRequested);
+			window.removeEventListener("rpc:agentRequestResolved", onAgentRequestResolved);
 			window.removeEventListener(RPC_STATUS_EVENT, onRpcStatus);
 		};
 	}, [dispatch, navigate, t, keepsTaskFolder, routeAfterCompletedHere]);

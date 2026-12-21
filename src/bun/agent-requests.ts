@@ -425,6 +425,17 @@ export function getAgentRequestState(kind: AgentRequestKind, taskId: string, now
 }
 
 /**
+ * The agent's completion ask already asks the question a merge offer would: while it
+ * waits, or right after it was approved, a merge offer for the task would be a second
+ * dialog for one decision. A cancel ask is a different question and absorbs nothing.
+ * See `decisions/2026/12/21/agent-completion-ask-absorbs-merge-offer.md`.
+ */
+export function completionAskAbsorbsMergeOffer(taskId: string, now = Date.now()): boolean {
+	const known = getAgentRequestState("complete", taskId, now);
+	return known.state === "pending" || (known.state === "answered" && known.approved);
+}
+
+/**
  * Join the live request for a task without ever creating one. A CLI re-attaching
  * after a dropped socket must not turn "the app restarted" into a brand-new
  * dialog the agent never decided to open — that is a second ask, not a retry.

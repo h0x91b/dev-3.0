@@ -100,6 +100,19 @@ async function unparkAfterDecline(project: Project, task: Task, askerWaiting: bo
 	}
 }
 
+/**
+ * The user said the task is not done: the merge offer the agent's ask absorbed gets
+ * the same answer instead of asking a second time. Never blocks the CLI's answer.
+ */
+async function dismissAbsorbedMergeOffer(project: Project, task: Task): Promise<void> {
+	try {
+		const { dismissUnansweredMergePrompt } = await import("../lifecycle/activities");
+		await dismissUnansweredMergePrompt(project.id, task.id);
+	} catch (err) {
+		log.warn("Could not dismiss the merge offer the declined completion ask absorbed", { taskId: task.id.slice(0, 8), error: String(err) });
+	}
+}
+
 /** Connections of every CLI waiting on a request: the original ask, retries, re-attaches. */
 const waiterSignalsByRequestId = new Map<string, Set<AbortSignal | undefined>>();
 
@@ -241,6 +254,7 @@ export async function requestDestructiveApproval(
 	const { approved, stale, attachedRepo } = await request.decision;
 	if (!approved) {
 		resetConsentByRequestId.delete(request.requestId);
+		if (kind === "complete" && !stale) await dismissAbsorbedMergeOffer(project, task);
 		if (parked && !stale) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId));
 		if (!stale) return { approved: false };
 		// Voided: the task finished or vanished by another path. Its live status lets

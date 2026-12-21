@@ -21056,3 +21056,167 @@ describe("replayed agent-request dialogs", () => {
 		resolveAgentRequest(requestId, { approved: false });
 	});
 });
+
+// The double dialog: an agent asks to complete its task (parked in Has Questions,
+// a merge-eligible column) and dev3 detects the merge of the same task. One
+// question per task: the agent's ask, which a CLI waits on, absorbs the merge offer.
+describe("a pending agent completion ask absorbs the merge offer", () => {
+	const FINGERPRINT = "v1:dev3/task-test:abc123";
+	let agentRequests: typeof import("../agent-requests");
+	let activities: typeof import("../lifecycle/activities");
+
+	beforeAll(async () => {
+		agentRequests = await import("../agent-requests");
+		activities = await import("../lifecycle/activities");
+	});
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.useFakeTimers();
+		stopMergeDetectionPoller();
+		_resetMergePollerState();
+		agentRequests._resetAgentRequestsForTests();
+		setAppForeground(true);
+		setActiveContext({ projectId: "proj-1", taskId: null });
+		_setScheduleRandomForTest(() => 0);
+		vi.mocked(mergeOfferHeld).mockReset().mockReturnValue(false);
+		vi.mocked(git.getHeadSha).mockResolvedValue("abc123");
+		vi.mocked(git.isWorktreeDirty).mockResolvedValue(false);
+		vi.mocked(git.fetchOrigin).mockResolvedValue(true);
+		vi.mocked(git.getCurrentBranch).mockResolvedValue("dev3/task-test");
+		vi.mocked(git.getUnpushedCount).mockResolvedValue(0);
+		vi.mocked(git.isContentMergedInto).mockResolvedValue(true);
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
+		vi.mocked(data.updateTask).mockImplementation(async (_project: Project, taskId: string, patch: Partial<Task>) => (
+			makeTask({ status: "user-questions", ...patch, id: taskId })
+		));
+		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable", taskSortOrder: "oldest-first" } as any);
+	});
+
+	afterEach(() => {
+		stopMergeDetectionPoller();
+		_resetMergePollerState();
+		agentRequests._resetAgentRequestsForTests();
+		setAppForeground(false);
+		setActiveContext({ projectId: null, taskId: null });
+		vi.mocked(data.updateTask).mockReset();
+		vi.useRealTimers();
+	});
+
+	function parked(overrides: Partial<Task> = {}): Task {
+		return makeTask({ status: "user-questions", worktreePath: "/tmp/test-worktree", branchName: "dev3/task-test", ...overrides });
+	}
+
+	function branchMergedPushes(push: ReturnType<typeof vi.fn>) {
+		return push.mock.calls.filter(([message]) => message === "branchMerged");
+	}
+
+	it("keeps the poller's merge offer off screen while the ask waits, but records it as unanswered", async () => {
+		const task = parked();
+		const other = parked({ id: "task-2", worktreePath: "/tmp/test-worktree-2" });
+		vi.mocked(data.loadTasks).mockResolvedValue([task, other]);
+		agentRequests.createAgentRequest("complete", task.id, "proj-1");
+		const push = vi.fn();
+		setPushMessage(push);
+
+		startMergeDetectionPoller();
+		await vi.advanceTimersByTimeAsync(60_000);
+
+		// Only the other task, which nobody asked about, is offered.
+		expect(branchMergedPushes(push).map(([, payload]) => payload.taskId)).toEqual(["task-2"]);
+		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), task.id, {
+			mergeCompletionPrompt: { fingerprint: FINGERPRINT, promptedAt: expect.any(String), dismissedAt: null, precise: true },
+		});
+	});
+
+	it("offers nothing for a task whose agent's ask was just approved, and offers again once it was declined", async () => {
+		const task = parked();
+		vi.mocked(data.loadTasks).mockResolvedValue([task]);
+		const push = vi.fn();
+		setPushMessage(push);
+
+		const approved = agentRequests.createAgentRequest("complete", task.id, "proj-1");
+		agentRequests.resolveAgentRequest(approved.requestId, { approved: true });
+		startMergeDetectionPoller();
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(branchMergedPushes(push)).toHaveLength(0);
+
+		// A decline is the user's answer for the task, not a mute: a merge dev3 sees
+		// afterwards is its own event (an absorbed one was dismissed with the decline).
+		stopMergeDetectionPoller();
+		_resetMergePollerState();
+		agentRequests._resetAgentRequestsForTests();
+		const declined = agentRequests.createAgentRequest("complete", task.id, "proj-1");
+		agentRequests.resolveAgentRequest(declined.requestId, { approved: false });
+		startMergeDetectionPoller();
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(branchMergedPushes(push)).toHaveLength(1);
+	});
+
+	it("leaves a pending cancel ask alone: only a completion ask asks the same question", async () => {
+		const task = parked();
+		vi.mocked(data.loadTasks).mockResolvedValue([task]);
+		agentRequests.createAgentRequest("cancel", task.id, "proj-1");
+		const push = vi.fn();
+		setPushMessage(push);
+
+		startMergeDetectionPoller();
+		await vi.advanceTimersByTimeAsync(60_000);
+
+		expect(branchMergedPushes(push)).toHaveLength(1);
+	});
+
+	it("tells the info panel not to prompt, even on a forced re-check, while the ask waits", async () => {
+		vi.mocked(data.getTask).mockResolvedValue(parked());
+		const { requestId } = agentRequests.createAgentRequest("complete", "task-1", "proj-1");
+		const params = { taskId: "task-1", projectId: "proj-1", fingerprint: FINGERPRINT };
+
+		expect(await handlers.prepareMergeCompletionPrompt(params)).toMatchObject({ shouldPrompt: false });
+		expect(await handlers.prepareMergeCompletionPrompt({ ...params, force: true })).toMatchObject({ shouldPrompt: false });
+		// The absorbed offer is recorded, so the decline can answer it.
+		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), "task-1", {
+			mergeCompletionPrompt: { fingerprint: FINGERPRINT, promptedAt: expect.any(String), dismissedAt: null, precise: true },
+		});
+
+		agentRequests.resolveAgentRequest(requestId, { approved: false });
+		_resetMergePollerState();
+		expect(await handlers.prepareMergeCompletionPrompt({ ...params, force: true })).toMatchObject({ shouldPrompt: true });
+	});
+
+	it("replays no merge offer for a task whose agent's ask waits, and replays it once nothing asks", async () => {
+		const offered = parked({ mergeCompletionPrompt: { fingerprint: FINGERPRINT, promptedAt: "2026-12-21T08:00:00.000Z", dismissedAt: null, precise: true } });
+		vi.mocked(data.loadTasks).mockResolvedValue([offered]);
+		const { requestId } = agentRequests.createAgentRequest("complete", offered.id, "proj-1");
+
+		expect(await handlers.listPendingMergeOffers()).toEqual([]);
+
+		agentRequests._resetAgentRequestsForTests();
+		expect(await handlers.listPendingMergeOffers()).toEqual([expect.objectContaining({ taskId: offered.id, fingerprint: FINGERPRINT })]);
+		void requestId;
+	});
+
+	it("answers the absorbed merge offer when the user declines the agent's ask", async () => {
+		const push = vi.fn();
+		setPushMessage(push);
+		const offered = parked({ mergeCompletionPrompt: { fingerprint: FINGERPRINT, promptedAt: "2026-12-21T08:00:00.000Z", dismissedAt: null, precise: true } });
+		vi.mocked(data.getTask).mockResolvedValue(offered);
+
+		expect(await activities.dismissUnansweredMergePrompt("proj-1", offered.id)).toBe(true);
+
+		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), offered.id, {
+			mergeCompletionPrompt: { fingerprint: FINGERPRINT, promptedAt: "2026-12-21T08:00:00.000Z", dismissedAt: expect.any(String), precise: true },
+		});
+		// Every client closes the merge offer it may still hold.
+		expect(push).toHaveBeenCalledWith("mergePromptResolved", expect.objectContaining({ taskId: offered.id, fingerprint: FINGERPRINT }));
+	});
+
+	it("dismisses nothing when no merge offer waits: a merge that comes later is its own event", async () => {
+		for (const task of [parked(), parked({ mergeCompletionPrompt: { fingerprint: FINGERPRINT, promptedAt: "2026-12-21T08:00:00.000Z", dismissedAt: "2026-12-21T08:01:00.000Z", precise: true } })]) {
+			vi.mocked(data.updateTask).mockClear();
+			vi.mocked(data.getTask).mockResolvedValue(task);
+			expect(await activities.dismissUnansweredMergePrompt("proj-1", task.id)).toBe(false);
+			expect(data.updateTask).not.toHaveBeenCalled();
+		}
+	});
+});

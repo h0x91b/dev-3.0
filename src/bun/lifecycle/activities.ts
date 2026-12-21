@@ -54,6 +54,7 @@ import {
 import { activitiesFor } from "./machine";
 import { lifecycleStateFromTask } from "./state";
 import { hasMergeOfferHold, mergeOfferHeld, runPrWatches } from "../pr-watch-runner";
+import { completionAskAbsorbsMergeOffer } from "../agent-requests";
 import { branchPrWatches, pinnedPrNumbers } from "../../shared/pr-watch";
 import { forgetEarlierPrRefreshExcept, refreshEarlierPullRequests } from "./earlier-pr-refresh";
 
@@ -117,8 +118,29 @@ export async function prepareMergeCompletionPrompt(params: { taskId: string; pro
 	}
 	const shouldPrompt = updated.mergeCompletionPrompt?.fingerprint === fingerprint.fingerprint
 		&& updated.mergeCompletionPrompt.promptedAt === promptedAt
-		&& updated.mergeCompletionPrompt.dismissedAt == null;
+		&& updated.mergeCompletionPrompt.dismissedAt == null
+		// Saved above, so the agent's answer can settle it; the agent's ask is the one dialog.
+		&& !completionAskAbsorbsMergeOffer(task.id);
 	return { shouldPrompt, fingerprint: fingerprint.fingerprint };
+}
+
+/**
+ * The user declined the agent's completion ask, which absorbed the task's merge offer
+ * (`completionAskAbsorbsMergeOffer`): that "not done" answers the offer too, so it is
+ * dismissed instead of asking again. A merge first seen later is its own event.
+ */
+export async function dismissUnansweredMergePrompt(projectId: string, taskId: string): Promise<boolean> {
+	const project = await data.getProject(projectId);
+	const task = await data.getTask(project, taskId);
+	const prompt = task.mergeCompletionPrompt;
+	if (!prompt || prompt.dismissedAt != null) return false;
+	await dispatchLifecycleEvent(project.id, task.id, {
+		type: "mergePromptDismissed",
+		fingerprint: prompt.fingerprint,
+		precise: prompt.precise,
+		dismissedAt: new Date().toISOString(),
+	});
+	return true;
 }
 
 export async function dismissMergeCompletionPrompt(params: { taskId: string; projectId: string; fingerprint: string | null }): Promise<Task> {
@@ -156,7 +178,7 @@ export async function listPendingMergeOffers(): Promise<PendingMergeOffer[]> {
 		for (const task of tasks) {
 			const prompt = task.mergeCompletionPrompt;
 			if (!prompt || prompt.dismissedAt != null || !task.branchName) continue;
-			if (taskSkipsMergeSuggestion(task) || mergeOfferHeld(task)) continue;
+			if (taskSkipsMergeSuggestion(task) || mergeOfferHeld(task) || completionAskAbsorbsMergeOffer(task.id)) continue;
 			if (!activitiesFor(lifecycleStateFromTask(project, task)).includes("mergeWatch")) continue;
 			candidates.push({ project, task, prompt, branchName: task.branchName });
 		}

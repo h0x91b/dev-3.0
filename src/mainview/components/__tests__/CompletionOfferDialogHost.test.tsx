@@ -12,7 +12,7 @@ vi.mock("../../rpc", () => ({ api: { request: { getUnsavedWork: vi.fn(), resolve
 
 import { confirm, type ConfirmOptions } from "../../confirm";
 import { api } from "../../rpc";
-import { _resetCompletionOffersForTests, getCompletionOfferStyle, useCompletionAskOnScreen, hasCompletionOffer, offerAsksInDialog, offerCompletion, useCompletionOffers, setCompletionOfferStyle, type CompletionOfferAnswer, type CompletionOfferKind } from "../../completion-offers";
+import { _resetCompletionOffersForTests, endAgentAsk, getCompletionOfferStyle, holdMergeOffersForAgentAsk, useCompletionAskOnScreen, hasCompletionOffer, offerAsksInDialog, offerCompletion, useCompletionOffers, setCompletionOfferStyle, type CompletionOfferAnswer, type CompletionOfferKind } from "../../completion-offers";
 import CompletionOfferDialogHost, { _setMergeSettleMsForTests } from "../CompletionOfferDialogHost";
 import { setSensitiveProjectIds } from "../../sensitive-projects";
 import { setStreamerMode } from "../../streamer-mode";
@@ -134,29 +134,49 @@ describe("CompletionOfferDialogHost", () => {
 		expect(hasCompletionOffer("t1", "merge")).toBe(true);
 	});
 
-	it("moves both asks of a task with an agent and a merge offer, so neither modal pops over the task", async () => {
+	// The reported double dialog: dev3 saw the merge and the agent asked to complete the
+	// same task. One question per task: the agent's ask (a CLI waits on it) takes over.
+	it("closes an open merge modal unanswered when the task's agent asks, and asks once", async () => {
 		vi.mocked(confirm).mockImplementation((options) => new Promise((resolve) => {
 			options.signal?.addEventListener("abort", () => resolve(false));
 		}));
-		const onOpenTask = vi.fn();
-		renderHost(true, onOpenTask);
-		let merge!: Promise<CompletionOfferAnswer | null>, agent!: Promise<CompletionOfferAnswer | null>;
-		await act(async () => {
-			merge = offerCompletion({ taskId: "t1", projectId: "p1", kind: "merge", branchName: "feat/x", dialogInfo: { title: "Both" } });
-			agent = offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent", dialogInfo: { title: "Both" } });
-		});
+		renderHost();
+		const { answer: merge } = await offer("merge");
+		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+		const mergeAsk = lastConfirmRaw();
+		await act(async () => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" }); });
 		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
-		const [mergeAsk, agentAsk] = vi.mocked(confirm).mock.calls.map(([options]) => options);
-		await act(async () => { mergeAsk!.info!.onClick!(); });
-		expect(mergeAsk!.signal?.aborted).toBe(true);
-		expect(agentAsk!.signal?.aborted).toBe(true);
-		expect(renderHookOffers().map((o) => [o.kind, offerAsksInDialog(o, getCompletionOfferStyle())])).toEqual([["merge", false], ["agent", false]]);
-		let settled = false;
-		void merge.then(() => { settled = true; });
-		void agent.then(() => { settled = true; });
-		await new Promise((r) => setTimeout(r, 20));
-		expect(settled).toBe(false);
-		expect(confirm).toHaveBeenCalledTimes(2);
+		expect(mergeAsk.signal?.aborted).toBe(true);
+		expect(lastConfirmRaw().agentInitiated).toBe(true);
+		// Withdrawn, not "Not now": the merge offer is the agent's answer to share.
+		await expect(merge).resolves.toBeNull();
+		expect(renderHookOffers().map((o) => o.kind)).toEqual(["agent"]);
+	});
+
+	it("never opens a merge modal for a task whose agent already asks, in either arrival order of the dialogs", async () => {
+		vi.mocked(confirm).mockReturnValue(new Promise(() => {}));
+		renderHost();
+		await offer("agent");
+		const { answer: merge } = await offer("merge");
+		await expect(merge).resolves.toBeNull();
+		await act(async () => {});
+		expect(confirm).toHaveBeenCalledTimes(1);
+		expect(lastConfirmRaw().agentInitiated).toBe(true);
+	});
+
+	it("opens no merge modal while a batch dialog holds the task's agent ask, and asks again once that ask ended", async () => {
+		vi.mocked(confirm).mockReturnValue(new Promise(() => {}));
+		renderHost();
+		holdMergeOffersForAgentAsk("req-1", "t1");
+		const { answer: held } = await offer("merge");
+		await expect(held).resolves.toBeNull();
+		await act(async () => { void offerCompletion({ taskId: "t2", projectId: "p1", kind: "merge", branchName: "feat/y" }); });
+		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+		expect(lastConfirm().outcomeCards?.statusValue).toBe("feat/y");
+
+		endAgentAsk("req-1");
+		await offer("merge");
+		await waitFor(() => expect(renderHookOffers().filter((o) => o.taskId === "t1").map((o) => o.kind)).toEqual(["merge"]));
 	});
 
 	it("passes the agent's --reason to the modal", async () => {
@@ -350,20 +370,8 @@ describe("CompletionOfferDialogHost", () => {
 		await act(async () => { setCompletionOfferStyle("dialog"); });
 		await act(async () => {});
 		expect(confirm).not.toHaveBeenCalled();
-		await offer("merge");
+		await act(async () => { void offerCompletion({ taskId: "t2", projectId: "p1", kind: "merge", branchName: "feat/y" }); });
 		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
-	});
-
-	// Each ask has its own dialog, as before the setting existed: "Keep session"
-	// says no to the agent and leaves a waiting merge dialog alone.
-	it("answers only its own offer when a dialog is declined", async () => {
-		vi.mocked(confirm).mockReturnValueOnce(new Promise(() => {})).mockResolvedValueOnce(false);
-		renderHost();
-		await offer("merge");
-		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
-		const agent = await offer("agent");
-		await expect(agent.answer).resolves.toBe(false);
-		expect(hasCompletionOffer("t1", "merge")).toBe(true);
 	});
 
 	it("closes an open modal when the style switches to On the task", async () => {
