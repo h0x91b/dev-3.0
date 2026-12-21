@@ -43,6 +43,7 @@ const SCENARIOS = [
 	"extension-tool",
 	"park",
 	"abort",
+	"abort-tool",
 	"handler-throws",
 	"stray-throw",
 	"hung-abort",
@@ -988,6 +989,13 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		// Before the fake would have answered, timed from where its hold starts: the turn's setup is not the abort's.
 		expect(turn.requests.map((r) => r.model)).toEqual(["fake-slow"]);
 		expect(turn.requests[0].settledAfterMs).toBeLessThan(FAKE_SLOW_MS);
+	});
+
+	it("aborts a running tool call: the turn settles as aborted long before the command would end, with no further model call", () => {
+		const turn = output<Turn & { settledAfterAbortMs: number }>("abort-tool");
+		expect(turn.result.outcome).toBe("aborted");
+		expect(turn.requests.map((r) => r.model)).toEqual(["fake-hold"]);
+		expect(turn.settledAfterAbortMs).toBeLessThan(FAKE_HOLD_MS / 4);
 	});
 });
 

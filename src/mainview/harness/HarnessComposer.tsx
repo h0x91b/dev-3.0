@@ -8,8 +8,8 @@ import { api, getRpcConnectionState } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { _resetHarnessModels, cachedHarnessModels, loadHarnessModels } from "./model-lists";
 import type { Route } from "../state";
-import { isTouchPrimary } from "../utils/platform";
-import { matchesShortcut } from "../keymap";
+import { isMac, isRemote, isTouchPrimary } from "../utils/platform";
+import { matchesShortcut, paletteShortcutKeys } from "../keymap";
 import { type ComposerCommandName, completeSuggestion, composerSuggestions, matchModel, matchThinkingLevel, parseComposerCommand, suggestionToken, type ComposerSuggestion } from "./composer-commands";
 import { HARNESS_COLUMN } from "./column";
 import { COMPOSER_ROW_GAP, HIT_ICON, PILL_HIT_TARGET, ROUND_HIT_TARGET, TOUCH_TARGET } from "./touch-target";
@@ -23,7 +23,10 @@ import { chipText, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, tr
 import { AttachmentTray } from "./AttachmentTray";
 import { chatTextScaleStyle, useChatTextScale } from "./chat-text-size";
 import HarnessQueueTray, { type SteerRecallOutcome } from "./HarnessQueueTray";
+import HarnessStashStrip from "./HarnessStashStrip";
 import { HarnessIcon } from "./HarnessIcon";
+import { caretOnFirstLine, caretOnLastLine, type HistoryPrompt } from "./composer-keys";
+import { _resetComposerStash, MAX_STASHED_DRAFTS, popStashedDraft, stashDraft, stashedDrafts } from "./composer-stash";
 
 const NO_ACCOUNT_MESSAGE = {
 	none: "harness.noAccount",
@@ -87,6 +90,27 @@ export function rememberAttachmentDraft(taskId: string, draft: Attachments): voi
 export function _hasAttachmentDraft(taskId: string): boolean {
 	return attachmentDrafts.has(taskId);
 }
+/** What the box holds at one moment: words, attachments and where the caret was. */
+interface Snapshot extends Attachments {
+	text: string;
+	caret: number;
+}
+/** A recalled prompt as the user changed it while browsing; `loading` while its attachments are read. */
+interface HistoryCopy extends Snapshot {
+	original: string;
+	loading?: boolean;
+}
+/**
+ * ↑/↓ browsing per chat: the draft from before it, the prompt on show, and every copy the user changed meanwhile.
+ * The draft memory keeps the pre-browse draft untouched; a reload ends the browse with that draft.
+ */
+interface Browse {
+	origin: Snapshot;
+	shown: string;
+	copies: Map<string, HistoryCopy>;
+}
+const browses = new Map<string, Browse>();
+
 /** The message this window last sent per task, until its turn shows whether the prompt reached the model. */
 const sent = new Map<string, { text: string; runId: string | null } & Attachments>();
 
@@ -209,6 +233,8 @@ export function _resetComposerMemory(): void {
 	clearedDrafts.clear();
 	pinnedDrafts.clear();
 	sent.clear();
+	browses.clear();
+	_resetComposerStash();
 	recalls.clear();
 	recallTargets.clear();
 	recallNotices.clear();
@@ -230,6 +256,7 @@ function harnessSkills(): Promise<AgentSkillInfo[]> {
 }
 
 const MAX_INPUT_HEIGHT_PX = 200;
+const HINT_KEY = "me-1 rounded border border-edge/70 px-1 font-sans text-fg-2";
 const NO_QUEUE: HarnessQueue = { items: [], together: true, held: false, waitsFor: null };
 
 /** A queued message taken back into the box: its images and pastes go back in the tray. */
@@ -283,9 +310,14 @@ interface HarnessComposerProps {
 	onEditEnd?: () => void;
 	/** Set by the composer: images dropped anywhere on the conversation land in its tray. */
 	dropRef?: MutableRefObject<((files: File[]) => void) | null>;
+	/** Set by the composer while a turn runs: the view's Escape stops it exactly as Stop does. */
+	stopRef?: MutableRefObject<(() => void) | null>;
+	/** The user's own prompts in this chat, newest first: ↑ and ↓ recall them as editable copies. */
+	history?: readonly HistoryPrompt[];
 }
+const NO_HISTORY: readonly HistoryPrompt[] = [];
 
-function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, dropRef }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, dropRef, stopRef, history = NO_HISTORY }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => textDraft(taskId));
 	const [images, setImages] = useState<TrayImage[]>(() => attachmentDrafts.get(taskId)?.images ?? []);
@@ -306,6 +338,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const [modelsFailed, setModelsFailed] = useState(false);
 	const [skills, setSkills] = useState<AgentSkillInfo[]>([]);
 	const [caret, setCaret] = useState(0);
+	const [stashed, setStashed] = useState(() => stashedDrafts(taskId));
+	/** Said to a screen reader when ⌃S sets a draft aside or brings one back. */
+	const [stashNotice, setStashNotice] = useState("");
 	const [activeIndex, setActiveIndex] = useState(0);
 	const [dismissedAt, setDismissedAt] = useState<string | null>(null);
 	const [chipOpen, setChipOpen] = useState<SettingsChipOpen | null>(null);
@@ -319,10 +354,16 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const running = runningRunId !== null;
 
 	useEffect(() => {
-		const draft = attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS;
-		setText(textDraft(taskId));
+		// A chat left mid-browse shows the prompt it was on, as the user left it.
+		const browse = browses.get(taskId);
+		const copy = browse?.copies.get(browse.shown);
+		const draft = copy ?? attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS;
+		setText(copy ? copy.text : textDraft(taskId));
 		setImages(draft.images);
 		setPastes(draft.pastes);
+		if (copy) setDismissedAt(copy.text);
+		if (copy || !editingRef.current) setLoadingAttachments(!!copy?.loading);
+		setStashed(stashedDrafts(taskId));
 		setRefused(clearedDrafts.delete(taskId) ? ["cleared"] : []);
 		const notice = recallNotices.get(taskId);
 		recallNotices.delete(taskId);
@@ -340,6 +381,13 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	};
 	useEffect(() => {
 		if (editing) {
+			const browse = browses.get(taskId);
+			if (browse) {
+				// Editing borrows the box from the pre-browse draft; a recalled copy the user changed is stashed, not lost.
+				browses.delete(taskId);
+				const copy = browse.copies.get(browse.shown);
+				if (copy && !copy.loading && copy.text !== copy.original && !stashDraft(taskId, { text: copy.text, images: copy.images, pastes: copy.pastes, caret: copy.caret })) setStashed(stashedDrafts(taskId));
+			}
 			stash.current ??= textDraft(taskId);
 			stashedAttachments.current ??= attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS;
 			original.current = editing.text;
@@ -427,16 +475,25 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		input.style.height = `${Math.min(input.scrollHeight, MAX_INPUT_HEIGHT_PX)}px`;
 	}, [text, textScale]);
 
+	/** The recalled prompt on show, while ↑/↓ browse: what the box holds is that copy, not the draft. */
+	const shownCopy = (): HistoryCopy | undefined => {
+		const browse = browses.get(taskId);
+		return browse?.copies.get(browse.shown);
+	};
 	// An edit's attachments are not the draft: the draft is what comes back afterwards.
 	const updateImages = (next: TrayImage[]) => {
 		setImages(next);
 		imagesRef.current = next;
-		if (!editing) rememberAttachmentDraft(taskId, { images: next, pastes: pastesRef.current });
+		const copy = shownCopy();
+		if (copy) copy.images = next;
+		else if (!editing) rememberAttachmentDraft(taskId, { images: next, pastes: pastesRef.current });
 	};
 	const updatePastes = (next: TrayPaste[]) => {
 		setPastes(next);
 		pastesRef.current = next;
-		if (!editing) rememberAttachmentDraft(taskId, { images: imagesRef.current, pastes: next });
+		const copy = shownCopy();
+		if (copy) copy.pastes = next;
+		else if (!editing) rememberAttachmentDraft(taskId, { images: imagesRef.current, pastes: next });
 	};
 	const attach = async (files: File[]) => {
 		if (files.length === 0) return;
@@ -464,15 +521,111 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 
 	const updateText = (value: string) => {
 		setText(value);
+		textRef.current = value;
+		const copy = shownCopy();
+		if (copy) copy.text = value;
 		// An edit's text is not the draft: the draft is what comes back afterwards.
-		if (!editing) rememberText(taskId, value);
+		else if (!editing) rememberText(taskId, value);
 		if (error) setError(null);
+	};
+
+	/** Puts a whole snapshot in the box without touching the draft memory, the caret where it was. */
+	const showSnapshot = (shown: Snapshot, caretAt: number) => {
+		setText(shown.text);
+		textRef.current = shown.text;
+		setImages(shown.images);
+		imagesRef.current = shown.images;
+		setPastes(shown.pastes);
+		pastesRef.current = shown.pastes;
+		setRefused([]);
+		setCaret(caretAt);
+		requestAnimationFrame(() => {
+			const input = inputRef.current;
+			if (!input) return;
+			input.focus();
+			input.setSelectionRange(caretAt, caretAt);
+		});
+	};
+	const snapshotNow = (): Snapshot => ({ text: textRef.current, images: imagesRef.current, pastes: pastesRef.current, caret: inputRef.current?.selectionStart ?? textRef.current.length });
+
+	/** A recalled prompt's images and pastes are read from the stored message; Send waits for them. */
+	const loadCopy = (chat: string, prompt: HistoryPrompt, copy: HistoryCopy) => {
+		const settle = (loaded: Attachments, why: TrayRefusal[]) => {
+			copy.loading = false;
+			// The stored ones first, then whatever the user attached while they loaded.
+			copy.images = [...loaded.images, ...copy.images];
+			copy.pastes = [...loaded.pastes, ...copy.pastes];
+			const browse = browses.get(chat);
+			if (shownTask.current !== chat || browse?.copies.get(browse.shown) !== copy) return;
+			setLoadingAttachments(false);
+			setImages(copy.images);
+			imagesRef.current = copy.images;
+			setPastes(copy.pastes);
+			pastesRef.current = copy.pastes;
+			setRefused(why);
+		};
+		void Promise.all([
+			prompt.images?.length ? trayFromMessage(projectId, chat, prompt.id, prompt.images) : { images: [], reads: [] },
+			prompt.pastes?.length ? trayPastesFromMessage(projectId, chat, prompt.id, prompt.pastes) : { pastes: [], reads: [] },
+		]).then(
+			([loaded, loadedPastes]) => settle({ images: loaded.images, pastes: loadedPastes.pastes }, missedReads([...loaded.reads, ...loadedPastes.reads])),
+			() => settle(NO_ATTACHMENTS, ["unreadable"]),
+		);
+	};
+	const showPrompt = (browse: Browse, prompt: HistoryPrompt, at: "start" | "end") => {
+		let copy = browse.copies.get(prompt.id);
+		if (!copy) {
+			copy = { text: prompt.text, original: prompt.text, images: [], pastes: [], caret: 0, loading: !!(prompt.images?.length || prompt.pastes?.length) };
+			browse.copies.set(prompt.id, copy);
+			if (copy.loading) loadCopy(taskId, prompt, copy);
+		}
+		browse.shown = prompt.id;
+		setLoadingAttachments(!!copy.loading);
+		// A recalled `/model` is text to edit: the list stays shut until the user types.
+		setDismissedAt(copy.text);
+		showSnapshot(copy, at === "start" ? 0 : copy.text.length);
+	};
+	/**
+	 * One step through this chat's own prompts: ↑ older, ↓ back toward the present, where the pre-browse draft comes
+	 * back exactly. False when there is nowhere to go, so the key keeps its ordinary job.
+	 */
+	const browseStep = (older: boolean): boolean => {
+		const browse = browses.get(taskId);
+		const at = browse ? history.findIndex((prompt) => prompt.id === browse.shown) : -1;
+		if (older) {
+			const next = history[at + 1];
+			if (!next) return false;
+			const session = browse ?? { origin: snapshotNow(), shown: next.id, copies: new Map<string, HistoryCopy>() };
+			browses.set(taskId, session);
+			showPrompt(session, next, "start");
+			return true;
+		}
+		if (!browse) return false;
+		if (at > 0) {
+			showPrompt(browse, history[at - 1], "end");
+			return true;
+		}
+		endBrowse();
+		return true;
+	};
+	/** Leaves the browse with the pre-browse draft in the box; false when no browse was on. */
+	const endBrowse = (): boolean => {
+		const browse = browses.get(taskId);
+		if (!browse) return false;
+		browses.delete(taskId);
+		setLoadingAttachments(false);
+		setDismissedAt(null);
+		showSnapshot(browse.origin, browse.origin.caret);
+		return true;
 	};
 
 	useEffect(() => {
 		if (editing || !(handoffFailed || running || queue.items.length)) return;
 		const instruction = takeHandoffInstruction(taskId);
-		if (instruction && handoffFailed) updateText(joinDraft(instruction, textDraft(taskId)));
+		if (instruction && handoffFailed) {
+			endBrowse();
+			updateText(joinDraft(instruction, textDraft(taskId)));
+		}
 	}, [taskId, handoffFailed, running, queue.items.length, editing]);
 
 	// The end and the send's answer race over the wire: whichever lands second restores.
@@ -481,6 +634,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		if (!lastEnd || !mine?.runId || mine.runId !== lastEnd.runId) return;
 		sent.delete(taskId);
 		if (!lastEnd.notRun) return;
+		endBrowse();
 		const typed = textDraft(taskId);
 		const restored = typed.trim() ? `${mine.text}\n\n${typed}` : mine.text;
 		updateText(restored);
@@ -563,6 +717,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const canSteer = !handoffPending && steering && writable && !sending && !loadingAttachments && !overLimit && !tooBig && overAttachments.length === 0;
 	const ownQueued = queue.items.filter((item) => item.kind === "you");
 	const newestQueued = ownQueued.reduce<HarnessQueueItem | undefined>((newest, item) => (!newest || (item.at ?? "") >= (newest.at ?? "") ? item : newest), undefined);
+	const stashKeys = paletteShortcutKeys("harness-stash", isMac(), isRemote());
 	const blindModel = chosenModel && !chosenModel.images ? chosenModel.name : null;
 	const payload = () => ({
 		...(images.length ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}),
@@ -661,11 +816,55 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		}
 	};
 
+	/** After a message went out: the pre-browse draft comes back, else the box empties and takes back a stashed draft. */
 	const clearDraft = () => {
-		updateText("");
-		updateImages([]);
-		updatePastes([]);
+		if (!endBrowse()) {
+			updateText("");
+			updateImages([]);
+			updatePastes([]);
+			setRefused([]);
+		}
+		if (!textRef.current && !imagesRef.current.length && !pastesRef.current.length && stashedDrafts(taskId).length) restoreStashed();
+	};
+
+	/** ⌃S with a draft: it is set aside whole and the box is free; on an empty box the newest one comes back. */
+	const stashOrRestore = () => {
+		if (editing || sending || loadingAttachments) return;
+		const box = snapshotNow();
+		if (!box.text.trim() && !box.images.length && !box.pastes.length) {
+			if (stashedDrafts(taskId).length) restoreStashed();
+			return;
+		}
+		const refusal = stashDraft(taskId, box);
+		if (refusal) return setError(refusal === "full" ? t("harness.stashFull", { max: String(MAX_STASHED_DRAFTS), keys: stashKeys }) : t("harness.stashTooBig"));
+		setStashed(stashedDrafts(taskId));
+		setError(null);
+		if (!endBrowse()) {
+			updateText("");
+			updateImages([]);
+			updatePastes([]);
+		}
 		setRefused([]);
+		setStashNotice(t("harness.stashSaved"));
+	};
+	const restoreStashed = () => {
+		const draft = popStashedDraft(taskId);
+		setStashed(stashedDrafts(taskId));
+		if (!draft) return;
+		updateText(draft.text);
+		updateImages(draft.images);
+		updatePastes(draft.pastes);
+		setRefused([]);
+		if (draft.imagesLost) setError(t("harness.stashImagesLost"));
+		setStashNotice(t("harness.stashRestored"));
+		const at = Math.min(draft.caret, draft.text.length);
+		setCaret(at);
+		requestAnimationFrame(() => {
+			const input = inputRef.current;
+			if (!input) return;
+			input.focus();
+			input.setSelectionRange(at, at);
+		});
 	};
 
 	// The host steers it into the running turn, queues it when the turn cannot take it, or sends it when the turn ended.
@@ -711,6 +910,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const pullBack = async (id: string) => {
 		// A second ↑ before the tray's push lands would ask for the same message again (review 2744 nit 5).
 		if (pulling.current) return;
+		endBrowse();
 		pulling.current = true;
 		setError(null);
 		try {
@@ -744,6 +944,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			setError(t("harness.steerRecalledAfterEdit"));
 			return;
 		}
+		endBrowse();
 		const input = inputRef.current;
 		const typed = textRef.current;
 		const caret = input && document.activeElement === input ? input.selectionStart : null;
@@ -802,7 +1003,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 
 	// An edit whose row went out meanwhile comes back into the box, so the typing is not lost (review 2744 W2).
 	const restoreEdit = (edited: string) => {
-		updateText(text.trim() ? `${text}\n\n${edited}` : edited);
+		endBrowse();
+		const typed = textRef.current;
+		updateText(typed.trim() ? `${typed}\n\n${edited}` : edited);
 		setError(t("harness.queueEditRestored"));
 		requestAnimationFrame(() => inputRef.current?.focus());
 	};
@@ -841,9 +1044,24 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		}
 	};
 
+	// One stop per run, from the button or Escape: a second press only repeats what is already on its way.
+	const stopSent = useRef<string | null>(null);
 	const stop = () => {
-		api.request.abortHarnessTurn({ projectId, taskId, runId: runningRunId ?? undefined }).catch((err) => setError(String((err as Error)?.message ?? err)));
+		if (!runningRunId || stopSent.current === runningRunId) return;
+		const runId = runningRunId;
+		stopSent.current = runId;
+		api.request.abortHarnessTurn({ projectId, taskId, runId }).catch((err) => {
+			if (stopSent.current === runId) stopSent.current = null;
+			setError(String((err as Error)?.message ?? err));
+		});
 	};
+	useEffect(() => {
+		if (!stopRef) return;
+		stopRef.current = running ? stop : null;
+		return () => {
+			stopRef.current = null;
+		};
+	});
 
 	const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (suggesting && !e.nativeEvent.isComposing) {
@@ -873,19 +1091,35 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			endEdit();
 			return;
 		}
+		// Literal Control on every platform, ⌘S stays the app's; only this box claims it, so the browser keeps it elsewhere.
+		if (!e.nativeEvent.isComposing && matchesShortcut(e.nativeEvent, "harness-stash", { typing: false })) {
+			e.preventDefault();
+			stashOrRestore();
+			return;
+		}
 		// Tab with a draft while the agent works: the message waits for after this run. An empty box keeps Tab for focus.
 		if (steering && !e.nativeEvent.isComposing && matchesShortcut(e.nativeEvent, "harness-queue", { typing: false })) {
 			e.preventDefault();
 			void enqueue();
 			return;
 		}
-		// typing: false — this box is the field; its own bare ↑ is meant for it, not left to typing.
-		const pullable = !editing && text === "" && images.length === 0 && pastes.length === 0 ? newestQueued : undefined;
+		// typing: false — this box is the field; its own ↑ is meant for it, not left to typing.
+		const pullable = !editing && text === "" && images.length === 0 && pastes.length === 0 && !browses.has(taskId) ? newestQueued : undefined;
 		if ((pullable || (!editing && onEditLast && text === "")) && !e.nativeEvent.isComposing && matchesShortcut(e.nativeEvent, "harness-edit-last", { typing: false })) {
 			e.preventDefault();
 			if (pullable) void pullBack(pullable.id);
 			else onEditLast?.();
 			return;
+		}
+		// ↑ from the first line recalls an older prompt of this chat, ↓ from the last line comes back toward the draft.
+		const input = e.currentTarget;
+		if (!editing && !e.nativeEvent.isComposing) {
+			const older = matchesShortcut(e.nativeEvent, "harness-history-prev", { typing: false }) && caretOnFirstLine(input.value, input.selectionStart, input.selectionEnd);
+			const newer = !older && matchesShortcut(e.nativeEvent, "harness-history-next", { typing: false }) && caretOnLastLine(input.value, input.selectionStart, input.selectionEnd);
+			if ((older || newer) && browseStep(older)) {
+				e.preventDefault();
+				return;
+			}
 		}
 		if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
 		const explicit = e.metaKey || e.ctrlKey;
@@ -1022,6 +1256,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 							))}
 						</div>
 					)}
+					{!editing && <HarnessStashStrip drafts={stashed} busy={hasDraft} keys={stashKeys} onRestore={stashOrRestore} />}
 					<div className="px-1 pt-1 empty:hidden">
 						<AttachmentTray images={images} pastes={pastes} refused={[...new Set([...refused, ...overAttachments, ...(overLimit ? ["messageTotal" as const] : [])])]} tooBig={tooBig} blindModel={blindModel} onRemoveImage={removeImage} onRemovePaste={removePaste} />
 					</div>
@@ -1123,6 +1358,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 									type="button"
 									onClick={stop}
 									aria-label={t("harness.stop")}
+									aria-keyshortcuts="Escape"
 									title={t("harness.stop")}
 									className={`flex size-8 shrink-0 items-center justify-center !rounded-full !p-0 ${ROUND_HIT_TARGET}`}
 									data-testid="harness-stop"
@@ -1134,6 +1370,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 							<button
 								type="button"
 								onClick={stop}
+								aria-keyshortcuts="Escape"
 								className={`flex h-8 shrink-0 items-center gap-1.5 !rounded-full !px-3 !py-0 text-sm ${PILL_HIT_TARGET}`}
 								data-testid="harness-stop"
 							>
@@ -1157,12 +1394,16 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				</div>
 				</div>
 				{steering && (
-					<p aria-hidden="true" className="flex flex-wrap gap-x-3.5 gap-y-0.5 px-3 text-micro text-fg-3 max-sm:hidden [@media(pointer:coarse)]:hidden" data-testid="harness-steer-hints">
-						<span><kbd className="me-1 rounded border border-edge/70 px-1 font-sans text-fg-2">↵</kbd>{t("harness.hintSteer")}</span>
-						<span><kbd className="me-1 rounded border border-edge/70 px-1 font-sans text-fg-2">⇥</kbd>{t("harness.hintQueue")}</span>
-						<span><kbd className="me-1 rounded border border-edge/70 px-1 font-sans text-fg-2">⇧↵</kbd>{t("harness.hintNewline")}</span>
+					<p className="flex flex-wrap gap-x-3.5 gap-y-0.5 px-3 text-micro text-fg-3 max-sm:hidden [@media(pointer:coarse)]:hidden" data-testid="harness-steer-hints">
+						<span aria-hidden="true"><kbd className={HINT_KEY}>↵</kbd>{t("harness.hintSteer")}</span>
+						<span aria-hidden="true"><kbd className={HINT_KEY}>⇥</kbd>{t("harness.hintQueue")}</span>
+						<span aria-hidden="true"><kbd className={HINT_KEY}>⇧↵</kbd>{t("harness.hintNewline")}</span>
+						<span aria-hidden="true"><kbd className={HINT_KEY}>Esc</kbd>{t("harness.hintStop")}</span>
 					</p>
 				)}
+				<p className="sr-only" aria-live="polite">
+					{stashNotice}
+				</p>
 				{!choice && account?.label != null && (
 					<span className="flex min-w-0 items-center gap-1.5 px-1 text-xs text-fg-muted" data-testid="harness-account">
 						{t("harness.account")}
