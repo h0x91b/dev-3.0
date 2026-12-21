@@ -19,6 +19,8 @@ export async function readAutoHibernateOutputAt(task: Task): Promise<number | nu
 		return getNativeTaskOutputTime(task.id, [pane.paneId]);
 	}
 	const target = { target: getSessionTmuxName(task.id), scope: "session" as const, socket: task.tmuxSocket ?? undefined };
+	// No session (or no server) is a known state, not a probe failure worth a warning per tick.
+	if (!await tmux.hasSession(target.target, { socket: target.socket })) return null;
 	const layout = await tmux.listPanes(PANE_SPLIT_LAYOUT_FORMAT, target);
 	if (layout.length !== 1 || layout[0].dead || layout[0].agentTag !== "1") return null;
 	const panes = await tmux.listPanes(PEEK_PANE_FORMAT, {
