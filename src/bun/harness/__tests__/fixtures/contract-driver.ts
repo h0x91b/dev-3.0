@@ -30,7 +30,9 @@ import { HarnessConversations } from "../../conversation";
 import { HarnessSignIns } from "../../sign-in";
 import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
-import { FAKE_ASK_GHOST_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { FAKE_ASK_GHOST_FILE, FAKE_BIG_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { composePrompt } from "../../prompt-pastes";
+import { FOLD_ENTRY_TYPE } from "../../context-fold";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
 
 const [scenario, chunkPath, workDir] = process.argv.slice(2);
@@ -99,6 +101,8 @@ interface TurnObservation {
 	/** From runTurn to its result, on the host: the deadlines are armed here, before the worker starts `result.durationMs`. */
 	hostElapsedMs: number;
 	events: Record<string, number>;
+	/** From runTurn to the first event of each type, on the host's clock. */
+	firstEventAtMs: Record<string, number>;
 	toolResults: string[];
 	/** The subagent events of the parent's run, whole (H9 slice 3). */
 	subagentEvents: HarnessEvent[];
@@ -124,10 +128,13 @@ async function observe(
 ): Promise<TurnObservation> {
 	const before = fake.requests.length;
 	const events: Record<string, number> = {};
+	const firstEventAtMs: Record<string, number> = {};
 	const toolResults: string[] = [];
 	const subagentEvents: HarnessEvent[] = [];
+	const startedAt = performance.now();
 	const onEvent = (event: HarnessEvent) => {
 		events[event.type] = (events[event.type] ?? 0) + 1;
+		firstEventAtMs[event.type] ??= Math.round(performance.now() - startedAt);
 		if (event.type.startsWith("subagent_")) subagentEvents.push(event);
 		if (event.type === "tool_execution_end") {
 			const content = ((event.result as { content?: { type: string; text?: string }[] })?.content ?? [])
@@ -136,7 +143,6 @@ async function observe(
 			toolResults.push(`${String(event.toolName)}${event.isError ? " (error)" : ""}: ${content}`);
 		}
 	};
-	const startedAt = performance.now();
 	const pending = worker.runTurn(req, onEvent, deadlines, onConfirm);
 	if (during) await during(req.runId, events);
 	const result = await pending;
@@ -151,7 +157,7 @@ async function observe(
 		raw: r.raw,
 		settledAfterMs: Math.round(settledAt - r.receivedAt),
 	}));
-	return { result, hostElapsedMs, events, toolResults, subagentEvents, requests };
+	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, subagentEvents, requests };
 }
 
 function writePng(path: string, size: number): void {
@@ -495,7 +501,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	 */
 	async "context-limits"() {
 		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
-		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-bash", "fake-text"].map((id) => ({ id, contextWindow: 100 })) };
+		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-bash", "fake-text", "fake-read-big"].map((id) => ({ id, contextWindow: 100 })) };
 		// GPT Astra as a 1.05M-window provider lists it, and as openai lists it at 272k.
 		models.providers.big = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "gpt-astra", contextWindow: 1_050_000 }, { id: "gpt-astra-mini", contextWindow: 272_000 }] };
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
@@ -551,6 +557,19 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			worker.abort(runId, 10_000);
 		});
 		const notices = entries("own-stop").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice");
+		// The user's check: a chunked file read interrupted by the agent's own compact resumes from the saved line, unasked.
+		writeFileSync(join(worktree, "chunks.txt"), ["line one", "line two", "line three", "line four", "line five"].join("\n"));
+		const resumed = await turn("resume", "read chunks.txt two lines at a time", { provider: "fake", id: "fake-resume" });
+		// Review 2709 W1: compact, then a question. The turn ends waiting for the answer, with no resume after it.
+		const compactAsk = await turn("compact-ask", "compact, then ask me", { provider: "fake", id: "fake-compact-ask" });
+		// Review 2709 D1: compact, then a gated call the user must approve. The turn ends parked, with no resume after it.
+		const compactPark = await observe(worker, request({ sessionId: "compact-park", prompt: "compact, then run it", model: { provider: "fake", id: "fake-compact-park" }, approvals: true }));
+		// pi's own compaction past the hard limit between a tool call and its reply: the run goes on by itself. Compacting at
+		// 50 %, the 25-token replies stay under it; the big read's result alone passes it.
+		writeFileSync(join(worktree, "big.txt"), "big file line\n".repeat(40));
+		const midLimits = { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.4, hard: 0.5 }, "small/fake-read-big": { soft: 0.4, hard: 0.5 } } };
+		await turn("mid-run", "one", small("fake-text"), midLimits);
+		const midRun = await turn("mid-run", "two", small("fake-read-big"), midLimits);
 		const afterStop = await turn("own-stop", "and now?", { provider: "fake", id: "fake-text" });
 		await worker.terminate();
 		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
@@ -575,9 +594,36 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			roomy: { outcomes: undersized.map((observed) => observed.result.outcome), compactions: entries("roomy").filter((entry) => entry.type === "compaction").length },
 			own: {
 				outcome: compacted.result.outcome,
+				lastText: compacted.result.lastText,
+				resumes: entries("own").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
 				toolResults: compacted.toolResults,
 				summaries,
 				askedWith: summaryAsks.map((r) => r.lastText.includes("Additional focus: keep the open task list")),
+			},
+			resume: {
+				outcome: resumed.result.outcome,
+				lastText: resumed.result.lastText,
+				toolResults: resumed.toolResults,
+				compactions: entries("resume").filter((entry) => entry.type === "compaction").length,
+				resumes: entries("resume").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
+				users: (await readHarnessTranscript(sessionDir, "resume")).messages.filter((m) => m.role === "user").length,
+			},
+			compactAsk: {
+				asked: compactAsk.result.question?.question ?? null,
+				compactions: entries("compact-ask").filter((entry) => entry.type === "compaction").length,
+				resumes: entries("compact-ask").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
+				stopped: (await readHarnessTranscript(sessionDir, "compact-ask")).messages.some((m) => m.role === "assistant" && m.stopped === true),
+			},
+			compactPark: {
+				parked: compactPark.result.parked?.map((call) => call.name) ?? null,
+				compactions: entries("compact-park").filter((entry) => entry.type === "compaction").length,
+				resumes: entries("compact-park").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
+				stopped: (await readHarnessTranscript(sessionDir, "compact-park")).messages.some((m) => m.role === "assistant" && m.stopped === true),
+			},
+			midRun: {
+				outcome: midRun.result.outcome,
+				lastText: midRun.result.lastText,
+				order: entries("mid-run").flatMap((entry) => (entry.type === "compaction" ? ["compaction"] : entry.type === "message" ? [(entry as { message?: { role?: string } }).message?.role ?? "?"] : [])),
 			},
 			ownStop: {
 				outcome: stoppedCompact.result.outcome,
@@ -631,6 +677,62 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/**
+	 * The user's response style reaches the model as a conversation message: once for a conversation, again only when
+	 * the level changes or a compaction summarised it away. Every call still extends the one before.
+	 */
+	async "response-style"() {
+		const worker = spawnWorker();
+		const turn = (prompt: string, responseStyle: HarnessTurnRequest["responseStyle"]) =>
+			observe(worker, request({ sessionId: "style", prompt, model: { provider: "fake", id: "fake-text" }, ...(responseStyle ? { responseStyle } : {}) }));
+		const first = await turn("one", "balanced");
+		const same = await turn("two", "balanced");
+		const changed = await turn("three", "rich");
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { reserveTokens: 127_990, keepRecentTokens: 1 } }));
+		const compacted = await turn("four", "rich");
+		// pi compacts by itself between a tool result and the next reply, inside one run: the 100-token window's
+		// hard limit is 50 %, and the big read's result alone passes it. Nothing starts a run there.
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-text", "fake-read-big"].map((id) => ({ id, contextWindow: 100 })) };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		writeFileSync(join(worktree, FAKE_BIG_FILE), "big file line\n".repeat(40));
+		const midLimits = { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.4, hard: 0.5 }, "small/fake-read-big": { soft: 0.4, hard: 0.5 } } };
+		const small = (prompt: string, id: string) =>
+			observe(worker, request({ sessionId: "style-mid", prompt, model: { provider: "small", id }, contextLimits: midLimits, responseStyle: "minimal" }));
+		await small("one", "fake-text");
+		const midRun = await small("two", "fake-read-big");
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		await worker.terminate();
+		const view = (observed: TurnObservation) => observed.requests.filter((r) => r.meters.length > 0).map((r) => r.raw);
+		const midEntries = readFileSync(findHarnessSessionFile(sessionDir, "style-mid") as string, "utf8")
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => JSON.parse(line) as { type: string; customType?: string; message?: { role?: string } });
+		return {
+			midRun: {
+				outcome: midRun.result.outcome,
+				lastText: midRun.result.lastText,
+				replies: midRun.requests.filter((r) => r.meters.length > 0).length,
+				lastCall: view(midRun)[view(midRun).length - 1] ?? [],
+				order: midEntries.flatMap((entry) =>
+					entry.type === "compaction" ? ["compaction"] : entry.type === "custom_message" ? [entry.customType ?? "?"] : entry.type === "message" ? [entry.message?.role ?? "?"] : [],
+				),
+			},
+			first: view(first),
+			same: view(same),
+			changed: view(changed),
+			compacted: view(compacted),
+			stored: readFileSync(findHarnessSessionFile(sessionDir, "style") as string, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; customType?: string; details?: { level?: string } })
+				.flatMap((entry) => (entry.type === "custom_message" && entry.customType === "dev3.response-style" ? [entry.details?.level ?? "?"] : [])),
+			users: (await readHarnessTranscript(sessionDir, "style")).messages.filter((m) => m.role === "user").map((m) => (m.role === "user" ? m.text : "")),
+		};
+	},
+
 	/** H10a: the model lists its context, replaces an old tool result, is refused a stacked edit, then drops a whole exchange. */
 	async "context-edit"() {
 		const worker = spawnWorker();
@@ -680,6 +782,59 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			transcriptText: JSON.stringify(transcript),
 			park: { parkedOutcome: parked.result.outcome, parked: (parked.result.parked ?? []).map((call) => call.name), approvedOutcome: approved.result.outcome, approval, edits: edits("ctx-park") },
 			stop: { outcome: stopped.result.outcome, toolResults: stopped.toolResults, edits: edits("ctx-stop") },
+		};
+	},
+
+	/** Request 1: a ~150 KB pasted log is folded in the model's context, read back by line ranges, and kept in the history. */
+	async "context-fold-block"() {
+		const worker = spawnWorker();
+		const log = Array.from({ length: 3_400 }, (_, index) => `line ${index + 1}: GET /api/build/${index} 200 in ${index % 97}ms agent=ci-07`).join("\n");
+		const typed = "Find why the build fails. Do not touch package.json.";
+		const { prompt } = composePrompt(typed, [log]);
+		const observed = await observe(worker, request({ sessionId: "fold", prompt, model: { provider: "fake", id: "fake-fold" } }));
+		await worker.terminate();
+		const entries = readdirSync(sessionDir)
+			.filter((name) => name.endsWith("_fold.jsonl"))
+			.flatMap((name) => readFileSync(join(sessionDir, name), "utf8").split("\n").filter(Boolean))
+			.map((line) => JSON.parse(line) as { type: string; customType?: string; data?: unknown; targetId?: string });
+		const transcript = (await readHarnessTranscript(sessionDir, "fold")).messages;
+		const user = transcript.find((message) => message.role === "user");
+		const lines = log.split("\n");
+		return {
+			outcome: observed.result.outcome,
+			toolResults: observed.toolResults,
+			raw: observed.requests.map((r) => r.raw),
+			typed,
+			promptChars: prompt.length,
+			expected: { first: lines.slice(999, 1049).join("\n"), second: lines.slice(1049, 1099).join("\n") },
+			folds: entries.filter((entry) => entry.type === "custom" && entry.customType === FOLD_ENTRY_TYPE).map((entry) => entry.data),
+			edits: entries.filter((entry) => entry.type === "context_edit").map((entry) => entry.targetId),
+			historyKeepsLog: user?.role === "user" && user.text.includes(log),
+			transcriptFolds: user?.role === "user" ? user.folds : undefined,
+			usage: await readHarnessUsage(sessionDir, "fold"),
+		};
+	},
+
+	async "context-fold-topic"() {
+		const worker = spawnWorker();
+		const model = { provider: "fake", id: "fake-topic" };
+		const turns: TurnObservation[] = [];
+		for (const prompt of ["topic-work 1", "topic-work 2", "topic-fold", "topic-after"]) turns.push(await observe(worker, request({ sessionId: "topic", prompt, model })));
+		await worker.terminate();
+		const entries = readdirSync(sessionDir)
+			.filter((name) => name.endsWith("_topic.jsonl"))
+			.flatMap((name) => readFileSync(join(sessionDir, name), "utf8").split("\n").filter(Boolean))
+			.map((line) => JSON.parse(line) as { type: string; id: string; customType?: string; data?: unknown; targetId?: string; replacement?: unknown; message?: { role?: string } });
+		const transcript = (await readHarnessTranscript(sessionDir, "topic")).messages;
+		return {
+			outcomes: turns.map((turn) => turn.result.outcome),
+			toolResults: turns[2].toolResults,
+			// Per turn, the raw messages of each model call.
+			raw: turns.map((turn) => turn.requests.map((r) => r.raw)),
+			folds: entries.filter((entry) => entry.type === "custom" && entry.customType === FOLD_ENTRY_TYPE).map((entry) => entry.data),
+			edits: entries.filter((entry) => entry.type === "context_edit").map((entry) => ({ targetId: entry.targetId, dropped: entry.replacement === null })),
+			userIds: entries.filter((entry) => entry.type === "message" && entry.message?.role === "user").map((entry) => entry.id),
+			transcript: transcript.map((message) => ({ id: message.id, role: message.role, topic: message.topic, ...(message.role === "user" ? { text: message.text, topicFold: message.topicFold } : {}), ...(message.role === "assistant" ? { dropped: message.dropped } : {}) })),
 		};
 	},
 
@@ -1167,14 +1322,14 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const idle = await observe(worker, request({ model: { provider: "fake", id: "fake-slow" } }), undefined, {
 			idleMs: 800,
 		});
-		// A 5 s tool counts as activity, so the 800 ms idle deadline never fires; the wall one does.
-		const wall = await observe(worker, request({ model: { provider: "fake", id: "fake-sleep" } }), undefined, {
-			idleMs: 800,
-			wallMs: 2_500,
-		});
+		// A tool that outlives every deadline counts as activity, so the idle deadline never fires while it
+		// runs; the wall one does. Not 800 ms here: idle also covers the turn's start before the tool, which
+		// a starved CI box stretched past that, and the wall leaves the tool more than one idle span to run.
+		const wallDeadlines = { idleMs: 3_000, wallMs: 9_000 };
+		const wall = await observe(worker, request({ model: { provider: "fake", id: "fake-hold" } }), undefined, wallDeadlines);
 		const after = await observe(worker, request());
 		await worker.terminate();
-		return { idle, wall, after };
+		return { idle, wall, wallDeadlines, after };
 	},
 
 	async heartbeat() {
@@ -1196,17 +1351,25 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	async "slow-load"() {
-		// 2 s checks convict after 4–6 s of silence, as in `heartbeat`: 1 s checks convicted a starved CI worker
-		// outside any load. The 7 s spin would be convicted without the load window, which is 12 s.
+		// 2 s checks convict after two silent ones, as in `heartbeat`: 1 s checks convicted a starved CI worker
+		// outside any load. The load window allows six. The healthy load blocks until the host has counted three:
+		// past the limit outside a load, however slowly the box reached the spin, and still inside the window.
 		const policy = { heartbeatCheckMs: 2_000, loadWindowMs: 12_000 };
-		const slow = spawnWorker({ CONTRACT_LOAD_SPIN_MS: "7000" }, policy);
-		const healthy = await observe(slow, request({ extensionPaths: [join(extDir, "slow-load.ts")] }));
+		const release = join(workDir, "release-load");
+		const slow = spawnWorker({ CONTRACT_LOAD_RELEASE: release }, policy);
+		let silentChecksSurvived = -1;
+		const healthy = await observe(slow, request({ extensionPaths: [join(extDir, "slow-load.ts")] }), async () => {
+			await waitFor(() => existsSync(`${release}.spinning`) || !slow.isAlive, "the extension's blocking load");
+			await waitFor(() => slow.silentHeartbeatChecks >= 3 || !slow.isAlive, "three silent heartbeat checks");
+			silentChecksSurvived = slow.isAlive ? slow.silentHeartbeatChecks : -1;
+			writeFileSync(release, "");
+		});
 		const healthyAlive = slow.isAlive;
 		await slow.terminate();
-		const stuck = spawnWorker({ CONTRACT_LOAD_SPIN_MS: "forever" }, policy);
+		const stuck = spawnWorker({}, policy);
 		const t0 = performance.now();
 		const frozen = await observe(stuck, request({ extensionPaths: [join(extDir, "slow-load.ts")] }));
-		return { healthy, healthyAlive, frozen, frozenAfterMs: Math.round(performance.now() - t0), frozenAlive: stuck.isAlive };
+		return { healthy, healthyAlive, silentChecksSurvived, frozen, frozenAfterMs: Math.round(performance.now() - t0), frozenAlive: stuck.isAlive };
 	},
 
 	async recycle() {
@@ -1333,6 +1496,118 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const after = await conversations.conversation(project, task);
 		await worker.terminate();
 		return { models, before, after, runs, pushes };
+	},
+
+	async steer() {
+		// The user steering a running turn (Enter) and queueing for after it (Tab), through the host service end to end.
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const tasks = new Map<string, { id: string; worktreePath: string; accountId: string }>();
+		const conversations = new HarnessConversations({
+			saveAccount: async () => {},
+			dev3Home: join(workDir, "steer-home"),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-steer" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async (ids) => tasks.get(ids.taskId) ?? null,
+		});
+		const project = { id: "p-steer", path: join(workDir, "steer-project") };
+		const taskFor = (id: string) => {
+			const task = { id, worktreePath: worktree, accountId: "contract" };
+			tasks.set(id, task);
+			return task;
+		};
+		const ended = (runId: string) => pushes.some((p) => p.runId === runId && p.kind === "turn-ended");
+		const runsOf = (taskId: string) => [...new Set(pushes.filter((p) => p.taskId === taskId && p.kind === "turn-started").map((p) => p.runId))];
+		const kindsOf = (runId: string) => pushes.filter((p) => p.runId === runId).map((p) => p.kind);
+		const requestsSince = (from: number) => fake.requests.slice(from).filter((r) => r.model === "fake-steer").map((r) => ({ lastRole: r.lastRole ?? null, lastText: r.lastText }));
+		const ledgerOf = (taskId: string) => readLedger(harnessTaskDataDir(join(workDir, "steer-home"), project, taskId));
+
+		// Between tool calls: the steer lands after the running bash call, before the next model request.
+		const between = taskFor("t-between");
+		let from = fake.requests.length;
+		const first = await conversations.send(project, between, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === first.runId && p.kind === "tool-started"), "the bash call");
+		const steered = await conversations.steer(project, between, "steer: skip windows");
+		const pending = (await conversations.conversation(project, between)).queue.items.map((item) => item.kind);
+		await waitFor(() => ended(first.runId), "the steered turn's end");
+		const afterBetween = await conversations.conversation(project, between);
+		const betweenOut = {
+			steered: steered.mode,
+			pending,
+			kinds: kindsOf(first.runId),
+			requests: requestsSince(from),
+			stored: afterBetween.messages.map((m) => ({ role: m.role, text: m.role === "user" ? m.text : "", steered: m.role === "user" ? m.steered === true : false })),
+			queueAfter: afterBetween.queue.items.length,
+		};
+
+		// Sent while the worker still loads the session: buffered, pi takes it with the prompt, in the same run.
+		const early = taskFor("t-early");
+		from = fake.requests.length;
+		const earlyRun = await conversations.send(project, early, "work on it");
+		const earlySteer = await conversations.steer(project, early, "steer: early");
+		await waitFor(() => ended(earlyRun.runId), "the early-steered turn's end");
+		const earlyEnd = ledgerOf(early.id).find((r) => r.type === "run-end" && r.runId === earlyRun.runId) as { steersUndelivered?: string[] } | undefined;
+		const earlyOut = { steered: earlySteer.mode, delivered: kindsOf(earlyRun.runId).includes("steer-delivered"), undelivered: earlyEnd?.steersUndelivered?.length ?? 0, requests: requestsSince(from) };
+
+		// During the final reply: pi polls for steers after its last reply too, so it lands in the same run.
+		const final = taskFor("t-final");
+		from = fake.requests.length;
+		const finalRun = await conversations.send(project, final, "final please");
+		await waitFor(() => fake.requests.length > from, "the final reply's request");
+		await Bun.sleep(200);
+		const finalSteer = await conversations.steer(project, final, "steer: one more");
+		await waitFor(() => ended(finalRun.runId), "the final turn's end");
+		const finalOut = { steered: finalSteer.mode, runs: runsOf(final.id).length, requests: requestsSince(from) };
+
+		// Stopped while the model streams, before pi took it: the steer waits in the queue again, held by the Stop.
+		// (A Stop during a tool call still lets pi take it: the aborted call's result comes first, then the steer.)
+		const stopped = taskFor("t-stopped");
+		from = fake.requests.length;
+		const stopRun = await conversations.send(project, stopped, "final, then stop");
+		await waitFor(() => fake.requests.length > from, "the stopped run's request");
+		const stopSteer = await conversations.steer(project, stopped, "steer: never landed");
+		conversations.abort(stopped.id);
+		await waitFor(() => ended(stopRun.runId), "the stopped turn's end");
+		await Bun.sleep(300);
+		const heldQueue = (await conversations.conversation(project, stopped)).queue;
+		const stopEnd = ledgerOf(stopped.id).find((r) => r.type === "run-end" && r.runId === stopRun.runId) as { steersUndelivered?: string[] } | undefined;
+		const stoppedOut = { steered: stopSteer.mode, held: heldQueue.held, items: heldQueue.items.map((item) => ({ kind: item.kind, text: item.text })), undelivered: stopEnd?.steersUndelivered?.length ?? 0, runs: runsOf(stopped.id).length };
+		// Send now sends the held queue as the next turn.
+		await conversations.flushQueue(project, stopped);
+		await waitFor(() => runsOf(stopped.id).length === 2 && ended(runsOf(stopped.id)[1]), "the held queue's turn");
+		const flushedStored = (await conversations.conversation(project, stopped)).messages.filter((m) => m.role === "user").map((m) => (m.role === "user" ? m.text : ""));
+
+		// Queued during the run, then reordered: one turn after it, joined in the new order.
+		const queued = taskFor("t-queued");
+		from = fake.requests.length;
+		const queuedRun = await conversations.send(project, queued, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === queuedRun.runId && p.kind === "tool-started"), "the queued run's bash call");
+		const one = conversations.queue(project, queued, "after: one");
+		const two = conversations.queue(project, queued, "after: two");
+		conversations.reorderQueue(project, queued, [two.id, one.id]);
+		const queuedView = (await conversations.conversation(project, queued)).queue.items.map((item) => item.text);
+		await waitFor(() => runsOf(queued.id).length === 2 && ended(runsOf(queued.id)[1]), "the queued turn");
+		const queuedOut = { order: queuedView, runs: runsOf(queued.id).length, last: requestsSince(from).slice(-1)[0] ?? null };
+
+		// One by one: each queued message is its own turn, in order.
+		const single = taskFor("t-single");
+		conversations.setQueueTogether(project, single, false);
+		const singleRun = await conversations.send(project, single, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === singleRun.runId && p.kind === "tool-started"), "the single run's bash call");
+		conversations.queue(project, single, "after: a");
+		conversations.queue(project, single, "after: b");
+		await waitFor(() => runsOf(single.id).length === 3 && ended(runsOf(single.id)[2]), "both single turns");
+		const singleStored = (await conversations.conversation(project, single)).messages.filter((m) => m.role === "user").map((m) => (m.role === "user" ? m.text : ""));
+
+		await worker.terminate();
+		return { between: betweenOut, early: earlyOut, final: finalOut, stopped: { ...stoppedOut, flushedStored }, queued: queuedOut, single: { stored: singleStored } };
 	},
 
 	async "conversation-tools"() {

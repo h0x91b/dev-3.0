@@ -82,16 +82,23 @@ interface BranchEntry {
 /**
  * What a limits entry stores; the first one on a branch also keeps what the lines before it were written with.
  * `repeat` marks lines that name the soft limit on every line at or above it; an entry without it, from an older
- * build, keeps its lines naming the limit only where it was crossed, as they were sent.
+ * build, keeps its lines naming the limit only where it was crossed, as they were sent. `words` is the version of the
+ * soft-limit words its lines carry; an entry without it wrote version 1.
  */
 export interface LimitsRecord extends SoftLimit {
 	before?: SoftLimit;
 	repeat?: true;
+	words?: MeterWords;
 }
 
-/** The limits one meter line was written with, and whether it repeats the soft-limit words or names only the crossing. */
+/** The soft-limit words new lines are written with; 2 names context_fold. Lines already sent keep their version. */
+export type MeterWords = 1 | 2;
+export const METER_WORDS: MeterWords = 2;
+
+/** The limits one meter line was written with, whether it repeats the soft-limit words, and which words. */
 export interface LineLimits extends SoftLimit {
 	repeat: boolean;
+	words: MeterWords;
 }
 
 function limitsRecordOf(entry: BranchEntry): LimitsRecord | null {
@@ -113,8 +120,8 @@ export function recordMeterLimits(
 ): boolean {
 	const records = (manager.getBranch() as BranchEntry[]).flatMap((entry) => limitsRecordOf(entry) ?? []);
 	const latest = records[records.length - 1];
-	if (latest?.repeat && sameLimits(latest, current)) return false;
-	const record: LimitsRecord = { soft: current.soft, compactsAt: current.compactsAt, repeat: true };
+	if (latest?.repeat && (latest.words ?? 1) === METER_WORDS && sameLimits(latest, current)) return false;
+	const record: LimitsRecord = { soft: current.soft, compactsAt: current.compactsAt, repeat: true, words: METER_WORDS };
 	manager.appendCustomEntry(LIMITS_ENTRY_TYPE, latest ? record : { ...record, before: { soft: before.soft, compactsAt: before.compactsAt } });
 	return true;
 }
@@ -137,12 +144,12 @@ export function limitsAtLines(branch: readonly BranchEntry[], context: readonly 
 		if (shown !== undefined) next = Math.min(next, shown);
 		const record = limitsRecordOf(entry);
 		if (record) {
-			placed.unshift({ at: next, limits: { soft: record.soft, compactsAt: record.compactsAt, repeat: record.repeat === true } });
+			placed.unshift({ at: next, limits: { soft: record.soft, compactsAt: record.compactsAt, repeat: record.repeat === true, words: record.words ?? 1 } });
 			first = record;
 		}
 	}
 	const legacy = first?.before ?? fallback;
-	const start: LineLimits = { soft: legacy.soft, compactsAt: legacy.compactsAt, repeat: false };
+	const start: LineLimits = { soft: legacy.soft, compactsAt: legacy.compactsAt, repeat: false, words: 1 };
 	return (end) => {
 		let limits = start;
 		for (const each of placed) if (each.at <= end) limits = each.limits;
@@ -299,22 +306,23 @@ const percent = (fraction: number) => Math.round(fraction * 100);
 
 /**
  * What a meter line at or above the soft limit adds: fixed words that say what to do, the same each time. A line an
- * older build pinned (`repeat: false`) keeps the words it was sent with.
+ * older build pinned (`repeat: false`, or an older `words`) keeps the words it was sent with.
  */
-export function softLimitWords(limits: SoftLimit | LineLimits): string {
+export function softLimitWords(limits: LineLimits): string {
 	const soft = percent(limits.soft);
-	if ((limits as Partial<LineLimits>).repeat === false) {
+	if (!limits.repeat) {
 		const words = `over the ${soft}% soft limit: free space with context_list and context_edit, or compact`;
 		return limits.compactsAt === null ? words : `${words} (pi compacts at ${percent(limits.compactsAt)}%)`;
 	}
-	const keep = "free space with context_edit or compact (keep goal, constraints, progress, next step)";
+	const tools = limits.words === 1 ? "context_edit" : "context_edit or context_fold,";
+	const keep = `free space with ${tools} or compact (keep goal, constraints, progress, next step)`;
 	if (limits.compactsAt === null) return `over the ${soft}% soft limit: before a large step, ${keep}`;
 	const at = percent(limits.compactsAt);
 	return `over the ${soft}% soft limit, pi compacts at ${at}%: before a step that could reach ${at}%, ${keep}`;
 }
 
 /** One line, in the same words every time, so the model can rely on it. */
-export function formatMeter(meter: Meter, softLimit: SoftLimit | LineLimits | null = null): string {
+export function formatMeter(meter: Meter, softLimit: LineLimits | null = null): string {
 	const parts = [`message ${meter.message}`, `call ${meter.call}`];
 	if (meter.contextWindow !== null) {
 		parts.push(
@@ -348,7 +356,7 @@ export function withMeters<M extends MeterMessage>(
 	hidden: readonly MeterHidden[],
 	contextWindow: number | null,
 	pricing: MeterPricing,
-	limitsAt: SoftLimit | LineLimits | null | ((end: number) => SoftLimit | LineLimits | null) = null,
+	limitsAt: LineLimits | null | ((end: number) => LineLimits | null) = null,
 ): (M | MeterLine)[] {
 	let before: number | null = null;
 	let beforeLimits: SoftLimit | null = null;
@@ -357,8 +365,7 @@ export function withMeters<M extends MeterMessage>(
 		const meter = meterAt(context, end, hidden, contextWindow, pricing);
 		const now = fullness(meter);
 		const past = limits !== null && now !== null && now >= limits.soft;
-		const repeats = (limits as Partial<LineLimits> | null)?.repeat !== false;
-		const says = past && (repeats || !(before !== null && before >= limits.soft && beforeLimits !== null && sameLimits(beforeLimits, limits)));
+		const says = past && (limits.repeat || !(before !== null && before >= limits.soft && beforeLimits !== null && sameLimits(beforeLimits, limits)));
 		before = now;
 		beforeLimits = limits;
 		return { role: "custom", customType: METER_CUSTOM_TYPE, content: formatMeter(meter, says ? limits : null), display: false, timestamp: context[end - 1]?.timestamp ?? 0 };

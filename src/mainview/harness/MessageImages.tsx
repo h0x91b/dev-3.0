@@ -5,6 +5,15 @@ import { useT } from "../i18n";
 import { messageImageUrl } from "./composer-images";
 import { InlineToolsContext, itemPanelId, openHarnessItem, useItemInFront, useItemTabsAvailable } from "./item-tabs";
 import { TOUCH_TARGET } from "./touch-target";
+import { formatBytes } from "../utils/formatBytes";
+
+/** One look for an attachment on a sent message, the composer tray's card: a thumbnail, then its name over its facts. */
+export const ATTACHMENT_CARD = "flex h-12 max-w-[15rem] shrink-0 items-center gap-2 rounded-xl border border-edge bg-elevated ps-1.5 pe-3 text-start";
+
+/** "1440 × 900 · 212 KB": what the host could tell of an image. */
+export function imageFacts(image: Pick<HarnessMessageImage, "width" | "height" | "bytes">): string {
+	return [image.width && image.height ? `${image.width} × ${image.height}` : null, image.bytes ? formatBytes(image.bytes) : null].filter(Boolean).join(" · ");
+}
 
 /** The item id of a stored message's image: no call id can look like it. */
 export const messageImageItemId = (entryId: string, index: number): string => `image:${entryId}/${index}`;
@@ -41,7 +50,8 @@ export function useNearScreen<T extends Element>(): [React.RefObject<T | null>, 
 	return [ref, near];
 }
 
-const THUMB = "img-edge size-16 rounded-md object-cover";
+// The card's thumbnail: a screen's shape, so a screenshot reads as one.
+const CARD_THUMB = "h-9 w-12 shrink-0 rounded-md";
 
 function StoredThumb({ projectId, taskId, entryId, at, image, position }: { projectId: string; taskId: string; entryId: string; at?: string; image: HarnessMessageImage; position: number }) {
 	const t = useT();
@@ -55,6 +65,7 @@ function StoredThumb({ projectId, taskId, entryId, at, image, position }: { proj
 	const selected = useItemInFront(taskId, itemPanelId(taskId, itemId)) && asTab;
 	const [inline, setInline] = useState(false);
 	const label = t("harness.imageLabel", { n: String(position + 1) });
+	const facts = imageFacts(image);
 	const open = (event: React.MouseEvent<HTMLButtonElement>) => {
 		if (failed) return retry();
 		const item = { id: itemId, name: "image", args: {}, state: "done" as const, projectId, taskId, kind: "image" as const, image: { entryId, index: image.index, position, at } };
@@ -67,29 +78,33 @@ function StoredThumb({ projectId, taskId, entryId, at, image, position }: { proj
 				ref={ref}
 				type="button"
 				onClick={open}
-				aria-label={url === null ? `${label}: ${t("harness.imageGone")}` : failed ? `${label}: ${t("harness.readFailed")}` : label}
+				aria-label={url === null ? `${label}: ${t("harness.imageGone")}` : failed ? `${label}: ${t("harness.readFailed")}` : facts ? `${label}: ${facts}` : label}
 				aria-current={selected || undefined}
 				aria-expanded={asTab ? undefined : inline}
-				className={`ghost shrink-0 rounded-md p-0 ${selected ? "ring-2 ring-accent/60" : ""} ${TOUCH_TARGET}`}
+				className={`ghost ${ATTACHMENT_CARD} transition-colors hover:border-accent/50 ${selected ? "ring-2 ring-accent/60" : ""} ${TOUCH_TARGET}`}
 				data-testid="harness-message-image"
 			>
 				{typeof url === "string" ? (
-					<img src={url} alt="" className={THUMB} />
+					<img src={url} alt="" className={`img-edge object-cover ${CARD_THUMB}`} />
 				) : failed ? (
-					<span title={t("harness.readFailed")} className="flex size-16 items-center justify-center rounded-md border border-edge bg-raised text-fg-2" data-testid="harness-message-image-failed">
-						<RetryIcon />
+					<span title={t("harness.readFailed")} className={`flex items-center justify-center bg-raised text-fg-2 ${CARD_THUMB}`} data-testid="harness-message-image-failed">
+						<RetryIcon className="size-4" />
 					</span>
 				) : url === null ? (
 					// Gone from the session: unlike the loading box, it says so (review 2693 N2).
-					<span title={t("harness.imageGone")} className="flex size-16 items-center justify-center rounded-md border border-dashed border-edge-active text-fg-muted" data-testid="harness-message-image-gone">
-						<svg viewBox="0 0 16 16" aria-hidden="true" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+					<span title={t("harness.imageGone")} className={`flex items-center justify-center border border-dashed border-edge-active text-fg-muted ${CARD_THUMB}`} data-testid="harness-message-image-gone">
+						<svg viewBox="0 0 16 16" aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
 							<rect x="2.5" y="3" width="11" height="10" rx="1.5" />
 							<path d="M2.5 10.5l3-3 2.5 2.5M3 3.5l10 9" />
 						</svg>
 					</span>
 				) : (
-					<span aria-hidden="true" className="block size-16 rounded-md border border-edge bg-raised" />
+					<span aria-hidden="true" className={`block bg-raised ${CARD_THUMB}`} />
 				)}
+				<span className="flex min-w-0 flex-col text-xs leading-tight">
+					<span className="truncate font-semibold text-fg">{label}</span>
+					{facts && <span className="truncate tabular-nums text-fg-2" data-testid="harness-message-image-facts">{facts}</span>}
+				</span>
 			</button>
 			{inline && !asTab && typeof url === "string" && <img src={url} alt={label} className="img-edge basis-full rounded-md" data-testid="harness-message-image-inline" />}
 		</>
@@ -105,7 +120,7 @@ export function MessageImages({ projectId, taskId, entryId, at, images, sent, co
 	const t = useT();
 	if (entryId && images?.length) {
 		return (
-			<div className="flex flex-wrap gap-2 pt-1" data-testid="harness-message-images">
+			<div className="contents" data-testid="harness-message-images">
 				{images.map((image, position) => (
 					<StoredThumb key={image.index} projectId={projectId} taskId={taskId} entryId={entryId} at={at} image={image} position={position} />
 				))}
@@ -114,16 +129,19 @@ export function MessageImages({ projectId, taskId, entryId, at, images, sent, co
 	}
 	if (sent?.length) {
 		return (
-			<div className="flex flex-wrap gap-2 pt-1" data-testid="harness-message-images">
+			<div className="contents" data-testid="harness-message-images">
 				{sent.map((url, position) => (
-					<img key={position} src={url} alt={t("harness.imageLabel", { n: String(position + 1) })} className={THUMB} />
+					<span key={position} className={ATTACHMENT_CARD}>
+						<img src={url} alt={t("harness.imageLabel", { n: String(position + 1) })} className={`img-edge object-cover ${CARD_THUMB}`} />
+						<span aria-hidden="true" className="truncate text-xs font-semibold text-fg">{t("harness.imageLabel", { n: String(position + 1) })}</span>
+					</span>
 				))}
 			</div>
 		);
 	}
 	if (count > 0) {
 		return (
-			<p className="pt-1 text-xs text-fg-2" data-testid="harness-message-images">
+			<p className="flex h-12 items-center text-xs text-fg-2" data-testid="harness-message-images">
 				{t.plural("harness.imagesSent", count)}
 			</p>
 		);

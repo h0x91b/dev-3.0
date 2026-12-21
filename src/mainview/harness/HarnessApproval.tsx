@@ -2,10 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { HarnessApproval, HarnessApprovalBinding, HarnessApprovalDecision, HarnessBlock } from "../../shared/harness-conversation";
 import { useLocale, useT } from "../i18n";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
+import { APPROVAL_DECISION, DecisionIcon, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW } from "./DecisionDock";
 
 interface ApprovalCardProps {
 	approval: HarnessApproval;
 	onDecide: (binding: HarnessApprovalBinding, run: boolean) => Promise<void>;
+	/** Shown in the decision dock: amber frame, its kind named, its buttons pinned. */
+	docked?: boolean;
 }
 
 const EXPIRED_KEY = { head: "harness.approvalExpiredHead", age: "harness.approvalExpiredAge", off: "harness.approvalExpiredOff" } as const;
@@ -15,7 +18,7 @@ const EXPIRED_KEY = { head: "harness.approvalExpiredHead", age: "harness.approva
  * neither is pre-focused, and there is no "always allow" (UX plan). Every call shows in full, as it would run
  * (review 2577 W5); a batch that cannot be shown, or that expired, offers no Run at all.
  */
-export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
+export function ApprovalCard({ approval, onDecide, docked = false }: ApprovalCardProps) {
 	const t = useT();
 	const [locale] = useLocale();
 	const [sending, setSending] = useState(false);
@@ -40,14 +43,58 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 		}
 	};
 	const button = "min-h-9 text-sm max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
+	const actions = (
+		<div className={`flex flex-wrap items-center gap-2 ${docked ? DOCKED_ACTIONS : "mt-2.5"}`} data-testid="harness-approval-actions">
+			{approval.reviewable ? (
+				<button type="button" disabled={sending} onClick={() => void decide(true)} className={button}>
+					{t("harness.approvalRun")}
+				</button>
+			) : (
+				<p className="w-full text-xs text-fg-3 text-pretty" data-testid="harness-approval-too-large">
+					{t("harness.approvalTooLarge")}
+				</p>
+			)}
+			{/* Alone, a ghost button reads as text: it takes Run's shape when Run is gone. */}
+			<button
+				type="button"
+				disabled={sending}
+				onClick={() => void decide(false)}
+				className={approval.reviewable ? `ghost ${button}` : button}
+				data-testid="harness-approval-deny"
+			>
+				{t("harness.approvalDeny")}
+			</button>
+		</div>
+	);
+	// Docked, the note comes before the pinned buttons, so nothing sits under them.
+	const note = (
+		<p className="mt-2 text-xs text-fg-3 text-pretty" data-testid={approval.live ? "harness-approval-live" : "harness-approval-write"}>
+			{approval.live
+				? t(approval.subagent ? "harness.approvalSubagentLiveWaits" : "harness.approvalLiveWaits", {
+						time: new Date(approval.live.until).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }),
+					})
+				: t("harness.approvalWriteDeclines")}
+		</p>
+	);
+	const failure = error && (
+		<p role="alert" className="mt-2 text-xs text-danger">
+			{error}
+		</p>
+	);
 	return (
-		<section className="dev3-ui card" aria-labelledby={approval.subagent ? `${subagentId} ${headingId}` : headingId} data-testid="harness-approval">
+		<section className={`dev3-ui card ${docked ? DOCKED_CARD : ""}`} aria-labelledby={approval.subagent ? `${subagentId} ${headingId}` : headingId} data-testid="harness-approval">
+			{docked && (
+				<p className={`mb-1.5 flex items-center gap-1.5 ${DOCKED_EYEBROW}`}>
+					<DecisionIcon decisionKey={APPROVAL_DECISION} />
+					{t("harness.dockApprovalKind")}
+				</p>
+			)}
 			{approval.subagent && (
 				<p id={subagentId} className="mb-1 text-xs text-fg-3 text-pretty" data-testid="harness-approval-subagent">
 					{t("harness.approvalFromSubagent", { label: approval.subagent.label })}
 				</p>
 			)}
-			<h4 id={headingId} className="text-xs font-semibold text-fg-3">
+			<h4 id={headingId} className={docked ? "text-sm font-semibold text-fg" : "text-xs font-semibold text-fg-3"}>
 				{/* "this" or "these" follows exactly one call, not a CLDR category (Russian "one" also covers 21). */}
 				{t(approval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading")}
 			</h4>
@@ -71,48 +118,19 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 				<p className="mt-2 text-xs text-fg-3 text-pretty" data-testid="harness-approval-expired">
 					{t(EXPIRED_KEY[approval.expired])}
 				</p>
+			) : docked ? (
+				<>
+					{note}
+					{failure}
+					{actions}
+				</>
 			) : (
 				<>
-					<div className="mt-2.5 flex flex-wrap items-center gap-2">
-						{approval.reviewable ? (
-							<button
-								type="button"
-								disabled={sending}
-								onClick={() => void decide(true)}
-								className={button}
-							>
-								{t("harness.approvalRun")}
-							</button>
-						) : (
-							<p className="w-full text-xs text-fg-3 text-pretty" data-testid="harness-approval-too-large">
-								{t("harness.approvalTooLarge")}
-							</p>
-						)}
-						{/* Alone, a ghost button reads as text: it takes Run's shape when Run is gone. */}
-						<button
-							type="button"
-							disabled={sending}
-							onClick={() => void decide(false)}
-							className={approval.reviewable ? `ghost ${button}` : button}
-							data-testid="harness-approval-deny"
-						>
-							{t("harness.approvalDeny")}
-						</button>
-					</div>
-					<p className="mt-2 text-xs text-fg-3 text-pretty" data-testid={approval.live ? "harness-approval-live" : "harness-approval-write"}>
-						{approval.live
-							? t(approval.subagent ? "harness.approvalSubagentLiveWaits" : "harness.approvalLiveWaits", {
-									time: new Date(approval.live.until).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }),
-								})
-							: t("harness.approvalWriteDeclines")}
-					</p>
+					{actions}
+					{note}
 				</>
 			)}
-			{error && (
-				<p role="alert" className="mt-2 text-xs text-danger">
-					{error}
-				</p>
-			)}
+			{!docked && failure}
 		</section>
 	);
 }

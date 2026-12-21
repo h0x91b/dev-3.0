@@ -76,7 +76,10 @@ describe("setup wrapper — recording a failed setupScript", () => {
 			launchMode: "blocking",
 		});
 		const lines = script.split("\n").map((line) => line.trim());
-		const marker = lines.findIndex((line) => line === `printf '%s' "$S" > '/tmp/dev3-T-setup-ready'`);
+		const writeMarker = `printf '%s' "$S" > '/tmp/dev3-T-setup-ready'`;
+		const failure = lines.indexOf(`printf '%s' "$S" > '/tmp/dev3-T-setup-exit'`);
+		expect(lines[failure - 1]).toBe(writeMarker);
+		const marker = lines.lastIndexOf(writeMarker);
 		const launch = lines.findIndex((line) => line === `exec '/bin/zsh' '/tmp/dev3-T-cmd.sh'`);
 		expect(marker).toBeGreaterThan(lines.findIndex((line) => line.includes("✓ Setup done")));
 		expect(launch).toBeGreaterThan(marker);
@@ -193,6 +196,25 @@ describe("watchSetupFailure", () => {
 	const agentPanePath = () => join(dir, `dev3-${TASK}-setup-agent-pane`);
 	const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 
+	it("allows trust after a successful retry of a failed initial setup", () => {
+		const startup = watch.beginForeignSetup(TASK, "startup");
+		writeFileSync(startup, "17");
+		expect(watch.isSetupPending(TASK)).toBe(true);
+		const rerun = watch.beginForeignSetup(TASK, "rerun");
+		expect(watch.isSetupPending(TASK)).toBe(true);
+		writeFileSync(rerun, "0");
+		expect(watch.isSetupPending(TASK)).toBe(false);
+	});
+
+	it("requires both startup and an overlapping rerun to finish before trust", () => {
+		const startup = watch.beginForeignSetup(TASK, "startup");
+		const rerun = watch.beginForeignSetup(TASK, "rerun");
+		writeFileSync(rerun, "0");
+		expect(watch.isSetupPending(TASK)).toBe(true);
+		writeFileSync(startup, "0");
+		expect(watch.isSetupPending(TASK)).toBe(false);
+	});
+
 	it("reports the recorded code once the file appears", async () => {
 		const seen: number[] = [];
 		watch.watchSetupFailure(TASK, (code) => void seen.push(code), { intervalMs: 5 });
@@ -208,8 +230,11 @@ describe("watchSetupFailure", () => {
 	it("runs the success callback once, with the recorded agent pane, when the setup-ready marker appears", async () => {
 		const onSuccess = vi.fn();
 		watch.watchSetupFailure(TASK, vi.fn(), { intervalMs: 5, onSuccess });
+		watch.beginForeignSetup(TASK, "startup");
+		expect(watch.isSetupPending(TASK)).toBe(true);
 		writeFileSync(agentPanePath(), "%42\n");
-		writeFileSync(successPath(), "S");
+		writeFileSync(successPath(), "0");
+		expect(watch.isSetupPending(TASK)).toBe(false);
 		await settle();
 		await settle();
 		expect(onSuccess).toHaveBeenCalledExactlyOnceWith("%42");

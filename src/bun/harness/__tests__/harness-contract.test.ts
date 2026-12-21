@@ -16,7 +16,7 @@ import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
-import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
+import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
 import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN } from "../turn";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
@@ -30,6 +30,7 @@ interface Turn {
 	result: HarnessTurnResult;
 	hostElapsedMs: number;
 	events: Record<string, number>;
+	firstEventAtMs: Record<string, number>;
 	toolResults: string[];
 	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[]; raw: string[]; settledAfterMs: number }[];
 }
@@ -79,12 +80,16 @@ const SCENARIOS = [
 	"account-models",
 	"shell-credentials",
 	"meter-edges",
+	"response-style",
 	"meter-subscription",
 	"context-edit",
+	"context-fold-block",
+	"context-fold-topic",
 	"composer-commands",
 	"thinking-level",
 	"edit-message",
 	"context-limits",
+	"steer",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -216,6 +221,47 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		]);
 	});
 
+	it("sends the response style as one appended message: per conversation, on a change, and after a compaction", () => {
+		const out = output<{
+			first: string[][];
+			same: string[][];
+			changed: string[][];
+			compacted: string[][];
+			stored: string[];
+			users: string[];
+			midRun: { outcome: string; lastText: string; replies: number; lastCall: string[]; order: string[] };
+		}>("response-style");
+		const styleMessages = (raw: string[]) => raw.filter((text) => text.includes("[dev3] Response style:"));
+		const callOf = (calls: string[][]) => calls[calls.length - 1];
+		// Turn one: the prompt, then the style, then the meter.
+		expect(styleMessages(callOf(out.first))).toHaveLength(1);
+		expect(styleMessages(callOf(out.first))[0]).toContain("Response style: Balanced");
+		// Turn two, same level: nothing new, and the call extends turn one's up to its meter.
+		const extends_ = (before: string[], after: string[]) => before.slice(0, -1).every((message, at) => after[at] === message);
+		expect(styleMessages(callOf(out.same))).toHaveLength(1);
+		expect(extends_(callOf(out.first), callOf(out.same))).toBe(true);
+		// Turn three, Rich: one more message, appended; everything before it byte-identical.
+		expect(styleMessages(callOf(out.changed)).map((text) => text.includes("Response style: Rich"))).toEqual([false, true]);
+		expect(extends_(callOf(out.same), callOf(out.changed))).toBe(true);
+		// Turn four compacts first: the style is sent again, since the summary replaced the message.
+		expect(styleMessages(callOf(out.compacted)).some((text) => text.includes("Response style: Rich"))).toBe(true);
+		expect(out.stored).toEqual(["balanced", "rich", "rich"]);
+		// Never shown as something the user typed.
+		expect(out.users).toEqual(["one", "two", "three", "four"]);
+		// It says it is a preference, not a request to answer.
+		expect(styleMessages(callOf(out.first))[0]).toContain("not a request");
+	});
+
+	it("steers the response style back after pi's own compaction inside a run, before the next reply and with no extra call", () => {
+		const { midRun } = output<{ midRun: { outcome: string; lastText: string; replies: number; lastCall: string[]; order: string[] } }>("response-style");
+		expect(midRun.outcome).toBe("settled");
+		expect(midRun.lastText).toMatch(/^done after/);
+		// The read, then the reply after its result: the steer rides on that reply, it asks for none of its own.
+		expect(midRun.replies).toBe(2);
+		expect(midRun.order.slice(-4)).toEqual(["toolResult", "compaction", "dev3.response-style", "assistant"]);
+		expect(midRun.lastCall.filter((text) => text.includes("[dev3] Response style: Minimal"))).toHaveLength(1);
+	});
+
 	describe("H10a: the model edits its own context", () => {
 		type View = { outcome: string; toolResults: string[]; raw: string[][]; meters: string[][] };
 		type Out = {
@@ -313,6 +359,120 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(stop.edits.map((edit) => edit.replacement)).toEqual([null, null]);
 		});
 
+		describe("a block folded in a user message (request 1)", () => {
+			type Fold = {
+				outcome: string;
+				toolResults: string[];
+				raw: string[][];
+				typed: string;
+				promptChars: number;
+				expected: { first: string; second: string };
+				folds: { kind: string; target: string; summary: string; block: { n: number; lines: number } }[];
+				edits: string[];
+				historyKeepsLog: boolean;
+				transcriptFolds: { block: number; kind: string; lines: number; summary: string; at: [number, number] }[];
+				usage: { freedTokens: number };
+			};
+			const userOf = (call: string[]) => call.map((message) => JSON.parse(message) as { role: string; content: unknown }).find((message) => message.role === "user" && JSON.stringify(message.content).includes("Do not touch package.json"));
+			const textOf = (message: { content: unknown } | undefined) =>
+				typeof message?.content === "string" ? message.content : ((message?.content ?? []) as { text?: string }[]).map((part) => part.text ?? "").join("");
+
+			it("sends the log until the fold commits, then the typed words verbatim and the marker in its place, nothing else changed", () => {
+				const out = output<Fold>("context-fold-block");
+				expect(out.outcome).toBe("settled");
+				expect(out.promptChars).toBeGreaterThan(150_000);
+				expect(out.toolResults[0]).toMatch(/^context_list: .*\n\[\w+\/b1\] block in a user message · ~\d+ tokens · a block of 3,400 lines/s);
+				expect(out.toolResults[1]).toMatch(/^context_edit: Queued 1 edit \(~\d+ tokens freed\)/);
+				const [, listed, folded] = out.raw;
+				expect(textOf(userOf(listed))).toContain("line 3400: GET");
+				const after = textOf(userOf(folded));
+				expect(after.startsWith(`${out.typed}\n\n[Folded by the agent, not the user's words: a block of 3,400 lines`)).toBe(true);
+				expect(after).toContain("Summary: build log: 3,400 GET lines, all 200; nothing failing in it");
+				expect(after).not.toContain("line 1: GET");
+				// Only the user message changed; everything before the fresh call's own messages keeps its bytes.
+				const before = listed.slice(0, -1);
+				expect(before.flatMap((message, at) => (folded[at] === message ? [] : [JSON.parse(message).role]))).toEqual(["user"]);
+			});
+
+			it("reads the original on by line ranges after the fold (the user's check)", () => {
+				const out = output<Fold>("context-fold-block");
+				expect(out.toolResults[2]).toBe(`context_read: Lines 1000-1049 of 3400:\n${out.expected.first}\n[Next: offset=1050]`);
+				expect(out.toolResults[3]).toBe(`context_read: Lines 1050-1099 of 3400:\n${out.expected.second}\n[Next: offset=1100]`);
+			});
+
+			it("records the fold beside its one edit, keeps the log in the user's history, and counts what it freed", () => {
+				const out = output<Fold>("context-fold-block");
+				expect(out.folds).toEqual([expect.objectContaining({ kind: "block", summary: "build log: 3,400 GET lines, all 200; nothing failing in it", block: expect.objectContaining({ n: 1, lines: 3_400 }) })]);
+				expect(out.edits).toEqual([out.folds[0].target]);
+				expect(out.historyKeepsLog).toBe(true);
+				// The view learns which block is folded, and what the agent holds in its place.
+				expect(out.transcriptFolds).toEqual([{ block: 1, kind: "fenced", lines: 3_400, chars: expect.any(Number), summary: out.folds[0].summary, at: [out.typed.length + 2, out.promptChars] }]);
+				expect(out.usage.freedTokens).toBeGreaterThan(30_000);
+			});
+		});
+
+		describe("a finished topic folded into one summary (request 2)", () => {
+			type Topic = {
+				outcomes: string[];
+				toolResults: string[];
+				raw: string[][][];
+				folds: { kind: string; from: string; entries: string[]; keep: string[]; userMessages: number; done: string; decided: string; open: string }[];
+				edits: { targetId: string; dropped: boolean }[];
+				userIds: string[];
+				transcript: { id: string; role: string; topic?: string; text?: string; dropped?: boolean; topicFold?: { messages: number; userMessages: number; kept: number } }[];
+			};
+			const parsed = (call: string[]) => call.map((message) => JSON.parse(message) as { role: string; content: unknown });
+			const textOf = (message: { content: unknown }) =>
+				typeof message.content === "string" ? message.content : ((message.content ?? []) as { text?: string }[]).map((part) => part.text ?? "").join("");
+			// dev3's meter lines are rewritten on every call: they are not the conversation.
+			const conversation = (call: string[]) => call.filter((message) => !textOf(JSON.parse(message)).startsWith("[dev3 meter]"));
+
+			it("lists the finished turns, folds the first two, and reads the folded topic back as an index", () => {
+				const out = output<Topic>("context-fold-topic");
+				expect(out.outcomes).toEqual(["settled", "settled", "settled", "settled"]);
+				const [from, second] = out.userIds;
+				expect(out.toolResults[0]).toContain(`Finished turns, for context_fold`);
+				expect(out.toolResults[0]).toMatch(new RegExp(`\\[${from}\\] turn · 4 entries · ~\\d+ tokens · topic-work 1\\n\\[${second}\\] turn · 4 entries`));
+				expect(out.toolResults[1]).toMatch(/^context_fold: Queued the fold of 8 messages \(~\d+ tokens freed\)/);
+				expect(out.toolResults[2]).toContain(`The 8 messages of the folded topic, in order:\n[${from}] user · ~`);
+			});
+
+			it("sends the summary in the first message's place with its words verbatim, none of the closed work, and the rest unchanged (the user's check, context half)", () => {
+				const out = output<Topic>("context-fold-topic");
+				const [from] = out.userIds;
+				const [, before, after] = out.raw[2];
+				const closed = /topic-[12]-output-line|topic-work 2|work [12] done/;
+				expect(before.slice(0, before.findIndex((message) => message.includes('"topic-fold"'))).some((message) => closed.test(message))).toBe(true);
+				for (const call of [after, out.raw[3][0]]) {
+					const messages = parsed(call).filter((message) => message.role !== "system");
+					const carrier = textOf(messages[0]);
+					expect(messages[0].role).toBe("user");
+					expect(carrier.startsWith("[Topic folded by the agent, not the user's words: 8 messages, 2 of them the user's.")).toBe(true);
+					expect(carrier).toContain("Done: added the retry to the uploader and its test\nDecided: three attempts, no backoff\nStill open: the docs still say one attempt");
+					expect(carrier).toContain(`[User message ${from}:]\ntopic-work 1\n[End of folded topic]`);
+					// The topic's place: everything before this turn's prompt (its listing still previews the closed output).
+					expect(call.slice(0, call.findIndex((message) => message.includes('"topic-fold"'))).some((message) => closed.test(message))).toBe(false);
+				}
+				// Everything after the topic keeps its bytes: this turn's prompt, its listing and its fold call.
+				const tail = (call: string[]) => conversation(call).slice(conversation(call).findIndex((message) => message.includes('"topic-fold"')));
+				expect(tail(after).slice(0, tail(before).length)).toEqual(tail(before));
+			});
+
+			it("records the topic beside its edits and marks its messages in the user's history, which keeps them whole", () => {
+				const out = output<Topic>("context-fold-topic");
+				const [from, second] = out.userIds;
+				expect(out.folds).toEqual([expect.objectContaining({ kind: "topic", from, keep: [from], userMessages: 2, open: "the docs still say one attempt" })]);
+				expect(out.folds[0].entries).toHaveLength(8);
+				expect(out.edits).toEqual(out.folds[0].entries.map((targetId) => ({ targetId, dropped: targetId !== from })));
+				const inTopic = out.transcript.filter((message) => message.topic === from);
+				expect(inTopic.map((message) => message.id)).toEqual(out.transcript.slice(0, 6).map((message) => message.id));
+				expect(inTopic.find((message) => message.id === second)?.text).toBe("topic-work 2");
+				expect(out.transcript[0].topicFold).toEqual(expect.objectContaining({ messages: 8, userMessages: 2, kept: 1 }));
+				expect(out.transcript.some((message) => message.dropped)).toBe(false);
+				expect(out.transcript.slice(6).every((message) => message.topic === undefined)).toBe(true);
+			});
+		});
+
 		it("stores the edits append-only and keeps the raw history for the user", () => {
 			const out = output<Out>("context-edit");
 			expect(out.contextEdits.map((edit) => edit.replacement)).toEqual([
@@ -339,10 +499,14 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			astraSwitchMeters: string[][][];
 			hard: { outcomes: string[]; compactions: number };
 			roomy: { outcomes: string[]; compactions: number };
-			own: { outcome: string; toolResults: string[]; summaries: string[]; askedWith: boolean[] };
+			own: { outcome: string; lastText: string; resumes: number; toolResults: string[]; summaries: string[]; askedWith: boolean[] };
 			ownStop: { outcome: string; compactions: number; notices: string[]; toldNext: boolean };
+			resume: { outcome: string; lastText: string; toolResults: string[]; compactions: number; resumes: number; users: number };
+			compactAsk: { asked: string | null; compactions: number; resumes: number; stopped: boolean };
+			compactPark: { parked: string[] | null; compactions: number; resumes: number; stopped: boolean };
+			midRun: { outcome: string; lastText: string; order: string[] };
 		};
-		const WORDS = " · over the 20% soft limit, pi compacts at 75%: before a step that could reach 75%, free space with context_edit or compact (keep goal, constraints, progress, next step)";
+		const WORDS = " · over the 20% soft limit, pi compacts at 75%: before a step that could reach 75%, free space with context_edit or context_fold, or compact (keep goal, constraints, progress, next step)";
 		const percentOf = (line: string) => Number(line.match(/\((\d+)%\)/)?.[1] ?? Number.NaN);
 
 		it("names the soft limit on every line at or above it, the first call after each user message included, and on no other", () => {
@@ -387,12 +551,12 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect((calls[calls.length - 1] as string[]).filter((line) => line.endsWith(WORDS)).length).toBeGreaterThan(0);
 			// One entry per change, the first with what came before it; unchanged limits add none.
 			expect(changed.records).toEqual([
-				{ soft: 0.2, compactsAt: 0.75, repeat: true, before: { soft: 0.2, compactsAt: 0.75 } },
-				{ soft: 0.7, compactsAt: 0.75, repeat: true },
+				{ soft: 0.2, compactsAt: 0.75, repeat: true, words: 2, before: { soft: 0.2, compactsAt: 0.75 } },
+				{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 2 },
 			]);
 			expect(changed.softRecords).toBe(1);
 			// Under the defaults the lines before the first entry keep the old 60 % default they were written with.
-			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, repeat: true, before: { soft: 0.6, compactsAt: 0.75 } }]);
+			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 2, before: { soft: 0.6, compactsAt: 0.75 } }]);
 			expect(changed.users).toEqual(["one", "two", "three"]);
 		});
 
@@ -408,7 +572,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
 			expect(wide.before).toEqual({ soft: 0.6, compactsAt: 0.85 });
 			// 272k: no family default (review 2697 N2), so 70/85, or the account's values.
-			expect(only(astra.mini)).toEqual({ soft: 0.7, compactsAt: 0.85, repeat: true, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(only(astra.mini)).toEqual({ soft: 0.7, compactsAt: 0.85, repeat: true, words: 2, before: { soft: 0.6, compactsAt: 0.85 } });
 			expect(only(astra.miniAccount)).toMatchObject({ soft: 0.5, compactsAt: 0.6 });
 			expect(only(astra.account).soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(only(astra.override)).toMatchObject({ soft: 0.3, compactsAt: 0.4 });
@@ -417,10 +581,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		it("records each window's limits as one conversation moves between 272k and 1.05M, and resends each model the lines it saw unchanged", () => {
 			const { astra, astraSwitchMeters } = output<Out>("context-limits");
 			const [mini, wide, ...back] = astra.switch as { soft: number; compactsAt: number; before?: unknown }[];
-			expect(mini).toEqual({ soft: 0.7, compactsAt: 0.85, repeat: true, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(mini).toEqual({ soft: 0.7, compactsAt: 0.85, repeat: true, words: 2, before: { soft: 0.6, compactsAt: 0.85 } });
 			expect(wide.soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
-			expect(back).toEqual([{ soft: 0.7, compactsAt: 0.85, repeat: true }, wide]);
+			expect(back).toEqual([{ soft: 0.7, compactsAt: 0.85, repeat: true, words: 2 }, wide]);
 			// Lines render against the window in use, so each model's own requests extend each other; its cache is its own.
 			for (const turns of [[0, 2], [1, 3]]) {
 				const calls = turns.flatMap((index) => astraSwitchMeters[index]);
@@ -439,14 +603,56 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		it("runs the model's compact once, when it settles, with its instructions, and refuses a second call", () => {
 			const { own } = output<Out>("context-limits");
 			expect(own.outcome).toBe("settled");
+			// Resumed once after its compaction; nothing was left to do (review 2709 N3).
+			expect(own.resumes).toBe(1);
+			expect(own.lastText).toBe("nothing is left to do");
 			expect(own.toolResults).toEqual([
-				"compact: Compaction requested: dev3 runs it when you finish this turn, unless pi has compacted by then. Your next turn then starts from a summary of the conversation so far. To free space now, use context_edit.",
+				"compact: Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you from the summary, unless your reply ends waiting for the user (an ask_user question, a call they must approve; a plain-text question is repeated after the resume). To free space now, use context_edit.",
 				"compact: compact was already called in this turn; it runs once, when you finish.",
 			]);
 			expect(own.summaries).toHaveLength(1);
 			expect(own.summaries[0]).toContain("Summary: the user asked twice");
 			expect(own.askedWith.length).toBeGreaterThan(0);
 			expect(own.askedWith).not.toContain(false);
+		});
+
+		it("resumes the agent in the same turn after its own compact: a chunked read goes on from the line the summary saved", () => {
+			const { resume } = output<Out>("context-limits");
+			expect(resume.outcome).toBe("settled");
+			expect(resume.compactions).toBe(1);
+			expect(resume.resumes).toBe(1);
+			expect(resume.toolResults.map((line) => line.split("\n")[0])).toEqual([
+				"read: line one",
+				"compact: Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you from the summary, unless your reply ends waiting for the user (an ask_user question, a call they must approve; a plain-text question is repeated after the resume). To free space now, use context_edit.",
+				"read: line three",
+			]);
+			expect(resume.lastText).toBe("resumed chunks.txt at line 3");
+			// No user message was added: the resume is a hidden custom message.
+			expect(resume.users).toBe(1);
+		});
+
+		it("lets pi's own compaction mid-run go on by itself", () => {
+			const { midRun } = output<Out>("context-limits");
+			expect(midRun.outcome).toBe("settled");
+			expect(midRun.order.slice(-3)).toEqual(["toolResult", "compaction", "assistant"]);
+			expect(midRun.lastText).toMatch(/^done after/);
+		});
+
+		it("does not resume a turn that ended on a question after the agent's compact: the answer is the user's (review 2709 W1)", () => {
+			const { compactAsk } = output<Out>("context-limits");
+			expect(compactAsk.asked).toBe("Which database should I set up?");
+			expect(compactAsk.compactions).toBe(1);
+			expect(compactAsk.resumes).toBe(0);
+			// No resumed run was cut at the question, so nothing reads as stopped.
+			expect(compactAsk.stopped).toBe(false);
+		});
+
+		it("does not resume a turn that parked a gated call after the agent's compact: the approval is the user's (review 2709 D1)", () => {
+			const { compactPark } = output<Out>("context-limits");
+			expect(compactPark.parked).toEqual(["bash"]);
+			expect(compactPark.compactions).toBe(1);
+			expect(compactPark.resumes).toBe(0);
+			expect(compactPark.stopped).toBe(false);
 		});
 
 		it("stops the model's compaction with the turn, and tells the next turn it did not happen (review 2690 W1, N4)", () => {
@@ -572,7 +778,6 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.failed.error).toMatch(/could not restore the earlier message/);
 		expect(out.undone).toBe(1);
 	});
-
 
 	it("runs a subagent at the effort its call asked for, else at the task's, and refuses one its model does not take (H9)", () => {
 		const { subagents } = output<{ subagents: { outcome: string; childEfforts: string[]; toolResults: string[]; started: string[]; childFiles: number } }>("thinking-level");
@@ -753,10 +958,11 @@ describe("features the chunk must carry", () => {
 		expect(out.blind).toBe("settled");
 		expect(out.blindRaw.join("\n")).not.toContain(out.data);
 		expect(out.blindRaw.join("\n")).toContain("image omitted");
-		// pi keeps the bytes in the session; the transcript the view reads names the image only.
+		// pi keeps the bytes in the session; the transcript the view reads names the image and its size only.
 		expect(out.stored).toBe(true);
-		expect(out.users).toEqual([{ text: "what is this", images: [{ index: 0, mimeType: "image/png" }] }]);
-		expect(out.blindUsers).toEqual([{ text: "", images: [{ index: 0, mimeType: "image/png" }] }]);
+		const image = { index: 0, mimeType: "image/png", bytes: Buffer.from(out.data, "base64").length, width: 8, height: 8 };
+		expect(out.users).toEqual([{ text: "what is this", images: [image] }]);
+		expect(out.blindUsers).toEqual([{ text: "", images: [image] }]);
 	});
 });
 
@@ -947,14 +1153,16 @@ describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment,
 	});
 
 	it("never counts a running tool as idle, and ends it at the wall deadline", () => {
-		const { wall, after } = output<{ wall: Turn; after: Turn }>("deadlines");
-		expect(wall.events.tool_execution_start).toBe(1);
-		expect(wall.result.outcome).toBe("aborted");
-		expect(wall.result.stopCause).toBe("wall-deadline");
+		const { wall, wallDeadlines, after } = output<{ wall: Turn; wallDeadlines: { idleMs: number; wallMs: number }; after: Turn }>("deadlines");
+		// Together, so a turn the idle deadline ended before its tool started says so in the diff.
+		const { outcome, stopCause } = wall.result;
+		expect({ outcome, stopCause, toolStarts: wall.events.tool_execution_start }).toEqual({ outcome: "aborted", stopCause: "wall-deadline", toolStarts: 1 });
+		// The proof itself: the tool ran longer than the idle deadline, which never fired.
+		expect(wall.hostElapsedMs - wall.firstEventAtMs.tool_execution_start).toBeGreaterThan(wallDeadlines.idleMs);
 		// The host arms the deadline before the worker picks the turn up and starts durationMs, so only the
 		// host's clock is held to it: on a loaded box durationMs runs short by that hand-over.
-		expect(wall.hostElapsedMs).toBeGreaterThanOrEqual(2_500);
-		expect(wall.result.durationMs).toBeLessThan(5_000);
+		expect(wall.hostElapsedMs).toBeGreaterThanOrEqual(wallDeadlines.wallMs);
+		expect(wall.result.durationMs).toBeLessThan(FAKE_HOLD_MS);
 		expect(after.result.outcome).toBe("settled");
 	});
 
@@ -970,11 +1178,13 @@ describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment,
 	});
 
 	it("does not convict a worker that blocks while loading an extension, within the load window", () => {
-		const out = output<{ healthy: Turn; healthyAlive: boolean }>("slow-load");
+		const out = output<{ healthy: Turn; healthyAlive: boolean; silentChecksSurvived: number }>("slow-load");
 		// The stop cause and error too: toMatchObject's diff shows only the keys it was given.
 		const { outcome, stopCause, error } = out.healthy.result;
 		expect({ outcome, stopCause, error }).toEqual({ outcome: "settled", stopCause: undefined, error: undefined });
 		expect(out.healthyAlive).toBe(true);
+		// Released only after three silent checks: one past the two that convict a worker outside a load.
+		expect(out.silentChecksSurvived).toBeGreaterThanOrEqual(3);
 	});
 
 	it("still convicts a worker frozen in an extension's load, once the load window passes", () => {
@@ -1201,7 +1411,7 @@ describe("tools and thinking (H3a)", () => {
 	it("pushes thinking and its time, then the bash call's start, its end with the output, exit code and time, then the answer", () => {
 		const { pushes } = output<Tools>("conversation-tools");
 		// Progress only arrives when bash streamed a non-empty chunk in time; the order around it is fixed.
-		const kinds = pushes.map((p) => p.kind).filter((kind, i, all) => kind !== "tool-progress" && kind !== all[i - 1]);
+		const kinds = pushes.map((p) => p.kind).filter((kind) => kind !== "turn-stats").filter((kind, i, all) => kind !== "tool-progress" && kind !== all[i - 1]);
 		expect(kinds).toEqual(["turn-started", "thinking-delta", "thinking-done", "assistant-done", "tool-started", "tool-ended", "assistant-delta", "assistant-done", "turn-ended"]);
 		expect(pushes.filter((p) => p.kind === "tool-progress").every((p) => p.kind === "tool-progress" && p.tail !== "")).toBe(true);
 		expect(pushes.flatMap((p) => (p.kind === "thinking-delta" ? [p.delta] : [])).join("")).toBe(FAKE_THINKING.join(""));
@@ -1223,6 +1433,14 @@ describe("tools and thinking (H3a)", () => {
 		]);
 		expect(answer.role === "assistant" && plain(answer)).toMatch(/^done after \d+ messages$/);
 		expect(after.runningRunId).toBeNull();
+	});
+
+	it("counts the real turn's two model calls and its bash call, and keeps them for the turn's footer (parity W1)", () => {
+		const { pushes, after } = output<Tools>("conversation-tools");
+		const last = pushes.filter((p) => p.kind === "turn-stats").pop();
+		expect(last).toMatchObject({ stats: { modelCalls: 2, toolCalls: 1, failedToolCalls: 0 } });
+		const runId = pushes[0].runId;
+		expect(after.runStats[runId]).toMatchObject({ modelCalls: 2, toolCalls: 1, elapsedMs: expect.any(Number) });
 	});
 });
 
@@ -1473,7 +1691,7 @@ describe("ask_user (H4b-1)", () => {
 		lastText: string;
 		requests: number;
 		parkedAgain: unknown;
-		approval: { role: string; decision: string; parked: string[]; blocks: { name: string; id: string; result?: { text: string; isError: boolean } }[] } | null;
+		approval: { role: string; decision: string; parked: string[]; blocks: { name: string; id: string; result?: { text: string; isError: boolean; durationMs?: number; exitCode?: number } }[] } | null;
 	};
 	const parkOut = () => output<{ off: { parked: unknown; ran: number }; run: ParkOut; deny: ParkOut; changed: ParkOut; unknown: Record<string, unknown> }>("approvals");
 
@@ -1505,6 +1723,11 @@ describe("ask_user (H4b-1)", () => {
 		expect(out.approval?.blocks.map((block) => [block.name, block.id, block.result?.isError])).toEqual([
 			["bash", `${out.parked[0].toolCallId}:approved`, false],
 			["read", `${out.parked[1].toolCallId}:approved`, false],
+		]);
+		// pi's own time for each approved call, stored in dev3's approval message and read back with it.
+		expect(out.approval?.blocks.map((block) => [typeof block.result?.durationMs, block.result?.exitCode])).toEqual([
+			["number", 0],
+			["number", undefined],
 		]);
 	});
 
@@ -1561,6 +1784,78 @@ describe("ask_user (H4b-1)", () => {
 		expect(out.after.queued).toBe(0);
 		expect(out.after.messages.filter((m) => m.role === "user").map((m) => (m as { text: string }).text)).toEqual(["set up a database", "Postgres", "a peer's message"]);
 		expect(out.after.messages[3]).toMatchObject({ role: "assistant", blocks: [{ kind: "text", text: "You answered: Postgres" }] });
+	});
+});
+
+describe("steering a running turn and queueing for after it", () => {
+	type Request = { lastRole: string | null; lastText: string };
+	interface SteerOut {
+		between: { steered: string; pending: string[]; kinds: string[]; requests: Request[]; stored: { role: string; text: string; steered: boolean }[]; queueAfter: number };
+		early: { steered: string; delivered: boolean; undelivered: number; requests: Request[] };
+		final: { steered: string; runs: number; requests: Request[] };
+		stopped: { steered: string; held: boolean; items: { kind: string; text: string }[]; undelivered: number; runs: number; flushedStored: string[] };
+		queued: { order: string[]; runs: number; last: Request | null };
+		single: { stored: string[] };
+	}
+	const out = () => output<SteerOut>("steer");
+
+	it("lands a steer after the running tool call, before the next model request, in the same run", () => {
+		const { between } = out();
+		expect(between.steered).toBe("steered");
+		expect(between.pending).toEqual(["steer"]);
+		expect(between.requests).toEqual([
+			{ lastRole: "user", lastText: "work on it" },
+			{ lastRole: "user", lastText: "steer: skip windows" },
+		]);
+		const { kinds } = between;
+		expect(kinds.indexOf("tool-ended")).toBeLessThan(kinds.indexOf("steer-delivered"));
+		expect(kinds.indexOf("steer-delivered")).toBeLessThan(kinds.lastIndexOf("assistant-done"));
+		expect(kinds.filter((kind) => kind === "turn-started")).toHaveLength(1);
+		expect(between.queueAfter).toBe(0);
+	});
+
+	it("stores the steer where pi took it, marked as steered", () => {
+		const users = out().between.stored.filter((message) => message.role === "user");
+		expect(users).toEqual([
+			{ role: "user", text: "work on it", steered: false },
+			{ role: "user", text: "steer: skip windows", steered: true },
+		]);
+	});
+
+	it("lands a steer sent while the session still loads in the same run, never handing it back (review 2735 n6)", () => {
+		const { early } = out();
+		expect(early.steered).toBe("steered");
+		expect(early.delivered).toBe(true);
+		expect(early.undelivered).toBe(0);
+		expect(early.requests.some((request) => request.lastText === "steer: early")).toBe(true);
+	});
+
+	it("still lands a steer sent during the final reply in the same run", () => {
+		const { final } = out();
+		expect(final.steered).toBe("steered");
+		expect(final.runs).toBe(1);
+		expect(final.requests.map((request) => request.lastText)).toEqual(["final please", "steer: one more"]);
+	});
+
+	it("queues a steer pi never took again, held by the Stop, and sends it on Send now", () => {
+		const { stopped } = out();
+		expect(stopped.steered).toBe("steered");
+		expect(stopped.undelivered).toBe(1);
+		expect(stopped.held).toBe(true);
+		expect(stopped.items).toEqual([{ kind: "you", text: "steer: never landed" }]);
+		expect(stopped.runs).toBe(1);
+		expect(stopped.flushedStored).toEqual(["final, then stop", "steer: never landed"]);
+	});
+
+	it("sends what was queued during the run as one turn after it, in the order the user set", () => {
+		const { queued } = out();
+		expect(queued.order).toEqual(["after: two", "after: one"]);
+		expect(queued.runs).toBe(2);
+		expect(queued.last).toEqual({ lastRole: "user", lastText: "after: two\n\nafter: one" });
+	});
+
+	it("sends one turn per queued message when the queue does not go together", () => {
+		expect(out().single.stored).toEqual(["work on it", "after: a", "after: b"]);
 	});
 });
 

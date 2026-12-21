@@ -66,7 +66,7 @@ function agyAllowRules(accountHome?: string): string[] {
  * - the statusLine reports quota and permission waits, stacked under agy's own line.
  */
 export function agySessionSettings(worktreePath: string, runtime?: AgyLaunchRuntime): string {
-	const trusted = runtime?.foreignCode ? "" : runtime?.worktreeRealPath || worktreePath;
+	const trusted = runtime?.requireTrustPrompt ? "" : runtime?.worktreeRealPath || worktreePath;
 	return JSON.stringify({
 		...(trusted ? { trustedWorkspaces: [trusted] } : {}),
 		permissions: { allow: agyAllowRules(runtime?.accountHome) },

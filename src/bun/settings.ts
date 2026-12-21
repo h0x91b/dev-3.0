@@ -30,6 +30,7 @@ import { withFileLock } from "./file-lock";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import { clampBeigeTone } from "../shared/beige-palette";
+import { harnessResponseStyleSetting } from "../shared/harness-response-style";
 
 const log = createLogger("settings");
 
@@ -359,6 +360,8 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		freezeDiagnosticsEnabled: d.freezeDiagnosticsEnabled === true ? true : undefined,
 		// Default-off beta: only an explicit true shows harness tasks.
 		experimentalOwnHarness: d.experimentalOwnHarness === true ? true : undefined,
+		// Balanced is the default and stays absent; an unknown level falls back to it.
+		harnessResponseStyle: harnessResponseStyleSetting(d.harnessResponseStyle),
 		// Only a recorded pick survives; anything else falls back to the default view.
 		agentTrafficExperiment: d.agentTrafficExperiment === "1" || d.agentTrafficExperiment === "2"
 			? d.agentTrafficExperiment

@@ -11,17 +11,18 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
 import { METER_CUSTOM_TYPE, meterExtension, recordMeterLimits, subscriptionProviders } from "./meter";
+import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, COMPACT_EXTENSION, type ApprovalDetails, approvalGate, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
-import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, SUBAGENT_CONFIRM_WAIT } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { withoutTerminalSkills } from "./skills";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SubagentPool, subagentExtension } from "./subagents";
 import { branchForEdit, undoUnsentEdit } from "./edit";
-import { COMPACT_NOTICE_TYPE, type CompactHandle, compactExtension } from "./compact-tool";
+import { COMPACT_NOTICE_TYPE, COMPACT_RESUME, COMPACT_RESUME_TYPE, type CompactHandle, compactExtension } from "./compact-tool";
 import { type HarnessContextLimits, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
 
@@ -36,6 +37,8 @@ export interface HarnessTurnHandle {
 	abort(graceMs: number): Promise<"aborted" | "interrupted" | "not-running">;
 	/** The user's answer to the live confirm; false (and ignored) unless it names the one waiting, with its hashes. */
 	answerConfirm(answer: HarnessConfirmAnswer): boolean;
+	/** Queues a steer for the run's next step; false when the turn cannot take one (ended, compacting, a subagent). */
+	steer(steer: HarnessSteer): boolean;
 }
 
 /** The compaction settings an account's own pi settings may hold. */
@@ -133,13 +136,13 @@ export function cancelGuard(signal: AbortSignal): ExtensionFactory {
  * templates, themes and a `SYSTEM.md` from the agent dir, with no consent; the harness turns all of that off.
  * Skills keep `~/.agents/skills` (HOME as pi reads it), where dev3 installs its own.
  */
-export function harnessLoaderSources(extensionPaths: string[] = [], home = process.env.HOME || homedir()) {
+export function harnessLoaderSources(extensionPaths: string[] = [], skillPaths: string[] = [], home = process.env.HOME || homedir()) {
 	const sharedSkills = join(home, ".agents", "skills");
 	return {
 		noExtensions: true,
 		additionalExtensionPaths: extensionPaths,
 		noSkills: true,
-		additionalSkillPaths: existsSync(sharedSkills) ? [sharedSkills] : [],
+		additionalSkillPaths: [...skillPaths, sharedSkills].filter((dir) => existsSync(dir)),
 		noPromptTemplates: true,
 		noThemes: true,
 		// A set source is never discovered: `<agentDir>/SYSTEM.md` would replace pi's base prompt. Empty means pi's own.
@@ -373,6 +376,13 @@ export function startHarnessTurn(
 	let compaction: Promise<void> | null = null;
 	const compact: CompactHandle | null = request.subagent ? null : compactExtension((done) => (compaction = done));
 	let parked: HarnessParkedCall[] | null = null;
+	// Each steer's pi message, by identity: pi emits that same object as it takes it into the conversation.
+	const steerIds = new WeakMap<object, string>();
+	let tagging: string | null = null;
+	// One steer at a time into pi: its input handlers are async, and the tag must name the message being queued.
+	let steering: Promise<void> = Promise.resolve();
+	/** Steers sent while the session loads: pi takes them with the prompt, at the loop's first poll. */
+	const early: HarnessSteer[] = [];
 	const cancel = new AbortController();
 	// A subagent's turn starts none of its own (depth 1).
 	const children = request.subagent ? null : new SubagentPool();
@@ -600,7 +610,7 @@ export function startHarnessTurn(
 			settingsManager,
 			// Never undefined: pi would then discover an `APPEND_SYSTEM.md` in the agent dir or the project.
 			appendSystemPrompt: request.appendSystemPrompt ?? [],
-			...harnessLoaderSources(request.extensionPaths),
+			...harnessLoaderSources(request.extensionPaths, request.skillPaths),
 			agentsFilesOverride: (base) => ({ agentsFiles: contextFilesFor(base.agentsFiles, request.cwd, request.foreignCode) }),
 			// The terminal protocol would contradict the harness body this turn carries (no panes, turns own the status).
 			skillsOverride: withoutTerminalSkills,
@@ -622,6 +632,7 @@ export function startHarnessTurn(
 										const known = modelRuntime.getModel(wanted.provider, wanted.id);
 										return known ? pi.getSupportedThinkingLevels(known) : undefined;
 									},
+									modelLabel: (wanted) => modelRuntime.getModel(wanted.provider, wanted.id)?.name,
 									startChild: (child, onChildEvent, source) => {
 										// Every hook, decided once: a new one fails to compile here until it says what a child gets (review 2665 D3).
 										const childHooks: { [K in keyof Required<HarnessTurnHooks>]: HarnessTurnHooks[K] } = {
@@ -641,6 +652,8 @@ export function startHarnessTurn(
 					: []),
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => (parked = calls), confirm, validateArgs) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
+				// A subagent answers its parent, never the user: it gets no style.
+				...(request.responseStyle && !request.subagent ? [{ name: RESPONSE_STYLE_EXTENSION, factory: responseStyleExtension(request.responseStyle) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
 				{ name: "mcp", factory: pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },
@@ -690,7 +703,11 @@ export function startHarnessTurn(
 			return;
 		}
 		session = created.session;
+		tagSteers(session);
 		unsubscribe = session.subscribe((event) => {
+			const message = (event as { message?: { role?: string } }).message;
+			const steerId = event.type === "message_start" && message?.role === "user" ? steerIds.get(message) : undefined;
+			if (steerId) onEvent({ type: STEER_DELIVERED, steerId });
 			const projected = projectSessionEvent(event as unknown as { type: string } & Record<string, unknown>);
 			if (projected) onEvent(projected);
 		});
@@ -716,11 +733,44 @@ export function startHarnessTurn(
 			recordMeterLimits(session.sessionManager, meterNow(modelKey, window), meterBefore(modelKey, window));
 		}
 		promptSent = true;
+		if (!request.compact && early.length) {
+			for (const steer of early.splice(0)) queueSteer(session, steer);
+			await steering;
+		}
 		if (request.compact) await session.compact(request.compact.instructions || undefined);
 		else await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
 		if (compaction) await compaction;
+		// The agent compacted to go on working: it resumes from the summary in this turn, never waiting for a user message.
+		// A turn that ended waiting for the user (a question, a parked batch) stays ended: the answer is theirs (review 2709 W1).
+		if (!aborted && !finished && !question && !parked && compact?.takeResume()) await session.sendCustomMessage({ customType: COMPACT_RESUME_TYPE, content: COMPACT_RESUME, display: false }, { triggerTurn: true });
 		finish(aborted ? "aborted" : "settled");
 	};
+
+	function queueSteer(live: AgentSession, steer: HarnessSteer): void {
+		steering = steering.then(async () => {
+			if (finished || aborted) return;
+			// Every waiting steer lands at the next step together, as typed; never pi's one-per-step default.
+			live.agent.steeringMode = "all";
+			tagging = steer.id;
+			try {
+				await live.steer(steer.text, steer.images?.map((image) => ({ type: "image" as const, ...image })));
+			} catch {
+				// An extension command pi refuses as a steer: never taken, so the host queues it again.
+			} finally {
+				tagging = null;
+			}
+		});
+	}
+
+	/** pi queues a steer as a message it builds itself: tagged on its way in, the only handle that survives skill expansion. */
+	function tagSteers(live: AgentSession): void {
+		const agent = live.agent;
+		const queue = agent.steer.bind(agent);
+		agent.steer = (message) => {
+			if (tagging) steerIds.set(message, tagging);
+			queue(message);
+		};
+	}
 
 	run().catch((error) => finish(aborted ? "aborted" : "error", describe(error)));
 
@@ -749,6 +799,12 @@ export function startHarnessTurn(
 			clearTimeout(timer);
 			if (outcome === "interrupted") finish("interrupted", `the turn did not stop within ${graceMs} ms of its cancel`);
 			return outcome;
+		},
+		steer(steer) {
+			if (finished || aborted || request.compact || request.subagent) return false;
+			if (!promptSent || !session) early.push(steer);
+			else queueSteer(session, steer);
+			return true;
 		},
 		answerConfirm(answer) {
 			const now = waiting;

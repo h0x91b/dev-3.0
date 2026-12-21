@@ -18,8 +18,8 @@ reply), and the session entry's own timestamp is when it was appended. The strea
 
 - `toolResultView` (`src/bun/harness/tool-view.ts`) takes pi's `durationMs` (stored on the message, or from the live
   event) and, for `bash`, an `exitCode`: 0 when the result did not fail, else the code on pi's last line; absent for a
-  timeout, an abort or a call dev3 held back. dev3's approved runs record pi's `durationMs` in their custom message.
-- Thinking is timed by the host from `thinking_start` to `thinking_end` (`ThinkingClock` in
+  timeout, an abort or a call dev3 held back. The 0 is inferred, so a view shows `exit N` only with `isError`. dev3's approved runs record pi's `durationMs` in their custom message.
+- Thinking is timed by the host on a monotonic clock (`performance.now()`) from `thinking_start` to `thinking_end` (`ThinkingClock` in
   `src/bun/harness/thinking-times.ts`), pushed as `thinking-done`, and appended at the reply's `message_end` to
   `thinking-times.jsonl` beside the session, keyed by the reply's `message.timestamp` and content index. The
   transcript reader attaches it by raw content index.

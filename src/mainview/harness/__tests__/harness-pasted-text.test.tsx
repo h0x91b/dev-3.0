@@ -22,6 +22,7 @@ const request = vi.hoisted(() => ({
 	readHarnessPastedText: vi.fn(),
 	readHarnessImage: vi.fn(async () => ({ dataUrl: null })),
 	compactHarnessConversation: vi.fn(),
+	setHarnessModel: vi.fn(),
 }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 vi.mock("../../toast", () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
@@ -39,9 +40,11 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		runningRunId: null,
 		runningMessage: null,
 		runStarts: {},
+		runStats: {},
 		interrupted: false,
 		newerVersion: false,
 		queued: 0,
+		queue: { items: [], together: true, held: false, waitsFor: null },
 		question: null,
 		approval: null,
 		extensionFailure: null,
@@ -156,6 +159,36 @@ describe("pasted text chips in the composer (A2)", () => {
 		fireEvent.change(box, { target: { value: "short" } });
 		expect(screen.getByTestId("harness-send")).toBeEnabled();
 		expect(refusals()).not.toContain("messageTotal");
+	});
+
+	it("holds Send for a draft past 80% of the model's context, naming both, and lets it go on a model that holds it", async () => {
+		request.listHarnessModels.mockResolvedValue([
+			{ provider: "fake", id: "fake-vision", name: "Fake Vision", images: true, contextWindow: 16_000 },
+			{ provider: "fake", id: "fake-big", name: "Fake Big", contextWindow: 1_000_000 },
+		]);
+		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice: { ...choice, model: { provider: "fake", id: "fake-big" } } });
+		await renderView();
+		await waitFor(() => expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("Fake Vision"));
+		// Typed alone: 14k tokens is under the 16k window but past the 12.8k one message may take (review 2718 W1, N7).
+		const box = screen.getByTestId("harness-composer-input");
+		fireEvent.change(box, { target: { value: "y".repeat(56_000) } });
+		expect(screen.getByTestId("harness-send")).toBeDisabled();
+		expect(screen.getByTestId("harness-tray-refused")).toHaveTextContent(
+			"This message is about 14k tokens; Fake Vision takes up to 12k in one message (80% of its 16k window, to leave room for the answer). Pick a model with a larger context, or shorten the message.",
+		);
+		fireEvent.change(box, { target: { value: "" } });
+		paste("z".repeat(80_000));
+		expect(chips()).toHaveLength(1);
+		expect(screen.getByTestId("harness-send")).toBeDisabled();
+		expect(refusals()).toEqual(["contextWindow"]);
+		expect(screen.getByTestId("harness-tray-refused")).toHaveTextContent(
+			"This message is about 20k tokens; Fake Vision takes up to 12k in one message (80% of its 16k window, to leave room for the answer). Pick a model with a larger context, or remove a pasted text.",
+		);
+		fireEvent.click(screen.getByTestId("harness-settings-chip"));
+		fireEvent.click(screen.getByTestId("harness-settings-model"));
+		fireEvent.click(await screen.findByRole("option", { name: /Fake Big/ }));
+		await waitFor(() => expect(screen.getByTestId("harness-send")).toBeEnabled());
+		expect(refusals()).toEqual([]);
 	});
 
 	it("shows the running prompt's chips before the session stores the message", async () => {

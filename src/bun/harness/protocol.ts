@@ -7,6 +7,7 @@ import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessQuestion, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
+import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 
 /** One harness turn: one user message, run to settle, then everything task-specific is dropped. */
 export interface HarnessTurnRequest {
@@ -43,9 +44,13 @@ export interface HarnessTurnRequest {
 	taskEnv: Record<string, string>;
 	/** pi extensions dev3 itself passes, loaded by pi's jiti. Never an installed extension's code. */
 	extensionPaths?: string[];
+	/** dev3's own harness-only skill dirs (`harnessSkillsDir`), loaded beside `~/.agents/skills`. */
+	skillPaths?: string[];
 	/** Installed extensions' agent parts (the trusted tier); the worker drops them on a `foreignCode` turn. */
 	trustedExtensions?: TrustedExtensionRef[];
 	appendSystemPrompt?: string[];
+	/** The user's response style: sent as a conversation message when the context lacks it (`responseStyleExtension`). Omitted: none is sent. */
+	responseStyle?: HarnessResponseStyle;
 	/** pi's `defaultTools` setting, e.g. `["+codemode"]`. */
 	defaultTools?: string[];
 	/** The newest pi version the task's ledger names (D2): a newer one than ours refuses the turn. */
@@ -85,6 +90,7 @@ export type HarnessSubagentEvent =
 			label: string;
 			role: HarnessSubagentRole;
 			model?: string;
+			modelLabel?: string;
 			/** Clipped; the full task is the first message of the child's transcript. */
 			task: string;
 			startedAt: string;
@@ -180,12 +186,27 @@ export interface HarnessTurnResult {
 	childrenHung?: true;
 }
 
+/**
+ * A message the user steers a running turn with. The worker emits `{ type: "steer_delivered", steerId }` when pi takes
+ * it into the conversation; one the turn ends without taking was never sent, and the host queues it again.
+ */
+export interface HarnessSteer {
+	id: string;
+	text: string;
+	images?: HarnessPromptImage[];
+}
+
+/** The event a turn emits when pi took steer `steerId` into its conversation, just before that user message's own events. */
+export const STEER_DELIVERED = "steer_delivered";
+
 /** A pi session event, projected to plain data (`projectSessionEvent`). */
 export type HarnessEvent = { type: string } & Record<string, unknown>;
 
 export type HostToWorker =
 	| { op: "turn"; request: HarnessTurnRequest }
 	| { op: "abort"; runId: string; graceMs: number }
+	/** The user's message for the running turn, delivered at its next step; ignored once the turn has ended. */
+	| { op: "steer"; runId: string; steer: HarnessSteer }
 	/** Ignored unless it names the confirm the turn is waiting on, with the same hashes in the same order. */
 	| ({ op: "confirm-answer"; runId: string } & HarnessConfirmAnswer)
 	/** Memory and turn counters, for the recycle policy and the memory regression check. */

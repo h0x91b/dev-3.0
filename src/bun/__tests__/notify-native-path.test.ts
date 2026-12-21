@@ -44,6 +44,7 @@ const {
 	setFocusMode,
 	queueTerminalFocusToast,
 	pushCliToast,
+	pushAgentClosedTask,
 	pushCliAttention,
 	pushCliShowImage,
 	pushCliShowArtifact,
@@ -249,6 +250,37 @@ describe("sensitive projects are silenced while streamer mode is on", () => {
 		pushCliAttention({ taskId: "task-1", projectId: "proj-1", reason: "look" });
 		setFocusMode(false);
 
+		expect(push).not.toHaveBeenCalled();
+	});
+});
+
+describe("a task closed without an approval dialog", () => {
+	const closed = {
+		taskId: "task-1", projectId: "proj-1", seq: 42, title: "Fix bug", status: "completed" as const,
+		by: { kind: "task" as const, taskId: "task-9", projectId: "proj-2", seq: 9, title: "Coordinate" },
+	};
+
+	it("is pushed at once, held while Focus Mode is on, and released when it ends", () => {
+		const push = vi.fn();
+		setPushMessage(push);
+		pushAgentClosedTask(closed);
+		expect(push).toHaveBeenCalledWith("agentClosedTask", closed);
+
+		push.mockClear();
+		setFocusMode(true);
+		pushAgentClosedTask(closed);
+		expect(push).not.toHaveBeenCalled();
+		setFocusMode(false);
+		expect(push).toHaveBeenCalledWith("agentClosedTask", closed);
+	});
+
+	it("is dropped when either the closed task's or the closer's project is sensitive on camera", () => {
+		const push = vi.fn();
+		setPushMessage(push);
+		for (const sensitive of ["proj-1", "proj-2"]) {
+			setStreamerPrivacy({ streamerMode: true, sensitiveProjectIds: [sensitive] });
+			pushAgentClosedTask(closed);
+		}
 		expect(push).not.toHaveBeenCalled();
 	});
 });

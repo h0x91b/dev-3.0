@@ -1,3 +1,4 @@
+import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
 import type { RPCSchema } from "electrobun/bun";
@@ -33,7 +34,7 @@ import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState
 import type { TaskPriority } from "./task-priority";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
-import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPromptImage, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessUsage } from "../harness-conversation";
+import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessUsage } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -960,6 +961,49 @@ export type AppRPCSchema = {
 			sendHarnessMessage: {
 				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
 				response: { runId: string };
+			};
+			/**
+			 * The composer's Enter while a turn may run: steered into the running turn at its next step, sent when none
+			 * runs, queued when the turn cannot take it now. Progress arrives as `harnessConversationEvent`.
+			 */
+			steerHarnessMessage: {
+				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
+				response: HarnessSteerResult;
+			};
+			/** The composer's Tab while a turn runs: the message waits in the queue and goes after the run; idle, it goes now. */
+			queueHarnessMessage: {
+				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
+				response: { id: string };
+			};
+			/** The user's own queued message, whole, to edit in place; null once it went or for another agent's message. */
+			getQueuedHarnessMessage: {
+				params: { taskId: string; projectId: string; id: string };
+				response: HarnessQueuedMessage | null;
+			};
+			/** Takes the user's own queued message out (Delete, or back into the composer) and returns it; throws once it went. */
+			takeQueuedHarnessMessage: {
+				params: { taskId: string; projectId: string; id: string };
+				response: HarnessQueuedMessage;
+			};
+			/** Rewrites the typed text of the user's own queued message; its pastes and images stay. */
+			updateQueuedHarnessMessage: {
+				params: { taskId: string; projectId: string; id: string; text: string };
+				response: { updated: true };
+			};
+			/** The queue's order: the ids named go first, in that order. */
+			reorderHarnessQueue: {
+				params: { taskId: string; projectId: string; ids: string[] };
+				response: { ok: true };
+			};
+			/** Whether the queue goes as one turn (default) or one turn per message. */
+			setHarnessQueueTogether: {
+				params: { taskId: string; projectId: string; together: boolean };
+				response: { ok: true };
+			};
+			/** Send now: steers the user's queued messages (or just `id`) into the running turn; idle, sends the queue, a held one included. */
+			flushHarnessQueue: {
+				params: { taskId: string; projectId: string; id?: string };
+				response: { ok: true };
 			};
 			/**
 			 * Answers the `ask_user` question `toolCallId` with its option `option`, taken from the host's record. False
@@ -2750,6 +2794,12 @@ export type AppRPCSchema = {
 				/** One-line, length-clamped preview of what was sent. */
 				preview: string;
 			};
+			/**
+			 * A task was completed or cancelled with no approval dialog (`--force`
+			 * self-completion, a raw socket move). Sole emitter: `pushAgentClosedTask`
+			 * in `src/bun/rpc-handlers/shared.ts`.
+			 */
+			agentClosedTask: AgentClosedTaskPayload;
 			/**
 			 * Attention signal (`dev3 attention`, or a task newly entering User
 			 * questions). Lights the red badge on the task card with a hoverable

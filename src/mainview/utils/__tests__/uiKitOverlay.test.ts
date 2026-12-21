@@ -38,4 +38,51 @@ describe("bindPopover, as the app's React wrapper uses it", () => {
 		trigger.click();
 		expect(panel.dataset.open).toBeUndefined();
 	});
+
+	it("opens clear of the box data-popover-edge names and lines up with the trigger's end under data-popover-align (review 2707 W1)", () => {
+		document.body.innerHTML = '<div id="card"><button id="t" data-popover-edge="#card" data-popover-align="end">Usage</button></div><div id="p"><button>A</button></div>';
+		const rect = (left: number, top: number, width: number, height: number) => () => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+		const card = document.getElementById("card") as HTMLDivElement;
+		const trigger = document.getElementById("t") as HTMLButtonElement;
+		const panel = document.getElementById("p") as HTMLDivElement;
+		// A composer card at the window's bottom, its trigger in the card's last row.
+		card.getBoundingClientRect = rect(300, 600, 800, 120);
+		trigger.getBoundingClientRect = rect(900, 680, 150, 32);
+		panel.getBoundingClientRect = rect(0, 0, 320, 200);
+		Object.defineProperty(window, "innerHeight", { configurable: true, value: 740 });
+		Object.defineProperty(window, "innerWidth", { configurable: true, value: 1400 });
+		const kit = createOverlayKit(window);
+		const controller = new AbortController();
+		kit.bindPopover(trigger, panel, controller.signal);
+		trigger.click();
+		// Above the whole card, not just above the trigger, so the draft stays in view.
+		expect(panel.style.top).toBe(`${600 - 8 - 200}px`);
+		expect(panel.dataset.placement).toBe("top");
+		// Right edges line up with the trigger's.
+		expect(panel.style.left).toBe(`${900 + 150 - 320}px`);
+		controller.abort();
+	});
+
+	it("opens on a roving group's tabbable member, never on a row the group took out of the tab order (review 2719 B2)", () => {
+		document.body.innerHTML = '<button id="t">Model</button><div id="p"><div role="radiogroup"><button role="radio" tabindex="-1">A</button><button role="radio" tabindex="-1">B</button><button id="c" role="radio" tabindex="0">C</button></div><a href="#x" tabindex="-1">X</a><button>More</button></div>';
+		const trigger = document.getElementById("t") as HTMLButtonElement;
+		const panel = document.getElementById("p") as HTMLDivElement;
+		const controller = new AbortController();
+		createOverlayKit(window).bindPopover(trigger, panel, controller.signal);
+		trigger.click();
+		expect(panel.dataset.open).toBe("true");
+		expect(document.activeElement).toBe(document.getElementById("c"));
+		controller.abort();
+	});
+
+	it("still opens, against the trigger, when data-popover-edge holds a selector that does not parse (review 2707 nit 3)", () => {
+		document.body.innerHTML = '<button id="t" data-popover-edge="[data-card">Usage</button><div id="p"><button>A</button></div>';
+		const trigger = document.getElementById("t") as HTMLButtonElement;
+		const panel = document.getElementById("p") as HTMLDivElement;
+		const controller = new AbortController();
+		createOverlayKit(window).bindPopover(trigger, panel, controller.signal);
+		trigger.click();
+		expect(panel.dataset.open).toBe("true");
+		controller.abort();
+	});
 });

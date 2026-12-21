@@ -5,9 +5,11 @@
 import { lstatSync, readdirSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
 import { tokensOf } from "./context-edit";
+import { base64ImageFacts } from "./image-size";
+import { type BlockFoldRecord, FOLD_ENTRY_TYPE, isBlockFoldRecord, isTopicFoldRecord, type TopicFoldRecord } from "./context-fold";
 import { EDIT_ENTRY_TYPE } from "./edit";
 import { LIMITS_ENTRY_TYPE } from "./meter";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
@@ -18,6 +20,7 @@ interface SessionEntry {
 	type: string;
 	tokensBefore?: unknown;
 	customType?: string;
+	data?: unknown;
 	targetId?: unknown;
 	replacement?: { content?: unknown } | null;
 	details?: unknown;
@@ -63,13 +66,39 @@ function textOf(content: unknown): string {
 		.join("\n\n");
 }
 
-/** A user message's images, by place and type: the bytes were cut before the parse. */
+type ImageBlock = { mimeType?: unknown; data?: unknown; [IMAGE_FACTS]?: unknown };
+
+/** What the cut left of an image's bytes, or what a small kept one says itself. */
+function factsOf(block: ImageBlock): Pick<HarnessMessageImage, "bytes" | "width" | "height"> {
+	const facts = block[IMAGE_FACTS] ?? (typeof block.data === "string" && block.data ? base64ImageFacts(block.data) : null);
+	if (!facts || typeof facts !== "object") return {};
+	const { bytes, width, height } = facts as Record<string, unknown>;
+	const count = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined);
+	const [b, w, h] = [count(bytes), count(width), count(height)];
+	return { ...(b ? { bytes: b } : {}), ...(w && h ? { width: w, height: h } : {}) };
+}
+
+/** A user message's images, by place, type, size and pixel size: the bytes were cut before the parse. */
 function imagesOf(content: unknown): HarnessMessageImage[] {
 	if (!Array.isArray(content)) return [];
 	// Indexed among every image block, as readUserMessageImage counts them.
 	return content
 		.filter((block) => block?.type === "image")
-		.flatMap((block: { mimeType?: unknown }, index) => (typeof block.mimeType === "string" ? [{ index, mimeType: block.mimeType }] : []));
+		.flatMap((block: ImageBlock, index) => (typeof block.mimeType === "string" ? [{ index, mimeType: block.mimeType, ...factsOf(block) }] : []));
+}
+
+/** The blocks the agent folded on a user message, by their records. */
+function foldsOf(records: readonly BlockFoldRecord[], content: unknown): HarnessBlockFold[] {
+	const parts: { type?: string }[] = typeof content === "string" ? [{ type: "text" }] : Array.isArray(content) ? content : [];
+	// Offsets name a place in the shown text only when it is one text block, as every prompt dev3 sends is.
+	const oneText = parts.filter((part) => part?.type === "text").length === 1;
+	return records
+		.map(({ block, summary }): HarnessBlockFold =>
+			block.kind === "image"
+				? { block: block.n, kind: "image", summary, image: parts.slice(0, block.part).filter((part) => part?.type === "image").length }
+				: { block: block.n, kind: "fenced", lines: block.lines, chars: block.chars, summary, ...(oneText ? { at: [block.start, block.end] as [number, number] } : {}) },
+		)
+		.sort((a, b) => a.block - b.block);
 }
 
 type ContentBlock = { type?: string; text?: unknown; thinking?: unknown; redacted?: unknown; id?: unknown; name?: unknown; arguments?: unknown };
@@ -183,12 +212,20 @@ function headOf(line: Line): { head: EntryHead | null; parsed?: SessionEntry } {
  * An image block's base64, in a tool result or a user's attachment: the view only names it, so it is cut before the
  * parse (review 2571 n8). Anchored to the block's type, so a tool argument named `data` survives (review 2693 W1).
  */
-const IMAGE_DATA = /("type":"image",(?:"mimeType":"[^"\\]*",)?)"data":"[A-Za-z0-9+/=]{256,}"/g;
+const IMAGE_DATA = /("type":"image",(?:"mimeType":"[^"\\]*",)?)"data":"([A-Za-z0-9+/=]{256,})"/g;
+
+/** Where the cut leaves an image's size and pixel size, read from its head first: a key no pi block has. */
+const IMAGE_FACTS = "dev3ImageFacts";
+
+const cutImageData = (_match: string, head: string, data: string) => `${head}"data":"","${IMAGE_FACTS}":${JSON.stringify(base64ImageFacts(data))}`;
+const dropImageData = (_match: string, head: string) => `${head}"data":""`;
+// Only a user's attachment shows its size; a tool result's image is never named, so its head is not decoded.
+const USER_LINE = '"role":"user"';
 
 function parseLine(line: Line, withoutImageData = false): SessionEntry | null {
 	try {
 		const text = line.whole().toString("utf8");
-		const entry = JSON.parse(withoutImageData ? text.replace(IMAGE_DATA, '$1"data":""') : text) as SessionEntry;
+		const entry = JSON.parse(withoutImageData ? text.replace(IMAGE_DATA, text.includes(USER_LINE) ? cutImageData : dropImageData) : text) as SessionEntry;
 		return entry && typeof entry.type === "string" ? entry : null;
 	} catch {
 		// A torn last line: the write in progress, or a crash mid-write.
@@ -326,6 +363,20 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 	// dev3's own record beside the session; a subagent's folder has none. Read once, on the first reply.
 	let thinkingTimes: ThinkingTimes | undefined;
 	const timesOf = () => (thinkingTimes ??= readThinkingTimes(dirname(file)));
+	// Its block folds by user message: each record is written after its target, so the walk meets it first.
+	const blockFolds = new Map<string, BlockFoldRecord[]>();
+	// Its topic folds by carrier, and which topic each folded entry went into: the newest fold wins.
+	const topics = new Map<string, TopicFoldRecord>();
+	const topicOf = new Map<string, string>();
+	const markTopic = (message: HarnessTranscriptMessage) => {
+		const topic = topicOf.get(message.id);
+		if (topic === undefined) return;
+		message.topic = topic;
+		const record = topic === message.id ? topics.get(topic) : undefined;
+		if (record && message.role === "user") {
+			message.topicFold = { messages: record.entries.length, userMessages: record.userMessages, kept: record.keep.length, done: record.done, decided: record.decided, open: record.open, freedTokens: record.freedTokens };
+		}
+	};
 	for await (const line of linesFromEnd(file)) {
 		const { head, parsed } = headOf(line);
 		// The session header is the tree's root, never a leaf; pi's own index skips it too.
@@ -333,6 +384,17 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 		if (wanted !== undefined && head.id !== wanted) continue;
 		wanted = head.parentId;
 		const limitsEntry = head.type === "custom" && line.whole().includes(`"${LIMITS_ENTRY_TYPE}"`) && (parsed ?? parseLine(line, true))?.customType === LIMITS_ENTRY_TYPE;
+		const foldEntry = head.type === "custom" && line.whole().includes(`"${FOLD_ENTRY_TYPE}"`) ? (parsed ?? parseLine(line, true)) : null;
+		if (foldEntry?.customType === FOLD_ENTRY_TYPE) {
+			if (isBlockFoldRecord(foldEntry.data)) blockFolds.set(foldEntry.data.target, [...(blockFolds.get(foldEntry.data.target) ?? []), foldEntry.data]);
+			if (isTopicFoldRecord(foldEntry.data)) {
+				// Newest first: an older fold from the same message must not overwrite it (review 2728 W2).
+				if (!topics.has(foldEntry.data.from)) topics.set(foldEntry.data.from, foldEntry.data);
+				for (const id of foldEntry.data.entries) if (!topicOf.has(id)) topicOf.set(id, foldEntry.data.from);
+			}
+			if (wanted === null) break;
+			continue;
+		}
 		if (head.type === "model_change" || head.type === "thinking_level_change" || limitsEntry) {
 			if (wanted === null) break;
 			continue;
@@ -359,10 +421,16 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 		} else if (head.type === "message" && (head.role === undefined || head.role === "user" || head.role === "assistant")) {
 			const entry = parsed ?? parseLine(line, true);
 			const message = entry ? toMessage(entry, results, timesOf) : null;
-			if (message?.role === "assistant" && contextEdits.agentEdit(head.id)?.replacement === null) message.dropped = true;
+			// A reply folded into a topic shows the topic's one marker, not a "dropped" line of its own.
+			if (message?.role === "assistant" && contextEdits.agentEdit(head.id)?.replacement === null && !topicOf.has(head.id)) message.dropped = true;
+			if (message) markTopic(message);
 			if (entry?.message?.role === "assistant") contextEdits.passReply();
 			if (message) newestFirst.push(message);
-			if (message?.role === "user") childUser = message;
+			if (message?.role === "user") {
+				const folds = blockFolds.get(head.id);
+				if (folds) message.folds = foldsOf(folds, entry?.message?.content);
+				childUser = message;
+			}
 			if (newestFirst.length >= limit) {
 				if (message?.role !== "user" || wanted === null) return page(wanted !== null);
 				fullPage = true;
@@ -377,7 +445,10 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 		} else if (head.type === "custom_message") {
 			const entry = parsed ?? parseLine(line, true);
 			const approval = entry ? toApproval(entry) : null;
-			if (approval) newestFirst.push(approval);
+			if (approval) {
+				markTopic(approval);
+				newestFirst.push(approval);
+			}
 			if (newestFirst.length >= limit) return page(wanted !== null);
 		}
 		if (wanted === null) break;
@@ -446,7 +517,8 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 			if (typeof entry?.targetId === "string") contextEdits.edit(entry.targetId, entry.replacement ? entry.replacement.content : null);
 		} else {
 			const edit = contextEdits.agentEdit(head.id);
-			if (edit) usage.freedTokens += Math.max(0, tokensOf(parseLine(line)?.message?.content) - (edit.replacement === null ? 0 : tokensOf(edit.replacement)));
+			// Image bytes are cut: the count sizes an image by its block, and a folded user message may carry megabytes of them.
+			if (edit) usage.freedTokens += Math.max(0, tokensOf(parseLine(line, true)?.message?.content) - (edit.replacement === null ? 0 : tokensOf(edit.replacement)));
 			if (head.type === "message" && head.role === "assistant") contextEdits.passReply();
 		}
 		if (SPENDING_ENTRIES.has(head.type) && line.whole().includes('"usage"')) {

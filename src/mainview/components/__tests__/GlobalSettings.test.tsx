@@ -1,3 +1,4 @@
+// dev3-test: real-locales (reads non-English dictionaries; see src/mainview/i18n/test-dictionaries.ts)
 import { syncGlobalSettingsCache } from "../../global-settings-cache";
 import { setHiddenControlsForTests } from "../../hidden-controls";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -1069,6 +1070,24 @@ describe("GlobalSettings", () => {
 
 			expect(document.getElementById("settings-category-title")).toHaveTextContent("Terminal");
 			expect(screen.getByRole("slider", { name: "Terminal scroll speed" })).toHaveValue("2");
+		});
+
+		it("lists the dev3 response style only while Own harness is on, so a result never leads to a hidden row", async () => {
+			const user = userEvent.setup();
+			setupMocks();
+			const { unmount } = renderGlobalSettings();
+			await waitForLoad();
+			await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "response style");
+			expect(screen.queryByRole("button", { name: /Response style/ })).not.toBeInTheDocument();
+			unmount();
+
+			setupMocks(mockAgents, { ...mockGlobalSettings, experimentalOwnHarness: true });
+			renderGlobalSettings();
+			await waitForLoad();
+			await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "response style");
+			await user.click(screen.getByRole("button", { name: /Response style/ }));
+			expect(document.getElementById("settings-category-title")).toHaveTextContent("Agents");
+			expect(screen.getByRole("radiogroup", { name: "Response style" })).toBeInTheDocument();
 		});
 
 		it("matches Russian setting copy", async () => {

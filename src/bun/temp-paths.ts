@@ -47,8 +47,9 @@ export function clearSetupExitCode(taskId: string): void {
 	rmSync(setupExitCodePath(taskId), { force: true });
 }
 
-/** Same for an OpenCode V2 setup's success marker and recorded agent pane. */
+/** Drop setup markers and the recorded OpenCode agent pane on a new launch. */
 export function clearSetupHandoff(taskId: string): void {
 	rmSync(setupSuccessPath(taskId), { force: true });
+	rmSync(dev3TaskTempPath(taskId, "setup-rerun-ready"), { force: true });
 	rmSync(setupAgentPanePath(taskId), { force: true });
 }

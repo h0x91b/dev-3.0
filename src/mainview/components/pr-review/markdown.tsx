@@ -21,7 +21,10 @@ import { parseRefUri } from "../../../shared/task-refs";
 import { parsePathRefUri, pathRefUri } from "../../../shared/path-refs";
 import { GitHubRefLink, PathLink, TaskRefLink, TaskRefScopeContext } from "../TaskRefText";
 import { useHarnessCodeRenderers } from "../../harness-slots/markdown-blocks";
+import { INLINE_BLOCK_RENDERER } from "../../harness/inline-blocks/InlineUiBlock";
 import { parseGitHubRef } from "../../../shared/github-refs";
+import { ReplyCell, ReplyTable, replyCodePre } from "./reply-blocks";
+import { replyCodeHighlighter } from "./reply-syntax";
 
 const mermaidPlugin = createMermaidPlugin();
 const plugins = { mermaid: mermaidPlugin };
@@ -246,6 +249,8 @@ interface MarkdownContentProps {
 	/** Extension renderers for fenced code (`harnessMarkdownBlocks`); `codeRenderersKey` changes with the set. */
 	codeRenderers?: CustomRenderer[];
 	codeRenderersKey?: string;
+	/** An agent's reply: every fence gets a header with its language and Copy, a wide table scrolls in its frame. */
+	codeFrames?: boolean;
 }
 
 /** Lines the header and delimiter rows take before the first body row. */
@@ -264,10 +269,16 @@ export function MarkdownContent({
 	gatedImages = false,
 	codeRenderers,
 	codeRenderersKey = "",
+	codeFrames = false,
 }: MarkdownContentProps) {
 	const lineOffset = sourceLines?.lineOffset ?? null;
 	const commentedLines = sourceLines?.commentedLines ?? null;
 	const rowSignature = tableRows?.join(",") ?? "";
+	// An agent's reply: extension fence renderers, and in framed replies the theme-token syntax highlighter.
+	const replyPlugins = useMemo(
+		() => (codeRenderers || codeFrames ? { ...(codeRenderers && { renderers: codeRenderers }), ...(codeFrames && { code: replyCodeHighlighter }) } : undefined),
+		[codeRenderersKey, codeFrames],
+	);
 	const components = useMemo<Components>(() => ({
 		...(lineOffset === null ? {} : createSourceLineComponents(lineOffset, commentedLines)),
 		...(tableRows && {
@@ -309,7 +320,12 @@ export function MarkdownContent({
 		),
 		input: ({ node: _node, ...props }) => <input {...props} disabled />,
 		strong: ({ node: _node, ...props }) => <strong {...props} />,
-	}), [imageBaseDir, imageRootDir, lineOffset, commentedLines, rowSignature, taskText, gatedImages]);
+		...(codeFrames && {
+			pre: replyCodePre(new Set(codeRenderers?.flatMap((renderer) => renderer.language) ?? [])),
+			table: ReplyTable,
+			td: ReplyCell,
+		}),
+	}), [imageBaseDir, imageRootDir, lineOffset, commentedLines, rowSignature, taskText, gatedImages, codeFrames, codeRenderersKey]);
 
 	// Streamdown's memo comparator ignores `components`, so a changed set of
 	// commented lines or table row kinds only repaints through the key.
@@ -319,7 +335,7 @@ export function MarkdownContent({
 
 	return (
 		<Streamdown
-			key={`${rendererConfig.theme}:${isDocument}:${taskText}:${gatedImages}:${codeRenderersKey}:${imageBaseDir ?? ""}:${imageRootDir ?? ""}:${lineOffset ?? ""}:${commentedSignature}:${rowSignature}`}
+			key={`${rendererConfig.theme}:${isDocument}:${taskText}:${gatedImages}:${codeFrames}:${codeRenderersKey}:${imageBaseDir ?? ""}:${imageRootDir ?? ""}:${lineOffset ?? ""}:${commentedSignature}:${rowSignature}`}
 			mode={streaming ? "streaming" : "static"}
 			isAnimating={streaming}
 			dir="auto"
@@ -327,7 +343,8 @@ export function MarkdownContent({
 			// outranks the stylesheet — a document needs its own top margins to put
 			// more air above a heading than below it, so it opts out.
 			// A task description keeps Streamdown's default block rhythm (`space-y-4`).
-			className={isDocument ? "dev3-md-doc" : taskText ? undefined : "space-y-0"}
+			// An agent's reply sets its blocks 10px apart, as the conversation mockup does.
+			className={isDocument ? "dev3-md-doc" : codeFrames ? "space-y-2.5" : taskText ? undefined : "space-y-0"}
 			components={components}
 			controls={false}
 			lineNumbers={false}
@@ -338,7 +355,7 @@ export function MarkdownContent({
 			allowedTags={allowedTags}
 			// Mermaid in an agent's reply stays code: its labels and shapes can load images on view (review 2572 B2).
 			// An extension's fence renderer is full trust and does its own drawing (docs/extensions.md).
-			plugins={gatedImages ? (codeRenderers ? { renderers: codeRenderers } : undefined) : plugins}
+			plugins={gatedImages ? replyPlugins : plugins}
 			mermaid={gatedImages ? undefined : { config: rendererConfig.mermaid, errorComponent: MermaidSourceFallback }}
 			remarkPlugins={taskText ? taskTextRemarkPlugins : isDocument ? documentRemarkPlugins : commentRemarkPlugins}
 		>
@@ -414,11 +431,13 @@ export function HarnessReplyMarkdown({
 		return <HarnessReplyMarkdown body={String(nested ?? "")} projectId={projectId} taskId={taskId} extensionBlocks={false} />;
 	}, [projectId, taskId]);
 	const code = useHarnessCodeRenderers(projectId, taskId, Nested, extensionBlocks);
+	// ```dev3 is dev3's own inline UI block: always first, so no extension can take the language.
+	const renderers = useMemo(() => [INLINE_BLOCK_RENDERER, ...(code.renderers ?? [])], [code.renderers]);
 	return (
 		<TaskRefScopeContext.Provider value={scope}>
 			<ReplyImagesContext.Provider value={images}>
-				<div className="dev3-pr-md dev3-task-desc-md min-w-0 text-sm leading-relaxed text-fg" data-testid="harness-reply-markdown">
-					<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} gatedImages codeRenderers={code.renderers} codeRenderersKey={code.key} />
+				<div className="dev3-pr-md dev3-task-desc-md dev3-reply-md min-w-0 text-sm leading-relaxed text-fg" data-testid="harness-reply-markdown">
+					<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} gatedImages codeFrames codeRenderers={renderers} codeRenderersKey={`dev3:${code.key}`} />
 				</div>
 			</ReplyImagesContext.Provider>
 		</TaskRefScopeContext.Provider>

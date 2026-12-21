@@ -55,7 +55,8 @@ describe("conversation items as dock tabs", () => {
 		expect(getTaskDock("t1").active).toBe(itemPanelId("t1", "call-1"));
 		expect(screen.getByRole("tab", { name: "bash · npm test" }).getAttribute("aria-selected")).toBe("true");
 		const panel = screen.getByTestId("harness-item-panel");
-		expect(panel.textContent).toContain("$ npm test");
+		// The heading carries a one-line command whole; the tab adds no second "$ npm test" copy.
+	expect(panel.textContent).toContain("npm test");
 		expect(within(panel).getByTestId("harness-tool-output").textContent).toBe("all green");
 		expect(row("call-1").getAttribute("aria-current")).toBe("true");
 		expect(row("call-1").hasAttribute("aria-expanded")).toBe(false);
@@ -161,7 +162,7 @@ describe("conversation items as dock tabs", () => {
 		fireEvent.click(row("call-1"));
 		const panel = screen.getByTestId("harness-item-panel");
 		expect(within(panel).getByTestId("harness-tool-output").textContent).toBe("⟨U+202E⟩esrever");
-		expect(panel.textContent).toContain("$ cat ⟨U+202E⟩txt.exe");
+		expect(panel.textContent).toContain("cat ⟨U+202E⟩txt.exe");
 		expect(panel.textContent).not.toContain("\u202E");
 		fireEvent.click(row("call-5"));
 		screen.getByRole("tab", { name: "gr⟨U+202E⟩ep" });

@@ -307,9 +307,9 @@ describe("images the user attached (A1)", () => {
 		]);
 		const messages = await readHarnessTranscript(dir, SESSION);
 		expect(messages.map((message) => (message.role === "user" ? { text: message.text, images: message.images } : null))).toEqual([
-			{ text: "Look\n\nand this", images: [{ index: 0, mimeType: "image/png" }, { index: 1, mimeType: "image/jpeg" }] },
+			{ text: "Look\n\nand this", images: [{ index: 0, mimeType: "image/png", bytes: 3008 }, { index: 1, mimeType: "image/jpeg", bytes: 3008 }] },
 			null,
-			{ text: "", images: [{ index: 0, mimeType: "image/png" }] },
+			{ text: "", images: [{ index: 0, mimeType: "image/png", bytes: 3008 }] },
 		]);
 		expect(JSON.stringify(messages)).not.toContain(png.slice(0, 64));
 	});
@@ -317,8 +317,24 @@ describe("images the user attached (A1)", () => {
 	it("indexes images among every image block, as the reader counts them, so one without a type never shifts the rest (review 2693 n3)", async () => {
 		const dir = session([header, user("u1", null, [{ type: "text", text: "Look" }, image(), { type: "image", data: png }, image(png, "image/jpeg")])]);
 		const [message] = await readHarnessTranscript(dir, SESSION);
-		expect(message.role === "user" && message.images).toEqual([{ index: 0, mimeType: "image/png" }, { index: 2, mimeType: "image/jpeg" }]);
+		expect(message.role === "user" && message.images).toEqual([{ index: 0, mimeType: "image/png", bytes: 3008 }, { index: 2, mimeType: "image/jpeg", bytes: 3008 }]);
 		expect(await readUserMessageImage(dir, SESSION, "u1", 2)).toBe(`data:image/jpeg;base64,${png}`);
+	});
+
+	it("tells each image's size and pixel size from its head, cut or kept, and never a size for bytes it cannot place", async () => {
+		const ihdr = Buffer.alloc(8);
+		ihdr.writeUInt32BE(1440, 0);
+		ihdr.writeUInt32BE(900, 4);
+		const real = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), Buffer.from("IHDR"), ihdr, Buffer.alloc(5000, 1)]).toString("base64");
+		const small = Buffer.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 32, 0, 16, 0]).toString("base64");
+		const dir = session([header, user("u1", null, [image(real), image(small, "image/gif"), image("AAAA".repeat(100))])]);
+		const [message] = await readHarnessTranscript(dir, SESSION);
+		expect(message.role === "user" && message.images).toEqual([
+			{ index: 0, mimeType: "image/png", bytes: 5024, width: 1440, height: 900 },
+			{ index: 1, mimeType: "image/gif", bytes: 10, width: 32, height: 16 },
+			{ index: 2, mimeType: "image/png", bytes: 300 },
+		]);
+		expect(JSON.stringify(message)).not.toContain(real.slice(0, 64));
 	});
 
 	it("reads a user message's text and time for the paste reader, and nothing else's", async () => {
@@ -364,6 +380,20 @@ describe("images the user attached (A1)", () => {
 		expect(await readUserMessageImage(dir, SESSION, "r1", 0)).toBeNull();
 		expect(await readUserMessageImage(dir, SESSION, "gone", 0)).toBeNull();
 		expect(await readUserMessageImage(dir, "dev3-none", "u1", 0)).toBeNull();
+	});
+});
+
+describe("toolResultView: the whole text's line count (parity slice 7)", () => {
+	const result = (text: string) => ({ content: [{ type: "text", text }] });
+	it("counts the lines of a text it clips, before and after the transcript budget shortens it, and adds nothing to a short one", () => {
+		const long = Array.from({ length: 2_000 }, (_, i) => `line ${i}`).join("\n");
+		const view = toolResultView(result(long), false, { toolName: "read" });
+		expect(view.lines).toBe(2_000);
+		expect(toolResultView(result("a\nb\n"), false, { toolName: "read" }).lines).toBeUndefined();
+		const short = toolResultView(result(Array.from({ length: 300 }, (_, i) => `l${i}`).join("\n")), false, { toolName: "read" });
+		expect(short.lines).toBeUndefined();
+		const [fitted] = fitTranscriptBudget([{ id: "a", at: "", role: "assistant", blocks: [{ kind: "tool", id: "t", name: "read", args: {}, result: short }] }], 0);
+		expect(fitted.role === "assistant" && fitted.blocks[0].kind === "tool" && fitted.blocks[0].result?.lines).toBe(300);
 	});
 });
 
@@ -547,17 +577,22 @@ describe("toolResultView: a subagent's summary (H9 slice 4)", () => {
 			label: "scan⟨U+202E⟩logs",
 			role: "scout",
 			model: "fake⟨U+202E⟩/m",
+			modelLabel: null,
 			outcome: "settled",
 			usage: details.usage,
 			durationMs: 1200,
 			notRun: 2,
 		});
+		// The display name and tool count, when the child's result carries them; a bad count reads as none.
+		expect(toolResultView(result({ modelLabel: "Haiku\u202E 5.5", toolCalls: 3 }), false, { toolName: "subagent" }).subagent).toMatchObject({ modelLabel: "Haiku⟨U+202E⟩ 5.5", toolCalls: 3 });
+		expect(toolResultView(result({ toolCalls: -2 }), false, { toolName: "subagent" }).subagent).toMatchObject({ toolCalls: 0 });
 		expect(toolResultView(result({ role: "root", outcome: "won", model: 7, label: "", durationMs: -4, notRun: "x", usage: { input: "9", cost: Number.NaN, billing: "card" } }), false, { toolName: "subagent" }).subagent).toEqual({
 			subagentId: "run-1:sub:2",
 			cardId: "run-1:sub:2",
 			label: "subagent",
 			role: "worker",
 			model: null,
+			modelLabel: null,
 			outcome: "error",
 			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" },
 			durationMs: 0,
@@ -851,6 +886,36 @@ describe("the agent's own context edits (H10c)", () => {
 		expect(dropped).toBe(true);
 		// The 100-token result goes with its reply.
 		expect(freed).toBeGreaterThanOrEqual(100);
+	});
+});
+
+describe("a topic folded again from the same message (review 2728 W2)", () => {
+	const edit = (id: string, parentId: string, targetId: string, replacement: string | null) =>
+		JSON.stringify({ type: "context_edit", id, parentId, timestamp: at(4), targetId, replacement: replacement === null ? null : { content: [{ type: "text", text: replacement }] } });
+	const fold = (id: string, parentId: string, entries: string[], done: string) =>
+		JSON.stringify({ type: "custom", id, parentId, timestamp: at(4), customType: "dev3-context-fold", data: { kind: "topic", from: "u1", entries, keep: [], done, decided: "", open: "", userMessages: entries.filter((e) => e.startsWith("u")).length, freedTokens: 10 } });
+
+	it("shows the newest fold on the marker, with every message it covers", async () => {
+		const messages = await readHarnessTranscript(
+			session([
+				header,
+				user("u1", null, "One"),
+				assistant("a1", "u1", [{ type: "text", text: "first" }]),
+				user("u2", "a1", "Two"),
+				assistant("a2", "u2", [{ type: "text", text: "second" }]),
+				edit("e1", "a2", "u1", "[Topic folded]"),
+				edit("e2", "e1", "a1", null),
+				fold("f1", "e2", ["u1", "a1"], "older"),
+				edit("e3", "f1", "u2", null),
+				edit("e4", "e3", "a2", null),
+				fold("f2", "e4", ["u1", "a1", "u2", "a2"], "newer"),
+				user("u3", "f2", "Three"),
+			]),
+			SESSION,
+		);
+		const head = messages.find((message) => message.id === "u1");
+		expect(head?.role === "user" && head.topicFold).toMatchObject({ messages: 4, userMessages: 2, done: "newer" });
+		expect(messages.filter((message) => message.topic === "u1").map((message) => message.id)).toEqual(["u1", "a1", "u2", "a2"]);
 	});
 });
 

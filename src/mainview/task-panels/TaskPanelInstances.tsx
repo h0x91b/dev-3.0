@@ -7,6 +7,7 @@ import { SlotErrorBoundary } from "../plugins/SlotHost";
 import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
 import { closeTaskPanel, dockedPanelIds, getTaskDockPinnedSeat, getTaskDocks, resolveActiveTab, getTaskDockSeat, getTaskDockSeatsVersion, isTaskDockAway, subscribeTaskDocks } from "./dock-store";
 import { getTaskPanelsRegistry, type TaskPanelDef, type TaskPanelPresentation } from "./registry";
+import type { TaskInlineDiffRequest } from "../components/task-inline-diff";
 
 function presentationOf(taskId: string, panelId: string, active: string | null, floating: boolean): { presentation: TaskPanelPresentation; seat: HTMLElement | null } {
 	if (floating) return { presentation: "floating", seat: null };
@@ -19,7 +20,7 @@ function presentationOf(taskId: string, panelId: string, active: string | null, 
 	return { presentation: active === panelId ? "docked" : "inactive", seat };
 }
 
-function PanelInstance({ taskId, task, project, entry, presentation, seat, parking }: {
+function PanelInstance({ taskId, task, project, entry, presentation, seat, parking, openDiff }: {
 	taskId: string;
 	task: Task | undefined;
 	project: Project | undefined;
@@ -27,6 +28,7 @@ function PanelInstance({ taskId, task, project, entry, presentation, seat, parki
 	presentation: TaskPanelPresentation;
 	seat: HTMLElement | null;
 	parking: HTMLElement;
+	openDiff?: (request: TaskInlineDiffRequest) => void;
 }) {
 	// One element for the instance's whole life, moved between the dock and the
 	// parking lot: React never sees its portal container change, so the panel
@@ -50,7 +52,7 @@ function PanelInstance({ taskId, task, project, entry, presentation, seat, parki
 	return createPortal(
 		<SlotErrorBoundary slot="taskPanels" resetKey={panelId} fallback={() => (isBuiltinItem(panelId) ? <PanelCrashed onClose={() => closeTaskPanel(taskId, panelId)} /> : <DropPanel taskId={taskId} panelId={panelId} />)}>
 			<CordisContext.Provider value={entry.ctx}>
-				<Component ctx={entry.ctx} taskId={taskId} task={task} project={project} presentation={presentation} close={() => closeTaskPanel(taskId, panelId)} />
+				<Component ctx={entry.ctx} taskId={taskId} task={task} project={project} presentation={presentation} close={() => closeTaskPanel(taskId, panelId)} openDiff={openDiff} />
 			</CordisContext.Provider>
 		</SlotErrorBoundary>,
 		host,
@@ -87,7 +89,13 @@ function DropPanel({ taskId, panelId }: { taskId: string; panelId: string }) {
  * workspace pane only offers a seat (`TaskDock`); a panel whose task has no seat
  * waits hidden in the parking lot, still mounted.
  */
-export default function TaskPanelInstances({ tasks, projects = [] }: { tasks: readonly Task[]; projects?: readonly Project[] }) {
+export default function TaskPanelInstances({ tasks, projects = [], diffTaskId, onOpenDiff }: {
+	tasks: readonly Task[];
+	projects?: readonly Project[];
+	/** The task whose inline diff can open now (the route's), and how to open it. */
+	diffTaskId?: string | null;
+	onOpenDiff?: (request: TaskInlineDiffRequest) => void;
+}) {
 	const registry = getTaskPanelsRegistry();
 	const entries = useSyncExternalStore(registry.subscribe, registry.list);
 	const docks = useSyncExternalStore(subscribeTaskDocks, getTaskDocks);
@@ -115,7 +123,7 @@ export default function TaskPanelInstances({ tasks, projects = [] }: { tasks: re
 			if (!entry) continue;
 			const { presentation, seat } = presentationOf(taskId, panelId, active, dock.floating.includes(panelId));
 			instances.push(
-				<PanelInstance key={`${taskId}\u0000${panelId}`} taskId={taskId} task={task} project={project} entry={entry} presentation={presentation} seat={seat} parking={parking} />,
+				<PanelInstance key={`${taskId}\u0000${panelId}`} taskId={taskId} task={task} project={project} entry={entry} presentation={presentation} seat={seat} parking={parking} openDiff={taskId === diffTaskId ? onOpenDiff : undefined} />,
 			);
 		}
 	}

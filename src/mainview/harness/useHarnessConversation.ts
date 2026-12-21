@@ -6,9 +6,11 @@ import type {
 	HarnessConversation,
 	HarnessConversationEvent,
 	HarnessToolResult,
+	HarnessTurnStats,
 	HarnessUserPart,
 } from "../../shared/harness-conversation";
 import { api } from "../rpc";
+import { pendingDecisions, publishDecisionCount } from "./decision-count";
 
 /** A streamed block: a tool's output and result live in the tools overlay, keyed by its call id. */
 export type HarnessLiveBlock = Exclude<HarnessBlock, { kind: "tool" }> | Omit<Extract<HarnessBlock, { kind: "tool" }>, "result">;
@@ -31,6 +33,25 @@ export interface HarnessLiveTurn {
 	compact?: boolean;
 	/** The user's edit: the stored message it replaces, hidden with everything after it while the turn runs. */
 	replaces?: string;
+	/** Messages the user steered into it that pi took in, each after the blocks streamed before it. */
+	steers?: HarnessLiveSteer[];
+}
+
+/** A steer the running turn took in: it shows between the blocks, where the agent read it. */
+export interface HarnessLiveSteer {
+	id: string;
+	/** How many of the turn's blocks streamed before it. */
+	after: number;
+	prompt: string;
+	parts?: HarnessUserPart[];
+	images?: number;
+	at: string;
+}
+
+/** A delivered steer joins the live turn once, after what streamed so far; the next block starts after it. */
+export function addSteer(turn: HarnessLiveTurn, steer: Omit<HarnessLiveSteer, "after">): HarnessLiveTurn {
+	if (turn.steers?.some((known) => known.id === steer.id)) return turn;
+	return { ...turn, open: false, steers: [...(turn.steers ?? []), { ...steer, after: turn.blocks.length }] };
 }
 
 /** What the pushes said about one tool call: its running output, then its result. */
@@ -51,6 +72,17 @@ export function endThinking(turn: HarnessLiveTurn, durationMs: number): HarnessL
 	const last = turn.blocks[turn.blocks.length - 1];
 	if (last?.kind !== "thinking") return turn;
 	return { ...turn, blocks: [...turn.blocks.slice(0, -1), { ...last, durationMs: (last.durationMs ?? 0) + durationMs }] };
+}
+
+/**
+ * The running turn's numbers as the host last pushed them, and when they arrived (`performance.now()`): the live clock
+ * ticks on from there, never from a wall-clock start, so a remote browser with a skewed clock still shows the right time.
+ */
+export interface HarnessLiveStats {
+	runId: string;
+	/** Null until the host's first push: the turn has just started. */
+	stats: HarnessTurnStats | null;
+	receivedAt: number;
 }
 
 export interface HarnessTurnEnd {
@@ -80,6 +112,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 	const [live, setLive] = useState<HarnessLiveTurn | null>(null);
 	const [ended, setEnded] = useState<HarnessTurnEnd | null>(null);
 	const [tools, setTools] = useState<Record<string, HarnessToolLive>>({});
+	const [liveStats, setLiveStats] = useState<HarnessLiveStats | null>(null);
 	const generation = useRef(0);
 
 	const reload = useCallback(async () => {
@@ -96,6 +129,10 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			});
 			// Results are in the transcript now; only a running turn's tools still need the overlay.
 			if (!conversation.runningRunId) setTools({});
+			const { runningRunId, runningStats } = conversation;
+			setLiveStats((current) =>
+				!runningRunId ? null : current?.runId === runningRunId && current.stats ? current : { runId: runningRunId, stats: runningStats ?? null, receivedAt: performance.now() },
+			);
 		} catch (error) {
 			if (mine === generation.current) setState({ status: "failed", error: String((error as Error)?.message ?? error) });
 		}
@@ -106,6 +143,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		setLive(null);
 		setEnded(null);
 		setTools({});
+		setLiveStats(null);
 		void reload();
 	}, [reload]);
 
@@ -115,6 +153,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			if (event.projectId !== projectId || event.taskId !== taskId) return;
 			if (event.kind === "turn-started") {
 				setEnded(null);
+				setLiveStats({ runId: event.runId, stats: null, receivedAt: performance.now() });
 				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), ...(event.images ? { images: event.images } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}) });
 				return;
 			}
@@ -124,7 +163,12 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				void reload();
 				return;
 			}
+			if (event.kind === "turn-stats") {
+				setLiveStats({ runId: event.runId, stats: event.stats, receivedAt: performance.now() });
+				return;
+			}
 			if (event.kind === "restarted") {
+				setLiveStats(null);
 				setLive(null);
 				setEnded(null);
 				setTools({});
@@ -137,8 +181,13 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				return;
 			}
 			if (event.kind === "queued") {
-				const queued = event.count;
-				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, queued } } : current));
+				const { count: queued, queue } = event;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, queued, queue } } : current));
+				return;
+			}
+			if (event.kind === "steer-delivered") {
+				const steer = { id: event.steerId, prompt: event.prompt, at: event.at, ...(event.parts ? { parts: event.parts } : {}), ...(event.images ? { images: event.images } : {}) };
+				setLive((current) => (current && current.runId === event.runId ? addSteer(current, steer) : current));
 				return;
 			}
 			// A tool the view first met in the transcript (opened while it ran) is updated through the overlay too.
@@ -163,6 +212,11 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		return () => window.removeEventListener(HARNESS_EVENT, onEvent);
 	}, [projectId, taskId, reload]);
 
+	// The dock tab and the Show pill count what waits on the user while no Session panel is on screen.
+	useEffect(() => {
+		if (state.status === "ready") publishDecisionCount(taskId, pendingDecisions(state.conversation));
+	}, [state, taskId]);
+
 	const setModel = useCallback(
 		async (model: HarnessModelRef | null) => {
 			const composer = await api.request.setHarnessModel({ projectId, taskId, model });
@@ -179,5 +233,5 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		[projectId, taskId],
 	);
 
-	return { state, live, tools, ended, reload, setModel, setThinkingLevel };
+	return { state, live, tools, ended, liveStats, reload, setModel, setThinkingLevel };
 }

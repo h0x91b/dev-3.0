@@ -26,6 +26,7 @@ import { readTaskTerminalBackendState, switchTaskTerminalBackend } from "../task
 import { armLaunchAfter, clearLaunchAfter, launchAfterRefusal, prerequisiteRefusal, writeLaunchAfter } from "../launch-after";
 import { addDependencies, planDependencyChange, writeDependencyPlan } from "../task-dependencies";
 import { dependencyInfo, indexDependencies, summarizeDependencies, type DependencyBoard, type TaskDependencyInfo } from "../../shared/task-dependencies";
+import { announceClosedWithoutDialog } from "./closed-without-dialog";
 import { approvalStatusOf, launchSuggestionRequested, launcherHandoffNote, requestAgentLaunchApproval, requestDestructiveApproval, resolveLaunchSuggestion } from "./approvals";
 import { log, type Handler, withSenderVariant } from "./shared";
 import { findByIdPrefix, findTaskByRef, parseSeqRef, resolveAgentMessageSource, resolveRequesterTask, resolveTaskAcrossProjects, resolveTaskFromParams, resumeAccountParam, scopedTaskNotFoundError, senderRequester, sourceTaskProjectId, taskMatchesSeqRef, taskNotFoundError, withArchivedHistory, withEpic, withOriginParent, withSenderAgent } from "./task-resolution";
@@ -798,6 +799,8 @@ export const taskHandlers: Record<string, Handler> = {
 			// A bulk move into Your Review / Has Questions chimes once, not per task.
 			...soundBatchField(params),
 		});
+		// The approval detour lives in the CLI; a raw socket move to a terminal status skips it.
+		if (task.status !== moved.status) await announceClosedWithoutDialog(params, moved);
 		return openDependencies.length && moved.status !== "todo" ? { ...moved, startedBlockedBy: openDependencies } : moved;
 	})),
 

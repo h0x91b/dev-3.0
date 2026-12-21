@@ -8,7 +8,7 @@ import { tmux, DEFAULT_TMUX_SOCKET, TmuxError, devServerSessionName, devServerSe
 import { buildWindowEntries } from "../../tmux/window-nav";
 import { log } from "../shared-pure";
 import { collectDevServerTreePids, reapDevServerTree } from "./dev-servers";
-import { markMainHalfManual, reapplyMainHalfLayout } from "../../main-half-layout";
+import { markTmuxMainHalfManual, reapplyMainHalfLayout } from "../../main-half-layout";
 import { handlePaneExited } from "./task-launch";
 import { findTaskAcrossProjects } from "./task-state";
 import { quoteSelectionIntoAgentPane } from "../../selection-quote";
@@ -281,7 +281,7 @@ export async function tmuxAction(params: { taskId: string; action: "splitH" | "s
 
 	if (USER_LAYOUT_ACTIONS.has(params.action)) {
 		const { task } = await findTaskAcrossProjects(params.taskId);
-		if (task) await markMainHalfManual(task, socket);
+		if (task) await markTmuxMainHalfManual(task, socket);
 	}
 
 	// Remove killed pane from sessionState

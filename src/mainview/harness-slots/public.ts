@@ -3,6 +3,7 @@ import type { Locale } from "../i18n";
 import { ALL_LOCALES } from "../i18n/types";
 import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import type { CommandTitle } from "../commands/public";
+import { INLINE_BLOCK_LANGUAGE } from "../harness/inline-blocks/language";
 
 /**
  * The public contract of the dev3-conversation slots (extension API 1.3.0): what an extension registers into
@@ -97,6 +98,8 @@ export interface HarnessPanelDef {
 const LANGUAGE = /^[a-z0-9][a-z0-9+#._-]{0,31}$/;
 const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
 const MAX_NAMES = 32;
+/** dev3's own inline UI block: the reply draws it, and no extension may take the language. */
+export const RESERVED_LANGUAGES: ReadonlySet<string> = new Set([INLINE_BLOCK_LANGUAGE]);
 /** The question card takes the user's answer: no extension may draw over it. */
 export const NEVER_RENDERED_TOOLS: ReadonlySet<string> = new Set(["ask_user"]);
 
@@ -123,7 +126,10 @@ function needsFunction(id: unknown, field: string, value: unknown): void {
 export function toMarkdownBlockItem(def: HarnessMarkdownBlockDef): HarnessMarkdownBlockDef {
 	const { id, languages, order, render } = (def ?? {}) as Partial<HarnessMarkdownBlockDef>;
 	needsFunction(id, "render(block)", render);
-	return Object.freeze({ id: id as string, languages: names(id, "languages", languages, LANGUAGE, (name) => name.toLowerCase()), order: finiteOrder(id, order), render: render! });
+	const list = names(id, "languages", languages, LANGUAGE, (name) => name.toLowerCase());
+	const reserved = list.find((name) => RESERVED_LANGUAGES.has(name));
+	if (reserved) throw new Error(`"${String(id)}" lists ${JSON.stringify(reserved)} in languages: dev3 renders that fence itself`);
+	return Object.freeze({ id: id as string, languages: list, order: finiteOrder(id, order), render: render! });
 }
 
 export function toToolRendererItem(def: HarnessToolRendererDef): HarnessToolRendererDef {

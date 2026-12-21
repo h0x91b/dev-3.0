@@ -35,8 +35,10 @@ const PARENT: HarnessTurnRequest = {
 	projectTrusted: true,
 	taskEnv: { DEV3_TASK_ID: "task-1" },
 	extensionPaths: ["/dev3/ext.ts"],
+	skillPaths: ["/dev3/harness-skills"],
 	trustedExtensions: [{ id: "ext", name: "Ext", entry: "/x/agent.ts", hash: "h" } as never],
 	appendSystemPrompt: ["the dev3 task protocol"],
+	responseStyle: "rich",
 	defaultTools: ["+codemode"],
 	contextLimits: { soft: 0.5, hard: 0.8 },
 	newestLedgerPiVersion: "1.7.0",
@@ -60,6 +62,7 @@ class FakeChild {
 		});
 		this.handle = {
 			done,
+			steer: () => false,
 			abort: async (graceMs) => {
 				this.aborts.push(graceMs);
 				this.finish({ outcome: "aborted" });
@@ -138,8 +141,12 @@ describe("subagentRequest", () => {
 		projectTrusted: "copied",
 		taskEnv: "own",
 		extensionPaths: "copied",
+		// A child's answer goes to its parent, never on screen: it has no use for the inline UI block catalog.
+		skillPaths: "excluded",
 		trustedExtensions: "copied",
 		appendSystemPrompt: "own",
+		// The style shapes what the user sees; a child answers its parent.
+		responseStyle: "excluded",
 		defaultTools: "copied",
 		contextLimits: "copied",
 		newestLedgerPiVersion: "excluded",
@@ -333,6 +340,7 @@ describe("SubagentPool.answerConfirm", () => {
 		const taken: string[] = [];
 		const child = (name: string, takes: boolean): HarnessTurnHandle => ({
 			done: new Promise(() => {}),
+			steer: () => false,
 			abort: async () => "aborted",
 			answerConfirm: (answer) => (takes ? (taken.push(`${name}:${answer.confirmId}`), true) : false),
 		});
@@ -557,12 +565,30 @@ describe("runSubagent", () => {
 		children[0].onEvent({ type: "tool_execution_end", toolCallId: "c1", toolName: "read", result: {}, isError: false });
 		children[0].finish({ usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" } });
 		const { details } = await running;
+		expect(details.toolCalls).toBe(1);
 		expect(emitted.slice(1)).toEqual([
 			{ type: "subagent_event", subagentId: "run-1:sub:1", event: start },
 			{ type: "subagent_event", subagentId: "run-1:sub:1", event: { type: SUBAGENT_CONFIRM_WAIT, waiting: true } },
 			{ type: "subagent_event", subagentId: "run-1:sub:1", event: expect.objectContaining({ type: "tool_execution_end" }) },
 			{ type: "subagent_end", subagentId: "run-1:sub:1", outcome: "settled", usage: details.usage, durationMs: details.durationMs },
 		]);
+	});
+
+	it("names the child's model as the account does, on its start and in its details, and counts its tool calls", async () => {
+		const children: FakeChild[] = [];
+		const emitted: HarnessEvent[] = [];
+		const host = hostWith(children, { emit: (event) => emitted.push(event), modelLabel: (model) => (model.id === "parent-model" ? " Parent 5.5 " : undefined) });
+		const running = runSubagent(host, "call_1", { task: "t" }, PARENT.model, undefined);
+		await vi.waitFor(() => expect(children).toHaveLength(1));
+		expect(emitted[0]).toMatchObject({ type: "subagent_start", model: "fake/parent-model", modelLabel: "Parent 5.5" });
+		for (const id of ["c1", "c2"]) children[0].onEvent({ type: "tool_execution_start", toolCallId: id, toolName: "read", args: {} });
+		children[0].finish({});
+		expect((await running).details).toMatchObject({ modelLabel: "Parent 5.5", toolCalls: 2 });
+		// A model the account does not know keeps only its id.
+		const unknown = runSubagent(hostWith(children, { modelLabel: () => undefined }), "call_2", { task: "t" }, PARENT.model, undefined);
+		await vi.waitFor(() => expect(children).toHaveLength(2));
+		children[1].finish({});
+		expect((await unknown).details).not.toHaveProperty("modelLabel");
 	});
 
 	it("clips the task the start event carries", async () => {

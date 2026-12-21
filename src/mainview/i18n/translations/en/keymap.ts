@@ -54,7 +54,12 @@ const keymap = {
 	"keymap.shortcut.terminalFullscreen": "Toggle terminal immersive fullscreen (task terminal only)",
 	"keymap.shortcut.artifactSearch": "Find in the focused HTML artifact",
 	"keymap.shortcut.filePreviewSearch": "Find in the open file preview",
-	"keymap.shortcut.harnessEditLast": "Edit your last message (dev3 conversation, empty message box)",
+	"keymap.shortcut.harnessEditLast": "Edit your last message, or take back the last one you queued (dev3 conversation, empty message box)",
+	"keymap.shortcut.harnessQueueMoveDown": "Move a queued message down (dev3 \"Up next\" tray)",
+	"keymap.shortcut.harnessQueueFlushRow": "Steer or send a queued message now (dev3 \"Up next\" tray)",
+	"keymap.shortcut.harnessQueueMoveUp": "Move a queued message up (dev3 \"Up next\" tray)",
+	"keymap.shortcut.harnessQueue": "Queue your message for after the agent's run (dev3 conversation, while it works)",
+	"keymap.shortcut.harnessSteer": "Steer the working agent: it reads your message after its current step (dev3 conversation)",
 	"keymap.shortcut.reviewCommentSend": "Send the review comment to the agent",
 	"keymap.shortcut.mediaFrameBack": "Media viewer: step one frame back",
 	"keymap.shortcut.mediaFrameForward": "Media viewer: step one frame forward",
@@ -90,6 +95,7 @@ const keymap = {
 	"keymap.fixed.reserved": "Reserved — it is how you get out of every dialog and mode.",
 	"keymap.fixed.activatesFocused": "Space activates whatever control has focus, so nothing else can claim it.",
 	"keymap.fixed.shellOwned": "Owned by the app shell, not by the page.",
+	"keymap.fixed.composerSend": "It is the key that sends the message, so it moves with sending.",
 
 	// Shortcut editor (Settings → Keyboard → App shortcuts)
 	"keymap.edit.save": "Save",

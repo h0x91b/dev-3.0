@@ -66,6 +66,15 @@ describe("tmux server check", () => {
 		expect(checkTmuxServer(deps({ probe: "EPERM", lsof: LSOF(MIRRORED, 226804386, 1), inode: (p) => (p === mirrorDir ? 5 : null) }))?.hints?.join(" ")).toContain("Restart terminals");
 	});
 
+	// A clone's single link is its normal state: it never shared its file with the installed bundle.
+	it("recognises a build-keyed clone by its path and does not call its single link orphaned", () => {
+		const hostDir = `${MIRRORS}/cd-6487b4885297af1a6ee61ad987d82962bc89b209`;
+		const result = checkTmuxServer(deps({ lsof: LSOF(`${hostDir}/dev-3.0.app/Contents/Resources/app/tmux/tmux`, 1628028931, 1) }));
+		expect(result?.status).toBe("ok");
+		expect(result?.detail).toContain(`runs its copy in ${hostDir};`);
+		expect(result?.detail).not.toContain("since replaced");
+	});
+
 	it("warns, with restart hints, when the server's file has no links left but access still holds", () => {
 		const result = checkTmuxServer(deps({ lsof: LSOF(TMUX, 216663566, 0) }));
 		expect(result?.status).toBe("warn");
