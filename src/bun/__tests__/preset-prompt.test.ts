@@ -34,7 +34,6 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(COORDINATOR_PROMPT).toMatch(/Not allowed: an engineering judgement from reading source or diffs/);
 		expect(COORDINATOR_PROMPT).toMatch(/no design review, bug hunt, rewriting, finishing or micromanaging/);
 		expect(COORDINATOR_PROMPT).toMatch(/Needed review is a delegated task, never automatic/);
-		expect(COORDINATOR_PROMPT).toMatch(/state gaps once, no endless rechecks/);
 	});
 
 	// The user's standing default: a coordinator that creates a task and then asks
@@ -43,24 +42,19 @@ describe("COORDINATOR_PROMPT", () => {
 	// preamble and a mid-conversation /dev3-coordinator promotion.
 	// The other half: a decline is a choice, and silence is not a decline.
 	it("defaults to creating AND launching; a decline parks the task and a timeout is neither", () => {
-		expect(COORDINATOR_PROMPT).toContain("CREATING A TASK MEANS STARTING IT");
-		expect(COORDINATOR_PROMPT).toContain("create it and request its launch in the same step");
-		expect(COORDINATOR_PROMPT).toContain("the dialog IS that question");
-		expect(COORDINATOR_PROMPT).toContain("never a launch that skips it");
-		expect(COORDINATOR_PROMPT).toContain("To Do only when the user says park or prefers it");
+		expect(COORDINATOR_PROMPT).toContain("CREATE AND REQUEST LAUNCH TOGETHER");
+		expect(COORDINATOR_PROMPT).toContain("The dialog asks approval. Never skip or pre-ask");
+		expect(COORDINATOR_PROMPT).toContain("To Do only by user choice");
 		// The standing preference is asked once, kept durably, and never outranks a per-task word.
 		expect(COORDINATOR_PROMPT).toContain("No preference at first delegation: ask once — start at once (recommended) or To Do");
 		expect(COORDINATOR_PROMPT).toContain("and `dev3 note` it");
-		expect(COORDINATOR_PROMPT).toContain("A per-task word binds only that task, never waiting on the question");
-		expect(COORDINATOR_PROMPT).toContain("never start unrelated backlog or re-create a running task");
+		expect(COORDINATOR_PROMPT).toContain("Per-task orders apply immediately to that task alone");
+		expect(COORDINATOR_PROMPT).toContain("Never start unrelated backlog or duplicate running tasks");
 		// A launch is not a licence for anything downstream of it.
 		expect(COORDINATOR_PROMPT).toContain("A launch approval grants nothing");
 
-		expect(COORDINATOR_PROMPT).toContain(`Exit ${CLI_EXIT_CODE_LAUNCH_DECLINED} is them parking it`);
-		expect(COORDINATOR_PROMPT).toContain("no retry, no asking why or what to change");
-		expect(COORDINATOR_PROMPT).toContain("one line that it stays in To Do");
-		expect(COORDINATOR_PROMPT).toContain("a timeout is NOT a decline");
-		expect(COORDINATOR_PROMPT).toContain("asked later, same flow");
+		expect(COORDINATOR_PROMPT).toContain(`Exit ${CLI_EXIT_CODE_LAUNCH_DECLINED}: report parked in To Do once, no retry or questions`);
+		expect(COORDINATOR_PROMPT).toContain("Timeout can still auto-approve. Wait. Same flow if asked later");
 	});
 
 	// Seq 1801 read the role as pure traffic control and policed process instead of
@@ -71,13 +65,13 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(COORDINATOR_PROMPT).toMatch(/smallest sufficient change/);
 		expect(COORDINATOR_PROMPT).toMatch(/put extra work in a separate task before implementing it/);
 		expect(COORDINATOR_PROMPT).toContain("SIZE IT TO ONE SMALL, INDEPENDENTLY REVIEWABLE OUTCOME");
-		expect(COORDINATOR_PROMPT).toMatch(/Verify agreed acceptance checks, then stop/);
+		expect(COORDINATOR_PROMPT).toMatch(/Verify agreed acceptance checks, finished work/);
 
 		expect(COORDINATOR_PROMPT).toContain("TURN THE ASK INTO A CHECKABLE RESULT");
 		expect(COORDINATOR_PROMPT).toMatch(/Count only accepted results, never started, partial or unverified ones; never weaken a criterion/);
-		expect(COORDINATOR_PROMPT).toContain("EVERY CHECK ENDS IN ONE OF THREE");
-		expect(COORDINATOR_PROMPT).toMatch(/if only the user can lift it, say at once what stopped/);
-		expect(COORDINATOR_PROMPT).toMatch(/never poll with nothing new to learn or invent work to keep agents busy/);
+		expect(COORDINATOR_PROMPT).toContain("End each check with progress and next step, a decision or a named blocker and resume condition");
+		expect(COORDINATOR_PROMPT).toMatch(/Say what stopped, impact and smallest action now/);
+		expect(COORDINATOR_PROMPT).toMatch(/Never poll or invent work/);
 	});
 
 	// Seq 2070's ruling (2026-10-03): a coordinator that forwards other tasks' news
@@ -105,7 +99,7 @@ describe("COORDINATOR_PROMPT", () => {
 		// `task create --branch` checks out that ref itself; it is not a base-branch flag.
 		expect(COORDINATOR_PROMPT).not.toContain("--branch");
 		expect(COORDINATOR_PROMPT).toMatch(/done as an artefact; target branch;/);
-		expect(COORDINATOR_PROMPT).toMatch(/merged to its target, required checks green on its SHA/);
+		expect(COORDINATOR_PROMPT).toMatch(/tested head merged to its target, required checks green on its SHA/);
 		expect(COORDINATOR_PROMPT).not.toMatch(/rebase|merged PR|CI green/);
 	});
 
@@ -173,36 +167,32 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(COORDINATOR_PROMPT).toContain("ANNOUNCE A REVERSAL AS A REVERSAL");
 	});
 
-	// The board used to be a snapshot the coordinator had to refresh by hand; it
-	// now rides in on the messages dev3 delivers. The rule that replaced it must
-	// point at the block AND name every gap, or it trades one stale answer for
-	// a confidently stale one.
-	// The gap that matters most: the user types straight into the pane, which no
-	// delivery seam sees, so his turn carries no block at all.
-	// A quiet time is not a screen: peek stays the only way to see what a child
-	// is actually doing, and conflating the two would retire it by accident.
-	it("reads the delivered board, re-reads it when the user types directly, and keeps peek and the fallbacks", () => {
-		expect(COORDINATOR_PROMPT).toContain("<dev3-board>");
-		// Spending a turn on what the block already said is the waste this exists to stop.
-		expect(COORDINATOR_PROMPT).toMatch(/do not spend a turn on `dev3 task list`/);
-
-		expect(COORDINATOR_PROMPT).toMatch(/user typing to you directly brings NO block/);
-		expect(COORDINATOR_PROMPT).toMatch(/re-read the board before you answer/);
-
-		expect(COORDINATOR_PROMPT).toMatch(/turn has run long/);
-		expect(COORDINATOR_PROMPT).toMatch(/[Nn]o block at all/);
-
-		expect(COORDINATOR_PROMPT).toMatch(/`dev3 peek` is still the only way/);
+	it.each([
+		["Git", COORDINATOR_PROMPT],
+		["gitless", GITLESS_COORDINATOR_PROMPT],
+	])("%s reconciles owned children even when their results were already handled", (_, prompt) => {
+		expect(prompt).toContain("After checking results AND on each board sweep");
+		expect(prompt).toContain("ALL open children you explicitly own (shared epic/project proves nothing), even handled waiting rows");
+		expect(prompt).not.toMatch(/acceptance checks, then stop|act only on a move or question\/result not yet handled/);
+		expect(prompt).toContain("Use a full `<dev3-board>` directly");
+		expect(prompt).toContain("Missing, capped, delta-only, resume/compaction or user typing after silence or a long turn: page `dev3 tasks list --open`");
+		expect(prompt).toContain("Each sweep, including startup, `dev3 peek` every Has Questions / Your Review row, notified or not");
+		expect(prompt).toContain("Answer new questions once within scope, else escalate");
+		expect(prompt).toContain("Free text: `dev3 message`, then peek");
+		expect(prompt).toContain("Picker or unreadable: ask user. Never send keys or grant user-only approval");
 	});
 
-	// A child stuck on a question rarely pings the coordinator, and dev3 has no
-	// key-input command, so the rule must not promise one or a revision field.
-	it("sweeps unhandled waiting rows without inventing key input", () => {
-		expect(COORDINATOR_PROMPT).toMatch(/WAITING ROWS NEED YOU, notified or not, those waiting at your start too/);
-		expect(COORDINATOR_PROMPT).toMatch(/act only on a move or question\/result not yet handled/);
-		expect(COORDINATOR_PROMPT).toMatch(/Within approved scope, decide and unblock; else escalate/);
-		expect(COORDINATOR_PROMPT).toMatch(/No key input: answer free-text prompts by `dev3 message`, then peek/);
-		expect(COORDINATOR_PROMPT).toMatch(/never a blind Enter or user-only approval/);
+	it.each([COORDINATOR_PROMPT, GITLESS_COORDINATOR_PROMPT])("requests one gated completion batch for accepted children", (prompt) => {
+		expect(prompt).toContain("Verify agreed acceptance checks, finished work and preservation at the required destination");
+		expect(prompt).toContain("or durable report");
+		expect(prompt).toContain("Exclude manual completion (`dev3 task show`), pending work or approvals, unsaved changes or missing evidence");
+		expect(prompt).toContain("Request one approval dialog yourself for all accepted, ready children together");
+		expect(prompt).toContain('dev3 task move --task seq:A,seq:B --status completed --reason "<evidence>"');
+		expect(prompt).toContain("A worker's no-self-close brief doesn't bind you");
+		expect(prompt).toContain("Never --force or cancel instead");
+		expect(prompt).toContain("manual disposition or blocker and resume condition");
+		expect(prompt).toContain("No retry while pending, after timeout or decline");
+		expect(prompt).not.toMatch(/dev3 task move[^\n`]*(--force|cancelled)/);
 	});
 
 	// `dev3 events` (Seq 1738) is a POSITION, not a feed: a coordinator that reads
@@ -279,7 +269,7 @@ describe("GITLESS_COORDINATOR_PROMPT", () => {
 		expect(GITLESS_COORDINATOR_PROMPT).toMatch(/Shared folder: never run two tasks on one file at once/);
 		expect(GITLESS_COORDINATOR_PROMPT).not.toMatch(/rebase/);
 
-		expect(GITLESS_COORDINATOR_PROMPT).toMatch(/seeing it: its commit or saved files/);
+		expect(GITLESS_COORDINATOR_PROMPT).toMatch(/required destination \(its commit or saved files/);
 		expect(GITLESS_COORDINATOR_PROMPT).not.toMatch(/merged PR/);
 	});
 

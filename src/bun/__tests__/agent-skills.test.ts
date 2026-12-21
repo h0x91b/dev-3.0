@@ -1074,6 +1074,9 @@ describe("dev3-coordinator skill content", () => {
 
 		// lets a project or Settings override win over the embedded copy, without touching it
 		expect(skill).toContain("`Brief source:`");
+		expect(skill).toContain("Use the printed brief. Gitless projects have their own built-in version");
+		expect(skill).toContain("Until it arrives, use the built-in brief below. The delivered brief wins");
+		expect(skill).toContain("The completion dialog requests approval. Only the user can grant it.");
 		expect(skill).toContain("**Only the printed text.**");
 		expect(skill).toContain("never merge rules back in from it");
 		expect(skill).toContain("Never edit, reset or \"update\" a custom brief to match the built-in one");
