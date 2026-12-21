@@ -1,6 +1,6 @@
 import type { Dev3Mode } from "../../shared/dev3-agent";
 import { HarnessPermissions } from "./HarnessPermissions";
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { HarnessAccountStatus, HarnessComposerAccount, HarnessComposerChoice, HarnessModelOption, HarnessModelRef, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { HarnessSignInKind } from "../../shared/harness-accounts";
 import { useT } from "../i18n";
@@ -35,6 +35,20 @@ interface ShortlistRow {
 	pick: HarnessModelRef | null;
 }
 
+
+/** Stands in for an account label inside a translated sentence, so the label can be wrapped for streamer mode. */
+const ACCOUNT_SLOT = "\u2060account\u2060";
+function withPrivateAccount(text: string, label: string): ReactNode {
+	const at = text.indexOf(ACCOUNT_SLOT);
+	if (at < 0) return text;
+	return (
+		<>
+			{text.slice(0, at)}
+			<span className="streamer-private">{label}</span>
+			{text.slice(at + ACCOUNT_SLOT.length)}
+		</>
+	);
+}
 
 const sameModel = (a: HarnessModelRef | null | undefined, b: HarnessModelRef | null | undefined) => !!a && !!b && a.provider === b.provider && a.id === b.id;
 
@@ -339,11 +353,14 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 									<div role="status" className="flex flex-col gap-0.5 px-2.5 pb-1.5 pt-0.5 text-xs text-fg-2 text-pretty" data-testid="harness-account-switched">
 										{switched.plan.droppedModel && (
 											<p>
-												{t("harness.accountModelDropped", {
-													model: switched.dropped ?? "",
-													account: switched.label,
-													fallback: switched.plan.runs ? modelLabel(switched.plan.runs) : t("harness.modelDefault"),
-												})}
+												{withPrivateAccount(
+													t("harness.accountModelDropped", {
+														model: switched.dropped ?? "",
+														account: ACCOUNT_SLOT,
+														fallback: switched.plan.runs ? modelLabel(switched.plan.runs) : t("harness.modelDefault"),
+													}),
+													switched.label,
+												)}
 											</p>
 										)}
 										{switched.plan.effort && (
@@ -353,7 +370,7 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 													: t("harness.accountEffortNone", { from: t(effortLabelKey(switched.plan.effort.from)) })}
 											</p>
 										)}
-										{!switched.plan.droppedModel && !switched.plan.effort && <p>{t("harness.accountSwitched", { account: switched.label })}</p>}
+										{!switched.plan.droppedModel && !switched.plan.effort && <p>{withPrivateAccount(t("harness.accountSwitched", { account: ACCOUNT_SLOT }), switched.label)}</p>}
 									</div>
 								)}
 							</>

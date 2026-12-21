@@ -84,7 +84,7 @@ export function EffortSlider({ levels, value, onChange, titleId, sliderRef }: Ef
 						data-popover-keep-open
 						onClick={() => pick(null)}
 						title={t("harness.effortResetTitle")}
-						className={`ghost !min-h-[24px] !rounded-md !px-1.5 !py-0.5 !text-xs text-fg-2 hover:text-fg ${POPOVER_TOUCH_TARGET}`}
+						className={`ghost !min-h-[24px] !w-auto shrink-0 !rounded-md !px-1.5 !py-0.5 !text-xs text-fg-2 hover:text-fg ${POPOVER_TOUCH_TARGET}`}
 						data-testid="harness-effort-reset"
 					>
 						{t("harness.effortReset")}
@@ -118,7 +118,7 @@ export function EffortSlider({ levels, value, onChange, titleId, sliderRef }: Ef
 					pick(index);
 				}}
 				onPointerCancel={() => setDragging(null)}
-				className={`group relative mx-2.5 h-8 cursor-pointer touch-none select-none outline-none max-sm:h-[44px] [@media(pointer:coarse)]:h-[44px]`}
+				className="group relative mx-2.5 h-8 cursor-pointer touch-none select-none rounded-md max-sm:h-[44px] [@media(pointer:coarse)]:h-[44px]"
 				data-testid="harness-effort-slider"
 			>
 				<span aria-hidden="true" className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-edge" />
@@ -140,14 +140,13 @@ export function EffortSlider({ levels, value, onChange, titleId, sliderRef }: Ef
 				{shown >= 0 && (
 					<span
 						aria-hidden="true"
-						className="absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-accent bg-elevated shadow-[0_1px_3px_rgb(var(--dev3-shadow)/0.25)] transition-[inset-inline-start,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)] group-active:scale-[0.96] group-focus-visible:ring-[3px] group-focus-visible:ring-accent/35 motion-reduce:transition-none rtl:translate-x-1/2"
+						className="absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-accent bg-elevated shadow-[0_1px_3px_rgb(var(--dev3-shadow)/0.25)] transition-[inset-inline-start,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)] group-active:scale-[0.96] motion-reduce:transition-none rtl:translate-x-1/2"
 						style={{ insetInlineStart: at(shown, steps.length) }}
 						data-testid="harness-effort-thumb"
 					/>
 				)}
-				{shown < 0 && <span aria-hidden="true" className="absolute inset-0 rounded-md group-focus-visible:ring-[3px] group-focus-visible:ring-accent/35" />}
 			</div>
-			<div aria-hidden="true" className="mx-2.5 mb-1.5 flex justify-between gap-2 text-micro text-fg-2">
+			<div aria-hidden="true" className="mx-2.5 mb-1.5 mt-1.5 flex justify-between gap-2 text-micro text-fg-2">
 				<span className="truncate">{t(effortLabelKey(steps[0]))}</span>
 				<span className="truncate text-end">{t(effortLabelKey(steps[last]))}</span>
 			</div>

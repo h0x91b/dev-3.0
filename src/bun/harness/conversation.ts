@@ -618,7 +618,7 @@ export class HarnessConversations {
 		const { accounts } = await this.deps.harnessAccounts();
 		const account = accounts.find((entry) => entry.id === route.accountId);
 		if (!account) throw new HarnessAccountUnavailableError("The account this reply ran on is no longer in Settings → Accounts: send it again instead");
-		if (!account.signedIn) throw new HarnessAccountUnavailableError(`${account.label}, the account this reply ran on, is signed out: sign in again, or send it again instead`);
+		if (!account.signedIn) throw new HarnessAccountUnavailableError("The account this reply ran on is signed out: sign in again, or send it again instead");
 		return { accountId: route.accountId, model: route.model, thinkingLevel: isHarnessThinkingLevel(route.thinkingLevel) ? route.thinkingLevel : null };
 	}
 
@@ -779,11 +779,11 @@ export class HarnessConversations {
 		const { accounts } = await this.deps.harnessAccounts();
 		const target = accounts.find((account) => account.id === accountId);
 		if (!target) throw new HarnessAccountUnavailableError("This account is no longer in Settings → Accounts");
-		if (!target.signedIn) throw new HarnessAccountUnavailableError(`${target.label} is signed out: sign in again in Settings → Accounts`);
+		if (!target.signedIn) throw new HarnessAccountUnavailableError("That account is signed out: sign in again in Settings → Accounts");
 		if (model) {
 			const listed = await this.models(accountId);
 			if (!listed.some((option) => option.provider === model.provider && option.id === model.id)) {
-				throw new HarnessAccountUnavailableError(`${model.provider}/${model.id} is not available on ${target.label}`);
+				throw new HarnessAccountUnavailableError(`${model.provider}/${model.id} is not available on that account`);
 			}
 		}
 		if (!this.deps.saveChoice) throw new Error("This dev3 cannot store a harness conversation's account");

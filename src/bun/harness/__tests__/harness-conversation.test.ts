@@ -3958,9 +3958,9 @@ describe("switching a conversation's account", () => {
 
 	it("refuses a signed-out or unknown account and a model the account does not list, storing nothing", async () => {
 		const conversations = switching();
-		await expect(conversations.setAccount(project, task, "acc-3", null, null)).rejects.toThrow("Old is signed out");
+		await expect(conversations.setAccount(project, task, "acc-3", null, null)).rejects.toThrow("That account is signed out");
 		await expect(conversations.setAccount(project, task, "acc-9", null, null)).rejects.toThrow("no longer in Settings");
-		await expect(conversations.setAccount(project, task, "acc-2", { provider: "openai", id: "gpt-gone" }, null)).rejects.toThrow("openai/gpt-gone is not available on Personal");
+		await expect(conversations.setAccount(project, task, "acc-2", { provider: "openai", id: "gpt-gone" }, null)).rejects.toThrow("openai/gpt-gone is not available on that account");
 		await expect(conversations.setAccount(project, task, "acc-2", null, "extreme" as never)).rejects.toThrow("Unknown effort");
 		expect(saved).toEqual([]);
 		expect(readLedger(taskDir())).toEqual([]);
@@ -4004,7 +4004,7 @@ describe("switching a conversation's account", () => {
 			await vi.advanceTimersByTimeAsync(0);
 			const signedOut = routed(accounts.map((account) => (account.id === "acc-1" ? { ...account, signedIn: false } : account)));
 			const latest = readLedger(taskDir()).filter((record) => record.type === "run-start").pop()!;
-			await expect(signedOut.retry(project, switched, latest.runId)).rejects.toThrow("Work, the account this reply ran on, is signed out");
+			await expect(signedOut.retry(project, switched, latest.runId)).rejects.toThrow("The account this reply ran on is signed out");
 		} finally {
 			vi.useRealTimers();
 		}
