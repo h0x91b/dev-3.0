@@ -149,6 +149,8 @@ export interface CompareMarking {
 	/** A gesture on a version adds a marker of `tool` to it. */
 	placing: boolean;
 	tool: ReviewMarkerKind;
+	/** Free-hand line width, as a fraction of the picture's longer side. */
+	stroke?: number;
 	/** The comment being written, split by the version each marker sits on. */
 	draft: Record<CompareSide, ReviewMarker[]>;
 	saved: Record<CompareSide, SavedMarks[]>;
@@ -301,6 +303,7 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 					onActivate={marking.onActivate}
 					placing={marking.placing}
 					tool={marking.tool}
+					stroke={marking.stroke}
 					selected={marking.selected}
 					onSelect={marking.onSelect}
 					onAdd={(shape) => marking.onAdd(side, shape)}

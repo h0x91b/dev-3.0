@@ -1,4 +1,4 @@
-import { containedPictureBox, markerFromGesture, normalisedSpot } from "../ReviewMarkerLayer";
+import { MAX_FREEHAND_POINTS, containedPictureBox, freehandFromStroke, markerFromGesture, normalisedSpot, smoothStrokePath } from "../ReviewMarkerLayer";
 
 describe("review marker geometry", () => {
 	it("finds the picture inside a letterboxed element, pillarboxed or not", () => {
@@ -58,5 +58,33 @@ describe("review marker geometry", () => {
 		// From the bottom or the right edge, the room past it is zero: the square would have no size at all.
 		expect(markerFromGesture("box", { x: 0.5, y: 1 }, { x: 0.75, y: 1 }, picture, true)).toEqual({ x: 0.5, y: 1 });
 		expect(markerFromGesture("ellipse", { x: 1, y: 0.5 }, { x: 1, y: 0.1 }, picture, true)).toEqual({ x: 1, y: 0.5 });
+	});
+
+	it("turns a free-hand stroke into a simplified path with its box, and a stroke that never moved into a point", () => {
+		const picture = { width: 800, height: 400 };
+		// A straight run of samples keeps only its ends.
+		const run = Array.from({ length: 50 }, (_, i) => ({ x: 0.1 + i * 0.01, y: 0.5 }));
+		expect(freehandFromStroke(run, picture, 0.008)).toEqual({ kind: "freehand", x: 0.345, y: 0.5, w: 0.49, h: 0, path: [0.1, 0.5, 0.59, 0.5], sw: 0.008 });
+		// 3 px of wobble on an 800 px picture is a click.
+		expect(freehandFromStroke([{ x: 0.2, y: 0.2 }, { x: 0.203, y: 0.201 }, { x: 0.2, y: 0.2 }], picture)).toEqual({ x: 0.2, y: 0.2 });
+		expect(freehandFromStroke([{ x: 0.3, y: 0.3 }], picture)).toEqual({ x: 0.3, y: 0.3 });
+	});
+
+	it("caps a long scribble at MAX_FREEHAND_POINTS and keeps it inside the picture", () => {
+		const picture = { width: 1000, height: 1000 };
+		const scribble = Array.from({ length: 5000 }, (_, i) => ({ x: 0.5 + 0.45 * Math.sin(i * 0.37), y: 0.5 + 0.45 * Math.cos(i * 0.21) }));
+		const marker = freehandFromStroke(scribble, picture);
+		expect(marker.kind).toBe("freehand");
+		expect((marker.path ?? []).length / 2).toBeLessThanOrEqual(MAX_FREEHAND_POINTS);
+		expect((marker.path ?? []).every((v) => v >= 0 && v <= 1)).toBe(true);
+		const left = (marker.x - (marker.w ?? 0) / 2);
+		expect(left).toBeGreaterThanOrEqual(0.04);
+	});
+
+	it("smooths a stroke through its midpoints", () => {
+		expect(smoothStrokePath([])).toBe("");
+		expect(smoothStrokePath([{ x: 1, y: 2 }])).toBe("M1 2l0.01 0");
+		expect(smoothStrokePath([{ x: 0, y: 0 }, { x: 10, y: 0 }])).toBe("M0 0L10 0");
+		expect(smoothStrokePath([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }])).toBe("M0 0Q10 0 10 5L10 10");
 	});
 });
