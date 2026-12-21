@@ -109,4 +109,17 @@ describe("sortLiveModelsNewestFirst", () => {
 		]);
 		expect(sorted[0].id).toBe("global.anthropic.claude-haiku-5-5");
 	});
+
+	it("dates a Bedrock profile whose model dev3 keys with the [1m] suffix", () => {
+		const sorted = sortLiveModelsNewestFirst([
+			model("amazon-bedrock", "global.anthropic.claude-haiku-5-5"),
+			model("amazon-bedrock", "global.anthropic.claude-opus-5-5"),
+			model("amazon-bedrock", "global.anthropic.claude-sonnet-5-5"),
+			model("amazon-bedrock", "global.anthropic.claude-fable-5-2"),
+			model("amazon-bedrock", "global.anthropic.claude-opus-4-7"),
+		]);
+		expect(sorted[0].id).toBe("global.anthropic.claude-fable-5-2");
+		const opus = sortLiveModelsNewestFirst([model("amazon-bedrock", "global.anthropic.claude-sonnet-5"), model("amazon-bedrock", "global.anthropic.claude-opus-5-5")]);
+		expect(opus[0].id).toBe("global.anthropic.claude-opus-5-5");
+	});
 });

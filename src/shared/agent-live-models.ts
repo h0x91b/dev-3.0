@@ -114,13 +114,15 @@ export function dev3ModelOrder<T extends LiveModel>(models: readonly T[], startu
 
 /** Newest first. Models group into families by their id up to the first digit
  *  (`gpt-`, `claude-opus-`); families order by the newest release date dev3
- *  knows for any member, models inside one by version number. A model dev3 has
- *  never heard of still lands on top of its family instead of at the bottom. */
+ *  knows for any member (a `[1m]`-keyed date also dates the plain id), models
+ *  inside one by version number. A model dev3 has never heard of still lands
+ *  on top of its family instead of at the bottom. */
 export function sortLiveModelsNewestFirst(models: readonly LiveModel[]): LiveModel[] {
 	const familyOf = (model: LiveModel) => bedrockParts(model).base.replace(/\d.*$/, "");
 	const familyDate = new Map<string, string>();
 	for (const model of models) {
-		const date = MODEL_RELEASE_DATES[bedrockParts(model).base] ?? "";
+		const base = bedrockParts(model).base;
+		const date = MODEL_RELEASE_DATES[base] ?? MODEL_RELEASE_DATES[`${base}[1m]`] ?? "";
 		const family = familyOf(model);
 		if (date > (familyDate.get(family) ?? "")) familyDate.set(family, date);
 	}
