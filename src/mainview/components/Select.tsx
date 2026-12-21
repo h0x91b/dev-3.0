@@ -419,6 +419,11 @@ function Select({
 	const unfilteredSelectedIndex = (currentCustom ? [currentCustom, ...options] : options).findIndex((o) => o.value === value);
 	const selected = declared ?? currentCustom;
 
+	const seeding = useRef(false);
+	useEffect(() => {
+		seeding.current = false;
+	}, [open]);
+
 	function openList(index = selectedIndex === -1 ? 0 : selectedIndex) {
 		setQuery("");
 		setTyped(false);
@@ -544,8 +549,13 @@ function Select({
 				if (withSearch) {
 					if (open) return;
 					e.preventDefault();
-					openList();
-					setQuery(e.key);
+					// Keys landing before the panel's field takes focus extend the seed instead of replacing it.
+					if (seeding.current) setQuery((q) => q + e.key);
+					else {
+						seeding.current = true;
+						openList();
+						setQuery(e.key);
+					}
 					setActiveIndex(allowCustom ? -1 : 0);
 					return;
 				}

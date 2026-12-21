@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import Select, { type SelectOption } from "../Select";
@@ -184,6 +184,16 @@ describe("Select — searchable + creatable", () => {
 		expect(filterField()).toHaveValue("xh");
 		expect(screen.getByRole("option", { name: "X-High" })).not.toBeNull();
 		expect(screen.queryByRole("option", { name: "Auto" })).toBeNull();
+	});
+
+	it("keeps every key of a burst that lands before the filter field takes focus", () => {
+		render(<CreatableHarness />);
+		const trigger = openBtn();
+		trigger.focus();
+		act(() => {
+			for (const key of ["x", "h", "i"]) trigger.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+		});
+		expect(filterField()).toHaveValue("xhi");
 	});
 
 	it("blurs the user's own values in streamer mode: listed, typed and off-list ones, and the filter text", async () => {
