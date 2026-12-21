@@ -10,8 +10,8 @@ An agent often waits for "CI finished or merged, whichever comes first". A `ci` 
 
 ## Risks
 
-A new version that drops `alsoMerged` on rewrite turns the watch into a plain `ci` watch: same behaviour, only the label and hint differ. Two agents in one task now each hold a watch on the same PR and each get their own message.
+An older version that does not know `alsoMerged` may drop it when it rewrites the watch, turning it into a plain `ci` watch: same behaviour, only the label and the re-watch hint differ. Watches made from different panes no longer replace each other, so two agents in one task each hold a watch on the same PR and each get their own message; a watch is replaced only from the pane that made it.
 
 ## Alternatives considered
 
-A new stored kind `ci,merged` was rejected: an older evaluator would treat an unknown kind as merged-like and report failures only, never a green CI. Two stored watches, `ci` and `merged`, were rejected because the brief says a request must not create an implicit merge watch.
+A new stored kind `ci,merged` was rejected: an older evaluator would treat an unknown kind as merged-like and report failures only, never a green CI. Two stored watches, `ci` and `merged`, were rejected: the combined request is one-shot, and a hidden merge watch left behind after the CI verdict would keep messaging an agent that never asked for it.

@@ -1515,7 +1515,7 @@ const COMMANDS: CommandHelp[] = [
 					"--until merged   One message when the PR is merged or closed. A red CI on the way is",
 					"                 reported once per head and the watch stays.",
 					"--until ci,merged Same as ci (a ci watch also ends on merge or close), either order (merged,ci);",
-					"                 differs only in its label and in the next-step hint each message carries.",
+					"                 differs only in its label (--list, and the re-watch hint after the branch's PR is replaced).",
 					"--pr <N>         Any open PR of the project's repository, fork heads included: a review",
 					"                 target, or a PR you handed to another task. The message still comes to you.",
 					"                 Its CI verdict is about the PR's head on GitHub; a push to it moves the",

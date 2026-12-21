@@ -239,7 +239,7 @@ function prNextStepSentence(notices: readonly PrStatusNotice[], remaining: reado
 	if (has("ci-passed") && !coversMerge) {
 		return `Still waiting for the merge? Run \`dev3 pr watch --until merged${flag}\`. Do not watch CI again until a new push.`;
 	}
-	if (!coversMerge && notices.every((notice) => notice.kind === "replaced")) {
+	if (!coversMerge && notices.length > 0 && notices.every((notice) => notice.kind === "replaced")) {
 		const labels = new Set(notices.flatMap((notice) => (notice.kind === "replaced" ? [notice.until] : [])));
 		// Different labels collapse into one watch that covers both.
 		const until = labels.size === 1 ? [...labels][0] : "ci,merged";
