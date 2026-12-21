@@ -90,6 +90,7 @@
 		"bidi-js": "^1.0.3",
 		"cordis": "4.0.0-rc.11",
 		"diff": "8.0.4",
+		"echarts": "6.1.0",
 		"electrobun": "1.18.1",
 		"fuzzysort": "^3.1.0",
 		"ghostty-web": "file:patches/ghostty-web/ghostty-web-0.4.0-dev3.1.tgz",

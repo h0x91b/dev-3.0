@@ -66,9 +66,12 @@ describe("the response style levels", () => {
 		for (const family of families) {
 			for (const body of [skillBodyFor(family, "worktree"), skillBodyFor(family, "shared-folder"), leanSkillBodyFor(family, "worktree")]) {
 				expect(body).not.toContain("## Inline UI blocks");
+				expect(body).not.toContain("## Inline charts and diagrams");
+				expect(body).not.toContain("dev3-charts");
 				expect(body).not.toContain("Response style");
 			}
 		}
+		expect(harnessSkillBodyFor("worktree")).toContain("## Inline charts and diagrams");
 	});
 });
 

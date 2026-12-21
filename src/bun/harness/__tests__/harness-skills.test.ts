@@ -6,6 +6,7 @@ import { harnessSkillsDir, listHarnessSkills } from "../skills";
 import { harnessLoaderSources } from "../turn";
 import { installHarnessSkills, MANAGED_SKILL_FILES } from "../../agent-skills";
 import { HARNESS_UI_BLOCKS_SKILL_CONTENT } from "../../../shared/harness-ui-blocks-skill";
+import { HARNESS_CHARTS_SKILL_CONTENT } from "../../../shared/harness-charts-skill";
 
 function home(skills: Record<string, string>): string {
 	const dir = mkdtempSync(join(tmpdir(), "harness-skills-"));
@@ -41,12 +42,21 @@ describe("the harness-only skill dir", () => {
 		expect(readFileSync(file, "utf8")).toBe(HARNESS_UI_BLOCKS_SKILL_CONTENT);
 		const dir = home({ "dev3-ui-blocks": "name: dev3-ui-blocks\ndescription: stale copy", tdd: "name: tdd\ndescription: Test first" });
 		const listed = listHarnessSkills(dir, dev3Home);
-		expect(listed.map((skill) => skill.name)).toEqual(["dev3-ui-blocks", "tdd"]);
-		expect(listed[0].description).toMatch(/inline UI blocks/);
+		expect(listed.map((skill) => skill.name)).toEqual(["dev3-charts", "dev3-ui-blocks", "tdd"]);
+		expect(listed.find((skill) => skill.name === "dev3-ui-blocks")?.description).toMatch(/inline UI blocks/);
+	});
+
+	it("installs dev3-charts beside it, and both list with their descriptions", () => {
+		const dev3Home = mkdtempSync(join(tmpdir(), "harness-dev3-home-"));
+		installHarnessSkills(dev3Home);
+		expect(readFileSync(join(harnessSkillsDir(dev3Home), "dev3-charts", "SKILL.md"), "utf8")).toBe(HARNESS_CHARTS_SKILL_CONTENT);
+		const listed = listHarnessSkills(mkdtempSync(join(tmpdir(), "harness-skills-")), dev3Home);
+		expect(listed.map((skill) => skill.name).sort()).toEqual(["dev3-charts", "dev3-ui-blocks"]);
+		expect(listed.find((skill) => skill.name === "dev3-charts")?.description).toMatch(/mermaid.*echarts/i);
 	});
 
 	it("is never written into a terminal agent's skill dir", () => {
-		expect(MANAGED_SKILL_FILES.some((file) => file.includes("dev3-ui-blocks"))).toBe(false);
+		expect(MANAGED_SKILL_FILES.some((file) => file.includes("dev3-ui-blocks") || file.includes("dev3-charts"))).toBe(false);
 	});
 
 	it("reaches the turn's loader only when the dir exists, ahead of ~/.agents/skills", () => {

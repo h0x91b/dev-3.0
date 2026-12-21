@@ -23,6 +23,7 @@ import { parsePathRefUri, pathRefUri } from "../../../shared/path-refs";
 import { GitHubRefLink, PathLink, TaskRefLink, TaskRefScopeContext } from "../TaskRefText";
 import { useHarnessCodeRenderers } from "../../harness-slots/markdown-blocks";
 import { INLINE_BLOCK_RENDERER } from "../../harness/inline-blocks/InlineUiBlock";
+import { CHART_RENDERERS } from "../../harness/inline-charts/renderers";
 import { parseGitHubRef } from "../../../shared/github-refs";
 import { ReplyCell, ReplyTable, replyCodePre } from "./reply-blocks";
 import { replyCodeHighlighter } from "./reply-syntax";
@@ -355,8 +356,8 @@ export function MarkdownContent({
 			// and `safeLinkHref` in `markdown-urls.ts` decide what may reach `href`.
 			linkSafety={{ enabled: false }}
 			allowedTags={allowedTags}
-			// Mermaid in an agent's reply stays code: its labels and shapes can load images on view (review 2572 B2).
-			// An extension's fence renderer is full trust and does its own drawing (docs/extensions.md).
+			// Mermaid in an agent's reply is not Streamdown's: its labels and shapes could load images on view (review 2572 B2),
+			// so `CHART_RENDERERS` draw it in an isolated frame. An extension's fence renderer is full trust (docs/extensions.md).
 			plugins={gatedImages ? replyPlugins : plugins}
 			mermaid={gatedImages ? undefined : { config: rendererConfig.mermaid, errorComponent: MermaidSourceFallback }}
 			remarkPlugins={taskText ? taskTextRemarkPlugins : isDocument ? documentRemarkPlugins : commentRemarkPlugins}
@@ -440,7 +441,8 @@ export function HarnessReplyMarkdown({
 	const Nested = useMemo(() => function NestedReplyMarkdown({ body: nested }: { body: string }) {
 		return <HarnessReplyMarkdown body={String(nested ?? "")} projectId={projectId} taskId={taskId} extensionBlocks={false} />;
 	}, [projectId, taskId]);
-	const code = useHarnessCodeRenderers(projectId, scope.taskId, Nested, extensionBlocks);
+	// ```mermaid and ```echarts end the chain of any trusted extension that registered them (docs/extensions.md).
+	const code = useHarnessCodeRenderers(projectId, scope.taskId, Nested, extensionBlocks, CHART_RENDERERS);
 	// ```dev3 is dev3's own inline UI block: always first, so no extension can take the language.
 	const renderers = useMemo(() => [INLINE_BLOCK_RENDERER, ...(code.renderers ?? [])], [code.renderers]);
 	return (

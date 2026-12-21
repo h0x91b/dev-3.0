@@ -660,7 +660,9 @@ message is never missing from both the transcript and `runningMessage`.
 the file's `realpath` must lie inside the worktree's `realpath`, so a symlink out of it (a foreign-code branch can
 commit one) stays a label, and its bytes must be an image by their magic, at most 4 MB. Each reply reads at most 40
 distinct images and keeps no cache past itself, so a later reply naming the same file shows it as it is now. Mermaid
-in a reply stays code: its labels and `img` shapes would load remote images on view (review 2572). An http(s) image
+in a reply stays code: its labels and `img` shapes would load remote images on view (review 2572). *Superseded on
+2026-12-21 by `decisions/2026/12/21/inline-charts-in-harness-replies.md`: it is drawn now, in a no-network frame,
+and its SVG is cleaned before it reaches the app.* An http(s) image
 is a placeholder until its "Load image" click, then loads with `referrerPolicy="no-referrer"`; any other scheme stays
 text. `conversation()`
 adds `interrupted` (an unended `run-start` while no live dev3 holds `run.lock`; the lock spans run-start to

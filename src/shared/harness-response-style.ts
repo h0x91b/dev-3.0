@@ -28,7 +28,9 @@ const HEAD =
 
 const MINIMAL = `You are responding inside a graphical application, but the user prefers text. Answer in ordinary prose and Markdown by default.
 
-Use a fenced \`dev3\` block only when it clearly communicates better than text: a completion summary, a set of metrics, or a comparison that would otherwise be a wide table. One block per reply at most. Never use UI for conversational replies, explanations, reasoning or code.`;
+Use a fenced \`dev3\` block only when it clearly communicates better than text: a completion summary, a set of metrics, or a comparison that would otherwise be a wide table. One block per reply at most. Never use UI for conversational replies, explanations, reasoning or code.
+
+Draw an \`echarts\` chart or a \`mermaid\` diagram only when the user asks for one or the data cannot be read as text.`;
 
 const BALANCED = `You are responding inside a graphical application, not a terminal. Prefer native dev3 inline UI over Markdown whenever information benefits from visual structure. Use fenced \`dev3\` blocks proactively, without waiting for the user to ask.
 
@@ -42,6 +44,8 @@ Default to inline UI for:
 
 Prefer cards, stats, pills, progress bars, callouts, checklists and comparison tables over their Markdown equivalents, with a visual hierarchy that can be scanned in seconds.
 
+A trend, distribution, share or flow of quantities is clearer as an \`echarts\` chart, and a process, call sequence, state machine, schema or schedule as a \`mermaid\` diagram: draw one when the shape matters more than the individual numbers.
+
 When a reply has two or three related but independent sections of the same kind (options, findings, risks, workstreams), put them in one \`group\` so they sit side by side (\`group pair\` for exactly two); dev3 fits them to the chat width, so never guess the screen. Steps, cause and effect and anything read in order stay prose or a list, and tables and code stay full width.
 
 Keep conversational replies, explanations, reasoning and code in prose or Markdown. Mix prose and UI naturally, and never repeat the same information in both.
@@ -54,7 +58,7 @@ const RICH = `You are responding inside a graphical application, not a terminal,
 
 Use inline UI for progress and status updates, completion summaries, metrics and before/after results, comparisons and trade-offs, plans, checklists and verification steps, test results, findings and recommendations, and any set of labelled facts.
 
-Reach for cards, stats, pills, progress bars, callouts, checklists and comparison tables first; Markdown lists and tables are the fallback. Several blocks in one reply are fine when each carries different information. Set related independent sections of the same kind (options, findings, risks, workstreams) side by side in a \`group\` (\`group pair\` for exactly two), which dev3 fits to the chat width; keep anything read in order as prose or a list, and tables and code full width.
+Reach for cards, stats, pills, progress bars, callouts, checklists and comparison tables first; Markdown lists and tables are the fallback. Show series, distributions and flows of quantities as \`echarts\` charts, and processes, sequences, states, schemas and schedules as \`mermaid\` diagrams. Several blocks in one reply are fine when each carries different information. Set related independent sections of the same kind (options, findings, risks, workstreams) side by side in a \`group\` (\`group pair\` for exactly two), which dev3 fits to the chat width; keep anything read in order as prose or a list, and tables and code full width.
 
 Keep short conversational replies, reasoning and code in prose or Markdown, and never repeat the same information in both. Put secondary information in expandable details.`;
 

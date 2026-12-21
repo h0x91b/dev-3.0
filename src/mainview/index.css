@@ -275,6 +275,14 @@ html {
 	--chart-5: 244 114 182;
 	--chart-6: 45 212 191;
 
+	/* ---- Viz ramp: the artifact starter's categorical hues at one lightness (inline charts) ---- */
+	--viz-1: 139 184 250;
+	--viz-2: 194 163 250;
+	--viz-3: 251 134 220;
+	--viz-4: 231 169 42;
+	--viz-5: 49 210 177;
+	--viz-6: 250 153 115;
+
 	/* ---- Productivity stats flair: achievement gold + on-fire heat ----
 	   Warm family is hue-separated so it never reads as one colour:
 	   warning 96° → gold 78° → awake 52° → fire 42°. */
@@ -438,6 +446,14 @@ html {
 	--chart-4: 217 119 6;
 	--chart-5: 219 39 119;
 	--chart-6: 13 148 136;
+
+	/* ---- Viz ramp: the artifact starter's categorical hues at one lightness (inline charts) ---- */
+	--viz-1: 19 106 219;
+	--viz-2: 142 31 243;
+	--viz-3: 186 26 156;
+	--viz-4: 144 104 20;
+	--viz-5: 24 130 109;
+	--viz-6: 183 73 19;
 
 	/* ---- Productivity stats flair: achievement gold + on-fire heat ---- */
 	--stat-gold: 157 110 12;   /* deeper gold reads on a light canvas */
