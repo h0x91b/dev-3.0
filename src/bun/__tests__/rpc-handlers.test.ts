@@ -3,6 +3,7 @@ import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { planMainHalfLayout } from "../../shared/main-half-layout";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { mkdir, rm } from "node:fs/promises";
+import { presetPromptForTaskType, withPresetPrompt } from "../../shared/types";
 import type { GlobalSettings, Project, Task, TaskDiffResponse } from "../../shared/types";
 import { LOCAL_MERGE_SHARED_FOLDER_ERROR, MAX_TASK_NOTES_KEPT, OWN_WORKTREE_NOT_A_REPO_ERROR, buildTaskDialogSubject, getPreparingStageProgress, resolveTaskCompareBaseBranch } from "../../shared/types";
 import { ENV_UNSET } from "../../shared/agent-accounts";
@@ -3593,7 +3594,8 @@ describe("handlers.moveTask", () => {
 
 	it("starts a dev3 variant with a folder and no PTY, then queues its description as the first message", async () => {
 		const project = makeProject();
-		const task = makeTask({ status: "todo", worktreePath: null, agentId: "builtin-dev3", configId: "dev3-never-ask" });
+		const description = withPresetPrompt("Manage delivery", presetPromptForTaskType("coordinator", project, null));
+		const task = makeTask({ taskType: "coordinator", description, status: "todo", worktreePath: null, agentId: "builtin-dev3", configId: "dev3-never-ask" });
 
 		vi.mocked(data.getProject).mockResolvedValue(project);
 		vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
@@ -3603,7 +3605,7 @@ describe("handlers.moveTask", () => {
 		expect(result.status).toBe("in-progress");
 		// The description goes out once the folder exists, ahead of anything queued meanwhile (decision B).
 		await vi.waitFor(() => expect(enqueueHarnessPrompt).toHaveBeenCalledWith(
-			expect.objectContaining({ id: "task-1", worktreePath: "/tmp/wt" }), task.description, { first: true },
+			expect.objectContaining({ id: "task-1", worktreePath: "/tmp/wt" }), description, { first: true },
 		));
 		expect(git.createWorktree).toHaveBeenCalled();
 		expect(pty.createSession).not.toHaveBeenCalled();

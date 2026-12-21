@@ -1225,7 +1225,7 @@ One brief governs, never a blend of two. Precedence is the same everywhere in de
 
 | \`Brief source:\` says | What governs you |
 |---|---|
-| \`built-in default\` | The brief at the bottom of this file. The printed copy is the same text |
+| \`built-in default\` | Use the printed brief. Gitless projects have their own built-in version |
 | \`project override\` or \`app-wide override\` | **Only the printed text.** The user wrote it on purpose; ignore the built-in copy below and never merge rules back in from it |
 | No \`Brief source:\` line, brief printed | An older CLI. Follow the printed text |
 
@@ -1237,7 +1237,7 @@ From then on the governing brief is your standing instruction, and it replaces a
 
 Your conversation, your context, your finished work, the branch, the worktree, the task's id and number, its title, labels and priority — all of it stays exactly as it is. This is a role change, not a restart, and nothing here asks you to redo or abandon work already done.
 
-Permissions do not change either. Everything the user has and has not authorised in this session stays exactly as it was: becoming a coordinator authorises no push, no pull request, no merge, no publication, no completion. A full brief is not a wider mandate — launching a task still goes through its approval dialog, and priority and task type stay the user's call.
+Permissions do not change either. Everything the user has and has not authorised in this session stays exactly as it was: becoming a coordinator authorises no push, no pull request, no merge, no publication, no completion. The completion dialog requests approval. Only the user can grant it. A full brief is not a wider mandate — launching a task still goes through its approval dialog, and priority and task type stay the user's call.
 
 ## Re-running it
 
@@ -1260,7 +1260,7 @@ Two answers you may see, neither of them a failure:
 dev3 task update --type coordinator
 \`\`\`
 
-Same promotion, same preserved conversation — the only difference is that the brief is then typed into your pane as a message rather than printed here, so it arrives a few seconds later as its own turn. Tell the user which of the two ran. Until it arrives, the built-in brief below governs; if the delivered one differs, it is an override and wins.
+Same promotion, same preserved conversation — the only difference is that the brief is then typed into your pane as a message rather than printed here, so it arrives a few seconds later as its own turn. Tell the user which of the two ran. Until it arrives, use the built-in brief below. The delivered brief wins, including a gitless default or custom override.
 
 ## Going back
 

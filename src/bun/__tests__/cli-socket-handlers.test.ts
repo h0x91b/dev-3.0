@@ -4,7 +4,7 @@ import codexQuestionHookTrace from "./fixtures/codex-0.154-question-hooks.json";
 import { agentPromptLedger } from "../agent-prompt-ledger";
 import { removeAgyPending } from "../agy-session-state";
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from "vitest";
-import { BOARD_CLEANUP_PROMPT, COORDINATOR_PROMPT, DEFAULT_PR_REVIEW_PROMPT, TASK_REF_UNRESOLVED_PREFIX, getAllowedTransitions, withPresetPrompt, type Project, type Task, type CliRequest, type TaskNote, type TaskMovement, type SharedArtifact, type SharedImage } from "../../shared/types";
+import { BOARD_CLEANUP_PROMPT, COORDINATOR_PROMPT, GITLESS_COORDINATOR_PROMPT, DEFAULT_PR_REVIEW_PROMPT, TASK_REF_UNRESOLVED_PREFIX, getAllowedTransitions, withPresetPrompt, type Project, type Task, type CliRequest, type TaskNote, type TaskMovement, type SharedArtifact, type SharedImage } from "../../shared/types";
 
 // ---- Mocks ----
 
@@ -3560,8 +3560,11 @@ describe("task.update", () => {
 
 		// /dev3-coordinator promotes the task its own agent is running in, so the
 		// brief travels back in the response instead of into that agent's pane.
-		it("prints the brief instead of typing it into the caller's own pane", async () => {
-			const project = makeProject();
+		it.each([
+			{ gitWorkflow: true, brief: COORDINATOR_PROMPT },
+			{ gitWorkflow: false, brief: GITLESS_COORDINATOR_PROMPT },
+		])("prints the effective brief instead of typing it into the caller's pane (gitWorkflow=$gitWorkflow)", async ({ gitWorkflow, brief }) => {
+			const project = { ...makeProject(), gitWorkflow };
 			const task = makeTask({ description: "coordinate my board" });
 			vi.mocked(data.getProject).mockResolvedValue(project);
 			vi.mocked(data.loadTasks).mockResolvedValue([task]);
@@ -3577,16 +3580,16 @@ describe("task.update", () => {
 			expect(resp.ok).toBe(true);
 			const body = resp.data as { roleDelivery?: string; rolePrompt?: string; rolePromptSource?: string };
 			expect(body.roleDelivery).toBe("printed");
-			expect(body.rolePrompt).toBe(COORDINATOR_PROMPT);
+			expect(body.rolePrompt).toBe(brief);
 			expect(body.rolePromptSource).toBe("built-in");
 			// The mid-conversation channel carries the same defaults as a coordinator
 			// that started as one — including create-and-launch.
-			expect(body.rolePrompt).toContain("CREATING A TASK MEANS STARTING IT");
-			expect(body.rolePrompt).toContain("a timeout is NOT a decline");
+			expect(body.rolePrompt).toContain("CREATE AND REQUEST LAUNCH TOGETHER");
+			expect(body.rolePrompt).toContain("Timeout can still auto-approve. Wait.");
 			expect(deliverAgentPrompt).not.toHaveBeenCalled();
 			const updates = vi.mocked(data.updateTask).mock.calls[0]![2] as Partial<Task>;
 			expect(updates.taskType).toBe("coordinator");
-			expect(updates.description!.startsWith(COORDINATOR_PROMPT)).toBe(true);
+			expect(updates.description!.startsWith(brief)).toBe(true);
 		});
 
 		// The whole reason the skill prints instead of carrying its own copy: a
