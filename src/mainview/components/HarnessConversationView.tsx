@@ -34,6 +34,8 @@ import { TOUCH_TARGET } from "../harness/touch-target";
 import type { HarnessEdit } from "../harness/HarnessComposer";
 import { formatTokens } from "../harness/composer-commands";
 import { filesOf, forgetSentImages, hasFiles, sentImagesOf } from "../harness/composer-images";
+import { registerStrayDrop, type StrayDropPlace } from "../harness/stray-drop";
+import { setTaskDockDrawerOpen } from "../task-panels/dock-store";
 import { MessageImages } from "../harness/MessageImages";
 import { MessagePastes } from "../harness/MessagePastes";
 import { HARNESS_COLUMN, HARNESS_MEASURE } from "../harness/column";
@@ -912,7 +914,13 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		// Keyboard navigation keeps focus on the tab strip. A new chat takes focus after its dialog closes.
 		if (chat && state.status === "ready" && !isTouchPrimary() && document.activeElement === document.body) composerInput.current?.focus({ preventScroll: true });
 	}, [chat?.id, state.status]);
-	const dropImages = useRef<((files: File[]) => void) | null>(null);
+	const dropImages = useRef<((files: File[], place?: StrayDropPlace) => void) | null>(null);
+	// A drop on the side panels' drawer is not attached: the drawer steps aside so the composer's note and the
+	// conversation to drop on show. Panels are portaled, so this is where such a drop arrives.
+	useEffect(() => registerStrayDrop((files, place) => {
+		dropImages.current?.(files, place);
+		if (place === "drawer") setTaskDockDrawerOpen(taskId, false, { moveFocus: false });
+	}), [taskId]);
 	const stopTurn = useRef<(() => void) | null>(null);
 	const viewRef = useRef<HTMLElement>(null);
 	const scrollRef = useRef<HTMLDivElement>(null);

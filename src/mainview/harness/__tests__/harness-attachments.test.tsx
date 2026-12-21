@@ -100,6 +100,12 @@ describe("admitImages", () => {
 		expect(admitImages(Array.from({ length: MAX_PROMPT_IMAGES }, () => ({ bytes: 1 })), [{ type: "image/png", size: 1 }]).refused).toEqual(["count"]);
 	});
 
+	it("refuses a PDF by its own reason, by type or by name, and any other file as an unsupported type", () => {
+		expect(admitImages([], [{ type: "application/pdf", size: 1 }]).refused).toEqual(["pdf"]);
+		expect(admitImages([], [{ type: "", size: 1, name: "Brief.PDF" }]).refused).toEqual(["pdf"]);
+		expect(admitImages([], [{ type: "text/plain", size: 1, name: "notes.txt" }]).refused).toEqual(["type"]);
+	});
+
 	it("counts base64 as the bytes it decodes to", () => {
 		expect(base64Bytes(Buffer.from("hello").toString("base64"))).toBe(5);
 		expect(base64Bytes(Buffer.from("hell").toString("base64"))).toBe(4);
@@ -201,6 +207,32 @@ describe("attaching images to a message (A1)", () => {
 		const named = fireEvent.paste(box, { clipboardData: { files: [png("shot.png")], types: ["Files", "text/plain"], getData: () => "shot.png" } });
 		expect(named).toBe(false);
 		await waitFor(() => expect(trayImages()).toHaveLength(3));
+	});
+
+	it("says a dropped PDF can't be attached yet and what to do instead", async () => {
+		await renderView();
+		const view = screen.getByTestId("harness-conversation-view");
+		fireEvent.drop(view, { dataTransfer: { types: ["Files"], files: [new File(["%PDF-1.4"], "brief.pdf", { type: "application/pdf" })] } });
+		const refused = await screen.findByTestId("harness-tray-refused");
+		expect(refused.dataset.reason).toBe("pdf");
+		expect(refused).toHaveTextContent("Export the pages as PNG images, or copy the text and paste it");
+		expect(trayImages()).toHaveLength(0);
+	});
+
+	it("takes a file dropped outside the conversation, on the header or a sidebar, into the tray", async () => {
+		await renderView();
+		const sidebar = document.body.appendChild(document.createElement("aside"));
+		expect(fireEvent.drop(sidebar, { dataTransfer: { types: ["Files"], files: [png()] } })).toBe(false);
+		await waitFor(() => expect(trayImages()).toHaveLength(1));
+		sidebar.remove();
+	});
+
+	it("says why a file can't be attached while the chat can't take a message, instead of ignoring the drop", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: null } }));
+		await renderView();
+		expect(fireEvent.drop(screen.getByTestId("harness-conversation-view"), { dataTransfer: { types: ["Files"], files: [png()] } })).toBe(false);
+		expect((await screen.findByTestId("harness-tray-refused")).dataset.reason).toBe("unavailable");
+		expect(trayImages()).toHaveLength(0);
 	});
 
 	it("takes images dropped anywhere on the conversation into the tray, never letting the page open them", async () => {

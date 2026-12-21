@@ -21,13 +21,11 @@ import { openTaskPanel } from "../task-panels/dock-store";
 import { SESSION_PANEL_ID } from "../task-panels/session-panel";
 import { TerminalCompanion } from "../terminal-companion/TerminalCompanion";
 import { useYaziLauncher } from "./task-info-panel/useYaziLauncher";
-import { hasFiles } from "../harness/composer-images";
+import { catchStrayFileDrag } from "../harness/stray-drop";
 
-function swallowFileDrop(e: DragEvent<HTMLDivElement>): void {
-	if (!hasFiles(e.dataTransfer)) return;
-	// The conversation takes a drop and prevents first; anywhere else shows the no-drop cursor (review 2693 n6).
-	if (e.type === "dragover" && !e.defaultPrevented) e.dataTransfer.dropEffect = "none";
-	e.preventDefault();
+// The conversation takes a drop and prevents first; the dock's drop goes to the composer too.
+function catchDockFileDrop(e: DragEvent<HTMLDivElement>): void {
+	if (!e.defaultPrevented) catchStrayFileDrag(e);
 }
 
 interface TaskWorkspacePaneProps {
@@ -145,8 +143,8 @@ function TaskWorkspacePane({
 				className={inlineDiffRequest ? "hidden" : "relative flex min-h-0 min-w-0 flex-1"}
 				// A dev3 task has no worktree upload: a file that misses the conversation and lands on the dock must not
 				// leave the app for the browser's own view of it (review 2693 N8).
-				onDragOver={harness ? swallowFileDrop : undefined}
-				onDrop={harness ? swallowFileDrop : undefined}
+				onDragOver={harness ? catchDockFileDrop : undefined}
+				onDrop={harness ? catchDockFileDrop : undefined}
 			>
 				{/* key={taskId} forces a fresh TaskTerminal instance per task.
 				   Without it, the previous task's cached `ptyUrl` state is
