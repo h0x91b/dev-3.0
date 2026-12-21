@@ -78,9 +78,12 @@ export interface HarnessMcpOverview {
 /** An env or header entry from the form: a new value, or the stored one kept as it is. */
 export type HarnessMcpFieldInput = { name: string; value: string } | { name: string; keep: true };
 
+/** An argument from the form: a new value, or the stored one at that index, which the form only ever saw masked. */
+export type HarnessMcpArgInput = string | { keep: number };
+
 export type HarnessMcpServerInput = { name: string; description?: string } & (
-	| { transport: "stdio"; command: string; args: string[]; cwd?: string; env: HarnessMcpFieldInput[] }
-	| { transport: "http"; url: string; headers: HarnessMcpFieldInput[] }
+	| { transport: "stdio"; command: string; args: HarnessMcpArgInput[]; cwd?: string; env: HarnessMcpFieldInput[] }
+	| { transport: "http"; url: string | { keep: true }; headers: HarnessMcpFieldInput[] }
 );
 
 export interface HarnessMcpImportCandidate {

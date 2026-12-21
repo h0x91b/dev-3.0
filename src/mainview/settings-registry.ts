@@ -854,6 +854,16 @@ export const SETTINGS_ENTRIES = [
 		storage: "sidecar",
 	},
 	{
+		id: "harness-mcp-servers",
+		category: "extensions",
+		section: "extensions",
+		titleKey: "harness.mcp.title",
+		descriptionKey: "harness.mcp.desc",
+		anchor: "harness-mcp-servers",
+		storage: "sidecar",
+		requiresFlag: "experimentalOwnHarness",
+	},
+	{
 		id: "token-saving-proxy",
 		category: "system",
 		section: "pxpipe-proxy",

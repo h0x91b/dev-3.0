@@ -140,6 +140,21 @@ describe("McpStore", () => {
 		await expect(store.save(input({ env: [{ name: "OTHER", keep: true }] }), "files")).rejects.toThrow(/no saved value to keep/);
 	});
 
+	it("keeps a masked argument and URL the form never saw in clear, and stays approved", async () => {
+		const store = make();
+		const token = `ghp_${"a1".repeat(12)}`;
+		const added = await store.save(input({ args: ["--token", token, "-y"] }));
+		expect(added.args?.[1].masked).toBe(true);
+		await store.approve("files", added.hash);
+		expect((await store.save(input({ args: ["--token", { keep: 1 }, "-y"] }), "files")).state).toBe("on");
+		await expect(store.save(input({ args: [{ keep: 7 }] }), "files")).rejects.toThrow(/type it again/);
+		const url = `https://mcp.example.com/sse-free?api_key=${token}`;
+		const remote = await store.save({ name: "remote", transport: "http", url, headers: [] });
+		await store.approve("remote", remote.hash);
+		expect((await store.save({ name: "remote", transport: "http", url: { keep: true }, headers: [] }, "remote")).state).toBe("on");
+		expect(JSON.stringify(await store.overview())).not.toContain(token);
+	});
+
 	it("stops loading a server whose definition changed until it is approved again, across a reload", async () => {
 		const store = make();
 		const added = await store.save(input());

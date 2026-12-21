@@ -228,12 +228,19 @@ export function definitionFromInput(input: HarnessMcpServerInput, previous?: Har
 			...base,
 			transport: "stdio",
 			command: input.command.trim(),
-			args: input.args,
+			args: input.args.map((arg) => (typeof arg === "string" ? arg : keptArg(arg.keep, previous))),
 			...(cwd ? { cwd } : {}),
 			env: fields(input.env, previous?.transport === "stdio" ? previous.env : undefined),
 		};
 	}
-	return { ...base, transport: "http", url: input.url.trim(), headers: fields(input.headers, previous?.transport === "http" ? previous.headers : undefined) };
+	const url = typeof input.url === "string" ? input.url.trim() : previous?.transport === "http" ? previous.url : "";
+	return { ...base, transport: "http", url, headers: fields(input.headers, previous?.transport === "http" ? previous.headers : undefined) };
+}
+
+function keptArg(index: number, previous: HarnessMcpServerDef | undefined): string {
+	const kept = previous?.transport === "stdio" ? previous.args[index] : undefined;
+	if (kept === undefined) throw new Error("A hidden argument no longer exists; type it again.");
+	return kept;
 }
 
 function stringRecord(value: unknown): Record<string, string> {
