@@ -25,6 +25,29 @@ import { SettingsControllerContext, useGlobalSettingsController } from "../setti
 import { SettingsCategoryPage, useRegisteredSettingsSections } from "../settings-sections/SettingsCategoryPage";
 
 const ANCHOR_WAIT_MS = 5_000;
+const USER_SCROLL_EVENTS = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+
+/**
+ * A section still loading its rows grows after the link lands, and a last section cannot be scrolled to its top
+ * until it has: scroll to it again while it grows, until the user scrolls or clicks themselves.
+ */
+function followGrowingAnchor(element: HTMLElement): () => void {
+	if (typeof ResizeObserver === "undefined") return () => {};
+	let first = true;
+	const observer = new ResizeObserver(() => {
+		if (first) first = false;
+		else element.scrollIntoView?.({ behavior: "smooth", block: "start" });
+	});
+	const stop = () => {
+		observer.disconnect();
+		window.clearTimeout(timer);
+		for (const type of USER_SCROLL_EVENTS) window.removeEventListener(type, stop, true);
+	};
+	observer.observe(element);
+	const timer = window.setTimeout(stop, ANCHOR_WAIT_MS);
+	for (const type of USER_SCROLL_EVENTS) window.addEventListener(type, stop, { capture: true, passive: true });
+	return stop;
+}
 
 function GlobalSettings({
 	section,
@@ -64,6 +87,8 @@ function GlobalSettings({
 	const [focusPreset, setFocusPreset] = useState<SettingsPresetTarget | null>(preset ?? null);
 	const clearFocusPreset = useCallback(() => setFocusPreset(null), []);
 	const detailHeadingRef = useRef<HTMLHeadingElement>(null);
+	const stopFollowingAnchorRef = useRef<() => void>(() => {});
+	useEffect(() => () => stopFollowingAnchorRef.current(), []);
 	const controller = useGlobalSettingsController({ focusPreset, clearFocusPreset });
 	const sections = useRegisteredSettingsSections();
 	const registeredEntries = useMemo(() => sections.flatMap((section) => section.def.entries), [sections]);
@@ -117,6 +142,8 @@ function GlobalSettings({
 			const element = document.querySelector(`[data-settings-entry="${pendingAnchor}"]`) as HTMLElement | null;
 			if (!element) return false;
 			element.scrollIntoView?.({ behavior: "smooth", block: "start" });
+			stopFollowingAnchorRef.current();
+			stopFollowingAnchorRef.current = followGrowingAnchor(element);
 			setPendingAnchor(null);
 			detailHeadingRef.current?.focus({ preventScroll: true });
 			return true;

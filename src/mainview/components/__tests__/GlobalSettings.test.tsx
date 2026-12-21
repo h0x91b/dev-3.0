@@ -1192,6 +1192,50 @@ describe("GlobalSettings", () => {
 				else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
 			}
 		});
+
+		it("scrolls to the row again while it grows, until the user scrolls", async () => {
+			const scrolled: Element[] = [];
+			const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+			Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+				configurable: true,
+				value(this: Element) {
+					scrolled.push(this);
+				},
+			});
+			const grown: (() => void)[] = [];
+			vi.stubGlobal(
+				"ResizeObserver",
+				class {
+					constructor(private callback: () => void) {}
+					observe() {
+						grown.push(() => this.callback());
+					}
+					disconnect() {
+						grown.length = 0;
+					}
+				},
+			);
+			try {
+				setupMocks(mockAgents, { ...mockGlobalSettings, experimentalOwnHarness: true });
+				renderGlobalSettings("extensions", "harness-mcp-servers");
+				await waitForLoad();
+				const landings = () => scrolled.filter((el) => el.getAttribute("data-settings-entry") === "harness-mcp-servers").length;
+				await waitFor(() => expect(landings()).toBe(1));
+				act(() => grown.forEach((fire) => fire()));
+				expect(landings()).toBe(1);
+				act(() => grown.forEach((fire) => fire()));
+				expect(landings()).toBe(2);
+				act(() => {
+					window.dispatchEvent(new WheelEvent("wheel"));
+				});
+				act(() => grown.forEach((fire) => fire()));
+				expect(landings()).toBe(2);
+			} finally {
+				vi.unstubAllGlobals();
+				if (original) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", original);
+				else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+			}
+		});
 	});
 
 	describe("a section that throws", () => {
