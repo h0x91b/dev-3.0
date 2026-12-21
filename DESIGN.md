@@ -302,7 +302,7 @@ Four-level surface hierarchy: glass blur plus a **soft layered transparent shado
 **Do:**
 - Use CSS variables for all colors — never hardcode hex in components
 - Use the `rgb(var(--name) / alpha)` pattern for transparency
-- Apply glass morphism only to kanban columns and cards — not to every surface
+- Reserve frosted glass for kanban columns and cards. The dark Agent conversation uses the unblurred exception in §9.
 - Keep status colors semantic — each status has one assigned color, never reuse
 - Use `transition-colors` on all interactive elements
 
@@ -340,6 +340,10 @@ Note: This is primarily a desktop app (Electrobun). Mobile layout is secondary b
 ## 9. Kanban Glass Morphism
 
 This is the signature visual element of dev-3.0. Every kanban column and card uses frosted glass with dynamic color glow.
+
+### Dark Agent conversation exception
+
+The built-in Agent chat uses the board’s 115° gradient behind prose and the composer. Inline stats, cards, tools and the composer use translucent fills without per-row blur. Session keeps a tinted surface over the solid dock. Code and tables have denser fills, and charts keep their own opaque backgrounds. With reduced transparency, use the ordinary chat surfaces. Keep these rules in `src/mainview/harness/conversation.css` so the shared UI kit, artifacts, terminal and other themes retain their existing surfaces.
 
 ### Glass Variables
 
@@ -426,7 +430,7 @@ box-shadow: 0 4px 20px -4px rgb(var(--col-rgb) / 0.31),
 **When generating UI for this project:**
 1. Always use Tailwind utility classes with CSS variable references (`bg-raised`, `text-fg`, `border-edge`)
 2. Never hardcode colors — always use semantic tokens
-3. Glass morphism is for kanban board only — other UI uses solid surfaces
+3. Keep glass on the kanban board and the dark built-in Agent conversation (§9). Other surfaces stay solid.
 4. Both themes must work — test dark and light
 5. Transitions: `transition-colors` on all interactive elements
 6. Border-radius: `rounded-xl` for cards, `rounded-2xl` for containers, `rounded-lg` for buttons/inputs

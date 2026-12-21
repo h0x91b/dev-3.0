@@ -114,7 +114,7 @@ export function ToolStep({ calls, taskId }: { calls: readonly ToolGroupCall[]; t
 	].join(" · ");
 	return (
 		<div
-			className={`${HARNESS_FIT} rounded-[0.625rem] bg-raised/60 shadow-[0_0_0_1px_rgb(var(--border-default)/0.5)]`}
+			className={`harness-tools ${HARNESS_FIT} rounded-[0.625rem] bg-raised/60 shadow-[0_0_0_1px_rgb(var(--border-default)/0.5)]`}
 			data-testid={grouped ? "harness-tool-group" : "harness-tool-step"}
 			data-open={(grouped && open) || undefined}
 		>

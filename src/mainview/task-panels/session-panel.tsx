@@ -69,7 +69,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 	const since = conversation && <SinceSection taskId={taskId} conversation={conversation} files={files} />;
 
 	return (
-		<div className="h-full min-h-0 overflow-y-auto p-4" data-testid="session-panel">
+		<div className="harness-session h-full min-h-0 overflow-y-auto p-4" data-testid="session-panel">
 			<div className="flex flex-col gap-3">
 				{!waitsOnUser && since}
 				{state.status === "failed" ? (

@@ -1,3 +1,4 @@
+import "../harness/conversation.css";
 import { type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
@@ -1294,7 +1295,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		<section
 			data-testid="harness-conversation-view"
 			aria-label={t("harness.conversationLabel")}
-			className="relative flex h-full w-full min-h-0 flex-col bg-base"
+			className="harness-chat relative flex h-full w-full min-h-0 flex-col bg-base"
 			// Images dropped on the stream go to the composer's tray: never the browser opening the file.
 			onDragOver={(e) => hasFiles(e.dataTransfer) && e.preventDefault()}
 			onDrop={(e) => {

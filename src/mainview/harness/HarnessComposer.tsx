@@ -934,7 +934,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 
 	return (
 		<div
-			className="dev3-ui bg-base pb-3 pt-2"
+			className="dev3-ui harness-composer bg-base pb-3 pt-2"
 			data-testid="harness-composer"
 			onDragOver={onDragOver}
 			onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDragging(false)}
