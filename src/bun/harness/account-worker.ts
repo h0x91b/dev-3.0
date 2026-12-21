@@ -16,6 +16,7 @@ import type {
 	HarnessSignInEvent,
 	HarnessConfirmAnswer,
 	HarnessSteer,
+	HarnessSteerCancelOutcome,
 	HarnessConfirmMessage,
 	HarnessModelInfo,
 	HarnessStopCause,
@@ -213,7 +214,7 @@ export class HarnessAccountWorker {
 			else if (message.type === "stray-error") options.onStrayError?.(message.error);
 			else if (message.type === "catalog-error") options.onCatalogError?.(message.reason);
 			else if (message.type === "loading-code") this.codeLoads = message.depth;
-			else if (message.type === "sign-in-providers" || message.type === "sign-out") this.settleRequest(message.requestId, message);
+			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled") this.settleRequest(message.requestId, message);
 			else if (message.type === "sign-in-prompt") this.signIns.get(message.loginId)?.handlers.onPrompt(message.prompt);
 			else if (message.type === "sign-in-prompt-closed") this.signIns.get(message.loginId)?.handlers.onPromptClosed(message.promptId);
 			else if (message.type === "sign-in-event") this.signIns.get(message.loginId)?.handlers.onEvent(message.event);
@@ -285,6 +286,16 @@ export class HarnessAccountWorker {
 		if (!this.live.has(runId)) return false;
 		this.send({ op: "steer", runId, steer });
 		return true;
+	}
+
+	/**
+	 * Takes the running turn's steer back. `taken` can land before that steer's `steer_delivered`; `not-running` lands after
+	 * every event of the ended turn, on the same channel. A worker that dies meanwhile rejects.
+	 */
+	async cancelSteer(runId: string, steerId: string): Promise<HarnessSteerCancelOutcome> {
+		if (!this.live.has(runId)) return "not-running";
+		const reply = await this.request((requestId) => ({ op: "cancel-steer", requestId, runId, steerId }));
+		return reply.type === "steer-cancelled" ? reply.outcome : "not-running";
 	}
 
 	/** The user's answer to the turn's live confirm; the worker ignores one that does not match what it asked. */

@@ -1,6 +1,6 @@
 import { extractInstanceFlag, parseArgs, resolveFileArgs } from "./args";
 import { detectContext, resolveInstanceSocket, resolveSocketPath, resolveSocketPathWithRetry, socketDiagnostics } from "./context";
-import { exitAppNotRunning, exitInternalError, exitUsage } from "./output";
+import { exitAppNotRunning, exitUsage } from "./output";
 import { handleProjects } from "./commands/projects";
 import { handleSpaces } from "./commands/spaces";
 import { handleEpic } from "./commands/epic";
@@ -68,7 +68,7 @@ import { BUILD_TIME, BUILD_COMMIT, BUILD_VERSION } from "../shared/build-info.ge
 import { CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED, CLI_EXIT_CODE_INSTANCE_NOT_FOUND, CLI_EXIT_CODE_SUCCESS } from "../shared/cli-exit-codes";
 import { INSTANCE_FLAG, INSTANCE_SELECTOR_SYNTAX, parseInstanceSelector } from "../shared/cli-instance";
 import { codexSandboxRefusal } from "./codex-sandbox-guard";
-import { installEpipeGuard, isEpipeError } from "./epipe";
+import { exitOnUnhandledError, installEpipeGuard } from "./epipe";
 import { resolveHelp } from "./help";
 
 const HELP = `dev3 — AI-facing CLI for the dev-3.0 Kanban board.
@@ -305,6 +305,13 @@ async function main(): Promise<void> {
 	// warn on stderr, but exit 0 so a closed app never blocks the agent.
 	const tolerateAppOffline = args.flags[TOLERATE_APP_OFFLINE_FLAG.slice(2)] === "true";
 
+	if (command === "statusline" && subcommand !== "agy") {
+		// Internal: Claude Code statusLine wrapper (see commands/statusline.ts); works without the app.
+		// Runs before context detection, which parses the whole task store and is never needed here.
+		if (instanceValue !== null) resolveRequestedInstance(instanceValue);
+		return await handleStatusLine({ account: args.flags.account === "true" });
+	}
+
 	const context = detectContext();
 	// An explicit selector wins over DEV3_CLI_SOCKET, which wins over discovery.
 	// It never falls back: silently reaching a different instance than the one
@@ -331,12 +338,6 @@ async function main(): Promise<void> {
 			socketPath || context?.socketPath || null,
 			context,
 		);
-	}
-	if (command === "statusline") {
-		// Internal: Claude Code statusLine wrapper (see commands/statusline.ts).
-		// Reads stdin, dumps rate limits, delegates to the user's original
-		// statusLine. Must work without the app running.
-		return await handleStatusLine({ account: args.flags.account === "true" });
 	}
 	if (command === "hook" && subcommand === "codex") {
 		// Internal lifecycle adapter. It intentionally remains successful when
@@ -681,9 +682,6 @@ function debugAppNotRunning(
 	return { diagnostics: parts.join("\n") };
 }
 
-main().catch((err) => {
-	// A broken pipe that surfaced as a promise rejection (rather than the
-	// uncaughtException the guard already handles) is still a clean stop.
-	if (isEpipeError(err)) process.exit(CLI_EXIT_CODE_SUCCESS);
-	exitInternalError(err instanceof Error ? err.message : String(err));
-});
+// A broken pipe that surfaced as a promise rejection (rather than the
+// uncaughtException the guard already handles) is still a clean stop.
+main().catch(exitOnUnhandledError);

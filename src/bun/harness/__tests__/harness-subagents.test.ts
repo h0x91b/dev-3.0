@@ -38,6 +38,7 @@ const PARENT: HarnessTurnRequest = {
 	skillPaths: ["/dev3/harness-skills"],
 	trustedExtensions: [{ id: "ext", name: "Ext", entry: "/x/agent.ts", hash: "h" } as never],
 	appendSystemPrompt: ["the dev3 task protocol"],
+	responseStyle: "rich",
 	defaultTools: ["+codemode"],
 	contextLimits: { soft: 0.5, hard: 0.8 },
 	newestLedgerPiVersion: "1.7.0",
@@ -62,6 +63,7 @@ class FakeChild {
 		this.handle = {
 			done,
 			steer: () => false,
+			cancelSteer: () => "cancelled",
 			abort: async (graceMs) => {
 				this.aborts.push(graceMs);
 				this.finish({ outcome: "aborted" });
@@ -144,6 +146,8 @@ describe("subagentRequest", () => {
 		skillPaths: "excluded",
 		trustedExtensions: "copied",
 		appendSystemPrompt: "own",
+		// The style shapes what the user sees; a child answers its parent.
+		responseStyle: "excluded",
 		defaultTools: "copied",
 		contextLimits: "copied",
 		newestLedgerPiVersion: "excluded",
@@ -338,6 +342,7 @@ describe("SubagentPool.answerConfirm", () => {
 		const child = (name: string, takes: boolean): HarnessTurnHandle => ({
 			done: new Promise(() => {}),
 			steer: () => false,
+			cancelSteer: () => "cancelled",
 			abort: async () => "aborted",
 			answerConfirm: (answer) => (takes ? (taken.push(`${name}:${answer.confirmId}`), true) : false),
 		});

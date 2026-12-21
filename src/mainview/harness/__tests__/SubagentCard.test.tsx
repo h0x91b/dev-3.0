@@ -294,3 +294,59 @@ describe("SubagentCard (H9 slice 4)", () => {
 		expect(screen.getAllByTestId("harness-tool-card")).toHaveLength(1);
 	});
 });
+
+describe("SubagentCard: the answer as a reply", () => {
+	const fence = (html: string) => `\`\`\`dev3\n${html}\n\`\`\``;
+	const answer = [
+		"**Found it** in `x.ts`:",
+		"- `parse()` drops the last token",
+		"- *fix:* loop to `<=`",
+		"| File | Line |\n| --- | --- |\n| x.ts | 42 |",
+		"```ts\nconst y = 1;\n```",
+		fence(`<div class="card fixed inset-0"><span class="pill success">passed</span><script>alert(1)</script></div>`),
+		`<img src="https://example.com/x.png" onerror="alert(1)"> stays text`,
+		'[subagent "scan logs" · fake/m]',
+	].join("\n\n");
+	const open = (text: string) => {
+		render(card({ result: { text, isError: false, subagent: summary }, state: "done" }));
+		fireEvent.click(screen.getByRole("button", { name: /scan logs/ }));
+		return screen.getByTestId("harness-subagent-answer");
+	};
+
+	it("renders Markdown, code, a table and a sanitized dev3 card, never the raw marks", async () => {
+		const box = open(answer);
+		expect(within(box).getByText("Found it").tagName).toBe("STRONG");
+		expect(within(box).getByText("fix:").tagName).toBe("EM");
+		expect(within(box).getAllByRole("listitem")).toHaveLength(2);
+		expect(within(box).getByText("parse()").tagName).toBe("CODE");
+		expect(within(box).getByTestId("harness-reply-table")).toHaveTextContent("x.ts42");
+		expect(within(box).getByTestId("harness-reply-code")).toHaveAttribute("data-language", "typescript");
+		const block = await within(box).findByTestId("harness-ui-block");
+		expect(within(block).getByText("passed")).toHaveClass("pill", "success");
+		expect(block.querySelector(".card")!.className).toBe("card");
+		expect(block.querySelector("script")).toBeNull();
+		// Raw HTML stays literal text: nothing to load, nothing to run.
+		expect(box.querySelector("img")).toBeNull();
+		expect(box).toHaveTextContent('<img src="https://example.com/x.png" onerror="alert(1)"> stays text');
+		expect(box.textContent).not.toMatch(/\*\*|```|^- /m);
+		// The usage line the tool adds for the model stays out.
+		expect(box).not.toHaveTextContent("[subagent");
+		expect(within(box).getByTestId("harness-reply-markdown")).toHaveClass("dev3-reply-compact", "text-xs", "text-fg-2");
+	});
+
+	it("keeps the fallbacks: an empty dev3 fence shows its source, an html fence stays code", () => {
+		const box = open(`${fence("   ")}\n\n\`\`\`html\n<div class="card">not a block</div>\n\`\`\``);
+		expect(within(box).getByTestId("harness-ui-block-fallback")).toHaveAttribute("data-reason", "empty");
+		expect(within(box).queryByTestId("harness-ui-block")).toBeNull();
+		expect(within(box).getByTestId("harness-reply-code")).toHaveAttribute("data-language", "html");
+		expect(within(box).getByTestId("harness-reply-code")).toHaveTextContent('<div class="card">not a block</div>');
+	});
+
+	it("stays inside a narrow card: the answer box shrinks and scrolls, wide content scrolls in its own frame", () => {
+		const box = open(answer);
+		expect(box).toHaveClass("min-w-0", "max-h-80", "overflow-auto");
+		expect(within(box).getByTestId("harness-reply-markdown")).toHaveClass("min-w-0", "dev3-pr-md");
+		expect(within(box).getByTestId("harness-reply-table").closest(".dev3-reply-table-scroll")).not.toBeNull();
+		expect(within(box).getByTestId("harness-reply-code").closest(".dev3-reply-md")).not.toBeNull();
+	});
+});

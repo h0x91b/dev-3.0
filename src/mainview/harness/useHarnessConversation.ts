@@ -212,7 +212,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		return () => window.removeEventListener(HARNESS_EVENT, onEvent);
 	}, [projectId, taskId, reload]);
 
-	// The dock tab and the Show pill count what waits on the user while no Session panel is on screen.
+	// The dock tab and the Show rail count what waits on the user while no Session panel is on screen.
 	useEffect(() => {
 		if (state.status === "ready") publishDecisionCount(taskId, pendingDecisions(state.conversation));
 	}, [state, taskId]);

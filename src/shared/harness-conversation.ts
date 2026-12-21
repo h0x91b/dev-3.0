@@ -367,6 +367,11 @@ export interface HarnessUsage {
 	replies: number;
 	/** Roughly what the agent's own context edits took out of its context (H10a), over the whole active branch. */
 	freedTokens: number;
+	/**
+	 * Roughly what the edits committed since the newest reply took out of `contextTokens`: the context now is about
+	 * their difference, an estimate until the next reply measures it again. 0 when there are none, or no context.
+	 */
+	contextFreed: number;
 }
 
 /** What a running turn is busy with besides its calls: pi compacting the context, or waiting to retry a failed request. */
@@ -470,6 +475,12 @@ export interface HarnessQueuedMessage {
 	pastes: string[];
 	images: HarnessPromptImage[];
 }
+
+/**
+ * The user took a pending steer back. `recalled`: it can never reach the agent, and here it is whole; `delivered`: the
+ * agent already read it; `gone`: it no longer waits (sent in a later turn, or removed).
+ */
+export type HarnessSteerRecall = { status: "recalled"; message: HarnessQueuedMessage } | { status: "delivered" } | { status: "gone" };
 
 /** How many of the newest run starts the host sends and the view keeps: an older run settled long ago. */
 export const MAX_RUN_STARTS = 50;

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
-import { getOverlayLayerElements } from "./overlay-layers";
+import { getTabbableOverlayLayerElements } from "./overlay-layers";
 
 /**
  * Selector for natively-focusable / tabbable elements. Mirrors the common
@@ -31,7 +31,7 @@ function collect(root: HTMLElement): HTMLElement[] {
  * yields nothing here. See `utils/overlay-layers.ts`.
  */
 function tabbablePanel(container: HTMLElement): HTMLElement[] | null {
-	const layers = getOverlayLayerElements().filter((el) => !container.contains(el));
+	const layers = getTabbableOverlayLayerElements().filter((el) => !container.contains(el));
 	const top = layers[layers.length - 1];
 	if (!top) return null;
 	const rows = collect(top);

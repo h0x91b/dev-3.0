@@ -16,6 +16,7 @@ import {
 	groupSettingsEntriesByCategory,
 	normalizeSettingsCategoryId,
 	SETTINGS_CATEGORIES,
+	settingsEntryShown,
 	type SettingsCategoryId,
 	type SettingsEntryAnchor,
 	type SettingsEntry as SettingsRegistryEntry,
@@ -73,8 +74,11 @@ function GlobalSettings({
 	// picking one lands the user on a category the reset effect bounces away
 	// from with no explanation.
 	const filteredSettingsEntries = useMemo(
-		() => filterSettingsEntries(searchQuery, t, registeredEntries).filter((entry) => visibleCategoryIds.has(entry.category)),
-		[searchQuery, t, registeredEntries, visibleCategoryIds],
+		() =>
+			filterSettingsEntries(searchQuery, t, registeredEntries).filter(
+				(entry) => visibleCategoryIds.has(entry.category) && settingsEntryShown(entry, controller.globalSettings),
+			),
+		[searchQuery, t, registeredEntries, visibleCategoryIds, controller.globalSettings],
 	);
 	const groupedSearchResults = useMemo(
 		() => groupSettingsEntriesByCategory(filteredSettingsEntries),

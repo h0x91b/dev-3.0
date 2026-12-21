@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type ContextDraft, type ContextEditDraft, type ContextProjectedEntry, formatContextList, listContext, planContextEdits } from "../context-edit";
+import { type ContextDraft, type ContextEditDraft, contextExtension, type ContextProjectedEntry, formatContextList, listContext, planContextEdits } from "../context-edit";
 import { isGatedTool } from "../approvals";
 
 const big = "x".repeat(4_000);
@@ -27,8 +27,8 @@ describe("context_list (H10a)", () => {
 	it("lists only earlier replies and tool results, never user messages or the current turn", () => {
 		const list = listContext(history(), []);
 		expect(list.items.map((item) => item.id)).toEqual(["a1", "r1", "a2"]);
-		expect(list.items.find((item) => item.id === "r1")).toMatchObject({ kind: "tool result", tokens: 1_000, preview: expect.stringMatching(/^bash: x+/) });
-		expect(list.items.find((item) => item.id === "a1")?.preview).toBe("let me look · calls bash");
+		expect(list.items.find((item) => item.id === "r1")).toMatchObject({ kind: "tool result", tokens: 1_000, preview: expect.stringMatching(/^bash\(command=cat …\): x+/) });
+		expect(list.items.find((item) => item.id === "a1")?.preview).toBe("let me look · calls bash(command=cat …)");
 	});
 
 	it("keeps the largest within the limit and shows them oldest first", () => {
@@ -159,5 +159,106 @@ describe("context tools and approvals (H10a)", () => {
 		expect(isGatedTool("context_edit", "<inline:dev3-context>")).toBe(false);
 		expect(isGatedTool("context_list", "<inline:dev3-context>")).toBe(false);
 		expect(isGatedTool("context_edit", "/somewhere/else.ts")).toBe(true);
+	});
+});
+
+describe("context_list diagnostics", () => {
+	it("summarizes the envelope and final answer without the board, title or reply command", () => {
+		const board = '<dev3-board at="now">' + "BOARD_PRIVATE".repeat(1000) + "</dev3-board>";
+		const request = "<dev3-ai-message><from-task><seq:32></from-task><from-title>TITLE_PRIVATE</from-title><subject>Build failed</subject><reply-with>CMD_PRIVATE</reply-with><message>Investigate " + big + " today</message></dev3-ai-message>";
+		const list = listContext([message("start", "user", request + board), message("a", "assistant", "Fixed " + big + " verified"), message("end", "user", "next")], []);
+		expect(list.turns[0].preview).toMatch(/^<seq:32> · Build failed · Investigate .* … .* today → Fixed .* … .* verified$/);
+		expect(list.turns[0].preview.length).toBeLessThanOrEqual(320);
+		expect(list.categories["board snapshots (finished turn fold only)"]).toBe(Math.ceil(board.length / 4));
+		expect(JSON.stringify(list)).not.toContain("_PRIVATE");
+	});
+
+	it("counts the whole projection even without candidates, keeping measurement separate", () => {
+		const list = listContext([
+			{ sourceEntry: { id: "cp", type: "compaction" }, messages: [{ role: "system", content: "HIDDEN!!" }, { role: "compactionSummary", summary: big }] },
+			{ sourceEntry: { id: "old", type: "message" }, messages: [] },
+			message("a", "assistant", "done", { usage: { input: 300, cacheRead: 200, output: 10 } }),
+			message("r", "toolResult", "data", { usage: { totalTokens: 999 } }),
+		], []);
+		expect(list).toMatchObject({ editable: 0, estimated: 1004, measured: 510, categories: { "system instructions (fixed)": 2, "compaction/branch summaries (fixed)": 1000 } });
+		expect(formatContextList(list)).toContain("provider usage: 510 tokens");
+		expect(formatContextList(list)).not.toContain("HIDDEN");
+		expect(formatContextList(listContext([], []))).toContain("provider usage: unknown");
+	});
+
+	it("exposes only projected text and safe tool hints in both details and text", () => {
+		const entries = [
+			message("u", "user", "password=PRIVATE"),
+			message("a", "assistant", [
+				{ type: "thinking", text: "PRIVATE", thinking: "PRIVATE" },
+				{ type: "image", data: "PRIVATE" },
+				{ ...call("1", "bash"), arguments: { command: "curl -H PRIVATE", nested: { value: "PRIVATE" } } },
+				{ ...call("2", "read"), arguments: { path: "src/test.ts", offset: 5, token: "PRIVATE" } },
+			]),
+			message("r", "toolResult", "start " + big + " end", { toolName: "read", details: { data: "PRIVATE" } }),
+			message("r2", "toolResult", "Bearer PRIVATE", { toolName: "bash" }),
+			message("r3", "toolResult", "PRIVATE", { toolName: "context_read" }),
+			message("reply", "assistant", "PRIVATE"),
+			message("next", "user", "next"),
+			message("now", "assistant", "now"),
+		];
+		entries[5].messages = [{ role: "assistant", content: "visible" }];
+		const list = listContext(entries, []);
+		expect(JSON.stringify(list)).not.toContain("PRIVATE");
+		expect(formatContextList(list)).toContain("calls bash(command=curl …), read(path=src/test.ts, offset=5)");
+		expect(list.items[1].preview).toMatch(/^read: start .* … .* end$/);
+		expect(list.items[1].preview).toHaveLength(320);
+		expect(list.turns[0].preview).toBe("[redacted] → visible");
+	});
+
+	it("sorts the same largest candidates by size or type, including turns by size", () => {
+		const entries = [message("small", "user", "short"), ...history()];
+		const sized = listContext(entries, [], 3, "size");
+		expect(sized.items.map((item) => item.id)).toEqual(["r1", "a1", "a2"]);
+		expect(sized.turns.map((turn) => turn.id)).toEqual(["u1", "small"]);
+		expect(listContext(entries, [], 3, "type").items.map((item) => item.id)).toEqual(["a1", "a2", "r1"]);
+	});
+
+	it("does not count queued edits as committed savings or list overlapping turns", () => {
+		const list = listContext(history(), [{ type: "context_edit", targetId: "r1", replacement: { content: "summary" } }]);
+		expect(list.estimated).toBe(listContext(history(), []).estimated);
+		expect(list.turns).toHaveLength(0);
+		expect(list.queued).toBe(1);
+	});
+
+	it("keeps ordinary task ids while suppressing credential-bearing results across a preview cut", () => {
+		const entries = [
+			message("task", "toolResult", "hello-from-tool task=task-contract", { toolName: "bash" }),
+			message("key", "toolResult", big + " sk-test_private_value", { toolName: "bash" }),
+			message("now", "assistant", "done"),
+		];
+		expect(listContext(entries, []).items.map((item) => item.preview)).toEqual(["bash: hello-from-tool task=task-contract", "bash: [redacted]"]);
+	});
+
+	it("withholds even unlabeled output from a sensitive file when the caller falls outside the limit", () => {
+		const list = listContext([
+			message("a", "assistant", [{ ...call("one", "read"), arguments: { path: ".env.local" } }]),
+			message("r", "toolResult", "PRIVATE".repeat(500), { toolCallId: "one", toolName: "read" }),
+			message("now", "assistant", "done"),
+		], [], 1);
+		expect(list.items[0].preview).toBe("read(path=[redacted]): [redacted]");
+	});
+
+	it("passes order and limit through the registered tool without exposing internal maps", async () => {
+		const tools = new Map<string, { execute: (...args: unknown[]) => Promise<{ content: { text: string }[]; details: unknown }> }>();
+		contextExtension()({ on: () => {}, registerTool: (tool: { name: string }) => tools.set(tool.name, tool as never) } as never);
+		const ctx = { sessionManager: { buildSessionProjection: () => ({ entries: history() }) } };
+		const out = await tools.get("context_list")!.execute("id", { limit: 2, order: "size" }, undefined, undefined, ctx);
+		expect(out.content[0].text).toMatch(/largest first:\n\[r1\] tool result .*bash\(command=cat …\)/);
+		expect(out.details).toEqual(listContext(history(), [], 2, "size"));
+		expect(out.details).not.toHaveProperty("calls");
+	});
+
+	it("bounds previews and row counts even for a maximum-size listing", () => {
+		const entries = Array.from({ length: 150 }, (_, i) => [message("u" + i, "user", big), message("a" + i, "assistant", big)]).flat();
+		const list = listContext(entries, [], 500);
+		expect(list.items).toHaveLength(100);
+		expect(list.turns).toHaveLength(20);
+		expect(formatContextList(list).length).toBeLessThan(25_000);
 	});
 });

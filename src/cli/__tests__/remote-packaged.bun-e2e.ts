@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { writeBundleSidecar } from "../../bun/headless-views";
 import { removeTempTree } from "../../bun/__tests__/helpers/remove-temp-tree";
+import { cliCompileArgs } from "../../../scripts/build-cli";
 
 const IS_WINDOWS = process.platform === "win32";
 const MARKER = "dev3-remote-packaged-e2e-bundle";
@@ -38,7 +39,7 @@ function check(condition: boolean, message: string, detail = ""): void {
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-/** Compile the CLI exactly as `build:cli` does. Generated sources are gitignored, so make missing ones. */
+/** Compile the CLI exactly as `build:cli` does (`cliCompileArgs`). Generated sources are gitignored, so make missing ones. */
 async function buildCli(binDir: string): Promise<string> {
 	const generated = [
 		{ file: "src/shared/build-info.generated.ts", script: "scripts/generate-build-info.ts" },
@@ -51,7 +52,7 @@ async function buildCli(binDir: string): Promise<string> {
 		if (genCode !== 0) throw new Error(`${script} failed (${genCode}):\n${genErr}`);
 	}
 	const outfile = join(binDir, "dev3");
-	const proc = Bun.spawn(["bun", "build", "src/cli/main.ts", "--compile", "--outfile", outfile], {
+	const proc = Bun.spawn(["bun", ...cliCompileArgs(outfile)], {
 		stdout: "pipe",
 		stderr: "pipe",
 	});

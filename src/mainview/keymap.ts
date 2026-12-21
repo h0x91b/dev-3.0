@@ -269,6 +269,10 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "media-marker-box", primary: [{ code: "KeyB", mods: [] }], descKey: "keymap.shortcut.mediaMarkerBox", category: "create", conflictGroup: "media-viewer" },
 	{ id: "media-marker-ellipse", primary: [{ code: "KeyE", mods: [] }], descKey: "keymap.shortcut.mediaMarkerEllipse", category: "create", conflictGroup: "media-viewer" },
 	{ id: "media-marker-arrow", primary: [{ code: "KeyA", mods: [] }], descKey: "keymap.shortcut.mediaMarkerArrow", category: "create", conflictGroup: "media-viewer" },
+	{ id: "media-marker-freehand", primary: [{ code: "KeyD", mods: [] }], descKey: "keymap.shortcut.mediaMarkerFreehand", category: "create", conflictGroup: "media-viewer" },
+	{ id: "media-stroke-thinner", primary: [{ code: "BracketLeft", mods: [] }], descKey: "keymap.shortcut.mediaStrokeThinner", category: "create", conflictGroup: "media-viewer" },
+	{ id: "media-stroke-thicker", primary: [{ code: "BracketRight", mods: [] }], descKey: "keymap.shortcut.mediaStrokeThicker", category: "create", conflictGroup: "media-viewer" },
+	{ id: "media-marker-undo", primary: [mod("KeyZ")], descKey: "keymap.shortcut.mediaMarkerUndo", category: "create", conflictGroup: "media-viewer" },
 	{ id: "media-seek-start", primary: [{ code: "Home", mods: [] }], descKey: "keymap.shortcut.mediaSeekStart", category: "view", conflictGroup: "media-viewer" },
 	{ id: "media-seek-end", primary: [{ code: "End", mods: [] }], descKey: "keymap.shortcut.mediaSeekEnd", category: "view", conflictGroup: "media-viewer" },
 	// A/B compare (`dev3 show-media a --vs b`): V for versus; the rest act only while comparing.

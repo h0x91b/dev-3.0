@@ -1,5 +1,7 @@
 # A running turn's context is read from the session file after each model call, not summed in memory
 
+Partly superseded on 2026-12-21 by `decisions/2026/12/21/harness-context-left-after-edits.md`: the read also runs when a context edit is committed, and the meter shows an estimate until the next reply.
+
 ## Context
 
 The composer's context meter read the session's usage only when the task opened and at a turn's end, so a long turn showed the previous turn's context the whole way through. pi reports each call's usage on its `message_end`, so the host can update the view after every call (parity plan slice W1).

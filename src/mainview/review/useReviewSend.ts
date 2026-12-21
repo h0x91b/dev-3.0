@@ -15,6 +15,9 @@ export function useReviewSend(taskId: string, projectId: string | undefined, rev
 	const t = useT();
 	const [sendingCommentIds, setSendingCommentIds] = useState<Record<string, boolean>>({});
 	const [batchSending, setBatchSending] = useState(false);
+	// The state above re-renders the buttons; these refs refuse a second click that lands before the re-render.
+	const inFlight = useRef(new Set<string>());
+	const batchInFlight = useRef(false);
 
 	const sendComments = useCallback((comments: ReviewComment[], onDone?: () => void) => {
 		if (!projectId || comments.length === 0) {
@@ -43,20 +46,28 @@ export function useReviewSend(taskId: string, projectId: string | undefined, rev
 	}, [projectId, review, t, taskId]);
 
 	const sendOne = useCallback((comment: ReviewComment) => {
-		if (sendingCommentIds[comment.id]) return;
+		if (inFlight.current.has(comment.id)) return;
+		inFlight.current.add(comment.id);
 		setSendingCommentIds((ids) => ({ ...ids, [comment.id]: true }));
-		sendComments([comment], () => setSendingCommentIds((ids) => {
-			const next = { ...ids };
-			delete next[comment.id];
-			return next;
-		}));
-	}, [sendComments, sendingCommentIds]);
+		sendComments([comment], () => {
+			inFlight.current.delete(comment.id);
+			setSendingCommentIds((ids) => {
+				const next = { ...ids };
+				delete next[comment.id];
+				return next;
+			});
+		});
+	}, [sendComments]);
 
 	const sendAll = useCallback((comments: ReviewComment[]) => {
-		if (batchSending || comments.length === 0) return;
+		if (batchInFlight.current || comments.length === 0) return;
+		batchInFlight.current = true;
 		setBatchSending(true);
-		sendComments(comments, () => setBatchSending(false));
-	}, [batchSending, sendComments]);
+		sendComments(comments, () => {
+			batchInFlight.current = false;
+			setBatchSending(false);
+		});
+	}, [sendComments]);
 
 	const replyingIds = useRef(new Set<string>());
 

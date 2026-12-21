@@ -91,9 +91,9 @@ export interface LimitsRecord extends SoftLimit {
 	words?: MeterWords;
 }
 
-/** The soft-limit words new lines are written with; 2 names context_fold. Lines already sent keep their version. */
-export type MeterWords = 1 | 2;
-export const METER_WORDS: MeterWords = 2;
+/** The soft-limit words new lines are written with; 2 names context_fold, 3 a one-pass cleanup target. Lines already sent keep their version. */
+export type MeterWords = 1 | 2 | 3;
+export const METER_WORDS: MeterWords = 3;
 
 /** The limits one meter line was written with, whether it repeats the soft-limit words, and which words. */
 export interface LineLimits extends SoftLimit {
@@ -212,7 +212,7 @@ function entryCost(entry: BranchEntry, pricing: MeterPricing, before: string | u
 const SPENDING_ENTRIES = new Set(["compaction", "branch_summary", "usage"]);
 
 /** Tokens a reply reports for its whole request, as pi counts context: 0 for a failed or aborted one. */
-function contextOf(message: MeterMessage): number {
+export function contextOf(message: MeterMessage): number {
 	if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted") return 0;
 	const usage = message.usage;
 	return count(usage?.totalTokens) || count(usage?.input) + count(usage?.output) + count(usage?.cacheRead) + count(usage?.cacheWrite);
@@ -291,7 +291,8 @@ export function meterAt(context: readonly MeterMessage[], end: number, hidden: r
 	return { message, call, contextTokens, contextWindow, costUsd: priced ? cost : null };
 }
 
-function tokens(value: number): string {
+/** A token count as the meter writes it: 950, 12.3k, 272k, 1.1M. */
+export function tokens(value: number): string {
 	if (value < 1_000) return String(value);
 	const thousands = value / 1_000;
 	const k = thousands.toFixed(thousands >= 100 ? 0 : 1);
@@ -305,20 +306,34 @@ const fullness = (meter: Meter) => (meter.contextTokens === null || meter.contex
 const percent = (fraction: number) => Math.round(fraction * 100);
 
 /**
+ * Where one cleanup pass aims to bring the context, in whole percents of the window: the default's 30 for a 70 % soft
+ * limit, and the same share of any other soft limit, a token-based one included, so it always sits well below it.
+ */
+export function cleanupTargetPercent(soft: number): number {
+	return Math.max(1, Math.round((percent(soft) * 3) / 7));
+}
+
+/**
  * What a meter line at or above the soft limit adds: fixed words that say what to do, the same each time. A line an
  * older build pinned (`repeat: false`, or an older `words`) keeps the words it was sent with.
  */
-export function softLimitWords(limits: LineLimits): string {
+export function softLimitWords(limits: LineLimits, contextWindow: number | null = null): string {
 	const soft = percent(limits.soft);
 	if (!limits.repeat) {
 		const words = `over the ${soft}% soft limit: free space with context_list and context_edit, or compact`;
 		return limits.compactsAt === null ? words : `${words} (pi compacts at ${percent(limits.compactsAt)}%)`;
 	}
+	const over = limits.compactsAt === null ? `over the ${soft}% soft limit` : `over the ${soft}% soft limit, pi compacts at ${percent(limits.compactsAt)}%`;
+	if (limits.words === 3) {
+		const target = cleanupTargetPercent(limits.soft);
+		const size = contextWindow === null ? "" : ` (${tokens(Math.round((contextWindow * target) / 100))})`;
+		return `${over}: before more work, one batched context_edit/context_fold of stale bulky output and finished topics toward ${target}%${size}; compact only as last resort`;
+	}
 	const tools = limits.words === 1 ? "context_edit" : "context_edit or context_fold,";
 	const keep = `free space with ${tools} or compact (keep goal, constraints, progress, next step)`;
-	if (limits.compactsAt === null) return `over the ${soft}% soft limit: before a large step, ${keep}`;
+	if (limits.compactsAt === null) return `${over}: before a large step, ${keep}`;
 	const at = percent(limits.compactsAt);
-	return `over the ${soft}% soft limit, pi compacts at ${at}%: before a step that could reach ${at}%, ${keep}`;
+	return `${over}: before a step that could reach ${at}%, ${keep}`;
 }
 
 /** One line, in the same words every time, so the model can rely on it. */
@@ -332,7 +347,7 @@ export function formatMeter(meter: Meter, softLimit: LineLimits | null = null): 
 		);
 	}
 	if (meter.costUsd !== null) parts.push(`cost so far $${meter.costUsd.toFixed(meter.costUsd < 1 ? 3 : 2)}`);
-	if (softLimit) parts.push(softLimitWords(softLimit));
+	if (softLimit) parts.push(softLimitWords(softLimit, meter.contextWindow));
 	return `[dev3 meter] ${parts.join(" · ")}`;
 }
 

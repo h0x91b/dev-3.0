@@ -107,6 +107,8 @@ export const WINDOWS_SCOPE_PATHS = [
 	"src/cli/socket-client.ts",
 	"src/bun/__tests__/cli-loopback-transport.bun-e2e.ts",
 	"src/cli/__tests__/cli-packaged-loopback.bun-e2e.ts",
+	// The compiled CLI's entry: every packaged command, `dev3 remote` included, starts there.
+	"src/cli/entry.ts",
 	// The Codex config dev3 writes into ~/.codex/config.toml. A raw Windows path in a
 	// TOML basic string killed codex machine-wide (Seq 1540); only a Windows run proves
 	// the generated file parses, so an edit here must re-dispatch the proof.

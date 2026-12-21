@@ -7,6 +7,7 @@ import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessQuestion, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
+import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 
 /** One harness turn: one user message, run to settle, then everything task-specific is dropped. */
 export interface HarnessTurnRequest {
@@ -48,6 +49,8 @@ export interface HarnessTurnRequest {
 	/** Installed extensions' agent parts (the trusted tier); the worker drops them on a `foreignCode` turn. */
 	trustedExtensions?: TrustedExtensionRef[];
 	appendSystemPrompt?: string[];
+	/** The user's response style: sent as a conversation message when the context lacks it (`responseStyleExtension`). Omitted: none is sent. */
+	responseStyle?: HarnessResponseStyle;
 	/** pi's `defaultTools` setting, e.g. `["+codemode"]`. */
 	defaultTools?: string[];
 	/** The newest pi version the task's ledger names (D2): a newer one than ours refuses the turn. */
@@ -196,6 +199,12 @@ export interface HarnessSteer {
 /** The event a turn emits when pi took steer `steerId` into its conversation, just before that user message's own events. */
 export const STEER_DELIVERED = "steer_delivered";
 
+/**
+ * A recall's answer: `cancelled` once pi can no longer take that steer (it left pi's queue, or never reached it), `taken`
+ * once pi drained it at a step boundary, `not-running` when the worker runs no such turn any more.
+ */
+export type HarnessSteerCancelOutcome = "cancelled" | "taken" | "not-running";
+
 /** A pi session event, projected to plain data (`projectSessionEvent`). */
 export type HarnessEvent = { type: string } & Record<string, unknown>;
 
@@ -204,6 +213,8 @@ export type HostToWorker =
 	| { op: "abort"; runId: string; graceMs: number }
 	/** The user's message for the running turn, delivered at its next step; ignored once the turn has ended. */
 	| { op: "steer"; runId: string; steer: HarnessSteer }
+	/** The user takes steer `steerId` back: answered with `steer-cancelled`, decided atomically with pi's next drain. */
+	| { op: "cancel-steer"; requestId: string; runId: string; steerId: string }
 	/** Ignored unless it names the confirm the turn is waiting on, with the same hashes in the same order. */
 	| ({ op: "confirm-answer"; runId: string } & HarnessConfirmAnswer)
 	/** Memory and turn counters, for the recycle policy and the memory regression check. */
@@ -268,7 +279,8 @@ export type WorkerToHost =
 	| { type: "sign-in-prompt-closed"; loginId: string; promptId: string }
 	| { type: "sign-in-event"; loginId: string; event: HarnessSignInEvent }
 	| { type: "sign-in-done"; loginId: string; ok: boolean; cancelled?: boolean; error?: string }
-	| { type: "sign-out"; requestId: string; error?: string };
+	| { type: "sign-out"; requestId: string; error?: string }
+	| { type: "steer-cancelled"; requestId: string; outcome: HarnessSteerCancelOutcome };
 
 export const HEARTBEAT_INTERVAL_MS = 1_000;
 

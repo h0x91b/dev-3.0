@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { markerBadgeAnchor, markerKind, type ReviewMarker, type ReviewMarkerKind } from "../../shared/review";
+import { FREEHAND_WIDTHS, freehandPoints, freehandStrokePx, markerBadgeAnchor, markerKind, simplifyPolyline, type ReviewMarker, type ReviewMarkerKind } from "../../shared/review";
 import { useT } from "../i18n";
 
 const ICON = "'JetBrainsMono Nerd Font Mono'";
@@ -72,11 +72,68 @@ export function markerFromGesture(tool: ReviewMarkerKind, start: { x: number; y:
 	return { kind: tool, x: round((start.x + to.x) / 2), y: round((start.y + to.y) / 2), w: round(w), h: round(h) };
 }
 
+/** Pixels a stored stroke may stray from what was drawn: below what the eye sees at that size. */
+const FREEHAND_TOLERANCE_PX = 1;
+/** A stroke keeps at most this many points; a longer scribble is simplified harder. */
+export const MAX_FREEHAND_POINTS = 256;
+
+/**
+ * The marker a free-hand stroke makes: the pointer samples (0..1 of the picture)
+ * simplified in the picture's pixels, with their bounding box and centre. A stroke
+ * that never left a few pixels falls back to a point, like a click with any tool.
+ */
+export function freehandFromStroke(samples: readonly { x: number; y: number }[], picture: { width: number; height: number }, sw: number = FREEHAND_WIDTHS.medium): MarkerShape {
+	const start = samples[0] ?? { x: 0, y: 0 };
+	const pixels = samples.map((p) => ({ x: p.x * picture.width, y: p.y * picture.height }));
+	const xs = pixels.map((p) => p.x);
+	const ys = pixels.map((p) => p.y);
+	const span = pixels.length < 2 ? 0 : Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+	if (span < DRAG_THRESHOLD_PX || picture.width <= 0 || picture.height <= 0) return { x: start.x, y: start.y };
+	let tolerance = FREEHAND_TOLERANCE_PX;
+	let simple = simplifyPolyline(pixels, tolerance);
+	while (simple.length > MAX_FREEHAND_POINTS) {
+		tolerance *= 1.5;
+		simple = simplifyPolyline(pixels, tolerance);
+	}
+	const points = simple.map((p) => ({ x: round(clamp01(p.x / picture.width)), y: round(clamp01(p.y / picture.height)) }));
+	const left = Math.min(...points.map((p) => p.x));
+	const right = Math.max(...points.map((p) => p.x));
+	const top = Math.min(...points.map((p) => p.y));
+	const bottom = Math.max(...points.map((p) => p.y));
+	return {
+		kind: "freehand",
+		x: round((left + right) / 2),
+		y: round((top + bottom) / 2),
+		w: round(right - left),
+		h: round(bottom - top),
+		path: points.flatMap((p) => [p.x, p.y]),
+		sw,
+	};
+}
+
+/** An SVG path through `points` (pixels), smoothed with quadratic curves through the midpoints. */
+export function smoothStrokePath(points: readonly { x: number; y: number }[]): string {
+	if (points.length === 0) return "";
+	const f = (value: number) => Math.round(value * 10) / 10;
+	const [first] = points;
+	if (points.length === 1) return `M${f(first.x)} ${f(first.y)}l0.01 0`;
+	if (points.length === 2) return `M${f(first.x)} ${f(first.y)}L${f(points[1].x)} ${f(points[1].y)}`;
+	let d = `M${f(first.x)} ${f(first.y)}`;
+	for (let i = 1; i < points.length - 1; i++) {
+		const p = points[i];
+		const next = points[i + 1];
+		d += `Q${f(p.x)} ${f(p.y)} ${f((p.x + next.x) / 2)} ${f((p.y + next.y) / 2)}`;
+	}
+	const last = points[points.length - 1];
+	return `${d}L${f(last.x)} ${f(last.y)}`;
+}
+
 export const MARKER_TOOLS: { kind: ReviewMarkerKind; shortcut: string }[] = [
 	{ kind: "point", shortcut: "media-marker-point" },
 	{ kind: "box", shortcut: "media-marker-box" },
 	{ kind: "ellipse", shortcut: "media-marker-ellipse" },
 	{ kind: "arrow", shortcut: "media-marker-arrow" },
+	{ kind: "freehand", shortcut: "media-marker-freehand" },
 ];
 
 export function ToolGlyph({ kind }: { kind: ReviewMarkerKind }) {
@@ -87,6 +144,7 @@ export function ToolGlyph({ kind }: { kind: ReviewMarkerKind }) {
 			{kind === "box" && <rect x="2.5" y="3.5" width="11" height="9" rx="1" {...common} />}
 			{kind === "ellipse" && <ellipse cx="8" cy="8" rx="6" ry="4.5" {...common} />}
 			{kind === "arrow" && <path d="M3 13L12.5 3.5M7 3.5h5.5V9" {...common} />}
+			{kind === "freehand" && <path d="M4.5 4.2C7 2 12.6 2.4 13.4 5.6c.8 3.3-2.6 6.6-6.3 6.6-3.2 0-5.5-1.8-5.3-4.3.2-2 2.2-3.2 3.9-3.4" {...common} />}
 		</svg>
 	);
 }
@@ -105,7 +163,7 @@ function Crosshair({ marker, tone }: { marker: ReviewMarker; tone: Tone }) {
 	);
 }
 
-/** Boxes, ellipses and arrows, in the picture's own pixels so arrowheads are never stretched. */
+/** Boxes, ellipses, arrows and free-hand strokes, in the picture's own pixels so arrowheads are never stretched. */
 function MarkerShapes({ markers, box, dashed }: { markers: { marker: MarkerShape; tone: Tone; key: string }[]; box: StageBox; dashed?: boolean }) {
 	const shapes = markers.filter(({ marker }) => markerKind(marker) !== "point");
 	if (shapes.length === 0) return null;
@@ -114,6 +172,16 @@ function MarkerShapes({ markers, box, dashed }: { markers: { marker: MarkerShape
 			{shapes.map(({ marker, tone, key }) => {
 				const ink = tone === "quiet" ? "stroke-fg-muted" : "stroke-warning";
 				const dash = dashed ? "5 4" : undefined;
+				if (markerKind(marker) === "freehand") {
+					const d = smoothStrokePath(freehandPoints(marker).map((p) => ({ x: p.x * box.width, y: p.y * box.height })));
+					const width = freehandStrokePx(marker, box.width, box.height);
+					return (
+						<g key={key} data-marker-shape="freehand">
+							<path d={d} className="fill-none stroke-black/60" strokeWidth={width + 2.5} strokeLinecap="round" strokeLinejoin="round" />
+							<path d={d} className={`fill-none ${ink}`} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" />
+						</g>
+					);
+				}
 				if (markerKind(marker) === "ellipse") {
 					const cx = marker.x * box.width;
 					const cy = marker.y * box.height;
@@ -185,6 +253,8 @@ interface ReviewMarkerLayerProps {
 	/** Marking is on: a gesture on the picture adds a marker of `tool`. */
 	placing: boolean;
 	tool: ReviewMarkerKind;
+	/** Line width a free-hand stroke is drawn with, as a fraction of the picture's longer side. */
+	stroke?: number;
 	selected: number | null;
 	onSelect: (n: number | null) => void;
 	onAdd: (marker: MarkerShape) => void;
@@ -192,20 +262,24 @@ interface ReviewMarkerLayerProps {
 }
 
 /**
- * Numbered markers — points, boxes, ellipses, arrows — over an image or a paused video
+ * Numbered markers — points, boxes, ellipses, arrows, free-hand strokes — over an image or a paused video
  * frame. They are stored as 0..1 of the picture, so they land on the same pixel
  * at any size, in fullscreen and with letterboxing. A point is placed on press
  * (on touch: on a tap, so a swipe still scrolls a tall picture); a box, ellipse or
- * arrow is dragged out (Shift keeps a box square and an ellipse round). Markers of the
+ * arrow is dragged out (Shift keeps a box square and an ellipse round); a free-hand
+ * stroke follows the pointer (mouse, pen or finger) until it lifts. Markers of the
  * comment being written can be selected and removed (click the number, then × or
  * Delete); stored ones are only drawn.
  */
-export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placing, tool, selected, onSelect, onAdd, onRemove }: ReviewMarkerLayerProps) {
+export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placing, tool, stroke = FREEHAND_WIDTHS.medium, selected, onSelect, onAdd, onRemove }: ReviewMarkerLayerProps) {
 	const t = useT();
 	const selectedRef = useRef<HTMLButtonElement | null>(null);
 	useEffect(() => { selectedRef.current?.focus(); }, [selected]);
 	const [drag, setDrag] = useState<{ start: { x: number; y: number }; end: { x: number; y: number }; square: boolean } | null>(null);
 	const tapRef = useRef<{ id: number; spot: { x: number; y: number }; clientX: number; clientY: number } | null>(null);
+	// The free-hand stroke being drawn: samples live in a ref, a counter re-renders the preview.
+	const strokeRef = useRef<{ id: number; samples: { x: number; y: number }[] } | null>(null);
+	const [, setStrokeTick] = useState(0);
 
 	const pointIn = (el: HTMLElement, clientX: number, clientY: number) => {
 		const rect = el.getBoundingClientRect();
@@ -218,6 +292,9 @@ export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placi
 		...draft.map((marker) => ({ marker, tone: "draft" as Tone, key: `draft:${marker.n}` })),
 	];
 	const preview = drag ? markerFromGesture(tool, drag.start, drag.end, box, drag.square) : null;
+	const live = strokeRef.current;
+	const livePath = live ? smoothStrokePath(live.samples.map((p) => ({ x: p.x * box.width, y: p.y * box.height }))) : null;
+	const liveWidth = freehandStrokePx({ sw: stroke }, box.width, box.height);
 
 	return (
 		<div
@@ -238,9 +315,27 @@ export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placi
 				e.preventDefault();
 				if (tool === "point") { onAdd(start); return; }
 				e.currentTarget.setPointerCapture?.(e.pointerId);
+				if (tool === "freehand") {
+					strokeRef.current = { id: e.pointerId, samples: [start] };
+					setStrokeTick((n) => n + 1);
+					return;
+				}
 				setDrag({ start, end: start, square: e.shiftKey });
 			} : undefined}
-			onPointerMove={drag ? (e) => {
+			onPointerMove={live ? (e) => {
+				if (e.pointerId !== live.id) return;
+				// Coalesced events carry every sample the display frame merged: a fast curve stays round.
+				const events = e.nativeEvent.getCoalescedEvents?.() ?? [];
+				const samples = events.length > 0 ? events : [e];
+				const el = e.currentTarget;
+				for (const sample of samples) {
+					const spot = pointIn(el, sample.clientX, sample.clientY);
+					const last = live.samples[live.samples.length - 1];
+					if (last && Math.hypot((spot.x - last.x) * box.width, (spot.y - last.y) * box.height) < 0.75) continue;
+					live.samples.push(spot);
+				}
+				setStrokeTick((n) => n + 1);
+			} : drag ? (e) => {
 				const end = pointIn(e.currentTarget, e.clientX, e.clientY);
 				const square = e.shiftKey;
 				setDrag((current) => (current ? { ...current, end, square } : current));
@@ -252,15 +347,29 @@ export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placi
 					if (Math.hypot(e.clientX - tap.clientX, e.clientY - tap.clientY) < DRAG_THRESHOLD_PX) onAdd(tap.spot);
 					return;
 				}
+				if (live) {
+					if (e.pointerId !== live.id) return;
+					live.samples.push(pointIn(e.currentTarget, e.clientX, e.clientY));
+					strokeRef.current = null;
+					setStrokeTick((n) => n + 1);
+					onAdd(freehandFromStroke(live.samples, box, stroke));
+					return;
+				}
 				if (!drag) return;
 				const end = pointIn(e.currentTarget, e.clientX, e.clientY);
 				const { start } = drag;
 				setDrag(null);
 				onAdd(markerFromGesture(tool, start, end, box, e.shiftKey));
 			} : undefined}
-			onPointerCancel={() => { tapRef.current = null; setDrag(null); }}
+			onPointerCancel={() => { tapRef.current = null; strokeRef.current = null; setDrag(null); setStrokeTick((n) => n + 1); }}
 		>
 			<MarkerShapes markers={shapes} box={box} />
+			{livePath && (
+				<svg aria-hidden="true" data-testid="freehand-live" className="pointer-events-none absolute inset-0 overflow-visible" width={box.width} height={box.height}>
+					<path d={livePath} className="fill-none stroke-black/60" strokeWidth={liveWidth + 2.5} strokeLinecap="round" strokeLinejoin="round" />
+					<path d={livePath} className="fill-none stroke-warning" strokeWidth={liveWidth} strokeLinecap="round" strokeLinejoin="round" />
+				</svg>
+			)}
 			{preview && markerKind(preview) !== "point" && <MarkerShapes markers={[{ marker: preview, tone: "draft", key: "preview" }]} box={box} dashed />}
 			{saved.flatMap(({ commentId, points, active, label }) => points.map((marker) => {
 				const badge = `absolute ${BADGE} ${active ? "ring-2 ring-warning" : "opacity-70"}`;

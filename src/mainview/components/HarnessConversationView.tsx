@@ -16,7 +16,7 @@ import { api } from "../rpc";
 import { toast } from "../toast";
 import { AgentTrafficIcon } from "./HeaderIcons";
 import { clockMinute, gutterSpeakers, gutterTimes, type RowGlyph, StreamRow } from "../harness/StreamRow";
-import { FixedToolsContext, type ToolGroupCall, ToolStep } from "../harness/ToolStep";
+import { FixedToolsContext, type ToolGroupCall, ToolStep, type ToolStepChoice, type ToolStepChoices, ToolStepChoicesContext } from "../harness/ToolStep";
 import { type CallOutcome, fixedCalls } from "../harness/tool-outcome";
 import { TaskRefText } from "./TaskRefText";
 import type { Route } from "../state";
@@ -28,10 +28,14 @@ import { formatTokens } from "../harness/composer-commands";
 import { filesOf, forgetSentImages, hasFiles, sentImagesOf } from "../harness/composer-images";
 import { MessageImages } from "../harness/MessageImages";
 import { MessagePastes } from "../harness/MessagePastes";
-import { HARNESS_COLUMN } from "../harness/column";
+import { HARNESS_COLUMN, HARNESS_MEASURE } from "../harness/column";
 import { MessageFolds } from "../harness/MessageFolds";
 import { ContextMarker } from "../harness/ContextMarker";
 import { TopicFoldGroup } from "../harness/TopicFold";
+import { useReplyComments } from "../harness/ReplyComments";
+import type { ReviewComment } from "../../shared/review";
+import { type Dev3Event, Dev3EventRow, eventGlyph } from "../harness/Dev3EventRows";
+import { splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
 
 /** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
 const STICK_PX = 48;
@@ -43,6 +47,8 @@ interface HarnessConversationViewProps {
 	/** The task is hibernated: nothing is sent until it is woken, which `onWake` does. */
 	hibernated?: boolean;
 	onWake?: () => Promise<void>;
+	/** The task's review comments: those on reply text are written and sent from this view. */
+	review?: ReviewComment[];
 }
 
 const ROLE_LABEL_KEYS: Record<string, TranslationKey> = {
@@ -56,8 +62,8 @@ function trafficSpeaker(part: HarnessAgentMessagePart): "coordinator" | "peer" {
 	return part.from.kind === "task" && part.from.role === "coordinator" ? "coordinator" : "peer";
 }
 
-/** A message from a person or an agent: a tinted card with a coloured start edge, its tone added per speaker. */
-const MESSAGE_CARD = "min-w-0 rounded-[0.625rem] border-s-[3px] px-3 py-2.5";
+/** A message from a person or an agent: a tinted card with a coloured start edge, its tone added per speaker. As wide as prose gets. */
+const MESSAGE_CARD = `min-w-0 ${HARNESS_MEASURE} rounded-[0.625rem] border-s-[3px] px-3 py-2.5`;
 
 const TRAFFIC_TONE = {
 	coordinator: { card: "border-role-coordinator bg-role-coordinator/[0.06]", ink: "text-role-coordinator", pill: "bg-role-coordinator/15" },
@@ -91,6 +97,27 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 			</p>
 		</article>
 	);
+}
+
+type MessageRow = { kind: "text"; text: string } | HarnessAgentMessagePart | Dev3Event;
+
+/**
+ * A user-role turn's rows in order: the host's parts, with each text part split at the dev3 envelopes in it (PR
+ * status, board, agent and artifact messages). Text with no envelope is kept exactly as it was; around envelopes, the
+ * blank lines that only separated them go.
+ */
+function messageRows(parts: readonly HarnessUserPart[]): MessageRow[] {
+	return parts.flatMap((part): MessageRow[] => {
+		if (part.kind === "pasted") return [];
+		if (part.kind !== "text") return [part];
+		const segments = splitDev3Envelopes(part.text);
+		if (segments.every((segment) => segment.kind === "text")) return [part];
+		return segments.flatMap((segment): MessageRow[] => {
+			if (segment.kind !== "text") return [segment];
+			const text = segment.text.replace(/^\s*\n|\n\s*$/g, "");
+			return text.trim() ? [{ kind: "text", text }] : [];
+		});
+	});
 }
 
 interface UserMessageProps {
@@ -127,17 +154,20 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 	const foldedPastes = useMemo(() => new Set(folds?.flatMap((fold) => (fold.paste === undefined ? [] : [fold.paste])) ?? []), [folds]);
 	// Pasted chips sit under the typed text, with the images; a message of pastes alone still has its row.
 	const pasted = parts?.filter(isPastedPart) ?? [];
-	const rows = (parts ?? [{ kind: "text" as const, text }]).filter((part) => part.kind !== "pasted");
-	const shown = rows.length ? rows : [{ kind: "text" as const, text: "" }];
+	const rows = useMemo(() => messageRows(parts ?? [{ kind: "text", text }]), [parts, text]);
+	const attached = pasted.length > 0 || !!images?.length || !!sentImages?.length || !!imageCount || !!folds?.length;
+	const shown: MessageRow[] = rows.length === 0 || (attached && !rows.some((row) => row.kind === "text")) ? [...rows, { kind: "text", text: "" }] : rows;
 	const imagesAt = shown.map((part) => part.kind).lastIndexOf("text");
 	// "Edited" trails the user's own last words, as the mockup's " · edited".
 	const editedHere = (index: number) => !!edited && index === imagesAt;
 	return (
 		<>
 			{shown.map((part, index) => (
-				<StreamRow key={index} at={index === 0 ? at : null} day={index === 0 && day} glyph={part.kind === "agent-message" ? trafficSpeaker(part) : "you"}>
+				<StreamRow key={index} at={index === 0 ? at : null} day={index === 0 && day} glyph={part.kind === "agent-message" ? trafficSpeaker(part) : part.kind === "text" ? "you" : eventGlyph(part)}>
 					{part.kind === "agent-message" ? (
 						<TrafficCard part={part} projectId={projectId} taskId={taskId} />
+					) : part.kind !== "text" ? (
+						<Dev3EventRow event={part} projectId={projectId} taskId={taskId} />
 					) : (
 						<article className={`group ${MESSAGE_CARD} flex items-start gap-2.5 border-accent pe-1.5 ${steered ? "bg-gradient-to-r from-accent/12 to-accent/5" : "bg-accent/[0.07]"} ${editing ? "opacity-60" : ""}`} data-testid="harness-user-message" data-steered={steered || undefined}>
 							<h3 className="sr-only">{t("harness.you")}</h3>
@@ -145,7 +175,7 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 								{steered && index === 0 && <SteeredKicker />}
 								{(part.text || editedHere(index)) && (
 									<p className="whitespace-pre-wrap break-words text-sm text-fg">
-										{part.text}
+										<TaskRefText text={part.text} contextProjectId={projectId} taskId={taskId} pathLinks={false} />
 										{editedHere(index) && (
 											<span className="select-none whitespace-nowrap text-micro text-fg-3" data-testid="harness-edited">
 												{part.text ? " · " : ""}
@@ -207,7 +237,7 @@ interface TextBlockProps {
 }
 
 const TextBlock = memo(function TextBlock({ text, projectId, taskId, streaming }: TextBlockProps) {
-	return <HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={streaming} />;
+	return <HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={streaming} quotable />;
 });
 
 const ASK_USER_TOOL = "ask_user";
@@ -534,7 +564,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 	// Consecutive calls of one step fold into a group; a question, a subagent or the agent's words end the step.
 	let step: ToolGroupCall[] = [];
 	const endStep = () => {
-		if (step.length) shown.push(<ToolStep key={`step:${step[0].id}`} calls={step} active={toolsRun} taskId={taskId} />);
+		if (step.length) shown.push(<ToolStep key={`step:${step[0].id}`} calls={step} taskId={taskId} />);
 		step = [];
 	};
 	blocks.forEach((block, index) => {
@@ -547,7 +577,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 		}
 		if (block.kind === "thinking") {
 			endStep();
-			shown.push(<ThinkingCard key={index} text={block.text} redacted={block.redacted} shortened={"shortened" in block && block.shortened} streaming={open} durationMs={block.durationMs} />);
+			shown.push(<ThinkingCard key={index} text={block.text} projectId={projectId} taskId={taskId} redacted={block.redacted} shortened={"shortened" in block && block.shortened} streaming={open} durationMs={block.durationMs} />);
 			return;
 		}
 		const live = tools[block.id];
@@ -738,7 +768,7 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 	return <TaskConversation key={props.taskId} {...props} />;
 }
 
-function TaskConversation({ projectId, taskId, navigate, hibernated = false, onWake }: HarnessConversationViewProps) {
+function TaskConversation({ projectId, taskId, navigate, hibernated = false, onWake, review }: HarnessConversationViewProps) {
 	const t = useT();
 	const { state, live, tools, ended, liveStats, reload, setModel, setThinkingLevel } = useHarnessConversation(projectId, taskId);
 	const stored = state.status === "ready" ? state.conversation.messages : null;
@@ -763,6 +793,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const dropImages = useRef<((files: File[]) => void) | null>(null);
 	const writeAnswer = useCallback(() => composerInput.current?.focus(), []);
 	const scrollRef = useRef<HTMLDivElement>(null);
+	const replyComments = useReplyComments({ projectId, taskId, review, scrollRef, composerInput });
 	// The clock's start when no turn-stats arrived for the running turn (never, in practice): when the view mounted.
 	const clockFallback = useRef(performance.now()).current;
 	const [stuck, setStuck] = useState(true);
@@ -827,6 +858,8 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 	const latestRunId = useRef(liveRunId);
 	latestRunId.current = liveRunId;
 	const [openTools, setOpenTools] = useState<ReadonlySet<string>>(() => new Set());
+	const [stepChoices, setStepChoices] = useState<ReadonlyMap<string, ToolStepChoice>>(() => new Map());
+	const stepChoiceOrder = useRef(0);
 	// On each transcript read, a row opened (in place or as a tab) while its run streamed moves to where that run
 	// stored its call, and a tab of a run that ended unstored stops spinning. Before paint: no frame shows it closed.
 	// Only a read counts: the loading render after a task switch has no transcript, and a run's push is no read.
@@ -844,6 +877,10 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 			const carried = [...current].map((key) => storedItemIdOf(key, storedMessageOf) ?? key);
 			return carried.some((key) => !current.has(key)) ? new Set(carried) : current;
 		});
+		setStepChoices((current) => {
+			const carried = [...current].map(([key, choice]) => [storedItemIdOf(key, storedMessageOf) ?? key, choice] as const);
+			return carried.some(([key]) => !current.has(key)) ? new Map(carried) : current;
+		});
 	}, [taskId, stored]);
 	const openToolsValue = useMemo<OpenTools>(
 		() => ({
@@ -856,6 +893,16 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 				}),
 		}),
 		[openTools],
+	);
+	const stepChoicesValue = useMemo<ToolStepChoices>(
+		() => ({
+			choices: stepChoices,
+			choose: (itemIds, open) => {
+				const order = ++stepChoiceOrder.current;
+				setStepChoices((current) => new Map([...current, ...itemIds.map((id) => [id, { open, order }] as const)]));
+			},
+		}),
+		[stepChoices],
 	);
 	useLayoutEffect(() => {
 		const el = scrollRef.current;
@@ -1149,6 +1196,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 				<div ref={scrollRef} onScroll={onScroll} className="absolute inset-0 overflow-y-auto" data-testid="harness-transcript">
 					<OpenToolsContext.Provider value={openToolsValue}>
 					<FixedToolsContext.Provider value={fixedIds}>
+					<ToolStepChoicesContext.Provider value={stepChoicesValue}>
 					{empty ? (
 						<div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
 							<h2 className="text-sm font-medium text-fg-2 text-balance">{t("harness.emptyTitle")}</h2>
@@ -1188,8 +1236,10 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 							{decisions.length > 0 && <StreamRow><DecisionMarker taskId={taskId} count={decisions.length} /></StreamRow>}
 						</div>
 					)}
+					</ToolStepChoicesContext.Provider>
 					</FixedToolsContext.Provider>
 					</OpenToolsContext.Provider>
+					{replyComments.chip}
 				</div>
 				{!stuck && !empty && (
 					<div className="dev3-ui absolute bottom-3 left-1/2 -translate-x-1/2">
@@ -1202,6 +1252,7 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>
+			{replyComments.dock}
 			<DecisionDock taskId={taskId} decisions={decisions} onEmpty={writeAnswer} />
 			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} queue={state.conversation.queue} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} onThinkingLevel={setThinkingLevel} navigate={navigate} editing={activeEdit} onEditLast={startEdit} onEditEnd={() => setEditing(null)} dropRef={dropImages} />
 		</section>
