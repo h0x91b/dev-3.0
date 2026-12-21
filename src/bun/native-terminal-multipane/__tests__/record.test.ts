@@ -132,9 +132,33 @@ describe("native multipane record mainHalf", () => {
 
 	it("round-trips every kind and keeps every other field valid", () => {
 		const base = twoPaneRecord();
-		for (const mainHalf of [applied(base), { ...applied(base), reported: null }, { kind: "manual" as const }, { kind: "pending" as const }]) {
+		for (const mainHalf of [applied(base), { ...applied(base), reported: null }, { kind: "manual" as const }, { kind: "pending" as const }, { kind: "pending" as const, arrangement: "columns" as const }]) {
 			const record = parseWith(mainHalf)!;
 			expect(JSON.parse(serializeMultipaneRecord(record))).toEqual({ ...base, mainHalf });
+		}
+	});
+
+	it("persists the arrangement of an applied cut, and an old record without it reads as rows", () => {
+		const base = twoPaneRecord();
+		for (const arrangement of ["rows", "columns", "grid"] as const) {
+			const record = parseWith({ ...applied(base), arrangement })!;
+			expect(record.mainHalf).toMatchObject({ arrangement });
+			const reread = parseMultipaneRecord(serializeMultipaneRecord(record))!;
+			expect(reread.mainHalf).toMatchObject({ arrangement });
+			expect(JSON.parse(serializeMultipaneRecord(reread)).mainHalf.arrangement).toBe(arrangement);
+		}
+		// Written by a build that never knew the field: still loads, arrangement absent (rows).
+		const old = parseWith(applied(base))!;
+		expect(old.mainHalf).not.toHaveProperty("arrangement");
+		expect(JSON.parse(serializeMultipaneRecord(old)).mainHalf).not.toHaveProperty("arrangement");
+	});
+
+	it("an unknown arrangement is dropped without rejecting the cut", () => {
+		const base = twoPaneRecord();
+		for (const arrangement of ["diagonal", 3, null, ["rows"]]) {
+			const record = parseWith({ ...applied(base), arrangement })!;
+			expect(record.mainHalf).toMatchObject({ grid: { cols: 120, rows: 40 } });
+			expect(record.mainHalf).not.toHaveProperty("arrangement");
 		}
 	});
 

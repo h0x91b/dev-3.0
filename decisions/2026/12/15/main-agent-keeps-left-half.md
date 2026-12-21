@@ -1,5 +1,7 @@
 # The main agent keeps the left half of its window
 
+Superseded on 2026-12-19 by `decisions/2026/12/19/layout-button-cycles-right-half.md` for the Layout button: it no longer marks the window manual, it cycles the right half's arrangement.
+
 The native storage decision was superseded on 2026-12-17 by `decisions/2026/12/17/persist-native-main-half-baseline.md`.
 
 ## Context

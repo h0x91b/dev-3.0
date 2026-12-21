@@ -104,11 +104,11 @@ describe("NativeTerminalBackend", () => {
 		const other = new NativeTerminalBackend({ deps: world.deps() });
 		const second = await other.splitView(SESSION, first, { cwd: CWD });
 		const third = await other.splitView(SESSION, second.id, { cwd: CWD });
-		await other.setPaneMainHalf(SESSION, "pending");
+		await other.setPaneMainHalf(SESSION, { pending: true });
 		world.killViewProcess(SESSION, third.id);
 
 		const stored = (await h.backend.storedPaneLayout(SESSION))!;
-		expect(stored.mainHalf).toBe("pending");
+		expect(stored.mainHalf).toEqual({ pending: true });
 		expect(listPaneIds(stored.tree)).toEqual([first, second.id]);
 		await h.backend.publishPaneGeometry(SESSION, { ...stored.tree, activePaneId: first });
 		expect((await other.readPaneSet(SESSION))?.layout.activePaneId).toBe(first);

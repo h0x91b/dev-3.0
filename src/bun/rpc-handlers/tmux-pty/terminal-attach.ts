@@ -167,9 +167,12 @@ export async function getPtyUrl(params: { taskId: string; resume?: boolean }) {
 				// must never go through launchTaskPty: creating a second session for a
 				// live one is exactly the double-spawn the seam refuses.
 				try {
-					await pty.reattachNativeTaskSession(params.taskId, foundProject.id, foundTask.worktreePath);
-					log.info("Reattached to existing native session", { taskId: params.taskId.slice(0, 8) });
-					await markTerminalAttached(foundProject, foundTask);
+					if (await pty.reattachNativeTaskSession(params.taskId, foundProject.id, foundTask.worktreePath)) {
+						log.info("Reattached to existing native session", { taskId: params.taskId.slice(0, 8) });
+						await markTerminalAttached(foundProject, foundTask);
+					} else {
+						log.warn("Native reattachment failed; leaving the terminal unattached", { taskId: params.taskId.slice(0, 8) });
+					}
 				} catch (err) {
 					log.error("Failed to reattach to native session", { taskId: params.taskId.slice(0, 8), error: String(err) });
 				}

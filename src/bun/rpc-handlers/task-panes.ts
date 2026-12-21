@@ -28,7 +28,7 @@ import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { buildTaskLifecycleEnv } from "./shared-pure";
 import { auxPaneTitle, auxPurposeOfCommand } from "../task-aux-panes";
 import { sameSplitShape } from "../../shared/main-half-layout";
-import { markTmuxMainHalfManual, reapplyMainHalfLayout } from "../main-half-layout";
+import { cycleMainHalfLayout, markTmuxMainHalfManual, reapplyMainHalfLayout } from "../main-half-layout";
 import { listNativeTaskAgents } from "../native-agent-attribution";
 import { stopOpenCodeServer, stopOpenCodeServers } from "../opencode-server";
 import {
@@ -53,6 +53,7 @@ import {
 	splitPresetToPaneLayoutPreset,
 } from "../../shared/pane-action-mapping";
 import {
+	NATIVE_FIRST_PANE_ID,
 	focusPane,
 	getPaneRects,
 	listPaneIds,
@@ -413,6 +414,7 @@ async function tmuxPaneAction(task: Task, action: TaskPaneAction): Promise<TaskP
 			break;
 		}
 		case "layoutCycle": {
+			if (await cycleMainHalfLayout(task, socket) !== "fallback") break;
 			await tmux.nextLayout(tmuxSession, { socket });
 			await markTmuxMainHalfManual(task, socket);
 			break;
@@ -568,6 +570,7 @@ async function nativePaneAction(task: Task, action: TaskPaneAction): Promise<Tas
 			break;
 		}
 		case "layoutCycle": {
+			if (await cycleMainHalfLayout(task, pty.getSessionSocket(taskId)) !== "fallback") break;
 			const currentPreset = detectLayoutPreset(tree);
 			const nextPreset = nextTaskPaneLayoutPreset(currentPreset);
 			const splitPreset = paneLayoutPresetToSplitPreset(nextPreset);
@@ -698,7 +701,7 @@ async function getPanePtyUrl(params: { taskId: string; paneId: string }): Promis
 		throw new Error(`Pane ${params.paneId} not found in task ${params.taskId.slice(0, 8)}`);
 	}
 	// First pane is registered under the bare taskId; additional panes use a composite key.
-	const isFirstPane = nativeState.panes[0]?.paneId === params.paneId;
+	const isFirstPane = params.paneId === NATIVE_FIRST_PANE_ID;
 	const sessionKey = isFirstPane
 		? params.taskId
 		: paneSessionKey(params.taskId, params.paneId);
