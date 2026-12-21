@@ -7,6 +7,8 @@ import { buildHarnessChunk } from "../../../../../scripts/build-harness-chunk";
 import { dev3ConfigId, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
 import { harnessConversationKey } from "../../../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
+import { reviewRpc } from "./review-rpc";
+import type { ConversationDeps } from "../../conversation";
 import { buildReviewPrompt } from "../../../../shared/review";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 
@@ -64,7 +66,7 @@ async function host(root: string, scenario: string, phase: string) {
 		workerPath: resolve(import.meta.dir, "../../../workers/harness-worker.ts"),
 	});
 	const ended = new Map(tasks.map(t => [t.id, Promise.withResolvers<string>()]));
-	const conversations = new HarnessConversations({
+	const deps: ConversationDeps = {
 		restartGate: gate,
 		dev3Home,
 		harnessAccounts: async () => ({ accounts: [{ id: task.accountId, label: "Contract", email: null, signedIn: true }], activeId: null }),
@@ -81,7 +83,10 @@ async function host(root: string, scenario: string, phase: string) {
 			taskWatch: { call: async () => ({ ok: true as const, entries: [] }) },
 		} : {},
 		liveTask: async ({ taskId }) => tasks.find(t => t.id === taskId) ?? null,
-	});
+	};
+	const rpc = crash || scenario === "batch" ? await reviewRpc(project, task, deps) : null;
+	const ids = { taskId: task.id, projectId: project.id };
+	const conversations = new HarnessConversations(deps);
 	const counter = join(dir, "worktree/counter");
 	const counts = () => existsSync(counter) ? readFileSync(counter, "utf8").trim().split("\n") : [];
 	const timeout = setTimeout(() => { console.error(phase, gate.state(), counts(), fake.requests.length); process.exit(1); }, 25_000);
@@ -91,13 +96,13 @@ async function host(root: string, scenario: string, phase: string) {
 	};
 	if (sending) {
 		const image = { mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
-		for (const name of ["shot.png", "markers.png"]) writeFileSync(join(dir, name), Buffer.from(image.data, "base64"));
+		writeFileSync(join(dir, "shot.png"), Buffer.from(image.data, "base64"));
 		const review = buildReviewPrompt([{
 			id: "local", origin: "local", author: null, comment: prompt,
-			anchor: { kind: "image-region", imageId: "img", path: join(dir, "shot.png"), name: "shot.png", still: join(dir, "markers.png"), caption: null, x: 0, y: 0, w: 1, h: 1 },
+			anchor: { kind: "image-region", imageId: "img", path: join(dir, "shot.png"), name: "shot.png", points: [{ n: 1, x: 0.5, y: 0.5 }], caption: null, x: 0, y: 0, w: 1, h: 1 },
 		}]).trim();
-		enqueueInbox(data(tasks[1].id), review, { user: { images: [image] } });
-		await Promise.all([conversations.send(project, task, prompt), conversations.drain(project, tasks[1])]);
+		enqueueInbox(data(tasks[1].id), prompt, { user: { images: [image] } });
+		await Promise.all([rpc ? rpc.sendAgentMessageNow({ ...ids, text: review }) : conversations.send(project, task, prompt), conversations.drain(project, tasks[1])]);
 		if (streaming) {
 			while (deltas.size !== 2) await Bun.sleep(10);
 			assert.equal(counts().length, 0);
@@ -146,7 +151,8 @@ async function host(root: string, scenario: string, phase: string) {
 		if (staying || final) await settle();
 	} else {
 		await Promise.all(tasks.map(async t => {
-			assert.equal(await conversations.recoverAtBoot(project, t), !final && phase === "recover");
+			if (rpc && t === task) await rpc.drainHarnessInbox(ids, true);
+			else assert.equal(await conversations.recoverAtBoot(project, t), !final && phase === "recover");
 		}));
 		if (!final && phase === "recover") await settle();
 	}
@@ -159,7 +165,11 @@ async function host(root: string, scenario: string, phase: string) {
 		const run = latestRun(ledger)!;
 		const starts = ledger.filter(r => r.type === "run-start");
 		assert.equal(starts.length, crash ? 2 : 1);
-		if (t !== task) assert.ok(starts[0].inbox);
+		if (t !== task || rpc) assert.ok(starts[0].inbox);
+		if (t === task && rpc) {
+			const { readInboxLog } = await import("../../inbox");
+			assert.ok(readInboxLog(data(t.id)).get(starts[0].inbox![0])?.human);
+		}
 		assert.equal(ledger.filter(r => r.type === "planned-restart").length, crash || final || scenario === "cancel" ? 0 : 1);
 		if (paused) assert.ok(run.planned);
 		else assert.equal(run.end?.outcome, "settled");
