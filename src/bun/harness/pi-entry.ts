@@ -32,4 +32,6 @@ export { combineUsage } from "../../../node_modules/@earendil-works/pi-coding-ag
 // dir's OAuth store: `harness/mcp-turn.ts`, `decisions/2026/12/21/harness-mcp-servers.md`.
 export { McpClient, McpHttpError, StdioTransport, StreamableHttpTransport } from "@earendil-works/pi-mcp";
 export { McpOAuthCredentialStore } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/oauth.js";
+// The ranking behind pi's own tool search; dev3's searches several queries at once and loads nothing (`harness/tool-discovery.ts`).
+export { Bm25Ranker, createToolSearchDocument } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/extensions/tool-search/tool.js";
 export { InMemoryAuthStorageBackend } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/auth-storage.js";

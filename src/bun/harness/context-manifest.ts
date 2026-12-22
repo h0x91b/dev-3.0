@@ -107,13 +107,15 @@ export function contextManifest(input: ContextManifestInput): HarnessContextMani
 
 	const active = new Set(input.activeTools);
 	const servers = input.mcpServers.map((name) => ({ name, prefix: `mcp__${harnessMcpNamespace(name)}__` }));
+	// Longest first: a server's name can start with another's (`team`, `team__docs`).
+	const byPrefix = [...servers].sort((a, b) => b.prefix.length - a.prefix.length);
 	for (const tool of input.tools) {
 		if (tool.exposure === "hidden") continue;
 		// A deferred tool the agent has loaded is in every request from then on: it counts in full.
 		const onDemand = ON_DEMAND_EXPOSURES.has(tool.exposure ?? "") && !active.has(tool.name);
 		if (!onDemand && !active.has(tool.name)) continue;
 		const size = tool.name.length + (tool.description?.length ?? 0) + json(tool.parameters) + json(tool.promptGuidelines);
-		const server = servers.find((candidate) => tool.name.startsWith(candidate.prefix));
+		const server = byPrefix.find((candidate) => tool.name.startsWith(candidate.prefix));
 		items.push({
 			section: server ? "mcp" : "tools",
 			name: tool.name,

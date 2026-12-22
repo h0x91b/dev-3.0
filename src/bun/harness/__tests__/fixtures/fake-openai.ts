@@ -693,14 +693,18 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			} else if (body.model === "fake-markdown") {
 				parts = text(...FAKE_MARKDOWN_REPLY);
 			} else if (body.model === "fake-mcp") {
-				// Calls every MCP `echo` tool it was offered once, then says what they answered (or which tools it saw).
+				// Finds, loads and calls every MCP `echo` tool once, then says what they answered (or which tools it saw).
 				const offered = (body.tools ?? []).map((t) => t.function?.name ?? "");
 				const echoes = offered.filter((name) => /^mcp__.+__echo$/.test(name));
-				parts = afterTool
-					? text(`mcp said: ${messages.slice(promptIndex + 1).filter((m) => m.role === "tool").map(messageText).join(" | ")}`)
-					: echoes.length
-						? toolCalls(echoes.map((name) => ({ name, args: { text: "ping" } })))
-						: text(`no mcp tools; offered: ${offered.join(",")}`);
+				const results = messages.slice(promptIndex + 1).filter((m) => m.role === "tool").map(messageText);
+				const found = [...(results[0] ?? "").matchAll(/^- (mcp__\S+__echo)\b/gm)].map((match) => match[1]);
+				parts = echoes.length > 0 && (results.length === 0 || results.length === 2)
+					? toolCalls(echoes.map((name) => ({ name, args: { text: "ping" } })))
+					: results.length === 0 && offered.includes("tool_search")
+						? toolCalls([{ name: "tool_search", args: { queries: ["echo"] } }])
+						: results.length === 1 && found.length > 0
+							? toolCalls([{ name: "tool_load", args: { ids: found } }])
+							: text(results.length ? `mcp said: ${results.join(" | ")}` : `no mcp tools; offered: ${offered.join(",")}`);
 			} else if (body.model === "fake-refuse-tool-image" && !afterTool && messageText(messages[promptIndex]).startsWith("read")) {
 				parts = toolCalls([{ name: "read", args: { path: options.imagePath ?? "missing.png" } }]);
 			} else if (afterTool || body.model === "fake-refuse-tool-image" || body.model === "fake-refuse-second" || FAKE_UNSUITABLE[body.model] || body.model === "fake-text" || body.model === "fake-vision" || body.model === "fake-slow" || body.model === "fake-reasoning") {

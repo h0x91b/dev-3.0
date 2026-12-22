@@ -12,6 +12,9 @@ import type { ExtensionFactory } from "./turn";
 /** The names dev3 gives its own extensions in a turn; pi loads each as `<inline:name>`. */
 export const ASK_USER_EXTENSION = "dev3-ask-user";
 export const TOOL_SEARCH_EXTENSION = "tool-search";
+export const TOOL_SEARCH_TOOL = "tool_search";
+export const TOOL_LOAD_TOOL = "tool_load";
+export const TOOL_UNLOAD_TOOL = "tool_unload";
 export const SUBAGENT_EXTENSION = "dev3-subagent";
 export const CONTEXT_EXTENSION = "dev3-context";
 export const TASK_WATCH_EXTENSION = "dev3-task-watch";
@@ -20,8 +23,8 @@ export const OFFER_EXTENSION = "dev3-message-offer";
 export const DISCUSSION_EXTENSION = "dev3-discussions";
 
 /**
- * The tools that never wait for an approval, by identity: pi's own read-only built-ins, dev3's question and pi's
- * tool search as dev3 loads it. An extension may register a tool under any of these names and replace the original
+ * The tools that never wait for an approval, by identity: pi's own read-only built-ins and the tools
+ * dev3's own extensions add below. An extension may register a tool under any of these names and replace the original
  * without a warning, so the name alone proves nothing (review 2577 W3); pi's `sourceInfo.path` says who registered it.
  */
 const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
@@ -32,7 +35,10 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["ask_user", `<inline:${ASK_USER_EXTENSION}>`],
 	// Closes one of the agent's own open questions and nothing else: no file, no consent.
 	["withdraw_question", `<inline:${ASK_USER_EXTENSION}>`],
-	["tool_search", `<inline:${TOOL_SEARCH_EXTENSION}>`],
+	// They change only which tools the model is told about: every call of a loaded tool is still gated.
+	[TOOL_SEARCH_TOOL, `<inline:${TOOL_SEARCH_EXTENSION}>`],
+	[TOOL_LOAD_TOOL, `<inline:${TOOL_SEARCH_EXTENSION}>`],
+	[TOOL_UNLOAD_TOOL, `<inline:${TOOL_SEARCH_EXTENSION}>`],
 	// Starting a subagent changes nothing by itself; each of its own changing calls is gated in its turn.
 	["subagent", `<inline:${SUBAGENT_EXTENSION}>`],
 	// They change only what the model is sent, never a file: the session file and the user's history keep everything.
@@ -82,12 +88,12 @@ export function isGatedTool(name: string, sourcePath: string | undefined): boole
 	return sourcePath === undefined || UNGATED_TOOLS.get(name) !== sourcePath;
 }
 
-const OWN_TURN_TOOLS: ReadonlySet<string> = new Set(["context_list", "context_edit", "context_fold", "skill_load", "skill_unload", "skill_status", "ask_user", "withdraw_question", "reply_in_discussion"]);
+const OWN_TURN_TOOLS: ReadonlySet<string> = new Set(["context_list", "context_edit", "context_fold", "skill_load", "skill_unload", "skill_status", "ask_user", "withdraw_question", "reply_in_discussion", TOOL_LOAD_TOOL, TOOL_UNLOAD_TOOL]);
 
 /**
  * dev3's context tools queue edits for the run they are called in; an approved batch runs before the next run starts,
- * which would drop them unseen (review 2686 W1). A skill's body is tracked by its own stored result, which an approved
- * batch does not write. A question asked there would hold up the approved work behind it. dev3 does not run any of them
+ * which would drop them unseen (review 2686 W1). A skill's body and a loaded tool are tracked by their own stored
+ * result, which an approved batch does not write. A question asked there would hold up the approved work behind it. dev3 does not run any of them
  * for the model: it is told to call them again.
  */
 export function runsOnlyInItsTurn(name: string, sourcePath: string | undefined): boolean {
@@ -296,6 +302,11 @@ interface BoundCall {
 export class ApprovedCalls {
 	private asking = true;
 	private calls: BoundCall[] = [];
+
+	/** Whether the newest assistant message was held to the user's approval. */
+	get asks(): boolean {
+		return this.asking;
+	}
 
 	/** A new assistant message: earlier approvals are void, and `asking` says whether this one needs any. */
 	reset(asking: boolean): void {
