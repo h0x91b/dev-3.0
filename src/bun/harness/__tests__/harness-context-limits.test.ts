@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextLimits, DEFAULT_CONTEXT_LIMITS, effectiveHard, limitsForModel, limitsOnWindow, MIN_RESERVE_TOKENS, modelFamily, parseContextLimitsSetting, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../../shared/harness-context-limits";
+import { CHATGPT_ASTRA_WINDOW, contextLimits, DEFAULT_CONTEXT_LIMITS, effectiveHard, isChatgptAstra, limitsForModel, limitsOnWindow, MIN_RESERVE_TOKENS, modelFamily, parseContextLimitsSetting, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../../shared/harness-context-limits";
 import { isGatedTool } from "../approvals";
 import { NO_CLEANUP } from "../cleanup";
 import { CLEANUP_POLICY, contextExtension } from "../context-edit";
@@ -71,6 +71,62 @@ describe("contextLimits (H10b)", () => {
 		expect(hardLimitOverrides(models, () => ({ soft: 0.7, hard: 0.85 }), { reserveTokens: 10 })).toEqual({});
 		expect(hardLimitOverrides(models, () => ({ soft: 0.7, hard: 0.85 }), { modelOverrides: { "anthropic/a": { reserveTokens: 10 } } })).toEqual({ "anthropic/b": { reserveTokens: 250 } });
 		expect(hardLimitOverrides(models, () => ({ soft: 0.7, hard: 0.85 }), { modelOverrides: { "anthropic/a": {} } })).toEqual({ "anthropic/a": { reserveTokens: 250 }, "anthropic/b": { reserveTokens: 250 } });
+	});
+});
+
+describe("GPT-6.3 Astra on a ChatGPT sign-in", () => {
+	const KEY = "openai/gpt-6.3-astra";
+	const on = (contextWindow: number, setting = {}) => limitsForModel(setting, KEY, { contextWindow, chatgptAstra: true });
+	const inTokens = (window: number, limits: ReturnType<typeof limitsForModel>) => {
+		const acting = limitsOnWindow(limits, window);
+		return { cleanup: Math.round(acting.soft * window), target: acting.target && Math.round(acting.target * window), compact: window - reserveTokensFor(window, limits.hard, limits.atHard) + (limits.atHard ? 1 : 0) };
+	};
+
+	it("is that one model through ChatGPT credentials only", () => {
+		const chatgpt = new Set(["openai", "openai-codex"]);
+		expect(isChatgptAstra({ provider: "openai", id: "gpt-6.3-astra" }, chatgpt)).toBe(true);
+		expect(isChatgptAstra({ provider: "openai-codex", id: "gpt-6.3-astra" }, chatgpt)).toBe(true);
+		expect(isChatgptAstra({ provider: "openai", id: "gpt-6.3-astra" }, new Set())).toBe(false);
+		expect(isChatgptAstra({ provider: "openai", id: "gpt-6.2-astra" }, chatgpt)).toBe(false);
+		expect(isChatgptAstra({ provider: "vercel", id: "gpt-6.3-astra" }, new Set(["vercel"]))).toBe(false);
+	});
+
+	it("cleans up from exactly 350k down to 160k and compacts at 400k of its 600k window", () => {
+		expect(CHATGPT_ASTRA_WINDOW).toBe(600_000);
+		expect(inTokens(600_000, on(600_000))).toEqual({ cleanup: 350_000, target: 160_000, compact: 400_000 });
+		expect(inTokens(500_000, on(500_000))).toEqual({ cleanup: 350_000, target: 160_000, compact: 400_000 });
+	});
+
+	it("compacts on reaching 400k; a user's own hard limit keeps pi's comparison", () => {
+		const reserve = (setting = {}) => hardLimitOverrides([{ provider: "openai", id: "gpt-6.3-astra", contextWindow: 600_000 }], () => on(600_000, setting))[KEY].reserveTokens;
+		// pi compacts when the context is more than the window less the reserve.
+		expect(600_000 - reserve()).toBe(399_999);
+		expect(600_000 - reserve({ models: { [KEY]: { soft: 0.3 } } })).toBe(399_999);
+		expect(600_000 - reserve({ models: { [KEY]: { soft: 0.3, hard: 0.5 } } })).toBe(300_000);
+	});
+
+	it("runs on the account's values where 400k does not fit, never on the 220k/300k of the other Astra listings", () => {
+		expect(on(272_000)).toEqual(DEFAULT_CONTEXT_LIMITS);
+		expect(on(400_000)).toEqual(DEFAULT_CONTEXT_LIMITS);
+		expect(modelFamily(KEY, 400_000, true)).toBeNull();
+	});
+
+	it("leaves the same id on an API key, and every other model, as they were", () => {
+		expect(limitsForModel({}, KEY, { contextWindow: 1_050_000 })).toEqual({ soft: 220_000 / 1_050_000, hard: 300_000 / 1_050_000 });
+		expect(limitsForModel({}, "openai/gpt-6.2-sol", { contextWindow: 600_000 })).toEqual(DEFAULT_CONTEXT_LIMITS);
+	});
+
+	it("puts the user's own override for the model first, with half its own soft limit as the target", () => {
+		expect(on(600_000, { models: { [KEY]: { soft: 0.3, hard: 0.5 } } })).toEqual({ soft: 0.3, hard: 0.5 });
+		// The account's general values never replace token defaults, as for the other families.
+		expect(inTokens(600_000, on(600_000, { soft: 0.5, hard: 0.6 }))).toEqual({ cleanup: 350_000, target: 160_000, compact: 400_000 });
+	});
+
+	it("tells the model the token points it really runs on", () => {
+		const acting = limitsOnWindow(on(600_000), 600_000);
+		const words = cleanupWords({ soft: acting.soft, compactsAt: acting.hard, target: acting.target, repeat: true, words: METER_WORDS, cleanup: { ...NO_CLEANUP, phase: "on", reading: 360_000 } } as LineLimits, 600_000);
+		expect(words).toContain("over the 58% soft limit (350k), pi compacts at 67% (400k)");
+		expect(words).toContain("27% (160k) or less, 200k to go");
 	});
 });
 

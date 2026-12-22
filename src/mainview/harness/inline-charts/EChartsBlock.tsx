@@ -4,7 +4,7 @@ import { useT } from "../../i18n";
 import { useReducedMotion } from "../../utils/useReducedMotion";
 import { ChartFrame, ChartPending } from "./ChartFrame";
 import { CHART_FONT, readChartPalette, readTextScale, useChartThemeKey } from "./chart-theme";
-import { chartTheme, DEFAULT_CHART_HEIGHT, hasInsideZoom, parseEChartsFence, peekSeriesTypes, shellOption, type ChartIssue, type ChartLook } from "./echarts-option";
+import { chartTheme, hasInsideZoom, parseEChartsFence, peekHeight, peekSeriesTypes, shellOption, type ChartIssue, type ChartLook } from "./echarts-option";
 
 type EChartsModule = typeof import("echarts");
 
@@ -24,12 +24,6 @@ function issueText(t: ReturnType<typeof useT>, issue: ChartIssue | "load"): stri
 	if (issue.kind === "too-large") return t("harness.chartTooLarge");
 	if (issue.kind === "unsupported") return t(issue.reason === "geo" ? "harness.chartNeedsGeo" : "harness.chartNeedsFunction");
 	return `${t("harness.chartFailed")} (${issue.message})`;
-}
-
-/** A `"height": N` already streamed, so the placeholder can take the chart's own size. */
-function peekHeight(code: string): number | undefined {
-	const match = /"height"\s*:\s*(\d{2,4})\s*[,}\n]/.exec(code);
-	return match ? Math.min(720, Math.max(160, Number(match[1]))) : undefined;
 }
 
 /**
@@ -103,7 +97,7 @@ export function EChartsBlock({ code, isIncomplete }: { code: string; isIncomplet
 
 	const types = parsed?.ok ? parsed.types : peekSeriesTypes(code);
 	const kind = types.length ? types.join(" · ") : null;
-	const height = parsed?.ok ? parsed.height : (peekHeight(code) ?? DEFAULT_CHART_HEIGHT);
+	const height = parsed?.ok ? parsed.height : peekHeight(code);
 	const failed = failure && failure.code === code ? failure.error : null;
 
 	if (parsed && !parsed.ok) {
@@ -115,14 +109,14 @@ export function EChartsBlock({ code, isIncomplete }: { code: string; isIncomplet
 	const removed = parsed?.ok && parsed.dropped > 0 ? t.plural("harness.chartRemoved", parsed.dropped, { count: parsed.dropped }) : undefined;
 	return (
 		<ChartFrame family="chart" language="echarts" kind={kind} code={code} note={removed} busy={!drawn}>
-			<div className="dev3-chart-body" style={{ ["--dev3-chart-h" as string]: height }}>
+			<div className="dev3-chart-body" data-sized={height === null ? undefined : ""} style={height === null ? undefined : { ["--dev3-chart-h" as string]: height }}>
 				{parsed?.ok ? (
 					<>
 						<div ref={host} className="dev3-chart-canvas" data-testid="harness-chart-canvas" />
 						{!drawn && <div className="dev3-chart-overlay"><ChartPending label={t("harness.chartPending")} /></div>}
 					</>
 				) : (
-					<ChartPending label={t("harness.chartPending")} height={height} />
+					<ChartPending label={t("harness.chartPending")} />
 				)}
 			</div>
 		</ChartFrame>

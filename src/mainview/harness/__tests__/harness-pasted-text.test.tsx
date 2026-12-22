@@ -101,7 +101,7 @@ describe("pasted text chips in the composer (A2)", () => {
 		expect(chips()).toHaveLength(0);
 		expect(paste(lines(PASTE_CHIP_MIN_LINES))).toBe(false);
 		expect(paste("y".repeat(PASTE_CHIP_MIN_CHARS))).toBe(false);
-		expect(chips().map((chip) => chip.textContent)).toEqual([`Pasted text${PASTE_CHIP_MIN_LINES} lines`, "Pasted text2,000 characters"]);
+		expect(chips().map((chip) => chip.textContent)).toEqual([`Pasted text 1${PASTE_CHIP_MIN_LINES} lines · Edit`, "Pasted text 22,000 characters · Edit"]);
 	});
 
 	it("sends the pastes' raw text beside the typed words, as a message even when the words are a command, and empties the tray", async () => {

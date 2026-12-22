@@ -1580,7 +1580,7 @@ export class HarnessConversations {
 		const priced = Object.entries(read.costByProvider).filter(([provider]) => !subscription(provider));
 		const onSubscription = priced.length < Object.keys(read.costByProvider).length || read.subagentOnSubscription;
 		const costUsd = priced.length > 0 || read.apiCost > 0 ? priced.reduce((sum, [, cost]) => sum + cost, read.apiCost) : null;
-		return { tokens: read.tokens, contextTokens: read.contextTokens, model: read.model, costUsd, subscription: onSubscription, replies: read.replies, freedTokens: read.freedTokens, contextFreed: read.contextFreed };
+		return { tokens: read.tokens, contextTokens: read.contextTokens, model: read.model, costUsd, subscription: onSubscription, replies: read.replies, freedTokens: read.freedTokens, contextFreed: read.contextFreed, ...(read.limits ? { limits: read.limits } : {}) };
 	}
 
 	/** True for a provider whose replies the task's account pays for by subscription: a list price is not the bill there. */

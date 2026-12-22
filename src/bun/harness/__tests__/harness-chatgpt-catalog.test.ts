@@ -83,12 +83,25 @@ describe("chatgptProviderModels", () => {
 	it("without a live list, adds the floor's models pi lacks to pi's own", () => {
 		const models = chatgptProviderModels(builtin, null);
 		expect(models?.map((model) => model.id)).toEqual(["gpt-5.6-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"]);
-		expect(models?.[models.length - 1]).toEqual({ id: "gpt-6.3-astra", name: "GPT-6.3 Astra", contextWindow: 400_000 });
+		expect(models?.[models.length - 1]).toEqual({ id: "gpt-6.3-astra", name: "GPT-6.3 Astra", contextWindow: 600_000 });
+		// Every other model keeps pi's own window.
+		expect(models?.slice(0, 3)).toEqual(builtin);
 	});
 
 	it("without a live list and nothing missing, changes nothing", () => {
-		expect(chatgptProviderModels([...builtin, { id: "gpt-6.3-astra", name: "x" }], null)).toBeNull();
 		expect(chatgptProviderModels([], null)).toBeNull();
+	});
+
+	it("without a live list, gives a GPT-6.3 Astra pi already ships dev3's window", () => {
+		expect(chatgptProviderModels([...builtin, { id: "gpt-6.3-astra", name: "x", contextWindow: 272_000 }], null)).toEqual([...builtin, { id: "gpt-6.3-astra", name: "x", contextWindow: 600_000 }]);
+	});
+
+	it("takes the backend's suggested window for every model but GPT-6.3 Astra, and its lower maximum for that one", () => {
+		const windows = (max?: number) =>
+			chatgptProviderModels(builtin, ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"].map((slug) => ({ slug, displayName: slug, contextWindow: 272_000, ...(max ? { maxContextWindow: max } : {}) })))?.map((model) => model.contextWindow);
+		expect(windows()).toEqual([600_000, 272_000, 272_000]);
+		expect(windows(872_000)).toEqual([600_000, 272_000, 272_000]);
+		expect(windows(500_000)).toEqual([500_000, 272_000, 272_000]);
 	});
 
 	it("with a live list, offers exactly those models in the backend's order and drops the retired ones", () => {
@@ -98,7 +111,7 @@ describe("chatgptProviderModels", () => {
 			{ slug: "gpt-7-sol", displayName: "GPT-7 Sol" },
 		]);
 		expect(models).toEqual([
-			{ id: "gpt-6.3-astra", name: "GPT-6.3 Astra (live)", contextWindow: 500_000 },
+			{ id: "gpt-6.3-astra", name: "GPT-6.3 Astra (live)", contextWindow: 600_000 },
 			{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol", contextWindow: 300_000 },
 			// Unknown to pi and the floor: a copy of the newest built-in of its tier.
 			{ id: "gpt-7-sol", name: "GPT-7 Sol", contextWindow: 300_000 },
@@ -168,7 +181,7 @@ describe("applyChatgptCatalogs", () => {
 /** What `GET https://api.openai.com/v1/models` answered a ChatGPT-subscription token on 2026-12-20: the Codex shape (modalities as observed: only 6.3 Astra's were recorded). */
 const OPENAI_CHATGPT_ANSWER = {
 	models: [
-		{ slug: "gpt-6.3-astra", display_name: "GPT-6.3 Astra", visibility: "list", context_window: 272_000, input_modalities: ["text", "image", "audio"] },
+		{ slug: "gpt-6.3-astra", display_name: "GPT-6.3 Astra", visibility: "list", context_window: 272_000, max_context_window: 872_000, input_modalities: ["text", "image", "audio"] },
 		{ slug: "gpt-6.2-astra", display_name: "GPT-6.2 Astra", visibility: "list", context_window: 272_000 },
 		{ slug: "gpt-6.2-sol", display_name: "GPT-6.2 Sol", visibility: "list", context_window: 500_000 },
 		{ slug: "gpt-reserve", display_name: "Reserve", visibility: "hide" },
@@ -239,7 +252,7 @@ describe("the openai ChatGPT-subscription sign-in", () => {
 	it("parses the answer the OpenAI API gives that token: listed models only, in order, with their input", () => {
 		const models = parseChatgptModels(OPENAI_CHATGPT_ANSWER);
 		expect(models.map((model) => model.slug)).toEqual(OPENAI_LISTED);
-		expect(models[0]).toEqual({ slug: "gpt-6.3-astra", displayName: "GPT-6.3 Astra", contextWindow: 272_000, inputModalities: ["text", "image", "audio"] });
+		expect(models[0]).toEqual({ slug: "gpt-6.3-astra", displayName: "GPT-6.3 Astra", contextWindow: 272_000, maxContextWindow: 872_000, inputModalities: ["text", "image", "audio"] });
 		expect(models.find((model) => model.slug === "gpt-6.1-terra")).toEqual({ slug: "gpt-6.1-terra", displayName: "GPT-6.1 Terra", contextWindow: 500_000 });
 	});
 
@@ -260,7 +273,7 @@ describe("the openai ChatGPT-subscription sign-in", () => {
 		expect(registered[0].provider).toBe("openai");
 		expect(registered[0].models.map((model) => model.id)).toEqual(OPENAI_LISTED);
 		expect(registered[0].models.some((model) => model.id.includes("healthcare"))).toBe(false);
-		expect(registered[0].models[0]).toEqual({ id: "gpt-6.3-astra", name: "GPT-6.3 Astra", contextWindow: 272_000, input: ["text", "image"] });
+		expect(registered[0].models[0]).toEqual({ id: "gpt-6.3-astra", name: "GPT-6.3 Astra", contextWindow: 600_000, input: ["text", "image"] });
 		// Known to pi: pi's name and input stay, the backend's window wins.
 		expect(registered[0].models.find((model) => model.id === "gpt-6.1-terra")).toEqual({ id: "gpt-6.1-terra", name: "GPT-6.1 Terra", contextWindow: 500_000, input: ["text", "image"] });
 	});

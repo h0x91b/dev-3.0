@@ -510,6 +510,20 @@ describe("context limits (H10c)", () => {
 		expect(within(panel).getByText(/Compact at moved to 34%/)).toBeInTheDocument();
 	});
 
+	it("gives GPT-6.3 Astra on a ChatGPT sign-in its own token limits, and the same id elsewhere the family's", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([
+			{ provider: "openai", id: "gpt-6.3-astra", name: "Astra", contextWindow: 600_000, chatgptAstra: true },
+			{ provider: "vercel", id: "gpt-6.3-astra", name: "Astra", contextWindow: 1_050_000 },
+		]);
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		const row = await within(panel).findByTestId("context-limits-model-openai/gpt-6.3-astra");
+		expect(within(row).getByTestId("context-limits-family-openai/gpt-6.3-astra")).toHaveTextContent("starts cleanup at 350k, cleans down to 160k and compacts at 400k");
+		expect(within(row).getByTestId("context-limits-tokens-openai/gpt-6.3-astra")).toHaveTextContent("Warns at 58% = 350k and compacts at 67% = 400k of its 600k-token window.");
+		expect(within(panel).getByTestId("context-limits-family-vercel/gpt-6.3-astra")).toHaveTextContent("warns at 220k and compacts at 300k");
+	});
+
 	it("treats a GPT Astra model listed without a window as any other model, and seeds a typed Astra override from its family values", async () => {
 		mockedApi.request.listHarnessModels.mockResolvedValue([
 			{ provider: "openai", id: "gpt-astra", name: "Astra", contextWindow: 0 },

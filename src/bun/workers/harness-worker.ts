@@ -22,6 +22,9 @@ import {
 	type HostToWorker,
 	type WorkerToHost,
 } from "../harness/protocol";
+import { cappedModel, forgetContextCaps, readContextCaps } from "../harness/context-cap";
+import { subscriptionProviders } from "../harness/meter";
+import { isChatgptAstra } from "../../shared/harness-context-limits";
 import { probeMcpServer } from "../harness/mcp-turn";
 import { runSignIn, type SignInHandle, type SignInRuntime, signInProviders } from "../harness/sign-in-runner";
 import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harness/turn";
@@ -113,7 +116,10 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 		await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError });
 		applyBedrockFloor(runtime);
 		const available = await runtime.getAvailable();
-		return { models: signedInModels(available, (provider) => runtime.getProviderAuthStatus(provider)).map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id, ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}), ...(model.reasoning ? { thinkingLevels: pi.getSupportedThinkingLevels(model) } : {}), ...(model.input?.includes("image") ? { images: true as const } : {}) })) };
+		const subscriptions = await subscriptionProviders(() => runtime.listCredentials());
+		const caps = readContextCaps(config.agentDir);
+		const listed = signedInModels(available, (provider) => runtime.getProviderAuthStatus(provider)).map((model) => (isChatgptAstra(model, subscriptions) ? { ...cappedModel(model, caps), chatgptAstra: true as const } : { ...model, chatgptAstra: undefined }));
+		return { models: listed.map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id, ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}), ...(model.reasoning ? { thinkingLevels: pi.getSupportedThinkingLevels(model) } : {}), ...(model.input?.includes("image") ? { images: true as const } : {}), ...(model.chatgptAstra ? { chatgptAstra: true as const } : {}) })) };
 	} catch (error) {
 		return { error: String((error as Error)?.message ?? error) };
 	}
@@ -140,6 +146,14 @@ async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}
 		else cancelledEarly.add(request.loginId);
 		return;
 	}
+	const forgetCaps = (providerId: string) => {
+		try {
+			forgetContextCaps(config.agentDir, providerId);
+		} catch (error) {
+			post({ type: "stray-error", error: `The learnt context limits were not cleared: ${String(error)}` });
+		}
+	};
+	if (request.op === "sign-out") forgetCaps(request.providerId);
 	let runtime: SignInRuntime;
 	try {
 		runtime = await signInRuntime();
@@ -180,7 +194,10 @@ async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}
 	} else if (cancelledEarly.delete(request.loginId)) {
 		post({ type: "sign-in-done", loginId: request.loginId, ok: false, cancelled: true });
 	} else {
-		const handle = runSignIn(runtime, request, post);
+		const handle = runSignIn(runtime, request, (message) => {
+			if (message.type === "sign-in-done" && message.ok) forgetCaps(request.providerId);
+			post(message);
+		});
 		signIns.set(request.loginId, handle);
 		await handle.done;
 		signIns.delete(request.loginId);

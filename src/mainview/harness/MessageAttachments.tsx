@@ -68,11 +68,12 @@ export function MessageAttachments({ projectId, taskId, entryId, pending, pasted
 						type="button"
 						onClick={(event) => open(index)(event.currentTarget)}
 						aria-haspopup="dialog"
-						aria-label={`${card.item.label}: ${card.item.facts}`}
-						className={OPENABLE_CARD}
+						aria-label={`${card.item.label}: ${card.item.facts} · ${t("harness.pasteView")}`}
+						tabIndex={0}
+						className={`group/paste ${OPENABLE_CARD}`}
 						data-testid="harness-message-paste"
 					>
-						<PastedTextLabel lines={card.paste.lines} chars={card.paste.chars} />
+						<PastedTextLabel lines={card.paste.lines} chars={card.paste.chars} name={pasted.length > 1 ? card.item.label : undefined} action={t("harness.pasteView")} />
 						{folded?.has(card.paste.index) && <PasteFoldedMark />}
 					</button>
 				) : (
