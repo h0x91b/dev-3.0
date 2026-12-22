@@ -25,7 +25,7 @@ import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-sty
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
-import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
+import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
 import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { withoutTerminalSkills } from "./skills";
@@ -595,6 +595,18 @@ export function startHarnessTurn(
 		return pi.validateToolArguments(tool, { type: "toolCall", id: "", name, arguments: prepared } as never);
 	};
 
+	const approvedCalls = new ApprovedCalls();
+	// Every request hands the loop the tools it may execute: under approvals, each one checks its own approval.
+	const guardTools = (live: AgentSession) => {
+		const prepareRequest = live.agent.prepareRequest;
+		live.agent.prepareRequest = async (next, signal) => {
+			const update = await prepareRequest?.(next, signal);
+			const context = update?.context ?? next.context;
+			const sources = new Map(live.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
+			return { ...update, context: { ...context, tools: context.tools?.map((tool) => approvedCalls.guard(tool, sources.get(tool.name))) } };
+		};
+	};
+
 	const emit = (event: { type: string } & Record<string, unknown>) => {
 		const projected = projectSessionEvent(event);
 		if (projected) onEvent(projected);
@@ -614,7 +626,10 @@ export function startHarnessTurn(
 		const mcpNames = matched.calls.filter((call) => call.name.startsWith("mcp__") && !stale.has(call.id)).map((call) => call.name);
 		if (mcp && mcpNames.length) await waitForTools(() => live.agent.state.tools.map((tool) => tool.name), mcpNames, MCP_STARTUP_WAIT_MS, cancel.signal);
 		const sources = new Map(live.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
-		for (const call of matched.calls) {
+		const records = new Map(decision.calls.map((record) => [record.toolCallId, record]));
+		// Each call is bound before the first one runs.
+		const approved = structuredClone(matched.calls).map((call) => ({ call, hash: validatedHash(validateArgs, call) }));
+		for (const { call, hash } of approved) {
 			if (cancel.signal.aborted) break;
 			const id = `${call.id}:approved`;
 			if (stale.has(call.id)) {
@@ -625,14 +640,21 @@ export function startHarnessTurn(
 				ran.push({ id, name: call.name, args: call.arguments, result: { content: [{ type: "text", text: CALL_AGAIN_TEXT }] }, isError: true });
 				continue;
 			}
-			const tools = live.agent.state.tools;
+			const parkedSource = records.get(call.id)?.source;
+			const source = sources.get(call.name);
+			// A record from before dev3 stored the source has none to compare.
+			if (parkedSource !== undefined && source !== undefined && source !== parkedSource) {
+				ran.push({ id, name: call.name, args: call.arguments, result: { content: [{ type: "text", text: TOOL_REPLACED_REASON }] }, isError: true });
+				continue;
+			}
+			const tools = live.agent.state.tools.map((tool) => (tool.name === call.name ? approvedTool(tool, hash) : tool));
 			emit({ type: "tool_execution_start", toolCallId: id, toolName: call.name, args: call.arguments });
 			const outcome = await pi.runToolCall({ ...call, id } as never, {
 				tools,
 				assistantMessage: matched.message as never,
 				context: { systemPrompt: "", messages: live.agent.state.messages, tools },
-				// The session's own hooks, as for a call the model makes: extensions see it, and none may change it.
-				beforeToolCall: unchangedArgsHook(live.agent.beforeToolCall as never),
+				// The session's own hooks, as for a call the model makes: `approvedTool` holds it to what was approved.
+				beforeToolCall: live.agent.beforeToolCall,
 				afterToolCall: live.agent.afterToolCall,
 				signal: cancel.signal,
 				onUpdate: (partialResult: unknown) => emit({ type: "tool_execution_update", toolCallId: id, toolName: call.name, partialResult }),
@@ -842,7 +864,7 @@ export function startHarnessTurn(
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => {
 							parked = bindParkedMcp(calls, mcp?.launches ?? []);
 							holdAgentSteers();
-						}, confirm, validateArgs, request.approvals) }] : []),
+						}, confirm, validateArgs, request.approvals, approvedCalls) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				// A subagent answers its parent, never the user: it gets no style.
 				...(request.dropReplayBefore !== undefined && !request.subagent ? [{ name: "dev3-account-replay", factory: accountReplayContext(request.dropReplayBefore) }] : []),
@@ -903,6 +925,7 @@ export function startHarnessTurn(
 		}
 		session = created.session;
 		tagSteers(session);
+		if (request.approvals) guardTools(session);
 		// Only the conversation's own turn: a subagent's or a compaction's context is not the one the user reads about.
 		// Sent at the run's start, so a prompt an extension command answers (no run, no model request) sends none.
 		let manifestSent = request.subagent !== undefined || request.compact !== undefined;
