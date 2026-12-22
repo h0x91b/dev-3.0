@@ -99,6 +99,7 @@ const SCENARIOS = [
 	"thinking-level",
 	"edit-message",
 	"context-limits",
+	"no-agent-compact",
 	"context-boundary",
 	"context-boundary-turns",
 	"luna-compact",
@@ -533,7 +534,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			});
 		});
 
-		describe("folds after a stopped compact, and across a change of dev3's system text (seq 3046)", () => {
+		describe("folds after a stopped /compact, and across a change of dev3's system text (seq 3046)", () => {
 			type Variant = {
 				outcomes: string[];
 				foldToolResults: string[];
@@ -543,12 +544,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 				folds: { kind: string; from: string; entries: string[]; keep: string[] }[];
 				edits: { targetId: string; dropped: boolean }[];
 				compactions: number;
-				notices: number;
-				resumes: number;
 				systemMessages: number;
 				summaryRequests: number;
 			};
-			type Out = Record<"none" | "inflight" | "before" | "complete" | "prior" | "notes" | "agentMessages" | "agentMessagesNotes", Variant> & {
+			type Out = Record<"none" | "inflight" | "complete" | "prior" | "notes" | "agentMessages" | "agentMessagesNotes", Variant> & {
 				late: { compactions: number; entries: number; entriesBefore: number };
 			};
 			const FOLDED_OUTPUT = /topic-afold-[12]-output-line/;
@@ -571,15 +570,13 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 				expect(variant.foldToolResults[5]).toContain("The 4 messages of the folded topic, in order:");
 			};
 
-			it("folds in the same session after a compact stopped in flight, or before it started, with no resume and no second summary", () => {
+			it("folds in the same session after a /compact stopped in flight, with no second summary", () => {
 				const out = output<Out>("abort-compact-fold");
-				for (const name of ["inflight", "before", "prior"] as const) {
+				for (const name of ["inflight", "prior"] as const) {
 					const variant = out[name];
 					expect(variant.outcomes.slice(-3)).toEqual(["aborted", "settled", "settled"]);
-					expect(variant.notices).toBe(1);
-					expect(variant.resumes).toBe(name === "prior" ? 1 : 0);
 					expect(variant.compactions).toBe(name === "prior" ? 1 : 0);
-					expect(variant.summaryRequests).toBe(name === "before" ? 0 : 1);
+					expect(variant.summaryRequests).toBe(1);
 					expectBothFolded(variant);
 				}
 				expectBothFolded(out.none);
@@ -672,7 +669,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		type Out = Record<string, Session> & { points: Record<string, number> };
 		const out = () => output<Out>("context-boundary");
 		const words = (soft: number, at: number, target: string) =>
-			new RegExp(`over the ${soft}% soft limit, pi compacts at ${at}%: cleanup on until the context reads ${target.replace(/[().]/g, "\\$&")} or less, \\S+ to go: before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics; compact only as last resort$`);
+			new RegExp(`over the ${soft}% soft limit, pi compacts at ${at}%: cleanup on until the context reads ${target.replace(/[().]/g, "\\$&")} or less, \\S+ to go: before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics$`);
 
 		it("compacts where pi's 16,384-token reserve floor allows, up to 95 %: 48k of 64k, 111.6k of 128k, 255.6k of 272k, 997.5k of 1.05M", () => {
 			expect(out().points).toEqual({ 64: 48_000, 128: 111_616, 272: 255_616, 1050: 997_500 });
@@ -813,20 +810,19 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 
 	describe("Luna summaries", () => {
 		type Run = { outcome: string; calls: string[][]; saved: unknown[][] };
-		const runs = () => output<Record<"own" | "manual" | "fallback" | "abort" | "auto", Run>>("luna-compact");
+		const runs = () => output<Record<"manual" | "again" | "fallback" | "abort" | "auto", Run>>("luna-compact");
 		const luna = ["gpt-6.10-luna", "summary"];
-		const work = ["fake-compact", "work"];
 
-		it("routes only the summary and resumes on the original model", () => {
-			expect(runs().own).toEqual({ outcome: "settled", calls: [work, work, work, luna, work], saved: [[true, 25, luna[0]]] });
+		it("routes the summary of a /compact to Luna", () => {
+			expect(runs().manual).toEqual({ outcome: "settled", calls: [luna], saved: [[true, 25, luna[0]]] });
 		});
 
-		it("uses Luna for both parts of a manual split and saves combined usage once", () => {
-			expect(runs().manual).toEqual({ outcome: "settled", calls: [luna, luna], saved: [[true, 25, luna[0]], [true, 50, luna[0]]] });
+		it("uses Luna for both parts of a split summary and saves combined usage once", () => {
+			expect(runs().again).toEqual({ outcome: "settled", calls: [luna, luna], saved: [[true, 25, luna[0]], [true, 50, luna[0]]] });
 		});
 
 		it("falls back through pi after one rejected request, preserving the previous checkpoint", () => {
-			const regular = ["fake-compact", "summary"];
+			const regular = ["fake-chunks", "summary"];
 			expect(runs().fallback).toEqual({ outcome: "settled", calls: [luna, regular, regular], saved: [[true, 25, luna[0]], [false, 50, null]] });
 		});
 
@@ -835,7 +831,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		});
 
 		it("never falls back or appends a checkpoint after cancellation", () => {
-			expect(runs().abort).toEqual({ outcome: "aborted", calls: [work, work, work, luna], saved: [] });
+			expect(runs().abort).toEqual({ outcome: "aborted", calls: [luna], saved: [] });
 		});
 
 		it("uses Luna at the automatic threshold, leaving the tool loop on its own model", () => {
@@ -844,7 +840,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		});
 	});
 
-	describe("H10b: soft and hard context limits, and the model's own compact", () => {
+	describe("H10b: soft and hard context limits", () => {
 		type Out = {
 			softMeters: string[][][];
 			repeatMeters: string[][][];
@@ -854,15 +850,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			astraSwitchMeters: string[][][];
 			hard: { outcomes: string[]; compactions: number };
 			roomy: { outcomes: string[]; compactions: number };
-			own: { outcome: string; lastText: string; resumes: number; toolResults: string[]; summaries: string[]; askedWith: boolean[] };
-			ownRoomy: { outcome: string; lastText: string; toolResults: string[]; summaryAsks: number; compactions: number; resumes: number; notices: number };
-			ownStop: { outcome: string; compactions: number; notices: string[]; toldNext: boolean };
-			resume: { outcome: string; lastText: string; toolResults: string[]; compactions: number; resumes: number; users: number };
-			compactAsk: { asked: string | null; compactions: number; resumes: number; stopped: boolean };
-			compactPark: { parked: string[] | null; compactions: number; resumes: number; stopped: boolean };
 			midRun: { outcome: string; lastText: string; order: string[] };
 		};
-		const WORDS = / · over the 20% soft limit, pi compacts at 75%: cleanup on until the context reads 10% \(10\) or less, \d+ to go: before more work, one large batch of context_edit\/context_fold on stale bulky output and finished topics; compact only as last resort$/;
+		const WORDS = / · over the 20% soft limit, pi compacts at 75%: cleanup on until the context reads 10% \(10\) or less, \d+ to go: before more work, one large batch of context_edit\/context_fold on stale bulky output and finished topics$/;
 		const BELOW = / · cleanup on until the context reads 10% \(10\) or less, 5 to go: before more work, [^·]*$/;
 		const percentOf = (line: string) => Number(line.match(/\((\d+)%\)/)?.[1] ?? Number.NaN);
 
@@ -914,12 +904,12 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect((calls[calls.length - 1] as string[]).filter((line) => WORDS.test(line)).length).toBeGreaterThan(0);
 			// One entry per change, the first with what came before it; unchanged limits add none.
 			expect(changed.records).toEqual([
-				{ soft: 0.2, compactsAt: 0.75, repeat: true, words: 5, before: { soft: 0.2, compactsAt: 0.75 } },
-				{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 5 },
+				{ soft: 0.2, compactsAt: 0.75, repeat: true, words: 6, before: { soft: 0.2, compactsAt: 0.75 } },
+				{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 6 },
 			]);
 			expect(changed.softRecords).toBe(1);
 			// Under the defaults the lines before the first entry keep the old 60 % default they were written with.
-			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 5, before: { soft: 0.6, compactsAt: 0.75 } }]);
+			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 6, before: { soft: 0.6, compactsAt: 0.75 } }]);
 			expect(changed.users).toEqual(["one", "two", "three"]);
 		});
 
@@ -935,7 +925,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
 			expect(wide.before).toEqual({ soft: 0.6, compactsAt: 0.85 });
 			// 272k: no family default (review 2697 N2), so 80/95 with pi's reserve floor (94 %), or the account's values.
-			expect(only(astra.mini)).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 5, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(only(astra.mini)).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 6, before: { soft: 0.6, compactsAt: 0.85 } });
 			expect(only(astra.miniAccount)).toMatchObject({ soft: 0.5, compactsAt: 0.6 });
 			expect(only(astra.account).soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(only(astra.override)).toMatchObject({ soft: 0.3, compactsAt: 0.4 });
@@ -944,10 +934,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		it("records each window's limits as one conversation moves between 272k and 1.05M, and resends each model the lines it saw unchanged", () => {
 			const { astra, astraSwitchMeters } = output<Out>("context-limits");
 			const [mini, wide, ...back] = astra.switch as { soft: number; compactsAt: number; before?: unknown }[];
-			expect(mini).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 5, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(mini).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 6, before: { soft: 0.6, compactsAt: 0.85 } });
 			expect(wide.soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
-			expect(back).toEqual([{ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 5 }, wide]);
+			expect(back).toEqual([{ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 6 }, wide]);
 			// Lines render against the window in use, so each model's own requests extend each other; its cache is its own.
 			for (const turns of [[0, 2], [1, 3]]) {
 				const calls = turns.flatMap((index) => astraSwitchMeters[index]);
@@ -963,48 +953,6 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(roomy).toEqual({ outcomes: ["settled", "settled"], compactions: 0 });
 		});
 
-		it("runs the model's compact once, when it settles, with its instructions, and refuses a second call", () => {
-			const { own } = output<Out>("context-limits");
-			expect(own.outcome).toBe("settled");
-			// Resumed once after its compaction; nothing was left to do (review 2709 N3).
-			expect(own.resumes).toBe(1);
-			expect(own.lastText).toBe("nothing is left to do");
-			expect(own.toolResults).toEqual([
-				"compact: Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you from the summary, unless your reply ends waiting for the user (an ask_user question, a call they must approve; a plain-text question is repeated after the resume). To free space now, use context_edit.",
-				"compact: compact was already called in this turn; it runs once, when you finish.",
-			]);
-			expect(own.summaries).toHaveLength(1);
-			expect(own.summaries[0]).toContain("Summary: the user asked twice");
-			expect(own.askedWith.length).toBeGreaterThan(0);
-			expect(own.askedWith).not.toContain(false);
-		});
-
-		it("declines the model's compact while the context has ample room: no summary, no stop, no resume, the work goes on", () => {
-			const { ownRoomy } = output<Out>("context-limits");
-			expect(ownRoomy).toMatchObject({ outcome: "settled", lastText: "done", summaryAsks: 0, compactions: 0, resumes: 0, notices: 0 });
-			// Both calls are declined before anything promises a stop, and each says how much room is left.
-			expect(ownRoomy.toolResults).toHaveLength(2);
-			for (const line of ownRoomy.toolResults) {
-				expect(line).toMatch(/^compact: compact declined, nothing is queued: the context holds \d+ tokens and pi compacts past 112k/);
-				expect(line).toContain("send /compact, which always runs");
-			}
-		});
-
-		it("resumes the agent in the same turn after its own compact: a chunked read goes on from the line the summary saved", () => {
-			const { resume } = output<Out>("context-limits");
-			expect(resume.outcome).toBe("settled");
-			expect(resume.compactions).toBe(1);
-			expect(resume.resumes).toBe(1);
-			expect(resume.toolResults.map((line) => line.split("\n")[0])).toEqual([
-				"read: line one",
-				"compact: Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you from the summary, unless your reply ends waiting for the user (an ask_user question, a call they must approve; a plain-text question is repeated after the resume). To free space now, use context_edit.",
-				"read: line three",
-			]);
-			expect(resume.lastText).toBe("resumed chunks.txt at line 3");
-			// No user message was added: the resume is a hidden custom message.
-			expect(resume.users).toBe(1);
-		});
-
 		it("lets pi's own compaction mid-run go on by itself", () => {
 			const { midRun } = output<Out>("context-limits");
 			expect(midRun.outcome).toBe("settled");
@@ -1012,29 +960,95 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(midRun.lastText).toMatch(/^done after/);
 		});
 
-		it("does not resume a turn that ended on a question after the agent's compact: the answer is the user's (review 2709 W1)", () => {
-			const { compactAsk } = output<Out>("context-limits");
-			expect(compactAsk.asked).toBe("Which database should I set up?");
-			expect(compactAsk.compactions).toBe(1);
-			expect(compactAsk.resumes).toBe(0);
-			// No resumed run was cut at the question, so nothing reads as stopped.
-			expect(compactAsk.stopped).toBe(false);
+	});
+
+	describe("only pi and the user compact: the agent has no tool for it", () => {
+		type Observed = { outcome: string; lastText: string; activeTools: string[]; toolResults: string[]; requests: { tools: string[]; schema: string; system: string; meters: string[]; raw: string[] }[] };
+		type Out = Record<"fresh" | "old" | "resumed" | "oldInPlace" | "resumedInPlace" | "manual" | "after", Observed> & {
+			auto: Observed[];
+			freshCompactions: number;
+			removed: string[];
+			compactions: { old: number; auto: number };
+			customs: string[];
+			shownCompactCall: boolean;
+			home: string;
+			dev3Home: string;
+		};
+		const out = () => output<Out>("no-agent-compact");
+		const CONTEXT_TOOLS = ["context_list", "context_edit", "context_fold", "context_read"];
+		const working = (turn: Observed) => turn.requests.filter((request) => request.tools.length > 0);
+		/** What a request offers and says beside the conversation: no compact tool, and only pi's or the user's own compaction. */
+		const expectNotOffered = (turn: Observed) => {
+			expect(working(turn).length).toBeGreaterThan(0);
+			expect(turn.activeTools).not.toContain("compact");
+			for (const request of working(turn)) {
+				expect(request.tools).toEqual(expect.arrayContaining(CONTEXT_TOOLS));
+				expect(request.tools).not.toContain("compact");
+				expect(request.schema.match(/\S*compact\S*/gi)?.map((word) => word.replace(/["}].*$/, ""))).toEqual(["/compact."]);
+				expect((request.meters[request.meters.length - 1] ?? "").replace(/pi compacts/g, "")).not.toContain("compact");
+			}
+		};
+
+		it("offers a new chat the four context tools and no compact, in the schema, the system prompt and the meter", () => {
+			expectNotOffered(out().fresh);
+			for (const request of out().fresh.requests) expect(request.system).not.toContain("- compact:");
 		});
 
-		it("does not resume a turn that parked a gated call after the agent's compact: the approval is the user's (review 2709 D1)", () => {
-			const { compactPark } = output<Out>("context-limits");
-			expect(compactPark.parked).toEqual(["bash"]);
-			expect(compactPark.compactions).toBe(1);
-			expect(compactPark.resumes).toBe(0);
-			expect(compactPark.stopped).toBe(false);
+		it("answers a compact call made out of habit with an error, compacts nothing, and lets the agent work on", () => {
+			expect(out().fresh).toMatchObject({ outcome: "settled", lastText: "done", toolResults: ["compact (error): Tool compact not found", "bash: went-on\n"] });
+			expect(out().freshCompactions).toBe(0);
 		});
 
-		it("stops the model's compaction with the turn, and tells the next turn it did not happen (review 2690 W1, N4)", () => {
-			const { ownStop } = output<Out>("context-limits");
-			expect(ownStop.outcome).toBe("aborted");
-			expect(ownStop.compactions).toBe(0);
-			expect(ownStop.notices).toEqual(["Your compact request from the last turn was stopped before it finished, so nothing was compacted. Call compact again if you still need it."]);
-			expect(ownStop.toldNext).toBe(true);
+		it("takes the tool from a chat an older build left with it, and keeps that chat's history for the user", () => {
+			const { old, resumed, removed, shownCompactCall } = out();
+			expect(old.activeTools).toContain("compact");
+			expect(old.requests[0].system).toContain("- compact:");
+			expectNotOffered(resumed);
+			expect(resumed).toMatchObject({ outcome: "settled", lastText: "done" });
+			expect(resumed.requests[0].system).not.toContain("- compact:");
+			expect(removed).toEqual(["compact"]);
+			expect(shownCompactCall).toBe(true);
+			// Its cleanup words go on, without the compact they used to name.
+			expect(resumed.requests[0].meters[3]).toMatch(/ · over the 20% soft limit, pi compacts at 75%: cleanup on until .* finished topics$/);
+		});
+
+		it("keeps the sent prefix byte for byte where a model takes the new prompt in place, and tells it the new tool list after it", () => {
+			const { oldInPlace, resumedInPlace } = out();
+			expectNotOffered(resumedInPlace);
+			const sent = oldInPlace.requests[oldInPlace.requests.length - 1].raw;
+			const now = resumedInPlace.requests[0].raw;
+			expect(now.slice(0, sent.length)).toEqual(sent);
+			const updates = now.slice(sent.length).filter((message) => message.startsWith('{"role":"system"'));
+			expect(updates).toHaveLength(1);
+			expect(updates[0]).toContain("- context_fold:");
+			expect(updates[0]).not.toContain("- compact:");
+		});
+
+		it("still runs the user's /compact with its instructions, and goes on after it with the response style sent again", () => {
+			const { manual, after, compactions, customs } = out();
+			expect(manual.outcome).toBe("settled");
+			expect(manual.requests.length).toBeGreaterThan(0);
+			for (const request of manual.requests) expect(request.raw.join("")).toContain("keep the plan");
+			expect(compactions.old).toBe(1);
+			expectNotOffered(after);
+			expect(after).toMatchObject({ outcome: "settled", lastText: "done" });
+			expect(after.requests[0].raw.join("")).toContain("Summary: the user asked twice");
+			expect(customs).toEqual(["dev3.response-style", "dev3.response-style"]);
+		});
+
+		it("still has pi compact by itself past the hard limit, and the next turn goes on from the summary", () => {
+			const { auto, compactions } = out();
+			expect(compactions.auto).toBe(2);
+			for (const turn of auto) {
+				expect(turn.outcome).toBe("settled");
+				expectNotOffered(turn);
+			}
+			expect(working(auto[1])[0].raw.join("")).toContain("Summary: the user asked twice");
+		});
+
+		it("ran on scratch roots only", () => {
+			expect(out().home.startsWith(root)).toBe(true);
+			expect(out().dev3Home.startsWith(out().home)).toBe(true);
 		});
 	});
 

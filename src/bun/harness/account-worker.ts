@@ -142,7 +142,7 @@ export function harnessToolEnv(baseEnv: NodeJS.ProcessEnv): Record<string, strin
 }
 
 interface LiveTurn {
-	onBatch?: (leaf: string, resume: () => void, compactInstructions?: string) => void;
+	onBatch?: (leaf: string, resume: () => void) => void;
 	suspend?: (paused: boolean) => void;
 	onEvent?: (event: HarnessEvent) => void;
 	onConfirm?: (message: HarnessConfirmMessage) => void;
@@ -238,7 +238,7 @@ export class HarnessAccountWorker {
 					this.send({ op: "next-step", runId });
 				};
 				turn.suspend?.(true);
-				if (turn.onBatch) turn.onBatch(leaf, resume, message.compactInstructions);
+				if (turn.onBatch) turn.onBatch(leaf, resume);
 				else resume();
 			} else if (message.type === "confirm" || message.type === "confirm-closed") this.live.get(message.runId)?.onConfirm?.(message);
 			else if (message.type === "task-watch") this.answerTaskWatch(message.runId, message.callId, message.call);

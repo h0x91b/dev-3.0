@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { contextLimits, type HarnessContextLimits, limitsForModel } from "../../../shared/harness-context-limits";
 import { MAX_BATCHES, MAX_IDLE_REPLIES, MAX_ROUNDS, MAX_SMALL_BATCHES, MAX_UNREAD_REPLIES } from "../cleanup";
-import { COMPACT_DESCRIPTION, compactDeclined } from "../compact-tool";
+import { CLEANUP_POLICY } from "../context-edit";
 import { LIMITS_ENTRY_TYPE, limitsAtLines, type MeterMessage, type MeterPricing, METER_WORDS, recordMeterLimits, type SoftLimit, withMeters } from "../meter";
 import { meterLimits } from "../turn";
 
@@ -70,7 +70,7 @@ describe("the cleanup stays on from the soft limit down to its target", () => {
 		return { self, trail };
 	};
 
-	it("replays 82 → 76 → 58 → 43 → 39: words 4 let a compliant agent stop at 76, words 5 at 39", () => {
+	it("replays 82 → 76 → 58 → 43 → 39: words 4 let a compliant agent stop at 76, words 6 at 39", () => {
 		expect(comply(4).trail).toEqual([82, 76]);
 		const now = comply();
 		expect(now.trail).toEqual(READINGS);
@@ -81,7 +81,7 @@ describe("the cleanup stays on from the soft limit down to its target", () => {
 
 	it("names what is left at each reading, and that the line right after a batch predates it", () => {
 		const self = chat().user().reply(82);
-		const batch = "before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics; compact only as last resort";
+		const batch = "before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics";
 		expect(self.says()).toBe(`over the 80% soft limit, pi compacts at 95%: cleanup on until the context reads 40% (400) or less, 420 to go: ${batch}`);
 		self.edit(60);
 		expect(self.says()).toBe(`over the 80% soft limit, pi compacts at 95%: cleanup on until the context reads 40% (400) or less: this reading predates your last edits, ~360 to go by their estimate: ${batch}`);
@@ -260,27 +260,35 @@ describe("what ends or re-reads a cleanup from outside", () => {
 		self.user();
 		expect(self.lines().slice(0, sent.length - 1)).toEqual(sent.slice(0, -1));
 		expect(self.says()).toContain("cleanup on until the context reads 40% (400) or less, 360 to go");
-		expect(METER_WORDS).toBe(5);
+		expect(METER_WORDS).toBe(6);
 	});
 });
 
 describe("every instruction the agent gets agrees with the meter", () => {
-	it("the standing policy ends a cleanup at the target, protects what is needed, and never trades it for a compact", () => {
+	it("the standing policy ends a cleanup at the target, protects what is needed, and leaves compaction to pi and the user", () => {
 		for (const policy of [
 			"across calls and turns, until the meter reads its target: falling back under the soft limit does not end it",
-			"answer a waiting user first, and skip it if they are testing how the context fills",
-			"few large batches",
+			"Clean before more substantial work, but answer a waiting user first, and skip it if they are testing how the context fills",
+			"context_fold each finished topic and context_edit the rest in few large batches, stale bulky tool output first",
 			"keeping every active user instruction word for word, unanswered requests, exact facts, ids and paths, evidence you still need, the work still open and the next step",
-			"Never clear what you need just to reach it",
-			"Missing the target is no reason to compact",
+			"tokens a tool says it freed are an estimate",
+			"Never clear what you need just to reach it: if nothing more is safe to clear, carry on; the meter pauses by itself",
+			"You cannot summarise the whole conversation yourself",
+			"tell them to send /compact",
 		])
-			expect(COMPACT_DESCRIPTION).toContain(policy);
-		for (const old of ["plan one large manual cleanup", "no further cleanup until new work"]) expect(COMPACT_DESCRIPTION).not.toContain(old);
+			expect(CLEANUP_POLICY).toContain(policy);
 	});
 
-	it("a declined compact no longer tells the agent to stop a cleanup that is on", () => {
-		const text = compactDeclined({ kind: "room", used: 100_000, compactsAt: 255_616, free: 155_616 });
-		expect(text).not.toContain("do no further cleanup");
-		expect(text).toContain("one the meter says is on still goes on");
+	it("a cleanup on under words 5 stays on under words 6: only the sent lines still name compact", () => {
+		const self = chat({ words: 5 }).user().reply(82).edit().reply(76);
+		const sent = self.lines();
+		expect(self.says()).toContain("compact only as last resort");
+		expect(recordMeterLimits(self.manager, self.limits, self.limits)).toBe(true);
+		self.user().restart();
+		expect(self.lines().slice(0, sent.length - 1)).toEqual(sent.slice(0, -1));
+		expect(self.says()).toContain("cleanup on until the context reads 40% (400) or less, 360 to go");
+		expect(self.says()).not.toContain("compact");
+		expect(self.edit().reply(58).says()).toContain("180 to go");
+		expect(self.edit().reply(39).says()).toContain("cleanup done");
 	});
 });

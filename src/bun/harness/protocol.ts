@@ -317,7 +317,7 @@ export interface HarnessWorkerStats {
 }
 
 export type WorkerToHost =
-	| { type: "batch-complete"; runId: string; leaf: string; compactInstructions?: string }
+	| { type: "batch-complete"; runId: string; leaf: string }
 	| { type: "event"; runId: string; event: HarnessEvent }
 	| { type: "result"; runId: string; result: HarnessTurnResult }
 	| (HarnessConfirmMessage & { runId: string })

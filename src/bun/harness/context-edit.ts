@@ -570,13 +570,18 @@ interface ToolSessionContext {
 }
 
 /**
- * The context tools, and the boundary that commits what `context_edit` queued before the next model call.
- * `queue` gets whether anything is queued, so the compact guard never credits a saving pi has not committed.
+ * The standing context policy the meter's cleanup lines point back to, in the tool a cleanup starts from: one that
+ * starts at the soft limit goes on until a meter reading at its target. The agent has no way to compact by itself.
  */
-export function contextExtension(queue?: (queued: () => boolean) => void): ExtensionFactory {
+export const CLEANUP_POLICY =
+	"Once the meter says you are over the soft limit, a cleanup is on, across calls and turns, until the meter reads its target: falling back under the soft limit does not end it. Clean before more substantial work, but answer a waiting user first, and skip it if they are testing how the context fills. Start from this list, then context_fold each finished topic and context_edit the rest in few large batches, stale bulky tool output first, keeping every active user instruction word for word, unanswered requests, exact facts, ids and paths, evidence you still need, the work still open and the next step. " +
+	"Only the meter's reading ends it: tokens a tool says it freed are an estimate, and the first line after a batch still predates it. Never clear what you need just to reach it: if nothing more is safe to clear, carry on; the meter pauses by itself and says why. " +
+	"You cannot summarise the whole conversation yourself: pi does it alone when the context nears its hard limit, and you then go on from the summary. If the user asks for that, tell them to send /compact.";
+
+/** The context tools, and the boundary that commits what `context_edit` queued before the next model call. */
+export function contextExtension(): ExtensionFactory {
 	return (pi) => {
 		let pending: ContextDraft[] = [];
-		queue?.(() => pending.length > 0);
 		pi.on("agent_start", () => {
 			pending = [];
 		});
@@ -591,7 +596,8 @@ export function contextExtension(queue?: (queued: () => boolean) => void): Exten
 			label: "List context",
 			exposure: "model-only",
 			description:
-				"Show context categories, usage and the largest edit and finished turn fold candidates, with ids and rough token counts: earlier replies and tool results to drop or shorten, and large delimited blocks in user messages (pasted text, fenced blocks, images) to fold.",
+				"Show context categories, usage and the largest edit and finished turn fold candidates, with ids and rough token counts: earlier replies and tool results to drop or shorten, and large delimited blocks in user messages (pasted text, fenced blocks, images) to fold. " +
+				CLEANUP_POLICY,
 			promptSnippet: "List what your context holds, to free space with context_edit",
 			parameters: {
 				type: "object",

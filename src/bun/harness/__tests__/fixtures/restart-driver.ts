@@ -10,6 +10,7 @@ import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { reviewRpc } from "./review-rpc";
 import type { ConversationDeps } from "../../conversation";
 import { buildReviewPrompt } from "../../../../shared/review";
+import { OLD_COMPACT_REQUEST } from "../../planned-restart";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 
 const crashes = (scenario: string) => scenario === "crash" || scenario === "waiting-crash";
@@ -25,6 +26,7 @@ async function host(root: string, scenario: string, phase: string) {
 	const changed = scenario === "changed";
 	const resumes = !final && !stop && !changed;
 	const steer = scenario === "steer";
+	const oldCompact = scenario === "old-compact";
 	const staying = scenario === "cancel" || scenario === "failure";
 	const barrier = Promise.withResolvers<void>();
 	const deltas = new Set<string>();
@@ -37,7 +39,7 @@ async function host(root: string, scenario: string, phase: string) {
 	const { HarnessAccountWorker, chunkPiVersion } = await import("../../account-worker");
 	const { HarnessConversations } = await import("../../conversation");
 	const { findHarnessSessionFile } = await import("../../transcript");
-	const { readLedger, harnessSessionId, latestRun } = await import("../../ledger");
+	const { LEDGER_FILE, readLedger, harnessSessionId, latestRun } = await import("../../ledger");
 	markDev3HostThread();
 	setOwnHarnessEnabled(true);
 	const project = { id: "project", path: join(dir, "project"), projectTrusted: true };
@@ -170,6 +172,13 @@ async function host(root: string, scenario: string, phase: string) {
 			writeFileSync(path, "\n", { flag: "a" });
 			tasks[1].accountId = "changed";
 		}
+		// The point as an older build wrote it, while the agent's own compact waited for its run to settle.
+		if (oldCompact && phase === "recover") for (const t of tasks) {
+			const path = join(data(t.id), LEDGER_FILE);
+			const rows = readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line));
+			for (const row of rows) if (row.type === "planned-restart") row.point.compactInstructions = "keep the plan";
+			writeFileSync(path, rows.map(row => JSON.stringify(row) + "\n").join(""));
+		}
 		await Promise.all(tasks.map(async t => {
 			if (rpc && t === task) await rpc.drainHarnessInbox(ids, true);
 			else assert.equal(await conversations.recoverAtBoot(project, t), resumes && phase === "recover");
@@ -211,7 +220,8 @@ async function host(root: string, scenario: string, phase: string) {
 		assert.equal(req.raw.filter(line => JSON.parse(line).role === "tool" && line.includes("result-")).length, 2);
 		assert.equal(req.raw.filter(line => line.includes(prompt)).length, 1);
 		assert.equal(req.raw.filter(line => line.includes("You were interrupted mid-task")).length, crash ? 1 : 0);
-		assert.equal(req.raw.filter(line => JSON.parse(line).role === "user" && !line.includes("[dev3 meter]")).length, steer || crash ? 2 : 1);
+		assert.equal(req.raw.filter(line => JSON.parse(line).role === "user" && !line.includes("[dev3 meter]")).length, steer || crash || oldCompact ? 2 : 1);
+		assert.equal(req.raw.filter(line => line.includes(OLD_COMPACT_REQUEST)).length, oldCompact ? 1 : 0);
 	}
 	console.log("PASS", process.pid, scenario, phase, fake.requests.length, counts());
 	clearTimeout(timeout);
@@ -228,7 +238,7 @@ else {
 		for (const key of Object.keys(process.env)) delete process.env[key];
 		Object.assign(process.env, { HOME: root, PATH: "/usr/bin:/bin", SHELL: "/bin/bash" });
 		assert.ok(await buildHarnessChunk(join(root, "harness")));
-		for (const scenario of ["stop", "changed", "batch", "crash", "waiting-crash", "steer", "stream", "final", "cancel", "failure"]) {
+		for (const scenario of ["stop", "changed", "batch", "crash", "waiting-crash", "steer", "old-compact", "stream", "final", "cancel", "failure"]) {
 			const dir = join(root, scenario);
 			for (const name of ["project", "worktree", "agent", "home/.dev3.0"]) mkdirSync(join(dir, name), { recursive: true });
 			for (const phase of scenario === "cancel" || scenario === "failure" ? ["send"] : ["send", "recover", "reopen"]) {

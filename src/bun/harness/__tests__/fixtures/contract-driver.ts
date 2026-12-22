@@ -34,7 +34,7 @@ import { HarnessConversations } from "../../conversation";
 import { HarnessSignIns } from "../../sign-in";
 import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
-import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_BIG_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { composePrompt } from "../../prompt-pastes";
 import { FOLD_ENTRY_TYPE } from "../../context-fold";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
@@ -484,7 +484,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "local",
 			models: [
 				{ id: "fake-compact", contextWindow: 20_000 },
-				{ id: "fake-resume", contextWindow: 20_000 },
+				{ id: "fake-chunks", contextWindow: 20_000 },
 				{ id: "fake-read-big", contextWindow: 100 },
 				...["gpt-6-luna", "gpt-6.10-luna", "gpt-6.2-luna"].map((id) => ({ id, contextWindow: 272_000, maxTokens: 128_000 })),
 			],
@@ -507,17 +507,23 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				saved: checkpoints(sessionId).map((entry) => [entry.fromHook, entry.usage?.totalTokens, entry.details?.dev3Luna]),
 			};
 		};
-		const own = await run("own");
-		const manual = await run("own", { compact: { instructions: "manual focus" } });
-		writeFileSync(join(worktree, "chunks.txt"), "first\nsecond\nthird\nfourth");
-		await run("failure", { model: { provider: "local", id: "fake-resume" } });
-		const fallback = await run("failure", { compact: { instructions: "fail luna" } });
+		await run("manual");
+		const manual = await run("manual", { compact: { instructions: "manual focus" } });
+		await run("manual");
+		const again = await run("manual", { compact: {} });
+		writeFileSync(join(worktree, FAKE_CHUNKS_FILE), "first\nsecond\nthird\nfourth");
+		const chunks = { provider: "local", id: "fake-chunks" };
+		await run("failure", { model: chunks });
+		await run("failure", { model: chunks, compact: {} });
+		await run("failure", { model: chunks });
+		const fallback = await run("failure", { model: chunks, compact: { instructions: "fail luna" } });
 		const files = checkpoints("failure").map((entry) => entry.details.readFiles);
-		const abort = await run("stop", { prompt: "please compact slowly" }, true);
+		await run("stop");
+		const abort = await run("stop", { compact: { instructions: FAKE_COMPACT_SLOW_INSTRUCTIONS } }, true);
 		writeFileSync(join(worktree, FAKE_BIG_FILE), "a".repeat(4_000));
 		const auto = await run("auto", { model: { provider: "local", id: "fake-read-big" } });
 		await worker.terminate();
-		return { own, manual, fallback, abort, auto, files };
+		return { manual, again, fallback, abort, auto, files };
 	},
 
 	/** H8 items 1 and 2: only the account's own providers, and the ChatGPT list from the backend it signs in to. */
@@ -732,16 +738,13 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 
 	/**
 	 * H10b. A provider with a 100-token window on the fake endpoint, so its 15- and 25-token replies cross the limits:
-	 * the soft-limit words, pi's auto-compaction at the hard limit, and the model's own `compact`.
+	 * the soft-limit words, and pi's auto-compaction at the hard limit.
 	 */
 	async "context-limits"() {
 		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
 		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-bash", "fake-text", "fake-read-big"].map((id) => ({ id, contextWindow: 100 })) };
 		// GPT Astra as a 1.05M-window provider lists it, and as openai lists it at 272k.
 		models.providers.big = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "gpt-astra", contextWindow: 1_050_000 }, { id: "gpt-astra-mini", contextWindow: 272_000 }] };
-		// pi compacts past 15k of a 20k window: a 25-token reading is far under it, yet leaves no 16k next step, so the compact tool runs.
-		const OWN_COMPACT_MODELS = ["fake-compact", "fake-resume", "fake-compact-ask", "fake-compact-park"];
-		models.providers.tight = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: OWN_COMPACT_MODELS.map((id) => ({ id, contextWindow: 20_000 })) };
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
 		// pi keeps 20k recent tokens by default, which would leave nothing this small to compact.
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
@@ -782,37 +785,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		// Hard limit at 15 %: pi compacts once the context passes it; under the defaults it does not.
 		const hardTurns = [await turn("hard", "one", small("fake-text"), { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.1, hard: 0.15 } } }), await turn("hard", "two", small("fake-text"), { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.1, hard: 0.15 } } })];
 		const undersized = [await turn("roomy", "one", small("fake-text")), await turn("roomy", "two", small("fake-text"))];
-		// The model's own compact: queued once, refused the second time, run once the turn settles.
-		const before = fake.requests.length;
-		const compacted = await turn("own", "please compact", { provider: "tight", id: "fake-compact" });
-		// Read as the turn reports: it waits for the compaction it started.
-		const summaries = entries("own").filter((entry) => entry.type === "compaction").map((entry) => entry.summary ?? "");
-		const summaryAsks = fake.requests.slice(before).filter((r) => r.model === "fake-compact" && r.tools.length === 0);
-		// Review 2690 N4: a stop while that compaction runs; the next turn is told it did not happen (W1).
-		const stopFrom = fake.requests.length;
-		const stoppedCompact = await turn("own-stop", "please compact slowly", { provider: "tight", id: "fake-compact" }, undefined, async (runId) => {
-			await waitFor(() => fake.requests.slice(stopFrom).some((r) => r.model === "fake-compact" && r.tools.length === 0), "the slow summary request");
-			worker.abort(runId, 10_000);
-		});
-		const notices = entries("own-stop").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice");
-		// The user's check: a chunked file read interrupted by the agent's own compact resumes from the saved line, unasked.
-		writeFileSync(join(worktree, "chunks.txt"), ["line one", "line two", "line three", "line four", "line five"].join("\n"));
-		const resumed = await turn("resume", "read chunks.txt two lines at a time", { provider: "tight", id: "fake-resume" });
-		// Review 2709 W1: compact, then a question. The turn ends waiting for the answer, with no resume after it.
-		const compactAsk = await turn("compact-ask", "compact, then ask me", { provider: "tight", id: "fake-compact-ask" });
-		// Review 2709 D1: compact, then a gated call the user must approve. The turn ends parked, with no resume after it.
-		const compactPark = await observe(worker, request({ sessionId: "compact-park", prompt: "compact, then run it", model: { provider: "tight", id: "fake-compact-park" }, approvals: true }));
-		// The same model on a 128k window: 25 tokens leave ample room, so both of its compact calls are declined.
-		const roomyFrom = fake.requests.length;
-		const ownRoomy = await turn("own-roomy", "please compact", { provider: "fake", id: "fake-compact" });
-		const roomySummaryAsks = fake.requests.slice(roomyFrom).filter((r) => r.model === "fake-compact" && r.tools.length === 0).length;
 		// pi's own compaction past the hard limit between a tool call and its reply: the run goes on by itself. Compacting at
 		// 50 %, the 25-token replies stay under it; the big read's result alone passes it.
 		writeFileSync(join(worktree, "big.txt"), "big file line\n".repeat(40));
 		const midLimits = { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.4, hard: 0.5 }, "small/fake-read-big": { soft: 0.4, hard: 0.5 } } };
 		await turn("mid-run", "one", small("fake-text"), midLimits);
 		const midRun = await turn("mid-run", "two", small("fake-read-big"), midLimits);
-		const afterStop = await turn("own-stop", "and now?", { provider: "fake", id: "fake-text" });
 		await worker.terminate();
 		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 		writeFileSync(join(agentDir, "settings.json"), "{}");
@@ -834,54 +812,64 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			astraSwitchMeters: astraSwitch.map((observed) => observed.requests.map((r) => r.meters)),
 			hard: { outcomes: hardTurns.map((observed) => observed.result.outcome), compactions: entries("hard").filter((entry) => entry.type === "compaction").length },
 			roomy: { outcomes: undersized.map((observed) => observed.result.outcome), compactions: entries("roomy").filter((entry) => entry.type === "compaction").length },
-			own: {
-				outcome: compacted.result.outcome,
-				lastText: compacted.result.lastText,
-				resumes: entries("own").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
-				toolResults: compacted.toolResults,
-				summaries,
-				askedWith: summaryAsks.map((r) => r.lastText.includes("Additional focus: keep the open task list")),
-			},
-			ownRoomy: {
-				outcome: ownRoomy.result.outcome,
-				lastText: ownRoomy.result.lastText,
-				toolResults: ownRoomy.toolResults,
-				summaryAsks: roomySummaryAsks,
-				compactions: entries("own-roomy").filter((entry) => entry.type === "compaction").length,
-				resumes: entries("own-roomy").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
-				notices: entries("own-roomy").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice").length,
-			},
-			resume: {
-				outcome: resumed.result.outcome,
-				lastText: resumed.result.lastText,
-				toolResults: resumed.toolResults,
-				compactions: entries("resume").filter((entry) => entry.type === "compaction").length,
-				resumes: entries("resume").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
-				users: (await readHarnessTranscript(sessionDir, "resume")).messages.filter((m) => m.role === "user").length,
-			},
-			compactAsk: {
-				asked: compactAsk.result.question?.question ?? null,
-				compactions: entries("compact-ask").filter((entry) => entry.type === "compaction").length,
-				resumes: entries("compact-ask").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
-				stopped: (await readHarnessTranscript(sessionDir, "compact-ask")).messages.some((m) => m.role === "assistant" && m.stopped === true),
-			},
-			compactPark: {
-				parked: compactPark.result.parked?.map((call) => call.name) ?? null,
-				compactions: entries("compact-park").filter((entry) => entry.type === "compaction").length,
-				resumes: entries("compact-park").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
-				stopped: (await readHarnessTranscript(sessionDir, "compact-park")).messages.some((m) => m.role === "assistant" && m.stopped === true),
-			},
 			midRun: {
 				outcome: midRun.result.outcome,
 				lastText: midRun.result.lastText,
 				order: entries("mid-run").flatMap((entry) => (entry.type === "compaction" ? ["compaction"] : entry.type === "message" ? [(entry as { message?: { role?: string } }).message?.role ?? "?"] : [])),
 			},
-			ownStop: {
-				outcome: stoppedCompact.result.outcome,
-				compactions: entries("own-stop").filter((entry) => entry.type === "compaction").length,
-				notices: notices.map((entry) => String(entry.content)),
-				toldNext: afterStop.requests.some((r) => r.raw.some((text) => text.includes("Your compact request from the last turn was stopped"))),
-			},
+		};
+	},
+
+	/**
+	 * Only pi and the user compact: a new chat, and one an older build left with a `compact` tool, on a real worker. What
+	 * the model is offered, what a call out of habit gets, `/compact`, and pi's own compaction past the hard limit.
+	 */
+	async "no-agent-compact"() {
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "fake-compact", contextWindow: 100 }] };
+		// A model that takes later system messages in place: pi then keeps the sent prefix, the old tool's text included.
+		models.providers.inplace = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "fake-compact", contextWindow: 100, compat: { supportsMidConvoSystemMessages: true } }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		let worker = spawnWorker();
+		const limits = { soft: 0.2, hard: 0.95 };
+		const turn = async (sessionId: string, overrides: Partial<HarnessTurnRequest>) => {
+			const from = fake.requests.length;
+			const { result, toolResults } = await observe(worker, request({ sessionId, model: { provider: "small", id: "fake-compact" }, contextLimits: limits, responseStyle: "rich", ...overrides }));
+			const { outcome, lastText, activeTools } = result;
+			return { outcome, lastText, activeTools, toolResults, requests: fake.requests.slice(from).map(({ tools, schema, system, meters, raw }) => ({ tools, schema, system, meters, raw })) };
+		};
+		const file = (sessionId: string) => findHarnessSessionFile(sessionDir, sessionId) as string;
+		type Row = { type: string; customType?: string; message?: { role?: string; toolsRemoved?: { name: string }[] } };
+		const rows = (sessionId: string) => readFileSync(file(sessionId), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Row);
+		const fresh = await turn("fresh", { prompt: "please compact" });
+		const freshCompactions = rows("fresh").filter((row) => row.type === "compaction").length;
+		// A chat an older build wrote: its loadout held `compact`, the agent called it, and its lines carry words 5.
+		const old = await turn("old", { prompt: "please compact", extensionPaths: [join(extDir, "old-compact.ts")] });
+		const inplace = { provider: "inplace", id: "fake-compact" };
+		const oldInPlace = await turn("in-place", { prompt: "please compact", model: inplace, extensionPaths: [join(extDir, "old-compact.ts")] });
+		await worker.terminate();
+		for (const name of ["old", "in-place"]) writeFileSync(file(name), readFileSync(file(name), "utf8").replace('"words":6', '"words":5'));
+		worker = spawnWorker();
+		const resumedInPlace = await turn("in-place", { prompt: "go on", model: inplace });
+		const resumed = await turn("old", { prompt: "go on" });
+		const removed = rows("old").flatMap((row) => row.message?.toolsRemoved?.map((tool) => tool.name) ?? []);
+		const manual = await turn("old", { prompt: "/compact", compact: { instructions: "keep the plan" } });
+		const after = await turn("old", { prompt: "and now?" });
+		// The emergency path: past the hard limit pi compacts by itself, with no call from the agent.
+		const hard = { soft: 0.1, hard: 0.15 };
+		const auto = [await turn("auto", { prompt: "one", contextLimits: hard }), await turn("auto", { prompt: "two", contextLimits: hard })];
+		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		const shown = (await readHarnessTranscript(sessionDir, "old")).messages;
+		return {
+			fresh, freshCompactions, old, resumed, oldInPlace, resumedInPlace, removed, manual, after, auto,
+			compactions: { old: rows("old").filter((row) => row.type === "compaction").length, auto: rows("auto").filter((row) => row.type === "compaction").length },
+			customs: rows("old").filter((row) => row.type === "custom_message").map((row) => row.customType),
+			shownCompactCall: JSON.stringify(shown).includes("Compaction requested: finish this reply now."),
+			home: process.env.HOME,
+			dev3Home: DEV3_HOME,
 		};
 	},
 
@@ -1279,12 +1267,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				.split("\n")
 				.filter(Boolean)
 				.map((line) => JSON.parse(line) as { type: string; id: string; parentId?: string | null; customType?: string; data?: unknown; targetId?: string; replacement?: unknown; message?: { role?: string } });
-		const variant = async (sessionId: string, stop: "none" | "inflight" | "before" | "complete", history: string[] = [], foldPrompt = "afold-fold", notesChange = false, work = ["afold-work 1", "afold-work 2"]) => {
+		const variant = async (sessionId: string, stop: "none" | "inflight" | "complete", history: string[] = [], foldPrompt = "afold-fold", notesChange = false, work = ["afold-work 1", "afold-work 2"]) => {
 			const turns: TurnObservation[] = [];
 			// A note added between turns changes dev3's system text, as a task note does on a real board.
 			let notes = 0;
 			const request = (overrides: Partial<HarnessTurnRequest>) => baseRequest({ ...overrides, ...(notesChange ? { appendSystemPrompt: [{ part: "notes" as const, text: `[notes] ${++notes}` }] } : {}) });
-			for (const prompt of history) await observe(worker, request({ sessionId, prompt, model }));
+			for (const prompt of history) await observe(worker, request({ sessionId, prompt, model, ...(prompt === "/compact" ? { compact: {} } : {}) }));
 			const at = (name: string) => ({ name, t: Math.round(performance.now()) });
 			const timeline: { name: string; t: number }[] = [];
 			for (const prompt of work) turns.push(await observe(worker, request({ sessionId, prompt, model })));
@@ -1293,14 +1281,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				const from = fake.requests.length;
 				timeline.push(at("compact turn start"));
 				turns.push(
-					await observe(worker, request({ sessionId, prompt: stop === "complete" ? "afold-compact" : stop === "before" ? "afold-compact hold" : "afold-compact slowly", model }), async (runId) => {
+					await observe(worker, request({ sessionId, prompt: "/compact", model, compact: stop === "complete" ? {} : { instructions: FAKE_COMPACT_SLOW_INSTRUCTIONS } }), async (runId) => {
 						if (stop === "complete") return;
-						if (stop === "before") {
-							// The held reply after the compact call: the run has not settled, so nothing is compacting yet.
-							await waitFor(() => fake.requests.slice(from).filter((r) => r.model === "fake-afold" && r.tools.length > 0).length === 2, "the reply after the compact call");
-						} else {
-							await waitFor(() => fake.requests.slice(from).some((r) => r.model === "fake-afold" && r.tools.length === 0), "the slow summary request");
-						}
+						await waitFor(() => fake.requests.slice(from).some((r) => r.model === "fake-afold" && r.tools.length === 0), "the slow summary request");
 						timeline.push(at("abort sent"));
 						await worker.abort(runId, 10_000);
 						timeline.push(at("abort returned"));
@@ -1326,8 +1309,6 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				folds: all.filter((entry) => entry.type === "custom" && entry.customType === FOLD_ENTRY_TYPE).map((entry) => entry.data),
 				edits: all.filter((entry) => entry.type === "context_edit").map((entry) => ({ targetId: entry.targetId, dropped: entry.replacement === null })),
 				compactions: all.filter((entry) => entry.type === "compaction").length,
-				notices: all.filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice").length,
-				resumes: all.filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
 				systemMessages: all.filter((entry) => entry.type === "message" && entry.message?.role === "system").length,
 				summaryRequests: fake.requests.slice(compactFrom, foldFrom).filter((r) => r.model === "fake-afold" && r.tools.length === 0).length,
 				entryCount: entries(sessionId).length,
@@ -1338,13 +1319,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const out = {
 			none: await variant("afold-none", "none"),
 			inflight: await variant("afold-inflight", "inflight"),
-			before: await variant("afold-before", "before"),
 			complete: await variant("afold-complete", "complete"),
 			// The user's session: an earlier compaction that ran, more work, then the stopped one.
-			prior: await variant("afold-prior", "inflight", ["afold-work 0", "afold-compact"]),
-			priorNone: await variant("afold-prior-none", "none", ["afold-work 0", "afold-compact"]),
-			// The stopped turn itself, with its notice, folded.
-			stoppedTurn: await variant("afold-stopped-turn", "inflight", [], "afold-fold 1 2"),
+			prior: await variant("afold-prior", "inflight", ["afold-work 0", "/compact"]),
+			priorNone: await variant("afold-prior-none", "none", ["afold-work 0", "/compact"]),
 			// No compact at all: the system text changes between turns, so pi records a system message inside each.
 			notes: await variant("afold-notes", "none", [], "afold-fold", true),
 			// The coordinator's turns: peer agent messages with board snapshots, folded as one span with nothing kept.
