@@ -27,6 +27,7 @@ export {
 	queueTerminalFocusToast,
 	queueTerminalFocusAttention,
 	dropQueuedAttention,
+	dropQueuedAttentionReason,
 	dropQueuedQuestionsAttention,
 	isProjectSilenced,
 	setStreamerPrivacy,

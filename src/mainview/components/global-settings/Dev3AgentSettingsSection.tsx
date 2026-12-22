@@ -4,6 +4,7 @@ import type { TFunction } from "../../i18n";
 import HarnessResponseStyleSetting from "./HarnessResponseStyleSetting";
 import SettingsEntry from "./SettingsEntry";
 import SettingsSection from "./SettingsSection";
+import SettingsToggle from "./SettingsToggle";
 
 /**
  * dev3 Agent's own settings, apart from the terminal agents' defaults and presets.
@@ -13,16 +14,32 @@ export default function Dev3AgentSettingsSection({
 	t,
 	globalSettings,
 	onResponseStyleChange,
+	onAutoCopyToggle,
 }: {
 	t: TFunction;
 	globalSettings: GlobalSettings;
 	onResponseStyleChange: (level: HarnessResponseStyle) => void;
+	onAutoCopyToggle: (enabled: boolean) => void;
 }) {
 	if (globalSettings.experimentalOwnHarness !== true) return null;
+	const autoCopy = globalSettings.harnessAutoCopySelection !== false;
 	return (
 		<SettingsSection title={t("settings.dev3AgentSection")} description={t("settings.dev3AgentSectionDesc")}>
 			<SettingsEntry anchor="harness-response-style">
 				<HarnessResponseStyleSetting t={t} value={globalSettings.harnessResponseStyle} onChange={onResponseStyleChange} />
+			</SettingsEntry>
+			<SettingsEntry anchor="harness-auto-copy-selection">
+				<div data-testid="harness-auto-copy-selection">
+					<p className="block text-fg text-sm font-semibold mb-2">{t("settings.harnessAutoCopySelection")}</p>
+					<p className="text-fg-3 text-sm mb-3">{t("settings.harnessAutoCopySelectionDesc")}</p>
+					<SettingsToggle
+						checked={autoCopy}
+						ariaLabel={t("settings.harnessAutoCopySelection")}
+						onLabel={t("settings.on")}
+						offLabel={t("settings.off")}
+						onToggle={() => onAutoCopyToggle(!autoCopy)}
+					/>
+				</div>
 			</SettingsEntry>
 		</SettingsSection>
 	);

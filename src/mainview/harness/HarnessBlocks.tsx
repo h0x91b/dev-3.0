@@ -1,6 +1,7 @@
 import { HarnessIcon } from "./HarnessIcon";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
-import { createContext, memo, type ReactNode, useContext, useEffect, useId, useState } from "react";
+import { createContext, memo, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
+import { AbortToolButton, canAbortTool, ToolAbortRunContext, type ToolAbortTarget } from "./AbortToolButton";
 import type { HarnessToolResult } from "../../shared/harness-conversation";
 import Tooltip from "../components/Tooltip";
 import { HARNESS_MEASURE, HARNESS_NO_FIT } from "./column";
@@ -10,6 +11,7 @@ import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
 import { useLocale, useT } from "../i18n";
 import { visibleApprovalText, visibleBidi } from "../../shared/visible-text";
 import { copyTextToClipboard } from "../utils/clipboard";
+import { toast } from "../toast";
 import { failureExcerpt, namesFailure } from "./failure-excerpt";
 import { formatDuration, toolCount } from "./tool-outcome";
 import { InlineToolsContext, ItemScopeContext, itemPanelId, openHarnessItem, publishHarnessItem, scopedItemId, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
@@ -17,8 +19,11 @@ import { InlineToolsContext, ItemScopeContext, itemPanelId, openHarnessItem, pub
 const COPIED_MS = 1500;
 const PATH_TOOLS = new Set(["read", "edit", "write"]);
 
-/** `not-run`: dev3 held the call back (the batch rule, a cancel): nothing failed. `waiting`: its batch waits for the user's Run or Don't run. */
-export type ToolState = "running" | "done" | "failed" | "unfinished" | "not-run" | "waiting";
+/**
+ * `not-run`: dev3 held the call back (the batch rule, a cancel): nothing failed. `waiting`: its batch waits for the
+ * user's Run or Don't run. `aborted`: the user aborted that one call while it ran; its output is partial.
+ */
+export type ToolState = "running" | "done" | "failed" | "unfinished" | "not-run" | "waiting" | "aborted";
 
 /**
  * Which tool cards the reader opened, by call id, held by the view: the live card and the stored one that
@@ -49,6 +54,8 @@ export interface ToolCardProps {
 	dropped?: boolean;
 	projectId: string;
 	taskId: string;
+	/** Which live call this row's Abort stops, when it is not the running turn's own call `id` (a subagent's step). */
+	abortTarget?: ToolAbortTarget;
 }
 
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -98,7 +105,17 @@ export function toolCopyText(name: string, args: Record<string, unknown>, result
 	return result?.text ?? tail ?? "";
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
+interface CopyButtonProps {
+	/** What goes on the clipboard; a function is read at the click, so a long reply is joined only when copied. */
+	text: string | (() => string);
+	label: string;
+	testId?: string;
+	/** Extra classes, e.g. how the button shows on hover only. */
+	className?: string;
+}
+
+/** An icon button that copies `text` and says, on screen and to a screen reader, whether it did. */
+export function CopyButton({ text, label, testId = "harness-tool-copy", className = "" }: CopyButtonProps) {
 	const t = useT();
 	const [copied, setCopied] = useState<boolean | null>(null);
 	useEffect(() => {
@@ -112,15 +129,24 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 			<button
 				type="button"
 				aria-label={said}
-				onClick={() => void copyTextToClipboard(text).then(setCopied)}
-				className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-3 hover:bg-raised-hover hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:size-[44px] [@media(pointer:coarse)]:size-[44px]"
-				data-testid="harness-tool-copy"
+				onClick={() =>
+					void copyTextToClipboard(typeof text === "function" ? text() : text).then((ok) => {
+						setCopied(ok);
+						// On touch there is no tooltip to read: a failure is said in words too.
+						if (!ok) toast.error(t("harness.copyFailed"));
+					})
+				}
+				className={`flex size-7 shrink-0 select-none items-center justify-center rounded-md text-fg-3 hover:bg-raised-hover hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:size-[44px] [@media(pointer:coarse)]:size-[44px] ${className}`}
+				data-testid={testId}
+				data-copied={copied === null ? undefined : String(copied)}
 			>
-				{copied ? <HarnessIcon name="check-check" className="size-3.5" /> : (
+				{copied ? <HarnessIcon name="check-check" className="size-3.5 text-success" /> : copied === false ? <HarnessIcon name="triangle-alert" className="size-3.5 text-danger" /> : (
 					<svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
 						<rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" />
 					</svg>
 				)}
+				{/* The label changes under focus, which not every screen reader repeats: the outcome is also announced. */}
+				<span role="status" className="sr-only">{copied === null ? "" : said}</span>
 			</button>
 		</Tooltip>
 	);
@@ -137,6 +163,7 @@ function StatusGlyph({ state }: { state: ToolState }) {
 		);
 	if (state === "done") return <HarnessIcon name="check-check" className="size-3 shrink-0 text-success" />;
 	if (state === "failed") return <HarnessIcon name="triangle-alert" className="size-3 shrink-0 text-danger" />;
+	if (state === "aborted") return <HarnessIcon name="circle-minus" className="size-3 shrink-0 text-fg-3" />;
 	return <span aria-hidden="true" className="w-3 shrink-0 text-center text-xs text-fg-muted">–</span>;
 }
 
@@ -148,7 +175,7 @@ const TAB_BOX = `whitespace-pre-wrap break-words ${BOX}`;
 /** The state as a word, for every state but `done`. */
 export function useToolStateWord(state: ToolState): string | null {
 	const t = useT();
-	return state === "running" ? t("harness.toolRunning") : state === "failed" ? t("harness.toolFailed") : state === "unfinished" ? t("harness.toolNoResult") : state === "not-run" ? t("harness.toolNotRun") : state === "waiting" ? t("harness.toolWaiting") : null;
+	return state === "running" ? t("harness.toolRunning") : state === "failed" ? t("harness.toolFailed") : state === "unfinished" ? t("harness.toolNoResult") : state === "not-run" ? t("harness.toolNotRun") : state === "waiting" ? t("harness.toolWaiting") : state === "aborted" ? t("harness.toolAborted") : null;
 }
 
 /** Plural keys per counted unit: plain, then capped ("100+ matches"). Spelled out so the keys stay greppable. */
@@ -162,7 +189,7 @@ const COUNT_KEYS = {
 /** The state as the row's outcome says it, lower-case beside "184 lines" and "0.1s". */
 function useToolOutcomeWord(state: ToolState): string | null {
 	const t = useT();
-	return state === "running" ? t("harness.toolOutcomeRunning") : state === "failed" ? t("harness.toolOutcomeFailed") : state === "unfinished" ? t("harness.toolOutcomeNoResult") : state === "not-run" ? t("harness.toolOutcomeNotRun") : state === "waiting" ? t("harness.toolOutcomeWaiting") : null;
+	return state === "running" ? t("harness.toolOutcomeRunning") : state === "failed" ? t("harness.toolOutcomeFailed") : state === "unfinished" ? t("harness.toolOutcomeNoResult") : state === "not-run" ? t("harness.toolOutcomeNotRun") : state === "waiting" ? t("harness.toolOutcomeWaiting") : state === "aborted" ? t("harness.toolOutcomeAborted") : null;
 }
 
 /** A finished call's outcome and duration, right-aligned on its row: "184 lines · 0.1s", "exit 1 · 6.2s", "+12 −3 · 0.1s". */
@@ -357,10 +384,14 @@ function AgentView({ replacement, box }: { replacement: string; box: string }) {
  * call as a dock tab and stays selected while that tab is in front; elsewhere it opens below the header.
  */
 export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
-	const { id, name, args, result, tail, state, shortened = false, dropped = false, projectId, taskId } = props;
+	const { id, name, args, result, tail, state, shortened = false, dropped = false, projectId, taskId, abortTarget } = props;
 	const t = useT();
 	const word = useToolStateWord(state);
 	const flat = useContext(InToolStepContext);
+	const runId = useContext(ToolAbortRunContext);
+	const rowRef = useRef<HTMLButtonElement>(null);
+	const target = abortTarget ?? (runId ? { runId, toolCallId: id } : null);
+	const abort = state === "running" && target && canAbortTool(name) ? <AbortToolButton projectId={projectId} taskId={taskId} target={target} summary={toolSummary(name, args)} returnFocusTo={rowRef} /> : null;
 	const bodyId = useId();
 	const shared = useContext(OpenToolsContext);
 	const [ownOpen, setOwnOpen] = useState(false);
@@ -402,7 +433,10 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 	if (flat) {
 		return (
 			<div className="min-w-0 py-0.5 text-sm" data-testid="harness-tool-card" data-tool={name} data-state={state} data-tool-call-id={id} data-selected={selected || undefined} data-compact={!open || undefined}>
+				{/* Abort sits beside the row, never inside it: a button in a button is neither valid nor reachable. */}
+				<div className="flex min-w-0 items-center gap-1">
 				<button
+					ref={rowRef}
 					type="button"
 					aria-expanded={asTab ? undefined : open}
 					aria-controls={asTab ? undefined : bodyId}
@@ -436,6 +470,8 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 						chevron
 					)}
 				</button>
+				{abort}
+				</div>
 				{failureLine && <p className={`${HARNESS_NO_FIT} truncate pb-1 pl-[2.125rem] pr-2 font-mono text-sm-plus text-danger`} data-testid="harness-tool-failure">{visibleBidi(failureLine)}</p>}
 				{latestLine && <p className={`${HARNESS_NO_FIT} truncate pb-1 pl-[2.125rem] pr-2 font-mono text-sm-plus text-fg-3`} data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
 				{body}
@@ -452,7 +488,9 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 			data-tool-call-id={id}
 			data-selected={selected || undefined}
 		>
+			<div className={`flex min-w-0 items-center gap-1 ${abort ? "pe-1" : ""}`}>
 			<button
+				ref={rowRef}
 				type="button"
 				aria-expanded={asTab ? undefined : open}
 				aria-controls={asTab ? undefined : bodyId}
@@ -464,6 +502,8 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 				{/* The chevron promises an inline body; a row that opens a tab has none. */}
 				{!asTab && chevron}
 			</button>
+			{abort}
+			</div>
 			{failureLine && <p className={`${HARNESS_NO_FIT} truncate px-2.5 pb-1.5 font-mono text-sm-plus text-danger`} data-testid="harness-tool-failure">{visibleBidi(failureLine)}</p>}
 			{latestLine && <p className={`${HARNESS_NO_FIT} truncate px-2.5 pb-1.5 font-mono text-sm-plus text-fg-3`} data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
 			{body}

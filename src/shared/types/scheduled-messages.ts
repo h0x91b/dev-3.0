@@ -112,6 +112,11 @@ export interface AgentMessageSource {
 	 */
 	role?: "coordinator";
 	/**
+	 * Stamped by the app, never by the sender, when the sender proved it is a dev3 task's own agent
+	 * (`DEV3_AGENT_PROOF`). Only this speaks for a dev3 task: a missing pane is never proof.
+	 */
+	dev3Agent?: true;
+	/**
 	 * Sender's project. Carried so the delivery notification can be dropped when
 	 * EITHER side belongs to a sensitive project — the toast names both tasks, so
 	 * gating on the receiver alone would leak the sender's title on camera — and so

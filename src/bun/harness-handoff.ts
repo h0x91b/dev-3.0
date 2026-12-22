@@ -11,19 +11,34 @@ import { harnessSessionId } from "./harness/ledger";
 import { harnessAccountWorker } from "./harness/runner";
 import { isOwnHarnessEnabled } from "./harness-visibility";
 import { DEV3_HOME } from "./paths";
+import { type RestartGate, restartGate } from "./restart-gate";
 import { taskSessionIds } from "./task-sessions";
 
 type HandoffFailure = "source" | "account" | "model" | "summary" | "cancelled";
 type HandoffResult = { state: "ready" | "partial"; summary: string } | { state: "failed"; error: HandoffFailure };
 
-/** The same source and retelling as a terminal handoff, read by the selected chat's model without any tools. */
+/**
+ * The same source and retelling as a terminal handoff, read by the selected chat's model without any tools. It is
+ * dev3 Agent work: an app restart waits for it, and one under way refuses it (the chat offers the retry).
+ */
 export async function prepareHarnessHandoff(
 	project: Project,
 	task: Task,
 	chat: HarnessChat,
 	sourcePaneId?: string,
 	signal?: AbortSignal,
+	gate: RestartGate = restartGate,
 ): Promise<HandoffResult> {
+	const lease = gate.admit(`harness:${project.id}:${harnessConversationKey(task.id, chat.id)}`);
+	if (!lease) return { state: "failed", error: "summary" };
+	try {
+		return await prepareHeld(project, task, chat, sourcePaneId, signal);
+	} finally {
+		lease.release();
+	}
+}
+
+async function prepareHeld(project: Project, task: Task, chat: HarnessChat, sourcePaneId?: string, signal?: AbortSignal): Promise<HandoffResult> {
 	const cancelled = () => signal?.aborted || !isOwnHarnessEnabled();
 	let stage: HandoffFailure = "source";
 	try {

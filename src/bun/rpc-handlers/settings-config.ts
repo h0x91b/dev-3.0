@@ -50,6 +50,10 @@ import { copyHomeDataIntoProject, copyProjectDataToHome } from "../project-stora
 import { projectTasksFile, storesInProject } from "../../shared/project-storage";
 import { withFileLock } from "../file-lock";
 import { recordStorageSwitch } from "../project-storage-live";
+import { RESTART_TYPING_QUIET_MS, restartGate, restartWhenIdle } from "../restart-gate";
+import { msUntilClientsQuiet, pagesHoldingDrafts } from "../focus-tracker";
+import { isDev3Variant } from "../../shared/dev3-agent";
+import type { RestartWaitState } from "../../shared/restart-wait";
 import { extractConfigFromParams, getPushMessage, getSystemRequirements, log, pushCliToast, resolveBinaryPath, setFocusMode } from "./shared";
 import { binaryCandidatesOnPath, tmuxSearchPaths } from "./shared-pure";
 import { agentBinaryPathOverride, brokenCustomPath, enforcedCustomBinaryPaths, isExecutableFile, staleCustomPath } from "../executable";
@@ -702,8 +706,19 @@ async function downloadUpdate(): Promise<{ ok: boolean; error?: string }> {
 	return { ok: result.ok, error: result.error };
 }
 
-async function applyUpdate(): Promise<{ restarting: boolean; message?: string }> {
-	log.info("-> applyUpdate");
+async function applyUpdate(params?: { automatic?: boolean; discardDrafts?: boolean } | void): Promise<{ restarting: boolean; message?: string; waiting?: number; drafts?: number }> {
+	const automatic = !!(params && params.automatic);
+	// Only a person can agree to lose drafts: the countdown never carries it.
+	const discardDrafts = !automatic && !!(params && params.discardDrafts);
+	log.info("-> applyUpdate", { automatic, discardDrafts });
+	// Never while a dev3 Agent works, someone types or a chat holds unsent input (restart-gate.ts).
+	const outcome = await restartWhenIdle(automatic ? "update-auto" : "update", performUpdateRestart, restartGate, { discardDrafts });
+	if ("waiting" in outcome) return { restarting: false, waiting: outcome.waiting, drafts: outcome.drafts };
+	return outcome.result;
+}
+
+/** The physical restart into the downloaded update. Throws, as the Restart button reports a failure. */
+async function performUpdateRestart(): Promise<{ restarting: boolean; message?: string }> {
 	if (isHeadless()) {
 		const settings = await loadSettings();
 		const { runSelfUpdate } = await import("../self-update");
@@ -727,20 +742,43 @@ async function applyUpdate(): Promise<{ restarting: boolean; message?: string }>
 	return { restarting: true };
 }
 
+function getRestartWait(): RestartWaitState {
+	return restartGate.state();
+}
+
+/** `clientId`: the page that agreed, from a window or a remote tab (untrusted); it only marks whose click this was. */
+function discardDraftsAndRestart(params?: { clientId?: unknown } | void): { agreed: boolean } {
+	const by = params && typeof params.clientId === "string" && params.clientId.length <= 64 ? params.clientId : null;
+	return { agreed: restartGate.discardDrafts(by) };
+}
+
+function cancelPendingRestart(): { cancelled: boolean } {
+	return { cancelled: restartGate.cancel() };
+}
+
+// Every window follows the gate: the update chip says what the restart waits for, and a failed one is shown.
+restartGate.subscribe((state) => getPushMessage()?.("restartWaitChanged", state));
+// A restart that waited, or that nobody clicked for, also waits until no window or remote tab has typed for 30 s,
+// and then until no window or tab holds unsent dev3 Agent chat input.
+restartGate.setProbes({
+	untilQuiet: (now, since, by) => msUntilClientsQuiet(RESTART_TYPING_QUIET_MS, now, since, by),
+	draftsHeld: (now, consent) => pagesHoldingDrafts(now, consent),
+});
+
 /**
  * What the update popover needs to warn before restarting: whether this is a
  * headless box at all, whether the app is being reached remotely, and how many
  * tasks are mid-flight right now.
  *
  * The task count is a WARNING, not a gate because this is an explicit manual
- * action. Helper restarts preserve detached tmux agents, but a process supervisor
+ * action. It counts terminal agents only: dev3 Agent work IS a gate (restart-gate.ts). Helper restarts preserve detached tmux agents, but a process supervisor
  * may terminate them, so the warning states that risk while leaving the choice live.
  *
  * `remoteActive` IS a gate, but only over the unattended countdown: nobody in a
  * browser can see a timer running on the desktop, so it must not fire under them.
  * The manual restart stays available in every state.
  */
-async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteActive: boolean; workingTasks: number }> {
+async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteActive: boolean; workingTasks: number; agentsWorking: number }> {
 	const headless = isHeadless();
 	const { isRemoteAccessActive } = await import("../remote-access-server");
 	const remoteActive = isRemoteAccessActive();
@@ -749,12 +787,13 @@ async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteAct
 		const projects = [...await data.loadProjects(), ...await data.loadVirtualProjects()];
 		for (const project of projects) {
 			const tasks = await data.loadTasks(project);
-			workingTasks += tasks.filter(isTaskWorking).length;
+			// dev3 Agent work is not at risk: the restart waits for it (`agentsWorking`).
+			workingTasks += tasks.filter((task) => isTaskWorking(task) && !isDev3Variant(task)).length;
 		}
 	} catch (err) {
 		log.warn("getUpdateRestartContext: could not count working tasks", { error: String(err) });
 	}
-	return { headless, remoteActive, workingTasks };
+	return { headless, remoteActive, workingTasks, agentsWorking: restartGate.working() };
 }
 
 async function saveLastRoute({ route }: { route: string }): Promise<void> {
@@ -1221,6 +1260,9 @@ export const settingsConfigHandlers = {
 	downloadUpdate,
 	applyUpdate,
 	getUpdateRestartContext,
+	getRestartWait,
+	discardDraftsAndRestart,
+	cancelPendingRestart,
 	saveLastRoute,
 	getLastRoute,
 	getAppVersion,

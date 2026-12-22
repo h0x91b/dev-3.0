@@ -129,6 +129,27 @@ interface AgentRequestOutcome {
 const recentOutcomeByKey = new Map<string, AgentRequestOutcome>();
 
 /**
+ * A declined completion whose merge is still being judged (`settleDeclinedCompletionMerge`):
+ * the decline may answer a merge dev3 has not seen yet, so no merge offer asks meanwhile.
+ * Bounded, so a check that never reports back cannot hold offers away.
+ */
+export const DECLINE_MERGE_SETTLE_MAX_MS = 30_000;
+const declineSettlingByTask = new Map<string, { requestId: string; until: number }>();
+
+/** The judgement of this decline is over (or never started): merge offers may ask again. */
+export function endDeclineSettling(taskId: string, requestId: string): void {
+	if (declineSettlingByTask.get(taskId)?.requestId === requestId) declineSettlingByTask.delete(taskId);
+}
+
+function declineSettling(taskId: string, now: number): boolean {
+	const settling = declineSettlingByTask.get(taskId);
+	if (!settling) return false;
+	if (now < settling.until) return true;
+	declineSettlingByTask.delete(taskId);
+	return false;
+}
+
+/**
  * What the app knows about a task's request of one kind — the authority a CLI
  * that lost its socket asks instead of guessing. `none` covers both "never
  * asked" and "asked before this app process started": requests live in memory
@@ -425,6 +446,17 @@ export function getAgentRequestState(kind: AgentRequestKind, taskId: string, now
 }
 
 /**
+ * The agent's completion ask already asks the question a merge offer would: while it
+ * waits, or right after it was approved, a merge offer for the task would be a second
+ * dialog for one decision. A cancel ask is a different question and absorbs nothing.
+ * See `decisions/2026/12/21/agent-completion-ask-absorbs-merge-offer.md`.
+ */
+export function completionAskAbsorbsMergeOffer(taskId: string, now = Date.now()): boolean {
+	const known = getAgentRequestState("complete", taskId, now);
+	return known.state === "pending" || (known.state === "answered" && known.approved) || declineSettling(taskId, now);
+}
+
+/**
  * Join the live request for a task without ever creating one. A CLI re-attaching
  * after a dropped socket must not turn "the app restarted" into a brand-new
  * dialog the agent never decided to open — that is a second ask, not a retry.
@@ -464,6 +496,10 @@ export function resolveAgentRequest(requestId: string, decision: AgentRequestDec
 		...(decision.stale ? { stale: true } : {}),
 	});
 	if (entry.autoApproveTimer) clearTimeout(entry.autoApproveTimer);
+	// Set in the same tick as the answer, so no merge poll slips in before the check starts.
+	if (entry.kind === "complete" && !decision.approved && !decision.stale) {
+		declineSettlingByTask.set(entry.taskId, { requestId, until: Date.now() + DECLINE_MERGE_SETTLE_MAX_MS });
+	}
 	entry.resolve(decision);
 	// The dialog was broadcast to every connected client (windows + remote
 	// browsers); whoever answered first owns the decision, so tell the rest to
@@ -515,5 +551,6 @@ export function _resetAgentRequestsForTests(): void {
 	pendingByRequestId.clear();
 	requestIdByKey.clear();
 	recentOutcomeByKey.clear();
+	declineSettlingByTask.clear();
 	heldByClient.clear();
 }

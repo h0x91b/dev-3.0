@@ -178,6 +178,8 @@ export interface GlobalSettings {
 	experimentalOwnHarness?: boolean;
 	/** How much dev3's own harness agent uses inline UI blocks; absent = Balanced. Applies from the next turn. */
 	harnessResponseStyle?: HarnessResponseStyle;
+	/** A finished selection of dev3 conversation text goes on the clipboard as plain text; absent = on. */
+	harnessAutoCopySelection?: boolean;
 	/** Effective hidden ids, retained for older installed versions. */
 	hiddenControls?: string[];
 	/** Personal choices survive applying and removing the Simplified Mode preset. */

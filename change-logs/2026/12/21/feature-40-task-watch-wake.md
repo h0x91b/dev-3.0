@@ -1,0 +1,3 @@
+Short: Coordinators hear about stuck children
+
+With `dev3 task watch notify on` (default off), a coordinator is told once, through the normal `dev3 message` path, when a task it watches needs it: its agent exited or failed to launch while the work is in progress, it sits in review without having reported back, its PR merged while the task stays open, or a next check the coordinator set is due. The notices are event-driven (no polling, no model calls on a timer). They never reach a hibernated, absent or questioning coordinator, are never typed into a prompt, are dropped if notices are turned off before they land, and never repeat an event already delivered.

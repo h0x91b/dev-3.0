@@ -105,6 +105,7 @@ const common = {
 	"agentLaunch.initialPrompt": "Initial instructions",
 	"agentLaunch.spawnHandoff": "The new agent will also receive this task's latest conversation.",
 	"agentLaunch.spawnWindow": "Opens in a separate tab: {name}",
+	"agentLaunch.spawnJoinsDev3": "Opens in a Terminal tab beside dev3 Agent, which stays primary.",
 	"agentLaunch.title": "Agent wants to start this task",
 	"agentLaunch.titleScratch": "Agent wants a scratch task",
 	"agentLaunch.requestedBy": "Asked by task #{seq} — {title}",

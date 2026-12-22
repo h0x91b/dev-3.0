@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { HarnessPendingSource } from "../../shared/harness-conversation";
 
 /**
  * What a stored message's attachment reads to, kept per message so a row re-renders without reading the session
@@ -47,6 +48,13 @@ export function boundedReadCache(maxChars: number) {
 			cache.set(key, entry);
 			return entry.value;
 		},
+		/** Drops one entry: a pending message's attachment that read as gone may be there on the next look. */
+		forget(key: string) {
+			const entry = cache.get(key);
+			if (!entry) return;
+			cache.delete(key);
+			cached -= entry.chars;
+		},
 		chars: () => cached,
 		clear() {
 			cache.clear();
@@ -72,4 +80,15 @@ export function useAttachmentRead(read: () => Promise<AttachmentRead>, key: stri
 		setAttempt((n) => n + 1);
 	};
 	return [state.key === key ? state.value : undefined, retry];
+}
+
+/** A pending message's cache key part: never one a stored entry id can take. */
+export const pendingSourceKey = (source: HarnessPendingSource): string => ("inbox" in source ? `inbox:${source.inbox}` : `run:${source.run}`);
+
+/** A pending attachment's read through `cache`; a gone one is not kept, as the message may be stored by the next look. */
+export function readPending(cache: ReturnType<typeof boundedReadCache>, key: string, load: () => Promise<string | null>): Promise<AttachmentRead> {
+	return cache.read(key, load).then((value) => {
+		if (value === null) cache.forget(key);
+		return value;
+	});
 }

@@ -48,6 +48,10 @@ vi.mock("../../native-pane-owner", () => ({
 	peerEndpointForPid: vi.fn(() => null),
 }));
 
+vi.mock("../../rpc-handlers/harness-chats", () => ({
+	recoverAddedChats: vi.fn(async () => {}),
+}));
+
 vi.mock("../../harness-turn-status", () => ({
 	recoverHarnessTask: vi.fn(() => Promise.resolve()),
 }));
@@ -62,6 +66,7 @@ import { nativeTaskPanesAlive } from "../../native-task-panes";
 import * as pty from "../../pty-server";
 import { discoverPeerSockets } from "../../instance-broadcast";
 import { peerEndpointForPid } from "../../native-pane-owner";
+import { recoverAddedChats } from "../../rpc-handlers/harness-chats";
 import { recoverHarnessTask } from "../../harness-turn-status";
 import { dispatchLifecycleEvent } from "../service";
 import { rehydrateTaskLifecycles } from "../rehydrate";
@@ -280,6 +285,19 @@ describe("boot recovery and runs owned by another instance", () => {
 describe("harness tasks at boot", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+	});
+
+	it("recovers added chats alongside a built-in coordinator without touching a terminal", async () => {
+		const owner = task({
+			agentId: "builtin-dev3", status: "in-progress", worktreePath: "/work", taskType: "coordinator",
+			harnessChats: [{ id: "other", accountId: "a", accountLabel: "A", configId: "model" }],
+		});
+		vi.mocked(data.loadProjects).mockResolvedValue([project()]);
+		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([owner]);
+		await rehydrateTaskLifecycles();
+		expect(recoverHarnessTask).toHaveBeenCalledTimes(1);
+		expect(recoverAddedChats).toHaveBeenCalledWith(project(), owner);
+		expect(pty.tmuxSessionExists).not.toHaveBeenCalled();
 	});
 
 	it("never treats a harness task as a lost terminal run, and keeps its worktree protected even while hidden", async () => {

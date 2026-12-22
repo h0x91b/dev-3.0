@@ -38,6 +38,7 @@ import { wrapAgentMessage } from "../../shared/agent-message-envelope";
 import { AGENT_MESSAGE_SPILL_THRESHOLD_BYTES } from "../../shared/types";
 import { buildHandoffMessage, deliverLaunchHandoff, HANDOFF_SUBJECT } from "../agent-launch-handoff";
 import { noteAgentExited, noteAgentLaunched, noteAgentSessionStarted, resetAgentSessionRecordsForTests } from "../agent-session-receipts";
+import { markRecoveredLaunch } from "../recovered-launch";
 
 const project = { id: "p1", path: "/tmp/proj" };
 const source = { taskId: "parent", seq: 7, title: "Parent" };
@@ -148,6 +149,18 @@ describe("deliverLaunchHandoff", () => {
 		getTask.mockResolvedValue(liveTask({ status: "cancelled" }));
 		await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source })).resolves.toBe(false);
 		expect(sendMessageImmediately).not.toHaveBeenCalled();
+	});
+
+	it("types nothing into a start that took back a kept folder: its agent waits for the user, the brief is not sent again", async () => {
+		getTask.mockResolvedValue(liveTask());
+		markRecoveredLaunch("child-1234", true);
+		try {
+			await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source })).resolves.toBe(false);
+			expect(sendMessageImmediately).not.toHaveBeenCalled();
+			expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("interrupted run") }));
+		} finally {
+			markRecoveredLaunch("child-1234", false);
+		}
 	});
 
 	it("waits for the pane and toasts when it never comes up", async () => {

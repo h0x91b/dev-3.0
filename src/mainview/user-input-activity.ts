@@ -157,6 +157,13 @@ export function msUntilQuiet(windowMs: number, now: number, { includeAnswers }: 
 	return last === 0 ? 0 : Math.max(0, last + windowMs - now);
 }
 
+/** Since the last key or click, artifact included, as {@link msUntilQuiet} with answers counts it; 0 while a key is held, null when untouched. */
+export function msSinceTyping(now: number): number | null {
+	if (isWorkKeyHeld(now)) return 0;
+	const last = Math.max(userInput.lastDeliberateInputAt, artifactActivity.lastInputAt);
+	return last === 0 ? null : Math.max(0, now - last);
+}
+
 /**
  * `e` answered an agent-request dialog from outside its DOM (a portalled picker): take it
  * back off the work clock. Runs from React's capture phase, after the window listener above.
@@ -173,6 +180,11 @@ export function noteAgentRequestInput(e: Event): void {
  * Input that came through an agent-request dialog but is work all the same: a key typed
  * blind at it (the guard swallowed it), or opening a task from it.
  */
+/** Unsent chat input changed without a key or click here (a file dropped in, a stash restored): it counts like one. */
+export function noteDraftInput(): void {
+	stampRelease(Date.now());
+}
+
 export function noteWorkInput(): void {
 	userInput.lastWorkInputAt = Date.now();
 }

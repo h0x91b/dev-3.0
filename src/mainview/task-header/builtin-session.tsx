@@ -40,6 +40,15 @@ function canHibernate(scope: TaskHeaderScope): boolean {
 	return hasLiveSession(scope) && !task.hibernated && !task.preparing && !task.shuttingDown;
 }
 
+/**
+ * A terminal agent can join any running task; a dev3 task opens a tmux session for it, which the native
+ * terminal backend (all of Windows) does not offer.
+ */
+function canAddAgent(scope: TaskHeaderScope): boolean {
+	if (!isDev3Variant(scope.task)) return hasLiveSession(scope);
+	return canHibernate(scope) && scope.task.terminalBackend !== "native";
+}
+
 /** A coordinator whose terminal agent is still primary can move to a dev3 chat in place (tmux only: chats live beside its panes). */
 function canMigrateToDev3(scope: TaskHeaderScope): boolean {
 	const { task } = scope;
@@ -101,6 +110,7 @@ function BugHuntersItem() {
 
 function SpawnAgentItem() {
 	const t = useT();
+	const { task } = useTaskHeaderScope();
 	const { layout, session } = useTaskHeaderInternals();
 	const onBar = useOnDesktopBar();
 	const onSheet = useOnSheet();
@@ -115,7 +125,7 @@ function SpawnAgentItem() {
 	}
 	if (!onBar) return null;
 	return (
-		<Tooltip content={t("tmux.spawnExtraAgentDesc")} detail={t("ttip.infoPanel.spawnAgent")}>
+		<Tooltip content={t("tmux.spawnExtraAgentDesc")} detail={t(isDev3Variant(task) ? "ttip.infoPanel.spawnAgentDev3" : "ttip.infoPanel.spawnAgent")}>
 			<button onClick={session.openSpawnAgent} className={BAR_BUTTON_CLASS} aria-label={t("tmux.spawnExtraAgentDesc")}>
 				<AddAgentIcon className={BAR_ICON_CLASS} />
 				{!layout.compact && <span className={BAR_LABEL_CLASS}>{t("tmux.spawnExtraAgent")}</span>}
@@ -273,7 +283,7 @@ function item(id: string, component: ComponentType<SlotItemProps>, when?: TaskHe
 export const SESSION_ITEMS: readonly TaskHeaderItem[] = [
 	item("migrate", MigrateToDev3Item, canMigrateToDev3),
 	item("bug-hunters", BugHuntersItem, canHuntBugs),
-	item("spawn-agent", SpawnAgentItem, hasLiveSession),
+	item("spawn-agent", SpawnAgentItem, canAddAgent, true),
 	item("send-later", SendLaterItem, hasLiveSession, true),
 	item("hibernate", HibernateItem, canHibernate, true),
 	item("scheduled-messages", ScheduledMessagesItem, hasLiveSession, true),

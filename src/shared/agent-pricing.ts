@@ -83,6 +83,8 @@ const BASE_RATES: ReadonlyArray<{ match: (id: string) => boolean; rate: ModelBas
 	// dropped to $0.25 (Fable 5 keeps the default $1). Must precede the "fable-5" row.
 	{ match: (id) => id.includes("fable-5-1") || id.includes("mythos-5-1"), rate: { input: 10, output: 50, cacheRead: 0.25 } },
 	{ match: (id) => id.includes("fable-5") || id.includes("mythos-5") || id.includes("mythos-preview"), rate: { input: 10, output: 50 } },
+	// Opus 5.6 keeps Opus 5.5's $4 / $20, cache reads at $0.20 (pricing page, 2026-12-21)
+	{ match: (id) => id.includes("opus-5-6"), rate: { input: 4, output: 20, cacheRead: 0.2 } },
 	// Opus 5.5 undercut Opus 5: $4 / $20, cache reads at $0.20
 	{ match: (id) => id.includes("opus-5-5"), rate: { input: 4, output: 20, cacheRead: 0.2 } },
 	// Opus 4.8 reads cache at $0.25; the rest of the 4.5 – 4.8 tier at the default $0.50
@@ -93,6 +95,8 @@ const BASE_RATES: ReadonlyArray<{ match: (id: string) => boolean; rate: ModelBas
 	{ match: (id) => /opus-4-[01]/.test(id) || id.includes("opus-3") || /3-opus/.test(id), rate: { input: 15, output: 75 } },
 	// Any other opus → treat as current tier
 	{ match: (id) => id.includes("opus"), rate: { input: 5, output: 25 } },
+	// Sonnet 5.6: $2 / $10, cache reads at $0.10 (pricing page, 2026-12-21). Must precede the generic Sonnet 5 row.
+	{ match: (id) => id.includes("sonnet-5-6"), rate: { input: 2, output: 10, cacheRead: 0.1 } },
 	// Sonnet 5 undercut its predecessors: $2 / $10
 	{ match: (id) => /sonnet-[5-9]/.test(id), rate: { input: 2, output: 10 } },
 	// Sonnet 3.x / 4.x: $3 / $15

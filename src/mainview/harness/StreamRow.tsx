@@ -1,14 +1,18 @@
 import { HarnessIcon } from "./HarnessIcon";
 import type { ReactNode } from "react";
+import Tooltip from "../components/Tooltip";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 
 /** Who a row speaks for: the gutter names it, so a stream with no bubbles still reads as a conversation. */
 export type RowGlyph = "you" | "agent" | "coordinator" | "peer" | "dev3";
 
 // Literal classes, never built from a prefix: Tailwind only generates what it reads in the source.
-// Below a 40rem pane the gutter keeps only the badge (bible §12.3), wide enough for its longest word.
-const ROW = "grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-2 [@container(min-width:40rem)]:grid-cols-[3.75rem_minmax(0,1fr)] [@container(min-width:40rem)]:gap-x-3";
-const TIME = "hidden whitespace-nowrap text-micro tabular-nums text-fg-2 [@container(min-width:40rem)]:block";
+// One rail column carries every row's mark; from a 40rem pane a time column sits before it (bible §12.3).
+// timeline.css draws the rail itself at the rail column's centre, so the two stay in step.
+const ROW = "harness-row grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2 [@container(min-width:40rem)]:grid-cols-[2.75rem_1.5rem_minmax(0,1fr)] [@container(min-width:40rem)]:gap-x-3";
+const CONTENT = "col-start-2 row-start-1 min-w-0 [@container(min-width:40rem)]:col-start-3";
+const TIME = "col-start-1 row-start-1 hidden whitespace-nowrap pt-1 text-end text-micro leading-tight tabular-nums text-fg-2 [@container(min-width:40rem)]:block";
+const RAIL = "col-start-1 row-start-1 flex justify-center pt-0.5 [@container(min-width:40rem)]:col-start-2";
 
 const BADGE_CLASS: Record<RowGlyph, string> = {
 	you: "bg-role-user/15 text-role-user",
@@ -28,7 +32,7 @@ const BADGE_NAME: Record<RowGlyph, TranslationKey> = {
 	dev3: "harness.systemName",
 };
 
-/** The speaker's mark in the gutter. Hidden from screen readers: each message names its speaker in a heading. */
+/** The speaker's mark beside a queued message. Hidden from screen readers: the message names its sender. */
 export function SpeakerBadge({ kind }: { kind: RowGlyph }) {
 	const t = useT();
 	return (
@@ -44,16 +48,57 @@ export function SpeakerBadge({ kind }: { kind: RowGlyph }) {
 	);
 }
 
+/** What a row's mark on the rail stands for: who spoke, or for the agent, whether it acted or answered. */
+export type RowMark = RowGlyph | "actions" | "answer";
+
+const MARK: Record<RowMark, { icon: Parameters<typeof HarnessIcon>[0]["name"]; tone: string; name: TranslationKey }> = {
+	you: { icon: "user", tone: "bg-role-user/15 text-role-user", name: "harness.you" },
+	agent: { icon: "bot", tone: "bg-role-agent/15 text-role-agent", name: "harness.agent" },
+	answer: { icon: "message-square-text", tone: "bg-role-agent/15 text-role-agent", name: "harness.timelineAnswer" },
+	actions: { icon: "terminal", tone: "bg-success/15 text-success", name: "harness.timelineActions" },
+	coordinator: { icon: "network", tone: "bg-role-coordinator/15 text-role-coordinator", name: "createTask.taskTypeCoordinator" },
+	peer: { icon: "users", tone: "bg-agent/15 text-agent", name: "harness.peerAgent" },
+	dev3: { icon: "bell", tone: "bg-fg/10 text-fg-2", name: "harness.systemName" },
+};
+
+/** The rail mark a row shows: a person or another sender as is, the agent by what its row holds. */
+export function rowMark(glyph: RowGlyph | null | undefined, phase: "actions" | "answer" | undefined): RowMark | null {
+	if (glyph && glyph !== "agent") return glyph;
+	return phase ?? glyph ?? null;
+}
+
+/** A row's mark on the rail: an icon that names its speaker or step on hover and on keyboard focus. */
+function RailMark({ mark, time }: { mark: RowMark; time: string | null }) {
+	const t = useT();
+	const { icon, tone, name } = MARK[mark];
+	const label = t(name);
+	return (
+		<Tooltip content={label} detail={time ?? undefined} placement="right">
+			<span
+				role="img"
+				tabIndex={0}
+				aria-label={label}
+				className={`grid size-6 shrink-0 select-none place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-accent ${tone}`}
+				data-testid="harness-row-mark"
+				data-mark={mark}
+			>
+				<HarnessIcon name={icon} className="size-3.5" />
+			</span>
+		</Tooltip>
+	);
+}
+
+// Chat times read on a 24-hour clock in every locale, English included: 00:05 and 12:05, never 12:05 AM/PM.
 const clocks = new Map<string, { minute: Intl.DateTimeFormat; second: Intl.DateTimeFormat; day: Intl.DateTimeFormat; full: Intl.DateTimeFormat }>();
 
 function clockFor(locale: string) {
 	let clock = clocks.get(locale);
 	if (!clock) {
 		clock = {
-			minute: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }),
-			second: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+			minute: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+			second: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }),
 			day: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }),
-			full: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }),
+			full: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium", hourCycle: "h23" }),
 		};
 		clocks.set(locale, clock);
 	}
@@ -95,20 +140,24 @@ function RowTimeLabel({ at, day }: { at: Date; day: boolean }) {
 }
 
 /**
- * One row of the conversation stream (direction C): a gutter with the time and who spoke, then the content.
- * The row reads its width from the nearest `[container-type:inline-size]` ancestor, the transcript column.
+ * One row of the conversation stream: the time, one mark on the rail for who spoke or what the agent did, then the
+ * content. The row reads its width from the nearest `[container-type:inline-size]` ancestor, the transcript column.
  * `at` is a string, not a formatted time, so the memoized messages that pass it on keep their props equal.
  * The gutter follows the content in the DOM, so a screen reader meets a message's heading before its time.
  */
 export function StreamRow({ at, day = false, glyph, phase, children }: { phase?: "actions" | "answer"; at?: string | null; day?: boolean; glyph?: RowGlyph | null; children: ReactNode }) {
+	const [locale] = useLocale();
 	const date = dateOf(at);
+	const mark = rowMark(glyph, phase);
 	return (
-		<div className={`harness-row ${ROW}`} data-phase={glyph === "you" ? "you" : phase} data-testid="harness-stream-row">
-			<div className="col-start-2 row-start-1 min-w-0">{children}</div>
-			<div className="col-start-1 row-start-1 flex flex-col items-end gap-1 pt-0.5">
-				{date && <RowTimeLabel at={date} day={day} />}
-				{glyph && <SpeakerBadge kind={glyph} />}
-			</div>
+		<div className={ROW} data-phase={glyph === "you" ? "you" : phase} data-mark={mark ?? undefined} data-testid="harness-stream-row">
+			<div className={CONTENT}>{children}</div>
+			{date && <RowTimeLabel at={date} day={day} />}
+			{mark && (
+				<div className={RAIL}>
+					<RailMark mark={mark} time={date ? clockFor(locale).full.format(date) : null} />
+				</div>
+			)}
 		</div>
 	);
 }

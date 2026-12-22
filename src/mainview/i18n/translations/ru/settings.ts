@@ -468,6 +468,8 @@ const settings = {
 	"settings.harnessResponseStyleBalancedDesc": "Блоки для статусов, результатов и сравнений, текст для объяснений.",
 	"settings.harnessResponseStyleRich": "Насыщенный",
 	"settings.harnessResponseStyleRichDesc": "Карточки, метрики, сравнения и прогресс везде, где они помогают.",
+	"settings.harnessAutoCopySelection": "Копировать выделенный текст автоматически",
+	"settings.harnessAutoCopySelectionDesc": "Когда вы заканчиваете выделять текст в чате dev3 Agent, он попадает в буфер обмена как обычный текст. «Копировать» и «Копировать как Markdown» в меню текста работают в любом случае.",
 	"settings.agentEnvDefaults": "Окружение агентов по умолчанию",
 	"settings.agentEnvDefaultsDesc": "KEY=value на строку, # для комментариев. Экспортируется в каждую сессию агента проекта, который сам не задаёт этот ключ в конфиге .dev3 или настройках проекта. {home} подставляется как домашняя папка, {projectPath} и {projectName} — из проекта. Применяется при следующем запуске.",
 	"settings.agentEnvDefaultsNotice": "Хранится в глобальных настройках dev3. Значения проекта всегда важнее, в репозиторий ничего не записывается.",

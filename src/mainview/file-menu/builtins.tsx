@@ -1,7 +1,7 @@
 import type { Context, Fiber } from "cordis";
 import type { BuiltinPlugin } from "../plugins/runtime";
 import { isElectrobun } from "../rpc";
-import { requestTerminalPaste, terminalPasteTarget } from "../terminal-paste-request";
+import { pasteTargetKind, requestTerminalPaste, terminalPasteTarget } from "../terminal-paste-request";
 import { fileManagerKeys } from "./file-manager";
 import { CopyGlyph, ExternalGlyph, EyeGlyph, InsertGlyph, PathGlyph, RevealGlyph } from "./glyphs";
 // Defines the slot before the plugin injects it.
@@ -36,9 +36,11 @@ const BUILTIN_ITEMS: Omit<FileMenuItem, "order">[] = [
 		id: "builtin:insert",
 		region: "path",
 		icon: InsertGlyph,
-		label: ({ t }) => t("fileExplorer.insertPath"),
+		// Hidden while nothing takes the path: a chat still loading, or a terminal tab behind a chat.
+		when: ({ projectId, taskId }) => pasteTargetKind(terminalPasteTarget(projectId, taskId)) !== null,
+		label: ({ t, projectId, taskId }) => t(pasteTargetKind(terminalPasteTarget(projectId, taskId)) === "message" ? "fileExplorer.insertPathMessage" : "fileExplorer.insertPath"),
 		run: ({ entry, inPrimaryRoot, projectId, taskId, handOff }) => {
-			// The terminal runs in the worktree or checkout: an extra folder's path only resolves absolute.
+			// The terminal or agent runs in the worktree or checkout: an extra folder's path only resolves absolute.
 			requestTerminalPaste(terminalPasteTarget(projectId, taskId), `${quoteForShell(inPrimaryRoot ? entry.relPath : entry.path)} `);
 			handOff();
 		},

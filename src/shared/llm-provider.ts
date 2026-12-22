@@ -94,14 +94,17 @@ const BEDROCK_ANTHROPIC_IDS: Record<string, string> = {
 /**
  * Families a geo does NOT serve, per provider — a snapshot of
  * `aws bedrock list-inference-profiles` on 2026-09-09. Advisory only: it marks
- * a row in Settings, it never blocks a launch, and a family absent from the
- * table counts as served. `global` and `us` carry every current model.
+ * a row in Settings and never blocks a launch, but it also keeps a family out of
+ * the alias-slot pinning below. A family absent from the table counts as served;
+ * `global` and `us` carry every current model.
  */
 const BEDROCK_GEO_GAPS: Partial<Record<LlmProvider, Partial<Record<BedrockGeo, string[] | "all">>>> = {
 	[LLM_PROVIDER.BedrockClaude]: {
 		// Fable 5.2 was not in that snapshot; it mirrors its family's gaps until re-listed.
-		eu: ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2"],
-		jp: ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-opus-5", "claude-sonnet-5"],
+		// Opus 5.6 / Sonnet 5.6 have `global.` and `us.` profiles but none in the EU or Japan
+		// (Claude Code 2.1.354 changelog and Bedrock docs, read 2026-12-21).
+		eu: ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6"],
+		jp: ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-opus-5", "claude-sonnet-5", "claude-opus-5-6", "claude-sonnet-5-6"],
 	},
 	[LLM_PROVIDER.BedrockCodex]: { eu: "all", jp: "all" },
 };
@@ -335,6 +338,11 @@ export function presetModelSlotEnv(
 	return key in presetEnv ? {} : { [key]: model };
 }
 
+/** Families never pinned into a slot the launch did not pick. Opus 5.6 needs Bedrock data
+ *  retention (a refused request otherwise) and a pin defeats Claude Code's own fallback to
+ *  5.5, so `/model opus` or a `model: sonnet` subagent stays on 5.5 until chosen outright. */
+const SLOT_PIN_HOLDBACK = new Set(["claude-opus-5-6", "claude-sonnet-5-6"]);
+
 /** The newest built-in Claude preset model per alias slot that the geo serves,
  *  ranked by `MODEL_RELEASE_DATES`; DEFAULT_AGENTS order breaks a tie. */
 function newestClaudeModelPerSlot(provider: LlmProvider, geo: BedrockGeo): Partial<Record<ClaudeModelSlot, string>> {
@@ -342,7 +350,7 @@ function newestClaudeModelPerSlot(provider: LlmProvider, geo: BedrockGeo): Parti
 	const newest: Partial<Record<ClaudeModelSlot, string>> = {};
 	for (const { model } of claude?.configurations ?? []) {
 		const slot = model ? claudeModelFamily(model) : null;
-		if (!model || !slot || !bedrockModelServedInGeo(provider, model, geo)) continue;
+		if (!model || !slot || SLOT_PIN_HOLDBACK.has(resolveFamily(model)) || !bedrockModelServedInGeo(provider, model, geo)) continue;
 		const current = newest[slot];
 		if (!current || (MODEL_RELEASE_DATES[model] ?? "") > (MODEL_RELEASE_DATES[current] ?? "")) newest[slot] = model;
 	}

@@ -6,6 +6,7 @@ import { IMAGE_LIMITS, type TrayRefusal, imageSrc, type TrayImage } from "./comp
 import type { TrayPaste, WindowRefusal } from "./composer-pastes";
 import { formatTokens, formatTokensDown } from "./composer-commands";
 import { PastedTextLabel } from "./MessagePastes";
+import { openAttachmentPreview, type PreviewItem } from "./AttachmentPreview";
 import { formatBytes } from "../utils/formatBytes";
 import { TRAY_REMOVE_ICON_TOUCH, TRAY_REMOVE_TOUCH, TRAY_GAP_TOUCH } from "./touch-target";
 
@@ -49,25 +50,30 @@ function RemoveButton({ label, onClick }: { label: string; onClick: () => void }
 	);
 }
 
+/** The card's content as one button, opening the preview: the remove button stays its own target. */
+const OPEN_IN_CARD = "ghost flex h-full min-w-0 items-center gap-2 !rounded-lg !border-0 !bg-transparent !p-0 text-start hover:!translate-y-0";
+
 /** One look for every tray item: a small card, its remove button in the corner. */
 const TRAY_CARD = "relative flex h-12 max-w-[15rem] shrink-0 items-center gap-2 rounded-xl border border-edge bg-elevated pe-7";
 
 /** An attached image as a card: the thumbnail, then its name, pixel size and file size. */
-function TrayImageCard({ image, label, onRemove }: { image: TrayImage; label: string; onRemove: () => void }) {
+function TrayImageCard({ image, label, onOpen, onRemove }: { image: TrayImage; label: string; onOpen: (trigger: HTMLElement) => void; onRemove: () => void }) {
 	const [size, setSize] = useState<{ width: number; height: number } | null>(null);
 	const detail = [size ? `${size.width} × ${size.height}` : null, formatBytes(image.bytes)].filter(Boolean).join(" · ");
 	return (
 		<li className={`${TRAY_CARD} ps-1.5`} title={image.name} data-testid="harness-tray-image">
-			<img
-				src={imageSrc(image)}
-				alt={label}
-				onLoad={(e) => setSize({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
-				className="img-edge size-9 shrink-0 rounded-md object-cover"
-			/>
-			<span className="flex min-w-0 flex-col text-xs leading-tight">
-				<span className="truncate font-medium text-fg">{image.name}</span>
-				<span className="truncate tabular-nums text-fg-2">{detail}</span>
-			</span>
+			<button type="button" onClick={(e) => onOpen(e.currentTarget)} aria-haspopup="dialog" aria-label={`${label}: ${detail}`} className={OPEN_IN_CARD} data-testid="harness-tray-open">
+				<img
+					src={imageSrc(image)}
+					alt=""
+					onLoad={(e) => setSize({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
+					className="img-edge size-9 shrink-0 rounded-md object-cover"
+				/>
+				<span className="flex min-w-0 flex-col text-xs leading-tight">
+					<span className="truncate font-medium text-fg">{image.name}</span>
+					<span className="truncate tabular-nums text-fg-2">{detail}</span>
+				</span>
+			</button>
 			<RemoveButton label={label} onClick={onRemove} />
 		</li>
 	);
@@ -93,6 +99,12 @@ export function AttachmentTray({ images, pastes, refused, tooBig = null, blindMo
 }) {
 	const t = useT();
 	if (images.length === 0 && pastes.length === 0 && refused.length === 0 && !tooBig) return null;
+	// The draft's own bytes: nothing is read from the host before the message is sent.
+	const previews: PreviewItem[] = [
+		...pastes.map((paste, position): PreviewItem => ({ key: `tray:${paste.key}`, kind: "pasted", label: t("harness.pastedTextLabel", { n: String(position + 1) }), read: () => Promise.resolve(paste.text) })),
+		...images.map((image, position): PreviewItem => ({ key: `tray:${image.key}`, kind: "image", label: t("harness.imageLabel", { n: String(position + 1) }), read: () => Promise.resolve(imageSrc(image)) })),
+	];
+	const open = (index: number) => (trigger: HTMLElement) => openAttachmentPreview(previews, index, trigger);
 	return (
 		<div className="flex flex-col gap-1.5" data-testid="harness-attachment-tray">
 			{(images.length > 0 || pastes.length > 0) && (
@@ -101,13 +113,15 @@ export function AttachmentTray({ images, pastes, refused, tooBig = null, blindMo
 						const label = t("harness.pastedTextLabel", { n: String(position + 1) });
 						return (
 							<li key={paste.key} className={`${TRAY_CARD} ps-2`} title={preview(paste.text)} data-testid="harness-tray-paste">
-								<PastedTextLabel lines={paste.lines} chars={paste.text.length} />
+								<button type="button" onClick={(e) => open(position)(e.currentTarget)} aria-haspopup="dialog" aria-label={label} className={OPEN_IN_CARD} data-testid="harness-tray-open">
+									<PastedTextLabel lines={paste.lines} chars={paste.text.length} />
+								</button>
 								<RemoveButton label={label} onClick={() => onRemovePaste(paste.key)} />
 							</li>
 						);
 					})}
 					{images.map((image, position) => (
-						<TrayImageCard key={image.key} image={image} label={t("harness.imageLabel", { n: String(position + 1) })} onRemove={() => onRemoveImage(image.key)} />
+						<TrayImageCard key={image.key} image={image} label={t("harness.imageLabel", { n: String(position + 1) })} onOpen={open(pastes.length + position)} onRemove={() => onRemoveImage(image.key)} />
 					))}
 				</ul>
 			)}

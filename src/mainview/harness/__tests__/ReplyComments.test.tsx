@@ -5,33 +5,36 @@ import type { ReviewComment } from "../../../shared/review";
 import { I18nProvider } from "../../i18n";
 import { api } from "../../rpc";
 import { forgetReplyCommentDrafts, useReplyComments } from "../ReplyComments";
+import { setChatAutoCopy } from "../selection-autocopy";
 
 vi.mock("../../rpc", () => ({ api: { request: {} } }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
 vi.mock("../../toast", () => ({ toast }));
 
 const request = api.request as unknown as Record<string, ReturnType<typeof vi.fn>>;
+const writeText = vi.fn();
 const BOLD = "Data on real sales from marketplaces.";
 
 function Conversation({ review, long, taskId = "t1" }: { review?: ReviewComment[]; long?: string[]; taskId?: string }) {
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const composerInput = useRef<HTMLTextAreaElement>(null);
-	const { chip, dock } = useReplyComments({ projectId: "p1", taskId, review, scrollRef, composerInput });
+	const { menu, dock } = useReplyComments({ projectId: "p1", taskId, review, scrollRef, composerInput });
 	return (
 		<div>
 			<div ref={scrollRef} data-testid="scroller" style={{ position: "relative" }}>
 				<div>
-					<div data-testid="user-message">My own question</div>
-					<div data-reply-quote="" data-reply-streaming="false">
+					<p data-testid="user-message" data-chat-text="">My own question</p>
+					<div data-chat-text="" data-reply-quote="" data-reply-streaming="false">
 						<ol>
 							<li><strong>{BOLD}</strong> Shows what really sells.</li>
 							<li>Second line of the reply</li>
 						</ol>
 					</div>
-					<div data-reply-quote="" data-reply-streaming="true"><p>Streaming words</p></div>
-					{long && <div data-reply-quote="" data-reply-streaming="false">{long.map((line) => <p key={line}>{line}</p>)}</div>}
+					<div data-chat-text="" data-reply-quote="" data-reply-streaming="true"><p>Streaming words</p></div>
+					<div data-testid="tool-output"><p>Tool output text</p></div>
+					{long && <div data-chat-text="" data-reply-quote="" data-reply-streaming="false">{long.map((line) => <p key={line}>{line}</p>)}</div>}
 				</div>
-				{chip}
+				{menu}
 			</div>
 			{dock}
 			<textarea ref={composerInput} aria-label="Message" defaultValue="Half-written draft" />
@@ -50,12 +53,14 @@ function selectText(startText: string, startOffset: number, endText: string, end
 		throw new Error(text);
 	};
 	const range = document.createRange();
-	range.setStart(find(startText), startOffset);
+	const start = find(startText);
+	range.setStart(start, startOffset);
 	range.setEnd(find(endText), endOffset);
-	const selection = window.getSelection()!;
-	selection.removeAllRanges();
-	selection.addRange(range);
 	act(() => {
+		fireEvent.pointerDown(start.parentElement!);
+		const selection = window.getSelection()!;
+		selection.removeAllRanges();
+		selection.addRange(range);
 		document.dispatchEvent(new Event("selectionchange"));
 		fireEvent.pointerUp(document);
 	});
@@ -67,7 +72,7 @@ function selectBold() {
 
 async function openComposer(user: ReturnType<typeof userEvent.setup>) {
 	selectBold();
-	await user.click(await screen.findByTestId("reply-comment-selection"));
+	await user.click(await screen.findByTestId("chat-text-comment"));
 	return screen.getByTestId("reply-comment-composer");
 }
 
@@ -76,72 +81,83 @@ beforeEach(() => {
 	request.sendAgentMessageNow = vi.fn().mockResolvedValue({ status: "held", spilledPath: null });
 	toast.success.mockClear();
 	toast.error.mockClear();
+	writeText.mockReset().mockResolvedValue(undefined);
+	Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+	setChatAutoCopy(true);
 	window.getSelection()?.removeAllRanges();
 	forgetReplyCommentDrafts();
 });
 
 describe("comments on selected reply text", () => {
-	it("offers Add comment for a reply selection and nothing until then", async () => {
+	it("offers the text menu for a reply selection and nothing until then", async () => {
 		renderConversation();
-		expect(screen.queryByTestId("reply-comment-selection")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("chat-text-menu")).not.toBeInTheDocument();
 		expect(screen.queryByTestId("reply-comments-dock")).not.toBeInTheDocument();
 		selectBold();
-		expect(await screen.findByTestId("reply-comment-selection")).toHaveTextContent("Add comment");
+		const menu = await screen.findByRole("menu", { name: "Text actions" });
+		expect(Array.from(menu.querySelectorAll("[role=menuitem]"), (item) => item.textContent)).toEqual(["CopyAlready copied", "Copy as Markdown", "Comment on this text"]);
+		expect(menu).not.toContainElement(document.activeElement as HTMLElement);
 	});
 
-	it("offers nothing for the user's message, a streaming reply, a selection across replies, or the composer", async () => {
+	it("offers Copy without Comment for the user's own words, and nothing for a streaming reply, tool output, a selection across messages, or the composer", async () => {
 		renderConversation();
 		selectText("My own question", 0, "My own question", 6);
-		selectText("Streaming words", 0, "Streaming words", 9);
-		selectText(BOLD, 0, "Streaming words", 9);
+		expect(await screen.findByTestId("chat-text-copy")).toBeInTheDocument();
+		expect(screen.queryByTestId("chat-text-comment")).not.toBeInTheDocument();
+		for (const [from, to] of [["Streaming words", "Streaming words"], ["Tool output", "Tool output"], [BOLD, "Streaming words"]]) {
+			selectText(from, 0, to, 9);
+			await new Promise((resolve) => setTimeout(resolve, 10));
+			expect(screen.queryByTestId("chat-text-menu"), from).not.toBeInTheDocument();
+		}
 		const composer = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
-		composer.focus();
-		composer.setSelectionRange(0, 5);
 		act(() => {
+			fireEvent.pointerDown(composer);
+			composer.focus();
+			composer.setSelectionRange(0, 5);
 			document.dispatchEvent(new Event("selectionchange"));
 			fireEvent.pointerUp(document);
 		});
 		await new Promise((resolve) => setTimeout(resolve, 20));
-		expect(screen.queryByTestId("reply-comment-selection")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("chat-text-menu")).not.toBeInTheDocument();
 	});
 
-	it("drops the chip once the selection is gone", async () => {
+	it("drops the menu once the selection is gone", async () => {
 		renderConversation();
 		selectBold();
-		await screen.findByTestId("reply-comment-selection");
+		await screen.findByTestId("chat-text-menu");
 		act(() => {
 			window.getSelection()!.removeAllRanges();
 			document.dispatchEvent(new Event("selectionchange"));
 		});
-		expect(screen.queryByTestId("reply-comment-selection")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("chat-text-menu")).not.toBeInTheDocument();
 	});
 
-	it("keeps a focused chip and its quote when focusing it drops the selection, as WebKit does", async () => {
+	it("keeps a focused menu and its quote when focusing it drops the selection, as WebKit does", async () => {
 		const user = userEvent.setup();
 		renderConversation();
 		selectBold();
-		const chip = await screen.findByTestId("reply-comment-selection");
+		const comment = await screen.findByTestId("chat-text-comment");
 		act(() => {
-			chip.focus();
+			comment.focus();
 			window.getSelection()!.removeAllRanges();
 			document.dispatchEvent(new Event("selectionchange"));
 		});
-		expect(chip).toBeInTheDocument();
+		expect(comment).toBeInTheDocument();
 		await user.keyboard("{Enter}");
 		expect(screen.getByTestId("reply-comment-quote").textContent).toBe(BOLD);
 	});
 
-	it("drops a focused chip once focus leaves it with nothing selected", async () => {
+	it("drops a focused menu once focus leaves it with nothing selected", async () => {
 		renderConversation();
 		selectBold();
-		const chip = await screen.findByTestId("reply-comment-selection");
+		const copy = await screen.findByTestId("chat-text-copy");
 		act(() => {
-			chip.focus();
+			copy.focus();
 			window.getSelection()!.removeAllRanges();
 			document.dispatchEvent(new Event("selectionchange"));
 		});
 		act(() => screen.getByRole("textbox", { name: "Message" }).focus());
-		expect(screen.queryByTestId("reply-comment-selection")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("chat-text-menu")).not.toBeInTheDocument();
 	});
 
 	it("quotes exactly the selection and sends it once, apart from the comment, on Send now", async () => {
@@ -201,7 +217,7 @@ describe("comments on selected reply text", () => {
 		const user = userEvent.setup();
 		renderConversation();
 		selectText(BOLD, 5, "Second line of the reply", 11);
-		await user.click(await screen.findByTestId("reply-comment-selection"));
+		await user.click(await screen.findByTestId("chat-text-comment"));
 		expect(screen.getByTestId("reply-comment-quote").textContent).toBe("on real sales from marketplaces. Shows what really sells.\nSecond line");
 	});
 
@@ -266,7 +282,7 @@ describe("comments on selected reply text", () => {
 		const second = "B".repeat(998);
 		renderConversation(undefined, [first, second]);
 		selectText(first, 0, second, second.length);
-		await user.click(await screen.findByTestId("reply-comment-selection"));
+		await user.click(await screen.findByTestId("chat-text-comment"));
 		expect(screen.getByTestId("reply-comment-quote").textContent).toBe(`${first}\n\n${second}`);
 		await user.type(screen.getByRole("textbox", { name: "Ask about this text or request a change" }), "All of it");
 		await user.click(screen.getByRole("button", { name: /Send now/ }));
@@ -283,11 +299,13 @@ describe("comments on selected reply text", () => {
 		renderConversation(undefined, [first, second]);
 		selectText(first, 0, second, second.length);
 		const notice = await screen.findByTestId("reply-comment-too-long");
-		expect(notice).toHaveAttribute("role", "status");
 		expect(notice).toHaveTextContent("Select up to 2,000 characters to comment (2,001 selected)");
-		expect(screen.queryByTestId("reply-comment-selection")).not.toBeInTheDocument();
+		const comment = screen.getByTestId("chat-text-comment");
+		expect(comment).toHaveAttribute("aria-disabled", "true");
+		await user.click(comment);
+		expect(screen.getByTestId("chat-text-copy")).toBeInTheDocument();
 		await user.keyboard("{Escape}");
-		expect(screen.queryByTestId("reply-comment-too-long")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("chat-text-menu")).not.toBeInTheDocument();
 		expect(screen.queryByTestId("reply-comment-composer")).not.toBeInTheDocument();
 		expect(request.addReviewComment).not.toHaveBeenCalled();
 	});

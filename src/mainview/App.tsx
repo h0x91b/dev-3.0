@@ -59,7 +59,8 @@ import NativePaneLayoutLab from "./labs/native-pane/NativePaneLayoutLab";
 import { setToastSuppressed, taskToastContext, ToastHost, toast, type ToastEntry, type ToastOrigin } from "./toast";
 import { resolveToastOriginFrom } from "./utils/toastOrigin";
 import { toastClearanceRef } from "./toast-clearance";
-import { completionOfferTitle, forgetCompletionHandOffUnlessOn, getCompletionOfferStyle, hasCompletionOffer, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle, startCompletionHandOff, takeCompletionReturnRoute } from "./completion-offers";
+import { setChatAutoCopy } from "./harness/selection-autocopy";
+import { completionOfferTitle, endAgentAsk, forgetCompletionHandOffUnlessOn, getCompletionOfferStyle, hasCompletionOffer, hasMergeOfferOnScreen, holdMergeOffersForAgentAsk, isCompletionStripMounted, offerCompletion, retainAgentAsks, setCompletionOfferStyle, startCompletionHandOff, takeCompletionReturnRoute } from "./completion-offers";
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
 import { AgentBatchRequestHost } from "./components/AgentBatchRequestModal";
 import { addBatchRow, type BatchAnswer, type BatchRow } from "./agent-batch-requests";
@@ -94,6 +95,7 @@ import RemoteAccessDownNotice from "./components/RemoteAccessDownNotice";
 import RemoteSignIn from "./components/RemoteSignIn";
 import RemoteAccessExposedPorts from "./components/RemoteAccessExposedPorts";
 import { ConfirmHost, confirm, whenConfirmHostMounted } from "./confirm";
+import { AttachmentPreviewHost } from "./harness/AttachmentPreview";
 import SecretRequestModal from "./components/SecretRequestModal";
 import type { SecretRequest } from "../shared/secret-request";
 import AgentLaunchRequestModal from "./components/AgentLaunchRequestModal";
@@ -110,7 +112,7 @@ import { taskDialogInfoFromSubject } from "./utils/taskDialogInfo";
 import { approvalDialogLinks, approvalRequesterVars, maskSilencedRequester } from "./utils/approvalRequester";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { unsavedWorkWarning } from "./utils/confirmTaskCompletion";
-import { createAgentRequestAbort } from "./utils/agentRequestAbort";
+import { createAgentRequestAbort, isAgentRequestResolved } from "./utils/agentRequestAbort";
 import { getRecentProjectIds, orderByRecency, recordProjectJump } from "./utils/recentProjects";
 import { recordTaskVisit } from "./utils/recentTasks";
 import { navKey, recordNavVisit } from "./utils/recentNav";
@@ -1967,6 +1969,11 @@ function App() {
 		setDesktopAutoFullscreen(autoFullscreen);
 	}, [autoFullscreen]);
 
+	const chatAutoCopy = globalSettings.harnessAutoCopySelection !== false;
+	useEffect(() => {
+		setChatAutoCopy(chatAutoCopy);
+	}, [chatAutoCopy]);
+
 	const completionOfferStyle = globalSettings.completionOfferStyle ?? DEFAULT_COMPLETION_OFFER_STYLE;
 	useEffect(() => {
 		setCompletionOfferStyle(completionOfferStyle);
@@ -2036,12 +2043,17 @@ function App() {
 	// questions (`kind: "questions"`). Carries a hoverable reason.
 	useEffect(() => {
 		function onCliAttention(e: Event) {
-			const { taskId, projectId, reason, kind, clear } = (e as CustomEvent).detail as { taskId: string; projectId?: string; reason: string; kind?: "questions"; clear?: boolean };
+			const { taskId, projectId, reason, kind, clear, withdraw } = (e as CustomEvent).detail as { taskId: string; projectId?: string; reason: string; kind?: "questions"; clear?: boolean; withdraw?: boolean };
 			if (!taskId) return;
 			// Clearing shows nothing, so a silenced project must not keep a stale
 			// badge lit; only raising a badge is gated on display silencing.
 			if (clear) {
 				dispatch({ type: "clearBell", taskId });
+				return;
+			}
+			// Its cause went away (a question closed unanswered): only that bell goes, the others keep ringing.
+			if (withdraw) {
+				dispatch({ type: "removeBellReason", taskId, reason });
 				return;
 			}
 			if (isProjectSilencedForDisplay(projectId)) return;
@@ -2598,8 +2610,11 @@ function App() {
 			// A startup replay can arrive before the project list: mask against the real verdict.
 			await whenSensitiveProjectsKnown();
 			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy, batch } = maskSilencedRequester(request);
-			// Asked together with other tasks by one CLI call: the batch dialog shows it.
-			if (batch && addBatchRow({ requestId, kind: "complete", batch, taskId, projectId, taskTitle, subject, requester, reason, nothingToDestroy })) return;
+			// One question per task: this ask takes over a merge offer for it, batched or not.
+			if (!isAgentRequestResolved(requestId)) holdMergeOffersForAgentAsk(requestId, taskId);
+			// Asked together with other tasks by one CLI call: the batch dialog shows it, unless the
+			// task's merge offer is already on screen; that one answers this request alone.
+			if (batch && !hasMergeOfferOnScreen(taskId) && addBatchRow({ requestId, kind: "complete", batch, taskId, projectId, taskTitle, subject, requester, reason, nothingToDestroy })) return;
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
 			let approved = false;
@@ -2617,6 +2632,8 @@ function App() {
 			let checkedAttachedRepo: string | null = null;
 			try {
 				const isNew = !hasCompletionOffer(taskId, "agent");
+				// The task's merge offer on screen takes this ask: it is already in front of the user.
+				const joinsMergeOffer = hasMergeOfferOnScreen(taskId);
 				const answer = offerCompletion({
 					taskId, projectId, kind: "agent", ...(reason ? { reason } : {}), ...(requester ? { requester } : {}), ...(nothingToDestroy ? { nothingToDestroy } : {}),
 					dialogInfo: taskDialogInfoFromSubject(taskTitle, projectId, subject, taskId),
@@ -2629,8 +2646,8 @@ function App() {
 						: {}),
 					signal: abort.signal,
 				});
-				// A dialog ask raises no bell or toast, in either style.
-				if (isNew && !noTaskView) withdrawBell = announceCompletionOffer({
+				// A dialog ask raises no bell or toast, in either style; nor does one the merge offer on screen took.
+				if (isNew && !noTaskView && !joinsMergeOffer) withdrawBell = announceCompletionOffer({
 					taskId, projectId, taskTitle, subject,
 					reason: completionOfferTitle({ kind: "agent", requester }, t),
 				});
@@ -2669,6 +2686,11 @@ function App() {
 			void showCompletionDialog((e as CustomEvent).detail);
 		}
 		window.addEventListener("rpc:agentCompletionRequested", onAgentCompletionRequested);
+		function onAgentRequestResolved(e: Event) {
+			const requestId = (e as CustomEvent).detail?.requestId;
+			if (typeof requestId === "string") endAgentAsk(requestId);
+		}
+		window.addEventListener("rpc:agentRequestResolved", onAgentRequestResolved);
 
 		// The push above is a one-shot event, so a client that was not listening for
 		// it — starting up, or a transport that dropped and came back without a
@@ -2676,7 +2698,10 @@ function App() {
 		// connect and on every reconnect. `showing` dedups, so an offer already on
 		// its task is untouched.
 		function replayPending() {
+			const listedAt = Date.now();
 			api.request.listPendingCompletionRequests({}).then((pending) => {
+				// A resolution pushed while the transport was down never arrived.
+				retainAgentAsks(pending.map((request) => request.requestId), listedAt);
 				// No host to wait for: an offer lives in a store, not in ConfirmHost.
 				for (const request of pending) void showCompletionDialog(request);
 			}).catch((err) => console.error("listPendingCompletionRequests failed:", err));
@@ -2689,6 +2714,7 @@ function App() {
 
 		return () => {
 			window.removeEventListener("rpc:agentCompletionRequested", onAgentCompletionRequested);
+			window.removeEventListener("rpc:agentRequestResolved", onAgentRequestResolved);
 			window.removeEventListener(RPC_STATUS_EVENT, onRpcStatus);
 		};
 	}, [dispatch, navigate, t, keepsTaskFolder, routeAfterCompletedHere]);
@@ -4206,8 +4232,9 @@ function App() {
 			{/* Agents block on these answers, and confirm() declines when no host is
 			    mounted — so the hosts stay up in immersive fullscreen too. */}
 			<ConfirmHost onBusyChange={setConfirmBusy} />
+			<AttachmentPreviewHost />
 			<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromCompletionAsk} />
-			<AgentBatchRequestHost answer={answerBatchRow} onApproved={leaveApprovedBatchTasks} />
+			<AgentBatchRequestHost answer={answerBatchRow} onApproved={leaveApprovedBatchTasks} held={confirmBusy} />
 			{/* Answering these is not the user working elsewhere: the next queued request need not wait. */}
 			<AgentRequestDialogScope>
 				<AutoHibernateSuggestions blocked={!settingsLoaded || confirmBusy || !!pendingAgentRequest} />

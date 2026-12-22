@@ -136,15 +136,16 @@ export async function rehydrateTaskLifecycles(): Promise<void> {
 		for (const task of tasks) {
 			// No tmux run to lose (design W7): only a card still saying a turn runs is put right.
 			const dev3 = isDev3Variant(task);
-			if (dev3 && !dev3RunInterrupted(task)) {
-				work.push(recoverHarnessTask({ projectId: project.id, taskId: task.id }));
-				continue;
-			}
 			const recoverChats = async () => {
 				if (!task.harnessChats?.length || task.hibernated || !task.worktreePath) return;
 				await (await import("../rpc-handlers/harness-chats")).recoverAddedChats(project, task)
 					.catch((error) => log.warn("Chat recovery failed", { error: String(error) }));
 			};
+			if (dev3 && !dev3RunInterrupted(task)) {
+				work.push(recoverHarnessTask({ projectId: project.id, taskId: task.id }));
+				if (task.harnessChats?.length) work.push(recoverChats());
+				continue;
+			}
 			if (!shouldRehydrate(task)) {
 				if (task.harnessChats?.length) work.push(recoverChats());
 				continue;
@@ -166,7 +167,8 @@ export async function rehydrateTaskLifecycles(): Promise<void> {
 					error: String(error),
 				});
 			});
-			work.push(dev3 ? rehydrated.then(() => recoverHarnessTask({ projectId: project.id, taskId: task.id })) : rehydrated.then(recoverChats));
+			if (dev3) work.push(rehydrated.then(() => recoverHarnessTask({ projectId: project.id, taskId: task.id })));
+			if (!dev3 || task.harnessChats?.length) work.push(rehydrated.then(recoverChats));
 		}
 	}
 	await Promise.all(work);

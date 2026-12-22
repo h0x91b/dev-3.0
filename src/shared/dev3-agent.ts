@@ -1,4 +1,4 @@
-import type { CodingAgent } from "./types";
+import type { CodingAgent, LaunchVariant } from "./types";
 import type { HarnessModelRef } from "./harness-conversation";
 /**
  * dev3's own harness is one more agent a task can run on (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`).
@@ -10,6 +10,13 @@ export const DEV3_AGENT_ID = "builtin-dev3";
 /** A task (one variant) that runs on dev3's own harness: a conversation instead of a terminal. */
 export function isDev3Variant(task: { agentId?: string | null } | null | undefined): boolean {
 	return task?.agentId === DEV3_AGENT_ID;
+}
+
+type ExternalAgentsTask = { agentId?: string | null; sessionState?: { panes: ReadonlyArray<{ paneId?: string | null; parked?: boolean }> } | null };
+
+/** A dev3 task that terminal agents joined through `+ Agent`: its tmux session and Terminal tab live only while they do. */
+export function hasExternalAgents(task: ExternalAgentsTask | null | undefined): boolean {
+	return isDev3Variant(task) && !!task?.sessionState?.panes?.some((pane) => !!pane.paneId && !pane.parked);
 }
 
 /** The Launch dialog's Mode for a dev3 variant: its approval policy. */
@@ -39,6 +46,12 @@ export function parseDev3ConfigId(configId: string | null | undefined): { mode: 
 	const slash = selector.indexOf("/");
 	if (slash <= 0 || slash === selector.length - 1) return null;
 	return { mode, model: { provider: selector.slice(0, slash), id: selector.slice(slash + 1) } };
+}
+
+export function applyLaunchRestrictions<T extends LaunchVariant>(selection: T, foreignCode?: boolean): T {
+	if (!foreignCode || selection.agentId !== DEV3_AGENT_ID) return selection;
+	const model = parseDev3ConfigId(selection.configId)?.model ?? null;
+	return { ...selection, configId: dev3ConfigId(DEV3_MODE_ASK_CHANGES, model) };
 }
 
 /**

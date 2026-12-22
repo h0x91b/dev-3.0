@@ -183,6 +183,23 @@ describe("resolveModelAvailability", () => {
 		expect(mockSpawn, "returns unknown for an agent whose CLI has no model-list command").not.toHaveBeenCalled();
 	});
 
+	it("never filters Claude Opus 5.6 / Sonnet 5.6: Claude Code has no catalog, so nothing is probed or flagged", async () => {
+		// Pre-2.1.354 metadata: even a version probe answering an old Claude Code is never asked.
+		mockCodexVersion.mockResolvedValue("2.1.352 (Claude Code)");
+		const claude: CodingAgent = {
+			id: "builtin-claude",
+			name: "Claude",
+			baseCommand: "claude",
+			configurations: [
+				{ id: "o56", name: "Opus 5.6", model: "claude-opus-5-6[1m]" },
+				{ id: "s56", name: "Sonnet 5.6", model: "claude-sonnet-5-6" },
+			],
+		};
+		expect(await resolveModelAvailability(claude)).toEqual({ status: "unknown" });
+		expect(mockSpawn).not.toHaveBeenCalled();
+		expect(mockCodexVersion).not.toHaveBeenCalled();
+	});
+
 	it("exempts routed presets (model roles) from the filter", async () => {
 		mockSpawn.mockReturnValue(fakeProc(CODEX_DUMP));
 		const agent: CodingAgent = {

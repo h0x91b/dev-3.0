@@ -1,5 +1,7 @@
 > Superseded in part on 2026-12-15 by `decisions/2026/12/15/completion-ask-locates-task.md`: in Dialog style the asking task's Active Tasks row is lit and revealed while its dialog is on screen, and Keep session on an agent's ask opens the task.
 
+> Superseded in part on 2026-12-21 by `decisions/2026/12/21/agent-completion-ask-absorbs-merge-offer.md`: an agent's completion ask withdraws the task's merge offer, so a task never holds both and a decline no longer leaves a merge dialog waiting.
+
 # Completion asks: a dialog by default, a bar in the agent's pane on request
 
 Superseded in part on 2026-12-15 by `decisions/2026/12/15/completion-handoff-focus-and-return.md`: after the user opens the task from the dialog's title, the bar takes focus once; it still never takes focus for an offer that just arrives.

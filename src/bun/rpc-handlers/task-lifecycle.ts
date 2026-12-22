@@ -5,6 +5,7 @@ import { rememberVariantBedrockProfile } from "../bedrock-profile-pref";
 import type { TerminalBackendIdentity } from "../../shared/terminal-backend-identity";
 import { isTaskSoundEnabled } from "../../shared/task-sound-statuses";
 import { isDev3Variant } from "../../shared/dev3-agent";
+import { terminalIsSecondary } from "../harness-sender";
 import { ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
 import { armLaunchAfter, clearLaunchAfter, setLaunchAfterPreApproved, startLaunchAfterNow } from "../launch-after";
 import * as data from "../data";
@@ -20,6 +21,7 @@ import { emitTaskSound, takeResetBranchOutcome } from "../lifecycle/executor";
 import { getPushMessage, isActive, log, pushCliAttention } from "./shared";
 import { autoLaunchDeferral } from "../account-router";
 import { dispatchLifecycleEvent, removeLifecycleActor } from "../lifecycle/service";
+import { AGENT_ALREADY_RUNNING_CANCEL_ERROR, cancelPreparationEvent } from "../lifecycle/launched-runs";
 import { assertKnownLabelIds, labelPatch } from "../board-operations/labels";
 import { isScratchPlaceholderDescription, planTitleAndDescription, updateTaskMetadata, withoutUnchanged } from "../board-operations/task-metadata";
 import { nextKeepAliveState } from "../../shared/keep-alive";
@@ -155,6 +157,8 @@ export async function handleBellAutoStatus(taskId: string): Promise<void> {
 			const tasks = await data.loadTasks(project);
 			const task = tasks.find((candidate) => candidate.id === taskId);
 			if (!task) continue;
+			// A terminal agent beside a conversation that owns the card rings for itself only.
+			if (terminalIsSecondary(task)) return;
 			// Its hooks already report this wait, and a turn-end BEL can land before Stop.
 			const agent = await bellAgentOf(task);
 			if (agent && getAgentAdapter(agent.baseCommand, agent.family).hooksReportPermissionWaits) return;
@@ -531,10 +535,15 @@ async function cancelTaskPreparation(params: { taskId: string; projectId: string
 	const runId = task.runtimeState?.runtime === "preparing" && task.runtimeState.runId
 		? task.runtimeState.runId
 		: `legacy-${task.id}`;
-	const updated = await dispatchLifecycleEvent(project.id, task.id, {
-		type: "preparationCancelled",
-		runId,
-	}, { project, task });
+	// Its agent already runs and only saving that is pending or stuck: save it instead of stopping it.
+	const event = cancelPreparationEvent(task.id, runId);
+	if (event.type === "preparationSucceeded") {
+		log.warn("cancelTaskPreparation: the agent already runs, saving it instead of cancelling", { taskId: task.id.slice(0, 8), runId });
+		const saved = await dispatchLifecycleEvent(project.id, task.id, event, { project, task });
+		if (saved.preparing) throw new Error(AGENT_ALREADY_RUNNING_CANCEL_ERROR);
+		return saved;
+	}
+	const updated = await dispatchLifecycleEvent(project.id, task.id, event, { project, task });
 	log.info("← cancelTaskPreparation done", { taskId: task.id.slice(0, 8) });
 	return updated;
 }

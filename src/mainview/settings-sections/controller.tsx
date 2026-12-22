@@ -837,6 +837,13 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[persistSettingChange],
 	);
 
+	const handleHarnessAutoCopyToggle = useCallback(
+		(enabled: boolean) => {
+			persistSettingChange({ harnessAutoCopySelection: enabled });
+		},
+		[persistSettingChange],
+	);
+
 	const handleTelemetryToggle = useCallback(
 		(disabled: boolean) => {
 			// Silence the live channels before anything else, so the write that
@@ -1133,6 +1140,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handleInstallDev3Cli,
 		handleLeanProtocolToggle,
 		handleHarnessResponseStyleChange,
+		handleHarnessAutoCopyToggle,
 		handleLogRetentionChange,
 		handleNewTaskTerminalBackendChange,
 		handleOpenArtifactsInPopupToggle,

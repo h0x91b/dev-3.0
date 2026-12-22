@@ -5,7 +5,10 @@
  */
 import { harnessChatId, harnessOwnerTaskId } from "../shared/harness-chats";
 import { chatHandoff } from "./harness-chat-store";
-import { harnessSenderEnv } from "./harness-sender";
+import { dev3AgentProofEnv, harnessSenderEnv, speaksForTask } from "./harness-sender";
+import { isDev3Variant } from "../shared/dev3-agent";
+import { harnessTaskWatchHost } from "./harness-task-watch";
+import { harnessTaskWatchBackend } from "./harness-task-watch-backend";
 import { harnessSkillBodyFor } from "../shared/agent-skill-content";
 import { harnessResponseStyle } from "../shared/harness-response-style";
 import { renderRecentNotesContext } from "../shared/recent-notes-context";
@@ -28,10 +31,21 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 	}
 	const handoff = chatId ? chatHandoff(project, task, ids.taskId) : undefined;
 	const notes = renderRecentNotesContext(task.notes ?? []);
+	// This turn IS the dev3 task's own agent: it gets the proof that lets its commands speak for the task.
+	const dev3Own = isDev3Variant(task) && !chatId;
+	const ownAgent = { chatId, ...(dev3Own ? { dev3Agent: true as const } : {}) };
 	const settings = await loadSettings();
+	const taskWatch = await harnessTaskWatchHost({
+		task,
+		speaksForTask: speaksForTask(task, ownAgent),
+		backend: harnessTaskWatchBackend,
+		liveTask: () => data.getTask(project, task.id),
+		liveSpeaksForTask: (live) => speaksForTask(live, ownAgent),
+	});
 	return {
+		...(taskWatch ? { taskWatch } : {}),
 		responseStyle: harnessResponseStyle(settings.harnessResponseStyle),
-		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId) },
+		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId), ...(dev3Own ? dev3AgentProofEnv(task.id) : {}) },
 		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),
 		appendSystemPrompt: [harnessSkillBodyFor(taskProtocolMode(project, task)), ...(notes ? [notes] : [])],
 	};

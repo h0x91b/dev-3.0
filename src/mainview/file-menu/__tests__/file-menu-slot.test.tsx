@@ -18,6 +18,7 @@ vi.mock("../../rpc", () => ({
 }));
 
 import { api } from "../../rpc";
+import { subscribeTerminalPaste } from "../../terminal-paste-request";
 
 const entry = (relPath: string, kind: ExplorerEntry["kind"]): ExplorerEntry => ({ name: relPath.split("/").pop()!, path: `/wt/${relPath}`, relPath, kind, ignored: false });
 const TREE: Record<string, ExplorerEntry[]> = { "": [entry("src", "directory"), entry("README.md", "file")], src: [] };
@@ -62,10 +63,14 @@ beforeEach(async () => {
 	localStorage.removeItem("dev3-file-explorer");
 	_resetFileExplorerPrefs();
 	setFileExplorerMode("pinned");
+	stopTerminal = subscribeTerminalPaste("t1", () => {});
 });
+
+let stopTerminal = () => {};
 
 afterEach(() => {
 	shell.desktop = false;
+	stopTerminal();
 });
 
 describe("fileMenu slot", () => {
@@ -83,6 +88,22 @@ describe("fileMenu slot", () => {
 		expect(sections(await openMenu(/README\.md/))).toEqual([["Open preview"], ["Insert path in terminal", "Copy relative path", "Copy path"]]);
 		fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 		expect(sections(await openMenu(/^src/))).toEqual([["Insert path in terminal", "Copy relative path", "Copy path"]]);
+	});
+
+	it("offers no Insert while nothing takes the task's paths, such as a dev3 chat still loading", async () => {
+		stopTerminal();
+		renderExplorer();
+		expect(sections(await openMenu(/README\.md/))).toEqual([["Open preview"], ["Copy relative path", "Copy path"]]);
+	});
+
+	it("names the message, not the terminal, while a dev3 message box takes the task's paths", async () => {
+		const stop = subscribeTerminalPaste("t1", () => {}, "message");
+		try {
+			renderExplorer();
+			expect(sections(await openMenu(/README\.md/))[1][0]).toBe("Insert path in message");
+		} finally {
+			stop();
+		}
 	});
 
 	it("in the desktop shell adds open-with-system and reveal, which open on the host", async () => {

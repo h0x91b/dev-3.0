@@ -1,4 +1,5 @@
 import { splitIntervalByHour } from "../shared/types";
+import type { RestartConsent } from "../shared/restart-wait";
 import * as data from "./data";
 import { createLogger } from "./logger";
 import type { RendererBeat } from "./renderer-watchdog";
@@ -79,20 +80,63 @@ export function shouldCreditFocus(
 
 type ClientBeat = Pick<
 	RendererBeat,
-	"clientId" | "visible" | "desktop" | "focused" | "inputIdleMs" | "artifactInputIdleMs" | "projectId" | "taskId"
+	"clientId" | "visible" | "desktop" | "focused" | "inputIdleMs" | "artifactInputIdleMs" | "typingIdleMs" | "unsentDraft" | "projectId" | "taskId"
 >;
 
 /** clientId → its latest heartbeat and when it arrived (host clock). */
 const clientBeats = new Map<string, { beat: ClientBeat; at: number }>();
 
+/**
+ * A page whose chats hold unsent input, kept far longer than its beats: a hidden window beats about once a minute, and
+ * losing it from view must not let a restart drop its draft. It goes when the page says so, says goodbye, or falls
+ * silent for this long (closed without a goodbye: its draft is gone anyway).
+ */
+export const DRAFT_HOLDER_STALE_MS = 3 * 60_000;
+/** Host-clock start of each page's unsent draft, and when the page was last seen with it. */
+const draftHolders = new Map<string, { since: number; seenAt: number }>();
+/** Host-clock time of each page's last key, click or draft change, as its beats tell it; only ever moves forward. */
+const lastTypedAt = new Map<string, number>();
+
 /** Fed by every renderer heartbeat — desktop windows and remote browser tabs alike. */
 export function recordClientBeat(beat: ClientBeat, at: number = Date.now()): void {
 	clientBeats.set(beat.clientId, { beat, at });
+	const idle = beat.typingIdleMs;
+	if (typeof idle === "number" && Number.isFinite(idle)) lastTypedAt.set(beat.clientId, Math.max(lastTypedAt.get(beat.clientId) ?? 0, at - Math.max(0, idle)));
+	if (beat.unsentDraft === true) draftHolders.set(beat.clientId, { since: draftHolders.get(beat.clientId)?.since ?? at, seenAt: at });
+	else if (beat.unsentDraft === false) draftHolders.delete(beat.clientId);
 }
 
 /** The page said goodbye (closed, reloaded). */
 export function forgetClientBeat(clientId: string): void {
 	clientBeats.delete(clientId);
+	draftHolders.delete(clientId);
+	lastTypedAt.delete(clientId);
+}
+
+/** The click that agreed, and its own beat, land within this of the agreement; later input is new input. */
+export const DRAFT_CONSENT_SLACK_MS = 500;
+
+/** Input up to this moment is covered: only the agreeing page gets the slack for its own click, every other page none. */
+function consentCutoff(at: number, by: string | null, clientId: string): number {
+	return clientId === by ? at + DRAFT_CONSENT_SLACK_MS : at;
+}
+
+/**
+ * Pages whose unsent chat input holds a restart. `consentAt`: the user agreed then to lose the drafts there were; a
+ * page whose draft began, or that saw input, after that point is held again, so the agreement never covers new input.
+ */
+export function pagesHoldingDrafts(now: number, consent: RestartConsent | null): number {
+	let held = 0;
+	for (const [clientId, holder] of draftHolders) {
+		if (now - holder.seenAt > DRAFT_HOLDER_STALE_MS) {
+			draftHolders.delete(clientId);
+			continue;
+		}
+		const until = consent ? consentCutoff(consent.at, consent.by, clientId) : null;
+		const agreedTo = until !== null && holder.since <= until && (lastTypedAt.get(clientId) ?? 0) <= until;
+		if (!agreedTo) held++;
+	}
+	return held;
 }
 
 /** An idle span off the wire (remote tabs are untrusted), aged by `ageMs`, in seconds; null when absent or not finite. */
@@ -122,9 +166,30 @@ export function sampleClients(now: number): ClientSample[] {
 	return samples;
 }
 
+/**
+ * Milliseconds until no window or remote tab still beating has seen a key or click for `windowMs`; 0 = quiet now.
+ * Only input after `since` counts (a click that asked for the restart is not typing against it); page `by`, the one
+ * that agreed to lose its drafts, gets the slack for its own click. A page that cannot say
+ * (older build, never touched) counts as quiet. Feeds the restart gate's typing guard.
+ */
+export function msUntilClientsQuiet(windowMs: number, now: number, since = 0, by: string | null = null): number {
+	let wait = 0;
+	for (const [clientId, { beat, at }] of clientBeats) {
+		if (now - at > CLIENT_STALE_MS) continue;
+		const idle = beat.typingIdleMs;
+		if (typeof idle !== "number" || !Number.isFinite(idle)) continue;
+		const typedAt = at - Math.max(0, idle);
+		if (typedAt <= consentCutoff(since, by, clientId)) continue;
+		wait = Math.max(wait, windowMs - (now - typedAt));
+	}
+	return Math.max(0, wait);
+}
+
 /** Test seam: each suite starts with no clients. */
 export function resetClientBeats(): void {
 	clientBeats.clear();
+	draftHolders.clear();
+	lastTypedAt.clear();
 }
 
 /** Injectable dependencies — real ones in production, fakes in tests. */

@@ -87,6 +87,17 @@ describe("dev3 tasks in tasks.json (dev3-harness-is-a-launch-variant)", () => {
 		expect(existsSync(BOARD_FILE)).toBe(false);
 	});
 
+	it("stamps new coordinator permissions before legacy imports can supply a mode", async () => {
+		setOwnHarnessEnabled(true);
+		writeFileSync(`${testHome}/settings.json`, JSON.stringify({ harnessApprovals: true }));
+		const extras = { agentId: DEV3_AGENT_ID, taskType: "coordinator" as const };
+		const fresh = await data.addTask(project, "native", "todo", extras);
+		const ask = await data.addTask(project, "ask", "todo", { ...extras, configId: "dev3-ask-changes" });
+		const foreign = await data.addTask(project, "foreign", "todo", { ...extras, foreignCode: true });
+		expect([fresh.configId, ask.configId, foreign.configId]).toEqual(["dev3-never-ask", "dev3-ask-changes", "dev3-ask-changes"]);
+		expect((await data.getTask(project, fresh.id)).configId).toBe("dev3-never-ask");
+	});
+
 	it("keeps a dev3 task in tasks.json beside every other task and never writes the legacy file", async () => {
 		setOwnHarnessEnabled(true);
 		const board = await data.addTask(project, "board task");
@@ -370,7 +381,7 @@ describe("the one-time import of harness-tasks.json", () => {
 		writeFileSync(`${testHome}/harness-accounts/accounts.json`, JSON.stringify({ version: 1, defaultId: null, accounts: [{ id: "acc-h", label: "Harness work", createdAt: 1 }] }));
 		const rows = [
 			boardRecord({ id: "d1", seq: 1, agentId: DEV3_AGENT_ID, configId: null }),
-			boardRecord({ id: "d2", seq: 2, agentId: DEV3_AGENT_ID, configId: "claude-default" }),
+			boardRecord({ id: "d2", seq: 2, taskType: "coordinator", status: "in-progress", agentId: DEV3_AGENT_ID, configId: "claude-default" }),
 			boardRecord({ id: "d3", seq: 3, agentId: DEV3_AGENT_ID, configId: "dev3-never-ask", accountId: "kept" }),
 			boardRecord({ id: "t1", seq: 4, agentId: "builtin-claude", configId: "claude-default" }),
 			boardRecord({ id: "d4", seq: 5, agentId: DEV3_AGENT_ID, configId: null, accountId: "own" }),

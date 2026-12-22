@@ -7,7 +7,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type HarnessAgentMessagePart, type HarnessPromptImage, MAX_MESSAGE_CHARS, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
+import { type HarnessAgentMessagePart, type HarnessInboxOrigin, type HarnessPromptImage, MAX_MESSAGE_CHARS, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
 import type { LedgerRecord, PromptPiece } from "./ledger";
 
 export const INBOX_DIR = "inbox";
@@ -55,6 +55,8 @@ export interface InboxLogRecord {
 	origin?: HarnessAgentMessagePart;
 	/** The user's own message: its pieces, when it carries pastes (a later record for the same id is an edit). */
 	user?: true;
+	/** Explicit human delivery (e.g. a review), separate from the editable composer queue. */
+	human?: true;
 	pieces?: PromptPiece[];
 }
 
@@ -86,13 +88,13 @@ export class HarnessInboxFullError extends Error {
 	}
 }
 
-function logRecord(message: InboxMessage, origin?: HarnessAgentMessagePart): InboxLogRecord {
+function logRecord(message: InboxMessage, origin?: HarnessInboxOrigin): InboxLogRecord {
 	const sent = message.text.trim();
 	return {
 		id: message.id,
 		chars: sent.length,
 		sha256: inboxTextHash(sent),
-		...(origin ? { origin } : {}),
+		...(origin === "user" ? { human: true as const } : origin ? { origin } : {}),
 		...(message.from === "user" ? { user: true as const, ...(message.pieces?.length ? { pieces: message.pieces } : {}) } : {}),
 	};
 }
@@ -132,7 +134,7 @@ let lastStamp = 0;
 export function enqueueInbox(
 	dir: string,
 	text: string,
-	options: { now?: Date; first?: boolean; origin?: HarnessAgentMessagePart; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[] } } = {},
+	options: { now?: Date; first?: boolean; origin?: HarnessInboxOrigin; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[] } } = {},
 ): InboxMessage {
 	const now = options.now ?? new Date();
 	const files = inboxFiles(dir);

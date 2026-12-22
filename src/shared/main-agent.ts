@@ -6,3 +6,6 @@ export type MainAgentOutcome =
 
 export const MAIN_AGENT_NATIVE_REFUSAL =
 	"Choosing the main agent needs a tmux task terminal: the native terminal backend keeps its main agent in its first pane.";
+
+export const DEV3_STAYS_PRIMARY_REFUSAL =
+	"dev3 Agent stays this task's primary agent: a terminal agent that joined it cannot take over. Hand the work to it with `dev3 message` instead.";

@@ -15,6 +15,7 @@ export const TOOL_SEARCH_EXTENSION = "tool-search";
 export const SUBAGENT_EXTENSION = "dev3-subagent";
 export const CONTEXT_EXTENSION = "dev3-context";
 export const COMPACT_EXTENSION = "dev3-compact";
+export const TASK_WATCH_EXTENSION = "dev3-task-watch";
 
 /**
  * The tools that never wait for an approval, by identity: pi's own read-only built-ins, dev3's question and pi's
@@ -27,6 +28,8 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["find", "builtin:find"],
 	["ls", "builtin:ls"],
 	["ask_user", `<inline:${ASK_USER_EXTENSION}>`],
+	// Closes the agent's own waiting question and nothing else: no file, no consent.
+	["withdraw_question", `<inline:${ASK_USER_EXTENSION}>`],
 	["tool_search", `<inline:${TOOL_SEARCH_EXTENSION}>`],
 	// Starting a subagent changes nothing by itself; each of its own changing calls is gated in its turn.
 	["subagent", `<inline:${SUBAGENT_EXTENSION}>`],
@@ -37,6 +40,8 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["context_fold", `<inline:${CONTEXT_EXTENSION}>`],
 	// Summarises what the model is sent, never a file; it runs once the turn settles.
 	["compact", `<inline:${COMPACT_EXTENSION}>`],
+	// Changes only the coordinator's own watch memo (acks, snoozes, next checks): never a task, a file or the board.
+	["task_watch", `<inline:${TASK_WATCH_EXTENSION}>`],
 ]);
 
 const ASK_USER_TOOL_NAME = "ask_user";
@@ -189,7 +194,7 @@ const UNMATCHABLE = "";
  * `tool_call` handlers may rewrite `event.input` in place; a call whose validated arguments no longer hash to what
  * was approved is blocked (review 2590 W1).
  */
-export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confirm?: LiveConfirm, validate: ValidateArgs = (_name, args) => args): ExtensionFactory {
+export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confirm?: LiveConfirm, validate: ValidateArgs = (_name, args) => args, policy: true | Int32Array = true): ExtensionFactory {
 	return (pi) => {
 		const parked = new Map<string, boolean>();
 		const denied = new Map<string, boolean>();
@@ -200,6 +205,8 @@ export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confi
 		pi.on("message_end", async (event) => {
 			const message = event.message as { role?: string; content?: unknown; stopReason?: string };
 			if (message.role !== "assistant" || !piRunsCalls(message) || parked.size > 0) return;
+			// Sample once per batch. A policy change never answers an existing confirm or releases a held call.
+			if (policy !== true && Atomics.load(policy, 0) === 0) return;
 			const calls = toolCalls(message);
 			if (calls.length === 0) return;
 			const sources = new Map(pi.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));

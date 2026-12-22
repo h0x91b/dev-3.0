@@ -3,7 +3,7 @@ import type { HarnessChat } from "../../shared/harness-chats";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
 import type { Task } from "../../shared/types";
 import { confirm } from "../confirm";
-import { focusHarnessChat } from "../harness/chat-selection";
+import { focusHarnessChat, hideTaskTerminal, reopenTaskTerminal } from "../harness/chat-selection";
 import { TOUCH_TARGET } from "../harness/touch-target";
 import { useTaskPaneState } from "../hooks/useTaskPaneState";
 import { fetchPaneState } from "../pane-state-bus";
@@ -19,6 +19,9 @@ interface TaskAgentTabsProps {
 	task: Task;
 	chats: HarnessChat[];
 	selected: HarnessChat | undefined;
+	/** The chat that took over from the terminal; the terminal tab is then optional. */
+	primary?: HarnessChat;
+	terminal?: "shown" | "hidden" | "ended";
 	dispatch: Dispatch<AppAction>;
 }
 
@@ -28,7 +31,7 @@ export function agentTabId(taskId: string, id?: string): string {
 	return `agent-tab-${taskId}-${id ?? "terminal"}`;
 }
 
-export function TaskAgentTabs({ task, chats, selected, dispatch }: TaskAgentTabsProps) {
+export function TaskAgentTabs({ task, chats, selected, primary: chatPrimary, terminal = "shown", dispatch }: TaskAgentTabsProps) {
 	const t = useT();
 	const list = useRef<HTMLDivElement>(null);
 	const [pending, setPending] = useState(false);
@@ -40,10 +43,12 @@ export function TaskAgentTabs({ task, chats, selected, dispatch }: TaskAgentTabs
 	const primary = task.primaryChatId ?? null;
 	const paneId = !main?.parked && (!primary || agentPanes?.some((pane) => pane.paneId === main?.paneId)) ? main?.paneId : null;
 	const canPromote = active !== primary && (!!selected || !!paneId);
-	const tabs = [
-		{ id: null, name: t("harness.terminalTab") },
-		...chats.map(({ id }, index) => ({ id, name: t("harness.chatTab", { number: String(index + 1) }) })),
-	];
+	// Numbers follow creation order; the primary leads, and a terminal that was replaced goes last.
+	const chatTabs = chats.map(({ id }, index) => ({ id: id as string | null, name: t("harness.chatTab", { number: String(index + 1) }) }));
+	const terminalTabs = terminal === "shown" ? [{ id: null as string | null, name: t("harness.terminalTab") }] : [];
+	const tabs = chatPrimary
+		? [...chatTabs.filter(({ id }) => id === chatPrimary.id), ...chatTabs.filter(({ id }) => id !== chatPrimary.id), ...terminalTabs]
+		: [...terminalTabs, ...chatTabs];
 
 	useEffect(() => {
 		if (primary && !active) void fetchPaneState(task.id).catch(() => {});
@@ -83,6 +88,18 @@ export function TaskAgentTabs({ task, chats, selected, dispatch }: TaskAgentTabs
 		} finally {
 			setPending(false);
 		}
+	}
+
+	function hideTerminal() {
+		if (!chatPrimary) return;
+		hideTaskTerminal(task.id, chatPrimary.id);
+		document.getElementById(agentTabId(task.id, chatPrimary.id))?.focus();
+	}
+
+	function showTerminal() {
+		if (!chatPrimary) return;
+		reopenTaskTerminal(task.id, chatPrimary.id);
+		requestTaskTerminalFocus(task.id, { currentPane: true });
 	}
 
 	async function stop() {
@@ -132,6 +149,20 @@ export function TaskAgentTabs({ task, chats, selected, dispatch }: TaskAgentTabs
 					</button>
 				))}
 			</div>
+			{chatPrimary && terminal !== "shown" && (
+				<Tooltip content={t("harness.showTerminal")} detail={t("harness.showTerminalHint")}>
+					<button type="button" className={`${ACTION} text-fg-2 hover:bg-raised-hover hover:text-fg`} onClick={showTerminal}>
+						{t("harness.showTerminal")}
+					</button>
+				</Tooltip>
+			)}
+			{!selected && chatPrimary && (
+				<Tooltip content={t("harness.hideTerminal")} detail={t("harness.hideTerminalHint")}>
+					<button type="button" className={`${ACTION} text-fg-2 hover:bg-raised-hover hover:text-fg`} onClick={hideTerminal}>
+						{t("harness.hideTerminal")}
+					</button>
+				</Tooltip>
+			)}
 			{!selected && primary && paneId && (
 				<button type="button" disabled={pending || stopSent} className={`${ACTION} text-danger hover:bg-danger/10`} onClick={() => void stop()}>
 					{t("harness.stopFormer")}

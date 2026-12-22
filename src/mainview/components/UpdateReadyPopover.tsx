@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { UpdateChangelog } from "../../shared/types";
 import { parseDisplayVersion } from "../../shared/update-channel";
 import { useT } from "../i18n";
@@ -76,6 +77,19 @@ interface UpdateReadyPopoverProps {
 	 * otherwise reads as "lose the link I am holding".
 	 */
 	keepsRemoteLink?: boolean;
+	/** dev3 Agent chats working now: the restart waits for them instead of cutting them off. */
+	agentsWorking?: number;
+	/** Set while a requested restart waits for that many chats; the panel offers Cancel instead of Restart. */
+	waitingForAgents?: number | null;
+	/** The chats are done; the restart waits for 30 s without typing. */
+	waitingForTyping?: boolean;
+	/** Nobody types; unsent chat input in this many windows or tabs holds the restart. */
+	waitingForDrafts?: number;
+	/** Where this window holds that input, so it can be found (`UnsentDraftList`). */
+	draftSpots?: ReactNode;
+	/** Restart anyway: the caller asks the user to agree to lose the drafts. */
+	onDiscardDrafts?: () => void;
+	onCancelRestart?: () => void;
 	onRestart: () => void;
 	onSeeAllChanges: () => void;
 	/** Preview (simulator) mode: disable the restart button so it never quits the app. */
@@ -94,6 +108,13 @@ export default function UpdateReadyPopover({
 	restarting,
 	workingTasks = 0,
 	keepsRemoteLink = false,
+	agentsWorking = 0,
+	waitingForAgents = null,
+	waitingForTyping = false,
+	waitingForDrafts = 0,
+	draftSpots,
+	onDiscardDrafts,
+	onCancelRestart,
 	onRestart,
 	onSeeAllChanges,
 	preview = false,
@@ -125,6 +146,18 @@ export default function UpdateReadyPopover({
 			{keepsRemoteLink && (
 				<p className="text-fg-3 text-xs">{t("update.remoteLinkSurvives")}</p>
 			)}
+			{waitingForAgents !== null ? (
+				<>
+					<p className="text-fg-2 text-xs" role="status" data-testid="update-waiting-for-agents">
+						{waitingForDrafts > 0 ? t.plural("update.waitingDraftsBody", waitingForDrafts) : waitingForTyping ? t("update.waitingTypingBody") : t.plural("update.waitingBody", waitingForAgents)}
+					</p>
+					{waitingForDrafts > 0 ? draftSpots : <p className="text-fg-3 text-xs" data-testid="update-drafts-hold-note">{t("update.draftsHoldNote")}</p>}
+				</>
+			) : agentsWorking > 0 && (
+				<p className="text-fg-3 text-xs" data-testid="update-agents-wait-note">
+					{t.plural("update.agentsWorkingNote", agentsWorking)}
+				</p>
+			)}
 			{workingTasks > 0 && (
 				<p className="text-fg-2 text-xs flex items-start gap-1.5">
 					<span aria-hidden="true">⚠️</span>
@@ -147,6 +180,27 @@ export default function UpdateReadyPopover({
 						className="px-3 py-2 text-sm font-medium rounded-lg bg-raised text-fg border border-edge transition-colors disabled:opacity-50"
 					>
 						{t("update.postponeBtn")}
+					</button>
+				</div>
+			) : waitingForAgents !== null ? (
+				<div className="flex flex-wrap gap-2">
+					{waitingForDrafts > 0 && onDiscardDrafts && (
+						<button
+							type="button"
+							onClick={onDiscardDrafts}
+							data-testid="update-restart-anyway"
+							className="flex-1 whitespace-nowrap px-3 py-2 text-sm font-medium rounded-lg bg-raised text-danger border border-edge hover:bg-raised-hover transition-colors"
+						>
+							{t("update.restartAnyway")}
+						</button>
+					)}
+					<button
+						type="button"
+						onClick={onCancelRestart}
+						data-testid="update-cancel-restart"
+						className="flex-1 whitespace-nowrap px-3 py-2 text-sm font-medium rounded-lg bg-raised text-fg border border-edge hover:bg-raised-hover transition-colors"
+					>
+						{t("update.cancelRestart")}
 					</button>
 				</div>
 			) : (

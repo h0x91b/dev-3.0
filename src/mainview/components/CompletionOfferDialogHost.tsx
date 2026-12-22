@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT, type TFunction } from "../i18n";
 import { confirm, whenConfirmHostMounted, type ConfirmAlternativeAction, type ConfirmOptions } from "../confirm";
-import { moveOffersToTask, offerAsksInDialog, showCompletionAskOnScreen, useCompletionOffers, useCompletionOfferStyle, type CompletionOffer } from "../completion-offers";
+import { markCompletionOfferHidden, markCompletionOfferShown, moveOffersToTask, offerAsksInDialog, showCompletionAskOnScreen, useCompletionOffers, useCompletionOfferStyle, type CompletionOffer } from "../completion-offers";
 import { buildMergeCompletionDialogOptions } from "../utils/mergeCompletionPrompt";
 import { unsavedWorkWarning } from "../utils/confirmTaskCompletion";
 import { api } from "../rpc";
@@ -70,7 +70,10 @@ export default function CompletionOfferDialogHost({ ready, onOpenTask }: {
 			if (offer && offerAsksInDialog(offer, style) && !(offer.kind === "merge" && batchOnScreen)) continue;
 			controller.abort();
 			asked.current.delete(id);
+			if (offer) markCompletionOfferHidden(id);
 		}
+		// The merged-branch list shows every merge offer it holds, so an agent's ask joins its row.
+		if (batchOnScreen) for (const offer of mergeOffers) markCompletionOfferShown(offer.id);
 		if (!ready) return;
 		for (const offer of offers) {
 			if (!offerAsksInDialog(offer, style) || asked.current.has(offer.id)) continue;
@@ -162,7 +165,10 @@ async function askInDialog(offer: CompletionOffer, signal: AbortSignal, t: TFunc
 	let keptByButton = false;
 	const options = {
 		...dialogOptions(offer, t, signal, openTask, park),
-		onShown: () => showCompletionAskOnScreen({ taskId: offer.taskId, projectId: offer.projectId }),
+		onShown: () => {
+			markCompletionOfferShown(offer.id);
+			return showCompletionAskOnScreen({ taskId: offer.taskId, projectId: offer.projectId });
+		},
 		onCancelClick: () => { keptByButton = true; },
 	};
 	const { alternativeAction } = options;
