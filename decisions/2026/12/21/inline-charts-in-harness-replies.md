@@ -46,6 +46,9 @@ from declarative options; the chat had nothing comparable.
   data dev3 does not ship) show their source with the reason. The theme mirrors the Artifact's `dev3` theme and shell
   (`chartTheme`, `shellOption`), at the chat text scale, with motion off under reduced motion. ECharts loads lazily
   on the first chart and stays as one shared module; each chart disposes with its reply.
+- A chart takes the lane's width up to 60rem, and without a `height` one in proportion to it (300–440px at 100% text).
+  Both come from CSS, so the placeholder already has the final size. It cannot be fitted to its content like a code
+  frame: the canvas is absolute, and a wide pane's reply grid resets `min-width`, which left it as wide as its header.
 - Both sit in one frame (`ChartFrame.tsx`: name, Source toggle, Copy) under their own error boundary. They are not
   reserved languages: `useHarnessCodeRenderers` makes them the end of the chain, so an extension the user installed
   and trusted for `mermaid`/`echarts` draws first, and a pass or crash lands on the built-in chart, not plain code.

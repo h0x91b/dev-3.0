@@ -9,6 +9,7 @@ import {
 	fittedGrid,
 	MAX_ECHARTS_SOURCE_CHARS,
 	parseEChartsFence,
+	peekHeight,
 	relaxJson,
 	shellOption,
 	UNSUPPORTED_SERIES,
@@ -147,12 +148,19 @@ describe("parsing a fence", () => {
 		expect(parseEChartsFence(" ".repeat(MAX_ECHARTS_SOURCE_CHARS + 1), palette)).toEqual({ ok: false, issue: { kind: "too-large" } });
 	});
 
-	it("takes `height` out of the option, clamped to 160–720, 300 by default", () => {
+	it("takes `height` out of the option, clamped to 160–720, and leaves it to the frame without one", () => {
 		expect(parsed({ height: 40, series: [{ type: "pie", data: [] }] }).height).toBe(160);
 		expect(parsed({ height: 5000, series: [{ type: "pie", data: [] }] }).height).toBe(720);
 		const chart = parsed({ series: [{ type: "pie", data: [] }] });
-		expect(chart.height).toBe(300);
+		expect(chart.height).toBeNull();
 		expect(chart.option).not.toHaveProperty("height");
+	});
+
+	it("reads the chart's own height off a half-streamed fence, never a nested one or one in a string", () => {
+		expect(peekHeight(`{"height": 420, "series": [{`)).toBe(420);
+		expect(peekHeight(`{"dataZoom": [{"type": "slider", "height": 18}], "title": {"text": "} \\" {"}, "height": 40, "series"`)).toBe(160);
+		expect(peekHeight(`{"dataZoom": [{"type": "slider", "height": 18}], "title": {"text": "\\"height\\": 300,"}, "series"`)).toBeNull();
+		expect(peekHeight(`{"height": 42`)).toBeNull();
 	});
 });
 
