@@ -56,7 +56,7 @@ export interface HarnessTaskWatchCall {
 
 /** The host's answer: the view to render, a one-line note for a write, or a refusal the model reads. */
 export type HarnessTaskWatchReply =
-	| { ok: true; items?: TaskWatchItem[]; entries?: WatchAttentionEntry[]; total?: number; limits?: string[]; note?: string }
+	| { ok: true; items?: TaskWatchItem[]; entries?: WatchAttentionEntry[]; total?: number; limits?: string[]; note?: string; userIdleSeconds?: number | null }
 	| { ok: false; error: string };
 
 /**
@@ -68,7 +68,25 @@ export interface HarnessTaskWatchDigestCall {
 	seen: WatchSighting[];
 }
 
-export type HarnessTaskWatchHostCall = HarnessTaskWatchCall | HarnessTaskWatchDigestCall;
+/** The worker asking how long the user has been away, for the meter; the reading `dev3 ui state` gives. Never sent by the model. */
+export interface HarnessUserIdleCall {
+	action: "user-idle";
+}
+
+export type HarnessTaskWatchHostCall = HarnessTaskWatchCall | HarnessTaskWatchDigestCall | HarnessUserIdleCall;
+
+/** How long a model call may wait for that reading before its line says unknown. */
+export const USER_IDLE_TIMEOUT_MS = 1_000;
+
+/** Seconds since the user's last input; null when the host cannot say, or not in time. */
+export async function askUserIdle(call: (call: HarnessTaskWatchHostCall) => Promise<HarnessTaskWatchReply>, timeoutMs = USER_IDLE_TIMEOUT_MS): Promise<number | null> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), timeoutMs)));
+	const reply = await Promise.race([call({ action: "user-idle" }).catch(() => null), late]);
+	clearTimeout(timer);
+	const idle = reply?.ok ? reply.userIdleSeconds : null;
+	return typeof idle === "number" && Number.isFinite(idle) && idle >= 0 ? idle : null;
+}
 
 /** What the host gives a coordinator's turn: the answer to each call, the digest's included. */
 export interface HarnessTaskWatchHost {

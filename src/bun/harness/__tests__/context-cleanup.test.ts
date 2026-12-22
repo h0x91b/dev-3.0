@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { contextLimits, type HarnessContextLimits, limitsForModel } from "../../../shared/harness-context-limits";
 import { MAX_BATCHES, MAX_IDLE_REPLIES, MAX_ROUNDS, MAX_SMALL_BATCHES, MAX_UNREAD_REPLIES } from "../cleanup";
 import { CLEANUP_POLICY } from "../context-edit";
-import { LIMITS_ENTRY_TYPE, limitsAtLines, type MeterMessage, type MeterPricing, METER_WORDS, recordMeterLimits, type SoftLimit, withMeters } from "../meter";
+import { LIMITS_ENTRY_TYPE, limitsAtLines, type MeterMessage, type MeterPricing, METER_WORDS, recordMeterLimits, recordMeterStyle, type SoftLimit, styleAtLines, withMeters } from "../meter";
 import { meterLimits } from "../turn";
 
 const PRICING: MeterPricing = { subscriptions: new Set(), subagentTool: null };
@@ -54,6 +54,7 @@ function chat(options: { window?: number; limits?: Partial<HarnessContextLimits>
 	};
 	return self;
 }
+const contextOfBranch = (branch: Entry[]) => branch.flatMap((entry) => (entry.message ? [entry.message] : []));
 const asks = (words: string | null) => words?.includes("one large batch of context_edit/context_fold") === true;
 
 describe("the cleanup stays on from the soft limit down to its target", () => {
@@ -290,5 +291,24 @@ describe("every instruction the agent gets agrees with the meter", () => {
 		expect(self.says()).not.toContain("compact");
 		expect(self.edit().reply(58).says()).toContain("180 to go");
 		expect(self.edit().reply(39).says()).toContain("cleanup done");
+	});
+});
+
+describe("a response style changed during a cleanup", () => {
+	it("leaves the cleanup where it stood: the same words on every line, with only the reminder after them", () => {
+		const run = (style: boolean) => {
+			const self = chat().user().reply(82).edit().reply(81).edit().reply(80).edit().reply(79);
+			if (style) recordMeterStyle(self.manager, "reply style X");
+			return self.user().reply(60);
+		};
+		const plain = run(false);
+		const styled = run(true);
+		const withStyle = withMeters(contextOfBranch(styled.branch), [], 1_000, PRICING, limitsAtLines(styled.branch as never, contextOfBranch(styled.branch), styled.limits, 1_000), styleAtLines(styled.branch as never, contextOfBranch(styled.branch)))
+			.filter((m) => m.role === "custom")
+			.map((m) => (m as { content: string }).content);
+		expect(withStyle.map((line) => line.replace(" · reply style X", ""))).toEqual(plain.lines());
+		expect(withStyle.map((line) => line.endsWith("reply style X"))).toEqual([false, false, false, false, true, true]);
+		// Paused there: a limits entry in its place would have started the cleanup again.
+		expect(plain.lines()[4]).toContain("cleanup paused");
 	});
 });

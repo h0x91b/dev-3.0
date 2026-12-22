@@ -21,7 +21,7 @@ export interface FakeRequestLog {
 	authorization: string;
 	/** The system prompt, which carries the context files pi loaded. */
 	system: string;
-	/** The dev3 meter lines the call carried (`meter.ts`), in order. */
+	/** The dev3 meter lines the call carried (`meter.ts`), in order, without their time words: those differ on every run. `raw` has them. */
 	meters: string[];
 	/** Every message exactly as sent, meters included: shows whether each request extends the one before it. */
 	raw: string[];
@@ -237,6 +237,11 @@ export const FAKE_BIG_FILE = "big.txt";
 
 type ChatMessage = { role: string; content: unknown };
 
+/** A meter line without its stamp: ` · time [date] 14:03:22 · turn 2m14s[ · user last active 37m ago]`. */
+function untimed(line: string): string {
+	return line.replace(/ · time (?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}:\d{2} · turn \w+(?: · user last active (?:now|unknown|\w+ ago))?/, "");
+}
+
 function isMeter(message: ChatMessage): boolean {
 	return message.role === "user" && messageText(message).startsWith("[dev3 meter]");
 }
@@ -319,7 +324,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			};
 			// dev3's meters ride on every call as user messages: logged, then set aside so the scripts below see the
 			// conversation as a model would read it.
-			const meters = (body.messages ?? []).filter(isMeter).map(messageText);
+			const meters = (body.messages ?? []).filter(isMeter).map((message) => untimed(messageText(message)));
 			const messages = (body.messages ?? []).filter((m) => !isMeter(m) && !isResponseStyle(m));
 			const last = messages[messages.length - 1];
 			requests.push({

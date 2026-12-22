@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
-import { METER_CUSTOM_TYPE, meterExtension, recordMeterLimits, subscriptionProviders } from "./meter";
+import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, recordMeterStyle, resumedTurnStart, STAMP_ENTRY_TYPE, subscriptionProviders } from "./meter";
 import { QUESTION_NOTE_EXTENSION, questionNoteExtension, WITHDRAW_QUESTION_TOOL } from "./question-note";
 import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
@@ -35,9 +35,9 @@ import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SUBAGENT_ROLES, SubagentPool, subagent
 import { ToolCallAborts } from "./tool-abort";
 import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { contextManifest } from "./context-manifest";
-import { responseStyleInstruction } from "../../shared/harness-response-style";
+import { responseStyleInstruction, responseStyleReminder } from "../../shared/harness-response-style";
 import { branchForEdit, undoUnsentEdit } from "./edit";
-import { TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
+import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type HarnessContextLimits, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
 
@@ -450,6 +450,10 @@ export function startHarnessTurn(
 	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, callTaskWatch } = hooks;
 	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
+	/** When the turn began, for the meter: this run, unless it goes on with an earlier one's turn. */
+	let turnAt = Date.now();
+	/** Set once the turn can note where a crash may continue from. */
+	let stamped: () => void = () => {};
 	let session: AgentSession | null = null;
 	let sessionFile: string | undefined;
 	let sessionHeaderVersion: number | undefined;
@@ -883,7 +887,11 @@ export function startHarnessTurn(
 				...(request.subagent ? [] : [{ name: CONTEXT_EXTENSION, factory: contextExtension() }]),
 				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined) },
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
-				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore }) },
+				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, stamp: async (branch) => {
+					const idle = request.taskWatch && callTaskWatch && !request.subagent ? await askUserIdle(callTaskWatch) : undefined;
+					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, meterStamp(branch, Date.now(), turnAt, idle));
+					stamped();
+				} }) },
 			],
 		});
 		const trusted = projectTrustFor(request);
@@ -998,6 +1006,11 @@ export function startHarnessTurn(
 				point: { entryId: pointUser, ...(delivered.length ? { steers: [...delivered] } : {}), leaf, file, worktree: request.worktreeIdentity },
 			});
 		};
+		// The stamp moves the leaf and the file past the point the last batch noted, so that point is noted again. Never the
+		// first one of a run, nor one for a steer the model has not answered: those wait for the reply, as before.
+		stamped = () => {
+			if ((lastLeaf || request.planned?.crashBoundary) && !steerPendingPoint) checkpointBoundary();
+		};
 		unsubscribe = session.subscribe((event) => {
 			if (event.type === "agent_start" && session) sendManifest(session);
 			// pi announces a call before it runs its execute: an Abort in between must still reach it.
@@ -1061,6 +1074,10 @@ export function startHarnessTurn(
 			const window = turnModel.contextWindow > 0 ? turnModel.contextWindow : null;
 			recordMeterLimits(session.sessionManager, meterNow(modelKey, window), meterBefore(modelKey, window));
 		}
+		// A subagent answers its parent, never the user: its meter names no style.
+		if (request.responseStyle && !request.subagent) recordMeterStyle(session.sessionManager, responseStyleReminder(request.responseStyle));
+		const goesOn = request.planned ? undefined : (request.continuation?.entryId ?? request.resumeEntryId);
+		if (request.planned || goesOn) turnAt = resumedTurnStart(session.sessionManager.getBranch(), goesOn, turnAt);
 		promptSent = true;
 		if (!request.compact && early.length) {
 			for (const steer of early.splice(0)) queueSteer(session, steer);
