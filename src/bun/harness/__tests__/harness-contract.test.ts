@@ -7,7 +7,7 @@
  * (`fixtures/contract-driver.ts`) against a fake OpenAI endpoint on 127.0.0.1. A pi upgrade
  * that changes any of these behaviours fails here, not in a user's task.
  */
-import { HARNESS_RESPONSE_STYLES, type HarnessResponseStyle, responseStyleReminder } from "../../../shared/harness-response-style";
+import { HARNESS_RESPONSE_STYLES, type HarnessResponseStyle, responseStyleInstruction, responseStyleReminder } from "../../../shared/harness-response-style";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -313,6 +313,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(extends_(callOf(out.same), callOf(out.changed))).toBe(true);
 		// Turn four compacts first: the style is sent again, since the summary replaced the message.
 		expect(styleMessages(callOf(out.compacted)).some((text) => text.includes("Response style: Rich"))).toBe(true);
+		const inJson = (level: HarnessResponseStyle) => JSON.stringify(responseStyleInstruction(level)).slice(1, -1);
+		// The chart rule reaches the provider word for word, and comes back whole after the compaction.
+		expect(styleMessages(callOf(out.first))[0]).toContain(inJson("balanced"));
+		expect(styleMessages(callOf(out.compacted)).filter((text) => text.includes(inJson("rich")))).toHaveLength(1);
 		expect(out.stored).toEqual(["balanced", "rich", "rich"]);
 		// Never shown as something the user typed.
 		expect(out.users).toEqual(["one", "two", "three", "four"]);
@@ -395,6 +399,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(midRun.replies).toBe(2);
 		expect(midRun.order.slice(-4)).toEqual(["toolResult", "compaction", "dev3.response-style", "assistant"]);
 		expect(midRun.lastCall.filter((text) => text.includes("[dev3] Response style: Minimal"))).toHaveLength(1);
+		expect(midRun.lastCall.join("\n")).not.toContain("three or more comparable values");
 	});
 
 	describe("H10a: the model edits its own context", () => {

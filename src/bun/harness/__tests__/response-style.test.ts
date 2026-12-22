@@ -42,6 +42,25 @@ describe("the response style levels", () => {
 		expect(texts[2]).toContain("Lead with native dev3 inline UI");
 	});
 
+	it.each(["balanced", "rich"] as const)("%s has the agent check for a chart before it answers, and says when not to draw one", (level) => {
+		const text = responseStyleInstruction(level);
+		const check = text.split("\n\n").find((part) => part.startsWith("Before you answer")) ?? "";
+		for (const trigger of ["three or more comparable values", "a trend", "a comparison across categories", "a distribution", "proportions", "progress over several observations", "without being asked", "cleanup"]) expect(check).toContain(trigger);
+		expect(check).toMatch(/`echarts` chart instead of a table or list/);
+		expect(check).toMatch(/dependencies, branching.*`mermaid` diagram/);
+		const limits = text.split("\n\n").find((part) => part.startsWith("Do not chart")) ?? "";
+		for (const no of ["one or two numbers", "routine status", "acknowledgement", "never invent", "not a table or prose repeating them"]) expect(limits).toContain(no);
+		// The block list must not claim the same numbers: that is what kept agents on tables.
+		expect(text).not.toMatch(/before\/after results|comparisons,|counts, percentages/);
+	});
+
+	it("Minimal keeps the user's text preference: a chart only on request, and none of the proactive rule", () => {
+		const text = responseStyleInstruction("minimal");
+		expect(text).toMatch(/only when the user asks for one or the data cannot be read as text\.$/);
+		expect(text).not.toMatch(/without being asked|Before you answer|three or more/);
+		expect(responseStyleReminder("minimal")).not.toMatch(/chart|echarts|mermaid/);
+	});
+
 	it("is byte-stable, so a message already sent re-reads the same", () => {
 		for (const level of HARNESS_RESPONSE_STYLES) expect(responseStyleInstruction(level)).toBe(responseStyleInstruction(level));
 	});
@@ -69,6 +88,7 @@ describe("the response style levels", () => {
 				expect(body).not.toContain("## Inline UI blocks");
 				expect(body).not.toContain("## Inline charts and diagrams");
 				expect(body).not.toContain("dev3-charts");
+				expect(body).not.toContain("echarts");
 				expect(body).not.toContain("Response style");
 			}
 		}
@@ -89,6 +109,12 @@ describe("the response style extension", () => {
 
 	it("sends the new level once it changed, and reads only the newest one", () => {
 		expect(injected("rich", [styleInContext("rich"), user, styleInContext("minimal")])).toEqual({ message: responseStyleMessage("rich") });
+	});
+
+	it("tells a chat from an older build the new words once, and nothing on the runs after", () => {
+		const older = { ...styleInContext("balanced"), content: "[dev3] Response style: Balanced. An older build's words." };
+		expect(injected("balanced", [older, user])).toEqual({ message: responseStyleMessage("balanced") });
+		expect(injected("balanced", [older, user, styleInContext("balanced"), user])).toBeUndefined();
 	});
 
 	it("sends it again when a compaction summarised the last one away", () => {
@@ -152,8 +178,8 @@ describe("the reminder on each meter line", () => {
 	it("says in one short clause per level what to do, not just its name", () => {
 		expect(HARNESS_RESPONSE_STYLES.map(responseStyleReminder)).toEqual([
 			"reply style Minimal: prose and Markdown by default, inline UI only where it is clearly better than text",
-			"reply style Balanced: proactively prefer native dev3 inline UI for structured info and charts for trends, prose for explanation",
-			"reply style Rich: lead with native dev3 inline UI, actively use cards, diagrams and charts wherever they help",
+			"reply style Balanced: dev3 inline UI for structured info, echarts when the point is a pattern in 3+ values, mermaid for branching, prose to explain",
+			"reply style Rich: lead with dev3 inline UI, echarts first when the point is a pattern in 3+ values, mermaid for branching",
 		]);
 	});
 });

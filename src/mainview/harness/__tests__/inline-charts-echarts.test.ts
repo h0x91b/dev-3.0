@@ -1,4 +1,5 @@
 import * as echarts from "echarts";
+import { SKILL_INLINE_CHARTS_HARNESS } from "../../../shared/agent-skill-content";
 import { HARNESS_ECHARTS_EXAMPLES } from "../../../shared/harness-charts-skill";
 import {
 	fittedLineAxes,
@@ -114,6 +115,14 @@ describe("```echarts: every series type the bundled ECharts registers", () => {
 describe("the dev3-charts skill examples", () => {
 	it.each(HARNESS_ECHARTS_EXAMPLES.map((example) => [example.title, example.json]))("%s parses whole and draws clean", (_title, json) => {
 		const chart = parsed(json);
+		expect(chart.dropped).toBe(0);
+		expect(drawSsr(chart.option).complaints).toEqual([]);
+	});
+
+	it("the starter chart in the agent's standing instructions draws clean too: it is what is left once the skill is gone", () => {
+		const fence = /```echarts\n([\s\S]*?)\n```/.exec(SKILL_INLINE_CHARTS_HARNESS)?.[1];
+		const chart = parsed(fence);
+		expect(chart.types).toEqual(["line"]);
 		expect(chart.dropped).toBe(0);
 		expect(drawSsr(chart.option).complaints).toEqual([]);
 	});

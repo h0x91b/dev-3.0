@@ -1431,7 +1431,7 @@ Several agents at once is the normal case here. Variants (step 4) fan one brief 
 | "A panel next to the chat that shows …" | A side panel in dev3 Agent chats |
 | "Give the agent a tool that …", "react when the agent …" | An agent part: it registers tools and reacts to events inside dev3 Agent turns, never on someone else's code. Terminal agents do not get it |
 
-Charts and Mermaid diagrams in dev3 Agent replies are already built in: ask the agent for one.
+Charts and Mermaid diagrams in dev3 Agent replies are already built in. The agent draws one when a pattern in the numbers is the point (Response style Balanced or Rich), and on request at any level.
 
 **3. Not open to extensions: say so, do not improvise.**
 
